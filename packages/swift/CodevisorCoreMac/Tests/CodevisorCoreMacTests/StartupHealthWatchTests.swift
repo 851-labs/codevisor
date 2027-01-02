@@ -8,13 +8,13 @@ struct StartupHealthWatchTests {
   func deadJobProbes() {
     var watch = makeWatch(attemptLimit: 100)
 
-    #expect(watch.noteJobProbe(false) == JobProbeNote(text: ", launchd job has no process (1/3)", givesUp: false))
-    #expect(watch.noteJobProbe(nil) == JobProbeNote(text: ", launchd job state unknown", givesUp: false))
-    #expect(watch.noteJobProbe(false) == JobProbeNote(text: ", launchd job has no process (2/3)", givesUp: false))
-    #expect(watch.noteJobProbe(true) == JobProbeNote(text: ", launchd job running", givesUp: false))
-    #expect(watch.noteJobProbe(false).givesUp == false)
-    #expect(watch.noteJobProbe(false).givesUp == false)
-    #expect(watch.noteJobProbe(false) == JobProbeNote(text: ", launchd job has no process (3/3)", givesUp: true))
+    #expect(watch.noteJobProbe(.stopped) == JobProbeNote(text: ", launchd job has no process (1/3)", givesUp: false))
+    #expect(watch.noteJobProbe(.unknown) == JobProbeNote(text: ", launchd job state unknown", givesUp: false))
+    #expect(watch.noteJobProbe(.stopped) == JobProbeNote(text: ", launchd job has no process (2/3)", givesUp: false))
+    #expect(watch.noteJobProbe(.running(pid: 7)) == JobProbeNote(text: ", launchd job running", givesUp: false))
+    #expect(watch.noteJobProbe(.stopped).givesUp == false)
+    #expect(watch.noteJobProbe(.stopped).givesUp == false)
+    #expect(watch.noteJobProbe(.stopped) == JobProbeNote(text: ", launchd job has no process (3/3)", givesUp: true))
   }
 
   @Test("Reports every eighth attempt and the last one, which progress can push out")
@@ -40,6 +40,34 @@ struct StartupHealthWatchTests {
 
     #expect(watch.attemptLimit == 30)
     #expect(watch.lastProgressAt == start + .seconds(1))
+  }
+
+  @Test("A process that reads its disk or computes counts as progress, and an idle one doesn't")
+  func workCountsAsProgress() {
+    var watch = makeWatch(attemptLimit: 30, progressAttemptLimit: 2400)
+    func work(pid: Int32 = 7, seconds: Double = 0, megabytes: UInt64 = 0) -> ServerProcessWork {
+      ServerProcessWork(pid: pid, cpuTime: .seconds(seconds), diskBytes: megabytes * 1_000_000)
+    }
+    func progress(after seconds: Int, _ work: ServerProcessWork) -> Duration {
+      watch.noteWork(work, at: start + .seconds(seconds))
+      return watch.lastProgressAt - start
+    }
+
+    #expect(progress(after: 1, work(seconds: 5, megabytes: 40)) == .zero)
+    #expect(progress(after: 2, work(seconds: 5.9, megabytes: 40)) == .zero)
+    #expect(watch.attemptLimit == 30)
+    #expect(progress(after: 3, work(seconds: 6, megabytes: 40)) == .seconds(3))
+    #expect(progress(after: 4, work(seconds: 6, megabytes: 41)) == .seconds(4))
+    #expect(watch.attemptLimit == 2400)
+    #expect(progress(after: 5, work(pid: 8, megabytes: 900)) == .seconds(4))
+  }
+
+  @Test("Reads the work of a live process only")
+  func readsProcessWork() throws {
+    let own = try #require(ServerProcessWork.read(pid: getpid()))
+
+    #expect(own.cpuTime > .zero)
+    #expect(ServerProcessWork.read(pid: -1) == nil)
   }
 
   private let start = ContinuousClock.now

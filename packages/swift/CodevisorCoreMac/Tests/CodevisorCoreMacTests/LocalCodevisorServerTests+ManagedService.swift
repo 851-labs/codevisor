@@ -107,7 +107,7 @@ extension LocalCodevisorServerTests {
     )
     server.configureManagedService(
       LocalCodevisorManagedService(
-        start: { starts += 1 }, stop: { stops += 1 }, isJobRunning: { true }
+        start: { starts += 1 }, stop: { stops += 1 }, jobState: { .running(pid: 123) }
       ))
     guard case .unavailable = await server.ensureRunning() else {
       Issue.record("Expected a stalled start to fail")
@@ -141,7 +141,7 @@ extension LocalCodevisorServerTests {
       LocalCodevisorManagedService(
         start: {},
         stop: { stops += 1 },
-        isJobRunning: { false }
+        jobState: { .stopped }
       )
     )
 
@@ -182,7 +182,7 @@ extension LocalCodevisorServerTests {
         start: {
           starts += 1
           if starts == 2 { #expect(verified) }
-        }, stop: { stops += 1 }, isJobRunning: { true }))
+        }, stop: { stops += 1 }, jobState: { .running(pid: 123) }))
     #expect(await server.ensureRunning() == .started)
     #expect(starts == 2)
     #expect(stops == 1)

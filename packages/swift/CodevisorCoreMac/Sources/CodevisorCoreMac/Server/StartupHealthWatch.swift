@@ -1,3 +1,4 @@
+import CodevisorCore
 import Foundation
 
 nonisolated struct StartupHealthWatch: Equatable {
@@ -16,6 +17,7 @@ nonisolated struct StartupHealthWatch: Equatable {
   private(set) var attemptLimit: Int
   private(set) var lastProbeError = "none"
   private(set) var deadJobProbes = 0
+  private var countedWork: ServerProcessWork?
 
   init(
     expectedBootId: String?,
@@ -64,18 +66,29 @@ nonisolated struct StartupHealthWatch: Equatable {
     lastProbeError = reason
   }
 
-  mutating func noteJobProbe(_ running: Bool?) -> JobProbeNote {
-    switch running {
-    case true?:
+  mutating func noteWork(_ work: ServerProcessWork, at now: Instant) {
+    guard let before = countedWork, before.pid == work.pid else {
+      countedWork = work
+      return
+    }
+    guard work.isAhead(of: before) else { return }
+
+    countedWork = work
+    noteProgress(at: now)
+  }
+
+  mutating func noteJobProbe(_ state: ServerJobState) -> JobProbeNote {
+    switch state {
+    case .running:
       deadJobProbes = 0
       return JobProbeNote(text: ", launchd job running", givesUp: false)
-    case false?:
+    case .stopped:
       deadJobProbes += 1
       return JobProbeNote(
         text: ", launchd job has no process (\(deadJobProbes)/\(Self.deadJobProbeThreshold))",
         givesUp: deadJobProbes >= Self.deadJobProbeThreshold
       )
-    case nil:
+    case .unknown:
       return JobProbeNote(text: ", launchd job state unknown", givesUp: false)
     }
   }

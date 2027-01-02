@@ -45,7 +45,7 @@ final class MacServerAgentController {
       prepare: { [weak self] in try await self?.retireLegacyJobs() },
       start: { [weak self] in try await self?.ensureRegistered() },
       stop: { [weak self] in try await self?.unregister() },
-      isJobRunning: { [weak self] in await self?.isJobRunning() }
+      jobState: { [weak self] in await self?.jobState() ?? .unknown }
     )
   }
 
@@ -153,13 +153,13 @@ final class MacServerAgentController {
     let deadline = ContinuousClock.now + .seconds(10)
     while ContinuousClock.now < deadline {
       try Task.checkCancellation()
-      if await isJobRunning() == false { return }
+      if await jobState() == .stopped { return }
       try await Task.sleep(for: .milliseconds(200))
     }
     throw MacServerAgentError.processDidNotStop
   }
 
-  func isJobRunning() async -> Bool? {
+  func jobState() async -> ServerJobState {
     let target = "gui/\(getuid())/\(Self.jobLabel)"
     do {
       let result = try await ProcessCommandRunner().run(
@@ -168,14 +168,14 @@ final class MacServerAgentController {
         environment: nil,
         timeout: .seconds(5)
       )
-      let running = LaunchctlPrintOutput.isRunning(result)
-      if running == nil {
+      let state = LaunchctlPrintOutput.jobState(result)
+      if state == .unknown {
         lifecycleLog.error("launchd: job state is unknown (exit \(result.exitCode)): \(result.standardError)")
       }
-      return running
+      return state
     } catch {
       lifecycleLog.error("launchd: could not read the job state: \(error)")
-      return nil
+      return .unknown
     }
   }
 

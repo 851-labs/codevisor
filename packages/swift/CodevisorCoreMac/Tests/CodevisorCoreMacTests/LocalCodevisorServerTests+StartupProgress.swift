@@ -65,7 +65,7 @@ extension LocalCodevisorServerTests {
           let progress = LocalServerStartupProgress(
             stage: "loadingRuntime", completed: 2, bootId: "progress-boot", pid: 123)
           try JSONEncoder().encode(progress).write(to: status, options: .atomic)
-        }, stop: {}, isJobRunning: { true }))
+        }, stop: {}, jobState: { .running(pid: 123) }))
     #expect(await server.ensureRunning() == .started)
     #expect(server.startupProgress?.completed == 7)
     #expect(client.healthCallCount == 9)
@@ -80,7 +80,7 @@ extension LocalCodevisorServerTests {
     let server = LocalCodevisorServer(
       client: client, databasePath: directory.appendingPathComponent("db.sqlite").path,
       logURL: directory.appendingPathComponent("server.log"), startupStallTimeout: .milliseconds(20),
-      healthPollInterval: .milliseconds(2), healthPollAttempts: 100
+      healthPollInterval: .milliseconds(2), healthPollAttempts: 100, processWork: { _ in nil }
     )
     var jobProbes = 0
     let state = await server.waitUntilHealthy(
@@ -88,7 +88,7 @@ extension LocalCodevisorServerTests {
       jobProbe: {
         jobProbes += 1
         clock.advance(by: .milliseconds(probeDelayMilliseconds))
-        return true
+        return .running(pid: 123)
       }, scheduler: clock.scheduler)
     guard case let .unavailable(message) = state else { Issue.record("Expected timeout"); return }
     #expect(message.contains("stopped progressing"))
@@ -98,6 +98,32 @@ extension LocalCodevisorServerTests {
     #expect(client.healthCallCount == polls)
     #expect(clock.requestedIntervals == Array(repeating: .milliseconds(2), count: polls))
     #expect(clock.elapsed == .milliseconds(polls * 2 + probeDelayMilliseconds))
+  }
+
+  @Test("A server that says nothing yet is left alone while its process works")
+  func silentWorkExtendsWait() async throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let client = FakeLocalServerClient(
+      healthResults: Array(repeating: .failure(TestError()), count: 60) + [.success(.running(version: "0.2.0"))])
+    let clock = AdvancingLocalServerScheduler()
+    var diskBytes: UInt64 = 0
+    let server = LocalCodevisorServer(
+      client: client, databasePath: directory.appendingPathComponent("db.sqlite").path,
+      logURL: directory.appendingPathComponent("server.log"), startupStallTimeout: .milliseconds(40),
+      healthPollInterval: .milliseconds(2), healthPollAttempts: 100,
+      processWork: { pid in
+        diskBytes += 5_000_000
+        return ServerProcessWork(pid: pid, cpuTime: .zero, diskBytes: diskBytes)
+      }
+    )
+
+    let state = await server.waitUntilHealthy(
+      process: nil, expectedBootId: nil, initialAttemptLimit: 20,
+      jobProbe: { .running(pid: 123) }, scheduler: clock.scheduler)
+
+    #expect(state == .started)
+    #expect(client.healthCallCount == 61)
   }
 
   @Test("Shutdown verifies ownership even when HTTP no longer answers")
