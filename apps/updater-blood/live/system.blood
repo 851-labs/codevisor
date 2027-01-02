@@ -7,12 +7,15 @@ pub enum Copying { Done, NoRoom, Failed }
 /// What stays free after a real copy. The Blood server leaves as much when it copies its database.
 priv const SPARE_BYTES: u64 = 1_000_000_000
 
+/// An app has tens of thousands of files, and a slow disk needs minutes for them.
+priv const COPYING_MS: u64 = 3_600_000
+
 /// A clone where the disk can do that. It takes no room until one of the two changes.
 pub fn copy_tree(from: str, to: str) -> Copying needs { Native, std.sys.Fs, std.sys.Process } {
     let is_cloned = match std.os.target_os() {
-        1 => tool("/bin/cp", ["-cRp", from.clone(), to.clone()], LONG_MS) is .Some(_)
+        1 => tool("/bin/cp", ["-cRp", from.clone(), to.clone()], COPYING_MS) is .Some(_)
         2 => false
-        _ => tool("cp", ["-a", "--reflink=always", "--", from.clone(), to.clone()], LONG_MS) is .Some(_)
+        _ => tool("cp", ["-a", "--reflink=always", "--", from.clone(), to.clone()], COPYING_MS) is .Some(_)
     }
     if is_cloned { return .Done }
     if std.os.target_os() == 1 { return .Failed }
@@ -21,7 +24,7 @@ pub fn copy_tree(from: str, to: str) -> Copying needs { Native, std.sys.Fs, std.
     let _ = try std.sys.Fs.remove(to)
     let _ = try std.sys.Fs.remove_tree(to)
     let is_copied = if std.os.target_os() == 2 { copy_on_windows(from, to) } else {
-        tool("cp", ["-a", "--reflink=never", "--", from.clone(), to.clone()], LONG_MS) is .Some(_)
+        tool("cp", ["-a", "--reflink=never", "--", from.clone(), to.clone()], COPYING_MS) is .Some(_)
     }
     if is_copied { .Done } else { .Failed }
 }

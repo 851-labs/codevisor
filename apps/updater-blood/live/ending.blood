@@ -2,7 +2,8 @@ namespace updater.live
 
 /// A program gets this long to end by itself.
 priv const POLITE_MS: u64 = 10_000
-priv const HARD_MS: u64 = 5_000
+/// Nothing can refuse this, but one that waits for a slow disk is gone only after the disk has answered.
+priv const HARD_MS: u64 = 60_000
 priv const POLL_MS: u64 = 100
 
 pub fn is_anything_in(folder: str) -> bool needs { Native, std.sys.Fs } { !running_in(real_place(folder)).is_empty() }
