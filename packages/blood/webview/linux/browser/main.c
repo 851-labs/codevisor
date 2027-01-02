@@ -6,6 +6,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
+#include <langinfo.h>
+#include <locale.h>
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
@@ -105,6 +107,8 @@ void obey_here(Page *page, int32_t kind, const uint8_t *bytes, size_t size) {
     case ASK_TYPE: type_text(page, bytes, size); break;
     case ASK_KEYBOARD: key_page(page, size && *bytes); break;
     case ASK_CLIPBOARD: give_clipboard(bytes, size); break;
+    case ASK_DRAG: drag(page, bytes, size); break;
+    case ASK_LENT: lent(bytes, size); break;
     case ASK_SEEN: see_page(page, size && *bytes); break;
     default: break;
     }
@@ -323,7 +327,14 @@ static int run(const cef_main_args_t *args) {
     close(in_use);
     return !is_started;
 }
+// Names of files are UTF-8, and Chromium ends at one that the language of the session can't write. Some sessions have none.
+static void write_utf8(void) {
+    if (setlocale(LC_CTYPE, "") && !strcmp(nl_langinfo(CODESET), "UTF-8")) return;
+    (void)unsetenv("LC_ALL");
+    (void)setenv("LC_CTYPE", "C.UTF-8", 1);
+}
 int main(int count, char **words) {
+    write_utf8();
     const char *hash = cef_api_hash(CEF_API_VERSION, 0);
     if (!hash || strcmp(hash, CEF_API_HASH_PLATFORM)) return 1;
     const cef_main_args_t args = {count, words};

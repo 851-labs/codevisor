@@ -17,6 +17,9 @@ DragWay drag_lands(Window *w);
 // The drag that the desktop has from us is over. Nothing happens if there is none.
 void drag_ends(DragWay way);
 
+// The person drags something out of a guest. False if the desktop doesn't take it.
+bool drag_guest(Window *w, uint32_t slot, const GuestLoan *loan);
+
 // The parcels of UI_PARCELS_OVER and UI_PARCELS_LANDED.
 const Bytes *drag_parcels(uint32_t from);
 void drag_forget(uint64_t host); // The window closes.

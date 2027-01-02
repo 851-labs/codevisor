@@ -1,6 +1,7 @@
 // The guests of the windows: see guests.h. Where they lie, their pictures in the frames of the window, and the pointer
 // and the keys that go to them instead of the app.
 #include "board.h"
+#include "drag.h"
 #include "../ui_clips.h"
 #include <math.h>
 #include <string.h>
@@ -264,6 +265,61 @@ bool guests_scroll(Window *w, bool precise, float dx, float dy) {
     return true;
 }
 
+// ---- Drags over them
+
+// One pointer, so one drag. `way` is the last answer, and the place is where it was last, from the corner of the guest.
+static struct { Guest *guest; uint32_t way, ways; float x, y; } dragged;
+static void tell_drag(GuestDragAct act, bool is_own, const Load *load) {
+    Guest *g = dragged.guest;
+    const GuestDrag over = { .act = act, .ways = dragged.ways, .is_own = is_own, .x = dragged.x, .y = dragged.y };
+    if (!load) {
+        g->calls->drags(g->self, &over, NULL);
+        return;
+    }
+    const GuestLoad what = {
+        .text = load->text, .html = load->html, .link = (const uint8_t *)load->link, .files = load->files.at, .text_size = load->text_len,
+        .html_size = load->html_len, .link_size = load->link ? strlen(load->link) : 0u, .files_size = load->files.len,
+    };
+    g->calls->drags(g->self, &over, &what);
+}
+void guests_drag_ends(bool lands) {
+    if (dragged.guest) tell_drag(lands ? GUEST_DRAG_LANDS : GUEST_DRAG_LEAVES, false, NULL);
+    dragged.guest = NULL;
+}
+bool guests_drag(Window *w, float x, float y, uint32_t ways, bool is_own) {
+    Guest *g = w->guests ? guest_at(w, x, y) : NULL;
+    const bool comes = g != dragged.guest;
+    if (comes) guests_drag_ends(false);
+    if (!g) return false;
+    const float zoom = window_zoom(w);
+    dragged = (typeof(dragged)){ .guest = g, .way = comes ? 0u : dragged.way, .ways = ways, .x = (x - g->at[0]) * zoom, .y = (y - g->at[1]) * zoom };
+    Load load = comes && !is_own ? source_load(board_source(w, BOARD_DRAG)) : (Load){ 0 };
+    tell_drag(comes ? GUEST_DRAG_COMES : GUEST_DRAG_MOVES, is_own, comes && !is_own ? &load : NULL);
+    source_drop(&load);
+    return true;
+}
+DragWay guests_drag_way(void) {
+    // Wayland has no links, and a guest may take what it lent itself as one.
+    const uint32_t ways = !dragged.guest || !dragged.way ? 0u : dragged.way & dragged.ways ? dragged.way & dragged.ways : dragged.ways;
+    return ways & WAY_COPY ? WAY_COPY : ways & WAY_MOVE ? WAY_MOVE : ways & WAY_LINK ? WAY_LINK : WAY_NONE;
+}
+void guest_takes(uint32_t slot, uint32_t way) {
+    const Guest *g = guest_in(slot);
+    BORROW(w, g ? g->host : 0u);
+    if (!w || !w->desktop || dragged.guest != g) return;
+    dragged.way = way;
+    w->desktop->answer(w, guests_drag_way(), guests_drag_way() ? dragged.ways : 0u);
+}
+void guests_lent(uint32_t slot, DragWay way) {
+    const Guest *g = slot ? guest_in(slot) : NULL;
+    if (g) g->calls->lent(g->self, way, dragged.x, dragged.y);
+}
+bool guest_lends(uint32_t slot, const GuestLoan *loan) {
+    const Guest *g = guest_in(slot);
+    BORROW(w, g ? g->host : 0u);
+    return w && w->desktop && w->guests && w->guests->holds == g && w->guests->buttons & HELD_LEFT && drag_guest(w, slot, loan);
+}
+
 // ---- Where they lie
 
 static void tell_shows(const Window *w, Guest *g) {
@@ -417,6 +473,7 @@ void guests_forget(Window *w) {
     behind_forget(w);
     for (Guest *g = guests; g; g = g->next) {
         if (g->host != w->handle) continue;
+        if (dragged.guest == g) dragged.guest = NULL;
         g->host = 0u;
         g->lies = LIES_NOWHERE;
         g->is_drawn = false;
@@ -445,6 +502,7 @@ static void let_go(Guest *g) {
     if (w->guests->keyed == g) keys_to(w, NULL);
     if (w->guests->over == g) w->guests->over = NULL;
     if (w->guests->holds == g) w->guests->holds = NULL;
+    if (dragged.guest == g) dragged.guest = NULL;
     if (w->canvas) ui_renderer_release(ui_canvas_renderer(w->canvas), (UiTextureKey){ UI_EXTERNAL, g->image });
     g->is_drawn = false;
     window_repaint(w);

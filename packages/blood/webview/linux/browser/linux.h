@@ -42,6 +42,14 @@ void give_clipboard(const void *bytes, size_t size);
 // True while Chromium doesn't have yet what was given. Then `bytes` are kept, and obey_here() hears them afterwards.
 bool wait_for_clipboard(uint32_t slot, int32_t kind, const uint8_t *bytes, size_t size);
 
+// ---- drags.c
+
+void drag(Page *page, const void *bytes, size_t size);
+void lent(const void *bytes, size_t size);
+void drop_drags(const Page *page);
+int CEF_CALLBACK drag_begins(cef_render_handler_t *self, cef_browser_t *browser, cef_drag_data_t *data, cef_drag_operations_mask_t allowed, int x, int y);
+void CEF_CALLBACK drag_answered(cef_render_handler_t *self, cef_browser_t *browser, cef_drag_operations_mask_t operation);
+
 // ---- asks.c
 
 extern cef_context_menu_handler_t menus;

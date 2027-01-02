@@ -27,7 +27,7 @@ extern uint64_t blood_linux_show_outside(const uint8_t *path, uint64_t len);
 extern char **environ;
 
 #define CACHE_SWITCH "--disk-cache-dir="
-enum { PATH_ROOM = 4096, LONGEST_END_MS = 2000, LONGEST_SEND_MS = 2000, FIRST_WIDTH = 960, FIRST_HEIGHT = 600, MOST_MESSAGE = 1 << 28, MOST_FILES = 8 };
+enum { PATH_ROOM = 4096, LONGEST_END_MS = 2000, LONGEST_SEND_MS = 2000, FIRST_WIDTH = 960, FIRST_HEIGHT = 600, MOST_MESSAGE = 1 << 28, MOST_TEXT = 1 << 24, MOST_FILES = 8 };
 // `LOST`: the browser ended by itself, and the client still has the page. `GONE`: nobody has it any more.
 typedef enum { LIVE, LOST, GONE } Life;
 typedef struct Slot {
@@ -162,9 +162,23 @@ static void now_finds(void *guest, const GuestCopy *copy) {
     if (browser.socket >= 0 && send_all(&head, sizeof head) && send_all(&about, sizeof about) && send_all(copy->text, copy->text_size) &&
         send_all(copy->html, copy->html_size)) send_all(copy->png, copy->png_size);
 }
+static void now_drags(void *guest, const GuestDrag *over, const GuestLoad *load) {
+    GuestLoad l = load ? *load : (GuestLoad){0};
+    // The browser takes no longer message, and no page wants so much text.
+    if (l.text_size > MOST_TEXT) l.text_size = 0;
+    if (l.html_size > MOST_TEXT) l.html_size = 0;
+    const Dragged about = {*over, {(uint32_t)l.text_size, (uint32_t)l.html_size, (uint32_t)l.link_size, (uint32_t)l.files_size}};
+    const Head head = {((Slot *)guest)->slot, ASK_DRAG, (uint32_t)(sizeof about + l.text_size + l.html_size + l.link_size + l.files_size)};
+    if (browser.socket >= 0 && send_all(&head, sizeof head) && send_all(&about, sizeof about) && send_all(l.text, l.text_size) &&
+        send_all(l.html, l.html_size) && send_all(l.link, l.link_size)) send_all(l.files, l.files_size);
+}
+static void now_lent(void *guest, uint32_t way, float x, float y) {
+    const LentEnd end = {way, x, y};
+    tell(((Slot *)guest)->slot, ASK_LENT, &end, sizeof end, NULL, 0);
+}
 static const GuestCalls calls = {
     .lies = now_lies, .shows = now_shows, .draws = now_draws, .points = now_points, .presses = now_presses, .types = now_types, .marks = now_marks,
-    .has_keyboard = now_has_keyboard, .finds = now_finds,
+    .has_keyboard = now_has_keyboard, .finds = now_finds, .drags = now_drags, .lent = now_lent,
 };
 
 // ---- What the browser says
@@ -200,6 +214,21 @@ static void copied(const uint8_t *bytes, size_t size) {
     // The browser has one clipboard for all its pages.
     for (const Slot *s = slots; s; s = s->next) if (s->life == LIVE && s->is_taken) { guest_copies(s->slot, &copy); return; }
 }
+static void lends(Slot *s, const uint8_t *bytes, size_t size) {
+    Lending l;
+    char name[256] = "";
+    if (size < sizeof l) return;
+    memcpy(&l, bytes, sizeof l);
+    const uint8_t *text = bytes + sizeof l, *html = text + l.load.text, *link = html + l.load.html, *called = link + l.load.link, *content = called + l.name;
+    const uint64_t parts = (uint64_t)l.load.text + l.load.html + l.load.link + l.name + l.bytes, pixels = (uint64_t)l.width * l.height * 4;
+    const bool is_whole = l.width <= 16384 && l.height <= 16384 && parts + pixels == size - sizeof l && l.name < sizeof name;
+    if (is_whole) memcpy(name, called, l.name);
+    const GuestLoan loan = {
+        .ways = l.ways, .load = {.text = text, .html = html, .link = link, .text_size = l.load.text, .html_size = l.load.html, .link_size = l.load.link},
+        .name = name, .bytes = content, .size = l.bytes, .picture = pixels ? content + l.bytes : NULL, .width = l.width, .height = l.height, .x = l.x, .y = l.y,
+    };
+    if (!is_whole || !guest_lends(s->slot, &loan)) now_lent(s, 0, 0, 0);
+}
 // Opening can take a while, as another program has to start.
 typedef struct { bool shows; size_t size; uint8_t path[]; } Outside;
 static void *go_outside(void *context) {
@@ -229,6 +258,7 @@ static void take_message(Head about, const uint8_t *bytes) {
     GuestKey key;
     GuestCaret caret;
     int32_t cursor;
+    uint32_t way;
     Sheet sheet;
     if (!s) return;
     switch (about.kind) {
@@ -238,6 +268,8 @@ static void take_message(Head about, const uint8_t *bytes) {
     case SAY_FRAME: guest_redraws(s->slot); break;
     case SAY_KEY: if (about.size == sizeof key) guest_returns_key(s->slot, memcpy(&key, bytes, sizeof key)); break;
     case SAY_CURSOR: if (about.size == sizeof cursor) guest_points_as(s->slot, (GuestCursor)*(int32_t *)memcpy(&cursor, bytes, sizeof cursor)); break;
+    case SAY_TAKES: if (about.size == sizeof way) guest_takes(s->slot, *(uint32_t *)memcpy(&way, bytes, sizeof way)); break;
+    case SAY_LENDS: lends(s, bytes, about.size); break;
     case SAY_CARET: if (about.size == sizeof caret) guest_writes_at(s->slot, memcpy(&caret, bytes, sizeof caret)); break;
     default: break;
     }

@@ -11,14 +11,14 @@ enum { CARGO_PARTS = 8, CARGO_TYPES = CARGO_PARTS + 8 };
 typedef struct {
     char *type;
     // A picture becomes a PNG, or the address of a file with that, only once somebody asks for it.
-    enum { PART_HERE, PART_PICTURE, PART_PICTURE_FILE, PART_MISSING } state;
-    Bytes bytes; // PART_HERE
+    enum { PART_HERE, PART_PICTURE, PART_PICTURE_FILE, PART_CONTENT, PART_MISSING } state;
+    Bytes bytes; // PART_HERE, and PART_CONTENT: of a file that only is one once somebody asks for its address.
 } CargoPart;
 typedef struct {
     CargoPart parts[CARGO_PARTS];
     uint32_t count;
     int picture; // An open file, or -1. What it came from may go meanwhile.
-    char *name;  // Of the picture, as its file gets it.
+    char *name;  // Of the picture or the content, as its file gets it.
 } Cargo;
 
 Cargo *cargo_create(void);
@@ -30,6 +30,8 @@ bool cargo_add_file(Cargo *c, const char *path);
 // A picture in an open file, which is the cargo's from now on.
 typedef enum { PICTURE_ALONE, PICTURE_WITH_FILE } PictureForm;
 bool cargo_add_picture(Cargo *c, int file, const char *name, PictureForm form);
+
+bool cargo_add_content(Cargo *c, const char *name, const void *bytes, size_t len);
 
 // The names of all its types, text with those that older apps ask for.
 uint32_t cargo_types(const Cargo *c, const char *out[CARGO_TYPES]);

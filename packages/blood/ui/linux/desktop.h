@@ -218,6 +218,13 @@ void guests_leave(Window *w);
 bool guests_button(Window *w, uint32_t button, bool down);
 void guests_turn(Window *w, bool forward); // The buttons at the side of a mouse.
 bool guests_scroll(Window *w, bool precise, float dx, float dy);
+// A drag is at this place of the app, and one of a guest's own may be. False when no guest lies there, and one that it was
+// over before has heard that it left.
+bool guests_drag(Window *w, float x, float y, uint32_t ways, bool is_own);
+// How the guest takes it, as one of the ways that are allowed.
+DragWay guests_drag_way(void);
+void guests_drag_ends(bool lands);
+void guests_lent(uint32_t slot, DragWay way);
 #define GUESTS_HAVE_NO_CURSOR UINT32_MAX
 uint32_t guests_cursor(const Window *w);
 // Keeps a frame of the app, and puts the guests into one.

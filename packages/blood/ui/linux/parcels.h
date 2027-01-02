@@ -18,6 +18,12 @@ uint8_t *source_offered(Source from, const char *type, size_t *len);
 bool source_shareable(Source from);
 uint8_t *source_text(Source from, size_t *len);
 
+// All of it at once, for a guest: files without their text, which is only their names, or else a link and words. `files` are
+// paths, each with a zero after it. source_drop() frees it.
+typedef struct { uint8_t *text, *html; char *link; size_t text_len, html_len; Bytes files; } Load;
+Load source_load(Source from);
+void source_drop(Load *load);
+
 typedef enum {
     PARCELS_LISTED, // Only what they are, while they are over the window.
     PARCELS_READ,
