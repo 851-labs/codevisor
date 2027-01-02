@@ -26,7 +26,7 @@ pub layer Live(line: view worker.ClientEnd<Job, Event>): client.links.Browser {
     fn take_events() -> Vec<client.links.Answer> { answers(line, .Panes) }
 }
 
-pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, Event>>) needs { worker.Wake, std.sys.Process } {
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, Event>>) needs { worker.Wake, opener.Opener } {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
     while line.next() is .Some(job) {
@@ -34,21 +34,7 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, Event>>) needs { worker.W
         line.post(Event { asker: job.asker, answer })
     }
 }
-priv fn open_browser(url: str) -> bool needs { std.sys.Process } {
+priv fn open_browser(url: str) -> bool needs { opener.Opener } {
     let low = std.text.lower(url)
-    if !low.starts_with("https://") && !low.starts_with("http://") { return false }
-    let command = match std.os.target_os() {
-        1 => std.sys.command("/usr/bin/open")
-        2 => {
-            let c = std.sys.command("rundll32.exe")
-            c.args.push("url.dll,FileProtocolHandler")
-            c
-        }
-        _ => std.sys.command("xdg-open")
-    }
-    command.args.push(url.clone())
-    match try std.sys.Process.run_status(command) {
-        .Ok(o) => o.status is .Code(0)
-        .Err(_) => false
-    }
+    (low.starts_with("https://") || low.starts_with("http://")) && opener.Opener.open(url)
 }

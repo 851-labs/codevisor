@@ -45,6 +45,9 @@ struct Desktop {
     bool (*beep)(void); // What the system plays for something that can't be done. None on Wayland.
     // To the front, with the token that somebody gave for what the person did, or "".
     void (*raise)(Window *w, const char *token);
+    // Asks for the token with which another app may come to the front, for what the person just did here. It goes to
+    // outside_token(), now or later.
+    void (*lets_start)(Window *w);
     // By what name dialogs of other apps lie over the window: a portal's `parent_window`, or "".
     const char *(*foreign)(Window *w);
     // Before a frame is drawn, and when there was none after all. The answer to the first is window_seen().
@@ -92,6 +95,12 @@ void desktop_joins(Window *w);
 void desktop_sleep(uint64_t ms);
 bool desktop_withholds(const Window *w); // It waits for its frame, so nothing could be shown.
 void desktop_nudge(void); // Any thread: ends the sleep.
+
+// What outside.c needs of the thread that polls: a worker may wait for a token.
+void outside_serve(void);
+void outside_token(const char *token);
+// Asks for one in the window that the person uses. False when there is none.
+bool desktop_asks_token(void);
 void desktop_keep_place(const Window *w);
 // The window that had the keyboard last comes to the front, as the person wants to see the app. False when none is open.
 bool desktop_rises(const char *token);

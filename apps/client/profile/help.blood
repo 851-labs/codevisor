@@ -3,19 +3,8 @@ namespace client.profile
 
 priv const NEW_ISSUE: str = "https://github.com/851-labs/codevisor/issues/new"
 
-fn open(what: str) -> client.launch.OpenResult needs { std.sys.Process } {
-    let c = match std.os.target_os() {
-        1 => std.sys.command("/usr/bin/open")
-        2 => {
-            let cmd = std.sys.command("rundll32.exe")
-            cmd.args.push("url.dll,FileProtocolHandler")
-            cmd
-        }
-        _ => std.sys.command("xdg-open")
-    }
-    c.args.push(what.clone())
-    if move (try std.sys.Process.run_status(c)) is .Ok(o) && o.status is .Code(0) { return .Opened }
-    .Failed
+fn open(what: str) -> client.launch.OpenResult needs { opener.Opener } {
+    if opener.Opener.open(what) { .Opened } else { .Failed }
 }
 /// The system and its version, as far as it says.
 fn system() -> str needs { std.sys.Process } {

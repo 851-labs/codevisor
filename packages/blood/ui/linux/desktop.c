@@ -103,6 +103,19 @@ bool desktop_rises(const char *token) {
     return w;
 }
 
+static bool is_in_use(void *window, void *handle) {
+    const Window *w = window;
+    if (w->desktop && w->desktop->lets_start && w->shown == WINDOW_SHOWN && w->focus == WINDOW_FOCUSED) *(uint64_t *)handle = w->handle;
+    return *(uint64_t *)handle != 0u;
+}
+bool desktop_asks_token(void) {
+    uint64_t handle = 0;
+    (void)ui_host_table_for_each(&g_windows, is_in_use, &handle);
+    BORROW(w, handle);
+    if (w) w->desktop->lets_start(w);
+    return w;
+}
+
 void window_lies(Window *w, float width, float height, WindowFill fill) {
     const float zoom = window_zoom(w);
     const int32_t w_16 = (int32_t)lroundf(width * 16.0f / zoom), h_16 = (int32_t)lroundf(height * 16.0f / zoom);
@@ -208,6 +221,7 @@ void desktop_sleep(uint64_t ms) {
     a11y_settle();
     for (;;) {
         bus_handle();
+        outside_serve();
         if (atomic_exchange(&told_to_end, false)) (void)ui_host_table_for_each(&g_windows, quits, NULL);
         const bool glass = windows_take_glass();
         input_run(blood_ui_probe_clock());

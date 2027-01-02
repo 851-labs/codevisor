@@ -13,7 +13,7 @@ priv fn download_name(name: str, number: u64) -> str {
 }
 
 fn perform(r: client.media.Export, downloads: str, cache: str) -> client.media.ResultOfSave
-    needs { Image, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    needs { Image, opener.Opener, std.sys.Fs, std.sys.Random } {
     match r.to {
         .Picked(path) => save_as(r, path)
         .Reveal => reveal(r.source)
@@ -40,30 +40,8 @@ fn perform(r: client.media.Export, downloads: str, cache: str) -> client.media.R
     }
 }
 
-priv fn reveal(path: str) -> client.media.ResultOfSave needs { std.sys.Process } {
-    let command = match std.os.target_os() {
-        1 => {
-            let item = std.sys.command("open")
-            item.args.push("-R")
-            item.args.push(path.clone())
-            item
-        }
-        2 => {
-            let item = std.sys.command("explorer.exe")
-            item.args.push("/select,$path")
-            item
-        }
-        _ => {
-            let item = std.sys.command("xdg-open")
-            let end = std.text.rfind(path, "/") ?? return .Failed("Can’t find the enclosing folder.")
-            item.args.push(path[..std.num.max(1, end)].clone())
-            item
-        }
-    }
-    if (try std.sys.Process.run_status(command)) is .Ok(o) && o.status is .Code(0) {
-        return .Saved(path.clone())
-    }
-    .Failed("Can’t show the saved copy in its folder.")
+priv fn reveal(path: str) -> client.media.ResultOfSave needs { opener.Opener } {
+    if opener.Opener.show(path) { .Saved(path.clone()) } else { .Failed("Can’t show the saved copy in its folder.") }
 }
 
 test "downloads discard parent paths and keep extensions when choosing an unused name" {

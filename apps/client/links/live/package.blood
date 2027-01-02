@@ -3,6 +3,7 @@ Package {
     name: "client.links.live"
     caps: [.Clock, .Process]
     deps: [
-        Dep { name: "core" }, Dep { name: "client.links" }, Dep { name: "worker", caps: [.Clock] }
+        Dep { name: "core" }, Dep { name: "client.links" }, Dep { name: "opener", caps: [.Process], allow_ffi: true }
+        Dep { name: "worker", caps: [.Clock] }
     ]
 }

@@ -16,6 +16,7 @@ The trials ran on Ubuntu 24.04 in a container with an NVIDIA GPU and without a s
 - [x] A terminal: Alt with letters and signs in bash, such as Alt+F and Alt+., Control on a French keyboard, and Korean, also on a server without a language.
 - [x] Hebrew and Arabic, alone and in one line with English: names, buttons, fields, the caret and the selection.
 - [x] Pictures, links and words from Chrome and Firefox, dragged or copied into a message, and words from a field into a page. Files to and from file managers.
+- [x] Links, folders and saved files open in the apps of the system, which come to the front, also when the browser was open already. On small desktops such as sway, where a link's program is the browser itself, a second link opens too.
 - [x] Emoji in color, from a font of pictures as in Ubuntu and from one of shapes as in Fedora.
 - [x] A window that was on a larger screen before, and a first one, fit a small screen with their top in sight.
 - [x] Window buttons on the left or the right, as GNOME's setting says.
@@ -26,6 +27,7 @@ The trials ran on Ubuntu 24.04 in a container with an NVIDIA GPU and without a s
 
 What people see every day comes first.
 
+- [ ] (L) Web pages in the window. `packages/blood/webview` has nothing for Linux yet, so a link in a chat, a browser tab and a plugin's page say that they can't open. Links in the inspector open in the system's browser.
 - [ ] (M) A real screen with 120 Hz, and one with 240. A frame takes about 2 ms with an NVIDIA card and 20 to 35 without one, but nobody has seen it on such a screen.
 - [ ] (M) Messages in Hebrew and Arabic: their bold words, code and links stand from the left to the right, and so does a wrapped line that starts with an English word. `ui/text/rich.blood` puts a line together without a direction, so it is the same on a Mac.
 - [ ] (S) Scroll with a real touchpad on X11. It is smooth and glides there, and a finger should move the page as far as on Wayland, but no machine here has one.

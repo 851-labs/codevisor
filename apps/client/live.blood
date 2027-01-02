@@ -192,7 +192,7 @@ fn Workers.run_while(
 ) needs {
     installed.Computer, std.sys.Stdio, errors.live.Symbols
     mac_host.Native, voice.device.Native, screen_media.channel.Native, screen_media.decode.Native
-    computer.permissions.Privacy, login_item.LoginItem, sounds.Audio, erasure.System
+    computer.permissions.Privacy, login_item.LoginItem, opener.Opener, sounds.Audio, erasure.System
     projects.storage.Disk, sqlite.Native, profile.Defaults, saving.Image
     api.Transport, calls.Addresses, connection.AddressBook, connection.Path, updates.OwnUpdates
     worker.Wake, std.tasks.Tasks

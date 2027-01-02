@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds raster_test.c, text_test.c, desktop_test.c, ibus_test.c, a11y_test.c and x11_test.c with the host and runs each,
-# the last one on a screen of Xvfb: `sh packages/blood/ui/linux/test.sh`.
+# Builds raster_test.c, text_test.c, desktop_test.c, ibus_test.c, a11y_test.c, outside_test.c and x11_test.c with the host and
+# runs each, the last one on a screen of Xvfb: `sh packages/blood/ui/linux/test.sh`.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../../.." && pwd)
@@ -18,11 +18,11 @@ libraries=$(sed -n '/linux: Link/,/^        }/p' "$here/../package.blood" | grep
 flags="-std=c23 -O1 -g -Wall -Wextra -Werror ${CFLAGS:-} -I$here/.. -I$wgpu/include"
 # shellcheck disable=SC2086
 (cd "$folder" && "$clang" $flags -c $files)
-for test in raster text desktop ibus a11y x11; do
+for test in raster text desktop ibus a11y outside x11; do
     # shellcheck disable=SC2086
     "$clang" $flags "$here/${test}_test.c" "$folder"/*.o -o "$folder/$test" "-L$wgpu/lib" $libraries
 done
-for test in raster text desktop ibus a11y; do
+for test in raster text desktop ibus a11y outside; do
     HOME=$folder UI_GPU=${UI_GPU:-software} dbus-run-session -- "$folder/$test"
 done
 # On a screen without a monitor, and without a bus.

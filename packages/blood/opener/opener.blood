@@ -1,0 +1,39 @@
+/// Each call waits until the system has taken it, never until the other app ends, so a worker makes it.
+namespace opener
+
+pub shareable service Opener {
+    /// A web address, a folder or a file. False when nothing opened.
+    fn open(what: str) -> bool
+    /// A file where it lies, selected in its folder. False when nothing opened.
+    fn show(path: str) -> bool
+}
+
+/// On Linux only the window gets the right for another app to come to the front.
+pub shareable extern service Linux {
+    fn open(what: [u8]) -> u64 = "blood_linux_open_outside"
+    fn show(path: [u8]) -> u64 = "blood_linux_show_outside"
+}
+pub layer System: Opener needs { Linux, std.sys.Process } {
+    fn open(what: str) -> bool {
+        match std.os.target() {
+            .Linux => Linux.open(what) == 1
+            .Windows => is_done("rundll32.exe", ["url.dll,FileProtocolHandler", what.clone()])
+            _ => is_done("/usr/bin/open", [what.clone()])
+        }
+    }
+    fn show(path: str) -> bool {
+        match std.os.target() {
+            .Linux => Linux.show(path) == 1
+            .Windows => is_done("explorer.exe", ["/select,$path"])
+            _ => is_done("/usr/bin/open", ["-R", path.clone()])
+        }
+    }
+}
+priv fn is_done(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+    let c = std.sys.command(program)
+    c.args = args.clone()
+    match try std.sys.Process.run_status(c) {
+        .Ok(o) => o.status is .Code(0)
+        .Err(_) => false
+    }
+}

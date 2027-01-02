@@ -1,0 +1,12 @@
+/// Opens a web page, a folder or a file with the app that the system has for it, and shows a file in its folder.
+Package {
+    name: "opener"
+    caps: [.Process]
+    // On Linux the window gives the right to come to the front, so that part is in ui/linux/outside.c.
+    deps: [Dep { name: "ui", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["blood_linux_open_outside", "blood_linux_show_outside"]
+        macos: Link { c_sources: ["absent.c"] }
+        windows: Link { c_sources: ["absent.c"] }
+    }
+}
