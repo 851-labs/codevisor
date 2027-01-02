@@ -57,7 +57,7 @@ function packageClient() {
 <key>CFBundleShortVersionString</key><string>${number}</string>
 <key>CFBundleVersion</key><string>${values.build}</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSMicrophoneUsageDescription</key><string>Codevisor uses the microphone so you can talk to a bot on a call.</string>
+<key>NSMicrophoneUsageDescription</key><string>Codevisor uses the microphone so you can talk to a bot on a call and dictate messages.</string>
 </dict></plist>\n`)
   embedBrowser(app, PACKAGE_IDENTIFIER)
   signApp(app, { identity: "-" })

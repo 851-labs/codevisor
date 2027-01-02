@@ -33,6 +33,7 @@ public func macBridgeCall(
     return 1
   }
   if let call = SimulatorCall(rawValue: op) { return call.answer(ticket, Data(given), room) }
+  if let call = DictationCall(rawValue: op) { return call.answer(ticket, room) }
   return companionCall(op, ticket, given, room)
 }
 
