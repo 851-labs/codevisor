@@ -34,7 +34,7 @@ pub fn State.project(mut s: State, mut known: client.workspaces.Snapshot) -> boo
         }
     }
     for i in 0..s.saving.len() {
-        if s.saving[i] is .Refused(_, _) { continue }
+        if !s.saving[i].shows(known) { continue }
         let c = s.saving[i].change().to_owned()
         s.remember(known, c)
         apply_change(mut known, c)
@@ -90,4 +90,21 @@ pub fn State.resume_filing(mut s: State, move record: FilingRecord) {
     s.groups.restore(move record.groups)
     s.read_choices()
     s.read_pins()
+}
+
+/// A rented machine is deleted with its chat, so that one stays in the list until the machine has accepted it.
+priv fn Saving.waits(s: Saving, known: client.workspaces.Snapshot) -> bool {
+    match s {
+        .Pending(c) | .Retry(c, _) | .Writing(c, _, _) | .Waiting(c, _, _) =>
+            c.edit is .Archive && is_sandbox(c.machine, known)
+        .Accepted(_) | .Refused(_, _) => false
+    }
+}
+/// Whether the list already looks as if the machine had done it.
+fn Saving.shows(s: Saving, known: client.workspaces.Snapshot) -> bool { !(s is .Refused(_, _)) && !s.waits(known) }
+fn State.is_leaving(s: State, w: client.workspaces.Workspace, known: client.workspaces.Snapshot) -> bool {
+    s.saving.any({ one => one.change().workspace == w.id && one.waits(known) })
+}
+fn is_sandbox(id: client.workspaces.MachineId, known: client.workspaces.Snapshot) -> bool {
+    known.machine(id) is .Some(m) && m.kind is .Sandbox
 }

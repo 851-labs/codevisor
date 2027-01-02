@@ -68,6 +68,12 @@ pub fn State.has_several_accounts(s: State) -> bool {
 /// What is known without this list, as from a changed roster, can be out of date.
 pub fn State.look_again(mut s: State) { s.list = .Wanted }
 
+/// A chat that starts hears of its machine before the next list does.
+pub fn State.learn(mut s: State, box: api.Sandbox) {
+    s.boxes.retain { one => one.id != box.id }
+    s.boxes.push(box.clone())
+}
+
 /// A message goes to this machine, or the person pressed Wake. It may run already: only the provider can say.
 pub fn State.wake(mut s: State, machine: client.workspaces.MachineId) {
     if s.wakes.any({ w => w.machine == machine.text && !(w.phase is .Failed(_)) }) { return }

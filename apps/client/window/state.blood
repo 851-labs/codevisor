@@ -358,6 +358,9 @@ fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<
             }
         }
         .Saved(change) => {
+            let gone = change.edit is .Archive && s.shown == .Workspace(change.workspace.clone())
+            let next = if gone { s.sidebar.next_after(change.workspace, s.known) }
+                else { client.sidebar.Selection.NewChat }
             client.sidebar.apply_change(mut s.known, change)
             s.feed.people_changed()
             s.sidebar.show(s.known, s.shown, now)
@@ -366,7 +369,7 @@ fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<
             }
             if change.edit is .Archive {
                 s.pages.retain { page => page.id() != change.workspace }
-                if s.shown == .Workspace(change.workspace.clone()) { s.show(.NewChat, now) }
+                if gone { s.show_instead(next, now) }
             }
         }
         .Show(.Tab(tab)) | .GoIn(.Tab(tab)) => {

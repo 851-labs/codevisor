@@ -72,11 +72,9 @@ pub fn State.new() -> State {
 }
 /// Shows what is known now. `now` is the time of the frame, for the rows that move.
 pub fn State.show(mut s: State, known: client.workspaces.Snapshot, selection: Selection, now: u64) {
-    if s.saving.any({ one => !(one is .Refused(_, _)) }) {
+    if s.saving.any({ one => one.shows(known) }) {
         let pending = known.clone()
-        for one in s.saving {
-            if !(one is .Refused(_, _)) { apply_change(mut pending, one.change()) }
-        }
+        for one in s.saving { if one.shows(known) { apply_change(mut pending, one.change()) } }
         s.render(rested(pending) ?? pending, selection, now)
     } else { s.render(rested(known) ?? known, selection, now) }
 }

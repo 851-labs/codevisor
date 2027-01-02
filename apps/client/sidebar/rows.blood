@@ -173,7 +173,7 @@ fn Group.project(w: client.workspaces.Workspace) -> Group {
     let id = if w.project_id.is_empty() { w.project.clone() } else { w.project_id.clone() }
     .Project(w.machine.clone(), id)
 }
-fn Group.of_machine(m: client.workspaces.Machine) -> Group {
+priv fn Group.of_machine(m: client.workspaces.Machine) -> Group {
     if m.profile() is .Some(p) { .Profile(p.id.clone()) } else { .Machine(m.id.clone()) }
 }
 fn machine_group(w: client.workspaces.Workspace, known: client.workspaces.Snapshot) -> Group {
@@ -240,6 +240,43 @@ priv fn machine_row(m: client.workspaces.Machine, is_folded: bool) -> kit.naviga
         row.indicator = .Symbol { symbol: client.icons.Icon.Disconnected.symbol(), tint: .Secondary }
     }
     row
+}
+test "sandboxes of one profile share a heading, where each says for itself when it is away" {
+    let known = client.workspaces.Snapshot { machines: [client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: "local" }, name: "Desk", kind: .IMac, reach: .Online(.ThisComputer)
+    }] }
+    for id in ["one", "two", "alone"] {
+        let box = client.workspaces.SandboxOrigin { provider: "daytona", owner: client.workspaces.CLOUD_OWNER.clone() }
+        if id != "alone" {
+            box.profile = .Some(client.workspaces.SandboxProfile { id: "s", name: "Small", vendor: "daytona" })
+        }
+        let machine = client.workspaces.MachineId { text: "cloud:$id" }
+        known.machines.push(client.workspaces.Machine {
+            id: machine.clone(), name: "box-$id", kind: .Sandbox, reach: .Online(.Relay), sandbox: .Some(move box)
+        })
+        known.workspaces.push(client.workspaces.Workspace {
+            id: client.workspaces.WorkspaceId { text: id.clone() }, title: id.clone(), machine: move machine
+        })
+    }
+    known.machines[2].reach = .Offline { reason: "No answer", last_seen: .None }
+    let s = State.new()
+    s.choice = .Machine
+    let rows = s.rows(known, .NewChat)
+    let ids = [r.id.clone() for r in rows[2..]]
+    assert ids == [
+        "machine:sandbox-profile:s", "workspace:one", "workspace:two", "machine:cloud:alone", "workspace:alone"
+    ]
+    assert rows[2].title == "Small" && rows[2].symbol == client.icons.for_sandbox("daytona")
+    assert rows[2].actions[0].label == "New Chat in Small" && rows[3].trailing_symbol.is_none()
+    assert rows[4].trailing_symbol == client.icons.Icon.Disconnected.symbol() && rows[4].tooltip == "No answer"
+    assert profile_host("s", known) is .Some(host) && host.text == "local"
+    // Only the machine that made them can make another one.
+    for m in mut known.machines {
+        if m.sandbox is .Some(box) { m.sandbox = .Some(client.workspaces.SandboxOrigin { owner: "two", ..box.clone() }) }
+    }
+    assert profile_host("s", known).is_none() && s.rows(known, .NewChat)[2].actions.is_empty()
+    s.folded = [.Profile("s")]
+    assert s.rows(known, .NewChat).len() == rows.len() - 2
 }
 test "folded machines keep their row and hide their workspaces" {
     let home = client.workspaces.MachineId { text: "m" }
