@@ -1,0 +1,159 @@
+/// Fields that functions change and ask together, whatever they are: the traces of one life in several places.
+namespace tools.style.hidden
+
+/// The fields that the patterns find in a text with their lines, by what they are fields of: the first group is the
+/// receiver, as in `state.turn`.
+priv fn fields_by_receiver(text: str, patterns: Vec<tools.regex.Regex>) -> Map<str, Vec<(str, u64)>> {
+    let out = Map.new<str, Vec<(str, u64)>>()
+    for p in patterns {
+        for m in p.find_all(text) {
+            let places = out.get_cloned(m.group(text, 1)) ?? []
+            places.push((m.group(text, 2).to_owned(), tools.regex.line_number(text, m.start)))
+            out.insert(m.group(text, 1).to_owned(), places)
+        }
+    }
+    out
+}
+/// Whether a field can say where something is in its life: a switch, or an enum.
+priv fn Types.can_be_state(types: Types, f: Field) -> bool { f.is_switch() || types.is_case(f) }
+
+/// How many lines lie at most between two changes that belong together.
+priv const NEAR: u64 = 3
+/// Where two fields of a struct are changed or asked side by side. The keys are `type field field`.
+priv struct Pairs { changed: Map<str, Vec<str>> = Map.new(), asked: Map<str, Vec<str>> = Map.new() }
+
+/// `together`: two of them that are changed next to each other, in two functions or more.
+/// `asked`: two that one question asks, in two functions or more.
+/// `beside`: the same of two enums, which may be one life or only neighbours.
+/// `handle`: a bool beside an optional timer, task or the like, which has the same life as what it is for.
+fn add_shared(types: Types, files: Vec<File>, mut out: Vec<Find>) {
+    let place = r"(?<![\w.])(\w+(?:\[[^\]\n]*\])?(?:\.\w+(?:\[[^\]\n]*\])?)*)\.(\w+)"
+    let write: Vec<tools.regex.Regex> = [
+        tools.regex.Regex.new("$place = (?!=)")
+        tools.regex.Regex.new(r"std\.mem\.\w+\(mut (\w+(?:\[[^\]\n]*\])?(?:\.\w+(?:\[[^\]\n]*\])?)*)\.(\w+)[,)]")
+        tools.regex.Regex.new("$place\\.take\\(\\)")
+    ]
+    let read: Vec<tools.regex.Regex> = [tools.regex.Regex.new("$place\\b(?!\\()")]
+    let question = tools.regex.Regex.new(r"&&|\|\||\bmatch \(")
+    let pairs = Pairs {}
+    for file in files {
+        for b in bodies(file) {
+            b.note(types, fields_by_receiver(b.text, write), NEAR, mut pairs.changed)
+            // Every other line is empty, so that a place is in the line where it was.
+            let lines = [if question.matches(line) { line.clone() } else { "" } for line in b.text.lines()]
+            b.note(types, fields_by_receiver(std.text.join(lines, "\n"), read), 0, mut pairs.asked)
+        }
+    }
+    add_pairs(types, pairs.changed, .Together, "changed", mut out)
+    add_pairs(types, pairs.asked, .Asked, "asked", mut out)
+    add_handles(types, mut out)
+}
+priv fn add_handles(types: Types, mut out: Vec<Find>) {
+    let held = tools.regex.Regex.new(
+        r"[Tt]imer|[Tt]ask|[Hh]andle|[Pp]rocess|[Ss]ocket|[Ss]tream|[Tt]hread|[Dd]eadline|_until|_at$|_since|_ms$|_ns$"
+    )
+    for t in types.all {
+        if t.role != .State { continue }
+        let flag = t.fields.find_index({ f => f.kind == "bool" && !f.is_explained }) ?? continue
+        for f in t.fields {
+            if !f.is_optional() || f.is_explained || !held.matches(f.name) && !held.matches(f.kind) { continue }
+            out.push(t.find_all(.Handle, 1, "${t.fields[flag].name} beside ${f.name}, which can be missing"))
+            break
+        }
+    }
+}
+priv fn add_pairs(types: Types, pairs: Map<str, Vec<str>>, sign: Sign, what: str, mut out: Vec<Find>) {
+    for at in 0..types.all.len() {
+        let t = types.all[at]
+        if t.role != .State { continue }
+        let (says, count, enums): (Vec<str>, u64, Vec<str>) = ([], 0, [])
+        for a in 0..t.fields.len() {
+            for b in a + 1..t.fields.len() {
+                let places = pairs.get_cloned("$at ${t.fields[a].name} ${t.fields[b].name}") ?? continue
+                if places.len() < 2 { continue }
+                let text = "${t.fields[a].name} and ${t.fields[b].name} in ${std.text.join(places, ", ")}"
+                if t.fields[a].is_switch() || t.fields[b].is_switch() {
+                    count += places.len()
+                    says.push(text)
+                } else { enums.push(text) }
+            }
+        }
+        if count > 0 { out.push(t.find_all(sign, count, "$what together: ${std.text.join(says, "; ")}")) }
+        if !enums.is_empty() {
+            out.push(t.find_all(.Beside, enums.len(), "$what together: ${std.text.join(enums, "; ")}"))
+        }
+    }
+}
+/// Notes each pair of fields that the function names within `near` lines of each other.
+priv fn Body.note(b: Body, types: Types, found: Map<str, Vec<(str, u64)>>, near: u64, mut pairs: Map<str, Vec<str>>) {
+    for receiver in found.keys_view() {
+        let places = found.get_cloned(receiver) ?? continue
+        let at = b.owner(types, receiver, [name.clone() for (name, _) in places]) ?? continue
+        let t = types.all[at]
+        for i in 0..places.len() {
+            for j in 0..places.len() {
+                let (above, below) = (places[i].1, places[j].1)
+                if above > below || below - above > near { continue }
+                let (x, y) = (t.field(places[i].0) ?? continue, t.field(places[j].0) ?? continue)
+                if x == y || !types.can_be_state(t.fields[x]) || !types.can_be_state(t.fields[y]) { continue }
+                let key = "$at ${t.fields[std.num.min(x, y)].name} ${t.fields[std.num.max(x, y)].name}"
+                let all = pairs.get_cloned(key) ?? []
+                if !all.contains(b.name) { all.push(b.name.clone()) }
+                pairs.insert(key, all)
+            }
+        }
+    }
+}
+
+/// `tied`: wherever a value is made, the case of one field settles whether another one is there.
+fn add_tied(types: Types, files: Vec<File>, mut out: Vec<Find>) {
+    let values = made_values(types, files)
+    let case = tools.regex.Regex.new(r"^(?:[\w.]*)\.([A-Z]\w*)")
+    for at in 0..types.all.len() {
+        let all = values.get_cloned(at) ?? continue
+        let t = types.all[at]
+        if all.len() < 3 { continue }
+        for kind in t.fields {
+            if !types.is_case(kind) || kind.is_optional() { continue }
+            for f in t.fields {
+                if !f.is_switch() { continue }
+                if ties(all, kind, f, case) {
+                    out.push(t.find_all(.Tied, all.len(), "${kind.name} settles ${f.name} in all ${all.len()} places that make one"))
+                }
+            }
+        }
+    }
+}
+priv fn ties(all: Vec<Map<str, str>>, kind: Field, f: Field, case: tools.regex.Regex) -> bool {
+    let on = Map.new<str, bool>()
+    for made in all {
+        let value = made.get_cloned(kind.name) ?? return false
+        let m = case.find(value) ?? return false
+        let is_on = match f.given(made) { .On => true, .Off => false, .Unknown => return false }
+        let name = m.group(value, 1).to_owned()
+        if on.get_cloned(name) is .Some(before) { if before != is_on { return false } }
+        on.insert(name, is_on)
+    }
+    let values = on.values()
+    values.any({ v => v }) && values.any({ v => !v })
+}
+
+/// `locals`: a function with several switches of its own that change while it runs.
+fn add_locals(files: Vec<File>, mut out: Vec<Find>) {
+    let start = tools.regex.Regex.new(r"\blet (?:mut )?(\w+)(?:: [^=\n]+)? = (?:true|false|\.None|Option\.None)(?![\w.(])")
+    for file in files {
+        for b in bodies(file) {
+            if is_explained(file.source, b.line) { continue }
+            let names: Vec<str> = []
+            for m in start.find_all(b.text) {
+                let name = m.group(b.text, 1).to_owned()
+                let change = tools.regex.Regex.new("(?<![\\w.])(?<!let )$name = (?!=)")
+                if change.matches(b.text[m.end..]) && !names.contains(name) { names.push(name) }
+            }
+            if names.len() < 2 { continue }
+            let says = "${std.text.join(names, ", ")} change while it runs"
+            let (path, name) = (b.path.clone(), b.name.clone())
+            out.push(Find { sign: .Locals, path, line: b.line, name, says, count: names.len() })
+        }
+    }
+}

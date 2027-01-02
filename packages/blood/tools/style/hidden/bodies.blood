@@ -1,0 +1,34 @@
+/// The functions of our code, and which struct a word in them means.
+namespace tools.style.hidden
+
+struct Body { path: str, name: str, line: u64, text: str, kinds: Map<str, str> }
+
+/// The functions of a file, each with what it says its parameters are.
+fn bodies(file: File) -> Vec<Body> {
+    let start = tools.regex.Regex.new(r"(?m)^(?:@[^\n]*?\)?\s+)*(?:pub |priv )?fn ([\w.]+)")
+    let part = tools.regex.Regex.new(r"(?<![\w.])(?:mut |move )?(\w+): (?:mut )?((?:\w+\.)*[A-Z]\w*(?:<[\w.]+>)?)")
+    let all = start.find_all(file.code)
+    let out: Vec<Body> = []
+    for i in 0..all.len() {
+        let end = if i + 1 < all.len() { all[i + 1].start } else { file.code.len() }
+        let text = file.code[all[i].start..end].clone()
+        let kinds = Map.new<str, str>()
+        for m in part.find_all(text[..text.find(" {\n") ?? text.len()]) {
+            kinds.insert(m.group(text, 1).to_owned(), m.group(text, 2).to_owned())
+        }
+        let line = tools.regex.line_number(file.code, all[i].start)
+        out.push(Body { path: file.path.clone(), name: all[i].group(file.code, 1).to_owned(), line, text, kinds })
+    }
+    out
+}
+/// The struct that a receiver is, by what the function says of it, or else by the names of its fields.
+fn Body.owner(b: Body, types: Types, receiver: str, names: Vec<str>) -> Option<u64> {
+    let folder = folder_of(b.path)
+    let words = receiver.split(".")
+    if !receiver.contains("[") && b.kinds.get_cloned(words[0]) is .Some(first) {
+        let at = types.follow(folder, first, words[1..].to_vec())
+        if at is .Some(i) && names.all({ name => types.all[i].field(name) is .Some(_) }) { return at }
+    }
+    types.with_fields(folder, names)
+}
+fn Body.place(b: Body, at: u64) -> str { "${b.path}:${b.line + tools.regex.line_number(b.text, at) - 1} ${b.name}" }

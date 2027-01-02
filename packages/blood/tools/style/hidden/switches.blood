@@ -7,42 +7,15 @@ struct Uses { writes: Map<str, Vec<str>> = Map.new(), tests: Map<str, Vec<str>> 
 
 fn Uses.read(files: Vec<File>, types: Types) -> Uses {
     let uses = Uses {}
-    let start = tools.regex.Regex.new(r"(?m)^(?:@[^\n]*?\)?\s+)*(?:pub |priv )?fn ([\w.]+)")
-    let part = tools.regex.Regex.new(r"(?<![\w.])(?:mut |move )?(\w+): (?:mut )?((?:\w+\.)*[A-Z]\w*(?:<[\w.]+>)?)")
     for file in files {
-        let all = start.find_all(file.code)
-        for i in 0..all.len() {
-            let next = i + 1
-            let end = if next < all.len() { all[next].start } else { file.code.len() }
-            let text = file.code[all[i].start..end].clone()
-            let kinds = Map.new<str, str>()
-            for m in part.find_all(text[..text.find(" {\n") ?? text.len()]) {
-                kinds.insert(m.group(text, 1).to_owned(), m.group(text, 2).to_owned())
-            }
-            let name = all[i].group(file.code, 1).to_owned()
-            let line = tools.regex.line_number(file.code, all[i].start)
-            let f = Function { path: file.path.clone(), name, text, line, kinds }
-            uses.add_writes(types, f)
-            uses.add_tests(types, f)
+        for b in bodies(file) {
+            uses.add_writes(types, b)
+            uses.add_tests(types, b)
         }
     }
     uses
 }
-priv struct Function { path: str, name: str, text: str, line: u64, kinds: Map<str, str> }
-priv fn Function.place(f: Function, at: u64) -> str {
-    "${f.path}:${f.line + tools.regex.line_number(f.text, at) - 1} ${f.name}"
-}
-/// The struct that `turn.held` is, by what is used of it.
-priv fn Function.owner(f: Function, types: Types, receiver: str, names: Vec<str>) -> Option<u64> {
-    let folder = folder_of(f.path)
-    let words = receiver.split(".")
-    if !receiver.contains("[") && f.kinds.get_cloned(words[0]) is .Some(first) {
-        let at = types.follow(folder, first, words[1..].to_vec())
-        if at is .Some(i) && names.all({ name => types.all[i].field(name) is .Some(_) }) { return at }
-    }
-    types.with_fields(folder, names)
-}
-priv fn Uses.add_writes(mut uses: Uses, types: Types, f: Function) {
+priv fn Uses.add_writes(mut uses: Uses, types: Types, f: Body) {
     let write = tools.regex.Regex.new(r"(?<![\w.])(\w+(?:\[[^\]\n]*\])?(?:\.\w+(?:\[[^\]\n]*\])?)*)\.(\w+) = (?!=)")
     let (receivers, found) = (Map.new<str, Vec<str>>(), write.find_all(f.text))
     for m in found {
@@ -57,7 +30,7 @@ priv fn Uses.add_writes(mut uses: Uses, types: Types, f: Function) {
         note(mut uses.writes, "$at ${m.group(f.text, 2)}", f.place(m.start))
     }
 }
-priv fn Uses.add_tests(mut uses: Uses, types: Types, f: Function) {
+priv fn Uses.add_tests(mut uses: Uses, types: Types, f: Body) {
     let read = tools.regex.Regex.new(r"(?<![\w.])(\w+(?:\[[^\]\n]*\])?(?:\.\w+(?:\[[^\]\n]*\])?)*)\.(\w+)\b(?!\()")
     let from: u64 = 0
     for line in f.text.lines() {
@@ -109,7 +82,7 @@ fn add_switches(types: Types, uses: Uses, mut out: Vec<Find>) {
     }
     for at in 0..types.all.len() {
         let t = types.all[at]
-        if t.is_explained { continue }
+        if t.role == .Explained { continue }
         let changing: Vec<str> = []
         let (bools, switches, changing_bools): (u64, u64, u64) = (0, 0, 0)
         for f in t.fields {
@@ -121,17 +94,22 @@ fn add_switches(types: Types, uses: Uses, mut out: Vec<Find>) {
             if !f.is_optional() { changing_bools += 1 }
         }
         if changing.len() >= 2 && changing_bools > 0 {
-            out.push(t.find(.Sure, "switches", "${std.text.join(changing, ", ")} change one by one"))
+            out.push(t.find(.Switches, "${std.text.join(changing, ", ")} change one by one"))
         } else if asked.get_cloned(at) is .Some(all) {
-            out.push(t.find(.Sure, "combination", all[0]))
+            out.push(t.find(.Combination, all[0]))
         } else if changing.len() >= 2 {
-            out.push(t.find(.Suspect, "options", "${std.text.join(changing, ", ")} change one by one"))
+            out.push(t.find(.Options, "${std.text.join(changing, ", ")} change one by one"))
         } else if switches >= 2 && bools > 0 {
-            out.push(t.find(.Suspect, "flags", "$bools bools among $switches values that can be missing or false"))
+            out.push(t.find_all(.Flags, bools, "$bools bools among $switches values that can be missing or false"))
         }
     }
 }
 priv fn file_of(place: str) -> str { place[..place.find(":") ?? 0].clone() }
-fn Type.find(t: Type, weight: Weight, sign: str, says: str) -> Find {
-    Find { weight, sign: sign.clone(), path: t.path.clone(), line: t.line, name: t.name.clone(), says: says.clone() }
+fn Type.find(t: Type, sign: Sign, says: str) -> Find {
+    Find { sign, path: t.path.clone(), line: t.line, name: t.name.clone(), says: says.clone(), count: 1 }
+}
+fn Type.find_all(t: Type, sign: Sign, count: u64, says: str) -> Find {
+    let f = t.find(sign, says)
+    f.count = count
+    f
 }

@@ -23,10 +23,10 @@ fn add_parallel_sets(types: Types, files: Vec<File>, mut out: Vec<Find>) {
                 if fields.len() < 2 { continue }
                 let at = types.with_fields(folder_of(file.path), fields.clone()) ?? continue
                 let t = types.all[at]
-                if t.is_explained || seen.contains(at) { continue }
+                if t.role == .Explained || seen.contains(at) { continue }
                 seen.insert(at)
                 let says = "${all[i].group(file.code, 1)} changes one key in ${std.text.join(fields, " and ")}"
-                out.push(t.find(.Suspect, "sets", says))
+                out.push(t.find(.Sets, says))
             }
         }
     }

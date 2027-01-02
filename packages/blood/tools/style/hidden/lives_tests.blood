@@ -1,0 +1,68 @@
+/// The signs that only show how one life is kept in several places, and how they add up.
+namespace tools.style.hidden
+
+priv const PANE: str = "enum Stage { Open, Shut }\nstruct Pane {\n    stage: Stage\n    kept: Option<str>\n    is_held: bool\n}\n"
+priv fn all_of(text: str) -> Vec<Find> {
+    find([File { path: "apps/client/pane/pane.blood", source: text.clone(), code: text.clone() }])
+}
+priv fn has(text: str, sign: Sign) -> bool { all_of(text).any { f => f.sign == sign } }
+
+test "fields that two functions change next to each other are one life" {
+    let open = "fn open(mut p: Pane) {\n    p.stage = .Open\n    p.kept = .None\n}\n"
+    let shut = "fn shut(mut p: Pane) {\n    p.stage = .Shut\n    let old = p.kept.take()\n}\n"
+    assert !has("$PANE$open", .Together)
+    assert has("$PANE$open$shut", .Together)
+    let apart = "fn shut(mut p: Pane) {\n    p.stage = .Shut\n\n\n\n\n    p.kept = .None\n}\n"
+    assert !has("$PANE$open$apart", .Together)
+}
+test "two enums side by side weigh less than an enum with a switch" {
+    let text = "enum Stage { Open, Shut }\nstruct Pane {\n    stage: Stage\n    other: Stage\n}\n"
+    let changes = [
+        "fn $name(mut p: Pane) {\n    p.stage = .Open\n    p.other = .Shut\n}\n" for name in ["a", "b"]
+    ]
+    let found = [f.sign for f in all_of("$text${std.text.join(changes, "")}")]
+    assert found == [Sign.Beside]
+}
+test "a field whose comment says why is left out, and the others are not" {
+    let changes = [
+        "fn $name(mut p: Pane) {\n    p.stage = .Open\n    p.kept = .None\n}\n" for name in ["a", "b"]
+    ]
+    let why = "    // Independent: what was kept stays when the pane shuts.\n    kept"
+    assert !has("${PANE.replace("    kept", why)}${std.text.join(changes, "")}", .Together)
+}
+test "a case that settles whether a value is there should have it inside" {
+    let made = "fn a() -> Pane { Pane { stage: .Open, kept: .Some(\"\"), is_held: false } }\nfn b() -> Pane { Pane { stage: .Shut, kept: .None, is_held: false } }\n"
+    assert !has("$PANE$made", .Tied)
+    assert has("$PANE$made${"fn c() -> Pane { Pane { stage: .Shut, kept: .None, is_held: true } }\n"}", .Tied)
+    assert !has("$PANE$made${"fn c() -> Pane { Pane { stage: .Open, kept: .None, is_held: true } }\n"}", .Tied)
+}
+test "bools that are never on together" {
+    let text = "struct Failure { is_late: bool = false, is_lost: bool = false }\n"
+    let made = "fn a() -> Failure { Failure { is_late: true } }\nfn b() -> Failure { Failure { is_lost: true } }\n"
+    assert has("$text$made", .Exclusive)
+    assert !has("$text$made${"fn c(is_lost: bool) -> Failure { Failure { is_late: true, is_lost } }\n"}", .Exclusive)
+}
+test "a bool beside a timer, a text that is called a phase, and one that is emptied" {
+    assert has("struct Job { is_on: bool, timer: Option<u64> }\n", .Handle)
+    assert !has("struct Job { is_on: bool, title: Option<str> }\n", .Handle)
+    assert has("struct Job { failed_phase: str }\n", .Named)
+    let asked = "struct Job { trouble: str }\nfn a(mut j: Job) -> bool {\n    j.trouble = \"\"\n    j.trouble.is_empty()\n}\n"
+    assert has(asked, .Empty)
+}
+test "switches of a function's own that change while it runs" {
+    let text = "fn run() {\n    let is_open = false\n    let last: Option<str> = .None\n    is_open = true\n"
+    assert !has("$text}\n", .Locals)
+    assert has("$text    last = .Some(\"\")\n}\n", .Locals)
+}
+priv fn a_find(sign: Sign, name: str, count: u64) -> Find {
+    Find { sign, path: "apps/client/a.blood", line: 1, name: name.clone(), says: "", count }
+}
+test "one entry has all signs of a type, and the worst comes first" {
+    let all = lives([a_find(.Flags, "Calm", 2), a_find(.Together, "Bad", 3), a_find(.Options, "Bad", 1)])
+    assert ["${l.name} ${l.score}" for l in all] == ["Bad 9", "Calm 2"]
+    assert counts(all, ["apps/client"]) == ["apps/client: 2, of them 1 with a score of 5 or more"]
+}
+test "the excused are listed with their reason" {
+    let source = "// Independent: one is how it looks.\nstruct A { a: bool, b: bool }\n"
+    assert excused([File { path: "a.blood", source: source.clone(), code: "" }]) == ["a.blood:1: one is how it looks."]
+}

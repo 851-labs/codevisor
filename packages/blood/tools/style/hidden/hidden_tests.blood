@@ -3,7 +3,7 @@ namespace tools.style.hidden
 
 priv fn found(text: str, weight: Weight = .Sure) -> Vec<str> {
     let file = File { path: "apps/server-blood/link/link.blood", source: text.clone(), code: text.clone() }
-    [f.sign.clone() for f in find([file]) if f.weight == weight]
+    [f.sign.word() for f in find([file]) if f.sign.weight() == weight]
 }
 priv const LINK: str = "struct Link {\n    is_open: bool\n    held: Option<str>\n}\n"
 

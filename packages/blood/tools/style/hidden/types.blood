@@ -1,17 +1,32 @@
 /// The structs of our code, and which of them a place means.
 namespace tools.style.hidden
 
-struct Field { name: str, kind: str }
-fn Field.is_switch(f: Field) -> bool { f.kind == "bool" || f.is_optional() }
+/// `is_explained`: the comment above the field says why it is no part of a state.
+struct Field { name: str, kind: str, is_explained: bool }
+fn Field.is_switch(f: Field) -> bool { !f.is_explained && (f.kind == "bool" || f.is_optional()) }
 fn Field.is_optional(f: Field) -> bool { f.kind.starts_with("Option<") }
 fn Field.is_number(f: Field) -> bool {
     ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64"].any { name => name == f.kind }
 }
 
-struct Type { name: str, path: str, folder: str, line: u64, fields: Vec<Field>, is_explained: bool, is_record: bool }
+/// What a struct is for these rules. What a table or an answer looks like is settled by others. With `Explained` the
+/// comment above it says why it is no state.
+@derive(Copy, Eq) enum Role { State, Record, Explained }
+struct Type { name: str, path: str, folder: str, line: u64, fields: Vec<Field>, role: Role }
 fn Type.field(t: Type, name: str) -> Option<u64> { t.fields.find_index({ f => f.name == name }) }
 
-struct Types { all: Vec<Type> = [], by_name: Map<str, Vec<u64>> = Map.new(), by_field: Map<str, Vec<u64>> = Map.new() }
+struct Types {
+    all: Vec<Type> = []
+    by_name: Map<str, Vec<u64>> = Map.new()
+    by_field: Map<str, Vec<u64>> = Map.new()
+    /// The names of our enums.
+    enums: Set<str> = Set.new()
+}
+/// Whether a field has one of our enums, or maybe one.
+fn Types.is_case(types: Types, f: Field) -> bool {
+    let words = inner(f.kind).split(".")
+    !f.is_explained && types.enums.contains(words[words.len() - 1])
+}
 
 fn Types.read(files: Vec<File>) -> Types {
     let types = Types {}
@@ -19,13 +34,18 @@ fn Types.read(files: Vec<File>) -> Types {
         r"(?m)^(?:@[^\n]*?\)?\s+)*(?:pub |priv )?(?:linear |resource )?struct (\w+)[^{;\n]*\{"
     )
     let field = tools.regex.Regex.new(r"^(?:@\w+(?:\([^)\n]*\))? )*(?:pub |priv )?(\w+)\s*:\s*(?:std\.)?([^=]+)")
+    let choice = tools.regex.Regex.new(r"(?m)^(?:@[^\n]*?\)?\s+)*(?:pub |priv )?enum (\w+)")
     for file in files {
+        for m in choice.find_all(file.code) { types.enums.insert(m.group(file.code, 1).to_owned()) }
         for m in start.find_all(file.code) {
             let fields: Vec<Field> = []
-            for part in parts(file.code[m.end..end_of_block(file.code, m.end)]) {
+            let inside = file.code[m.end..end_of_block(file.code, m.end)].clone()
+            for part in parts(inside) {
                 let f = field.find(part) ?? continue
                 let kind = std.text.trim_view(f.group(part, 2)).to_owned()
-                fields.push(Field { name: f.group(part, 1).to_owned(), kind })
+                let line = tools.regex.line_number(file.code, m.end + (inside.find(part) ?? 0))
+                let is_explained = is_explained(file.source, line)
+                fields.push(Field { name: f.group(part, 1).to_owned(), kind, is_explained })
             }
             let line = tools.regex.line_number(file.code, m.group_start(1))
             types.add(Type {
@@ -34,13 +54,15 @@ fn Types.read(files: Vec<File>) -> Types {
                 folder: folder_of(file.path)
                 line
                 fields
-                is_explained: is_explained(file.source, line)
-                // What a table or an answer looks like is settled by others.
-                is_record: m.group(file.code, 0).contains("sql.Row") || m.group(file.code, 0).contains("Json")
+                role: role_of(m.group(file.code, 0), is_explained(file.source, line))
             })
         }
     }
     types
+}
+priv fn role_of(head: str, is_explained: bool) -> Role {
+    if is_explained { return .Explained }
+    if head.contains("sql.Row") || head.contains("Json") { .Record } else { .State }
 }
 priv fn Types.add(mut types: Types, move t: Type) {
     let at = types.all.len()
