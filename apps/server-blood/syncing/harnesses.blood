@@ -2,18 +2,27 @@ namespace server.syncing
 
 @derive(Copy, Eq) priv enum Move { Install, Uninstall, SignIn, Stay }
 
+/// An agent as it is on this machine.
+// Independent: a person switches an agent on, installs it and signs in to it in any order, and while it is updated the
+// one that was there before still counts.
 priv struct Machine {
     id: str,
     name: str,
     symbol: str,
     is_enabled: bool,
-    is_installed: bool,
     is_signed_in: bool,
-    can_uninstall: bool,
-    phase: str,
-    failed_phase: str,
-    waits_to_install: bool,
+    program: Program,
+    work: Work,
 }
+
+@derive(Copy, Eq) priv enum Program {
+    /// With `waits`, a failed installation isn't tried again yet.
+    Missing { waits: bool },
+    Installed { can_uninstall: bool },
+}
+
+/// What is done with its program, or didn't work the last time.
+@derive(Copy, Eq) priv enum Work { Resting, Running, InstallFailed, UninstallFailed }
 
 priv const NO_INSTALLS: str = "Harness install unavailable on this machine"
 priv const NO_UNINSTALLS: str = "Uninstall unavailable on this machine"
@@ -70,19 +79,16 @@ priv fn machines_in(app: server.app.App) -> Vec<Machine> needs { server.app.AppH
     for harness in settled {
         let id = harness.said("id")
         let details = shown_for(shown, id)
-        let is_installed = harness.record("readiness").said("state") == "ready"
-        let lifecycle = details.record("lifecycle")
         machines.push(Machine {
             id,
             name: harness.said("name"),
             symbol: harness.said("symbolName"),
             is_enabled: harness.is_on("enabled"),
-            is_installed,
             is_signed_in: !app.settings.has_sign_ins || is_signed_in(details),
-            can_uninstall: is_installed && app.settings.has_installs && server.installs.can_uninstall(app, harness),
-            phase: lifecycle.said("phase"),
-            failed_phase: lifecycle.said("failedPhase"),
-            waits_to_install: !is_installed && server.installs.waits_to_install(app, harness.said("id")),
+            program: if harness.record("readiness").said("state") == "ready" {
+                .Installed { can_uninstall: app.settings.has_installs && server.installs.can_uninstall(app, harness) }
+            } else { .Missing { waits: server.installs.waits_to_install(app, harness.said("id")) } },
+            work: work_in(details.record("lifecycle")),
         })
     }
     machines
@@ -93,12 +99,20 @@ priv fn shown_for(shown: Vec<server.values.Value>, id: str) -> server.values.Val
     server.values.object()
 }
 
+priv fn work_in(lifecycle: server.values.Value) -> Work {
+    match lifecycle.said("phase") {
+        "installing" | "updating" | "uninstalling" => return .Running,
+        _ => {},
+    }
+    match lifecycle.said("failedPhase") { "installing" => .InstallFailed, "uninstalling" => .UninstallFailed, _ => .Resting }
+}
+
 priv fn is_signed_in(harness: server.values.Value) -> bool {
     let state = harness.record("auth").said("state")
     state == "authenticated" || state == "notRequired"
 }
 
-priv fn is_worth_sharing(machine: Machine) -> bool { machine.is_installed && machine.is_enabled && machine.is_signed_in }
+priv fn is_worth_sharing(machine: Machine) -> bool { machine.program is .Installed { .. } && machine.is_enabled && machine.is_signed_in }
 
 priv fn shared_machine(machine: Machine) -> server.values.Value {
     server.values.object()
@@ -119,20 +133,24 @@ priv fn wanted_in(entry: server.values.Value) -> Option<server.values.Value> {
     .Some(server.harnesses.wanted_state(server.harnesses.preference_in(entry.record("value"))?))
 }
 
+/// Whether what failed isn't wanted any more, or is done.
 priv fn has_outdated_failure(machine: Machine, wanted: server.values.Value) -> bool {
-    match machine.failed_phase {
-        "installing" => !wanted.is_on("installed") || machine.is_installed,
-        "uninstalling" => wanted.is_on("installed") || !machine.is_installed,
-        _ => false,
+    match machine.work {
+        .InstallFailed => !wanted.is_on("installed") || machine.program is .Installed { .. },
+        .UninstallFailed => wanted.is_on("installed") || machine.program is .Missing { .. },
+        .Resting | .Running => false,
     }
 }
 
 priv fn move_for(machine: Machine, wanted: server.values.Value) -> Move {
-    if machine.phase == "installing" || machine.phase == "updating" || machine.phase == "uninstalling" { return .Stay }
-    let is_wanted = wanted.is_on("installed")
-    if is_wanted && !machine.is_installed { return if machine.waits_to_install { .Stay } else { .Install } }
-    if !is_wanted && machine.is_installed { return if machine.can_uninstall && machine.failed_phase != "uninstalling" { .Uninstall } else { .Stay } }
-    if wanted.is_on("enabled") && machine.is_installed && !machine.is_signed_in { .SignIn } else { .Stay }
+    if machine.work == .Running { return .Stay }
+    match machine.program {
+        .Missing { waits } => if wanted.is_on("installed") && !waits { .Install } else { .Stay },
+        .Installed { can_uninstall } => {
+            if !wanted.is_on("installed") { return if can_uninstall && machine.work != .UninstallFailed { .Uninstall } else { .Stay } }
+            if wanted.is_on("enabled") && !machine.is_signed_in { .SignIn } else { .Stay }
+        },
+    }
 }
 
 priv fn enable(app: server.app.App, id: str, is_enabled: bool) needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => server.accounts.set_harness_enabled(mut store.db, id, is_enabled)? })? }
@@ -148,3 +166,24 @@ priv fn uninstall_problem(app: server.app.App, id: str) -> Option<str> needs { s
 }
 
 priv fn blockage(id: str, reason: str) -> server.values.Value { server.values.object().with_text("id", id).with_text("reason", reason) }
+
+priv fn wish(is_installed: bool) -> server.values.Value { server.values.object().with_flag("enabled", true).with_flag("installed", is_installed) }
+
+test "an agent is installed, removed or signed in to as the machines agreed, and a failure waits" {
+    let machine = Machine { id: "a", name: "A", symbol: "", is_enabled: true, is_signed_in: false, program: .Missing { waits: false }, work: .Resting }
+    assert move_for(machine, wish(true)) == .Install
+    assert move_for(machine, wish(false)) == .Stay
+    machine.program = .Missing { waits: true }
+    machine.work = .InstallFailed
+    assert move_for(machine, wish(true)) == .Stay
+    assert !has_outdated_failure(machine, wish(true)) && has_outdated_failure(machine, wish(false))
+    machine.program = .Installed { can_uninstall: true }
+    machine.work = .Resting
+    assert move_for(machine, wish(true)) == .SignIn
+    assert move_for(machine, wish(false)) == .Uninstall
+    machine.work = .UninstallFailed
+    assert move_for(machine, wish(false)) == .Stay
+    assert has_outdated_failure(machine, wish(true)) && !has_outdated_failure(machine, wish(false))
+    machine.work = .Running
+    assert move_for(machine, wish(false)) == .Stay
+}
