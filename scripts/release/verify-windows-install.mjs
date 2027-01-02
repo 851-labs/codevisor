@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { copyFile, mkdtemp, rm } from "node:fs/promises"
+import { copyFile, mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { serveDevEphemeralArtifacts } from "../../packages/devtools/src/dev-ephemeral.ts"
+import { clearAway } from "./clear-away.mjs"
 
 const testInstall = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -88,5 +89,5 @@ try {
     server.close()
   }
 } finally {
-  await rm(directory, { recursive: true, force: true, maxRetries: 5 })
+  clearAway(directory)
 }
