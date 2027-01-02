@@ -71,15 +71,17 @@ static inline bool ui_fc_find_family(
     return ui_fc_find_styled(name, weight, FC_SLANT_ROMAN, exact, path, cap, index_out);
 }
 
-// The face nearest to the family `name` that has `letter`, with colored letters when `colored`.
+// The face nearest to the family `name` that has `letter`, with colored letters when `colored`, and a bold one when
+// `bold` and there is one.
 static inline bool ui_fc_find_letter(
-    const char *name, uint32_t letter, bool colored, char *path, size_t cap, int *index_out
+    const char *name, uint32_t letter, bool colored, bool bold, char *path, size_t cap, int *index_out
 ) {
     FcCharSet *set = FcCharSetCreate();
     FcPattern *pat = FcPatternBuild(NULL, FC_FAMILY, FcTypeString, (const FcChar8 *)name, (char *)NULL);
     bool ok = false;
     if (set && pat && FcCharSetAddChar(set, letter) && FcPatternAddCharSet(pat, FC_CHARSET, set)) {
         FcPatternAddBool(pat, FC_COLOR, colored ? FcTrue : FcFalse);
+        if (bold) FcPatternAddInteger(pat, FC_WEIGHT, FC_WEIGHT_BOLD);
         FcConfigSubstitute(NULL, pat, FcMatchPattern);
         FcDefaultSubstitute(pat);
         FcResult res = FcResultNoMatch;

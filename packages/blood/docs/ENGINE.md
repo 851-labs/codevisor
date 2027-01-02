@@ -112,7 +112,7 @@ Blood, in `packages/blood/ui`:
 | `text/commands.blood` | the text commands that a person can put on a key: select a word, a line or a paragraph, change the case |
 | `text/key_style.blood` | whose habits the keys follow: a Mac’s, Linux’ or Windows’ |
 | `text/flow.blood` | wrapped text for editors: every line's start and every letter's place |
-| `text/rich.blood` | paragraphs that mix fonts |
+| `text/rich.blood`, `rich_order.blood` | paragraphs that mix fonts, and the order of their lines with Hebrew or Arabic in them |
 | `window/probe.blood` | times every frame, for the HUD, benches and replays |
 | `window/runner.blood` | the loop over all windows of the app |
 

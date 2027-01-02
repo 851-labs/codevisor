@@ -50,6 +50,10 @@ fn layout_bubble<Msg>(
         let longest: f32 = 0.0
         for line in t.text.lines { longest = std.num.max(longest, line.w) }
         width = std.num.min(room, std.f32.ceil(t.x - inset + longest) + 1.0)
+        // What starts at the right starts at the right of the bubble.
+        if t.text.lines.any({ line => line.way is .Left }) {
+            shown.text_layout.texts[0].w = std.num.max(1.0, width - (t.x - inset))
+        }
     }
     let h = std.num.max(PORTRAIT, std.f32.ceil(end - top) + BUBBLE_BOTTOM_PADDING + bubble_extra_padding(1))
     shown.bubble = ui.Rect.new(leading, top, width + BUBBLE_SIDE_PADDING * 2.0, h)

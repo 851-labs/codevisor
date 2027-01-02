@@ -585,6 +585,17 @@ test "the host's own positions replace the guess" {
     assert near(f.x_on(1u64, 5u64), 10.0)
 }
 
+test "a wrapped line whose first word goes the other way still starts at the side of its paragraph" {
+    let f = hosted("אבג READ דה", 75.0)
+    assert f.lines.len() == 2 && f.lines[1].start == 7
+    assert f.lines[0].lead is .Own
+    assert f.lines[1].lead is .Leftward
+    // The mark that says so has no place in the text.
+    assert f.lines[1].count == 8
+    let g = hosted("read אבג דה", 65.0)
+    assert g.lines.len() == 2 && g.lines[1].lead is .Rightward && g.lines[1].x == 0.0
+}
+
 test "right-to-left lines hang from the right, and wrap line by line" {
     let f = hosted("אבג דה", 45.0)
     assert f.lines.len() == 2
