@@ -66,7 +66,7 @@ int main(void) {
         blood_ui_close(second);
         const float grip[] = { 100.0f, 50.0f, 30.0f, 20.0f };
         CHECK(blood_ui_set_grips(first, grip, 4u) && !blood_ui_set_grips(first, grip, 3u));
-        NSView *view = (NSView *)window_of(first).firstResponder;
+        NSView *view = window_of(first).contentView.subviews.firstObject;
         for (int inside = 0; inside < 2; inside++) {
             NSPoint at = [view convertPoint:NSMakePoint(inside ? 110 : 90, 60) toView:nil];
             NSEvent *press = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:at modifierFlags:0 timestamp:0
