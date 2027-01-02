@@ -135,7 +135,7 @@ test "reopening a failed checkout waits for a decision and editing recovers both
             project_id: "fruit", harness_id: "sample", id: .Some("chat"), workspace_id: .Some("space")
         }
         mode: .None, checkout: .Some("tree"), text: "First", attachments: []
-        checkout_error: .Some("Choose a different branch.")
+        failure: .Some("Choose a different branch.")
     })
     let c = ui.Cmds.new<Msg>()
     let known = client.samples.snapshot()

@@ -63,7 +63,7 @@ pub enum Msg {
     Desktop(client.desktop.Msg)
     AddProject(client.add_project.Msg)
     Import(client.add_project.ImportMsg)
-    Draft(client.new_chat.Msg)
+    Draft(client.new_chat.Msg), Starting(client.workspaces.WorkspaceId, client.new_chat.Msg)
     Bots(client.bots.Msg)
     Voice(client.voice.line.Msg)
     MoveCall(ui.DragEvent, ui.Rect, ui.Size)
@@ -187,11 +187,12 @@ pub fn State.title(s: State) -> str {
     if s.simulator is .Some(_) { return "Simulator" }
     if s.desktop is .Some(_) { return "Desktop" }
     if s.page_index() is .Some(i) { return s.pages[i].title().to_owned() }
+    if s.start_in_front() is .Some(i) { return s.chosen.records.starts[i].row.title.clone() }
     if s.shows_feed() { "Feed" } else { "Codevisor" }
 }
 /// Shows a workspace, with the tabs as they were left.
 pub fn State.open(mut s: State, id: client.workspaces.WorkspaceId, now: u64) {
-    let _ = s.ensure_page(id) ?? return
+    if s.chosen.records.start(id).is_none() { let _ = s.ensure_page(id) ?? return }
     s.side = .Code
     s.show(.Workspace(id.clone()), now)
 }
@@ -205,6 +206,7 @@ pub fn State.workspace_page(s: State, w: client.workspaces.Workspace) -> client.
 /// Sidebar actions can edit a tab without navigating away from the visible workspace.
 priv fn State.ensure_page(mut s: State, id: client.workspaces.WorkspaceId) -> Option<u64> {
     let workspace = s.known.workspace(id) ?? return .None
+    if workspace.is_starting { return .None }
     if s.pages.find_index({ page => page.id() == id }) is .Some(i) { return .Some(i) }
     let page = s.workspace_page(workspace)
     s.pages.push(move page)
@@ -216,7 +218,7 @@ fn State.show(mut s: State, move what: client.sidebar.Selection, now: u64) {
     if s.shown != what { s.inspector.change_workspace() }
     s.shown = move what
     s.show_children()
-    s.panes.show_page(s.shown is .Workspace(_))
+    s.panes.show_page(s.shown is .Workspace(id) && s.chosen.records.start(id).is_none())
     s.sidebar.select(s.known, s.shown, now)
 }
 priv fn State.edit_tab(
@@ -314,10 +316,15 @@ pub fn State.restore_projects(mut s: State, move record: client.projects.Checkpo
         s.chosen.rentals.release(move box)
     }
     if move record.returns is .Some(all) { for box in move all { s.chosen.rentals.release(move box) } }
+    if move record.withdrawn is .Some(all) { s.chosen.records.withdrawn = move all }
+    let starting = (move record.starting) ?? []
     if move record.first is .Some(first) {
-        s.draft.restore_first(move first)
-        if s.draft.has_first() && s.shell.requested.is_none() { s.show(.NewChat, 0) }
+        if first.rental is .Some(_) {
+            s.draft.restore_first(move first)
+            if s.draft.has_first() && s.shell.requested.is_none() { s.show(.NewChat, 0) }
+        } else { starting.push(move first) }
     }
+    s.restore_starts(move starting)
 }
 pub fn State.advance_movie(mut s: State, mut output: playback.Output, mut sh: ui.Window, mut w: ui.Scene<Msg>)
     -> bool needs { playback.Native, ui.WindowHost, ui.MacUnsafeHost, ui.MacPanelHost } {

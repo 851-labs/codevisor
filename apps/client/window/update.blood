@@ -30,6 +30,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     s.settle_cards(mut cmds)
     s.draft.workspace_draft(s.known, mut s.history.kept.unsent)
     s.follow_bot(cmds.now())
+    for one in mut s.chosen.records.starts { one.page.keep_follow_up(mut s.history.kept.unsent) }
     if s.page_index() is .Some(i) {
         s.pages[i].chat_drafts(mut s.history.kept.unsent, s.chosen.preferences)
         let page = s.pages[i]
@@ -160,16 +161,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             let out = s.on_draft(move m, mut cmds)
             if s.side is .Code && s.shown is .NewChat {
                 match move out {
-                    .Some(.Open(space, chat, choice)) => {
-                        s.panes.reveal_page(now)
-                        s.open(space, now)
-                        if s.page_index() is .Some(i) {
-                            let next = client.contents.Msg.Chat(.FromDraft(move choice))
-                            if move s.pages[i].chat_message(chat, move next) is .Some(m) {
-                                s.handle(.Page(move space, move m), mut cmds)
-                            }
-                        }
-                    }
+                    .Some(.Open(space, chat, choice)) => s.open_sent(space, chat, move choice, mut cmds)
                     .Some(.Preview(g)) => s.preview_files(g.machine.text, g.files, g.index, g.focus, mut cmds)
                     .Some(.AddProject) => s.run(.NewProject, mut cmds)
                     .Some(.ManageProjects(group)) => s.manage_projects(move group, mut cmds)
@@ -190,6 +182,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 }
             }
         }
+        .Starting(id, m) => s.on_start(id, move m, mut cmds)
         .FileOffer(m) => s.offer_event(move m, mut cmds)
         .Preview(.Saved(e)) if s.commands.offer is .Writing(id, _) && id == e.id => {
             s.offer_event(.Finished(move e), mut cmds)
@@ -219,6 +212,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.sidebar.on(move m, s.known, s.shown, mut c, visible)
             }
             s.review_archive(now)
+            for change in move s.sidebar.take_forgotten() { s.withdraw(change) }
             if revision != s.sidebar.revision { s.project_navigation(now) }
             if out is .Some(.Disclosures) { s.remember_groups(); return }
             let old = s.destination()

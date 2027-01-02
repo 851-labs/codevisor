@@ -31,6 +31,8 @@ pub fn Request.subject(r: Request) -> str {
     }
     path[..end].clone()
 }
+/// Whether the path names a whole list, such as `/v1/sessions`, and not one thing of it.
+pub fn Request.is_for_list(r: Request) -> bool { r.subject().split("/").len() == 3 }
 /// `text` as one part of a path or a query.
 pub fn segment(text: str) -> str {
     let out = ""

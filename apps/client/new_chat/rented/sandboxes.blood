@@ -235,7 +235,7 @@ fn destination(known: client.workspaces.Snapshot, space: client.workspaces.Works
     chat: client.workspaces.ChatId) -> Option<client.workspaces.WorkspaceId> {
     let matches: Vec<client.workspaces.WorkspaceId> = []
     for w in known.workspaces {
-        if !w.tabs.any({ t => t.content is .Chat { id, .. } && id == chat }) { continue }
+        if w.is_starting || !w.tabs.any({ t => t.content is .Chat { id, .. } && id == chat }) { continue }
         let .Some(m) = known.machine(w.machine) else { continue }
         if !(m.reach is .Online(_)) { continue }
         if w.id == space { return .Some(space.clone()) }

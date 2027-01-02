@@ -7,6 +7,9 @@ enum ProjectDisk { Saved(u64), Changed(u64), Writing(u64), Failed(u64) }
 struct Records {
     disk: ProjectDisk = .Saved(0)
     sending: Vec<Delivery> = []
+    /// The last one first.
+    starts: Vec<Start> = []
+    withdrawn: Vec<client.projects.Withdrawn> = []
 }
 
 fn ProjectDisk.changed(mut d: ProjectDisk) {
@@ -27,6 +30,7 @@ pub fn State.record_projects(mut s: State) needs { client.projects.ProjectStore 
         target: s.last_target(), recent: .Some(s.draft.history()), copies: s.project_copies()
         sending: .Some([d.message().to_owned() for d in s.chosen.records.sending])
         favorites: .Some(s.draft.favorites()), first: s.draft.first_message()
+        starting: .Some(s.starting_messages()), withdrawn: .Some(s.chosen.records.withdrawn.clone())
         add_machine: s.adding.last_machine.clone(), returns: .Some(s.chosen.rentals.unreturned())
         prepared: s.draft.prepared()
     }
@@ -63,9 +67,6 @@ fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<M
     if m is .Sent(space, chat) && s.known.workspace(space) is .Some(w) {
         s.draft.save_reply(w.machine, chat, mut s.history.kept.unsent)
     }
-    if m is .Sent(_, _) && move s.draft.first_message() is .Some(saved) && saved.rental is .None {
-        s.chosen.records.sending.push(.Following(move saved))
-    }
     let picker = m is .Machine(_) | .Project(_) | .Location(_) | .Folder
     let previous: Option<client.projects.LastTarget> = if picker { s.last_target() } else { .None }
     let worktree = s.draft.using_worktree()
@@ -87,6 +88,7 @@ fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<M
     }
     if s.sidebar.pending_setup(s.draft.pending_row()) { s.sidebar.show(s.known, s.shown, cmds.now()) }
     if plan || pending != s.draft.delivery() { s.chosen.records.disk.changed() }
+    if plan { s.let_start(cmds.now()) }
     if starting { s.draft.use_defaults(s.history.kept.choices.current, switching) }
     if picked { s.draft.store_choice(mut s.history.kept.choices.current) }
     if picker && (previous != s.last_target() || worktree != s.draft.using_worktree()) {

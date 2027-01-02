@@ -72,6 +72,11 @@ priv fn add_reading(w: client.workspaces.Workspace, at: u64, mut menu: ui.Menu<M
 priv fn State.add_workspace_items(
     s: State, w: client.workspaces.Workspace, selection: Selection, mut menu: ui.Menu<Msg>
 ) {
+    if w.is_starting {
+        client.filing.add_item(mut menu, "Archive", .Archive, .Edit(edit(w, .Archive)))
+        if selection == .Workspace(w.id.clone()) { show_keys(mut menu, s.menu_keys.archive) }
+        return
+    }
     // A chat that an agent started on the side belongs to the row over it.
     let is_quiet = s.family.quiet.contains(w.id)
     if !is_quiet && speaker(w) is .Some(at) { add_reading(w, at, mut menu) }

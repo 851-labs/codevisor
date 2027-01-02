@@ -27,8 +27,7 @@ pub fn State.first_message(s: State) -> Option<client.projects.FirstMessage> {
     let saved = s.first?.intent.clone()
     // The machine can be there already, so what it costs must not be forgotten.
     if saved.rental is .Some(_) { return .Some(move saved) }
-    if s.progress is .Failed(_, .Worktree(_, _), why) { saved.checkout_error = .Some(why.clone()) }
-    else if s.progress is .Failed(_, _, _) { return .None }
+    saved.failure = s.failure()
     .Some(move saved)
 }
 /// Where the message stays when its chat opens.
@@ -54,11 +53,11 @@ fn State.resume_first(mut s: State, move saved: client.projects.FirstMessage) {
             body: saved.body.clone(), mode: saved.mode.clone()
         }) }
     let prompt = Prompt { text: saved.text.clone(), attachments: saved.attachments.clone() }
-    if move saved.checkout_error is .Some(why) {
+    if move saved.failure is .Some(why) {
         s.progress = .Failed(move prompt, move step, move why)
         s.disclosure = .Open
     } else { s.progress = .Next(move prompt, move step) }
-    saved.checkout_error = .None
+    saved.failure = .None
     if move std.mem.replace(mut s.first, .None) is .Some(next) {
         next.intent = move saved
         s.first = .Some(move next)

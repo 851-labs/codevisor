@@ -115,7 +115,19 @@ pub fn queue_change(mut all: Vec<client.workspaces.WorkspaceChange>, change: cli
     all.push(change.clone())
 }
 
+/// The chats that were archived before their machines had them.
+pub fn State.take_forgotten(mut s: State) -> Vec<client.workspaces.WorkspaceChange> { std.mem.take(mut s.forgotten) }
+/// One of them is there after all.
+pub fn State.archive_late(
+    mut s: State, known: client.workspaces.Snapshot, move change: client.workspaces.WorkspaceChange
+) { s.begin(known, move change) }
+
 fn State.begin(mut s: State, known: client.workspaces.Snapshot, move change: client.workspaces.WorkspaceChange) {
+    if known.workspace(change.workspace) is .Some(w) && w.is_starting {
+        // There is nothing to change on a machine that doesn't have it yet.
+        if change.edit is .Archive { s.forgotten.push(move change); s.revision += 1 }
+        return
+    }
     if known.machine(change.machine).is_none() || s.reads_already(change) { return }
     s.saving.retain { one =>
         let old = one.change()

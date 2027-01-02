@@ -1,0 +1,92 @@
+/// Chats that their machines don't have yet.
+namespace client.window
+
+/// Sends it from New Chat. Its machine doesn't answer.
+priv fn send_from_new_chat(mut d: kit.testing.TestWindow<Page, Msg>, text: str) {
+    press(mut d, .NewChat)
+    assert d.focused_name().starts_with("Message")
+    d.type_text(text)
+    assert d.page.state.draft.written() == text
+    d.key(.Enter)
+    provide { client.samples.Everything } {
+        for _ in 0..24 {
+            for m in move d.page.state.take_news() { if !(m is .Starting(_, _)) { d.send_msg(m) } }
+        }
+    }
+}
+
+test "a chat has its row as soon as it is sent, and New Chat is free for the next one" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    send_from_new_chat(mut d, "Check emoji search")
+    assert d.page.state.chosen.records.starts.len() == 1
+    assert d.page.state.title() == "Check emoji search" && d.shows("Check emoji search, working")
+    assert d.shows("Starting chat…") && d.focused_name().starts_with("Message")
+    press(mut d, .NewChat)
+    assert d.shows("What should we build?")
+    d.type_text("Keep this one")
+    d.click("Check emoji search, working")
+    assert d.page.state.title() == "Check emoji search" && d.shows("Starting chat…")
+    press(mut d, .NewChat)
+    assert d.page.state.draft.written() == "Keep this one"
+    let saved = d.page.state.starting_messages()
+    assert saved.len() == 1 && saved[0].text == "Check emoji search"
+    let after = State.new(client.samples.snapshot(), .Some(client.samples.READ_UNTIL_MS))
+    after.restore_starts(move saved)
+    assert after.known.workspaces.any({ w => w.is_starting && w.title == "Check emoji search" })
+}
+
+test "a refused chat waits for a decision, also after a restart" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    send_from_new_chat(mut d, "Check emoji search")
+    let saved = d.page.state.starting_messages()
+    saved[0].failure = .Some("The disk is full")
+    let after = State.new(client.samples.snapshot(), .Some(client.samples.READ_UNTIL_MS))
+    after.restore_starts(move saved)
+    let row = after.known.workspaces.find({ w => w.is_starting }) ?? return assert false
+    assert row.tabs[0].content is .Chat { attention: .Failed { reason }, .. } && reason == "The disk is full"
+    let again = after.starting_messages()
+    assert again.len() == 1 && again[0].failure == .Some("The disk is full")
+    assert row.project_id == again[0].body.project_id
+    provide { client.samples.Everything } {
+        assert !after.take_news().any({ m => m is .Starting(_, .Asked(_, _)) })
+    }
+}
+
+test "a chat that was archived before its machine had it stays away, also when it turns up there later" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    send_from_new_chat(mut d, "Check emoji search")
+    // Until the machine was asked for it.
+    provide { client.samples.Everything } {
+        for _ in 0..24 {
+            if d.page.state.chosen.records.starts[0].page.may_exist() { break }
+            for m in move d.page.state.take_news() { d.send_msg(m) }
+        }
+    }
+    let at = d.page.state.known.workspaces.find_index({ w => w.is_starting }) ?? return assert false
+    let w = d.page.state.known.workspaces[at].clone()
+    press(mut d, .ArchiveWorkspace)
+    assert d.page.state.chosen.records.starts.is_empty() && !d.shows("Check emoji search, working")
+    assert d.page.state.title() != "Check emoji search"
+    w.is_starting = false
+    let all = [one.clone() for one in client.samples.snapshot().workspaces if one.machine == w.machine]
+    let (machine, id) = (w.machine.clone(), w.id.clone())
+    all.push(move w)
+    d.send_msg(.Machines([.Workspaces { machine, workspaces: move all, archived: [] }]))
+    assert d.page.state.known.workspace(id).is_none() && d.page.state.chosen.records.withdrawn.is_empty()
+    assert d.page.state.sidebar.pending().any({ c => c.workspace == id && c.edit is .Archive })
+}
+
+test "a sent chat comes back to New Chat to be edited, before what was written there since" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    send_from_new_chat(mut d, "Check emoji search")
+    let id = d.page.state.chosen.records.starts[0].row.id.clone()
+    press(mut d, .NewChat)
+    assert d.focused_name().starts_with("Message")
+    d.type_text("And the flags")
+    assert d.page.state.draft.written() == "And the flags"
+    d.click("Check emoji search, working")
+    d.send_msg(.Starting(move id, .Edit))
+    assert d.page.state.chosen.records.starts.is_empty() && d.page.state.shown is .NewChat
+    assert d.shows("What should we build?") && !d.shows("Check emoji search, working")
+    assert d.page.state.draft.written() == "Check emoji search\n\nAnd the flags"
+}

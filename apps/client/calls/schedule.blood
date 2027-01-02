@@ -6,8 +6,22 @@ priv const MAX_RUNNING: u64 = 8
 /// So many wait for a turn. A person doesn't get there. The next one fails at once, and says that there is too much.
 const MAX_WAITING: u64 = 1000
 
-/// What a call is about on its machine, and whether it changes that.
-@derive(Eq) struct Topic { subject: str, only_reads: bool }
+/// What a call does with its subject.
+@derive(Eq) enum Use {
+    Reads
+    /// Puts one more into a list, such as a new chat. Each has its own id, so a slow one holds up no other.
+    Adds
+    Changes
+}
+fn Use.of(request: api.Request) -> Use {
+    if request.method.only_reads() { return .Reads }
+    if request.method is .Post && request.is_for_list() { .Adds } else { .Changes }
+}
+/// Whether two uses of the same subject can run side by side.
+priv fn Use.goes_with(a: Use, b: Use) -> bool { a == b && a is .Reads | .Adds }
+
+/// What a call is about on its machine, and what it does with that.
+@derive(Eq) struct Topic { subject: str, purpose: Use }
 struct Schedule<Q: std.Storable + std.Portable> {
     waiting: Vec<Waiting<Q>> = []
     /// Those that count as running and that a task is about to take.
@@ -19,7 +33,7 @@ struct Schedule<Q: std.Storable + std.Portable> {
 /// A call with its request, which says what it is about.
 struct Waiting<Q: std.Storable + std.Portable> { call: Call<Q>, request: api.Request }
 fn Waiting.topic<Q: std.Storable + std.Portable>(w: Waiting<Q>) -> Topic {
-    Topic { subject: "${w.call.machine.text} ${w.request.subject()}", only_reads: w.request.method.only_reads() }
+    Topic { subject: "${w.call.machine.text} ${w.request.subject()}", purpose: Use.of(w.request) }
 }
 
 fn Schedule.add<Q: std.Storable + std.Portable>(mut s: Schedule<Q>, move one: Waiting<Q>) { s.waiting.push(move one) }
@@ -39,16 +53,17 @@ fn Schedule.start<Q: std.Storable + std.Portable>(mut s: Schedule<Q>) -> u64 {
 fn Schedule.take_started<Q: std.Storable + std.Portable>(mut s: Schedule<Q>) -> Option<Waiting<Q>> {
     s.started.try_remove(0)
 }
-/// A change of the same thing goes first if it runs or was asked for before.
+/// A change of the same thing goes first if it runs or was asked for before. It also waits for the reads of the thing
+/// that run, so that their answers are from before it.
 priv fn Schedule.can_start<Q: std.Storable + std.Portable>(s: Schedule<Q>, index: u64) -> bool {
-    let subject = s.waiting[index].topic().subject
-    if s.running.any({ r => !r.only_reads && r.subject == subject }) { return false }
+    let topic = s.waiting[index].topic()
+    if s.running.any({ r => r.subject == topic.subject && !r.purpose.goes_with(topic.purpose) }) { return false }
     for i in 0..index {
         let before = s.waiting[i].topic()
-        if !before.only_reads && before.subject == subject { return false }
+        if before.purpose is .Reads || before.subject != topic.subject { continue }
+        if !before.purpose.goes_with(topic.purpose) { return false }
     }
-    // A change also waits for the reads of the thing that run, so that their answers are from before it.
-    s.waiting[index].request.method.only_reads() || !s.running.any({ r => r.subject == subject })
+    true
 }
 fn Schedule.finish<Q: std.Storable + std.Portable>(mut s: Schedule<Q>, topic: Topic) {
     let at = s.running.find_index({ r => r == topic }) ?? return
@@ -85,6 +100,18 @@ test "what changes one thing goes in order, and the rest side by side" {
     assert start_all(mut s) == []
     s.finish(waiting(3, api.get_session("a")).topic())
     assert start_all(mut s) == [6]
+}
+test "a slow new chat holds up no other new chat, only the list" {
+    let s = Schedule<u64> {}
+    let first = api.Request.new(.Post, "/v1/sessions")
+    s.add(waiting(1, first.clone()))
+    s.add(waiting(2, api.Request.new(.Post, "/v1/sessions")))
+    s.add(waiting(3, api.Request.new(.Get, "/v1/sessions")))
+    assert start_all(mut s) == [1, 2]
+    s.finish(waiting(1, first.clone()).topic())
+    assert start_all(mut s) == []
+    s.finish(waiting(2, first.clone()).topic())
+    assert start_all(mut s) == [3]
 }
 test "no more than a few run at a time" {
     let s = Schedule<u64> {}

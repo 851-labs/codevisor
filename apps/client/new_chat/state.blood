@@ -290,5 +290,5 @@ fn State.availability(s: State, known: client.workspaces.Snapshot) -> client.com
 priv fn ready(known: client.workspaces.Snapshot, machine: client.workspaces.MachineId, session: client.projects.Start)
     -> bool {
     let .Some(w) = known.workspace(session.workspace) else { return false }
-    w.machine == machine && w.tabs.any({ t => t.content is .Chat { id, .. } && id == session.chat })
+    !w.is_starting && w.machine == machine && w.tabs.any({ t => t.content is .Chat { id, .. } && id == session.chat })
 }

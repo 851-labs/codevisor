@@ -118,6 +118,9 @@ fn State.take_copies(mut s: State, mut out: Vec<Msg>) needs { client.media.Libra
         else if s.inspector.expects_image(e.id) { out.push(.Inspector(s.inspector.image_event(move e))) }
         else if s.chosen.plugins.expects_icon(e.id) { out.push(.Learned(.Plugin(.Icon(move e)))) }
         else if s.draft.expects_picture(e.id) { out.push(.Draft(.Compose(.FileNews(.Picture(move e))))) }
+        else if s.chosen.records.starts.find_index({ one => one.page.expects_picture(e.id) }) is .Some(i) {
+            out.push(.Starting(s.start_id(i), .FollowUp(.FileNews(.Picture(move e)))))
+        }
         else if s.feed.expects_image(e.id) { out.push(.Feed(.Picture(move e))) }
         else { images.push(.Image(move e)) }
     }

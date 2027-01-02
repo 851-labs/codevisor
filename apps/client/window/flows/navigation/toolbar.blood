@@ -67,9 +67,11 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
         if s.shown is .Archived(id) && client.sidebar.archived(s.known, id) is .Some(workspace) {
             archive_title(workspace.title, x, w - right - kit.SPACE_L - x, p, mut v)
         }
-        if s.shown is .NewChat {
+        if s.shown is .NewChat || s.start_in_front().is_some() {
+            let title = if s.start_in_front() is .Some(i) { s.chosen.records.starts[i].row.title.clone() }
+                else { s.draft.pending_title() }
             kit.toolbar_title(
-                mut v, "title", s.draft.pending_title(), x, w - right - kit.SPACE_L - x, p, .None, .StillPage
+                mut v, "title", title, x, w - right - kit.SPACE_L - x, p, .None, .StillPage
             )
         }
         return
