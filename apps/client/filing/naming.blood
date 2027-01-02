@@ -1,0 +1,53 @@
+/// The small sheet that asks for a name: of a new section, of one that is there, or of a row.
+namespace client.filing
+
+pub enum Prompt { Closed, Name { target: Target, draft: str, sheet: kit.DialogState } }
+pub enum Target {
+    /// With the row that moves into it.
+    Create(Option<str>)
+    Rename(str, str)
+    /// A workspace, whose machine has its name.
+    Workspace(str)
+}
+fn Prompt.open(target: Target, draft: str) -> Prompt {
+    let sheet = kit.DialogState.new()
+    sheet.open()
+    .Name { target: target.clone(), draft: draft.clone(), sheet }
+}
+pub fn Groups.name_workspace(mut g: Groups, id: str, name: str) { g.prompt = Prompt.open(.Workspace(id.clone()), name) }
+
+/// Returns a workspace with its new name. A section has its name from then on, and an empty name changes nothing.
+pub fn Groups.on_prompt<Msg>(mut g: Groups, m: kit.DialogMsg, mut cmds: ui.Cmds<Msg>) -> Option<(str, str)> {
+    let .Name { target, draft, sheet } = g.prompt else { return .None }
+    let (now, name, what) = (sheet, std.text.trim(draft), target.clone())
+    let answer = now.on(m, mut cmds)
+    if answer.is_none() {
+        g.prompt = .Name { target: move what, draft: draft.clone(), sheet: now }
+        return .None
+    }
+    if answer is .Some(.Confirm) && !name.is_empty() {
+        if what is .Workspace(id) {
+            g.prompt = .Closed
+            return .Some((id.clone(), name))
+        }
+        g.on(.Confirm)
+    }
+    g.prompt = .Closed
+    .None
+}
+pub fn Groups.draw_prompt<Msg: std.Clone>(
+    g: Groups, p: kit.Palette, mut v: ui.View<Msg>, send: kit.DialogMsg -> Msg, write: (move str) -> Msg
+) {
+    let .Name { target, draft, sheet } = g.prompt else { return }
+    let (title, confirm) = match target {
+        .Create(_) => ("New Section", "Create"), .Rename(_, _) => ("Rename Section", "Rename")
+        .Workspace(_) => ("Rename Workspace", "Rename")
+    }
+    let look = kit.Dialog {
+        title, confirm_title: confirm, w: 300.0, focus: ["name", "field"]
+        can_confirm: target is .Workspace(_) || g.editable()
+    }
+    kit.dialog(mut v, "name", sheet, look, p, { (m: kit.DialogMsg) -> Msg => send(m) }) { mut v, w =>
+        kit.text_field(mut v, "name", "Name", draft, kit.TextField { w, prompt: "Name" }, p, write)
+    }
+}

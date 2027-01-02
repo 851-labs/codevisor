@@ -47,12 +47,6 @@ fn State.return_keyboard(mut s: State, id: WindowId, mut cmds: ui.Cmds<Msg>) {
     let last = s.commands.keyboard
     s.go_to(last, mut cmds)
 }
-/// Where the keyboard goes when the sidebar is done with a name that a command asked for. A rename that begins in the
-/// sidebar stays there.
-fn State.after_name(mut s: State, m: client.sidebar.Msg) -> Option<Region> {
-    if m is .RenameRow(_) { s.commands.named_from = .None }
-    if m.ends_name() { std.mem.replace(mut s.commands.named_from, .None) } else { .None }
-}
 fn State.step_region(mut s: State, back: bool, mut cmds: ui.Cmds<Msg>) {
     let all = [r for r in Region.values() if s.has(r)]
     let at = all.find_index({ r => r == s.commands.keyboard }) ?? 0

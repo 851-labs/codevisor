@@ -1,0 +1,97 @@
+/// The menus of the list of workspaces, as a right click opens them.
+namespace client.window
+
+/// What the menu of the row shows: an item that is checked has ✓ before its title, one that can't be used is in
+/// parentheses, and the keys follow.
+priv fn menu_of(mut d: kit.testing.TestWindow<Page, Msg>, name: str) -> Vec<str>
+    fails { ui.MenuDecodeError } {
+    let r = d.rect_of(name)
+    d.right_click_at(r.x + r.w / 2.0, r.y + r.h / 2.0)
+    let out: Vec<str> = []
+    for errand in std.mem.take(mut d.scene.menus.errands) {
+        let .Popup { wire, .. } = errand else { continue }
+        for node in ui.decode_menu(wire.view_of())? {
+            out.push(match node {
+                .Item { label, enabled, checked, chord, .. } => {
+                    let words = if enabled { label.clone() } else { "($label)" }
+                    if chord.is_some() { words = "$words, keys" }
+                    if checked { "✓ $words" } else { words }
+                }
+                .Line => "—", .SubmenuStart { label, .. } => "$label ▸", .SubmenuEnd => "◂"
+                .Header { label } => label.clone(), .Standard { .. } => "standard"
+            })
+        }
+    }
+    // Closed again without a choice.
+    d.send_host_event(ui.engine.HostEvent {
+        kind: ui.engine.EV_MENU, mods: ui.engine.ANSWER_POPUP, a: 0, b: d.scene.menus.popup_token.to_i32(), t_ns: 0
+    })
+    out
+}
+
+/// The list as it comes from the machines, where the chat with the dot is unread.
+priv fn open_list() -> kit.testing.TestWindow<Page, Msg> needs { News } {
+    let known = client.samples.snapshot()
+    for w in mut known.workspaces { if w.id.text == client.samples.WITH_TABS { w.tabs[0].is_unread = true } }
+    let d = open_window(1280.0, known)
+    deliver_bots(mut d)
+    move d
+}
+
+test "a workspace has its own menu, and the list has that of the list" {
+    provide { client.samples.Everything } {
+        let d = open_list()
+        assert menu_of(mut d, "Redesign the pricing page")? == [
+            "Mark as Unread", "—", "Pin", "Rename", "—"
+            "Move to Section ▸", "✓ No Section", "—", "New Section…", "◂", "—", "Archive"
+        ]
+        // A fork is filed with the one that it comes from.
+        assert menu_of(mut d, "Chart token spend per model")? == [
+            "Mark as Unread", "—", "Pin", "Rename", "—", "Archive"
+        ]
+        assert menu_of(mut d, "Add skin tones to the picker, unread")?[0] == "Mark as Read"
+        assert menu_of(mut d, "Terminal, nested tab")? == ["Close Tab, keys"]
+        assert menu_of(mut d, "New Chat")? == [
+            "New Section…", "—", "Grouping ▸", "✓ None", "Project", "Machine", "◂"
+            "Properties ▸", "✓ PR", "✓ Machine", "—", "✓ Status", "✓ Project", "Branch", "✓ Handle", "◂"
+        ]
+        open_workspace(mut d, "Redesign the pricing page")
+        let own = menu_of(mut d, "Redesign the pricing page")?
+        assert own[own.len() - 1] == "Archive, keys"
+    }
+}
+
+test "a chat is marked as read from its row, and as unread again" {
+    provide { client.samples.Everything } {
+        let d = open_list()
+        let id = client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }
+        let w = d.page.state.known.workspace(id) ?? return assert false
+        let .Chat { id: chat, .. } = w.tabs[0].content else { return assert false }
+        d.send_msg(.Sidebar(.Edit(client.sidebar.edit(w, .MarkRead(chat.clone(), w.tabs[0].attention_sequence)))))
+        rest(mut d)
+        assert d.shows("Add skin tones to the picker") && !d.shows("Add skin tones to the picker, unread")
+        assert menu_of(mut d, "Add skin tones to the picker")?[0] == "Mark as Unread"
+    }
+}
+
+test "a group folds from its menu and starts a chat, and a section moves and goes" {
+    provide { client.samples.Everything } {
+        let d = open_list()
+        d.send_msg(.Sidebar(.Group(.Project)))
+        rest(mut d)
+        assert menu_of(mut d, "website")? == ["Collapse", "—", "New Chat"]
+        d.click("website")
+        rest(mut d)
+        assert menu_of(mut d, "website")?[0] == "Expand"
+        for name in ["Later", "Ideas"] {
+            d.send_msg(.Sidebar(.Arrange(.New(.None))))
+            rest(mut d)
+            d.type_text(name)
+            d.key(.Enter)
+            // First it is filed, then its machine has it.
+            for _ in 0..2 { deliver_bots(mut d) }
+        }
+        assert menu_of(mut d, "Later")? == ["Rename Section…", "(Move Up)", "Move Down", "—", "Delete Section"]
+        assert menu_of(mut d, "Ideas")? == ["Rename Section…", "Move Up", "(Move Down)", "—", "Delete Section"]
+    }
+}

@@ -83,9 +83,10 @@ test "control stays blocked through editor requests and group prompts" {
     s.editor = .Saving(core.RequestId.new(1), form)
     assert s.sheet_open()
     s.editor = .Closed
-    s.groups.prompt = .Name { target: .Create(.None), draft: "" }
+    s.groups.sync = .Ready
+    s.groups.on(.New(.None))
     assert s.sheet_open()
-    s.groups.prompt = .Closed
+    s.groups.on(.Cancel)
     assert !s.sheet_open()
 }
 

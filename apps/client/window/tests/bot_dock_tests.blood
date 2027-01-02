@@ -122,14 +122,14 @@ test "stepping through bots wraps past Feed and the closed archive" {
     }
 }
 
-test "a bot group takes the keyboard on open and Return moves the bot" {
+test "the name of a bot group takes the keyboard on open and Return moves the bot" {
     provide { client.samples.Everything } {
         let d = open_window(1280.0, client.samples.snapshot())
         press(mut d, .Bots)
         settle_bot_dock(mut d)
         d.send_msg(.Bots(.Arrange(.New(.Some("Pixel")))))
         rest(mut d)
-        assert d.focused_name().starts_with("Group name")
+        assert d.focused_name().starts_with("Name")
         d.type_text("Workshop")
         d.key(.Enter)
         settle_bot_dock(mut d)

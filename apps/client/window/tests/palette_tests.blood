@@ -67,18 +67,24 @@ test "the keys that open the palette close it, and the list is gone with it" {
 test "a workspace is pinned and renamed without the mouse" {
     let d = open_window(1280.0, client.samples.snapshot())
     open_workspace(mut d, "Chart token spend per model")
-    press(mut d, .ToggleSidebar)
     look_for(mut d, "rename")
     d.key(.Enter)
     rest(mut d)
-    // The sidebar comes back for it, and the whole name is selected.
-    assert d.page.state.shows_pane(.Sidebar)
+    assert d.shows("Rename Workspace") && !d.page.state.can_run(.NewChat)
+    // The whole name is selected.
     d.type_text("Spend per model")
     d.key(.Enter)
     rest(mut d)
+    assert d.shows("Spend per model") && !d.shows("Rename Workspace")
     // Then the keyboard is where it was before.
-    assert d.shows("Spend per model") && d.page.state.commands.keyboard == .Page
     assert d.focused_name().starts_with("Message")
+    look_for(mut d, "rename")
+    d.key(.Enter)
+    rest(mut d)
+    // Close in the menu bar closes the sheet and not the window.
+    d.send_msg(.Run(Command.Close.id()))
+    rest(mut d)
+    assert !d.shows("Rename Workspace") && d.page.state.windows.main is .Front(_) && d.shows("Spend per model")
 }
 test "a section of the inspector opens with the keyboard in it" {
     let d = open_window(1280.0, client.samples.snapshot())

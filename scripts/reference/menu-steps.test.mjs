@@ -20,3 +20,19 @@ test("a menu is open before asking the driver how to select its entry", () => {
     assert.deepEqual(calls[1], [action, "move 600 22"])
   }
 })
+
+test("an item in a submenu has one number, or the names on the way to it", () => {
+  const step = { menu: ["Grouping", "Machine"], index: 4 }
+  for (const [tree, actions] of [
+    ["menu, waits for `pick N`, or `pick 0` to close it", ["pick 4"]],
+    ['#1 list "Menu" (focused)', ["press Grouping", "press Machine"]]
+  ]) {
+    const calls = []
+    runSteps(
+      [step],
+      (...steps) => calls.push(steps),
+      () => tree
+    )
+    assert.deepEqual(calls, [actions])
+  }
+})

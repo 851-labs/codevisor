@@ -58,107 +58,6 @@ pub fn State.hear(mut s: State, update: client.workspaces.MachineUpdate, known: 
         s.groups.refresh()
     }
 }
-/// The menu of a row, or of the list where no row is.
-fn State.open_menu(s: State, key: Option<str>, known: client.workspaces.Snapshot, mut cmds: ui.Cmds<Msg>) {
-    let menu = ui.Menu.new<Msg>()
-    if key is .Some(row) && s.tab_under(row, true) is .Some(tab) {
-        if archived(known, tab.workspace) is .Some(w) && !s.busy(w.id) {
-            menu.item("Restore Workspace", .Edit(edit(w, .Restore)))
-            cmds.context_menu_at(s.list.menu_id(key), move menu)
-        }
-        return
-    }
-    if key is .Some(row) && Selection.of_row(row) is .Some(.Archived(id)) {
-        if archived(known, id) is .Some(w) && !s.busy(id) {
-            menu.item("Restore", .Edit(edit(w, .Restore)))
-            cmds.context_menu_at(s.list.menu_id(key), move menu)
-        }
-        return
-    }
-    if key is .Some(row) && s.tab(row) is .Some(tab) {
-        s.tab_menu(row, tab, mut menu)
-        cmds.context_menu_at(s.list.menu_id(key), move menu)
-        return
-    }
-    if key is .Some(row) && Selection.of_row(row) is .Some(.Workspace(id)) {
-        menu.item("New Tab", .NewTab(id.clone()))
-        if known.workspace(id) is .Some(w) && !s.busy(id) {
-            for t in w.tabs {
-                if t.content is .Chat { id: chat, attention: .None }
-                    && (w.main_chat.is_none() || w.main_chat == .Some(chat.clone())) {
-                    menu.item("Mark as Unread", .Edit(edit(w, .Unread(chat.clone()))))
-                    break
-                }
-            }
-            menu.item("Rename…", .RenameRow(row.clone()))
-            if !s.family.quiet.contains(id) { s.move_menu(row, mut menu) }
-            menu.item("Archive", .Edit(edit(w, .Archive)))
-        }
-    }
-    if key is .Some(row) && s.list.item(row) is .Some(h) && h.role is .Group && h.can_move {
-        if !h.actions.is_empty() { menu.item("New Chat", .StartIn(row.clone())) }
-        s.move_menu(row, mut menu)
-    }
-    s.filing_menu(key, mut menu)
-    s.properties(mut menu)
-    for (mode, title) in [(Grouping.Automatic, "Automatic"), (.None, "None"), (.Machine, "Machine"), (.Project, "Project")] {
-        menu.item("Group by $title", .Group(mode))
-        menu.checked(s.choice == mode)
-    }
-    cmds.context_menu_at(s.list.menu_id(key), move menu)
-}
-priv fn State.filing_menu(s: State, key: Option<str>, mut menu: ui.Menu<Msg>) {
-    if !s.groups.editable() { return }
-    let pinned = client.filing.PINNED
-    if key is .Some(row) && Selection.of_row(row) is .Some(.Workspace(id)) {
-        if s.family.quiet.contains(id) { return }
-        let current = s.groups.parent(id.text)
-        if current == .Some("section:$pinned") {
-            menu.item("Unpin", .Arrange(.Move(id.text.clone(), "")))
-        } else { menu.item("Pin", .Arrange(.Pin(id.text.clone()))) }
-        if current.is_some() && current != .Some("section:$pinned") {
-            menu.item("Remove from Section", .Arrange(.Move(id.text.clone(), "")))
-        }
-        for (_, section, name) in s.groups.names {
-            if section == pinned || current == .Some("section:$section") { continue }
-            menu.item("Move to $name", .Arrange(.Move(id.text.clone(), section.clone())))
-        }
-        menu.item("New Section…", .Arrange(.New(.Some(id.text.clone()))))
-    } else {
-        for (_, section, _) in s.groups.names {
-            if section == pinned || key != .Some("section:$section") { continue }
-            let ids = [id.clone() for (_, id, _) in s.groups.names if id != pinned]
-            if ids.find_index({ one => one == section }) is .Some(i) {
-                if i > 0 { menu.item("Move Up", .Arrange(.Before(section.clone(), .Some(ids[i - 1].clone())))) }
-                if i + 1 < ids.len() {
-                    let before: Option<str> = if i + 2 < ids.len() { .Some(ids[i + 2].clone()) } else { .None }
-                    menu.item("Move Down", .Arrange(.Before(section.clone(), before)))
-                }
-            }
-            menu.item("Rename Section…", .Arrange(.Rename(section.clone())))
-            menu.item("Delete Section", .Arrange(.Dissolve(section.clone())))
-        }
-        menu.item("New Section…", .Arrange(.New(.None)))
-    }
-    menu.line()
-}
-fn State.draw_prompt(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) -> bool {
-    let .Name { draft, target } = s.groups.prompt else { return false }
-    let action = if target is .Create(_) { "Create Section" } else { "Rename Section" }
-    let ready = !std.text.trim(draft).is_empty() && s.groups.editable()
-    if ready { v.key(.Enter, ui.Mods {}, .Arrange(.Confirm)) }
-    v.key(.Escape, ui.Mods {}, .Arrange(.Cancel))
-    let width = std.num.max(0.0, w - kit.SPACE_M * 2.0)
-    v.col("section", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_M }) { mut v =>
-        let field = kit.TextField { w: width, prompt: "Section name" }
-        kit.text_field(mut v, "name", "Section name", draft, field, p) { move t => .Arrange(.Name(move t)) }
-        let state = kit.ControlState { is_enabled: ready }
-        kit.button(mut v, "save", action, kit.Button { role: .Primary, w: width, state }, p, .Arrange(.Confirm))
-        kit.button(mut v, "cancel", "Cancel", kit.Button {}, p, .Arrange(.Cancel))
-    }
-    true
-}
-
 pub fn State.draw_dragged(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     v.scope("drag", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
         s.list.draw_dragged(p.on_pane(), mut v)
@@ -228,11 +127,6 @@ fn State.arrange(mut s: State, move action: client.filing.Arrange) {
             if section.is_empty() { return }
         }
     }
-    if action is .Confirm && s.groups.prompt is .Name { target: .Create(.Some(key)), .. }
-        && s.groups.parent(key) == .Some("section:${client.filing.PINNED}") {
-        let id = key.clone()
-        s.pin(id, false)
-    }
     s.groups.on(move action)
 }
 
@@ -243,14 +137,17 @@ pub fn State.can_pin(s: State, id: client.workspaces.WorkspaceId) -> bool {
     s.groups.editable() && !s.family.quiet.contains(id)
 }
 pub fn State.can_rename(s: State, id: client.workspaces.WorkspaceId) -> bool {
-    !s.busy(id) && s.list.item(Selection.Workspace(id.clone()).row_id()).is_some()
+    !s.busy(id)
 }
 pub fn Msg.pin(id: client.workspaces.WorkspaceId, on: bool) -> Msg {
     .Arrange(if on { .Pin(id.text.clone()) } else { .Move(id.text.clone(), "") })
 }
-pub fn Msg.rename(id: client.workspaces.WorkspaceId) -> Msg { .RenameRow(Selection.Workspace(id.clone()).row_id()) }
-/// Return or Escape in the field for a name.
-pub fn Msg.ends_name(m: Msg) -> bool { m is .List(.EditDone(_)) }
+pub fn Msg.rename(id: client.workspaces.WorkspaceId) -> Msg { .Rename(id.clone()) }
+/// Whether the window waits for a name.
+pub fn State.sheet_open(s: State) -> bool { !(s.groups.prompt is .Closed) }
+pub fn State.draw_sheet(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    s.groups.draw_prompt(p, mut v, { (m: kit.DialogMsg) -> Msg => .Sheet(m) }) { move t => .Arrange(.Name(move t)) }
+}
 
 test "pinning a workspace preserves its section, storing the Swift spelling of its ID" {
     let s = State.new()

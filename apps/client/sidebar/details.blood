@@ -2,22 +2,6 @@ namespace client.sidebar
 
 @derive(Copy, Eq, Show, std.Variants) pub enum Property { PullRequest, Machine, Status, Project, Branch, Handle }
 
-fn Property.title(one: Property) -> str {
-    match one {
-        .PullRequest => "PR", .Machine => "Machine", .Status => "Status"
-        .Project => "Project", .Branch => "Branch", .Handle => "Handle"
-    }
-}
-
-fn State.properties(s: State, mut menu: ui.Menu<Msg>) {
-    menu.menu("Properties") { mut props =>
-        for one in Property.values() {
-            props.item(one.title(), .ToggleProperty(one))
-            props.checked(s.details.contains(one))
-        }
-    }
-}
-
 priv fn append(mut detail: Vec<str>, title: str, part: str) {
     if !part.is_empty() && part != title && !detail.contains(part) { detail.push(part.clone()) }
 }

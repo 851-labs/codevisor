@@ -34,7 +34,7 @@ Both comparisons include the entire 1280 × 820 window. Check the regions separa
 ## When your screen isn't there yet
 
 - `apps/client/reference.json` says what to do in this client to get to each picture, in the words of `./b drive do`. Add the steps of yours there.
-- For a menu item use `{ "menu": "Edit…", "index": 1 }`. Give its visible label and its one-based number. The runner checks the open menu and uses the number for a native menu or the label for a Blood menu.
+- For a menu item use `{ "menu": "Edit…", "index": 1 }`. Give its visible label and its one-based number. For an item in a submenu give both labels, as in `["Grouping", "Machine"]`, and count the items of submenus too, but not the submenus. The runner checks the open menu and uses the number for a native menu or the label for a Blood menu.
 - The made-up data is the same on both sides: `apps/client/samples` here, and `scripts/reference/world.mjs` for the Swift app. Change both, so that each pair shows the same chat.
 - If the Swift app has no picture of your screen or state, ask the agent "Pictures of the Swift app to compare with", which owns them. Those that several areas wait for come first. The shared look, such as the frame, the tabs and the cards, is with client-look. `scripts/reference/README.md` says how they are made.
 

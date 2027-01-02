@@ -214,7 +214,6 @@ priv fn State.edit_tab(
     let _ = s.ensure_page(tab.workspace) ?? return
     let change: client.pages.TabAction = match move action {
         .Close => .Close(tab.id.clone())
-        .Rename(title) => .Rename { id: tab.id.clone(), title: move title }
         .Move(to) => .Move { id: tab.id.clone(), to }
     }
     s.handle(.Page(tab.workspace.clone(), .Tab(move change)), mut cmds)
@@ -351,16 +350,6 @@ fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<
         .Disclosures => s.remember_groups()
         .Updates => s.open_settings(.Some(client.settings.places.Link { place: .Updates }), now)
         .NewChatIn { machine, project } => s.handle(.Target(move machine, move project), mut cmds)
-        .NewTab(id) => {
-            s.open(id, now)
-            if s.shown == .Workspace(id.clone()) && s.page_index() is .Some(i) { s.run_in_page(i, .NewTab, mut cmds) }
-        }
-        .SplitTab(tab, side) => {
-            s.open(tab.workspace, now)
-            if s.shown == .Workspace(tab.workspace.clone()) {
-                s.handle(.Page(tab.workspace.clone(), .MoveTabIntoSplit(tab.id.clone(), side)), mut cmds)
-            }
-        }
         .Tab(tab, action) => s.edit_tab(tab, move action, mut cmds)
     }
 }

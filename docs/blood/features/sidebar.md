@@ -4,11 +4,8 @@
 
 Compared point by point with the Swift sidebar on a scratch server, on January 1, 2027. What people do every hour comes first. Folding, pinning, sorting by hand, restoring, paging through the archive, keyboard steps and 2,000 rows already work as in Swift, and neither app selects several rows.
 
-- [ ] (M) Find in the menu of a workspace what belongs to it: Mark as Read or Unread, Pin, Rename, Move to Section and Archive with its keys, in groups and with icons. Settings of the whole list are in the menu of the list.
 - [ ] (S) Archive a bot without a question, as it can be brought back, and land on the next bot.
-- [ ] (S) Mark a failed or unread chat as read from its row.
-- [ ] (S) Choose Grouping and Properties from submenus, and have menus of groups, sections, tabs and bots with Swift's items and order.
-- [ ] (M) Name a section, and rename a workspace, in a small dialog over the window. A new section now replaces the whole list.
+- [ ] (S) Have the menus of bots and their sections with Swift's items and order, and say Section instead of Group.
 - [ ] (M) See a pull request as its symbol in the color of its state and checks, read its name over it and open it with a click.
 - [ ] (S) Tell “Setting up”, “Waiting” and “Usage Limit” apart by their own symbols.
 - [ ] (M) Drag a row as a solid card with a shadow, with the row pale in its old place and a line that begins with a ring.
@@ -18,15 +15,15 @@ Compared point by point with the Swift sidebar on a scratch server, on January 1
 ## Find and organize work
 
 - Show or collapse the sidebar, resize its column, switch between Code and Bots when enabled. Start in Code. Remember a destination per mode. A deep link or selection switches to its owning mode. Keep Back and Forward across modes, discard forward history on a new choice.
-- Code lists known machines’ workspaces. Exclude bot homes. Keep parent and child relationships, reveal the selected descendant, account for quiet children, missing or archived parents and eligible pinned forks. Always show side tabs under their workspace, select a particular tab, create, rename, close or drag tabs. Selection follows the detail view and scrolls into view.
+- Code lists known machines’ workspaces. Exclude bot homes. Keep parent and child relationships, reveal the selected descendant, account for quiet children, missing or archived parents and eligible pinned forks. Always show side tabs under their workspace, select a particular tab, close or drag tabs. Selection follows the detail view and scrolls into view.
 - Place pins first, then named sections (including empty ones), then the remaining roots. Grouping offers None, Project or Machine. Keep the automatic choice until the user chooses explicitly. Combine copies of the same repository. Leave projectless rows loose. Use Unknown Project until metadata arrives. Show a project or machine only while it holds a workspace. A group’s New Chat targets that project on the preferred machine if available, otherwise its member machine.
-- Collapse individual headings or whole lists. Drag rows between insertion gaps or onto a section or pin header, show the proposed drop, suppress hover controls during drag. Reorder headers independently. New Section, Rename Section, Move Up/Down, Delete Section and Move to Section change filing. Deleting a heading preserves its work.
-- Properties toggles PR, machine, status, project, branch and handle. Omit duplicate title or heading detail. Keep working, input required, unread, unread error, disconnected and selected distinguishable at narrow widths. Refresh Git decoration for visible work. Preserve hover actions, context menus and accessibility actions.
+- Collapse individual headings or whole lists. Drag rows between insertion gaps or onto a section or pin header, show the proposed drop, suppress hover controls during drag. Reorder headers independently. New Section, Rename Section, Move Up/Down, Delete Section and Move to Section change filing, and a small sheet over the window asks for a name. Moving a pinned row to a section keeps its pin. Deleting a heading preserves its work.
+- Properties toggles PR, machine, status, project, branch and handle. It and Grouping are in the menu of the list, which New Chat and the headings have too. Omit duplicate title or heading detail. Keep working, input required, unread, unread error, disconnected and selected distinguishable at narrow widths. Refresh Git decoration for visible work. Preserve hover actions, context menus and accessibility actions.
 
 ## Selection and recovery
 
 - With no selection allow New Chat or a blank mode. Wait for cached or catching-up machines before declaring a saved selection gone. Cancel pending restoration on manual navigation. Retain unreachable entries while offline. Show sync and update status in the footer.
-- Active row menu offers unread action when applicable, Pin/Unpin, Rename, placement and Archive. Fixed rows can still offer unread. Archiving the open workspace opens the row that moves up into its place, else the one above, else the nearest in another group, before the server answers. So does an archive from another device. Archiving a local draft discards it and withdraws pending sessions. Synced sandboxes require acceptance and may restore from a saved sandbox.
+- The menu of a row is about that row: Mark as Read or Unread for one with a chat, Pin or Unpin, Rename, Move to Section, and Archive, with its keys if the workspace is open. A fork under another workspace has no Move to Section, as it is filed with that. A side tab has Close Tab, an archived workspace Restore, and a machine or project Collapse and New Chat. Archiving the open workspace opens the row that moves up into its place, else the one above, else the nearest in another group, before the server answers. So does an archive from another device. Archiving a local draft discards it and withdraws pending sessions. Synced sandboxes require acceptance and may restore from a saved sandbox.
 - Archived starts collapsed, with what was archived last at the top. Expand in tens with Show More. Select main tab, cycle tabs, Restore. Draw archived rows paler, without status words: a red dot for a failed one, a blue one for an unread one. Show archived chats read-only, No Chat History for missing content, Empty Tab, Terminal Ended or a restore prompt for other tools.
 
 ## Keys

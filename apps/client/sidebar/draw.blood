@@ -3,10 +3,8 @@ namespace client.sidebar
 /// The pane, `w` by `h`.
 pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Msg>, animate: bool) {
     let p = page.on_pane()
-    let prompt = s.draw_prompt(w, p, mut v)
-    let calm = !animate || prompt || p.reduce_motion || !(v.springs.pref is .Full)
+    let calm = !animate || p.reduce_motion || !(v.springs.pref is .Full)
     if calm && s.spinner is .Scheduled(_) { v.tell(.Pause) }
-    if prompt { return }
     v.stack("all", ui.Box { h: .Fill }) { mut v =>
         let height = s.list_height(h)
         let offset = s.list.offset(v.now_ns)
