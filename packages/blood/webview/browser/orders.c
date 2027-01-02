@@ -103,11 +103,18 @@ static void CEF_CALLBACK context_ready(cef_request_context_handler_t *self, cef_
 }
 static cef_request_context_handler_t context_handler = {.base = BASE(cef_request_context_handler_t), .on_request_context_initialized = context_ready};
 
+// How many letters name the folder of a machine. Windows gives a whole path 260, and what pages keep lies up to 140 deeper.
+// Chromium says nothing when it has no room, and then forgets it all.
+#ifdef _WIN32
+enum { FOLDER_LETTERS = 16 };
+#else
+enum { FOLDER_LETTERS = DIGEST_LETTERS - 1 };
+#endif
 // The name of a machine never becomes a part of a path.
 static bool folder_of(const char *machine, char out[static PATH_ROOM]) {
     char digest[DIGEST_LETTERS];
     digest_of(machine, strlen(machine), digest);
-    const int size = snprintf(out, PATH_ROOM, "%s%c%s", cache, path_separator, digest);
+    const int size = snprintf(out, PATH_ROOM, "%s%c%.*s", cache, path_separator, FOLDER_LETTERS, digest);
     return size > 0 && size < PATH_ROOM && make_folder(out);
 }
 static Route *route_to(const char *machine, const char *server) {
