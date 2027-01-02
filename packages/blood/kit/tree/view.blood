@@ -40,6 +40,8 @@ pub fn file_symbol(name: str) -> kit.Symbol {
 @derive(Copy) pub struct IconProvider {
     pub size: f32 = kit.BODY_FONT_SIZE
     pub inset: f32 = 0.0
+    /// Optical offset of the artwork from the middle of the icon column.
+    pub offset_x: f32 = 0.0, pub offset_y: f32 = 0.0
     pub icon_for: fn(str, Kind) -> kit.Symbol
     /// The folder with this name between closed and open, for a set that can draw one: 0 is its closed folder and 1
     /// its open one. In the other sets it switches at once.
@@ -161,16 +163,15 @@ priv fn left_of(depth: u64) -> f32 { ROW_PADDING + INDENT * depth.to_f32() }
 fn State.draw_row(s: State, mut v: ui.View<Msg>, f: FrameContext, r: kit.list.RowView) {
     let l = s.nodes.rows[r.row]
     let p = f.p
-    let x = left_of(l.depth)
+    let x = left_of(l.depth) + f.icons.inset
     if l.node == NEW_NODE {
         let folder = match s.edit { .Some(e) => e.kind == .Create { is_folder: true }, .None => false }
         v.describe_name(if folder { "New folder" } else { "New file" })
-        draw_guides(mut v, f, r, l.depth)
+        if s.options.shows_guides { draw_guides(mut v, f, r, l.depth) }
         let typed = match s.edit { .Some(e) => e.field.value.clone(), .None => "" }
         let symbol = f.icons.of(if folder { Node.folder("", typed) } else { Node.file("", typed) }, false)
-        draw_symbol(
-            mut v, r, symbol, kit.IconStyle { x: x + ARROW_WIDTH + ICON_WIDTH / 2.0 - 1.0, color: p.secondary }, p
-        )
+        let look = kit.IconStyle { x: x + ARROW_WIDTH + ICON_WIDTH / 2.0 - 1.0, color: p.secondary, pt: f.icons.size }
+        f.icons.draw_symbol(mut v, r, symbol, look, p)
         s.draw_field(mut v, p, x + ARROW_WIDTH + ICON_WIDTH, r)
         return
     }
@@ -203,13 +204,15 @@ fn State.draw_node(s: State, mut v: ui.View<Msg>, f: FrameContext, r: kit.list.R
         ) { mut _v => }
     }
     r.draw_background(mut v, p, kit.SPACE_XS)
-    if r.is_selected || r.is_hovered || r.has_focus_ring || current {
-        // They lie over the fill, which is a box of its own.
-        let over = v.open_stack("guides", ui.Box { w: .Fill, h: .Fill })
-        draw_guides(mut v, f, r, l.depth)
-        v.end(move over)
-        v.decorative()
-    } else { draw_guides(mut v, f, r, l.depth) }
+    if s.options.shows_guides {
+        if r.is_selected || r.is_hovered || r.has_focus_ring || current {
+            // They lie over the fill, which is a box of its own.
+            let over = v.open_stack("guides", ui.Box { w: .Fill, h: .Fill })
+            draw_guides(mut v, f, r, l.depth)
+            v.end(move over)
+            v.decorative()
+        } else { draw_guides(mut v, f, r, l.depth) }
+    }
     // One spring for the arrow and the icon, with the shape of the one that moves the rows.
     let turn = if n.is_folder {
         draw_arrow(mut v, r, p, x, s.nodes.ref(l.node), e.is_open, name, s.turned(l.node, f.now))
@@ -224,7 +227,7 @@ fn State.draw_node(s: State, mut v: ui.View<Msg>, f: FrameContext, r: kit.list.R
         x: x + ARROW_WIDTH + ICON_WIDTH / 2.0 - 1.0, color: quiet, is_monochrome: r.is_selected && r.is_list_focused
         pt: f.icons.size, opacity: fade
     }
-    if n.has_symbol { draw_symbol(mut v, r, symbol, look, p) }
+    if n.has_symbol { f.icons.draw_symbol(mut v, r, symbol, look, p) }
     let from = x + if n.has_symbol { ARROW_WIDTH + ICON_WIDTH } else { kit.SPACE_XS }
     if !f.is_sticky && s.edit is .Some(edit) && edit.kind == .Rename(l.node) {
         s.draw_field(mut v, p, from, r)
@@ -267,10 +270,14 @@ fn State.draw_node(s: State, mut v: ui.View<Msg>, f: FrameContext, r: kit.list.R
 }
 
 /// The symbol goes in the middle of the whole row, like the words, also while only a part of the row shows.
-priv fn draw_symbol(mut v: ui.View<Msg>, r: kit.list.RowView, symbol: kit.Symbol, look: kit.IconStyle, p: kit.Palette) {
-    if !r.is_clipped { kit.draw_icon(mut v, "symbol", symbol, look, p) } else {
-        kit.place(mut v, "whole", ui.Rect.new(0.0, 0.0, r.w, r.h)) { mut v =>
-            kit.draw_icon(mut v, "symbol", symbol, look, p)
+priv fn IconProvider.draw_symbol(
+    icons: IconProvider, mut v: ui.View<Msg>, r: kit.list.RowView, symbol: kit.Symbol, look: kit.IconStyle, p: kit.Palette
+) {
+    let (dx, dy) = (icons.offset_x, icons.offset_y)
+    let style = kit.IconStyle { x: look.x + dx, ..look }
+    if !r.is_clipped && dy == 0.0 { kit.draw_icon(mut v, "symbol", symbol, style, p) } else {
+        kit.place(mut v, "whole", ui.Rect.new(0.0, dy, r.w, r.h)) { mut v =>
+            kit.draw_icon(mut v, "symbol", symbol, style, p)
         }
     }
 }

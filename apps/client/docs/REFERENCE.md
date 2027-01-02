@@ -24,6 +24,13 @@ It also prints how much of the picture differs. Use the number to see whether a 
 
 The pictures have one pixel for each point, so measure places, heights and colors in them. For what a picture can't say, such as a font's weight or a spring, read the Swift code of the view. Put what more than one area needs into `packages/blood/kit`.
 
+### Reading the Files and Changes pairs
+
+Both comparisons include the entire 1280 × 820 window. Check the regions separately with the same 12-level channel threshold before moving rows to lower the score.
+
+- In `pane-tree`, the Files inspector starts at x = 1020. It accounts for 0.92 percentage points in each theme. The rest of the 4.9% light and 5.1% dark difference is in the sidebar, conversation and window frame. The search field, upload control and Git colors described below stay visible. The Swift sample opens two media tabs only for its pane scenes, so this comparison uses `--world panes`.
+- In `pane-changes`, the review column runs from x = 270 to x = 1020. It accounts for 1.41 percentage points in light and 1.44 in dark. The rest of the 3.8% and 3.4% difference comes from the sidebar and inspector. The code and number baselines align. Text weight, syntax colors and the shared toolbar still differ. The repeated text in the large addition makes small differences in letter rendering visible on every line.
+
 ## When your screen isn't there yet
 
 - `apps/client/reference.json` says what to do in this client to get to each picture, in the words of `./b drive do`. Add the steps of yours there.

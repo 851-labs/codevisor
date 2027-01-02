@@ -379,7 +379,7 @@
     "press README.md",
     "move 620 110"
   ],
-  "pane-changes": ["press Changes, nested tab", "move 620 110"],
+  "pane-changes": ["press Changes, nested tab", "move 620 28"],
   "bots": ["press Bots"],
   "bots-new": ["press Bots", "press New Bot"],
   "bots-thread": [

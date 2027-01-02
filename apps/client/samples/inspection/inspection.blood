@@ -18,12 +18,6 @@ pub layer Inspections: client.inspections.Inspections {
             let answer: client.inspections.Answer = match request {
                 .Git(space) => .Git(.Ok(api.WorkspaceGit {
                     branch: if sample_checkout(space) { .None } else { .Some("feature/search") }
-                    pull_request: if space == "fix-search-for-flag-emoji" {
-                        .Some(.Some(api.GitPullRequest {
-                            number: 42, title: "Fix flag search", state: .Open, is_draft: false
-                            url: "https://example.org/emojis/pull/42", checks: .Passing
-                        }))
-                    } else { .None }
                 }))
                 .Size(space) => .Size(.Ok(api.WorkspaceSize {
                     bytes: .Some(if sample_checkout(space) { 48200000 } else { 386000000 })

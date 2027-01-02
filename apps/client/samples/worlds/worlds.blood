@@ -4,13 +4,18 @@ namespace client.samples
 /// What a picture is about. `snapshot` has a little of all at once, which no picture of the Swift app has.
 @derive(Copy, Eq) pub enum World {
     Ordinary
+    /// The workspace with the image and movie open beside the browser.
+    Panes
     /// The server hasn't answered.
     Offline
     /// One chat was forked from another, and an agent started a third.
     Family
 }
 pub fn World.named(name: str) -> Option<World> {
-    match name { "ordinary" => .Some(.Ordinary), "offline" => .Some(.Offline), "family" => .Some(.Family), _ => .None }
+    match name {
+        "ordinary" => .Some(.Ordinary), "offline" => .Some(.Offline), "family" => .Some(.Family)
+        "panes" => .Some(.Panes), _ => .None
+    }
 }
 pub fn World.snapshot(world: World) -> client.workspaces.Snapshot {
     let out = snapshot()
@@ -19,6 +24,14 @@ pub fn World.snapshot(world: World) -> client.workspaces.Snapshot {
     }
     for w in mut out.workspaces {
         w.git.pull = .None
+        if world == .Panes && w.id.text == WITH_TABS {
+            for path in ["logo.png", "Northern.mp4"] {
+                w.tabs.push(client.workspaces.Tab {
+                    id: client.workspaces.TabId { text: path.clone() }, title: path.clone()
+                    content: .File { path: path.clone() }
+                })
+            }
+        }
         if world == .Family { continue }
         for t in mut w.tabs {
             t.parent = .Root
@@ -26,4 +39,16 @@ pub fn World.snapshot(world: World) -> client.workspaces.Snapshot {
         }
     }
     out
+}
+
+test "only the pane examples have the image and video open after the browser" {
+    for world in [World.Ordinary, World.Panes] {
+        let sample = world.snapshot()
+        let i = sample.workspaces.find_index({ w => w.id.text == WITH_TABS }) ?? return assert false
+        let tabs = sample.workspaces[i].tabs
+        assert tabs[2].content is .Browser { .. }
+        if world == .Panes {
+            assert tabs.len() == 5 && tabs[3].title == "logo.png" && tabs[4].title == "Northern.mp4"
+        } else { assert tabs.len() == 3 }
+    }
 }
