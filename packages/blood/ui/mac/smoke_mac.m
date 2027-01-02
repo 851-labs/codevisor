@@ -310,6 +310,7 @@ extern uint32_t ui_metal_test_color_raster_scratch_attempts(UiMetal *);
 extern uint64_t ui_metal_test_instance_grows(UiMetal *);
 extern bool ui_metal_test_used_metallib(UiMetal *);
 extern uint32_t ui_metal_test_pipeline_count(UiMetal *);
+extern uint32_t ui_metal_test_pipeline_kinds(void);
 extern uint64_t ui_metal_test_frame_builds(UiMetal *);
 extern uint64_t ui_metal_test_label_builds(UiMetal *);
 extern uint64_t ui_metal_test_label_trunc_builds(UiMetal *);
@@ -397,8 +398,8 @@ static bool verify_shader_startup(void) {
     // Replaying the last submission with the source-compiled shader must match
     // the embedded library. Then an actual edit must change the replay.
     ok = ok && ui_metal_reload_shaders_from_source(m, ui_shaders_msl, sizeof(ui_shaders_msl) - 1, diag, sizeof(diag)) &&
-        // Upstream has 9. Ours also draws glass, materials and lighter ink, and fills the atlases.
-        ui_metal_test_pipeline_count(m) == 20 &&
+        // A reload builds all of them, also those that no frame has needed yet.
+        ui_metal_test_pipeline_count(m) == ui_metal_test_pipeline_kinds() &&
         ui_metal_read_pixels(m, &after[0][0][0], sizeof(after)) == sizeof(after) &&
         memcmp(before, after, sizeof(before)) == 0;
     NSString *green = [NSString stringWithFormat:@"#define quad_fs old_quad_fs\n%s\n#undef quad_fs\n"
