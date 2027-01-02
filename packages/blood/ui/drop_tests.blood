@@ -4,7 +4,7 @@ namespace ui.drop_tests
 @derive(Eq, Show)
 priv enum Msg { Got(Vec<str>), Left(str), Inner }
 
-priv struct State { log: Vec<str> = [], images_only: bool = true, inner: bool = false, limit: u64 = 1024 }
+priv struct State { log: Vec<str> = [], images_only: bool = true, inner: bool = false, sheet: bool = false, limit: u64 = 1024 }
 
 priv const PAGE: ui.Box = ui.Box { w: .Fixed(400.0), h: .Fixed(300.0) }
 priv fn zone() -> ui.Id { ui.key("page").child("zone") }
@@ -18,7 +18,7 @@ priv fn State.takes(s: State, items: Vec<ui.Parcel>) -> bool {
 }
 
 priv fn draw(s: State, mut v: ui.View<Msg>) {
-    v.col("page", PAGE) { mut v =>
+    v.stack("page", PAGE) { mut v =>
         let lit = if v.drop_over(zone()) { ui.Style {}.with_border(2.0, ui.Color.from_rgb(0x007AFF, 1.0)) } else { ui.Style {} }
         v.col("zone", ui.Box { w: .Fixed(200.0), h: .Fixed(200.0), style: v.style(lit) }) { mut v =>
             v.row("inner", ui.Box { w: .Fixed(100.0), h: .Fixed(50.0) }) { mut v => () }
@@ -40,6 +40,10 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                 .Send(.Got(move names))
             }
         } }
+        if s.sheet {
+            let cover = ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.4)), overlay: true }
+            v.stack("sheet", ui.Box { w: .Fixed(400.0), h: .Fixed(300.0), style: v.style(cover) }) { mut v => () }
+        }
     }
 }
 
@@ -76,6 +80,20 @@ test "a drag lights the node that takes it, and lands with all its files" {
     d.drag(ui.engine.DROP_LAND, 21, 150)
     assert d.s.log == ["a.png", "b.png"]
     assert d.w.drops.over.is_none() && d.w.slab.v.drop_owner.is_none()
+}
+
+test "a drag doesn't reach what lies under a sheet, and leaves it when one opens" {
+    let d = Desk.open(State {})
+    d.w.carry([png("a.png", 10)])
+    d.drag(ui.engine.DROP_OVER, 20, 150)
+    assert d.w.drops.over == zone()
+    d.s.sheet = true
+    d.w.invalidate()
+    d.step()
+    d.drag(ui.engine.DROP_OVER, 21, 150)
+    assert d.w.drops.over.is_none() && d.s.log == ["left zone"]
+    d.drag(ui.engine.DROP_LAND, 21, 150)
+    assert d.s.log == ["left zone"]
 }
 
 test "a drag that no node takes is refused and never lands" {

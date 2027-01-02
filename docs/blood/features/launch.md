@@ -85,7 +85,7 @@ A successful recent-project scan with no results shows a checkmark and “None f
 
 - [ ] (S) Transfer a real Claude Code sign-in once, and sign in with a real account once. Both were only tried with a made-up Claude Code.
 - [ ] (S) Install Apple’s developer tools once on a Mac that has none, through Apple’s own installer.
-- [ ] (S) Connect Chrome without the store: open Extensions, drag or load the extension, and replace an old copy. The way through the store works.
+- [ ] (S) Keep the window behind Chrome when the icon of the extension is dragged out of the sheet. It comes to the front at the press, so on a small screen it covers the page.
 
 ## Parity check
 
@@ -129,5 +129,7 @@ The Full Disk Access sheet waits for the Mac to report a grant. Its floating ico
 Chrome setup follows the requesting chat. The setup sheet only appears for a visible chat and disappears when the server withdraws that request. Open Extensions, Show Folder and Open Web Store address the same machine as the request. Opening a destination leaves the question pending. A separate status check keeps the controls in place while waiting for a connection.
 
 For unpacked extensions, the Mac can drag a downloaded archive from the sheet. Set Up also opens both the extension folder and the extensions page on the requesting machine. That gives people using the keyboard a path through Load unpacked. Codevisor never installs or removes a browser extension on its own.
+
+This way, which only development builds offer, was tried by hand too, with a made-up agent. Open… brought Chrome’s Extensions page to the front. Chrome takes the icon only while its Developer mode is on, and says nothing otherwise, so the sheet asks for that. After the drop the sheet closed and the chat said that Chrome is connected. With such a copy still in Chrome, the released app says to remove it first, and once it was gone the sheet led only to the store.
 
 The way through the store was tried by hand with the signed Mac app, a made-up agent that asked for Chrome, and a Chrome that had been installed after Codevisor started. Open Web Store opened the extension’s page in Chrome. After Add to Chrome and Add extension the sheet and the chat said within seconds that Chrome is connected, and the agent got its answer.

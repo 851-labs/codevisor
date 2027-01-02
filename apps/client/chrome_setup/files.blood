@@ -28,7 +28,7 @@ fn File.draw(file: File, id: str, p: kit.Palette, mut v: ui.View<Msg>) {
     v.row("archive", box) { mut v =>
         badge(.Plugins, p, mut v)
         let ink = v.style(ui.Style { font: p.font_with_face(.Body, ui.FACE_MEDIUM), color: .Some(p.label) })
-        let text = if file is .Ready(_) { "Drag the extension into Chrome" } else { "Load the extension folder" }
+        let text = if file is .Ready(_) { "Turn on Developer mode and drag the extension in" } else { "Load the extension folder" }
         v.text_box("instruction", text, .Fill, .Hug, ink)
         if file is .Ready(asset) {
             let at = v.scope_id().child("zip")
