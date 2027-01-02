@@ -126,6 +126,7 @@ function configuration() {
     description: "Work with coding agents on all your machines\nChats, terminals, files and changes of every machine are in one window.",
     contents: [
       { src: staged, dst: "/", type: "tree" },
+      { dst: `/${dirname(SANDBOX)}`, type: "dir" },
       { src: join(root, "build/browser/chrome-sandbox"), dst: `/${SANDBOX}`, file_info: { mode: 0o4755 } },
       { src: `/${SANDBOX}`, dst: `/${HOME}/app/bin/browser/chrome-sandbox`, type: "symlink" },
       { src: `/${HOME}/codevisor-app`, dst: "/usr/bin/codevisor-app", type: "symlink" }
