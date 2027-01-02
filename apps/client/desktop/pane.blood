@@ -110,19 +110,38 @@ fn State.gather(mut s: State) -> Batch {
     }
 }
 
-/// The inspector has no input surface. Its only action is opening the desktop.
-pub fn State.preview<Msg: std.Clone>(
-    s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>, move retry: Msg
-) {
+/// How large the picture is in a card `w` wide, also before it is there.
+pub fn State.preview_size(s: State, w: f32) -> ui.Size {
     let aspect = if s.preferred_size is .Some(size) { size.aspect() } else { 1.6 }
-    let h = w / aspect
-    let room = ui.Size { w, h }
-    let b = ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center }
-    v.col("preview", b) { mut v =>
-        if s.connection is .Failed(_) {
-            kit.button(mut v, "retry", "Retry Preview", kit.Button { size: .Small }, p, retry.clone())
-        } else if s.picture is .Some(image) {
-            kit.video.video_surface(mut v, "screen", image, room, .None, "Desktop preview")
-        } else { kit.spinner(mut v, "wait", "Waiting for desktop", 16.0, p) }
+    ui.Size { w, h: std.f32.round(w / std.num.clamp(aspect, 0.6, 4.0)) }
+}
+pub fn State.shows_picture(s: State) -> bool { s.connection is .Live { .. } && s.picture.is_some() }
+/// Only the picture. The inspector takes no input for the desktop: a click there opens it.
+pub fn State.preview<Msg>(s: State, size: ui.Size, mut v: ui.View<Msg>) {
+    if s.picture is .Some(image) { kit.video.video_surface(mut v, "screen", image, size, .None, "Desktop preview") }
+}
+/// What a card says while there is no picture.
+pub fn State.preview_status(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let quiet = v.style(ui.Style { font: p.centered(.Callout), color: .Some(p.secondary) })
+    let small = kit.Button { size: .Small }
+    let name = s.name()
+    let box = ui.Box {
+        w: .Fixed(w), min_h: s.preview_size(w).h, align: .Center, justify: .Center, gap: kit.SPACE_S
+        pad: ui.Insets.all(kit.SPACE_L)
+    }
+    v.col("status", box) { mut v =>
+        match s.connection {
+            .Failed(reason) => {
+                v.text_box("reason", sentence(reason, name), .Fill, .Hug, quiet)
+                kit.button(mut v, "retry", retry_title(reason), small, p, .Connect)
+            }
+            .Off => kit.button(mut v, "open", "Connect", small, p, .Connect)
+            .Connecting { .. } | .Live { .. } | .Reconnecting { .. } => {
+                let verb = if s.connection is .Reconnecting { .. } { "Reconnecting" } else { "Connecting" }
+                let words = "$verb to $name…"
+                kit.spinner(mut v, "progress", words, 16.0, p)
+                v.text_box("words", words, .Fill, .Hug, quiet)
+            }
+        }
     }
 }

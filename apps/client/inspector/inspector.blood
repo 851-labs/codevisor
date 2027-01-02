@@ -143,6 +143,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             let id = event.id
             let output = event.answer is .Output(.Ok(_))
             s.readings.receive(move event)
+            s.readings.activity.report_refusal(mut cmds)
             s.publish_harness()
             if s.readings.size.completed(id) {
                 cmds.after(std.time.millis(60000), .CheckDetails(id))

@@ -136,7 +136,8 @@ test "retrying unavailable output leaves other cards alone and a rejected stop b
     a.start(.Change, id)
     a.changed(id, .Err(.Unreachable { reason: "Offline" }))
     assert !a.operation.pending(.Stop(task.clone())) && a.task_status(task) == "running"
-    let _ = a.on(.Accept, mut c)
+    a.report_refusal(mut c)
+    let _ = a.on(.Accept(.Stop(task.clone())), mut c)
     a.start(.Change, id)
     a.changed(id, .Ok(()))
     assert a.local is .Due(list) && list.background_tasks.is_empty()
@@ -156,7 +157,7 @@ test "the creator is retained after detaching a chat but it no longer appears as
     assert !a.shows_child(child)
 }
 
-test "a rejected archive restores its child and switching chats clears the retry" {
+test "an archive waits for a yes, and a refusal brings the child back and can be tried again" {
     let a = Activity {}
     let c = ui.Cmds.new<Msg>()
     let child = api.AgentSummary {
@@ -165,15 +166,15 @@ test "a rejected archive restores its child and switching chats clears the retry
     }
     let id = core.RequestId.new(5)
     let _ = a.on(.Propose(.Archive("one")), mut c)
-    assert a.operation is .Confirm(_) && a.shows_child(child)
-    let _ = a.on(.Accept, mut c)
+    assert a.operation is .Idle && a.shows_child(child)
+    let _ = a.on(.Accept(.Archive("one")), mut c)
     assert !a.shows_child(child)
     a.start(.Change, id)
     a.changed(id, .Err(.Refused { status: 503, message: "Temporarily unavailable" }))
-    assert a.operation is .Rejected(_, _) && a.shows_child(child)
-    a.leave_chat()
-    let _ = a.on(.Accept, mut c)
-    assert a.operation is .Idle
+    a.report_refusal(mut c)
+    assert a.operation is .Idle && a.shows_child(child)
+    let _ = a.on(.Accept(.Archive("one")), mut c)
+    assert a.operation.pending(.Archive("one"))
 }
 
 test "a late subscription failure cannot offer removal in another chat" {
@@ -183,9 +184,20 @@ test "a late subscription failure cannot offer removal in another chat" {
     a.leave_chat()
     a.changed(id, .Err(.Unreachable { reason: "Away" }))
     assert a.operation is .Idle
-    a.operation = .Confirm(.RemoveFiles("space", "machine"))
+    a.operation = .Requested(.RemoveFiles("space", "machine"))
     a.leave_chat()
-    assert a.operation is .Confirm(.RemoveFiles(_, _))
+    assert a.operation is .Requested(.RemoveFiles(_, _))
+}
+
+test "what can't be read is named, however many lists it is" {
+    let a = Activity {}
+    assert a.unread_lists() == ""
+    let id = core.RequestId.new(1)
+    a.mirrors = .Failed(id, "Away")
+    assert a.unread_lists() == "Couldn’t load mirrors."
+    a.remote = .Failed(id, "Away")
+    a.children = .Failed(id, "Away")
+    assert a.unread_lists() == "Couldn’t load mirrors, tasks and child agents."
 }
 
 test "paused automations never promise a next wake and a refused removal restores the section" {
