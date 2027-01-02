@@ -34,7 +34,7 @@ fn plugins(k: Known) -> client.settings.rows.Page<Msg> {
         })
         .Needed => if p.servers.is_empty() { page.body = .Loading("Loading plugins…") }
         .Queued(q) | .Waiting(_, q) => {
-            if q is .Enable(_, _) || q is .SignInOptions(_) && p.screen is .Entry(_, _) { return page }
+            if q is .Enable(_, _) { return page }
             if (q is .Servers | .Accounts(_)) && p.screen is .SignIn(_, _, _, _) { return page }
             if q is .Status(_) | .Accounts(_) && p.screen is .Accounts(_, _, _) { return page }
             if q is .Servers && !p.servers.is_empty() { return page }
@@ -214,9 +214,7 @@ fn catalog(p: Plugins, query: str, items: Vec<api.PluginCatalogEntry>) -> client
         if item.docs_url is .Some(site) && site.starts_with("https://") && !icon_host(site).is_empty() {
             tile.website = .Some(.Plugin(.Website(site.clone())))
         }
-        for (id, logo) in p.images.entries {
-            if id == item.id && logo is .Ready(path) { tile.image = .Some(path.clone()) }
-        }
+        tile.image = p.images.picture(item.id)
         row.tile = .Some(move tile)
         group.rows.push(move row)
     }

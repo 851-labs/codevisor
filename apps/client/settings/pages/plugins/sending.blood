@@ -18,6 +18,7 @@ pub fn Plugins.news(
         p.read_peers(machine.id, machines, mut out)
         p.ask_automations(machine.id, mut out)
         p.ask_accounts(machine.id, mut out)
+        p.ask_login(machine.id, mut out)
     }
     if open && p.task is .Ready && p.screen is .Accounts(id, _, hooks) {
         hooks.ask(machine.id, id, mut out)
