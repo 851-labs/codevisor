@@ -182,7 +182,7 @@
     },
     "build-client-blood": {
       "systems": ["linux", "mac", "windows"],
-      "jobs": 4,
+      "jobs": 5,
       "macs": 1,
       "daily": true,
       "paths": [

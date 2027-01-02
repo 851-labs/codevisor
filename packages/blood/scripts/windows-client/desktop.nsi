@@ -5,6 +5,9 @@ OutFile "${OUT}\CodevisorSetup.exe"
 !define ICON "${__FILEDIR__}\..\..\..\..\apps\client\installed\windows\Codevisor.ico"
 Icon "${ICON}"
 UninstallIcon "${ICON}"
+BrandingText " "
+; The app opens by itself once the window of the setup is gone.
+AutoCloseWindow true
 VIProductVersion "${NUMBERS}"
 VIAddVersionKey "FileDescription" "Codevisor Setup"
 VIAddVersionKey "ProductName" "Codevisor"
@@ -176,6 +179,7 @@ FunctionEnd
 
 Section "Uninstall"
   SetRegView 64
+  SetAutoClose false
   StrCmp $INSTDIR "${ROOT}" +2
   Abort
   ReadRegStr $0 HKCU "${ARP}" "UninstallString"

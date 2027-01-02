@@ -48,7 +48,7 @@ async function fetchChromium({ platform, sha1 }, { curl, tar }, prepare) {
     const file = join(staging, "chromium.tar.bz2")
     console.error("Fetching Chromium once for every checkout on this computer")
     const url = `https://cef-builds.spotifycdn.com/${encodeURIComponent(name)}.tar.bz2`
-    execFileSync(curl, ["--fail", "--silent", "--show-error", "--location", "--retry", "3", "--output", file, url], { stdio: "inherit" })
+    execFileSync(curl, ["--fail", "--silent", "--show-error", "--location", "--retry", "3", "--speed-limit", "1000", "--speed-time", "60", "--output", file, url], { stdio: "inherit" })
     const sum = createHash("sha1").update(readFileSync(file)).digest("hex")
     if (sum !== sha1) throw new Error(`${url} isn't the pinned Chromium`)
     execFileSync(tar, ["-xjf", file, "-C", staging], { stdio: "inherit" })

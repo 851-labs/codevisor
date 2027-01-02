@@ -19,9 +19,7 @@ if (Test-Path -LiteralPath $Out) { throw 'Choose a fresh output folder' }
 $out = (New-Item -ItemType Directory -Path $Out).FullName
 $payload = (New-Item -ItemType Directory -Path "$out\payload").FullName
 $target = @{x64='x86_64'; arm64='aarch64'}[$Arch]
-foreach ($name in 'bin','libexec','terminal') {
-    Copy-Item -LiteralPath "$source\$name" -Destination $payload -Recurse
-}
+Get-ChildItem -LiteralPath $source | Copy-Item -Destination $payload -Recurse
 foreach ($file in 'Codevisor.exe','Codevisor.names','report-build.json','screen_channel.dll','LICENSE','THIRD_PARTY_NOTICES.md') {
     Copy-Item -LiteralPath "$Client\$file" -Destination "$payload\bin\$file" -Force
 }
@@ -29,7 +27,9 @@ Copy-Item -LiteralPath "$Client\browser" -Destination "$payload\bin\browser" -Re
 foreach ($name in 'bin\Codevisor.exe','bin\browser\codevisor-browser.exe','bin\browser\codevisor-browser.dll','bin\browser\libcef.dll',
                    'bin\screen_channel.dll','bin\codevisor-server.exe','libexec\codevisor-update.exe',
                    'libexec\codevisor-runner.exe','bin\codevisor-sandbox.exe','bin\codevisor-browser-host.exe',
-                   'bin\codevisor-desktop.exe','bin\codevisor-processes.exe','bin\vcruntime140.dll','libexec\vcruntime140.dll') {
+                   'bin\codevisor-desktop.exe','bin\codevisor-processes.exe','bin\vcruntime140.dll','libexec\vcruntime140.dll',
+                   'bin\ffmpeg.exe','runtime\node\node.exe','runtime\draw-page\draw-page.mjs','plugins\popular.json',
+                   'terminal\ghostty-vt.wasm','THIRD-PARTY-NOTICES.txt') {
     if (!(Test-Path -LiteralPath "$payload\$name" -PathType Leaf)) { throw "Missing $name" }
 }
 foreach ($file in Get-ChildItem -LiteralPath $payload -File -Recurse) {
@@ -68,7 +68,7 @@ if ($CertificateThumbprint) {
     }
     foreach ($name in 'bin\Codevisor.exe','bin\screen_channel.dll','bin\codevisor-server.exe',
                       'bin\codevisor-sandbox.exe','bin\codevisor-browser-host.exe','bin\codevisor-desktop.exe',
-                      'bin\codevisor-processes.exe','libexec\codevisor-runner.exe','libexec\codevisor-update.exe') {
+                      'bin\codevisor-processes.exe','bin\ffmpeg.exe','libexec\codevisor-runner.exe','libexec\codevisor-update.exe') {
         & "$PSScriptRoot/sign.ps1" -File "$payload\$name" @sign
     }
     & "$PSScriptRoot/sign.ps1" -File "$out\Codevisor.exe" @sign

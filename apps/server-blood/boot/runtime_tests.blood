@@ -1,0 +1,18 @@
+namespace server.boot
+
+test "plugins run with the Node that came with the server, and not with one that the person installed" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, server.files.Access } {
+        let root = server.files.make_temporary_folder("codevisor-runtime-")?
+        defer server.files.remove_tree_quietly(root)
+        let runtime = Runtime { program: "", version: .None, build: server.values.object(), root: root.clone() }
+        let env = server.environment.Environment.of(["PATH=$root/installed"])
+        let own = server.files.join(root, own_node(std.os.target()))
+        assert runtime.node_program(env) != own
+        std.sys.Fs.make_dir_all(server.files.folder_of(own))?
+        server.files.write_text(own, "")?
+        assert runtime.node_program(env) == own
+        // Somebody who works on Codevisor can still choose another one.
+        assert runtime.node_program(server.environment.Environment.of(["CODEVISOR_NODE=/mine"])) == "/mine"
+    }
+    assert own_node(.Windows) == "runtime/node/node.exe" && own_node(.Linux) == "bin/node" && own_node(.MacOs) == "bin/node"
+}
