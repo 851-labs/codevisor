@@ -225,3 +225,66 @@ test "an app that knows no larger way to show stays in the chat" {
         })
     }
 }
+
+/// Opens apps, which are ready then. Gives their pages.
+priv fn Chat.ready(mut c: Chat, names: [str]) -> Vec<u32> needs { webview.Pages, client.web.Routes, World } {
+    c.see(names)
+    let slots = World.seen().opened
+    for slot in slots { World.say(slot, .Finished); World.say(slot, .Painted) }
+    c.settle()
+    move slots
+}
+priv fn Chat.card_says(mut c: Chat, move m: CardMsg) {
+    let cmds = ui.Cmds.new<Msg>()
+    c.state.on(.Card(move m), mut cmds)
+}
+priv fn Chat.is_small(c: Chat, name: str) -> bool {
+    c.card(name).content is .Note { text, action, .. } && text == "Showing in picture in picture."
+        && action == "Show Here"
+}
+priv const SMALL: str = r#"{"type":"displayMode","mode":"pip","requestId":"r"}"#
+
+test "an app goes on in a small card while its row is out of sight, and comes back with its page" {
+    provide { Chromium, Server } {
+        let c = Chat.new()
+        let slots = c.ready(["a", "b"])
+        c.hear(slots[0], SMALL)
+        // A live view that is there already makes room, and one that comes later takes the place.
+        assert c.is_small("a") && c.state.older(true) is .LiveView && c.state.older(false) is .Neither
+        c.card_says(.Alone)
+        c.see([])
+        assert c.state.has_page() && c.state.older(true) is .Card && !c.state.card_is_new()
+        // There is room for one. The other goes back.
+        c.hear(slots[1], SMALL)
+        assert c.is_small("b") && c.card("a").content is .Page { slot: .Some(slot), .. } && slot == slots[0]
+        // What would close an app in the chat only brings it back from here.
+        c.hear(slots[1], r#"{"type":"requestTeardown"}"#)
+        assert !c.state.has_card() && c.card("b").content is .Page { slot: .Some(slot), .. } && slot == slots[1]
+        for by_button in [true, false] {
+            c.hear(slots[0], SMALL)
+            assert c.is_small("a")
+            let cmds = ui.Cmds.new<Msg>()
+            if by_button { c.card_says(.Home) } else { c.state.on(.Row(app("a").row, .Act), mut cmds) }
+            assert !c.state.has_card()
+        }
+        assert World.seen().opened == slots && World.seen().closed.is_empty()
+    }
+}
+
+test "a small app goes into a pane, and out of one into the card" {
+    provide { Chromium, Server } {
+        let c = Chat.new()
+        let slots = c.ready(["a"])
+        c.hear(slots[0], SMALL)
+        c.card_says(.Enlarge)
+        assert c.state.take_asks() == [.Open(app("a").app, .None)]
+        let page = c.state.take_page("a") ?? return assert false
+        let _ = c.state.place([("a", .Beside)])
+        assert !c.state.has_card()
+        page.shows_as(.Pip, .None)
+        c.state.come_back(app("a"), move page)
+        let _ = c.state.place([])
+        c.settle()
+        assert c.is_small("a") && World.seen().opened == slots
+    }
+}

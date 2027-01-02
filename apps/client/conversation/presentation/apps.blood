@@ -86,6 +86,24 @@ pub fn State.place_apps(mut s: State, panes: Vec<(str, client.chat_apps.Place)>)
     true
 }
 
+/// The app in picture in picture. The live view of computer use has the same place, and the newer one stays.
+fn State.draw_small_app(
+    s: State, at: ui.Rect, live: Option<view client.live_view.View>, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    if !s.apps.has_card() { return }
+    let company: Option<u64> = if live is .Some(one) && one.visible() { one.number() } else { .None }
+    match s.apps.older(company.is_some()) {
+        .Neither => if s.apps.card_is_new() { v.tell(.Apps(.Card(.Alone))) }
+        .LiveView => if company is .Some(number) { v.tell(.Live(number, .Dismiss)) }
+        .Card => { v.tell(.Apps(.Card(.Home))); return }
+    }
+    kit.place(mut v, "small app", at) { mut v =>
+        v.scope("card", { (move m: client.chat_apps.Msg) -> Msg => .Apps(move m) }) { mut v =>
+            s.apps.draw_card(ui.Size { w: at.w, h: at.h }, p, mut v)
+        }
+    }
+}
+
 /// Whether a page shows, which lies over what the window draws.
 pub fn State.has_web_page(s: State) -> bool { s.apps.has_page() }
 pub fn State.runs_apps(s: State) -> bool { !s.apps.is_idle() }
