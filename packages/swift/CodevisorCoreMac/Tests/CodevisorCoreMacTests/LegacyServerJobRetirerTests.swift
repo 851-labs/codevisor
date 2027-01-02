@@ -1,3 +1,4 @@
+import CodevisorCore
 import Foundation
 import Testing
 import CodevisorTestSupport
