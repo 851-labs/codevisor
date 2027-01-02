@@ -2,7 +2,6 @@
 
 ## Left
 
-- [ ] (S) Tell which side chat or terminal agent is working, needs an answer, failed or has unread messages. Checked on a side chat against a scratch server. Terminal agents still need a live check. waits for Swift pictures of tab states
 - [ ] (S) See the list group itself by machine when I connect a second computer and keep my own grouping choice after I restart. waits for a test account with two machines
 - [ ] (S) Start a chat from a shared project on my preferred computer, then on another copy when that computer is offline. Only sample projects cover this switch.
 - [ ] (S) Use the Mac’s row menus to mark a chat read, move it to a section or close a tab. waits for client-mac
