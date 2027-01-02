@@ -1,0 +1,86 @@
+/// The menus about sections, which Code and Bots share.
+namespace client.filing
+
+/// An item with its symbol.
+pub fn add_item<Msg>(mut menu: ui.Menu<Msg>, label: str, icon: client.icons.Icon, move msg: Msg) {
+    menu.item(label, move msg)
+    kit.add_menu_symbol(mut menu, icon.symbol())
+}
+// Independent: the place that a row is in stays checked while nothing can be changed.
+pub struct Choice {
+    pub title: str
+    pub action: Arrange
+    priv icon: Option<client.icons.Icon> = .None
+    priv is_on: bool = false
+    priv is_enabled: bool = true
+    priv is_destructive: bool = false
+    /// A line stands before it.
+    priv starts_group: bool = false
+}
+/// Adds it to a menu, where it sends `msg`.
+pub fn Choice.add_to<Msg>(c: Choice, mut menu: ui.Menu<Msg>, move msg: Msg) {
+    if c.starts_group { menu.line() }
+    menu.item(c.title, move msg)
+    if c.icon is .Some(icon) { kit.add_menu_symbol(mut menu, icon.symbol()) }
+    if c.is_destructive { menu.destructive() }
+    menu.checked(c.is_on)
+    menu.enabled(c.is_enabled)
+}
+/// Where the row `member` can go. A pinned row shows the section that it is in below its pin.
+pub fn Groups.section_choices(g: Groups, member: str) -> Vec<Choice> {
+    let now = g.members.lookup(std.text.lower(member)) ?? ""
+    let is_enabled = g.editable()
+    let out: Vec<Choice> = []
+    for (_, id, name) in g.names {
+        if id == PINNED { continue }
+        let action = Arrange.File(member.clone(), id.clone())
+        out.push(Choice { title: name.clone(), action: move action, is_on: id == now, is_enabled })
+    }
+    if !out.is_empty() { out[0].starts_group = true }
+    let is_on = !out.any({ c => c.is_on })
+    out.insert(0, Choice { title: "No Section", action: .File(member.clone(), ""), is_on, is_enabled }) ?? {}
+    out.push(Choice {
+        title: "New Section…", action: .New(.Some(member.clone())), icon: .Some(.NewSection), is_enabled
+        starts_group: true
+    })
+    out
+}
+/// What can be done with the section `id`, from its heading.
+pub fn Groups.heading_choices(g: Groups, id: str) -> Vec<Choice> {
+    let ids = [one.clone() for (_, one, _) in g.names if one != PINNED]
+    let i = ids.find_index({ one => one == id }) ?? return []
+    let is_enabled = g.editable()
+    let up: Option<str> = if i > 0 { .Some(ids[i - 1].clone()) } else { .None }
+    let down: Option<str> = if i + 2 < ids.len() { .Some(ids[i + 2].clone()) } else { .None }
+    [
+        Choice { title: "Rename Section…", action: .Rename(id.clone()), icon: .Some(.Rename), is_enabled }
+        Choice {
+            title: "Move Up", action: .Before(id.clone(), up), icon: .Some(.RaiseSection)
+            is_enabled: is_enabled && i > 0
+        }
+        Choice {
+            title: "Move Down", action: .Before(id.clone(), down), icon: .Some(.LowerSection)
+            is_enabled: is_enabled && i + 1 < ids.len()
+        }
+        Choice {
+            title: "Delete Section", action: .Dissolve(id.clone()), icon: .Some(.Remove), is_enabled
+            is_destructive: true, starts_group: true
+        }
+    ]
+}
+
+test "a pinned row shows the section under its pin, and the ends of the list can't move on" {
+    let g = Groups.new()
+    g.sync = .Ready
+    g.names = [("1", "later", "Later"), ("2", "ideas", "Ideas")]
+    let _ = g.members.insert("a", "later")
+    g.workspace_pins(["A"])
+    assert g.parent("a") == .Some("section:$PINNED")
+    let on = [c.title.clone() for c in g.section_choices("a") if c.is_on]
+    assert on == ["Later"]
+    assert [c.title.clone() for c in g.section_choices("c")] == ["No Section", "Later", "Ideas", "New Section…"]
+    assert [c.title.clone() for c in g.section_choices("c") if c.is_on] == ["No Section"]
+    let able = [c.title.clone() for c in g.heading_choices("later") if c.is_enabled]
+    assert able == ["Rename Section…", "Move Down", "Delete Section"]
+    assert g.heading_choices(PINNED).is_empty()
+}

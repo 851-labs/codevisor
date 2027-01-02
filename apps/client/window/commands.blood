@@ -5,8 +5,6 @@ struct Commands {
     offer: FileOffer = .Idle
     /// The one with the keyboard, or the one that had it before a layer.
     keyboard: Region = .Page
-    /// Where a command took the keyboard from to edit a name. It goes back there.
-    named_from: Option<Region> = .None
     keymap: kit.commands.Keymap
     strokes: kit.commands.KeySequenceState = kit.commands.KeySequenceState.new()
     palette: client.palette.State = client.palette.State.new()
@@ -131,6 +129,13 @@ priv fn Command.page_action(c: Command) -> Option<client.pages.Action> {
 priv fn Command.shows_in_main(c: Command) -> bool {
     c is .Bots | .Code | .Feed | .NewBot | .NewProject | .NewChat | .ShowCommands
 }
+fn State.menu_keys(s: State) -> client.sidebar.MenuKeys {
+    client.sidebar.MenuKeys { archive: s.first_chord(.ArchiveWorkspace), close_tab: s.first_chord(.Close) }
+}
+priv fn State.first_chord(s: State, c: Command) -> Option<kit.Chord> {
+    let all = s.commands.keymap.chords_of(c.id())
+    if all.is_empty() { .None } else { .Some(all[0]) }
+}
 /// Whether it can be done now.
 fn State.can_run(s: State, c: Command) -> bool {
     if c is .ShowWindow | .Quit { return true }
@@ -142,7 +147,7 @@ fn State.can_run(s: State, c: Command) -> bool {
     if c is .ShowCommands && s.simulator_commands() is .Some(items) && items.keyboard { return false }
     if s.preview.shows_in(.Main) { return c is .Close | .CloseWindow | .Undo | .Redo }
     if s.adds_in(.Main) { return c is .Close | .CloseWindow | .NewChat }
-    if s.writes_post() { return c is .Close | .CloseWindow }
+    if s.writes_post() || s.sidebar.sheet_open() { return c is .Close | .CloseWindow }
     if c is .Feed { return s.has_feed() }
     if s.inspector.reading() { return c is .Back | .Close | .CloseWindow | .Quit | .ShowWindow }
     if c is .Back && s.shows_feed() && s.feed.shows_thread() { return true }
@@ -208,7 +213,7 @@ fn State.title_now(s: State, c: Command) -> Option<str> {
 priv fn State.workspace_in_front(s: State) -> Option<client.workspaces.WorkspaceId> {
     if s.side is .Code && s.shown is .Workspace(id) { .Some(id.clone()) } else { .None }
 }
-fn State.shows_pane(s: State, pane: client.panes.Pane) -> bool { !(s.panes.placement(pane) is .Hidden) }
+priv fn State.shows_pane(s: State, pane: client.panes.Pane) -> bool { !(s.panes.placement(pane) is .Hidden) }
 fn State.run(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
     if c is .Back | .Forward { return s.perform(c, mut cmds) }
     let old = s.destination()
@@ -232,6 +237,10 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
     if s.adds_in(.Main) {
         if c is .Close { s.handle(.AddProject(.Cancel), mut cmds); return }
         if c is .CloseWindow | .NewChat { s.handle(.AddProject(.Cancel), mut cmds) }
+    }
+    if s.sidebar.sheet_open() {
+        s.handle(.Sidebar(.Sheet(.Close(.Cancel))), mut cmds)
+        if c is .Close { return }
     }
     if s.writes_post() {
         s.on_feed(.Compose(.Close), mut cmds)
@@ -282,11 +291,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
             s.handle(.Sidebar(client.sidebar.Msg.pin(id, !s.sidebar.is_pinned(id))), mut cmds)
         }
         .RenameWorkspace => if s.workspace_in_front() is .Some(id) {
-            // Its name is a field in the sidebar.
-            let from = s.commands.keyboard
-            if s.panes.placement(.Sidebar) is .Hidden { s.perform(.ToggleSidebar, mut cmds) }
             s.handle(.Sidebar(client.sidebar.Msg.rename(id)), mut cmds)
-            s.commands.named_from = .Some(from)
         }
         .ToggleDebugOverlay => s.tools.toggle_hud()
         .SearchSettings => {}

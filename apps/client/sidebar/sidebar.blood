@@ -6,9 +6,7 @@ pub enum Msg {
     StartIn(str), Move(str, Option<str>)
     History(client.workspaces.WorkspaceId, client.conversation.Msg), Cycle(bool)
     Edit(client.workspaces.WorkspaceChange), Sent(client.workspaces.WorkspaceChange, core.RequestId)
-    Reveal(client.workspaces.WorkspaceId)
-    SplitTab(Tab, kit.dock.Side)
-    SelectTab(Tab), CloseTab(Tab), RenameRow(str), NewTab(client.workspaces.WorkspaceId)
+    Reveal(client.workspaces.WorkspaceId), Rename(client.workspaces.WorkspaceId), Sheet(kit.DialogMsg), CloseTab(Tab)
     List(kit.navigation.Msg), Group(Grouping), Updates, RetryOffline
     Arrange(client.filing.Arrange), Answer(client.workspaces.FilingEvent)
 }
@@ -16,12 +14,11 @@ pub enum Out {
     Saved(client.workspaces.WorkspaceChange), Updates
     NewChatIn { machine: client.workspaces.MachineId, project: Option<str> }
     Disclosures
-    SplitTab(Tab, kit.dock.Side)
     /// The keyboard stays in the list.
     Show(Target)
     /// With a click or Return: the keyboard goes along.
     GoIn(Target)
-    Tab(Tab, TabAction), NewTab(client.workspaces.WorkspaceId)
+    Tab(Tab, TabAction)
 }
 
 /// What is open in the window, which the list shows selected.
@@ -49,6 +46,7 @@ pub struct State {
     priv icon_sources: Option<Vec<(str, str)>> = .None
     priv strips: Map<client.workspaces.WorkspaceId, Strip> = Map.new<client.workspaces.WorkspaceId, Strip>()
     priv list: kit.navigation.State
+    priv menu_keys: MenuKeys = MenuKeys {}
     priv groups: client.filing.Groups = client.filing.Groups.new()
     priv choice: Grouping = .Automatic
     /// How many machines the account has, as far as anybody knows. Nobody has counted them yet at 0.
@@ -233,14 +231,17 @@ pub fn State.on(
             return .None
         }
         .Reveal(id) => return .Some(.GoIn(.Row(.Workspace(move id))))
-        .SelectTab(tab) => return .Some(.GoIn(.Tab(move tab)))
-        .SplitTab(tab, side) => return .Some(.SplitTab(move tab, side))
         .CloseTab(tab) => return .Some(.Tab(move tab, .Close))
-        .NewTab(id) => return .Some(.NewTab(move id))
-        .RenameRow(id) => {
-            cmds.scope({ (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut c =>
-                s.list.begin_rename(id, mut c)
+        .Rename(id) => {
+            if known.workspace(id) is .Some(w) { s.groups.name_workspace(id.text, w.title) }
+            return .None
+        }
+        .Sheet(answer) => {
+            if s.groups.on_prompt(answer, mut cmds) is .Some((id, title))
+                && known.workspace(client.workspaces.WorkspaceId { text: id.clone() }) is .Some(w) && title != w.title {
+                s.begin(known, edit(w, .Rename(title.clone())))
             }
+            s.show(known, selection, cmds.now())
             return .None
         }
         .ForgetArchived(key) => {
@@ -349,15 +350,6 @@ pub fn State.on(
                 .Move => Out.Show(move to), .Click | .Return => Out.GoIn(move to)
             } })
         }
-        .Some(.Renamed { id, title }) => if s.tab(id) is .Some(tab) {
-            return .Some(.Tab(tab.clone(), .Rename(title.clone())))
-        } else if Selection.of_row(id) is .Some(.Workspace(key)) && known.workspace(key) is .Some(w) {
-            let name = std.text.trim(title)
-            if !name.is_empty() && name != w.title {
-                s.begin(known, edit(w, .Rename(name.clone())))
-                s.show(known, selection, cmds.now())
-            }
-        }
         .Some(.ActionPressed { id, action }) => {
             // A tab has no other.
             if s.tab(id) is .Some(tab) { return .Some(.Tab(tab.clone(), .Close)) }
@@ -383,7 +375,7 @@ pub fn State.on(
             s.show(known, selection, cmds.now())
             return .Some(.Disclosures)
         }
-        .Some(.Menu(key)) => s.open_menu(key, known, mut cmds)
+        .Some(.Menu(key)) => s.open_menu(key, known, selection, mut cmds)
         _ => {}
     }
     .None

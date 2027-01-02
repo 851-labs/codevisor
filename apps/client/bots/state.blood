@@ -159,10 +159,7 @@ pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, 
             s.project_on(move m, mut cmds)
             return false
         }
-        .Arrange(a) => {
-            s.groups.on(move a)
-            if !(s.groups.prompt is .Closed) { s.sheet.open() }
-        }
+        .Arrange(a) => s.groups.on(move a)
         .For(key, action) => {
             s.selected = .Some(move key)
             s.changed()

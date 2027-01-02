@@ -15,14 +15,14 @@ pub struct Groups {
 }
 pub fn Groups.new() -> Groups { Groups {} }
 pub fn Groups.editable(g: Groups) -> bool { g.sync is .Ready | .Cached }
-pub enum Prompt { Closed, Name { target: Target, draft: str } }
-pub enum Target { Create(Option<str>), Rename(str, str) }
 pub enum Sync {
     Cached, Needed, Waiting(core.RequestId), Ready, Offline(str)
     Preparing(Change), Pending(Vec<api.SyncEntry>), Writing(core.RequestId, Vec<api.SyncEntry>), Refused(str)
 }
-pub enum Arrange {
-    Before(str, Option<str>), Rename(str), Dissolve(str), Pin(str), Move(str, str),
+@derive(Eq) pub enum Arrange {
+    Before(str, Option<str>), Rename(str), Dissolve(str), Pin(str), Move(str, str)
+    /// Files a row under a section and leaves its pin alone.
+    File(str, str)
     New(Option<str>), Name(str), Confirm, Cancel, Retry
     Sent(core.RequestId), Stamp(str, i64)
 }
@@ -129,6 +129,7 @@ priv fn Groups.prepare(mut g: Groups, what: Change, uuid: str, now: i64) {
             let group = Group { name: name.clone(), position: position.clone() }
             entries.push(change("section:$id", api.Json.of(group), false, stamp))
         }
+        .Name(.Workspace(_), _) => {}
         .Name(.Create(member), name) => {
             let last = if !g.names.any({ n => n.1 != PINNED }) {
                 "800000000000"
@@ -143,30 +144,30 @@ priv fn Groups.prepare(mut g: Groups, what: Change, uuid: str, now: i64) {
     g.sync = .Pending(move entries)
 }
 pub fn Groups.on(mut g: Groups, move m: Arrange) {
-    if m is .Before(_, _) | .New(_) | .Move(_, _) | .Pin(_) | .Confirm | .Dissolve(_) | .Rename(_) {
+    if m is .Before(_, _) | .New(_) | .Move(_, _) | .File(_, _) | .Pin(_) | .Confirm | .Dissolve(_) | .Rename(_) {
         if !g.editable() { return }
     }
     match move m {
-        .Name(text) => if g.prompt is .Name { target, .. } {
-            g.prompt = .Name { target: target.clone(), draft: move text }
+        .Name(text) => if g.prompt is .Name { target, sheet, .. } {
+            g.prompt = .Name { target: target.clone(), draft: move text, sheet }
         }
         .Before(id, target) => if id != PINNED && g.names.any({ n => n.1 == id }) {
             g.sync = .Preparing(.Before(id.clone(), target.clone()))
         }
         .Rename(id) => for (pos, key, title) in g.names {
             if key == id && key != PINNED {
-                g.prompt = .Name { target: .Rename(id.clone(), pos.clone()), draft: title.clone() }
+                g.prompt = Prompt.open(.Rename(id.clone(), pos.clone()), title)
             }
         }
         .Dissolve(id) => if id != PINNED { g.sync = .Preparing(.Dissolve(move id)) }
         .Cancel => g.prompt = .Closed
-        .New(moving) => g.prompt = .Name { target: .Create(moving), draft: "" }
-        .Confirm => if g.prompt is .Name { target, draft } && !std.text.trim(draft).is_empty() {
+        .New(moving) => g.prompt = Prompt.open(.Create(moving), "")
+        .Confirm => if g.prompt is .Name { target, draft, .. } && !std.text.trim(draft).is_empty() {
             g.sync = .Preparing(.Name(target.clone(), std.text.trim(draft)))
             g.prompt = .Closed
         }
         .Pin(id) => g.sync = .Preparing(.Pin(move id))
-        .Move(id, to) => g.sync = .Preparing(.Move(move id, move to))
+        .Move(id, to) | .File(id, to) => g.sync = .Preparing(.Move(move id, move to))
         .Retry => g.sync = .Needed
         .Stamp(uuid, now) => if g.sync is .Preparing(what) {
             let next = what.clone()

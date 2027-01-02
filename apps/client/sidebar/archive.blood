@@ -46,7 +46,7 @@ fn State.append_archive(
         }
         row.accessibility_label = "${row.title}, archived"
         if !s.busy(w.id) {
-            row.actions = [kit.navigation.Action { symbol: client.icons.Icon.Again.symbol(), label: "Restore" }]
+            row.actions = [kit.navigation.Action { symbol: client.icons.Icon.Restore.symbol(), label: "Restore" }]
         }
         let owner = row.id.clone()
         let indent = row.indentation + NESTING

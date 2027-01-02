@@ -214,7 +214,7 @@ fn note_action(m: window.Msg) needs { errors.Reports } {
     }
     if m is .Settings(_) | .OpenSettings(_) { errors.Reports.note(.Settings) }
     if m is .Sidebar(.Reveal(_)) | .Destination(_, _) { errors.Reports.note(.OpenWorkspace) }
-    if m is .Sidebar(.SelectTab(_)) | .OpenAlert(_) { errors.Reports.note(.OpenChat) }
+    if m is .OpenAlert(_) { errors.Reports.note(.OpenChat) }
     if m is .Draft(.Compose(.SendPressed)) { errors.Reports.note(.SendPrompt) }
     if m is .Launch(.Problem(.LocalData(_))) { errors.Reports.report(.RestoreFailed) }
 }

@@ -174,6 +174,9 @@ priv fn State.draw_content(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
                 s.pages[i].draw_dragged(p, mut v)
             }
         }
+        v.scope("name sheet", { (move m: client.sidebar.Msg) -> Msg => .Sidebar(move m) }) { mut v =>
+            s.sidebar.draw_sheet(p, mut v)
+        }
         if s.side is .Bots {
             v.scope("bot sheet", { (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut v =>
                 s.bots.draw_editor(s.known, p, mut v)

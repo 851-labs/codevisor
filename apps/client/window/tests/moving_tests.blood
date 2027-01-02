@@ -62,7 +62,14 @@ test "a pinned workspace moves to a named section and keeps its open page when f
         assert d.shows("Pinned")
         d.send_msg(.Sidebar(.Arrange(.New(.Some(client.samples.WITH_TABS.clone())))))
         d.send_msg(.Sidebar(.Arrange(.Name("Today"))))
-        d.click("Create Section")
+        rest(mut d)
+        d.click("Create")
+        deliver_bots(mut d)
+        // It stays with the pins until somebody unpins it.
+        assert d.shows("Today") && d.shows("Pinned")
+        d.send_msg(.Sidebar(client.sidebar.Msg.pin(
+            client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }, false
+        )))
         deliver_bots(mut d)
         assert d.shows("Today") && !d.shows("Pinned")
         d.click("Today")
@@ -252,9 +259,8 @@ test "a banner returns to the chat leaf after its tab moves into a split" {
     open_workspace(mut d, "Add skin tones to the picker")
     let main = d.page.state.visible_chat() ?? return assert false
     let t = client.notifications.Target { machine: main.machine.clone(), chat }
-    d.send_msg(.Sidebar(.SplitTab(client.sidebar.Tab {
-        workspace: client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }, id: "shell"
-    }, .Right)))
+    let id = client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }
+    d.send_msg(.Page(id, .MoveTabIntoSplit("shell", .Right)))
     d.send_msg(.OpenAlert(main.clone()))
     assert d.page.state.visible_chat() == .Some(main)
     d.send_msg(.OpenAlert(t.clone()))
@@ -282,10 +288,8 @@ test "moving a nested tab into a split preserves the destination and removes the
         d.click("Add skin tones to the picker, unread")
         rest(mut d)
         if active { d.click("Terminal, nested tab"); rest(mut d) }
-        let tab = client.sidebar.Tab {
-            workspace: client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }, id: "shell"
-        }
-        d.send_msg(.Sidebar(.SplitTab(move tab, .Right)))
+        let id = client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }
+        d.send_msg(.Page(id, .MoveTabIntoSplit("shell", .Right)))
         rest(mut d)
         assert !d.shows("Terminal, nested tab") && d.shows("localhost:3000, nested tab")
         let .Some(i) = d.page.state.page_index() else { assert false; return }

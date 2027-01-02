@@ -12,28 +12,26 @@
   "feed-mentions": ["press New Post", "type @", "move 620 700"],
   "sidebar-collapsed": [
     "rightclick 90 104",
-    { "menu": "Group by Project", "index": 11 },
+    { "menu": ["Grouping", "Project"], "index": 3 },
     "press emojis",
     "press website",
     "move 620 110"
   ],
   "sidebar-hover": [
     "rightclick 90 104",
-    { "menu": "Group by Project", "index": 11 },
+    { "menu": ["Grouping", "Project"], "index": 3 },
     "move 110 280"
   ],
   "sidebar-sections": [
     "press Pin Add skin tones to the picker",
     "rightclick 100 615",
-    { "menu": "New Section…", "index": 7 },
-    "press Section name",
+    { "menu": ["Move to Section", "New Section…"], "index": 5 },
     "type Later",
-    "press Create Section",
+    "press Create",
     "rightclick 90 732",
     { "menu": "New Section…", "index": 1 },
-    "press Section name",
     "type Ideas",
-    "press Create Section",
+    "press Create",
     "move 620 110"
   ],
   "sidebar-archived": [
@@ -60,12 +58,12 @@
   "chat-media": ["press Show fan speed in the menu bar, working", "move 620 110"],
   "sidebar-machines": [
     "rightclick 90 104",
-    { "menu": "Group by Machine", "index": 10 },
+    { "menu": ["Grouping", "Machine"], "index": 4 },
     "move 620 110"
   ],
   "sidebar-projects": [
     "rightclick 90 104",
-    { "menu": "Group by Project", "index": 11 },
+    { "menu": ["Grouping", "Project"], "index": 3 },
     "move 620 110"
   ],
   "sidebar-offline": [],

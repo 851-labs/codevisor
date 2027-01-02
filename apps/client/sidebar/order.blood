@@ -29,29 +29,6 @@ fn State.place(
     s.begin(known, edit(w, .Order { position, revision: w.revision }))
 }
 
-fn State.move_menu(s: State, key: str, mut menu: ui.Menu<Msg>) {
-    let row = s.list.item(key) ?? return
-    let tabs = s.tab(key).is_some()
-    let siblings: Vec<str> = []
-    for item in s.list.items() {
-        if row.role is .Group {
-            if item.role is .Group && item.can_move { siblings.push(item.id.clone()) }
-            continue
-        }
-        if item.parent != row.parent { continue }
-        if tabs {
-            if !item.id.starts_with("tab:") { continue }
-        } else if !(Selection.of_row(item.id) is .Some(.Workspace(_))) { continue }
-        siblings.push(item.id.clone())
-    }
-    let i = siblings.find_index({ id => id == key }) ?? return
-    if i > 0 { menu.item("Move Up", .Move(key.clone(), .Some(siblings[i - 1].clone()))) }
-    if i + 1 < siblings.len() {
-        let before: Option<str> = if i + 2 < siblings.len() { .Some(siblings[i + 2].clone()) } else { .None }
-        menu.item("Move Down", .Move(key.clone(), move before))
-    }
-}
-
 test "the proposed position uses the visible gap and the revision supplied by the machine" {
     let machine = client.workspaces.MachineId { text: "m" }
     let known = client.workspaces.Snapshot {
