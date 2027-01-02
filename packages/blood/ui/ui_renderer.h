@@ -11,7 +11,8 @@ typedef enum { UI_IMAGE, UI_EXTERNAL } UiTextureKind;
 typedef struct {
     UiSurfaceKind kind;
     union {
-        struct { void *instance, *hwnd; } win32;
+        // With `panel`, an ISwapChainPanelNative, the frames go to that, and the window can be clear. Direct3D 12 alone can.
+        struct { void *instance, *hwnd, *panel; } win32;
         struct { void *display, *surface; } wayland;
         struct { void *display; unsigned long window; } x11;
     };

@@ -24,6 +24,20 @@ static void keep_panel_in_reach(WinShell *s) {
     if (to.left != r.left || to.top != r.top)
         SetWindowPos(s->hwnd, NULL, to.left, to.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
+// When somebody changed the scale of the only display, Windows told the window of the app and not its panel. So a panel
+// looks itself, with each frame.
+static void fit_panel_to_display(WinShell *s) {
+    RECT r;
+    if (!is_floating(s) || s->headless || !s->hwnd || !GetWindowRect(s->hwnd, &r)) return;
+    const float scale = monitor_dpi_scale(MonitorFromWindow(s->hwnd, MONITOR_DEFAULTTONEAREST), s->hwnd);
+    if (fabsf(scale - s->scale) < 0.001f) return;
+    const long dpi = lroundf(scale * 96.0f);
+    // The app hears of it as an event, and isn't asked for another frame within this one.
+    s->resizing_programmatic_depth++;
+    SendMessageW(s->hwnd, WM_DPICHANGED, MAKEWPARAM(dpi, dpi), (LPARAM)&r);
+    if (s->resizing_programmatic_depth > 0u) s->resizing_programmatic_depth--;
+    if (win_shell_alive(s)) keep_panel_in_reach(s);
+}
 static void keep_place(WinShell *s) {
     if (!s->hwnd || !s->place_name[0] || !g_reg_set_key_value_w) return;
     KeptPlace kept = {.at.length = sizeof kept.at, .dpi = GetDpiForWindow(s->hwnd)};

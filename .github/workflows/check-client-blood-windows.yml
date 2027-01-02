@@ -87,7 +87,7 @@ jobs:
           clang -std=c23 text_win.c text_test.c -o "%RUNNER_TEMP%\text-test.exe" -ldwrite -lole32 -lgdi32 -luser32 || exit /b 1
           "%RUNNER_TEMP%\text-test.exe" || exit /b 1
           clang --target=aarch64-pc-windows-msvc -std=c23 -fsyntax-only text_win.c text_test.c shell_win.c surface.c uia_win.c clear_test.c host_test.c || exit /b 1
-          clang -std=c23 shell_win.c surface.c text_win.c uia_win.c clear_test.c host_test.c -o "%RUNNER_TEMP%\host-test.exe" -ld3d11 -ldxgi -ldxguid -ldwrite -ldwmapi -limm32 -lole32 -loleaut32 -lgdi32 -luser32 -lshell32 -luuid -ladvapi32 -lwindowscodecs || exit /b 1
+          clang -std=c23 shell_win.c surface.c text_win.c uia_win.c clear_test.c host_test.c -o "%RUNNER_TEMP%\host-test.exe" -ld3d11 -ldxgi -ldxguid -ldwrite -ldcomp -ldwmapi -limm32 -lole32 -loleaut32 -lgdi32 -luser32 -lshell32 -luuid -ladvapi32 -lwindowscodecs || exit /b 1
           "%RUNNER_TEMP%\host-test.exe" || exit /b 1
           popd
           clang -std=c23 packages\blood\dev_tools\windows\film_test.c -o "%RUNNER_TEMP%\film-test.exe" -lmfplat -lmfreadwrite -lmfuuid -lole32 || exit /b 1

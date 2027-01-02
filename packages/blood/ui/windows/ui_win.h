@@ -7,15 +7,15 @@ extern "C" {
 // -----------------------------------------------------------------------------
 typedef enum UiWinSurfaceKind {
     UI_WIN_SURFACE_HEADLESS = 0, // Offscreen B8G8R8A8_UNORM_SRGB render target + readback
-    UI_WIN_SURFACE_DCOMP    = 1, // SwapChainForComposition (premultiplied alpha, ready for DirectComposition)
-    UI_WIN_SURFACE_HWND     = 2  // SwapChainForHwnd (flip-discard)
+    UI_WIN_SURFACE_HWND     = 1  // SwapChainForHwnd (flip-discard)
 } UiWinSurfaceKind;
 
 typedef struct UiWinSurface {
     UiWinSurfaceKind kind;
-    void            *hwnd;        // HWND when kind == UI_WIN_SURFACE_HWND or UI_WIN_SURFACE_DCOMP
+    void            *hwnd;        // HWND when kind == UI_WIN_SURFACE_HWND
     bool             prefer_warp; // Force WARP software rasterizer (deterministic headless CI)
     bool             is_overlay;  // Overlay HUD surface (disables ClearType; 0 B companion atlas)
+    bool             is_clear;    // The desktop shows through where nothing is drawn; needs WS_EX_NOREDIRECTIONBITMAP
     bool             theme_light; // Initial opaque clear theme (false = dark, true = light)
 } UiWinSurface;
 
@@ -93,7 +93,7 @@ void     blood_win_wake_ui(void);
 // Safe to pass to blood_win_set_titlebar, blood_win_set_window_opacity, and blood_win_set_window_icon.
 void    *blood_win_hwnd_for_host(uint64_t host);
 // Sets whole-window opacity in [0.0f, 1.0f] for the live Blood UI window owning hwnd (opaque HWND)
-// via DirectComposition (IDCompositionEffectGroup) or layered-window alpha on the HWND fallback.
+// by the alpha of a layered window.
 // Must be called on the window's owner thread. Clamps finite/infinite alpha; rejects NULL or NaN.
 // Returns 1 on success, 0 on failure.
 uint32_t blood_win_set_window_opacity(void *hwnd, float alpha);
