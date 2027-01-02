@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
-import { onBlood, sameOnBoth } from "./agents.mjs"
+import { onEach, sameOnBoth } from "./agents.mjs"
 
 export const isEnd = ({ payload }) => payload?.turnState === "ended"
 export const isQuestion = ({ payload }) => payload?.sessionUpdate === "question"
@@ -18,8 +18,8 @@ export const scenariosFor = (harness, base, session) => {
   const same = (name, script, act) => {
     scenarios.push({ name, play: () => sameOnBoth(harness, { ...base, ...script }, act) })
   }
-  const bloodOnly = (name, script, act) => {
-    scenarios.push({ name, play: () => onBlood(harness, { ...base, ...script }, act) })
+  const each = (sides, name, script, act) => {
+    scenarios.push({ name, play: () => onEach(sides, harness, { ...base, ...script }, act) })
   }
   const open = async (side, options = patientListing) => {
     const opened = await side.ask(
@@ -47,5 +47,5 @@ export const scenariosFor = (harness, base, session) => {
       for (const scenario of scenarios) test(scenario.name, scenario.play)
     })
 
-  return { same, bloodOnly, open, say, conversation, play }
+  return { same, each, open, say, conversation, play }
 }

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process"
 
 import {
+  killAgentGroup,
   harnessInvocation,
   childStdioEndpoint,
   makeNdjsonTransport
@@ -28,6 +29,7 @@ export interface MuseClient {
   onRequest: (handler: (method: string, params: unknown) => unknown) => void
   onClose: (handler: (error: Error) => void) => void
   close: () => void
+  kill?: () => void
 }
 
 export interface MuseSpawnRequest {
@@ -102,7 +104,8 @@ export const spawnMuseClient: MuseConnector = async (request) => {
       if (identity === undefined) stopping = Promise.resolve()
       else stopping = stopProcessTree(pid, { identity })
       void stopping.catch(() => child.kill())
-    }
+    },
+    kill: () => killAgentGroup(child)
   }
 }
 /* v8 ignore stop */

@@ -52,7 +52,8 @@ const piSessionHandle = (session: PiSession): AgentSessionHandle => ({
     adapterPromise("answerQuestion", async () => session.answerQuestion(questionId, answer)),
   replyToQuestion: (questionId, reply) =>
     adapterPromise("replyToQuestion", async () => session.replyToQuestion(questionId, reply)),
-  close: Effect.sync(() => session.close())
+  close: Effect.sync(() => session.close()),
+  kill: () => session.kill()
 })
 
 const createdSession = (session: PiSession) => ({

@@ -8,6 +8,7 @@ import type {
 import { Effect } from "effect"
 
 import type { AgentSessionListOptions, AgentSessionSummary } from "./agent-sessions.js"
+import type { StopOptions } from "./agent-stopping.js"
 import type { HarnessFingerprint } from "./harness-fingerprint.js"
 import { AgentRuntimeError } from "./types.js"
 import type {
@@ -108,7 +109,10 @@ export interface AgentRuntimeService {
     input: string | PromptInput,
     steerId?: string
   ) => Effect.Effect<boolean, AgentRuntimeError>
-  readonly cancel: (sessionId: string) => Effect.Effect<CancelResult, AgentRuntimeError>
+  readonly cancel: (
+    sessionId: string,
+    options?: StopOptions
+  ) => Effect.Effect<CancelResult, AgentRuntimeError>
   readonly interruptStep?: (sessionId: string) => Effect.Effect<boolean, AgentRuntimeError>
   readonly withdrawSteer?: (
     sessionId: string,
@@ -118,7 +122,10 @@ export interface AgentRuntimeService {
   readonly loadedAgentMetadata?: (sessionId: string) => AgentSessionMetadata | undefined
   readonly loadedAgentSessionIds: () => ReadonlyArray<string>
   readonly loadedAgentSessions: () => ReadonlyArray<LoadedAgentSessionInfo>
-  readonly closeAgentSession: (sessionId: string) => Effect.Effect<void, AgentRuntimeError>
+  readonly closeAgentSession: (
+    sessionId: string,
+    options?: StopOptions
+  ) => Effect.Effect<void, AgentRuntimeError>
   readonly setMode: (sessionId: string, modeId: string) => Effect.Effect<void, AgentRuntimeError>
   readonly setConfigOption: (
     sessionId: string,

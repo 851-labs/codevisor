@@ -9,6 +9,7 @@ import { begun } from "./muse-scripts.mjs"
 import { given } from "./opencode-scripts.mjs"
 import { scenariosFor } from "./scenarios.mjs"
 
+const RUNNER_ENDS = "the end of the runner"
 const LONGEST_STOP_MS = 12_000
 const LONGEST_PAUSE_MS = 4_000
 const SETTLED_MS = 1_000
@@ -33,13 +34,25 @@ const ask = (stop) => async (side) => {
   const { value } = await side.ask(stop(side))
   return value.runtimeState
 }
+const forRestart = { forRestart: true }
 const stops = {
   "Stop in the chat": [LONGEST_STOP_MS, ask(({ agents, session }) => agents.cancel(session))],
   "the pause for an update": [
     LONGEST_PAUSE_MS,
     ask(({ agents, session }) => agents.pauseForRestart(session))
   ],
-  "the end of the runner": [
+  "the pause of an open question": [
+    LONGEST_PAUSE_MS,
+    ask(({ agents, session }) => agents.cancel(session, forRestart))
+  ],
+  "closing for an update": [
+    LONGEST_PAUSE_MS,
+    async (side) => {
+      await side.ask(side.agents.closeAgentSession(side.session, forRestart))
+      return "ended"
+    }
+  ],
+  [RUNNER_ENDS]: [
     LONGEST_PAUSE_MS,
     async (side) => {
       await side.restart((runner) => runner.close())
@@ -67,10 +80,11 @@ const freeze = (pid) => {
 }
 
 for (const [harness, [script, session]] of Object.entries(working)) {
-  const { bloodOnly, open, say, play } = scenariosFor(harness, script, session)
+  const { each, open, say, play } = scenariosFor(harness, script, session)
 
   for (const [name, [longest, stop]] of Object.entries(stops)) {
-    bloodOnly(`${name} ends a frozen agent`, {}, async (side) => {
+    const sides = name === RUNNER_ENDS ? ["blood"] : ["node", "blood"]
+    each(sides, `${name} ends a frozen agent`, {}, async (side) => {
       await open(side)
       void say(side, "go")
       await side.untilEvent("the start", isStart)
@@ -81,7 +95,9 @@ for (const [harness, [script, session]] of Object.entries(working)) {
         const since = Date.now()
         const outcome = await stop(side)
         const took = Date.now() - since
-        console.error(`${harness}, ${name}: ${took} ms, ${outcome}, gone ${!isThere(pid)}`)
+        console.error(
+          `${harness}, ${name} (${side.name}): ${took} ms, ${outcome}, gone ${!isThere(pid)}`
+        )
         assert.ok(took < longest, `it took ${took} ms`)
         assert.ok(side.events.every(({ kind }) => kind !== "session.error"))
         if (outcome !== "ended") {

@@ -73,14 +73,16 @@ const agentMethods: { readonly [M in AgentMethod]: Method<M> } = {
   },
   steer: ({ runtime }, { sessionId, input, steerId }) =>
     runtime.steer?.(sessionId, input, steerId) ?? Effect.succeed(false),
-  cancel: ({ runtime }, { sessionId }) => runtime.cancel(sessionId),
+  cancel: ({ runtime }, { sessionId, forRestart }) =>
+    runtime.cancel(sessionId, { forRestart: forRestart === true }),
   interruptStep: ({ runtime }, { sessionId }) =>
     runtime.interruptStep?.(sessionId) ?? Effect.succeed(false),
   withdrawSteer: ({ runtime }, { sessionId, steerId }) =>
     runtime.withdrawSteer?.(sessionId, steerId) ?? Effect.succeed(false),
   pauseForRestart: ({ runtime }, { sessionId }) =>
     runtime.pauseForRestart?.(sessionId) ?? runtime.cancel(sessionId),
-  closeAgentSession: ({ runtime }, { sessionId }) => runtime.closeAgentSession(sessionId),
+  closeAgentSession: ({ runtime }, { sessionId, forRestart }) =>
+    runtime.closeAgentSession(sessionId, { forRestart: forRestart === true }),
   setMode: ({ runtime }, { sessionId, modeId }) => runtime.setMode(sessionId, modeId),
   setConfigOption: ({ runtime }, { sessionId, configId, value }) =>
     runtime.setConfigOption(sessionId, configId, value),

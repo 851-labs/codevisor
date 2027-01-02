@@ -5,6 +5,7 @@ import { Readable, Writable } from "node:stream"
 
 import * as acp from "@agentclientprotocol/sdk"
 import {
+  killAgentGroup,
   harnessInvocation,
   adapterPromise,
   answersIfDefined,
@@ -273,6 +274,7 @@ export const makeStdioAcpConnectorWithOptions = (
           cancelQuestions(undefined)
           await terminate()
         },
+        kill: () => killAgentGroup(child),
         promptCapabilities: initialized?.agentCapabilities?.promptCapabilities ?? {},
         steering: advertisesSteering(initialized),
         canLoadSession: initialized?.agentCapabilities?.loadSession === true,

@@ -39,6 +39,7 @@ export interface OpenCodeServer {
   ) => Promise<unknown>
   readonly subscribe: (signal: AbortSignal) => AsyncIterable<unknown>
   readonly stop: () => Promise<void>
+  readonly kill?: () => void
 }
 
 export class OpenCodeServerError extends Error {
@@ -212,5 +213,6 @@ export const startOpenCodeServer = async (
     }
     await wait(READY_POLL_MS)
   }
-  return { url, request: call, subscribe, stop }
+  const kill = () => void child.kill("SIGKILL")
+  return { url, request: call, subscribe, stop, kill }
 }

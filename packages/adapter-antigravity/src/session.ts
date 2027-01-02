@@ -33,6 +33,7 @@ export interface AgyChat {
   readonly cancel: () => Promise<void>
   readonly setConfigOption: (configId: string, value: string) => Promise<Array<SessionConfigOption>>
   readonly close: () => void
+  readonly kill: () => void
 }
 
 export interface AgyChatOptions {
@@ -267,6 +268,7 @@ export const startAgyChat = async (
       }
       return currentOptions()
     },
+    kill: () => agyProcess?.kill?.(),
     close: () => {
       endTurn({ cancelled: true })
       agyProcess?.close()

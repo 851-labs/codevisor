@@ -82,6 +82,7 @@ export interface AcpSdkConnectionCustomization {
 
 export interface AcpSdkConnectionOptions {
   readonly terminate?: () => void | Promise<void>
+  readonly kill?: () => void
   readonly promptCapabilities?: AcpPromptCapabilities
   readonly steering?: boolean
   readonly canLoadSession?: boolean
@@ -354,7 +355,8 @@ export const sdkConnection = (
     close: adapterPromise("close", async () => {
       connection.close(new Error(summarizeProcessFailure(stderr(), "agent connection closed")))
       await terminate()
-    })
+    }),
+    ...(options.kill === undefined ? {} : { kill: options.kill })
   }
   return (
     options.customization?.extendConnection?.(base, {

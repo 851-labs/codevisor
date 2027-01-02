@@ -167,7 +167,7 @@ export const makeRestartCoordinator = (deps: RestartCoordinatorDeps): RestartCoo
       pause === undefined ||
       (await pendingAgentQuestion(services, turn.sessionId)) !== undefined
     ) {
-      return run(services.agents.cancel(agentSessionId))
+      return run(services.agents.cancel(agentSessionId, { forRestart: true }))
     }
     return run(pause(agentSessionId))
   }

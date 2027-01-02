@@ -27,6 +27,7 @@ import type { CodexSession } from "./session.js"
 import { refreshCodexSkills } from "./skills.js"
 import { codexThreadConfig } from "./thread-config.js"
 import { CodexTitleGenerator } from "./title-generation.js"
+import { endNotificationTurn } from "./turn-notifications.js"
 import { startCodexTurn } from "./turn-start.js"
 
 export interface CodexStartSessionDeps {
@@ -260,6 +261,11 @@ const handleClientClosed = (session: CodexSession, error: Error): void => {
   session.clientClosed = true
   session.titleGenerator?.close()
   if (session.pausedForRestart) return
+  const turnId = session.activeTurnId
+  if (session.interruptRequested && turnId !== undefined) {
+    void endNotificationTurn(session, { turn: { id: turnId, status: "interrupted" } })
+    return
+  }
   session.pendingPrompt?.resolve({ stopReason: "cancelled" })
   session.pendingPrompt = undefined
   cancelPendingQuestions(session)

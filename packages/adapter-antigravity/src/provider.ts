@@ -62,7 +62,8 @@ const antigravitySessionHandle = (chat: AgyChat): AgentSessionHandle => ({
     ),
   setConfigOption: (configId, value) =>
     adapterPromise("setConfigOption", () => chat.setConfigOption(configId, value)),
-  close: Effect.sync(() => chat.close())
+  close: Effect.sync(() => chat.close()),
+  kill: () => chat.kill()
 })
 
 const createdSession = (chat: AgyChat) => ({

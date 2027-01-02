@@ -60,6 +60,7 @@ export interface PiSession {
   readonly answerQuestion: (questionId: string, answer: QuestionAnswer) => void
   readonly replyToQuestion: (questionId: string, reply: PromptInput) => boolean
   readonly close: () => void
+  readonly kill: () => void
 }
 
 const piModel = (value: unknown): PiModel | undefined => {
@@ -232,6 +233,10 @@ export const startPiSession = async (client: PiClient, emit: RuntimeEmit): Promi
     if (event.type === "agent_settled") void endTurn()
   })
   client.onClose((error) => {
+    if (turn?.cancelled === true) {
+      void endTurn()
+      return
+    }
     void send("session.error", { message: error.message })
     void endTurn(error.message)
   })
@@ -338,6 +343,7 @@ export const startPiSession = async (client: PiClient, emit: RuntimeEmit): Promi
       resolveQuestion(questionId, open, response, { outcome: "replied" })
       return delivered
     },
-    close: () => client.close()
+    close: () => client.close(),
+    kill: () => client.kill?.()
   }
 }

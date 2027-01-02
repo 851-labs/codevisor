@@ -60,3 +60,17 @@ describe("Pi usage-limit stops", () => {
       expect(piStop(stopDetail)).toEqual({ stopDetail })
   })
 })
+
+describe("a stopped turn", () => {
+  it("ends a stopped turn as cancelled when Pi ends before it settles", async () => {
+    const { provider, client, events, emit } = setup()
+    const { handle } = await run(provider.createSession(definition, "/p", emit))
+    const requested = client.nextCommand("prompt")
+    const result = run(handle.prompt("hi"))
+    await requested
+    await run(handle.cancel)
+    client.crash(new Error("pi exited"))
+    await expect(result).resolves.toEqual({ stopReason: "cancelled" })
+    expect(events.some((event) => event.kind === "session.error")).toBe(false)
+  })
+})

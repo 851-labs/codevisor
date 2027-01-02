@@ -451,6 +451,7 @@ export const openServerSession = (
       await server.request(path, { method: "DELETE" }).catch(() => undefined)
       await Effect.runPromise(handle.close)
     }),
+    kill: () => server.kill?.(),
     close: adapterPromise("close", async () => {
       if (closed) return
       closed = true

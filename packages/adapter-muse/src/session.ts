@@ -73,6 +73,7 @@ export interface MuseChat {
   readonly answerQuestion: (questionId: string, answer: QuestionAnswer) => Promise<void>
   readonly replyToQuestion: (questionId: string, reply: PromptInput) => Promise<boolean>
   readonly close: () => void
+  readonly kill: () => void
 }
 
 export interface MuseChatOptions {
@@ -305,6 +306,10 @@ export const startMuseChat = async (
   })
 
   client.onClose((error) => {
+    if (turn?.cancelled === true) {
+      void endTurn({ cancelled: true })
+      return
+    }
     void send("session.error", { message: error.message })
     void endTurn({ stopDetail: error.message })
   })
@@ -458,6 +463,7 @@ export const startMuseChat = async (
         outcome: "replied"
       })
     },
+    kill: () => client.kill?.(),
     close: () => {
       subagents.stop()
       void endTurn({ cancelled: true })

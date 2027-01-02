@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process"
 
 import {
+  killAgentGroup,
   harnessInvocation,
   childStdioEndpoint,
   makeNdjsonTransport
@@ -20,6 +21,7 @@ export interface AgyProcess {
   readonly onEvent: (handler: (event: Record<string, unknown>) => void) => void
   readonly onExit: (handler: (error: Error) => void) => void
   readonly interrupt: () => void
+  readonly kill?: () => void
   readonly close: () => void
 }
 
@@ -97,13 +99,14 @@ export const spawnAgyProcess: AgyConnector = async (request) => {
       child.kill("SIGINT")
     }
   }
-  return wireAgyProcess(transport, interrupt, () => {
+  const agent = wireAgyProcess(transport, interrupt, () => {
     transport.close()
     let stopping: Promise<void>
     if (identity === undefined) stopping = Promise.resolve()
     else stopping = stopProcessTree(pid, { identity })
     void stopping.catch(() => child.kill())
   })
+  return { ...agent, kill: () => killAgentGroup(child) }
 }
 
 export const runAgy: AgyRunner = (request) =>

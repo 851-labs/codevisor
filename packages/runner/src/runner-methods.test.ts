@@ -102,7 +102,12 @@ const cases: ReadonlyArray<
     ["agent-1", { text: "more" }, "steer-1"],
     true
   ],
-  ["cancel", (r) => r.cancel("agent-1"), ["agent-1"], { runtimeState: "reusable" }],
+  [
+    "cancel",
+    (r) => r.cancel("agent-1", { forRestart: true }),
+    ["agent-1", { forRestart: true }],
+    { runtimeState: "reusable" }
+  ],
   [
     "interruptStep",
     (r) => r.interruptStep?.("agent-1") ?? Effect.die("missing"),
@@ -121,7 +126,12 @@ const cases: ReadonlyArray<
     ["agent-1"],
     { runtimeState: "retire", resumesInterruptedTurn: true }
   ],
-  ["closeAgentSession", (r) => r.closeAgentSession("agent-1"), ["agent-1"], undefined],
+  [
+    "closeAgentSession",
+    (r) => r.closeAgentSession("agent-1", { forRestart: true }),
+    ["agent-1", { forRestart: true }],
+    undefined
+  ],
   ["setMode", (r) => r.setMode("agent-1", "plan"), ["agent-1", "plan"], undefined],
   [
     "setConfigOption",

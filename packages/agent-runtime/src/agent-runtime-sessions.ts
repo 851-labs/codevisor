@@ -1,13 +1,9 @@
 import { Effect } from "effect"
 
-import type { AgentRuntimeCore } from "./agent-runtime-core.js"
+import type { AgentRuntimeCore, ManagedSession } from "./agent-runtime-core.js"
 import type { AgentRuntimeService } from "./agent-runtime-types.js"
-import {
-  AgentRuntimeError,
-  adapterPromise,
-  type AgentSessionHandle,
-  type CancelResult
-} from "./types.js"
+import { endInTime, patienceFor, stopResult } from "./agent-stopping.js"
+import { AgentRuntimeError, adapterPromise, type CancelResult } from "./types.js"
 
 export type AgentSessionOperations = Pick<
   AgentRuntimeService,
@@ -33,12 +29,13 @@ export type AgentSessionOperations = Pick<
 >
 
 export const makeAgentSessionOperations = (core: AgentRuntimeCore): AgentSessionOperations => {
-  const { definitionFor, sessionFor, sessions, withSessionLifecycle } = core
+  const { definitionFor, sessionFor, sessions, untilTurnEnds, withSessionLifecycle } = core
 
   const stopTurn = (
     sessionId: string,
     operation: string,
-    stop: (handle: AgentSessionHandle) => Effect.Effect<CancelResult, AgentRuntimeError>
+    patienceMs: number,
+    stop: (session: ManagedSession) => Promise<CancelResult>
   ): Effect.Effect<CancelResult, AgentRuntimeError> =>
     adapterPromise(operation, () =>
       withSessionLifecycle(sessionId, async () => {
@@ -46,14 +43,15 @@ export const makeAgentSessionOperations = (core: AgentRuntimeCore): AgentSession
         if (session === undefined) {
           throw new Error(`Agent session is not loaded: ${sessionId}`)
         }
-        const result = await Effect.runPromise(stop(session.handle))
+        const stopped = await endInTime(session, patienceMs, () => stop(session))
+        const result = stopResult(stopped)
         await session.chain
         if (result.runtimeState !== "retire" || sessions.get(sessionId) !== session) {
           return result
         }
         let closeFailure: unknown
         try {
-          await Effect.runPromise(session.handle.close)
+          await endInTime(session, patienceMs, () => Effect.runPromise(session.handle.close))
         } catch (cause) {
           closeFailure = cause
         } finally {
@@ -62,7 +60,7 @@ export const makeAgentSessionOperations = (core: AgentRuntimeCore): AgentSession
             sessions.delete(sessionId)
           }
         }
-        if (closeFailure !== undefined) throw closeFailure
+        if (closeFailure !== undefined && !stopped.byForce) throw closeFailure
         return result
       })
     )
@@ -78,7 +76,12 @@ export const makeAgentSessionOperations = (core: AgentRuntimeCore): AgentSession
         const steer = sessions.get(sessionId)?.handle.steer
         return steer === undefined ? Effect.succeed(false) : steer(input, steerId)
       }),
-    cancel: (sessionId) => stopTurn(sessionId, "cancel", (handle) => handle.cancel),
+    cancel: (sessionId, options = {}) =>
+      stopTurn(sessionId, "cancel", patienceFor(options), async (session) => {
+        const stopped = await Effect.runPromise(session.handle.cancel)
+        if (options.forRestart === true) await untilTurnEnds(session)
+        return stopped
+      }),
     interruptStep: (sessionId) =>
       Effect.suspend(() => sessions.get(sessionId)?.handle.interruptStep ?? Effect.succeed(false)),
     withdrawSteer: (sessionId, steerId) =>
@@ -87,15 +90,22 @@ export const makeAgentSessionOperations = (core: AgentRuntimeCore): AgentSession
         return withdraw === undefined ? Effect.succeed(false) : withdraw(steerId)
       }),
     pauseForRestart: (sessionId) =>
-      stopTurn(sessionId, "pauseForRestart", (handle) => handle.pauseForRestart ?? handle.cancel),
-    closeAgentSession: (sessionId) =>
+      stopTurn(
+        sessionId,
+        "pauseForRestart",
+        patienceFor({ forRestart: true }),
+        ({ handle }: ManagedSession) => Effect.runPromise(handle.pauseForRestart ?? handle.cancel)
+      ),
+    closeAgentSession: (sessionId, options) =>
       adapterPromise("closeAgentSession", () =>
         withSessionLifecycle(sessionId, async () => {
           const session = sessions.get(sessionId)
           if (session === undefined) return
           let closeFailure: unknown
           try {
-            await Effect.runPromise(session.handle.close)
+            await endInTime(session, patienceFor(options), () =>
+              Effect.runPromise(session.handle.close)
+            )
           } catch (cause) {
             closeFailure = cause
           } finally {

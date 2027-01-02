@@ -464,6 +464,15 @@ describe("Muse chat", () => {
     expect(client.closed).toBe(true)
   })
 
+  it("ends a stopped turn as cancelled when Muse ends before it settles", async () => {
+    const { client, chat, events } = await start()
+    const { finished } = await send(chat, client)
+    await chat.cancel()
+    client.crash(new Error("muse exited"))
+    await expect(finished).resolves.toEqual({ stopReason: "cancelled" })
+    expect(events.some((event) => event.kind === "session.error")).toBe(false)
+  })
+
   it("reports Muse stopping mid-turn and closes its host", async () => {
     const { client, chat, events } = await start()
     const { finished } = await send(chat, client)

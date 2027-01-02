@@ -65,7 +65,8 @@ const museSessionHandle = (chat: MuseChat): AgentSessionHandle => ({
     adapterPromise("answerQuestion", () => chat.answerQuestion(questionId, answer)),
   replyToQuestion: (questionId, reply) =>
     adapterPromise("replyToQuestion", () => chat.replyToQuestion(questionId, reply)),
-  close: Effect.sync(() => chat.close())
+  close: Effect.sync(() => chat.close()),
+  kill: () => chat.kill()
 })
 
 const createdSession = (chat: MuseChat) => ({

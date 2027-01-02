@@ -82,11 +82,12 @@ export const runnerSessionMethods = (call: RunnerCall): SessionMethods => ({
       input: normalizePromptInput(input),
       ...(steerId === undefined ? {} : { steerId })
     })),
-  cancel: (sessionId) => call("cancel", () => ({ sessionId })),
+  cancel: (sessionId, options) => call("cancel", () => ({ sessionId, ...options })),
   interruptStep: (sessionId) => call("interruptStep", () => ({ sessionId })),
   withdrawSteer: (sessionId, steerId) => call("withdrawSteer", () => ({ sessionId, steerId })),
   pauseForRestart: (sessionId) => call("pauseForRestart", () => ({ sessionId })),
-  closeAgentSession: (sessionId) => call("closeAgentSession", () => ({ sessionId })),
+  closeAgentSession: (sessionId, options) =>
+    call("closeAgentSession", () => ({ sessionId, ...options })),
   setMode: (sessionId, modeId) => call("setMode", () => ({ sessionId, modeId })),
   setConfigOption: (sessionId, configId, value) =>
     call("setConfigOption", () => ({ sessionId, configId, value })),

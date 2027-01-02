@@ -282,11 +282,15 @@ export const sameOnBoth = async (harness, script, act) => {
   }
 }
 
-export const onBlood = async (harness, script, act) => {
-  const side = openSide("blood", harness, script)
+const playAlone = async (name, harness, script, act) => {
+  const side = openSide(name, harness, script)
   try {
-    return recordOf(side, await playSide(side, act))
+    await playSide(side, act)
   } finally {
     await side.close()
   }
+}
+
+export const onEach = async (names, harness, script, act) => {
+  await Promise.all(names.map((name) => playAlone(name, harness, script, act)))
 }

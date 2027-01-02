@@ -77,6 +77,7 @@ export const connectSharedCodexAccount = async (
     onNotification: client.onNotification.bind(client),
     onClose: client.onClose.bind(client),
     close: client.close.bind(client),
+    ...(client.kill ? { kill: client.kill.bind(client) } : {}),
     ...(client.closeAndWait ? { closeAndWait: client.closeAndWait.bind(client) } : {}),
     authRejected: () => rejected,
     onRequest: (value) => {

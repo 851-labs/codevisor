@@ -1,4 +1,5 @@
 import type {
+  StopOptions,
   AgentSessionListOptions,
   AgentSessionMetadata,
   AgentSessionSummary,
@@ -161,11 +162,11 @@ export interface AgentRequests extends Record<AgentMethod, Request<unknown, unkn
     SessionRequest & { readonly input: PromptInput; readonly steerId?: string },
     boolean
   >
-  readonly cancel: Request<SessionRequest, CancelResult>
+  readonly cancel: Request<SessionRequest & StopOptions, CancelResult>
   readonly interruptStep: Request<SessionRequest, boolean>
   readonly withdrawSteer: Request<SessionRequest & { readonly steerId: string }, boolean>
   readonly pauseForRestart: Request<SessionRequest, CancelResult>
-  readonly closeAgentSession: Request<SessionRequest, void>
+  readonly closeAgentSession: Request<SessionRequest & StopOptions, void>
   readonly setMode: Request<SessionRequest & { readonly modeId: string }, void>
   readonly setConfigOption: Request<
     SessionRequest & { readonly configId: string; readonly value: string },

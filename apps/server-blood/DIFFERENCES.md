@@ -53,8 +53,6 @@ Everything not listed here should behave the same. If it doesn't, that's a bug.
   pooled OpenCode servers.
 - An agent whose program never says anything is there once, is ended after 60 seconds and then left
   alone for a while (`harness/README.md`). Node starts one more each time somebody asks, and leaves it.
-- An agent that hangs ends by force when somebody stops or closes its chat and it isn't done after 10
-  seconds, or 2 in an update (`harness/README.md`). Node waits for its answer without a limit.
 - Closing a Pi chat in the middle of a turn ends the turn.
 - Bursts of messages from Grok, Cursor and OpenCode stay in order.
 - `opencode serve` that never prints its address gives up after a while.

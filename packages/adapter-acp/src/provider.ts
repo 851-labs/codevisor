@@ -148,12 +148,46 @@ const withSignInDetail = (result: AcpPromptResult, harnessName: string): AcpProm
   return { ...result, stopDetail: `${harnessName} isn't signed in. Sign in to continue.` }
 }
 
+interface PromptTracking {
+  readonly prompt: AcpAgentConnection["prompt"]
+  readonly stop: Effect.Effect<void>
+}
+
+const trackPrompts = (connection: AcpAgentConnection): PromptTracking => {
+  const unanswered = new Map<Promise<void>, "running" | "stopping">()
+  return {
+    prompt: (sessionId, input) =>
+      Effect.suspend(() => {
+        const { promise, resolve } = Promise.withResolvers<void>()
+        unanswered.set(promise, "running")
+        return connection.prompt(sessionId, input).pipe(
+          Effect.catch((error) =>
+            unanswered.get(promise) === "stopping"
+              ? Effect.succeed({ stopReason: "cancelled" })
+              : Effect.fail(error)
+          ),
+          Effect.ensuring(
+            Effect.sync(() => {
+              unanswered.delete(promise)
+              resolve()
+            })
+          )
+        )
+      }),
+    stop: Effect.promise(async () => {
+      for (const promise of unanswered.keys()) unanswered.set(promise, "stopping")
+      await Promise.all(unanswered.keys())
+    })
+  }
+}
+
 const acpSessionHandle = (
   connection: AcpAgentConnection,
   sessionId: string,
   emit: RuntimeEmit,
   harnessName: string,
-  account?: HarnessAccountContext
+  account?: HarnessAccountContext,
+  prompts = trackPrompts(connection)
 ): AgentSessionHandle => ({
   ...(connection.canLoadSession === false ? { resumable: false } : {}),
   ...(connection.exited === undefined ? {} : { exited: connection.exited }),
@@ -167,7 +201,7 @@ const acpSessionHandle = (
       yield* adapterPromise("promptTurnStart", () =>
         emit(turnLifecycleEvent(sessionId, turnId, "started"))
       )
-      const result = yield* connection.prompt(sessionId, input)
+      const result = yield* prompts.prompt(sessionId, input)
       const tokens = result.tokens
       if (tokens !== undefined) {
         yield* adapterPromise("promptTurnUsage", () => emit(turnUsageObserved(sessionId, tokens)))
@@ -182,6 +216,7 @@ const acpSessionHandle = (
     yield* adapterPromise("cancelTurnEnd", () =>
       emit(turnLifecycleEvent(sessionId, randomUUID(), "ended", { stopReason: "cancelled" }))
     )
+    if (connection.canLoadSession !== false) yield* prompts.stop
     return { runtimeState: "reusable" as const }
   }),
   setMode: (modeId) =>
@@ -231,6 +266,7 @@ const acpSessionHandle = (
         clearGoal: connection.clearGoal(sessionId)
       }),
   close: connection.close,
+  ...(connection.kill === undefined ? {} : { kill: connection.kill }),
   ...(connection.deleteSession === undefined
     ? {}
     : { discard: discardSession(connection, connection.deleteSession, sessionId) })

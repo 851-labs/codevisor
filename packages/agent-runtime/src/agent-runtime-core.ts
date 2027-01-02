@@ -38,6 +38,8 @@ export interface ManagedSession {
   sink: RuntimeEventSink
   chain: Promise<void>
   readonly phases: MessagePhases
+  readonly turnWatchers: Set<() => void>
+  isInTurn: boolean
 }
 
 interface EventSource {
@@ -117,6 +119,7 @@ export const makeAgentRuntimeCore = (config: AgentRuntimeConfig) => {
     if (session === undefined || session.eventSource !== eventSource) {
       return Promise.resolve()
     }
+    noteTurn(session, event)
     if (isRecord(event.payload)) {
       const payload = event.payload
       if (event.kind === "session.updated" && Array.isArray(payload.configOptions)) {
@@ -234,6 +237,8 @@ export const makeAgentRuntimeCore = (config: AgentRuntimeConfig) => {
       ...(account === undefined ? {} : { harnessAccountId: account.id }),
       metadata: described,
       phases: makeMessagePhases(),
+      turnWatchers: new Set(),
+      isInTurn: false,
       sink
     })
     deliverTurnBeforeOpen(eventSource)
@@ -261,12 +266,30 @@ export const makeAgentRuntimeCore = (config: AgentRuntimeConfig) => {
     sessions,
     state,
     versions,
+    untilTurnEnds,
     withSessionLifecycle
   }
 }
 
-const startsTurn = ({ kind, payload }: RuntimeEvent): boolean =>
-  kind === "session.updated" && isRecord(payload) && payload.turnState === "started"
+const turnState = ({ kind, payload }: RuntimeEvent): unknown =>
+  kind === "session.updated" && isRecord(payload) ? payload.turnState : undefined
+
+const startsTurn = (event: RuntimeEvent): boolean => turnState(event) === "started"
+
+const noteTurn = (session: ManagedSession, event: RuntimeEvent): void => {
+  const state = turnState(event)
+  if (state === "started") session.isInTurn = true
+  if (state !== "ended") return
+
+  session.isInTurn = false
+  for (const wake of session.turnWatchers) wake()
+  session.turnWatchers.clear()
+}
+
+const untilTurnEnds = (session: ManagedSession): Promise<void> => {
+  if (!session.isInTurn) return Promise.resolve()
+  return new Promise((resolve) => session.turnWatchers.add(resolve))
+}
 
 export type AgentRuntimeCore = ReturnType<typeof makeAgentRuntimeCore>
 

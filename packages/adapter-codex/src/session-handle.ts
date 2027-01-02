@@ -39,6 +39,7 @@ const cancelTurn = (session: CodexSession) =>
 
 export const handleFor = (session: CodexSession): AgentSessionHandle => ({
   exited: () => session.clientClosed,
+  kill: () => session.client.kill?.(),
   cancel: cancelTurn(session),
   pauseForRestart: adapterPromise("pauseForRestart", async () => {
     const turnId = session.activeTurnId

@@ -293,6 +293,18 @@ describe("CodexProvider", () => {
     expect(turnStart?.params).toMatchObject({ effort: "high", model: "gpt-5.2-codex" })
   })
 
+  it("ends a stopped turn as cancelled when Codex ends before it answers", async () => {
+    const { client, created, events } = await setup()
+    const turnRequested = client.nextRequest("turn/start")
+    const prompt = run(created!.handle.prompt("hello"))
+    await turnRequested
+    client.emit("turn/started", { threadId: "thread-new", turn: { id: "turn-frozen" } })
+    await run(created!.handle.cancel)
+    client.exit(new Error("codex app-server exited"))
+    await expect(prompt).resolves.toMatchObject({ stopReason: "cancelled" })
+    expect(events.every((event) => event.kind !== "session.error")).toBe(true)
+  })
+
   it("closing a session is silent: pending prompt cancels, no session.error", async () => {
     const { client, created, events } = await setup()
     const turnRequested = client.nextRequest("turn/start")

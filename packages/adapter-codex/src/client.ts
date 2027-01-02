@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process"
 
 import {
+  killAgentGroup,
   harnessInvocation,
   childStdioEndpoint,
   makeNdjsonTransport
@@ -26,6 +27,7 @@ export interface CodexClient {
   close: () => void
   closeAndWait?: () => Promise<void>
   killAndWait?: () => Promise<void>
+  kill?: () => void
   authRejected?: () => boolean
 }
 
@@ -111,6 +113,7 @@ export const spawnCodexClient: CodexConnector = async (request) => {
     ...client,
     closeAndWait,
     killAndWait,
+    kill: () => killAgentGroup(child),
     close: () => {
       void closeAndWait().catch(() => child.kill())
     }

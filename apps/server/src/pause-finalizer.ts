@@ -42,11 +42,11 @@ export const makePauseFinalizer = (deps: PauseFinalizerDeps): PauseFinalizer => 
   ): Promise<void> => {
     for (const agentSessionId of agentSessionIds) {
       if (!isCurrent()) return
-      await destructive(run(services.agents.closeAgentSession(agentSessionId))).catch(
-        (cause: unknown) => {
-          log(`Restart drain could not close ${agentSessionId}: ${failureMessage(cause)}`)
-        }
-      )
+      await destructive(
+        run(services.agents.closeAgentSession(agentSessionId, { forRestart: true }))
+      ).catch((cause: unknown) => {
+        log(`Restart drain could not close ${agentSessionId}: ${failureMessage(cause)}`)
+      })
     }
   }
 

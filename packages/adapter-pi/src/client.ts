@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process"
 
 import {
+  killAgentGroup,
   harnessInvocation,
   childStdioEndpoint,
   makeNdjsonTransport
@@ -20,6 +21,7 @@ export interface PiClient {
   respond: (response: Record<string, unknown>) => void
   onClose: (handler: (error: Error) => void) => void
   close: () => void
+  kill?: () => void
 }
 
 export interface PiSpawnRequest {
@@ -59,7 +61,8 @@ export const spawnPiClient: PiConnector = async (request) => {
       if (identity === undefined) stopping = Promise.resolve()
       else stopping = stopProcessTree(pid, { identity })
       void stopping.catch(() => child.kill())
-    }
+    },
+    kill: () => killAgentGroup(child)
   }
 }
 /* v8 ignore stop */
