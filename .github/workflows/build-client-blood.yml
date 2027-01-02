@@ -91,7 +91,7 @@ jobs:
           retention-days: 1
   windows:
     if: ${{ (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) && (inputs.system == 'all' || inputs.system == 'windows') }}
-    runs-on: windows-2025
+    runs-on: windows-2022
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -120,6 +120,14 @@ jobs:
         run: sh packages/blood/scripts/try-window.sh build/packages/Codevisor/Codevisor.exe
       - name: Break it, and look at every byte of its error reports
         run: node packages/blood/scripts/try-reports.mjs build/packages/Codevisor/Codevisor.exe
+      - name: Get the program that makes the setup
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\nsis.zip"
+          Invoke-WebRequest 'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip' -OutFile $zip -UserAgent curl -MaximumRetryCount 5 -RetryIntervalSec 10
+          if ((Get-FileHash -LiteralPath $zip).Hash -ne 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8') { throw 'Not the NSIS that was asked for' }
+          Expand-Archive -LiteralPath $zip -DestinationPath "$env:RUNNER_TEMP\nsis"
+          "$env:RUNNER_TEMP\nsis\nsis-3.13" >> $env:GITHUB_PATH
       - name: Put it together with its server, and make the setup and the archive for updates
         shell: cmd
         run: |
