@@ -5,8 +5,8 @@
 /// The head is read strictly, because the machine reads it once more: both must find the same end.
 namespace web_door
 
-/// What follows a head.
-@derive(Copy, Eq, Show) enum Wish { Tunnel, Body(u64) }
+/// What follows a head. An upgrade is how some send a WebSocket through a proxy, without a tunnel.
+@derive(Copy, Eq, Show) enum Wish { Tunnel, Upgrade, Body(u64) }
 @derive(Copy, Eq, Show) enum Refusal { Password, Malformed, NotForWeb, Away }
 enum Verdict {
     /// Its end isn't here yet.
@@ -54,6 +54,7 @@ fn look(bytes: [u8], own: str, theirs: str) -> Verdict {
     if !is_for_web { return .Refuse(.NotForWeb) }
     let head = std.bytes.Bytes.new()
     let length: Option<u64> = .None
+    let is_upgrade = false
     for i in 0..lines.len() {
         let line = bytes[lines[i].from..lines[i].to]
         if i > 0 {
@@ -66,12 +67,28 @@ fn look(bytes: [u8], own: str, theirs: str) -> Verdict {
                 if length is .Some(_) { return .Refuse(.Malformed) }
                 length = .Some(number_in(line[colon + 1..]) ?? return .Refuse(.Malformed))
             }
+            if is_named(name, "upgrade") { is_upgrade = true }
         }
         head.push_bytes(line)
         head.push_str("\r\n")
     }
+    // What comes after these two belongs to whoever is at the other end, and not to the request.
+    if (is_tunnel || is_upgrade) && length is .Some(_) { return .Refuse(.Malformed) }
     head.push_str("Proxy-Authorization: $theirs\r\n\r\n")
-    .Pass { head: move head, size, wish: if is_tunnel { .Tunnel } else { .Body(length ?? 0) } }
+    let wish: Wish = if is_tunnel { .Tunnel } else if is_upgrade { .Upgrade } else { .Body(length ?? 0) }
+    .Pass { head: move head, size, wish }
+}
+
+/// So much of an answer says its status.
+const STATUS_SIZE: u64 = 13
+/// The status of an answer, if its first line leaves no doubt. Chromium forgives bytes before it and more than one
+/// space, so whatever looks odd could still be a 407 to it.
+fn status_of(answer: [u8]) -> Option<u64> {
+    if answer.len < STATUS_SIZE { return .None }
+    let start = std.bytes.to_str(answer[..9]) ?? return .None
+    if start != "HTTP/1.1 " && start != "HTTP/1.0 " || answer[12] != 32 && answer[12] != 13 { return .None }
+    for b in answer[9..12] { if b < 48 || b > 57 { return .None } }
+    number_in(answer[9..12])
 }
 
 /// A line without its end.

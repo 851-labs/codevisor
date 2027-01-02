@@ -23,8 +23,8 @@ pub bundle Host = { std.sys.Net, std.sys.Poll, std.sys.Random }
 priv const USERNAME: str = "codevisor-browser"
 /// Chromium has far fewer to one proxy. Whoever knocks beyond that has to wait.
 priv const MOST_PASSAGES: u64 = 128
-/// Of those that haven't shown the password. A page that only knocks costs the oldest of them their place, and nobody
-/// has to wait for it.
+/// Of those that haven't shown the password. A page that only knocks costs the ones their place that would go first
+/// anyway: who was refused, and then the oldest. Nobody has to wait for it.
 const MOST_GUESTS: u64 = 32
 
 linear struct Door {
@@ -73,10 +73,14 @@ fn Door.entrance(d: Door) -> Entrance {
     }
 }
 priv fn Door.has_room(d: Door) -> bool { d.passages.len() < MOST_PASSAGES }
-priv fn Door.drop_oldest_guest(mut d: Door) needs { std.sys.Net } {
-    let oldest: u64 = 0
-    for i in 1..d.guests.len() { if d.guests[i].until_ns < d.guests[oldest].until_ns { oldest = i } }
-    let guest = d.guests.swap_remove(oldest) ?? return
+priv fn Door.drop_a_guest(mut d: Door) needs { std.sys.Net } {
+    let next: u64 = 0
+    for i in 1..d.guests.len() {
+        let (is_leaving, was_leaving) = (d.guests[i].stage is .Leaving, d.guests[next].stage is .Leaving)
+        let is_older = d.guests[i].until_ns < d.guests[next].until_ns
+        if is_leaving && !was_leaving || is_leaving == was_leaving && is_older { next = i }
+    }
+    let guest = d.guests.swap_remove(next) ?? return
     guest.close()
 }
 /// Lets in who knocks, and carries on with everybody.
@@ -84,7 +88,7 @@ fn Door.step(mut d: Door) needs { Host } {
     while d.has_room() {
         // Nobody else is there, or whoever it was has gone again.
         let near = std.sys.Net.accept_nonblocking(d.socket) ?? break
-        if d.guests.len() == MOST_GUESTS { d.drop_oldest_guest() }
+        if d.guests.len() == MOST_GUESTS { d.drop_a_guest() }
         d.guests.push_linear(Guest.new(move near))
     }
     let i: u64 = 0
@@ -150,6 +154,7 @@ priv fn Doors.wait(d: Doors, jobs: std.sync.Receiver<Job>) -> Turn needs { std.s
             deadline = .Some(std.num.min(deadline ?? until, until))
         }
         for k in 0..d.all[i].passages.len() {
+            if d.all[i].passages[k].until() is .Some(until) { deadline = .Some(std.num.min(deadline ?? until, until)) }
             let (near, far) = (d.all[i].passages[k].near_interest(), d.all[i].passages[k].far_interest())
             if !near.is_empty() { sources.push(slot.io(d.all[i].passages[k].near.borrow(), near) ?? return .End) }
             if !far.is_empty() { sources.push(slot.io(d.all[i].passages[k].far.borrow(), far) ?? return .End) }

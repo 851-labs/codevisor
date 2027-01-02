@@ -205,6 +205,38 @@ test("carries raw bytes to the server's own port", async () => {
   expect(channel.bytes().toString()).toMatch(/^HTTP\/1\.1 200 OK\r\n[^]*"ok":true/)
 })
 
+test("keeps the browser's proxy away from the server itself, also through the relay", async () => {
+  const { cloud, server, deviceId } = await joinedMachine()
+  const { username, password } = shaped<{ username: string; password: string }>(
+    (await jsonRequest(server, "/v1/browser/proxy-session", { method: "POST" })).body
+  )
+  const pass = Buffer.from(`${username}:${password}`).toString("base64")
+  const { port } = shaped<{ port: number }>((await jsonRequest(server, "/v1/net/direct")).body)
+  const answerTo = async (request: string): Promise<string> => {
+    const channel = cloud.open(newApp(), deviceId, "byte-stream", {
+      service: "codevisor-loopback",
+      version: 1
+    })
+    channel.grant(1024 * 1024)
+    await vi.waitFor(() => expect(channel.granted()).toBeGreaterThan(0), PATIENCE)
+    const asked = `${request} HTTP/1.1\r\nhost: a\r\nproxy-authorization: Basic ${pass}\r\nconnection: close\r\n\r\n`
+    channel.sendBytes(Buffer.from(asked))
+    await vi.waitFor(() => expect(channel.bytes().toString()).toContain("\r\n\r\n"), PATIENCE)
+    channel.close()
+    return channel.bytes().toString().split(" ")[1] ?? ""
+  }
+
+  const hosts = ["127.0.0.1", "localhost", "[::1]", "ipv4-127-0-0-1.proxy.localhost"]
+  const own = hosts.flatMap((host) => [
+    `CONNECT ${host}:${port}`,
+    `GET http://${host}:${port}/v1/health`
+  ])
+  const answers = []
+  for (const request of own) answers.push(`${request} → ${await answerTo(request)}`)
+  expect(answers).toEqual(own.map((request) => `${request} → 403`))
+  expect(await answerTo("GET http://127.0.0.1:1/")).toBe("502")
+})
+
 test("refuses what an app may not open and a device whose key changed", async () => {
   const { cloud, deviceId } = await joinedMachine()
   const app = newApp()

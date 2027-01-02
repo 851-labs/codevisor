@@ -6,6 +6,8 @@ namespace web_door
 priv const CHUNK: u64 = 65536
 /// Chromium opens connections ahead, and then says nothing for a while.
 priv const GUEST_NS: u64 = 60_000_000_000
+/// How long a machine may take to prove itself, and to open a tunnel. Its own proxy gives up after 15 seconds.
+priv const ANSWER_NS: u64 = 30_000_000_000
 /// Whoever was refused can still read why.
 priv const LEAVING_NS: u64 = 2_000_000_000
 
@@ -66,11 +68,11 @@ linear struct Passage {
 }
 enum Stage {
     /// The line to the machine has to prove itself, before the first head goes out.
-    Proving { ticket: http_client.Ticket, first: std.bytes.Bytes, wish: Wish }
+    Proving { ticket: http_client.Ticket, first: std.bytes.Bytes, wish: Wish, until_ns: u64 }
     /// So much of a request is still to come, and then the head of the next.
     Body(u64)
-    /// The machine hasn't said yet whether there is a tunnel.
-    Asked
+    /// The machine hasn't said yet whether bytes may go both ways from now on.
+    Asked { wish: Wish, until_ns: u64 }
     Tunnel { near: Flow, far: Flow }
     /// The last answer is on its way to Chromium.
     Ending
@@ -127,7 +129,9 @@ fn Passage.open(
     .Some(Passage {
         near: move near, far: move far, came: move head, heard: std.bytes.Bytes.new()
         to_far: move greeting, to_near: Parcel {}, answer: .Begins
-        stage: .Proving { ticket: ticket.clone(), first: move first, wish }
+        stage: .Proving {
+            ticket: ticket.clone(), first: move first, wish, until_ns: std.sync.wait_clock_ns() + ANSWER_NS
+        }
     })
 }
 fn Passage.close(move p: Passage) needs { std.sys.Net } {
@@ -139,14 +143,14 @@ fn Passage.close(move p: Passage) needs { std.sys.Net } {
 /// What to wait for, so that `step` has something to do afterwards.
 fn Passage.near_interest(p: Passage) -> std.sys.Interest {
     let reads = p.to_far.is_empty() && match p.stage {
-        .Body(_) => true, .Tunnel { near, .. } => near is .Runs, .Asked => p.came.len() < CHUNK
+        .Body(_) => true, .Tunnel { near, .. } => near is .Runs, .Asked { .. } => p.came.len() < CHUNK
         .Proving { .. } | .Ending => false
     }
     interest(reads, !p.to_near.is_empty())
 }
 fn Passage.far_interest(p: Passage) -> std.sys.Interest {
     let reads = p.to_near.is_empty() && match p.stage {
-        .Proving { .. } | .Asked | .Body(_) => true, .Tunnel { far, .. } => far is .Runs, .Ending => false
+        .Proving { .. } | .Asked { .. } | .Body(_) => true, .Tunnel { far, .. } => far is .Runs, .Ending => false
     }
     interest(reads, !p.to_far.is_empty())
 }
@@ -157,8 +161,16 @@ priv fn interest(reads: bool, writes: bool) -> std.sys.Interest {
     wants
 }
 
+/// Until when the machine has to answer, if anybody waits for that.
+fn Passage.until(p: Passage) -> Option<u64> {
+    match p.stage {
+        .Proving { until_ns, .. } | .Asked { until_ns, .. } => .Some(until_ns)
+        .Body(_) | .Tunnel { .. } | .Ending => .None
+    }
+}
 /// Carries on as far as both sides let it. False when it is over.
 fn Passage.step(mut p: Passage, own: str, theirs: str) -> bool needs { std.sys.Net } {
+    if p.until() is .Some(until) && std.sync.wait_clock_ns() >= until { let _ = p.end_with(.Away) }
     if !p.to_far.flush(p.far) || !p.to_near.flush(p.near) { return false }
     if p.to_near.is_empty() && (!p.take_far() || !p.to_near.flush(p.near)) { return false }
     loop {
@@ -171,7 +183,7 @@ fn Passage.step(mut p: Passage, own: str, theirs: str) -> bool needs { std.sys.N
     match p.stage {
         .Ending => !p.to_near.is_empty()
         .Tunnel { near: .Ended, far: .Ended } => !p.to_near.is_empty() || !p.to_far.is_empty()
-        .Tunnel { .. } | .Proving { .. } | .Asked | .Body(_) => true
+        .Tunnel { .. } | .Proving { .. } | .Asked { .. } | .Body(_) => true
     }
 }
 
@@ -186,23 +198,30 @@ priv fn Passage.take_far(mut p: Passage) -> bool needs { std.sys.Net } {
             if p.heard.len() < http_client.HALF { return true }
             if !ticket.is_answer(p.heard.view_of()) { return p.end_with(.Away) }
             p.heard.clear()
-            let .Proving { first, wish, .. } = move std.mem.replace(mut p.stage, .Asked) else { return false }
+            let .Proving { first, wish, .. } = move std.mem.replace(mut p.stage, .Ending) else { return false }
             p.to_far.bytes = move first
-            if wish is .Body(n) { p.stage = .Body(n) }
+            p.stage = match wish {
+                .Tunnel | .Upgrade => .Asked { wish, until_ns: std.sync.wait_clock_ns() + ANSWER_NS }
+                .Body(n) => .Body(n)
+            }
             true
         }
-        .Asked => {
+        .Asked { wish, .. } => {
             match pull(p.far, mut p.heard, LONGEST_HEAD) {
                 .Nothing => return true
                 .End | .Broken => return p.end_with(.Away)
                 .Some(_) => {}
             }
             if head_size(p.heard.view_of()).is_none() { return p.heard.len() < LONGEST_HEAD || p.end_with(.Away) }
-            let status = status_in(p.heard.view_of())
+            let status = status_of(p.heard.view_of()) ?? 0
+            let opens = if wish is .Upgrade { status == 101 } else { status >= 200 && status < 300 }
             // The password of the machine's own proxy isn't Chromium's matter.
-            if status == 407 { return p.end_with(.Away) }
+            if !opens && !may_pass(status) { return p.end_with(.Away) }
             p.to_near.bytes = std.mem.replace(mut p.heard, std.bytes.Bytes.new())
-            p.stage = if status >= 200 && status < 300 { .Tunnel { near: .Runs, far: .Runs } } else { .Ending }
+            p.answer = .Runs
+            // A site that wants no WebSocket answers as to any other request, and perhaps at length.
+            p.stage = if opens { .Tunnel { near: .Runs, far: .Runs } }
+                else if wish is .Upgrade { .Body(0) } else { .Ending }
             true
         }
         .Body(_) => {
@@ -212,11 +231,8 @@ priv fn Passage.take_far(mut p: Passage) -> bool needs { std.sys.Net } {
                 .End | .Broken => return false
                 .Some(_) => {}
             }
-            if !is_begin || p.heard.len() < STATUS_END { return true }
-            // Chromium would take a 407 for the answer of its own proxy, and forget the password for all pages.
-            // Below 200 it isn't the whole answer, and a 407 could follow. Chromium never asks for such a one.
-            let status = status_in(p.heard.view_of())
-            if status == 407 || status < 200 { return p.end_with(.Away) }
+            if !is_begin || p.heard.len() < STATUS_SIZE { return true }
+            if !may_pass(status_of(p.heard.view_of()) ?? 0) { return p.end_with(.Away) }
             p.to_near.bytes = std.mem.replace(mut p.heard, std.bytes.Bytes.new())
             p.answer = .Runs
             true
@@ -238,14 +254,9 @@ priv fn Passage.end_with(mut p: Passage, why: Refusal) -> bool {
     p.stage = .Ending
     true
 }
-/// Where the number ends in `HTTP/1.1 200`.
-priv const STATUS_END: u64 = 12
-priv fn status_in(answer: [u8]) -> u64 {
-    if answer.len < STATUS_END { return 0 }
-    let n: u64 = 0
-    for b in answer[9..STATUS_END] { n = n * 10 + (if b >= 48 && b <= 57 { (b - 48).to_u64() } else { 1000 }) }
-    n
-}
+/// Chromium would take a 407 for the answer of its own proxy, and forget the password for all pages. Below 200 it isn't
+/// the whole answer, and a 407 could follow.
+priv fn may_pass(status: u64) -> bool { status >= 200 && status != 407 }
 
 priv fn Passage.take_near(mut p: Passage, own: str, theirs: str) -> bool needs { std.sys.Net } {
     match p.stage {
@@ -261,7 +272,7 @@ priv fn Passage.take_near(mut p: Passage, own: str, theirs: str) -> bool needs {
             match move look(p.came.view_of(), own, theirs) {
                 .More => true
                 // Answers to what was asked before can still be on their way, and a tunnel would begin in the middle.
-                .Refuse(_) | .Pass { wish: .Tunnel, .. } => false
+                .Refuse(_) | .Pass { wish: .Tunnel | .Upgrade, .. } => false
                 .Pass { head, size, wish: .Body(n) } => {
                     p.to_far.bytes = move head
                     p.came.consume(size)
@@ -294,7 +305,7 @@ priv fn Passage.take_near(mut p: Passage, own: str, theirs: str) -> bool needs {
             }
         }
         // What comes before the tunnel is there waits for it.
-        .Asked => p.came.len() >= CHUNK || pull(p.near, mut p.came, CHUNK) is .Nothing | .Some(_)
+        .Asked { .. } => p.came.len() >= CHUNK || pull(p.near, mut p.came, CHUNK) is .Nothing | .Some(_)
         .Tunnel { near: .Ended, .. } | .Proving { .. } | .Ending => true
     }
 }

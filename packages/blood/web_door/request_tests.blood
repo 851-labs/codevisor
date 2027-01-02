@@ -13,6 +13,22 @@ test "a tunnel and a page by its whole address pass, with the password of the ma
     assert said("GET http://localhost:3000/ HTTP/1.1\r\n${key()}\r\n") is .Pass { wish: .Body(0), .. }
 }
 
+test "a WebSocket without a tunnel passes too, and neither has a length" {
+    assert said("GET http://a/ HTTP/1.1\r\n${key()}Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n") is .Pass { wish: .Upgrade, .. }
+    assert refuses("GET http://a/ HTTP/1.1\r\n${key()}Upgrade: websocket\r\nContent-Length: 0\r\n\r\n", .Malformed)
+    assert refuses("CONNECT a:443 HTTP/1.1\r\n${key()}Content-Length: 5\r\n\r\n", .Malformed)
+}
+
+test "a status counts only when nobody can read it otherwise" {
+    for (line, status) in [("HTTP/1.1 200 OK", 200u64), ("HTTP/1.0 407 No", 407), ("HTTP/1.1 407\r\n\r\n", 407), ("HTTP/1.1 101 S", 101)] {
+        assert status_of(std.bytes.of_str(line)) == .Some(status)
+    }
+    for line in [
+        "HTTP/1.1  407 No", "HTTP/1.1   407 No", " HTTP/1.1 407 No", "xxHTTP/1.1 407 No", "\r\nHTTP/1.1 407 No", "HTTP/1.1\t407 No"
+        "HTTP/1.1 4070 No", "HTTP/1.1 40 7 No", "HTTP/1.1 +407 No", "HTTP/2 407 No now", "http/1.1 407 No", "ICY 407 No now", "HTTP/1.1 407", ""
+    ] { assert status_of(std.bytes.of_str(line)).is_none() }
+}
+
 test "without the password everything gets the same no" {
     let wrong = "Proxy-Authorization: ${basic("browser", "wrong")}\r\n"
     for start in ["CONNECT a:443", "GET http://a/", "GET /v1/info", "OPTIONS *", "nonsense", ""] {
