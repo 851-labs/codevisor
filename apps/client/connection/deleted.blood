@@ -1,0 +1,41 @@
+/// Chats that somebody deleted, here or on another device. What is kept of them on this computer goes too.
+namespace client.connection
+
+/// Notes those of machine `i`. A computer that was set up from another one has chats with the same IDs, and what is
+/// kept of the other one's stays.
+fn Hub.note_deleted(mut h: Hub, i: u64, chats: Vec<str>) {
+    let machine = h.machines[i].machine.id.clone()
+    for id in chats {
+        let text = std.text.lower(id)
+        h.deleted.push(client.workspaces.ChatId { text: text.clone(), twin: .Some(machine.clone()) }.key())
+        if !h.has_elsewhere(i, text) { h.deleted.push(text) }
+    }
+}
+priv fn Hub.has_elsewhere(h: Hub, i: u64, chat: str) -> bool {
+    for k in 0..h.machines.len() {
+        if k == i { continue }
+        let .Some(all) = h.machines[k].records else { continue }
+        if all.sessions.any({ x => std.text.lower(x.id) == chat }) { return true }
+    }
+    false
+}
+/// The chats among the records that went.
+fn deleted_chats(delta: api.NavigationDelta) -> Vec<str> {
+    [gone.id.clone() for gone in delta.deleted if gone.table is .Sessions]
+}
+/// What the machine had when it was seen last, and has no more.
+fn Hub.missing(h: Hub, i: u64, now: api.NavigationSnapshot) -> Vec<str> {
+    let id = h.machines[i].machine.id.text
+    let .Some(seen) = h.seen.find({ one => one.id == id }) else { return [] }
+    let known = Set.new<str>()
+    for x in now.sessions { let _ = known.insert(x.id.clone()) }
+    [x.id.clone() for x in seen.records.sessions if !known.contains(x.id)]
+}
+fn forget_deleted(
+    state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>, folder: str
+) needs { worker.Wake, std.sys.Fs } {
+    let chats = worker.shared_lock(state).with { mut l => std.mem.take(mut l.state.deleted) }
+    for chat in chats {
+        client.upkeep.forget_chat(folder, chat)
+    }
+}

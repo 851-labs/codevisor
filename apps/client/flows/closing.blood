@@ -65,8 +65,10 @@ fn Workers.run_while(
         defer std.tasks.Task.cancel(move serving_sites)
         let downloading = fork { answers.live.run(k.archives_end, folders.cache) }
         defer std.tasks.Task.cancel(move downloading)
-        let uploading = fork { uploads.live.run(k.uploads_end, folders.profile, profile.drafts(folders.profile)) }
+        let uploading = fork { uploads.live.run(k.uploads_end, folders.profile) }
         defer std.tasks.Task.cancel(move uploading)
+        let tidying = fork { upkeep.run(folders.cache, folders.profile, profile.drafts(folders.profile)) }
+        defer std.tasks.Task.cancel(move tidying)
         let copying = fork { checkout.transfers(k.transfers_end, folders.downloads, folders.cache) }
         defer std.tasks.Task.cancel(move copying)
         let filing = fork { calls.run_worker<sidebar_server.Question, workspaces.FilingEvent>(k.filing_end) }

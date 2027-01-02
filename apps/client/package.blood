@@ -4,6 +4,7 @@ Package {
     entry: "client.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
+        Dep { name: "client.upkeep", caps: [.Clock, .Fs] }
         Dep { name: "local_network", allow_ffi: true }
         Dep { name: "client.web" }, Dep { name: "client.sites" }
         Dep { name: "client.sites.live", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

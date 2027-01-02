@@ -69,6 +69,32 @@ test "a change replaces what it names, adds what is new and takes away what is d
     assert r.event_cursor == 4 && lines(r) == ["After (emojis): ", "New (emojis): "]
 }
 
+priv fn machine(id: str) -> client.workspaces.Machine {
+    client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: id.clone() }, name: id.clone()
+        kind: .IMac, reach: .Online(.ThisComputer)
+    }
+}
+test "a deleted chat is noted here and after a time away, and the same one on another computer stays" {
+    let all = read_all(records(1, [], [session("A", ""), session("b", ""), session("c", "")], [], ""))?
+    let h = Hub {
+        machines: [Known { machine: machine("one") }, Known { machine: machine("two"), records: .Some(all.clone()) }]
+        seen: [SeenMachine { id: "one", name: "one", icon: .None, records: all.clone() }]
+    }
+    let now = all.clone()
+    now.sessions.retain { x => x.id == "b" }
+    assert h.missing(0, now) == ["A", "c"] && h.missing(1, now).is_empty()
+    h.note_deleted(0, ["A"])
+    assert h.deleted == ["a@one"]
+    h.machines[1].records = .None
+    h.note_deleted(0, ["A"])
+    assert h.deleted == ["a@one", "a@one", "a"]
+    let delta = std.json.decode<api.NavigationDelta>(records(
+        4, [], [], [], r#","deleted":[{"table":"sessions","id":"c"},{"table":"workspaces","id":"x"}]"#
+    ))?
+    assert deleted_chats(delta) == ["c"]
+}
+
 const INFO: str = r#"{"id":"s","name":"Studio","kind":"local","version":"1","platform":"darwin","bindHost":"127.0.0.1","icon":"macstudio"}"#
 fn message(kind: str, id: i64, previous: i64, payload: str) -> str {
     "{\"id\":$id,\"serverId\":\"s\",\"kind\":\"$kind\",\"subjectId\":\"\",\"createdAt\":\"\",\"payload\":$payload,\"previousEventId\":$previous}"

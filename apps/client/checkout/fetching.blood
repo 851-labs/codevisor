@@ -108,21 +108,6 @@ priv fn place(
         }
     }
 }
-/// What other apps got a day ago or longer. They have read it by now.
-priv const OFFER_NS: i64 = 86_400_000_000_000
-fn forget_offers(cache: str) needs { std.sys.Clock, std.sys.Fs } {
-    if cache.is_empty() { return }
-    let now = std.time.wall_ns()
-    // Nobody has copied anything yet.
-    let all: Vec<std.sys.DirEntry> = std.sys.Fs.list("$cache/offers") ?? return
-    for one in all {
-        let path = "$cache/offers/${one.name}"
-        // It went in this moment, and nothing is left to do.
-        let info = std.sys.Fs.stat(path) ?? continue
-        // One that stays is tried again after the next start.
-        if now - info.modified.ns > OFFER_NS { let _ = try std.sys.Fs.remove_tree(path) }
-    }
-}
 /// The name of the nth copy. A dot in the name of a folder says nothing about what it is.
 fn free_name(name: str, n: u64, is_folder: bool) -> str {
     if n <= 1 { return name.clone() }

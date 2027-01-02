@@ -14,7 +14,6 @@ pub fn transfers(
     api.Transport, client.calls.Addresses, opener.Opener, trash.Trash, worker.Wake
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.tasks.Tasks
 } {
-    forget_offers(cache)
     let places = Places { downloads: downloads.clone(), cache: cache.clone() }
     let (jobs, state) = worker.WorkerEnd.split(end.recv() ?? return, ())
     while jobs.next() is .Some(job) {

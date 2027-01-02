@@ -5,6 +5,7 @@ Package {
     caps: [.Clock, .Fs, .Net, .Random, .Scheduler]
     test_caps: [.Env]
     deps: [
+        Dep { name: "client.upkeep", caps: [.Clock, .Fs] }
         Dep { name: "client.simulators" }, Dep { name: "client.launch" }
         Dep { name: "client.fleet_sync", caps: [.Clock, .Fs, .Net, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "api" }, Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }

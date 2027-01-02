@@ -175,7 +175,7 @@ static int delete_one(const char *path, const struct stat *is, int kind, struct 
     (void)remove(path);
     return 0;
 }
-static void delete_folder(const char *path) { (void)nftw(path, delete_one, MOST_OPEN, FTW_DEPTH | FTW_PHYS | FTW_MOUNT); }
+static void delete_folder(const char *path) { (void)nftw(path, delete_one, MOST_OPEN, FTW_DEPTH | FTW_PHYS); }
 static int hold(const char *folder, int how, int longest_ms) {
     char path[PATH_ROOM + 16];
     snprintf(path, sizeof path, "%s/in-use", folder);

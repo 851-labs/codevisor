@@ -56,6 +56,28 @@ Race an older snapshot against local rename and delete. Withdraw pending creatio
 
 Related Swift tests include [NavigationOutbox](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/NavigationOutboxTests.swift), [NavigationRace](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/NavigationRaceTests.swift), [ClientPreferenceSync](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/ClientPreferenceSyncTests.swift).
 
+## What the client keeps on disk
+
+**What it can get again.** `apps/client/upkeep` has one rule for these folders, once after each start: first goes what nobody used for so many days, then what was used longest ago until the rest fits. What was used in the run stays, because it can be open or on its way, and so does what a draft names. A new folder of this kind goes into `SHELVES` and into this table.
+
+| Folder                     | What is in it                                                                                                                      | Days                    | Size   |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ------ |
+| `attachments` in the cache | Files and pictures of chats, posts and the workspace, icons of plugins, sites and apps, pages of PDFs, first pictures of videos    | 30                      | 200 MB |
+| `frames` in the cache      | Pictures that somebody took of a page, a model or a film                                                                           | 30                      | 200 MB |
+| `chats` in the cache       | The newest messages of each chat and the steps that somebody opened. Those of a deleted chat go at once, or at the next connection | 30                      | 64 MB  |
+| `offers` in the cache      | Files that other apps got by copying or dragging                                                                                   | 1                       | 200 MB |
+| `extensions` in the cache  | The Chrome extension, to drag it into Chrome                                                                                       | 1                       | 200 MB |
+| `pasted` in the profile    | What somebody pasted into a draft                                                                                                  | 7, once no draft has it | Any    |
+
+**What has its own limit.**
+
+- `seen.json` and the lists of bots in the cache have only what the sidebar shows, and 100 messages for each bot.
+- Chromium keeps its profile and its cache within limits of its own. A browser without a fixed profile, as in trials, has a folder that goes with it. The next one removes what an aborted one left.
+- Crash records: the last two.
+- The folder of the updates has one plan and one record. The updater keeps one version to go back to.
+
+**What belongs to the person** is never removed by itself: `client.sqlite` with drafts, messages that aren't sent and layouts, and the sounds that somebody added. Delete App Data removes it all.
+
 ## Swift references
 
 - `packages/swift/CodevisorCore/Sources/CodevisorCore/Persistence` — [ClientStorageBootstrap.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Persistence/ClientStorageBootstrap.swift), [ClientDatabase.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Persistence/ClientDatabase.swift), [ClientDatabaseMigrations.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Persistence/ClientDatabaseMigrations.swift), [ClientPreferences.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Persistence/ClientPreferences.swift), [LegacyClientImport.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Persistence/LegacyClientImport.swift), [ClientLaunchSnapshot.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Persistence/ClientLaunchSnapshot.swift)

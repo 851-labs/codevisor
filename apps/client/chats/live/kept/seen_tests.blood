@@ -38,7 +38,7 @@ namespace client.chats.live
             client_end.close(move worker_end)
         }
         let _ = std.sync.Mutex.into_inner(move script)
-        forget_seen(folder, chat)
+        client.upkeep.forget_chat(folder, chat.key())
         assert read_seen(folder, chat) is .None
     }
 }
@@ -52,19 +52,11 @@ priv fn wait_until_kept(
     }
     false
 }
-@tag("live") test "the files of the chats that were written longest ago go, and an id can't name another folder" {
+@tag("live") test "an id can't name another folder" {
     provide { std.sys.Host } {
         let temp = std.test.TempDir.with_prefix("seen")?
         defer std.test.TempDir.close_quiet(move temp)
-        let folder = temp.path()
-        let empty = decoded(page(1, [], ""))
-        write_newest(folder, client.workspaces.ChatId { text: "../../old" }, empty)
-        std.sys.Clock.sleep(std.time.millis(20))
-        for i in 0..MAX_SEEN { write_newest(folder, client.workspaces.ChatId { text: "$i" }, empty) }
-        assert std.sys.Fs.list("$folder/chats")?.len() == MAX_SEEN + 1
-        prune_seen(folder)
-        assert std.sys.Fs.list("$folder/chats")?.len() == MAX_SEEN
-        assert read_seen(folder, client.workspaces.ChatId { text: "../../old" }) is .None
-        assert read_seen(folder, client.workspaces.ChatId { text: "0" }) is .Some(_)
+        write_newest(temp.path(), client.workspaces.ChatId { text: "../../old" }, decoded(page(1, [], "")))
+        assert std.sys.Fs.list("${temp.path()}/chats")?.len() == 1
     }
 }
