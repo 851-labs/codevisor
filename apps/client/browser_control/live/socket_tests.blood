@@ -33,12 +33,14 @@ priv layer Address(url: str): client.calls.Addresses {
                 line.send_latest(.Watch(machine.clone()), { _ => false })
                 let packets: Vec<client.browser_control.Incoming> = []
                 let until = worker.now_ms() + 4000
-                while packets.len() < 2 && worker.now_ms() < until {
+                while packets.len() < 3 && worker.now_ms() < until {
                     packets.append_move(line.take_events())
                     std.sys.Clock.sleep(std.time.millis(5))
                 }
                 std.tasks.Task.cancel(move host)
                 std.tasks.Task.cancel(move serving)
+                // What was said before comes first, which is nothing in a new profile.
+                assert packets.try_remove(0) is .Some(first) && first.packet is .Kept(said) && said.is_empty()
                 assert packets.len() == 2 && packets[0].link.machine == machine
                 assert packets[0].packet is .Open(name, chat) && name == "first" && chat == "chat"
                 assert packets[1].packet is .Close(name) && name == "first"

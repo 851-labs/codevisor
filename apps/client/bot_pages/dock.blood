@@ -74,6 +74,17 @@ pub fn Pages.apply_layout(
     result
 }
 
+/// As `client.pages.State.each_chat`, for the conversations of bots.
+pub fn Pages.each_chat(
+    mut p: Pages
+    visit: (client.workspaces.MachineId, client.workspaces.ChatId, mut client.conversation.State) -> ()
+) {
+    for item in mut p.pages {
+        let chat = client.workspaces.ChatId { text: std.text.lower(item.state.session) }
+        let machine = item.state.machine.clone()
+        for pane in mut item.state.panes { if pane.page is .Conversation { visit(machine, chat, mut pane.chat) } }
+    }
+}
 /// What the conversation of a bot wants of its web pages, which stand beside it.
 pub fn Pages.browse(
     mut p: Pages, key: str, owner: client.web.Channel, action: client.web.Action, mut cmds: ui.Cmds<Msg>

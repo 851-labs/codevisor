@@ -2,7 +2,12 @@ namespace client.browser_control
 
 @derive(Eq, Show) pub struct Link { pub machine: client.workspaces.MachineId, pub generation: u64 }
 pub struct Incoming { pub link: Link, pub packet: Packet }
-pub enum Packet { Open(str, str), Data(str, Request), Close(str), Lost }
+pub enum Packet {
+    Open(str, str), Data(str, Request), Close(str), Lost
+    /// What the person said before, once when the app starts.
+    Kept(Vec<Said>)
+    Mode(client.workspaces.ChatId, Mode)
+}
 pub struct Outgoing { pub link: Link, pub text: str }
 
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Header {

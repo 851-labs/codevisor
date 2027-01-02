@@ -4,8 +4,13 @@ pub enum Job {
     Watch(client.workspaces.MachineId), Send(client.browser_control.Outgoing), Activity
     /// What this computer is called, which an agent reads when it chooses among several.
     Called(str)
+    Errand(client.browser_control.Errand)
 }
-struct Host { id: str, name: str, activity: u64, boxes: Vec<Box> = [] }
+struct Host {
+    id: str, name: str, activity: u64, boxes: Vec<Box> = []
+    /// The chats whose mode a task is about to read.
+    unread: Vec<client.browser_control.Holder> = []
+}
 struct Box { machine: client.workspaces.MachineId, replies: Vec<client.browser_control.Outgoing> = [] }
 
 /// Persist only the identity of this installation. Authority and pending replies live for one socket.
@@ -31,6 +36,10 @@ pub fn run(
     let name: str = match client.device.this_system() { .Mac => "Mac", .Windows => "Windows", .Linux => "Linux" }
     let host = Host { id: move id, name, activity: worker.now_ms() }
     let (jobs, state) = worker.WorkerEnd.split(end.recv() ?? return, move host)
+    worker.shared_lock(state).with { mut l =>
+        let nowhere = client.browser_control.Link { machine: client.workspaces.MachineId { text: "" }, generation: 0 }
+        l.post(client.browser_control.Incoming { link: nowhere, packet: .Kept(read_access(folder)) })
+    }
     // The bell of each box until its task has it. It rings when there is something to say to the machine.
     let bells = std.sync.Mutex.new(Vec.new_linear<std.sync.Channel<()>>())
     let ropes = Vec.new_linear<std.sync.Sink<()>>()
@@ -55,6 +64,11 @@ pub fn run(
                 .Activity => {
                     worker.shared_lock(state).with { mut l => l.state.activity = worker.now_ms() }
                     for rope in ropes { let _ = rope.try_send(()) }
+                }
+                .Errand(.Keep(all)) => save_access(folder, all)
+                .Errand(.Read(holder)) => {
+                    worker.shared_lock(state).with { mut l => l.state.unread.push(move holder) }
+                    tasks.push(fork { read_mode(state) })
                 }
                 .Send(reply) => {
                     let machine = reply.link.machine.clone()

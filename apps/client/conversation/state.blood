@@ -30,6 +30,7 @@ pub struct State {
     priv start: Option<client.chats.Setup> = .None
     priv bodies: Vec<Reading> = []
     priv browser: Browser = .Idle
+    priv browser_word: Option<client.chats.BrowserWord> = .None
     priv chat: client.workspaces.ChatId
     priv stage: Stage = .Closed
     /// Where it was asked for last.

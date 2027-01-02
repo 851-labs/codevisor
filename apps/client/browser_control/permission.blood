@@ -1,17 +1,17 @@
 namespace client.browser_control
 
-priv const DENIED: str = "Browser access was declined for this chat"
+const DENIED: str = "Browser access was declined for this chat"
 priv const BUSY: str = "Browser request is already in progress or the channel is busy"
 
-/// A probe is silent. The first page operation requires a decision for this exact channel.
+/// A probe is silent. The first page operation waits until it is known whether the chat may.
 fn Channel.enqueue(mut c: Channel, move call: Call, id: api.Json, mut out: Vec<Outgoing>, mut commands: Vec<Command>) {
     match move std.mem.replace(mut c.stage, .Opening) {
         .Opening => c.refuse(mut out, id, "Connect a chat before using the browser")
-        .Ready => c.stage = .Asking([Waiting { call, id: id.clone() }])
-        .Asking(waiting) => {
+        .Ready => c.stage = .Asking([Waiting { call, id: id.clone() }], 0)
+        .Asking(waiting, since) => {
             if waiting.len() >= 32 || waiting.any({ w => w.id == id }) { c.refuse(mut out, id, BUSY) }
             else { waiting.push(Waiting { call, id: id.clone() }) }
-            c.stage = .Asking(move waiting)
+            c.stage = .Asking(move waiting, since)
         }
         .Connected(pending) => {
             if pending.len() >= 256 || pending.any({ p => p.id == id }) { c.refuse(mut out, id, BUSY) }
@@ -28,20 +28,14 @@ fn Channel.enqueue(mut c: Channel, move call: Call, id: api.Json, mut out: Vec<O
     }
 }
 
-pub fn Router.question(r: Router) -> Option<Scope> {
-    for c in r.channels { if c.stage is .Asking(_) { return .Some(c.scope.clone()) } }
-    .None
+fn Router.refuse_all(mut r: Router, i: u64, why: str, move next: Stage) {
+    let .Asking(waiting, _) = move std.mem.replace(mut r.channels[i].stage, move next) else { return }
+    for w in waiting { r.channels[i].refuse(mut r.out, w.id, why) }
 }
-
-fn Router.decide(mut r: Router, choice: Decision) {
-    let key = match choice { .Allow(s) | .Deny(s) => s.clone() }
-    let i = r.channels.find_index({ c => c.scope == key && c.stage is .Asking(_) }) ?? return
-    let .Asking(waiting) = move std.mem.replace(mut r.channels[i].stage, .Denied) else { return }
-    if choice is .Deny(_) {
-        for w in waiting { r.channels[i].refuse(mut r.out, w.id, DENIED) }
-        return
-    }
-    r.commands.push(.Authorize(key.clone()))
+fn Router.release(mut r: Router, i: u64) {
+    let .Asking(waiting, _) = move std.mem.replace(mut r.channels[i].stage, .Denied) else { return }
+    let key = r.channels[i].scope.clone()
+    r.commands.push(.Authorize(key))
     let pending: Vec<Pending> = []
     for w in move waiting {
         pending.push(Pending { ticket: w.call.ticket, id: w.id.clone() })

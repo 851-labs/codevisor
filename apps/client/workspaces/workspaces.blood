@@ -162,6 +162,8 @@ pub fn Attention.failure(a: Attention) -> Option<str> {
 }
 // Independent: a chat can be unread while it works, and a terminal is never either.
 @derive(Eq, Show) pub struct Tab {
+    /// Its chat waits for the person to say whether it may use the browser. This computer knows that, not the server.
+    pub wants_browser: bool = false
     pub children: Vec<ChildChat> = []
     /// Persistent server identity for matching message authors when the connection is named local.
     pub server_id: str = ""

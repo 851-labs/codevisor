@@ -6,6 +6,8 @@ namespace client.composer
 // subjects. `left_out` only counts.
 pub struct State {
     pub surface: Surface = .Chat
+    /// What the person said about web pages, which stands beside the modes.
+    pub browser: client.chats.BrowserAccess = .Unsaid
     priv tips: kit.TooltipState = kit.TooltipState.new()
     priv sync: DraftSync = .First
     priv search: Search = .Closed
@@ -68,6 +70,7 @@ pub enum Msg {
     DraftKnown(Target, Vec<client.models.Harness>), HarnessKnown(client.models.Harness)
     DraftPick(DraftPick), DraftAction(DraftAction)
     Asked(core.RequestId), Model(client.models.Event), OpenPicker, PickerMenu, OpenControl(Control)
+    AskAgainForBrowser
     Rechecking(core.RequestId)
     Pick(client.models.OptionId, str)
     Setting(client.models.OptionId)
@@ -84,6 +87,7 @@ pub enum Out {
     Stop
     /// To its page in the settings, as it can't be used before something is done there.
     AgentSettings(client.models.Obstacle)
+    AskAgainForBrowser
 }
 
 pub fn State.new() -> State { State {} }
@@ -147,6 +151,7 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
             s.picker_title = s.picker.title()
         }
         .OpenControl(control) => s.open_control(control, mut cmds)
+        .AskAgainForBrowser => return .Some(.AskAgainForBrowser)
         .Setting(option) => s.setting(option, mut cmds)
         .PickerMenu => cmds.context_menu(s.picker_menu())
         .OpenPicker => {

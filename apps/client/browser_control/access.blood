@@ -1,0 +1,125 @@
+/// Whether a chat may have web pages. Its mode decides: one that may do everything is never asked for. In any other the
+/// person says so once, in the chat, and that holds for the chat on its machine until somebody takes it back.
+namespace client.browser_control
+
+/// The conversation that somebody is asked about.
+@derive(Eq, Show) pub struct Holder { pub machine: client.workspaces.MachineId, pub chat: client.workspaces.ChatId }
+/// What the person said, as it is kept on this computer.
+@derive(Eq, Show, std.Json) pub struct Said { pub machine: str, pub chat: str, pub allowed: bool }
+@derive(Copy, Eq, Show) pub enum Mode { Everything, Asks }
+@derive(Copy, Eq) enum Right {
+    /// Its machine is asked for the mode.
+    Reading
+    Everything
+    /// The person has to say.
+    Open
+    Allowed, Refused
+}
+/// What the person said, if anything.
+fn Right.said(r: Right) -> Option<bool> {
+    match r { .Allowed => .Some(true), .Refused => .Some(false), .Reading | .Everything | .Open => .None }
+}
+struct Entry { holder: Holder, right: Right }
+/// What the router wants done beside its answers.
+@derive(Eq, Show) pub enum Errand { Read(Holder), Keep(Vec<Said>) }
+enum Kept { Unread, Read }
+
+priv const WAITS: str = "Browser access waits for the person’s answer in this chat. Try again later"
+/// Before the server gives up by itself, which would only say that the app didn't answer.
+const PATIENCE_MS: u64 = 25000
+
+fn Scope.holder(s: Scope) -> Holder { Holder { machine: s.machine.clone(), chat: s.chat.clone() } }
+fn Router.entry(r: Router, h: Holder) -> Option<u64> { r.entries.find_index({ e => e.holder == h }) }
+
+fn Router.keep(mut r: Router) {
+    let all: Vec<Said> = []
+    for e in r.entries {
+        let allowed = e.right.said() ?? continue
+        all.push(Said { machine: e.holder.machine.text.clone(), chat: e.holder.chat.text.clone(), allowed })
+    }
+    r.errands.push(.Keep(move all))
+}
+fn Router.restore(mut r: Router, all: Vec<Said>) {
+    if r.kept is .Read { return }
+    r.kept = .Read
+    for one in all {
+        let holder = Holder {
+            machine: client.workspaces.MachineId { text: one.machine.clone() }
+            chat: client.workspaces.ChatId { text: one.chat.clone() }
+        }
+        r.entries.push(Entry { holder, right: if one.allowed { .Allowed } else { .Refused } })
+    }
+}
+
+/// The mode that the machine says the chat has. What the person said stays as it is.
+fn Router.learn(mut r: Router, h: Holder, mode: Mode) {
+    let i = r.entry(h) ?? return
+    if r.entries[i].right is .Allowed | .Refused { return }
+    let was = r.entries[i].right
+    r.entries[i].right = if mode is .Everything { .Everything } else { .Open }
+    // It could do everything until now.
+    if was is .Everything && mode is .Asks { r.end_channels(h) }
+}
+priv fn Router.end_channels(mut r: Router, h: Holder) {
+    let i = r.channels.len()
+    while i > 0 {
+        i -= 1
+        if r.channels[i].stage is .Connected(_) | .Denied && r.channels[i].scope.holder() == h { r.drop(i, true) }
+    }
+}
+
+/// Answers those that wait, as far as it is known.
+fn Router.settle(mut r: Router, now: u64) {
+    if r.kept is .Unread { return }
+    for i in 0..r.channels.len() {
+        let .Asking(waiting, since) = r.channels[i].stage else { continue }
+        if since == 0 { r.channels[i].stage = .Asking(waiting.clone(), now); since = now }
+        let h = r.channels[i].scope.holder()
+        let at = r.entry(h) ?? {
+            r.entries.push(Entry { holder: h.clone(), right: .Reading })
+            r.errands.push(.Read(h.clone()))
+            r.entries.len() - 1
+        }
+        match r.entries[at].right {
+            .Everything | .Allowed => r.release(i)
+            .Refused => r.refuse_all(i, DENIED, .Denied)
+            .Reading | .Open => if now >= since + PATIENCE_MS { r.refuse_all(i, WAITS, .Ready) }
+        }
+    }
+}
+/// A chat can have got another mode since its machine was last asked.
+fn Router.look_again(mut r: Router, i: u64, method: str) {
+    let c = r.channels[i]
+    let h = c.scope.holder()
+    let right = r.entries[r.entry(h) ?? return].right
+    let begins = c.stage is .Asking(_, 0) && right is .Open
+    if begins || right is .Everything && method == "Target.attachToTarget" { r.errands.push(.Read(h)) }
+}
+
+/// The chats in which the person still has to say something.
+pub fn Router.questions(r: Router) -> Vec<Holder> { [e.holder.clone() for e in r.entries if e.right is .Open] }
+pub fn Router.said(r: Router, h: Holder) -> Option<bool> {
+    r.entries[r.entry(h)?].right.said()
+}
+/// The chat is one in which the person has to say something.
+pub fn Router.wait_for_person(mut r: Router, h: Holder) {
+    if r.entry(h) is .None { r.entries.push(Entry { holder: h.clone(), right: .Open }) }
+}
+/// Everyone who has a connection, whether it was used or not.
+pub fn Router.holders(r: Router) -> Vec<Holder> { [c.scope.holder() for c in r.channels] }
+pub fn Router.say(mut r: Router, h: Holder, allowed: bool) {
+    let right: Right = if allowed { .Allowed } else { .Refused }
+    match r.entry(h) {
+        .Some(i) => r.entries[i].right = right
+        .None => r.entries.push(Entry { holder: h.clone(), right })
+    }
+    r.keep()
+}
+/// The chat is asked for again the next time that it wants a page, and loses those that it has.
+pub fn Router.take_back(mut r: Router, h: Holder) {
+    let i = r.entry(h) ?? return
+    let _ = r.entries.try_remove(i)
+    r.end_channels(h)
+    r.keep()
+}
+pub fn Router.take_errands(mut r: Router) -> Vec<Errand> { std.mem.take(mut r.errands) }

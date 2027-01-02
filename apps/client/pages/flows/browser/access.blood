@@ -1,0 +1,19 @@
+namespace client.pages
+
+/// Visits each open chat, such as to tell it whether it may have web pages, or to hear what the person said about it.
+pub fn State.each_chat(
+    mut s: State
+    visit: (client.workspaces.MachineId, client.workspaces.ChatId, mut client.conversation.State) -> ()
+) {
+    let machine = s.machine.clone()
+    for tab in mut s.tabs {
+        for leaf in mut tab.leaves {
+            if !(leaf.content is .Chat(_)) { continue }
+            let .Chat { id, .. } = leaf.descriptor else { continue }
+            let chat = id.clone()
+            let .Chat(part) = move std.mem.replace(mut leaf.content, .Placeholder(.Empty)) else { continue }
+            visit(machine, chat, mut part)
+            leaf.content = .Chat(move part)
+        }
+    }
+}

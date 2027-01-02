@@ -5,9 +5,10 @@ fn App.drive_browser(
     mut w: ui.Scene<window.Msg>, host: u64, active: bool, resumed: bool, activity: bool
 ) needs { std.sys.Clock, webview.Pages, web.Routes, sites.Sites, links.Browser } {
     if !a.window.can_host_browser() { a.pause_browser(line); return }
-    let decision = a.window.browser_decision()
+    let now = worker.now_ms()
+    if a.window.browser_access(mut a.browser_host.router, now) { w.invalidate() }
     let commands = a.browser_host.turn(line, a.window.browser_machines(), a.window.browser_showing(active),
-        active && activity, resumed, decision)
+        active && activity, resumed)
     let had_any = !commands.is_empty()
     for command in move commands {
         // An agent asks a hundred things for one click. A frame for each would make it wait for the screen.
@@ -16,14 +17,12 @@ fn App.drive_browser(
     }
     if had_any && a.window.browser_turn(mut a.browser, host) { w.invalidate(); a.send(.Main, mut w, .BrowserChanged) }
     a.browser_host.answer(line, a.window.take_browser_replies())
-    if a.window.browser_prompt(a.browser_host.question()) { w.invalidate() }
 }
 
 fn App.pause_browser(mut a: App, line: worker.ClientEnd<browser_control.live.Job, browser_control.Incoming>)
     needs { std.sys.Clock } {
-    let _ = a.window.browser_prompt(.None)
     let empty = workspaces.Snapshot {}
-    for command in move a.browser_host.turn(line, empty, .None, false, false, .None) {
+    for command in move a.browser_host.turn(line, empty, .None, false, false) {
         if command is .Disconnect(key) { a.window.disconnect_browser(key) }
     }
     a.browser_host.answer(line, [])

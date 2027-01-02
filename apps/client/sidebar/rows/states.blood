@@ -61,6 +61,7 @@ fn is_main(w: client.workspaces.Workspace, chat: client.workspaces.ChatId) -> bo
 }
 /// Without a chat, an agent in a terminal still shows that it works.
 fn row_attention(w: client.workspaces.Workspace) -> client.workspaces.Attention {
+    if w.tabs.any({ t => t.wants_browser }) { return .Approval }
     if speaker(w) is .Some(i) && w.tabs[i].content is .Chat { attention, .. } { return attention.clone() }
     if w.tabs.any({ t => t.content is .Terminal && t.terminal_activity is .Some(.Working) }) { .Working } else { .None }
 }

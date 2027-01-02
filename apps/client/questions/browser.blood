@@ -1,0 +1,52 @@
+namespace client.questions
+
+priv fn Form.browser() -> Form {
+    let q = client.chats.Question {
+        id: "browser", title: "May this chat use the browser?"
+        options: [
+            client.chats.AnswerOption { label: "Allow" }, client.chats.AnswerOption { label: "Don’t Allow" }
+        ]
+    }
+    let f = Form.of(client.chats.Questionnaire {
+        id: "browser access", questions: [move q]
+        message: "It uses pages of its own, and never sees your other tabs."
+    })
+    f.purpose = .Browser
+    move f
+}
+/// This computer asks it, not the agent. Whatever the agent asks goes first.
+pub fn State.ask_for_browser(mut s: State, asks: bool) {
+    if asks && s.state is .Idle | .Answered(_) | .PlanCleared(_) {
+        s.state = .Editing(Form.browser())
+        s.revision += 1
+    } else if !asks && s.asks_for_browser() {
+        s.state = .Idle
+        s.revision += 1
+    }
+}
+fn State.asks_for_browser(s: State) -> bool { s.state is .Editing(f) && f.purpose is .Browser }
+pub fn State.take_browser_word(mut s: State) -> Option<client.chats.BrowserWord> { std.mem.take(mut s.browser_word) }
+
+test "the question about the browser stays until somebody answers, and the agent's own goes before it" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    s.ask_for_browser(true)
+    s.observe(.None)
+    assert s.asks_for_browser()
+    let q = client.chats.Question { id: "q", title: "Which?", options: [] }
+    let own = client.chats.Questionnaire { id: "own", questions: [move q] }
+    s.observe(.Some(.Question(own)))
+    s.ask_for_browser(true)
+    assert s.showing() && !s.asks_for_browser()
+    s.observe(.None)
+    s.ask_for_browser(true)
+    s.on(.Choose(1), mut c)
+    s.on(.Submit, mut c)
+    assert s.take_browser_word() == .Some(.Refuse) && !s.showing() && s.take_browser_word() is .None
+    s.ask_for_browser(true)
+    s.on(.Enter, mut c)
+    assert s.take_browser_word() == .Some(.Allow)
+    s.ask_for_browser(true)
+    s.ask_for_browser(false)
+    assert !s.showing()
+}

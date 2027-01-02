@@ -1,0 +1,92 @@
+namespace client.browser_control.live
+
+priv const FILE: str = "browser-access.json"
+/// Nothing if it was never written, or if nobody can read it. Then the person is asked again.
+fn read_access(folder: str) -> Vec<client.browser_control.Said> needs { std.sys.Fs } {
+    // Without the file nobody has said anything yet.
+    let text: Option<str> = try std.sys.Fs.read_text("$folder/$FILE")
+    let json = text ?? return []
+    // Nobody can read it, so the person is asked again.
+    std.json.decode<Vec<client.browser_control.Said>>(json) ?? []
+}
+fn save_access(folder: str, all: Vec<client.browser_control.Said>) needs { std.sys.Fs } {
+    // If the profile is read-only, it holds until the app quits.
+    let _ = try std.sys.Fs.write_atomic("$folder/$FILE", std.bytes.of_str(std.json.encode(all)))
+}
+
+@derive(std.Json) struct Detail { session: Session }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Session {
+    harness_id: str = "", config_selections: Option<std.Map<str, str>> = .None
+}
+priv const TRIES: u64 = 3
+/// The mode of a chat, also of one that nobody has open. Without an answer the person is asked.
+fn read_mode(
+    state: std.sync.Mutex<worker.SharedState<Host, client.browser_control.Incoming>>
+) needs { api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock } {
+    let next = worker.shared_lock(state).with { mut l => l.state.unread.try_remove(0) }
+    let of = next ?? return
+    let mode: client.browser_control.Mode = .Asks
+    for _ in 0..TRIES {
+        if move mode_of(of) is .Some(found) { mode = found; break }
+        std.tasks.sleep(std.time.millis(1000)) ?? return
+    }
+    let link = client.browser_control.Link { machine: of.machine.clone(), generation: 0 }
+    worker.shared_lock(state).with { mut l =>
+        l.post(client.browser_control.Incoming { link: move link, packet: .Mode(of.chat.clone(), mode) })
+    }
+}
+priv fn mode_of(
+    of: client.browser_control.Holder
+) -> Option<client.browser_control.Mode> needs { api.Transport, client.calls.Addresses } {
+    let to = client.calls.Addresses.address(of.machine).ok()?
+    let detail = api.Transport.send(to, api.get_session(of.chat.text)).read<Detail>().ok()?
+    let harness = detail.session.harness_id.clone()
+    let query = api.GetCapabilitiesQuery { harness_id: .Some(harness.clone()) }
+    let all = api.Transport.send(to, api.get_capabilities(query)).read<api.ServerCapabilities>().ok()?
+    let picks = detail.session.config_selections.clone() ?? std.Map.new<str, str>()
+    for cap in all.harnesses { if cap.harness.id == harness { return .Some(mode_in(cap.modes, picks)) } }
+    .None
+}
+priv fn kind_of(all: api.SessionModeState, id: str) -> Option<api.CanonicalModeId> {
+    for one in all.available_modes { if one.id == id { return one.canonical_id.clone() } }
+    .None
+}
+/// An agent without modes does everything without asking. So does one in the mode that says so, also while it plans.
+priv fn mode_in(modes: Option<api.SessionModeState>, picks: std.Map<str, str>) -> client.browser_control.Mode {
+    let .Some(all) = modes else { return .Everything }
+    if all.available_modes.is_empty() { return .Everything }
+    let id = if picks.lookup("mode") is .Some(chosen) { chosen.clone() } else { all.current_mode_id.clone() }
+    let kind = kind_of(all, id)
+    if kind is .Some(.Plan) && picks.lookup("modeBeforePlan") is .Some(before) { kind = kind_of(all, before) }
+    if kind is .Some(.FullAccess) { .Everything } else { .Asks }
+}
+
+priv fn mode(id: str, canonical_id: Option<api.CanonicalModeId>) -> api.SessionMode {
+    api.SessionMode { id: id.clone(), name: id.clone(), canonical_id: canonical_id.clone() }
+}
+
+priv fn picks(all: Vec<(str, str)>) -> std.Map<str, str> {
+    let out = std.Map.new<str, str>()
+    for (key, value) in all { let _ = out.insert(key.clone(), value.clone()) }
+    move out
+}
+
+test "only a chat that may do everything isn't asked for" {
+    let modes = api.SessionModeState {
+        current_mode_id: "free"
+        available_modes: [
+            mode("read", .Some(.ReadOnly)), mode("free", .Some(.FullAccess)), mode("odd", .None)
+            mode("plan", .Some(.Plan))
+        ]
+    }
+    let all: Option<api.SessionModeState> = .Some(move modes)
+    assert mode_in(all, picks([])) is .Everything && mode_in(.None, picks([])) is .Everything
+    for (id, before, free) in [
+        ("free", "", true), ("read", "", false), ("odd", "", false), ("access:ask", "", false)
+        ("plan", "", false), ("plan", "free", true), ("plan", "read", false)
+    ] {
+        let chosen = picks([("mode", id.clone())])
+        if !before.is_empty() { let _ = chosen.insert("modeBeforePlan", before.clone()) }
+        assert mode_in(all, chosen) is .Everything == free
+    }
+}
