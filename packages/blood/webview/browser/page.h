@@ -149,6 +149,7 @@ void set_device(Page *page, const void *json, size_t size);
 void check_page(Page *page, const void *json, size_t size);
 void fetch_page(Page *page, const void *json, size_t size);
 void fetch_icon(Page *page, cef_string_list_t urls);
+void drop_icon(Page *page);
 void publish_zoom(Page *page);
 void answer_dialog(Page *page, const void *json, size_t size);
 void clear_dialog(Page *page);

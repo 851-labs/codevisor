@@ -61,7 +61,10 @@ pub fn State.device_layout(s: State) -> Option<str> {
             }
             if l.origin is .Shared(_) && l.content is .Browser(page)
                 && client.web.shared(page.address) is .Some(url) {
-                browsers.push(SavedBrowser { pane: l.pane.n, address: url.clone(), title: page.title.clone() })
+                // A page that wasn't opened since the start doesn't know its title, but the tab does.
+                let is_known = l.descriptor is .Browser { address } && address == url
+                let title = if is_known { l.title.clone() } else { page.title.clone() }
+                browsers.push(SavedBrowser { pane: l.pane.n, address: url.clone(), title })
             }
             if move l.content.terminal_bookmark() is .Some(mark) {
                 terminals.push(SavedTerminal { pane: l.pane.n, bookmark: move mark })

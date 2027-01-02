@@ -511,6 +511,12 @@ static void CEF_CALLBACK icon_came(cef_download_image_callback_t *self, const ce
     if (page && page->icon == ask->number) show_icon(page, image);
     RELEASE(image);
 }
+// Another page shows from now on, and not every one has an icon. Chromium says nothing of a new start when somebody left
+// a page that was still loading, so the client would keep the icon of that one.
+void drop_icon(Page *page) {
+    page->icon = 0;
+    set_json(&news_of(page)->icon, copy_of("{\"w\":0,\"h\":0,\"rgba\":\"\"}"));
+}
 void fetch_icon(Page *page, cef_string_list_t urls) {
     cef_string_t url = {0};
     IconAsk *ask = cef_string_list_size(urls) && cef_string_list_value(urls, 0, &url) ? calloc(1, sizeof *ask) : NULL;

@@ -170,9 +170,8 @@ pub fn State.turn(
     for event in move webview.Pages.take(page, s.generation, s.address) {
         if event.change is .Icon(icon) && event.generation == s.generation {
             s.icon = window.icon(page, icon)
-            if !s.icon.is_none() {
-                s.original = .Some(client.web.Favicon { w: icon.w, h: icon.h, rgba: icon.rgba.clone() })
-            }
+            s.original = if s.icon.is_none() { .None }
+                else { .Some(client.web.Favicon { w: icon.w, h: icon.h, rgba: icon.rgba.clone() }) }
         }
         if event.change is .Finished && s.load is .Loading(_) | .Painting(_) { webview.Pages.capture(page) }
         if event.change is .Changed | .Resized(_) | .Percent(_) | .Index(_) && visible && s.load is .Ready(_) {

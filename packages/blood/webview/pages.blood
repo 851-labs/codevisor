@@ -45,6 +45,7 @@ namespace webview
 }
 @derive(Copy, Eq, Show) pub enum History { Neither, Back, Forward, Both }
 
+/// Without a width it says that the page that shows now has none, so far.
 @derive(std.Json) pub struct Icon { pub w: u64, pub h: u64, pub rgba: str }
 
 @derive(std.Json) pub struct Link { pub url: str, pub background: bool, pub popup: Option<u32> = .None }
