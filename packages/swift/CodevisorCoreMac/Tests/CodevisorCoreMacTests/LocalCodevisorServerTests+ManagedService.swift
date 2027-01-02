@@ -191,6 +191,31 @@ extension LocalCodevisorServerTests {
     #expect(diagnostics.count == 1)
   }
 
+  @Test("Takes the service away first, and asks only a server that is still there", arguments: [0, 1])
+  func stopsServiceFirst(requestsNeeded: Int) async throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let client = FakeLocalServerClient(healthResults: [])
+    var stops = 0
+    let server = LocalCodevisorServer(
+      client: client, databasePath: directory.appendingPathComponent("db.sqlite").path,
+      logURL: directory.appendingPathComponent("server.log"),
+      shutdownProbe: { stops == 1 && client.shutdownRequests == requestsNeeded }
+    )
+    server.startupScheduler = AdvancingLocalServerScheduler().scheduler
+    server.configureManagedService(
+      LocalCodevisorManagedService(
+        start: {},
+        stop: {
+          #expect(client.shutdownRequests == 0)
+          stops += 1
+        }))
+
+    #expect(await server.shutdown())
+    #expect(stops == 1)
+    #expect(client.shutdownRequests == requestsNeeded)
+  }
+
   @Test("A registration failure is reported, not worked around")
   func reportsRegistrationFailure() async throws {
     let entrypoint = try makeRuntimeEntrypoint(version: "0.2.0")
