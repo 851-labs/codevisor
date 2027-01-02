@@ -59,6 +59,8 @@ pub fn DesktopSupport.available(s: DesktopSupport) -> bool { s is .LinuxSetup | 
     pub provider: str, pub owner: str, pub power: Power = .Awake
     /// Which of the person's accounts there pays for it, once the provider's list has said so.
     pub account: Option<SandboxAccount> = .None
+    /// Nothing until its provider's list is there.
+    pub profile: Option<SandboxProfile> = .None
 }
 /// It has a name only where the person has several at one provider.
 @derive(Eq, Show) pub struct SandboxAccount { pub id: str, pub name: str = "" }
@@ -71,6 +73,10 @@ pub fn SandboxOrigin.provider_name(o: SandboxOrigin) -> str {
         _ => o.provider.clone()
     }
 }
+/// What a machine was rented with. Several have the same one.
+@derive(Eq, Show) pub struct SandboxProfile { pub id: str, pub name: str, pub vendor: str }
+/// The `owner` of what the Cloud rents by itself.
+pub const CLOUD_OWNER: str = "codevisor-cloud"
 /// A rented machine pauses by itself while nobody works on it, and says nothing then. That is no lost connection.
 @derive(Eq, Show) pub enum Power {
     Awake, Waking
@@ -78,6 +84,9 @@ pub fn SandboxOrigin.provider_name(o: SandboxOrigin) -> str {
     Paused(str)
 }
 pub fn Machine.power(m: Machine) -> Power { if m.sandbox is .Some(box) { box.power.clone() } else { .Awake } }
+pub fn Machine.profile(m: Machine) -> Option<view SandboxProfile> {
+    if m.sandbox is .Some(box) && box.profile is .Some(one) { .Some(one) } else { .None }
+}
 /// Somebody would expect an answer, and there is none.
 pub fn Machine.is_away(m: Machine) -> bool { m.reach is .Offline { .. } && m.power() is .Awake }
 @derive(Eq, Show) pub struct Machine {

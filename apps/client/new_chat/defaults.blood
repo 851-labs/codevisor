@@ -155,6 +155,19 @@ pub fn State.target_host(mut s: State, move machine: client.workspaces.MachineId
     s.target = .Scratch
 }
 
+/// For a chat on a new machine with this profile, which `host` rents. What was chosen as the project stays.
+pub fn State.target_sandbox(mut s: State, move host: client.workspaces.MachineId, move profile: str) {
+    if !(s.progress is .Editing) { return }
+    if s.machine != .Some(host.clone()) {
+        s.leaving()
+        s.profiles = .Initial
+        s.catalog = .Initial
+        s.machine = .Some(move host)
+    }
+    s.select_host()
+    s.place = .Sandbox(move profile)
+}
+
 pub fn State.reload_projects(mut s: State) {
     if !(s.progress is .Editing) { return }
     if s.target is .Project { id, .. } { s.target = .Remembered(id.clone()) }

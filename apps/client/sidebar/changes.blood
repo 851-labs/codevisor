@@ -33,9 +33,8 @@ fn State.edit_row(
     mut s: State, move change: client.workspaces.WorkspaceChange, known: client.workspaces.Snapshot
     selection: Selection, now: u64
 ) -> Option<Out> {
-    // Whoever rents a machine is asked first.
     let leaves = change.edit is .Archive && selection == .Workspace(change.workspace.clone())
-        && !(known.machine(change.machine) is .Some(m) && is_rented(m))
+        && !is_sandbox(change.machine, known)
     let next: Option<Selection> = if leaves { .Some(s.next_after(change.workspace, known)) } else { .None }
     s.begin(known, move change)
     if move next is .Some(to) {
@@ -95,6 +94,30 @@ test "archiving the open workspace opens the next one at once, and another one l
     assert s.edit_row(edit(b, .Archive), known, opened("b"), 2) is .Some(.GoIn(.Row(to))) && to == opened("c")
     assert s.list.selected() == .Some("workspace:c") && s.list.item("workspace:b").is_none()
     assert s.edit_row(edit(c, .Archive), known, opened("c"), 3) is .Some(.GoIn(.Row(.NewChat)))
+}
+test "a workspace on a sandbox stays until its machine has accepted the archive" {
+    let s = State.new()
+    let known = listing(["a", "b"])
+    known.machines[0].kind = .Sandbox
+    let a = known.workspaces[0].clone()
+    s.show(known, opened("a"), 0)
+    assert s.edit_row(edit(a, .Archive), known, opened("a"), 1).is_none()
+    assert s.list.selected() == .Some("workspace:a")
+    assert s.list.item("workspace:a") is .Some(row) && row.subtitle == "Archiving…"
+    assert s.archives_on() == [a.machine.clone()]
+    let world = known.clone()
+    assert s.project(mut world) && world.workspaces.len() == 2 && world.archived.is_empty()
+    // Its machine refuses it, and nothing has changed.
+    let id = core.RequestId.new(1)
+    s.saving = [.Writing(edit(a, .Archive), id, 0)]
+    assert s.changed(id, .Err(.Refused { status: 409, message: "Busy" })).is_none()
+    s.show(known, opened("a"), 2)
+    assert s.list.item("workspace:a") is .Some(row) && row.subtitle.is_empty() && s.archives_on().is_empty()
+    // It accepts it.
+    s.saving = [.Writing(edit(a, .Archive), id, 0)]
+    assert s.changed(id, .Ok(())) is .Some(.Saved(_)) && s.next_after(a.id, known) == opened("b")
+    s.show(known, opened("b"), 3)
+    assert s.list.item("workspace:a").is_none()
 }
 priv fn opened(id: str) -> Selection { .Workspace(client.workspaces.WorkspaceId { text: id.clone() }) }
 priv fn listing(ids: Vec<str>) -> client.workspaces.Snapshot {

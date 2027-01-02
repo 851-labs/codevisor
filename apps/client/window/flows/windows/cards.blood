@@ -31,6 +31,7 @@ priv fn State.tell_rental(mut s: State, news: client.rentals.News, mut cmds: ui.
     s.tell(match news {
         .Kept { machine, name, why } => {
             let chat = s.known.archived.find({ w => w.machine.text == machine })
+            if chat.is_none() { chat = s.known.workspaces.find({ w => w.machine.text == machine }) }
             let title = if chat is .Some(w) { w.title.clone() } else { name.clone() }
             kit.Toast {
                 id: KEPT_SANDBOX, kind: .Error, is_persistent: true, action: "Show in Settings"

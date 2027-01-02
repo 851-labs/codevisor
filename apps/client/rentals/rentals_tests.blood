@@ -153,6 +153,14 @@ test "without a rented machine nobody asks for them" {
     }
 }
 
+test "the newest answer about a machine says its profile, and a machine without one has none" {
+    let s = State.new()
+    s.learn(box(.None))
+    assert s.profile(machine()) is .None
+    s.learn(api.Sandbox { profile_id: .Some("small"), profile_name: .Some("Small Box"), ..box(.None) })
+    assert s.profile(machine()) is .Some(p) && p.id == "small" && p.name == "Small Box"
+}
+
 priv fn setup(id: str, state: api.SandboxState, steps: Vec<api.SandboxSetupStep> = []) -> api.Sandbox {
     api.Sandbox {
         id: id.clone(), name: "Linux", provider: .Daytona, project_id: "", state: state.clone(), created_at: id.clone()

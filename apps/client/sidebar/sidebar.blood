@@ -13,6 +13,8 @@ pub enum Msg {
 pub enum Out {
     Saved(client.workspaces.WorkspaceChange), Updates
     NewChatIn { machine: client.workspaces.MachineId, project: Option<str> }
+    /// On a new machine with this profile, which `host` rents.
+    NewChatOn { host: client.workspaces.MachineId, profile: str }
     Disclosures
     /// The keyboard stays in the list.
     Show(Target)
@@ -70,13 +72,27 @@ pub fn State.new() -> State {
 }
 /// Shows what is known now. `now` is the time of the frame, for the rows that move.
 pub fn State.show(mut s: State, known: client.workspaces.Snapshot, selection: Selection, now: u64) {
-    if s.saving.any({ one => !(one is .Refused(_, _)) }) {
+    if s.saving.any({ one => one.shows(known) }) {
         let pending = known.clone()
-        for one in s.saving {
-            if !(one is .Refused(_, _)) { apply_change(mut pending, one.change()) }
+        for one in s.saving { if one.shows(known) { apply_change(mut pending, one.change()) } }
+        s.render(rested(pending) ?? pending, selection, now)
+    } else { s.render(rested(known) ?? known, selection, now) }
+}
+/// Nobody works on a machine that is paused, whatever it said last.
+priv fn rested(known: client.workspaces.Snapshot) -> Option<client.workspaces.Snapshot> {
+    let asleep = [m.id.clone() for m in known.machines if !(m.power() is .Awake)]
+    if asleep.is_empty() { return .None }
+    let out = known.clone()
+    for w in mut out.workspaces {
+        if !asleep.contains(w.machine) { continue }
+        for t in mut w.tabs {
+            if t.content is .Chat { id, attention: .Working } {
+                t.content = .Chat { id: id.clone(), attention: .None }
+            }
+            if t.terminal_activity is .Some(.Working) { t.terminal_activity = .None }
         }
-        s.render(pending, selection, now)
-    } else { s.render(known, selection, now) }
+    }
+    .Some(move out)
 }
 priv fn State.render(mut s: State, known: client.workspaces.Snapshot, selection: Selection, now: u64) {
     let sources = IconSources {}
@@ -128,7 +144,7 @@ pub fn State.select(mut s: State, known: client.workspaces.Snapshot, selection: 
         let root = index
         while root < s.family.links.len() && s.family.links[root].owner() is .Some(parent) { root = parent }
         let w = known.workspaces[root]
-        let group = if s.grouping() == .Machine { Group.Machine(w.machine.clone()) } else {
+        let group = if s.grouping() == .Machine { machine_group(w, known) } else {
             Group.project(w)
         }
         let heading = s.grouping().heading()
@@ -182,7 +198,7 @@ pub fn State.on(
                 s.show(known, selection, cmds.now())
                 return .None
             }
-            let rows = s.rows(known, selection)
+            let rows = s.rows(rested(known) ?? known, selection)
             let selected: Option<str> = if s.list.selected() is .Some(id) { .Some(id.to_owned()) } else { .None }
             s.git.index(rows)
             s.list.apply(move rows, move selected, .None, cmds.now())
@@ -202,6 +218,11 @@ pub fn State.on(
             return .None
         }
         .StartIn(key) => {
+            if key.starts_with(PROFILE_PREFIX) {
+                let profile = key[PROFILE_PREFIX.len()..]
+                let host = profile_host(profile, known) ?? return .None
+                return .Some(.NewChatOn { host, profile: profile.clone() })
+            }
             let (machine, project) = s.seed(key, known, selection) ?? return .None
             return .Some(.NewChatIn { machine, project })
         }

@@ -129,6 +129,26 @@ priv fn with_side(side: client.workspaces.Tab) -> client.workspaces.Snapshot {
     client.workspaces.Snapshot { workspaces: [move w] }
 }
 
+test "nobody works on a machine that is paused" {
+    let known = with_side(side_chat("side", .Working))
+    known.workspaces[0].tabs[1] = side_chat("main", .Working)
+    let box = client.workspaces.SandboxOrigin { provider: "e2b", owner: "o", power: .Paused("") }
+    known.machines = [client.workspaces.Machine {
+        id: known.workspaces[0].machine.clone(), name: "Box", kind: .Sandbox, reach: .Connecting, sandbox: .Some(box)
+    }]
+    let s = State.new()
+    s.show(known, .NewChat, 0)
+    let cmds = ui.Cmds.new<Msg>()
+    for _ in 0..2 {
+        assert s.marks.is_empty() && s.list.item("workspace:w") is .Some(row) && !row.subtitle.contains("Working")
+            && row.symbol == client.icons.for_harness("claude-code")
+        // The news of its branch draws the rows once more.
+        let _ = s.on(.RepaintGit, known, .NewChat, mut cmds)
+    }
+    known.machines[0].sandbox = .Some(client.workspaces.SandboxOrigin { provider: "e2b", owner: "o" })
+    s.show(known, .NewChat, 1)
+    assert s.mark("workspace:w") == .Some(.Working)
+}
 test "a side tab shows what its own chat does, and the workspace only what the main one does" {
     let dot = client.icons.Icon.Unread.symbol()
     for (attention, unread, symbol, mark, said) in [

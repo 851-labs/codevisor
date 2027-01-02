@@ -61,7 +61,7 @@ fn State.workspace_row(
     row.parent = move parent
     row.truncates_middle = false
     let sign = s.sign(w)
-    if is_archived { sign.words = "" }
+    if is_archived { sign.words = "" } else if s.is_leaving(w, known) { sign.words = "Archiving…" }
     row.accessibility_label = if sign.said.is_empty() { title } else { "$title, ${sign.said}" }
     row.symbol = sign.symbol.clone()
     row.symbol_tint = sign.tint

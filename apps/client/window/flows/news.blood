@@ -92,7 +92,10 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
         else if e.answer is .Git(_) | .Recent(_) | .Folder(_) | .Created(_) | .Added(_) {
             out.push(.AddProject(.Event(move e)))
         }
-        else { out.push(s.project_answer(move e)) }
+        else {
+            if e.answer is .Sandbox(.Ok(box)) { s.chosen.rentals.learn(box) }
+            out.push(s.project_answer(move e))
+        }
     }
     s.imports.ask()
     if move s.adding.state.ask() is .Some(m) { out.push(.AddProject(move m)) }

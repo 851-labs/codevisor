@@ -102,6 +102,7 @@ priv fn Grouping.order_key(mode: Grouping) -> str {
 }
 
 priv fn order_id(id: str) -> str {
+    // Also for a profile of sandboxes, which begins with the same word.
     if id.starts_with("machine:") { return id[8..].clone() }
     if id.starts_with("project:") {
         let parts = std.text.split(id, ":")

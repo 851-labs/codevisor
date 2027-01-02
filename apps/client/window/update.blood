@@ -227,7 +227,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             let old = s.destination()
             let goes_in = out is .Some(.GoIn(_))
             // That is a command, which records where it came from itself.
-            let is_recorded = out is .Some(.NewChatIn { .. })
+            let is_recorded = out is .Some(.NewChatIn { .. } | .NewChatOn { .. })
             if move out is .Some(what) { s.visit(move what, mut cmds) }
             if !is_recorded { s.record(old) }
             if goes_in { s.go_in(mut cmds) }

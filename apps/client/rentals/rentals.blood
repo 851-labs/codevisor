@@ -68,6 +68,12 @@ pub fn State.has_several_accounts(s: State) -> bool {
 /// What is known without this list, as from a changed roster, can be out of date.
 pub fn State.look_again(mut s: State) { s.list = .Wanted }
 
+/// A chat that starts hears of its machine before the next list does.
+pub fn State.learn(mut s: State, box: api.Sandbox) {
+    s.boxes.retain { one => one.id != box.id }
+    s.boxes.push(box.clone())
+}
+
 /// A message goes to this machine, or the person pressed Wake. It may run already: only the provider can say.
 pub fn State.wake(mut s: State, machine: client.workspaces.MachineId) {
     if s.wakes.any({ w => w.machine == machine.text && !(w.phase is .Failed(_)) }) { return }
@@ -103,6 +109,15 @@ pub fn State.power(s: State, machine: client.workspaces.MachineId) -> client.wor
         .Some(.Waking) => .Waking
         .Some(.Unrecognized(_)) | .None => .Awake
     }
+}
+
+/// What it was rented with. One without a profile stands for itself.
+pub fn State.profile(s: State, machine: client.workspaces.MachineId) -> Option<client.workspaces.SandboxProfile> {
+    let box = s.box(machine.text)?
+    let id = box.profile_id.clone()?
+    let name = box.profile_name.clone()?
+    if id.is_empty() || name.is_empty() { return .None }
+    .Some(client.workspaces.SandboxProfile { id, name, vendor: box.provider.text() })
 }
 
 /// Asks for one thing that is to be asked, and gives the message that says so.
