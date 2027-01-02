@@ -1,0 +1,99 @@
+namespace client.composer
+
+priv fn speaking(text: str, anchor: u64, head: u64) -> State {
+    let s = State.new()
+    s.dictation = .Ready
+    s.editor.reset(text)
+    s.editor.anchor = anchor
+    s.editor.head = head
+    s.tell(.Toggle)
+    s.tell(.Started(core.RequestId.new(1)))
+    s.picks_up(.Listening)
+    s
+}
+priv fn State.tell(mut s: State, move m: DictationMsg) {
+    let cmds = ui.Cmds.new<Msg>()
+    let _ = s.on(.Dictate(move m), .Ready, mut cmds)
+}
+priv fn State.picks_up(mut s: State, move heard: client.dictation.Heard) {
+    s.tell(.Heard(client.dictation.Event { id: core.RequestId.new(1), heard: move heard }))
+}
+priv fn State.says(mut s: State, settled: str, unsure: str) {
+    s.picks_up(.Words { settled: settled.clone(), unsure: unsure.clone() })
+}
+
+test "words land at the caret with the spaces they need, and what may still change is known" {
+    let s = speaking("Fix please", 3, 3)
+    s.says("", "the")
+    assert s.text() == "Fix the please"
+    s.says("the side", " bar")
+    assert s.text() == "Fix the side bar please"
+    let .Some((lo, hi)) = s.unsure_words() else { return assert false }
+    assert std.text.from_utf8_lossy(std.bytes.of_str(s.text())[lo..hi]) == "bar"
+    s.says("the sidebar", "")
+    assert s.text() == "Fix the sidebar please" && s.unsure_words() is .None
+    assert s.editor.head == 15
+    s.tell(.Keep)
+    assert s.take() is .Some(t) && t.stage is .Keeping { told: false, .. }
+    s.picks_up(.Done)
+    assert !s.is_dictating() && s.text() == "Fix the sidebar please"
+}
+
+test "Escape brings back the text, the selection and the steps to undo" {
+    let s = speaking("Keep all of this", 5, 8)
+    s.says("none", "")
+    assert s.text() == "Keep none of this"
+    s.tell(.Cancel)
+    assert s.text() == "Keep all of this" && s.editor.anchor == 5 && s.editor.head == 8
+    assert !s.is_dictating() && s.dictation is .Stopping(id) && id.number == 1
+    s.says("late", "")
+    assert s.text() == "Keep all of this"
+}
+
+test "one step undoes all that was said" {
+    let s = speaking("Hello", 5, 5)
+    s.says("big", " world")
+    s.says("big world", "")
+    s.picks_up(.Done)
+    assert s.text() == "Hello big world"
+    assert s.editor.undo_steps() == 1
+}
+
+test "silence changes nothing, not even a selection, and never ends it" {
+    let s = speaking("Keep this", 0, 4)
+    for _ in 0..1000 { s.picks_up(.Level(0.0)) }
+    assert s.take() is .Some(t) && t.levels.len() <= MOST_LEVELS
+    s.tell(.Keep)
+    s.picks_up(.Done)
+    assert s.text() == "Keep this" && s.editor.anchor == 0 && s.editor.head == 4
+}
+
+test "what was heard stays after a lost connection, and a refusal can be closed" {
+    let s = speaking("", 0, 0)
+    s.says("half a", " sentence")
+    s.picks_up(.Failed(.Lost))
+    assert s.text() == "half a sentence" && s.dictation is .Refused(.Lost)
+    s.tell(.CloseRefusal)
+    assert s.dictation is .Ready
+}
+
+test "a message can't be sent while somebody speaks, and a second press keeps the words" {
+    let s = speaking("", 0, 0)
+    s.says("ship it", "")
+    assert s.submission(.Ready) is .Dictating
+    s.tell(.Toggle)
+    assert s.take() is .Some(t) && t.stage is .Keeping { .. }
+    s.picks_up(.Done)
+    assert s.submission(.Ready) is .Send
+}
+
+test "one that was cancelled before the microphone answered is still switched off" {
+    let s = State.new()
+    s.dictation = .Ready
+    s.tell(.Toggle)
+    s.tell(.Cancel)
+    s.tell(.Started(core.RequestId.new(7)))
+    assert s.dictation is .Stopping(id) && id.number == 7
+    s.tell(.Told(core.RequestId.new(7)))
+    assert s.dictation is .Ready
+}

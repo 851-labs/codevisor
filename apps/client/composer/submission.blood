@@ -2,7 +2,7 @@ namespace client.composer
 
 @derive(Copy, Eq, Show, std.Variants) pub enum Destination { Connecting, CheckingSandbox, Full, NoHost, Unavailable }
 @derive(Copy, Eq) enum Submission {
-    Send, Empty, Composing, Uploading, OtherMachine, FailedFile, Updating, NoProject, ConnectingHarness
+    Send, Empty, Composing, Dictating, Uploading, OtherMachine, FailedFile, Updating, NoProject, ConnectingHarness
     SelectModel, NoHarness, SignIn, Blocked(Destination)
 }
 fn Submission.help(reason: Submission) -> str {
@@ -10,6 +10,7 @@ fn Submission.help(reason: Submission) -> str {
         .Send => "Send (↩)"
         .Empty => "Enter a message or attach a file."
         .Composing => "Confirm the marked text before sending."
+        .Dictating => "Finish dictating before sending."
         .Uploading => "Waiting for attachments to upload."
         .OtherMachine => "Switch back to the original machine or choose this file again."
         .FailedFile => "Retry or remove the failed attachment."
@@ -30,6 +31,7 @@ fn Submission.help(reason: Submission) -> str {
 /// A session can run on the harness default. New Chat needs a valid choice when a model menu is offered.
 fn State.submission(s: State, a: Availability) -> Submission {
     if s.composing() { return .Composing }
+    if s.is_dictating() { return .Dictating }
     if a is .Blocked(reason) { return .Blocked(reason) }
     if a is .Unavailable { return .NoProject }
     if s.editing_goal() && !a.can_change_goal() { return .Updating }

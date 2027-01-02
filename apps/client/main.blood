@@ -136,6 +136,7 @@ pub fn main() -> u8 {
                     answers.live.Live(workers.answers)
                     answers.live.Archives(workers.archives)
                     uploads.live.Live(workers.uploads, folders.profile.clone())
+                    dictation.Nothing
                     inspections.live.Live(workers.inspections)
                     library.LiveSkills(workers.skills)
                     projects.storage.Disk, projects.storage.Live(workers.records)

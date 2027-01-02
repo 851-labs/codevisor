@@ -1,0 +1,51 @@
+namespace client.dictation
+
+pub enum Failure { MicrophoneDenied, NoDevice, NoKey, Lost, Refused(str), Unavailable }
+pub fn Failure.message(f: Failure) -> str {
+    match f {
+        .MicrophoneDenied => "Codevisor may not use the microphone. Allow it in the privacy settings of this computer."
+        .NoDevice => "No microphone was found. Connect one and try again."
+        .NoKey => "Dictation needs an OpenAI key here. Add one in Settings, under Voice."
+        .Lost => "The connection was lost. What was heard so far is in the message."
+        .Refused(why) => why.clone()
+        .Unavailable => "Dictation isn’t available on this computer."
+    }
+}
+pub enum Heard {
+    /// The microphone is on, and what is said from now on counts.
+    Listening
+    /// How loud it is, from 0 to 1, LEVELS_PER_SECOND times a second.
+    Level(f32)
+    /// All that was said since the start. `settled` doesn't change any more, and `unsure` comes after it.
+    Words { settled: str, unsure: str }
+    /// The last words are settled. Nothing comes after this or after a failure.
+    Done
+    Failed(Failure)
+}
+pub const LEVELS_PER_SECOND: u64 = 20
+pub struct Event { pub id: core.RequestId, pub heard: Heard }
+
+/// One dictation at a time: another one that starts cancels it.
+pub service Dictation {
+    /// Whether somebody switched it on. Once it is off, so is the microphone.
+    fn is_offered() -> bool
+    /// The first time the system asks for the microphone.
+    fn start() -> core.RequestId
+    /// The microphone goes off. What was said before still comes, and `Done`.
+    fn finish(id: core.RequestId)
+    /// The microphone goes off, and nothing more is heard of it.
+    fn cancel(id: core.RequestId)
+    /// Opens the settings of the system where the microphone is allowed.
+    fn show_permissions()
+    fn take_events() -> Vec<Event>
+}
+
+/// Where nothing can listen, there is no microphone to press.
+pub layer Nothing: Dictation {
+    fn is_offered() -> bool { false }
+    fn start() -> core.RequestId { core.RequestId.new(0) }
+    fn finish(_id: core.RequestId) {}
+    fn cancel(_id: core.RequestId) {}
+    fn show_permissions() {}
+    fn take_events() -> Vec<Event> { [] }
+}

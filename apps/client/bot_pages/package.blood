@@ -12,7 +12,7 @@ Package {
         Dep { name: "client.contents", allow_ffi: true }
         Dep { name: "client.conversation", allow_ffi: true }
         Dep { name: "client.chats" }, Dep { name: "client.local_time" }
-        Dep { name: "client.uploads" }
+        Dep { name: "client.uploads" }, Dep { name: "client.dictation" }
         Dep { name: "client.media" }
         Dep { name: "client.answers" }
         Dep { name: "api" }, Dep { name: "core" }

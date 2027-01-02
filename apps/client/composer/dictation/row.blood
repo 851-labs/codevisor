@@ -1,0 +1,79 @@
+/// The microphone beside Send, and the row that takes the place of the controls while somebody speaks.
+namespace client.composer
+
+priv const BAR: f32 = 2.0
+priv const PITCH: f32 = 4.0
+/// Silence is a row of dots.
+priv const LEAST_BAR: f32 = 2.0
+priv const MOST_BAR: f32 = 20.0
+
+fn State.draw_microphone(s: State, at: ui.Rect, p: kit.Palette, mut v: ui.View<Msg>) {
+    kit.place(mut v, "dictate", at) { mut v =>
+        let button = kit.IconButton {
+            side: SIDE, role: .Ghost, symbol_size: 14.0, symbol_weight: ui.SYMBOL_MEDIUM
+            state: kit.ControlState { is_enabled: s.can_dictate() }
+        }
+        kit.icon_button(mut v, "main", "Dictate", client.icons.Icon.Dictate.symbol(), button, p, .Dictate(.Toggle))
+        kit.tooltip(mut v, "main", s.tips, "Dictate") { move t => .Tip(move t) }
+    }
+}
+
+/// Cancel at the left, far from the button that started it. The check is where Send was.
+fn State.draw_dictation(s: State, take: Take, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let keeping = take.stage is .Keeping { .. }
+    let button = kit.IconButton { side: SIDE, role: .Ghost, symbol_size: 12.0, symbol_weight: ui.SYMBOL_SEMIBOLD }
+    kit.place(mut v, "cancel dictation", ui.Rect.new(0.0, 0.0, SIDE, SIDE)) { mut v =>
+        kit.icon_button(mut v, "main", "Cancel dictation", .Xmark, button, p, .Dictate(.Cancel))
+        kit.tooltip(mut v, "main", s.tips, "Cancel (Esc)") { move t => .Tip(move t) }
+    }
+    let clock = p.font(.Callout)
+    let time = match take.stage {
+        .Listening { since, .. } => spoken_time(since, v.now_ns)
+        .Keeping { .. } => ""
+        .Wanted | .Opening(_) => "0:00"
+    }
+    let time_w = 44.0
+    let wave = ui.Rect.new(SIDE + 8.0, 0.0, std.num.max(0.0, w - 2.0 * (SIDE + 8.0) - time_w), SIDE)
+    kit.place(mut v, "waveform", wave) { mut v =>
+        draw_waveform(take.levels, wave.w, p, mut v)
+        let state = match take.stage {
+            .Listening { .. } => "Listening", .Keeping { .. } => "Finishing", .Wanted | .Opening(_) => "Starting"
+        }
+        v.describe_name("$state, $time")
+    }
+    let x = w - SIDE
+    let text_w = v.measure_text(time, clock)
+    let line = ui.Rect.new(x - 8.0 - text_w, (SIDE - p.line_height(.Callout)) / 2.0, text_w + 2.0, SIDE)
+    kit.place_decorative_text(mut v, "time", time, line, clock, p.secondary)
+    kit.place(mut v, "keep dictation", ui.Rect.new(x, 0.0, SIDE, SIDE)) { mut v =>
+        if keeping {
+            kit.place(mut v, "progress", ui.Rect.new(5.0, 5.0, 16.0, 16.0)) { mut v =>
+                kit.spinner(mut v, "finishing", "Finishing the last words", 16.0, p)
+            }
+            return
+        }
+        let keep = kit.IconButton {
+            side: SIDE, symbol_size: 13.0, symbol_weight: ui.SYMBOL_BOLD
+            capsule: .Some(kit.Capsule { width: SIDE, fill: p.accent.scale_alpha(0.9), tint: kit.white(1.0) })
+        }
+        kit.icon_button(mut v, "main", "Keep dictation", .Checkmark, keep, p, .Dictate(.Keep))
+        kit.tooltip(mut v, "main", s.tips, "Keep (↩)") { move t => .Tip(move t) }
+    }
+}
+priv fn spoken_time(since: u64, now: u64) -> str {
+    let seconds = now.saturating_sub(since) / 1_000_000_000
+    let rest = seconds % 60
+    "${seconds / 60}:${if rest < 10 { "0" } else { "" }}$rest"
+}
+/// It comes in from the right. What wasn't said yet is dots, so the row is whole from the start.
+priv fn draw_waveform(levels: Vec<f32>, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let count = ((w + PITCH - BAR) / PITCH).to_u64()
+    let known = std.num.min(count, levels.len())
+    for i in 0..count {
+        let level = if i < count - known { 0.0 } else { levels[levels.len() - (count - i)] }
+        let loud = ui.clamp01(level.sqrt() * 1.6)
+        let h = LEAST_BAR + (MOST_BAR - LEAST_BAR) * loud
+        let ink = if loud < 0.08 { p.tertiary } else { p.label.scale_alpha(0.85) }
+        kit.fill_rounded(mut v, ui.Rect.new(i.to_f32() * PITCH, (SIDE - h) / 2.0, BAR, h), BAR / 2.0, ink)
+    }
+}

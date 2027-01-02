@@ -111,7 +111,7 @@ pub fn Pages.chat_events(p: Pages, event: client.chats.ChatEvent) -> Vec<(str, M
 }
 
 pub fn Pages.ask_composer(p: Pages) -> Option<(str, Msg)> needs {
-    client.uploads.Uploads, client.media.Library, client.answers.Answers
+    client.dictation.Dictation, client.uploads.Uploads, client.media.Library, client.answers.Answers
 } {
     for item in p.pages {
         for pane in item.state.panes {
@@ -132,6 +132,17 @@ pub fn Pages.uploaded(p: Pages, e: client.uploads.Event) -> Option<(str, Msg)> {
         for pane in item.state.panes {
             if !pane.chat.accepts_upload(e) { continue }
             let m = client.conversation.Msg.Composer(.Uploaded(e.clone()))
+            return .Some((item.key.clone(), .Chat(pane.page.clone(), move m)))
+        }
+    }
+    .None
+}
+
+pub fn Pages.heard(p: Pages, e: client.dictation.Event) -> Option<(str, Msg)> {
+    for item in p.pages {
+        for pane in item.state.panes {
+            if !pane.chat.accepts_dictation(e) { continue }
+            let m = client.conversation.Msg.Composer(.Dictate(.Heard(e.clone())))
             return .Some((item.key.clone(), .Chat(pane.page.clone(), move m)))
         }
     }

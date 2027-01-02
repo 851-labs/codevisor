@@ -17,7 +17,8 @@ pub bundle News = {
     client.workspaces.PluginConsents, client.find.Search, client.links.Browser, client.chats.Chats
     client.media.Library, client.media.Exports, client.preferences.Store, client.device.Host
     client.voice.Voice
-    client.models.Models, client.chats.Bodies, client.inspections.Inspections, client.uploads.Uploads
+    client.models.Models, client.chats.Bodies, client.inspections.Inspections
+    client.dictation.Dictation, client.uploads.Uploads
     client.answers.Answers, client.answers.Archives
     client.harnesses.HarnessService, client.feed.posts.FeedService, client.local_time.LocalTime
     client.updates.Updates, client.account.AccountService, client.machines.MachineSettingsService
@@ -109,6 +110,11 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
         else if move s.bots.uploaded(e) is .Some(m) { out.push(.Bots(move m)) }
         else if s.feed.expects_file(e) { out.push(.Feed(.Uploaded(move e))) }
         else { events.push(.Upload(move e)) }
+    }
+    for e in move client.dictation.Dictation.take_events() {
+        if s.draft.accepts_dictation(e) { out.push(.Draft(.Compose(.Dictate(.Heard(move e))))) }
+        else if move s.bots.heard(e) is .Some(m) { out.push(.Bots(move m)) }
+        else { events.push(.Heard(move e)) }
     }
     for e in move client.answers.Answers.take_events() {
         if s.launch.chrome.answered(e) { out.push(.ChromeSetup(.Updated)); continue }

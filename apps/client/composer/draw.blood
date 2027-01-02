@@ -16,7 +16,8 @@ priv const ATTACH_WIDTH: f32 = MESSAGE_HEIGHT + 8.0
 
 pub struct Layout {
     priv surface: Surface
-    priv w: f32, priv menu: f32, priv controls: f32, priv extra: f32, priv notice: f32 = 0.0
+    priv w: f32, priv menu: f32, priv controls: f32, priv reserve: f32, priv speaking: f32
+    priv extra: f32, priv notice: f32 = 0.0
     priv look: ui.AreaLook, priv flow: ui.TextFlow
 }
 pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Layout {
@@ -32,7 +33,8 @@ pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Lay
         takes_typing: true
         selection_text: s.copy_selection()
     }
-    let reserve = if bot { 2.0 * (SIDE + 4.0) } else { 0.0 }
+    if s.unsure_words() is .Some((lo, hi)) { look.tints.push(ui.AreaTint { lo, hi, color: p.secondary }) }
+    let reserve = if bot { s.bot_buttons() } else { 0.0 }
     let flow = s.editor.flow(look, std.num.max(1.0, width - PAD * 2.0 - reserve), mut v)
     let extra = if s.editing_goal() { 0.0 } else { s.files_height() }
     let menu = s.menu_height(p, mut v)
@@ -40,15 +42,18 @@ pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Lay
     if !s.quotes.shown.is_empty() { extra += 30.0 }
     // Reserve the busy row even before an answer starts. Typing the first letter
     // must not move the editor when Send appears alongside Stop.
+    let speaking = if bot && s.is_dictating() { SIDE + INSET } else { 0.0 }
     let controls = if s.surface is .Chat && w < 320.0 && !(s.picker is .Initial) { SIDE + 4.0 } else { 0.0 }
-    let c = Layout { w: width, surface: s.surface, menu, controls, extra, look: move look, flow: move flow }
+    let c = Layout {
+        w: width, surface: s.surface, menu, controls, reserve, speaking, extra, look: move look, flow: move flow
+    }
     if s.model_notice() is .Some(_) { c.reserve_notice() }
     c
 }
 pub fn Layout.reserve_notice(mut c: Layout) { c.notice += 34.0; c.extra += 34.0 }
 pub fn Layout.height(c: Layout) -> f32 {
     let chrome = if c.surface is .Bot { std.num.max(0.0, MESSAGE_HEIGHT - c.look.line_h) } else { CHROME }
-    std.num.clamp(c.flow.height(), c.look.line_h, MAX_TEXT) + chrome + c.extra + c.controls
+    std.num.clamp(c.flow.height(), c.look.line_h, MAX_TEXT) + chrome + c.extra + c.controls + c.speaking
 }
 /// As the last line scrolls into view, use the space above the text up to the rim.
 priv fn Layout.bleed(c: Layout) -> f32 {
@@ -63,8 +68,8 @@ pub fn Layout.text_rect(c: Layout, h: f32) -> ui.Rect {
 priv fn Layout.field_rect(c: Layout, h: f32) -> ui.Rect {
     if c.surface is .Bot {
         let inset = std.num.max(0.0, (MESSAGE_HEIGHT - c.look.line_h) / 2.0)
-        let w = std.num.max(1.0, c.w - PAD * 2.0 - 2.0 * (SIDE + 4.0))
-        return ui.Rect.new(PAD, inset + c.extra, w, std.num.max(c.look.line_h, h - c.extra - 2.0 * inset))
+        let w = std.num.max(1.0, c.w - PAD * 2.0 - c.reserve)
+        return ui.Rect.new(PAD, inset + c.extra, w, std.num.max(c.look.line_h, h - c.extra - c.speaking - 2.0 * inset))
     }
     let top = TOP + c.extra - c.bleed()
     ui.Rect.new(PAD, top, c.w - PAD * 2.0, std.num.max(c.look.line_h, h - top - TOP - GAP - SIDE - c.controls))
@@ -78,6 +83,7 @@ pub fn State.draw(
     if s.editing_goal() && !s.composing() { v.key_first(.Escape, ui.Mods {}, .Goal(.Back)) }
     let editing = s.purpose is .Queue(_)
     if editing && !s.composing() { v.key_first(.Escape, ui.Mods {}, .CancelQueueEdit) }
+    if s.is_dictating() { v.key_first(.Escape, ui.Mods {}, .Dictate(.Cancel)) }
     if s.editor.focused && !s.composing() {
         v.key(.Enter, ui.Mods { cmd: true }, .QueuePressed)
     }
@@ -143,9 +149,26 @@ priv fn State.card(
             let pad = if bot { (MESSAGE_HEIGHT - SIDE) / 2.0 } else { PAD }
             let x = c.w - SIDE - pad
             let y = h - SIDE - pad
+            if s.take() is .Some(take) {
+                let w = c.w - 2.0 * PAD
+                let low = if bot { h - SIDE - INSET } else { y }
+                kit.place(mut v, "dictation", ui.Rect.new(PAD, low, w, SIDE)) { mut v =>
+                    s.draw_dictation(take, w, p, mut v)
+                }
+                if c.controls > 0.0 {
+                    let row = ui.Rect.new(PAD, y - c.controls, w, SIDE)
+                    kit.place(mut v, "configuration", row) { mut v => s.draw_picker(w, p, mut v) }
+                }
+                return
+            }
             let words = (!s.editing_goal() && !s.files.is_empty()) || !std.text.trim(s.editor.text).is_empty()
             let send = editing || (!bot && !availability.is_working()) || words
             let room = x - PAD - 4.0 - if editing || availability.is_working() && send { SIDE + 4.0 } else { 0.0 }
+            if !(s.dictation is .Hidden) && !s.editing_goal() {
+                let beside = if send || availability.is_working() { PAD + room - SIDE } else { x }
+                s.draw_microphone(ui.Rect.new(beside, y, SIDE, SIDE), p, mut v)
+                room -= SIDE + 4.0
+            }
             if !bot && s.usage.current() is .Some(context) && room >= SIDE + 28.0 {
                 room -= 24.0
                 kit.place(mut v, "context", ui.Rect.new(PAD + room, y + 5.0, 16.0, 16.0)) { mut v =>
@@ -213,6 +236,8 @@ priv fn State.card(
         .Take
     }
 }
+/// What a bot's line leaves free for the buttons in it.
+priv fn State.bot_buttons(s: State) -> f32 { (SIDE + 4.0) * if s.dictation is .Hidden { 2.0 } else { 3.0 } }
 priv fn State.draw_editor(s: State, c: Layout, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let text = c.field_rect(h)
     if s.editor.text.is_empty() && !s.composing() {

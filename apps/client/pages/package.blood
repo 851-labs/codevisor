@@ -21,7 +21,7 @@ Package {
         Dep { name: "client.links" }
         Dep { name: "client.models" }
         Dep { name: "client.answers" }
-        Dep { name: "client.uploads" }
+        Dep { name: "client.uploads" }, Dep { name: "client.dictation" }
         Dep { name: "client.icons", allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
         Dep { name: "client.chats" }, Dep { name: "client.contents", allow_ffi: true }, Dep { name: "client.workspaces" }

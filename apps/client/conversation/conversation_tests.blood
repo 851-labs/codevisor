@@ -428,7 +428,7 @@ test "only expanding full output fetches pages and closing the parent releases t
 }
 
 test "pasted files block Return until the current machine has them and can be sent without text" {
-    provide { client.samples.Chats, client.samples.Uploads, client.samples.Media } {
+    provide { client.dictation.Nothing, client.samples.Chats, client.samples.Uploads, client.samples.Media } {
         let d = open_chat("chart-token-spend-per-model-chat")
         d.click("Message")
         let origin = client.workspaces.MachineId { text: "first" }
@@ -483,7 +483,7 @@ test "a refused file stays at the field and retry does not disturb the next draf
 }
 
 test "upload failure blocks text submission, removal ignores the late retry and keeps text" {
-    provide { client.samples.Chats, client.samples.Uploads, client.samples.Media } {
+    provide { client.dictation.Nothing, client.samples.Chats, client.samples.Uploads, client.samples.Media } {
         let d = open_chat("chart-token-spend-per-model-chat")
         d.click("Message")
         d.type_text("words")
@@ -513,7 +513,7 @@ test "upload failure blocks text submission, removal ignores the late retry and 
 }
 
 priv fn ask(mut d: kit.testing.TestWindow<Page, Msg>, machine: client.workspaces.MachineId) needs {
-    client.uploads.Uploads, client.media.Library
+    client.dictation.Dictation, client.uploads.Uploads, client.media.Library
 } {
     while d.page.state.ask_upload(machine) is .Some(m) { d.send_msg(m) }
     for e in move client.uploads.Uploads.take_events() { d.send_msg(.Composer(.Uploaded(move e))) }
@@ -528,7 +528,7 @@ priv fn art(name: str, width: u32, height: u32) -> ui.Parcel {
     }
 }
 test "files stand in a row with their pictures, say how far they are, and Delete takes one out" {
-    provide { client.samples.Chats, client.samples.Uploads, client.samples.Media } {
+    provide { client.dictation.Nothing, client.samples.Chats, client.samples.Uploads, client.samples.Media } {
         let d = open_chat("chart-token-spend-per-model-chat")
         let machine = client.workspaces.MachineId { text: "first" }
         ask(mut d, machine)

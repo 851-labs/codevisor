@@ -1,0 +1,6 @@
+/// Words: what somebody says into the microphone, as text for a message field.
+Package {
+    name: "client.dictation"
+    caps: []
+    deps: [Dep { name: "core" }]
+}

@@ -42,6 +42,7 @@ pub struct State {
     /// Formatted once per configuration change, including while a reply streams.
     priv picker_title: str = ""
     priv field: ui.Id = ui.Id.none()
+    priv dictation: Dictation = .Hidden
 }
 @derive(Copy, Eq, Show) pub enum Availability {
     Unavailable, Blocked(Destination), Ready, Running
@@ -69,6 +70,7 @@ pub enum Msg {
     File(FileMsg), FileNews(FileNews), Uploaded(client.uploads.Event)
     Reveal(u64), AddQuote(Quote), Edit(ui.AreaMsg), Mounted { field: ui.Id }
     SendPressed, QueuePressed, StopPressed, StopButton
+    Dictate(DictationMsg)
 }
 pub enum Out {
     Preview(Gallery)
@@ -86,7 +88,8 @@ pub fn State.composing(s: State) -> bool { s.editor.composing() }
 
 pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     if m is .Edit(_) | .AddQuote(_) | .Goal(_) | .Suggest(_) | .File(_) | .Model(_)
-        | .DraftPick(_) | .Pick(_, _) | .Search(_) || m is .Uploaded(e) && e.news is .Done(_) {
+        | .DraftPick(_) | .Pick(_, _) | .Search(_) | .Dictate(.Heard(_) | .Cancel)
+        || m is .Uploaded(e) && e.news is .Done(_) {
         s.sync = .Changed
     }
     match move m {
@@ -97,6 +100,7 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
             s.dismissed_model = s.unavailable()
             if !s.field.is_none() { cmds.focus(s.field) }
         }
+        .Dictate(m) => s.dictate(move m, mut cmds)
         .CancelQueueEdit => { s.leave_queue(); cmds.focus(s.field) }
         .CheckSession(id) => s.session = .Checking(id)
         .Located(place) => {
@@ -160,9 +164,15 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
                 s.editor.on(move m, mut c)
             }
             if s.editor.focused { s.search = .Closed }
-            if out is .Edited { s.recall = .Writing; s.quotes.refresh(s.editor.text) }
+            if out is .Edited {
+                // Somebody types: what was said stays, and the microphone goes off.
+                s.end_dictation()
+                s.recall = .Writing
+                s.quotes.refresh(s.editor.text)
+            }
             s.insert_quotes(mut cmds)
             s.find_suggestions()
+            if out is .Submit && s.is_dictating() { s.keep_dictation(); return .None }
             if out is .Submit { return s.submit(availability) }
         }
         // Without a turn to wait for it is sent as with Return.

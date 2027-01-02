@@ -65,7 +65,8 @@ pub fn Side.busy(s: Side) -> bool {
 }
 pub fn Side.ask(s: Side, w: client.workspaces.Workspace, visible: bool) -> Option<SideMsg>
     needs {
-        client.models.Models, client.uploads.Uploads, client.media.Library, client.pane_sync.Panes, client.chats.Chats
+        client.models.Models, client.dictation.Dictation, client.uploads.Uploads, client.media.Library
+        client.pane_sync.Panes, client.chats.Chats
     } {
     if visible && !s.busy() || s.phase is .Preparing(_, _) {
         if s.draft.composer.ask_draft(w.machine, w.root) is .Some(m) { return .Some(.Compose(move m)) }

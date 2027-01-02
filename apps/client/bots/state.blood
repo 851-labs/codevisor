@@ -315,19 +315,19 @@ pub fn State.reopen(mut s: State, id: str, known: client.workspaces.Snapshot, no
 }
 
 pub fn State.ask_composer(s: State) -> Option<Msg> needs {
-    client.uploads.Uploads, client.media.Library, client.answers.Answers
+    client.dictation.Dictation, client.uploads.Uploads, client.media.Library, client.answers.Answers
 } {
     let (key, m) = s.pages.ask_composer()?
     .Some(.Talk(move key, move m))
 }
-pub fn State.uploaded(s: State, e: client.uploads.Event) -> Option<Msg> {
-    let (key, m) = s.pages.uploaded(e)?
+/// What a service says goes to the bot whose page asked for it.
+priv fn talk(move found: Option<(str, client.bot_pages.Msg)>) -> Option<Msg> {
+    let (key, m) = move found ?? return .None
     .Some(.Talk(move key, move m))
 }
-pub fn State.answered(s: State, e: client.answers.Event) -> Option<Msg> {
-    let (key, m) = s.pages.answered(e)?
-    .Some(.Talk(move key, move m))
-}
+pub fn State.uploaded(s: State, e: client.uploads.Event) -> Option<Msg> { talk(s.pages.uploaded(e)) }
+pub fn State.heard(s: State, e: client.dictation.Event) -> Option<Msg> { talk(s.pages.heard(e)) }
+pub fn State.answered(s: State, e: client.answers.Event) -> Option<Msg> { talk(s.pages.answered(e)) }
 
 pub fn State.sheet_open(s: State) -> bool { !(s.editor is .Closed) || !(s.groups.prompt is .Closed) }
 pub fn State.visible_chat(s: State) -> Option<(client.workspaces.MachineId, client.workspaces.ChatId)> {

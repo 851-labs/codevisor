@@ -244,6 +244,37 @@ pub fn TextArea.reset(mut a: TextArea, text: str) {
     a.press = .None
 }
 
+/// For tests.
+pub fn TextArea.undo_steps(a: TextArea) -> u64 { a.past.len() }
+
+/// Makes room for text that comes from elsewhere while somebody watches, such as dictation: what is selected goes, and the
+/// caret says where. All of it is one step to undo.
+pub fn TextArea.begin_stream(mut a: TextArea) -> u64 {
+    a.take_marked()
+    a.run = .None
+    a.remember(.None)
+    let at = a.lo()
+    if at != a.hi() { a.put(at, a.hi(), "") }
+    at
+}
+/// Puts `with` in place of `lo..hi`, which came the same way before. The caret goes along if it was there, and otherwise
+/// stays at its letter.
+pub fn TextArea.stream(mut a: TextArea, lo: u64, hi: u64, with: str) {
+    let (anchor, head) = (a.anchor, a.head)
+    let end = lo + with.len
+    let moved = after_replacing(anchor, lo, hi, end)
+    let headed = after_replacing(head, lo, hi, end)
+    a.text = splice(a.text, lo, hi, with)
+    a.anchor = fit(a.text, moved)
+    a.head = fit(a.text, headed)
+    a.goal = .None
+    a.run = .None
+    if head >= lo && head <= hi { a.up = false; a.reveal = true }
+}
+/// Where byte `at` is after `lo..hi` was replaced and now ends at `end`.
+@budget(max_heap_allocs: 0)
+priv fn after_replacing(at: u64, lo: u64, hi: u64, end: u64) -> u64 { if at < lo { at } else if at <= hi { end } else { at - hi + end } }
+
 /// Puts this editor in the place of `from`, where the same node draws it: another draft in the same
 /// field. It has the keyboard if `from` had it. An unfinished text of the input method stays in `from`.
 pub fn TextArea.take_over(mut a: TextArea, mut from: TextArea) {

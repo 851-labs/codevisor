@@ -1,0 +1,37 @@
+/// Somebody who always says the same.
+namespace client.samples
+
+pub const SAID: str = "Make the sidebar remember its width, and check it after a restart"
+priv const STILL_UNSURE: str = " after a restart"
+
+priv struct Speaker { serial: u64 = 0, events: Vec<client.dictation.Event> = [] }
+pub layer Dictation: client.dictation.Dictation {
+    let speaker: std.sync.Mutex<Speaker> = std.sync.Mutex.new(Speaker {})
+    fn is_offered() -> bool { true }
+    fn start() -> core.RequestId {
+        speaker.with { mut d =>
+            d.serial += 1
+            let id = core.RequestId.new(d.serial)
+            d.events.push(client.dictation.Event { id, heard: .Listening })
+            for i in 0..90 {
+                // Words with pauses between them.
+                let word = (i % 9).to_f32() / 9.0
+                let loud = if i % 31 > 25 { 0.0 } else { word * (1.0 - word) * (1.2 + (i % 5).to_f32() * 0.35) }
+                d.events.push(client.dictation.Event { id, heard: .Level(loud) })
+            }
+            let settled = SAID.strip_suffix(STILL_UNSURE) catch { _ => SAID.clone() }
+            let so_far: client.dictation.Heard = .Words { settled: move settled, unsure: STILL_UNSURE }
+            d.events.push(client.dictation.Event { id, heard: move so_far })
+            id
+        }
+    }
+    fn finish(id: core.RequestId) {
+        speaker.with { mut d =>
+            d.events.push(client.dictation.Event { id, heard: .Words { settled: SAID, unsure: "" } })
+            d.events.push(client.dictation.Event { id, heard: .Done })
+        }
+    }
+    fn cancel(id: core.RequestId) { speaker.with { mut d => d.events.retain { e => e.id != id } } }
+    fn show_permissions() {}
+    fn take_events() -> Vec<client.dictation.Event> { speaker.with { mut d => std.mem.take(mut d.events) } }
+}

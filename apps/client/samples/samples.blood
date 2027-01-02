@@ -9,7 +9,7 @@ pub bundle Everything = {
     simulators.Host
     simulators.Screens, simulators.Screenshots, simulators.Frames
     Sandboxes, Rentals, Terminals, Chats, SandboxBots,
-    Voice, Models, Answers, Bodies, inspection.Inspections, Panes, Control, Preview, Uploads, Setup, Desktops, MacViewer
+    Voice, Models, Answers, Bodies, inspection.Inspections, Panes, Control, Preview, Uploads, Dictation, Setup, Desktops, MacViewer
     PluginConsents
     Plugins, Skills, Preferences, Computer, Harnesses, Updates, Notifications, Reports, Startup, Local, Feed, SampleTime
 }

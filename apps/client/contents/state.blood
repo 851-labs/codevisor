@@ -33,7 +33,7 @@ pub enum PaneEvent {
     Answered(client.answers.Event)
     Image(client.media.Event)
     Body(client.chats.BodyEvent)
-    Upload(client.uploads.Event)
+    Upload(client.uploads.Event), Heard(client.dictation.Event)
     Chat(client.chats.ChatEvent), Document(client.workspaces.DocumentEvent), Review(client.workspaces.ReviewEvent)
     Terminal(client.workspaces.TerminalEvent)
 }
@@ -205,6 +205,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, recent: Vec<s
 pub fn State.accepts(s: State, event: PaneEvent) -> bool {
     if s is .Side(part) {
         if event is .Upload(e) { return part.draft.accepts_upload(e) }
+        if event is .Heard(e) { return part.draft.accepts_dictation(e) }
         if event is .Model(e) { return part.draft.accepts(e) }
         if event is .Image(e) { return part.draft.expects_picture(e.id) }
     }
@@ -216,6 +217,7 @@ pub fn State.accepts(s: State, event: PaneEvent) -> bool {
         .Body(e) => s is .Chat(part) && part.accepts_body(e.id)
             || s is .Run(.Reading(reader, _)) && reader.accepts_body(e.id)
         .Upload(e) => s is .Chat(part) && part.accepts_upload(e)
+        .Heard(e) => s is .Chat(part) && part.accepts_dictation(e)
         .Answered(e) => s is .Chat(part) && part.accepts_answer(e)
         .Model(e) => s is .Chat(part) && part.accepts_model(e)
         .Chat(e) => s is .Chat(part) && part.accepts(e)
@@ -232,6 +234,7 @@ pub fn Msg.event(move event: PaneEvent) -> Msg {
         .Image(e) => .Chat(.Image(move e))
         .Body(e) => .Chat(.Body(move e))
         .Upload(e) => .Chat(.Composer(.Uploaded(move e)))
+        .Heard(e) => .Chat(.Composer(.Dictate(.Heard(move e))))
         .Answered(e) => .Chat(.Questions(.Finished(move e)))
         .Model(e) => .Chat(.Composer(.Model(move e)))
         .Chat(e) => .Chat(.Event(move e))
@@ -258,7 +261,8 @@ pub fn State.ask(
     options: client.workspaces.TabOptions = client.workspaces.TabOptions {}
 ) -> Option<Msg> needs {
     client.pane_sync.Panes, client.local_time.LocalTime
-    client.find.Search, client.links.Browser, client.models.Models, client.chats.Bodies, client.uploads.Uploads
+    client.find.Search, client.links.Browser, client.models.Models, client.chats.Bodies
+    client.dictation.Dictation, client.uploads.Uploads
     client.media.Library
     client.answers.Answers, client.workspaces.Files
     client.chats.Chats, client.workspaces.Documents, client.workspaces.Review, client.workspaces.Terminals
@@ -280,6 +284,8 @@ pub fn State.ask(
     if shows && s is .Desktop(.Requested(_)) { return .Some(.Desktop(.Start(space.machine.clone()))) }
     if s is .Chat(part) {
         if shows { part.shown() }
+        // The microphone is never on for a message that nobody sees.
+        if !shows && part.is_dictating() { return .Some(.Chat(.Composer(.Dictate(.Keep)))) }
         if part.ask_find(.Some(space.machine.clone())) is .Some(m) { return .Some(.Chat(move m)) }
         if part.ask_browser() is .Some(m) { return .Some(.Chat(move m)) }
         if shows && part.ask_body(space.machine) is .Some(m) { return .Some(.Chat(move m)) }

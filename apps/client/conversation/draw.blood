@@ -55,7 +55,7 @@ pub fn State.draw(
     if s.search is .Open(_) {
         if v.focus_within(v.scope_id()) { v.key(.Escape, ui.Mods {}, .Find(.Close)) }
     } else if !s.children.panel.is_open() && ask == 0.0 && running && !s.composer.composing()
-        && s.composer.queued_id().is_none() {
+        && s.composer.queued_id().is_none() && !s.composer.is_dictating() {
         v.key(.Escape, ui.Mods {}, .Composer(.StopPressed))
     }
 

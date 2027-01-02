@@ -329,6 +329,7 @@ pub fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>) -> Ve
                 } else if l.content is .Side(_) {
                     match move event {
                         .Upload(e) => .Side(.Compose(.Uploaded(move e)))
+                        .Heard(e) => .Side(.Compose(.Dictate(.Heard(move e))))
                         .Model(e) => .Side(.Compose(.Model(move e)))
                         .Image(e) => .Side(.Compose(.FileNews(.Picture(move e))))
                         .Found(_) | .Browser(_) | .Answered(_) | .Body(_) | .Chat(_)

@@ -25,7 +25,7 @@ pub fn State.accepts(s: State, event: client.models.Event) -> bool {
 }
 
 pub fn State.ask_upload(s: State, known: client.workspaces.Snapshot) -> Option<Msg> needs {
-    client.uploads.Uploads, client.media.Library
+    client.dictation.Dictation, client.uploads.Uploads, client.media.Library
 } {
     if s.first is .Some(page) { return .Some(.FollowUp(page.editor.ask_upload(s.host(known)?.id)?)) }
     let active = s.progress is .Editing | .Preparing(_)
@@ -43,6 +43,11 @@ pub fn State.expects_picture(s: State, id: core.RequestId) -> bool {
 pub fn State.accepts_upload(s: State, event: client.uploads.Event) -> bool {
     if s.first is .Some(page) { return page.editor.accepts_upload(event) }
     s.composer.accepts_upload(event)
+}
+
+pub fn State.accepts_dictation(s: State, e: client.dictation.Event) -> bool {
+    if s.first is .Some(page) { return page.editor.accepts_dictation(e) }
+    s.composer.accepts_dictation(e)
 }
 
 pub fn State.favorite_models(mut s: State, saved: str) { s.composer.favorite_models(saved) }

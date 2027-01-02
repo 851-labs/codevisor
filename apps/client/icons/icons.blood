@@ -8,7 +8,7 @@ pub const MARK: str = codevisor_mark.SYMBOL
 pub fn app_symbol() -> kit.Symbol { .Custom { name: MARK, width: ICON_SIDE } }
 
 @derive(Copy, Eq, Show, std.Variants) pub enum Icon {
-    BotCall, Mute, Unmute, HangUp, BotThreads, BotActions, ConversationBack
+    BotCall, Dictate, Mute, Unmute, HangUp, BotThreads, BotActions, ConversationBack
     DevelopmentWorktree, MascotColor, AutomaticColor, Headwear, Eyewear
     Bot, NewBot, NewProject, OneMoreTab, CloseTab, ClosePane, PreviousTab, NextTab, PreviousPane, NextPane, ToLine
     NewChat, Search, ShowSidebar, ShowInspector, NewTab
@@ -88,7 +88,7 @@ priv fn Icon.is_solid(i: Icon) -> bool {
 }
 priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
     match i {
-        .Mute => .Microphone, .Unmute => .MicrophoneOff, .HangUp => .HangUp
+        .Mute | .Dictate => .Microphone, .Unmute => .MicrophoneOff, .HangUp => .HangUp
         .BotCall => .Call, .BotThreads => .Chats, .BotActions => .More, .ConversationBack => .Back
         .NewChat => .NewChat, .Search => .Search, .ShowSidebar => .Sidebar, .ShowInspector => .Inspector
         .DevelopmentWorktree => .Bug

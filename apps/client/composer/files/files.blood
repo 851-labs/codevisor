@@ -160,7 +160,10 @@ fn State.file_msg(mut s: State, move m: FileMsg, mut cmds: ui.Cmds<Msg>) {
 }
 
 /// What the files want that needs no machine.
-pub fn State.ask_files(s: State) -> Option<Msg> needs { client.uploads.Uploads, client.media.Library } {
+pub fn State.ask_files(s: State) -> Option<Msg> needs {
+    client.dictation.Dictation, client.uploads.Uploads, client.media.Library
+} {
+    if s.ask_dictation() is .Some(m) { return .Some(move m) }
     if !s.unwanted.is_empty() {
         for id in s.unwanted { client.uploads.Uploads.stop(id) }
         return .Some(.FileNews(.Stopped))
@@ -168,7 +171,7 @@ pub fn State.ask_files(s: State) -> Option<Msg> needs { client.uploads.Uploads, 
     s.ask_look()
 }
 pub fn State.ask_upload(s: State, machine: client.workspaces.MachineId) -> Option<Msg> needs {
-    client.uploads.Uploads, client.media.Library
+    client.dictation.Dictation, client.uploads.Uploads, client.media.Library
 } {
     if !(s.host is .Connected(at) && at == machine) { return .Some(.File(.Connect(machine.clone()))) }
     for f in s.files {
