@@ -185,6 +185,13 @@ priv fn draw_work_line(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line:
     let words = if link is .Some(link) { draw_line_link(mut v, g, link, x, base, w) } else {
         draw_line_title(mut v, g, line, x, base, w - x - kit.SPACE_XS - if has { 18.0 } else { 0.0 })
     }
+    if line.shines(g.p) && link is .None && words.1 > words.0 {
+        kit.place(mut v, "light", ui.Rect.new(words.0, 0.0, words.1 - words.0, spot.h)) { mut v =>
+            let size = ui.Size { w: words.1 - words.0, h: spot.h }
+            draw_shimmer(mut v, size, g.p.content_background, if g.p.dark { 0.45 } else { 0.5 })
+            v.decorative()
+        }
+    }
     let end = if line.edits is .Some(edits) {
         edits.draw(mut v, g.p, words.1, base, w - 19.0)
     } else { words.1 }
@@ -215,6 +222,9 @@ priv fn draw_work_line(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line:
     }
     v.end(move at)
 }
+/// What is open shows how it goes by itself.
+priv fn Line.shines(l: Line, p: kit.Palette) -> bool { l.is_running && !p.reduce_motion && !l.is_open_group() }
+priv fn Line.is_open_group(l: Line) -> bool { l.placement is .Entry && l.open }
 priv fn Line.ink(l: Line, p: kit.Palette) -> ui.Color {
     if l.is_warning { p.orange } else { kit.markdown.TextColor.Secondary.color(p) }
 }
@@ -247,7 +257,8 @@ priv fn draw_focus_ring(mut v: ui.View<Msg>, g: DrawContext, w: f32, h: f32) {
 }
 /// Draws the title of a line, and answers where it starts and ends.
 priv fn draw_line_title(mut v: ui.View<Msg>, g: DrawContext, line: Line, x: f32, base: f32, room: f32) -> (f32, f32) {
-    let ink = line.ink(g.p)
+    // Under the light it is bright, and dimmed by the light itself.
+    let ink = if line.shines(g.p) { g.p.ink(1.0) } else { line.ink(g.p) }
     let font = g.p.font(if line.symbol.is_none() { .Callout } else { .Body })
     if line.text_change is .Some(flip) && flip.is_animating(g.now) {
         let laid = flip.layout(mut v, font, room)

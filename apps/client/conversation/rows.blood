@@ -242,7 +242,7 @@ priv fn turn_rows(
                 out.push(transcript.Row.generation(state).with_id(row_id(t.id, "tool ${step.id}")))
                 continue
             }
-            let work = tool_step(t.id, step, bodies, art)
+            let work = turn_step(t, step, bodies, art)
             out.push(transcript.Row.work(work).with_id(row_id(t.id, "tool ${step.id}")))
             continue
         }

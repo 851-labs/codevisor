@@ -22,6 +22,10 @@ Server history plus local client transcript and attachment caches survive restar
 
 **Opening work during a reply.** Hold the reading position at the click, even when the answer is still growing. The first frame can show a short loading line and leave the reader at the end. Ignore an end notification while that disclosure is open so the arriving output cannot push the button away. Scrolling, going to the end or folding the work releases the hold.
 
+**Steps that go on.** A light passes over the line of a step while it runs, as in the Swift app, and over that of a folded group while one of its steps does. An edit shows its lines and its changes from the start, also while it waits for an answer to “Allow these file edits?”. One that was refused or failed says so behind its title and keeps its changes. The same goes for a command that never ran.
+
+**When the turn ends.** Its work folds into one line. If somebody has opened a step in it, it stays open, and what they read stays where it was. The Swift app folds it anyway.
+
 **Copying commands.** Keep the exit code in the disclosure title so a failed command is identifiable while folded. The selectable terminal block contains the command and its output without status labels. A copied script should be usable without first removing a heading or an exit code.
 
 **Long messages.** Put Show full message above a shortened prompt or answer so it stays within reach when reading from the start. Fetch the remaining content on demand and swap the full text into the same row once all pages arrive. This keeps Find, selection and Copy on the same text and avoids moving the reader for each page. Show less drops the loaded body. A short message can also have a text resource, so compare its UTF-16 length with the resource size before offering the control.
@@ -78,7 +82,7 @@ Server-attributed task results, updates and messages from other agents stand in 
 - [x] (M) Read quoted text in a message from another agent and see whether a queued message is waiting on a tool.
 - [x] (S) Retry an answer that an event or another agent started without its words looking like mine.
 - [x] (M) Recognize a machine that went offline before a preview loaded.
-- [ ] (L) Inspect pending edits and blocked or cancelled steps without losing my place.
+- [x] (L) Inspect pending edits and blocked or cancelled steps without losing my place.
 - [x] (M) See image generation progress in the right place above the composer, cancel the request, understand failures and open the resulting image.
 - [x] (M) Recognize the app, skill or site behind a step by its name and icon and follow a workflow through a failed step.
 - [x] (S) Tell where the chat forked or earlier context was compacted.
