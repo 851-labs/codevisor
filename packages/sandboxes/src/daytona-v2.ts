@@ -7,13 +7,14 @@ import {
   type Sandbox
 } from "@daytona/sdk/v2"
 
-import { accessFor, type DaytonaAccess } from "./daytona-access.js"
+import { accessFor, mayDelete, type DaytonaAccess } from "./daytona-access.js"
 import { macMachineId, type DaytonaSandboxInfo } from "./daytona.js"
 
 export const bootWait = { timeoutSeconds: 15 * 60 }
 
 export interface DaytonaKey {
   readonly access: DaytonaAccess
+  readonly deletes: boolean
   readonly organization?: { readonly id: string; readonly name: string }
 }
 
@@ -58,10 +59,11 @@ const currentKey = async (client: DaytonaV2Client): Promise<DaytonaKey> => {
     const { projectPermissions, context } = await client.currentApiKey()
     return {
       access: accessFor(projectPermissions),
+      deletes: mayDelete(projectPermissions),
       organization: { id: context.orgId, name: context.orgName }
     }
   } catch (cause) {
-    if (isRefused(cause)) return { access: "none" }
+    if (isRefused(cause)) return { access: "none", deletes: false }
     throw cause
   }
 }

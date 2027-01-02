@@ -4,7 +4,13 @@ import { optionalString, type SandboxFieldValues } from "./fields.js"
 export type DaytonaAccess = "self-hosted" | "none" | "sandboxes" | "images"
 
 const replaceKey =
-  "In the Daytona dashboard, create a key with write access to Sandboxes and Images, then replace the key in your Daytona provider."
+  "In the Daytona dashboard, create a key that can write and delete Sandboxes and write Images, then replace the key in your Daytona provider."
+
+export const cannotDelete =
+  "This API key can’t delete sandboxes, so archived ones would keep running and cost money. In the Daytona dashboard, create a key that can write and delete Sandboxes and write Images, then use that key here."
+
+export const mayDelete = (permissions: ReadonlyArray<string>): boolean =>
+  permissions.includes("delete:sandboxes")
 
 export const noV2Access = `This API key has no access to Daytona v2. ${replaceKey}`
 

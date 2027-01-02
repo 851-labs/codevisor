@@ -30,6 +30,7 @@ export type SandboxMove = typeof SandboxMove.Type
 
 const StoredSandbox = Schema.Struct({
   ...Sandbox.fields,
+  undeletedFor: Schema.optional(Schema.Literals(["workspace", "explicit"])),
   runner: Schema.optional(
     Schema.Struct({
       projectId: Schema.String,

@@ -87,7 +87,7 @@ const fakeV2 = async (replies: Readonly<Record<string, Reply>> = {}) => {
       name: "key",
       project_id: "project",
       created_at: "2026-12-31T00:00:00Z",
-      project_permissions: ["write:sandboxes", "write:images"],
+      project_permissions: ["write:sandboxes", "delete:sandboxes", "write:images"],
       context: { project_name: "default", org_id: "org-1", org_name: "Acme" }
     }),
     "GET /orgs/org-1/limits": () => ({
@@ -384,6 +384,20 @@ describe("Daytona Cloud", () => {
     await expect(adapterOn(fakeV0({}, denied).v0).verify?.(account)).rejects.toThrow(
       "no access to Daytona v2"
     )
+  })
+
+  it("refuses a key that could rent a sandbox but never delete it", async () => {
+    const key = {
+      id: "key",
+      name: "key",
+      project_id: "project",
+      created_at: "2026-12-31T00:00:00Z",
+      project_permissions: ["write:sandboxes", "write:images"],
+      context: { project_name: "default", org_id: "org-1", org_name: "Acme" }
+    }
+    await fakeV2({ "GET /api-keys/current": () => ({ status: 200, body: key }) })
+
+    await expect(adapterOn(fakeV0().v0).verify?.(account)).rejects.toThrow("can’t delete sandboxes")
   })
 
   it("names the account by its organization and reads its Linux sizes from v2", async () => {

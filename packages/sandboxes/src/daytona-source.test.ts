@@ -96,8 +96,12 @@ describe("what a Daytona Linux sandbox starts from", () => {
   })
 
   it.each<{ readonly access: DaytonaAccess; readonly image?: string; readonly says: RegExp }>([
-    { access: "none", says: /no access to Daytona v2.*Sandboxes and Images/ },
-    { access: "sandboxes", image: "ubuntu:24.04", says: /can’t build images.*Sandboxes and Images/ }
+    { access: "none", says: /no access to Daytona v2.*Sandboxes and write Images/ },
+    {
+      access: "sandboxes",
+      image: "ubuntu:24.04",
+      says: /can’t build images.*Sandboxes and write Images/
+    }
   ])("says what to change when the key's access is $access", async ({ access, image, says }) => {
     const { client, calls } = fakeDaytona([], { access })
     const provider = makeDaytonaProvider(client)
