@@ -15,17 +15,20 @@ namespace client.samples
     /// A desktop on machines that can't show one: this Mac, one offline, an old one, one that is gone, and a Linux
     /// machine whose desktop doesn't run with `--host unreachable`.
     Desktops
+    /// A chat that built an iPhone app, which shows with iOS Distribution turned on.
+    Phone
 }
 pub fn World.named(name: str) -> Option<World> {
     match name {
         "ordinary" => .Some(.Ordinary), "offline" => .Some(.Offline), "family" => .Some(.Family)
-        "panes" => .Some(.Panes), "answer" => .Some(.Answer), "desktops" => .Some(.Desktops)
+        "panes" => .Some(.Panes), "answer" => .Some(.Answer), "desktops" => .Some(.Desktops), "phone" => .Some(.Phone)
         _ => .None
     }
 }
 pub fn World.snapshot(world: World) -> client.workspaces.Snapshot {
     let out = snapshot()
     if world == .Desktops { add_desktops(mut out) }
+    if world == .Phone { out.workspaces.push(workspace("laptop", "emojis", "Build the Lamp app", .None)) }
     if world != .Offline && world != .Desktops {
         for m in mut out.machines { if m.reach is .Offline { .. } { m.reach = .Online(.Relay) } }
     }

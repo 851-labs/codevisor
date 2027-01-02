@@ -1,0 +1,18 @@
+/// A chat that built iPhone apps: one with its picture, one without, and one that can’t be downloaded any more.
+namespace client.samples
+
+priv const FAR_AWAY_MS: i64 = 4_000_000_000_000
+
+fn phone_chat() -> client.chats.Chat {
+    let lamp = client.chats.PhoneBuild { id: "lamp", app: "Lamp", expires_ms: FAR_AWAY_MS, icon: "picture" }
+    let bare = client.chats.PhoneBuild { id: "bare", app: "Garden", expires_ms: FAR_AWAY_MS }
+    let old = client.chats.PhoneBuild { id: "old", app: "Lamp", expires_ms: 0, icon: "picture" }
+    client.chats.Chat { items: [prompt("ask", "Build both apps for my iPhone."), .Turn(client.chats.Turn {
+        id: "built", progress: .Ended { seconds: 212 }, parts: [
+            .Said(client.chats.Message { id: "done", text: "Both apps are ready. The older Lamp is gone by now." })
+            .Asked(client.chats.build_card("Lamp 1.2 (34)", lamp))
+            .Asked(client.chats.build_card("Garden 0.4 (7)", bare))
+            .Asked(client.chats.build_card("Lamp 1.1 (33)", old))
+        ]
+    })] }
+}

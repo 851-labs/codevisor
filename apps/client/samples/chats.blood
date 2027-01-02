@@ -183,6 +183,7 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
     if id.starts_with("draft-") { return client.chats.Chat {} }
     if id.starts_with("earlier-work") { return long_chat(LONG_CHAT_TURNS) }
     let name = id.strip_suffix("-chat") ?? id.clone()
+    if name == "build-the-lamp-app" { return phone_chat() }
     if name == "redesign-the-pricing-page" {
         return client.chats.Chat {
             items: [prompt("ask", "Redesign the pricing page."), .Turn(client.chats.Turn {
