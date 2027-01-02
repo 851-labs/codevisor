@@ -18,7 +18,7 @@ It fetches the pictures, draws this client without a window on the same made-up 
 
 `--places` finds each line of words and each control of the Swift app in our picture, and prints what stands somewhere else there, such as `305,274  281x7  1 higher`. Start with that list: a line that is a point off shows on the whole screen as red.
 
-It also prints how much of the picture differs. Use the number to see whether a change brings you closer, not as a goal: a moved row makes all below it differ.
+It also prints how much of the picture differs. Use the number to see whether a change brings you closer, not as a goal: a moved row makes all below it differ. [PAIRS.md](PAIRS.md) has the numbers of all pairs.
 
 ## All pictures come from macOS 27
 
