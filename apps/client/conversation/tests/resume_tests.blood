@@ -66,7 +66,7 @@ test "an answer that was interrupted can be sent again, and a read-only chat off
         d.advance_ms(500)
         assert d.says("The answer was interrupted")
         d.press_with_keyboard("Retry")
-        assert d.page.state.asks[0] is .Send { text, .. } && text == "Check the trail"
+        assert d.page.state.asks[0] is .AnswerAgain(again) && again.text == "Check the trail"
         d.page.state.access = .ReadOnly
         say(mut d, .Whole(chat))
         d.advance_ms(500)

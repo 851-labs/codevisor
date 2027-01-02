@@ -1,6 +1,6 @@
 namespace client.conversation
 
-test "Retry sends the full prompt and files once, leaving the current draft alone" {
+test "Retry asks for the same message and its files once, leaving the current draft alone" {
     provide { client.samples.Chats } {
         let d = open_chat("chart-token-spend-per-model-chat")
         let sample = client.samples.sample_chat("show-fan-speed-in-the-menu-bar-chat")
@@ -15,11 +15,16 @@ test "Retry sends the full prompt and files once, leaving the current draft alon
         let row = row_id("failed", "end")
         d.send_msg(.Transcript(.RetryAnswer(row)))
         assert d.page.state.asks.len() == 1
-        assert d.page.state.asks[0] is .Send { text, attachments, .. } && text == p.text && attachments == p.attachments
-        d.send_msg(.Sent { id: "again" })
+        assert d.page.state.asks[0] is .AnswerAgain(again) && again == p
+        d.send_msg(.Passed)
+        say(mut d, .Waiting([client.chats.WaitingPrompt { prompt: p.clone(), stage: .Sending }]))
+        d.draw_frames(2)
         d.send_msg(.Transcript(.RetryAnswer(row)))
-        assert d.page.state.asks.is_empty()
-        assert d.page.state.known.waiting[0].prompt.id == "again"
+        assert d.page.state.asks.is_empty() && !d.shows("Retry")
+        // The message is there once.
+        let n = 0u64
+        for words in d.page.state.transcript.row_texts() { if words.contains(p.text) { n += 1 } }
+        assert n == 1
         assert d.page.state.composer.text() == "Next question"
     }
 }
@@ -37,6 +42,13 @@ test "an old, shortened or read-only prompt cannot be sent by a stale retry clic
     p.source = .External
     chat.items = [.Prompt(p.clone()), .Turn(turn.clone())]
     assert retry_prompt(chat, .Interactive) is .None
+    // An event or another agent can start an answer too. The person's earlier message has nothing to do with it.
+    let started: Vec<client.chats.PromptSource> = [.Event, .Agent { chat: "other", machine: .None }, .App("Checklist")]
+    for source in started {
+        let by = client.chats.Prompt { id: "by", text: "Look", source: source.clone() }
+        chat.items = [.Prompt(client.chats.Prompt { id: "mine", text: "Hi" }), .Prompt(by), .Turn(turn.clone())]
+        assert retry_prompt(chat, .Interactive) == .Some((row_id("t", "end"), 1))
+    }
     p.source = .Written
     p.more = .Some(client.chats.Body { item: "one", key: "body", field: "text", bytes: 42, revision: 1 })
     chat.items = [.Prompt(p), .Turn(turn)]

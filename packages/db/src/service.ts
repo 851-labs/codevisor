@@ -306,6 +306,11 @@ export interface CodevisorDatabaseService
     workspaceId: string,
     limit: number
   ) => Effect.Effect<ReadonlyArray<WorkspaceFileEdit>, DatabaseError>
+  readonly repeatPrompt: (
+    sessionId: string,
+    messageId: string,
+    clientId?: string
+  ) => Effect.Effect<PromptQueueItem | undefined, DatabaseError>
   readonly listPromptQueue: (
     sessionId: string
   ) => Effect.Effect<ReadonlyArray<PromptQueueItem>, DatabaseError>

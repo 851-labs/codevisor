@@ -72,6 +72,7 @@ export const makePromptQueueService = (
 ): Pick<
   CodevisorDatabaseService,
   | "createPromptQueueItem"
+  | "repeatPrompt"
   | "listPromptQueue"
   | "updatePromptQueueItem"
   | "reorderPromptQueue"
@@ -96,6 +97,15 @@ export const makePromptQueueService = (
           ...source
         })
       ),
+    repeatPrompt: (rawSessionId, messageId, clientId) =>
+      attempt("repeatPrompt", () => {
+        const sessionId = canonicalUuid(rawSessionId)
+        const { changes } = sqlite
+          .prepare(queueSql.repeat)
+          .run({ sessionId, messageId, clientId: clientId ?? null, now: isoTimestamp() })
+        if (changes === 0) return undefined
+        return promptQueueFromRow(queueRow(sqlite, sessionId, messageId))
+      }),
     listPromptQueue: (rawSessionId) =>
       attempt("listPromptQueue", () => {
         const sessionId = canonicalUuid(rawSessionId)
@@ -204,6 +214,28 @@ const queueSql = {
               from prompt_queue_items
               where session_id = ? and state = 'pending'
             ))`,
+  repeat: `insert into prompt_queue_items (
+      id, session_id, text, created_at, updated_at, attachments, client_id, origin,
+      attribution, sent_by_agent_id, sent_by_agent_machine_id, position
+    )
+    select item.message_id, item.session_id,
+      coalesce(
+        (select group_concat(text, '') from (
+          select text from transcript_text_chunks
+          where item_id = item.id and entry_key = 'message::' || item.message_id
+          order by position
+        )),
+        (select text from chat_parts where item_id = item.id and kind = 'text'),
+        ''
+      ),
+      @now, @now, item.attachments, @clientId, iif(item.origin = 'event', 'system', 'user'),
+      item.attribution, item.sent_by_agent_id, item.sent_by_agent_machine_id,
+      (select coalesce(max(position), -1) + 1 from prompt_queue_items
+       where session_id = item.session_id and state = 'pending')
+    from chat_items item
+    where item.session_id = @sessionId and item.role = 'user' and item.message_id = @messageId
+      and item.origin is not 'fork'
+    limit 1`,
   update: `update prompt_queue_items
   set text = ?, attachments = iif(?, ?, attachments), updated_at = ?
   where session_id = ? and id = ?`,

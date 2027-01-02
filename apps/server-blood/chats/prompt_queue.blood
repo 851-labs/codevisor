@@ -20,6 +20,30 @@ priv const INSERT_PROMPT: str = """
       where session_id = ?2 and state = 'pending'
     ))
     """
+priv const REPEAT_PROMPT: str = """
+    insert into prompt_queue_items (
+      id, session_id, text, created_at, updated_at, attachments, client_id, origin,
+      attribution, sent_by_agent_id, sent_by_agent_machine_id, position
+    )
+    select item.message_id, item.session_id,
+      coalesce(
+        (select group_concat(text, '') from (
+          select text from transcript_text_chunks
+          where item_id = item.id and entry_key = 'message::' || item.message_id
+          order by position
+        )),
+        (select text from chat_parts where item_id = item.id and kind = 'text'),
+        ''
+      ),
+      ?4, ?4, item.attachments, ?3, iif(item.origin = 'event', 'system', 'user'),
+      item.attribution, item.sent_by_agent_id, item.sent_by_agent_machine_id,
+      (select coalesce(max(position), -1) + 1 from prompt_queue_items
+       where session_id = item.session_id and state = 'pending')
+    from chat_items item
+    where item.session_id = ?1 and item.role = 'user' and item.message_id = ?2
+      and item.origin is not 'fork'
+    limit 1
+    """
 priv const UPDATE_PROMPT: str = """
     update prompt_queue_items set text = ?, attachments = iif(?, ?, attachments), updated_at = ?
     where session_id = ? and id = ?
@@ -65,6 +89,13 @@ pub fn queue_prompt(mut db: server.db.Database, new: NewPrompt) -> server.values
     ]
     let _ = db.run(INSERT_PROMPT, values)?
     prompt_by_id(mut db, new.session, id)?
+}
+
+/// Queues a message again that the chat already has, with its words, its files and its sender.
+pub fn repeat_prompt(mut db: server.db.Database, session: str, message: str, client: Option<str>) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let changed = db.run(REPEAT_PROMPT, [sql.text(session), sql.text(message), server.db.maybe(client), sql.text(server.db.now())])?
+    if changed == 0 { return .None }
+    .Some(prompt_by_id(mut db, session, message)?)
 }
 
 pub fn queued_prompts(mut db: server.db.Database, session: str, state: str = "pending") -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {

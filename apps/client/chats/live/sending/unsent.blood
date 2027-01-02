@@ -13,6 +13,7 @@ priv const PREFIX: str = "unsent-message."
     sent_at_ms: i64 = 0
     /// Why the machine doesn't take it. Then the person decides what becomes of it.
     refused: Option<str> = .None
+    action: Option<str> = .None
 }
 /// Whether the file says what it should.
 enum Saving {
@@ -34,7 +35,7 @@ fn Followed.unsent(f: Followed) -> Vec<Unsent> {
         all.push(Unsent {
             machine: f.machine.text.clone(), chat: f.chat.text.clone(), id: o.prompt.id.clone()
             text: o.prompt.text.clone(), attachments: o.prompt.attachments.clone()
-            waits_for_turn: o.prompt.delivery == .Queue, sent_at_ms: o.sent_at_ms, refused
+            waits_for_turn: o.prompt.delivery == .Queue, sent_at_ms: o.sent_at_ms, refused, action: o.action.clone()
         })
     }
     all
@@ -45,7 +46,7 @@ fn Unsent.outgoing(u: Unsent) -> Outgoing {
         delivery: if u.waits_for_turn { .Queue } else { .Automatic }
     }
     let stage: OutgoingStage = if u.refused is .Some(reason) { .Refused { reason: reason.clone() } } else { .Unsent }
-    Outgoing { prompt, stage, sent_at_ms: u.sent_at_ms }
+    Outgoing { prompt, stage, sent_at_ms: u.sent_at_ms, action: u.action.clone() }
 }
 /// Begins with what was left at the last end, oldest first.
 fn Hub.read(folder: str) -> Hub needs { sqlite.Native, std.sys.Fs } {
