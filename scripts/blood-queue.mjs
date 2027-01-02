@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url"
 
 import {
   expectedUse,
+  keptForBranches,
   nameOf,
   narrowed,
   nextBranchRuns,
@@ -35,35 +36,44 @@ export function useOf({ settings, run, jobs, now }) {
 
 const isSettled = (run, now) => now - run.started > SETTLED_AFTER_MS
 
-export function roomLeft({ settings, active, due }) {
-  const left = { jobs: settings.jobs, macs: settings.macs }
+export function roomLeft({ settings, active, due, kept = { jobs: 0, macs: 0 } }) {
+  const free = { jobs: settings.jobs, macs: settings.macs }
   for (const run of active) {
     const use = run.use ?? settings.checks[run.check]
-    left.jobs -= use.jobs
-    left.macs -= use.macs
+    free.jobs -= use.jobs
+    free.macs -= use.macs
   }
+  const left = { jobs: free.jobs - kept.jobs, macs: free.macs - kept.macs }
   const starts = []
   const ahead = due
     .filter((run) => !active.some((other) => isSame(run, other)))
     .toSorted((one, other) => one.since - other.since)
   for (const run of ahead) {
     const { jobs, macs } = settings.checks[run.check]
-    if (jobs > left.jobs) return { starts, left: { jobs: 0, macs: 0 } }
+    if (jobs > left.jobs) {
+      left.jobs = 0
+      left.macs = 0
+      break
+    }
     if (macs > left.macs) {
       left.macs = 0
       continue
     }
     left.jobs -= jobs
     left.macs -= macs
+    free.jobs -= jobs
+    free.macs -= macs
     starts.push(run)
   }
-  return { starts, left }
+  const forBranches = (kind) => Math.min(free[kind], Math.max(left[kind], 0) + kept[kind])
+  return { starts, left: { jobs: forBranches("jobs"), macs: forBranches("macs") } }
 }
 
-export function nextRuns({ isReleaseWaiting, wishes = [], ...input }) {
+export function nextRuns({ isReleaseWaiting, wishes = [], now = 0, ...input }) {
   if (isReleaseWaiting) return []
-  const { starts, left } = roomLeft(input)
-  return [...starts, ...nextBranchRuns({ ...input, wishes, left })]
+  const kept = keptForBranches({ ...input, wishes, now })
+  const { starts, left } = roomLeft({ ...input, kept })
+  return [...starts, ...nextBranchRuns({ ...input, wishes, left, now })]
 }
 
 const isSame = (one, other) =>
@@ -240,7 +250,7 @@ function main() {
     if (isDryRun) console.log(`Would end ${nameOf(run)}`)
     else end(run)
   }
-  const starts = nextRuns({ settings: queue, active, isReleaseWaiting, due, wishes })
+  const starts = nextRuns({ settings: queue, active, isReleaseWaiting, due, wishes, now })
   if (isDryRun) for (const run of starts) console.log(`Would start ${nameOf(run)}`)
   else if (starts.filter((run) => !start(run)).some(({ branch }) => branch === undefined))
     process.exitCode = 1

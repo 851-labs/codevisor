@@ -1,4 +1,5 @@
 const SYSTEMS = new Set(["linux", "mac", "windows"])
+const LATE_AFTER_MS = 60 * 60_000
 const TESTS = /^[\w./-]+(?: [\w./-]+)*$/
 
 export function narrowed(text) {
@@ -60,20 +61,46 @@ export function replacedBy({ settings, active, wishes }) {
   )
 }
 
-export function nextBranchRuns({ settings, active, wishes, left }) {
+const isLate = (wish, now) => now - wish.since > LATE_AFTER_MS
+
+const isBusyWith = (settings, runs, wish) =>
+  runs.some((run) => run.branch === wish.branch && shareSystem(settings, run, wish))
+
+const useOfBranches = (settings, runs) =>
+  runs
+    .map((run) => run.use ?? expectedUse(settings, run))
+    .reduce((sum, use) => ({ jobs: sum.jobs + use.jobs, macs: sum.macs + use.macs }), {
+      jobs: 0,
+      macs: 0
+    })
+
+export function keptForBranches({ settings, active, wishes, now }) {
   const running = active.filter(({ isOnMain }) => !isOnMain)
-  const used = running.reduce((sum, run) => sum + (run.use ?? expectedUse(settings, run)).jobs, 0)
-  const room = { jobs: Math.min(left.jobs, settings.branches - used), macs: left.macs }
+  const waiting = wishes.filter((wish) => !isBusyWith(settings, running, wish))
+  if (waiting.length === 0) return { jobs: 0, macs: 0 }
+  const used = useOfBranches(settings, running)
+  const oldest = expectedUse(settings, waiting[0])
+  const own = { jobs: settings.branchesOwn, macs: 1 }
+  const share = isLate(waiting[0], now)
+    ? { jobs: Math.max(own.jobs, oldest.jobs), macs: Math.max(own.macs, oldest.macs) }
+    : own
+  const wantsMac = waiting.some((wish) => expectedUse(settings, wish).macs > 0)
+  return {
+    jobs: Math.max(0, Math.min(share.jobs, settings.branches) - used.jobs),
+    macs: wantsMac ? Math.max(0, share.macs - used.macs) : 0
+  }
+}
+
+export function nextBranchRuns({ settings, active, wishes, left, now }) {
+  const running = active.filter(({ isOnMain }) => !isOnMain)
+  const used = useOfBranches(settings, running)
+  const room = { jobs: Math.min(left.jobs, settings.branches - used.jobs), macs: left.macs }
   const starts = []
   for (const wish of wishes) {
-    const isBusy = [...running, ...starts].some(
-      (run) => run.branch === wish.branch && shareSystem(settings, run, wish)
-    )
-    if (isBusy) continue
+    if (isBusyWith(settings, [...running, ...starts], wish)) continue
     const { jobs, macs } = expectedUse(settings, wish)
-    if (jobs > room.jobs) break
-    if (macs > room.macs) {
-      room.macs = 0
+    if (jobs > room.jobs || macs > room.macs) {
+      if (isLate(wish, now)) break
       continue
     }
     room.jobs -= jobs

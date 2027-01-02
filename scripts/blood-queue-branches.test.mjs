@@ -10,6 +10,7 @@ const settings = {
   jobs: 13,
   macs: 3,
   branches: 6,
+  branchesOwn: 2,
   never: [],
   checks: {
     clientLinux: check(["linux"], 4, 0),
@@ -81,15 +82,38 @@ test("branches get at most their share, the oldest first", () => {
   assert.deepEqual(starts({ wishes: waiting }), ["clientLinux a", "clientWindows b"])
 })
 
-test("main goes first, and what waits there isn't overtaken by a branch", () => {
+const taken = (jobs, macs) => ({
+  ...fromQueue("app", "main", 1),
+  isOnMain: true,
+  use: { jobs, macs }
+})
+
+test("main goes first, except for the two machines that branches have of their own", () => {
   const waiting = wishes(asked("serverLinux", "a", 1))
-  assert.deepEqual(starts({ wishes: waiting, due: [main("clientLinux")] }), [
-    "clientLinux undefined",
-    "serverLinux a"
-  ])
-  const full = [{ ...fromQueue("app", "main", 1), isOnMain: true, use: { jobs: 10, macs: 1 } }]
-  assert.deepEqual(starts({ wishes: waiting, due: [main("clientLinux")], active: full }), [])
+  const due = [main("clientLinux")]
+  assert.deepEqual(starts({ wishes: waiting, due }), ["clientLinux undefined", "serverLinux a"])
+  assert.deepEqual(starts({ wishes: waiting, due, active: [taken(10, 1)] }), ["serverLinux a"])
+  assert.deepEqual(starts({ wishes: [], due, active: [taken(9, 1)] }), ["clientLinux undefined"])
+  assert.deepEqual(starts({ wishes: waiting, due, active: [taken(12, 1)] }), [])
   assert.deepEqual(starts({ wishes: waiting, isReleaseWaiting: true }), [])
+})
+
+test("one of the two can be a Mac, and main leaves it free", () => {
+  const waiting = wishes(asked("app", "a", 1, { system: "mac" }))
+  const due = [main("app")]
+  assert.deepEqual(starts({ wishes: waiting, due, active: [taken(3, 2)] }), ["app a"])
+  assert.deepEqual(starts({ wishes: [], due, active: [taken(3, 2)] }), ["app undefined"])
+})
+
+test("a small wish doesn't wait for a large one, and a large one gets its room after an hour", () => {
+  const large = asked("clientLinux", "a", 1)
+  const waiting = wishes(large, asked("serverLinux", "b", 2))
+  const due = [main("app")]
+  const active = [taken(9, 3)]
+  assert.deepEqual(starts({ wishes: waiting, due, active }), ["serverLinux b"])
+  const late = 61 * 60_000
+  assert.deepEqual(starts({ wishes: waiting, due, active, now: late }), ["clientLinux a"])
+  assert.deepEqual(starts({ wishes: waiting, due, active: [taken(10, 3)], now: late }), [])
 })
 
 test("a branch has one run per system at a time", () => {
