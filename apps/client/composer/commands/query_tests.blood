@@ -171,15 +171,17 @@ test "the list asks again each time it opens, and shows what it had meanwhile" {
     s.skills = .Loaded([api.ComposerSkill { name: "review", builtin: false }])
     s.editor.reset("/")
     s.find_suggestions()
-    assert s.skills.is_wanted() && s.suggestions is .Open(_, rows, _) && rows.any({ r => r.title == "/review" })
+    assert s.skills.request(.None, .None) is .Some(_)
+    assert s.suggestions is .Open(_, rows, _) && rows.any({ r => r.title == "/review" })
     let id = core.RequestId.new(7)
-    s.skills = .Fetching(id, s.skills.known())
+    s.skills.asked(id)
     s.editor.reset("/r")
     s.find_suggestions()
-    assert !s.skills.is_wanted() && s.suggestions is .Open(_, rows, _) && rows.len() == 1
+    assert s.skills.request(.None, .None).is_none() && s.suggestions is .Open(_, rows, _) && rows.len() == 1
     s.hear(client.models.Event { id, answer: .Skills(.Err(.Interrupted { reason: "Away" })) })
     assert s.skills is .Loaded(all) && all.len() == 1
-    s.skills = .Fetching(id, s.skills.known())
+    s.skills = .Outdated(s.skills.known())
+    s.skills.asked(id)
     s.hear(client.models.Event { id, answer: .Skills(.Ok(api.ComposerSkills {
         skills: [api.ComposerSkill { name: "release", builtin: false }]
     })) })
@@ -194,9 +196,73 @@ test "what the agent announces takes the place of what its harness had" {
     ] })
     s.picker = .Ready(move h)
     s.editor.focused = true
-    s.editor.reset("$")
+    s.editor.reset("$$")
     s.observe_skills(client.chats.AgentSkills { prefix: "$", all: [
         client.chats.AgentSkill { name: "fresh", invocation: "$$fresh" }
     ] })
     assert s.suggestions is .Open(_, rows, _) && rows.len() == 1 && rows[0].title == "$$fresh"
+}
+
+priv fn row_titles(s: State) -> Vec<str> {
+    if s.suggestions is .Open(_, rows, _) { [r.title.clone() for r in rows if r.action is .Insert(_)] } else { [] }
+}
+priv fn refused(id: core.RequestId, status: u16) -> client.models.Event {
+    client.models.Event { id, answer: .Skills(.Err(.Refused { status, message: "no" })) }
+}
+
+test "an older server lends its library, and the skills from before stay meanwhile" {
+    let s = State.new()
+    s.picker = .Ready(example("demo"))
+    s.editor.focused = true
+    s.skills = .Outdated([api.ComposerSkill { name: "review", builtin: false }])
+    s.editor.reset("/r")
+    s.find_suggestions()
+    let wanted = s.skills.request(.Some("p1"), .Some("c1"))
+    assert wanted is .Some(.Skills(scope)) && scope.project == .Some("p1") && scope.chat == .Some("c1")
+    let (first, second) = (core.RequestId.new(1), core.RequestId.new(2))
+    s.skills.asked(first)
+    s.hear(refused(first, 404))
+    assert s.skills.request(.None, .None) is .Some(.Library) && row_titles(s) == ["/review"]
+    s.skills.asked(second)
+    // One that has no library either isn't asked again until the list opens anew.
+    s.hear(refused(second, 404))
+    assert s.skills is .Loaded(all) && all.len() == 1 && s.skills.request(.None, .None).is_none()
+    s.skills = .Unknown
+    s.skills.asked(first)
+    s.hear(refused(first, 500))
+    assert s.skills is .Failed(_) && s.skills.request(.None, .None).is_none()
+}
+test "skills of every source stand in one order, and the agent's own win" {
+    let s = State.new()
+    let h = example("demo")
+    h.skills = .Some(api.SessionSkills { invocation_prefix: "$", skills: [
+        api.SessionSkill { name: "test", invocation: "$$test", source: .Some(.Project) }
+        api.SessionSkill { name: "Notes", invocation: "$$Notes", source: .Some(.User) }
+        api.SessionSkill { name: "docs:test", invocation: "$$docs:test", source: .Some(.Plugin) }
+    ] })
+    s.picker = .Ready(move h)
+    s.skills = .Loaded([api.ComposerSkill { name: name.clone(), builtin: false } for name in ["tests", "notes", "browser-use"]])
+    s.editor.focused = true
+    s.editor.reset("$$")
+    s.find_suggestions()
+    assert row_titles(s) == ["$$browser-use", "$$docs:test", "$$Notes", "$$test", "$$tests"]
+    // What comes in above the first row doesn't take the choice down with it, but a row that somebody chose stays.
+    s.skills = .Loaded([api.ComposerSkill { name: "attach", builtin: true }])
+    s.find_suggestions()
+    assert s.suggestions is .Open(_, rows, 0) && rows[0].title == "$$attach"
+    let .Open(t, rows, _) = std.mem.replace(mut s.suggestions, .Closed) else { assert false; return }
+    s.suggestions = .Open(move t, move rows, 1)
+    s.skills = .Loaded([api.ComposerSkill { name: name.clone(), builtin: true } for name in ["also", "attach"]])
+    s.find_suggestions()
+    assert s.suggestions is .Open(_, rows, 2) && rows[2].title == "$$docs:test"
+    s.skills = .Loaded([api.ComposerSkill { name: name.clone(), builtin: false } for name in ["tests", "notes", "browser-use"]])
+    // An exact name first, then those that begin with it.
+    s.editor.reset("$$test")
+    s.find_suggestions()
+    assert row_titles(s) == ["$$test", "$$tests", "$$docs:test"]
+    // An agent that never said how its skills are called takes a slash.
+    s.picker = .Ready(example("demo"))
+    s.editor.reset("$$brow")
+    s.find_suggestions()
+    assert row_titles(s) == ["/browser-use"]
 }

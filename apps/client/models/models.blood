@@ -11,11 +11,16 @@ pub enum GoalAction { Set(str), Status(api.GoalStatus), Clear }
 pub enum Request {
     Fork(client.workspaces.MachineId, client.workspaces.ChatId)
     Goal(str, GoalAction)
-    Skills(Option<str>)
+    Skills(SkillScope)
+    /// The whole library of a machine that can't say what is for one chat.
+    Library
     Session(str)
     Catalog { harness: Option<str>, cwd: Option<str>, check: Check }
     Choose { chat: str, option: OptionId, value: str }
 }
+/// A project can have a plugin switched off, and a chat can have skills of its own. `chat` is empty for a draft, and
+/// `project` for one without a project.
+@derive(Eq) pub struct SkillScope { pub project: Option<str> = .None, pub chat: Option<str> = .None }
 pub struct Event { pub id: core.RequestId, pub answer: Answer }
 pub enum Answer {
     Forked(client.workspaces.MachineId, client.workspaces.ChatId, Result<client.workspaces.ChatId, api.Failure>)
