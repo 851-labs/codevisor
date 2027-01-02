@@ -12,5 +12,7 @@ xcrun clang -std=c23 -fobjc-arc -Os -mmacosx-version-min=14 packages/blood/webvi
     packages/blood/scripts/browser/child.m -framework AppKit -framework ImageIO -framework CoreGraphics \
     -o "$copy/Contents/MacOS/Codevisor"
 node scripts/release/blood-app/sign.mjs "$copy" ${identity:+"$identity"}
-HOME="$home" CFFIXED_USER_HOME="$home" TMPDIR="$home/" MallocNanoZone=0 "$copy/Contents/MacOS/Codevisor"
+# With our signature it would want the Swift app's profiles and their keys, as the app itself does.
+HOME="$home" CFFIXED_USER_HOME="$home" TMPDIR="$home/" MallocNanoZone=0 \
+    "$copy/Contents/MacOS/Codevisor" --use-mock-keychain
 echo "Pages open in $app"
