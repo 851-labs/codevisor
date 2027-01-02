@@ -149,7 +149,9 @@ fn State.request_removal(mut s: State, mut cmds: ui.Cmds<Msg>) {
     let paths = s.visible().dragged_ids()
     if paths.is_empty() { return }
     if s.disk is .Here { s.send(.Remove(move paths, .Here)); return }
-    let title = if paths.len() == 1 { "Delete “${name_of(paths[0])}”?" } else { "Delete ${paths.len()} items?" }
+    let title = if paths.len() == 1 {
+        "Delete “${kit.cells.tamed_name(name_of(paths[0]))}”?"
+    } else { "Delete ${paths.len()} items?" }
     cmds.confirm(
         title, "It’s deleted right away on the remote machine. You can’t undo this.",
         "Delete", .Remove(move paths)
@@ -214,7 +216,9 @@ fn State.draw_status(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
                 kit.button(mut v, "dismiss", "Dismiss", small, p, .Dismiss)
             }
             .Arrived(paths) => {
-                let what = if paths.len() == 1 { name_of(paths[0]) } else { "${paths.len()} items" }
+                let what = if paths.len() == 1 {
+                    kit.cells.tamed_name(name_of(paths[0]))
+                } else { "${paths.len()} items" }
                 line(mut v, "Saved $what", w - 80.0, p)
                 let look = kit.IconButton { role: .Ghost, side: 24.0, symbol_size: 12.0 }
                 let (show, cross) = (client.icons.Icon.Project.symbol(), client.icons.Icon.Dismiss.symbol())
