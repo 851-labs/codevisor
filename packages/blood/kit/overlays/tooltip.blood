@@ -26,22 +26,33 @@ pub enum TooltipMsg {
 
 /// The control under the pointer and whether its tooltip shows.
 pub struct TooltipState {
-    priv hovered_id: ui.Id = ui.Id.none()
-    priv text: str = ""
-    priv generation: u64 = 0
-    priv is_due: bool = false
-    /// Where the pointer was when it was due.
-    priv pointer: Option<(f32, f32)> = .None
-    priv is_hidden: bool = false
+    priv tip: Tip = .None
+    /// So many were waited for, which tells the last timer from those before.
+    priv count: u64 = 0
+}
+/// The tooltip of the control under the pointer, whose text is the last of each.
+priv enum Tip {
+    None
+    /// The pointer hasn't rested long enough.
+    Waits(ui.Id, str)
+    /// It shows once the place of the pointer is known.
+    Shows(ui.Id, Option<(f32, f32)>, str)
+    /// The control was pressed, or the person went to another app.
+    Hidden(ui.Id, str)
+}
+priv fn Tip.text(t: Tip) -> str {
+    match t { .None => "", .Waits(_, text) | .Shows(_, _, text) | .Hidden(_, text) => text.clone() }
 }
 /// One is enough for all tooltips of a window.
 pub fn TooltipState.new() -> TooltipState { TooltipState {} }
 /// The control under the pointer.
-pub fn TooltipState.hovered_id(s: TooltipState) -> ui.Id { s.hovered_id }
+pub fn TooltipState.hovered_id(s: TooltipState) -> ui.Id {
+    match s.tip { .None => ui.Id.none(), .Waits(id, _) | .Shows(id, _, _) | .Hidden(id, _) => id }
+}
 /// The text of the tooltip while it shows, or nothing.
-pub fn TooltipState.visible_text(s: TooltipState) -> str { if s.is_due && !s.is_hidden { s.text.clone() } else { "" } }
+pub fn TooltipState.visible_text(s: TooltipState) -> str { if s.tip is .Shows(_, _, text) { text.clone() } else { "" } }
 /// Its text once the pointer has rested long enough.
-pub fn TooltipState.pending_text(s: TooltipState) -> str { s.text.clone() }
+pub fn TooltipState.pending_text(s: TooltipState) -> str { s.tip.text() }
 
 /// What `NSToolTipManager` waits on macOS 27.
 priv const TOOLTIP_DELAY_MS: i64 = 1500
@@ -59,14 +70,14 @@ pub fn TooltipState.on<Msg>(
     match move m {
         .Enter { id, text } => {
             // Another text doesn't bring back the tooltip of a control that was pressed.
-            if s.hovered_id == id && s.is_hidden { s.text = move text; return }
-            s = TooltipState { hovered_id: id, text: move text, generation: s.generation + 1 }
-            c.after(std.time.millis(TOOLTIP_DELAY_MS), send(.DelayElapsed(s.generation)))
+            if s.tip is .Hidden(own, _) && own == id { s.tip = .Hidden(id, move text); return }
+            s = TooltipState { tip: .Waits(id, move text), count: s.count + 1 }
+            c.after(std.time.millis(TOOLTIP_DELAY_MS), send(.DelayElapsed(s.count)))
         }
-        .Leave(id) => { if s.hovered_id == id { s = TooltipState { generation: s.generation + 1 } } }
-        .Hide(id) => { if s.hovered_id == id { s.is_hidden = true } }
-        .DelayElapsed(turn) => { if turn == s.generation && !s.is_hidden { s.is_due = true } }
-        .Place { x, y } => { if s.is_due && s.pointer is .None { s.pointer = .Some((x, y)) } }
+        .Leave(id) => if s.hovered_id() == id { s.tip = .None }
+        .Hide(id) => if s.hovered_id() == id { s.tip = .Hidden(id, s.tip.text()) }
+        .DelayElapsed(turn) => if s.tip is .Waits(id, text) && turn == s.count { s.tip = .Shows(id, .None, text.clone()) }
+        .Place { x, y } => if s.tip is .Shows(id, .None, text) { s.tip = .Shows(id, .Some((x, y)), text.clone()) }
     }
 }
 
@@ -117,9 +128,9 @@ priv fn update_tooltip<Msg>(
     mut v: ui.View<Msg>, hovered: bool, id: ui.Id, s: TooltipState, text: str, send: (move TooltipMsg) -> Msg
 ) {
     let over = hovered && !text.is_empty()
-    if over && (s.hovered_id != id || s.text != text) { v.tell(send(.Enter { id, text: text.clone() })) }
-    if !over && s.hovered_id == id { v.tell(send(.Leave(id))) }
-    if !over || s.hovered_id != id || s.is_hidden { return }
+    if over && (s.hovered_id() != id || s.pending_text() != text) { v.tell(send(.Enter { id, text: text.clone() })) }
+    if !over && s.hovered_id() == id { v.tell(send(.Leave(id))) }
+    if !over || s.hovered_id() != id || s.tip is .Hidden(_, _) { return }
     // What is held may be a part of it.
     let under = v.hovered()
     if v.is_held(under) { v.tell(send(.Hide(id))) }
@@ -140,26 +151,28 @@ fn tooltip_frame(x: f32, y: f32, size: ui.Size, window: ui.Size) -> ui.Rect {
 pub fn tooltip_layer<Msg>(mut v: ui.View<Msg>, s: TooltipState, p: Palette, send: (move TooltipMsg) -> Msg) {
     let layer = v.scope_id().child("tips")
     // Measure during the hover delay so the first visible frame already has its origin.
-    let place: Option<ui.Place> = if !s.hovered_id.is_none() && !s.is_hidden { v.place_of(layer) } else { .None }
+    let place: Option<ui.Place> = match s.tip {
+        .Waits(_, _) | .Shows(_, _, _) => v.place_of(layer)
+        .None | .Hidden(_, _) => .None
+    }
     let holder = v.open_stack(
         "tips", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }
     )
-    let is_visible = s.is_due && !s.is_hidden && p.is_active
-    if is_visible && s.pointer is .Some(pointer) && place is .Some(at) {
-        draw_tooltip(mut v, s.text, pointer, (at.rect.x, at.rect.y), p)
+    if p.is_active && s.tip is .Shows(_, .Some(pointer), text) && place is .Some(at) {
+        draw_tooltip(mut v, text, pointer, (at.rect.x, at.rect.y), p)
     }
     v.decorative()
     v.end(move holder)
-    if s.is_due && s.pointer is .None {
+    if s.tip is .Shows(_, .None, _) {
         let (x, y) = v.pointer_now()
         v.tell_first(send(.Place { x, y }))
     }
-    let id = s.hovered_id
+    let id = s.hovered_id()
     if id.is_none() { return }
     // A control that is gone can't say that the pointer left it.
     if !v.hover_within(id) && !v.is_hovered(id.child(DISABLED_KEY)) { v.tell(send(.Leave(id))) }
     // As on the Mac, none stays when the person goes to another app.
-    if !p.is_active && !s.is_hidden { v.tell(send(.Hide(id))) }
+    if !p.is_active && !(s.tip is .Hidden(_, _)) { v.tell(send(.Hide(id))) }
 }
 
 /// `origin` is where the open layer begins in the window.
