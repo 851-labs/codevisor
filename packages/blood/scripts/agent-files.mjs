@@ -18,6 +18,22 @@ trailer<</Root 1 0 R>>
 %%EOF
 `
 
+const box = `v 0 0 0
+v 1 0 0
+v 1 1 0
+v 0 1 0
+v 0 0 1
+v 1 0 1
+v 1 1 1
+v 0 1 1
+f 4 3 2 1
+f 5 6 7 8
+f 1 2 6 5
+f 2 3 7 6
+f 3 4 8 7
+f 4 1 5 8
+`
+
 export const layOutFiles = ({ project, home }) => {
   copyFileSync(art("pricing-a.png"), join(project, "page.png"))
   copyFileSync(art("Northern.mp4"), join(project, "motion.mp4"))
@@ -25,7 +41,9 @@ export const layOutFiles = ({ project, home }) => {
   copyFileSync(art("tones.png"), join(project, "after.png"))
   writeFileSync(join(project, "plan.pdf"), onePage)
   writeFileSync(join(project, "prices.csv"), "plan,price\nfree,0\nteam,20\n")
+  writeFileSync(join(project, "box.obj"), box)
   mkdirSync(join(home, "Desktop"), { recursive: true })
+  copyFileSync(art("Northern.mp4"), join(home, "Desktop", "Recording of the fix.mp4"))
   copyFileSync(art("fans.png"), join(home, "Desktop", "Fan speeds.png"))
 }
 
@@ -54,3 +72,11 @@ This one is outside of the project:
 And this one is gone:
 
 ![The old page](old.png)`
+
+export const answerWithModel = (home) => `The box in 3D:
+
+![The box](box.obj)
+
+And I recorded the fix:
+
+![Recording of the fix](<${join(home, "Desktop", "Recording of the fix.mp4")}>)`

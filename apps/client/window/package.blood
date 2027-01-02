@@ -5,7 +5,7 @@ Package {
     test_caps: [.Env, .Fs, .Process]
     deps: [
         Dep { name: "client.errors" }
-        Dep { name: "client.web" }, Dep { name: "client.sites" }
+        Dep { name: "client.web" }, Dep { name: "client.sites" }, Dep { name: "client.stills", allow_ffi: true }
         Dep { name: "webview", allow_ffi: true }
         Dep { name: "core" }, Dep { name: "motion", source: .Blood }
         Dep { name: "client.composer", allow_ffi: true }, Dep { name: "client.drafts" }

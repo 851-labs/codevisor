@@ -13,7 +13,11 @@ namespace client.sites
     Page
     /// A 3D model of this format in a viewer that turns it. What it uses lies beside it on its machine.
     Model(str)
+    /// Only a still of it, which `News.Picture` brings. It lies at `still_path` of the copy.
+    Still(str)
 }
+/// Where the still of a model is kept whose copy has this path.
+pub fn still_path(copy: str) -> str { "$copy.still.png" }
 /// The format of a model that the viewer knows, by the name of its file.
 pub fn model_format(name: str) -> Option<str> {
     let dot = std.text.rfind(name, ".") ?? return .None

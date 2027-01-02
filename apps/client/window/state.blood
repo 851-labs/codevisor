@@ -152,6 +152,7 @@ pub struct State {
     priv feed: client.feed.State
     priv inspector: client.inspector.State = client.inspector.State.new()
     priv preview: client.preview.State = client.preview.State.new()
+    priv stills: client.stills.State = client.stills.State.new()
     priv commands: Commands = Commands.new()
     priv overlays: Overlays = Overlays {}
     priv chosen: Chosen = Chosen {}

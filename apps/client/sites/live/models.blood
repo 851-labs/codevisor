@@ -3,6 +3,9 @@
 namespace client.sites.live
 
 const VIEWER_PAGE: str = "/viewer/index.html"
+/// The viewer draws only a still if somebody is there to take it, as the Swift app is under this name. An empty answer
+/// means that it has none.
+priv const ASK_FOR_STILL: str = "window.webkit = { messageHandlers: { modelThumbnail: {\n  postMessage: (png) => { fetch('/viewer/picture', { method: 'POST', body: png ?? '' }) }\n} } }\n"
 /// So much of a picture is taken, as text.
 priv const MAX_PICTURE_BYTES: u64 = 67_108_864
 /// What a model can use. Nothing else of its folder is anybody's business.
@@ -35,14 +38,18 @@ fn answer_viewer(
     peer: std.os.Fd, asked: Asked, file: client.sites.File, format: str, mut body: std.bytes.Bytes, place: Place
     state: std.sync.Mutex<worker.SharedState<Served, client.sites.Event>>
 ) needs { client.calls.Addresses, worker.Wake, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random } {
-    if asked.wants is .Gives(count) { return hear_viewer(peer, asked.path, count, mut body, place, state) }
+    if asked.wants is .Gives(count) { return hear_viewer(peer, asked.path, count, mut body, file, place, state) }
     let folder = place.here.viewer ?? return refuse(peer, "404 Not Found")
     if asked.path == VIEWER_PAGE {
         worker.shared_lock(state).with { mut l => l.state.begin_page(place.site) }
         // The page says so if it can't begin.
         let page = std.sys.Fs.read_text("$folder/index.html") ?? return refuse(peer, "404 Not Found")
         let ours = page.replace("data-format=\"MODEL_FORMAT\"", "data-format=\"$format\" data-host=\"client\"")
+        if file.shows is .Still(_) { ours = ours.replace("<script", "<script src=\"still.js\"></script>\n  <script") }
         return send_text(peer, "text/html; charset=utf-8", ours)
+    }
+    if asked.path == "/viewer/still.js" && file.shows is .Still(_) {
+        return send_text(peer, "text/javascript", ASK_FOR_STILL)
     }
     if asked.path == "/viewer/viewer.js" { return send_copy(peer, "$folder/viewer.js", "text/javascript") }
     let is_model = asked.path == "/asset/model.$format"
@@ -80,22 +87,24 @@ priv fn send_copy(peer: std.os.Fd, path: str, mime: str) needs { std.sys.Fs, std
 
 /// What the viewer tells: that the model stands there, or the picture that was asked for.
 priv fn hear_viewer(
-    peer: std.os.Fd, path: str, count: u64, mut body: std.bytes.Bytes, place: Place
+    peer: std.os.Fd, path: str, count: u64, mut body: std.bytes.Bytes, file: client.sites.File, place: Place
     state: std.sync.Mutex<worker.SharedState<Served, client.sites.Event>>
 ) needs { worker.Wake, std.sys.Fs, std.sys.Net, std.sys.Random } {
     let news: client.sites.News = match path {
         "/viewer/ready" => .Ready, "/viewer/gone" => .Gone
         "/viewer/picture" => {
             if count > MAX_PICTURE_BYTES || !http_client.read_body(peer, count, mut body) { return }
-            kept_picture(body, place.here.cache) ?? .Gone
+            let to: Option<str> = .None
+            if file.shows is .Still(_) && file.copy is .Some(copy) { to = .Some(client.sites.still_path(copy)) }
+            kept_picture(body, place.here.cache, to) ?? .Gone
         }
         _ => return refuse(peer, "404 Not Found")
     }
     refuse(peer, "204 No Content")
     post(state, place.site, move news)
 }
-/// Keeps a PNG that comes as `data:image/png;base64,…`.
-priv fn kept_picture(body: std.bytes.Bytes, cache: str) -> Option<client.sites.News> needs {
+/// Keeps a PNG that comes as `data:image/png;base64,…`, in `to` or under a name of its own.
+priv fn kept_picture(body: std.bytes.Bytes, cache: str, to: Option<str>) -> Option<client.sites.News> needs {
     std.sys.Fs, std.sys.Random
 } {
     if cache.is_empty() { return .None }
@@ -104,10 +113,15 @@ priv fn kept_picture(body: std.bytes.Bytes, cache: str) -> Option<client.sites.N
     let png = std.enc.base64_decode_vec(std.bytes.of_str(letters), .Standard) ?? return .None
     let (width, height) = png_size(png.view_of()) ?? return .None
     let id = std.Uuid.v4() ?? return .None
-    let path = "$cache/frames/${std.Uuid.text(id)}.png"
+    let own = "$cache/frames/${std.Uuid.text(id)}.png"
     // Without room for it the person hears that there is no picture.
     std.sys.Fs.make_dir_all("$cache/frames") ?? return .None
-    std.sys.Fs.write(path, png) ?? return .None
+    std.sys.Fs.write(own, png) ?? return .None
+    // Whoever looks for it there finds either all of it or nothing.
+    let path: str = match to {
+        .Some(place) => { std.sys.Fs.rename(own, place) ?? return .None; place.clone() }
+        .None => move own
+    }
     .Some(.Picture { path, width, height })
 }
 /// Its first part has both, with the large end first.

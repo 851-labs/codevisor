@@ -1,0 +1,51 @@
+namespace client.stills
+
+priv fn model(id: u64, path: str) -> client.media.Event {
+    client.media.Event { id: core.RequestId.new(id), state: .Ready(client.media.CopyOnDisk {
+        path: path.clone(), document: .Model("obj")
+    }) }
+}
+priv fn said(site: client.sites.Site, move news: client.sites.News) -> Vec<client.sites.Event> {
+    [client.sites.Event { site, news: move news }]
+}
+/// A browser that opens every page and never says anything.
+priv layer Chromium: webview.Pages {
+    fn start() -> bool { true }
+    fn stop() {}
+    fn dark(_is: bool) {}
+    fn open(_host: u64, _page: webview.Page, _address: str, _home: webview.Home) -> bool { true }
+    fn navigate(_page: webview.Page, _action: webview.Navigation) {}
+    fn command(_page: webview.Page, _command: webview.Command) {}
+    fn capture(_page: webview.Page) {}
+    fn picture(_host: u64, _page: webview.Page, _old: ui.ImageId) -> Option<webview.Picture> { .None }
+    fn icon(_host: u64, _icon: webview.Icon, _old: ui.ImageId) -> ui.ImageId { ui.ImageId.none() }
+    fn release(_host: u64, _image: ui.ImageId) {}
+    fn transfer(_page: webview.Page, _from: u64, _to: u64) -> bool { false }
+    fn close(_host: u64, _page: webview.Page) {}
+    fn take(_page: webview.Page, _generation: u64, _address: str) -> Vec<webview.Event> { [] }
+    fn heard(_page: webview.Page) -> Vec<str> { [] }
+}
+
+test "models get their stills one after the other, and one without a still ends after a minute" {
+    provide { client.samples.Sites, Chromium } {
+        let (s, window) = (State.new(), webview.Window.new())
+        let other = client.media.Event { id: core.RequestId.new(9), state: .Failed("Gone") }
+        assert s.take(move other) is .Some(_) && !s.turn(mut window, [])
+        assert s.take(model(1, "/cache/a.obj")) is .None && s.take(model(2, "/cache/b.obj")) is .None
+        assert !s.turn(mut window, [])
+        let first = s.site() ?? return assert false
+        assert !s.turn(mut window, client.sites.Sites.take_events()) && window.wait == LIMIT_MS
+        assert !s.turn(mut window, said(client.sites.Site { number: 99 }, .Gone))
+        let picture = client.sites.News.Picture { path: "/cache/a.obj.still.png", width: 480, height: 360 }
+        assert s.turn(mut window, said(first, move picture)) && s.site() is .None
+        let done = s.take_done()
+        assert done.len() == 1 && done[0].id == core.RequestId.new(1)
+        assert done[0].state is .Ready(copy) && copy.path == "/cache/a.obj.still.png" && copy.width == 480
+        assert !s.turn(mut window, []) && !s.turn(mut window, client.sites.Sites.take_events())
+        window.now = LIMIT_MS
+        assert s.turn(mut window, []) && s.site() is .None
+        let late = s.take_done()
+        assert late.len() == 1 && late[0].id == core.RequestId.new(2) && late[0].state is .Failed(_)
+        assert !s.turn(mut window, [])
+    }
+}

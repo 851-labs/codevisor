@@ -167,4 +167,4 @@ The local preview samples a 64-pixel crop of that same pointer with its tip at t
 
 - [ ] (M) Watch an agent that uses an app on another computer, with its pointer, and open that desktop from the live view. Simulated answers work. The pointer isn't sent yet: the host films the window alone, in both apps.
 - [ ] (S) Keep the order of the windows after a click by position when the active app has no window at all, such as the Finder after a click on the desktop. macOS then puts the others below the clicked one, in both apps.
-- [ ] (S) Show a recording in the chat where the agent put it. The tool gives the agent a picture in Markdown that names the video. A practice agent that answered with exactly that got only its alternative text, and no video.
+- [x] Show a recording in the chat where the agent put it. The tool gives the agent a picture in Markdown that names the video. Tried with the practice agent: its still has a play button and its description, a click plays it, and it is there after a restart without the machine.
