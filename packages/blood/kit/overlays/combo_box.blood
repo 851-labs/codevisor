@@ -114,7 +114,7 @@ priv fn combo_label(menu: ComboMenu, b: ComboButton) -> ComboLabel {
 }
 /// The pop-up button that it looks like.
 priv fn ComboLabel.pop_up_button(f: ComboLabel, w: f32, u: ControlState) -> PopUpButton {
-    PopUpButton { w, symbol: f.symbol.clone(), has_quiet_chevrons: true, state: u }
+    PopUpButton { w, symbol: f.symbol.clone(), chevrons: .Quiet, state: u }
 }
 priv fn combo_label_width<Msg>(mut v: ui.View<Msg>, f: ComboLabel, m: Metrics) -> f32 {
     std.f32.ceil(v.measure_text(f.title, m.font(.Body))) + SPACE_M * 2.0 + if f.symbol.is_none() { 0.0 } else {

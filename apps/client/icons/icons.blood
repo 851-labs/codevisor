@@ -9,7 +9,7 @@ pub fn app_symbol() -> kit.Symbol { .Custom { name: MARK, width: ICON_SIDE } }
 
 @derive(Copy, Eq, Show, std.Variants) pub enum Icon {
     BotCall, Mute, Unmute, HangUp, BotThreads, BotActions, ConversationBack
-    DevelopmentWorktree
+    DevelopmentWorktree, MascotColor, Headwear, Eyewear
     Bot, NewBot, NewProject, OneMoreTab, CloseTab, ClosePane, PreviousTab, NextTab, PreviousPane, NextPane, ToLine
     NewChat, Search, ShowSidebar, ShowInspector, NewTab
     Laptop, IMac, MacMini, MacStudio, MacPro, Pc, Server, Sandbox
@@ -91,6 +91,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .BotCall => .Call, .BotThreads => .Chats, .BotActions => .More, .ConversationBack => .Back
         .NewChat => .NewChat, .Search => .Search, .ShowSidebar => .Sidebar, .ShowInspector => .Inspector
         .DevelopmentWorktree => .Bug
+        .MascotColor => .Color, .Headwear => .Headwear, .Eyewear => .Eyewear
         .NewTab => .Add, .Bot => .Bot, .NewBot => .BotNew, .NewProject => .FolderNew, .ToLine => .GoToLine
         .OneMoreTab => .TabNew, .CloseTab => .TabClose, .PreviousTab => .TabPrevious, .NextTab => .TabNext
         .ClosePane => .SplitClose, .PreviousPane => .SplitPrevious, .NextPane => .SplitNext
