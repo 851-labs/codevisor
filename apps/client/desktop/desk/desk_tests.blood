@@ -67,7 +67,7 @@ test "a view that closes lets go of control, and the connection ends when nothin
     d.leave("tab", mut out)
     assert out.len() == 1 && out[0] is .Send(.Release)
     assert d.rest(1000, mut out) == 2000 && !d.is_over()
-    assert d.rest(3000, mut out) == 0 && d.is_over() && out[1] is .End
+    assert out[1] is .Sound(0) && d.rest(3000, mut out) == 0 && d.is_over() && out[2] is .End
 }
 
 test "a hidden desktop stays connected for a minute and comes back by itself" {
