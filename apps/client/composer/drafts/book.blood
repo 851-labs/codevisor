@@ -39,6 +39,14 @@ pub fn DraftBook.flush(mut b: DraftBook) needs { client.drafts.Drafts } {
     for d in all { client.drafts.Drafts.save(d) }
 }
 
+/// For a part that has its own words for what it keeps.
+pub fn DraftBook.text_at(b: DraftBook, place: Place) -> str {
+    if client.drafts.find(b.kept, place.key()) is .Some(d) { d.extra.clone() } else { "" }
+}
+pub fn DraftBook.keep_text(mut b: DraftBook, place: Place, move text: str) {
+    b.keep(client.drafts.Draft { place: place.key(), extra: move text })
+}
+
 fn DraftBook.keep(mut b: DraftBook, move draft: client.drafts.Draft) {
     if client.drafts.find(b.kept, draft.place) is .Some(old) {
         if old == draft { return }
@@ -59,10 +67,11 @@ fn DraftBook.keep(mut b: DraftBook, move draft: client.drafts.Draft) {
 enum DraftSync { First, Current, Changed }
 pub fn State.needs_draft(s: State) -> bool { !(s.sync is .Current) }
 
-@derive(Eq) pub enum Place { Chat(str, str), Machine(str), Pane(str) }
+@derive(Eq) pub enum Place { Chat(str, str), Answer(str, str), Machine(str), Pane(str) }
 fn Place.key(p: Place) -> client.drafts.DraftPlace {
     let text = match p {
         .Chat(machine, id) => "chat/$machine/$id"
+        .Answer(machine, id) => "answer/$machine/$id"
         .Machine(id) => "new/$id"
         .Pane(id) => "pane/${std.text.lower(id)}"
     }
