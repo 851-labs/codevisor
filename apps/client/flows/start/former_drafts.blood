@@ -143,7 +143,7 @@ fn return_composers(folder: str) -> bool needs { sqlite.Native, std.sys.Fs, std.
     }
 }
 
-priv fn write_chats(folder: str, json: str) needs { std.sys.Host, sqlite.Native } fails { storage.Problem } {
+priv fn write_chats(folder: str, json: str) needs { sqlite.Native, std.sys.Fs } fails { storage.Problem } {
     let db = storage.Database.open(folder)?
     let wrote = try db.apply([.Put { table: .Values, key: "composer-chat-drafts", json: json.clone() }])
     storage.Database.close(move db)
@@ -156,7 +156,7 @@ priv fn prompts(all: Vec<(str, str)>) -> str {
     ]
     "{${std.text.join(entries, ",")}}"
 }
-priv fn text_of(folder: str, chat: str) -> str needs { std.sys.Host, sqlite.Native } {
+priv fn text_of(folder: str, chat: str) -> str needs { sqlite.Native, std.sys.Fs } {
     let found = drafts.find(profile.drafts(folder), drafts.DraftPlace { text: "chat/local/$chat" }) ?? return ""
     let saved = std.json.decode<composer.SavedDraft>(found.extra) ?? return "unreadable"
     saved.text.clone()
