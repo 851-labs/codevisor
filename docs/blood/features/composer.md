@@ -88,6 +88,10 @@ Photos and films can be dropped straight from the Photos app, and keep their nam
 - [ ] (M) Check the narrow controls with a busy agent and match the Swift card rim, shadow and spacing in both appearances. This waits for client-look.
 - [ ] (S) Check spoken names, availability and progress with a screen reader.
 
+## Later
+
+- A button that calls an install off. The Swift app has none, no server can do it yet, and an installer that hangs ends after 10 minutes.
+
 ## Swift references
 
 - `apps/macos/Codevisor/Features/Composer` — [ComposerCard.swift](../../../apps/macos/Codevisor/Features/Composer/ComposerCard.swift), [ComposerSendAvailability.swift](../../../apps/macos/Codevisor/Features/Composer/ComposerSendAvailability.swift), [ChatInputEditor.swift](../../../apps/macos/Codevisor/Features/Composer/ChatInputEditor.swift), [SubmittingTextView.swift](../../../apps/macos/Codevisor/Features/Composer/SubmittingTextView.swift)

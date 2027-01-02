@@ -113,7 +113,7 @@ test "a message that waits for its machine says so" {
         say(mut d, .Waiting([client.chats.WaitingPrompt { prompt: prompt.clone(), stage: .Sending }]))
         d.advance_ms(600)
         assert !says(d, "Waiting to send")
-        say(mut d, .Waiting([client.chats.WaitingPrompt { prompt: move prompt, stage: .Waiting }]))
+        say(mut d, .Waiting([client.chats.WaitingPrompt { prompt: move prompt, stage: .Waiting(.Away) }]))
         d.advance_ms(600)
         assert says(d, "Waiting to send")
     }

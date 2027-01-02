@@ -14,7 +14,7 @@ test "a pending message keeps its readable quote through delivery and a read-onl
         let d = open_chat("chart-token-spend-per-model-chat")
         let text = "Check <codevisor-quote role=\"assistant\" message=\"one\">First\nSecond</codevisor-quote> please."
         let prompt = client.chats.Prompt { id: "p", text }
-        let wait = client.chats.WaitingPrompt { prompt: prompt.clone(), stage: .Waiting }
+        let wait = client.chats.WaitingPrompt { prompt: prompt.clone(), stage: .Waiting(.Away) }
         say(mut d, .Whole(client.chats.Chat { waiting: [wait] }))
         d.advance_ms(500)
         let expected = "Check “First\nSecond” please."

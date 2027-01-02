@@ -74,7 +74,7 @@ fn deliver(
         }
         if !has_answer {
             misses += 1
-            if misses >= MISSES_BEFORE_DELAY { tell_delay(number, state) }
+            if misses >= MISSES_BEFORE_DELAY { tell_delay(number, state, .Away) }
             if retry.wait() { continue }
             return
         }
@@ -97,6 +97,7 @@ priv fn send_prompt(
         client_action_id: .Some(action.clone())
         attachments: references(prompt.attachments), attribution: attribution_of(prompt)
     })).read<api.PromptAcceptedResponse>()
+    if answer is .Err(.Updating { .. }) { tell_delay(number, state, .Updating) }
     if answer is .Err(why) && why.is_for_later() { return false }
     worker.shared_lock(state).with { mut l =>
         if l.state.index_of(number) is .Some(i) {
@@ -114,14 +115,14 @@ priv fn tell_silence(
     number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>
 ) needs { worker.Wake, std.tasks.Tasks } {
     std.tasks.sleep(std.time.millis(LONGEST_SILENCE_MS)) ?? return
-    tell_delay(number, state)
+    tell_delay(number, state, .Away)
 }
 priv fn tell_delay(
-    number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>
+    number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>, why: client.chats.Delay
 ) needs { worker.Wake } {
     worker.shared_lock(state).with { mut l =>
         let i = l.state.index_of(number) ?? return
-        if !note_delay(mut l.state.followed[i].outgoing) { return }
+        if !note_delay(mut l.state.followed[i].outgoing, why) { return }
         // Only then does it matter that it isn't in the file.
         if l.state.saving is .Failed(why) {
             l.state.followed[i].problem = .Some("Keep Codevisor open until this message is sent. $why")

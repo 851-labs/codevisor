@@ -76,7 +76,7 @@ pub fn problem_of(why: api.Failure) -> Problem {
     match why {
         .Unreachable { reason } | .Interrupted { reason } => .Offline(reason.clone())
         .Refused { status: 401, .. } => .SignedOut
-        .Refused { .. } | .Unreadable { .. } => .Other(why.message())
+        .Refused { .. } | .Unreadable { .. } | .Updating { .. } => .Other(why.message())
     }
 }
 
