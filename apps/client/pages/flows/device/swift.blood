@@ -93,6 +93,13 @@ fn index_swift(text: str, mut legacy: Map<str, api.Json>) {
     }
 }
 
+/// Where this app keeps its own record of each workspace that the Swift app has arranged.
+pub fn arranged_in_swift(text: str) -> Vec<str> {
+    let legacy: Map<str, api.Json> = Map.new()
+    index_swift(text, mut legacy)
+    [layout_key(client.workspaces.WorkspaceId { text: id.clone() }) for (id, _) in legacy.entries()]
+}
+
 fn import_swift(w: client.workspaces.Workspace, raw: api.Json) -> Option<SavedPage> {
     let page = raw.read<LegacyPage>() ?? return .None
     page.record(w)

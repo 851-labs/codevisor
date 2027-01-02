@@ -86,7 +86,7 @@ Only the guard writes this record. The app writes its own report, `first-launch.
 | Codevisor sign-in, this device's key, machine tokens                                                   | Login Keychain, `com.851labs.Codevisor.cloud-session` and `….machine-token`                                                  | The Blood app's **main program** reads them. A helper with another id would make macOS ask for a password |
 | Menu bar mode, standalone server, sandbox mode, account list, window position                          | Preferences `com.851labs.HerdMan`                                                                                            | Blood client through `NSUserDefaults`, first launch                                                       |
 | Browser sign-ins and history                                                                           | `~/Library/Application Support/com.851labs.HerdMan/Chromium-v2`, key in the Keychain                                         | Blood client, same place, first browser tab                                                               |
-| Data of plugin panes                                                                                   | `~/Library/WebKit/com.851labs.HerdMan`                                                                                       | WebKit, by bundle id                                                                                      |
+| Data of plugin panes                                                                                   | `~/Library/WebKit/com.851labs.HerdMan/WebsiteDataStore`                                                                      | WebKit, by bundle id                                                                                      |
 | Custom sounds                                                                                          | `~/Library/Application Support/Codevisor/sounds`                                                                             | Blood client, same place                                                                                  |
 | Alpha or Stable                                                                                        | `client.sqlite`, field `alphaUpdatesEnabled` of `settings`. The file `~/.codevisor/data/app-update-channel` tells the server | Blood client, same place, first launch. The app writes the file at every start                            |
 | Login item, server agent                                                                               | macOS, by bundle id                                                                                                          | Login item stays. The Blood app registers the agent again at launch, as today's app does                  |
@@ -130,14 +130,19 @@ If the download fails, the window says why and offers to try again. A power cut 
 
 ### What the client doesn't do yet
 
-Settings, sign-in, this device's key, machines, tabs, splits, the open chat and drafts come across, and are there again after going back. These are still missing or not tried:
+Settings, sign-in, this device's key, machines, tabs, splits, the open chat and drafts come across, and are there again after going back. These are still missing:
 
-| Missing                                   | Where it stands                                                                                                                                      | Who builds it, in [the areas](features/README.md) |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| Changes that a machine hasn't heard yet   | The Swift app keeps what somebody renamed, archived, moved or read while a machine was away in `navigation-outbox-v1`. The Blood app doesn't read it | Updates                                           |
-| A second update after one that went wrong | Drafts and the arrangement of tabs are taken over once. What is written in the Swift app after that is missing at the next update                    | Updates                                           |
-| The real browser profiles                 | [Tried](#browser-profiles) with signed apps in both directions. The client still has a folder of its own                                             | Browser                                           |
-| Data of plugin panes, and custom sounds   | Both are in the same place. Nobody has looked at them after an update                                                                                | Updates                                           |
+| Missing      | Where it stands                                                                                                                                                                                                                                                                                                | Who builds it, in [the areas](features/README.md) |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| Plugin panes | The client doesn't show them yet. A tab with one stays on the server and is there after going back. What the page stored is in WebKit, in a store of its own for each plugin: `WKWebsiteDataStore(forIdentifier:)` with the first 16 bytes of the SHA-256 of the plugin's id. In Chromium it would start empty | [Plugin panes](features/plugin-panes.md)          |
+
+### What is taken over more than once
+
+The Blood app keeps drafts, the arrangement of tabs and changes that a machine hasn't heard yet in a form of its own, and the Swift app's stays where it is. Somebody can use the Swift app again in between, because an update went wrong or because they went back. So the Blood app writes down what it took over, in the words of the Swift app. If that says something else at a later start, what the Swift app changed since counts, because it was the last.
+
+- **Drafts**: a new or changed one replaces the one here. One that is gone there goes here too, unless somebody wrote on here.
+- **Arrangement of tabs**: the Swift app's counts again for every workspace that it has arranged.
+- **Changes that no machine has heard**, such as a new name given while the other Mac was asleep: `navigation-outbox-v1`. They are sent from here, and going back returns what is left of them. The Swift app knows a few more that the Blood app can't send, such as a deleted project. Those stay in the list, and the Swift app sends them after going back.
 
 ### Browser profiles
 
@@ -145,10 +150,10 @@ The browser is the same in both apps: the same Chromium, the same helpers, one f
 
 - **Chromium must find its key.** The cookies are encrypted with a key in the Keychain. The entry is `com.851labs.HerdMan.browser.safe-storage`, but Chromium asks for “Chromium Safe Storage”. `CodevisorBrowserStorage.dylib` turns the question around, and macOS lets a library do that only if it is loaded when the program starts. The Swift app is linked against it. `release-app.mjs` adds it to the Blood client, and `check.mjs` refuses an app without it.
 - **Without that library everything is lost.** Chromium makes a key of its own, can't read the cookies and deletes them from the folder. Going back doesn't bring them back.
-- **The folder and the key change together.** Until the client takes over the real profiles it uses a folder of its own and a made-up Keychain. Those two end in one commit, never one without the other.
+- **The folder and the key belong together.** Only a release that is signed by us opens the real folder, and then with the real key. Every other build makes a folder of its own for each start, with a made-up Keychain.
 - **Chromium doesn't get newer while the way back is open**, because an older one may refuse the profile of a newer one. That also holds from one Blood version to the next. An update that brings a newer Chromium needs a copy of the profiles first. The guard doesn't make one yet.
 
-Tried with signed apps and a made-up site, which set one cookie with an end and one for the session: both were there in Blood without a question from macOS. Blood added two, was closed and opened again, and the Swift app then had all four. Not tried: several machines, and a Mac that also has the real Chromium.
+Tried with the release app and a made-up site, which set one cookie with an end and one for the session: both were there in Blood without a question from macOS. Blood added two, and the Swift app then had all four. The profile of a second machine kept its cookies. The same build without our signature opened none of the 611 files. Not tried: a second machine that is online, and a Mac that also has the real Chromium.
 
 ## The way back
 

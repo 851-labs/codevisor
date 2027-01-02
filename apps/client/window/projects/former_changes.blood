@@ -1,0 +1,148 @@
+/// What somebody changed in the Swift app and a machine hasn't heard yet, because it was away. That app keeps it in
+/// a list of its own, and this one in its journal. Going back takes it the other way.
+namespace client.window
+
+pub const SWIFT_CHANGES: str = "navigation-outbox-v1"
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct SwiftChange {
+    id: str, machine_id: str, intent: SwiftIntent, state: SwiftProgress
+}
+/// One of them is there. The Swift app knows more, such as a new project, which this app can't send. Those stay in the
+/// list, and are sent after going back.
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct SwiftIntent {
+    rename_workspace: Option<SwiftRename> = .None
+    set_workspace_archived: Option<SwiftArchive> = .None
+    reorder_workspace: Option<SwiftOrder> = .None
+    mark_session_read: Option<SwiftRead> = .None
+    mark_session_unread: Option<SwiftUnread> = .None
+    close_pane: Option<SwiftClose> = .None
+}
+/// The other one is `awaiting`: the machine has heard it.
+@derive(std.Json) priv struct SwiftProgress { pending: Option<api.Json> = .None }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct SwiftRename {
+    workspace_id: str, name: str, has_custom_name: bool
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct SwiftArchive { workspace_id: str, is_archived: bool }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct SwiftOrder {
+    workspace_id: str, position: str, expected_revision: i64
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct SwiftRead { session_id: str, through_sequence: i64 }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct SwiftUnread { session_id: str }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct SwiftClose { pane_id: str, workspace_id: str }
+
+priv enum Former { Change(client.workspaces.WorkspaceChange), Close(client.pages.PendingClose) }
+
+/// The Swift app writes its ids in capitals, and the servers don't.
+priv fn SwiftChange.meaning(c: SwiftChange) -> Option<Former> {
+    let machine = client.workspaces.MachineId { text: c.machine_id.clone() }
+    let what = c.intent
+    if what.close_pane is .Some(x) {
+        return .Some(.Close(client.pages.PendingClose {
+            machine, workspace: workspace_id(x.workspace_id), pane: std.text.lower(x.pane_id), index: 0
+        }))
+    }
+    let (workspace, edit) = if what.rename_workspace is .Some(x) {
+        (workspace_id(x.workspace_id), client.workspaces.Edit.Rename(x.name.clone()))
+    } else if what.set_workspace_archived is .Some(x) {
+        let edit: client.workspaces.Edit = if x.is_archived { .Archive } else { .Restore }
+        (workspace_id(x.workspace_id), edit)
+    } else if what.reorder_workspace is .Some(x) {
+        (workspace_id(x.workspace_id), client.workspaces.Edit.Order {
+            position: x.position.clone(), revision: .Some(x.expected_revision)
+        })
+    } else if what.mark_session_read is .Some(x) {
+        // The list doesn't say in which workspace the chat is, and the machine doesn't ask.
+        (workspace_id(""), client.workspaces.Edit.MarkRead(chat_id(x.session_id), x.through_sequence))
+    } else if what.mark_session_unread is .Some(x) {
+        (workspace_id(""), client.workspaces.Edit.Unread(chat_id(x.session_id)))
+    } else { return .None }
+    .Some(.Change(client.workspaces.WorkspaceChange { workspace, machine, edit }))
+}
+priv fn chat_id(id: str) -> client.workspaces.ChatId { client.workspaces.ChatId { text: std.text.lower(id) } }
+
+/// The same for the Swift app: the name of the change, and what belongs to it.
+priv fn in_swift(change: client.workspaces.WorkspaceChange) -> (str, str) {
+    let workspace_id = change.workspace.text.clone()
+    match change.edit {
+        .Rename(name) => ("renameWorkspace", std.json.encode(SwiftRename {
+            workspace_id, name: name.clone(), has_custom_name: true
+        }))
+        .Archive => ("setWorkspaceArchived", std.json.encode(SwiftArchive { workspace_id, is_archived: true }))
+        .Restore => ("setWorkspaceArchived", std.json.encode(SwiftArchive { workspace_id, is_archived: false }))
+        .Order { position, revision } => ("reorderWorkspace", std.json.encode(SwiftOrder {
+            workspace_id, position: position.clone(), expected_revision: revision ?? 0
+        }))
+        .MarkRead(chat, through) => ("markSessionRead", std.json.encode(SwiftRead {
+            session_id: chat.text.clone(), through_sequence: through
+        }))
+        .Unread(chat) => ("markSessionUnread", std.json.encode(SwiftUnread { session_id: chat.text.clone() }))
+    }
+}
+priv fn entry(id: str, machine: client.workspaces.MachineId, move intent: (str, str)) -> api.Json {
+    let (name, what) = move intent
+    let of = std.json.encode(machine.text)
+    api.Json {
+        text: "{\"id\":\"$id\",\"machineId\":$of,\"intent\":{\"$name\":$what},\"state\":{\"pending\":{}},\"attempts\":0}"
+    }
+}
+
+priv struct Entry { id: str, raw: api.Json, meaning: Option<Former> }
+/// Nothing if it can't be read.
+priv fn entries(list: str) -> Option<Vec<Entry>> {
+    if list.is_empty() { return .Some([]) }
+    let all: Vec<Entry> = []
+    for raw in std.json.decode<Vec<api.Json>>(list) ?? return .None {
+        let one = raw.read<SwiftChange>() ?? continue
+        let meaning = if one.state.pending is .Some(_) { one.meaning() } else { Option<Former>.None }
+        all.push(Entry { id: one.id.clone(), raw: raw.clone(), meaning })
+    }
+    .Some(all)
+}
+
+/// The journal together with what the Swift app still had to say. `before` is its list from the last time that this
+/// was done: only what is new in `now` counts, and what is gone from it has been said. Nothing if nothing changes.
+pub fn with_swift_changes(journal: Option<str>, now: str, before: str) -> Option<str> {
+    let all: Journal = match journal {
+        .Some(text) => std.json.decode<Journal>(text) ?? return .None
+        .None => Journal { changes: [] }
+    }
+    let (old, new) = (entries(before) ?? [], entries(now) ?? return .None)
+    for e in old {
+        if new.any({ one => one.id == e.id }) { continue }
+        match e.meaning {
+            .Some(.Change(c)) => all.changes.retain { one => one != c }
+            .Some(.Close(c)) => all.closes.retain { one => one != c }
+            .None => {}
+        }
+    }
+    for e in new {
+        if old.any({ one => one.id == e.id }) { continue }
+        match e.meaning {
+            .Some(.Change(c)) => client.sidebar.queue_change(mut all.changes, c)
+            .Some(.Close(c)) => if !all.closes.any({ one => one.pane == c.pane }) { all.closes.push(c.clone()) }
+            .None => {}
+        }
+    }
+    .Some(std.json.encode(all))
+}
+
+/// The journal and the list of the Swift app for a person who goes back to it: what wasn't said here is in the list
+/// now. `taken` is its list as it was when it was taken over. Nothing if one of them can't be read.
+pub fn to_swift_changes(journal: str, now: str, taken: str, new_id: () -> str) -> Option<(str, str)> {
+    let all = std.json.decode<Journal>(journal) ?? return .None
+    let old = entries(taken) ?? return .None
+    let list: Vec<api.Json> = []
+    for e in entries(now) ?? return .None {
+        // What this app took over was said here, or comes back from the journal.
+        if e.meaning is .Some(_) && old.any({ one => one.id == e.id }) { continue }
+        list.push(e.raw.clone())
+    }
+    for c in all.changes { list.push(entry(new_id(), c.machine, in_swift(c))) }
+    for c in all.closes {
+        let close = SwiftClose { pane_id: c.pane.clone(), workspace_id: c.workspace.text.clone() }
+        list.push(entry(new_id(), c.machine, ("closePane", std.json.encode(close))))
+    }
+    all.changes = []
+    all.closes = []
+    .Some((std.json.encode(all), std.json.encode(list)))
+}

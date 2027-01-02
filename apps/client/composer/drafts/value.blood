@@ -62,6 +62,17 @@ priv fn State.snapshot_of(s: State, move text: str, source: Vec<File>) -> SavedD
     move saved
 }
 
+/// Whether somebody reads the same in both, wherever the caret is and whatever is chosen beside it.
+pub fn says_the_same(a: client.drafts.Draft, b: client.drafts.Draft) -> bool {
+    let (one, other) = (message_in(a), message_in(b))
+    one.text == other.text && [f.name.clone() for f in one.files] == [f.name.clone() for f in other.files]
+}
+priv fn message_in(d: client.drafts.Draft) -> SavedDraft {
+    if d.extra.is_empty() { return SavedDraft { text: d.text.clone() } }
+    // Two that can't be read are the same only if they are equal.
+    std.json.decode<SavedDraft>(d.extra) ?? SavedDraft { text: d.extra.clone() }
+}
+
 /// Construct a fresh editor before it mounts. A running editor is never reset by storage.
 pub fn State.from_draft(move draft: SavedDraft) -> State {
     let s = State.new()

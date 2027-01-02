@@ -4,7 +4,7 @@ namespace client.profile
 
 /// Each place has a value of its own, with its name behind this.
 priv const DRAFT: str = "draft."
-/// Each import that has gone through has one too.
+/// What an archive of the Swift app said when it was taken over.
 priv const IMPORTED: str = "drafts-imported."
 
 pub layer LiveDrafts(line: view worker.ClientEnd<Job, client.launch.Change>): client.drafts.Drafts {
@@ -32,26 +32,49 @@ pub fn swift_bytes(folder: str, key: str) -> Option<Vec<u8>> needs { sqlite.Nati
     read_bytes(folder, key) ?? .None
 }
 
-/// Whether `import_drafts` has gone through under this name, so that nothing has to be read for it.
-pub fn has_imported(folder: str, name: str) -> bool needs { sqlite.Native, std.sys.Fs } {
-    swift_value(folder, "$IMPORTED$name") is .Some(_)
+/// What the archive `name` of the Swift app said when it was taken over, and nothing before the first time.
+pub fn taken_over(folder: str, name: str) -> Option<str> needs { sqlite.Native, std.sys.Fs } {
+    (try std.json.decode<str>(swift_value(folder, "$IMPORTED$name")?)).ok()
 }
 
-/// Takes over drafts of another app, once for each `name`. A place that has one already keeps its own. Either all of
-/// it is there afterwards and it never happens again, or nothing is and the next start tries again. So a draft that
-/// was sent or cleared doesn't come back. Call it with an empty list too, when there was nothing to take over.
+/// What an archive of the Swift app holds. `before` is the same from the last time that it was taken over.
+pub struct Archive { pub source: str, pub now: Vec<client.drafts.Draft>, pub before: Option<Vec<client.drafts.Draft>> }
+
+/// Takes over an archive of another app. Either all of it is there afterwards, or nothing is and the next start tries
+/// again. The archive is taken over again only when it says something else, because then the other app was used since:
+/// an update went wrong, or the person went back. Call it with an empty archive too. `is_same` is whether two drafts
+/// say the same, because whoever opens one may write it down in another form.
 pub fn import_drafts(
-    folder: str, name: str, all: Vec<client.drafts.Draft>
+    folder: str, name: str, archive: Archive, is_same: (client.drafts.Draft, client.drafts.Draft) -> bool
 ) -> bool needs { sqlite.Native, std.sys.Fs } {
-    if has_imported(folder, name) { return true }
-    let list: Vec<client.drafts.Draft> = []
-    for d in all { client.drafts.put(mut list, d) }
-    let changes: Vec<client.storage.Change> = [
-        client.storage.Change.PutNew { table: .Values, key: "$DRAFT${d.place.text}", json: std.json.encode(d) }
-        for d in list
-    ]
-    changes.push(.Put { table: .Values, key: "$IMPORTED$name", json: "true" })
+    if taken_over(folder, name) == .Some(archive.source.clone()) { return true }
+    let changes = archive.changes(drafts(folder), is_same)
+    changes.push(.Put { table: .Values, key: "$IMPORTED$name", json: std.json.encode(archive.source) })
     (try write_values(folder, changes.view_of())) is .Ok(_)
+}
+
+/// The first time a place that has a draft keeps its own. After that only what the other app changed counts, and it
+/// was the last. So nothing comes back that was sent here or there.
+priv fn Archive.changes(
+    a: Archive, own: Vec<client.drafts.Draft>, is_same: (client.drafts.Draft, client.drafts.Draft) -> bool
+) -> Vec<client.storage.Change> {
+    let out: Vec<client.storage.Change> = []
+    let now: Vec<client.drafts.Draft> = []
+    for d in a.now { client.drafts.put(mut now, d) }
+    let .Some(before) = a.before else {
+        return [.PutNew { table: .Values, key: "$DRAFT${d.place.text}", json: std.json.encode(d) } for d in now]
+    }
+    for d in now {
+        if client.drafts.find(before, d.place) is .Some(old) && is_same(old, d) { continue }
+        out.push(.Put { table: .Values, key: "$DRAFT${d.place.text}", json: std.json.encode(d) })
+    }
+    for d in before {
+        // What was written here since stays.
+        let is_untouched = client.drafts.find(own, d.place) is .Some(mine) && is_same(mine, d)
+        if client.drafts.find(now, d.place) is .Some(_) || !is_untouched { continue }
+        out.push(.Remove { table: .Values, key: "$DRAFT${d.place.text}" })
+    }
+    out
 }
 
 /// Puts drafts into the archives of the Swift app, each with the name it has there, for a person who goes back to it.

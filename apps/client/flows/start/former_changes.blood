@@ -1,0 +1,77 @@
+/// What the Swift app hasn't told a machine yet, taken over at the start and given back when the person returns. The
+/// meaning of each is in `client.window`.
+namespace client
+
+/// What the list of the Swift app said when this app last took it over.
+priv const TAKEN_CHANGES: str = "swift-changes-taken"
+
+/// The journal to go on with. If the new one can't be written, it stays as it was, and the next start tries again.
+fn take_over_changes(
+    db: storage.Database, journal: Option<str>
+) -> Option<str> needs { sqlite.Native, std.sys.Fs } {
+    // What can't be read now is there at the next start.
+    let now = (db.value(.Values, window.SWIFT_CHANGES) ?? return journal.clone()) ?? return journal.clone()
+    let before = taken_list(db.value(.Values, TAKEN_CHANGES) ?? return journal.clone())
+    if before == now { return journal.clone() }
+    let next = window.with_swift_changes(journal, now, before) ?? return journal.clone()
+    let changes: Vec<storage.Change> = [
+        .Put { table: .Values, key: window.NAVIGATION_KEY, json: next.clone() }
+        .Put { table: .Values, key: TAKEN_CHANGES, json: std.json.encode(now) }
+    ]
+    if (try db.apply(changes.view_of())) is .Ok(_) { .Some(next) } else { journal.clone() }
+}
+/// Empty before the first time.
+priv fn taken_list(json: Option<str>) -> str { std.json.decode<str>(json ?? return "") ?? "" }
+
+/// Runs at the very end, when nothing is written here any more.
+fn return_changes(folder: str) -> bool needs { sqlite.Native, std.sys.Fs, std.sys.Random } {
+    (try give_changes_back(folder)) is .Ok(true)
+}
+priv fn give_changes_back(
+    folder: str
+) -> bool needs { sqlite.Native, std.sys.Fs, std.sys.Random } fails { storage.Problem } {
+    let .Some(db) = move storage.Database.open_existing(folder)? else { return true }
+    defer storage.Database.close(move db)
+    let journal = db.value(.Values, window.NAVIGATION_KEY)? ?? return true
+    let now = db.value(.Values, window.SWIFT_CHANGES)? ?? ""
+    let taken = taken_list(db.value(.Values, TAKEN_CHANGES)?)
+    let (own, list) = window.to_swift_changes(journal, now, taken, { =>
+        std.text.upper(std.Uuid.text(std.Uuid.v4() ?? std.Uuid.nil()))
+    }) ?? return false
+    let changes: Vec<storage.Change> = [
+        .Put { table: .Values, key: window.NAVIGATION_KEY, json: own }
+        .Put { table: .Values, key: window.SWIFT_CHANGES, json: list }
+        .Remove { table: .Values, key: TAKEN_CHANGES }
+    ]
+    db.apply(changes.view_of())?
+    true
+}
+
+@tag("live") test "a rename that no machine has heard comes over once, and goes back with the person" {
+    provide { std.sys.Host, sqlite.Native } {
+        let temp = std.test.TempDir.with_prefix("changes")?
+        defer std.test.TempDir.close_quiet(move temp)
+        let folder = temp.path()
+        let id = "AAAAAAAA-1111-2222-3333-444444444444"
+        let rename = "{\"renameWorkspace\":{\"workspaceId\":\"$id\",\"name\":\"Beds\",\"hasCustomName\":true}}"
+        let list = "[{\"id\":\"$id\",\"machineId\":\"desk\",\"intent\":$rename,\"state\":{\"pending\":{}},\"attempts\":0}]"
+        let db = storage.Database.open(folder)?
+        let wrote = try db.apply([.Put { table: .Values, key: window.SWIFT_CHANGES, json: list.clone() }])
+        let first = take_over_changes(db, .None) ?? ""
+        let second = take_over_changes(db, db.value(.Values, window.NAVIGATION_KEY) ?? .None) ?? ""
+        // An update that went wrong leaves the list for the Swift app.
+        let left = db.value(.Values, window.SWIFT_CHANGES) ?? .None
+        storage.Database.close(move db)
+        let _ = wrote?
+        assert first.contains("Beds") && second == first && left == .Some(list)
+
+        assert return_changes(folder)
+        let after = storage.Database.open(folder)?
+        let (own, given) = (
+            after.value(.Values, window.NAVIGATION_KEY) ?? .None, after.value(.Values, window.SWIFT_CHANGES) ?? .None
+        )
+        let again = take_over_changes(after, own.clone()) ?? ""
+        storage.Database.close(move after)
+        assert !(own ?? "").contains("Beds") && (given ?? "").contains("renameWorkspace") && again == first
+    }
+}
