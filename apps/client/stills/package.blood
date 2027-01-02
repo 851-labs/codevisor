@@ -1,0 +1,10 @@
+/// Part: a still of each 3D model that a chat shows, which a page of the browser draws that nobody sees.
+Package {
+    name: "client.stills"
+    caps: []
+    deps: [
+        Dep { name: "client.media" }, Dep { name: "client.sites" }, Dep { name: "core" }
+        Dep { name: "webview", allow_ffi: true }
+    ]
+    test_deps: [Dep { name: "client.samples" }, Dep { name: "ui", allow_ffi: true }]
+}

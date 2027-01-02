@@ -67,6 +67,12 @@ test "a workspace path is an encoded query and cannot add parameters" {
     }
 }
 
+test "a model without a still says so, for the viewer to draw one" {
+    let box = without_still(client.media.CopyOnDisk { path: "/cache/a" }, named("Box.OBJ", .Model))
+    assert box is .Ready(copy) && copy.path == "/cache/a" && copy.document is .Model(format) && format == "obj"
+    assert without_still(client.media.CopyOnDisk { path: "/cache/a" }, named("box", .Model)) is .Failed(_)
+}
+
 test "a file of a post can come later, and another one only from a machine that is busy" {
     let post = named("a.png", .Picture).origin
     let sent = client.media.Origin.Attachment { machines: [], file: "" }

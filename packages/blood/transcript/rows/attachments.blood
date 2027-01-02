@@ -9,12 +9,12 @@ namespace transcript
 /// Where a file is in its row. What is said about it stands under it, but not in a table.
 @derive(Copy) struct GivenPlace { at: ui.Rect, standing: kit.markdown.Standing = .Line }
 /// What a preview is of.
-@derive(Copy, Eq) pub enum Still { Picture, Film, Page }
+@derive(Copy, Eq) pub enum Still { Picture, Film, Page, Model }
 /// Whether an answer says under it what it is. A picture speaks for itself.
-pub fn Still.has_caption(still: Still) -> bool { match still { .Picture => false, .Film | .Page => true } }
+pub fn Still.has_caption(still: Still) -> bool { match still { .Picture | .Model => false, .Film | .Page => true } }
 /// Its shape as long as nobody knows its own, as width by height.
 priv fn Still.usual_ratio(still: Still) -> f32 {
-    match still { .Picture | .Film => 16.0 / 9.0, .Page => 8.5 / 11.0 }
+    match still { .Picture | .Film => 16.0 / 9.0, .Page => 8.5 / 11.0, .Model => 4.0 / 3.0 }
 }
 
 /// Where a file stands.
@@ -205,6 +205,11 @@ priv fn draw_attachment(
     let radius = r.row.picture_radius()
     match one.face {
         .Picture(image) => {
+            // The still of a model has nothing behind it.
+            if one.still is .Model {
+                let card = ui.Style { radius: g.p.clamped_radius(radius), bg: .Some(g.p.ink(kit.markdown.FILL_ALPHA)) }
+                kit.decoration(mut v, "card", ui.Rect.new(0.0, 0.0, size.w, size.h), card) { mut _v => }
+            }
             kit.images.thumbnail(mut v, "file", image, size, g.p, move open, .Inline(radius))
             one.opens_menu(mut v, r.row.id, i)
             one.still.draw_marks(mut v, size, radius, g.p)
@@ -260,7 +265,7 @@ priv fn Still.draw_marks(still: Still, mut v: ui.View<Msg>, size: ui.Size, radiu
     let edge = ui.Style { radius: p.clamped_radius(radius), border: .Some(p.separator), border_w: 1.0 }
     kit.decoration(mut v, "edge", ui.Rect.new(0.0, 0.0, size.w, size.h), edge) { mut _v => }
     match still {
-        .Picture => {}
+        .Picture | .Model => {}
         .Film => play_badge(mut v, size)
         .Page => page_badge(mut v, size, p)
     }

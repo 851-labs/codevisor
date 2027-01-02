@@ -120,7 +120,9 @@ fn State.take_copies(mut s: State, mut out: Vec<Msg>) needs { client.media.Libra
     s.poll_offer()
     if s.commands.offer is .Refused { out.push(.FileOffer(.Refused)) }
     let images: Vec<client.contents.PaneEvent> = []
-    for e in move client.media.Library.take_events() {
+    let news = s.stills.take_done()
+    for e in move client.media.Library.take_events() { if s.stills.take(move e) is .Some(one) { news.push(move one) } }
+    for e in move news {
         if s.commands.offer is .Fetching(id, _) && e.id == id { out.push(.FileOffer(.Copy(move e))) }
         else if s.inspector.expects_image(e.id) { out.push(.Inspector(s.inspector.image_event(move e))) }
         else if s.chosen.plugins.expects_icon(e.id) { out.push(.Learned(.Plugin(.Icon(move e)))) }

@@ -137,6 +137,7 @@ priv fn download(
         return ready(path, source.kind, job.size, folder)
     }
     if source.origin is .BuildIcon { build, png } { return build_icon(build, png, folder) }
+    if source.kind is .Model && job.size is .Small { return still_of_model(job, folder, state) }
     let (machines, file, query) = match source.origin {
         .Post { machines, file } | .Attachment { machines, file } => {
             (machines.clone(), file.clone(), request(file, job.size))
@@ -242,6 +243,29 @@ priv fn download(
     }
     move problem
 }
+
+/// The viewer of models keeps each still beside the copy of its model. As long as there is none, the copy says so.
+priv fn still_of_model(
+    job: Download, folder: Option<str>, state: std.sync.Mutex<worker.SharedState<Downloads, client.media.Event>>
+) -> client.media.State needs {
+    client.calls.Addresses, worker.Wake, client.saving.Image
+    std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random
+} {
+    if job.source.bytes > MAX_MODEL_BYTES { return .Failed("Too large to preview") }
+    let whole = move download(Download { id: job.id, source: job.source.clone(), size: .Full }, folder, state)
+    if !(whole is .Ready(_)) { return move whole }
+    let .Ready(copy) = move whole else { return .Waiting }
+    let still = client.sites.still_path(copy.path)
+    if (try std.sys.Fs.stat(still)) is .Ok(_) { return ready(still, .Picture, .Small, folder) }
+    without_still(move copy, job.source)
+}
+fn without_still(move copy: client.media.CopyOnDisk, source: client.media.Source) -> client.media.State {
+    let format = client.sites.model_format(source.name) ?? return .Failed("No preview of this model")
+    copy.document = .Model(move format)
+    .Ready(move copy)
+}
+/// As in the Swift app.
+priv const MAX_MODEL_BYTES: i64 = 104_857_600
 
 /// A post is there before its files are on every machine. And a machine that makes many small pictures says so.
 fn unavailable(origin: client.media.Origin, reason: api.Failure, size: client.media.Size) -> client.media.State {

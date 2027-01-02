@@ -64,7 +64,7 @@ priv fn transcript.RowAttachment.say(mut one: transcript.RowAttachment, words: s
 }
 priv fn still_of(kind: client.media.Kind) -> transcript.Still {
     match kind {
-        .Video => .Film, .Pdf => .Page, .Picture | .Audio | .Model | .Markdown | .Html | .Other => .Picture
+        .Video => .Film, .Pdf => .Page, .Model => .Model, .Picture | .Audio | .Markdown | .Html | .Other => .Picture
     }
 }
 priv fn icon_of(kind: client.media.Kind) -> client.icons.Icon {
@@ -73,9 +73,9 @@ priv fn icon_of(kind: client.media.Kind) -> client.icons.Icon {
         .Pdf | .Model | .Markdown | .Html | .Other => .File
     }
 }
-/// Whether a machine makes a picture of it that stands in the chat.
+/// Whether a picture of it stands in the chat. Most of them the machine makes.
 priv fn has_still(kind: client.media.Kind) -> bool {
-    match kind { .Picture | .Video | .Pdf => true, .Audio | .Model | .Markdown | .Html | .Other => false }
+    match kind { .Picture | .Video | .Pdf | .Model => true, .Audio | .Markdown | .Html | .Other => false }
 }
 priv fn face_of(tiles: Vec<Tile>, id: str, kind: client.media.Kind) -> transcript.AttachmentFace {
     if !has_still(kind) || id.is_empty() { return .File }
@@ -255,15 +255,14 @@ pub fn State.thumbnail(s: State, machine: client.workspaces.MachineId) -> Option
     if active >= 4 { return .None }
     for t in s.tiles {
         if !(t.stage is .Requested) { continue }
-        // Even a film returns PNG pixels from the preview endpoint.
         let source = match t.file {
             .Kept(f) => client.media.Source {
                 origin: .Attachment { machines: [machine.text.clone()], file: f.file_id.clone() }
-                name: f.name.clone(), bytes: f.size_bytes, kind: .Picture
+                name: f.name.clone(), bytes: f.size_bytes, kind: asked_kind(f.name, f.mime_type)
             }
             .Named(named) => client.media.Source {
                 origin: .Named { machine: machine.text.clone(), chat: s.chat.text.clone(), path: path_of(named) }
-                name: file_name(named), kind: .Picture
+                name: file_name(named), kind: asked_kind(file_name(named), "")
             }
             .Web(url) => client.media.Source {
                 origin: .LinkPreview { machine: machine.text.clone(), url: url.clone() }
@@ -275,6 +274,10 @@ pub fn State.thumbnail(s: State, machine: client.workspaces.MachineId) -> Option
     if s.ask_sign(machine) is .Some(m) { return .Some(move m) }
     if s.ask_build_icon() is .Some(m) { return .Some(move m) }
     s.ask_shot(machine)
+}
+/// A machine answers with a picture, also for a film or a PDF. Only of a model it has none.
+priv fn asked_kind(name: str, mime_type: str) -> client.media.Kind {
+    if client.media.kind(name, mime_type) is .Model { .Model } else { .Picture }
 }
 fn State.loading_image(mut s: State, file: str, id: core.RequestId) {
     for tile in mut s.tiles {

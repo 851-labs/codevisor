@@ -1,0 +1,90 @@
+/// The library of files brings a model, and only the viewer of models can draw it. So whoever asked for a small picture
+/// waits until the viewer has drawn one. It is kept beside the copy of the model, and the library finds it there next
+/// time.
+namespace client.stills
+
+/// As long as the Swift app waits for one.
+priv const LIMIT_MS: u64 = 60_000
+
+struct Job { id: core.RequestId, copy: str, format: str }
+enum Stage {
+    Idle
+    /// The page gets its address.
+    Opening(Job, client.sites.Site)
+    /// It loads the model and draws it, until the time is over.
+    Drawing { job: Job, site: client.sites.Site, page: webview.Page, until_ms: u64 }
+}
+pub struct State {
+    priv waiting: Vec<Job> = []
+    priv stage: Stage = .Idle
+    priv done: Vec<client.media.Event> = []
+}
+
+pub fn State.new() -> State { State {} }
+
+/// Takes the answer of the library if it is a model without a still. Gives back every other one.
+pub fn State.take(mut s: State, move e: client.media.Event) -> Option<client.media.Event> {
+    if e.state is .Ready(copy) && copy.document is .Model(format) {
+        s.waiting.push(Job { id: e.id, copy: copy.path.clone(), format: format.clone() })
+        return .None
+    }
+    .Some(move e)
+}
+/// The stills that came, and the models that have none, for whoever asked the library.
+pub fn State.take_done(mut s: State) -> Vec<client.media.Event> { std.mem.take(mut s.done) }
+/// What has to stay open for it.
+pub fn State.site(s: State) -> Option<client.sites.Site> {
+    match s.stage { .Opening(_, site) | .Drawing { site, .. } => .Some(site), .Idle => .None }
+}
+
+/// Goes on with one of them. `news` is what the sites have said since the last turn. Says whether one is done.
+pub fn State.turn(mut s: State, mut window: webview.Window, news: Vec<client.sites.Event>) -> bool needs {
+    client.sites.Sites, webview.Pages
+} {
+    if s.stage is .Idle {
+        let job = s.waiting.remove(0) ?? return false
+        let path = "/model.${job.format}"
+        let site = client.sites.Sites.open(client.sites.File {
+            machine: "", path: move path, root: "/", copy: .Some(job.copy.clone()), shows: .Still(job.format.clone())
+        })
+        s.stage = .Opening(move job, site)
+        window.prepare()
+        return false
+    }
+    for e in news { if s.site() == .Some(e.site) && s.hear(e.news, mut window) { return true } }
+    if s.stage is .Drawing { page, until_ms, .. } {
+        if window.now >= until_ms { s.end(.Failed(NO_STILL.clone())); return true }
+        window.keep(page)
+        let rest = until_ms - window.now
+        if window.wait == 0 || rest < window.wait { window.wait = rest }
+    }
+    false
+}
+priv const NO_STILL: str = "No preview of this model"
+
+/// Says whether that was the end of it.
+priv fn State.hear(mut s: State, news: client.sites.News, mut window: webview.Window) -> bool needs { webview.Pages } {
+    match news {
+        .Opened(address) => {
+            if !(s.stage is .Opening(_, _)) { return false }
+            let .Opening(job, site) = std.mem.replace(mut s.stage, .Idle) else { return false }
+            let page = window.open(address, .Document)
+            let until_ms = window.now + LIMIT_MS
+            s.stage = .Drawing { job: move job, site, page: page ?? webview.Page { slot: 0 }, until_ms }
+            if page is .None { s.end(.Failed(NO_STILL.clone())); return true }
+        }
+        .Picture { path, width, height } => {
+            s.end(.Ready(client.media.CopyOnDisk { path: path.clone(), width, height }))
+            return true
+        }
+        .Failed(_) | .Gone => { s.end(.Failed(NO_STILL.clone())); return true }
+        .Changed | .Ready => {}
+    }
+    false
+}
+/// The site and the page close, as nobody keeps them any more.
+priv fn State.end(mut s: State, move state: client.media.State) {
+    let old = std.mem.replace(mut s.stage, .Idle)
+    let (.Opening(job, _) | .Drawing { job, .. }) = move old else { return }
+    s.done.push(client.media.Event { id: job.id, state: move state })
+}

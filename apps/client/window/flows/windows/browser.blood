@@ -22,6 +22,7 @@ pub fn State.browser_turn(mut s: State, mut window: webview.Window, host: u64)
         mut window, beside_bot, replies, mut s.history.visits, mut s.history.plugin_icons
     ) { changed = true }
     if s.preview.page_turn(mut window, news) { changed = true }
+    if s.stills.turn(mut window, news) { changed = true }
     s.keep_sites(selected)
     if s.sidebar_icons(mut window) { changed = true }
     window.finish()
@@ -53,6 +54,7 @@ priv fn State.keep_sites(s: State, selected: Option<u64>) needs { client.sites.S
         if shows { showing.push(site) }
     }
     if s.preview.site() is .Some(site) { all.push(site); showing.push(site) }
+    if s.stills.site() is .Some(site) { all.push(site) }
     client.sites.Sites.keep(all, showing)
 }
 

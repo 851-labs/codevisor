@@ -12,7 +12,12 @@ import {
   skills,
   startedItem
 } from "../../../apps/server-conformance/runner/codex-scripts.mjs"
-import { answerWithFiles, answerWithMoreFiles, layOutFiles } from "./agent-files.mjs"
+import {
+  answerWithFiles,
+  answerWithModel,
+  answerWithMoreFiles,
+  layOutFiles
+} from "./agent-files.mjs"
 
 const standIn = (name) =>
   fileURLToPath(new URL(`../../../apps/server-conformance/runner/${name}.mjs`, import.meta.url))
@@ -233,7 +238,8 @@ export const fakeAgentEnvironment = (folder, hasSecond = false) => {
   layOutFiles(places)
   const turns = {
     ...script.turns,
-    "Show more files": turnThatSays(answerWithMoreFiles(places.home))
+    "Show more files": turnThatSays(answerWithMoreFiles(places.home)),
+    "Show a model": turnThatSays(answerWithModel(places.home))
   }
   writeFileSync(join(folder, "script.json"), JSON.stringify({ ...script, turns }))
   rmSync(join(places.bin, "goose"), { force: true })

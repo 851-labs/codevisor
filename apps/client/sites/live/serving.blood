@@ -45,10 +45,12 @@ fn serve_site(state: std.sync.Mutex<worker.SharedState<Served, client.sites.Even
     defer { let _ = try std.sync.IoSlot.close(move slot) }
     let incoming = slot.io(listener.borrow(), std.sys.Interest.of(.Readable))
         ?? return post(state, site, .Failed(problem))
-    if file.shows is .Model(_) && here.viewer is .None {
+    if file.shows is .Model(_) | .Still(_) && here.viewer is .None {
         return post(state, site, .Failed("The 3D viewer isn’t installed with this app."))
     }
-    let path = if file.shows is .Model(_) { VIEWER_PAGE.clone() } else { client.sites.address_path(file.path) }
+    let path = match file.shows {
+        .Model(_) | .Still(_) => VIEWER_PAGE.clone(), .Page => client.sites.address_path(file.path)
+    }
     post(state, site, .Opened("http://$host$path"))
     let place = Place { site, host, here: here.clone() }
     let peers = std.sync.Channel.new<std.os.Fd>(MOST_ASKS)
@@ -201,7 +203,9 @@ fn answer(
     let text = http_client.read_asked(peer, mut body) ?? return
     let .Some(asked) = move parse(text, place.host) else { return refuse(peer, "403 Forbidden") }
     let file = file_of(state, place.site) ?? return
-    if file.shows is .Model(format) { return answer_viewer(peer, asked, file, format, mut body, place, state) }
+    if file.shows is .Model(format) | .Still(format) {
+        return answer_viewer(peer, asked, file, format, mut body, place, state)
+    }
     if asked.wants is .Gives(_) { return refuse(peer, "405 Method Not Allowed") }
     if asked.path == file.path {
         worker.shared_lock(state).with { mut l => l.state.begin_page(place.site) }

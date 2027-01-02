@@ -29,6 +29,8 @@ namespace client.media
 @derive(Copy, Eq) pub enum Size { Small, Full, Playback, Page(u64) }
 pub enum Document {
     Other, Text(str), Page { image: str, index: u64, total: u64 }, Unavailable(str)
+    /// A 3D model of this format that has no still yet.
+    Model(str)
 }
 /// A size of zero means the player or document reader will provide the geometry.
 pub struct CopyOnDisk {
