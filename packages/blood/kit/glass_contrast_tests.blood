@@ -114,16 +114,19 @@ priv fn judged(m: kit.Metrics, dark: bool) -> ui.Look {
 @tag("live") test "Labels on glass have a contrast of 4.5 over any color, and secondary text one of 3" {
     provide { ui.WindowHost, std.sys.SystemStdio } {
         let poor: Vec<str> = []
-        let grounds: Vec<ui.Color> = [ui.Color.from_rgb(c, 1.0) for c in STRONG]
+        // Large glass takes on the color around it, so each color is as tall as three bands, and the middle one counts.
+        let grounds: Vec<ui.Color> = []
+        for rgb in STRONG { for _ in 0..3 { grounds.push(ui.Color.from_rgb(rgb, 1.0)) } }
         for t in kit.THEMES {
             for dark in [false, true] {
                 let look = judged(t.metrics, dark)
                 let p = t.palette(look)
                 for pad in PADS {
                     let got = faces(p, look, dark, pad, grounds)
-                    for i in 0..got.len() {
+                    for i in 0..STRONG.len {
+                        let face = got[i * 3 + 1]
                         let ink = p.on_glass()
-                        let (first, second) = (contrast(ink.label, got[i]), contrast(ink.secondary, got[i]))
+                        let (first, second) = (contrast(ink.label, face), contrast(ink.secondary, face))
                         if first < 4.5 || second < 3.0 {
                             poor.push("${t.name} dark $dark room $pad ground $i: $first $second")
                         }

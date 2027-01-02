@@ -200,7 +200,10 @@ pub fn Palette.on_glass(p: Palette) -> Palette {
     let full = p.label.vibrant()
     // How bright `foreground` is, from 0 to 1 as sRGB has it. Less than white or black needs more strength.
     let ink = std.f32.sqrt(luminance(full))
-    let secondary = full.with_alpha(if p.dark { 0.5 / ink } else { 0.56 / (1.0 - ink) })
+    // Glass over a large strong color, such as red, is brighter than over a page. With Increase Contrast words on it have
+    // to be read there too.
+    let strength: f32 = if p.has_increased_contrast { 0.56 } else { 0.5 }
+    let secondary = full.with_alpha(if p.dark { strength / ink } else { 0.56 / (1.0 - ink) })
     // The usual label lets some of bright glass through.
     if p.has_increased_contrast { return Palette { label: p.foreground, secondary, ..p } }
     if p.reduce_transparency { return Palette { secondary, ..p } }
