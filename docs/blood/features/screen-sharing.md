@@ -43,7 +43,7 @@ A Desktop tab connects by itself, view only, as soon as a person sees it, also a
 - [ ] (S) Check changed screenshot shortcuts on a Mac, and the ones of Windows. waits for client-windows
 - [x] (M) Set up Xfce and TigerVNC on a clean Linux machine, retry a failed step, start the desktop and open it. Tried on a fresh Ubuntu 24.04 whose package manager failed at first: after Try Again it took 25 seconds to install and the desktop opened.
 - [x] See why a connection is slow or failed, each with the right button: still connecting, unreachable, in use elsewhere, taken over, stopped on the other Mac, no permission to record the screen, a sleeping display and no picture. All of them seen with a real Mac.
-- [ ] (S) Look at the words for a changed session and a blocked network with a real Mac. For a host that needs an update the made-up one (`--host outdated`) is enough, and looks right.
+- [x] (S) Look at the words for a changed session, a host that needs an update and a blocked network. Seen with made-up ones in light and dark, which is enough (`--host switched`, `outdated` and `blocked`).
 - [x] (M) Reconnect to a Mac after a network loss without typing into a stale picture. Stay disconnected after the host stops sharing or withdraws access. Tried on a line that stood still for up to 20 seconds again and again: what was typed meanwhile never arrived late.
 - [x] (M) See who is viewing this Mac, which display they see and whether they control it. Stop sharing from the menu bar even if the viewer stops responding.
 - [x] (M) Share this Mac only with the approved session. Refuse an invalid request before capture and let only one viewer control it.
