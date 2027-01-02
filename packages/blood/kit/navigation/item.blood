@@ -96,6 +96,10 @@ pub fn Tint.color(k: Tint, p: kit.Palette) -> ui.Color {
     pub drop_policy: DropPolicy = DropPolicy.Reorder
     /// Rows in another row are dragged among those with the same number, such as its tabs.
     pub kind: u8 = 0
+    /// A row that stands among the groups at the top of the list as one of them, such as a workspace without a project
+    /// between the projects. It is dragged past each with all that is in it, and they past it. In a group that takes
+    /// rows it says that it may go there.
+    pub is_among_groups: bool = false
     /// A row that stays where it is in a list whose rows can be dragged.
     pub is_fixed: bool = false
     /// For a heading or a group at the top of the list: it is dragged among the others that say so, with the rows in

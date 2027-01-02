@@ -135,6 +135,7 @@ fn State.update_drop(mut s: State, now: u64) {
 
 /// All those for `moved`, in order, with itself among them. A row in another row only moves among its like there. Any
 /// other goes among the rows of its own group, and of every heading that takes rows. What folds goes among its like.
+/// Rows and groups with `is_among_groups` or `can_move` pass each other at the top of the list.
 priv fn State.stops(s: State, moved: Item) -> Vec<Stop> {
     let slots = s.layout.slots
     let folds = !(moved.role is .Item)
@@ -152,15 +153,23 @@ priv fn State.stops(s: State, moved: Item) -> Vec<Stop> {
         if !folds && !(item.role is .Item) {
             if item.role is .Gap { continue }
             heading = .Some(at)
+            if moved.is_among_groups && !is_nested && item.role is .Group && item.can_move {
+                while i < slots.len() && (slots[i].is_removing() || s.is_part(slots[i].item, at, i, folds)) { i += 1 }
+                out.push(Stop { at, end: i, home: .None, is_heading: false })
+                continue
+            }
             if is_nested || item.drop_policy is .None { continue }
             let home: Option<u64> = if item.drop_policy is .Rest { .None } else { .Some(at) }
             out.push(Stop { at, end: i, home, is_heading: true })
             continue
         }
         let home: Option<u64> = .None
+        let is_block = item.is_among_groups && item.parent.is_none()
         if folds {
-            if item.id != moved.id && (!item.can_move || item.role != moved.role) { continue }
+            let is_like = if is_block { moved.role is .Group } else { item.can_move && item.role == moved.role }
+            if item.id != moved.id && !is_like { continue }
         } else {
+            if is_block && !moved.is_among_groups { continue }
             if heading is .Some(h) && item.parent is .Some(p) && slots[h].item.id == p
                 && slots[h].item.drop_policy is .Reorder { home = heading }
             let takes = if item.parent == moved.parent { item.kind == moved.kind }
