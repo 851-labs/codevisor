@@ -16,6 +16,8 @@ pub struct State {
     priv sheet: kit.DialogState = kit.DialogState.new()
     priv answered: Vec<client.launch.Choice> = []
     priv lookup: Lookup = Lookup {}
+    /// The person chose to go on without Git, so this start no longer waits for it.
+    priv git_skipped: bool = false
 }
 pub fn State.new() -> State { State {} }
 pub fn State.covered(s: State) -> bool { !(s.gate is .Ready) }
@@ -171,6 +173,12 @@ priv fn State.advance(mut s: State, move m: client.launch.Msg) -> Out {
         .Install => if s.gate is .Health(profile, .Git(.Missing | .Failed(_) | .Waiting), probe) {
             s.gate = .Health(profile.clone(), .Git(.Requested), probe.clone())
         }
+        .SkipGit => if s.gate is .Health(_, .Git(_), _) {
+            // Nobody is locked out: the app opens without Git, and what needs it says so when it is reached.
+            s.git_skipped = true
+            s.gate = .Ready
+            return .Reveal
+        }
         .Installer(state) => if s.gate is .Health(profile, .Git(.Opening), probe) {
             s.gate = .Health(profile.clone(), .Git(move state), probe.clone())
         }
@@ -310,7 +318,7 @@ priv fn State.health(mut s: State, profile: client.launch.Profile, detail: clien
         if health.migration is .Some(m) { note_upgrade(mut steps, m) }
         // It says so for a moment at every start, and only names a step when there is something to update.
         s.gate = .Health(profile.clone(), if steps.is_empty() { .Starting } else { .Upgrade(move steps) }, .Resting)
-    } else if health.git is .Some(.Missing) {
+    } else if health.git is .Some(.Missing) && !s.git_skipped {
         let git = if detail is .Git(state) { state.clone() } else { client.launch.Installation.Missing }
         s.gate = .Health(profile.clone(), .Git(move git), .Resting)
     } else if profile == .Returning {

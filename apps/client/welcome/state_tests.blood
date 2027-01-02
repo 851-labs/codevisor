@@ -209,6 +209,24 @@ test "an upgrade can lead to missing Git and then reveal a returning workspace" 
     assert s.on(.Health(id, .Ok(move health))) is .Reveal
 }
 
+test "Not Now reveals the app while Git is missing, and a later check keeps it out of the way" {
+    let s = State.new()
+    let _ = s.on(.Begin)
+    let _ = s.on(.Opened(.Returning))
+    let _ = s.on(.Reach(.Online(.ThisComputer)))
+    let id = core.RequestId.new(1)
+    let health = api.HealthResponse { ok: true, version: "1", database: .Ready, git: .Some(.Missing) }
+    let _ = s.on(.Sent(id))
+    let _ = s.on(.Health(id, .Ok(health.clone())))
+    assert s.gate is .Health(_, .Git(.Missing), .Resting)
+    assert s.on(.SkipGit) is .Reveal
+    assert s.gate is .Ready
+    // A health answer that still reports Git missing no longer sends the person back to the sheet.
+    let _ = s.on(.Sent(id))
+    let _ = s.on(.Health(id, .Ok(move health)))
+    assert !(s.gate is .Health(_, .Git(_), _))
+}
+
 test "repeated status during a permission request cannot send a second answer" {
     let s = started(.Fresh)
     let status = complete_setup()
