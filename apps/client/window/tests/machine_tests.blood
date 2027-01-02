@@ -145,7 +145,7 @@ test "leaving a desktop tab releases input and returning uses the existing strea
     assert d.page.state.desktops().is_empty()
 }
 
-test "the Machine inspector checks the desktop, previews without control and opens the viewer in a tab" {
+test "the Machine inspector shows a desktop that runs without control, and opens it in a tab" {
     let d = open_window(1440.0, desktop_sample(.LinuxSetup))
     open_workspace(mut d, "Chart token spend per model")
     if d.page.state.panes.placement(.Inspector) is .Hidden { press(mut d, .ToggleInspector) }
@@ -153,15 +153,19 @@ test "the Machine inspector checks the desktop, previews without control and ope
     rest(mut d)
     provide { client.samples.Everything } {
         for _ in 0..4 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        assert d.shows("Preview Desktop")
-        d.click("Preview Desktop")
         let previews = d.page.state.desktops()
         assert previews.len() == 1 && previews[0].route is .Preview(_) && previews[0].showing is .Previewing
-        assert !d.shows("Control the remote desktop") && d.shows("Close Preview")
-        d.click("Open Desktop")
+        assert !d.shows("Control the remote desktop") && d.shows("Desktop Options")
+        d.send_msg(.Inspector(.Desktop(.Open)))
         for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         // The preview goes on beside the tab: they share one connection.
         assert d.page.state.desktops().len() == 2 && d.page.state.desktops().any({ v => v.route is .Pane(_, _, _) })
+        d.send_msg(.Inspector(.Desktop(.Window)))
+        assert d.page.state.windows.viewers.len() == 1
+        // Another section in front ends the stream of the card.
+        d.send_msg(.Inspector(.Show(.Info)))
+        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert !d.page.state.desktops().any({ v => v.route is .Preview(_) })
     }
 }
 
@@ -198,13 +202,13 @@ test "Desktop Setup reveals the Machine card and cancel leaves the desktop runni
     rest(mut d)
     provide { client.samples.Everything } {
         for _ in 0..4 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        assert d.shows("Remove Desktop…")
-        d.click("Remove Desktop…")
+        assert d.shows("Desktop Options")
+        d.send_msg(.Inspector(.Desktop(.Setup(.Setup(.Remove)))))
         for m in move d.page.state.take_news() { d.send_msg(m) }
         assert d.shows("Cancel")
         d.click("Cancel")
         for m in move d.page.state.take_news() { d.send_msg(m) }
-        assert d.shows("Open Desktop")
+        assert d.shows("Desktop Options") && !d.shows("Cancel")
     }
 }
 

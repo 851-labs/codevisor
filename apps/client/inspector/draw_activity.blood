@@ -141,46 +141,11 @@ priv fn Activity.show_subscriptions(a: Activity, w: f32, p: kit.Palette, mut v: 
         count += 1
     }
 }
-priv fn Activity.confirmation(a: Activity, op: client.inspections.Action) -> str {
-    match op {
-        .Stop(_) => "Stop this background task?"
-        .RemoveFiles(_, id) => {
-            if a.mirrors.data() is .Some(list) {
-                for m in list.items {
-                    if m.machine.machine_id == id { return "Remove mirrored files from ${m.machine.name}?" }
-                }
-            }
-            "Remove the mirrored files from the destination machine?"
-        }
-        .RemoveSubscription(_) => "Remove this automation? It will no longer wake the agent."
-        .Archive(_) => "Archive this child agent?"
-    }
-}
-priv fn Activity.draw_operation(a: Activity, online: bool, p: kit.Palette, mut v: ui.View<Msg>) {
-    let op = a.operation
-    let text = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
-    match op {
-        .Idle => return
-        .Requested(_) | .Sending(_, _) => v.text("pending", "Waiting for the machine…", text)
-        .Confirm(action) => v.text_box("confirm", a.confirmation(action), .Fill, .Hug, text)
-        .Rejected(_, reason) => v.text_box("failure", reason, .Fill, .Hug, text)
-    }
-    if op is .Confirm(_) | .Rejected(_, _) {
-        v.row("buttons", ui.Box { gap: kit.SPACE_S }) { mut v =>
-            work_button(mut v, "cancel", "Cancel", true, p, .Cancel)
-            let label = if op is .Confirm(_) { "Confirm" } else { "Try Again" }
-            work_button(mut v, "yes", label, online, p, .Accept)
-        }
-    }
-}
 fn State.draw_activity(
     s: State, of: Subject, online: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let space = of.workspace
     let a = s.readings.activity
     let b = ui.Box { w: .Fixed(w) }
-    if !(a.operation is .Requested(.Stop(_)) | .Sending(_, .Stop(_))) {
-        a.draw_operation(online, p, mut v)
-    }
     if a.visible_mirrors(space.id.text) {
         if s.heading(.Mirrors, w, p, mut v) {
             kit.group(mut v, "mirrors", "", a.mirrors.caption(online), b, p) { mut v =>

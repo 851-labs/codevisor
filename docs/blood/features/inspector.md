@@ -12,9 +12,9 @@ Items checked only with sample data stay here until they work against a real ser
 - [x] (S) Browse photos from a server that predates video support.
 - [x] (M) Open a link inside the current workspace and come back to the chat.
 - [x] (S) Retry a failed page without losing the items above it.
-- [ ] (M) Open the setup terminal or preview the right desktop from Machine without starting a second viewer. waits for client-desktops
-- [ ] (M) See where files are mirrored, copy the path and distinguish loading, up to date, sync failure and a failed list request. waits for a second scratch machine
-- [ ] (M) Confirm which machine’s mirrored files will be removed and recover if the removal fails. waits for a second scratch machine
+- [x] (M) Open the setup terminal or preview the right desktop from Machine without starting a second viewer.
+- [x] (M) See where files are mirrored, copy the path and distinguish loading, up to date, sync failure and a failed list request.
+- [x] (M) Confirm which machine’s mirrored files will be removed and recover if the removal fails.
 - [x] (S) Hide Machine while a sandbox target is pending or starting and return to Info if necessary.
 - [ ] (S) Open the bot’s full transcript from Debug when Developer Mode is on. waits for client-bots to expose a bot workspace to the inspector
 - [x] (M) Slide from tab to tab with a click, with two fingers on a trackpad, or by dragging the pill.
@@ -49,6 +49,8 @@ Items checked only with sample data stay here until they work against a real ser
 
 - The task button says **Stop Task** so keyboard and screen reader users can distinguish it from the composer’s **Stop**. In the sample conversation, looking up Stop by name selected the composer first. Output stays in the inspector so the conversation remains accessible. Copy Output includes lines outside the visible area.
 - Harness uses relative times under a day, then the local weekday and time at the reset or projected exhaustion. It reads the desktop clock on opening, at local midnight and at a reset. Usage polling does not re-read the desktop settings.
+- Removing mirrored files or an automation, and archiving a child, asks in a dialog that names what goes away. When the machine refuses, the row is back and a dialog says why and offers Try Again. A list that was never read has no card, so a line under the others names it.
+- While a desktop runs, its card in Machine is the live picture, as in Swift. It streams only while the card is in sight, over the connection that a tab or a window of the same desktop has too. A click opens the desktop in its own window. The button in the heading has the tab, the window and removing the desktop.
 - A usage or context card that was never read says why and has Try Again in its place. A video shows a frame of itself, and plays from a plain tile while there is none.
 - Harness reveals Usage and Context together on the first read. When one fails, its error and Try Again appear alongside the available measurements. Retrying keeps the successful card visible.
 - Machine times a separate health request on the worker. **Latency** excludes the stats request, the queue and the wait for the next window frame. It refreshes with visible stats. Disconnection keeps the last successful readings and marks them as such.

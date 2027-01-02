@@ -12,6 +12,9 @@ priv fn step(stage: client.desktops.Stage, name: str) -> str {
 }
 
 /// Why there is no picture, in the words of the Swift app.
+fn retry_title(why: client.desktops.Failure) -> str {
+    if why is .TakenOver(_) | .InUse(_) { "View Here" } else if why is .StoppedOnHost { "Connect" } else { "Retry" }
+}
 fn sentence(why: client.desktops.Failure, name: str) -> str {
     match why {
         .CantReach => "Can’t reach $name. Check that it’s awake and online."
@@ -66,9 +69,7 @@ fn State.draw_status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
                     v.decorative()
                     v.text_box("reason", sentence(reason, name), .Fill, .Hug, quiet)
                     if s.transport is .Vnc { kit.button(mut v, "manage", "Desktop Setup", button, p, .Stop) }
-                    let action = if reason is .TakenOver(_) | .InUse(_) { "View Here" }
-                        else if reason is .StoppedOnHost { "Connect" } else { "Retry" }
-                    kit.button(mut v, "retry", action, button, p, .Connect)
+                    kit.button(mut v, "retry", retry_title(reason), button, p, .Connect)
                 }
                 .Live { .. } => {}
             }

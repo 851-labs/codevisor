@@ -2,9 +2,9 @@ namespace client.inspector
 
 enum Operation {
     Idle
-    Confirm(client.inspections.Action)
     Requested(client.inspections.Action)
     Sending(core.RequestId, client.inspections.Action)
+    /// The machine said no. A dialog says why, in the same turn.
     Rejected(client.inspections.Action, str)
 }
 @derive(Copy) enum OutputPosition { Initial, Shown(core.RequestId) }
@@ -60,9 +60,9 @@ pub enum Intent {
     OutputMenu
     CopyOutput
     RetryOutput
+    /// Asks first whether it is meant, unless nothing is lost by it.
     Propose(client.inspections.Action)
-    Accept
-    Cancel
+    Accept(client.inspections.Action)
     Copy(str)
     Visit(client.workspaces.MachineId, client.workspaces.ChatId)
     Follow(core.RequestId)
@@ -74,7 +74,7 @@ fn Activity.leave_chat(mut a: Activity) {
     a.subscriptions = .Needed
     match a.operation {
         .Idle => {}
-        .Confirm(action) | .Requested(action) | .Sending(_, action) | .Rejected(action, _) => {
+        .Requested(action) | .Sending(_, action) | .Rejected(action, _) => {
             if action is .Archive(_) | .RemoveSubscription(_) { a.operation = .Idle }
         }
     }
@@ -181,13 +181,13 @@ fn Activity.on(mut a: Activity, move m: Intent, mut cmds: ui.Cmds<Msg>) -> Optio
             a.detail.refresh()
         }
         .Propose(action) => if a.operation is .Idle {
-            if !(action is .Stop(_)) { a.detail.update(.Dismiss { restore: true }, mut cmds) }
-            a.operation = if action is .Stop(_) { .Requested(move action) } else { .Confirm(move action) }
+            if action is .Stop(_) { a.operation = .Requested(move action) }
+            else {
+                a.detail.update(.Dismiss { restore: true }, mut cmds)
+                a.confirm(action, mut cmds)
+            }
         }
-        .Accept => if a.operation is .Confirm(action) | .Rejected(action, _) {
-            a.operation = .Requested(action.clone())
-        }
-        .Cancel => if a.operation is .Confirm(_) | .Rejected(_, _) { a.operation = .Idle }
+        .Accept(action) => if a.operation is .Idle { a.operation = .Requested(move action) }
     }
     .None
 }

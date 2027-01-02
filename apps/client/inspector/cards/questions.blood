@@ -1,0 +1,73 @@
+/// What is asked before something goes away, and what is said when a machine refuses.
+namespace client.inspector
+
+priv struct Question { title: str, text: str, button: str, failed: str }
+priv fn Activity.question(a: Activity, action: client.inspections.Action) -> Question {
+    match action {
+        .RemoveFiles(_, id) => {
+            let name = a.mirror_name(id)
+            Question {
+                title: "Remove the mirrored files from “$name”?"
+                text: "The copy of this workspace on “$name” is deleted. The files on its own machine stay."
+                button: "Remove Files", failed: "Couldn’t Remove the Files"
+            }
+        }
+        .RemoveSubscription(id) => Question {
+            title: "Remove “${a.schedule_name(id)}”?", text: "It will no longer wake the agent."
+            button: "Remove Automation", failed: "Couldn’t Remove the Automation"
+        }
+        .Archive(id) => Question {
+            title: "Archive this child agent?", text: a.child_name(id), button: "Archive"
+            failed: "Couldn’t Archive the Agent"
+        }
+        .Stop(_) => Question {
+            title: "Stop this background task?", text: "", button: "Stop", failed: "Couldn’t Stop the Task"
+        }
+    }
+}
+priv fn Activity.mirror_name(a: Activity, id: str) -> str {
+    let .Some(list) = a.mirrors.data() else { return "the other machine" }
+    for m in list.items { if m.machine.machine_id == id { return m.machine.name.clone() } }
+    "the other machine"
+}
+priv fn Activity.schedule_name(a: Activity, id: str) -> str {
+    let .Some(list) = a.subscriptions.data() else { return "this automation" }
+    for sub in list.subscriptions { if sub.id == id { return (sub.event_title ?? sub.event).clone() } }
+    "this automation"
+}
+priv fn Activity.child_name(a: Activity, id: str) -> str {
+    let .Some(list) = a.children.data() else { return "" }
+    for child in list.items { if child.agent_id == id { return child.title.clone() } }
+    ""
+}
+
+fn Activity.confirm(a: Activity, action: client.inspections.Action, mut cmds: ui.Cmds<Msg>) {
+    let words = a.question(action)
+    let alert = ui.Alert.new<Msg>(words.title, words.text)
+    alert.button(words.button, .Destructive, .Work(.Accept(action.clone())))
+    alert.cancel("Cancel")
+    cmds.alert(move alert)
+}
+/// After an answer: what a machine refused shows again, and a dialog says why.
+fn Activity.report_refusal(mut a: Activity, mut cmds: ui.Cmds<Msg>) {
+    let .Rejected(action, reason) = a.operation else { return }
+    let words = a.question(action)
+    let alert = ui.Alert.new<Msg>(words.failed, reason)
+    alert.button("Try Again", .Normal, .Work(.Accept(action.clone())))
+    alert.cancel("Cancel")
+    cmds.alert(move alert)
+    a.operation = .Idle
+}
+
+/// The lists that were never read, in words. Without rows they have no card that could say so.
+fn Activity.unread_lists(a: Activity) -> str {
+    let names: Vec<str> = []
+    if a.mirrors is .Failed(_, _) { names.push("mirrors") }
+    if a.subscriptions is .Failed(_, _) { names.push("automations") }
+    if a.local is .Failed(_, _) || a.remote is .Failed(_, _) { names.push("tasks") }
+    if a.children is .Failed(_, _) { names.push("child agents") }
+    if names.is_empty() { return "" }
+    let last = names.pop() ?? return ""
+    if names.is_empty() { return "Couldn’t load $last." }
+    "Couldn’t load ${std.text.join(names, ", ")} and $last."
+}
