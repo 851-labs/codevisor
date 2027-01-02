@@ -76,7 +76,7 @@ fn State.append_workspace(
 priv fn State.add_icon(
     s: State, w: client.workspaces.Workspace, t: client.workspaces.Tab, mut symbol: kit.Symbol
 ) {
-    if t.content is .Plugin { plugin, .. } {
+    if t.content.plugin() is .Some(plugin) {
         for i in s.plugin_icons {
             if i.machine == w.machine.text && i.plugin == plugin { symbol = client.icons.for_plugin(i.picture) }
         }

@@ -91,8 +91,19 @@ priv const APP: str = "plugin-app"
 priv const APP_VIEW: str = "app-view"
 /// Of which plugin it is, and the machine that keeps it, in the words of the app that opened the tab.
 @derive(Eq, std.Json) @std.Json(rename_all: "camelCase")
-pub struct AppView { pub view_id: str, pub server_id: str, pub machine_id: Option<str> = .None }
+pub struct AppView {
+    pub view_id: str, pub server_id: str, pub machine_id: Option<str> = .None
+    /// What people call the plugin, and what it showed.
+    pub server_name: str = "", pub tool_name: str = "", pub resource_uri: str = ""
+}
+pub fn AppView.tab(a: AppView) -> TabContent { .App { view: a.view_id.clone(), record: std.json.encode(a) } }
 pub fn app_view(record: str) -> Option<AppView> { (try std.json.decode<AppView>(record)).ok() }
+
+/// Of which plugin a tab shows something.
+pub fn TabContent.plugin(c: TabContent) -> Option<str> {
+    if c is .Plugin { plugin, .. } { return .Some(plugin.clone()) }
+    if c is .App { record, .. } { .Some(app_view(record)?.server_id) } else { .None }
+}
 
 /// Nothing for another tab, and for a record with something missing.
 pub fn app_of(

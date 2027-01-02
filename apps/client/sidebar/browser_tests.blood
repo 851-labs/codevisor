@@ -14,12 +14,16 @@ test "a page in an unopened workspace has only the icon that its own machine gav
                 id: client.workspaces.TabId { text: "plugin" }, title: "Board"
                 content: .Plugin { plugin: "board", pane: "main" }
             }
+            client.workspaces.Tab {
+                id: client.workspaces.TabId { text: "app" }, title: "Notes"
+                content: client.workspaces.AppView { view_id: "v", server_id: "notes" }.tab()
+            }
         ]
     }
     let s = State.new()
     s.show(client.workspaces.Snapshot { workspaces: [w.clone()] }, .NewChat, 1)
     assert s.take_icon_sources() == .Some(IconSources {
-        sites: [("one", "https://example.org/")], plugins: [("one", "board")]
+        sites: [("one", "https://example.org/")], plugins: [("one", "board"), ("one", "notes")]
     })
     let icon = ui.ImageId { raw: 42 }
     assert s.show_browser_icons([("one", "https://example.org/", icon)])
@@ -29,5 +33,5 @@ test "a page in an unopened workspace has only the icon that its own machine gav
     assert rows[1].symbol == .Image(icon) && rows[2].symbol == .Picture("file:/board.png")
     w.machine.text = "two"
     s.append_workspace(mut rows, w, kit.navigation.Item.new("two", "Workspace", .None))
-    assert rows[4].symbol != .Image(icon) && rows[5].symbol == client.icons.Icon.Plugins.symbol()
+    assert rows[5].symbol != .Image(icon) && rows[6].symbol == client.icons.Icon.Plugins.symbol()
 }

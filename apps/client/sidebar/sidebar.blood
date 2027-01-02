@@ -103,9 +103,7 @@ priv fn State.render(mut s: State, known: client.workspaces.Snapshot, selection:
             if tab.content is .Browser { address } && !address.is_empty() {
                 sources.sites.push((w.machine.text.clone(), address.clone()))
             }
-            if tab.content is .Plugin { plugin, .. } {
-                sources.plugins.push((w.machine.text.clone(), plugin.clone()))
-            }
+            if tab.content.plugin() is .Some(plugin) { sources.plugins.push((w.machine.text.clone(), plugin)) }
         }
     }
     s.icon_sources = .Some(move sources)

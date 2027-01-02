@@ -1,0 +1,36 @@
+/// What is on its way between the chats of a workspace and its panes.
+namespace client.chat_apps
+
+@derive(Eq, Show) pub enum Move {
+    /// Out of this chat into a pane beside it. The app may wait for the answer to a request of its own.
+    Open(client.workspaces.ChatId, client.chats.PluginApp, Option<str>)
+    /// To the pane that has the app.
+    Show(str)
+    /// Out of its pane back into the chat.
+    Back(str)
+}
+pub struct Moves {
+    priv wanted: Vec<Move> = []
+    /// Pages whose pane is gone. They go back to their chat.
+    priv homeward: Vec<client.plugin_page.State> = []
+    /// Those without a chat here, which still save what they have.
+    priv farewells: Vec<client.plugin_page.State> = []
+}
+pub fn Moves.new() -> Moves { Moves {} }
+pub fn Moves.want(mut s: Moves, move m: Move) { s.wanted.push(move m) }
+pub fn Moves.are_wanted(s: Moves) -> bool { !s.wanted.is_empty() }
+pub fn Moves.take_wanted(mut s: Moves) -> Vec<Move> { std.mem.take(mut s.wanted) }
+pub fn Moves.send_home(mut s: Moves, move page: client.plugin_page.State) {
+    if page.view().is_some() && page.runs() { s.homeward.push(move page) }
+}
+pub fn Moves.take_homeward(mut s: Moves) -> Vec<client.plugin_page.State> { std.mem.take(mut s.homeward) }
+pub fn Moves.bid_farewell(mut s: Moves, move page: client.plugin_page.State) {
+    page.end("The tab was closed.")
+    s.farewells.push(move page)
+}
+pub fn Moves.turn(
+    mut s: Moves, mut window: webview.Window, machine: client.workspaces.MachineId, replies: Vec<client.web.Reply>
+) needs { webview.Pages, client.web.Routes } {
+    for old in mut s.farewells { let _ = old.turn(mut window, false, machine, replies, .None) }
+    s.farewells.retain { old => !old.has_ended() }
+}

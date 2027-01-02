@@ -71,6 +71,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             return .None
         }
         .Drag(m) => { s.drag.on(move m, mut cmds); return .None }
+        .App(m) => out = s.move_app(move m, mut cmds)
         .Panes(.EndResize) => { s.device.changed(); return s.on_panes(.EndResize, mut cmds) }
         .Panes(m) if m is .Resize { .. } | .StartResize { .. } | .Sized { .. } =>
             return s.on_panes(m, mut cmds)
@@ -350,6 +351,10 @@ pub fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>) -> Ve
 }
 
 fn State.remember(mut s: State, move content: client.contents.State) {
+    if content is .Plugin(_) {
+        if move content is .Plugin(page) { s.app_moves.send_home(move page) }
+        return
+    }
     if content.file() is .None { return }
     content.close_file()
     s.closed.push(move content)
