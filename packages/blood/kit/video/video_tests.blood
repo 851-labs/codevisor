@@ -251,3 +251,43 @@ test "reverse stepping waits for the decoder to finish locating the previous fra
     act(mut player, .Frame(.Next))
     assert player.target() is .Some((2, .Frame(.Next)))
 }
+/// What a window would ask of the player after each word of the Mac and the person.
+priv fn told(player: Player) -> str {
+    let busy = if player.is_busy() { "busy" } else { "still" }
+    let sought = if player.requested_seek() is .Some((n, seconds)) { " seek $n to ${seconds.to_u64()}" } else { "" }
+    "${player.phase_of(PATH)} $busy ${player.elapsed_label()}$sought"
+}
+test "A place that was asked for is looked for until its frame is there, or for some rounds" {
+    let player = Player {}
+    let says: Vec<str> = []
+    act(mut player, toggle())
+    act(mut player, .Seek(0.5))
+    says.push(told(player))
+    let at = PlayerStatus { is_ready: true, duration: 20.0 }
+    let _ = player.receive_status(at)
+    says.push(told(player))
+    act(mut player, toggle())
+    let _ = player.receive_status(PlayerStatus { is_seeking: true, ..at })
+    player.receive_frame()
+    says.push(told(player))
+    for _ in 0..3 { let _ = player.receive_status(PlayerStatus { seconds: 10.0, ..at }) }
+    says.push(told(player))
+    player.receive_frame()
+    says.push(told(player))
+    act(mut player, .Skip(5.0))
+    let rounds: u64 = 0
+    while player.is_busy() && rounds < 1000 {
+        let _ = player.receive_status(PlayerStatus { seconds: 15.0, ..at })
+        rounds += 1
+    }
+    says.push("${told(player)} after $rounds")
+    act(mut player, .Scrub(1.0))
+    act(mut player, .EndScrub)
+    player.fail()
+    says.push(told(player))
+    assert says == [
+        "Phase.Loading busy 0:00", "Phase.Playing busy 0:10 seek 1 to 10", "Phase.Paused busy 0:10 seek 1 to 10"
+        "Phase.Paused busy 0:10 seek 1 to 10", "Phase.Paused still 0:10 seek 1 to 10"
+        "Phase.Paused still 0:15 seek 2 to 15 after 40", "Phase.Failed still 0:20 seek 3 to 20"
+    ]
+}
