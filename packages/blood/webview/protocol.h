@@ -92,6 +92,8 @@ enum {
     // For all pages, in slot 0, since that one can be gone: a uint32_t, the number of the question, then the title, and with
     // it a file that has the pages as a PDF.
     SAY_PRINTED,
+    // `GuestGrips`
+    SAY_GRIPS,
 };
 // `window` only on Windows. Pixels for each point, and how often in a second the screen shows something new, only on Linux.
 typedef struct { uint64_t window; int32_t width, height; float scale, each_second; } Place;

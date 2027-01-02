@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { MOST_OPEN = 32, MOST_IN_FOLDER = 50000, MOST_IN_HINT = 600, SMALL_MENU_BELOW = 6 };
+enum { MOST_OPEN = 32, MOST_IN_FOLDER = 50000, MOST_IN_HINT = 600, SMALL_MENU_BELOW = GUEST_GRIP_SIZE + 8 };
 
 // What the page says about the place under the pointer, or nothing. The client waits a moment and shows it there.
 static void hint(Page *page, const char *text) {
@@ -226,6 +226,7 @@ static int CEF_CALLBACK small_menu_opens(cef_context_menu_handler_t *self, cef_b
         }
         put(&t, "]}");
         set_json(&news_of(page)->menu, t.text);
+        grips_changed(page);
     } else RELEASE(callback);
     RELEASE(frame);
     RELEASE(browser);
@@ -267,6 +268,11 @@ bool menu_takes_keyboard(const Page *page) {
     while (a && !(a->page == page && is_menu(a))) a = a->next;
     return a && !a->has_keyboard && (a->has_keyboard = true);
 }
+bool has_menu(const Page *page) {
+    const Asked *a = asked;
+    while (a && !(a->page == page && is_menu(a))) a = a->next;
+    return a;
+}
 // The client doesn't say that its menu is gone, and it is once somebody does something in the page.
 void drop_menus(const Page *page) {
     for (Asked **at = &asked; *at;) {
@@ -274,6 +280,7 @@ void drop_menus(const Page *page) {
         if (one->page != page || !is_menu(one)) { at = &one->next; continue; }
         *at = one->next;
         let_go(one);
+        grips_changed(page);
     }
 }
 
@@ -305,6 +312,7 @@ void choose(Page *page, const void *bytes, size_t size) {
     }
     if (a->small_menu) {
         edit(page, command);
+        grips_changed(page);
         touch_page(page);
     }
     let_go(a);

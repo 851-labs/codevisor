@@ -67,9 +67,11 @@ void touch(Page *page, const GuestFinger *is) {
     if (is->act >= COUNT_OF(types)) return;
     const Corner corner = corner_of(page);
     const float scale = (float)scale_of(page);
+    // A grip is smaller than a finger.
+    const float reach = has_grips(page) ? GUEST_GRIP_REACH : 0;
     const cef_touch_event_t event = {
         .id = (int)(is->id & INT32_MAX), .x = is->x - (float)corner.x / scale, .y = is->y - (float)corner.y / scale, .type = types[is->act], .modifiers = flags_of(is->held),
-        .pointer_type = CEF_POINTER_TYPE_TOUCH,
+        .pointer_type = CEF_POINTER_TYPE_TOUCH, .radius_x = reach, .radius_y = reach,
     };
     if (is->act == GUEST_FINGER_DOWN) {
         hide_hint(page);

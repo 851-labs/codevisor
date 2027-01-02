@@ -20,5 +20,7 @@ int remember(const Page *page, Asked what);
 Asked *take(int id);
 // The one for paper, or nothing. A page has only one of these at a time.
 Asked *take_print(const Page *page);
+// Whether the client has a menu open that the page asked for, as far as anybody knows here.
+bool has_menu(const Page *page);
 // Cancels what is still open in it.
 void let_go(Asked *a);

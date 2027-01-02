@@ -23,6 +23,15 @@ typedef enum { GUEST_LEFT, GUEST_MIDDLE, GUEST_RIGHT, GUEST_BACK, GUEST_FORWARD 
 // `x` and `y` from the corner of its place, and how far it scrolls, all in points of the desktop. `clicks` counts those
 // that came soon after each other, and a wheel isn't `precise`.
 typedef struct { uint32_t act, button, clicks, held, precise; float x, y, across, down; } GuestPointer;
+// What a finger takes to move one end of what it selected, or the caret. Chromium, or whoever else draws the guest, moves it
+// and hears the finger, and the window draws it. `x` and `y` are the corner of its square, as for the pointer, and the
+// `strength` says from 0 to 1 how much it shows.
+typedef enum { GUEST_GRIP_START, GUEST_GRIP_CARET, GUEST_GRIP_END } GuestGripSide;
+typedef struct { uint32_t side; float x, y, strength; } GuestGrip;
+// How far from it a finger still takes it.
+enum { MOST_GUEST_GRIPS = 2, GUEST_GRIP_SIZE = 22, GUEST_GRIP_REACH = 10 };
+// `has_menu`: the app shows a menu for what is selected. A finger takes the grips also while that is open, and closes it.
+typedef struct { uint32_t count, has_menu; GuestGrip grips[MOST_GUEST_GRIPS]; } GuestGrips;
 // A finger on a screen that feels them. Each has a number of its own while it is there.
 typedef enum { GUEST_FINGER_DOWN, GUEST_FINGER_MOVES, GUEST_FINGER_UP, GUEST_FINGER_LOST } GuestFingerAct;
 typedef struct { uint32_t act, id, held; float x, y; } GuestFinger;
@@ -110,6 +119,7 @@ typedef enum {
 } GuestCursor;
 void guest_points_as(uint32_t slot, GuestCursor cursor);
 void guest_writes_at(uint32_t slot, const GuestCaret *caret);
+void guest_grips(uint32_t slot, const GuestGrips *grips);
 void guest_copies(uint32_t slot, const GuestCopy *copy);
 // Somebody selected this in it, for the middle button to paste elsewhere.
 void guest_selects(uint32_t slot, const char *text, size_t size);

@@ -68,6 +68,15 @@ void paste_selected(const Page *page, const void *bytes, size_t size);
 void release_middle(const Page *page, const cef_mouse_event_t *at);
 void drop_selected(const Page *page);
 
+// ---- grips.c
+
+// The client hears soon of all that a page has.
+void grips_changed(const Page *page);
+bool has_grips(const Page *page);
+void drop_grips(const Page *page);
+void CEF_CALLBACK grip_measured(cef_render_handler_t *self, cef_browser_t *browser, cef_horizontal_alignment_t side, cef_size_t *size);
+void CEF_CALLBACK grip_changed(cef_render_handler_t *self, cef_browser_t *browser, const cef_touch_handle_state_t *now);
+
 // ---- drags.c
 
 void drag(Page *page, const void *bytes, size_t size);

@@ -302,6 +302,7 @@ static void take_message(Head about, const uint8_t *bytes) {
     Slot *s = about.kind == SAY_GONE ? find(about.slot) : find_or_add(about.slot);
     GuestKey key;
     GuestCaret caret;
+    GuestGrips grips;
     int32_t cursor;
     uint32_t way;
     Sheet sheet;
@@ -318,6 +319,7 @@ static void take_message(Head about, const uint8_t *bytes) {
     case SAY_LENDS: lends(s, bytes, about.size); break;
     case SAY_PRINTS: if (s->is_taken) prints(s, bytes, about.size); else keep_print(s, bytes, about.size); break;
     case SAY_SELECTED: guest_selects(s->slot, (const char *)bytes, about.size); break;
+    case SAY_GRIPS: if (about.size == sizeof grips) guest_grips(s->slot, memcpy(&grips, bytes, sizeof grips)); break;
     case SAY_CARET: if (about.size == sizeof caret) guest_writes_at(s->slot, memcpy(&caret, bytes, sizeof caret)); break;
     default: break;
     }

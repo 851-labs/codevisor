@@ -221,6 +221,7 @@ cef_render_handler_t rendering = {
     .base = BASE(cef_render_handler_t), .get_view_rect = view_rect, .get_screen_point = screen_point, .get_screen_info = screen_info, .on_popup_show = popup_shown,
     .on_popup_size = popup_sized, .on_paint = painted, .on_ime_composition_range_changed = composition_moved, .on_virtual_keyboard_requested = writing_changed,
     .start_dragging = drag_begins, .update_drag_cursor = drag_answered, .on_text_selection_changed = selection_changed,
+    .get_touch_handle_size = grip_measured, .on_touch_handle_state_changed = grip_changed,
 };
 
 // ---- What the shared part asks
@@ -278,6 +279,7 @@ void forget_place(Page *page) {
     drop_asks(page);
     drop_drags(page);
     drop_selected(page);
+    drop_grips(page);
     drop_tools(page);
     if (!s) return;
     drop_sheet(s);

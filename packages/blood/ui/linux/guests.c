@@ -2,6 +2,7 @@
 // and the keys that go to them instead of the app.
 #include "board.h"
 #include "drag.h"
+#include "grips.h"
 #include "printing.h"
 #include "../ui_clips.h"
 #include <math.h>
@@ -29,6 +30,7 @@ struct Guest {
     struct { uint32_t width, height; int32_t x, y; } drawn; // In pixels.
     uint32_t cursor;
     GuestCaret caret;
+    GuestGrips grips;
 };
 static Guest *guests;
 
@@ -287,9 +289,18 @@ bool guests_scroll(Window *w, bool precise, float dx, float dy) {
 // ---- Fingers
 
 bool guests_have_fingers(const Window *w) { return w->guests && w->guests->touched; }
+// One whose menu is open, where the app has the pointer then, but not the grips.
+static Guest *gripped_at(const Window *w, float x, float y) {
+    Guest *g = guests;
+    while (g && !(g->host == w->handle && g->stage == GUEST_THERE && g->lies != LIES_NOWHERE && g->grips.has_menu && is_in(g->at + 4, x, y) &&
+                  grips_feel(&g->grips, window_zoom(w), x - g->at[0], y - g->at[1]))) g = g->next;
+    return g;
+}
 bool guests_take_fingers(Window *w, float x, float y) {
     if (!w->guests) return false;
-    w->guests->touched = frame_at(w, x, y).part == PART_APP ? guest_at(w, x, y) : NULL;
+    const bool is_app = frame_at(w, x, y).part == PART_APP;
+    w->guests->touched = is_app ? guest_at(w, x, y) : NULL;
+    if (is_app && !w->guests->touched && (w->guests->touched = gripped_at(w, x, y))) tell_pressed(w, x, y);
     return w->guests->touched;
 }
 void guests_lose_fingers(Window *w) { if (w->guests) w->guests->touched = NULL; }
@@ -433,10 +444,13 @@ static blood_f32x4 rect_of(const Window *w, const Guest *g, float x, float y) {
     const float k = pixels(w);
     return (blood_f32x4){ (roundf(x * k) + (float)g->drawn.x) / k, (roundf(y * k) + (float)g->drawn.y) / k, (float)g->drawn.width / k, (float)g->drawn.height / k };
 }
+static uint32_t add_clip(const Guest *g, UiScene *scene, ClipRect *clips) {
+    clips[scene->clip_count] = (ClipRect){ .rect = { g->at[4], g->at[5], g->at[6], g->at[7] }, .radii = { g->at[8], g->at[9], g->at[10], g->at[11] } };
+    return scene->clip_count++;
+}
 // One that the app has no image of yet lies over what it drew.
 static void add_guest(const Window *w, const Guest *g, UiScene *scene, ImageInst *images, ClipRect *clips) {
-    const uint32_t clip = scene->clip_count;
-    clips[scene->clip_count++] = (ClipRect){ .rect = { g->at[4], g->at[5], g->at[6], g->at[7] }, .radii = { g->at[8], g->at[9], g->at[10], g->at[11] } };
+    const uint32_t clip = add_clip(g, scene, clips);
     const _Float16 one = (_Float16)1.0f;
     images[scene->image_count++] = (ImageInst){
         .rect = rect_of(w, g, g->at[0], g->at[1]), .uv = { 0.0f, 0.0f, 1.0f, 1.0f }, .tint = { one, one, one, one }, .image = UI_IMAGE_EXTERNAL | g->image,
@@ -447,7 +461,7 @@ void guests_draw(Window *w, UiScene *scene) {
     static Room image_room, clip_room;
     uint32_t count = 0u;
     for (Guest *g = guests; g; g = g->next) count += g->host == w->handle && g->stage == GUEST_THERE;
-    if (!count || !reserve(&image_room, (scene->image_count + count) * sizeof(ImageInst)) || !reserve(&clip_room, (scene->clip_count + count) * sizeof(ClipRect))) return;
+    if (!count || !reserve(&image_room, (scene->image_count + count) * sizeof(ImageInst)) || !reserve(&clip_room, (scene->clip_count + count * 2u) * sizeof(ClipRect))) return;
     ImageInst *images = image_room.at;
     ClipRect *clips = clip_room.at;
     if (scene->image_count) memcpy(images, scene->images, scene->image_count * sizeof *images);
@@ -458,13 +472,17 @@ void guests_draw(Window *w, UiScene *scene) {
         if (g->host != w->handle || g->stage != GUEST_THERE) continue;
         tell_size(w, g);
         if (g->is_fresh || !g->is_drawn) upload(w, g);
-        bool is_placed = false;
+        const ImageInst *placed = NULL;
         for (uint32_t i = 0; i < scene->image_count; i++) {
             if (images[i].image != (UI_IMAGE_EXTERNAL | g->image)) continue;
             images[i].rect = rect_of(w, g, images[i].rect[0], images[i].rect[1]);
-            is_placed = true;
+            placed = &images[i];
         }
-        if (!is_placed && g->is_drawn && g->lies == LIES_OPEN) add_guest(w, g, scene, images, clips);
+        if (!placed && g->is_drawn && g->lies == LIES_OPEN) {
+            add_guest(w, g, scene, images, clips);
+            placed = &images[scene->image_count - 1u];
+        }
+        if (placed && g->grips.count) grips_draw(&g->grips, scene, g->at[0], g->at[1], window_zoom(w), placed->flags, add_clip(g, scene, clips));
     }
 }
 
@@ -623,6 +641,12 @@ void guest_writes_at(uint32_t slot, const GuestCaret *caret) {
     const bool other = g->caret.writing != caret->writing;
     g->caret = *caret;
     if (w && keyed(w) == g) tell_caret(w, other ? CARET_ANEW : CARET_MOVED);
+}
+void guest_grips(uint32_t slot, const GuestGrips *grips) {
+    Guest *g = guest_in(slot);
+    if (!g || grips->count > MOST_GUEST_GRIPS) return;
+    g->grips = *grips;
+    g->is_fresh = true;
 }
 void guest_copies(uint32_t slot, const GuestCopy *copy) {
     const Guest *g = guest_in(slot);
