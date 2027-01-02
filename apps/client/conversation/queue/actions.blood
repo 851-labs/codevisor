@@ -135,7 +135,10 @@ priv fn State.move_queued(mut s: State, id: str, other: str) {
         if i < rows.len() && rows[i] == j { ids.push(visible[i].clone()); i += 1 }
         else { ids.push(w.prompt.id.clone()) }
     }
-    s.asks.push(.ChangeQueue(.Order(move ids)))
+    // It counts from now on, or the message would set out for its old place until the machine's words come.
+    let change = client.chats.QueueChange.Order(move ids)
+    client.chats.change_queue(mut s.known.waiting, change)
+    s.asks.push(.ChangeQueue(move change))
 }
 
 test "dragging across two queue positions keeps the intervening order and ignores departed targets" {

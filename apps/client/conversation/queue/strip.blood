@@ -2,7 +2,7 @@ namespace client.conversation
 
 /// Around the rows, how tall one is, and from the card to what is under it.
 priv const INSET: f32 = 6.0
-priv const ROW_HEIGHT: f32 = 32.0
+const ROW_HEIGHT: f32 = 32.0
 priv const UNDER: f32 = 8.0
 priv const CARD_RADIUS: f32 = 22.0
 /// A longer list scrolls. The last row that fits shows by half, which says that there is more.
@@ -27,12 +27,22 @@ fn State.draw_queue(
                 clip_radius: p.clamped_radius(CARD_RADIUS) - INSET, hides_scrollers: !scrolls
             }
             kit.scroll.area(mut v, "rows", p, ui.Box { w: .Fixed(room), h: .Fill }, look) { mut v =>
+                let list = v.scope_id()
+                let held = s.hold_queued(rows, list, mut v)
                 v.stack("all", ui.Box { w: .Fixed(wide), h: .Fixed(ROW_HEIGHT * rows.len().to_f32()) }) { mut v =>
-                    for i in 0..rows.len() {
-                        let prompt = s.known.waiting[rows[i]].prompt
-                        let at = ui.Rect.new(0.0, i.to_f32() * ROW_HEIGHT, wide, ROW_HEIGHT)
-                        kit.place(mut v, prompt.id, at) { mut v =>
-                            s.draw_queued(prompt, i, rows.len(), wide, p, mut v)
+                    // The one under the pointer is over the others.
+                    for is_held in [false, true] {
+                        for i in 0..rows.len() {
+                            if is_held != (held is .Some(h) && h.from == i) { continue }
+                            let prompt = s.known.waiting[rows[i]].prompt
+                            let shown = if held is .Some(h) { h.shown(i) } else { i }
+                            let hand: Option<f32> = if is_held && held is .Some(h) { .Some(h.y) } else { .None }
+                            let rest = shown.to_f32() * ROW_HEIGHT
+                            let y = v.spring_held("top ${prompt.id}", rest, hand, p.motion().token())
+                            let place = QueuePlace { shown, count: rows.len(), is_held, w: wide }
+                            kit.place(mut v, prompt.id, ui.Rect.new(0.0, y, wide, ROW_HEIGHT)) { mut v =>
+                                s.draw_queued(prompt, place, p, mut v)
+                            }
                         }
                     }
                 }
@@ -58,20 +68,22 @@ priv const WORDS: f32 = 28.0
 priv const ROW_END: f32 = 3.0
 priv const SIDE: f32 = 26.0
 priv fn State.draw_queued(
-    s: State, prompt: client.chats.Prompt, i: u64, count: u64, w: f32, p: kit.Palette, mut v: ui.View<Msg>
+    s: State, prompt: client.chats.Prompt, place: QueuePlace, p: kit.Palette, mut v: ui.View<Msg>
 ) {
+    let QueuePlace { shown, count, is_held, w } = place
     let id = prompt.id
     let row = v.scope_id().child("message")
     let is_edited = s.composer.queued_id() == .Some(id.clone())
     let is_over = v.hover_within(row)
-    let drops = s.queue_drag.hover_rect(mut v, row) is .Some(_)
     // The first and the last follow the corners of the card.
     let (own, nested) = (p.clamped_radius(8.5), p.clamped_radius(CARD_RADIUS) - INSET)
-    let (top, bottom) = (if i == 0 { nested } else { own }, if i + 1 == count { nested } else { own })
-    let fill = if drops { p.accent.scale_alpha(0.18) } else if is_edited { p.ink(0.14) }
+    let (top, bottom) = (if shown == 0 { nested } else { own }, if shown + 1 == count { nested } else { own })
+    let fill = if is_held { kit.elevated_fill(p, p.content_background) } else if is_edited { p.ink(0.14) }
         else if is_over { p.secondary.scale_alpha(0.12) } else { p.ink(0.0) }
     let ground = ui.Style {
         bg: .Some(fill), radii: .Some(ui.CornerRadii.new(top, top, bottom, bottom)), focus_for: row.child("edit")
+        shadow_blur: if is_held { 12.0 } else { 0.0 }, shadow_dy: if is_held { 4.0 } else { 0.0 }
+        shadow_alpha: if is_held { p.shadow(kit.LIFTED_SHADOW_ALPHA) } else { 0.0 }
     }
     let label = queued_label(prompt, s.surroundings().senders)
     let name = if is_notice(prompt) { "Queued message $label" } else { "Edit queued message $label" }
@@ -111,7 +123,6 @@ priv fn State.draw_queued(
         }
         button("Remove", .Trash, is_over, .Delete(id.clone()), p, mut v)
     }
-    if drops { s.queue_drag.on_drop(mut v, .Queue(.Drop(id.clone()))) }
 }
 /// How many files it has, in a capsule.
 priv fn draw_badge(count: u64, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {

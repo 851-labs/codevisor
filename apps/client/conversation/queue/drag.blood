@@ -1,0 +1,30 @@
+/// A queued message under the pointer. It goes up and down with it over the others, which make room, and the list
+/// scrolls while it is held near an end. Where it shows is where it goes, also with the pointer beside the list.
+namespace client.conversation
+
+/// The message of row `from` is `y` below the top of the list, and would go to row `to`.
+@derive(Copy, Eq, Show) struct HeldRow { from: u64, to: u64, y: f32 }
+/// Where row `i` shows meanwhile.
+@budget(max_heap_allocs: 0)
+fn HeldRow.shown(h: HeldRow, i: u64) -> u64 {
+    if i == h.from { return h.to }
+    if i > h.from && i <= h.to { i - 1 } else if i < h.from && i >= h.to { i + 1 } else { i }
+}
+/// How a row of the queue is drawn.
+@derive(Copy) struct QueuePlace { shown: u64, count: u64, is_held: bool, w: f32 }
+
+/// Goes along with the pointer over the scroll view `list`. None while no message is held, and outside of the window,
+/// where letting go changes nothing.
+fn State.hold_queued(s: State, rows: Vec<u64>, list: ui.Id, mut v: ui.View<Msg>) -> Option<HeldRow> {
+    let hand = s.queue_drag.item()?
+    let from = rows.find_index({ row => s.known.waiting[row].prompt.id == hand.id })?
+    if !ui.Rect.new(0.0, 0.0, v.width(), v.height()).contains(hand.x, hand.y) { return .None }
+    let all = list.child("all")
+    let top = v.place_of(all)?.rect.y
+    let y = std.num.clamp(hand.rect().y - top, 0.0, ROW_HEIGHT * (rows.len() - 1).to_f32())
+    let slots = [kit.reorder.ItemSpan { start: i.to_f32() * ROW_HEIGHT, len: ROW_HEIGHT } for i in 0..rows.len()]
+    let to = kit.reorder.drop_index(slots, .Some(from), y, y + ROW_HEIGHT)
+    s.queue_drag.on_drop(mut v, .Queue(.Drop(s.known.waiting[rows[to]].prompt.id.clone())))
+    s.queue_drag.auto_scroll(mut v, list, all, .Vertical) { move m => .Queue(.Drag(move m)) }
+    .Some(HeldRow { from, to, y })
+}

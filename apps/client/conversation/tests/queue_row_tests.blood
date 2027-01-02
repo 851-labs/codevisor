@@ -20,7 +20,8 @@ test "a queued message moves with Option and an arrow, and is taken up with Spac
         assert d.page.state.asks[0] is .ChangeQueue(.Order(ids)) && ids == ["second", "first", "third"]
         d.page.state.asks.clear()
         d.key(.Down, ui.Mods { opt: true })
-        assert d.page.state.asks[0] is .ChangeQueue(.Order(ids)) && ids == ["first", "third", "second"]
+        d.key(.Down, ui.Mods { opt: true })
+        assert d.page.state.asks[1] is .ChangeQueue(.Order(ids)) && ids == ["first", "third", "second"]
         d.page.state.asks.clear()
         d.send_msg(.Composer(.File(.Connect(client.workspaces.MachineId { text: "laptop" }))))
         d.press_with_keyboard("Edit queued message second")
@@ -61,5 +62,77 @@ test "a row of the queue ends before a scroll bar that always shows, and has all
         say(mut d, .Whole(queue_of(["a", "b", "c", "d", "e", "f", "g", "h", "i"])))
         d.advance_ms(500)
         assert d.rect_of("Remove").right() == card.right() - 6.0 - 3.0 - ui.engine.BAR_ZONE
+    }
+}
+
+const LETTERS: [str; 12] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]
+/// A busy chat with these messages in the queue, and the middle of the words of the first one.
+priv fn with_queue(words: [str]) -> (kit.testing.TestWindow<Page, Msg>, f32, f32) needs { client.chats.Chats } {
+    let d = open_chat("chart-token-spend-per-model-chat")
+    say(mut d, .Whole(queue_of(words)))
+    d.advance_ms(500)
+    let r = d.rect_of("Edit queued message ${words[0]}")
+    (move d, r.x + 60.0, r.y + r.h / 2.0)
+}
+priv fn top_of(d: kit.testing.TestWindow<Page, Msg>, word: str) -> f32 { d.rect_of("Edit queued message $word").y }
+
+test "a held message follows the pointer, the others make room, and it goes where it shows" {
+    provide { client.samples.Chats } {
+        let (d, x, y) = with_queue(["first", "second", "third"])
+        let tops = [top_of(d, word) for word in ["first", "second", "third"]]
+        d.send_input(.Down { x, y })
+        d.send_input(.Move { x, y: y + 10.0 })
+        d.advance_ms(1500)
+        // Not past the middle of the next one yet.
+        assert top_of(d, "first") == tops[0] + 10.0 && top_of(d, "second") == tops[1]
+        d.send_input(.Move { x, y: y + 40.0 })
+        d.advance_ms(1500)
+        assert top_of(d, "first") == tops[0] + 40.0 && top_of(d, "second") == tops[0] && top_of(d, "third") == tops[2]
+        // Beside the list it stays at its end.
+        d.send_input(.Move { x: 5.0, y: y + 150.0 })
+        d.advance_ms(1500)
+        assert top_of(d, "first") == tops[2] && top_of(d, "third") == tops[1]
+        d.send_input(.Up { x: 5.0, y: y + 150.0 })
+        d.draw_frames(2)
+        assert d.page.state.asks.len() == 1
+        assert d.page.state.asks[0] is .ChangeQueue(.Order(ids)) && ids == ["second", "third", "first"]
+        // It is there already, and doesn't set out for its old place before the machine has answered.
+        assert top_of(d, "first") == tops[2] && top_of(d, "third") == tops[1]
+    }
+}
+
+test "Escape and letting go outside of the window put a held message back" {
+    for ends_with_escape in [true, false] {
+        provide { client.samples.Chats } {
+            let (d, x, y) = with_queue(["first", "second", "third"])
+            let top = top_of(d, "first")
+            d.send_input(.Down { x, y })
+            d.send_input(.Move { x, y: y + 50.0 })
+            d.advance_ms(500)
+            if ends_with_escape {
+                d.key(.Escape)
+                d.send_input(.Up { x, y: y + 50.0 })
+            } else {
+                d.send_input(.Move { x: -40.0, y: y + 50.0 })
+                d.send_input(.Up { x: -40.0, y: y + 50.0 })
+            }
+            d.advance_ms(1000)
+            assert d.page.state.asks.is_empty() && top_of(d, "first") == top
+        }
+    }
+}
+
+test "a long queue scrolls while a message is held at its edge" {
+    provide { client.samples.Chats } {
+        let (d, x, y) = with_queue(LETTERS[0..12])
+        let edge = y + 208.0
+        d.send_input(.Down { x, y })
+        d.send_input(.Move { x, y: edge })
+        d.advance_ms(3000)
+        // The pointer rests, and the last one has come into sight over the one that is held.
+        assert top_of(d, "l") < top_of(d, "a") && top_of(d, "a") <= edge
+        d.send_input(.Up { x, y: edge })
+        d.draw_frames(2)
+        assert d.page.state.asks[0] is .ChangeQueue(.Order(ids)) && ids[ids.len() - 1] == "a"
     }
 }
