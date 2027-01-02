@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite"
 import { setTimeout as sleep } from "node:timers/promises"
 
 import { named } from "./changing.mjs"
-import { tablesLeftOut } from "./left-out.mjs"
+import { firstTable, tablesLeftOut } from "./left-out.mjs"
 
 const ERASES_WITHIN_MS = 30_000
 
@@ -35,6 +35,7 @@ export const differingRows = (one, other, twins) => {
     .all()
     .map(({ name }) => name)
     .filter((name) => tablesLeftOut[name] === undefined)
+    .toSorted((a, b) => Number(b === firstTable) - Number(a === firstTable))
   const found = tables.flatMap((table) => {
     const only = (here, there, { names }) =>
       db

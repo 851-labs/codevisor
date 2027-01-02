@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises"
 
 import { ask } from "./asking.mjs"
+import { isGitsProgress } from "./left-out.mjs"
 import { address } from "./servers.mjs"
 
 const QUIET_MS = 900
@@ -64,7 +65,9 @@ const read = async (stream, keep) => {
 }
 
 const byKind = (events) => {
-  const said = events.map(({ kind, subjectId, payload }) => ({ kind, subjectId, payload }))
+  const said = events
+    .filter((event) => !isGitsProgress(event))
+    .map(({ kind, subjectId, payload }) => ({ kind, subjectId, payload }))
   return Object.groupBy(said, ({ kind, payload }) =>
     payload?.namespace === undefined ? kind : `${kind} in ${payload.namespace}`
   )

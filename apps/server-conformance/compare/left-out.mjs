@@ -8,6 +8,8 @@ const COUNTED =
   "counts every notice, and an unchanged queue may be told once more when a turn just starts"
 const TOLD_TWICE =
   "an agent's state is told once more when its version is found a moment after the start"
+const IN_BACKGROUND = "comes whenever a check in the background ends"
+const HOW_LONG = "how long it took"
 const TEXT = "both refuse the body with the same status, in their own words"
 
 const named = (reason, names) => Object.fromEntries(names.map((name) => [name, reason]))
@@ -72,6 +74,8 @@ const afterChanges = {
     ".turn_end_revision"
   ]),
   ...named(TOLD_TWICE, [".timestamp.counter", ".ts_counter"]),
+  ".events.harness.lifecycle.updated": IN_BACKGROUND,
+  ".durationMs": HOW_LONG,
   ".change.at": MOMENT,
   ".like.at": MOMENT,
   ".freeBytes": "what the disk has left at that moment",
@@ -93,6 +97,9 @@ const inMistakes = {
 }
 
 const tableRows = {
+  setup_state: {
+    ".text_length": "counts git's own progress too, which comes only when it is slow"
+  },
   auth_tokens: { ".token_hash": "a secret that the server makes up" }
 }
 
@@ -114,9 +121,16 @@ export const tablesLeftOut = {
   events: "compared change by change, as apps hear them",
   harness_update_state: "what was looked up at the start, and when",
   session_events: "compared chat by chat, without the numbers",
+  setup_text_chunks: "the lines of a setup, compared as apps hear them",
   instance_meta: "the secrets and the moments of this folder",
   sync_watermarks: "how much was tidied up so far, which goes on all the time"
 }
+
+export const firstTable = "chat_items"
+
+const GITS_PROGRESS = /^Updating files: +\d+%/
+
+export const isGitsProgress = ({ payload }) => GITS_PROGRESS.test(payload?.line ?? "")
 
 export const rulesFor = (twins) => ({
   reading: (route) => rules(twins, inRoute[route]),
