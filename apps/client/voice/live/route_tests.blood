@@ -39,19 +39,19 @@ fn Computer.run(mut c: Computer, how: Use, end: u64) -> str {
 
 test "another headset takes over within the same call, also twice in a row" {
     let c = Computer { devices: [(0, .Speaker), (2000, .Headset), (2100, .Speaker)] }
-    assert c.run(.Call, 10_000) == "2 Route.Ready, 20 Route.Switching, 23 Route.Ready"
+    assert c.run(.Call, 10_000) == "2 Route.Ready, 20 Route.Switching, 24 Route.Ready"
 }
 
 test "a call waits for a device that was pulled out, and goes on with the next one" {
     let c = Computer { devices: [(0, .Headset), (2000, .Nothing), (7500, .Speaker)] }
-    assert c.run(.Call, 20_000) == "2 Route.Ready, 20 Route.Switching, 20 Route.Gone, 82 Route.Ready"
+    assert c.run(.Call, 20_000) == "2 Route.Ready, 20 Route.Switching, 22 Route.Gone, 84 Route.Ready"
 }
 
 test "without a device for a minute the call ends, and a preview ends at once" {
     let c = Computer { devices: [(0, .Headset), (2000, .Nothing)] }
-    assert c.run(.Call, 90_000) == "2 Route.Ready, 20 Route.Switching, 20 Route.Gone, 620 ends: Failure.NoDevice"
+    assert c.run(.Call, 90_000) == "2 Route.Ready, 20 Route.Switching, 22 Route.Gone, 622 ends: Failure.NoDevice"
     let c = Computer { devices: [(0, .Headset), (2000, .Nothing)] }
-    assert c.run(.Preview, 90_000) == "2 Route.Ready, 20 Route.Switching, 20 ends: Failure.NoDevice"
+    assert c.run(.Preview, 90_000) == "2 Route.Ready, 20 Route.Switching, 22 ends: Failure.NoDevice"
 }
 
 test "a call that begins without a device says so, and a microphone that is refused later ends it" {
@@ -62,7 +62,7 @@ test "a call that begins without a device says so, and a microphone that is refu
 }
 
 test "an echo canceller that never opens counts as gone and is tried again" {
-    let route: Route = .Switching { since: 0 }
+    let route: Route = .Switching { attempt: .Opening { since: 0 } }
     assert route.step(.Opening, .Call, 5_000) == .Stay && route.step(.Opening, .Call, 5_001) == .Close
     assert route.step(.Unavailable, .Call, 5_500) == .Stay && route.step(.Unavailable, .Call, 6_001) == .Reopen
     assert route.step(.Opening, .Call, 6_100) == .Stay && route.step(.Ready, .Call, 6_300) == .Stay

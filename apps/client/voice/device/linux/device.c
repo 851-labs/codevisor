@@ -34,6 +34,8 @@ typedef void (*Told)(void *, const Server *, void *);
  F(void *,context_get_server_info,(void *,Told,void *)) \
  F(int, context_errno,(void *))
 
+enum { KEEP_LATENCY = 0, ADJUST_LATENCY = 0x2000 };
+
 typedef struct {
     void *lib, *loop, *context, *input, *output;
     enum { OPENING, ASKING, LOADING, STREAMS, REROUTE, FAILED, DENIED, CLOSING, CLOSED } state;
@@ -83,14 +85,15 @@ static void changed(void *context, int event, uint32_t index, void *p) {
 
 static void streams(Device *d) {
     const Sample mono = {3, 48000, 1};
-    const Buffer attr = { 9600, 3840, 1920, 960, 960 };
+    const Buffer played = { 9600, 3840, 1920, 960, UINT32_MAX };
+    const Buffer recorded = { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, 960 };
     d->state = FAILED;
     d->output = d->stream_new(d->context, "Voice", &mono, NULL);
     if (!d->output || d->stream_connect_playback(d->output, d->mode ? d->speaker : NULL,
-        &attr, 0x2000, NULL, NULL) < 0) return;
+        &played, KEEP_LATENCY, NULL, NULL) < 0) return;
     if (d->mode) {
         d->input = d->stream_new(d->context, "Voice", &mono, NULL);
-        if (!d->input || d->stream_connect_record(d->input, d->mic, &attr, 0x2000) < 0) return;
+        if (!d->input || d->stream_connect_record(d->input, d->mic, &recorded, ADJUST_LATENCY) < 0) return;
     }
     if (d->mode) {
         d->context_set_subscribe_callback(d->context, changed, d);
