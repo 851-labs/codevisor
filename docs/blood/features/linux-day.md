@@ -8,13 +8,14 @@ The trials ran on Ubuntu 24.04 in a container with an NVIDIA GPU and without a s
 
 - [x] The window opens on Wayland and X11 with the same glass, materials and letters as on a Mac. `apps/client/docs/REFERENCE.md` lists what is different on purpose.
 - [x] GNOME: start from the app menu, a second start that brings the window forward, dark mode, tiling, full screen, 150 % scaling and the file dialog.
-- [x] KDE Plasma 5.27 on Wayland: window frame, shadow, dark mode, maximize, tiling, 125 % and 150 %, KDE's file dialog, Korean with Fcitx5, and a notification with our name and icon whose click comes back.
+- [x] KDE Plasma 5.27 and 6 on Wayland: window frame, shadow, dark mode, maximize, tiling, 125 % and 150 %, KDE's file dialog, Korean with Fcitx5, and a notification with our name and icon whose click brings the window back.
 - [x] Typing with dead keys, and Korean and Chinese with ibus and Fcitx5. Return confirms marked text and doesn't send the message.
 - [x] Background mode: the app goes on without a window, with an icon and its menu in the tray of KDE, and of GNOME with the extension that Ubuntu brings. Without a tray another start brings the window. It takes 7 MB then and never wakes up.
 - [x] Open at login, on every desktop that starts programs then. Switched off in the desktop's settings, it is off in ours too.
 - [x] Shortcuts with Alt, and on a French keyboard. Alt and a letter type nothing.
 - [x] A terminal: Alt with letters and signs in bash, such as Alt+F and Alt+., Control on a French keyboard, and Korean, also on a server without a language.
 - [x] Hebrew and Arabic, alone and in one line with English: names, buttons, fields, the caret and the selection.
+- [x] Pictures, links and words from Chrome and Firefox, dragged or copied into a message, and words from a field into a page. Files to and from file managers.
 - [x] Emoji in color, from a font of pictures as in Ubuntu and from one of shapes as in Fedora.
 - [x] A window that was on a larger screen before, and a first one, fit a small screen with their top in sight.
 - [x] Window buttons on the left or the right, as GNOME's setting says.
@@ -25,7 +26,6 @@ The trials ran on Ubuntu 24.04 in a container with an NVIDIA GPU and without a s
 
 What people see every day comes first.
 
-- [ ] (S) KDE Plasma 6. Only 5.27 was tried.
 - [ ] (M) A real screen with 120 Hz, and one with 240. A frame takes about 2 ms with an NVIDIA card and 20 to 35 without one, but nobody has seen it on such a screen.
 - [ ] (M) Messages in Hebrew and Arabic: their bold words, code and links stand from the left to the right, and so does a wrapped line that starts with an English word. `ui/text/rich.blood` puts a line together without a direction, so it is the same on a Mac.
 - [ ] (S) Scroll with a real touchpad on X11. It is smooth and glides there, and a finger should move the page as far as on Wayland, but no machine here has one.
@@ -33,7 +33,6 @@ What people see every day comes first.
 - [ ] (S) Compare text and glass with the Mac at 200 %. So far that was done at 100 % only. The size of emoji above 13 pt is an assumption.
 - [ ] (S) Measure the start and the memory again once glass is compiled ahead. Before: 315 ms to the window and 392 to the first picture with a GPU, 359 and 385 without, and 74 and 131 MB of its own.
 - [ ] (S) A window without any keyboard attached looks inactive, because only the keyboard's focus tells the client that it is active.
-- [ ] (S) Drag files to and from a browser. Dragging was tried with file managers.
 - [ ] (S) Save a speed baseline for a Linux machine, so that `./b speed` can tell when something gets slower.
 - [ ] (M) Packages from our own feed for apt and dnf, or from the distributions. Until then a person downloads the first one.
 - [ ] (S) Remove the newer versions in `~/.codevisor/versions` when the package goes. A package can't touch home folders, so they stay and take about 400 MB each.

@@ -34,7 +34,7 @@ static struct {
 
 const TypeList *x11_dragged_types(void) { return &visit.types; }
 
-// Chromium and file-roller have a file that is nowhere yet, and write it to the address that we put on their window.
+// Some apps have a file that is nowhere yet, and write it to the address that we put on their window, as file-roller does.
 static uint8_t *save_directly(size_t *len) {
     char folder[] = "/tmp/dropped-XXXXXX", path[sizeof folder + 8], uri[sizeof path + 8];
     if (!mkdtemp(folder)) return NULL;
@@ -56,7 +56,9 @@ static uint8_t *save_directly(size_t *len) {
 }
 uint8_t *x11_dragged(const char *type, size_t *len) {
     const char *named = strstr(type, ";name=");
-    return named ? save_directly(len) : x11_ask(ATOM(XdndSelection), x11_atom(type), visit.time, len);
+    uint8_t *saved = named ? save_directly(len) : NULL;
+    // Chromium never writes the file itself. It says "F" then, and has the bytes ready as this type.
+    return saved ? saved : x11_ask(ATOM(XdndSelection), x11_atom(named ? "application/octet-stream" : type), visit.time, len);
 }
 // The name of such a file as one of its types, as Chromium says it on Wayland.
 static void name_direct(void) {

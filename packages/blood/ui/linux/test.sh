@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds raster_test.c, text_test.c, desktop_test.c, ibus_test.c and a11y_test.c with the host and runs each on a bus of its own: `sh packages/blood/ui/linux/test.sh`.
+# Builds raster_test.c, text_test.c, desktop_test.c, ibus_test.c, a11y_test.c and x11_test.c with the host and runs each,
+# the last one on a screen of Xvfb: `sh packages/blood/ui/linux/test.sh`.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../../.." && pwd)
@@ -17,11 +18,22 @@ libraries=$(sed -n '/linux: Link/,/^        }/p' "$here/../package.blood" | grep
 flags="-std=c23 -O1 -g -Wall -Wextra -Werror ${CFLAGS:-} -I$here/.. -I$wgpu/include"
 # shellcheck disable=SC2086
 (cd "$folder" && "$clang" $flags -c $files)
-for test in raster text desktop ibus a11y; do
+for test in raster text desktop ibus a11y x11; do
     # shellcheck disable=SC2086
     "$clang" $flags "$here/${test}_test.c" "$folder"/*.o -o "$folder/$test" "-L$wgpu/lib" $libraries
+done
+for test in raster text desktop ibus a11y; do
     HOME=$folder UI_GPU=${UI_GPU:-software} dbus-run-session -- "$folder/$test"
 done
+# On a screen without a monitor, and without a bus.
+Xvfb -displayfd 3 -ac -screen 0 800x600x24 3>"$folder/screen" 2>/dev/null &
+screen=$!
+trap 'kill $screen 2>/dev/null; rm -rf "$folder"' EXIT
+while [ ! -s "$folder/screen" ]; do
+    if ! kill -0 $screen 2>/dev/null; then echo "x11: Xvfb didn't start. It is in the package xvfb." >&2; exit 2; fi
+    sleep 0.1
+done
+HOME=$folder UI_GPU=${UI_GPU:-software} WAYLAND_DISPLAY='' DISPLAY=:$(cat "$folder/screen") DBUS_SESSION_BUS_ADDRESS="unix:path=$folder/none" "$folder/x11"
 # A font of colored shapes, as Fedora has it. The one in test_fonts is the smiling face of its Noto Color Emoji.
 cat > "$folder/fonts.conf" <<END
 <fontconfig><dir>$here/test_fonts</dir><cachedir>$folder/cache</cachedir></fontconfig>
