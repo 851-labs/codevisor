@@ -100,6 +100,17 @@ pub fn Item.id(i: Item) -> view str { match i { .Prompt(p) => p.id, .Turn(t) => 
 @derive(Eq, Show) pub struct ContextUsage { pub used: i64, pub size: i64 }
 /// What an agent may do. `before_plan` is where it goes back to when it has planned.
 @derive(Eq, Show) pub struct Mode { pub now: str, pub before_plan: Option<str> = .None }
+/// What the agent itself can be told to use here. It says so again when that is different.
+@derive(Eq, Show) pub struct AgentSkills {
+    /// Stands before the name of a skill, such as `/` or `$`.
+    pub prefix: str
+    pub commands: Vec<str> = []
+    pub all: Vec<AgentSkill> = []
+}
+@derive(Eq, Show) pub struct AgentSkill {
+    pub name: str, pub invocation: str, pub source: Option<api.SessionSkillSource> = .None
+    pub description: Option<str> = .None
+}
 /// Whether the agent goes on by itself after a usage limit has stopped it.
 @derive(Copy, Eq, Show) pub enum Resume {
     Never
@@ -114,6 +125,7 @@ pub fn Item.id(i: Item) -> view str { match i { .Prompt(p) => p.id, .Turn(t) => 
 // Independent: the history cursor, token counts, goal and current request change separately on the session socket.
 @derive(Eq, Show) pub struct Chat {
     pub context: Option<ContextUsage> = .None
+    pub skills: Option<AgentSkills> = .None
     pub todo: Vec<Task> = []
     pub gate: Option<Gate> = .None
     pub request: Option<Request> = .None

@@ -35,7 +35,7 @@ fn State.draw_commands(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
             if rows.is_empty() {
                 let text = match s.skills {
                     .Loaded(_) => "No matches"
-                    .Unknown | .Fetching(_) => "Loading skills…"
+                    .Unknown | .Fetching(_, _) | .Outdated(_) => "Loading skills…"
                     .Failed(why) => why.clone()
                 }
                 kit.place_text(mut v, "notice", text, ui.Rect.new(16.0, 10.0, r.w - 32.0, 18.0), p.font(.Body), p.secondary)

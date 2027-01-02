@@ -46,13 +46,36 @@ struct Suggestion { title: str, detail: str, action: Action, source: Option<api.
 enum Suggestions { Closed, Dismissed(Token), Open(Token, Vec<Suggestion>, u64) }
 enum Skills {
     Unknown
-    Fetching(core.RequestId)
+    /// Those from before show until the answer is there.
+    Fetching(core.RequestId, Vec<api.ComposerSkill>)
     Loaded(Vec<api.ComposerSkill>)
+    /// The list opened again, and somebody may have added one since.
+    Outdated(Vec<api.ComposerSkill>)
     Failed(str)
+}
+fn Skills.known(s: Skills) -> Vec<api.ComposerSkill> {
+    match s { .Fetching(_, all) | .Loaded(all) | .Outdated(all) => all.clone(), .Unknown | .Failed(_) => [] }
+}
+fn Skills.is_wanted(s: Skills) -> bool { s is .Unknown | .Outdated(_) }
+/// The agent says what it has in this chat.
+pub fn State.observe_skills(mut s: State, now: client.chats.AgentSkills) {
+    s.announced = .Some(api.SessionSkills {
+        invocation_prefix: now.prefix.clone(), commands: .Some(now.commands.clone())
+        skills: [api.SessionSkill {
+            name: x.name.clone(), invocation: x.invocation.clone(), source: x.source.clone()
+            description: x.description.clone()
+        } for x in now.all]
+    })
+    s.find_suggestions()
+}
+fn State.own_skills(s: State, h: client.models.Harness) -> Option<api.SessionSkills> {
+    if s.announced is .Some(_) { s.announced.clone() } else { h.skills.clone() }
 }
 pub enum SuggestionMsg { Up, Down, Accept, Select(u64, str), Dismiss, Anchor(ui.Id), List(ui.Id) }
 
-fn Token.matches(t: Token, skills: Skills, h: client.models.Harness) -> Vec<Suggestion> {
+fn Token.matches(
+    t: Token, skills: Skills, h: client.models.Harness, own: Option<api.SessionSkills>
+) -> Vec<Suggestion> {
     let found: Vec<Suggestion> = []
     if t.trigger is .Slash {
         for option in h.options {
@@ -80,7 +103,7 @@ fn Token.matches(t: Token, skills: Skills, h: client.models.Harness) -> Vec<Sugg
     let prefixes: Vec<Suggestion> = []
     let rest: Vec<Suggestion> = []
     let prefix = if t.trigger is .Dollar { "$" } else { "/" }
-    if h.skills is .Some(native) {
+    if own is .Some(native) {
         prefix = native.invocation_prefix.clone()
         for skill in native.skills {
             let name = std.text.lower(skill.name)
@@ -88,13 +111,11 @@ fn Token.matches(t: Token, skills: Skills, h: client.models.Harness) -> Vec<Sugg
             t.add_skill(name, skill.invocation, skill.description, skill.source, mut found, mut prefixes, mut rest)
         }
     }
-    if skills is .Loaded(all) {
-        for skill in all {
-            let name = std.text.lower(skill.name)
-            if names.contains(name) { continue }
-            t.add_skill(name, "$prefix${skill.name}", skill.description, .Some(.Codevisor),
-                mut found, mut prefixes, mut rest)
-        }
+    for skill in skills.known() {
+        let name = std.text.lower(skill.name)
+        if names.contains(name) { continue }
+        t.add_skill(name, "$prefix${skill.name}", skill.description, .Some(.Codevisor),
+            mut found, mut prefixes, mut rest)
     }
     found.append_move(move prefixes)
     found.append_move(move rest)

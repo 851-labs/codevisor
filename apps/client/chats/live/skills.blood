@@ -1,0 +1,19 @@
+/// The skills that an agent announces for its chat. Some find one only after the chat began.
+namespace client.chats.live
+
+fn agent_skills(s: api.SessionSkills) -> client.chats.AgentSkills {
+    client.chats.AgentSkills {
+        prefix: s.invocation_prefix.clone(), commands: s.commands.clone() ?? []
+        all: [client.chats.AgentSkill {
+            name: x.name.clone(), invocation: x.invocation.clone(), source: x.source.clone()
+            description: x.description.clone()
+        } for x in s.skills]
+    }
+}
+fn Record.hear_skills(mut r: Record, payload: api.Json, mut changes: Vec<client.chats.Change>) {
+    let said = payload.read<api.SessionSkills>() ?? return
+    let next = agent_skills(said)
+    if r.skills == .Some(next.clone()) { return }
+    r.skills = .Some(next.clone())
+    changes.push(.Skills(next))
+}

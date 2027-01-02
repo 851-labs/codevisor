@@ -6,14 +6,18 @@ fn State.find_suggestions(mut s: State) {
     if !s.editor.focused || s.composing() || !(s.purpose is .Message) { s.suggestions = .Closed; return }
     let .Some(t) = token(s.editor) else { s.suggestions = .Closed; return }
     if s.suggestions is .Dismissed(old) && old == t { return }
+    if s.suggestions is .Closed {
+        if s.skills is .Loaded(all) { s.skills = .Outdated(all.clone()) }
+        else if s.skills is .Failed(_) { s.skills = .Unknown }
+    }
     let matches = match s.picker {
-        .Ready(h) | .Refused(h, _) => t.matches(s.skills, h)
+        .Ready(h) | .Refused(h, _) => t.matches(s.skills, h, s.own_skills(h))
         .Draft(d) => {
             let .Ready { all, selected } = d.catalog else {
                 s.suggestions = .Closed
                 return
             }
-            t.matches(s.skills, all[selected])
+            t.matches(s.skills, all[selected], all[selected].skills)
         }
         .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Failed(_) | .Pending(_, _) | .Saving(_, _, _) => {
             s.suggestions = .Closed
@@ -28,13 +32,13 @@ fn State.find_suggestions(mut s: State) {
     }
     for row in matches { if row.action is .Persistent(_, _, _, _) { rows.push(row.clone()) } }
     if s.picker is .Ready(h) && !(s.session is .New) && t.trigger is .Slash && "compact".starts_with(t.query)
-        && h.skills is .Some(native) && native.commands is .Some(commands) && commands.contains("compact") {
+        && s.own_skills(h) is .Some(native) && native.commands is .Some(commands) && commands.contains("compact") {
         rows.push(Suggestion {
             title: "/compact", detail: "Summarize the chat to free up context", action: .Compact
         })
     }
     if s.location == .IdleMain && s.session is .Existing && s.fork is .Idle && t.trigger is .Slash
-        && "fork".starts_with(t.query) && s.picker is .Ready(h) && h.skills is .Some(native)
+        && "fork".starts_with(t.query) && s.picker is .Ready(h) && s.own_skills(h) is .Some(native)
         && native.commands is .Some(commands) && commands.contains("fork") {
         rows.push(Suggestion {
             title: "/fork", detail: "Continue this chat in a new chat", action: .Fork

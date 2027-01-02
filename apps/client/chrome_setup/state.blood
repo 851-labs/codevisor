@@ -51,7 +51,7 @@ pub fn State.receive(mut s: State, mut e: client.chats.ChatEvent) {
             .Earlier { items, has_earlier } => .Earlier { items: move items, has_earlier }
             .Waiting(waiting) => .Waiting(move waiting)
             .Todo(tasks) => .Todo(move tasks)
-            .Context(value) => .Context(move value)
+            .Context(value) => .Context(move value), .Skills(value) => .Skills(move value)
             .Goal(goal) => .Goal(move goal)
             .Mode(mode) => .Mode(move mode)
             .Gate(gate) => .Gate(move gate)
