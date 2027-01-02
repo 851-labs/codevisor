@@ -104,7 +104,7 @@ priv fn Sample.opened(id: u64, host: Host) -> Sample {
 }
 priv fn respond(mut q: Vec<client.desktops.Event>, request: client.desktops.Request) {
     match request {
-        .Open(_) | .Close => {}
+        .Open(_) | .CallMe(_) | .Close => {}
         .Control => q.push(.Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
         .Release => q.push(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
         .Share(copy, _) => q.push(.Clipboard(copy.text.clone()))
@@ -116,7 +116,7 @@ priv fn respond(mut q: Vec<client.desktops.Event>, request: client.desktops.Requ
 
 pub layer Desktops: client.desktops.Desktops needs { SampleHosts } {
     let open_ones: std.sync.Mutex<Vec<Sample>> = std.sync.Mutex.new([])
-    fn open(id: u64, machine: client.workspaces.MachineId) {
+    fn open(id: u64, machine: client.workspaces.MachineId, _who: str) {
         open_ones.with { mut all =>
             all.retain { one => one.id != id }
             all.push(Sample.opened(id, SampleHosts.host()))
@@ -194,7 +194,7 @@ pub layer MacViewer: client.mac_viewer.MacViewer needs { SampleHosts } {
                     .Resize(_, _) | .OriginalSize => if SampleHosts.host() == .FixedSize {
                         one.events.push(.Sizing(.Refused(.Some("This Mac can't create a virtual display."))))
                     }
-                    .Open(_) | .Close | .Pointer(_, _, _) | .Key(_, _) | .System(_)
+                    .Open(_) | .CallMe(_) | .Close | .Pointer(_, _, _) | .Key(_, _) | .System(_)
                         | .SendClipboard | .ReceiveCopies(_) | .Mac(_, _) => {}
                 }
             }

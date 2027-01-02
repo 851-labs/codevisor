@@ -2,6 +2,7 @@
 namespace client.desktops.live
 
 priv const TEXT: u8 = 0x81
+priv const X: u8 = 120
 priv const BINARY: u8 = 0x82
 
 priv layer OneDesktop(url: str): client.calls.Addresses {
@@ -32,7 +33,8 @@ priv fn hear(socket: std.os.Fd) -> Option<(u8, Vec<u8>)> needs { std.sys.Net } {
     for i in 0..data.len() { data[i] = data[i] ^ mask[i % 4] }
     .Some((header[0], data))
 }
-/// Every word of the app brings a new picture. Who asks has control at once, and a key comes back as the clipboard.
+/// Every word of the app brings a new picture. Who asks and says its name has control at once. A key comes back as the
+/// clipboard, and with an x somebody else takes control.
 priv fn desktop(listener: std.os.Fd) -> Option<()> needs { std.sys.Net } {
     let .Ok(socket) = move try std.sys.Net.accept(listener) else { return .None }
     defer std.sys.Net.close_quiet(move socket)
@@ -48,12 +50,16 @@ priv fn desktop(listener: std.os.Fd) -> Option<()> needs { std.sys.Net } {
         shade = if shade == 200 { 0 } else { shade + 1 }
         say(socket, BINARY, [0, 0, 0, 1, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0, 0, shade, 0, 0, 0, shade, 0, 0, 0])?
         let (kind, data) = hear(socket)?
-        if kind == TEXT { say(socket, TEXT, std.bytes.of_str(r#"{"type":"granted"}"#))? }
-        if data[0] == 4 { say(socket, BINARY, [3, 0, 0, 0, 0, 0, 0, 1, data[7]])? }
+        if kind == TEXT && std.text.from_utf8_lossy(data.view_of()).contains(r#""name":"My Mac""#) {
+            say(socket, TEXT, std.bytes.of_str(r#"{"type":"granted"}"#))?
+        }
+        if data[0] == 4 && data[7] == X {
+            say(socket, TEXT, std.bytes.of_str(r#"{"type":"revoked","by":"Test Mac"}"#))?
+        } else if data[0] == 4 { say(socket, BINARY, [3, 0, 0, 0, 0, 0, 0, 1, data[7]])? }
     }
 }
 
-@tag("live") test "a key reaches a desktop whose picture never stands still" {
+@tag("live") test "a key reaches a desktop whose picture never stands still, and the picture stays when somebody takes control" {
     provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent } {
         let listener = http_client.testing.listen()?
         defer std.sys.Net.close_quiet(move listener)
@@ -64,17 +70,25 @@ priv fn desktop(listener: std.os.Fd) -> Option<()> needs { std.sys.Net } {
                 let there = fork { desktop(listener) }
                 let here = fork { run(sessions.starts()) }
                 sessions.start(1, .Open(client.workspaces.MachineId { text: "box" }), .Close)
-                let (pictures, clip) = (0u64, "")
+                sessions.send(1, .CallMe("My Mac"), { _ => false })
+                let (pictures, clip, told) = (0u64, "", "")
+                let after = 0u64
                 let until = now() + 10000
-                while clip.is_empty() && now() < until {
+                while after == 0 && now() < until {
                     for event in sessions.take_events_if(1, .Connection(.Off), { _ => true }) {
                         match event {
                             .Picture { .. } => {
                                 pictures += 1
+                                if !told.is_empty() { after += 1 }
                                 if pictures == 3 { sessions.send(1, .Control, { _ => false }) }
                             }
                             .Connection(c) if c.accepts_input() => sessions.send(1, .Key(97, true), { _ => false })
-                            .Clipboard(text) => clip = text.clone()
+                            .Clipboard(text) => {
+                                clip = text.clone()
+                                sessions.send(1, .Key(X.to_u32(), true), { _ => false })
+                            }
+                            .Notice(text) => told = text.clone()
+                            .Connection(.Failed(_) | .Reconnecting { .. }) => break
                             _ => {}
                         }
                     }
@@ -83,7 +97,7 @@ priv fn desktop(listener: std.os.Fd) -> Option<()> needs { std.sys.Net } {
                 sessions.end(1, .Close)
                 std.tasks.Task.cancel(move here)
                 std.tasks.Task.cancel(move there)
-                assert pictures >= 3 && clip == "a"
+                assert pictures >= 3 && clip == "a" && told == "Test Mac took control." && after > 0
             }
         }
         sessions.close()

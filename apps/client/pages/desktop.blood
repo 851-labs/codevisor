@@ -31,14 +31,14 @@ pub fn State.open_desktop(mut s: State, move target: client.desktop.Transport) {
         s.selected = i
         let _ = s.tabs[i].panes.tree.focus_on(pane)
         if !(s.tabs[i].leaves[j].content is .Desktop(.Viewing(_))) {
-            s.tabs[i].leaves[j].content = .Desktop(.Requested(move target, .ByHand))
+            s.tabs[i].leaves[j].content = .Desktop(.Requested(move target))
         }
         s.refresh_strip()
         return
     }
     s.open_tab()
     let tab = Tab.new(s.tabs[s.selected].id, "Desktop", .Desktop { display: .None })
-    tab.leaves[0].content = .Desktop(.Requested(move target, .ByHand))
+    tab.leaves[0].content = .Desktop(.Requested(move target))
     s.tabs[s.selected] = move tab
     s.refresh_strip()
 }

@@ -3,7 +3,8 @@ namespace client.desktops
 /// `id` is the caller's own number for a connection.
 pub service Desktops {
     /// Starts it anew when it is there already.
-    fn open(id: u64, machine: client.workspaces.MachineId)
+    /// `who` is what the other viewers read when this one takes control.
+    fn open(id: u64, machine: client.workspaces.MachineId, who: str)
     fn send(id: u64, move request: Request)
     /// Nothing comes from it after this.
     fn end(id: u64)
@@ -29,7 +30,8 @@ pub enum Request {
     Share(Copy, Purpose)
     /// With the modifiers that are held: Shift 1, Control 2, Option 4, Command 8, Caps Lock 16, fn 32.
     Mac(MacAction, u8)
-    SendClipboard, ReadClipboard, ReceiveCopies(bool), Open(client.workspaces.MachineId), Close, Control, Release
+    SendClipboard, ReadClipboard, ReceiveCopies(bool), Open(client.workspaces.MachineId), CallMe(str), Close
+    Control, Release
     System(SystemKey)
     Pointer(u8, u16, u16), Key(u32, bool), Resize(u16, u16), OriginalSize
 }

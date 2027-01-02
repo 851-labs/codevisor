@@ -238,13 +238,14 @@ test "the saved mode asks for control at the first picture, and again when the c
     assert hidden.any({ r => r is .Release }) && s.hidden_batch().requests.is_empty()
     let back = s.batch().requests
     assert back.len() == 1 && back[0] is .Control
-    // After a minute out of sight it is another connection, and that one only looks.
+    // After a minute out of sight it is another connection, and it is the same there.
     send(mut s, .Connection(granted.clone()))
     let _ = s.batch()
     let _ = s.hidden_batch()
-    send(mut s, .Reopened)
+    send(mut s, .Connection(.Connecting { stage: .ReachingHost, since_ms: 0 }))
     send(mut s, .Connection(view.clone()))
-    assert s.batch().requests.is_empty()
+    let anew = s.batch().requests
+    assert anew.len() == 1 && anew[0] is .Control
     // Another viewer took it, which is not for this one to undo.
     send(mut s, .Connection(granted))
     let _ = s.batch()

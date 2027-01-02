@@ -14,7 +14,7 @@ test "a Mac says that the clipboard has gone over only when somebody asked for i
 
 test "what happens in one connection stays there" {
     provide { Hosts, Desktops } {
-        for id in [1u64, 2u64] { client.desktops.Desktops.open(id, client.workspaces.MachineId { text: "$id" }) }
+        for id in [1u64, 2u64] { client.desktops.Desktops.open(id, client.workspaces.MachineId { text: "$id" }, "Test") }
         client.desktops.Desktops.send(2, .Control)
         let second = client.desktops.Desktops.take_events(2)
         assert second.len() == 3 && second[2] is .Connection(.Live { control: .Granted, .. })

@@ -297,7 +297,7 @@ pub fn State.ask(
             return .Some(.Desktop(.Offer(desktop, start)))
         }
     }
-    if shows && s is .Desktop(.Requested(_, _)) { return .Some(.Desktop(.Start(space.machine.clone()))) }
+    if shows && s is .Desktop(.Requested(_)) { return .Some(.Desktop(.Start(space.machine.clone()))) }
     if s is .Chat(part) {
         if shows { part.shown() }
         if part.ask_find(.Some(space.machine.clone())) is .Some(m) { return .Some(.Chat(move m)) }

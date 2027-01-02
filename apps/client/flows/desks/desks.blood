@@ -27,7 +27,8 @@ struct Pointer { shape: rfb.Bitmap, x: u16, y: u16 }
 priv fn LiveDesk.forget_picture(mut d: LiveDesk) needs { screen_media.decode.Native } {
     if std.mem.replace(mut d.picture, .None) is .Image { image, .. } { screen_media.decode.Native.release(image) }
 }
-fn LiveDesk.obey(mut d: LiveDesk, move orders: Vec<desktop.Order>) needs {
+/// `who` is this computer, for the other viewers.
+fn LiveDesk.obey(mut d: LiveDesk, move orders: Vec<desktop.Order>, who: str) needs {
     desktops.Desktops, mac_viewer.MacViewer, screen_media.decode.Native
 } {
     let id = d.desk.id
@@ -35,7 +36,7 @@ fn LiveDesk.obey(mut d: LiveDesk, move orders: Vec<desktop.Order>) needs {
     for order in move orders {
         match move order {
             .Open(display) => if is_mac { mac_viewer.MacViewer.open(id, d.desk.machine, display) }
-                else { desktops.Desktops.open(id, d.desk.machine) }
+                else { desktops.Desktops.open(id, d.desk.machine, who) }
             .Send(request) => if is_mac { mac_viewer.MacViewer.send(id, move request) }
                 else { desktops.Desktops.send(id, move request) }
             .Choose(display) => mac_viewer.MacViewer.choose(id, display)
@@ -110,12 +111,13 @@ fn App.update_desks(mut a: App, id: window.WindowId, mut sh: ui.Window, mut w: u
     } {
     let views = a.window.desktops()
     if views.is_empty() && a.desks.all.is_empty() { return 0 }
+    let who = a.window.own_name()
     for d in mut a.desks.all {
         let orders: Vec<desktop.Order> = []
         for route in d.desk.routes() {
             if !views.any({ v => v.route == route }) { d.desk.leave(route, mut orders) }
         }
-        d.obey(move orders)
+        d.obey(move orders, who)
         d.desk.reach(a.window.reaches(d.desk.machine))
         d.listen()
     }
@@ -125,7 +127,7 @@ fn App.update_desks(mut a: App, id: window.WindowId, mut sh: ui.Window, mut w: u
         a.show_desk(i, id, views, mut sh, mut w)
         let orders: Vec<desktop.Order> = []
         let next = a.desks.all[i].desk.rest(worker.now_ms(), mut orders)
-        a.desks.all[i].obey(move orders)
+        a.desks.all[i].obey(move orders, who)
         if next > 0 && (wait == 0 || next < wait) { wait = next }
     }
     a.desks.all.retain { d => !d.desk.is_over() }

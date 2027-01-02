@@ -5,7 +5,7 @@ namespace client.desktops.live
     provide { std.sys.Host } {
         let port = std.sys.Env.var("SCRATCH_VNC_PORT") ?? return
         let address = api.Address { url: "http://127.0.0.1:$port" }
-        let v = Viewer.open(address)?
+        let v = Viewer.open(address, "Test")?
         defer Viewer.close(move v)
         while !(v.next(5000)? is .Picture) {}
         assert v.decoder.picture.width > 0
@@ -37,13 +37,14 @@ namespace client.desktops.live
         assert v.decoder.picture.width == width + 32
         v.input(rfb.resize(id, width, height))?
         while v.decoder.picture.width != width { assert !(v.next(5000)? is .ResizeRefused(_)) }
-        let other = Viewer.open(address)?
+        let other = Viewer.open(address, "Test")?
         defer Viewer.close(move other)
         while !(other.next(5000)? is .Picture) {}
         other.control()?
         while !(other.next(5000)? is .Control) {}
-        while (try v.next(5000)) is .Ok(_) {}
-        assert v.connection is .Failed(.TakenOver(_))
+        while !(v.next(5000)? is .Taken(_)) {}
+        // It goes on showing the picture.
+        assert v.connection is .Live { control: .ViewOnly, .. }
         assert (try v.input(rfb.key(98, true))) is .Err(.Refused)
     }
 }
@@ -51,7 +52,7 @@ namespace client.desktops.live
 @tag("live") test "A read-only scratch viewer receives pixels before becoming live" {
     provide { std.sys.Host } {
         let port = std.sys.Env.var("SCRATCH_VIEW_PORT") ?? return
-        let v = Viewer.open(api.Address { url: "http://127.0.0.1:$port" })?
+        let v = Viewer.open(api.Address { url: "http://127.0.0.1:$port" }, "Test")?
         defer Viewer.close(move v)
         while !(v.next(5000)? is .Picture) {
             assert v.connection is .Connecting { .. }

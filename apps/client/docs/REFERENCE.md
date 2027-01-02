@@ -97,7 +97,7 @@ On Windows and Linux, use the same Swift pictures to check layout, sizes and ord
 | Quit              | The question names websites where changes may be lost, also when it is switched off.                      | The Swift app closes such pages without a word.                    |
 | Screen sharing    | The details hang from their button. The keys of the other Mac are there.                                  | Swift's sample has no connection and hangs them from the picture.  |
 | Desktop split     | Its controls are in the pane, also while the other side has the keyboard.                                 | Swift has them in the toolbar, and only with the keyboard there.   |
-| Desktop           | It only looks until somebody presses Control, or had it there before.                                     | Swift asks for control by itself, unless it was given up there.    |
+| Desktop           | Who loses control of a Linux desktop to another person leaves it to them.                                 | Swift asks for it again at once, and two people fight over it.     |
 | Full Disk Access  | The small window goes once its piece is in the list.                                                      | On a small screen it would lie over the password question.         |
 | Place of a model  | “Checking sign-in…” while the machine finds out who is signed in, then the model or the sign-in.          | The Swift app says “Select a model” with nothing to select.        |
 | Slow agents       | “Codex is slow to answer” while it is asked again, and “doesn’t answer” with Retry only after that.       | The Swift app asks again too, but doesn’t say what takes so long.  |
