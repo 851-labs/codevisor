@@ -33,4 +33,4 @@ priv fn plist_value(app: str, key: str) -> Option<str> needs { server.processes.
     if value == "" { .None } else { .Some(value) }
 }
 
-priv fn said_by(program: str, args: Vec<str>) -> Option<str> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } { (server.processes.Launch { program: program.clone(), args: args.clone(), timeout_ns: APP_PATIENCE_NS }).answer() }
+priv fn said_by(program: str, args: Vec<str>) -> Option<str> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } { (server.processes.Launch { program: program.clone(), args: args.clone(), timeout_ns: .Some(APP_PATIENCE_NS) }).answer() }

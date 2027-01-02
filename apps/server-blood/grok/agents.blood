@@ -4,6 +4,7 @@ priv const TASK_TOOLS: [str; 3] = ["task", "Task", "spawn_subagent"]
 
 pub struct Agents { priv tasks: Vec<Task>, priv children: std.Map<str, Child> }
 
+// Independent: Grok fills in what it knows of a task, in any order, and can link an agent to a task that it never described.
 priv struct Task {
     session: str,
     call: str,

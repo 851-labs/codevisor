@@ -2,8 +2,12 @@ namespace server.panes
 
 pub linear struct Registry { priv table: std.sync.Shared<std.sync.Mutex<Table>> }
 
-priv linear struct Table { macs: Vec<Mac>, channels: Vec<Channel>, usual: std.Map<str, str>, lost: std.Map<str, str>, silent: std.Map<str, str> }
+priv linear struct Table { macs: Vec<Mac>, channels: Vec<Channel>, chats: std.Map<str, Standing> }
 
+/// Which Mac shows the pages of a chat, or what became of the one that did.
+enum Standing { On { mac: str }, Lost { name: str }, Silent { name: str } }
+
+// Independent: a check goes on in the background, and the Mac can answer something else or fall silent at any moment of it.
 priv linear struct Mac {
     id: str,
     name: str,
@@ -21,7 +25,7 @@ struct Known { id: str, name: str, active_ms: f64, is_quiet: bool }
 struct Silent { channel: str, mac: str, chat: str }
 
 pub fn Registry.new() -> Registry {
-    let table = Table { macs: std.Vec.new_linear<Mac>(), channels: std.Vec.new_linear<Channel>(), usual: std.Map.new<str, str>(), lost: std.Map.new<str, str>(), silent: std.Map.new<str, str>() }
+    let table = Table { macs: std.Vec.new_linear<Mac>(), channels: std.Vec.new_linear<Channel>(), chats: std.Map.new<str, Standing>() }
     Registry { table: std.sync.Shared.new_mutex(move table) }
 }
 
@@ -30,23 +34,17 @@ pub fn Registry.share(registry: Registry) -> Registry { Registry { table: regist
 pub fn Registry.release(move registry: Registry) {
     let Registry { table } = move registry
     std.sync.Shared.release_mutex_with(move table, { move last =>
-        let Table { macs, channels, usual, lost, silent } = move last
+        let Table { macs, channels, chats } = move last
         std.Vec.drain_with(move channels, { move channel => Channel.end(move channel) })
         std.Vec.drain_with(move macs, { move mac => Mac.end(move mac) })
     })
 }
 
-pub fn Registry.lost_mac(registry: Registry, chat: str) -> Option<str> { registry.look({ mut table => copied(table.lost, chat) }) }
+pub fn Registry.lost_mac(registry: Registry, chat: str) -> Option<str> { if registry.standing(chat) is .Some(.Lost { name }) { .Some(name) } else { .None } }
 
-pub fn Registry.silent_mac(registry: Registry, chat: str) -> Option<str> { registry.look({ mut table => copied(table.silent, chat) }) }
+pub fn Registry.silent_mac(registry: Registry, chat: str) -> Option<str> { if registry.standing(chat) is .Some(.Silent { name }) { .Some(name) } else { .None } }
 
-pub fn Registry.forget_chat(registry: Registry, chat: str) {
-    registry.look({ mut table =>
-        let _ = table.usual.remove(chat)
-        let _ = table.lost.remove(chat)
-        let _ = table.silent.remove(chat)
-    })
-}
+pub fn Registry.forget_chat(registry: Registry, chat: str) { registry.look({ mut table => let _ = table.chats.remove(chat) }) }
 
 pub fn Registry.let_go(registry: Registry, browser: server.tabs.Browser) {
     browser.close()
@@ -94,13 +92,15 @@ fn Registry.drop_channel(registry: Registry, channel: str) { registry.end_channe
 
 fn Registry.known(registry: Registry) -> Vec<Known> { registry.look({ mut table => [Known { id: mac.id.clone(), name: mac.name.clone(), active_ms: mac.active_ms, is_quiet: mac.is_quiet } for mac in table.macs] }) }
 
-fn Registry.usual_mac(registry: Registry, chat: str) -> Option<str> { registry.look({ mut table => copied(table.usual, chat) }) }
+fn Registry.usual_mac(registry: Registry, chat: str) -> Option<str> { if registry.standing(chat) is .Some(.On { mac }) { .Some(mac) } else { .None } }
+
+priv fn Registry.standing(registry: Registry, chat: str) -> Option<Standing> { registry.look({ mut table => table.chats.get_cloned(chat) }) }
 
 fn Registry.open_channel(registry: Registry, mac_id: str, chat: str, downloads: str) -> Option<(server.tabs.Browser, str)> needs { std.sys.Random } {
     let id = server.db.new_id()
     let reached = registry.line_to(mac_id)
     let .Some((line, serial)) = move reached else { return .None }
-    let browser = server.tabs.Browser.new(server.cdp.voice_in_channel(line, id), .Builtin, .None, downloads, false, false)
+    let browser = server.tabs.Browser.new(server.cdp.voice_in_channel(line, id), .Builtin, downloads, .Theirs)
     registry.add_channel(Channel { id: id.clone(), serial, browser: browser.share(), chat: .None })
     line.send_json(server.cdp.channel_header("open", id).with_text("sessionId", chat))
     server.http.Outbox.release(move line)
@@ -109,9 +109,7 @@ fn Registry.open_channel(registry: Registry, mac_id: str, chat: str, downloads: 
 
 fn Registry.settle_on(registry: Registry, probe: Probe, chat: str) {
     registry.look({ mut table =>
-        let _ = table.usual.insert(chat.clone(), probe.id.clone())
-        let _ = table.lost.remove(chat)
-        let _ = table.silent.remove(chat)
+        let _ = table.chats.insert(chat.clone(), .On { mac: probe.id.clone() })
         let at = table.channels.find_index({ known => probe.channel == .Some(known.id.clone()) }) ?? return ()
         table.channels[at].chat = .Some(chat.clone())
     })
@@ -147,11 +145,11 @@ fn Registry.silent_channels(registry: Registry, serial: str, patience_ns: u64) -
 
 fn Registry.lose_to_silence(registry: Registry, silent: Silent) {
     registry.look({ mut table =>
-        if table.macs.find_index({ mac => mac.id == silent.mac }) is .Some(at) {
-            table.macs[at].is_quiet = true
-            let _ = table.silent.insert(silent.chat.clone(), table.macs[at].name.clone())
-        }
-        if table.usual.lookup(silent.chat) == .Some(silent.mac.clone()) { let _ = table.usual.remove(silent.chat) }
+        let has_moved = table.chats.get_cloned(silent.chat) is .Some(.On { mac }) && mac != silent.mac
+        if !has_moved { let _ = table.chats.remove(silent.chat) }
+        let at = table.macs.find_index({ mac => mac.id == silent.mac }) ?? return ()
+        table.macs[at].is_quiet = true
+        if !has_moved { let _ = table.chats.insert(silent.chat.clone(), .Silent { name: table.macs[at].name.clone() }) }
     })
     registry.drop_channel(silent.channel)
 }
@@ -188,11 +186,8 @@ priv fn Registry.remove_where(registry: Registry, is_wanted: (Mac) -> bool) {
 }
 
 priv fn Table.note_lost(mut table: Table, mac_id: str, name: str) {
-    let chats = [chat.clone() for chat in table.usual.keys_view() if table.usual.lookup(chat) == .Some(mac_id.clone())]
-    for chat in chats {
-        let _ = table.usual.remove(chat)
-        let _ = table.lost.insert(chat.clone(), name.clone())
-    }
+    let chats = [chat.clone() for chat in table.chats.keys_view() if table.chats.get_cloned(chat) is .Some(.On { mac }) && mac == mac_id]
+    for chat in chats { let _ = table.chats.insert(chat.clone(), .Lost { name: name.clone() }) }
 }
 
 priv fn Registry.look<R: ?Discard>(registry: Registry, work: (mut Table) -> R) -> R { std.sync.Shared.with_mutex(registry.table, work) }
@@ -207,5 +202,3 @@ priv fn Channel.end(move channel: Channel) {
     browser.end()
     server.tabs.Browser.release(move browser)
 }
-
-priv fn copied(names: std.Map<str, str>, name: str) -> Option<str> { if names.lookup(name) is .Some(known) { .Some(known.clone()) } else { .None } }

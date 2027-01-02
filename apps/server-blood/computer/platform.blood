@@ -28,7 +28,7 @@ fn new_line(app: server.app.App) -> server.companion.Line needs { server.app.App
 
 priv fn has_helper(app: server.app.App) -> bool needs { server.app.AppHost } {
     if app.computer.finds_helper() { return true }
-    let probe = server.processes.Launch { program: PYTHON.clone(), args: ["-c", PROBE.clone()], timeout_ns: PROBE_NS }
+    let probe = server.processes.Launch { program: PYTHON.clone(), args: ["-c", PROBE.clone()], timeout_ns: .Some(PROBE_NS) }
     let answered = probe.answer()
     if answered is .None { return false }
     app.computer.note_helper()

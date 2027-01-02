@@ -45,7 +45,7 @@ priv fn Link.change<T: ?Discard>(link: Link, act: (mut State) -> T from { act })
 priv fn Link.deliver(link: Link, message: server.values.Value) needs { BridgeHost } {
     let request = link.request("POST", "$JSON, $EVENTS")
     request.headers.push(server.https.Header { name: "content-type", value: JSON })
-    request.body = message.to_json()
+    request.body = server.https.text_body(message.to_json())
     match try request.open() {
         .Ok(stream) => {
             link.pass_back(stream, message)
@@ -103,7 +103,7 @@ priv fn Link.request(link: Link, method: str, accept: str) -> server.https.Reque
     ]
     if session is .Some(id) { headers.push(server.https.Header { name: "mcp-session-id", value: id }) }
     if protocol is .Some(version) { headers.push(server.https.Header { name: "mcp-protocol-version", value: version }) }
-    server.https.Request { url: link.url.clone(), method: method.clone(), headers, timeout_ms: 0, is_local: link.url.starts_with(LOCAL_SCHEME) }
+    server.https.Request { url: link.url.clone(), method: method.clone(), headers, timeout_ms: 0, reach: server.https.plain_or_secure(link.url.starts_with(LOCAL_SCHEME)) }
 }
 
 priv fn Link.note_session(link: Link, stream: server.https.Stream) needs { server.https.Https } {

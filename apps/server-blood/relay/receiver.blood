@@ -90,9 +90,9 @@ priv fn Receiver.take_data(receiver: Receiver, key: str, peer: str, frame: Frame
         if frame.seq == 1 && channels.live[at].kind == GATEWAY {
             if arrival is .Value { value, .. } { channels.live[at].kind = gateway_operation(value) }
         }
-        if channels.live[at].limits_arrivals {
-            if cost > channels.live[at].arrival_credit { return Taken.Wrong { reason: "protocol-error" } }
-            channels.live[at].arrival_credit -= cost
+        if channels.live[at].flow.arrivals() is .Some(allowed) {
+            if cost > allowed { return Taken.Wrong { reason: "protocol-error" } }
+            channels.live[at].flow = channels.live[at].flow.with_arrivals(allowed - cost)
         }
         channels.live[at].next_receive += 1
         let _ = channels.live[at].inbox.try_send(arrival)
@@ -105,7 +105,7 @@ priv fn Receiver.take_data(receiver: Receiver, key: str, peer: str, frame: Frame
 priv fn Live.opened(live: Live, seq: u64, payload: Vec<u8>) -> Arrival needs { relay_channel.Locks } fails { relay_channel.Broken } {
     let text = live.cipher.open(live.channel, .FromOpener, seq, payload)?
     let plain = if live.is_compressed { unframed(text)? } else { text }
-    if live.takes_bytes { return .Bytes { bytes: plain, cost: payload.len() } }
+    if live.flow is .Bytes { .. } { return .Bytes { bytes: plain, cost: payload.len() } }
     let value = server.values.parse_json(plain) ?? fail relay_channel.Broken { message: "malformed channel message" }
     .Value { value, cost: payload.len() }
 }
@@ -155,8 +155,8 @@ priv fn Receiver.mismatch(receiver: Receiver, device: str, presented: str) -> Tu
 priv fn Receiver.begin(receiver: Receiver, app: server.app.App, key: str, peer: str, channel: str, admitted: Admitted) needs { server.app.AppHost } {
     let inbox = std.sync.Channel.unbounded<Arrival>()
     let bell = std.sync.Channel.unbounded<()>()
-    let is_bytes = admitted.kind == BYTES
     let is_flow_controlled = admitted.opening.is_on("flowControl")
+    let flow: Flow = if admitted.kind == BYTES { .Bytes { arrivals: 0, credit: 0 } } else { if is_flow_controlled { .Values { arrivals: 0, credit: 0 } } else { .Free } }
     receiver.channels.with_mutex({ mut channels =>
         channels.add(Live {
             key: key.clone(),
@@ -167,12 +167,8 @@ priv fn Receiver.begin(receiver: Receiver, app: server.app.App, key: str, peer: 
             cipher: admitted.cipher.clone(),
             next_receive: 1,
             next_send: 0,
-            limits_arrivals: is_flow_controlled || is_bytes,
-            arrival_credit: 0,
-            is_flow_controlled,
-            credit: 0,
+            flow,
             is_compressed: admitted.opening.is_on("compress"),
-            takes_bytes: is_bytes,
             waiting: [],
             waiting_bytes: 0,
             ending: .None,

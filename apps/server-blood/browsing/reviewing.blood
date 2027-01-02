@@ -18,7 +18,8 @@ priv fn show_refs(app: server.app.App, request: server.http.Request) -> server.h
 priv fn show_pull_request(app: server.app.App, request: server.http.Request) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     let folder = reviewed_folder(app, request)?
     let environment = git_environment(app)?
-    let branch = app.runner.checkouts("gitCurrentBranch", [server.values.text(folder), environment.clone()])?.text
+    let current = app.runner.checkouts("gitCurrentBranch", [server.values.text(folder), environment.clone()])?
+    let branch = if current.as_text() is .Some(name) { name.to_owned() } else { "" }
     let found = if branch == "" { server.values.null() } else { server.spaces.pull_request(app, folder, environment, branch, server.spaces.branch_owned_in(app, folder)?)? }
     server.http.ok(server.values.object().with("pullRequest", found))
 }

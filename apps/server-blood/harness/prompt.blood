@@ -2,6 +2,7 @@ namespace server.harness
 
 pub struct Prompt { pub text: str, pub base: str = "", pub attachments: Vec<Attachment> = [] }
 
+// Independent: what a file is doesn't say how it goes along. An image can be too large to go inside the message.
 pub struct Attachment {
     pub name: str,
     pub mime_type: str,

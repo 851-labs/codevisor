@@ -5,6 +5,7 @@ enum ApiBody { Empty, Json { value: server.values.Value, clamped_ms: Option<u64>
 
 fn json_body(value: server.values.Value) -> ApiBody { .Json { value: value.clone(), clamped_ms: .None } }
 
+// Not a state: `method` is the word of the web for what a request does, and goes out as it is.
 struct ApiRequest { method: str, path: str, query: Vec<(str, str)> = [], body: ApiBody = .Empty, verb: Option<str> = .None }
 
 priv const LONGEST_CALL_MS: u64 = 1860000
@@ -48,26 +49,25 @@ priv fn send(run: Run, request: ApiRequest) -> server.https.Heard needs { server
     let headers: Vec<server.https.Header> = [server.https.Header { name: "authorization", value: "Bearer $token" }]
     if run.caller is .Some(caller) && caller.ticket is .Some(ticket) { headers.push(server.https.Header { name: "x-codevisor-caller-agent-ticket", value: ticket.clone() }) }
     if request.verb is .Some(verb) { headers.push(server.https.Header { name: "x-codevisor-agent-verb", value: verb.clone() }) }
-    let (json, file): (str, Option<Vec<u8>>) = match request.body {
-        .Empty => ("", .None),
+    let body: Vec<u8> = match request.body {
+        .Empty => [],
         .Json { value, .. } => {
             headers.push(server.https.Header { name: "content-type", value: JSON_TYPE.clone() })
-            (value.to_json(), .None)
+            server.https.text_body(value.to_json())
         },
         .File { bytes, mime } => {
             headers.push(server.https.Header { name: "content-type", value: mime.clone() })
-            ("", .Some(bytes.clone()))
+            bytes.clone()
         },
     }
     let sent = server.https.Request {
         url: "${run.app.gateways.address()}${request.target()}",
         method: request.method.clone(),
         headers,
-        body: json,
-        raw_body: file,
+        body,
         timeout_ms: LONGEST_CALL_MS,
         most_bytes: MOST_ANSWER_BYTES,
-        is_local: true,
+        reach: .ThisMachine,
     }
     kept(try sent.send_unless({ => run.is_stopped() }))?
 }

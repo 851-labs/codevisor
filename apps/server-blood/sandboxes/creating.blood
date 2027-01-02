@@ -53,7 +53,7 @@ priv fn start_setup(app: server.app.App, record: server.values.Value, options: s
     let id = record.said("id")
     app.sandboxes.start_log(id)
     app.sandboxes.choices.put(id, server.values.maybe_text(record.owned("harnessId")))
-    let _ = app.sandboxes.busy.add(id)
+    let _ = app.sandboxes.jobs.begin(id)
     let shown = server.values.object().with("stages", server.values.texts(plan.stages)).with_flag("isPreinstalled", plan.is_preinstalled).with_text("channel", plan.channel)
     app.later(.SetUpSandbox, server.values.object().with("record", record.clone()).with("options", options.clone()).with("plan", shown))
 }

@@ -8,9 +8,14 @@ pub fn set_up(app: server.app.App, about: server.values.Value) needs { server.ap
     let setup = Setup.new(about.record("record"))
     let id = setup.id()
     let done = provision_or_fail(app, about, mut setup)
-    if was_abandoned(app, setup.record) { done = .None }
-    let _ = app.sandboxes.busy.drop(id)
-    if was_abandoned(app, setup.record) { done = .None }
+    let was_forgotten = app.sandboxes.jobs.is_abandoned(id) && !app.is_closing()
+    if was_forgotten { forget_abandoned(app, setup.record) }
+    let job = app.sandboxes.jobs.end(id)
+    if !was_forgotten && job == .Some(.Abandoned) && !app.is_closing() {
+        forget_abandoned(app, setup.record)
+        was_forgotten = true
+    }
+    if was_forgotten { done = .None }
     if done is .Some(ready) { if ready.first_harness is .Some(first) { install_remaining_agents(app, id, ready.remote, first) } }
     let _ = app.sandboxes.choices.drop(id)
 }
@@ -75,13 +80,7 @@ priv fn plan_in(value: server.values.Value) -> server.vms.Plan { server.vms.Plan
 
 priv fn refuse_abandoned(app: server.app.App, id: str) fails { server.http.Refused } {
     if app.is_closing() { fail server.http.refused(500, "Codevisor is closing") }
-    if app.sandboxes.abandoned.has(id) { fail server.http.refused(500, ABANDONED) }
-}
-
-priv fn was_abandoned(app: server.app.App, record: server.values.Value) -> bool needs { server.app.AppHost } {
-    if !app.sandboxes.abandoned.drop(record.said("id")) || app.is_closing() { return false }
-    forget_abandoned(app, record)
-    true
+    if app.sandboxes.jobs.is_abandoned(id) { fail server.http.refused(500, ABANDONED) }
 }
 
 priv fn forget_abandoned(app: server.app.App, record: server.values.Value) needs { server.app.AppHost } {

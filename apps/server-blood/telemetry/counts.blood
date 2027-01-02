@@ -32,7 +32,7 @@ pub fn send_count(app: server.app.App, about: server.values.Value) needs { serve
         .with_copy("timestamp", about)
         .with("properties", properties_for(app).with_all(about.record("properties")))
     let headers: Vec<server.https.Header> = [server.https.Header { name: "Content-Type", value: "application/json" }]
-    let _ = try server.https.Request { url: "${app.settings.reporting.counts}$COUNT_PATH", method: "POST", headers, body: event.to_json(), timeout_ms: COUNTING_MS, is_local: is_here(app.settings.reporting.counts) }.send()
+    let _ = try server.https.Request { url: "${app.settings.reporting.counts}$COUNT_PATH", method: "POST", headers, body: server.https.text_body(event.to_json()), timeout_ms: COUNTING_MS, reach: server.https.plain_or_secure(is_here(app.settings.reporting.counts)) }.send()
 }
 
 priv fn count(app: server.app.App, event: str, properties: server.values.Value) needs { server.app.AppHost } {

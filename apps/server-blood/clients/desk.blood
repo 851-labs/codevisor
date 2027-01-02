@@ -6,6 +6,7 @@ pub struct Patience { pub ms: u64 = 10000, pub keeps_client: bool = false }
 
 enum Answer { Context { context: server.values.Value }, Refused { message: str }, Empty, Gone { name: str } }
 
+// Independent: a window says what it is and when somebody last used it in messages of their own, in any order.
 priv linear struct Window {
     id: str,
     client: str,

@@ -16,8 +16,8 @@ fn create_session(app: server.app.App, key: str, session: server.values.Value, s
         url: app.settings.live_api.clone(),
         method: "POST",
         headers: [server.https.Header { name: "authorization", value: "Bearer $key" }, server.https.Header { name: "content-type", value: "application/json" }],
-        body: server.values.object().with("session", session.clone()).with("transport", transport).to_json(),
-        is_local: is_plain(app),
+        body: server.https.text_body(server.values.object().with("session", session.clone()).with("transport", transport).to_json()),
+        reach: server.https.plain_or_secure(is_plain(app)),
     }
     let answer = request.send() catch { thrown => fail server.http.refused(502, "$UNREACHABLE: ${thrown.message}") }
     let body = server.values.parse_json_text(answer.text()) ?? server.values.missing()

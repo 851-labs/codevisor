@@ -9,6 +9,7 @@ pub struct Opening {
     pub options: OpeningOptions = OpeningOptions {},
 }
 
+// Independent: who asks, why, how long it waits and what it goes on with are each chosen without the others.
 pub struct OpeningOptions {
     pub is_bot: bool = false,
     pub is_check: bool = false,

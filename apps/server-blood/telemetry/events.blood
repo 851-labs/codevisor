@@ -46,7 +46,7 @@ fn send_event(address: Address, event: server.values.Value) needs { server.app.A
         server.https.Header { name: "Content-Type", value: "application/x-sentry-envelope" },
         server.https.Header { name: "X-Sentry-Auth", value: "Sentry sentry_version=7, sentry_key=${address.key}, sentry_client=$CLIENT" },
     ]
-    let _ = try server.https.Request { url: address.envelope.clone(), method: "POST", headers, body: "${head.to_json()}\n${kind.to_json()}\n${event.to_json()}", timeout_ms: SENDING_MS, is_local: is_here(address.envelope) }.send()
+    let _ = try server.https.Request { url: address.envelope.clone(), method: "POST", headers, body: server.https.text_body("${head.to_json()}\n${kind.to_json()}\n${event.to_json()}"), timeout_ms: SENDING_MS, reach: server.https.plain_or_secure(is_here(address.envelope)) }.send()
 }
 
 priv fn tags_for(app: server.app.App, about: server.values.Value) -> server.values.Value needs { server.app.AppHost } {

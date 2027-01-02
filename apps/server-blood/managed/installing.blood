@@ -40,7 +40,7 @@ priv fn run_installer(app: server.app.App, command: str) needs { server.app.AppH
         args: ["-o", "pipefail", "-c", command.clone()],
         folder: app.settings.home.clone(),
         env: .Some(app.environments.of_shell()),
-        timeout_ns: PATIENCE_NS,
+        timeout_ns: .Some(PATIENCE_NS),
     }
     let output = launch.output() catch { thrown => fail machine_trouble(thrown) }
     if output.status != .Code(0) { fail broken(launch.complaint(output)) }

@@ -107,6 +107,7 @@ priv fn collect(folder: str, depth: u64, mut files: Vec<server.harness.SavedFile
     }
 }
 
+// Independent: the description and the title are each in the first line that has one.
 priv fn session_in(file: server.harness.SavedFile) -> Option<server.harness.SavedSession> needs { std.sys.Fs, std.os.Libc } {
     let about: Option<server.values.Value> = .None
     let title: Option<str> = .None

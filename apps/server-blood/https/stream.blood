@@ -13,8 +13,7 @@ priv struct Exchange { handle: u64 }
 
 pub fn Request.open(request: Request) -> Stream needs { Https } fails { server.thrown.Thrown } {
     let handle = request.prepare()?
-    let sent = request.body_bytes()
-    let code = Https.begin(handle, std.bytes.of_str(request.url), std.bytes.of_str(request.method), sent, request.timeout_ms)
+    let code = Https.begin(handle, std.bytes.of_str(request.url), std.bytes.of_str(request.method), request.body, request.timeout_ms)
     if code == WHOLE { return Stream { exchange: std.sync.Shared.new(Exchange { handle }) } }
     let problem = problem_text(handle, code)
     Https.close(handle)

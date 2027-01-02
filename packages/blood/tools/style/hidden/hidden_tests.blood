@@ -59,5 +59,11 @@ test "what was there before may wait, and what is gone leaves the list" {
     let finds = find([File { path: "a/b.blood", source: text.clone(), code: text.clone() }])
     assert check(finds, "", "known.txt").len() == 1
     assert check(finds, "# all\nminus a/b.blood a\n", "known.txt") == []
+    assert check(finds, "minus a/b.blood a\n", "known.txt", ["a"]) == []
     assert check([], "minus a/b.blood a\n", "known.txt") == ["known.txt: `minus a/b.blood a` is gone: take out its line"]
+}
+test "a suspicion is only wrong in a folder that is clean" {
+    let finds = find([File { path: "apps/server-blood/link/link.blood", source: LINK.clone(), code: LINK.clone() }])
+    assert check(finds, "", "known.txt", ["apps/client"]) == []
+    assert check(finds, "", "known.txt", ["apps/server-blood"]).len() == 1
 }

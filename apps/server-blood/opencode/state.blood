@@ -27,6 +27,7 @@ pub linear struct Turn {
 
 struct Steer { id: str, body: server.values.Value }
 
+// Independent: `finish` and `step_error` are what the last steps said, and a run can fail with an error of its own after any of them.
 pub struct Summary {
     pub finish: Option<str> = .None,
     pub used: f64 = 0.0,

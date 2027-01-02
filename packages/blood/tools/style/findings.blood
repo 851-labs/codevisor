@@ -19,7 +19,7 @@ fn Repo.findings(r: Repo) -> Vec<(str, tools.common.Violation)> {
     f.add_all("tests", r.check_test_items())
     f.add_all("layout", r.check_layout())
     f.add_all("caps", r.check_capabilities())
-    f.add("hidden", "", tools.style.hidden.check(tools.style.hidden.find(r.stateful), r.known_states, KNOWN_STATES))
+    f.add("hidden", "", tools.style.hidden.check(tools.style.hidden.find(r.stateful), r.known_states, KNOWN_STATES, CLEAN))
     f.add_all("platform", check_platform_code(r.others))
     let all = [one.code.clone() for one in r.stateful]
     all.append_move(r.followed.values())

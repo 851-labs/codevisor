@@ -2,6 +2,7 @@ namespace server.boot
 
 priv const CLOUD_SIGN_INS: str = "cloud-sign-ins"
 
+// Independent: the app can own the server with or without a service that keeps it running.
 pub struct Given { pub flags: Flags, pub env: server.environment.Environment, pub places: Places, pub modes: Modes, pub runtime: Runtime, pub host: str, pub boot_id: str, pub is_app_owned: bool, pub is_service_managed: bool, pub hostname: str }
 
 pub fn Given.identity(given: Given) -> server.values.Value needs { std.sys.Process } {

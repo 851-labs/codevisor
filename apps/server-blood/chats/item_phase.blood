@@ -7,6 +7,7 @@ pub enum ItemPhase {
     Failed { started: Option<str>, end: ItemEnd },
 }
 
+// Independent: four columns of a message. Every agent fills in what it says about an end, and older versions wrote any of them without the others.
 pub struct ItemEnd {
     pub at: Option<str> = .None,
     pub reason: Option<str> = .None,

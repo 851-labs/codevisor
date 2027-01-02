@@ -5,6 +5,7 @@ pub enum Placement {
     Import { id: str, position: i64, plan: Option<str>, has_details: bool, revision: i64 },
 }
 
+// Independent: an event, an agent and a person can each send a message, with or without files, a name and a turn that it belongs to.
 pub struct NewItem {
     pub placement: Placement = .Append,
     pub role: str,

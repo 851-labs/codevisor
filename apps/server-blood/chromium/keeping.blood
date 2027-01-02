@@ -4,9 +4,7 @@ priv linear struct Keeper { app: server.app.App, browser: server.tabs.Browser, r
 
 priv linear struct Drain { output: server.processes.ChildOutput }
 
-linear enum Process { Ours { child: server.processes.Child, profile: str }, Theirs }
-
-struct Manner { kind: server.tabs.Kind, is_headless: bool }
+linear enum Process { Ours { child: server.processes.Child, profile: str, is_headless: bool }, Theirs }
 
 priv const QUIET_MS: u64 = 60000
 priv const CLOSING_MS: u64 = 500
@@ -14,10 +12,10 @@ priv const POLITE_NS: u64 = 500000000
 priv const INSISTENT_NS: u64 = 1500000000
 priv const FINAL_NS: u64 = 10000000000
 
-fn keep(app: server.app.App, move reached: Reached, move process: Process, manner: Manner) -> server.tabs.Browser needs { server.app.AppHost } {
-    let is_owned = process is .Ours { .. }
+fn keep(app: server.app.App, move reached: Reached, move process: Process, kind: server.tabs.Kind) -> server.tabs.Browser needs { server.app.AppHost } {
+    let program: server.tabs.Program = if process is .Ours { is_headless, .. } { .Ours { is_headless } } else { .Theirs }
     let voice = server.cdp.voice_through(reached.conversation.outbox)
-    let browser = server.tabs.Browser.new(move voice, manner.kind, .None, downloads_folder(app), is_owned, manner.is_headless)
+    let browser = server.tabs.Browser.new(move voice, kind, downloads_folder(app), program)
     let keeper = Keeper { app: app.share(), browser: browser.share(), reached: move reached, process: move process }
     app.crew.keep(std.sys.Thread.spawn<Keeper, ()>(move keeper, std.sys.Thread.Options {}, |move keeper| { Keeper.run(move keeper) }), { move refused => Keeper.end(move refused) })
     if app.is_closing() { close(browser) }
@@ -25,7 +23,7 @@ fn keep(app: server.app.App, move reached: Reached, move process: Process, manne
 }
 
 pub fn close(browser: server.tabs.Browser) needs { server.app.AppHost } {
-    if browser.is_owned && !browser.is_closed() { let _: Option<server.values.Value> = try browser.ask("Browser.close", server.values.object(), .None, CLOSING_MS) }
+    if browser.is_owned() && !browser.is_closed() { let _: Option<server.values.Value> = try browser.ask("Browser.close", server.values.object(), .None, CLOSING_MS) }
     browser.close()
 }
 
@@ -67,7 +65,7 @@ priv fn Keeper.end(move keeper: Keeper) needs { server.app.AppHost } {
     Reached.close(move reached)
     server.tabs.Browser.release(move browser)
     match move process {
-        .Ours { child, profile } => {
+        .Ours { child, profile, .. } => {
             stop(child)
             server.processes.Child.release(move child)
             app.browsers.running.drop(profile)

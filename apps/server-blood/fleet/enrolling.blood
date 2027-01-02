@@ -135,7 +135,7 @@ priv fn shown(app: server.app.App, presence: server.values.Value, desktop: Optio
 }
 
 priv fn install(app: server.app.App, words: Vec<str>, script: str, patience_ns: u64, is_gone: () -> bool) -> Installation needs { server.app.AppHost } fails { server.http.Refused } {
-    let launch = server.processes.Launch { program: "ssh", args: words.clone(), env: .Some(app.environments.of_shell()), input: .Pipe, timeout_ns: patience_ns }
+    let launch = server.processes.Launch { program: "ssh", args: words.clone(), env: .Some(app.environments.of_shell()), input: .Pipe, timeout_ns: .Some(patience_ns) }
     let heard = launch.exchange_unless(std.bytes.of_str(script), is_gone) catch { thrown => fail server.http.refused(501, "Couldn't run ssh on this machine: ${thrown.message}") }
     let .Some(answer) = heard else { return Installation { exit: .None, output: "" } }
     let exit: Option<i32> = if answer.status is .Code(code) { .Some(code.to_i32()) } else { .None }

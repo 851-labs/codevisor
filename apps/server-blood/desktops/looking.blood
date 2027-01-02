@@ -33,27 +33,27 @@ fn Machine.display(machine: Machine) -> Option<server.vnc.Display> needs { std.s
 
 fn Machine.recorded_keeper(machine: Machine) -> Option<str> needs { std.sys.Fs } { server.vnc.service_in(machine.config_text(), server.vnc.DESKTOP_ENTRY) }
 
-fn Machine.is_unmanaged(machine: Machine, keepers: Keepers) -> bool needs { MachineHost } {
+fn Machine.is_unmanaged(machine: Machine, current: Keeper) -> bool needs { MachineHost } {
     if machine.setup() is .Absent { return false }
-    machine.recorded_keeper() is .None && !keepers.current.is_set_up(machine) && !keepers.other.is_set_up(machine)
+    machine.recorded_keeper() is .None && !current.is_set_up(machine) && !current.other().is_set_up(machine)
 }
 
-fn Machine.keeper_of(machine: Machine, keepers: Keepers) -> Keeper needs { MachineHost } {
-    if machine.is_kept_by_other(keepers) { keepers.other.clone() } else { keepers.current.clone() }
+fn Machine.keeper_of(machine: Machine, current: Keeper) -> Keeper needs { MachineHost } {
+    if machine.is_kept_by_other(current) { current.other().clone() } else { current.clone() }
 }
 
-fn Machine.is_kept_by_other(machine: Machine, keepers: Keepers) -> bool needs { MachineHost } { keepers.current.belongs_to_another(machine) && keepers.other.is_set_up(machine) }
+fn Machine.is_kept_by_other(machine: Machine, current: Keeper) -> bool needs { MachineHost } { current.belongs_to_another(machine) && current.other().is_set_up(machine) }
 
-fn Machine.seen(machine: Machine, keepers: Keepers) -> Seen needs { MachineHost } {
+fn Machine.seen(machine: Machine, current: Keeper) -> Seen needs { MachineHost } {
     let seen = machine.seen_from_outside()
-    let is_anothers = keepers.current.belongs_to_another(machine) && !keepers.other.is_set_up(machine)
+    let is_anothers = current.belongs_to_another(machine) && !current.other().is_set_up(machine)
     match seen {
         .Absent | .Outdated => seen,
         .Running { number } | .Stopped { number, .. } => {
             if is_anothers && machine.recorded_keeper() is .Some(_) {
                 return .Stopped { number: number.clone(), problem: ANOTHER_SERVERS.clone() }
             }
-            if seen is .Running { .. } && machine.why_ours_is_down(keepers.current) is .Some(problem) {
+            if seen is .Running { .. } && machine.why_ours_is_down(current) is .Some(problem) {
                 return .Stopped { number: number.clone(), problem: problem.clone() }
             }
             seen

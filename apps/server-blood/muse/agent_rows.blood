@@ -5,6 +5,7 @@ priv const FINISHED_CONTROLS: [str; 3] = ["resultReady", "closing", "closed"]
 
 pub struct AgentRows { priv runs: Vec<AgentRun> = [], priv answered: Vec<str> = [] }
 
+// Independent: the run began in `turn`, and the last message to it came in `messaged_in`, which can be that turn or a later one.
 priv struct AgentRun {
     spawn: str,
     task: str,

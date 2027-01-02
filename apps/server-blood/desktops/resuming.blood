@@ -31,14 +31,14 @@ pub fn wait_until_resumed(app: server.app.App) needs { server.app.AppHost } {
 }
 
 priv fn comes_up(machine: Machine) -> bool needs { MachineHost } {
-    let keepers = machine.keepers()
-    let _: Option<()> = try keepers.current.refresh(machine)
+    let current = machine.keeper()
+    let _: Option<()> = try current.refresh(machine)
     let recorded = machine.recorded_keeper() ?? return false
-    if machine.display() is .None || keepers.current.belongs_to_another(machine) { return false }
-    if keepers.current.is_set_up(machine) { return true }
-    if keepers.other.is_set_up(machine) { return keepers.other is .Process }
-    if recorded != "process" && keepers.current is .Process { return false }
-    (try start_under(machine, keepers)) is .Ok(_)
+    if machine.display() is .None || current.belongs_to_another(machine) { return false }
+    if current.is_set_up(machine) { return true }
+    if current.other().is_set_up(machine) { return current.other() is .Process }
+    if recorded != "process" && current is .Process { return false }
+    (try start_under(machine, current)) is .Ok(_)
 }
 
 priv fn is_still_coming(machine: Machine) -> bool needs { MachineHost } {

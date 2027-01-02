@@ -74,10 +74,10 @@ pub fn remove_item(path: str) needs { std.sys.Fs } {
 priv fn shown_skill(skill: Skill) -> server.values.Value {
     let shown = server.values.object()
         .with_text("directoryName", skill.folder_name)
-        .with_text("name", skill.heading.name)
+        .with_text("name", skill.heading.name())
         .with_text("path", skill.path)
-        .with_some_text("description", skill.heading.description)
-    if skill.heading.is_invalid { shown.with_flag("invalid", true) } else { shown }
+        .with_some_text("description", skill.heading.description())
+    if skill.heading is .Unreadable { .. } { shown.with_flag("invalid", true) } else { shown }
 }
 
 priv fn skill_file(folder: str, name: str) -> str needs { std.sys.Fs } fails { server.http.Refused } {

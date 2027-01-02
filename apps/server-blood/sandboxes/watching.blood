@@ -18,8 +18,8 @@ priv fn look_after_all(app: server.app.App) needs { server.app.AppHost } fails {
     for record in records(app)? {
         let id = record.said("id")
         if app.is_closing() { return }
-        if !is_placed(record) || !manages_here(app, record) || !app.sandboxes.busy.add(id) { continue }
-        defer { let _ = app.sandboxes.busy.drop(id) }
+        if !is_placed(record) || !manages_here(app, record) || !app.sandboxes.jobs.begin(id) { continue }
+        defer { let _ = app.sandboxes.jobs.end(id) }
         look_after(app, record)?
         if (record_now(app, id)?) is .Some(latest) { if is_placed(latest) { refresh_credentials(app, latest) } }
     }
@@ -30,7 +30,7 @@ priv fn record_now(app: server.app.App, id: str) -> Option<server.values.Value> 
 priv fn sweep(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } {
     let owner = app.cloud.device() ?? return
     for record in records(app)? {
-        if !is_in_progress(record) || app.sandboxes.busy.has(record.said("id")) || creator_of(app, record) != app.settings.id { continue }
+        if !is_in_progress(record) || app.sandboxes.jobs.has(record.said("id")) || creator_of(app, record) != app.settings.id { continue }
         let _ = try tear_down_record(app, record)
         save_record(app, record.clone().with_text("state", "failed").with_text("error", "Interrupted by a server restart"))?
     }

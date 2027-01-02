@@ -16,7 +16,7 @@ pub fn Browser.attach(browser: Browser, target: str) -> str needs { std.sys.Cloc
     if browser.known_session(target, .None) is .Some(session) { return session }
     defer browser.look({ mut state => state.attaching.retain({ id => id != target }) })
     let session = browser.open_session(target, .None)?
-    if browser.is_headless { browser.reset_view(session)? }
+    if browser.is_headless() { browser.reset_view(session)? }
     browser.look({ mut state => state.sessions.set(target, session) })
     browser.follow_frames(session)
     browser.withhold_location(session)
@@ -32,7 +32,7 @@ pub fn Browser.attach_frame(browser: Browser, target: str, parent: str) -> str n
 }
 
 pub fn Browser.reset_view(browser: Browser, session: str) needs { std.sys.Clock } fails { server.thrown.Thrown } {
-    if !browser.is_headless {
+    if !browser.is_headless() {
         let _ = browser.send("Emulation.clearDeviceMetricsOverride", server.values.object(), .Some(session.clone()))?
         return
     }
@@ -41,7 +41,7 @@ pub fn Browser.reset_view(browser: Browser, session: str) needs { std.sys.Clock 
 }
 
 pub fn Browser.withhold_location(browser: Browser, session: str) needs { std.sys.Clock } {
-    if !browser.is_owned { return }
+    if !browser.is_owned() { return }
     let _: Option<server.values.Value> = try browser.send("Emulation.setGeolocationOverride", server.values.object(), .Some(session.clone()))
 }
 

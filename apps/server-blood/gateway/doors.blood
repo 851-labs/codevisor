@@ -17,10 +17,10 @@ pub struct Door {
 
 pub struct Inventory { pub description: str = "", pub instructions: Option<str> = .None, pub skills_description: str = "" }
 
-priv struct Book { doors: Map<str, Door>, chats: Map<str, str>, calls: Map<str, str> }
+priv struct Book { doors: Map<str, Door>, calls: Map<str, str> }
 
 pub fn Gateways.new() -> Gateways {
-    Gateways { book: std.sync.Shared.new_mutex(Book { doors: Map.new<str, Door>(), chats: Map.new<str, str>(), calls: Map.new<str, str>() }), port: std.sync.Shared.new_atomic<u32>(0) }
+    Gateways { book: std.sync.Shared.new_mutex(Book { doors: Map.new<str, Door>(), calls: Map.new<str, str>() }), port: std.sync.Shared.new_atomic<u32>(0) }
 }
 
 pub fn Gateways.share(gateways: Gateways) -> Gateways { Gateways { book: gateways.book.share(), port: gateways.port.share() } }
@@ -39,26 +39,19 @@ pub fn Gateways.door(gateways: Gateways, id: str) -> Option<Door> { gateways.boo
 
 pub fn Gateways.door_of(gateways: Gateways, chat: str) -> Option<Door> {
     gateways.book.with_mutex({ mut book =>
-        let .Some(id) = book.chats.lookup(chat) else { return Option<Door>.None }
-        if book.doors.lookup(id) is .Some(door) { .Some(door.clone()) } else { .None }
+        for door in book.doors.values_view() { if door.chat == chat { return Option<Door>.Some(door.clone()) } }
+        .None
     })
 }
 
 pub fn Gateways.doors(gateways: Gateways) -> Vec<Door> { gateways.book.with_mutex({ mut book => [door.clone() for door in book.doors.values_view()] }) }
 
-pub fn Gateways.add(gateways: Gateways, door: Door) {
-    gateways.book.with_mutex({ mut book =>
-        book.chats.insert(door.chat.clone(), door.id.clone())
-        book.doors.insert(door.id.clone(), door.clone())
-    })
-}
+pub fn Gateways.add(gateways: Gateways, door: Door) { gateways.book.with_mutex({ mut book => book.doors.insert(door.id.clone(), door.clone()) }) }
 
 pub fn Gateways.remove(gateways: Gateways, chat: str) {
     gateways.book.with_mutex({ mut book =>
-        let .Some(known) = book.chats.lookup(chat) else { return }
-        let id = known.clone()
-        let _ = book.chats.remove(chat)
-        let _ = book.doors.remove(id)
+        let own = [door.id.clone() for door in book.doors.values_view() if door.chat == chat]
+        for id in own { let _ = book.doors.remove(id) }
     })
 }
 

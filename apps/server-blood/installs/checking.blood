@@ -100,7 +100,7 @@ fn bundle_value(bundle: str, key: str) -> Option<str> needs { server.processes.P
     let answer = (server.processes.Launch {
         program: "/usr/bin/plutil",
         args: ["-extract", key.clone(), "raw", "$bundle/Contents/Info.plist"],
-        timeout_ns: PLIST_PATIENCE_NS,
+        timeout_ns: .Some(PLIST_PATIENCE_NS),
     }).answer()?
     let value = std.text.trim(answer).clone()
     if value == "" { .None } else { .Some(value) }

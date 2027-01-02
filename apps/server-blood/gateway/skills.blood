@@ -105,8 +105,8 @@ pub fn saved_skills(app: server.app.App) -> Vec<SkillEntry> needs { server.app.A
     let folder = app.settings.skills_folder ?? return shown
     for skill in server.skills.skills_in(folder) {
         if reserved.contains(skill.folder_name) { continue }
-        let summary = if skill.heading.description is .Some(said) { said.clone() } else { skill.heading.name.clone() }
-        shown.push(SkillEntry { name: skill.folder_name.clone(), summary, composer: skill.heading.description.clone(), source: .Saved })
+        let summary = skill.heading.description() ?? skill.heading.name()
+        shown.push(SkillEntry { name: skill.folder_name.clone(), summary, composer: skill.heading.description(), source: .Saved })
     }
     shown
 }

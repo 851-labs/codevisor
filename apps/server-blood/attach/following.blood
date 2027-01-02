@@ -21,7 +21,7 @@ fn open_terminal(options: Options) -> Terminal needs { AttachHost } fails { serv
     if options.only_attaches { asked = move asked.with_flag("attachOnly", true) }
     let headers: Vec<server.https.Header> = [server.https.Header { name: "accept", value: "application/json" }, server.https.Header { name: "content-type", value: "application/json" }]
     if options.token is .Some(token) { headers.push(server.https.Header { name: "authorization", value: "Bearer $token" }) }
-    let request = server.https.Request { url: "${options.address()}/v1/terminals", method: "POST", headers, body: asked.to_json(), is_local: options.is_plain() }
+    let request = server.https.Request { url: "${options.address()}/v1/terminals", method: "POST", headers, body: server.https.text_body(asked.to_json()), reach: server.https.plain_or_secure(options.is_plain()) }
     let answer = request.send()?
     if !answer.is_ok() { fail server.thrown.Thrown.plain("Terminal create failed: HTTP ${answer.status}") }
     let made = server.values.parse_json(answer.body) ?? server.values.object()

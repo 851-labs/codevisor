@@ -1,7 +1,7 @@
 namespace server.tabs
 
 test "replacing and dropping snapshots changes what a ref resolves to" {
-    let state = State.new(.None)
+    let state = State.new()
     assert state.ref_place("tab", "e1") is .NoSnapshot
     let refs = std.Map.new<str, RefTarget>()
     let _ = refs.insert("e1", .FrameNode { node: 5, session: "frame" })

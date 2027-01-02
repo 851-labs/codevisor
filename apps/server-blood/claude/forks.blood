@@ -4,15 +4,24 @@ priv const ROW_PREFIX: str = "forked-command-"
 priv const FAILURES: [str; 3] = ["failed", "killed", "stopped"]
 priv const THREAD_KINDS: [str; 2] = ["user", "assistant"]
 
+/// The task that a fork runs as. Claude says it only for a fork of its own, and only a named task can fail.
+enum Work { Unnamed, Running { task: str }, Failed { task: str } }
+
 pub struct Forks { pub rows: std.OrderedMap<str, Fork> = std.OrderedMap.new<str, Fork>(), pub awaits_answer: bool = false, priv next: u64 = 1 }
 
 pub struct Fork {
     pub description: str,
     pub prompt: Option<str> = .None,
     pub subagent: Option<str> = .None,
-    pub task: Option<str> = .None,
-    pub has_failed: bool = false,
+    work: Work = .Unnamed,
     mirror: Mirror = .Direct,
+}
+
+fn Work.task(work: Work) -> Option<str> {
+    match work {
+        .Running { task } | .Failed { task } => .Some(task.clone()),
+        .Unnamed => .None,
+    }
 }
 
 pub fn Forks.clear(mut forks: Forks) {
@@ -21,7 +30,7 @@ pub fn Forks.clear(mut forks: Forks) {
 }
 
 pub fn Forks.row_of(forks: Forks, task: str) -> Option<str> {
-    for (row, fork) in forks.rows.entries() { if fork.task == .Some(task.clone()) { return .Some(row.clone()) } }
+    for (row, fork) in forks.rows.entries() { if fork.work.task() == .Some(task.clone()) { return .Some(row.clone()) } }
     .None
 }
 
@@ -37,7 +46,7 @@ pub fn State.begin_fork(mut state: State, message: server.values.Value) needs { 
         description,
         prompt: message.owned("prompt"),
         subagent: message.owned("subagent_type"),
-        task: message.owned("task_id"),
+        work: if message.owned("task_id") is .Some(task) { .Running { task } } else { .Unnamed },
         mirror: .Searching { serial },
     })
     state.errands.push(.FollowFork { parent: row, serial })
@@ -61,7 +70,7 @@ pub fn State.finish_fork(mut state: State, task: str, status: str) needs { Heari
     let .Some(row) = state.forks.row_of(task) else { return }
     let .Some(fork) = state.forks.rows.get_cloned(row) else { return }
     if server.harness.is_one_of(status, FAILURES) {
-        fork.has_failed = true
+        fork.work = .Failed { task: task.clone() }
         state.forks.rows.insert(row.clone(), fork)
     }
     state.finish_mirror(row)
@@ -70,11 +79,12 @@ pub fn State.finish_fork(mut state: State, task: str, status: str) needs { Heari
 pub fn State.settle_forks(mut state: State, report: Option<str>) -> bool needs { Hearing } {
     let has_reported = false
     for (row, fork) in state.forks.rows.entries() {
-        if report is .Some(_) && !fork.has_failed { has_reported = true }
+        let has_failed = fork.work is .Failed { .. }
+        if report is .Some(_) && !has_failed { has_reported = true }
         state.finish_mirror(row)
         state.calls.open.retain({ open => open != row })
         if report is .Some(text) { state.show_agent_report(row, text, state.reading.subagent_texts.get_cloned(row)) }
-        state.emitter.output(tool_update(row).with_text("status", if fork.has_failed { "failed" } else { "completed" }))
+        state.emitter.output(tool_update(row).with_text("status", if has_failed { "failed" } else { "completed" }))
     }
     state.forks.rows.clear()
     has_reported
@@ -97,7 +107,7 @@ priv fn State.finish_mirror(mut state: State, row: str) needs { Hearing } {
 }
 
 priv fn State.show_mirrored(mut state: State, row: str, fork: Fork) needs { Hearing } {
-    let task = fork.task.clone() ?? ""
+    let task = fork.work.task() ?? ""
     let changed = fork.clone()
     let .Some(cursor) = fork.mirror.cursor(state.profile, state.key, task) else { return }
     let (text, offset) = lines_after(cursor.path, cursor.offset)
@@ -124,7 +134,7 @@ priv fn State.open_row(mut state: State, row: str, fork: Fork) needs { server.ha
         .with_text("status", "in_progress")
         .with_text("title", "Skill: ${fork.description}")
         .with_text("toolCallId", row)
-    state.emitter.output(if fork.task is .Some(task) { shown.with("_meta", subagent_note(task)) } else { shown })
+    state.emitter.output(if fork.work.task() is .Some(task) { shown.with("_meta", subagent_note(task)) } else { shown })
 }
 
 priv fn thread_message(line: str, row: str) -> Option<server.values.Value> {

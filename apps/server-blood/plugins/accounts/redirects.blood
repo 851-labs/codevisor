@@ -3,6 +3,7 @@ namespace server.plugins.accounts
 // Not a state: OAuth calls the random text so that ties the answer to the question.
 struct Redirect { address: str, state: str, scheme: Option<str> = .None }
 
+// Independent: an app can sign in for another device or its own, and so can a page without an app.
 struct Flow { id: str, nonce: str, app: Option<str>, is_cross_device: bool }
 
 pub const CALLBACK: str = "/v1/plugins/oauth/callback"

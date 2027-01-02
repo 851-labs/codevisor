@@ -1,5 +1,6 @@
 namespace server.acp
 
+// Independent: a chat that is open can wait for its skills, for a program that recovers, for both or for neither.
 pub linear struct State {
     pub session: str,
     pub is_attached: bool,

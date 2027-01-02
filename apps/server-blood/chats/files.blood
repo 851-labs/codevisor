@@ -1,5 +1,6 @@
 namespace server.chats
 
+// Not a state: a listing of what is stored, made once and then only asked, by the id of a file or by what is in it.
 pub struct StoredFiles { pub ids: std.Set<str>, pub digests: std.Set<str> }
 
 @derive(sql.Row) struct EncodedRow { session_id: str, encoded: str }

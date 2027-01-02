@@ -21,7 +21,7 @@ pub fn Browser.set_location(browser: Browser, page: Page, args: server.values.Va
 
 pub fn Browser.clear_location(browser: Browser, page: Page) needs { std.sys.Clock } fails { server.thrown.Thrown } {
     let origins = browser.look({ mut state => state.stop_sharing(page.session) })
-    if browser.is_owned { browser.withhold_location(page.session) } else {
+    if browser.is_owned() { browser.withhold_location(page.session) } else {
         let _ = browser.send_to(page, "Emulation.clearGeolocationOverride", server.values.object())?
     }
     for origin in origins { let _: Option<server.values.Value> = try browser.send("Browser.setPermission", location_refusal(origin), .None) }

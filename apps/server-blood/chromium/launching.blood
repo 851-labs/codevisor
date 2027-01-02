@@ -43,7 +43,7 @@ pub fn open_managed(app: server.app.App, project: Option<str>) -> server.tabs.Br
 pub fn open_elsewhere(app: server.app.App, address: str) -> server.tabs.Browser needs { server.app.AppHost } fails { server.thrown.Thrown } {
     let place = std.url.parse(address) catch { _ => fail server.thrown.Thrown.plain("Invalid URL") }
     let reached = reach("${place.host}:${place.port ?? 80}", place.path) catch { _ => fail server.thrown.Thrown.plain("Could not connect to the browser at $address") }
-    keep(app, move reached, .Theirs, Manner { kind: .Extension, is_headless: false })
+    keep(app, move reached, .Theirs, .Extension)
 }
 
 pub fn headed_agent(version: server.values.Value) -> Option<str> {
@@ -75,7 +75,7 @@ priv fn start(app: server.app.App, program: str, profile: str, is_headless: bool
     app.browsers.running.add(profile)
     drain(app, move output)
     match move try reach_started(app, child, profile) {
-        .Ok(reached) => keep(app, move reached, .Ours { child: move child, profile: profile.clone() }, Manner { kind: .Managed, is_headless }),
+        .Ok(reached) => keep(app, move reached, .Ours { child: move child, profile: profile.clone(), is_headless }, .Managed),
         .Err(thrown) => {
             child.signal(std.sys.Signal.Term.number())
             stop(child)
@@ -114,7 +114,7 @@ priv fn await_last_browser(app: server.app.App, profile: str) needs { std.sys.Cl
 priv fn close_inherited(app: server.app.App, profile: str) needs { server.app.AppHost } {
     let reached = reach_profile(profile)
     let .Some(ready) = move reached else { return }
-    let browser = keep(app, move ready, .Theirs, Manner { kind: .Managed, is_headless: false })
+    let browser = keep(app, move ready, .Theirs, .Managed)
     defer server.tabs.Browser.release(move browser)
     let _: Option<server.values.Value> = try browser.ask("Browser.close", server.values.object(), .None, LEAVING_MS)
     let until = std.sys.Clock.now() + LEAVING_NS

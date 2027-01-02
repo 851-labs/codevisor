@@ -33,6 +33,7 @@ linear struct Turn {
     stop: StopGate,
 }
 
+// Independent: a later failure replaces the fault and the error, and the limit that an earlier one named has to outlast it.
 struct Progress {
     request: Request = .Pending,
     step: Step = .Working,

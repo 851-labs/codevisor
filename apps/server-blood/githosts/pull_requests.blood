@@ -38,7 +38,7 @@ pub fn find_pull_request(
     quiet.set("GH_PROMPT_DISABLED", "1")
     quiet.set("NO_COLOR", "1")
     let args: Vec<str> = ["pr", "view", branch.clone(), "--json", FIELDS]
-    let launch = server.processes.Launch { program, args, folder: folder.clone(), env: .Some(quiet), timeout_ns: PATIENCE_NS }
+    let launch = server.processes.Launch { program, args, folder: folder.clone(), env: .Some(quiet), timeout_ns: .Some(PATIENCE_NS) }
     let .Ok(output) = try launch.output() else { return .Unavailable }
     if output.status != .Code(0) { return if says_nothing_found(output.stderr) { .Nothing } else { .Unavailable } }
 
@@ -105,17 +105,14 @@ priv fn checks_in(fields: std.json.Cursor) -> Checks fails { std.json.Bad } {
     let .Some(rollup) = fields.opt_field("statusCheckRollup")? else { return .None }
     if rollup.kind()? != .Array { return .None }
 
-    let is_empty = true
-    let is_pending = false
+    let checks = Checks.None
     while rollup.next_elem()? is .Some(check) {
-        is_empty = false
         let state = known_text(check, "state")
         let result = known_text(check, "conclusion") ?? state.clone() ?? ""
         if has_failed(result) { return .Failing }
-        if is_unfinished(known_text(check, "status"), state ?? "") { is_pending = true }
+        if is_unfinished(known_text(check, "status"), state ?? "") { checks = .Pending } else { if checks is .None { checks = .Passing } }
     }
-    if is_empty { return .None }
-    if is_pending { .Pending } else { .Passing }
+    checks
 }
 
 priv fn known_text(check: std.json.Cursor, name: str) -> Option<str> {

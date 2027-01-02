@@ -1,5 +1,6 @@
 namespace server.link
 
+// Not a state: `message` is for people. What a failure is stands in `reason`.
 pub struct Failure {
     pub operation: str,
     pub message: str,

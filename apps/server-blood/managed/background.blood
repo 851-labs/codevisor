@@ -4,6 +4,7 @@ namespace server.managed
 
 pub linear struct Background { priv state: std.sync.Shared<std.sync.Mutex<Known>> }
 
+// Independent: the start of the machine, the last work and the pause that chats haven't heard of are three facts about different moments.
 priv struct Known { started_ms: f64, machine_ms: Option<f64>, chats: Map<str, Listed>, worked_at: Option<str>, untold: Option<Untold>, ended: Vec<Ended> }
 
 /// What the agent of a chat lists, and when its last turn began or ended.

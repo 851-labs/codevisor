@@ -6,6 +6,7 @@ pub bundle Host = { server.sqlite.Engine, std.sys.Clock, std.sys.Random, std.sys
 
 pub linear struct Database {
     priv connection: server.sqlite.Connection,
+    // Not a state: how many transactions are open inside one another. None is a number like any other.
     priv depth: u64,
     pub server_id: str,
     pub places: Places,

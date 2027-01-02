@@ -1,5 +1,6 @@
 namespace server.tasks
 
+// Independent: a chat or another owner can start a command, and wait for its end or not.
 pub struct Command {
     pub text: str,
     pub description: str,

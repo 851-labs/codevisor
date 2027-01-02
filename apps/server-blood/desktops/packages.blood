@@ -36,7 +36,7 @@ fn Machine.sudo_kind(machine: Machine) -> str needs { std.sys.Process } {
 
 pub fn why_not_installable(release: Release) -> str {
     let family = family_for(release) ?? return "it only installs with apt on Debian and Ubuntu, dnf on Fedora, pacman on Arch and zypper on openSUSE"
-    "it would use ${family.manager}, which is missing here or can't change this system's files"
+    "it would use ${family.manager.name()}, which is missing here or can't change this system's files"
 }
 
 pub fn shell_text(command: Vec<str>) -> str { std.text.join([shell_word(word) for word in command], " ") }
@@ -51,6 +51,7 @@ priv fn shell_word(word: str) -> str {
     "'${std.text.replace(word, "'", "'\\''")}'"
 }
 
+// Independent: the whole disk and the folder with the programs are two lines of the same table, and a machine can have either.
 priv fn Machine.has_fixed_system(machine: Machine) -> bool needs { std.sys.Fs } {
     let whole: Option<str> = .None
     let programs: Option<str> = .None

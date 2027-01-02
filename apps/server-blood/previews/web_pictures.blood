@@ -27,7 +27,7 @@ pub fn fit_web_picture(path: str, output: str, purpose: str) -> Option<str> need
 }
 
 pub fn picture_for_web(program: str, path: str, output: str, purpose: str) -> Option<WebPicture> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } {
-    let launch = server.processes.Launch { program: program.clone(), args: [WEB_COMMAND.clone(), path.clone(), output.clone(), purpose.clone()], timeout_ns: FITTING_PATIENCE_NS }
+    let launch = server.processes.Launch { program: program.clone(), args: [WEB_COMMAND.clone(), path.clone(), output.clone(), purpose.clone()], timeout_ns: .Some(FITTING_PATIENCE_NS) }
     let said = server.values.parse_json_text(launch.answer()?)?
     .Some(WebPicture { mime: said.said("mime"), w: (said.number_of("width") ?? 0.0).to_u32(), h: (said.number_of("height") ?? 0.0).to_u32(), color: said.said("color") })
 }

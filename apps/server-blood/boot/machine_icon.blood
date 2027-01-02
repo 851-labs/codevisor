@@ -23,7 +23,7 @@ pub fn mac_icon(model: str) -> str {
 }
 
 priv fn mac_model() -> Option<str> needs { server.app.AppHost } {
-    let launch = server.processes.Launch { program: "/usr/sbin/system_profiler", args: ["SPHardwareDataType", "-json"], timeout_ns: PROFILER_NS }
+    let launch = server.processes.Launch { program: "/usr/sbin/system_profiler", args: ["SPHardwareDataType", "-json"], timeout_ns: .Some(PROFILER_NS) }
     let overviews = server.values.parse_json_text(launch.answer()?)?.items_of("SPHardwareDataType")
     if overviews.len == 0 { return .None }
     overviews[0].owned("machine_name")

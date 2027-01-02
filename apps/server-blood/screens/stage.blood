@@ -31,6 +31,7 @@ fn Subject.page(subject: Subject) -> Option<Page> {
     }
 }
 
+// Independent: the agent decides what there is to see, and the people who look decide how wide.
 struct Wanted { subject: Subject, width: Option<u64> }
 
 priv const NARROWEST: u64 = 320

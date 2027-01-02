@@ -35,6 +35,7 @@ priv fn saved_session(file: server.harness.SavedFile) -> Option<server.harness.S
     .Some(server.harness.SavedSession { id: header.owned("id")?, folder, title: title_in(lines), updated_ms: .Some(file.modified_ms()) })
 }
 
+// Independent: a name and a first message are each in the first line that has one.
 priv fn title_in(lines: Vec<str>) -> Option<str> {
     let name: Option<str> = .None
     let prompt: Option<str> = .None

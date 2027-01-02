@@ -1,5 +1,6 @@
 namespace server.managed
 
+// Independent: the keys are those of two documents. No account has the key of a server.
 struct PluginSnapshot { servers: Map<str, server.values.Value>, accounts: Map<str, server.values.Value>, flags: Option<Map<str, server.values.Value>> = .None }
 
 priv const SERVER_GROUP: str = "mcps"

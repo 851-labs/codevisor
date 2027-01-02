@@ -82,7 +82,7 @@ priv fn Attempt.problem_signing_in(attempt: Attempt) -> Option<str> needs { serv
     let until = std.sys.Clock.now() + LOGIN_PATIENCE_NS
     let said = ""
     let launch = attempt.host.launch(program, attempt.host.login_args(attempt.name), attempt.env)
-    launch.timeout_ns = 0
+    launch.timeout_ns = .None
     let ended = try launch.hear({ text =>
         said.push(text)
         if device_code_in(said) is .Some(shown) { attempt.show(shown) }

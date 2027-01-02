@@ -1,0 +1,43 @@
+namespace server.sandboxes
+
+/// The machines that this server is working on right now.
+pub linear struct Jobs { priv all: std.sync.Shared<std.sync.Mutex<Map<str, Job>>> }
+
+/// An abandoned one is torn down by whoever works on it.
+@derive(Eq, Copy) enum Job { Wanted, Abandoned }
+
+fn Jobs.new() -> Jobs { Jobs { all: std.sync.Shared.new_mutex(Map.new<str, Job>()) } }
+
+fn Jobs.share(jobs: Jobs) -> Jobs { Jobs { all: jobs.all.share() } }
+
+fn Jobs.release(move jobs: Jobs) {
+    let Jobs { all } = move jobs
+    std.sync.Shared.release_mutex(move all)
+}
+
+/// Says no when somebody works on it already.
+fn Jobs.begin(jobs: Jobs, machine: str) -> bool {
+    jobs.all.with_mutex({ mut all =>
+        if all.lookup(machine) is .Some(_) { return false }
+        all.insert(machine.clone(), .Wanted)
+        true
+    })
+}
+
+fn Jobs.has(jobs: Jobs, machine: str) -> bool { jobs.at(machine) is .Some(_) }
+
+fn Jobs.is_abandoned(jobs: Jobs, machine: str) -> bool { jobs.at(machine) == .Some(.Abandoned) }
+
+/// Says no when nobody works on it, so that the caller can.
+fn Jobs.abandon(jobs: Jobs, machine: str) -> bool {
+    jobs.all.with_mutex({ mut all =>
+        if all.lookup(machine) is .None { return false }
+        all.insert(machine.clone(), .Abandoned)
+        true
+    })
+}
+
+/// Says how the job stood at its very end.
+fn Jobs.end(jobs: Jobs, machine: str) -> Option<Job> { jobs.all.with_mutex({ mut all => all.remove(machine) }) }
+
+priv fn Jobs.at(jobs: Jobs, machine: str) -> Option<Job> { jobs.all.with_mutex({ mut all => if all.lookup(machine) is .Some(job) { Option<Job>.Some(job) } else { .None } }) }

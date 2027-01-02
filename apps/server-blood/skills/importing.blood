@@ -8,8 +8,7 @@ priv const DEEPEST_SEARCH: u64 = 3
 
 pub fn wanted_folder_name(source: str) -> str needs { std.sys.Fs } {
     let own = server.files.name_of(source)
-    let heading = read_heading(source, own)
-    folder_name_for(if heading.is_invalid { own } else { heading.name })
+    folder_name_for(read_heading(source, own).name())
 }
 
 pub fn bring_in(folder: str, source: str) -> Brought needs { Disk } fails { server.http.Refused } {
@@ -47,9 +46,9 @@ priv fn offer(folder: str, source: str) -> server.values.Value needs { std.sys.F
     let name = wanted_folder_name(source)
     server.values.object()
         .with_flag("alreadyExists", server.files.exists_itself(server.files.join(folder, name)))
-        .with_some_text("description", heading.description)
+        .with_some_text("description", heading.description())
         .with_text("directoryName", name)
-        .with_text("name", heading.name)
+        .with_text("name", heading.name())
 }
 
 priv fn chosen_skills(found: Vec<str>, names: Vec<str>, source: str) -> Vec<str> needs { std.sys.Fs } fails { server.http.Refused } {
@@ -62,7 +61,7 @@ priv fn chosen_skills(found: Vec<str>, names: Vec<str>, source: str) -> Vec<str>
 
 priv fn is_named(skill: str, wanted: Vec<str>) -> bool needs { std.sys.Fs } {
     let own = server.files.name_of(skill)
-    wanted.contains(folder_name_for(own)) || wanted.contains(folder_name_for(read_heading(skill, own).name))
+    wanted.contains(folder_name_for(own)) || wanted.contains(folder_name_for(read_heading(skill, own).name()))
 }
 
 priv fn fetched_skills(app: server.app.App, source: str, staging: str) -> Vec<str> needs { server.app.AppHost } fails { server.http.Refused } {

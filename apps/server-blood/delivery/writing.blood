@@ -1,5 +1,6 @@
 namespace server.delivery
 
+// Independent: a message that starts a turn can come from anybody, with or without a time of its own, and so can one that joins a turn.
 pub struct Prompt {
     pub message: str,
     pub text: str,

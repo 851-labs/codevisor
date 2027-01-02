@@ -7,6 +7,9 @@ priv const SHARED: str = "packages/blood"
 priv const SERVERS: [str; 2] = ["apps/server-blood", "apps/updater-blood"]
 /// The finds of `hidden` that wait for their turn.
 const KNOWN_STATES: str = "packages/blood/tools/style/hidden/known.txt"
+/// Where nothing waits any more. There the rule `hidden` counts a suspicion too, and whoever knows better says why in a
+/// comment.
+const CLEAN: [str; 2] = SERVERS
 /// What of packages/blood follows others.
 @derive(std.Json) struct Upstream { packages: Vec<str> }
 

@@ -1,6 +1,16 @@
 namespace server.skills
 
-pub struct Heading { pub name: str, pub description: Option<str> = .None, pub is_invalid: bool = false }
+/// The head of a skill's text. Without one that can be read, its folder names it.
+pub enum Heading { Read { name: str, description: Option<str> }, Unreadable { folder_name: str } }
+
+pub fn Heading.name(heading: Heading) -> str {
+    match heading {
+        .Read { name, .. } => name.clone(),
+        .Unreadable { folder_name } => folder_name.clone(),
+    }
+}
+
+pub fn Heading.description(heading: Heading) -> Option<str> { if heading is .Read { description, .. } { description.clone() } else { .None } }
 
 pub struct NewFile { pub text: str, pub name: str }
 
@@ -12,10 +22,10 @@ priv const INCOMPLETE: str = "Include a name and description in the SKILL.md fro
 priv const NAMELESS: str = "Skill name is required"
 
 pub fn read_heading(folder: str, fallback: str) -> Heading needs { std.sys.Fs } {
-    let unreadable = Heading { name: fallback.clone(), is_invalid: true }
+    let unreadable: Heading = .Unreadable { folder_name: fallback.clone() }
     let .Ok(text) = try server.files.text_of(server.files.join(folder, SKILL_FILE)) else { return unreadable }
     let .Some(known) = heading_in(text) else { return unreadable }
-    Heading { name: known.filled("name") ?? fallback.clone(), description: known.owned("description") }
+    .Read { name: known.filled("name") ?? fallback.clone(), description: known.owned("description") }
 }
 
 pub fn heading_in(text: str) -> Option<server.values.Value> {

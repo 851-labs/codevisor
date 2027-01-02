@@ -6,6 +6,7 @@ pub enum Arrival { Value { value: server.values.Value, cost: u64 }, Bytes { byte
 
 linear struct Channels { priv live: Vec<Live> }
 
+// Independent: compression is agreed on at the start. `ending` is why it ends once everything is sent, and `listener` the socket that it carries, if it carries one.
 linear struct Live {
     key: str,
     device: str,
@@ -15,12 +16,8 @@ linear struct Live {
     cipher: relay_channel.Cipher,
     next_receive: u64,
     next_send: u64,
-    limits_arrivals: bool,
-    arrival_credit: u64,
-    is_flow_controlled: bool,
-    credit: u64,
+    flow: Flow,
     is_compressed: bool,
-    takes_bytes: bool,
     waiting: Vec<Vec<u8>>,
     waiting_bytes: u64,
     ending: Option<str>,
@@ -29,6 +26,9 @@ linear struct Live {
     guarded: Vec<i32>,
     listener: Option<server.http.Outbox>,
 }
+
+/// What a channel carries, and how much each side may still send.
+@derive(Copy) enum Flow { Free, Values { arrivals: u64, credit: u64 }, Bytes { arrivals: u64, credit: u64 } }
 
 pub const GONE: str = "peer-gone"
 const CROWDED_BYTES_WAITING: u64 = 524288
@@ -71,7 +71,7 @@ fn Live.end(move live: Live, reason: str) needs { server.wire.SocketControl, std
 }
 
 fn Live.release(move live: Live) {
-    let Live { key, device, kind, peer, channel, cipher, next_receive, next_send, limits_arrivals, arrival_credit, is_flow_controlled, credit, is_compressed, takes_bytes, waiting, waiting_bytes, ending, inbox, bell, guarded, listener } = move live
+    let Live { key, device, kind, peer, channel, cipher, next_receive, next_send, flow, is_compressed, waiting, waiting_bytes, ending, inbox, bell, guarded, listener } = move live
     std.sync.Sink.release(move inbox)
     std.sync.Sink.release(move bell)
     if move listener is .Some(outbox) { server.http.Outbox.release(move outbox) }
@@ -93,10 +93,17 @@ fn Live.seal(mut live: Live, carrier: Carrier, body: Vec<u8>) -> bool needs { re
 fn Live.say_closing(live: Live, carrier: Carrier, reason: str) needs { std.sys.Clock } { carrier.answer(live.peer, close_frame(live.channel, live.next_send, reason), []) }
 
 fn Live.take_credit(mut live: Live, carrier: Carrier, bytes: u64) -> bool needs { relay_channel.Locks, std.sys.Clock } {
-    if live.credit.to_f64() + bytes.to_f64() > MOST_SAFE { return false }
-    live.credit += bytes
-    if live.is_flow_controlled { live.send_waiting(carrier) }
+    if live.flow.credit().to_f64() + bytes.to_f64() > MOST_SAFE { return false }
+    live.flow = live.flow.with_credit(live.flow.credit() + bytes)
+    if live.flow is .Values { .. } { live.send_waiting(carrier) }
     let _ = live.bell.try_send(())
+    true
+}
+
+fn Live.spend(mut live: Live, cost: u64) -> bool {
+    let credit = live.flow.credit()
+    if cost > credit { return false }
+    live.flow = live.flow.with_credit(credit - cost)
     true
 }
 
@@ -106,8 +113,7 @@ priv fn Live.send_waiting(mut live: Live, carrier: Carrier) needs { relay_channe
     let sent: u64 = 0
     let waiting = std.mem.replace(mut live.waiting, [])
     for body in waiting {
-        if Live.cost_of(body) > live.credit { break }
-        live.credit -= Live.cost_of(body)
+        if !live.spend(Live.cost_of(body)) { break }
         live.waiting_bytes -= body.len()
         if !live.seal(carrier, body) {
             live.waiting_bytes = 0
@@ -118,4 +124,35 @@ priv fn Live.send_waiting(mut live: Live, carrier: Carrier) needs { relay_channe
     live.waiting = [body.clone() for body in waiting[sent..]]
     if !live.is_drained() { return }
     if live.listener is .Some(outbox) { outbox.hear_again() }
+}
+
+fn Flow.credit(flow: Flow) -> u64 {
+    match flow {
+        .Values { credit, .. } | .Bytes { credit, .. } => credit,
+        .Free => 0,
+    }
+}
+
+fn Flow.with_credit(flow: Flow, credit: u64) -> Flow {
+    match flow {
+        .Values { arrivals, .. } => .Values { arrivals, credit },
+        .Bytes { arrivals, .. } => .Bytes { arrivals, credit },
+        .Free => .Free,
+    }
+}
+
+/// How much the other side may still send, when that is limited.
+fn Flow.arrivals(flow: Flow) -> Option<u64> {
+    match flow {
+        .Values { arrivals, .. } | .Bytes { arrivals, .. } => .Some(arrivals),
+        .Free => .None,
+    }
+}
+
+fn Flow.with_arrivals(flow: Flow, arrivals: u64) -> Flow {
+    match flow {
+        .Values { credit, .. } => .Values { arrivals, credit },
+        .Bytes { credit, .. } => .Bytes { arrivals, credit },
+        .Free => .Free,
+    }
 }

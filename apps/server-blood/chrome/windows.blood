@@ -34,7 +34,7 @@ fn register_host(name: str, path: str) needs { server.app.AppHost } fails { serv
     for family in server.chromium.WINDOWS_FAMILIES.to_vec() {
         let key = "HKCU\\Software\\$family\\NativeMessagingHosts\\$name"
         let args: Vec<str> = ["add", key, "/ve", "/t", "REG_SZ", "/d", path.clone(), "/f"]
-        let command = server.processes.Launch { program: program.clone(), args, timeout_ns: 5000000000 }
+        let command = server.processes.Launch { program: program.clone(), args, timeout_ns: .Some(5000000000) }
         let output = command.asked()?
         if output.status != .Code(0) { fail server.thrown.Thrown.plain(command.complaint(output)) }
     }

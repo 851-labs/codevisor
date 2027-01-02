@@ -7,7 +7,7 @@ const PACKAGE_S: u64 = 120
 const NS_PER_S: u64 = 1000000000
 
 fn printed_by(program: str, words: Vec<str>, seconds: u64) -> str needs { std.sys.Process } fails { server.http.Refused } {
-    let launch = server.processes.Launch { program: program.clone(), args: words.clone(), timeout_ns: seconds * NS_PER_S }
+    let launch = server.processes.Launch { program: program.clone(), args: words.clone(), timeout_ns: .Some(seconds * NS_PER_S) }
     let output = launch.output() catch { thrown => fail trouble(thrown.message) }
     if output.status != .Code(0) { fail trouble(launch.complaint(output)) }
     output.stdout.clone()

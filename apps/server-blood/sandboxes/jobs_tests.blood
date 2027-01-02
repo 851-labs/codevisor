@@ -1,0 +1,13 @@
+namespace server.sandboxes
+
+test "a job can be abandoned only while somebody works on it, and its end says so" {
+    let jobs = Jobs.new()
+    defer Jobs.release(move jobs)
+    assert !jobs.abandon("m")
+    assert jobs.begin("m") && !jobs.begin("m")
+    assert jobs.has("m") && !jobs.is_abandoned("m")
+    assert jobs.abandon("m") && jobs.is_abandoned("m")
+    assert jobs.end("m") == .Some(.Abandoned)
+    assert jobs.end("m") == .None
+    assert jobs.begin("m") && jobs.end("m") == .Some(.Wanted)
+}

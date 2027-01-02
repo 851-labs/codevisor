@@ -2,6 +2,7 @@ namespace server.plugins.catalog
 
 pub linear struct Catalog { priv shelves: std.sync.Shared<std.sync.Mutex<Shelves>> }
 
+// Independent: one says where the plugins are, and the other which of them to show.
 pub struct Source { pub folder: Option<str>, pub program: str, pub shows_dev: bool }
 
 priv struct Shelves {

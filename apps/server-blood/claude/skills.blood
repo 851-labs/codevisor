@@ -10,6 +10,7 @@ priv const BUILT_IN: [str; 60] = [
 ]
 priv const MORE_BUILT_IN: [str; 4] = ["usage", "usage-credits", "vim", "workflow-launch-exec"]
 
+// Independent: `commands` is what Claude lists, and `shown` what the app was told last, which stays true until the next telling.
 pub struct SkillList { pub program: str, pub commands: Option<Vec<server.values.Value>> = .None, pub shown: Option<server.values.Value> = .None }
 
 pub fn SkillList.learn(skills: SkillList, memory: server.harness.Memory, init: server.values.Value) {

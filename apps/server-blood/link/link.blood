@@ -104,11 +104,9 @@ pub fn Link.next_events(link: Link, route: str, most: u64, is_last: (server.valu
 
 pub fn Link.applied(link: Link, arrived: Arrived, stop_reason: str) needs { std.sys.Fs } {
     if arrived.answers is .Some(key) { link.state.with_mutex({ mut state => if state.answers.contains(key) { state.answers.insert(key.clone(), stop_reason.clone()) } }) }
-    let progress = link.inbox.done(arrived)
-    if progress.acked is .Some(seq) {
-        link.send(server.values.object().with_text("type", "ack").with_text("journal", arrived.journal).with_number("seq", seq))
-    }
-    if progress.is_caught_up { link.settle_older() }
+    let .Settled { through, is_caught_up } = link.inbox.done(arrived) else { return }
+    link.send(server.values.object().with_text("type", "ack").with_text("journal", arrived.journal).with_number("seq", through))
+    if is_caught_up { link.settle_older() }
 }
 
 pub fn Link.shut(link: Link) needs { std.os.Libc } {

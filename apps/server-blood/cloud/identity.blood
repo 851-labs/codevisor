@@ -1,5 +1,6 @@
 namespace server.cloud
 
+// Independent: a machine has a name of its own or not, whoever manages it.
 pub struct Identity { pub address: str, pub device: str, pub public_key: str, pub secret_key: str, pub api_key: str, pub is_managed_by_app: bool, pub name: Option<str> }
 
 priv const PEERS_FILE: str = "cloud-peers.json"

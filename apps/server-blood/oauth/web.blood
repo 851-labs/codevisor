@@ -38,7 +38,7 @@ pub fn Page.value(page: Page) -> Option<server.values.Value> { server.values.par
 fn fetched(address: str, headers: Vec<server.https.Header>, timeout_ms: u64) -> Page needs { server.https.Https } fails { Trouble } {
     let place = address.clone()
     for _ in 0..MOST_REDIRECTS {
-        let (page, location) = exchanged(server.https.Request { url: place.clone(), headers: headers.clone(), timeout_ms, is_web: true, stays_put: true })?
+        let (page, location) = exchanged(server.https.Request { url: place.clone(), headers: headers.clone(), timeout_ms, reach: .Web, stays_put: true })?
         if page.status < FIRST_REDIRECT || page.status >= FIRST_ERROR { return page }
         place = within_origin(place, location) ?? return page
     }
@@ -46,7 +46,7 @@ fn fetched(address: str, headers: Vec<server.https.Header>, timeout_ms: u64) -> 
 }
 
 fn posted(address: str, headers: Vec<server.https.Header>, body: str, timeout_ms: u64) -> Page needs { server.https.Https } fails { Trouble } {
-    let (page, _) = exchanged(server.https.Request { url: address.clone(), method: "POST", headers: headers.clone(), body: body.clone(), timeout_ms, is_web: true, stays_put: true })?
+    let (page, _) = exchanged(server.https.Request { url: address.clone(), method: "POST", headers: headers.clone(), body: server.https.text_body(body.clone()), timeout_ms, reach: .Web, stays_put: true })?
     page
 }
 

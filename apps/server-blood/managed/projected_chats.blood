@@ -1,5 +1,6 @@
 namespace server.managed
 
+// Independent: a chat can come archived, known before or not.
 struct ProjectedChat { id: str, before: Option<server.values.Value>, title: str, is_archived: bool }
 
 // Independent: somebody changes the labels of a chat and the settings of its agent each on its own.

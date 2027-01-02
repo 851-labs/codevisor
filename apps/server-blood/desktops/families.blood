@@ -4,7 +4,18 @@ pub const DESKTOP_PROGRAMS: [str; 6] = ["Xvnc", "startxfce4", "xfconf-query", "d
 pub const SCREEN_PROGRAMS: [str; 3] = ["x0vncserver", "wayvnc", "notify-send"]
 pub const NOTIFIER: str = "notify-send"
 
-pub struct Family { pub manager: str, pub program: str, pub megabytes: u64 }
+@derive(Copy, Eq) pub enum Manager { Apt, Dnf, Pacman, Zypper }
+
+pub fn Manager.name(manager: Manager) -> str {
+    match manager {
+        .Apt => "apt",
+        .Dnf => "dnf",
+        .Pacman => "pacman",
+        .Zypper => "zypper",
+    }
+}
+
+pub struct Family { pub manager: Manager, pub program: str, pub megabytes: u64 }
 
 priv const APT: str = "tigervnc-standalone-server tigervnc-common xfce4 xfce4-terminal dbus-x11 xclip python3 fonts-dejavu-core adwaita-icon-theme"
 priv const DNF: str = "tigervnc-server-minimal xfce4-session xfwm4 xfce4-panel xfdesktop xfce4-settings xfce4-terminal xfconf dbus-daemon xclip python3 dejavu-sans-fonts adwaita-icon-theme"
@@ -18,19 +29,19 @@ priv const ZYPPER_INSTALL: str = r#"env ZYPP_LOCK_TIMEOUT=600 zypper --non-inter
 priv const ZYPPER_PANEL: str = r#"rpm -q xfce4-panel-branding-openSUSE >/dev/null 2>&1 || set -- "$@" xfce4-panel-branding-upstream; "#
 
 fn family_for(release: Release) -> Option<Family> {
-    if release.is_like("debian") || release.is_like("ubuntu") { return .Some(Family { manager: "apt", program: "apt-get", megabytes: 640 }) }
-    if release.is_like("fedora") && !["rhel", "centos", "ol", "amzn"].to_vec().any({ id => release.is_like(id) }) { return .Some(Family { manager: "dnf", program: "dnf", megabytes: 450 }) }
-    if release.is_like("arch") { return .Some(Family { manager: "pacman", program: "pacman", megabytes: 980 }) }
-    if release.is_like("opensuse") { return .Some(Family { manager: "zypper", program: "zypper", megabytes: 740 }) }
+    if release.is_like("debian") || release.is_like("ubuntu") { return .Some(Family { manager: .Apt, program: "apt-get", megabytes: 640 }) }
+    if release.is_like("fedora") && !["rhel", "centos", "ol", "amzn"].to_vec().any({ id => release.is_like(id) }) { return .Some(Family { manager: .Dnf, program: "dnf", megabytes: 450 }) }
+    if release.is_like("arch") { return .Some(Family { manager: .Pacman, program: "pacman", megabytes: 980 }) }
+    if release.is_like("opensuse") { return .Some(Family { manager: .Zypper, program: "zypper", megabytes: 740 }) }
     .None
 }
 
 pub fn Family.desktop_commands(family: Family) -> Vec<Vec<str>> {
     match family.manager {
-        "apt" => apt_install(std.text.split(APT, " ")),
-        "dnf" => [through_shell(DNF_INSTALL, std.text.split(DNF, " "))],
-        "pacman" => [through_shell(pacman_script("set the desktop up again"), std.text.split(PACMAN, " "))],
-        _ => [through_shell("$ZYPPER_PANEL${zypper_script(DESKTOP_PROGRAMS.to_vec())}", std.text.split(ZYPPER, " "))],
+        .Apt => apt_install(std.text.split(APT, " ")),
+        .Dnf => [through_shell(DNF_INSTALL, std.text.split(DNF, " "))],
+        .Pacman => [through_shell(pacman_script("set the desktop up again"), std.text.split(PACMAN, " "))],
+        .Zypper => [through_shell("$ZYPPER_PANEL${zypper_script(DESKTOP_PROGRAMS.to_vec())}", std.text.split(ZYPPER, " "))],
     }
 }
 
@@ -38,26 +49,26 @@ pub fn Family.screen_commands(family: Family, programs: Vec<str>) -> Vec<Vec<str
     if programs.is_empty() { return [] }
     let packages = [package_with(family.manager, program) for program in programs]
     match family.manager {
-        "apt" => apt_install(packages),
-        "dnf" => [through_shell(DNF_INSTALL, packages)],
-        "pacman" => [through_shell(pacman_script("run codevisor desktop setup --screen again"), packages)],
-        _ => [through_shell(zypper_script(programs), packages)],
+        .Apt => apt_install(packages),
+        .Dnf => [through_shell(DNF_INSTALL, packages)],
+        .Pacman => [through_shell(pacman_script("run codevisor desktop setup --screen again"), packages)],
+        .Zypper => [through_shell(zypper_script(programs), packages)],
     }
 }
 
-priv fn package_with(manager: str, program: str) -> str {
+priv fn package_with(manager: Manager, program: str) -> str {
     match program {
         "wayvnc" => "wayvnc",
         "x0vncserver" => match manager {
-            "apt" => "tigervnc-scraping-server",
-            "dnf" => "tigervnc-x11-server",
-            "pacman" => "tigervnc",
-            _ => "xorg-x11-Xvnc",
+            .Apt => "tigervnc-scraping-server",
+            .Dnf => "tigervnc-x11-server",
+            .Pacman => "tigervnc",
+            .Zypper => "xorg-x11-Xvnc",
         },
         _ => match manager {
-            "apt" => "libnotify-bin",
-            "zypper" => "libnotify-tools",
-            _ => "libnotify",
+            .Apt => "libnotify-bin",
+            .Zypper => "libnotify-tools",
+            .Dnf | .Pacman => "libnotify",
         },
     }
 }
