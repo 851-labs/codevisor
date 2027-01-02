@@ -44,6 +44,7 @@ const StoredSandbox = Schema.Struct({
   ...Sandbox.fields,
   deletion: Schema.optional(PendingDeletion),
   madeIn: Schema.optional(Schema.String),
+  unseenDeleteAskedAt: Schema.optional(Schema.Number),
   undeletedFor: Schema.optional(Schema.Literals(["workspace", "explicit"])),
   runner: Schema.optional(
     Schema.Struct({

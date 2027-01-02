@@ -5,7 +5,7 @@ import {
   WorkspaceRestored,
   type SavedChats
 } from "./deletion-refused.js"
-import { messageOf } from "./errors.js"
+import { messageOf, SandboxFailure } from "./errors.js"
 import { connectFor, type ManagerDeps } from "./manager-deps.js"
 import { destroyMachines } from "./move.js"
 import { MachineOutOfSight } from "./provider-project.js"
@@ -62,6 +62,58 @@ export const retryDeletion = async (
   return deleted(deps, sandbox, saved)
 }
 
+const CONFIRMED_FOR_MS = 60 * 60 * 1000
+
+const isConfirmed = (deps: ManagerDeps, { unseenDeleteAskedAt }: StoredSandbox): boolean =>
+  unseenDeleteAskedAt !== undefined &&
+  deps.services.runtime.clock.now() - unseenDeleteAskedAt < CONFIRMED_FOR_MS
+
+export const confirmUnseen = async (deps: ManagerDeps, sandbox: StoredSandbox): Promise<void> => {
+  const { accountId, madeIn, name, providerMachineId } = sandbox
+  if (accountId === undefined || providerMachineId === undefined) return
+  const project = await deps.catalog.projectOf(accountId)
+  if (project === undefined || project.id === madeIn || isConfirmed(deps, sandbox)) return
+
+  const { provider } = await connectFor(deps, sandbox)
+  try {
+    await provider.status(providerMachineId)
+  } catch (cause) {
+    if (!(cause instanceof MachineOutOfSight) || cause.isInAnotherProject) throw cause
+    await deps.records.put({
+      ...sandbox,
+      unseenDeleteAskedAt: deps.services.runtime.clock.now()
+    })
+    const { displayName } = provider.definition
+    throw new SandboxFailure(
+      409,
+      `The saved ${displayName} key doesn’t find “${name}” (${providerMachineId}). If it still exists in another ${displayName} project, it goes on costing money there. Look for that ID in the ${displayName} dashboard. Delete it again to remove it from the list anyway.`,
+      "sandboxOutOfSight",
+      { providerMachineId }
+    )
+  }
+}
+
+export const confirmAllUnseen = async (
+  deps: ManagerDeps,
+  sandboxes: ReadonlyArray<StoredSandbox>
+): Promise<void> => {
+  const questions: SandboxFailure[] = []
+  for (const sandbox of sandboxes) {
+    await confirmUnseen(deps, sandbox).catch((cause: unknown) => {
+      if (!(cause instanceof SandboxFailure)) throw cause
+      questions.push(cause)
+    })
+  }
+  const [first] = questions
+  if (first === undefined) return
+  throw new SandboxFailure(
+    first.status,
+    questions.map(({ message }) => message).join("\n\n"),
+    first.code,
+    first.details
+  )
+}
+
 export const removeSandbox = async (deps: ManagerDeps, sandbox: StoredSandbox): Promise<void> => {
   try {
     if (sandbox.deletion?.state !== "refused") return await destroySandbox(deps, sandbox)
@@ -69,6 +121,8 @@ export const removeSandbox = async (deps: ManagerDeps, sandbox: StoredSandbox): 
     if (attempt.outcome === "wanted") await destroySandbox(deps, attempt.sandbox)
   } catch (cause) {
     if (!(cause instanceof MachineOutOfSight) || cause.isInAnotherProject) throw cause
+    const latest = await deps.records.existing(sandbox.id)
+    if (!isConfirmed(deps, latest)) throw cause
     await deps.log(sandbox.id, [
       `Removed from the list although nobody can say whether it is gone: ${cause.message}`
     ])

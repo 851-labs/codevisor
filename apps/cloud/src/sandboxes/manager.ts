@@ -28,7 +28,7 @@ import { discardLeftoverSnapshots, startSandbox, stopSandbox } from "./power.js"
 import { isStanding, type StoredSandbox } from "./records.js"
 import { releaseChannelFor } from "./release-channel.js"
 import { rememberProject } from "./remember-project.js"
-import { removeSandbox, retryDeletionsOn } from "./retry-deletion.js"
+import { confirmUnseen, removeSandbox, retryDeletionsOn } from "./retry-deletion.js"
 import { canRecover, ensureRunner, repairRunner } from "./runner-recovery.js"
 import { pinnedRunnerHarness, runnerNames } from "./runner-setup.js"
 import { applyRunnerUpdate } from "./runner-update.js"
@@ -343,6 +343,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
         busy.set(key(id), "destroyAfter")
         return { ...sandbox, state: "destroying" }
       }
+      await confirmUnseen(deps, sandbox)
       await exclusively(id, () => removeSandbox(deps, sandbox))
       return { ...sandbox, state: "destroying" }
     },
