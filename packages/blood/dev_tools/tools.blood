@@ -328,7 +328,7 @@ priv fn DevTools.is_blocked(mut k: DevTools, act: dev_tools.script.Action, nativ
         .Event { kind, .. } => !(kind == ui.engine.EV_MOVE || kind == ui.engine.EV_UP)
         .PressLabel { down, .. } => down
         .PickMenuItem { .. } | .ChooseFile { .. } | .Settle | .Screenshot { .. } | .Mark { .. } | .ResizeWindow { .. }
-        | .Show(_) | .ClickDock | .ChooseCommand { .. } | .Quit => return false
+        | .Show(_) | .ClickDock | .ChooseCommand { .. } | .Quit | .CarryFiles { .. } | .DropFiles => return false
     }
     if native is .None { return false }
     if begins { k.report_error("a menu or a dialog is open: see the tree, and answer it with pick or choose") }
@@ -378,9 +378,27 @@ priv fn post(host: u64, kind: u32, mods: u32, a: i32, b: i32) needs { ui.WindowH
     let _ = ui.WindowHost.post_event(host, kind.to_u64(), mods.to_u64(), a.to_i64(), b.to_i64())
 }
 
+/// An app without a window has a clipboard of its own, so nobody's is touched.
+priv fn carry(host: u64, paths: Vec<str>, x: f32, y: f32) -> bool needs { ui.PrivateBoard } {
+    let kind = std.bytes.of_str("public.file-url")
+    for i in 0..paths.len() {
+        let url = "file://"
+        for part in paths[i].split("/") {
+            if part.is_empty() { continue }
+            url.push("/")
+            std.url.encode_component(mut url, part)
+        }
+        if ui.PrivateBoard.put(kind.view_of(), std.bytes.of_str(url).view_of(), if i > 0 { 1 } else { 0 }) != 1 {
+            return false
+        }
+    }
+    let _ = ui.PrivateBoard.drag(host, ui.engine.DROP_OVER.to_u64(), x, y)
+    true
+}
+
 /// Sends every event that is due. Gives how many milliseconds the next one is away.
 priv fn run_due_steps<Msg>(mut k: DevTools, own: u64, mut w: ui.Scene<Msg>) -> u64
-    needs { ui.WindowHost, ui.ProbeHost, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    needs { ui.WindowHost, ui.PrivateBoard, ui.ProbeHost, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     let posted = false
     while k.next_step < k.steps.len() {
         let now = ui.ProbeHost.clock()
@@ -458,6 +476,21 @@ priv fn run_due_steps<Msg>(mut k: DevTools, own: u64, mut w: ui.Scene<Msg>) -> u
                     } else { w.answer_native(host, 1, [path.clone()]) }
                     posted = true
                 }
+            }
+            .CarryFiles { x, y, paths } => {
+                if posted { return 0 }
+                if !k.headless.is_on || !carry(host, paths, x.to_f32(), y.to_f32()) {
+                    k.report_error("files can’t be dragged here")
+                }
+                posted = true
+            }
+            .DropFiles => {
+                // What holds them over the window has to be heard first.
+                if posted { return 0 }
+                if ui.PrivateBoard.drag(host, ui.engine.DROP_LAND.to_u64(), 0.0, 0.0) != 1 {
+                    k.report_error("nothing takes files there")
+                }
+                posted = true
             }
             .PickMenuItem { item } => {
                 let _ = ui.WindowHost.pick_menu_item(host, item.to_u64())
@@ -758,7 +791,7 @@ pub fn DevTools.response(mut k: DevTools) needs { ui.ProbeHost } {
 /// Runs after every turn of the main window. Gives whether to time the next one, and how long it may sleep.
 pub fn run_after_turn<Msg>(mut k: DevTools, sh: ui.Window, mut w: ui.Scene<Msg>, t: ui.Turn) -> (bool, u64)
     needs {
-        ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket, std.sys.Process, std.sys.Clock
+        ui.WindowHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.film.Encoder, dev_tools.drive.Socket, std.sys.Process, std.sys.Clock
         std.sys.Fs, std.sys.Stdio
     } {
     k.run_turn(sh.host_handle(), mut w, t)
@@ -766,7 +799,7 @@ pub fn run_after_turn<Msg>(mut k: DevTools, sh: ui.Window, mut w: ui.Scene<Msg>,
 /// The same after a turn of an app that has no window. `w` is the scene of the app itself.
 pub fn run_without_window<Msg>(mut k: DevTools, app: u64, mut w: ui.Scene<Msg>) -> u64
     needs {
-        ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket, std.sys.Process, std.sys.Clock
+        ui.WindowHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.film.Encoder, dev_tools.drive.Socket, std.sys.Process, std.sys.Clock
         std.sys.Fs, std.sys.Stdio
     } {
     // What asks for something, wakes it.
@@ -778,7 +811,7 @@ priv const LONGEST_SLEEP_MS: u64 = 60_000
 
 priv fn DevTools.run_turn<Msg>(mut k: DevTools, host: u64, mut w: ui.Scene<Msg>, t: ui.Turn) -> (bool, u64)
     needs {
-        ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket, std.sys.Process, std.sys.Clock
+        ui.WindowHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.film.Encoder, dev_tools.drive.Socket, std.sys.Process, std.sys.Clock
         std.sys.Fs, std.sys.Stdio
     } {
     if !k.headless.is_on { return run_tools(mut k, host, mut w, t) }
@@ -800,7 +833,7 @@ priv fn DevTools.run_turn<Msg>(mut k: DevTools, host: u64, mut w: ui.Scene<Msg>,
 }
 
 priv fn run_tools<Msg>(mut k: DevTools, host: u64, mut w: ui.Scene<Msg>, t: ui.Turn) -> (bool, u64)
-    needs { ui.WindowHost, ui.ProbeHost, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    needs { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     let sleep = SLEEP_MS
     w.set_dress(kit.THEMES[k.theme].engine_colors())
     k.slow_clock(mut w)

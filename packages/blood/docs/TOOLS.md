@@ -115,7 +115,7 @@ window front 1280x820
   #10 list "Workspaces" 0,52 270x768
 ```
 
-`do` takes the actions of scripts without a time: the start of `dev_tools/script.blood` lists them. It answers once everything rests, and stops at the first line that fails. If something never stops moving, it says so after 3 seconds. Menus, alerts and file dialogs don't open: the tree shows what they would, and `do 'pick 2'` takes an item by its number, `do 'pick 1 ticked'` with the box of the alert ticked.
+`do` takes the actions of scripts without a time: the start of `dev_tools/script.blood` lists them. It answers once everything rests, and stops at the first line that fails. If something never stops moving, it says so after 3 seconds. Menus, alerts and file dialogs don't open: the tree shows what they would, and `do 'pick 2'` takes an item by its number, `do 'pick 1 ticked'` with the box of the alert ticked. `do 'drop 1100 300 /a/photo.png | /a/folder'` lets go of files of another app over that point, and `carry` only holds them there.
 
 On Windows, `ctrl`, `alt` and `win` mean the physical keys, including with `hold` and `with`. The same script can say `cmd` and `opt` everywhere for the primary shortcut key and Option or Alt.
 
@@ -127,7 +127,7 @@ An app can go on without a window, in the Dock or in the menu bar. The tree says
 
 `film` records what these actions do as an MP4 with 60 frames a second, and writes `toggle.png` beside it: up to twelve of its frames side by side, for whoever can't watch a film. It prints the time of each. `--more 2` goes on for two seconds after the last action, for what comes from a server or never rests. While it films, the app's clocks move by one frame of the film at a time, so the film is smooth and has every frame, however busy the Mac is. It says nothing about speed: that is what `./b speed` is for. A film takes a minute at most. The Mac uses its own encoder and Windows uses Media Foundation.
 
-What it can't show: the title bar, the shortcuts of the menu bar that macOS handles itself, input methods, dragging files in, and VoiceOver. The clipboard is the app's own and starts empty.
+What it can't show: the title bar, the shortcuts of the menu bar that macOS handles itself, input methods, and VoiceOver. The clipboard is the app's own and starts empty.
 
 ## With a real server
 

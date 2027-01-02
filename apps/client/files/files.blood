@@ -6,10 +6,10 @@ enum Load {
     Offline(client.workspaces.Listing, str), Ready(client.workspaces.Coverage)
     Failed(client.workspaces.Listing, str), NoFolder
 }
+/// What the person is in the middle of. What already goes to the machine is a `Job`.
 enum Transfer {
     Attaching(Batch, Copying)
-    Idle, Dragging(str), Choosing(str), Saving(str), Sending(client.workspaces.Operation)
-    Active(client.workspaces.Operation, client.workspaces.Wait), Status(str)
+    Idle, Dragging, Choosing(str), Saving(str), Status(str)
 }
 pub struct State {
     priv marks: Marks = .Needed
@@ -20,12 +20,15 @@ pub struct State {
     priv drag: kit.reorder.DragSession = kit.reorder.DragSession.new()
     priv load: Load = .Waiting(.Directory(.None))
     priv transfer: Transfer = .Idle
+    priv jobs: Vec<Job> = []
+    priv removal: client.workspaces.Removal = .Forever
     priv query: str = ""
     priv reopen: Vec<str> = []
 }
 pub enum Msg {
     Attach, Preparing(core.RequestId), Received(client.media.Event), NoFolder
-    Tree(kit.tree.Msg), Find(ui.Id), Search(str), Refresh, Menu, Drop(ui.DropPhase, Vec<ui.Parcel>)
+    Tree(kit.tree.Msg), Find(ui.Id), Search(str), Refresh, Menu, Hover(Option<f32>), Drop(f32, Vec<str>)
+    AskRemoval, Remove(Vec<str>), RetryJob, DismissJob
     Open(kit.tree.Opening), Upload, Chosen, Download, Rename, CopyFile, CopyPath, Dismiss
     Poll(u64), Checking(core.RequestId)
     Listing(core.RequestId), Sending(core.RequestId), Slow(core.RequestId), Event(client.workspaces.FileEvent)
@@ -50,9 +53,7 @@ pub fn State.awaits_listing(s: State, id: core.RequestId) -> bool {
     s.load is .Loading(_, wait) && wait.id() == id
 }
 pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg> needs { client.workspaces.Files } {
-    if s.transfer is .Sending(op) {
-        return .Some(.Sending(client.workspaces.Files.transfer(space.machine, space.root, op)))
-    }
+    if move s.ask_job(space) is .Some(m) { return .Some(move m) }
     if s.load is .Waiting(what) {
         return .Some(.Listing(client.workspaces.Files.list(space.machine, space.root, what)))
     }
@@ -138,6 +139,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                 }
                 .Some(.Renamed { id, name }) => s.request_name(id, name)
                 .Some(.Menu(_)) => s.menu(mut cmds)
+                .Some(.Remove) => s.request_removal(mut cmds)
                 .Some(.Opened { id, how }) => {
                     if how is .Preview | .Peek { cmds.focus(s.visible().focus_id()) }
                     s.tree.mark_current(id)
@@ -165,13 +167,10 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.load = .Loading(what.clone(), .Quiet(id))
             cmds.after(std.time.millis(100), .Slow(id))
         }
-        .Sending(id) => if s.transfer is .Sending(op) {
-            s.transfer = .Active(op.clone(), .Quiet(id))
-            cmds.after(std.time.millis(100), .Slow(id))
-        }
+        .Sending(id) => s.begin_job(id, mut cmds)
         .Slow(id) => {
             if s.load is .Loading(q, w) && w.id() == id { s.load = .Loading(q.clone(), w.reveal(id)) }
-            if s.transfer is .Active(op, w) && w.id() == id { s.transfer = .Active(op.clone(), w.reveal(id)) }
+            s.show_job(id)
         }
         .Event(.Listed(id, answer)) => if s.awaits_listing(id) {
             s.listed(id, move answer, cmds.now())
@@ -197,19 +196,35 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             else { s.load = .Waiting(.Search(s.query.clone())) }
         }
         .Menu => s.menu(mut cmds)
-        .Drop(phase, items) => s.drop(phase, items, mut cmds)
+        .Hover(y) => {
+            s.hover_files(y)
+            if s.busy() { return .None }
+            s.transfer = if y is .Some(_) { .Dragging } else { .Idle }
+        }
+        .Drop(y, paths) => {
+            s.hover_files(.None)
+            if s.transfer is .Dragging { s.transfer = .Idle }
+            let to = if s.query.is_empty() { s.tree.folder_at_height(y, cmds.now()) ?? "" } else { "" }
+            s.upload(move to, paths)
+        }
+        .AskRemoval => s.request_removal(mut cmds)
+        .Remove(paths) => s.send(.Remove(move paths, .Forever))
+        .RetryJob => s.retry_job()
+        .DismissJob => s.dismiss_job()
         .Upload => {
             s.transfer = .Choosing(s.destination())
             cmds.open_files(ui.FilePanel { message: "Choose files to upload", many: true }, .Chosen)
         }
         .Chosen => if s.transfer is .Choosing(to) {
             let paths = cmds.paths().to_vec()
-            if paths.is_empty() { s.transfer = .Idle }
-            else { s.transfer = .Sending(.Upload { to: to.clone(), paths }) }
+            let folder = to.clone()
+            s.transfer = .Idle
+            if !paths.is_empty() { s.upload(move folder, paths) }
         } else if s.transfer is .Saving(path) {
             let paths = cmds.paths()
-            if paths.is_empty() { s.transfer = .Idle }
-            else { s.transfer = .Sending(.Download { path: path.clone(), to: paths[0].clone() }) }
+            let from = path.clone()
+            s.transfer = .Idle
+            if !paths.is_empty() { s.send(.Download { path: move from, to: paths[0].clone() }) }
         }
         .Download => {
             let paths = s.visible().selected_ids()
@@ -233,29 +248,8 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             }
             if !text.is_empty() { cmds.copy_text(move text) }
         }
-        .Event(.Transferred(id, result)) => {
-            if !(s.transfer is .Active(_, w) && w.id() == id) { return .None }
-            if s.transfer is .Active(.Rename(old, next), _) && result is .Ok(_) {
-                let from = old.clone()
-                let to = next.clone()
-                s.transfer = .Idle
-                s.renamed(from, to)
-                return .Some(.Renamed(move from, move to))
-            }
-            s.transfer = match move result {
-                .Ok(text) => {
-                    s.refresh_marks()
-                    if s.transfer is .Active(.Upload { to, .. }, _) {
-                        s.load = if !s.query.is_empty() { .Waiting(.Search(s.query.clone())) }
-                        else if to.is_empty() { .Waiting(.Directory(.None)) }
-                        else { .Waiting(.Directory(.Some(to.clone()))) }
-                    }
-                    .Status(text.clone())
-                }
-                .Err(.Interrupted { .. }) => .Status("Disconnected · check the destination")
-                .Err(e) => .Status(e.message())
-            }
-        }
+        .Event(.Progress(id, share)) => s.job_progress(id, share)
+        .Event(.Transferred(id, result)) => return s.finish_job(id, move result, cmds.now())
         .Dismiss => s.transfer = .Idle
     }
     .None
@@ -284,34 +278,29 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
         let style = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
         if !status.is_empty() { v.text("status", status, style) }
         if s.load is .Failed(_, _) | .Offline(_, _) { kit.button(mut v, "retry", "Try Again", small, p, .Refresh) }
-        match s.transfer {
-            .Attaching(b, stage) => v.text("attaching", progress_text(b, stage), style)
-            .Dragging(to) => {
-                let label = if to.is_empty() { "Drop to upload here" } else { "Drop to upload to $to" }
-                v.text("drop", label, v.style(ui.Style { font: p.font(.Headline), color: .Some(p.accent) }))
-            }
-            .Idle | .Choosing(_) | .Saving(_) => {}
-            .Sending(_) | .Active(_, .Quiet(_)) => {}
-            .Active(_, .Visible(_)) => v.text("progress", "Transferring…", style)
-            .Status(message) => kit.button(mut v, "dismiss", message, small, p, .Dismiss)
-        }
         let extra = if status.is_empty() { 0.0 } else { kit.LIST_ROW_HEIGHT }
         if s.load is .Failed(_, _) | .Offline(_, _) { extra += p.height(.Small) + kit.SPACE_S }
-        let progress = match s.transfer {
-            .Attaching(_, _) | .Dragging(_) | .Active(_, .Visible(_)) => kit.LIST_ROW_HEIGHT
-            .Status(_) => p.height(.Small) + kit.SPACE_S
-            .Idle | .Choosing(_) | .Saving(_) | .Sending(_) | .Active(_, .Quiet(_)) => 0.0
-        }
+        let below = if s.status_height() > 0.0 { s.status_height() + kit.SPACE_S } else { 0.0 }
         let footer = if controls { p.height(.Large) + kit.SPACE_S } else { 0.0 }
-        let room = std.num.max(1.0, h - extra - progress - footer)
+        let room = std.num.max(1.0, h - extra - below - footer)
         if s.query.is_empty() && s.tree.has_rows() || s.load is .Ready(_)
             | .Failed(.Directory(.Some(_)), _) | .Offline(.Directory(.Some(_)), _)
             | .Waiting(.Directory(.Some(_))) | .Loading(.Directory(.Some(_)), _) {
-            v.scope("tree", { (move m: kit.tree.Msg) -> Msg => .Tree(move m) }) { mut v =>
-                s.visible().draw_with(icons(), s.drag, p, mut v, w, room)
-                v.main_stop()
+            v.stack("list", ui.Box { w: .Fill, h: .Fixed(room) }) { mut v =>
+                v.scope("tree", { (move m: kit.tree.Msg) -> Msg => .Tree(move m) }) { mut v =>
+                    s.visible().draw_with(icons(), s.drag, p, mut v, w, room)
+                    v.main_stop()
+                }
+            }
+            v.on_file_drop { move e =>
+                match e.phase {
+                    .Enter | .Move => (.Copy, .Send(.Hover(.Some(e.y))))
+                    .Leave => (.Copy, .Send(.Hover(.None)))
+                    .Land => (.Copy, .Send(.Drop(e.y, move e.paths)))
+                }
             }
         } else { v.spacer("space", .Fill, .Fixed(room)) }
+        if below > 0.0 { s.draw_status(w, p, mut v) }
         if !controls { return }
         v.row("actions", ui.Box { gap: 6.0, align: .Center }) { mut v =>
             kit.search_field(mut v, "query", s.query, look, p, { move q => .Search(move q) })
@@ -321,6 +310,7 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
     }
     if v.is_focused(s.visible().focus_id()) {
         let command = ui.Mods { cmd: true }
+        if !std.os.macos() { v.key_first(.Delete, ui.Mods {}, .AskRemoval) }
         v.key_first(.Char('c'), command, .CopyFile)
         v.key_first(.Char('l'), command, .Attach)
         v.key_first(.Char('f'), command, .Find(kit.field_id(browser.child("actions").child("query"))))
@@ -330,10 +320,6 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
     // Its list is what Tab goes to.
     v.skip_tab()
     v.on_menu(.Menu)
-    v.on_drop { move event =>
-        if event.items.any({ item => item.kind is .Words }) { return .Pass }
-        .Send(.Drop(event.phase, event.items))
-    }
 }
 priv fn State.destination(s: State) -> str {
     let paths = s.visible().selected_ids()
@@ -356,27 +342,17 @@ priv fn State.menu(s: State, mut cmds: ui.Cmds<Msg>) {
     if s.visible().has_selection() {
         menu.item("Download", .Download)
         menu.item("Copy Path", .CopyPath)
+        menu.line()
+        menu.item(s.removal_title(), .AskRemoval)
     }
     cmds.context_menu(move menu)
 }
-priv fn State.drop(mut s: State, phase: ui.DropPhase, items: Vec<ui.Parcel>, mut cmds: ui.Cmds<Msg>) {
-    match phase {
-        .Enter | .Move => if s.transfer is .Idle | .Status(_) {
-            s.transfer = .Dragging(s.destination())
-        }
-        .Leave => if s.transfer is .Dragging(_) { s.transfer = .Idle }
-        .Land => {
-            let paths: Vec<str> = []
-            for item in items {
-                if item.source.starts_with("held:") { cmds.release_parcel(item.source) }
-                if item.source.starts_with("file:") && item.state is .Ready { paths.push(item.source[5..].clone()) }
-            }
-            if s.busy() { return }
-            if paths.len() != items.len() || paths.is_empty() { s.transfer = .Status("Drop files from disk"); return }
-            let to = if s.transfer is .Dragging(dir) { dir.clone() } else { s.destination() }
-            s.transfer = .Sending(.Upload { to, paths })
-        }
-    }
+fn State.upload(mut s: State, move to: str, paths: [str]) {
+    let items = [client.workspaces.Luggage { path: path.clone() } for path in paths]
+    if !items.is_empty() { s.send(.Upload { to, items }) }
+}
+priv fn State.hover_files(mut s: State, y: Option<f32>) {
+    if s.query.is_empty() { s.tree.hover_files(y) } else { s.matches.hover_files(y) }
 }
 
 /// A read can be repeated. An upload may already have landed before the connection broke.

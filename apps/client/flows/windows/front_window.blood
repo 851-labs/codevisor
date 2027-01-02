@@ -6,7 +6,7 @@ fn App.run_tools(
     mut a: App, id: window.WindowId, sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn
 ) -> (bool, u64)
     needs {
-        ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket
+        ui.WindowHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.film.Encoder, dev_tools.drive.Socket
         std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio
     } {
     if a.window.front() != id { return (false, a.window.tools.run_side_window(sh, mut w)) }

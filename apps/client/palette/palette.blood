@@ -104,7 +104,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Tar
             }
             s.search()
         }
-        .Files(.Changes(_, _)) | .Files(.Transferred(_, _)) => {}
+        .Files(.Changes(_, _)) | .Files(.Progress(_, _)) | .Files(.Transferred(_, _)) => {}
     }
     if !s.is_open() { s.forget() }
     .None

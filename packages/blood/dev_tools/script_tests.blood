@@ -128,6 +128,10 @@ test "a line without a time starts now, with the same verbs" {
     assert parse_line("choose /Projects/my lamp") is .Some(all) && all[0].action == Action.ChooseFile {
         path: "/Projects/my lamp"
     }
+    assert parse_line("drop 30 40 /a b | /c") is .Some(drop) && drop.len() == 2 && drop[1].action == Action.DropFiles
+        && drop[0].action == Action.CarryFiles { x: 30.0, y: 40.0, paths: ["/a b", "/c"] }
+    assert parse_line("carry 30 40 /a") is .Some(held) && held.len() == 1
+    assert parse_line("drop 30 40") is .None && parse_line("drop 30 40 a") is .None
     assert parse_line("0.5 press Save") is .None && parse_line("") is .None
 }
 

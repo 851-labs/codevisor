@@ -1,6 +1,7 @@
 namespace client.checkout
 
 @derive(std.Json) struct MoveRequest { from: str, to: str }
+@derive(std.Json) struct RemoveRequest { paths: Vec<str> }
 @derive(std.Json) struct Placed { path: str }
 
 pub enum Transfer {
@@ -8,39 +9,51 @@ pub enum Transfer {
     Flush(u64)
 }
 pub fn transfers(end: std.sync.Channel<worker.WorkerEnd<Transfer, client.workspaces.FileEvent>>) needs {
-    api.Transport, client.calls.Addresses, worker.Wake, std.sys.Fs, std.sys.Net, std.sys.Poll
+    api.Transport, client.calls.Addresses, trash.Trash, worker.Wake
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.tasks.Tasks
 } {
-    let line = end.recv() ?? return
-    defer worker.WorkerEnd.release(move line)
-    while line.next() is .Some(job) {
-        match job {
-            .Flush(id) => line.mark_flushed(id)
-            .Send(id, machine, root, op) => line.post(.Transferred(id, transfer(machine, root, op)))
+    let (jobs, state) = worker.WorkerEnd.split(end.recv() ?? return, ())
+    while jobs.next() is .Some(job) {
+        match move job {
+            .Flush(id) => jobs.mark_flushed(id)
+            .Send(id, machine, root, op) => {
+                let result = transfer(id, machine, root, op, state)
+                worker.shared_lock(state).with { mut l => l.post(.Transferred(id, move result)) }
+            }
         }
     }
+    worker.release_state(move state)
+    worker.JobReceiver.release(move jobs)
 }
 priv fn transfer(
-    machine: client.workspaces.MachineId, root: Option<str>, op: client.workspaces.Operation
-) -> Result<str, api.Failure> needs { api.Transport, client.calls.Addresses, std.sys.Fs, std.sys.Net, std.sys.Poll } {
-    let folder = root ?? return .Err(.Unreadable { reason: "No folder" })
+    id: core.RequestId, machine: client.workspaces.MachineId, root: Option<str>, op: client.workspaces.Operation
+    speaker: std.sync.Mutex<worker.SharedState<(), client.workspaces.FileEvent>>
+) -> Result<str, client.workspaces.Stopped> needs {
+    api.Transport, client.calls.Addresses, trash.Trash, worker.Wake
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.tasks.Tasks
+} {
+    let folder = root ?? return .Err(.{ why: .Unreadable { reason: "No folder" }, rest: op.clone() })
+    if op is .Remove(paths, .Trash) { return discard(folder, paths) }
     let at = match move client.calls.Addresses.address(machine) {
         .Ok(address) => move address
-        .Err(why) => return .Err(move why)
+        .Err(why) => return .Err(.{ why, rest: op.clone() })
     }
-    match op {
-        .Upload { to, paths } => {
-            for path in paths {
-                let parts = path.replace("\\", "/").split("/")
-                let name = parts[parts.len() - 1]
-                if name.is_empty() || name == "." || name == ".." { return .Err(.Unreadable { reason: "Invalid name" }) }
-                let bytes = std.sys.Fs.read(path) ?? return .Err(.Unreadable { reason: "Can’t read $name" })
-                let request = api.Request.new(.Put, "/v1/fs/file")
-                request.add_query("path", joined(joined(folder, to), name))
-                request.add_query("conflict", "keepBoth")
-                if move api.live.transfer(at, request, move bytes) is .Err(why) { return .Err(move why) }
+    if op is .Upload { to, items } {
+        return send_up(at, folder, to, items) { share =>
+            worker.shared_lock(speaker).with { mut l =>
+                // A window that is busy only hears the newest.
+                l.post_merged(.Progress(id, share)) { old, _ => old is .Progress(other, _) && other == id }
             }
-            .Ok("Uploaded ${paths.len()}")
         }
+    }
+    match move change(at, folder, op) { .Ok(said) => .Ok(move said), .Err(why) => .Err(.{ why, rest: op.clone() }) }
+}
+/// What one question to the machine does.
+priv fn change(at: api.Address, folder: str, op: client.workspaces.Operation) -> Result<str, api.Failure> needs {
+    api.Transport, std.sys.Fs, std.sys.Net, std.sys.Poll
+} {
+    match op {
+        .Upload { .. } => .Ok("")
         .Download { path, to } => {
             let request = api.Request.new(.Get, "/v1/fs/file")
             request.add_query("path", joined(folder, path))
@@ -55,11 +68,8 @@ priv fn transfer(
             }
         }
         .Rename(old, next) => {
-            let from = joined(folder, old)
-            let to = joined(folder, next)
-            if relative(folder, from) is .None || relative(folder, to) is .None {
-                return .Err(.Unreadable { reason: "File outside this checkout" })
-            }
+            let (from, to) = (joined(folder, old), joined(folder, next))
+            if relative(folder, from) is .None || relative(folder, to) is .None { return .Err(outside()) }
             let r = api.Request.new(.Post, "/v1/fs/move")
             r.body = std.json.encode(MoveRequest { from, to })
             match move api.Transport.send(at, r).read<Placed>() {
@@ -67,6 +77,28 @@ priv fn transfer(
                 .Err(e) => .Err(move e)
             }
         }
-        .Remove(_) => .Err(.Unreadable { reason: "This operation is unavailable" })
+        .Remove(paths, _) => {
+            let all: Vec<str> = []
+            for path in paths {
+                let full = joined(folder, path)
+                if relative(folder, full) is .None { return .Err(outside()) }
+                all.push(move full)
+            }
+            let r = api.Request.new(.Post, "/v1/fs/delete")
+            r.body = std.json.encode(RemoveRequest { paths: move all })
+            match move api.Transport.send(at, r).done() { .Ok(_) => .Ok(""), .Err(e) => .Err(move e) }
+        }
     }
+}
+priv fn outside() -> api.Failure { .Unreadable { reason: "File outside this checkout" } }
+/// The folder is on this computer. What can't go stays, and only that is left for a second try.
+priv fn discard(folder: str, paths: Vec<str>) -> Result<str, client.workspaces.Stopped> needs { trash.Trash } {
+    let left: Vec<str> = []
+    for path in paths {
+        let full = joined(folder, path)
+        if relative(folder, full) is .None || !trash.Trash.put(full) { left.push(path.clone()) }
+    }
+    if left.is_empty() { return .Ok("") }
+    let name = if left.len() == 1 { left[0].clone() } else { "${left.len()} items" }
+    .Err(.{ why: .Unreadable { reason: "Can’t move $name to the Trash" }, rest: .Remove(move left, .Trash) })
 }

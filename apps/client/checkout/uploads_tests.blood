@@ -1,0 +1,60 @@
+namespace client.checkout
+
+priv fn placed(path: str) -> http_client.testing.Say { .Json("{\"path\":\"$path\"}") }
+
+@tag("live") test "a folder goes up with what is in it, and after a failure only what didn't arrive" {
+    provide { std.sys.Host, std.tasks.PoolTasks, api.live.HttpTransport } {
+        let folder = std.test.TempDir.with_prefix("photos")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let here = "${folder.path()}/photos"
+        std.sys.Fs.make_dir_all("$here/2026/empty")?
+        for name in ["2026/b", ".DS_Store"] { std.sys.Fs.write("$here/$name", std.bytes.of_str(name))? }
+        let listener = http_client.testing.listen()?
+        let script = std.sync.Mutex.new(http_client.testing.Script.new([
+            ("/v1/fs/mkdir", placed("/work/in/photos 2")), ("/v1/fs/mkdir", placed("/work/in/photos 2/2026/empty"))
+            ("/v1/fs/file", .Refusal(507, r#"{"error":"Not enough disk space"}"#))
+            ("/v1/fs/file", placed("/work/in/photos 2/2026/b"))
+        ]))
+        let at = api.Address { url: http_client.testing.url(listener) }
+        scope {
+            let serving = fork { http_client.testing.serve(listener, script) }
+            let first = send_up(at, "/work", "in", [client.workspaces.Luggage { path: here.clone() }]) { _ => }
+            let rest: Vec<client.workspaces.Luggage> = []
+            if first is .Err(stopped) && stopped.rest is .Upload { items, .. } { rest = items.clone() }
+            let second = send_up(at, "/work", "in", rest) { _ => }
+            std.tasks.Task.cancel(move serving)
+            assert first is .Err(stopped) && stopped.why.message() == "Not enough disk space"
+            assert rest.len() == 1 && rest[0].placed is .Some(left) && left.folder == "/work/in/photos 2"
+                && left.files == ["2026/b"]
+            assert second is .Ok(_)
+        }
+        std.sys.Net.close_quiet(move listener)
+        let asked = std.sync.Mutex.into_inner(move script).asked
+        assert asked.len() == 4 && asked[0].contains("keepBoth") && !asked[1].contains("conflict")
+        assert asked[3].contains("conflict=replace") && !asked.any { one => one.contains("DS_Store") }
+    }
+}
+
+@tag("live") test "what can't be read says its name, and nothing is made for it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, api.live.HttpTransport } {
+        let at = api.Address { url: "http://127.0.0.1:1" }
+        let items: Vec<client.workspaces.Luggage> = [client.workspaces.Luggage { path: "/nowhere/list.txt" }]
+        assert send_up(at, "/work", "", items) { _ => } is .Err(stopped) && stopped.why.message() == "Can’t read list.txt"
+            && stopped.rest is .Upload { items: left, .. } && left == items
+    }
+}
+
+test "what is left of several things is only what none of them has yet" {
+    let album = client.workspaces.Luggage {
+        path: "/me/album", placed: .Some(.{ folder: "/work/album", folders: [], files: ["a", "b"] })
+    }
+    let plan: Vec<client.workspaces.Luggage> = [
+        client.workspaces.Luggage { path: "/me/done" }, album, client.workspaces.Luggage { path: "/me/list" }
+    ]
+    let pieces: Vec<Piece> = [piece(0, ""), piece(1, "a"), piece(1, "b"), piece(2, "")]
+    let left = without_arrived(plan, pieces, [true, true, false, false])
+    assert left.len() == 2 && left[1].path == "/me/list" && left[0].placed is .Some(p) && p.files == ["b"]
+}
+priv fn piece(item: u64, below: str) -> Piece {
+    Piece { item, below: below.clone(), from: "", to: "", conflict: "replace", bytes: 1 }
+}

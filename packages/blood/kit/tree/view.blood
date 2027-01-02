@@ -358,7 +358,7 @@ priv fn State.draw_error(s: State, mut v: ui.View<Msg>, p: kit.Palette, w: f32, 
 // Dragging
 
 /// The folder that something at `y` of the box goes into.
-priv fn State.folder_at(s: State, y: f32, now: u64) -> u64 {
+fn State.folder_at(s: State, y: f32, now: u64) -> u64 {
     let .Some(row) = s.row_at(y, now) else { return ROOT }
     let node = s.nodes.rows[row].node
     if node != NEW_NODE && s.nodes.entries[node].node.is_folder { node } else { s.nodes.folder_of(row) }
@@ -378,7 +378,7 @@ priv fn State.draw_target(
     }, over) is .Some(y) {
         let folder = s.folder_at(y, v.now_ns)
         if s.accepts(one.id, folder) { .Some(folder) } else { .None }
-    } else { .None }
+    } else if s.files_at is .Some(y) { .Some(s.folder_at(y - over, v.now_ns)) } else { .None }
     let closed = match to { .Some(i) => i != ROOT && !s.nodes.entries[i].is_open, .None => false }
     let aim: Option<NodeRef> = if closed && to is .Some(i) { .Some(s.nodes.ref(i)) } else { .None }
     if aim != s.drop_target { v.tell(.HoverFolder(aim)) }

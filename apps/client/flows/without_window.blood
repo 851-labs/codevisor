@@ -7,7 +7,8 @@ priv const MAIN_WINDOW: u64 = 0
 /// The same as `App.run_turn` while there is no window at all.
 fn App.run_without_window(mut a: App, app: u64, mut w: ui.Scene<window.Msg>) -> u64
     needs {
-        playback.Native, control.native.Native, window.News, notifications.Desktop, ui.WindowHost, ui.ProbeHost
+        playback.Native, control.native.Native, window.News, notifications.Desktop
+        ui.WindowHost, ui.ProbeHost, ui.PrivateBoard
         dev_tools.film.Encoder, dev_tools.drive.Socket, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio
     } {
     a.output.close()

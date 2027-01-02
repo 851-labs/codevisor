@@ -53,6 +53,8 @@ pub struct State {
     /// The closed folder under what is dragged, and the number of its timer.
     priv drop_target: Option<NodeRef> = .None
     priv timer_generation: u64 = 0
+    /// How far down files from elsewhere are over the tree.
+    priv files_at: Option<f32> = .None
     /// The id of the file that the window shows.
     priv current: str = ""
 }
@@ -119,6 +121,12 @@ pub enum Out {
     /// here, `State.dragged_ids` has all of it.
     Dropped { to: Option<str> }
 }
+
+/// Files that another app or part drags over the tree, `y` below its top, and `.None` once they are gone. The folder that
+/// they would go into lights up, and opens after a moment.
+pub fn State.hover_files(mut s: State, y: Option<f32>) { s.files_at = y }
+/// The folder that something `y` below the top of the tree goes into. `.None` is the top level.
+pub fn State.folder_at_height(s: State, y: f32, now: u64) -> Option<str> { s.id_of(s.folder_at(y, now)) }
 
 /// Marks the row of the file that the window shows, softly, whatever row is selected. "" marks none.
 pub fn State.mark_current(mut s: State, id: str) { if s.current != id { s.current = id.clone() } }

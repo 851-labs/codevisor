@@ -58,5 +58,5 @@ fn progress_text(b: Batch, stage: Copying) -> str {
 }
 
 fn State.busy(s: State) -> bool {
-    s.transfer is .Choosing(_) | .Saving(_) | .Sending(_) | .Active(_, _) | .Attaching(_, _)
+    s.transfer is .Choosing(_) | .Saving(_) | .Attaching(_, _)
 }

@@ -31,19 +31,76 @@ test "an unreadable child does not remove its parent" {
     assert s.tree.is_folder("src")
 }
 
-test "a drop uploads disk paths and reads the destination again after success" {
+priv fn send_first(mut s: State, mut c: ui.Cmds<Msg>, id: u64) { let _ = s.on(.Sending(core.RequestId.new(id)), mut c) }
+priv fn answer(mut s: State, mut c: ui.Cmds<Msg>, id: u64, move result: Result<str, client.workspaces.Stopped>) {
+    let _ = s.on(.Event(.Transferred(core.RequestId.new(id), move result)), mut c)
+}
+test "files go into the folder they are dropped on, which opens, and into the top level below the last row" {
     let s = State.new()
     let c = ui.Cmds.new<Msg>()
     s.load = .Ready(.Complete)
-    let _ = s.on(.Drop(.Enter, []), mut c)
-    assert s.transfer is .Dragging("")
-    let file = ui.Parcel { source: "file:example.ts", kind: .Text }
-    let _ = s.on(.Drop(.Land, [file]), mut c)
-    let .Sending(.Upload { to, paths }) = s.transfer else { assert false; return }
-    assert to == "" && paths == ["example.ts"]
-    let _ = s.on(.Sending(core.RequestId.new(3)), mut c)
-    let _ = s.on(.Event(.Transferred(core.RequestId.new(3), .Ok("Done"))), mut c)
-    assert s.load is .Waiting(.Directory(.None))
+    s.tree.set_children(.None, [kit.tree.Node.folder("src", "src"), kit.tree.Node.file("a", "a")])
+    let _ = s.on(.Hover(.Some(12.0)), mut c)
+    assert s.transfer is .Dragging
+    let _ = s.on(.Drop(12.0, ["/home/me/one", "/home/me/two"]), mut c)
+    let _ = s.on(.Drop(400.0, ["/home/me/three"]), mut c)
+    assert s.transfer is .Idle && s.jobs.len() == 2
+    assert s.jobs[0].op is .Upload { to, items } && to == "src" && items.len() == 2 && items[1].path == "/home/me/two"
+    assert s.jobs[1].op is .Upload { to: top, .. } && top == ""
+    send_first(mut s, mut c, 3)
+    answer(mut s, mut c, 3, .Ok(""))
+    assert s.load is .Waiting(.Directory(.None)) && s.tree.is_open("src") && s.jobs.len() == 1
+}
+
+test "a second try sends only what is left, and other files don't wait for it" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    s.upload("", ["/home/me/photos", "/home/me/list"])
+    send_first(mut s, mut c, 1)
+    let _ = s.on(.Event(.Progress(core.RequestId.new(1), 0.4)), mut c)
+    assert s.shown_job() is .None
+    let _ = s.on(.Slow(core.RequestId.new(1)), mut c)
+    assert s.shown_job() == .Some(0) && s.jobs[0].stage is .Sent(.Visible(_), part) && part == 0.4
+    assert s.jobs[0].label() == "Uploading 2 items"
+    let rest = client.workspaces.Luggage {
+        path: "/home/me/photos", placed: .Some(.{ folder: "/work/photos 2", folders: [], files: ["b"] })
+    }
+    answer(mut s, mut c, 1, .Err(.{
+        why: .Interrupted { reason: "Stopped" }, rest: .Upload { to: "", items: [rest.clone()] }
+    }))
+    assert s.jobs[0].stage is .Failed(why) && std.text.contains(why, "check the destination")
+    s.upload("", ["/home/me/more"])
+    send_first(mut s, mut c, 2)
+    assert s.jobs[1].stage is .Sent(_, _) && s.jobs[0].stage is .Failed(_)
+    let _ = s.on(.RetryJob, mut c)
+    assert s.jobs[0].stage is .Waiting && s.jobs[0].op is .Upload { items, .. } && items == [rest]
+    send_first(mut s, mut c, 4)
+    answer(mut s, mut c, 4, .Err(.{ why: .Unreadable { reason: "Can’t read b" }, rest: .Upload { to: "", items: [] } }))
+    let _ = s.on(.DismissJob, mut c)
+    assert s.jobs.len() == 1 && s.jobs[0].stage is .Sent(_, _)
+}
+
+test "what is here goes to the Trash at once, and elsewhere a person is asked before it is gone for good" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    s.tree.set_children(.None, [kit.tree.Node.folder("src", "src"), kit.tree.Node.file("a", "a")])
+    s.tree.set_children(.Some("src"), [kit.tree.Node.file("src/b", "b")])
+    assert s.tree.select("src/b", 0)
+    let key = Msg.Tree(.Rows(.Key { key: .Backspace, mods: ui.Mods { cmd: true } }))
+    let _ = s.on(key.clone(), mut c)
+    assert s.jobs.is_empty() && !c.is_empty()
+    s.removes(.Trash)
+    let _ = s.on(move key, mut c)
+    assert s.jobs[0].op is .Remove(paths, .Trash) && paths == ["src/b"]
+    send_first(mut s, mut c, 1)
+    answer(mut s, mut c, 1, .Ok(""))
+    assert s.tree.ids() == ["src", "a"] && s.jobs.is_empty()
+    let _ = s.on(.Remove(["a"]), mut c)
+    send_first(mut s, mut c, 2)
+    answer(mut s, mut c, 2, .Err(.{
+        why: .Refused { status: 403, message: "Access denied" }, rest: .Remove(["a"], .Forever)
+    }))
+    assert s.tree.ids() == ["src", "a"] && s.jobs[0].stage is .Failed(why) && why == "Access denied"
 }
 
 test "offline retries the failed directory and an old transfer cannot finish a new one" {
@@ -56,12 +113,12 @@ test "offline retries the failed directory and an old transfer cannot finish a n
     assert s.status() == "Offline · Disconnected"
     let _ = s.on(.Refresh, mut c)
     assert s.load is .Waiting(.Directory(.Some(path))) && path == "src"
-    s.transfer = .Sending(.Download { path: "src/search.ts", to: "search.ts" })
+    s.send(.Download { path: "src/search.ts", to: "search.ts" })
     let _ = s.on(.Sending(id), mut c)
-    let _ = s.on(.Event(.Transferred(core.RequestId.new(4), .Ok("Done"))), mut c)
-    assert s.transfer is .Active(_, .Quiet(_))
-    let _ = s.on(.Event(.Transferred(id, .Err(.Interrupted { reason: "Stopped" }))), mut c)
-    assert s.transfer is .Status(text) && std.text.contains(text, "check the destination")
+    answer(mut s, mut c, 4, .Ok("Done"))
+    assert s.jobs[0].stage is .Sent(.Quiet(_), _)
+    answer(mut s, mut c, 5, .Ok("Done"))
+    assert s.jobs.is_empty() && s.transfer is .Status("Done")
 }
 
 test "reconnection repeats the last read without replaying an uncertain upload" {
@@ -80,13 +137,13 @@ test "missed events reload open folders without repeating a transfer" {
     s.load = .Loading(.Directory(.None), .Quiet(id))
     s.listed(id, .Ok(.Found([folder.clone()], .Complete)), 0)
     s.tree.set_open("src", true)
-    s.transfer = .Active(.Download { path: "src/a", to: "a" }, .Quiet(id))
+    s.send(.Download { path: "src/a", to: "a" })
     s.recover(.Missed)
     assert s.load is .Waiting(.Directory(.None))
     s.load = .Loading(.Directory(.None), .Quiet(id))
     s.listed(id, .Ok(.Found([move folder], .Complete)), 0)
     assert s.load is .Waiting(.Directory(.Some("src"))) && s.tree.is_open("src")
-    assert s.transfer is .Active(_, _)
+    assert s.jobs.len() == 1
 }
 
 test "a checkout change arriving after a refresh cannot recolor the next tree" {

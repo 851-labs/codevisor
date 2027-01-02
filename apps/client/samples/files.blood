@@ -99,11 +99,13 @@ priv fn sample_list(what: client.workspaces.Listing) -> Result<client.workspaces
         }
     }
 }
-priv fn sample_transfer(operation: client.workspaces.Operation) -> Result<str, api.Failure> {
+priv fn sample_transfer(operation: client.workspaces.Operation) -> Result<str, client.workspaces.Stopped> {
     match operation {
         .Download { .. } => .Ok("Sample download")
-        .Upload { paths, .. } => .Ok("Sample upload · ${paths.len()} selected")
-        .Rename(_, _) | .Remove(_) => .Err(.Refused { status: 403, message: "Sample files are read-only" })
+        .Upload { .. } | .Remove(_, _) => .Ok("")
+        .Rename(_, _) => .Err(.{
+            why: .Refused { status: 403, message: "Sample files are read-only" }, rest: operation.clone()
+        })
     }
 }
 
