@@ -15,7 +15,7 @@ pub fn State.browser_turn(
     replies: Vec<client.web.Reply>, mut visits: client.web.History, mut icons: client.media.PluginIcons
 )
     -> bool needs { webview.Pages, client.web.Routes, client.links.Browser } {
-    let links: Vec<(str, webview.Link)> = []
+    let links: Vec<(str, kit.dock.PaneId, webview.Link)> = []
     let turned: Turned = .Nothing
     let selected = s.selected
     let machine = s.machine.clone()
@@ -44,7 +44,7 @@ pub fn State.browser_turn(
                     }
                     s.leaving.retain { r => r.page != page }
                 }
-                for link in move part.take_links() { links.push((opener.clone(), move link)) }
+                for link in move part.take_links() { links.push((opener.clone(), leaf.pane, move link)) }
                 if part.completed_visit() is .Some(visit) {
                     if leaf.origin is .Shared(key) && client.web.shared(visit.address) is .Some(url) {
                         let location = client.web.Navigation { url, title: visit.title.clone() }
@@ -63,7 +63,7 @@ pub fn State.browser_turn(
     }
     if turned is .Rows { s.refresh_strip() }
     if s.plugin_turn(mut window, shown, replies, mut icons) { turned.add(.Page) }
-    for (source, link) in links {
+    for (source, pane, link) in links {
         if s.index_of(source) is .Some(i) && s.tabs[i].hosted() {
             // Chromium made the window already. Nobody keeps it, so it closes.
             if link.popup is .Some(slot) { let _ = window.adopt(slot) }
@@ -74,10 +74,10 @@ pub fn State.browser_turn(
             let i = s.index_of(source) ?? continue
             let child = window.adopt(slot) ?? continue
             let part = client.browser.State.popup(child, link.url)
-            s.hand_down(i, mut part)
+            s.hand_down(i, pane, mut part)
             // A page that a chat drives behind the tab in front stays there, with what it opens.
             s.insert_browser(i, link.url, link.background || s.selected != i, move part)
-        } else { let _ = s.browser_link(source, link.url, link.background) }
+        } else { let _ = s.browser_link(source, link.url, link.background, .Some(pane)) }
     }
     !(turned is .Nothing)
 }
@@ -104,12 +104,15 @@ fn Leaf.visited(mut l: Leaf, title: str, url: str, mut edits: client.pane_sync.E
 }
 
 /// Insert beside the source even if a different tab was selected while the link was opening.
-fn State.browser_link(mut s: State, opener: str, address: str, background: bool) -> bool {
+/// `pane` is the page that it comes from, if it is one.
+fn State.browser_link(
+    mut s: State, opener: str, address: str, background: bool, pane: Option<kit.dock.PaneId> = .None
+) -> bool {
     let source = s.index_of(opener) ?? return false
     if !kit.is_web_url(address) { return false }
     let url = client.web.navigation(address) ?? return false
     let part = client.browser.State.new(url.href())
-    s.hand_down(source, mut part)
+    if pane is .Some(from) { s.hand_down(source, from, mut part) }
     s.insert_browser(source, address, background, move part)
     true
 }
