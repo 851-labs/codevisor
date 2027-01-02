@@ -24,6 +24,9 @@ pub fn Palette.floats_sidebar(p: Palette) -> bool { p.system is .Mac26 }
 @budget(max_heap_allocs: 0)
 pub fn Palette.sidebar_inset(p: Palette) -> f32 { if p.floats_sidebar() { PANEL_INSET } else { 0.0 } }
 
+/// What the content of the panel `key` is in, where `at` is the container around it.
+pub fn panel_content_id(at: ui.Id, key: str) -> ui.Id { at.child(key).child("panel").child("content") }
+
 /// The panel in a window `h` tall, at the end of the open container. It casts its shadow on what was drawn before.
 /// What is in it is drawn as if it began at the window's top edge, `w` by the height that `body` gets. So rows stand
 /// where they do beside a flat sidebar, and the panel cuts off what is over it.

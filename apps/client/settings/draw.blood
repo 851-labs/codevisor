@@ -27,8 +27,11 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         v.focus_region(region_id())
         v.describe_name("Settings")
         let panes = v.scope_id().child("panes")
+        let list = if p.floats_sidebar() { kit.panel_content_id(panes.child("list"), "float") } else {
+            panes.child("list")
+        }
         let ids = Ids {
-            search: kit.navigation.search_id(panes.child("list").child("search"))
+            search: kit.navigation.search_id(list.child("search"))
             view: kit.scroll.content_id(panes.child("page").child("area"))
         }
         if (s.ids != ids || !(s.keyboard is .Settled)) && s.is_drawn(ids, mut v) { v.tell(.Drawn(ids)) }
