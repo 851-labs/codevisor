@@ -73,8 +73,8 @@ priv fn project_here(app: server.app.App, project: server.values.Value) -> str n
         server.http.Refused { status, message, code, details } => fail server.http.Refused { status, message, code, details },
         server.http.Gone {} => fail server.http.Gone {},
         server.db.Failure { message, code, missing } => fail server.db.Failure { message, code, missing },
-        server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, thrown } => {
-            let failure = server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, thrown }
+        server.link.Failure { operation, message, reason } => {
+            let failure = server.link.Failure { operation, message, reason }
             if failure.is_named("CloneError") { fail server.http.Refused { status: 422, message: failure.message, code: failure.code(), details: .None } }
             fail failure
         },

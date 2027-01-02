@@ -3,43 +3,49 @@ namespace server.link
 pub struct Failure {
     pub operation: str,
     pub message: str,
-    pub needs_sign_in: bool = false,
-    pub conversation_missing: bool = false,
-    pub timed_out: bool = false,
-    pub was_cut_off: bool = false,
-    pub refused_mode: Option<RefusedMode> = .None,
-    pub thrown: Option<server.thrown.Thrown> = .None,
+    pub reason: Reason = .Unnamed,
 }
 
-pub struct RefusedMode { pub offered: server.values.Value }
+pub enum Reason {
+    Unnamed,
+    SignedOut,
+    /// The agent doesn't have the conversation any more.
+    ConversationMissing,
+    TimedOut,
+    /// The runner stopped, so nobody knows how far it came.
+    CutOff,
+    ModeRefused { offered: server.values.Value },
+    Thrown { thrown: server.thrown.Thrown },
+}
 
 pub fn failed(operation: str, message: str) -> Failure { Failure { operation: operation.clone(), message: message.clone() } }
 
+/// What the runner threw, if that is why.
+pub fn Failure.thrown(failure: Failure) -> Option<server.thrown.Thrown> {
+    if failure.reason is .Thrown { thrown } { .Some(thrown.clone()) } else { .None }
+}
+
 pub fn Failure.code(failure: Failure) -> Option<str> {
-    let .Some(thrown) = failure.thrown else { return .None }
-    thrown.code()
+    if failure.reason is .Thrown { thrown } { thrown.code() } else { .None }
 }
 
 pub fn Failure.is_named(failure: Failure, name: str) -> bool {
-    let .Some(thrown) = failure.thrown else { return false }
-    thrown.name == name
+    failure.reason is .Thrown { thrown } && thrown.name == name
 }
 
-fn runner_stopped(operation: str) -> Failure { Failure { operation: operation.clone(), message: "The runner stopped before it answered", was_cut_off: true } }
+fn runner_stopped(operation: str) -> Failure { Failure { operation: operation.clone(), message: "The runner stopped before it answered", reason: .CutOff } }
 
 fn failure_from(error: server.values.Value) -> Failure {
-    let failure = Failure {
-        operation: error.said("operation"),
-        message: error.said("message"),
-        needs_sign_in: error.is_on("authRequired"),
-        conversation_missing: error.is_on("conversationMissing"),
-        timed_out: error.is_on("timedOut"),
-        refused_mode: if error.is_on("modeUnavailable") { .Some(RefusedMode { offered: error.record("modes") }) } else { .None },
-    }
-    let .Some(thrown) = error.object_of("thrown") else { return failure }
-    failure.thrown = .Some(thrown_from(thrown))
-    failure.message = thrown.said("message")
-    failure
+    let message = if error.object_of("thrown") is .Some(thrown) { thrown.said("message") } else { error.said("message") }
+    Failure { operation: error.said("operation"), message, reason: reason_in(error) }
+}
+
+priv fn reason_in(error: server.values.Value) -> Reason {
+    if error.object_of("thrown") is .Some(thrown) { return .Thrown { thrown: thrown_from(thrown) } }
+    if error.is_on("modeUnavailable") { return .ModeRefused { offered: error.record("modes") } }
+    if error.is_on("conversationMissing") { return .ConversationMissing }
+    if error.is_on("authRequired") { return .SignedOut }
+    if error.is_on("timedOut") { .TimedOut } else { .Unnamed }
 }
 
 fn thrown_from(error: server.values.Value) -> server.thrown.Thrown {
@@ -51,4 +57,16 @@ fn thrown_from(error: server.values.Value) -> server.thrown.Thrown {
         if given.number_of(name) is .Some(number) { fields.push(server.thrown.number_field(name.clone(), number.to_i64())) }
     }
     server.thrown.Thrown { name: error.owned("name") ?? "Error", message: error.said("message"), fields }
+}
+
+test "a failure of the runner has the reason that it names" {
+    let error = server.values.object().with_text("operation", "prompt").with_text("message", "No")
+    assert failure_from(error).reason is .Unnamed
+    assert failure_from(error.clone().with_flag("authRequired", true)).reason is .SignedOut
+    assert failure_from(error.clone().with_flag("conversationMissing", true)).reason is .ConversationMissing
+    assert failure_from(error.clone().with_flag("timedOut", true)).reason is .TimedOut
+    assert failure_from(error.clone().with_flag("modeUnavailable", true)).reason is .ModeRefused { .. }
+    let thrown = failure_from(error.clone().with("thrown", server.values.object().with_text("name", "GitError").with_text("message", "Gone")))
+    assert thrown.is_named("GitError") && !thrown.is_named("CloneError")
+    assert thrown.message == "Gone"
 }

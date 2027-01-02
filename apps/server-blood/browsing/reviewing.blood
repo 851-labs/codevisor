@@ -52,7 +52,7 @@ priv fn reviewed(move outcome: Result<server.values.Value, server.link.Failure>)
 }
 
 priv fn review_refusal(failure: server.link.Failure) -> Option<server.http.Refused> {
-    let .Some(thrown) = failure.thrown else { return .None }
+    let .Some(thrown) = failure.thrown() else { return .None }
     let code = thrown.code() ?? return .None
     let status: u16 = match code {
         "not_git_repository" | "unknown_base" => 422,

@@ -57,7 +57,7 @@ priv fn App.answer_route(app: App, request: server.http.Request, mut connection:
         server.http.Refused { status, message, code, details } => app.refuse(request, "Error", server.http.Refused { status, message, code, details }),
         server.http.Gone {} => .Taken,
         server.db.Failure { message, code, missing } => app.refuse(request, "DatabaseError", database_refusal(server.db.Failure { message, code: code.clone(), missing }), code),
-        server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, was_cut_off, thrown } => app.refuse(request, "RunnerError", runner_refusal(server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, was_cut_off, thrown })),
+        server.link.Failure { operation, message, reason } => app.refuse(request, "RunnerError", runner_refusal(server.link.Failure { operation, message, reason })),
     }
 }
 

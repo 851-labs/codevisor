@@ -83,7 +83,7 @@ priv fn checked(app: server.app.App, look: Look, account: Option<server.link.Acc
             answer
         },
         .Err(failure) => {
-            let last: Option<server.values.Value> = if failure.timed_out { app.abilities.last_seen(check) } else { .None }
+            let last: Option<server.values.Value> = if failure.reason is .TimedOut { app.abilities.last_seen(check) } else { .None }
             let answer = Answer.Failed { failure: failure.clone(), last }
             app.abilities.keep(check, check.program, answer, server.text.now_ms(), forgotten)
             answer
