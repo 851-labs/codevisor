@@ -65,6 +65,7 @@ On Linux, [the scratch run](https://github.com/851-labs/codevisor/pull/3290) ope
 
 ## Left
 
+- [x] (M) Find a half-written answer again after a restart, a crash or an update, on the same page. A secret one is never stored.
 - [ ] (S) Grant Accessibility and Screen Recording from the requesting chat on a Mac and see the agent continue. (waits for client-control on a Mac)
 - [ ] (M) Finish connecting Chrome through Extensions, the extension folder or the Web Store. Remove a conflicting copy and see the requesting turn change to connected. (waits for a machine with Chrome)
 

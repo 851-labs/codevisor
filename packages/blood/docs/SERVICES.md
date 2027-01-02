@@ -68,12 +68,18 @@ After a lost connection it goes on from its cursor, so only what changed is sent
 
 1. `Chats.send` gives the prompt an id. The row that shows now is the one that stays.
 2. The worker sends it. If the machine is away, or the connection ends before the answer, it sends it again with the same id. The server answers a repeated id with its first answer, so it's never there twice.
-3. It waits under the chat until the event with its id says that it is part of it. After three tries in vain it says "Waiting to send", and it goes on trying. One that the machine keeps for later says "Queued".
+3. It waits under the chat until the event with its id says that it is part of it. After three tries in vain it says "Waiting to send", and it goes on trying. So it does after eight seconds without an answer, because a machine that fell asleep doesn't end the connection. One that the machine keeps for later says "Queued".
 4. A no from the machine stays with its reason, and the person can try again or discard it.
 
 **What isn't sent survives the end of the program.** Until the machine has a prompt, or has refused it and the person decides, it is in `client.sqlite` too, under `unsent-message.ID`. The worker compares what it knows with what it has written and writes the difference, so no step of a prompt has to think of it. At the next start it opens those chats by itself and sends again with the same id, whether anybody looks at them or not. The server never forgets an id, so a program that ends between the answer and the writing does no harm. When the program ends it waits two seconds at most for a machine that answers, and not at all for one that is known to be away. If the file can't be written, `Chat.problem` asks the person to keep the program open until the prompt is sent.
 
 A change to the queue that hasn't reached its machine is lost when the program ends.
+
+**What couldn't be saved** is on one card at the top right, whatever it was: layouts, changes that no machine has heard, drafts, projects or a setting. Once the disk takes anything again, the rest is written again by itself. Somebody whose drafts the disk didn't take is asked before the app ends.
+
+**What can't be read.** One value that isn't JSON any more goes into `client_quarantine`, where the Swift app puts such values, and a card says so. A file that is damaged as a whole can be replaced from the page of the start. The next start does it before anything is open, and keeps the damaged file under another name. Sharing is off after both, because nobody can read any more whether it was allowed.
+
+**A half-written answer** to a question is kept as a draft under `answer/MACHINE/CHAT` until the machine has it. What is typed into a secret field never is.
 
 **What was read.** What is new in a chat counts as read once it is in front of the person: on screen with its text, in the window that has the keyboard, and with nothing over it. That is the main window or a pane in a window of its own. `State.look` of the window says so after each turn. It is a change like a rename: it shows at once everywhere, waits in the sidebar’s list until its machine has it, and is saved with that list, so it survives quitting. Only the last word about a chat waits, whether it was read or marked as unread, so an older one can’t arrive after it. A person who marks a chat as unread while looking at it is right until something new is said.
 

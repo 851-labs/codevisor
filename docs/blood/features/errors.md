@@ -8,10 +8,12 @@ Owned by client-errors. The switch is **Settings → General → Send crash and 
 - [x] (L) Keep my choice on all my machines. An older copy of my settings must never switch reporting back on.
 - [ ] (L) When I allow reports, tell Codevisor about unexpected errors while I work, without sending my chats, names, paths, addresses or credentials. (everything is built and tried. Waits for the owner of the releases to send the first real report)
 - [x] (M) On Mac, include my update channel, system version and graphics hardware.
-- [ ] (M) Tell support whether my saved data was damaged or its folder was unavailable. (waits for client-settings to verify consent when the store cannot open)
 - [x] (L) If the app crashes on my Mac, send a readable trace the next time I start it, including crashes in native code.
 - [x] (M) On Linux ARM64, show where the installed app crashed or stopped responding.
 - [x] (M) On Mac, show support where a window stopped responding for five seconds. Leave an idle window alone.
+- [x] (M) Tell support whether my saved data was damaged. When its folder is away or the whole file is damaged, nobody can read whether I allowed reports, so nothing is sent.
+- [x] (M) Go on when a part of my saved data is damaged, and start with a new file when all of it is. Keep what was damaged.
+- [x] (M) Say on one card that nothing can be saved while the disk is full, and save all of it once there is room.
 - [ ] (S) Try the crash reports of the Windows app on Arm64 and with a real graphics card.
 - [ ] (M) Keep the trace readable if I install an update before reopening the app. (waits for updater and release symbols)
 - [ ] (S) Report a failure to relaunch after an update. (waits for client-mac and the Linux and Windows updaters)
