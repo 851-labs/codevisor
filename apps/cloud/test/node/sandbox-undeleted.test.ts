@@ -300,20 +300,57 @@ describe("a sandbox whose chats the person has deleted too", () => {
     expect(await world.deps.services.store.archive(world.deps.userId, id)).toBeUndefined()
   })
 
-  it("says that it is still there when the provider refuses, and goes at the next try", async () => {
-    const { world, id, allow } = await refusingWorld()
+  it("is paused when the provider refuses, and goes within the hour", async () => {
+    const { world, id, attempts, allow } = await refusingWorld()
     const before = await withBackup(world)
 
     await world.manager.destroy(id, { discardsChats: true })
     await world.settled()
     const kept = await world.deps.records.existing(id)
-    expect(kept.state).toBe("ready")
-    expect(kept.backupError).toMatch(/can still cost money/)
+    expect(kept).toMatchObject({ state: "ready", power: "paused", deletion: { asked: true } })
+    expect(kept.error).toMatch(/destroying it failed: missing permission/)
+    expect(kept.backupError).toMatch(/^Paused, so only its disk.*tries again every hour/)
+    await round(world)
+    expect(attempts()).toBe(1)
 
     allow()
+    await round(world, HOUR)
+    expect(saves(world)).toBe(before)
+    expect(world.provider.machines.size).toBe(0)
+    expect(await world.deps.records.get(id)).toBeUndefined()
+  })
+})
+
+describe("a sandbox that somebody deleted while its provider refuses", () => {
+  it("keeps its saved chats and goes within the hour", async () => {
+    const { world, id, allow } = await refusingWorld()
+    world.workspaces = broughtBack
+
     await world.manager.destroy(id)
     await world.settled()
-    expect(saves(world)).toBe(before)
-    expect(await world.deps.records.get(id)).toBeUndefined()
+    expect(machineStates(world)).toEqual(["stopped"])
+    expect((await world.deps.records.existing(id)).backupError).toMatch(/every hour/)
+
+    allow()
+    await round(world, HOUR)
+    expect(await world.deps.records.existing(id)).toMatchObject({
+      state: "archived",
+      hasSavedChats: true
+    })
+    expect(saves(world)).toBe(1)
+  })
+
+  it("is tried again although it still runs where nothing can be paused", async () => {
+    const { world, id, allow } = await refusingWorld()
+    world.workspaces = broughtBack
+    Object.assign(world.provider, { pausing: undefined })
+
+    await world.manager.destroy(id)
+    await world.settled()
+    expect((await world.deps.records.existing(id)).backupError).toMatch(/^It still runs/)
+
+    allow()
+    await round(world, HOUR)
+    expect((await world.deps.records.existing(id)).state).toBe("archived")
   })
 })
