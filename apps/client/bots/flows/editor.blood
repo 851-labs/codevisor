@@ -5,6 +5,8 @@ pub enum Edit {
     Begin(Action), Target(client.workspaces.MachineId), Name(str), PickModel, Choose(Field, str)
     Customize, Category(Category), Machines, Transfer(bool), Save, Cancel, Retry
     PickParameter(u64), SetParameter(u64, u64)
+    /// The id of the bot that is about to be made.
+    Identified(str)
 }
 enum Editor {
     Closed, Target, Loading(Form), Editing(Form), Confirm(Form), Queued(Form)
@@ -12,13 +14,18 @@ enum Editor {
 }
 enum Catalog<T> { Needed, Waiting(core.RequestId), Ready(T), Failed(str) }
 @derive(Copy, Eq, std.Variants) pub enum Category { Color, Headwear, Eyewear }
+/// A new bot has its id before its machine hears of it, and keeps it through every try. The machine answers an id that
+/// it knows with the bot it made, so a lost answer never leaves two of them.
+enum Identity { Unnamed, Chosen(str) }
 enum Appearance { Opening, Identity, Customizing(api.BotMascot, Category) }
 struct Form {
     host: BotHost = .Machine
     appearance: Appearance = .Identity
     action: Action
     machine: client.workspaces.MachineId
+    /// The bot that is edited, forked or deleted.
     id: str = ""
+    made: Identity = .Unnamed
     name: str = ""
     look: api.BotMascot
     options: Catalog<api.BotMascotOptions> = .Needed
@@ -62,8 +69,13 @@ priv fn State.target(mut s: State, machine: client.workspaces.MachineId) {
     })
 }
 fn State.edit(mut s: State, move e: Edit, mut cmds: ui.Cmds<Msg>) {
-    if s.editor is .Queued(_) | .Saving(_, _) { return }
-    if s.editor is .Failed(f, _) && f.action is .Edit && e is .Name(_) | .Customize | .Retry {
+    if s.editor is .Saving(_, _) || s.editor is .Queued(_) && !(e is .Identified(_)) { return }
+    let changes_form = match e {
+        .Begin(_) | .Cancel | .Machines | .Identified(_) => false
+        .Target(_) | .Name(_) | .PickModel | .Choose(_, _) | .Customize | .Category(_) | .Transfer(_) | .Save | .Retry
+        | .PickParameter(_) | .SetParameter(_, _) => true
+    }
+    if s.editor is .Failed(f, _) && f.action is .New | .Edit | .Fork && changes_form {
         let form = f.clone()
         if e is .Retry && form.valid() { s.editor = .Queued(move form); return }
         s.editor = .Editing(move form)
@@ -110,12 +122,19 @@ fn State.edit(mut s: State, move e: Edit, mut cmds: ui.Cmds<Msg>) {
         if f.machine == id && f.host is .Machine { return }
         let form = f.clone()
         form.machine = id.clone()
+        form.made = .Unnamed
         form.host = .Machine
         form.options = .Needed
         form.models = .Needed
         form.model = 0
         form.selections = Map.new<str, str>()
         s.editor = .Loading(move form)
+        return
+    }
+    if s.editor is .Queued(f) && e is .Identified(id) {
+        let form = f.clone()
+        form.made = .Chosen(id.clone())
+        s.editor = .Queued(move form)
         return
     }
     if s.editor is .Confirm(_) && e is .Save {
@@ -134,7 +153,7 @@ fn State.edit(mut s: State, move e: Edit, mut cmds: ui.Cmds<Msg>) {
             .SetParameter(i, n) => f.select_parameter(i, n)
             .Choose(field, id) => f.choose(field, id)
             .Save => if f.valid() { s.editor = .Queued(move f); return }
-            .Machines | .Customize | .Category(_) | .Retry | .Begin(_) | .Target(_) | .Cancel => {}
+            .Machines | .Customize | .Category(_) | .Retry | .Begin(_) | .Target(_) | .Cancel | .Identified(_) => {}
         }
         s.editor = .Editing(move f)
         return
@@ -149,7 +168,7 @@ fn State.edit(mut s: State, move e: Edit, mut cmds: ui.Cmds<Msg>) {
                 if f.options is .Failed(_) { f.options = .Needed }
                 s.editor = .Loading(move f)
             }
-            .Failed(f, _) => s.editor = if f.action is .Delete { .Confirm(move f) } else { .Editing(move f) }
+            .Failed(f, _) => s.editor = .Confirm(move f)
             .Closed => {}
             .Target => s.editor = .Target
             .Editing(f) => s.editor = .Editing(move f)
@@ -158,9 +177,10 @@ fn State.edit(mut s: State, move e: Edit, mut cmds: ui.Cmds<Msg>) {
             .Saving(id, f) => s.editor = .Saving(id, move f)
         }
         .Machines | .Customize | .Category(_) | .Name(_) | .Transfer(_)
-        | .PickModel | .Choose(_, _) | .PickParameter(_) | .SetParameter(_, _) | .Save => {}
+        | .PickModel | .Choose(_, _) | .PickParameter(_) | .SetParameter(_, _) | .Save | .Identified(_) => {}
     }
 }
+fn Identity.id(i: Identity) -> Option<str> { if i is .Chosen(id) { .Some(id.clone()) } else { .None } }
 fn Form.valid(f: Form) -> bool {
     if std.text.trim(f.name).is_empty() { return false }
     f.action is .Edit || f.models is .Ready(models) && f.model < models.len()
@@ -186,14 +206,15 @@ fn Form.request(f: Form) -> client.workspaces.BotRequest {
             let _ = config.insert(param.id.clone(), f.value(param))
         }
     }
+    let id = f.made.id()
     if f.action is .Fork {
         return .Fork(f.id.clone(), api.ForkBotRequest {
-            name: .Some(name), mascot: .Some(mascot), harness_id: harness
+            id, name: .Some(name), mascot: .Some(mascot), harness_id: harness
             config_selections: .Some(config), move_agents: .Some(f.transfer)
         })
     }
     .Create(api.CreateBotRequest {
-        name, symbol_name: "sparkles", mascot: .Some(mascot), harness_id: harness
+        id, name, symbol_name: "sparkles", mascot: .Some(mascot), harness_id: harness
         config_selections: .Some(config), project_ids: []
     })
 }

@@ -30,6 +30,11 @@ pub fn State.changing(s: State) -> bool {
     s is .Queued(_, .Attach(_) | .Detach(_) | .Create(_) | .Clone(_))
         | .Waiting(_, .Attach(_) | .Detach(_) | .Create(_) | .Clone(_), _)
 }
+/// Its machine answers again, so the list that couldn't be read comes without a click. What would change something
+/// waits for the person.
+pub fn State.is_back(mut s: State, machine: client.workspaces.MachineId) {
+    if s is .Failed(p, .List, _) && p.machine == machine { s = .Queued(p.clone(), .List) }
+}
 pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if (s is .Waiting(_, _, _) | .Queued(_, _)) && !(msg is .Sent(_)) { return }
     let clone_repo = msg is .Clone

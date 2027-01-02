@@ -26,6 +26,10 @@ pub fn Pages.answer(mut p: Pages, e: client.workspaces.BotEvent, now: u64) {
 pub fn Pages.hear(mut p: Pages, update: client.workspaces.MachineUpdate, now: u64) {
     for item in mut p.pages { item.state.hear(update, now) }
 }
+/// What couldn't be read while the machine was away is asked for again, so nobody has to press a button.
+pub fn Pages.is_back(mut p: Pages, machine: client.workspaces.MachineId) {
+    for item in mut p.pages { if item.state.machine == machine { item.state.is_back() } }
+}
 pub fn Pages.on(mut p: Pages, key: str, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     for item in mut p.pages { if item.key == key { item.state.on(move msg, mut cmds); return } }
 }
@@ -93,8 +97,10 @@ pub fn Pages.chat_events(p: Pages, event: client.chats.ChatEvent) -> Vec<(str, M
                 if !event.published.is_empty() { out.push((item.key.clone(), .Published(event.published.clone()))) }
                 if event.changes.any({ c => c is .Whole(_) }) { out.push((item.key.clone(), .Refresh)) }
                 let changes = pane.chat.delivery(event)
-                if changes.is_empty() { continue }
-                let waiting = client.chats.ChatEvent { chat: event.chat.clone(), changes }
+                if changes.is_empty() && event.connection is .None { continue }
+                let waiting = client.chats.ChatEvent {
+                    chat: event.chat.clone(), changes, connection: event.connection.clone()
+                }
                 out.push((item.key.clone(), .Chat(.Conversation, .Event(waiting))))
             } else {
                 out.push((item.key.clone(), .Chat(pane.page.clone(), .Event(event.clone()))))

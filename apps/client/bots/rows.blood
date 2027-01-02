@@ -9,8 +9,7 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
     let archived: Vec<kit.navigation.Item> = []
     let previews = s.pages.previews()
     let grouped = Map.new<str, Vec<kit.navigation.Item>>()
-    let online: Vec<kit.navigation.Item> = []
-    let offline: Vec<kit.navigation.Item> = []
+    let loose: Vec<kit.navigation.Item> = []
     s.homes = Map.new<str, client.workspaces.BotSession>()
     let sessions = Map.new<str, u64>()
     for i in 0..known.sessions.len() {
@@ -22,15 +21,14 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
     for i in 0..s.directories.len() {
         let d = s.directories[i]
         let m = known.machine(d.machine) ?? continue
-        let group = "machine:${m.id.text}"
-        let active: Vec<kit.navigation.Item> = []
+        let is_away = m.reach is .Offline { .. }
         for j in 0..d.records.len() {
             let pending = s.preview(d.machine, d.records[j])
             let b: view api.Bot = match pending { .Some(item) => item, .None => d.records[j] }
             let _ = s.index.insert(bot_key(d.machine, b), (i, j))
             let item = bot_row(d.machine, b)
             item.is_fixed = true
-            item.is_dimmed = b.is_archived
+            item.is_dimmed = b.is_archived || is_away
             if previews.lookup(item.id) is .Some(text) { item.subtitle = text.clone() }
             if sessions.lookup("${d.machine.text}:${b.session_id}") is .Some(at) {
                 let x = known.sessions[at]
@@ -38,7 +36,7 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
                 if sleeps(x) { let _ = s.asleep.insert(item.id.clone()) }
                 s.pages.observe(item.id, x, now)
                 if x.workspace == b.workspace_id && !x.position.is_empty() && !b.is_archived {
-                    item.is_fixed = false
+                    item.is_fixed = is_away
                     let home = x.clone()
                     let key = "${home.machine.text}:${home.workspace}"
                     if s.saved_positions.lookup(key) is .Some(saved) && (saved.revision ?? 0) > (x.revision ?? 0) {
@@ -51,14 +49,14 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
             item.accessibility_label = if item.indicator is .None { "${b.name}, ${item.subtitle}" } else {
                 "${b.name}, Unread ${item.subtitle}"
             }
+            if is_away { item.accessibility_label.push(", ${m.name} is offline") }
             if !b.is_archived && s.groups.parent(b.id) is .Some(parent) {
                 item.parent = .Some(parent.clone())
                 grouped.push_entry(parent.clone(), move item)
                 continue
             }
             if b.is_archived { item.parent = .Some("archive") }
-            else if m.reach is .Offline { .. } { item.parent = .Some(group.clone()) }
-            if b.is_archived { archived.push(move item) } else { active.push(move item) }
+            if b.is_archived { archived.push(move item) } else { loose.push(move item) }
         }
         if m.reach is .Online(_) {
             match d.load {
@@ -68,26 +66,24 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
                     label.is_fixed = true
                     label.subtitle = reason.clone()
                     label.height = 48.0
-                    active.push(move label)
+                    loose.push(move label)
                 }
-                .Waiting(_) | .Needed => if active.is_empty() {
+                .Waiting(_) | .Needed => if d.records.is_empty() {
                     let waits = kit.navigation.Item.heading("status:${m.id.text}", "Loading bots…")
                     waits.drop_policy = .None
-                    active.push(move waits)
+                    loose.push(move waits)
                 }
                 .Ready => {}
             }
-            online.append_move(move active)
-        } else { s.section(mut offline, group, "${m.name} · Offline", move active) }
+        }
     }
     for (_, id, title) in s.groups.names {
         let key = "section:$id"
         let members = grouped.lookup(key) ?? []
         s.section(mut rows, key, title, members)
     }
-    online.sort_by({ a, b => s.position(a.id).cmp(s.position(b.id)) })
-    rows.append_move(move online)
-    rows.append_move(move offline)
+    loose.sort_by({ a, b => s.position(a.id).cmp(s.position(b.id)) })
+    rows.append_move(move loose)
     if s.groups.sync is .Refused(why) | .Offline(why) {
         let retry = kit.navigation.Item.new("sync", "Reload sections", client.icons.Icon.Again.symbol())
         retry.is_fixed = true

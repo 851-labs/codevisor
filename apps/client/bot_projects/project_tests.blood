@@ -30,8 +30,15 @@ test "a failed checkout retries attachment without cloning twice" {
     let failure = api.Failure.Refused { status: 409, message: "Checkout busy" }
     assert s.answer(client.workspaces.BotEvent { id, answer: .Saved(.Err(failure)) }) is .None
     assert s is .Failed(_, .Attach("repo"), "Checkout busy")
+    s.is_back(machine)
+    assert s is .Failed(_, .Attach(_), _)
     let .Failed(page, task, _) = s else { return assert false }
     s = .Waiting(page.clone(), task.clone(), core.RequestId.new(2))
     let saved = s.answer(client.workspaces.BotEvent { id: core.RequestId.new(2), answer: .Saved(.Ok(b)) })
     assert saved is .Some((owner, _)) && owner == machine
+    s = .Failed(page.clone(), .List, "Away")
+    s.is_back(client.workspaces.MachineId { text: "other" })
+    assert s is .Failed(_, .List, _)
+    s.is_back(machine)
+    assert s is .Queued(_, .List)
 }

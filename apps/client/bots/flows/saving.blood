@@ -12,8 +12,34 @@ fn State.ask_editor(s: State, mut out: Vec<Msg>) needs { client.workspaces.Bots 
         }
     }
     if s.editor is .Queued(f) && f.host is .Machine {
+        if f.action is .New | .Fork && f.made is .Unnamed {
+            let (id, _) = client.workspaces.Bots.stamp()
+            out.push(.Editor(.Identified(id)))
+            return
+        }
         out.push(.Sent(.Save, client.workspaces.Bots.ask(f.machine, f.request())))
     }
+}
+/// Its machine answers again. A form that waits for what that one offers asks without a click.
+fn State.ask_editor_again(mut s: State, machine: client.workspaces.MachineId) {
+    let .Loading(f) = s.editor else { return }
+    if f.machine != machine { return }
+    let form = f.clone()
+    if form.models is .Failed(_) { form.models = .Needed }
+    if form.options is .Failed(_) { form.options = .Needed }
+    s.editor = .Loading(move form)
+}
+/// The answer to a new bot is late or lost, and here the bot is.
+fn State.find_made(mut s: State, machine: client.workspaces.MachineId, records: Vec<api.Bot>) {
+    let f = match s.editor {
+        .Failed(f, _) | .Saving(_, f) => f.clone()
+        .Closed | .Target | .Loading(_) | .Editing(_) | .Confirm(_) | .Queued(_) => return
+    }
+    if f.machine != machine { return }
+    let id = f.made.id() ?? return
+    let b = records.find({ b => b.id == id }) ?? return
+    s.editor = .Closed
+    s.saved(f, b.clone())
 }
 fn State.sent(mut s: State, why: Purpose, id: core.RequestId) {
     match move std.mem.replace(mut s.editor, .Closed) {
@@ -102,8 +128,7 @@ priv fn State.saved(mut s: State, f: Form, move b: api.Bot) {
     let .Some(i) = s.directories.find_index({ d => d.machine == f.machine }) else { return }
     s.cache = .Records
     if f.action is .New | .Fork {
-        let group = s.groups.parent(b.id) ?? "machine:${f.machine.text}"
-        s.folded.retain { one => one != group }
+        if s.groups.parent(b.id) is .Some(group) { s.folded.retain { one => one != group } }
     }
     s.selected = .Some(bot_key(f.machine, b))
     match s.directories[i].records.find_index({ old => old.id == b.id }) {

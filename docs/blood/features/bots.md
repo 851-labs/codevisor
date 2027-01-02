@@ -29,7 +29,7 @@ Related Swift tests include [BotEditorModel](../../../packages/swift/CodevisorCo
 
 - [ ] (M) Open Full Transcript in a separate window and see when history is unavailable.
 - [ ] (M) Attach an existing Git project, create or clone one and remove the last project. Explain blocked removals and incompatible folders.
-- [ ] (L) Use bots on another machine, keep cached bots while offline and catch up on changes when it reconnects.
+- [x] Use bots on another machine, keep cached bots while offline and catch up on changes when it reconnects.
 - [ ] (L) Fork across machines and find or clone missing repositories on the destination.
 - [ ] (L) Start a bot in a sandbox, verify its destination and retry a failed workspace link without making a second bot.
 - [ ] (M) Let a bot blink and look at the pointer, and show that it talks to another agent or waits for one. Now it breathes while it works, and keeps still while it sleeps.
@@ -75,7 +75,7 @@ The editor shows a live preview above the identity choices. Renaming needs no mo
 
 Open a row menu with Shift+F10 or Control+Enter. It has Mark as Read or Unread, Edit, Fork…, Move to Section and Archive, as in Swift. Sections stay above the loose bots, and the same section and member records work in Swift. Empty sections stay available as move destinations in the menu. A bot that an earlier version of this app pinned stays in Pinned until it moves to a section or to No Section.
 
-Archive and Unarchive don’t ask, as each undoes the other. The list shows the change at once. If the bot was on screen, the one that moves up into its place opens, else the one above. Several can be archived in a row. If a machine refuses, the bot comes back with the reason under “Retry archiving”. Delete… is in the menu of an archived bot and asks first. A folded section shows its chevron under the pointer, as in Code. An offline machine keeps its cached rows with an Offline label and disappears if it has none.
+Archive and Unarchive don’t ask, as each undoes the other. The list shows the change at once. If the bot was on screen, the one that moves up into its place opens, else the one above. Several can be archived in a row. If a machine refuses, the bot comes back with the reason under “Retry archiving”. Delete… is in the menu of an archived bot and asks first. A folded section shows its chevron under the pointer, as in Code. While a machine is away its bots stay where they are in the list, paler, and a screen reader says that the machine is offline. Connecting again changes nothing in the list.
 
 The docked sidebar identifies the current bot. With the sidebar hidden, the avatar and name sit in the toolbar. New Bot is beside the sidebar control. Back takes its place inside a thread or a hosted session. The inspector holds threads, agents and More and opens independently of Code’s inspector. More and the row menu both open the editor. Projects is a shortcut to that same sheet. The mascot picker keeps a separate draft so Cancel restores the previous appearance without losing a typed name.
 
@@ -89,4 +89,6 @@ Each opened bot keeps its page while switching. The list cache includes up to 10
 
 Public bot messages arrive on the ordinary session socket. The machine socket carries thread messages and navigation. The public conversation shows delivery status only for prompts submitted there, so internal events such as attaching a project stay in Full Transcript. An incoming message and the queue can mention the same prompt before it starts. They share one row.
 
-The live client currently connects to one local server. Forking works on that machine. A different destination needs the machine service to resolve a fleet identity, discover its repositories and connect to a provisioned sandbox. Sandbox provisioning, identity verification and retrying the workspace link are still open.
+With two scratch servers and a connection that could be cut, a bot was renamed, another was made and a third one replied while their machine was away. All three showed a second after it was back. A message written meanwhile said “Waiting to send” and went out by itself. The conversation says “Machine offline”, and an edit sheet or a page that failed while the machine was away asks again without a click. A new bot and a fork get their id before the machine hears of them and keep it through every try, so a lost answer leaves one bot and not two. If the bot shows up in the list of its machine before the answer does, the sheet closes.
+
+Forking works on the machine of the bot. A different destination needs the machine service to resolve a fleet identity, discover its repositories and connect to a provisioned sandbox. Sandbox provisioning, identity verification and retrying the workspace link are still open.

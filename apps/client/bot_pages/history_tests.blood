@@ -183,3 +183,23 @@ test "direct messages start with local time and exactly fifteen minutes is still
     let .Turn(reply) = published_item(m, next) else { return assert false }
     assert reply.parts[0] is .Said(answer) && answer.style == .Direct(.Some("Today 10:11 AM"))
 }
+
+test "the conversation hears that its machine is away, and what it couldn't read is asked for when that one is back" {
+    let pages = Pages {}
+    pages.restore([client.workspaces.BotHistory {
+        key: "row", machine: "machine", session: "one", bot: "a", messages: []
+    }])
+    let away = client.chats.ChatEvent {
+        chat: client.workspaces.ChatId { text: "one" }, changes: [], connection: .Some(.Offline)
+    }
+    let told = pages.chat_events(away).any({ one =>
+        one.1 is .Chat(.Conversation, .Event(e)) && e.connection is .Some(.Offline)
+    })
+    assert told
+    pages.pages[0].state.history.read = .Failed(.Latest, "Away")
+    pages.pages[0].state.list = .Failed("Away")
+    pages.is_back(client.workspaces.MachineId { text: "other" })
+    assert pages.pages[0].state.list is .Failed(_)
+    pages.is_back(client.workspaces.MachineId { text: "machine" })
+    assert pages.pages[0].state.list is .Needed && pages.pages[0].state.history.request() is .Some(.Latest)
+}

@@ -103,6 +103,9 @@ pub fn State.hear(mut s: State,
             if m.reach is .Online(_) && !(known.machine(m.id) is .Some(old) && old.reach is .Online(_)) {
                 s.reload(m.id)
                 s.groups.refresh()
+                s.pages.is_back(m.id)
+                s.ask_editor_again(m.id)
+                s.projects.is_back(m.id)
             }
         }
     }
@@ -283,8 +286,9 @@ priv fn State.receive(mut s: State, move e: client.workspaces.BotEvent, now: u64
             s.cache = .Records
             let machine = s.directories[i].machine.clone()
             s.settle_archiving(machine, records)
-            s.directories[i].records = move records
+            s.directories[i].records = records.clone()
             s.directories[i].load = .Ready
+            s.find_made(machine, records)
         }
         .Err(why) => s.directories[i].load = .Failed(why.message())
     }
@@ -295,10 +299,7 @@ pub fn State.contains(s: State, id: str) -> bool { s.index.contains(id) || s.is_
 pub fn State.reopen(mut s: State, id: str, known: client.workspaces.Snapshot, now: u64) {
     if s.is_feed(id) { return s.open_feed(now) }
     let (i, j) = s.index.lookup(id) ?? return
-    let bot = s.directories[i].records[j]
-    let group = if s.is_archived(id) { "archive" } else {
-        s.groups.parent(bot.id) ?? "machine:${s.directories[i].machine.text}"
-    }
+    let group = if s.is_archived(id) { "archive" } else { s.groups.parent(s.directories[i].records[j].id) ?? "" }
     s.folded.retain { one => one != group }
     s.projects = .Closed
     s.groups.prompt = .Closed
