@@ -9,6 +9,10 @@ on:
       base:
         type: string
         required: true
+      red-tests:
+        description: The tests that failed in the last look at main
+        type: string
+        default: ""
       runner:
         type: string
         required: true
@@ -38,6 +42,7 @@ jobs:
     timeout-minutes: 45
     env:
       BASE_COMMIT: ${{ inputs.base }}
+      RED_TESTS: ${{ inputs.red-tests }}
       CLIENT_SYSTEM: mac
       CLIENT_TESTS: ${{ inputs.tests }}
       CLIENT_TEST_PARTS: ${{ inputs.test-parts }}

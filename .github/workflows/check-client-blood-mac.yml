@@ -12,6 +12,7 @@ on:
 
 permissions:
   actions: read
+  checks: read
   contents: read
 
 env:
@@ -30,6 +31,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       base: ${{ steps.since.outputs.base }}
+      red-tests: ${{ steps.since.outputs.red-tests }}
       parts: ${{ steps.parts.outputs.parts }}
       runner: ${{ steps.parts.outputs.runner }}
     steps:
@@ -42,10 +44,12 @@ jobs:
         uses: ./.github/actions/merges-since-pass
         with:
           workflow: check-client-blood-mac.yml
+          counts-from: look
       - id: parts
         run: sh packages/blood/scripts/ci.sh plan >> "$GITHUB_OUTPUT"
         env:
           BASE_COMMIT: ${{ steps.since.outputs.base }}
+          RED_TESTS: ${{ steps.since.outputs.red-tests }}
   check:
     if: ${{ (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) }}
     needs: parts
@@ -59,6 +63,7 @@ jobs:
     with:
       part: ${{ matrix.part }}
       base: ${{ needs.parts.outputs.base }}
+      red-tests: ${{ needs.parts.outputs.red-tests }}
       runner: ${{ needs.parts.outputs.runner }}
       waits: ${{ inputs.scope == 'all' }}
       tests: ${{ inputs.scope == 'merges' && 'live' || 'all' }}
