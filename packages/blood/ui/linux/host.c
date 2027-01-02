@@ -615,6 +615,17 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const ImeCursor *cursor, uint64_
     if (moved && w->desktop) w->desktop->caret(w, taken || opens ? CARET_ANEW : CARET_MOVED);
     return 1;
 }
+// Composes as an input method does, or inserts the text when `from` is after `to`. For trials and tests.
+uint64_t blood_ui_compose_private(uint64_t host, const uint8_t *text, uint64_t len, uint64_t from, uint64_t to) {
+    BORROW(w, host);
+    if (!w || (from <= to && to > len)) return 0;
+    pthread_mutex_lock(&w->mu);
+    const bool takes = w->caret.active != 0;
+    pthread_mutex_unlock(&w->mu);
+    if (!takes) return 0;
+    if (from > to) window_types(w, text, len); else window_marks(w, text, len, (int32_t)from, (int32_t)to);
+    return 1;
+}
 uint64_t blood_ui_set_text_spots(uint64_t host, const TextSpot *spots, uint64_t count) {
     BORROW(w, host);
     if (!w || count > UINT32_MAX / sizeof *spots || (count && !spots)) return 0;

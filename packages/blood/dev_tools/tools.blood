@@ -327,6 +327,7 @@ priv fn DevTools.is_blocked(mut k: DevTools, act: dev_tools.script.Action, nativ
     let begins = match act {
         .Event { kind, .. } => !(kind == ui.engine.EV_MOVE || kind == ui.engine.EV_UP)
         .PressLabel { down, .. } => down
+        .Compose { .. } | .Commit { .. } => true
         .PickMenuItem { .. } | .ChooseFile { .. } | .Settle | .Screenshot { .. } | .Mark { .. } | .ResizeWindow { .. }
         | .Show(_) | .ClickDock | .ChooseCommand { .. } | .Quit | .CarryFiles { .. } | .DropFiles => return false
     }
@@ -394,6 +395,12 @@ priv fn carry(host: u64, paths: Vec<str>, x: f32, y: f32) -> bool needs { ui.Pri
     }
     let _ = ui.PrivateBoard.drag(host, ui.engine.DROP_OVER.to_u64(), x, y)
     true
+}
+
+priv fn DevTools.compose(mut k: DevTools, host: u64, text: str, from: u64, to: u64) needs { ui.PrivateBoard, std.sys.Stdio } {
+    if ui.PrivateBoard.compose(host, std.bytes.of_str(text).view_of(), from, to) != 1 {
+        k.report_error("nothing takes composed text here")
+    }
 }
 
 /// Sends every event that is due. Gives how many milliseconds the next one is away.
@@ -482,6 +489,18 @@ priv fn run_due_steps<Msg>(mut k: DevTools, own: u64, mut w: ui.Scene<Msg>) -> u
                 if !k.headless.is_on || !carry(host, paths, x.to_f32(), y.to_f32()) {
                     k.report_error("files can’t be dragged here")
                 }
+                posted = true
+            }
+            .Compose { text, from, to } => {
+                // What gives a field the keyboard has to be heard first.
+                if posted { return 0 }
+                k.compose(host, text, from, to)
+                posted = true
+            }
+            // Nothing is the clause of a text that is done.
+            .Commit { text } => {
+                if posted { return 0 }
+                k.compose(host, text, 1, 0)
                 posted = true
             }
             .DropFiles => {

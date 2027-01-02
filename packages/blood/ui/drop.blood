@@ -141,7 +141,7 @@ pub fn Cmds.release_parcel<Msg>(mut c: ui.Cmds<Msg>, source: str) {
 /// Says what the next drop event carries, as the host does. For tests.
 pub fn Scene.carry<Msg>(mut w: ui.Scene<Msg>, move items: Vec<ui.Parcel>) { w.drops.items = move items }
 
-/// The clipboard and drags of tests. The first `put` gives the program a board of its own, and from then on
+/// The clipboard, drags and input method of tests. The first `put` gives the program a board of its own, and from then on
 /// it never sees the person's clipboard.
 pub extern service PrivateBoard {
     /// Puts `bytes` on the board as a `kind` such as `public.png`. Clears the board first, unless there is
@@ -153,6 +153,9 @@ pub extern service PrivateBoard {
     fn promise(parcel: [u8]) -> u64 = "blood_ui_promise_private"
     /// Lets promised files arrive for up to `wait_ms`. Returns whether their folder is gone again.
     fn arrive(wait_ms: u64) -> u64 = "blood_ui_arrive_private"
+    /// Marks `text` as an input method does, with its clause `from..to` in bytes, or inserts it when `from` is after
+    /// `to`. Returns whether something in the window takes text.
+    fn compose(host: u64, text: [u8], from: u64, to: u64) -> u64 = "blood_ui_compose_private"
 }
 
 namespace ui.engine

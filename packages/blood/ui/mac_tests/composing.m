@@ -63,6 +63,22 @@ int main(void) {
         CHECK(g_count == 1u && g_got[0].a == 13 && g_got[0].mods == UI_MOD_CONFIRMED);
         press(@"\r", kVK_Return, 0);
         CHECK(g_count == 1u && g_got[0].a == 13 && g_got[0].mods == 0u);
+        // macOS can end a composition by itself, as when another keyboard is chosen. The text stays, as in its own text view.
+        const NSRange all = NSMakeRange(NSNotFound, 0);
+        NSTextView *own = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        [own setMarkedText:@"か" selectedRange:NSMakeRange(1, 0) replacementRange:all];
+        [own unmarkText];
+        CHECK([own.string isEqualToString:@"か"]);
+        [view setMarkedText:@"か" selectedRange:NSMakeRange(1, 0) replacementRange:all];
+        take(GOT_KEY);
+        [view unmarkText];
+        CHECK(!view.hasMarkedText);
+        take(UI_EV_COMMIT);
+        CHECK(g_count == 1u && g_got[0].mods == UI_COMMIT_COMPOSED, "%llu", g_count);
+        CHECK(blood_ui_ime_commit(g_host, text, sizeof text) == 3u && !memcmp(text, "か", 3));
+        [view unmarkText];
+        take(UI_EV_COMMIT);
+        CHECK(g_count == 0u);
         // With nothing composed, the app gets the arrow itself.
         press(@"\uF701", kVK_DownArrow, 0);
         CHECK(blood_ui_ime_commit(g_host, text, sizeof text) == 0u);

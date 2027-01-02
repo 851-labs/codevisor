@@ -78,3 +78,5 @@ uint64_t blood_ui_promise_private(const uint8_t *parcel, uint64_t len) {
     return 1;
 }
 uint64_t blood_ui_arrive_private(uint64_t wait_ms) { return 1; }
+// Nothing composes here but a real input method.
+uint64_t blood_ui_compose_private(uint64_t host, const uint8_t *text, uint64_t len, uint64_t from, uint64_t to) { return 0; }
