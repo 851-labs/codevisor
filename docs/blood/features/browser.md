@@ -182,7 +182,7 @@ The server's browser tools speak Chromium's protocol for developers. The client 
 - **The session.** The client attaches to the page with a session of its own in that protocol, so it disturbs neither the client's own questions nor the developer tools. Questions, answers and events go through as they are (`browser/driving`), frames of other sites included. What would reach the whole browser or another page is refused, and so are files of this computer for a chat of another machine.
 - **Sizes.** Another device is the one of the page's own bar, so the person sees it and can change it. Places in the page are counted in points of that device, however small it shows.
 - **Downloads** go to the person's folder, and the machine gets a copy piece by piece.
-- **Permissions** such as location or camera are refused, as in the Swift app, and the chat hears which.
+- **Permissions** such as location or camera are refused, as in the Swift app, and the chat hears which. On Linux Chromium refuses them itself without asking anybody, so there only the page hears it.
 - **Nobody looks.** Chromium lets such a page sleep, and then each move of the pointer takes five seconds. So the session keeps its page awake.
 
-On Linux the tools read, typed, clicked, took pictures, answered a dialog, followed a popup, downloaded a file and resized a page in a real window.
+On Linux the tools read, typed, clicked, took pictures, answered a dialog, followed a popup, downloaded a file and resized a page in a real window. A second chat saw none of it, and after “Take over” the first one lost its page.
