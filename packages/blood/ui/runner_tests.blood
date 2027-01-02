@@ -130,6 +130,17 @@ fn alone(mut s: App, _host: u64, mut w: ui.Scene<Msg>) -> u64 {
     1000
 }
 
+/// From here on time passes only when the test says so, so a busy computer changes nothing. Gives the time it is.
+fn stop_clock() -> u64 needs { ui.WindowHost, ui.ProbeHost } {
+    let now_ns = ui.WindowHost.now_ns()
+    ui.ProbeHost.stop_clock(now_ns)
+    now_ns
+}
+fn pass(mut now_ns: u64, ms: u64) needs { ui.ProbeHost } {
+    now_ns += ms * 1_000_000
+    ui.ProbeHost.stop_clock(now_ns)
+}
+
 fn turns(mut r: ui.app.Runner<WinId, Msg>, mut s: App, n: u64) -> bool needs { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
     for _ in 0..n { if !r.next(mut s, windows, draw, on, rest, alone) { return false } }
     true
@@ -374,7 +385,9 @@ fn click(r: ui.app.Runner<WinId, Msg>, id: WinId) needs { ui.WindowHost } {
     }
 }
 @tag("live") test "What an app does after a delay comes after all of it, also when its window rested for longer" {
-    provide { std.sys.Clock.Live, ui.WindowHost, ui.AppHost, ui.ProbeHost } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
+        let now_ns = stop_clock()
+        defer ui.ProbeHost.stop_clock(0)
         let s = App.with([ONE])
         s.refuses = true
         s.wait_ms = 200
@@ -382,13 +395,14 @@ fn click(r: ui.app.Runner<WinId, Msg>, id: WinId) needs { ui.WindowHost } {
         assert turns(mut r, mut s, 4)
         click(r, ONE)
         assert turns(mut r, mut s, 2)
-        std.sys.Clock.sleep(std.time.millis(300))
+        pass(mut now_ns, 300)
         post(r, ONE, ui.engine.EV_QUIT, 0, 0, 0)
         assert turns(mut r, mut s, 2)
         // Any event shows what is due.
+        pass(mut now_ns, 199)
         click(r, ONE)
         assert turns(mut r, mut s, 2) && s.waited == 0
-        std.sys.Clock.sleep(std.time.millis(250))
+        pass(mut now_ns, 1)
         click(r, ONE)
         assert turns(mut r, mut s, 2) && s.waited == 1
         r.close()
@@ -519,7 +533,9 @@ fn choose(r: ui.app.Runner<WinId, Msg>, id: i64, token: i64) needs { ui.WindowHo
     }
 }
 @tag("live") test "A timer outlives its window, and the menu bar works without one" {
-    provide { std.sys.Clock.Live, ui.WindowHost, ui.AppHost, ui.ProbeHost } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
+        let now_ns = stop_clock()
+        defer ui.ProbeHost.stop_clock(0)
         let s = App.with([ONE])
         s.life = .MenuBar { enabled: true }
         s.wait_ms = 200
@@ -528,13 +544,13 @@ fn choose(r: ui.app.Runner<WinId, Msg>, id: i64, token: i64) needs { ui.WindowHo
         post(r, ONE, ui.engine.EV_KEY, 0, 98, 0)
         assert turns(mut r, mut s, 2)
         post(r, ONE, ui.engine.EV_QUIT, 0, 0, 0)
-        // On a busy computer it may have rung before the window was gone. It rings once in any case.
         assert turns(mut r, mut s, 3) && r.count() == 0
-        for _ in 0..200u64 {
-            if s.waited > 0 { break }
-            std.sys.Clock.sleep(std.time.millis(10))
-            assert turns(mut r, mut s, 1)
-        }
+        pass(mut now_ns, 199)
+        assert turns(mut r, mut s, 1) && s.waited == 0
+        pass(mut now_ns, 1)
+        assert turns(mut r, mut s, 1) && s.waited == 1
+        // It rings once.
+        pass(mut now_ns, 1000)
         assert turns(mut r, mut s, 2) && s.waited == 1
         let token = r.app_scene().menus.bar_token
         assert token != 0
