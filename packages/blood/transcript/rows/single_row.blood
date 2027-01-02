@@ -54,7 +54,7 @@ pub fn State.draw_single_row(s: State, p: kit.Palette, mut v: ui.View<Msg>, name
     v.always_tab()
     // A card has nothing to select. Tab goes to its buttons.
     if s.rows[0].is_turn_status() { v.skip_tab() }
-    if s.drag is .Some(_) { v.cursor(.Text) }
+    if s.hand is .Selects { .. } { v.cursor(.Text) }
     plan.release(mut v)
     h
 }

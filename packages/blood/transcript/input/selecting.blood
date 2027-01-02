@@ -2,7 +2,6 @@
 namespace transcript
 
 fn State.begin_selection(mut s: State, pos: kit.markdown.Pos, clicks: u32, extend: bool) {
-    s.has_dragged = false
     s.focused = true
     let previous = s.selection
     let selected = s.rows[pos.text_index].with_document(s.assets) { doc =>
@@ -102,11 +101,7 @@ pub fn Row.visible_work(row: Row) -> str {
 /// Discard pointer and selection state for a closed pane without changing the saved reading position.
 pub fn State.end_selection(mut s: State) {
     s.selection = .None
-    s.drag = .None
-    s.pressed_at = .None
-    s.drag_overshoot = 0.0
-    s.drag_timer_id += 1
-    s.has_dragged = false
+    s.hand = .Free
     s.focused = false
     s.hover = .Nothing
     s.highlight = .None

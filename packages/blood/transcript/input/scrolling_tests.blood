@@ -251,7 +251,7 @@ test "the scroll thumb can be pulled to both ends" {
     d.send_input(.Move { x, y: H + 50.0 })
     assert d.page.view.is_at_end()
     d.send_input(.Up { x, y: H + 50.0 })
-    assert d.page.view.thumb_drag is .None && d.page.view.selection is .None
+    assert !(d.page.view.hand is .Thumb { .. }) && d.page.view.selection is .None
 }
 test "a sideways wheel moves a strip of images, also by the text of another row" {
     let shots = [kit.images.Image { source: "shot $i", name: "Shot $i", width: 200, height: 100 } for i in 0u64..20]

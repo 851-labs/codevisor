@@ -54,3 +54,43 @@ test "words of an answer under every kind of press" {
         "lost: down \"\", far \"\", lost \"\", on \"\", up \"\""
     ]) { d => "\"${d.page.view.selected_text().replace("\n", "|")}\"" }
 }
+
+priv fn long_answer() -> kit.testing.TestWindow<Talk, Msg> {
+    let s = State {}
+    for i in 0..60 { s.push(Row.reply("Part $i")) }
+    s.prepare_at_end()
+    s.anchor = .Row { row: 5, within: 0.0 }
+    let d = desk_of(move s)
+    d.advance_ms(1000)
+    d
+}
+/// How far down the page is, counted from its anchor.
+priv fn depth(d: kit.testing.TestWindow<Talk, Msg>) -> f32 {
+    if d.page.view.anchor is .Row { row, within } { row.to_f32() * 10.0 + within } else { 0.0 }
+}
+test "a drag past the end of the page scrolls it until the pointer comes back, lets go or the pane closes" {
+    let x = (W - COLUMN_WIDTH) / 2.0 + 20.0
+    for how in 0..3 {
+        let d = long_answer()
+        d.send_input(.Move { x, y: 300.0 })
+        d.send_input(.Down { x, y: 300.0 })
+        d.send_input(.Move { x, y: 320.0 })
+        d.advance_ms(500)
+        let before = depth(d)
+        d.send_input(.Move { x, y: H + 30.0 })
+        for _ in 0..40 { d.advance_ms(16) }
+        let after = depth(d)
+        assert after > before + 100.0
+        match how {
+            0 => d.send_input(.Move { x, y: 300.0 })
+            1 => d.send_input(.Up { x, y: H + 30.0 })
+            _ => { d.page.view.end_selection(); d.redraw() }
+        }
+        d.advance_ms(100)
+        let rests = depth(d)
+        for _ in 0..40 { d.advance_ms(16) }
+        assert depth(d) == rests && rests <= after + 30.0
+        // The words are settled when the button goes up.
+        assert d.page.view.selected_text().is_empty() == (how != 1)
+    }
+}

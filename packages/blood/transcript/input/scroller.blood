@@ -30,7 +30,7 @@ fn FrameLayout.thumb(plan: FrameLayout, s: State, now: u64, always: bool) -> Opt
         std.num.max(0.0, plan.page_size.h - s.top - ui.engine.CORNER_CLEAR)
     )
     // While it is dragged it stays under the pointer. Pulled past an end it gets shorter.
-    let at = if s.thumb_drag is .Some((_, held)) { held * (all - h) } else { before - plan.overscroll }
+    let at = if s.hand is .Thumb { share: held, .. } { held * (all - h) } else { before - plan.overscroll }
     let knob = kit.scroll.ScrollerFrame.of(
         s.scrollbar, zone, kit.scroll.ScrollExtent { viewport_len: h, content_len: all, offset: at }, now, always
     ) ?? return .None

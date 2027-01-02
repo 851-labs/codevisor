@@ -137,7 +137,7 @@ priv fn State.start_bounce(mut s: State, out: f32, v: f32, now: u64) {
 
 /// Shows the scroller. It fades a moment later, unless a finger or the pointer is on it.
 fn State.show_scrollbar(mut s: State, now: u64) {
-    s.scrollbar = kit.scroll.scroller_visible(s.scrollbar, s.trackpad_gesture.down || s.thumb_drag is .Some(_), now)
+    s.scrollbar = kit.scroll.scroller_visible(s.scrollbar, s.trackpad_gesture.down || s.hand is .Thumb { .. }, now)
 }
 /// The pointer came to the scroller, or left it.
 fn State.on_scrollbar_hover(mut s: State, on: bool, now: u64) {

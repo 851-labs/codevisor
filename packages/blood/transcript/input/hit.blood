@@ -69,7 +69,7 @@ fn FrameLayout.moving_area(plan: FrameLayout, s: State) -> Option<kit.scroll.Hor
 
 /// Markdown can finish a link or move one away while the pointer stands still.
 fn FrameLayout.refresh_link(plan: FrameLayout, mut v: ui.View<Msg>, s: State) {
-    if v.input_request is .Some(_) || s.pressed_at is .Some(_) || s.thumb_drag is .Some(_) { return }
+    if v.input_request is .Some(_) || !(s.hand is .Free) { return }
     let id = v.scope_id().child("transcript")
     if !v.hover_within(v.scope_id()) && s.hover is .Nothing || s.scrollbar is .Some(bar) && bar.over { return }
     if !(s.hover is .Link { .. }) && !plan.rows.any({ r => !r.doc(s).links.is_empty() }) { return }
