@@ -7,6 +7,10 @@ on:
         description: A run of "Build the Blood app" from the last day that was started by hand on main.
         required: true
         type: string
+      word:
+        description: This sends the app to Apple, which waits until the Blood app can do all that today's app does. Type "send to Apple" only when the owner has said so.
+        required: true
+        type: string
 
 permissions:
   actions: read
@@ -22,11 +26,22 @@ env:
   VERSION: 0.0.1
 
 jobs:
-  turn:
+  word:
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Stop without the word
+        env:
+          WORD: ${{ inputs.word }}
+        run: |
+          [[ "$WORD" == "send to Apple" ]] || { echo "Nothing was sent: the word is missing." >&2; exit 1; }
+  turn:
+    needs: word
     uses: ./.github/workflows/_wait-for-macs.yml
   notarize:
-    needs: turn
+    needs: [word, turn]
+    if: inputs.word == 'send to Apple'
     runs-on: macos-26
     timeout-minutes: 75
     steps:
