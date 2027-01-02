@@ -49,6 +49,7 @@ fn State.append_workspace(
                 side.is_preview = true
                 side.accessibility_hint = "preview"
             }
+            if t.is_split { side.trailing_symbol = client.icons.Icon.SplitTab.symbol() }
             if shown_in(w, t) is .Some(at) { show_state(mut side, w.tabs[at]) }
             rows.push(move side)
         }

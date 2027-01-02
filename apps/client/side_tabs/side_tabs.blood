@@ -1,12 +1,15 @@
 /// A page decides which tabs there are and what they are called. The state of what is in one comes from its machine.
 namespace client.side_tabs
 
-// Independent: a tab that can close may be a preview or not, and its pane may be new to the machine in each case.
+// Independent: a tab that can close may be split or not, and a preview or not, and its pane may be new to the machine
+// in each case.
 @derive(Eq) pub struct SideTab {
     pub id: str, pub title: str, pub symbol: kit.Symbol = .None
     pub can_close: bool = true
     /// Only looked at: the next one takes its place.
     pub is_preview: bool = false
+    /// Something stands beside what it shows.
+    pub is_split: bool = false
     /// The pane that it shows, by its name on the machine. Nothing while the machine doesn't have it yet.
     pub pane: Option<client.workspaces.TabId> = .None
 }

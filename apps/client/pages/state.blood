@@ -169,7 +169,7 @@ fn State.refresh_strip(mut s: State) {
         let can_close = s.tabs.len() > 1 && !t.leaves.any({ l => l.is_main(s.main_chat) })
         client.side_tabs.SideTab {
             id: t.id.text.clone(), title: leaf.tab_title(t.name), symbol: leaf.content.symbol(), can_close
-            is_preview: t.lifetime is .Preview, pane: leaf.origin.key()
+            is_preview: t.lifetime is .Preview, is_split: t.leaves.len() > 1, pane: leaf.origin.key()
         }
     } for t in s.tabs]
 }

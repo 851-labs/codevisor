@@ -161,14 +161,17 @@ test "a tab that the page names shows the chat that the machine knows under the 
             id: "b", title: "Side", symbol: client.icons.Icon.Chat.symbol()
             pane: .Some(client.workspaces.TabId { text: "side" })
         }
-        client.side_tabs.SideTab { id: "c", title: "New", symbol: client.icons.Icon.Chat.symbol() }
+        client.side_tabs.SideTab { id: "c", title: "New", symbol: client.icons.Icon.Chat.symbol(), is_split: true }
     ]
     s.follow(known, .NewChat, id, named, "a", 0)
     let chat = Tab { workspace: id.clone(), id: "b" }
     assert s.mark(chat.key()) == .Some(.Working) && s.tab_of(known.workspaces[0], chat) == .Some(0)
     let fresh = Tab { workspace: id.clone(), id: "c" }
     assert s.mark(fresh.key()).is_none() && s.tab_of(known.workspaces[0], fresh).is_none()
-    assert s.list.item(fresh.key()) is .Some(row) && row.symbol == client.icons.Icon.Chat.symbol()
+    let row = s.list.item(fresh.key()) ?? return assert false
+    assert row.symbol == client.icons.Icon.Chat.symbol()
+    assert row.trailing_symbol == client.icons.Icon.SplitTab.symbol()
+    assert s.list.item(chat.key()) is .Some(alone) && alone.trailing_symbol.is_none()
 }
 
 test "an agent in a terminal has a state too, and moves the dots of a workspace without a chat" {

@@ -30,7 +30,9 @@ test "splitting to the left and above gives the new leaf focus and closing colla
     let s = workspace()
     let cmds = ui.Cmds.new<Msg>()
     let first = s.tabs[0].panes.focused()
+    assert !s.strip()[0].is_split
     let _ = s.run(.SplitLeft, mut cmds)
+    assert s.strip()[0].is_split
     let left = s.tabs[0].panes.focused()
     let _ = s.run(.SplitUp, mut cmds)
     let top = s.tabs[0].panes.focused()

@@ -30,7 +30,7 @@ pub fn app_symbol() -> kit.Symbol { .Custom { name: MARK, width: ICON_SIDE } }
     TabletSimulator, WatchSimulator, TvSimulator, NoSimulator, PlayPause
     /// The least and the most of a slider.
     ClearGlass, TintedGlass, SmallerText, LargerText, Quieter, Louder
-    FloatPane, ReturnPane, SplitRight, SplitLeft, SplitDown, SplitUp
+    FloatPane, ReturnPane, SplitTab, SplitRight, SplitLeft, SplitDown, SplitUp
     Project, Working, Disconnected, Workspace, Harness, Running, ChatFailed, Unread, Updates
     NeedsAnswer, NeedsApproval, Pin, Unpin, Archive, Restore, Rename, MarkRead, MarkUnread
     Section, NewSection, RaiseSection, LowerSection, FoldGroup, UnfoldGroup
@@ -128,7 +128,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .ChatFailed => .Alert, .Unread => .Dot, .Updates => .Update
         .Project => .Folder, .Working => .More, .Disconnected => .Offline
         .TaskList => .Tasks, .NextStep => .Unchecked, .CurrentStep => .InProgress
-        .ChangedFiles => .List, .SplitDiff => .Split, .UnifiedDiff => .Unified
+        .ChangedFiles => .List, .SplitDiff | .SplitTab => .Split, .UnifiedDiff => .Unified
         .NextChange => .MoveDown, .PreviousChange => .MoveUp, .Viewed => .Complete, .Unviewed => .Unchecked
         .PullRequest => .PullRequest, .DraftPullRequest => .PullRequestDraft
         .ChecksRunning => .PullRequestRunning, .ChecksPassed => .PullRequestPassed
