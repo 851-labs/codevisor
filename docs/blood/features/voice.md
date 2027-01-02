@@ -17,7 +17,9 @@ Voice choice and credential state come from `voice` sync. Swift uses `voice.call
 - [ ] (M) Switch default CoreAudio input and output during an active call and again while muted. Check both audio directions, mute and elapsed time. The virtual Mac reported no devices even with the virtual drivers installed.
 - [ ] (M) Keep hearing a call when changing audio devices on Windows.
 - [ ] (M) Let clicks beside the call panel reach the window behind it on Windows. Today its clear margin takes them. Captions in the floating panel stay off there until this works.
-- [ ] (S) Look at the floating panel with a caption on a Mac, in light and dark, and click beside it.
+- [ ] (M) Let clicks beside the call panel reach the window behind it on a Mac too. The clear strip around the panel takes them.
+- [ ] (S) Count the first click in the main window after the panel was touched on a Mac. Today it is lost.
+- [ ] (S) Look at the floating panel with a caption on a Mac in dark. In light on macOS 26 it looks right.
 
 ## Parity check
 
@@ -68,7 +70,7 @@ The speaker monitor received decoded audio. With synthetic input connected to th
 
 The summary takes a click back to the original machine and bot. As in the Swift handle, a movement of up to three points still counts as a click. Dragging farther only moves the controls, even if the pointer returns to the start. Keyboard activation opens the bot directly. A call stays muted and keeps its start time through these moves.
 
-Captions float above the controls in the same glass. They show the newest two lines, and go five seconds after the last word. The window keeps room for them during the whole call, so the controls don't move when somebody speaks. On X11 and Wayland only the capsule and the caption take the pointer. On Windows the floating panel has no captions yet, see Left.
+Captions float above the controls in the same glass. They show the newest two lines, and go five seconds after the last word. The window keeps room for them during the whole call, so the controls don't move when somebody speaks. On X11 and Wayland only the capsule and the caption take the pointer. On Mac and Windows the whole panel window still takes it, and on Windows the floating panel has no captions yet, see Left.
 
 The Linux checks use an isolated server, two scratch profiles, a local WebRTC peer and virtual sound devices. They cover a delayed answer after cancellation, switching bots and a second client calling the same bot. The first client releases its input when the server closes its line. A peer lost without a normal close can only be described as a lost connection. No account or provider credential is needed.
 

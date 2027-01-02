@@ -3856,7 +3856,7 @@ uint64_t blood_ui_set_own_keys(uint64_t host, const uint32_t *keys, uint64_t n) 
     return 1uLL;
 }
 
-// macOS finds out by itself: a press on a clear pixel goes to the window below.
+// Nothing uses them here yet, so the clear strip around a panel takes the presses for what is behind it.
 uint64_t blood_ui_set_panel_parts(uint64_t host, const float *parts, uint64_t n) { return 0; }
 
 uint64_t blood_ui_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, uint64_t ev_cap) {
