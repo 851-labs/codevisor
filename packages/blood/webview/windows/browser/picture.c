@@ -5,7 +5,7 @@
 #include <windows.h>
 #include <wincodec.h>
 
-enum { LONGEST_SIDE = 8192, MOST_PIXELS = 16777216 };
+enum { LONGEST_SIDE = 8192, MOST_PIXELS = 16777216, WITH_WHAT_THE_CARD_DRAWS = 2 };
 
 static IWICBitmapSource *decode(IWICImagingFactory *factory, const void *png, size_t size) {
     IWICStream *stream = NULL;
@@ -40,5 +40,33 @@ uint8_t *read_png(const void *png, size_t size, uint32_t *width, uint32_t *heigh
     if (SUCCEEDED(joined)) CoUninitialize();
     *width = w;
     *height = h;
+    return pixels;
+}
+uint8_t *read_window(HWND window, uint32_t *width, uint32_t *height) {
+    RECT size = {0};
+    void *drawn = NULL;
+    uint8_t *pixels = NULL;
+    if (!GetClientRect(window, &size) || !size.right || !size.bottom) return NULL;
+    const BITMAPINFO about = {.bmiHeader = {.biSize = sizeof(BITMAPINFOHEADER), .biWidth = size.right, .biHeight = -size.bottom, .biPlanes = 1, .biBitCount = 32}};
+    const HDC paper = CreateCompatibleDC(NULL);
+    const HBITMAP sheet = CreateDIBSection(paper, &about, DIB_RGB_COLORS, &drawn, NULL, 0);
+    const size_t count = (size_t)size.right * (size_t)size.bottom * 4;
+    if (sheet) {
+        const HGDIOBJ before = SelectObject(paper, sheet);
+        if (PrintWindow(window, paper, WITH_WHAT_THE_CARD_DRAWS) && GdiFlush() && (pixels = malloc(count))) {
+            const uint8_t *from = drawn;
+            for (size_t i = 0; i < count; i += 4) {
+                pixels[i] = from[i + 2];
+                pixels[i + 1] = from[i + 1];
+                pixels[i + 2] = from[i];
+                pixels[i + 3] = 255;
+            }
+        }
+        SelectObject(paper, before);
+        DeleteObject(sheet);
+    }
+    DeleteDC(paper);
+    *width = (uint32_t)size.right;
+    *height = (uint32_t)size.bottom;
     return pixels;
 }

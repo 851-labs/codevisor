@@ -187,6 +187,31 @@ static COLORREF on_screen(int x, int y) {
     ReleaseDC(NULL, screen);
     return color;
 }
+static bool shows(int x, int y, COLORREF color) {
+    for (const ULONGLONG until = GetTickCount64() + PATIENCE_MS; on_screen(x, y) != color && GetTickCount64() < until; Sleep(10))
+        for (MSG m; PeekMessageW(&m, NULL, 0, 0, PM_REMOVE);) DispatchMessageW(&m);
+    return on_screen(x, y) == color;
+}
+// A device that is larger than the pane is shown smaller. Chromium shows the page in full size while it takes a picture of it,
+// and then only its blue quarter would be in sight.
+static void stay_small(uint32_t slot) {
+    const COLORREF green = RGB(0, 255, 0);
+    const int x = WIDTH * 3 / 4, y = HEIGHT * 3 / 4;
+    visit(slot, "<body style='background:rgb(0,128,255)'><div style='position:fixed;left:50%25;top:50%25;width:50%25;height:50%25;background:rgb(0,255,0)'>");
+    assert(hears(slot, "\"finished\":true"));
+    act(slot, ACTION_DEVICE, "{\"id\":10,\"width\":1280,\"height\":960,\"ratio\":1,\"mobile\":false,\"touch\":false}");
+    assert(hears(slot, "\"resize\":{\"id\":10,\"ok\":true}") && shows(x, y, green));
+    for (int i = 0; i < 20; i++) {
+        act(slot, ACTION_CAPTURE, "");
+        act(slot, ACTION_CAPTURE, "");
+        for (const ULONGLONG until = GetTickCount64() + 60; GetTickCount64() < until;) {
+            take_news(slot);
+            assert(on_screen(x, y) == green);
+        }
+    }
+    act(slot, ACTION_DEVICE, "{\"id\":11,\"width\":0,\"height\":0,\"ratio\":1,\"mobile\":false,\"touch\":false}");
+    assert(hears(slot, "\"resize\":{\"id\":11,\"ok\":true}"));
+}
 // In a dark app on a light Windows, no page turns light when the next one takes its place, or for the developer tools.
 static void stay_dark(uint32_t slot) {
     static const char as_the_app[] = "<style>:root{color-scheme:light dark;background:light-dark(white,black)}</style>";
@@ -296,11 +321,16 @@ int main(void) {
     web_dark(1);
     assert(client && web_start());
 
+    SetFocus(client);
     open_page(1, "data:text/html,<title>First %22page%22</title><body style='background:rgb(0,128,255)'>");
     assert(hears(1, "\"finished\":true") && strstr(said, "\"started\":true") && strstr(said, "First \\u0022page\\u0022") && strstr(said, "\"zoom\":100"));
     printf("first page after %llu ms\n", GetTickCount64() - begun);
     picture_has(1, 0, 128, 255);
+    assert(GetFocus() == client);
     act(1, ACTION_SHOW, "");
+    stay_small(1);
+    act(1, ACTION_BACK, "");
+    assert(hears(1, "\"finished\":true") && strstr(said, "First"));
 
     visit(1, "<title>Second</title><script>document.title += window.chrome ? 1 : 2</script>find me, find me");
     assert(hears(1, "\"finished\":true") && strstr(said, "\"back\":1"));

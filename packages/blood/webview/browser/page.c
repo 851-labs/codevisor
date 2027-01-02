@@ -311,6 +311,7 @@ static bool send_device(Page *page, int first, int last) {
     RELEASE(host);
     return is_sent;
 }
+void repeat_device(Page *page) { if (page->has_device) send_device(page, next_number(), next_number()); }
 void set_device(Page *page, const void *bytes, size_t size) {
     Json *json = json_of(bytes, size);
     if (!json) return;
@@ -319,6 +320,7 @@ void set_device(Page *page, const void *bytes, size_t size) {
     page->resize = (Ask){(uint64_t)json_number(json, "id"), next_number(), next_number()};
     RELEASE(json);
     page->has_device = page->device.width && page->device.height;
+    page->is_photographed = false;
     if (send_device(page, page->resize.first, page->resize.last)) place_page(page);
     else device_set(page, false);
 }
