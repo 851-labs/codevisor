@@ -5,17 +5,16 @@ fn State.plan(s: State, prompt: Prompt, host: client.workspaces.Machine) -> Opti
     needs { client.projects.Projects } {
     let target = s.remembered()?
     let project = target.project.clone() ?? ""
-    let tree: Option<str> = .None
-    if s.target is .Project { location: .Worktree, .. } && !(host.kind is .Sandbox) && s.place is .Host {
-        tree = .Some(client.projects.Projects.identity() ?? return .Some(.Failed("Couldn’t create a worktree ID.")))
-    }
+    let makes_tree = s.target is .Project { location: .Worktree, .. } && !(host.kind is .Sandbox) && s.place is .Host
+    let tree: Option<str> = if makes_tree {
+        .Some(client.projects.Projects.identity() ?? return .Some(.Failed("Couldn’t create a worktree ID.")))
+    } else { .None }
     let step = start(prompt.text, project, .None, s.composer.selection()?)
         ?? return .Some(.Failed("Couldn’t create a chat ID."))
     let .Start(session) = move step else { return .None }
-    let rental: Option<api.CreateSandboxRequest> = .None
-    if s.place is .Sandbox(profile) {
-        rental = .Some(s.take_rental(profile) ?? return .Some(.Failed("Couldn’t create a sandbox ID.")))
-    }
+    let rental: Option<api.CreateSandboxRequest> = if s.place is .Sandbox(profile) {
+        .Some(s.take_rental(profile) ?? return .Some(.Failed("Couldn’t create a sandbox ID.")))
+    } else { .None }
     if rental is .Some(r) { session.body.project_id = r.project_id.clone() }
     .Some(.Plan(client.projects.FirstMessage {
         target: move target, body: move session.body, mode: move session.mode, checkout: move tree

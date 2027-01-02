@@ -82,7 +82,7 @@ test "reopening a pending first message uses the frozen project, checkout, model
     assert s.progress is .Next(p, .Worktree(project, tree)) && project == "fruit" && tree == "tree"
         && p.attachments == saved.attachments
     let known = client.samples.snapshot()
-    s.catalog = .Ready([])
+    s.host.catalog = .Ready([])
     provide { client.samples.Everything } {
         assert s.ask(known, false, false) is .None
         assert s.ask(known, false, true) is .Some(.Asked(.Worktree(_, id), _)) && id == "tree"

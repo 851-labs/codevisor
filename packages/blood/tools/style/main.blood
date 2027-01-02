@@ -15,9 +15,9 @@
 ///              All of it is an enum, or an Option. What isn't a state says why in the comment above it, `// Not a
 ///              state: …`. The finds from before the rule are in hidden/known.txt, which only gets shorter: take out
 ///              the line of what you correct. `./b style --suspects` lists what only a person can judge, with its
-///              place: `flags`, `options`, `texts`, `zero` and `sets`. In the server and its updater, which are
-///              clean, that is a find as well. `--known` lists the finds that wait, and `--server` says only what is
-///              about the server and its updater.
+///              place: `flags`, `options`, `texts`, `zero` and `sets`. That is a find as well, but for the
+///              folders that `OPEN` names in repository.blood. `--known` lists the finds that wait, and `--server`
+///              says only what is about the server and its updater.
 ///              `--lives` puts all of it together: one line for each type or function whose fields may be one life in
 ///              several places, the worst first, with a count for each area. Beside the above it reads `together` and
 ///              `asked`, what functions change and ask side by side, `tied` and `exclusive`, what the places that make

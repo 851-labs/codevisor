@@ -5,7 +5,7 @@ enum Profiles { Initial, Loading(core.RequestId), Checking(core.RequestId, Vec<a
     Ready(Vec<client.sandboxes.ProfileChoice>), Failed(str) }
 
 fn State.checked(mut s: State, id: core.RequestId, answers: Vec<(str, client.sandboxes.Startup)>) {
-    let .Checking(request, profiles) = s.profiles else { return }
+    let .Checking(request, profiles) = s.host.profiles else { return }
     if request != id { return }
     let all: Vec<client.sandboxes.ProfileChoice> = []
     for p in profiles {
@@ -21,14 +21,14 @@ fn State.checked(mut s: State, id: core.RequestId, answers: Vec<(str, client.san
         all.push(client.sandboxes.ProfileChoice.of(p, move capacity))
     }
     s.room = if all.any({ p => p.capacity is .Checking }) { .Wanted } else { .None }
-    s.profiles = .Ready(move all)
+    s.host.profiles = .Ready(move all)
 }
 priv fn blocked(problem: client.sandboxes.Problem) -> client.sandboxes.Capacity { problem.blocks() }
 /// Whether the answer was about what can be rented.
 fn State.hear_profiles(mut s: State, e: client.projects.Event) -> bool {
     if e.answer is .Profiles(result) {
-        if s.profiles is .Loading(id) && id == e.id {
-            s.profiles = match result {
+        if s.host.profiles is .Loading(id) && id == e.id {
+            s.host.profiles = match result {
                 .Ok(page) => .Checking(id, page.profiles.clone()), .Err(why) => .Failed(why.message())
             }
         }
@@ -40,7 +40,7 @@ fn State.hear_profiles(mut s: State, e: client.projects.Event) -> bool {
 }
 priv fn State.take_room(mut s: State, answer: Result<api.SandboxAvailabilityResponse, api.Failure>) {
     s.room = .None
-    if s.profiles is .Ready(all) { s.profiles = .Ready(client.sandboxes.with_room(all, answer)) }
+    if s.host.profiles is .Ready(all) { s.host.profiles = .Ready(client.sandboxes.with_room(all, answer)) }
 }
 fn State.profile_id(s: State) -> Option<str> {
     if s.place is .Sandbox(id) { .Some(id.clone()) } else { .None }
@@ -48,8 +48,8 @@ fn State.profile_id(s: State) -> Option<str> {
 
 fn State.capacity(s: State) -> client.sandboxes.Capacity {
     let .Sandbox(id) = s.place else { return .Available }
-    if s.profiles is .Failed(_) { return blocked(.Unavailable) }
-    let .Ready(all) = s.profiles else { return .Checking }
+    if s.host.profiles is .Failed(_) { return blocked(.Unavailable) }
+    let .Ready(all) = s.host.profiles else { return .Checking }
     let .Some(choice) = all.find({ p => p.id == id }) else {
         return .Blocked(.Unavailable, "This sandbox profile was deleted. Choose another one.")
     }
@@ -59,22 +59,22 @@ pub fn State.profiles(s: State, known: client.workspaces.Snapshot) -> Option<Msg
     let host = s.host(known)?
     if !(host.reach is .Online(_)) { return .None }
     if s.room is .Wanted { return .Some(.Room(client.projects.Projects.ask(host.id, .Room))) }
-    if !(s.profiles is .Initial) { return .None }
+    if !(s.host.profiles is .Initial) { return .None }
     .Some(.Profiles(client.projects.Projects.ask(host.id, .Profiles)))
 }
 fn State.pick_host(mut s: State, id: str, known: client.workspaces.Snapshot) {
-    if s.profiles is .Ready(all) && all.any({ item => item.id == id }) {
-        if s.place is .Sandbox(old) && old == id && s.capacity() is .Blocked(_, _) { s.profiles = .Initial }
+    if s.host.profiles is .Ready(all) && all.any({ item => item.id == id }) {
+        if s.place is .Sandbox(old) && old == id && s.capacity() is .Blocked(_, _) { s.host.profiles = .Initial }
         s.place = .Sandbox(id.clone())
         return
     }
-    if s.place is .Sandbox(old) && old == id { s.profiles = .Initial; return }
+    if s.place is .Sandbox(old) && old == id { s.host.profiles = .Initial; return }
     let machine = client.workspaces.MachineId { text: id.clone() }
     if known.machine(machine) is .None { return }
     s.place = .Host
-    if s.machine == .Some(machine.clone()) { return }
+    if s.host.is(machine) { return }
     s.leaving()
-    if s.machine is .Some(current) && s.project() is .Some(project) {
+    if s.host.machine is .Some(current) && s.project() is .Some(project) {
         let location: Location = if s.using_worktree() { .Worktree } else { .Directory }
         s.target = .Missing(Source {
             machine: current.clone(), project: project.to_owned()
@@ -83,9 +83,7 @@ fn State.pick_host(mut s: State, id: str, known: client.workspaces.Snapshot) {
     } else if !(s.target is .Missing(_)) {
         s.target = s.last_on(id)
     }
-    s.machine = .Some(move machine)
-    s.catalog = .Initial
-    s.profiles = .Initial
+    s.host.go_to(machine)
 }
 priv fn State.agent(s: State, text: str) -> Option<api.SandboxAgentStart> {
     let choice = s.composer.selection()?
@@ -131,7 +129,7 @@ fn received(text: Prompt, box: api.Sandbox) -> Progress {
 }
 
 fn State.add_profiles(s: State, mut menu: kit.ComboMenu) {
-    if s.profiles is .Ready(all) {
+    if s.host.profiles is .Ready(all) {
         for item in all {
             menu.options.push(kit.ComboOption {
                 id: item.id.clone(), title: item.name.clone(), symbol: client.icons.for_sandbox(item.provider)
@@ -157,7 +155,7 @@ enum Disclosure { Closed, Open }
 /// Only profiles offered by the sample provider use the in-memory service.
 fn State.preview(s: State, known: client.workspaces.Snapshot) -> Option<client.sandboxes.Target> {
     let .Sandbox(profile) = s.place else { return .None }
-    let .Ready(all) = s.profiles else { return .None }
+    let .Ready(all) = s.host.profiles else { return .None }
     if !all.any({ p => p.id == profile && !(p.capacity is .Server) }) { return .None }
     let project = if s.project() is .Some(p) { p.id.clone() } else { "scratch" }
     .Some(client.sandboxes.Target {
@@ -178,7 +176,7 @@ pub fn State.sandbox_news(
         }
         return .Some(move news)
     }
-    if s.profiles is .Checking(id, profiles) {
+    if s.host.profiles is .Checking(id, profiles) {
         let answers: Vec<(str, client.sandboxes.Startup)> = []
         for p in profiles {
             if p.provider is .Unrecognized(v) && v == "Orchard" {
@@ -218,7 +216,7 @@ pub fn State.sandbox_news(
 }
 
 fn State.profile_status(s: State, known: client.workspaces.Snapshot, p: kit.Palette, mut v: ui.View<Msg>) {
-    if s.profiles is .Failed(reason) {
+    if s.host.profiles is .Failed(reason) {
         note(mut v, reason, p)
         kit.button(mut v, "reload profiles", "Retry Profiles", kit.Button {}, p, .ReloadProfiles)
         return
@@ -234,7 +232,7 @@ fn State.profile_status(s: State, known: client.workspaces.Snapshot, p: kit.Pale
 }
 
 pub fn State.reload_sandboxes(mut s: State) {
-    if s.progress is .Editing { s.profiles = .Initial }
+    if s.progress is .Editing { s.host.profiles = .Initial }
 }
 
 fn State.can_choose_checkout(s: State, known: client.workspaces.Snapshot) -> bool {

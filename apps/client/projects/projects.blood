@@ -46,6 +46,7 @@ pub service Projects {
 }
 
 /// Only identifiers go to disk. The server supplies the folder and the shared checkout preference.
+// Independent: every project, and a chat without one, can start on the machine itself or on one that it rents.
 @derive(Eq, std.Json) pub struct LastTarget {
     pub machine: str
     pub project: Option<str>

@@ -49,6 +49,8 @@ pub struct DefaultChange {
 @derive(std.Json) pub struct Withdrawn { pub machine: str, pub workspace: str }
 
 /// A local send intent. Retrying uses the same checkout, session and message identities.
+// Not a state: a message as it is on the disk, in words that other versions read. `new_chat.Step` is what becomes of
+// it, and has the worktree or the rented machine.
 @derive(std.Json) pub struct FirstMessage {
     pub target: LastTarget
     pub body: api.CreateSessionRequest

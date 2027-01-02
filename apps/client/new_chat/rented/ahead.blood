@@ -26,7 +26,7 @@ priv const CLOUD_HOSTED: [str; 6] = ["daytona", "e2b", "instabox", "runpod", "ve
 /// Whoever hosts it in the Cloud needs no folder on this machine for a chat without a project.
 fn State.makes_own_folder(s: State) -> bool {
     let .Sandbox(id) = s.place else { return false }
-    s.profiles is .Ready(all) && all.any({ p => p.id == id && CLOUD_HOSTED.to_vec().contains(p.provider) })
+    s.host.profiles is .Ready(all) && all.any({ p => p.id == id && CLOUD_HOSTED.to_vec().contains(p.provider) })
 }
 /// Whether what is chosen now would be this machine.
 priv fn State.wants(s: State, r: api.CreateSandboxRequest, profile: str) -> bool {
@@ -54,7 +54,7 @@ priv enum Waits { No, UntilSent }
 /// Runpod rents by the minute from the first second, so it isn't made before it is needed.
 priv fn waits_for_send(s: State) -> Waits {
     let .Sandbox(id) = s.place else { return .No }
-    if s.profiles is .Ready(all) && all.any({ p => p.id == id && p.provider == "runpod" }) { .UntilSent } else { .No }
+    if s.host.profiles is .Ready(all) && all.any({ p => p.id == id && p.provider == "runpod" }) { .UntilSent } else { .No }
 }
 fn State.on_ahead(mut s: State, move m: AheadMsg, mut c: ui.Cmds<Msg>) -> Option<Out> {
     match move m {

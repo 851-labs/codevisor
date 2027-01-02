@@ -1,13 +1,13 @@
 namespace client.new_chat
 
 pub fn State.picking(s: State) -> Option<client.workspaces.MachineId> {
-    if !s.projects.is_open() || !(s.catalog is .Ready(_)) || !(s.progress is .Editing) { return .None }
-    s.machine.clone()
+    if !s.projects.is_open() || !(s.host.catalog is .Ready(_)) || !(s.progress is .Editing) { return .None }
+    s.host.machine.clone()
 }
 
 fn State.add_sources(s: State, copies: Vec<client.projects.Candidate>, mut menu: kit.ComboMenu) {
     if copies.is_empty() { return }
-    let .Ready(all) = s.catalog else { return }
+    let .Ready(all) = s.host.catalog else { return }
     let seen: Set<str> = Set.new()
     let ids: Set<str> = Set.new()
     for p in all {
@@ -30,7 +30,7 @@ fn State.add_sources(s: State, copies: Vec<client.projects.Candidate>, mut menu:
 
 /// Keep the menu and its query in place. A refreshed listing must confirm the target before Send.
 fn State.observe_catalog(mut s: State, update: client.workspaces.MachineUpdate) {
-    let host = s.machine ?? return
+    let host = s.host.machine ?? return
     let changed = match update {
         .Missed { machine } => machine == host
         .Machines(all) => !all.any({ m => m.id == host && m.reach is .Online(_) })
@@ -39,8 +39,8 @@ fn State.observe_catalog(mut s: State, update: client.workspaces.MachineUpdate) 
         .Workspaces { .. } | .Sessions { .. } | .BotSessions { .. } => false
     }
     if !changed { return }
-    let old = std.mem.replace(mut s.catalog, .Initial)
-    s.catalog = match move old {
+    let old = std.mem.replace(mut s.host.catalog, .Initial)
+    s.host.catalog = match move old {
         .Ready(all) | .Refreshing(_, all) | .Stale(all) => .Stale(move all)
         .Initial | .Failed(_) | .Loading(_) => .Initial
     }

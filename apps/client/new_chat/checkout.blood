@@ -44,10 +44,12 @@ pub fn State.observe(mut s: State, update: client.workspaces.MachineUpdate) {
     if s.progress is .Editing { s.observe_catalog(update) }
     // An account that connects later brings its sandboxes with it.
     if s.progress is .Editing && update is .Machines(_)
-        && (s.profiles is .Failed(_) || s.profiles is .Ready(all) && all.is_empty()) { s.profiles = .Initial }
+        && (s.host.profiles is .Failed(_) || s.host.profiles is .Ready(all) && all.is_empty()) {
+        s.host.profiles = .Initial
+    }
     if s.progress is .Editing && update.changed_harnesses() is .Some(machine) { s.composer.harnesses_changed(machine) }
     let .Building(prompt, project, id) = s.progress else { return }
-    let .Some(host) = s.machine else { return }
+    let .Some(host) = s.host.machine else { return }
     let check = match update {
         .Missed { machine } => machine == host
         .Event { machine, event } => {
