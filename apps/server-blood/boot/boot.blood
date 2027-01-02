@@ -127,7 +127,7 @@ fn open_all(given: Given, startup: Startup, status: str) -> Opened needs { serve
 
 priv fn open_database(given: Given, startup: Startup) -> Opened needs { server.app.AppHost, server.migrations.Watcher } fails { server.db.Failure } {
     let home = server.dbhome.open_home(given.places.database, server.dbhome.Ground.of_machine())
-    let id = given.flags.get("serverId") ?? "machine-${machine_id(home.database)?}"
+    let id = given.flags.get("serverId") ?? "machine-${machine_id(home.database, given.computer(), { => server.cloud.set_identity_aside(given.places.data) })?}"
     let db = server.db.Database.open(home.database, id, server.db.Places { root: worktrees_root(given.places.home, given.env) })?
     errdefer server.db.Database.close(move db)
     db.configure()?

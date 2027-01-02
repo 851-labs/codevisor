@@ -129,6 +129,11 @@ Everything not listed here should behave the same. If it doesn't, that's a bug.
 - An id is checked before it's used as a file name.
 - Removing a sandbox waits up to 5 seconds for its setup to stop.
 
+## Data from another computer
+
+- Copied to another Mac or Windows PC, the data gets a server ID of its own at the first start there, and that computer
+  joins the account as a new machine. Node runs on as the same machine, and the two throw each other out of the relay.
+
 ## The `codevisor` command
 
 - A flag without its value and an extra word are refused. Node starts with a default instead.

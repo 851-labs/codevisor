@@ -54,7 +54,10 @@ pub fn invite_in(code: str) -> Option<Invite> {
 pub fn Invite.code(invite: Invite) -> str { "$INVITE_PREFIX.${std.enc.base64_str(std.bytes.of_str(without_slashes(invite.address)), .UrlNoPad)}.${invite.token}" }
 
 pub fn create_invite(data: str, provider: Option<str>) -> Granted needs { std.sys.Stdio, Reach } fails { ApiFailure } {
-    let identity = joined_identity(data)?
+    invite_by(data, joined_identity(data)?, provider)?
+}
+
+fn invite_by(data: str, identity: Identity, provider: Option<str>) -> Granted needs { Reach } fails { ApiFailure } {
     let body = server.values.object()
     if provider is .Some(name) { body.put("ephemeral", server.values.object().with_text("provider", name)) }
     let heard = send(data, identity.address, "POST", "/api/machine/invites", .Some(key_header(identity)), .Some(body), API_MS)?

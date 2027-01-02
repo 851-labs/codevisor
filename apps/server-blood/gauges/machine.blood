@@ -12,6 +12,9 @@ pub shareable extern service Machine {
     /// Whether any program listens on this port, at whatever address. Only Windows says it.
     fn has_listener(port: u32) -> i32 = "codevisor_machine_has_listener"
     fn release(mut out: [u8]) -> u64 = "codevisor_machine_release"
+    /// What tells this computer from every other one, also after a new system. Linux has nothing that a copy of a
+    /// machine wouldn't have too, or that stays the same, and says nothing.
+    fn computer(mut out: [u8]) -> u64 = "codevisor_machine_computer"
 }
 
 @derive(Copy) struct Ticks { idle: u64, total: u64 }
@@ -98,4 +101,12 @@ pub fn system_release() -> str needs { Machine } {
     let name: Vec<u8> = Vec.filled(LONGEST_MODEL, 0)
     let length = Machine.release(mut name)
     std.text.from_utf8_lossy(name[..std.num.min(length, LONGEST_MODEL)].to_vec())
+}
+
+/// Never leaves this computer, and isn't for a log: it is the same for every program that asks.
+pub fn computer_id() -> Option<str> needs { Machine } {
+    let room: Vec<u8> = Vec.filled(LONGEST_MODEL, 0)
+    let length = Machine.computer(mut room)
+    let id = std.text.trim(std.text.from_utf8_lossy(room[..std.num.min(length, LONGEST_MODEL)].to_vec()))
+    if id == "" { .None } else { .Some(id) }
 }

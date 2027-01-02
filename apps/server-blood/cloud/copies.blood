@@ -1,0 +1,67 @@
+/// Data that was copied from another computer brings that one's sign-in along. It is used once, to invite this computer
+/// into the account as a machine of its own, and never to speak for the other one.
+namespace server.cloud
+
+priv const BROUGHT_FILE: str = "cloud-brought.json"
+priv const FIRST_RETRY_MS: f64 = 5000.0
+priv const LONGEST_RETRY_MS: f64 = 300000.0
+priv const RETRY_LOOK_MS: i64 = 250
+
+enum Brought {
+    Nothing,
+    Usable { identity: Identity },
+    /// The account doesn't take it any more. The person has to sign in on this computer.
+    Refused,
+}
+
+/// Keys that peers know the other computer by stay behind. Whom this data trusts comes along.
+pub fn set_identity_aside(data: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let own = server.files.join(data, MEMBERSHIP_FILE)
+    if server.files.exists(own) && (try server.files.rename(own, brought_path(data))) is .Err(thrown) {
+        log("Cloud: couldn't put the other computer's sign-in aside: ${thrown.message}")
+        return false
+    }
+    server.files.remove_quietly(tunnel_key_path(data))
+    true
+}
+
+fn brought(data: str) -> Brought needs { std.sys.Stdio, std.sys.Fs, std.sys.ProcSys } {
+    if !server.files.exists(brought_path(data)) { return .Nothing }
+    let .Some(identity) = identity_in(brought_path(data)) else { return .Refused }
+    if is_allowed_origin(identity.address, server.environment.Environment.inherited()) { .Usable { identity } } else { .Nothing }
+}
+
+fn forget_brought(data: str) needs { std.sys.Fs } { server.files.remove_quietly(brought_path(data)) }
+
+/// Goes on until this computer is in the account, by itself or because somebody signed in.
+fn join_with_brought(app: server.app.App) needs { server.app.AppHost } {
+    let data = app.settings.data
+    let delay = FIRST_RETRY_MS
+    while !app.is_closing() && app.cloud.device() is .None {
+        let .Usable { identity } = brought(data) else { return }
+        let .Err(failure) = try join_beside(app, identity) else { return }
+        if failure.status == 401 || failure.status == 403 {
+            log("Cloud: this data was copied from another computer, and its sign-in isn't valid any more. Sign in again on this one.")
+            if (try server.files.write_privately(brought_path(data), "{}")) is .Err(thrown) { log("Cloud: ${thrown.message}") }
+            return
+        }
+        log("Cloud: couldn't add this computer to the account yet: ${failure.message}")
+        rest(app, delay)
+        delay = std.num.min(delay * 2.0, LONGEST_RETRY_MS)
+    }
+}
+
+priv fn join_beside(app: server.app.App, other: Identity) needs { server.app.AppHost } fails { ApiFailure } {
+    let invite = invite_by(app.settings.data, other, .None)?
+    let _ = join(app, .Invite { code: invite.code }, other.is_managed_by_app, other.name) catch { failure =>
+        // A used or late invite says nothing about the sign-in.
+        fail ApiFailure { message: failure.message.clone(), status: 0 }
+    }
+}
+
+priv fn rest(app: server.app.App, ms: f64) needs { server.app.AppHost } {
+    let until = steady_ms() + ms
+    while !app.is_closing() && app.cloud.device() is .None && steady_ms() < until { std.sys.Clock.sleep(std.time.millis(RETRY_LOOK_MS)) }
+}
+
+priv fn brought_path(data: str) -> str { server.files.join(data, BROUGHT_FILE) }

@@ -1,15 +1,90 @@
+/// The ID of this server, and whether its data was copied here from another computer. A copy gets an ID of its own
+/// before anything uses the old one, so that the two never pass for the same machine.
 namespace server.boot
 
 priv const TABLE: str = "create table if not exists instance_meta (key text primary key, value text not null)"
-priv const READ: str = "select value from instance_meta where key = 'machine-id'"
-priv const WRITE: str = "insert into instance_meta (key, value) values ('machine-id', ?)"
+priv const ID: str = "machine-id"
+/// Made from what tells this computer from others, and a number that only this data has. So it says nothing about the
+/// computer, and the marks of two folders on it don't resemble each other.
+priv const MARK: str = "computer-mark"
+priv const ADOPTED_ID: str = "adopted-server-id"
+priv const COLUMNS: str = "select m.name || ' ' || c.name from sqlite_master m, pragma_table_info(m.name) c where m.type = 'table'"
+/// What was switched off for the old computer is switched off here too. Its own entries stay as they are.
+priv const COPY_SWITCHES: str = """
+    insert or ignore into sync_entries (namespace, key, value, deleted, ts_wall, ts_counter, ts_device)
+      select namespace, replace(key, ?1, ?2), value, deleted, ts_wall, ts_counter, ?2
+      from sync_entries where instr(key, '|' || ?1 || '|') > 0
+    """
+/// Calls to other machines that wait for them. The old computer has them too, and makes them.
+priv const FORGET_CALLS: str = "delete from fleet_outbox"
+priv const CHAT_TABLES: [str; 3] = ["session_events", "session_state", "transcript_entries"]
 
-pub fn machine_id(database: str) -> str needs { server.db.Host } fails { server.db.Failure } {
+enum Origin {
+    /// The system says nothing that could tell computers apart.
+    Unknown,
+    /// This data has no mark yet. Nobody can say whether it was copied before.
+    Unmarked { computer: str },
+    Here,
+    Elsewhere { computer: str },
+}
+
+/// `set_aside` puts away what the old computer signs in with. When that fails, the data keeps its ID until the next start.
+pub fn machine_id(database: str, computer: Option<str>, set_aside: () -> bool) -> str needs { server.db.Host } fails { server.db.Failure } {
     let db = server.db.Database.open(database, "", server.db.Places { root: "" })?
     defer server.db.Database.close(move db)
     db.script(TABLE)?
-    if db.text(READ, [])? is .Some(known) { return known }
-    let id = server.db.new_id()
-    let _ = db.run(WRITE, [sql.text(id)])?
+    let known = db.meta(ID)?
+    let origin = origin_of(db.meta(MARK)?, computer)
+    let id = known.clone() ?? server.db.new_id()
+    match origin {
+        .Unknown | .Here => if known is .None { db.set_meta(ID, id)? },
+        .Unmarked { computer } => db.atomic({ mut db => try mark(mut db, id, computer) })?,
+        .Elsewhere { computer } => {
+            if known is .Some(old) && !set_aside() { return old.clone() }
+            let fresh = server.db.new_id()
+            db.atomic({ mut db => try become_another(mut db, id, fresh, computer) })?
+            std.sys.Stdio.eprintln("This data was copied from another computer, so this one is now a machine of its own")
+            return fresh
+        },
+    }
     id
+}
+
+fn origin_of(mark: Option<str>, computer: Option<str>) -> Origin {
+    let .Some(own) = computer else { return .Unknown }
+    let .Some(known) = mark else { return .Unmarked { computer: own.clone() } }
+    let salt = std.text.split(known, ":")[0].clone()
+    if known == mark_of(salt, own) { .Here } else { .Elsewhere { computer: own.clone() } }
+}
+
+priv fn mark_of(salt: str, computer: str) -> str { "$salt:${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("$salt:$computer")))}" }
+
+priv fn mark(mut db: server.db.Database, id: str, computer: str) needs { server.db.Host } fails { server.db.Failure } {
+    db.set_meta(ID, id)?
+    db.set_meta(MARK, mark_of(server.db.new_id(), computer))?
+}
+
+/// Everything in one transaction. A power cut leaves the old mark, and the next start begins anew.
+priv fn become_another(mut db: server.db.Database, old: str, fresh: str, computer: str) needs { server.db.Host } fails { server.db.Failure } {
+    mark(mut db, fresh, computer)?
+    let (from, to) = ("machine-$old", "machine-$fresh")
+    db.set_meta(ADOPTED_ID, to)?
+    let columns = db.texts(COLUMNS, [])?
+    for column in columns {
+        let parts = std.text.split(column, " ")
+        let (table, name) = (parts[0].clone(), parts[1].clone())
+        if name.ends_with("server_id") || name.ends_with("machine_id") {
+            let _ = db.run("update or ignore \"$table\" set \"$name\" = ?2 where \"$name\" = ?1", [sql.text(from), sql.text(to)])?
+        }
+        if name == "payload" && CHAT_TABLES.to_vec().contains(table) { rename_in_chats(mut db, table, from, to)? }
+    }
+    if columns.contains("sync_entries key") { let _ = db.run(COPY_SWITCHES, [sql.text(from), sql.text(to)])? }
+    if columns.contains("fleet_outbox id") { let _ = db.run(FORGET_CALLS, [])? }
+}
+
+priv fn rename_in_chats(mut db: server.db.Database, table: str, from: str, to: str) needs { server.db.Host } fails { server.db.Failure } {
+    for field in ["serverId", "machineId"] {
+        let (old, new) = ("\"$field\":\"$from\"", "\"$field\":\"$to\"")
+        let _ = db.run("update $table set payload = replace(payload, ?1, ?2) where instr(payload, ?1) > 0", [sql.text(old), sql.text(new)])?
+    }
 }

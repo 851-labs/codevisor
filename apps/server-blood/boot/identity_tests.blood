@@ -6,6 +6,61 @@ test "opening the machine database preserves the damage code for rollback" {
         defer server.files.remove_tree_quietly(folder)
         let path = server.files.join(folder, "server.sqlite")
         server.files.write_text(path, "This is a damaged database. The first page should contain a SQLite header but instead contains plain text.")?
-        assert (try machine_id(path)) is .Err(problem) && problem.code == "SQLITE_NOTADB"
+        assert (try machine_id(path, .None, { => true })) is .Err(problem) && problem.code == "SQLITE_NOTADB"
+    }
+}
+
+test "only a mark of another computer says that data was copied" {
+    assert origin_of(.None, .None) is .Unknown && origin_of(.Some(mark_of("salt", "first")), .None) is .Unknown
+    assert origin_of(.None, .Some("first")) is .Unmarked { .. }
+    assert origin_of(.Some(mark_of("salt", "first")), .Some("first")) is .Here
+    assert origin_of(.Some(mark_of("salt", "first")), .Some("second")) is .Elsewhere { .. }
+    assert mark_of("one", "first") != mark_of("two", "first") && !mark_of("salt", "first").contains("first")
+}
+
+priv const COPIED: str = """
+    create table sessions (id text, server_id text, created_by_agent_machine_id text);
+    create table plugin_events (id text, server_id text);
+    create table session_state (id text, payload text);
+    create table fleet_outbox (id text, machine_id text);
+    create table sync_entries (namespace text, key text, value text, deleted integer, ts_wall integer, ts_counter integer, ts_device text, primary key (namespace, key));
+    """
+
+priv fn write_rows(path: str, rows: str) needs { server.db.Host } fails { server.db.Failure } {
+    let db = server.db.Database.open(path, "", server.db.Places { root: "" })?
+    defer server.db.Database.close(move db)
+    db.script(COPIED)?
+    db.script(rows)?
+}
+
+test "a copy gets an ID of its own, and the data follows it" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, server.files.Access, server.sqlite.Engine } {
+        let folder = server.files.make_temporary_folder("codevisor-copy-")?
+        defer server.files.remove_tree_quietly(folder)
+        let path = server.files.join(folder, "server.sqlite")
+        // An update brings the mark to data that has an ID already.
+        let first = machine_id(path, .None, { => true })?
+        assert machine_id(path, .Some("first"), { => true })? == first
+        write_rows(path, """
+            insert into sessions values ('a', 'machine-$first', 'machine-$first'), ('b', 'machine-$first', 'machine-else');
+            insert into plugin_events values ('e', 'github');
+            insert into session_state values ('a', '{"text":"machine-$first","serverId":"machine-$first"}');
+            insert into fleet_outbox values ('c', 'machine-else');
+            insert into sync_entries values ('overlays', 'enable|machine-$first|GitHub', '{}', 0, 5, 1, 'machine-$first'), ('accounts', 'machine-$first', '{}', 0, 5, 1, 'machine-$first');
+            """)?
+        // Nothing changes while the other computer's sign-in is still in its place.
+        assert machine_id(path, .Some("second"), { => false })? == first
+
+        let second = machine_id(path, .Some("second"), { => true })?
+        assert second != first && machine_id(path, .Some("second"), { => false })? == second
+        let copy = server.db.Database.open(path, "", server.db.Places { root: "" })?
+        defer server.db.Database.close(move copy)
+        assert copy.texts("select server_id || ' ' || created_by_agent_machine_id from sessions order by id", [])? == ["machine-$second machine-$second", "machine-$second machine-else"]
+        assert copy.texts("select server_id from plugin_events", [])? == ["github"]
+        assert copy.texts("select payload from session_state", [])? == ["{\"text\":\"machine-$first\",\"serverId\":\"machine-$second\"}"]
+        assert copy.texts("select id from fleet_outbox", [])?.is_empty()
+        let keys = ["enable|machine-$first|GitHub", "enable|machine-$second|GitHub", "machine-$first"]
+        keys.sort()
+        assert copy.texts("select key from sync_entries order by key", [])? == keys
     }
 }

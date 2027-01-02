@@ -68,6 +68,14 @@ uint64_t codevisor_machine_model(uint8_t *out, size_t room) {
   return WideCharToMultiByte(CP_UTF8, 0, name, (int)wcslen(name), (char *)out, (int)room, NULL, NULL);
 }
 
+uint64_t codevisor_machine_computer(uint8_t *out, size_t room) {
+  WCHAR id[128];
+  DWORD size = sizeof(id);
+  if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Cryptography", L"MachineGuid",
+      RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, NULL, id, &size) != ERROR_SUCCESS || !room) return 0;
+  return WideCharToMultiByte(CP_UTF8, 0, id, (int)wcslen(id), (char *)out, (int)room, NULL, NULL);
+}
+
 NTSYSAPI NTSTATUS NTAPI RtlGetVersion(PRTL_OSVERSIONINFOW);
 
 uint64_t codevisor_machine_release(uint8_t *out, size_t room) {

@@ -11,6 +11,7 @@
 #include <mach/mach.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
+#include <uuid/uuid.h>
 #endif
 
 static uint64_t copied(uint8_t *out, uint64_t room, const char *text) {
@@ -42,6 +43,15 @@ uint64_t codevisor_machine_model(uint8_t *out, size_t room) {
   return copied(out, room, model);
 }
 
+uint64_t codevisor_machine_computer(uint8_t *out, size_t room) {
+  uuid_t id;
+  uuid_string_t text;
+  struct timespec patience = { 5, 0 };
+  if (gethostuuid(id, &patience) != 0) return 0;
+  uuid_unparse_upper(id, text);
+  return copied(out, room, text);
+}
+
 uint64_t codevisor_machine_own_disk_bytes(void) {
   struct rusage_info_v2 spent;
   if (proc_pid_rusage(getpid(), RUSAGE_INFO_V2, (rusage_info_t *)&spent) != 0) return 0;
@@ -63,6 +73,12 @@ uint64_t codevisor_machine_uptime(void) {
 }
 
 #else
+
+uint64_t codevisor_machine_computer(uint8_t *out, size_t room) {
+  (void)out;
+  (void)room;
+  return 0;
+}
 
 int32_t codevisor_machine_ticks(uint64_t *out, size_t count) {
   if (count < 2) return -1;

@@ -33,8 +33,12 @@ pub fn answer_direct_socket(app: server.app.App, request: server.http.Request, m
     .Taken
 }
 
-priv fn standing_view(app: server.app.App) -> server.values.Value {
-    let .Some(member) = app.cloud.member() else { return server.values.object().with_flag("connected", false) }
+priv fn standing_view(app: server.app.App) -> server.values.Value needs { server.app.AppHost } {
+    let .Some(member) = app.cloud.member() else {
+        let away = server.values.object().with_flag("connected", false)
+        // Only a new sign-in helps, and the app says why.
+        return if brought(app.settings.data) is .Refused { away.with_text("needsSignIn", "copied") } else { away }
+    }
     let view = server.values.object()
         .with_flag("connected", true)
         .with_text("deviceId", member.device)

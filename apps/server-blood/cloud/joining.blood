@@ -12,6 +12,7 @@ pub fn open_cloud(app: server.app.App, port: u16) needs { server.app.AppHost } {
 }
 
 pub fn join_when_told(app: server.app.App) needs { server.app.AppHost } {
+    if brought(app.settings.data) is .Usable { .. } { return join_with_brought(app) }
     let stored = usable_identity(app.settings.data)
     if stored is .Some(identity) {
         let name = identity.name ?? app.settings.machine_name
@@ -36,6 +37,7 @@ pub fn join(app: server.app.App, grant: Grant, is_managed_by_app: bool, name: Op
         identity.is_managed_by_app = is_managed_by_app
         identity.name = name.clone()
         identity.save(app.settings.data) catch { thrown => fail ApiFailure { message: thrown.message, status: 0 } }
+        forget_brought(app.settings.data)
         enter(app, identity, shown)
         identity.device.clone()
     })?

@@ -66,3 +66,22 @@ A copy of the data folder on another computer has the same device, the same key 
 | Contested | A machine joins the account that this one has added       | Alone, and tell the apps. The other one has become a computer of its own          |
 
 While contested or in doubt, what comes from outside and changes something gets 503, as from a server that starts. It can be meant for the other computer, and whoever asks tries again. Reading goes on. `/v1/info` has the feature `shared-identity-v1`, and `/v1/cloud` says `sharedIdentity` then.
+
+## Data from another computer
+
+A Mac and a Windows PC have an ID of their own, and a mark made from it is kept with the data (`boot/identity.blood`). When the server opens its data and the mark is of another computer, the data was copied. Linux has no such ID, so nothing happens there.
+
+| Found at the start                    | What the server does                                                                                                                                                  |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No ID of the computer                 | Nothing                                                                                                                                                               |
+| No mark yet                           | Write it. Nobody can say whether the data was copied before                                                                                                           |
+| The mark of this computer             | Nothing                                                                                                                                                               |
+| The mark of another computer          | Put `cloud.json` aside as `cloud-brought.json`, remove the key for direct connections, and give the data a new server ID and mark in one transaction. Then join again |
+| The same, but `cloud.json` can't move | Keep everything as it is until the next start                                                                                                                         |
+
+| `cloud-brought.json` | Input                                  | Next                                                                                       |
+| -------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Usable               | The cloud gives an invite and takes it | Gone. This computer is a machine of its own, and the other one keeps its entry and its key |
+| Usable               | No answer, or any other trouble        | Usable, try again after 5 seconds, then less and less often, up to every 5 minutes         |
+| Usable               | The cloud refuses the sign-in          | Refused. `/v1/cloud` says `needsSignIn: "copied"`                                          |
+| Usable or Refused    | Somebody signs in on this computer     | Gone                                                                                       |

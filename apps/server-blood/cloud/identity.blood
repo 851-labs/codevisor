@@ -18,8 +18,10 @@ fn tunnel_peers_path(data: str) -> str { server.files.join(data, TUNNEL_PEERS_FI
 
 fn tunnel_key_path(data: str) -> str { server.files.join(data, TUNNEL_KEY_FILE) }
 
-pub fn stored_identity(data: str) -> Option<Identity> needs { std.sys.Fs } {
-    let text: Option<str> = try server.files.text_of(identity_path(data))
+pub fn stored_identity(data: str) -> Option<Identity> needs { std.sys.Fs } { identity_in(identity_path(data)) }
+
+fn identity_in(path: str) -> Option<Identity> needs { std.sys.Fs } {
+    let text: Option<str> = try server.files.text_of(path)
     let stored = server.values.parse_json_text(text?)?
     .Some(Identity {
         address: stored.owned("serverUrl")?,
@@ -55,6 +57,7 @@ pub fn Identity.save(identity: Identity, data: str) needs { server.files.Access,
 pub fn forget_identity(data: str) needs { std.sys.Fs } {
     if server.managed.stored_assignment(data) is .Some(_) { return }
     for path in [identity_path(data), peers_path(data), tunnel_peers_path(data), tunnel_key_path(data)] { server.files.remove_quietly(path) }
+    forget_brought(data)
 }
 
 pub fn Identity.manager(identity: Identity) -> str { if identity.is_managed_by_app { "app" } else { "external" } }
