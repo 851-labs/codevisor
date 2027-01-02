@@ -66,6 +66,15 @@ The Swift library of the client has the microphone, the language and both recogn
 
 Ten seconds of speech took about 0.15 s of the app's own processor time and 19 MB. The system's own process does the rest.
 
+**With a microphone**, on the virtual Mac with macOS 26.6, whose microphone is a virtual cable that the same recording was played into:
+
+- macOS asks for the microphone only, and for no permission to recognise speech. The app needs no `NSSpeechRecognitionUsageDescription`.
+- The microphone runs 0.2 s after the start, and up to 1 s on a busy Mac.
+- After finishing, the last words came within 0.08 s. After cancelling, the microphone was off within 0.03 s and no more words came.
+- Refused, a dictation ends with `microphone-denied`. So does the next one, without asking again.
+
+Not tried: a real voice, in a real room and with a real microphone. Nor what happens when a headset is taken off while somebody speaks. The next microphone should take over then.
+
 ## Blood implementation and differences from Swift
 
 The call stays with its bot session and host when the window changes pages. Opening Voice settings or playing a preview never starts capture. The audio worker sleeps until a job arrives. A call uses the same native channel and Opus build as screen sharing. The voice worker opens VoiceProcessingIO on macOS, a communications stream on Windows, or PipeWire’s echo canceller through the Pulse protocol on Linux. A missing echo filter fails the call before it sends microphone audio.
