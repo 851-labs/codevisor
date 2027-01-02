@@ -2,7 +2,7 @@
 
 ## Left
 
-- [ ] (M) Reopen separate windows at the same screen coordinates. Linux remembers their sizes and leaves placement to the window manager. waits for client-look
+- [x] (M) Reopen separate windows at the same screen coordinates. Linux remembers their sizes and leaves placement to the window manager. A Mac moves one up that would reach under the Dock.
 - [ ] (M) Switch from Swift without losing my layout, floating pane positions or local drafts. Going back to Swift must leave its tabs untouched. Tried with made-up data of the Swift app: splits, floating panes and the panes beside a bot come across, and its rows stay byte for byte. The switch itself waits for client-mac
 - [x] (S) See Desktop and Simulator appear and disappear as a remote machine changes what it supports. In an open New Tab and in tabs that show one, also when the machine goes away and comes back.
 - [x] (L) Return to the same address after quitting with a live Chromium page open. On Linux with a page of another machine: after quitting, after a kill, right after a click, and with the machine away at the start.

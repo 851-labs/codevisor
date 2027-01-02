@@ -2,8 +2,8 @@
 
 ## Left
 
-- [ ] (S) Use the Mac’s row menus to mark a chat read, move it to a section or close a tab. waits for client-mac
-- [ ] (S) Drag a workspace with its tabs, move a tab or reorder a section while scrolling with the trackpad. Check the moving card and drop line against Swift. waits for client-mac
+- [x] (S) Use the Mac’s row menus to mark a chat read, move it to a section or close a tab.
+- [x] (S) Drag a workspace with its tabs, move a tab or reorder a section while scrolling with the trackpad. Check the moving card and drop line against Swift.
 
 ## Find and organize work
 

@@ -2,9 +2,10 @@
 
 ## Left
 
-- [ ] (S) Check the Mac save panel and Show in Finder on Mac.
-- [ ] (M) Check on a Mac that Share… in the lightbox and in File Actions opens the system sheet at the pointer, also for a file of another machine, and say when a chosen destination fails.
-- [ ] (M) Check Quick Look for native documents on Mac.
+- [x] (S) Check the Mac save panel and Show in Finder on Mac.
+- [x] (M) Check on a Mac that Share… in the lightbox opens the system sheet at the pointer, also for a file of another machine.
+- [ ] (S) Say when a chosen destination of Share… fails. None on a test Mac fails by itself: they say why, or open their own setup.
+- [ ] (M) Show documents of Word and other apps with Quick Look on a Mac, as Swift does. From the viewer it opens, also for a PDF of another machine. But a Word file in Files goes to the editor, which only says “Binary file”.
 
 ## Inspect and annotate
 
