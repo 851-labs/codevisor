@@ -283,6 +283,8 @@ static void settled(void *context) {
         send_device(page, next_number(), next_number());
         place_page(page);
     }
+    // Control with the wheel changes it, and Chromium tells nobody.
+    publish_zoom(page);
     news_of(page)->changed = true;
 }
 void touch_page(Page *page) {

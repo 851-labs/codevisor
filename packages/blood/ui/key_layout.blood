@@ -60,7 +60,8 @@ pub fn KeyLayout.sign(l: KeyLayout, ch: u32, shift: bool) -> u32 {
     for i in 0..DIGITS { if l.keys[i] == ch { return SIGNS[i] } }
     if shift && ch == l.plus { return '=' }
     for i in DIGITS..SIGNS.len { if l.keys[i] == ch { return SIGNS[i] } }
-    ch
+    // The one of the number pad.
+    if ch == '+' { '=' } else { ch }
 }
 /// What the key for `sign` types. For a digit that isn't always what is printed on it.
 @budget(max_heap_allocs: 0)

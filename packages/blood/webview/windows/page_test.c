@@ -96,13 +96,13 @@ static void end_browser(void) {
     CloseHandle(all);
 }
 // Ctrl is down for a moment only. Windows that lie in each other share what is down, also across programs.
-static void press_control(WORD key) {
+static void send_with_control(UINT message, WPARAM wp, LPARAM lp) {
     BYTE before[256], keys[256];
     GetKeyboardState(before);
     memcpy(keys, before, sizeof keys);
     keys[VK_CONTROL] = keys[VK_LCONTROL] = 0x80;
     SetKeyboardState(keys);
-    PostMessageW(innermost(WIDTH / 2, HEIGHT / 2), WM_KEYDOWN, key, 1);
+    PostMessageW(innermost(WIDTH / 2, HEIGHT / 2), message, wp, lp);
     Sleep(100);
     SetKeyboardState(before);
 }
@@ -130,7 +130,8 @@ int main(void) {
     key_message = RegisterWindowMessageW(KEY_MESSAGE);
     const WNDCLASSW kind = {.lpfnWndProc = client_proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"PageTest"};
     RegisterClassW(&kind);
-    client = CreateWindowExW(0, L"PageTest", L"Browser test", WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN, 40, 40, WIDTH + 40, HEIGHT + 60, NULL, NULL, kind.hInstance, NULL);
+    // Chromium gives the wheel to the window that lies there, whoever got its message.
+    client = CreateWindowExW(WS_EX_TOPMOST, L"PageTest", L"Browser test", WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN, 40, 40, WIDTH + 40, HEIGHT + 60, NULL, NULL, kind.hInstance, NULL);
     const ULONGLONG begun = GetTickCount64();
     assert(client && web_start());
 
@@ -170,8 +171,16 @@ int main(void) {
     // The page thinks about each key. Until it gives this one back, nobody holds Ctrl any more.
     act(1, ACTION_FOCUS, "");
     Sleep(300);
-    press_control('K');
+    send_with_control(WM_KEYDOWN, 'K', 1);
     assert(hands_over('K' | WM_KEYDOWN << 16 | (WPARAM)KEY_CONTROL << 32));
+
+    // The wheel zooms with Ctrl, which the client has to know to go back to 100 %.
+    POINT middle = {WIDTH / 2, HEIGHT / 2};
+    ClientToScreen(client, &middle);
+    send_with_control(WM_MOUSEWHEEL, MAKEWPARAM(MK_CONTROL, WHEEL_DELTA), MAKELPARAM(middle.x, middle.y));
+    assert(hears(1, "\"zoom\":110"));
+    act(1, ACTION_ZOOM_RESET, "");
+    assert(hears(1, "\"zoom\":100"));
 
     // Tab goes on in the app behind the last thing in the page, and when that has the keyboard, the page gets no keys.
     visit(1, "<title>One link</title><a href='about:blank' onfocus='document.title = %22On it%22'>Link</a>");
