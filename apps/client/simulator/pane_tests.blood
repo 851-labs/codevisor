@@ -543,6 +543,32 @@ test "Done lets a second edit reach the host after the first save returns" {
     }
 }
 
+test "a refused setting says why, shows what the device has and keeps the other changes" {
+    let pane = State.workspace(client.workspaces.MachineId { text: "studio" }, .Some("one"))
+    let d = kit.testing.TestWindow.open(900.0, 660.0, PageUnderTest { pane })
+    d.send_msg(.Device(.Show))
+    d.advance_ms(100)
+    d.click("Device Settings…")
+    d.advance_ms(100)
+    let value = d.page.pane.settings.shown() ?? return assert false
+    let refused = api.SimulatorSettingsChange { udid: "one", color_filter: .Some(.Grayscale) }
+    let next = api.SimulatorSettingsChange { udid: "one", reduce_motion: .Some(true) }
+    let id = core.RequestId.new(800)
+    d.page.pane.settings = .Saving(id, move value, move refused, .Some(move next))
+    provide { client.samples.simulators.Host } {
+        let why = api.Failure.Refused { status: 502, message: "Color filters aren’t supported on this device." }
+        assert d.page.pane.advance([client.simulators.Event { id, result: .Err(move why) }])
+        for _ in 0..2 { let _ = d.page.pane.advance(client.simulators.Simulators.take_events()) }
+    }
+    d.redraw()
+    d.advance_ms(100)
+    assert d.alert() is .Some(_)
+    d.answer_alert("OK")
+    d.advance_ms(100)
+    assert d.alert() is .None
+    assert d.page.pane.settings is .Ready(now) && now.reduce_motion == .Some(true) && now.color_filter == .Some(.None)
+}
+
 test "Retry requests a fresh stream for the same running phone without restarting it" {
     let pane = State.workspace(client.workspaces.MachineId { text: "studio" }, .Some("one"))
     let d = kit.testing.TestWindow.open(620.0, 470.0, PageUnderTest { pane })

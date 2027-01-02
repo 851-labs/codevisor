@@ -122,23 +122,19 @@ fn State.form(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     }
 }
 
-/// What stands over the settings while they load, and when the Mac refused a change.
+/// What stands there while nothing is known of the device.
 priv fn State.settings_note(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let style = v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) })
     let room = ui.Box { w: .Fixed(w), h: .Hug, align: .Center, gap: kit.SPACE_S, pad: ui.Insets.all(EDGE) }
     match s.settings {
         .Opening | .Loading(_) => v.col("loading", room) { mut v =>
             kit.spinner(mut v, "load", "Loading device settings", 16.0, p)
         }
-        .Checking(_, _, why, _) => v.col("checking", room) { mut v =>
-            v.text_box("refusal", why, .Fill, .Hug, style)
-            kit.spinner(mut v, "check", "Refreshing settings", 14.0, p)
-        }
-        .Unavailable(why) | .Refused(_, why) => v.col("problem", room) { mut v =>
+        .Unavailable(why) => v.col("problem", room) { mut v =>
+            let style = v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) })
             v.text_box("error", why, .Fill, .Hug, style)
             kit.button(mut v, "reload", "Reload Settings", kit.Button {}, p, .Settings)
         }
-        .Closed | .Ready(_) | .Edited(_, _) | .Saving(_, _, _, _) => {}
+        .Closed | .Ready(_) | .Edited(_, _) | .Saving(_, _, _, _) | .Checking(_, _, _) => {}
     }
 }
 
