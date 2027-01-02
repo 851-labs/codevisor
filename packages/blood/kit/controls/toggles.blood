@@ -25,8 +25,9 @@ pub fn switch<Msg>(
     }
     let by = p.height(s.size) / MAC.metrics.heights.of(s.size)
     let (w, h, kw, lw, lh) = (w * by, h * by, kw * by, lw * by, lh * by)
-    // The thumb keeps this far from the edge of the track.
-    let inset: f32 = 2.0
+    // The thumb keeps this far from the edge of the track. On macOS 26 it is larger.
+    let inset: f32 = if p.system is .Mac26 { 1.0 } else { 2.0 }
+    if p.system is .Mac26 { kw += 0.5 * by }
     let (thumb_height, travel) = (h - inset * 2.0, w - inset * 2.0 - kw)
     let round = p.capsule_radius(h)
     let id = hit_id(v.scope_id().child(key))
