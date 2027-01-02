@@ -93,3 +93,13 @@ test "whatever is held is let go once when the keyboard leaves" {
     ]
     assert did(mut h, event(.Blur, 0.0, 0.0)).is_empty()
 }
+
+test "text comes after everything that was held is let go, such as the Shift of a capital letter" {
+    let h = Hands {}
+    let shift = physical(ui.Mods { shift: true }, ui.key_style())
+    assert did(mut h, ui.InputEvent { mods: shift, ..event(.Mods, 0.0, 0.0) })
+        == [(.Key { code: 56, down: true, again: false }, SHIFT)]
+    let capital = ui.InputEvent { mods: shift, ..event(.Text { text: "D" }, 0.0, 0.0) }
+    assert did(mut h, capital) == [(.Key { code: 56, down: false, again: false }, 0), (.Text("D"), 0)]
+    assert did(mut h, event(.Mods, 0.0, 0.0)).is_empty()
+}

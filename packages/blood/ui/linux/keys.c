@@ -18,6 +18,9 @@ static struct {
     struct xkb_state *state;
     struct xkb_compose_state *compose;
     bool composes; // The key that is down belongs to a sequence, so it doesn't repeat.
+    // By its code: whether the person holds it, and what the app was told when it went down, which it hears again when it
+    // goes up. A key that types is text for the app, and has no end.
+    struct { bool held; int32_t told; } down[256];
     int32_t each_second, delay_ms;
     struct {
         enum { REPEAT_NONE, REPEAT_RUNS } state;
@@ -221,6 +224,18 @@ static Key key_of(uint32_t code, typeof(((Key *)0)->how) how) {
 Key keys_named(uint32_t sym, uint32_t mods) {
     return (Key){ .sym = sym, .chord = xkb_keysym_to_lower(sym), .text = xkb_keysym_to_utf32(sym), .mods = mods, .how = KEY_PRESSED };
 }
+static void push_release(Window *w, uint32_t code) {
+    const int32_t told = keys.down[code].told;
+    keys.down[code].told = 0;
+    if (told) window_push(w, (HostEvent){ .kind = UI_EV_KEY_UP, .mods = keys_mods(), .a = told, .t_ns = host_now() });
+}
+static void push_press(Window *w, Key key, HostEvent e) {
+    window_push(w, e);
+    if (!key.code || key.code >= 256u) return;
+    keys.down[key.code].told = e.a;
+    // An input method may have looked at it for longer than it was held.
+    if (!keys.down[key.code].held) push_release(w, key.code);
+}
 // A letter with Control, Alt or the key with the logo is a shortcut, and types nothing. With Alt the program in a terminal
 // wants to know what it would have typed, such as the > of Alt+Shift+period.
 static void shortcut(Window *w, Key key, uint32_t mods) {
@@ -231,8 +246,10 @@ static void shortcut(Window *w, Key key, uint32_t mods) {
     if (w->caret.active & CARET_IN_TERMINAL && !(mods & (UI_MOD_CMD | UI_MOD_CTRL)) && is_text(key.text)) {
         e.kind = UI_INBOX_EV_TEXT;
         e.b = (int32_t)key.text;
+        window_push(w, e);
+        return;
     }
-    window_push(w, e);
+    push_press(w, key, e);
 }
 bool keys_is_insert(uint32_t sym) { return named(sym) == UI_KEY_INSERT; }
 bool keys_is_shortcut(Key key) {
@@ -256,7 +273,7 @@ void keys_reach_app(Window *w, Key key) {
     if (ours && name == UI_KEY_F11 && !mods) {
         if (!repeats) (void)blood_ui_toggle_fullscreen(w->handle);
     } else if (name) {
-        window_push(w, (HostEvent){ .kind = UI_INBOX_EV_KEY, .mods = all, .a = name, .t_ns = host_now() });
+        push_press(w, key, (HostEvent){ .kind = UI_INBOX_EV_KEY, .mods = all, .a = name, .t_ns = host_now() });
     } else if (mods & (UI_MOD_CMD | UI_MOD_CTRL | UI_MOD_OPT)) {
         shortcut(w, key, all);
     } else {
@@ -274,6 +291,7 @@ static void press(Window *w, uint32_t code, typeof(((Key *)0)->how) how, bool co
 void keys_press(Window *w, uint32_t code, bool confirmed) {
     if (!keys.state) return;
     w->glide.state = GLIDE_NONE;
+    if (code < 256u) keys.down[code].held = true;
     press(w, code, KEY_PRESSED, confirmed);
     if (!keys.each_second || !xkb_keymap_key_repeats(keys.map, code)) return;
     keys.repeat = (typeof(keys.repeat)){ .state = REPEAT_RUNS, .window = w, .code = code, .due = blood_ui_probe_clock() + (uint64_t)keys.delay_ms * 1000000uLL };
@@ -281,11 +299,16 @@ void keys_press(Window *w, uint32_t code, bool confirmed) {
 void keys_release(Window *w, uint32_t code) {
     if (keys.repeat.code == code) keys.repeat.state = REPEAT_NONE;
     if (!keys.state) return;
+    if (code < 256u) {
+        keys.down[code].held = false;
+        push_release(w, code);
+    }
     ibus_sees_release(w, code, held_mods(), xkb_state_key_get_one_sym(keys.state, code));
     guests_release(w, key_of(code, KEY_PRESSED));
 }
 void keys_drop(void) {
     keys.repeat.state = REPEAT_NONE;
+    memset(keys.down, 0, sizeof keys.down);
     if (keys.compose) xkb_compose_state_reset(keys.compose);
     if (keys.state) xkb_state_update_mask(keys.state, 0u, 0u, 0u, 0u, 0u, 0u);
 }

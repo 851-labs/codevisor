@@ -160,6 +160,33 @@ static void app_hears(uint64_t host, char *typed) {
         }
     }
 }
+// A shortcut and an arrow end for the app as they began, also when Ctrl goes up first. A letter is text, and has no end.
+static void test_keys_go_up(uint64_t host) {
+    enum { CODE_DOWN = 116, CTRL = 4 };
+    {
+        BORROW(w, host);
+        keys_set_mods(w, CTRL, 0u, 0u, 0u);
+        keys_press(w, CODE_A, false);
+        keys_set_mods(w, 0u, 0u, 0u, 0u);
+        keys_release(w, CODE_A);
+        keys_press(w, CODE_DOWN, false);
+        keys_release(w, CODE_DOWN);
+        keys_press(w, CODE_B, false);
+        keys_release(w, CODE_B);
+    }
+    int32_t down[2] = { 0 }, up[2] = { 0 };
+    size_t pressed = 0, released = 0;
+    for (const uint64_t until = blood_ui_probe_clock() + 60000000uLL; blood_ui_probe_clock() < until;) {
+        HostEvent all[64];
+        const uint64_t n = blood_ui_poll(host, 5u, all, 64u);
+        for (uint64_t i = 0; i < n; i++) {
+            if (all[i].kind == UI_INBOX_EV_KEY) { assert(pressed < 2u); down[pressed++] = all[i].a; }
+            if (all[i].kind == UI_EV_KEY_UP) { assert(released < 2u); up[released++] = all[i].a; }
+        }
+    }
+    assert(pressed == 2u && released == 2u && down[0] == 'a' && down[1] == UI_KEY_DOWN);
+    assert(up[0] == down[0] && up[1] == down[1]);
+}
 static void type_address(uint64_t host) {
     press(host, CODE_L, 4u);
     press(host, CODE_A, 0u);
@@ -241,6 +268,7 @@ int main(void) {
     assert(host);
     test_file_from(HAS_THE_BYTES, host);
     test_file_from(WRITES_THE_FILE, host);
+    test_keys_go_up(host);
     test_keys_behind_a_shortcut(host);
     (void)blood_ui_close(host);
     test_panel_in_parts();

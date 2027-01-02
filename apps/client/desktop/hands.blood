@@ -56,9 +56,13 @@ priv fn Hands.hold(mut h: Hands, next: u8, mut out: Vec<client.desktops.Request>
     h.modifiers = next
 }
 
-fn Hands.release(mut h: Hands, mut out: Vec<client.desktops.Request>) {
+priv fn Hands.release_keys(mut h: Hands, mut out: Vec<client.desktops.Request>) {
     for code in std.mem.take(mut h.keys) { h.say(mut out, .Key { code, down: false, again: false }) }
     h.hold(0, mut out)
+}
+
+fn Hands.release(mut h: Hands, mut out: Vec<client.desktops.Request>) {
+    h.release_keys(mut out)
     for (button, clicks) in std.mem.take(mut h.buttons) {
         h.say(mut out, .Button { at: h.at, button, down: false, clicks })
     }
@@ -97,8 +101,12 @@ fn Hands.take(
             h.key(key, e.physical.code, false, false, mut out)
             h.hold(flags(e), mut out)
         }
-        // An input method, or another app that types for the person.
-        .Text { text } | .Paste { text } => if !text.is_empty() { h.say(mut out, .Text(text.clone())) }
+        // An input method, another app that types for the person, or any letter on Linux and Windows. The host takes no
+        // text while a key is held, such as the Shift of a capital letter.
+        .Text { text } | .Paste { text } => if !text.is_empty() {
+            h.release_keys(mut out)
+            h.say(mut out, .Text(text.clone()))
+        }
         .Move => if at is .Some(_) { h.say(mut out, .Move(h.at)) }
         .Down { button, clicks } => if at is .Some(_) {
             let number: u8 = match button { .Left => 0, .Right => 1, .Middle => 2 }
