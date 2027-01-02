@@ -55,6 +55,22 @@ describe("startup checkpoints", () => {
     expect(read().error).toBe("import unavailable")
   })
 
+  it("writes counted work at most ten times a second, and always its end", () => {
+    const now = vi.spyOn(performance, "now").mockReturnValue(5_000)
+    const dir = directory()
+    const reporter = makeStartupReporter({ db: join(dir, "db.sqlite") }, () => {})
+    const written = (): number =>
+      JSON.parse(readFileSync(join(dir, "server-startup.json"), "utf8")).work.completed
+    const look = (completed: number): number => {
+      reporter.work({ id: "chats", completed, total: 4, name: "Checking your chats" })
+      return written()
+    }
+
+    expect([look(1), look(2)]).toEqual([1, 1])
+    now.mockReturnValue(5_100)
+    expect([look(3), look(4)]).toEqual([3, 4])
+  })
+
   it("assigns an identity once and resolves the configured status location", () => {
     const dir = directory()
     vi.stubEnv("CODEVISOR_DATA_DIR", dir)

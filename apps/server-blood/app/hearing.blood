@@ -28,7 +28,8 @@ priv linear struct Hearing { app: App, source: Source }
 /// Each waits for its save, and what waits at the same time is saved together.
 priv const EVENT_WORKERS: u64 = 16
 priv const EVENTS_AT_ONCE: u64 = 8
-priv const BACKLOG_PATIENCE_NS: u64 = 30000000000
+// The Mac app restarts a server that reports nothing for 30 seconds.
+priv const BACKLOG_PATIENCE_NS: u64 = 20000000000
 priv const LOOK_NS: u64 = 5000000
 priv const FIRST_RETRY_MS: u64 = 50
 priv const LAST_RETRY_MS: u64 = 5000
@@ -73,13 +74,13 @@ priv fn App.start_git_watch(app: App) needs { AppHost } {
     app.start_ear(.GitChanges { following: app.feed.follow(server.sweeps.GIT_KINDS.to_vec()), checkers: move checkers })
 }
 
-fn App.recover(app: App, waits: () -> bool) needs { AppHost } fails { server.db.Failure } {
+fn App.recover(app: App, waits: () -> bool, on_settled: (u64, u64) -> ()) needs { AppHost } fails { server.db.Failure } {
     let until = std.sys.Clock.now() + BACKLOG_PATIENCE_NS
     // In a sandbox the cloud confirms events, and it's reached only after this.
     while !server.managed.is_managed(app) && !app.runner.has_caught_up() && waits() && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.nanos(LOOK_NS)) }
     app.with_store({ mut store => store.tell(server.workspaces.clear_terminal_statuses(mut store.db)?) })?
     server.delivery.capture_leftovers(app)?
-    server.prompts.settle_earlier_turns(app)?
+    server.prompts.settle_earlier_turns(app, on_settled)?
 }
 
 priv fn App.start_ear(app: App, move source: Source) needs { AppHost } {
