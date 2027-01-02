@@ -23,6 +23,13 @@ fn note_silent_agent(app: server.app.App, session: str) needs { server.app.AppHo
     let _ = app.note_silence(chat.said("harnessId"), chat.said("harnessAccountId"), server.text.now_ms())
 }
 
+/// What an agent says in a chat proves that it answers again.
+fn note_answering_agent(app: server.app.App, session: str) needs { server.app.AppHost } {
+    let found: Option<server.values.Value> = try server.sessions.summary_of(app, session)
+    let .Some(chat) = found else { return }
+    app.note_answer(chat.said("harnessId"), chat.said("harnessAccountId"))
+}
+
 fn note_saved(app: server.app.App, session: str, event: server.values.Value) needs { server.app.AppHost } { if event.is_text("kind", "session.error") || event.record("payload").is_text("turnState", "ended") { server.sandboxes.checkpoint_later(app) } }
 
 fn parks_question(app: server.app.App, session: str, payload: server.values.Value) -> bool {

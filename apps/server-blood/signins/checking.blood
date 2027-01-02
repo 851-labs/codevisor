@@ -1,6 +1,7 @@
 namespace server.signins
 
 priv const FRESH_FOR_MS: f64 = 300000.0
+priv const CHECKED_HERE: [str; 3] = ["codex", "claude-code", "cursor"]
 const NO_SHARED_SIGN_INS: str = "Account sync is unavailable. Try again when connected."
 
 pub fn check_account(app: server.app.App, id: str, is_forced: bool) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
@@ -11,7 +12,7 @@ pub fn check_account(app: server.app.App, id: str, is_forced: bool) -> server.va
     app.in_lane("sign-in/$id", { =>
         let account = known_account(app, id)?
         if is_known_well(account, asked, is_forced) { return public_account(account) }
-        if !is_forced && app.silence.rests(account.said("harnessId"), id, asked) is .Some(_) { return public_account(account) }
+        if !is_forced && app.silence.rests(account.said("harnessId"), asked_as(account), asked) is .Some(_) { return public_account(account) }
         let standing = standing_of(app, account)?
         if app.is_closing() { fail server.http.refused(503, server.processes.IS_STOPPING) }
         record_check(app, id, standing)?
@@ -49,23 +50,45 @@ priv fn is_known_well(account: server.values.Value, asked: f64, is_forced: bool)
 }
 
 priv fn standing_of(app: server.app.App, account: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
-    match account.said("harnessId") {
-        "codex" => codex_standing(read_codex(app, account)?),
-        "claude-code" => claude_standing(app, place_of(app, account)?),
-        "cursor" => cursor_standing(place_of(app, account)?),
-        _ => agent_standing(app, account)?,
+    let harness = account.said("harnessId")
+    if !CHECKED_HERE.to_vec().contains(harness) { return agent_standing(app, account)? }
+    let place = place_of(app, account)?
+    let asked = server.text.now_ms()
+    match try read_standing(app, harness, place) {
+        .Ok(standing) => {
+            app.note_answer(harness, asked_as(account))
+            standing.clone()
+        },
+        .Err(failure) => {
+            if !failure.is_silence() { fail server.http.refused(500, failure.message) }
+            let _ = app.note_silence(harness, asked_as(account), asked)
+            fail server.link.Failure { operation: failure.operation.clone(), message: failure.message.clone(), reason: .StayedSilent }
+        },
     }
 }
 
-/// A Codex that doesn't say anything tells nothing about the sign-in, so what is known of that stays.
-priv fn read_codex(app: server.app.App, account: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
-    let asked = server.text.now_ms()
-    match try read_codex_account(app, place_of(app, account)?) {
-        .Ok(read) => read.clone(),
-        .Err(failure) => {
-            if !failure.is_silence() { fail server.http.refused(500, failure.message) }
-            let _ = app.note_silence("codex", account.said("id"), asked)
-            fail server.link.Failure { operation: failure.operation.clone(), message: failure.message.clone(), reason: .StayedSilent }
+/// Codex is asked about its sign-in like for a chat. Others have a command for it, and that says nothing about chats.
+priv fn asked_as(account: server.values.Value) -> str {
+    let id = account.said("id")
+    if account.is_text("harnessId", "claude-code") || account.is_text("harnessId", "cursor") { "$id sign-in" } else { id }
+}
+
+/// A program that doesn't say anything tells nothing about the sign-in, so what is known of that stays.
+priv fn read_standing(app: server.app.App, harness: str, place: Place) -> server.values.Value needs { server.app.AppHost } fails { server.harness.Failure } {
+    match harness {
+        "codex" => codex_standing(read_codex_account(app, place)?),
+        "claude-code" => claude_standing(app, place)?,
+        _ => cursor_standing(place)?,
+    }
+}
+
+/// None, if the program couldn't be asked.
+fn told_by(launch: server.processes.Launch) -> Option<std.sys.Output> needs { server.app.AppHost } fails { server.harness.Failure } {
+    match try launch.asked() {
+        .Ok(output) => .Some(output.clone()),
+        .Err(thrown) => {
+            if thrown.code() == .Some("ETIMEDOUT") { fail server.harness.stayed_silent() }
+            .None
         },
     }
 }

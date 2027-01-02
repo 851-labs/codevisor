@@ -44,6 +44,8 @@ pub fn Silence.end(silence: Silence, harness: str, account: str) -> bool {
     silence.all.with_mutex({ mut all => all.remove(key(harness, account)) is .Some(_) })
 }
 
+pub fn Silence.is_any(silence: Silence) -> bool { silence.all.with_mutex({ mut all => all.len() > 0 }) }
+
 /// Somebody wants it now, so it isn't left alone any longer.
 pub fn Silence.try_again(silence: Silence, harness: str) {
     silence.all.with_mutex({ mut all =>
@@ -67,11 +69,13 @@ pub fn Silence.since(silence: Silence, harness: str) -> Option<f64> {
 
 pub fn words(name: str, since: f64, now: f64) -> str {
     let minutes = ((now - since) / MINUTE_MS).floor().to_u64()
-    let said = if minutes < 2 { "$name doesn’t answer." }
-        else if minutes < 120 { "$name hasn’t answered for $minutes minutes." }
-        else { "$name hasn’t answered for ${minutes / 60} hours." }
-    "$said${if std.os.target() == .MacOs { MAY_BE_CHECKED } else { "" }}"
+    if minutes < 2 { return no_answer(name) }
+    with_hint(if minutes < 120 { "$name hasn’t answered for $minutes minutes." } else { "$name hasn’t answered for ${minutes / 60} hours." })
 }
+
+pub fn no_answer(name: str) -> str { with_hint("$name doesn’t answer.") }
+
+priv fn with_hint(said: str) -> str { "$said${if std.os.target() == .MacOs { MAY_BE_CHECKED } else { "" }}" }
 
 priv fn key(harness: str, account: str) -> str { "$harness $account" }
 

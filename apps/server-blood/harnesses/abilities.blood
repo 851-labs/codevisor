@@ -23,7 +23,7 @@ pub fn abilities(app: server.app.App, request: server.http.Request) -> server.va
 /// Somebody wants to know now whether a silent agent answers again.
 fn try_again(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
     app.silence.try_again(id)
-    for harness in listed(app, Wanted { harness: .Some(id.clone()) })? {
+    for harness in listed(app, Wanted { harness: .Some(id.clone()), looking: .Forced })? {
         let look = Look { harness: harness.clone(), folder: server.files.temporary_folder(), selections: .None, freshness: .Now }
         if harness.is_on("enabled") && is_installed(harness) { let _ = inspected(app, look) }
     }
@@ -94,7 +94,7 @@ priv fn checked(app: server.app.App, look: Look, account: Option<server.link.Acc
             answer
         },
         .Err(failure) => {
-            let last: Option<server.values.Value> = if failure.reason is .TimedOut { app.abilities.last_seen(check) } else { .None }
+            let last: Option<server.values.Value> = if failure.reason is .TimedOut | .StayedSilent { app.abilities.last_seen(check) } else { .None }
             let answer = Answer.Failed { failure: failure.clone(), last }
             app.abilities.keep(check, check.program, answer, server.text.now_ms(), forgotten)
             answer
