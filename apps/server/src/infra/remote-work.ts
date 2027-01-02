@@ -4,6 +4,7 @@ import type { FileService, MirrorStore } from "@codevisor/files"
 import { commandShell } from "@codevisor/processes/commands"
 
 import type { LaunchEnvironment } from "../desktop/desktop-environment.js"
+import { makeBackgroundWork, type BackgroundWork } from "./background-work.js"
 import { makeExecTasks, type ExecTasks } from "./exec-tasks.js"
 import { fleetMirrorTransport, type MirrorTransportSelf } from "./fleet-mirror-transport.js"
 import type { MachineLink } from "./machine-link.js"
@@ -14,6 +15,7 @@ import { makeWorkspaceMirrors, type WorkspaceMirrors } from "./workspace-mirrors
 
 export interface RemoteWorkServices {
   readonly execTasks: ExecTasks
+  readonly backgroundWork: BackgroundWork
   readonly remoteExecTasks: RemoteExecTasks
   readonly mirrors: MirrorStore
   readonly workspaceMirrors: WorkspaceMirrors
@@ -46,5 +48,6 @@ export const makeRemoteWorkServices = (
     remoteExecTasks,
     workspaceMirrors
   })
-  return { execTasks, remoteExecTasks, mirrors, workspaceMirrors, orphanSweep }
+  const backgroundWork = makeBackgroundWork()
+  return { execTasks, backgroundWork, remoteExecTasks, mirrors, workspaceMirrors, orphanSweep }
 }

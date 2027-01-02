@@ -244,10 +244,14 @@ const commandActivity = async (
     .call(machine.machineId, "codevisor.shell.activity", {})
     .catch(() => undefined)
   if (!isRecord(answer)) return { running: false, lastActive: 0 }
-  const lastActiveAt = answer["lastActiveAt"]
+  const measuresWork = "lastWorkedAt" in answer
   return {
-    running: typeof answer["running"] === "number" && answer["running"] > 0,
-    lastActive: timeOf(typeof lastActiveAt === "string" ? lastActiveAt : undefined)
+    running: !measuresWork && typeof answer["running"] === "number" && answer["running"] > 0,
+    lastActive: Math.max(
+      ...[answer["lastActiveAt"], answer["lastWorkedAt"]].map((at) =>
+        timeOf(typeof at === "string" ? at : undefined)
+      )
+    )
   }
 }
 

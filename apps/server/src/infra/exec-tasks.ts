@@ -17,6 +17,16 @@ export interface ExecCommand {
   readonly cwd: string
   readonly timeoutMs: number
   readonly owner?: string
+  readonly chat?: string
+}
+
+export interface RunningCommand {
+  readonly taskId: string
+  readonly pid: number | undefined
+  readonly outputPath: string
+  readonly startedAt: Date
+  readonly chat: string | undefined
+  readonly isAwaited: boolean
 }
 
 export interface ExecResult {
@@ -43,6 +53,7 @@ export interface ExecTasks {
   readonly readTail: (taskId: string, lines: number) => Promise<ReadonlyArray<string> | undefined>
   readonly owned: () => ReadonlyArray<OwnedExecTask>
   readonly activity: () => ExecActivity
+  readonly commands: () => ReadonlyArray<RunningCommand>
   readonly closeAll: () => void
 }
 
@@ -122,6 +133,7 @@ export const makeExecTasks = (options: ExecTasksOptions): ExecTasks => {
       running: running.size,
       ...(lastFinishedAt === undefined ? {} : { lastActiveAt: lastFinishedAt })
     }),
+    commands: () => [...running.values()].map((task) => task.command()),
     closeAll: () => {
       for (const task of running.values()) task.stop()
     }
@@ -161,7 +173,7 @@ class RunningTask {
 
   constructor(
     readonly taskId: string,
-    private readonly command: ExecCommand | Omit<ExecCommand, "timeoutMs">,
+    private readonly request: ExecCommand | Omit<ExecCommand, "timeoutMs">,
     private readonly child: ShellChild,
     readonly outputPath: string,
     private readonly now: () => Date
@@ -174,7 +186,18 @@ class RunningTask {
   }
 
   get owner(): string | undefined {
-    return this.command.owner
+    return this.request.owner
+  }
+
+  command(): RunningCommand {
+    return {
+      taskId: this.taskId,
+      pid: this.child.pid,
+      outputPath: this.outputPath,
+      startedAt: this.startedAt,
+      chat: this.request.chat,
+      isAwaited: "timeoutMs" in this.request
+    }
   }
 
   timeOut(): void {
@@ -200,9 +223,9 @@ class RunningTask {
   snapshot(): ExecTask {
     return {
       taskId: this.taskId,
-      command: this.command.command,
-      description: this.command.description,
-      cwd: this.command.cwd,
+      command: this.request.command,
+      description: this.request.description,
+      cwd: this.request.cwd,
       state: this.state(),
       ...(this.exitCode === undefined ? {} : { exitCode: this.exitCode }),
       startedAt: this.startedAt.toISOString(),
