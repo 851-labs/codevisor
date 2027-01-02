@@ -247,7 +247,8 @@ bool send_method(cef_browser_host_t *host, int number, const char *method, const
     return is_sent;
 }
 static bool is_dark;
-static void dress(cef_browser_host_t *host) {
+const char *color_scheme(void) { return is_dark ? "dark" : "light"; }
+void dress(cef_browser_host_t *host) {
     send_method(host, next_number(), "Emulation.setEmulatedMedia", is_dark ? "{\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":\"dark\"}]}"
                                                                            : "{\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":\"light\"}]}");
 }
@@ -258,6 +259,7 @@ void dress_pages(bool dark) {
         if (!host) continue;
         dress(host);
         RELEASE(host);
+        dressed(p);
         touch_page(p);
     }
 }

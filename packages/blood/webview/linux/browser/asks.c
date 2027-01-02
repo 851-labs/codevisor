@@ -91,18 +91,37 @@ static void put_label(Text *t, char *label) {
     *to = 0;
     put_quoted(t, label);
 }
-static void put_item(Text *t, cef_menu_model_t *model, size_t i) {
+static void put_items(Text *t, cef_menu_model_t *model, bool is_inside);
+static void put_item(Text *t, cef_menu_model_t *model, size_t i, bool is_inside) {
     const cef_menu_item_type_t type = model->get_type_at(model, i);
     char *label = take_utf8(model->get_label_at(model, i));
     put(t, "{\"id\":");
-    put_number(t, model->get_command_id_at(model, i));
+    // In a submenu CEF leaves out where the numbers of a page begin.
+    put_number(t, model->get_command_id_at(model, i) + (is_inside ? MENU_ID_CUSTOM_FIRST : 0));
     put(t, type == MENUITEMTYPE_SEPARATOR ? ",\"kind\":\"Line\"" : model->is_checked_at(model, i) ? ",\"kind\":\"Checked\"" : ",\"kind\":\"Plain\"");
     put(t, model->is_enabled_at(model, i) ? ",\"enabled\":true" : ",\"enabled\":false");
     put(t, ",\"label\":");
     if (label) put_label(t, label);
     else put(t, "\"\"");
+    cef_menu_model_t *inside = type == MENUITEMTYPE_SUBMENU ? model->get_sub_menu_at(model, i) : NULL;
+    if (inside) {
+        put(t, ",\"items\":");
+        put_items(t, inside, true);
+        RELEASE(inside);
+    }
     put(t, "}");
     free(label);
+}
+static void put_items(Text *t, cef_menu_model_t *model, bool is_inside) {
+    const size_t count = model->get_count(model);
+    const char *before = "[";
+    for (size_t i = 0; i < count; i++) {
+        if (!model->is_visible_at(model, i)) continue;
+        put(t, before);
+        put_item(t, model, i, is_inside);
+        before = ",";
+    }
+    put(t, *before == '[' ? "[]" : "]");
 }
 static bool is_web(const cef_string_t *address) {
     char *url = address ? utf8_of(address) : NULL;
@@ -144,8 +163,7 @@ static int CEF_CALLBACK menu_opens(cef_context_menu_handler_t *self, cef_browser
                                    cef_run_context_menu_callback_t *callback) {
     (void)self;
     Page *page = page_of(browser);
-    const size_t count = model->get_count(model);
-    const int id = page && count ? remember(page, callback, NULL, 0) : 0;
+    const int id = page && model->get_count(model) ? remember(page, callback, NULL, 0) : 0;
     if (id) {
         Text t = {0};
         put(&t, "{\"id\":");
@@ -155,15 +173,9 @@ static int CEF_CALLBACK menu_opens(cef_context_menu_handler_t *self, cef_browser
         put_number(&t, (int64_t)lround(about->get_xcoord(about) * scale_of(page)) + corner.x);
         put(&t, ",\"y\":");
         put_number(&t, (int64_t)lround(about->get_ycoord(about) * scale_of(page)) + corner.y);
-        put(&t, ",\"items\":[");
-        bool any = false;
-        for (size_t i = 0; i < count; i++) {
-            if (!model->is_visible_at(model, i)) continue;
-            if (any) put(&t, ",");
-            put_item(&t, model, i);
-            any = true;
-        }
-        put(&t, "]}");
+        put(&t, ",\"items\":");
+        put_items(&t, model, false);
+        put(&t, "}");
         set_json(&news_of(page)->menu, t.text);
     } else {
         callback->cancel(callback);
@@ -230,7 +242,10 @@ void choose(Page *page, const void *bytes, size_t size) {
     RELEASE(json);
     if (!a) return;
     if (a->menu) {
-        a->menu->cont(a->menu, command, EVENTFLAG_NONE);
+        const bool is_of_tools = page->is_tools && command >= MENU_ID_CUSTOM_FIRST && command < MENU_ID_USER_FIRST;
+        if (is_of_tools) choose_in_tools(page, command - MENU_ID_CUSTOM_FIRST);
+        if (is_of_tools) a->menu->cancel(a->menu);
+        else a->menu->cont(a->menu, command, EVENTFLAG_NONE);
         RELEASE(a->menu);
         a->menu = NULL;
         touch_page(page);

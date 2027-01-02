@@ -26,6 +26,7 @@ typedef struct Tools {
     // The numbers of what we asked, or 0.
     int target, attached, ready, place;
     char *session;
+    char *media; // What they said last of how the page shall look. Light or dark is up to the app if they leave it empty.
     bool can_point; // Their model of the page is there.
     int node;       // What they shall show once it is, or 0.
 } Tools;
@@ -52,21 +53,32 @@ static Json *inside(Json *json, const char *name) {
 
 // ---- What both say
 
-static void tell_tools(const Tools *t, const char *message, size_t size) {
-    cef_frame_t *frame = t->own->browser->get_main_frame(t->own->browser);
-    char *text = frame ? calloc(1, size + 1) : NULL;
-    if (text) {
-        Text code = {0};
-        put(&code, "codevisorHears(");
-        put_quoted(&code, memcpy(text, message, size));
-        put(&code, ")");
-        cef_string_t script = string_of(code.text, code.size);
+static void run_in(const Page *own, Text *code) {
+    cef_frame_t *frame = own->browser->get_main_frame(own->browser);
+    if (frame) {
+        cef_string_t script = string_of(code->text, code->size);
         frame->execute_java_script(frame, &script, NULL, 0);
         cef_string_clear(&script);
-        free(code.text);
+        RELEASE(frame);
     }
+    free(code->text);
+}
+static void tell_tools(const Tools *t, const char *message, size_t size) {
+    char *text = calloc(1, size + 1);
+    if (!text) return;
+    Text code = {0};
+    put(&code, "codevisorHears(");
+    put_quoted(&code, memcpy(text, message, size));
+    put(&code, ")");
     free(text);
-    if (frame) RELEASE(frame);
+    run_in(t->own, &code);
+}
+void choose_in_tools(const Page *own, int number) {
+    Text code = {0};
+    put(&code, "DevToolsAPI.contextMenuItemSelected(");
+    put_number(&code, number);
+    put(&code, ")");
+    run_in(own, &code);
 }
 // The end of a message is where Chromium puts the session that it belongs to, and where the tools put it.
 static const char *session_at_end(const char *message, size_t size, size_t *length) {
@@ -105,11 +117,19 @@ static void point_at_node(Tools *t) {
     t->node = 0;
     tell_tools(t, event, (size_t)size);
 }
-static void tools_say(Tools *t, const char *message) {
+static void pass_on(const Tools *t, const char *message) {
     size_t size = strlen(message), length;
     if (!t->session || !size || message[size - 1] != '}') return;
     Text whole = {0};
-    put_bytes(&whole, message, size - 1);
+    // A page is what the app is, and not what the system is, as long as the tools don't say one of the two.
+    static const char unset[] = "{\"name\":\"prefers-color-scheme\",\"value\":\"";
+    const char *scheme = strstr(message, unset), *from = message;
+    if (scheme && scheme[sizeof unset - 1] == '"') {
+        from = scheme + sizeof unset - 1;
+        put_bytes(&whole, message, (size_t)(from - message));
+        put(&whole, color_scheme());
+    }
+    put_bytes(&whole, from, size - 1 - (size_t)(from - message));
     if (!session_at_end(message, size, &length)) {
         put(&whole, SESSION);
         put(&whole, t->session);
@@ -120,6 +140,13 @@ static void tools_say(Tools *t, const char *message) {
     host->send_dev_tools_message(host, whole.text, whole.size);
     RELEASE(host);
     free(whole.text);
+}
+static void tools_say(Tools *t, const char *message) {
+    if (strstr(message, "\"method\":\"Emulation.setEmulatedMedia\"")) {
+        free(t->media);
+        t->media = copy_of(message);
+    }
+    pass_on(t, message);
     if (t->can_point || !strstr(message, "\"method\":\"Overlay.enable\"")) return;
     t->can_point = true;
     point_at_node(t);
@@ -233,13 +260,23 @@ void drop_tools(const Page *page) {
         int unheard;
         ask(t->page, &unheard, "Target.detachFromTarget", params.text);
         free(params.text);
+        // What they set goes with them, and the color scheme too.
+        cef_browser_host_t *host = t->page->browser->get_host(t->page->browser);
+        dress(host);
+        RELEASE(host);
     }
     if (t->page_ear) RELEASE(t->page_ear);
     if (t->own_ear) RELEASE(t->own_ear);
+    free(t->media);
     free(t->session);
     free(t);
 }
 
+void dressed(const Page *page) {
+    const Tools *t = tools_with(page);
+    // What they set would count again with the next page.
+    if (t && t->page == page && t->media) pass_on(t, t->media);
+}
 void turn_tools(Page *page) {
     Page *own = page->tools ? page_in(page->tools) : NULL;
     if (own) close_page(own, true);

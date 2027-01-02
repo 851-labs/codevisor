@@ -239,7 +239,8 @@ bool guests_button(Window *w, uint32_t button, bool down) {
     if (!all->buttons) all->holds = NULL;
     g->calls->points(g->self, &to);
     // The app has to know, as after a click beside a field: that field lets go, and the pane of the guest is the chosen one.
-    if (down && button == UI_BUTTON_LEFT) {
+    // With any button, or the app wouldn't take the keyboard back for the menu of the page.
+    if (down) {
         tell_app(w, UI_INBOX_EV_DOWN, UI_BUTTON_LEFT << UI_BUTTON_SHIFT, w->at_x, w->at_y);
         tell_app(w, UI_INBOX_EV_UP, UI_BUTTON_LEFT << UI_BUTTON_SHIFT, w->at_x, w->at_y);
         tell_app(w, UI_INBOX_EV_MOVE, UI_MOVE_FREE, -1.0f, -1.0f);

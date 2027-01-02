@@ -15,15 +15,22 @@ fn State.put_asks(mut s: State, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-priv fn page_menu(m: webview.Menu) -> ui.Menu<Msg> {
+fn page_menu(m: webview.Menu) -> ui.Menu<Msg> {
     let menu = ui.Menu.new<Msg>()
-    for item in m.items {
+    menu.put_items(m.id, m.items)
+    menu
+}
+priv fn ui.Menu.put_items(mut menu: ui.Menu<Msg>, id: u64, items: Vec<webview.MenuItem>) {
+    for item in items {
         if item.kind is .Line { menu.line(); continue }
-        menu.item(item.label, .Chose(webview.Choice { id: m.id, command: item.id }))
+        if item.items is .Some(inside) {
+            menu.menu(item.label) { mut all => all.put_items(id, inside) }
+            continue
+        }
+        menu.item(item.label, .Chose(webview.Choice { id, command: item.id }))
         menu.enabled(item.enabled)
         if item.kind is .Checked { menu.checked(true) }
     }
-    menu
 }
 
 fn State.give_files(mut s: State, id: u64, cmds: ui.Cmds<Msg>) {

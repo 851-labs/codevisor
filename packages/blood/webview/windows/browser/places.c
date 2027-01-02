@@ -70,6 +70,8 @@ void turn_tools(Page *page) {
     RELEASE(host);
 }
 
+void dressed(const Page *page) { (void)page; }
+
 // ---- Pictures
 
 typedef struct { uint32_t slot; int number; void *png; size_t size; uint8_t *pixels; Picture about; } Developing;

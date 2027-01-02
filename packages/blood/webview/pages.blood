@@ -30,7 +30,11 @@ pub const DOCUMENT: str = "{\"document\":true}"
 /// The menu of a place in the page, for where the client draws the page itself. `Command.Choose` answers it, if the
 /// person takes something. `x` and `y` are points of the page from its corner.
 @derive(std.Json) pub struct Menu { pub id: u64, pub x: f32, pub y: f32, pub items: Vec<MenuItem> }
-@derive(std.Json) pub struct MenuItem { pub id: i64, pub kind: ItemKind, pub enabled: bool, pub label: str }
+@derive(std.Json) pub struct MenuItem {
+    pub id: i64, pub kind: ItemKind, pub enabled: bool, pub label: str
+    /// What a submenu has in it.
+    pub items: Option<Vec<MenuItem>> = .None
+}
 @derive(Copy, Eq, Show, std.Json) pub enum ItemKind { Plain, Checked, Line }
 @derive(Copy, Eq, Show, std.Json) pub struct Choice { pub id: u64, pub command: i64 }
 /// The page wants files of the person, or a place to save one. `Command.GiveFiles` always answers it, without any path

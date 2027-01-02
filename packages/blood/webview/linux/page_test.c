@@ -108,9 +108,12 @@ static void act(uint32_t slot, int action, const char *text) { web_action(slot, 
 static void open_page(uint32_t slot, const char *address) {
     assert(web_open(slot, (const uint8_t *)address, strlen(address), NULL, 0) && web_attach(1, slot, slot));
 }
+// Each page has a dot in its corner, of a color that no other one has.
+static uint8_t dot;
 static void go_to(uint32_t slot, const char *page) {
     char address[4096];
-    assert(snprintf(address, sizeof address, "data:text/html,%s", page) < (int)sizeof address);
+    const int size = snprintf(address, sizeof address, "data:text/html,%s<i style='position:fixed;left:0;top:0;width:4px;height:4px;pointer-events:none;background:rgb(1,2,%u)'></i>", page, ++dot);
+    assert(size < (int)sizeof address);
     act(slot, ACTION_VISIT, address);
 }
 static void visit(uint32_t slot, const char *page) {
@@ -121,17 +124,20 @@ static void visit_dark(uint32_t slot) {
     visit(slot, "<script>document.title = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'</script>");
     assert(strstr(said, "\"title\":\"dark\""));
 }
-static bool shows(uint32_t slot, uint32_t color) {
+static bool shows_at(uint32_t slot, uint32_t x, uint32_t y, uint32_t color) {
     GuestPicture p = {0};
-    uint32_t middle = 0;
+    uint32_t there = 0;
     for (const uint64_t until = now_ms() + PATIENCE_MS; now_ms() < until; listen_for(20)) {
         if (!guests[slot].calls->draws(guests[slot].self, true, &p) || p.width != WIDTH || p.height != HEIGHT) continue;
-        memcpy(&middle, p.pixels + (size_t)HEIGHT / 2 * p.row + WIDTH / 2 * 4, sizeof middle);
-        if ((middle & 0xffffff) == color) return true;
+        memcpy(&there, p.pixels + (size_t)y * p.row + x * 4, sizeof there);
+        if ((there & 0xffffff) == color) return true;
     }
-    fprintf(stderr, "page %u shows %ux%u with %06x in the middle, not %06x\n", slot, p.width, p.height, middle & 0xffffff, color);
+    fprintf(stderr, "page %u shows %ux%u with %06x at %u,%u, not %06x\n", slot, p.width, p.height, there & 0xffffff, x, y, color);
     return false;
 }
+static bool shows(uint32_t slot, uint32_t color) { return shows_at(slot, WIDTH / 2, HEIGHT / 2, color); }
+// Chromium throws away what somebody does before the page has drawn for the first time.
+static void wait_for_page(uint32_t slot) { assert(shows_at(slot, 1, 1, 0x010200 | dot)); }
 
 // ---- What somebody does
 
@@ -140,8 +146,7 @@ static void point(uint32_t slot, GuestAct act, GuestButton button, uint32_t held
     guests[slot].calls->points(guests[slot].self, &to);
 }
 static void rest(uint32_t slot) {
-    // A page finds out what is under the pointer only after it has drawn.
-    for (const uint64_t until = now_ms() + 300; now_ms() < until;) listen_for(20);
+    wait_for_page(slot);
     point(slot, GUEST_MOVES, GUEST_LEFT, 0);
 }
 static void click(uint32_t slot, GuestButton button) {
@@ -166,7 +171,7 @@ static void drop(uint32_t slot, const GuestLoad *load, const char *title) {
 }
 // With the button down, until the page lends what lies there.
 static void lift(uint32_t slot) {
-    for (const uint64_t until = now_ms() + 300; now_ms() < until;) listen_for(20);
+    wait_for_page(slot);
     GuestPointer to = {.act = GUEST_MOVES, .clicks = 1, .x = WIDTH / 2.0f, .y = 20};
     loan.ways = 0;
     guests[slot].calls->points(guests[slot].self, &to);
@@ -478,8 +483,13 @@ int main(void) {
     assert(web_open(5, NULL, 0, NULL, 0) && web_attach(1, 5, 5));
     // They name the page that they are for once it has answered them.
     assert(hears(5, "\"title\":\"DevTools - "));
+    // The page stays as dark as the app is, while they are there and after.
+    web_dark(1);
+    visit_dark(1);
     act(1, ACTION_TOOLS, "");
     assert(hears(5, "\"closed\":true"));
+    visit_dark(1);
+    web_dark(0);
 
     const int port = begin_machine();
     leave_loading(1, port);
