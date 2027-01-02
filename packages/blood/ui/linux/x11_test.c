@@ -7,6 +7,7 @@
 #include "pictures.h"
 #include "../mac/host_numbers_mac.h"
 #include <assert.h>
+#include <xcb/shape.h>
 #include <fcntl.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -201,6 +202,40 @@ static void test_keys_behind_a_shortcut(uint64_t host) {
     guest_leaves(PAGE);
 }
 
+// A panel in parts: there is nothing of it between them, and a part that goes leaves nothing behind.
+static bool covers(const xcb_rectangle_t *r, int n, int x, int y) {
+    for (int i = 0; i < n; i++) if (x >= r[i].x && x < r[i].x + r[i].width && y >= r[i].y && y < r[i].y + r[i].height) return true;
+    return false;
+}
+static void expect_parts(xcb_connection_t *c, xcb_window_t id, bool upper, bool lower) {
+    xcb_shape_get_rectangles_reply_t *r = xcb_shape_get_rectangles_reply(c, xcb_shape_get_rectangles(c, id, XCB_SHAPE_SK_BOUNDING), NULL);
+    assert(r);
+    const xcb_rectangle_t *rows = xcb_shape_get_rectangles_rectangles(r);
+    const int n = xcb_shape_get_rectangles_rectangles_length(r);
+    assert(covers(rows, n, 100, 40) == upper);
+    assert(covers(rows, n, 100, 110) == lower);
+    assert(!covers(rows, n, 100, 75));                       // Between them.
+    assert(!covers(rows, n, 21, 86));                        // The corner of the lower one.
+    assert(!covers(rows, n, 5, 110) && !covers(rows, n, 100, 145)); // Its shadow.
+    free(r);
+}
+static void test_panel_in_parts(void) {
+    const uint64_t host = blood_ui_open(200u, 150u, (const uint8_t *)"Parts", 5u, UI_WINDOW_FLOATING_PANEL | UI_WINDOW_IN_PARTS);
+    BORROW(w, host);
+    assert(w && w->scale == 1.0f);
+    const xcb_window_t id = ((const Native *)w->native)->id;
+    xcb_connection_t *const c = xcb_connect(NULL, NULL);
+    const float both[] = { 20, 85, 160, 50, 25, 20, 20, 160, 50, 16 };
+    assert(blood_ui_set_panel_parts(host, both, 10u));
+    (void)blood_ui_set_visible(host, 1u);
+    expect_parts(c, id, true, true);
+    assert(blood_ui_set_panel_parts(host, both, 5u));
+    expect_parts(c, id, false, true);
+    assert(!blood_ui_set_panel_parts(host, both, 7u) && !blood_ui_set_panel_parts(host, both, 1000u));
+    xcb_disconnect(c);
+    (void)blood_ui_close(host);
+}
+
 int main(void) {
     const uint64_t host = blood_ui_open(300u, 200u, (const uint8_t *)"Test", 4u, 0u);
     assert(host);
@@ -208,6 +243,7 @@ int main(void) {
     test_file_from(WRITES_THE_FILE, host);
     test_keys_behind_a_shortcut(host);
     (void)blood_ui_close(host);
+    test_panel_in_parts();
     (void)puts("x11: ok");
     return 0;
 }

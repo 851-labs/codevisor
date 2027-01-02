@@ -71,10 +71,16 @@ typedef struct {
 typedef struct Desktop Desktop;
 typedef struct WindowGuests WindowGuests;
 
+// A piece of a panel, in points.
+typedef struct { float x, y, w, h, radius; } PanelPart;
+enum { PANEL_PARTS_MAX = 4 };
+
 typedef struct Window {
     uint64_t handle;
     WindowRole role;
-    uint8_t capsule_inset;
+    bool in_parts;
+    uint8_t part_n;
+    PanelPart parts[PANEL_PARTS_MAX];
     WindowShown shown;
     WindowFocus focus;
     WindowAppearance appearance;

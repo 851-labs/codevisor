@@ -24,7 +24,7 @@
 #define UI_WINDOW_LIGHT           0x4000u
 #define UI_WINDOW_TABBED          0x8000u
 #define UI_WINDOW_AUXILIARY       0x10000u
-#define UI_WINDOW_CAPSULE_INSET(kind) (((kind) >> 17) & 0xFFu)
+#define UI_WINDOW_IN_PARTS        0x20000u
 
 // Per-process window handle table capacity (matches packages/blood/ui/ui_host_table.h; handles pack
 // ((gen << 32) | (slot + 1)) for ABA safety; 0 is invalid/full).

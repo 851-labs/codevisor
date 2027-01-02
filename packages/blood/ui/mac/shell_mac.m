@@ -2904,7 +2904,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
             if (s->activating) mask &= ~NSWindowStyleMaskNonactivatingPanel;
             UiPanel *panel = [[UiPanel alloc] initWithContentRect:rect styleMask:mask backing:NSBackingStoreBuffered defer:NO];
             panel.floatingPanel = YES;
-            if (UI_WINDOW_CAPSULE_INSET(kind)) panel.hasShadow = NO;
+            if ((kind & UI_WINDOW_IN_PARTS)) panel.hasShadow = NO;
             panel.allowsKey = !s->no_key;
             panel.level = NSFloatingWindowLevel;
             panel.hidesOnDeactivate = NO;
@@ -3855,6 +3855,9 @@ uint64_t blood_ui_set_own_keys(uint64_t host, const uint32_t *keys, uint64_t n) 
     if (s->in_pane) (void)guest_say((PaneSays){ .kind = PANE_OWN_KEYS }, keys, (size_t)n * sizeof *keys);
     return 1uLL;
 }
+
+// macOS finds out by itself: a press on a clear pixel goes to the window below.
+uint64_t blood_ui_set_panel_parts(uint64_t host, const float *parts, uint64_t n) { return 0; }
 
 uint64_t blood_ui_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, uint64_t ev_cap) {
     return blood_ui_poll_impl(host, wait_ms, ev_buf, ev_cap, NULL, 0u);

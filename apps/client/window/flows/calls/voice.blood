@@ -32,17 +32,29 @@ fn State.move_call(mut s: State, e: ui.DragEvent, rect: ui.Rect, size: ui.Size, 
     s.chosen.preferences.choose(.CallAnchor, .Text(std.json.encode(position)))
 }
 priv const CALL_WIDTH: f32 = 293.0
-priv const CALL_MARGIN: u8 = 24
+priv const CALL_HEIGHT: f32 = 52.0
+priv const CAPTION_HEIGHT: f32 = 52.0
+priv const CAPTION_GAP: f32 = 8.0
+priv const CAPTION_RADIUS: f32 = 16.0
+/// Room for the shadows.
+priv const CALL_MARGIN: f32 = 24.0
 
 fn State.floating_call(s: State) -> bool {
     !s.tools.headless.is_on && !s.tools.pictures.is_on && s.chosen.voice.call.attempt() is .Some(_)
 }
 fn State.call_window(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
     if !s.floating_call() { return }
-    let extra = 2.0 * CALL_MARGIN.to_f32()
-    let size = ui.Size { w: CALL_WIDTH + extra, h: 52.0 + extra }
+    // The room for captions is always there, so that the controls stay where they are when somebody speaks.
+    let size = ui.Size {
+        w: CALL_WIDTH + 2.0 * CALL_MARGIN, h: CAPTION_HEIGHT + CAPTION_GAP + CALL_HEIGHT + 2.0 * CALL_MARGIN
+    }
+    let pill = s.location(size, CALL_WIDTH)
     let spec = dev_tools.window.spec("VoiceCall", size, s.appearance)
-    spec.role = .Floating { capsule_inset: CALL_MARGIN }
+    spec.role = .Floating {}
+    spec.parts = [ui.PanelPart { rect: pill, radius: CALL_HEIGHT / 2.0 }]
+    if s.chosen.voice.call is .Live(c) && c.caption is .Some(_) {
+        spec.parts.push(ui.PanelPart { rect: caption_place(pill), radius: CAPTION_RADIUS })
+    }
     spec.least = size
     spec.faces = kit.theme_fonts()
     sh.window(.Call, "Voice Call", move spec, .Voice(.Stop))
@@ -53,7 +65,9 @@ fn State.draw_call_window(s: State, mut v: ui.View<Msg>) {
     v.stack("call", ui.Box { w: .Fill, h: .Fill }) { mut v => s.call_pill(size, p, mut v) }
 }
 priv fn State.location(s: State, size: ui.Size, width: f32) -> ui.Rect {
-    if s.floating_call() { return ui.Rect.new((size.w - width) / 2.0, CALL_MARGIN.to_f32(), width, 52.0) }
+    if s.floating_call() {
+        return ui.Rect.new((size.w - width) / 2.0, size.h - CALL_MARGIN - CALL_HEIGHT, width, CALL_HEIGHT)
+    }
     if s.chosen.voice.anchor is .Moving(_, _, x, y) { return ui.Rect.new(x, y, width, 52.0) }
     let fallback = Position { x: 0.5, y: 1.0 - 122.0 / size.h }
     // A malformed saved position safely returns the pill to the bottom center.
@@ -98,11 +112,10 @@ fn State.call_pill(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>)
     let live = s.chosen.voice.call is .Live(_)
     let muted = s.chosen.voice.call is .Live(c) && c.mic is .Muted
     let at = s.location(size, CALL_WIDTH)
-    let style = ui.Style {
-        bg: .Some(p.window_background.with_alpha(0.96)), radius: 26.0, border_w: 0.5, border: .Some(p.separator)
-        shadow_blur: 12.0, shadow_dy: 5.0, shadow_alpha: 0.22
+    if s.chosen.voice.call is .Live(c) && c.caption is .Some(said) {
+        draw_caption(said.text, caption_place(at), p, mut v)
     }
-    kit.place_styled(mut v, "voice call", at, style) { mut v =>
+    kit.place_styled(mut v, "voice call", at, call_surface(CALL_HEIGHT / 2.0, p)) { mut v =>
         kit.place(mut v, "summary", ui.Rect.new(8.0, 8.0, 179.0, 36.0)) { mut v =>
             levels(s.chosen.voice.call, p, mut v)
             let chat = client.workspaces.ChatId { text: std.text.lower(a.bot.session) }
@@ -139,6 +152,38 @@ fn State.call_pill(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>)
                 kit.icon_button(mut v, "end", "End call", phone, end, p, .Voice(.Stop))
             }
         }
+    }
+}
+
+/// What the panel of a call is made of. Nothing of the window lies under it that glass could show.
+priv fn call_surface(radius: f32, p: kit.Palette) -> ui.Style {
+    ui.Style {
+        bg: .Some(p.window_background.with_alpha(0.96)), radius, border_w: 0.5, border: .Some(p.separator)
+        shadow_blur: 12.0, shadow_dy: 5.0, shadow_alpha: 0.22
+    }
+}
+/// Over the controls, or under them where the window has no room above.
+priv fn caption_place(pill: ui.Rect) -> ui.Rect {
+    let above = pill.y - CAPTION_GAP - CAPTION_HEIGHT
+    ui.Rect.new(pill.x, if above >= 8.0 { above } else { pill.bottom() + CAPTION_GAP }, pill.w, CAPTION_HEIGHT)
+}
+/// The newest two lines. Words keep their line while more of them come.
+priv fn draw_caption(text: str, at: ui.Rect, p: kit.Palette, mut v: ui.View<Msg>) {
+    let (font, line) = (p.font(.Body), p.line_height(.Body))
+    let flow = v.text_flow(text, font, line, at.w - 2.0 * kit.SPACE_L)
+    let first = flow.lines.len().saturating_sub(2)
+    let top = (at.h - (flow.lines.len() - first).to_f32() * line) / 2.0
+    kit.place_styled(mut v, "caption", at, call_surface(CAPTION_RADIUS, p)) { mut v =>
+        v.glass("glass", p.glass(CAPTION_RADIUS), .Fill, .Fill)
+        kit.place(mut v, "words", ui.Rect.new(0.0, 0.0, at.w, at.h)) { mut v =>
+            for i in first..flow.lines.len() {
+                let l = flow.lines[i]
+                let words = std.text.from_utf8_lossy(std.bytes.of_str(text)[l.start..l.end])
+                let row = ui.Rect.new((at.w - l.w) / 2.0, top + (i - first).to_f32() * line, l.w + 1.0, line)
+                let _ = v.paint_text(words, ui.PaintText { at: row, font, color: p.label })
+            }
+        }
+        v.describe_name(text)
     }
 }
 

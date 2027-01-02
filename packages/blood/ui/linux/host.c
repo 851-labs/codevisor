@@ -239,7 +239,7 @@ uint64_t blood_ui_open(uint64_t w_pt, uint64_t h_pt, const uint8_t *title, uint6
     Window *w = calloc(1, sizeof *w);
     if (!w) return 0;
     *w = (Window){
-        .capsule_inset = UI_WINDOW_CAPSULE_INSET(kind),
+        .in_parts = (kind & UI_WINDOW_IN_PARTS) != 0u,
         .role = role_of(kind), .shown = kind & UI_WINDOW_START_HIDDEN ? WINDOW_HIDDEN : WINDOW_SHOWN, .focus = headless ? WINDOW_FOCUSED : WINDOW_BLURRED,
         .light = kind & UI_WINDOW_LIGHT, .scale = kind & UI_WINDOW_SCALE_1X ? 1.0f : 2.0f, .ui_scale = 1.0f, .kind = UI_HEADLESS,
         .w_16 = side_16((int32_t)(w_pt < 16384u ? w_pt : 16384u) * 16, 0.0f), .h_16 = side_16((int32_t)(h_pt < 16384u ? h_pt : 16384u) * 16, 0.0f),
@@ -372,6 +372,16 @@ uint64_t blood_ui_set_min_size(uint64_t host, float min_w, float min_h) {
     w->min_h = least_side(min_h);
     if (w->fill == FILLS_NOTHING) (void)window_resize(w, w->w_16, w->h_16);
     if (w->desktop) w->desktop->limit(w);
+    return 1;
+}
+uint64_t blood_ui_set_panel_parts(uint64_t host, const float *parts, uint64_t n) {
+    BORROW(w, host);
+    enum { NUMBERS = sizeof(PanelPart) / sizeof(float) };
+    if (!w || !w->in_parts || n % NUMBERS != 0u || n / NUMBERS > PANEL_PARTS_MAX || (n > 0u && !parts)) return 0;
+    for (uint64_t i = 0; i < n; i++) if (!isfinite(parts[i]) || fabsf(parts[i]) > 16384.0f) return 0;
+    if (n > 0u) memcpy(w->parts, parts, n * sizeof *parts);
+    w->part_n = (uint8_t)(n / NUMBERS);
+    if (w->desktop) w->desktop->shape(w);
     return 1;
 }
 uint64_t blood_ui_set_cursor(uint64_t host, uint32_t kind) {

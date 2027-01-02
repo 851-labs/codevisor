@@ -13,7 +13,7 @@ test "captions accumulate only inside a response and close reasons follow the pe
     let delta = "{\"type\":\"response.output_audio_transcript.delta\",\"delta\":\"Hi\"}"
     assert message(delta, mut caption) is .Some(.Caption("Hi"))
     assert message(delta, mut caption) is .Some(.Caption("HiHi"))
-    let _ = message("{\"type\":\"response.created\"}", mut caption)
+    assert message("{\"type\":\"response.created\"}", mut caption) is .None
     assert caption == ""
     let live = "{\"type\":\"session.output_transcript.delta\",\"delta\":\"Hello\"}"
     assert message(live, mut caption) is .Some(.Caption("Hello"))

@@ -128,7 +128,7 @@ static bool x11_open(Window *w, UiSurface *surface) {
     w->scale = x11.scale;
     w->lacks = x11.blends == LOOKS_THROUGH && x11.frames == FRAMES_GTK ? 0u : LACKS_SHADOW;
     // With no alpha channel the shape mask clips the outside. Blend edge pixels over the content color.
-    if (w->capsule_inset && x11.depth != 32) w->backdrop = BACKDROP_CONTENT;
+    if (w->in_parts && x11.depth != 32) w->backdrop = BACKDROP_CONTENT;
     n->id = xcb_generate_id(x11.c);
     n->width_px = width_px(w);
     n->height_px = height_px(w);
@@ -186,22 +186,30 @@ static void x11_close(Window *w) {
     free(n);
 }
 
-// Keep the shadow out of the hit area. Without compositing, clip the window itself too.
-static void shape_capsule(Window *w) {
+// Keep the shadows out of the hit area. Without compositing, clip the window itself too.
+static void x11_shape(Window *w) {
     Native *n = native_of(w);
-    const int pad = (int)lroundf(w->capsule_inset * w->scale * window_zoom(w));
-    const int width = n->width_px - 2 * pad, height = n->height_px - 2 * pad;
-    if (height <= 0 || width < height || height > INT16_MAX) return;
-    xcb_rectangle_t *rows = calloc((size_t)height, sizeof *rows);
+    const float scale = w->scale * window_zoom(w);
+    size_t count = 0;
+    for (uint32_t i = 0; i < w->part_n; i++) count += (size_t)fmaxf(0.0f, ceilf(w->parts[i].h * scale));
+    xcb_rectangle_t *rows = count > 0u && count <= INT16_MAX ? calloc(count, sizeof *rows) : NULL;
     if (!rows) return;
-    const float r = height / 2.0f;
-    for (int y = 0; y < height; y++) {
-        const float dy = y + 0.5f - r;
-        const int edge = (int)lroundf(r - sqrtf(r * r - dy * dy));
-        rows[y] = (xcb_rectangle_t){ pad + edge, pad + y, width - 2 * edge, 1 };
+    uint32_t used = 0;
+    for (uint32_t i = 0; i < w->part_n; i++) {
+        const PanelPart *part = &w->parts[i];
+        const int left = (int)lroundf(part->x * scale), top = (int)lroundf(part->y * scale);
+        const int width = (int)lroundf(part->w * scale), height = (int)floorf(part->h * scale);
+        const float r = fminf(part->radius * scale, (float)(width < height ? width : height) / 2.0f);
+        for (int y = 0; y < height; y++) {
+            const float middle = (float)y + 0.5f;
+            const float dy = fmaxf(0.0f, fmaxf(r - middle, middle - ((float)height - r)));
+            const int edge = (int)lroundf(r - sqrtf(fmaxf(0.0f, r * r - dy * dy)));
+            if (width > 2 * edge) rows[used++] = (xcb_rectangle_t){ (int16_t)(left + edge), (int16_t)(top + y), (uint16_t)(width - 2 * edge), 1u };
+        }
     }
     const uint8_t kind = x11.depth == 32 && x11.blends == LOOKS_THROUGH ? XCB_SHAPE_SK_INPUT : XCB_SHAPE_SK_BOUNDING;
-    xcb_shape_rectangles(x11.c, XCB_SHAPE_SO_SET, kind, XCB_CLIP_ORDERING_Y_SORTED, n->id, 0, 0, (uint32_t)height, rows);
+    xcb_shape_rectangles(x11.c, XCB_SHAPE_SO_SET, kind, XCB_CLIP_ORDERING_UNSORTED, n->id, 0, 0, used, rows);
+    xcb_flush(x11.c);
     free(rows);
 }
 
@@ -255,7 +263,7 @@ static void x11_show(Window *w) {
     }
     fit_window(w);
     if (w->role == WINDOW_PANEL) place_panel(w);
-    if (w->capsule_inset) shape_capsule(w);
+    if (w->in_parts) x11_shape(w);
     write_state(w);
     // Whoever started the app passed on the right to come to the front.
     const char *token = getenv("DESKTOP_STARTUP_ID");
@@ -861,7 +869,7 @@ static void x11_slept(short happened) { if (happened) (void)x11_sleeps(); }
 static bool clipboard_changes(void) { return x11.fixes_event != 0; }
 const Desktop x11_desktop = {
     .clipboard_changes = clipboard_changes,
-    .open = x11_open, .close = x11_close, .show = x11_show, .rename = x11_rename, .limit = x11_limit, .point = x11_point, .move = x11_move, .pull = x11_pull,
+    .open = x11_open, .close = x11_close, .show = x11_show, .rename = x11_rename, .limit = x11_limit, .shape = x11_shape, .point = x11_point, .move = x11_move, .pull = x11_pull,
     .menu = x11_menu, .fill = x11_fill, .minimize = x11_minimize, .beep = x11_beep, .raise = x11_raise, .lets_start = x11_lets_start, .foreign = x11_foreign, .frame = x11_frame, .no_frame = x11_no_frame, .caret = x11_caret, .display = x11_display, .refresh_hz = x11_refresh_hz, .lies = x11_lies,
     .types = x11_types, .read = x11_read, .write = x11_write, .drag = x11_drag, .answer = x11_answer, .sleeps = x11_sleeps, .slept = x11_slept,
 };

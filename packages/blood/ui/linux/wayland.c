@@ -112,6 +112,8 @@ static bool wayland_open(Window *w, UiSurface *surface) {
 }
 
 static void wayland_rename(Window *w) { if (native_of(w)->top && w->title) xdg_toplevel_set_title(native_of(w)->top, w->title); }
+// It counts with the next frame, which draws the parts.
+static void wayland_shape(Window *w) { window_repaint(w); }
 static void wayland_limit(Window *w) {
     if (!native_of(w)->top) return;
     xdg_toplevel_set_min_size(native_of(w)->top, (int32_t)ceilf(w->min_w * window_zoom(w)), (int32_t)ceilf(w->min_h * window_zoom(w)));
@@ -262,7 +264,11 @@ static void wayland_frame(Window *w) {
     if (n->viewport) wp_viewport_set_destination(n->viewport, width + 2 * margin, height + 2 * margin);
     else wl_surface_set_buffer_scale(n->surface, (int32_t)w->scale);
     struct wl_region *takes = wl_compositor_create_region(wl.compositor), *solid = wl_compositor_create_region(wl.compositor);
-    wl_region_add(takes, margin - reach, margin - reach, width + 2 * reach, height + 2 * reach);
+    for (uint32_t i = 0; i < w->part_n; i++) {
+        const PanelPart *part = &w->parts[i];
+        wl_region_add(takes, (int32_t)lroundf(part->x * zoom), (int32_t)lroundf(part->y * zoom), (int32_t)lroundf(part->w * zoom), (int32_t)lroundf(part->h * zoom));
+    }
+    if (w->part_n == 0u) wl_region_add(takes, margin - reach, margin - reach, width + 2 * reach, height + 2 * reach);
     wl_surface_set_input_region(n->surface, takes);
     const int32_t corner = margin ? (int32_t)FRAME_RADIUS : 0;
     if (w->backdrop == BACKDROP_CONTENT) {
@@ -756,7 +762,7 @@ static void wayland_slept(short happened) {
 static bool clipboard_changes(void) { return wl.data != NULL; }
 const Desktop wayland_desktop = {
     .clipboard_changes = clipboard_changes,
-    .open = wayland_open, .close = wayland_close, .show = wayland_show, .rename = wayland_rename, .limit = wayland_limit, .point = wayland_point,
+    .open = wayland_open, .close = wayland_close, .show = wayland_show, .rename = wayland_rename, .limit = wayland_limit, .shape = wayland_shape, .point = wayland_point,
     .move = wayland_move, .pull = wayland_pull, .menu = wayland_menu, .fill = ask_fill, .minimize = wayland_minimize, .raise = wayland_raise, .lets_start = wayland_lets_start, .foreign = wayland_foreign, .frame = wayland_frame, .no_frame = wayland_no_frame,
     .caret = wayland_caret, .display = wayland_display, .refresh_hz = wayland_refresh_hz, .lies = wayland_lies, 
     .types = wayland_types, .read = wayland_read, .write = wayland_write, .drag = wayland_drag, .answer = wayland_answer, .sleeps = wayland_sleeps, .slept = wayland_slept,
