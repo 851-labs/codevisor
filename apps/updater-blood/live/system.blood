@@ -65,6 +65,13 @@ pub fn is_ours(folder: str) -> bool needs { std.sys.Fs, std.sys.Process } {
     tool("/usr/bin/codesign", args, LONG_MS) is .Some(_)
 }
 
+/// Nothing depends on it, so nobody hears whether it worked.
+pub fn scan_app(folder: str) needs { std.sys.Fs, std.sys.Process } {
+    if std.sys.Fs.exists("$folder/Contents/Info.plist") ?? false {
+        let _ = launch("/usr/bin/gktool", ["scan", folder.clone()])
+    }
+}
+
 /// The same rule that macOS keeps permissions and Keychain items by.
 priv const SIGNED_BY_US: str = "anchor apple generic and identifier \"com.851labs.HerdMan\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"C4M7D4G7LG\""
 
