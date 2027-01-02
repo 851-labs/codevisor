@@ -6206,6 +6206,12 @@ uint64_t blood_ui_font_features(uint64_t host, uint64_t face, const uint8_t *fea
     return 0uLL;
 }
 
+// The share menu of macOS. Nothing offers it here, and who asks all the same hears no.
+uint64_t blood_mac_share(uint64_t host, const uint8_t *files, uint64_t len) {
+    (void)host; (void)files; (void)len;
+    return 0uLL;
+}
+
 // blood_ui_show_alert (unsupported on Windows; returns 0 cleanly)
 uint64_t blood_ui_show_alert(
     uint64_t host,
