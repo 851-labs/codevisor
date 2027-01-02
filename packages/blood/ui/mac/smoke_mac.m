@@ -3666,14 +3666,15 @@ static bool ax_parent_chain_acyclic(id el, int max_steps) {
 // Removing a row must preserve the identity and order of the other rows, even
 // when its parent disappears for one partial update and then arrives late.
 // The groups have names, or they would only lay things out and not be in the tree.
+// The rows are buttons, as in a menu: those of a list to read give VoiceOver their texts and aren't in the tree.
 static bool verify_a11y_row_updates(void) {
     UiMacA11y *ax = ui_mac_a11y_create(NULL, NULL, NULL);
     if (!ax) return false;
     UiA11yNode tree[] = {
         {.id = 1, .role = UI_A11Y_ROLE_GROUP, .label_len = 3},
         {.id = 2, .parent = 1, .role = UI_A11Y_ROLE_LIST},
-        {.id = 3, .parent = 2, .role = UI_A11Y_ROLE_LIST_ITEM},
-        {.id = 4, .parent = 2, .role = UI_A11Y_ROLE_LIST_ITEM, .flags = UI_A11Y_FLAG_SELECTED},
+        {.id = 3, .parent = 2, .role = UI_A11Y_ROLE_BUTTON},
+        {.id = 4, .parent = 2, .role = UI_A11Y_ROLE_BUTTON, .flags = UI_A11Y_FLAG_SELECTED},
         {.id = 5, .parent = 1, .role = UI_A11Y_ROLE_BUTTON},
         {.id = 6, .role = UI_A11Y_ROLE_GROUP, .label_len = 3}
     };
@@ -3690,7 +3691,7 @@ static bool verify_a11y_row_updates(void) {
 
     // Non-contiguous deletion, duplicate removal, missing id, plus a new row before focus.
     uint64_t gone[] = {6, 3, 3, 99};
-    UiA11yNode next[] = {{.id = 7, .parent = 2, .role = UI_A11Y_ROLE_LIST_ITEM}, tree[3]};
+    UiA11yNode next[] = {{.id = 7, .parent = 2, .role = UI_A11Y_ROLE_BUTTON}, tree[3]};
     ok = ok && ui_mac_a11y_update(ax, next, 2, gone, 4, NULL, 0, 0, false);
     roots = (__bridge NSArray *)ui_mac_a11y_root_children(ax);
     ok = ok && roots.count == 1 && roots.firstObject == group && group.accessibilityChildren.lastObject == button &&
@@ -3812,12 +3813,12 @@ static bool verify_a11y_headless(void) {
         ok = ok && ui_mac_a11y_update(ax, NULL, 0u, &rem_focus, 1u, NULL, 0u, 0uLL, false);
         ok = ok && ui_mac_a11y_focused_element(ax) == NULL;
 
-        // 6. A list counts the rows that are drawn, as VoiceOver takes an index as a place among those. A heading without
-        // a place is no row. A row of a list with more rows than are drawn says its place by itself.
+        // 6. A list to choose from counts the rows that are drawn, as VoiceOver takes an index as a place among those. A
+        // heading without a place is no row. A row with more around it than are drawn says its place by itself.
         UiA11yNode list_nodes[3] = {
             make_ax_node(0xA000uLL, 0uLL, UI_A11Y_ROLE_LIST, 0u, 0u, 0u, 0u, 0u, 0u, 0u),
             make_ax_node(0xA001uLL, 0xA000uLL, UI_A11Y_ROLE_HEADING, 0u, 9u, 5u, 0u, 0u, 0u, 0u),
-            make_ax_node(0xA002uLL, 0xA000uLL, UI_A11Y_ROLE_LIST_ITEM, 0u, 30u, 3u, 0u, 0u, 3u, 19u),
+            make_ax_node(0xA002uLL, 0xA000uLL, UI_A11Y_ROLE_LIST_ITEM, UI_A11Y_FLAG_SELECTED, 30u, 3u, 0u, 0u, 3u, 19u),
         };
         ok = ok && ui_mac_a11y_update(ax, list_nodes, 3u, NULL, 0u, tb, tl, 0uLL, false);
         roots = (__bridge NSArray *)ui_mac_a11y_root_children(ax);
