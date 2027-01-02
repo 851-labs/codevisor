@@ -158,7 +158,7 @@ pub fn main() -> u8 {
                     samples.Sandboxes, NoSampleWorld
                 } {
                     let controls_workspace = a.window.controls_workspace()
-                    let enabled = std.os.macos() && controls_workspace
+                    let enabled = controls_workspace
                     workers.run_while(folders, controls_workspace, own, reported) {
                         let (line, end) = worker.open<browser_control.live.Job, browser_control.Incoming>()
                         defer line.close(move end)
@@ -206,7 +206,7 @@ pub fn main() -> u8 {
                                     if a.recorder is .Recording(_) { errors.live.Native.busy(1) }
                                     let result = a.run_turn(id, mut sh, mut w, t)
                                     if enabled && id is .Main {
-                                        a.drive_browser(line, mut w, active, resumed, t.events > 0)
+                                        a.drive_browser(line, mut w, sh.host_handle(), active, resumed, t.events > 0)
                                     }
                                     a.window.record_drafts()
                                     for ack in move choices.take_saved() {

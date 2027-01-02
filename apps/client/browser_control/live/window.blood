@@ -4,6 +4,7 @@ pub struct Window {
     priv router: client.browser_control.Router = client.browser_control.Router.new()
     priv watching: Vec<client.workspaces.MachineId> = []
     priv next_activity: u64 = 0
+    priv name: str = ""
 }
 
 pub fn Window.new() -> Window { Window {} }
@@ -14,6 +15,10 @@ pub fn Window.turn(
     decision: Option<client.browser_control.Decision>
 ) -> Vec<client.browser_control.Command> needs { std.sys.Clock } {
     for host in known.machines {
+        if host.id.text == "local" && host.reach is .Online(_) && host.name != w.name {
+            w.name = host.name.clone()
+            line.send_latest(.Called(host.name.clone()), { old => old is .Called(_) })
+        }
         if host.reach is .Online(_) && !w.watching.contains(host.id) {
             w.watching.push(host.id.clone())
             line.send_latest(.Watch(host.id.clone()), { _ => false })

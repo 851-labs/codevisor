@@ -16,7 +16,6 @@ pub fn State.browser_control(
         return .Refused("Connect a chat before using the browser")
     }
     let (opener, _) = s.locate_chat(channel.chat) ?? return .Refused("Chat is unavailable")
-    if action is .Quit { return .Refused("Automation cannot quit the app") }
     if action is .Open(url) {
         let source = s.index_of(opener) ?? return .Refused("Chat is unavailable")
         let address = if url == "about:blank" { url.clone() } else {
@@ -24,9 +23,8 @@ pub fn State.browser_control(
             let parsed = client.web.navigation(url) ?? return .Refused("Invalid browser address")
             parsed.href()
         }
-        s.browser_serial += 1
-        let id = "target-${s.browser_serial}"
-        let target = client.web.Target { owner: channel.clone(), id: id.clone() }
+        let target = s.new_target(channel)
+        let id = target.id.clone()
         s.insert_browser(source, address, false, client.browser.State.owned(address, move target))
         return .Created(move id)
     }
@@ -40,7 +38,6 @@ pub fn State.browser_control(
             let tab = s.tabs[i].id.text.clone()
             match action {
                 .List => { targets.push(page.info(move id)); continue }
-                .Info(key) if page.attached(channel, key) => return .Info(page.info(move id))
                 .Activate(key) if key == id => {
                     let _ = s.tabs[i].panes.tree.focus_on(pane)
                     let _ = s.select(i)
@@ -53,10 +50,8 @@ pub fn State.browser_control(
                     return .Done
                 }
                 .Attach(key) if key == id => s.browser_serial += 1
-                .Detach(key) | .Input(key, _) | .Downloads(key) | .Resize(key, _) | .Reset(key) | .Navigate(key, _)
-                    if page.attached(channel, key) => {}
-                .Open(_) | .Info(_) | .Activate(_) | .Close(_) | .Quit | .Attach(_) | .Detach(_) | .Navigate(_, _)
-                | .Input(_, _) | .Resize(_, _) | .Reset(_) | .Downloads(_) => continue
+                .Detach(key) | .Ask(key, _) if page.attached(channel, key) => {}
+                .Open(_) | .Activate(_) | .Close(_) | .Attach(_) | .Detach(_) | .Ask(_, _) => continue
             }
             let .Browser(part) = std.mem.replace(mut s.tabs[i].leaves[j].content, .Placeholder(.Empty))
                 else { return .Refused("Browser tab closed") }
@@ -66,6 +61,39 @@ pub fn State.browser_control(
         }
     }
     if action is .List { .Targets(move targets) } else { .Refused("Unknown browser target or session") }
+}
+
+priv fn State.new_target(mut s: State, channel: client.web.Channel) -> client.web.Target {
+    s.browser_serial += 1
+    client.web.Target { owner: channel.clone(), id: "target-${s.browser_serial}" }
+}
+/// What a page of a chat opened belongs to the chat too, which hears of it.
+fn State.hand_down(mut s: State, source: u64, mut part: client.browser.State) {
+    for j in 0..s.tabs[source].leaves.len() {
+        let .Browser(page) = s.tabs[source].leaves[j].content else { continue }
+        let .Some(from) = page.owner() else { continue }
+        if !s.grants.contains(from.owner) { continue }
+        part.belongs(s.new_target(from.owner), from.id)
+        return
+    }
+}
+/// What the pages say to the chats that drive them. A chat also hears that one of its pages is gone, whoever closed it.
+pub fn State.take_said(mut s: State) -> Vec<client.web.Heard> {
+    let (said, there): (Vec<client.web.Heard>, Vec<client.web.Target>) = ([], [])
+    for i in s.browser_tabs {
+        for leaf in mut s.tabs[i].leaves {
+            if !(leaf.content is .Browser(_)) { continue }
+            let .Browser(part) = std.mem.replace(mut leaf.content, .Placeholder(.Empty)) else { continue }
+            said.append_move(part.take_said())
+            if part.owner() is .Some(target) { there.push(target.clone()) }
+            leaf.content = .Browser(move part)
+        }
+    }
+    for old in move std.mem.replace(mut s.targets, there.clone()) {
+        if there.contains(old) || !s.grants.contains(old.owner) { continue }
+        said.push(client.web.Heard { owner: old.owner.clone(), what: .Gone(old.id.clone()) })
+    }
+    move said
 }
 
 pub fn State.disconnect_browser(mut s: State, channel: client.web.Channel) {

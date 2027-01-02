@@ -288,22 +288,6 @@ static void set_state(Page *page, bool is_frozen) {
     send_method(host, next_number(), "Page.setWebLifecycleState", is_frozen ? "{\"state\":\"frozen\"}" : "{\"state\":\"active\"}");
     RELEASE(host);
 }
-// What an agent does in the page. `bytes` are the parameters, text or the name of a domain.
-static void drive(Page *page, int action, const char *bytes, size_t size) {
-    char *given = text_of(bytes, size), name[64];
-    Text params = {0};
-    cef_browser_host_t *host = page->browser->get_host(page->browser);
-    if (action == ACTION_INSERT) {
-        put(&params, "{\"text\":");
-        put_quoted(&params, given);
-        put(&params, "}");
-    } else put(&params, action == ACTION_MOUSE ? given : "{}");
-    snprintf(name, sizeof name, "%s.enable", given);
-    send_method(host, next_number(), action == ACTION_MOUSE ? "Input.dispatchMouseEvent" : action == ACTION_INSERT ? "Input.insertText" : name, params.text);
-    RELEASE(host);
-    free(params.text);
-    free(given);
-}
 static void give_focus(Page *page) {
     cef_browser_host_t *host = page->browser->get_host(page->browser);
     host->set_focus(host, 1);
@@ -360,7 +344,7 @@ static void act(Page *page, const Order *order) {
     case ACTION_FREEZE: case ACTION_THAW: set_state(page, order->about.kind == ACTION_FREEZE); break;
     case ACTION_DEVICE: set_device(page, bytes, size); break;
     case ACTION_FETCH: fetch_page(page, bytes, size); break;
-    case ACTION_MOUSE: case ACTION_INSERT: case ACTION_ENABLE: drive(page, order->about.kind, bytes, size); break;
+    case ACTION_SPEAK: case ACTION_POINT: speak_to(page, bytes, size, order->about.kind == ACTION_POINT); break;
     case ASK_TOUCHED: touch_page(page); break;
     default: obey_here(page, order->about.kind, order->bytes, size); break;
     }

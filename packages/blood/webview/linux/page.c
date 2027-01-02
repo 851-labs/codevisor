@@ -21,6 +21,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../heard.h"
 #include "../protocol.h"
 
 extern uint64_t blood_linux_open_outside(const uint8_t *what, uint64_t len);
@@ -40,6 +41,7 @@ typedef struct Slot {
     Place place;
     char *update;
     uint32_t update_size;
+    Heard heard;
     Frames *shared;
     size_t room; // For the pixels of one frame.
     uint32_t own; // The frame that is ours to read.
@@ -196,6 +198,7 @@ static void drop_gone(void) {
         guest_leaves(s->slot);
         drop_sheet(s);
         free(s->update);
+        forget_said(&s->heard);
         free(s->session);
         free(s);
     }
@@ -268,6 +271,7 @@ static void take_message(Head about, const uint8_t *bytes) {
     switch (about.kind) {
     case SAY_UPDATE: keep_update(s, bytes, about.size); break;
     case SAY_GONE: s->life = GONE; break;
+    case SAY_HEARD: keep_said(&s->heard, bytes, about.size); break;
     case SAY_SHEET: if (about.size == sizeof sheet) take_sheet(s, memcpy(&sheet, bytes, sizeof sheet), file); break;
     case SAY_FRAME: guest_redraws(s->slot); break;
     case SAY_KEY: if (about.size == sizeof key) guest_returns_key(s->slot, memcpy(&key, bytes, sizeof key)); break;
@@ -315,7 +319,7 @@ static void handle_heard(void) {
         memcpy(&about, browser.heard + at, sizeof about);
         if (browser.size - at - sizeof about < about.size) break;
         take_message(about, browser.heard + at + sizeof about);
-        has_news = has_news || about.kind == SAY_UPDATE || about.kind == SAY_GONE;
+        has_news = has_news || about.kind == SAY_UPDATE || about.kind == SAY_HEARD || about.kind == SAY_GONE;
         at += sizeof about + about.size;
     }
     memmove(browser.heard, browser.heard + at, browser.size -= at);
@@ -523,6 +527,10 @@ uint64_t web_take(uint32_t slot, uint8_t *out, size_t capacity) {
     s->update = NULL;
     tell(slot, ASK_MORE, NULL, 0, NULL, 0);
     return size;
+}
+uint64_t web_heard(uint32_t slot, uint8_t *out, size_t capacity) {
+    Slot *s = find(slot);
+    return s ? take_said(&s->heard, out, capacity) : 0;
 }
 // The window draws the page itself, so nothing has to be copied for a picture of it.
 uint32_t web_live(uint32_t slot, uint32_t *width, uint32_t *height, double *scale, uint32_t *background) {

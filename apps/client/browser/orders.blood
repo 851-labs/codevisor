@@ -1,0 +1,15 @@
+namespace client.browser
+
+/// What the menu bar and the palette offer for a page.
+@derive(Copy, Eq, Show, std.Variants) pub enum Order {
+    OpenLocation, DevTools, Reload, LoadAnew, ZoomIn, ZoomOut, ResetZoom, Find, FindNext, FindPrevious
+}
+pub fn Msg.to_do(o: Order) -> Msg {
+    match o {
+        .OpenLocation => .OpenLocation, .DevTools => .DevTools
+        .Reload => .Navigate(.Reload), .LoadAnew => .Navigate(.IgnoreCache)
+        .ZoomIn => .Zoom(.In), .ZoomOut => .Zoom(.Out), .ResetZoom => .Zoom(.Reset)
+        .Find => .ShowFind, .FindNext => .Find(.Next), .FindPrevious => .Find(.Previous)
+    }
+}
+pub fn State.allows(s: State, o: Order) -> bool { !(o is .ResetZoom) || s.percent != 100 }

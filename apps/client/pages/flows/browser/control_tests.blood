@@ -23,6 +23,11 @@ priv fn workspace_for(channel: client.web.Channel) -> State {
     })
 }
 
+priv fn asks(session: str, method: str, params: str) -> client.web.Action {
+    let params = api.Json { text: params.clone() }
+    .Ask(session.clone(), client.web.Question { ticket: 1, method: method.clone(), params })
+}
+
 test "a connected chat can only list, activate and close its own pages" {
     let ch = connection()
     let s = workspace_for(ch)
@@ -45,7 +50,6 @@ test "a connected chat can only list, activate and close its own pages" {
     other = ch.clone()
     other.chat.text = "missing"
     assert s.browser_control(other, .Open("https://example.org/"), mut c) is .Refused(_)
-    assert s.browser_control(ch, .Quit, mut c) is .Refused(_)
     assert s.browser_control(ch, .Activate(id.clone()), mut c) is .Done
     assert s.selected == 1
     assert s.browser_control(ch, .Close(id.clone()), mut c) is .Done
@@ -60,25 +64,26 @@ test "detachment, disconnection and replacing the socket invalidate browser sess
     assert s.authorize_browser(ch)
     let .Created(id) = s.browser_control(ch, .Open("https://example.org/"), mut c) else { return assert false }
     let .Attached(key) = s.browser_control(ch, .Attach(id.clone()), mut c) else { return assert false }
-    let size = client.web.Size { width: 390, height: 844, ratio: 2.0, mobile: true, touch: true }
-    assert s.browser_control(ch, .Resize(key.clone(), size.clone()), mut c) is .Done
-    size.width = 0
-    assert s.browser_control(ch, .Resize(key.clone(), size.clone()), mut c) is .Refused(_)
-    assert s.browser_control(ch, .Navigate(key.clone(), "file:///local"), mut c) is .Refused(_)
+    let size = r#"{"width":390,"height":844,"deviceScaleFactor":2,"mobile":true}"#
+    assert s.browser_control(ch, asks(key, "Emulation.setDeviceMetricsOverride", size), mut c) is .Later
+    size = r#"{"width":0,"height":844,"deviceScaleFactor":2,"mobile":true}"#
+    assert s.browser_control(ch, asks(key, "Emulation.setDeviceMetricsOverride", size), mut c) is .Refused(_)
+    assert s.browser_control(ch, asks(key, "Page.navigate", r#"{"url":"file:///local"}"#), mut c) is .Refused(_)
     let next = ch.clone()
     next.connection += 1
-    let input = client.web.Action.Input(key.clone(), .Insert("Garden"))
-    assert s.browser_control(ch, input, mut c) is .Done
+    let input = asks(key, "Input.insertText", r#"{"text":"Garden"}"#)
+    assert s.browser_control(ch, input, mut c) is .Later
     assert s.browser_control(next, input, mut c) is .Refused(_)
-    assert s.browser_control(next, .Reset(key.clone()), mut c) is .Refused(_)
     assert s.browser_control(ch, .Detach(key.clone()), mut c) is .Done
-    assert s.browser_control(ch, .Downloads(key.clone()), mut c) is .Refused(_)
+    // Whoever waited hears that nothing comes any more.
+    assert s.take_said().len() == 2
+    assert s.browser_control(ch, input, mut c) is .Refused(_)
     let .Attached(again) = s.browser_control(ch, .Attach(id.clone()), mut c) else { return assert false }
     assert again != key
     assert s.browser_control(ch, input, mut c) is .Refused(_)
     s.disconnect_browser(ch)
     assert s.browser_control(ch, .Open("https://example.org/"), mut c) is .Refused(_)
-    assert s.browser_control(ch, .Reset(again.clone()), mut c) is .Refused(_)
+    assert s.browser_control(ch, asks(again, "Page.reload", "{}"), mut c) is .Refused(_)
     assert s.browser_control(ch, .Attach(id.clone()), mut c) is .Refused(_)
 }
 
@@ -92,4 +97,23 @@ test "closing the authorized chat revokes control even if that tab reopens" {
     assert s.grants.is_empty()
     let _ = s.on(.Reopen, mut c)
     assert s.browser_control(ch, .Close(id.clone()), mut c) is .Refused(_)
+}
+
+test "what a page of a chat opens is the chat's too, and the chat hears when a page is gone" {
+    let ch = connection()
+    let s = workspace_for(ch)
+    let c = ui.Cmds.new<Msg>()
+    assert s.authorize_browser(ch)
+    let .Created(id) = s.browser_control(ch, .Open("https://example.org/"), mut c) else { return assert false }
+    assert s.take_said().is_empty()
+    let tab = s.tabs[1].id.text.clone()
+    assert s.browser_link(tab, "https://example.org/next", true)
+    let said = s.take_said()
+    assert said.len() == 1 && said[0].owner == ch && said[0].what is .Opened(page) && page.opener == .Some(id.clone())
+    assert s.browser_control(ch, .List, mut c) is .Targets(all) && all.len() == 2 && all[1].opener == .Some(id.clone())
+    // Of a page that is the person's, the chat learns nothing.
+    assert s.browser_link("target-1", "https://example.org/private", true) && s.take_said().is_empty()
+    assert s.browser_control(ch, .Close(id.clone()), mut c) is .Done
+    let gone = s.take_said()
+    assert gone.len() == 1 && gone[0].what == .Gone(id.clone())
 }

@@ -162,9 +162,15 @@ uint64_t blood_ui_poll_live(uint64_t host, uint64_t wait_ms, HostEvent *out, uin
     return n;
 }
 uint64_t blood_ui_poll(uint64_t host, uint64_t wait_ms, HostEvent *out, uint64_t cap) { return blood_ui_poll_live(host, wait_ms, out, cap, NULL, 0u); }
+// Without a desktop nothing else listens to what web pages say.
+static void hear_guests(int ms) {
+    struct pollfd on = { .fd = guests_file(), .events = POLLIN };
+    if (poll(&on, 1u, ms) > 0) guests_ready();
+}
 uint64_t blood_ui_drain(uint64_t host, HostEvent *out, uint64_t cap) {
     BORROW(w, host);
     if (!w || !out) return 0;
+    if (w->kind == UI_HEADLESS) hear_guests(0);
     if (w->canvas && w->kind == UI_HEADLESS) ui_renderer_wait(ui_canvas_renderer(w->canvas));
     (void)take_glass(w);
     return take_events(w, out, cap);
@@ -176,7 +182,7 @@ static bool has_events(void *window, void *context) {
 }
 void blood_ui_wait(uint64_t wait_ms) {
     if (!wait_ms || lives || ui_host_table_for_each(&g_windows, has_events, NULL)) return;
-    (void)poll(NULL, 0u, (int)(wait_ms < LONGEST_WAIT_MS ? wait_ms : LONGEST_WAIT_MS));
+    hear_guests((int)(wait_ms < LONGEST_WAIT_MS ? wait_ms : LONGEST_WAIT_MS));
 }
 
 // ---- A window

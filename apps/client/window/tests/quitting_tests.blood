@@ -26,6 +26,7 @@ priv layer Chromium(kind: Kind): webview.Pages {
     fn release(_host: u64, _image: ui.ImageId) {}
     fn transfer(_page: webview.Page, _from: u64, _to: u64) -> bool { true }
     fn close(_host: u64, _page: webview.Page) {}
+    fn heard(page: webview.Page) -> Vec<str> { [] }
     fn take(page: webview.Page, generation: u64, address: str) -> Vec<webview.Event> {
         all.with { mut a =>
             let out: Vec<webview.Event> = []

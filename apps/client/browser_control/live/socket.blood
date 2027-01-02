@@ -2,22 +2,28 @@ namespace client.browser_control.live
 
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Hello {
     @std.Json(rename: "type") kind: str = "hello"
-    host_id: str, name: str = "Mac", idle_ms: u64
+    host_id: str, name: str, idle_ms: u64
 }
+
+/// How often it looks whether the machine is still where it was.
+priv const LOOK_NS: u64 = 1000000000
 
 fn connected(
     state: std.sync.Mutex<worker.SharedState<Host, client.browser_control.Incoming>>
-    link: client.browser_control.Link, to: api.Address
+    link: client.browser_control.Link, to: api.Address, bell: std.sync.Receiver<()>
 ) needs { client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
     let path = "/v1/browser-use/host/socket"
     let socket = http_client.WebSocket.open(to.url, path, api.live.headers(to), 5000) ?? return
     defer socket.close()
-    let (id, activity, slot) = worker.shared_lock(state).with { mut l =>
-        (l.state.id.clone(), l.state.activity, l.state.boxes.find_index({ b => b.machine == link.machine }))
+    let (id, name, activity, slot) = worker.shared_lock(state).with { mut l =>
+        let slot = l.state.boxes.find_index({ b => b.machine == link.machine })
+        (l.state.id.clone(), l.state.name.clone(), l.state.activity, slot)
     }
     let index = slot ?? return
-    let hello = Hello { host_id: id.clone(), idle_ms: worker.now_ms().saturating_sub(activity) }
+    let hello = Hello { host_id: id.clone(), name: move name, idle_ms: worker.now_ms().saturating_sub(activity) }
     if !send(mut socket, std.json.encode(hello)) { return }
+    let all = lookout.Lookout.new()
+    defer lookout.Lookout.close(move all)
     let next = worker.now_ms() + 1000
     loop {
         if worker.now_ms() >= next {
@@ -32,16 +38,25 @@ fn connected(
             if !send(mut socket, r#"{"type":"activity"}"#) { return }
         }
         for reply in replies { if reply.link == link && !send(mut socket, reply.text) { return } }
-        let packet = match move (try socket.message(25)) {
-            .Err(.TimedOut) => continue
-            .Ok(.Text(text)) => client.browser_control.decode(text)
-            .Ok(.Binary(bytes)) => client.browser_control.decode(std.text.from_utf8_lossy(bytes.view_of()))
-            _ => return
-        }
-        if move packet is .Some(p) {
-            worker.shared_lock(state).with { mut l =>
-                l.post(client.browser_control.Incoming { link: link.clone(), packet: move p })
+        loop {
+            let packet = match move (try socket.held()) {
+                .Ok(.None) => break
+                .Ok(.Some(.Text(text))) => client.browser_control.decode(text)
+                .Ok(.Some(.Binary(bytes))) =>
+                    client.browser_control.decode(std.text.from_utf8_lossy(bytes.view_of()))
+                .Ok(.Some(.Closed(_))) | .Err(_) => return
             }
+            if move packet is .Some(p) {
+                worker.shared_lock(state).with { mut l =>
+                    l.post(client.browser_control.Incoming { link: link.clone(), packet: move p })
+                }
+            }
+        }
+        if (try socket.watch(mut all)) is .Err(_) { return }
+        match move all.wait(bell, .Some(std.sync.wait_clock_ns() + LOOK_NS)) {
+            .Ready(_) => if (try socket.receive()) is .Err(_) { return }
+            .Job(_) | .Nothing => {}
+            .Closed => return
         }
     }
 }
