@@ -23,6 +23,9 @@ Stable is a promotion, never a rebuild. Three workflows produce every release:
   was never published. Build never contacts Apple's distribution services.
   An Alpha is published only when something in it changed since the last one, so
   the newest commit of main often has none. Name the Alpha to promote then.
+  The server for Intel Macs is made on an Arm Mac and was only ever tried under
+  Rosetta, never on a real Intel Mac. When somebody reports a problem on one,
+  look there first: `setup-intel-mac` and `scripts/release/try-server.mjs`.
 - `Release alpha` (`release-alpha.yml`) runs every 30 minutes or on dispatch
   and ships the newest successful build: it notarizes the app, publishes the
   Alpha Sparkle and server feeds, then turns the build's tag into the
