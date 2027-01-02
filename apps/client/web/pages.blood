@@ -8,6 +8,8 @@ pub struct Reply { pub id: core.RequestId, pub route: Route }
 /// Bind each session to the connection that issued it. Only samples may skip the proxy.
 pub service Routes {
     fn connect(machine: client.workspaces.MachineId) -> core.RequestId
+    /// Another number once another way leads to the machine, as after it was gone. None while it can't be reached.
+    fn way(machine: client.workspaces.MachineId) -> Option<u64>
     fn diagnose(machine: client.workspaces.MachineId, authority: str) -> core.RequestId
     fn restore(machine: client.workspaces.MachineId, pane: str) -> core.RequestId
     fn publish(machine: client.workspaces.MachineId, pane: str, navigation: Navigation)

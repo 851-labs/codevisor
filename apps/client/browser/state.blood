@@ -33,6 +33,8 @@ pub struct State {
     priv original: Option<client.web.Favicon> = .None
     pub icon: ui.ImageId = ui.ImageId.none()
     priv load: Load = .Unopened
+    /// The way to the machine when this page was last opened (`client.web.Routes.way`).
+    priv way: Option<u64> = .None
     priv history: webview.History = .Neither
     priv next: Option<webview.Navigation> = .None
     priv visit: Option<client.web.Visit> = .None
@@ -116,6 +118,7 @@ pub fn State.turn(
     let changed = false
     if s.load is .Closed { return false }
     if s.load is .Sample && s.next.is_none() { return false }
+    s.take_new_way(machine)
     if s.load is .Restoring(id) {
         if s.next.is_none() {
             let i = replies.find_index({ r => r.id == id }) ?? return false
@@ -159,6 +162,7 @@ pub fn State.turn(
             if s.load is .Starting(_) && s.surface is .Typed(_) { s.commands.push(.Keyboard(true)) }
             return true
         }
+        s.way = client.web.Routes.way(machine)
         s.load = .Connecting(client.web.Routes.connect(machine))
         window.prepare()
         return true
@@ -225,6 +229,14 @@ pub fn State.turn(
     if s.load.page().is_some() { window.keep(page) }
     if s.tools_turn(mut window, machine, replies, outside) { changed = true }
     changed
+}
+
+/// Opens a page again that lost its machine, once another way leads there. It tries each way once, so a page that
+/// can't be reached over the new one either stays as it is until somebody asks for it.
+fn State.take_new_way(mut s: State, machine: client.workspaces.MachineId) needs { client.web.Routes } {
+    if !(s.load is .Failed(_, -130) | .Unavailable(-130)) || s.next.is_some() { return }
+    let way = client.web.Routes.way(machine)
+    if way.is_some() && way != s.way { s.next = .Some(.Visit(s.address.clone())) }
 }
 
 fn State.busy(s: State) -> bool {
