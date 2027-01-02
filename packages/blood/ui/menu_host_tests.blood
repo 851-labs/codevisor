@@ -203,6 +203,19 @@ test "a pop-up button opens on the press, over itself" {
     assert style is .PopUp
 }
 
+test "a command's menu opens at the button that it belongs to, wherever the keyboard is" {
+    let d = Desk.open()
+    let button = ui.key("root").child("model")
+    d.w.input_with(mut d.s, .Focus { id: ui.key("root").child("draft") }, draw, on)
+    for style in [ui.MenuStyle.PopUp, .PullDown] {
+        let c = ui.Cmds.new<Msg>()
+        if style is .PopUp { c.pop_up_at(button, thread_menu(1)) } else { c.pull_down_at(button, thread_menu(1)) }
+        d.w.menus.popup = .None
+        ui.engine.take_asks(mut d.w, mut c)
+        assert d.w.menus.owner == button
+    }
+}
+
 test "a menu opens at a point of a control that only the app knows" {
     let d = Desk.open()
     let c = ui.Cmds.new<Msg>()

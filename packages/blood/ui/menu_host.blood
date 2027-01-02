@@ -158,6 +158,19 @@ pub fn Cmds.pull_down<Msg>(mut c: ui.Cmds<Msg>, move menu: ui.Menu<Msg>) { c.ask
 /// Opens `menu` over the control that sent this message, its checked item in place of the label.
 pub fn Cmds.pop_up<Msg>(mut c: ui.Cmds<Msg>, move menu: ui.Menu<Msg>) { c.ask_menu(.Popup(.PopUp), move menu) }
 
+/// `pull_down` and `pop_up` at the control `at`, for a menu that a command opens too: the keyboard can be anywhere then.
+pub fn Cmds.pull_down_at<Msg>(mut c: ui.Cmds<Msg>, at: ui.Id, move menu: ui.Menu<Msg>) {
+    c.ask_menu_at(.Popup(.PullDown), at, move menu)
+}
+pub fn Cmds.pop_up_at<Msg>(mut c: ui.Cmds<Msg>, at: ui.Id, move menu: ui.Menu<Msg>) {
+    c.ask_menu_at(.Popup(.PopUp), at, move menu)
+}
+priv fn Cmds.ask_menu_at<Msg>(mut c: ui.Cmds<Msg>, kind: ui.AskKind, at: ui.Id, move menu: ui.Menu<Msg>) {
+    let n = c.asks.len()
+    c.ask_menu(kind, move menu)
+    if c.asks.len() > n && !at.is_none() { c.asks[n].from = .Some(at) }
+}
+
 /// Opens `menu` over the control that sent this message, as the path over a file in Xcode does: the item with the
 /// number `id` lies on its words, which start `lead` points into the control. `Menu.next_id` says the number of an item
 /// before it is added.

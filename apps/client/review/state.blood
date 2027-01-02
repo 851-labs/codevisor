@@ -32,6 +32,8 @@ pub struct State {
     priv viewed: Vec<Revision> = []
     priv comments: Vec<Comment> = []
     priv note: ui.Id = ui.Id.none()
+    /// The button that says what is compared. Its menu opens there, also from the keyboard.
+    priv scope_button: ui.Id = ui.Id.none()
     priv draft: Option<Comment> = .None
     priv left: f32 = 0.0
 }
@@ -40,7 +42,7 @@ pub enum Msg {
     Poll(core.RequestId), Started(core.RequestId), Slow(core.RequestId), Event(client.workspaces.ReviewEvent)
     Compare(client.workspaces.Compare), Switch, Rows(kit.list.RowsMsg), Next, Previous, Viewed
     Scope, Files, Jump(u64), Toggle(u64), Mark(u64), Tip(kit.TooltipMsg)
-    Note(ui.Id), Comment, Type(str), Save, Cancel
+    ScopeButton(ui.Id), Note(ui.Id), Comment, Type(str), Save, Cancel
 }
 pub fn State.new() -> State { State {} }
 pub fn State.accepts(s: State, id: core.RequestId) -> bool {
@@ -111,6 +113,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let forward = m is .Next
     match move m {
         .Note(id) => s.note = id
+        .ScopeButton(id) => s.scope_button = id
         .Tip(m) => s.tips.on(move m, mut cmds) { move t => .Tip(move t) }
         .Branches => {
             s.branch_field = ui.Id.none()
@@ -146,7 +149,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 menu.item("Previous Change", .Previous)
                 menu.item("Next Change", .Next)
             }
-            cmds.pop_up(move menu)
+            cmds.pop_up_at(s.scope_button, move menu)
         }
         .Files => if s.load is .Ready(files, _, _) {
             let menu = ui.Menu.new<Msg>()
@@ -154,7 +157,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 menu.item(files[i].path, .Jump(i))
                 menu.checked(s.viewed.contains(revision(files[i])))
             }
-            cmds.pull_down(move menu)
+            cmds.pull_down_at(s.scope_button, move menu)
         }
         .Jump(i) => if i < s.files.len() {
             let first = s.files[i].start

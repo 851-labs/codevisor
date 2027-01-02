@@ -62,6 +62,9 @@ pub fn State.controls(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit
         v.arrow_keys()
         let note = kit.field_id(v.scope_id().child("note"))
         if s.note != note { v.tell_first(.Note(note)) }
+        // While a comment is written its field is there instead.
+        let button = if s.draft is .Some(_) { ui.Id.none() } else { v.scope_id().child("scope") }
+        if s.scope_button != button { v.tell_first(.ScopeButton(button)) }
         if s.draft is .Some(c) {
             v.key(.Enter, ui.Mods {}, .Save)
             v.key(.Escape, ui.Mods {}, .Cancel)
