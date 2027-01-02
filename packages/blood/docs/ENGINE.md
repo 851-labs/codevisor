@@ -37,6 +37,7 @@ Besides the paths, which `./b upstream` takes care of. Say here what and why.
 - `transcript` has a row of ours, `RowKind.Delivery`: a few words under the right end of a person's message that say where it is. `State.is_writing` and `State.finish_writing` in `transcript/sync.blood` are ours too, for a stop button that stays until the last words are there.
 - `UiOutline.at_tenths` and `step_tenths` hold the points of an outline in half the room, for a whole set of icons.
 - `ui/mac/tint_mac.inc` is ours. It gives a dark window the tint that macOS mixes into it from the desktop, which Metal can't see. It puts the tinted backgrounds into the system's colors that `look_mac.inc` hands over, and the one of a sidebar after them (`SystemColors.pane`).
+- `glass_shine` in both shaders has no gain, and stops at white. Miso gives the light along the rim the gain of 1.2 that the layers of `NSGlassEffectView` have: 1.0954, its square root, and up to 1.0864 of white (#218 there). Over the dark title bar of the Swift app on macOS 27.0 the rim has 99 of 255. Ours has 100, and had 110 with the gain. In light mode the pixel inside it has 247 in both, and had 253. `lens_shine` is Miso's.
 
 ## Tests
 

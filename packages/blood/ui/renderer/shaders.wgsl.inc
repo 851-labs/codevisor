@@ -1080,10 +1080,11 @@ fn glass_tone(c: vec3f, frost: f32, press: f32, dark: bool, plain: bool, flat: b
 // How far large glass looks past its edge, at most.
 const GLASS_REACH: f32 = 140.0;
 
+// Without the gain of 1.2 that Miso gives it: see glass_shine in ../mac/shaders.metal.inc.
 fn glass_shine(c: vec3f, frost: f32) -> vec3f {
     let full = vec3f(dot(c, vec3f(1.1202, -0.1894, -0.0190)), dot(c, vec3f(-0.0563, 0.9871, -0.0191)),
         dot(c, vec3f(-0.0563, -0.1893, 1.1574))) + 0.1471;
-    return clamp(1.0954451 * mix(1.3333 * c - 0.0667 * glass_luma(c) + 0.2, full, frost), vec3f(-0.75), vec3f(1.0864));
+    return clamp(mix(1.337 * c - 0.075 * glass_luma(c) + 0.2, full, frost), vec3f(-0.75), vec3f(1.0));
 }
 
 // The same over a lens, whose lights were measured without the gain.

@@ -1436,14 +1436,14 @@ static inline float3 glass_tone(float3 c, float frost, float press, bool dark, b
 // How far large glass looks past its edge, at most. glass_sight counts on it.
 constant float GLASS_REACH = 140.0f;
 
-// The color that light along the rim has over `c`. Clear glass has more of it. AppKit's layer of light has a gain of
-// 1.2, which is 1.095 for encoded colors, and stops at 1.2 of white, which is 1.0864.
+// The color that light along the rim has over `c`. Clear glass has more of it. Miso gives it AppKit's gain of 1.2. In the
+// Swift app on macOS 27 the rim has none of that: 99 of 255 over its dark sidebar, which this gives, and 110 with it.
 static inline float3 glass_shine(float3 c, float frost) {
     float3 full = float3(
         dot(c, float3(1.1202f, -0.1894f, -0.0190f)),
         dot(c, float3(-0.0563f, 0.9871f, -0.0191f)),
         dot(c, float3(-0.0563f, -0.1893f, 1.1574f))) + 0.1471f;
-    return clamp(1.0954451f * mix(1.3333f * c - 0.0667f * glass_luma(c) + 0.2f, full, frost), -0.75f, 1.0864f);
+    return clamp(mix(1.337f * c - 0.075f * glass_luma(c) + 0.2f, full, frost), -0.75f, 1.0f);
 }
 
 // The same over a lens, whose lights were measured without the gain.
