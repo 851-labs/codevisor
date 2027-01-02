@@ -351,6 +351,7 @@ priv fn holds_left(cp: u32) -> bool {
     cp == 0x3001 || cp == 0x3002 || cp == 0xFF0C || cp == 0xFF0E || cp == 0xFF01 || cp == 0xFF1F
         || cp == 0x300D || cp == 0x300F || cp == 0xFF09 || cp == 0x3011 || cp == 0x30FC
         || cp == ',' || cp == '.' || cp == ')' || cp == '!' || cp == '?' || cp == ':' || cp == ';'
+        || cp == ']' || cp == '}' || cp == '"' || cp == '\'' || cp == 0x2019 || cp == 0x201D || cp == 0xBB || cp == 0x203A
 }
 
 /// Marks that never end a line, not even with spaces after them.

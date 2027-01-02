@@ -2,10 +2,7 @@
 
 ## Left
 
-Tried with a real server and an agent that only pretends. Starting a new chat is in [projects](projects.md).
-
-- [ ] (S) Hold a whole conversation with the real Claude Code, with a tool, a stop and a message in the middle of an answer. It was done with the real Codex.
-- [ ] (M) See that a message sent in the middle of the work waits for a tool, and send it now or delete it from its menu.
+Nothing that is known. Whole conversations with the real Codex and the real Claude Code work: long answers, tools, questions, plans, permissions, a stop, a failed turn with Retry, and a message in the middle of the work that waits for a tool, goes out at once or is deleted. Starting a new chat is in [projects](projects.md).
 
 ## From draft to delivered turn
 

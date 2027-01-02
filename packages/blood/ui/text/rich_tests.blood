@@ -30,6 +30,13 @@ test "a line never ends between the hyphens of a flag and its name" {
     }
 }
 
+test "a closing quotation mark stays with its word" {
+    for value in ["Can you see us?\"", "Can you see us!\u{201D}"] {
+        let least = wrapped(value[12..], one(value[12..]), 400.0).width.to_u64() + 1
+        for w in least..200u64 { for l in wrapped(value, one(value), w.to_f32()).lines { assert l.start <= 12 } }
+    }
+}
+
 test "a word that is too long breaks anywhere" {
     let value = "abcdefghijklmnopqrstuvwxyz"
     let t = wrapped(value, one(value), 40.0)
