@@ -299,6 +299,7 @@ priv fn App.run_turn(
         std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio
     } {
     if id is .Pane(key) { a.browser.remember(key, sh.host_handle()) }
+    if id is .Pane(_) | .Main { a.browser.dress(w.slab.v.look.dark) }
     // Of the windows beside the main one. Whatever concerns them wakes the app.
     let sleep = LONGEST_SLEEP_MS
     if a.window.listens(id) {

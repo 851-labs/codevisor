@@ -8,6 +8,7 @@ priv layer Chromium(kind: Kind): webview.Pages {
     let all: std.sync.Mutex<Asked> = std.sync.Mutex.new(Asked {})
     fn start() -> bool { true }
     fn stop() {}
+    fn dark(_is: bool) {}
     fn open(_host: u64, page: webview.Page, _address: str, _proxy: str) -> bool {
         all.with { mut a => a.opened.push(page) }
         true

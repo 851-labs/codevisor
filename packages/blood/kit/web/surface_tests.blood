@@ -16,13 +16,15 @@ priv fn draw(layer: Layer, mut v: ui.View<Msg>) {
     }
 }
 test "the divider leaves the page live and a sheet hides it only while open" {
+    // The window of Linux draws the page itself, up to its edges, and never hides it for what lies over it.
+    let is_drawn = std.os.target() == .Linux
     let scene = ui.Scene.open<Msg>(64, 300.0, 200.0)
     scene.prefer(.Instant)
     let window = ui.Window.headless(.Dark)
     for layer in [Layer.Divider, Layer.Sheet, Layer.Divider] {
         scene.invalidate()
         let _ = scene.step_with(layer, mut window, ui.OutlineText {}, draw)
-        assert scene.surface(1) is .Some(page) && page.visible && page.covered == (layer is .Sheet)
+        assert scene.surface(1) is .Some(page) && page.visible && page.covered == (is_drawn || layer is .Sheet)
         assert scene.surfaces_changed()
     }
 }

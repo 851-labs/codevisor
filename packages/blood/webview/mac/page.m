@@ -57,6 +57,7 @@ void web_prepare(void) {
 void web_keep(const uint8_t *profile, size_t length, const uint8_t *cache, size_t size) {
     (void)profile; (void)length; (void)cache; (void)size;
 }
+void web_dark(int32_t is) { (void)is; }
 int32_t web_start(void) {
     int32_t (*start)(void) = entry("web_start");
     @autoreleasepool { return start ? start() : 0; }

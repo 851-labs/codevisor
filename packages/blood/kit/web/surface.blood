@@ -9,7 +9,8 @@ namespace kit.web
 
 /// Leave room for a divider that paints half a point inside the pane. Even that hairline would
 /// otherwise hide the whole native view. Inset by a whole point so the picture lands on physical
-/// pixels at both 1× and 2×. The picture keeps its scale while the pane changes size.
+/// pixels at both 1× and 2×. The picture keeps its scale while the pane changes size. On Linux the window
+/// draws the page itself, and it fills the pane.
 ///
 /// `slot` is none while the page is still to come. `keyboard` is for `page_place`.
 pub fn surface<Msg>(
@@ -18,7 +19,8 @@ pub fn surface<Msg>(
 ) {
     let background = match snapshot { .Waiting => loading, .Ready { background, .. } => background }
     let style = v.style(ui.Style { bg: .Some(background), clip_children: true })
-    let box = ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(1.0), style }
+    let room = if std.os.target() == .Linux { 0.0f32 } else { 1.0 }
+    let box = ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(room), style }
     v.stack(key, box) { mut v =>
         if snapshot is .Ready { image, size, .. } { v.image("snapshot", size, image) }
         if slot is .Some(slot) { v.surface("native", slot, .Fill, .Fill) }

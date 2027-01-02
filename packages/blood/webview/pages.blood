@@ -62,6 +62,7 @@ pub enum Change {
 pub service Pages {
     fn start() -> bool
     fn stop()
+    fn dark(is: bool)
     fn open(host: u64, page: Page, address: str, proxy: str) -> bool
     fn navigate(page: Page, action: Navigation)
     fn command(page: Page, command: Command)
@@ -89,6 +90,7 @@ pub struct Window {
     priv pictures: Vec<(Page, ui.ImageId, u64)> = []
     priv previous: Vec<Page> = []
     priv host: u64 = 0
+    priv is_dark: bool = false
 }
 pub fn Window.new() -> Window { Window {} }
 pub fn Window.begin(mut w: Window, host: u64) {
@@ -96,6 +98,12 @@ pub fn Window.begin(mut w: Window, host: u64) {
     w.saved.clear()
     w.host = host
     w.previous = std.mem.take(mut w.current)
+}
+/// The app is dark now, or light. Pages that can be either follow it, and new ones begin so.
+pub fn Window.dress(mut w: Window, is_dark: bool) needs { Pages } {
+    if w.is_dark == is_dark { return }
+    w.is_dark = is_dark
+    Pages.dark(is_dark)
 }
 /// Start while the first page waits for its route. No page or machine profile is opened here.
 pub fn Window.prepare(mut w: Window) needs { Pages } {

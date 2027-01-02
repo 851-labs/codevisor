@@ -1,12 +1,15 @@
 namespace webview
 
-priv struct Calls { starts: u64 = 0, stops: u64 = 0, opened: Vec<Page> = [], closed: Vec<Page> = [] }
+priv struct Calls {
+    starts: u64 = 0, stops: u64 = 0, opened: Vec<Page> = [], closed: Vec<Page> = [], looks: Vec<bool> = []
+}
 priv service Recorder { fn read() -> Calls }
 priv layer Mock: Pages, Recorder {
     let calls: std.sync.Mutex<Calls> = std.sync.Mutex.new(Calls {})
     fn read() -> Calls { calls.with { mut s => s.clone() } }
     fn start() -> bool { calls.with { mut s => s.starts += 1 }; true }
     fn stop() { calls.with { mut s => s.stops += 1 } }
+    fn dark(is: bool) { calls.with { mut s => s.looks.push(is) } }
     fn open(host: u64, page: Page, address: str, proxy: str) -> bool {
         calls.with { mut s => s.opened.push(page) }
         true
@@ -28,6 +31,8 @@ test "a window starts once, keeps moved pages and closes only removed pages" {
         w.begin(1)
         w.finish()
         assert Recorder.read().starts == 0
+        for is_dark in [false, true, true, false] { w.dress(is_dark) }
+        assert Recorder.read().looks == [true, false]
         w.begin(1)
         w.prepare()
         w.prepare()

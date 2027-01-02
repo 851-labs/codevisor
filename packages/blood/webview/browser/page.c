@@ -238,6 +238,30 @@ bool send_method(cef_browser_host_t *host, int number, const char *method, const
     free(t.text);
     return is_sent;
 }
+static bool is_dark;
+static void dress(cef_browser_host_t *host) {
+    send_method(host, next_number(), "Emulation.setEmulatedMedia", is_dark ? "{\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":\"dark\"}]}"
+                                                                           : "{\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":\"light\"}]}");
+}
+void dress_pages(bool dark) {
+    is_dark = dark;
+    for (Page *p = pages; p; p = p->next) {
+        cef_browser_host_t *host = p->browser ? p->browser->get_host(p->browser) : NULL;
+        if (!host) continue;
+        dress(host);
+        RELEASE(host);
+        touch_page(p);
+    }
+}
+void join_page(Page *page, cef_browser_t *browser) {
+    cef_browser_host_t *host = browser->get_host(browser);
+    page->browser = browser;
+    page->id = browser->get_identifier(browser);
+    page->observer = host->add_dev_tools_message_observer(host, &observer);
+    dress(host);
+    RELEASE(host);
+    news_of(page)->started = true;
+}
 static void device_set(Page *page, bool is_done) {
     Text t = {0};
     put(&t, "{\"id\":");

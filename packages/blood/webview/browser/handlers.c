@@ -307,11 +307,8 @@ static void CEF_CALLBACK after_created(cef_life_span_handler_t *self, cef_browse
     while (page && !(page->opener && page->opener_id == from && !page->browser)) page = page->next;
     Page *opener = page ? page_in(page->opener) : NULL;
     if (page && opener && opener->stage == OPEN && opener->offer == page->slot) {
-        page->browser = browser;
-        page->id = browser->get_identifier(browser);
+        join_page(page, browser);
         page->stage = OPEN;
-        page->observer = host->add_dev_tools_message_observer(host, &observer);
-        news_of(page)->started = true;
         add_row(&news_of(opener)->links, 0, page->link);
         page->link = NULL;
     } else if (!page) {

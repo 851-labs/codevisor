@@ -50,12 +50,7 @@ static void create_page(Page *page, cef_request_context_t *context) {
         fail_page(page, NOT_OPENED_ERROR);
         return;
     }
-    page->browser = browser;
-    page->id = browser->get_identifier(browser);
-    cef_browser_host_t *host = browser->get_host(browser);
-    page->observer = host->add_dev_tools_message_observer(host, &observer);
-    RELEASE(host);
-    news_of(page)->started = true;
+    join_page(page, browser);
     // The client closed it while Chromium began with it.
     if (page->stage == CLOSED) close_page(page, true);
     else page->stage = OPEN;
@@ -337,6 +332,7 @@ static void obey(void *context) {
     case ASK_OPEN: open_page(order); break;
     case ASK_ADOPT: adopt_page(slot, &place); break;
     case ASK_END: end_all(); break;
+    case ASK_DARK: dress_pages(order->about.size && *order->bytes); break;
     case ASK_SIZE: if (page) resize_page(page, &place); break;
     case ASK_MORE:
         if (page) page->is_waiting = false;

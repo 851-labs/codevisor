@@ -28,6 +28,8 @@ enum {
     // Somebody did something to the page that it may not have noticed itself.
     ASK_TOUCHED,
     ASK_END,
+    // For all pages, in slot 0. A byte, 1 or 0: whether the app is dark.
+    ASK_DARK,
     // ---- Only on Linux, as ../ui/linux/guests.h says them
     // `GuestPointer`
     ASK_POINTER = 200,
