@@ -34,6 +34,7 @@ The rehearsal machine runs Windows Server 2025 x64 with the Microsoft Basic Disp
 - [x] Web pages open in tabs, splits and windows of their own, and move between them with what was typed. Links, popups with a form, questions, downloads, choosing a file, find, zoom, developer tools and the app's shortcuts work from inside a page. When Chromium ends by itself the page says so, and Try Again or Ctrl+R brings it back.
 - [x] Several windows: a pane in its own window keeps working when the main one closes, and goes back to its place when its own closes. It comes back after a restart. Ctrl+Q asks once in the window in front, and Ctrl+, opens the settings from each. Nothing uses the processor while nobody does anything.
 - [x] The Notifications page has the sections, the order and the controls of the Mac's in both themes. Only what it says about permission is Windows' own.
+- [x] A screenshot, files copied in Explorer and files out of a ZIP can be pasted into a chat and a post, or dropped there. A photo from a phone stands upright. Copying a picture gives other programs the file, a PNG and a bitmap.
 
 ## Left
 

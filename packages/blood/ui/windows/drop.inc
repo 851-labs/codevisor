@@ -1,10 +1,11 @@
 #include <shellapi.h>
-#include <wincodec.h>
+#include <shlobj.h>
+#include "pictures_win.h"
 
 enum { IMAGE_FILE, TEXT_FILE, FOLDER, OTHER_FILE, WORDS };
 enum { LISTED, READY, TOO_LARGE, UNREADABLE };
 enum { CLIPBOARD_ITEMS = 1, HOVER_ITEMS, DROPPED_ITEMS };
-enum { OVER = 1, LEAVE, LAND, COPY_ONLY = 16 };
+enum { OVER = 1, LEAVE, LAND, OWN = 8, COPY_ONLY = 16 };
 
 static bool append_bytes(FilePaths *out, const void *src, size_t n) {
     if (n > SIZE_MAX - out->size)
@@ -42,27 +43,34 @@ static bool words(FilePaths *out, const uint8_t *utf8, uint64_t n, bool read) {
            append_bytes(out, &zero, 4);
 }
 
-static void image_info(const WCHAR *path, ParcelHead *h) {
-    h->state = UNREADABLE;
-    IWICImagingFactory *factory = NULL;
-    if (FAILED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory,
-                                (void **)&factory)))
-        return;
-    IWICBitmapDecoder *decoder = NULL;
-    if (SUCCEEDED(IWICImagingFactory_CreateDecoderFromFilename(factory, path, NULL, GENERIC_READ,
-                                                               WICDecodeMetadataCacheOnDemand, &decoder))) {
-        IWICBitmapFrameDecode *frame = NULL;
-        if (SUCCEEDED(IWICBitmapDecoder_GetFrame(decoder, 0, &frame))) {
-            if (SUCCEEDED(IWICBitmapFrameDecode_GetSize(frame, &h->width, &h->height)))
-                h->state = h->width > 16384 || h->height > 16384 ? TOO_LARGE : READY;
-            IWICBitmapFrameDecode_Release(frame);
-        }
-        IWICBitmapDecoder_Release(decoder);
-    }
-    IWICImagingFactory_Release(factory);
+enum { IMAGE_SIDE = 16384, IMAGE_BYTES = 64 * 1024 * 1024 };
+static void image_info(const char *source, ParcelHead *h) {
+    h->state = !picture_size(source, &h->width, &h->height)             ? UNREADABLE
+               : h->width > IMAGE_SIDE || h->height > IMAGE_SIDE ? TOO_LARGE
+                                                                 : READY;
+}
+static char *utf8_of(const WCHAR *text) {
+    const int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, -1, NULL, 0, NULL, NULL);
+    char *out = n > 0 ? malloc(n) : NULL;
+    if (out) WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, -1, out, n, NULL, NULL);
+    return out;
 }
 
-static ParcelHead describe_file(const WCHAR *path, const WCHAR *name, bool read) {
+enum { TEXT_BYTES = 65536 };
+// UTF-8 without control characters other than tabs and line ends.
+static bool is_plain_text(const WCHAR *path, DWORD size) {
+    static char text[TEXT_BYTES];
+    const HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD got = 0;
+    bool is = file != INVALID_HANDLE_VALUE && ReadFile(file, text, size, &got, NULL) && got == size;
+    if (file != INVALID_HANDLE_VALUE)
+        CloseHandle(file);
+    for (DWORD i = 0; is && i < size; i++)
+        is = ((unsigned char)text[i] >= 32 || text[i] == '\n' || text[i] == '\r' || text[i] == '\t') && text[i] != 127;
+    return is && (!size || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, (int)size, NULL, 0));
+}
+// `source` is `path` after its `file:`.
+static ParcelHead describe_file(const WCHAR *source, const WCHAR *path, const WCHAR *name, bool read) {
     ParcelHead h = {.kind = OTHER_FILE, .state = read ? UNREADABLE : LISTED};
     const WCHAR *ext = wcsrchr(name, '.');
     if (ext) {
@@ -87,16 +95,20 @@ static ParcelHead describe_file(const WCHAR *path, const WCHAR *name, bool read)
         return h;
     h.state = READY;
     if (h.kind == IMAGE_FILE) {
-        if (h.bytes > 64 * 1024 * 1024)
-            h.state = TOO_LARGE;
-        else
-            image_info(path, &h);
-    } else if (h.kind == TEXT_FILE && h.bytes > 65536)
+        char *said = h.bytes > IMAGE_BYTES ? NULL : utf8_of(source);
         h.state = TOO_LARGE;
+        if (said)
+            image_info(said, &h);
+        free(said);
+    } else if (h.kind == TEXT_FILE && h.bytes > TEXT_BYTES)
+        h.state = TOO_LARGE;
+    else if (h.kind == OTHER_FILE && h.bytes <= TEXT_BYTES && is_plain_text(path, h.bytes))
+        h.kind = TEXT_FILE;
     return h;
 }
 
-static bool file_items(FilePaths *out, const uint8_t *paths, size_t len, bool read) {
+// `first` is what the first one is called, if that isn't the name of its file.
+static bool file_items(FilePaths *out, const uint8_t *paths, size_t len, bool read, const WCHAR *first) {
     if (!paths || !len)
         return false;
     Wire w = {paths, paths + len};
@@ -114,12 +126,14 @@ static bool file_items(FilePaths *out, const uint8_t *paths, size_t len, bool re
         for (WCHAR *p = path; *p; p++)
             if ((*p == '/' || *p == '\\') && p[1])
                 name = p + 1;
-        ParcelHead h = describe_file(path, name, read);
         WCHAR *source = malloc((size + 6) * sizeof(WCHAR));
         if (source) {
             memcpy(source, L"file:", 5 * sizeof(WCHAR));
             memcpy(source + 5, path, (size + 1) * sizeof(WCHAR));
         }
+        ParcelHead h = source ? describe_file(source, path, name, read) : (ParcelHead){0};
+        if (!i && first && h.kind == IMAGE_FILE)
+            name = first;
         bool ok = source && append_bytes(out, &h, sizeof h) && add_path(out, source) && add_path(out, name);
         free(source);
         free(path);
@@ -152,24 +166,12 @@ static uint64_t copy_items(FilePaths *items, uint8_t *out, uint64_t cap) {
 
 uint64_t blood_ui_look_at(const uint8_t *paths, uint64_t len, uint8_t *out, uint64_t cap) {
     FilePaths items = {0};
-    size_t n = file_items(&items, paths, len, true) ? copy_items(&items, out, cap) : 0;
+    size_t n = file_items(&items, paths, len, true, NULL) ? copy_items(&items, out, cap) : 0;
     clear_items(&items);
     return n;
 }
 
-static bool read_board(WinShell *s, FilePaths *out) {
-    // Clipboard text belongs to host_clipboard_read. Only a drag carries text as a parcel.
-    if (private_text || !s->hwnd || !win_open_clipboard(s->hwnd))
-        return false;
-    HDROP files = GetClipboardData(CF_HDROP);
-    FilePaths paths = {0};
-    bool ok = files && collect_paths(files, &paths);
-    CloseClipboard();
-    if (ok)
-        ok = file_items(out, paths.data, paths.size, true);
-    clear_items(&paths);
-    return ok;
-}
+#include "given.inc"
 
 uint64_t blood_ui_parcels(uint64_t host, uint64_t from, uint8_t *out, uint64_t cap) {
     BORROW_SHELL(s, host);
@@ -216,49 +218,20 @@ static HRESULT STDMETHODCALLTYPE target_query(IDropTarget *self, REFIID iid, voi
     return S_OK;
 }
 
-static bool data_items(IDataObject *data, FilePaths *items, bool read) {
-    FORMATETC fmt = {CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-    STGMEDIUM medium = {0};
-    if (SUCCEEDED(IDataObject_GetData(data, &fmt, &medium))) {
-        FilePaths paths = {0};
-        bool ok = collect_paths(medium.hGlobal, &paths);
-        ReleaseStgMedium(&medium);
-        if (ok)
-            ok = file_items(items, paths.data, paths.size, read);
-        clear_items(&paths);
-        return ok;
-    }
-    fmt.cfFormat = CF_UNICODETEXT;
-    if (FAILED(IDataObject_GetData(data, &fmt, &medium)))
-        return false;
-    size_t max = GlobalSize(medium.hGlobal) / sizeof(WCHAR);
-    const WCHAR *str = GlobalLock(medium.hGlobal);
-    bool ok = false;
-    if (str) {
-        size_t n = wcsnlen(str, max);
-        if (n && n < max && n <= 4194304) {
-            int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, str, n, NULL, 0, NULL, NULL);
-            uint8_t *text = bytes > 0 ? malloc(bytes) : NULL;
-            ok = text &&
-                 WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, str, n, (char *)text, bytes, NULL, NULL) == bytes &&
-                 words(items, text, bytes, read);
-            free(text);
-        }
-        GlobalUnlock(medium.hGlobal);
-    }
-    ReleaseStgMedium(&medium);
-    return ok;
+// Windows asks again and again while the pointer rests, and once more right before the drop. The last answer counts then.
+static bool drop_event_at(WinShell *s, unsigned phase, float x, float y) {
+    const HostEvent ev = {.kind = UI_EV_DROP, .mods = phase, .a = lroundf(x * 16.f), .b = lroundf(y * 16.f), .t_ns = mono_ns()};
+    const HostEvent last = s->last_drop;
+    if ((phase & 7) == OVER && last.kind && last.mods == ev.mods && last.a == ev.a && last.b == ev.b)
+        return true;
+    s->last_drop = (phase & 7) == OVER ? ev : (HostEvent){0};
+    return push_event_shell(s, ev);
 }
-
 static bool drop_event(WinShell *s, unsigned phase, DWORD keys, POINTL pos) {
     POINT pt = {pos.x, pos.y};
     ScreenToClient(s->hwnd, &pt);
-    float scale = 16.f / effective_scale(s);
-    return push_event_shell(s, (HostEvent){.kind = UI_EV_DROP,
-                                           .mods = phase | COPY_ONLY | ((keys & MK_CONTROL) ? 64 : 0),
-                                           .a = lroundf(pt.x * scale),
-                                           .b = lroundf(pt.y * scale),
-                                           .t_ns = mono_ns()});
+    const float scale = effective_scale(s);
+    return drop_event_at(s, phase | COPY_ONLY | (s->is_lending ? OWN : 0) | ((keys & MK_CONTROL) ? 64 : 0), pt.x / scale, pt.y / scale);
 }
 
 static HRESULT STDMETHODCALLTYPE target_over(IDropTarget *self, DWORD keys, POINTL pt, DWORD *effect) {
@@ -277,8 +250,9 @@ static HRESULT STDMETHODCALLTYPE target_enter(IDropTarget *self, IDataObject *da
         return S_OK;
     }
     s->drop_reply = ASK_DROP;
+    s->last_drop = (HostEvent){0};
     clear_items(&s->hover_items);
-    if (!data_items(data, &s->hover_items, false))
+    if (!given_items(data, &s->hover_items, GIVEN_LISTED))
         clear_items(&s->hover_items);
     return target_over(self, keys, pt, effect);
 }
@@ -296,7 +270,7 @@ static HRESULT STDMETHODCALLTYPE target_drop(IDropTarget *self, IDataObject *dat
     if (!s)
         return S_OK;
     clear_items(&s->dropped_items);
-    if ((offered & DROPEFFECT_COPY) && s->drop_reply == ACCEPT_DROP && data_items(data, &s->dropped_items, true) &&
+    if ((offered & DROPEFFECT_COPY) && s->drop_reply == ACCEPT_DROP && given_items(data, &s->dropped_items, GIVEN_DROPPED) &&
         drop_event(s, LAND, keys, pt))
         *effect = DROPEFFECT_COPY;
     else
@@ -328,6 +302,7 @@ uint64_t blood_ui_answer_drop(uint64_t host, uint64_t takes) {
     BORROW_SHELL(s, host);
     if (!s)
         return 0;
+    s->drop_takes = takes;
     s->drop_reply = takes ? ACCEPT_DROP : REJECT_DROP;
     return 1;
 }

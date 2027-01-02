@@ -25,6 +25,18 @@ priv const TEXT_TYPE: str = "public.utf8-plain-text"
 priv const FILE_TYPE: str = "public.file-url"
 priv const LINK_TYPE: str = "public.url"
 
+/// A short text, a folder and a picture that isn't there, as `file:` and a path, which this computer surely has.
+priv fn hosts() -> str {
+    if std.os.target() == .Windows { "file:C:\\Windows\\System32\\drivers\\etc\\hosts" } else { "file:/etc/hosts" }
+}
+priv fn folder() -> str { if std.os.target() == .Windows { "file:C:\\Windows\\Fonts" } else { "file:/usr/share" } }
+priv fn lost() -> str { if std.os.target() == .Windows { "file:C:\\nowhere\\lost.png" } else { "file:/nowhere/lost.png" } }
+/// The same as the clipboard has it.
+priv fn url(source: str) -> str {
+    let path = std.text.replace(source[5..].clone(), "\\", "/")
+    if path.starts_with("/") { "file://$path" } else { "file:///$path" }
+}
+
 /// Whether an app can give a file that it only writes after the drop. On Linux it is there by then.
 fn promises() -> bool { std.os.target_os() == 1u8 }
 
@@ -276,12 +288,13 @@ priv fn dropped() -> Vec<str> needs { ui.WindowHost, ui.AppHost, ui.ProbeHost, u
         defer put_away()
         let d = Desk.open()
         defer d.windows.close()
-        put(FILE_TYPE, "file:///etc/hosts", false)
+        put(FILE_TYPE, url(hosts()), false)
         put(TEXT_TYPE, "hosts", true)
-        put(FILE_TYPE, "file:///usr/share/", true)
-        put(FILE_TYPE, "file:///nowhere/lost.png", true)
+        put(FILE_TYPE, "${url(folder())}/", true)
+        put(FILE_TYPE, url(lost()), true)
         d.paste()
-        assert d.s.log == ["text ready 'hosts' 0x0, folder ready 'share' 0x0, other lost 'lost.png' 0x0"]
+        let (share, gone) = if std.os.target() == .Windows { ("Fonts", "picture") } else { ("share", "other") }
+        assert d.s.log == ["text ready 'hosts' 0x0, folder ready '$share' 0x0, $gone lost 'lost.png' 0x0"]
     }
 }
 
@@ -472,9 +485,9 @@ priv fn lent(p: ui.Parcel) -> Vec<str> needs { ui.WindowHost, ui.AppHost, ui.Pro
         put(TEXT_TYPE, "words", false)
         let d = Desk.open()
         defer d.windows.close()
-        let file = ui.Parcel { kind: .Text, source: "file:/etc/hosts", name: "hosts" }
+        let file = ui.Parcel { kind: .Text, source: hosts(), name: "hosts" }
         assert copy(d, file)
-        assert !copy(d, ui.Parcel { source: "file:/nowhere/lost", ..file })
+        assert !copy(d, ui.Parcel { source: lost(), ..file })
         d.paste()
         assert d.s.log == ["text ready 'hosts' 0x0"]
     }
@@ -544,7 +557,7 @@ test "messages about drags keep the bytes that they had" {
         d.command('c', 8)
         d.paste()
         assert d.s.log[2] == "picture ready 'Image.png' 2x1"
-        put(FILE_TYPE, "file://$path", false)
+        put(FILE_TYPE, url("file:$path"), false)
         d.paste()
         assert d.s.log[3] == "picture ready 'a93d0117.png' 2x1"
     }

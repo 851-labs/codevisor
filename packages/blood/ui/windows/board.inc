@@ -1,3 +1,5 @@
+// The clipboard of tests. While there is one, the program never sees the person's (private_board.inc).
+static bool private_board;
 static uint8_t *private_text;
 static size_t private_len;
 static bool set_private_text(const uint8_t *text, size_t len) {
@@ -14,13 +16,4 @@ static bool set_private_text(const uint8_t *text, size_t len) {
     private_len = len;
     return true;
 }
-uint64_t blood_ui_private_board(const uint8_t *type, uint64_t type_len, const uint8_t *bytes, uint64_t len,
-                                uint64_t more) {
-    if (!type_len) {
-        free(private_text);
-        private_text = NULL;
-        private_len = 0;
-        return 1;
-    }
-    return set_private_text(bytes, len);
-}
+static void clear_private_board(void);
