@@ -1,5 +1,5 @@
 enum DictationEvent: Equatable, Sendable {
-  case allowed(Bool)
+  case allowed
   case fetching(Double)
   case ready
   case opened
@@ -33,8 +33,7 @@ enum DictationStage: Equatable, Sendable {
     case (.over, _): return []
     case (_, .cancel): return end([])
     case (_, .failed(let why)): return end([.failed(why)])
-    case (.asking, .allowed(false)): return end([.failed(.microphoneDenied)])
-    case (.asking, .allowed(true)): return go(to: .preparing, [.prepare])
+    case (.asking, .allowed): return go(to: .preparing, [.prepare])
     case (.preparing, .fetching(let done)): return [.tell(.preparing(done))]
     case (.preparing, .ready): return go(to: .opening, [.openMicrophone])
     case (.opening, .opened): return go(to: .listening(DictationWords()), [.tell(.listening)])

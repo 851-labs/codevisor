@@ -6,7 +6,7 @@ import Testing
 
 struct DictationRunTests {
   @Test func microphoneOpensAfterPermissionAndDownloadAndClosesBeforeTheLastWords() async {
-    let bench = Bench(allowed: true)
+    let bench = Bench()
     var news = bench.news.makeAsyncIterator()
     #expect(await news.next() == .preparing(0.5))
     #expect(bench.took() == ["prepare"])
@@ -24,14 +24,14 @@ struct DictationRunTests {
   }
 
   @Test func refusedMicrophoneIsNeverOpened() async {
-    let bench = Bench(allowed: false)
+    let bench = Bench(refusal: .microphoneDenied)
     var news = bench.news.makeAsyncIterator()
     #expect(await news.next() == .failed(.microphoneDenied))
     #expect(bench.took() == ["close", "stop"])
   }
 
   @Test func finishingDuringTheDownloadOpensNothing() async {
-    let bench = Bench(allowed: true)
+    let bench = Bench()
     var news = bench.news.makeAsyncIterator()
     #expect(await news.next() == .preparing(0.5))
     bench.run.finish()
@@ -83,8 +83,8 @@ private struct Bench {
   let news: AsyncStream<DictationNews>
   let run: DictationRun
 
-  init(allowed: Bool) {
-    microphone = Microphone(diary: diary, allowed: allowed)
+  init(refusal: DictationFailure? = nil) {
+    microphone = Microphone(diary: diary, refusal: refusal)
     recogniser = Recogniser(diary: diary)
     let (news, tell) = AsyncStream.makeStream(of: DictationNews.self)
     self.news = news
@@ -102,15 +102,15 @@ private struct Bench {
 private final class Microphone: DictationMicrophone {
   let opened = AsyncStream.makeStream(of: Void.self)
   private let diary: Diary
-  private let allowed: Bool
+  private let refusal: DictationFailure?
   private let listener = Mutex<(@Sendable (DictationHeard) -> Void)?>(nil)
 
-  init(diary: Diary, allowed: Bool) {
+  init(diary: Diary, refusal: DictationFailure?) {
     self.diary = diary
-    self.allowed = allowed
+    self.refusal = refusal
   }
 
-  func mayListen() async -> Bool { allowed }
+  func ask() async throws(DictationFailure) { if let refusal { throw refusal } }
 
   func open(_ hear: @escaping @Sendable (DictationHeard) -> Void) {
     listener.withLock { $0 = hear }

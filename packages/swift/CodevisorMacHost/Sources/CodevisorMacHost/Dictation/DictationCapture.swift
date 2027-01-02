@@ -18,7 +18,10 @@ final class DictationCapture: NSObject, DictationMicrophone, AVCaptureAudioDataO
   private var device = Device.closed
   private var hearing = Hearing.nothing
 
-  func mayListen() async -> Bool { await AVCaptureDevice.requestAccess(for: .audio) }
+  func ask() async throws(DictationFailure) {
+    guard AVCaptureDevice.default(for: .audio) != nil else { throw .noDevice }
+    guard await AVCaptureDevice.requestAccess(for: .audio) else { throw .microphoneDenied }
+  }
 
   func open(_ hear: @escaping @Sendable (DictationHeard) -> Void) {
     sound.async { self.hearing = .listener(hear, DictationPieces()) }

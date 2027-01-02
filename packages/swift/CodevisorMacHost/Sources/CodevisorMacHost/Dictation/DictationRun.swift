@@ -4,7 +4,7 @@ enum DictationHeard: Sendable {
 }
 
 protocol DictationMicrophone: Sendable {
-  func mayListen() async -> Bool
+  func ask() async throws(DictationFailure)
   func open(_ hear: @escaping @Sendable (DictationHeard) -> Void)
   func close(_ closed: @escaping @Sendable () -> Void)
 }
@@ -34,7 +34,7 @@ final class DictationRun: Sendable {
     let (stream, events) = AsyncStream.makeStream(of: DictationEvent.self)
     self.events = events
     Task(priority: .userInitiated) { await follow(stream) }
-    Task(priority: .userInitiated) { events.yield(.allowed(await microphone.mayListen())) }
+    Task(priority: .userInitiated) { await ask() }
   }
 
   func finish() { events.yield(.finish) }
@@ -61,6 +61,15 @@ final class DictationRun: Sendable {
       microphone.close {}
       recogniser.stop()
     case .tell(let news): tell(news)
+    }
+  }
+
+  private func ask() async {
+    do throws(DictationFailure) {
+      try await microphone.ask()
+      events.yield(.allowed)
+    } catch {
+      events.yield(.failed(error))
     }
   }
 
