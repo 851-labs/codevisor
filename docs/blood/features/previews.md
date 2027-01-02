@@ -2,7 +2,6 @@
 
 ## Left
 
-- [ ] (S) Check a feed attachment arriving from a second machine on a live thread. The scratch feed had no threads.
 - [ ] (S) Check the Mac save panel and Show in Finder on Mac.
 - [ ] (M) Check on a Mac that Share… in the lightbox and in File Actions opens the system sheet at the pointer, also for a file of another machine, and say when a chosen destination fails.
 - [ ] (M) Check Quick Look for native documents on Mac.
