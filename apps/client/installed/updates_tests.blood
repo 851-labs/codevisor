@@ -15,6 +15,7 @@ priv layer OwnerOf(computer: Owner): Computer {
     fn look_at_data(_path: str) -> Data { .Whole }
     fn lacks_mark(_path: str) -> bool { false }
     fn has_window() -> bool { true }
+    fn server_work() -> ServerWork { .Unknown }
     fn crash_quietly(_path: str) {}
     fn crash_as_usual() {}
     fn quit_without_asking() {}

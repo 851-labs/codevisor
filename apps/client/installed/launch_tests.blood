@@ -6,7 +6,7 @@ priv const OWN_PROCESS: i64 = 7
 /// A made-up Mac. The app asks about the agent each time it looks for the server, and then the server goes on.
 priv struct Mac {
     says: Vec<str>, answer: AgentAnswer = .Started, has_own_server: bool = false, calls: Vec<str> = []
-    turns_without_window: i64 = 2, damaged: Vec<str> = []
+    turns_without_window: i64 = 2, damaged: Vec<str> = [], work: Vec<ServerWork> = []
 }
 priv layer FakeMac(mac: std.sync.Shared<std.sync.Mutex<Mac>>, data: str): Computer needs { std.sys.Fs } {
     fn build() -> Option<u64> { .Some(BUILD) }
@@ -28,6 +28,7 @@ priv layer FakeMac(mac: std.sync.Shared<std.sync.Mutex<Mac>>, data: str): Comput
     }
     fn lacks_mark(_path: str) -> bool { false }
     fn has_window() -> bool { mac.with_mutex { mut m => m.turns_without_window -= 1; m.turns_without_window < 0 } }
+    fn server_work() -> ServerWork { mac.with_mutex { mut m => m.work.remove(0) ?? .Unknown } }
     fn crash_quietly(_path: str) { mac.with_mutex { mut m => m.calls.push("quiet") } }
     fn crash_as_usual() { mac.with_mutex { mut m => m.calls.push("loud") } }
     fn quit_without_asking() { mac.with_mutex { mut m => m.calls.push("unasked") } }
@@ -100,6 +101,21 @@ test "whatever moves in the server is passed on, and nothing while it stands sti
     } {
         // Waiting, checking, starting, the steps four and five of the server, healthy.
         assert ends_with(start(STARTING, ""), .Healthy, 6)
+    }
+    let _ = calls(move mac)
+}
+test "a server that says nothing is passed on while it works, and not while it repeats itself" {
+    // The app looks at its work every 40 turns.
+    let says: Vec<str> = ["" for _ in 0..40 * 6]
+    says.push(said("ready"))
+    let work: Vec<ServerWork> = [.Checked, .Done(3), .Unknown, .Done(2), .Done(3), .Done(5)]
+    let mac = std.sync.Shared.new_mutex(Mac { says: move says, work: move work })
+    provide {
+        std.sys.MemFs, std.sys.Clock.Test, std.sys.Process.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic
+        FakeMac(mac, app().data())
+    } {
+        // Waiting, checking, starting, three times that it got further, healthy.
+        assert ends_with(start(STARTING, OLD), .Healthy, 7)
     }
     let _ = calls(move mac)
 }
