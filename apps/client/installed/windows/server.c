@@ -114,8 +114,8 @@ static bool create(const WCHAR *program, WCHAR *command, const WCHAR *folder) {
 }
 
 static enum Answer start(void) {
-    WCHAR folder[PATH_ROOM], versions[PATH_ROOM], program[PATH_ROOM], other[PATH_ROOM], request[PATH_ROOM], command[4 * PATH_ROOM];
-    DWORD process;
+    WCHAR folder[PATH_ROOM], versions[PATH_ROOM], program[PATH_ROOM], other[PATH_ROOM], request[PATH_ROOM], command[4 * PATH_ROOM], name[NAME_ROOM];
+    DWORD process, size = NAME_ROOM;
     if (!own_versions(folder, versions) || !join(program, folder, SERVER) || !join(request, g_data, L"\\app-update-request.json")) return Refused;
     const enum Holder holder = holder_of(g_data, &process, other);
     if (holder == PersonsServer || (holder == OurServer && !_wcsicmp(other, program))) return Started;
@@ -123,10 +123,11 @@ static enum Answer start(void) {
     SetEnvironmentVariableW(L"CODEVISOR_APP_HOSTED", L"1");
     SetEnvironmentVariableW(L"CODEVISOR_APP_UPDATE_REQUEST_PATH", request);
     find_git();
+    const bool has_name = GetComputerNameExW(ComputerNamePhysicalDnsHostname, name, &size) && size;
     const int length = swprintf(command, ARRAYSIZE(command),
                                 L"\"%ls\" serve --host 127.0.0.1 --db \"%ls\\codevisor-server.sqlite\" --upgrade-status \"%ls\\data-upgrade.json\" "
-                                L"--auth token --kind local --service-managed 1",
-                                program, g_data, g_data);
+                                L"--auth token --kind local --service-managed 1%ls%ls%ls",
+                                program, g_data, g_data, has_name ? L" --name \"" : L"", has_name ? name : L"", has_name ? L"\"" : L"");
     return length > 0 && create(program, command, folder) ? Started : Refused;
 }
 

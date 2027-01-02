@@ -37,6 +37,7 @@ The rehearsal machine runs Windows Server 2025 x64 with the Microsoft Basic Disp
 - [x] A screenshot, files copied in Explorer and files out of a ZIP can be pasted into a chat and a post, or dropped there. A photo from a phone stands upright. Copying a picture gives other programs the file, a PNG and a bitmap.
 - [x] Update from Settings with a chat open and its agent at work, in packages with the release programs and a signed feed of the rehearsal machine. The chat pauses and goes on by itself, the unsent message stays, and the new window is in front after about eight seconds. Go Back does the same in four.
 - [x] Who signs in on a web page stays signed in after a restart of the browser and after a crash, separately for each machine. `page_test.c` signs in, ends the browser with its app and by force, and is still signed in.
+- [x] The Codevisor account, in the installed app with a made-up cloud and relay and a second server on the same machine: sign in through Edge, which brings the app back in front, see the other machine come into the list by itself, read and continue its chats and use its PowerShell, and be signed in after a restart. Signing out ends both lines and takes the other machine's chats away.
 
 ## Left
 

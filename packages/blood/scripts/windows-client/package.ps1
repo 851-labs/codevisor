@@ -50,14 +50,16 @@ if ($LASTEXITCODE -or !$updateKey) { throw 'The app needs the key of the update 
 $manifest = [ordered]@{ version = $Version; buildNumber = $Build; updateKey = $updateKey } | ConvertTo-Json -Compress
 [IO.File]::WriteAllText("$payload\BUILD.json",$manifest)
 [IO.File]::WriteAllText("$payload\VERSION","$Version`n")
-rc.exe /nologo "/fo$out/app.res" "$PSScriptRoot/../../../../apps/client/installed/windows/app.rc"
+$numbers = ($Version -split '[-+]')[0] -split '\.'
+[IO.File]::WriteAllText("$out\version.h","#define VERSION_NUMBERS $($numbers -join ','),0`n#define VERSION_NAME `"$Version`"`n")
+rc.exe /nologo "/i$out" "/fo$out/app.res" "$PSScriptRoot/../../../../apps/client/installed/windows/starter.rc"
 if ($LASTEXITCODE) { throw 'The icon failed to compile' }
 $starter = "$PSScriptRoot/../../../../apps/client/installed/windows/starter.c"
 clang --driver-mode=cl "--target=$target-pc-windows-msvc" /nologo /clang:-std=c23 /MT /O2 /W4 /WX /c $starter "/Fo$out/starter.obj"
 if ($LASTEXITCODE) { throw 'The starter failed to compile' }
 lld-link "$out/starter.obj" "$out/app.res" "/out:$out/Codevisor.exe" /Brepro /subsystem:windows /manifest:embed shell32.lib user32.lib ole32.lib uuid.lib propsys.lib advapi32.lib
 if ($LASTEXITCODE) { throw 'The starter failed to link' }
-$options = @("/DOUT=$out","/DBUILD=$Build","/DVERSION=$Version","/DARCH=$Arch")
+$options = @("/DOUT=$out","/DBUILD=$Build","/DVERSION=$Version","/DNUMBERS=$($numbers -join '.').0","/DARCH=$Arch")
 if ($CertificateThumbprint) {
     $sign = @{ CertificateThumbprint = $CertificateThumbprint; TimestampUrl = $TimestampUrl }
     # The bootstrap of Chromium only loads libraries of its own publisher once it is signed.

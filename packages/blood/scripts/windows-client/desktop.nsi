@@ -5,6 +5,12 @@ OutFile "${OUT}\CodevisorSetup.exe"
 !define ICON "${__FILEDIR__}\..\..\..\..\apps\client\installed\windows\Codevisor.ico"
 Icon "${ICON}"
 UninstallIcon "${ICON}"
+VIProductVersion "${NUMBERS}"
+VIAddVersionKey "FileDescription" "Codevisor Setup"
+VIAddVersionKey "ProductName" "Codevisor"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "LegalCopyright" ""
 !ifdef CERT
 !uninstfinalize 'powershell.exe -NoProfile -NonInteractive -File "${__FILEDIR__}\sign.ps1" -File "%1" -CertificateThumbprint "${CERT}" -TimestampUrl "${TIMESTAMP}"' = 0
 !endif
