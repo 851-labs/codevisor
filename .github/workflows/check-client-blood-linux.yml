@@ -188,7 +188,7 @@ jobs:
   service:
     needs: check
     if: success() || failure()
-    name: The server as a service of systemd
+    name: The server as a service of systemd, and web pages in their sandbox
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -199,10 +199,15 @@ jobs:
         with:
           name: client-packages-ubuntu-24.04
           path: build/packages
-      - name: Install the package, open the app as different people and remove it
+      - name: Install the package, show web pages in their sandbox, open the app as different people and remove it
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ./build/packages/*.deb mesa-vulkan-drivers xvfb
+          mkdir build/pages
+          cp build/packages/page-test build/pages/
+          chmod +x build/pages/page-test
+          ln -s /usr/lib/codevisor/app/bin/browser build/pages/browser
+          timeout 120 build/pages/page-test
           Xvfb :57 -ac -screen 0 1400x900x24 &
           sudo DISPLAY=:57 sh packages/blood/scripts/linux/try-servers.sh
       - if: failure()

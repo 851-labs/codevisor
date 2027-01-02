@@ -8,7 +8,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-enum { FIRST_WIDTH = 960, FIRST_HEIGHT = 600, EACH_SECOND = 60, LONGEST_PICTURE_MS = 2000 };
+enum { FIRST_WIDTH = 960, FIRST_HEIGHT = 600, EACH_SECOND = 60, LONGEST_PICTURE_MS = 2000, NEXT_LOOK_MS = 50, MOST_LOOKS = 40 };
 
 typedef struct {
     Frames *shared;
@@ -21,6 +21,7 @@ typedef struct {
     // What a page opens over itself, such as the list of a choice. It is drawn into the frames.
     struct { bool shows; cef_rect_t at; uint8_t *pixels; int width, height; } popup;
     bool is_unseen;
+    uint32_t looks; // How often it was still to be drawn at the size that it has now.
 } Sight;
 static Sight *sight_of(Page *page) { return page->view ? page->view : (page->view = calloc(1, sizeof(Sight))); }
 
@@ -185,16 +186,15 @@ static const Page *asked_page(cef_browser_t *browser) {
     const Page *page = page_of(browser);
     return page ? page : page_in(newest);
 }
+static cef_rect_t size_of(const Page *page) {
+    const Fit fit = fit_of(page);
+    const double scale = scale_of(page);
+    return (cef_rect_t){0, 0, (int)fmax(1, ceil(fit.width / scale - 0.01)), (int)fmax(1, ceil(fit.height / scale - 0.01))};
+}
 static void CEF_CALLBACK view_rect(cef_render_handler_t *self, cef_browser_t *browser, cef_rect_t *rect) {
     (void)self;
     const Page *page = asked_page(browser);
-    *rect = (cef_rect_t){0, 0, FIRST_WIDTH, FIRST_HEIGHT};
-    if (page) {
-        const Fit fit = fit_of(page);
-        const double scale = scale_of(page);
-        rect->width = (int)fmax(1, ceil(fit.width / scale - 0.01));
-        rect->height = (int)fmax(1, ceil(fit.height / scale - 0.01));
-    }
+    *rect = page ? size_of(page) : (cef_rect_t){0, 0, FIRST_WIDTH, FIRST_HEIGHT};
     RELEASE(browser);
 }
 static int CEF_CALLBACK screen_point(cef_render_handler_t *self, cef_browser_t *browser, int x, int y, int *screen_x, int *screen_y) {
@@ -246,12 +246,31 @@ bool park_page(Page *page) {
     return page->is_parked = true;
 }
 void move_page(Page *page, const Place *place) { page->place = *place; }
+// After a page has another size, Chromium can stop at a picture of the one before, if nothing in the page changes by itself.
+static void look_at_size(void *slot) {
+    Page *page = page_in((uint32_t)(uintptr_t)slot);
+    Sight *s = page && page->browser ? page->view : NULL;
+    if (!s || !s->looks) return;
+    const cef_rect_t size = size_of(page);
+    const double scale = scale_of(page);
+    const bool is_right = fabs(s->width - size.width * scale) <= 1 && fabs(s->height - size.height * scale) <= 1;
+    s->looks = is_right || s->is_unseen ? 0 : s->looks - 1;
+    if (!s->looks) return;
+    repaint(page);
+    later_by(NEXT_LOOK_MS, look_at_size, slot);
+}
+static void watch_size(Page *page) {
+    Sight *s = sight_of(page);
+    if (s && !s->looks) later_by(NEXT_LOOK_MS, look_at_size, (void *)(uintptr_t)page->slot);
+    if (s) s->looks = MOST_LOOKS;
+}
 void place_page(Page *page) {
     cef_browser_host_t *host = page->browser->get_host(page->browser);
     host->notify_screen_info_changed(host);
     host->was_resized(host);
     if (host->get_windowless_frame_rate(host) != rate_of(page)) host->set_windowless_frame_rate(host, rate_of(page));
     RELEASE(host);
+    watch_size(page);
 }
 void forget_place(Page *page) {
     Sight *s = page->view;
@@ -271,6 +290,7 @@ void see_page(Page *page, bool is_seen) {
     if (s) s->is_unseen = !is_seen;
     // A picture that somebody waits for needs the page awake.
     if (is_seen || !page->picture) set_seen(page, is_seen);
+    if (is_seen) watch_size(page);
 }
 static void picture_late(void *number) {
     Page *page = pages;

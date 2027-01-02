@@ -15,6 +15,7 @@ const NFPM = {
 }
 const APP_ID = "dev.codevisor.Codevisor"
 const HOME = "usr/lib/codevisor"
+const SANDBOX = `${HOME}/browser/chrome-sandbox`
 const SERVICE = "usr/lib/systemd/user/codevisor-server.service"
 const ICON_SIZES = [32, 64, 128, 256]
 const TOOLS_FOR_RPM = ["/usr/bin/curl", "/usr/bin/git", "/usr/bin/tar", "/usr/bin/gzip"]
@@ -56,6 +57,9 @@ function stage() {
     put(join(root, "build", name), `${HOME}/app/bin/${program}`, 0o755)
     execFileSync("strip", ["--strip-debug", join(app, "bin", program)])
   }
+  const browser = join(app, "bin/browser")
+  cpSync(join(root, "build/browser"), browser, { recursive: true })
+  rmSync(join(browser, "chrome-sandbox"))
   const starter = join(root, "apps/client/installed/linux/starter.c")
   execFileSync(process.env.BLOOD_CC, ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", starter, "-s", "-o", join(staged, HOME, "codevisor-app")], { stdio: "inherit" })
   put(join(own, "codevisor-server.service"), SERVICE)
@@ -121,6 +125,7 @@ function configuration() {
     description: "Work with coding agents on all your machines\nChats, terminals, files and changes of every machine are in one window.",
     contents: [
       { src: staged, dst: "/", type: "tree" },
+      { src: join(root, "build/browser/chrome-sandbox"), dst: `/${SANDBOX}`, file_info: { mode: 0o4755 } },
       { src: `/${HOME}/codevisor-app`, dst: "/usr/bin/codevisor-app", type: "symlink" }
     ],
     overrides: {

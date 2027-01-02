@@ -13,7 +13,7 @@ enum { PATH_ROOM = 4096, LONGEST_GIVE_MS = 1500 };
 static const char page_text[] =
     "<!doctype html><meta charset=utf-8><body contenteditable><script>\n"
     "const board = navigator.clipboard, types = {text: 'text/plain', html: 'text/html', png: 'image/png'};\n"
-    "let known = '{}', changed = true, wake = () => {}, turn = Promise.resolve();\n"
+    "let known = '{}', changed = true, wake = () => {}, turn = Promise.resolve(), pause = 0;\n"
     "board.addEventListener('clipboardchange', () => { changed = true; wake(); });\n"
     "const in_turn = work => turn = turn.then(work, work);\n"
     "const base64 = async blob => { const url = await new Promise(done => { const r = new FileReader(); r.onload = () => done(r.result);\n"
@@ -22,9 +22,11 @@ static const char page_text[] =
     "  if (!item.types.includes(types[name])) continue;\n"
     "  const blob = await item.getType(types[name]); all[name] = name === 'png' ? await base64(blob) : await blob.text(); }\n"
     "  return JSON.stringify(all); }\n"
+    // Reading fails while somebody else writes.
     "async function next() { for (;;) { if (!changed) await new Promise(done => { wake = done; });\n"
-    "  const news = await in_turn(async () => { changed = false; const now = await read(); if (now === known) return ''; return known = now; });\n"
-    "  if (news) return news; } }\n"
+    "  try { const news = await in_turn(async () => { changed = false; const now = await read(); if (now === known) return ''; return known = now; });\n"
+    "    pause = 0; if (news) return news;\n"
+    "  } catch { changed = true; pause = Math.min(pause * 2 + 20, 5000); await new Promise(done => setTimeout(done, pause)); } } }\n"
     "const give = all => in_turn(async () => { const parts = {};\n"
     "  for (const name in all) parts[types[name]] = name === 'png' ? await (await fetch('data:image/png;base64,' + all.png)).blob()\n"
     "    : new Blob([all[name]], {type: types[name]});\n"

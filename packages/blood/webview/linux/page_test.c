@@ -1,0 +1,262 @@
+// The browser on Linux as the client uses it: page.c with its real program beside it, and this test in place of a window.
+// Needs nothing from the network, and no display. test.sh builds and runs it.
+#define _GNU_SOURCE
+#include <assert.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "../protocol.h"
+
+extern int32_t web_start(void);
+extern uint64_t web_open(uint32_t slot, const uint8_t *url, size_t length, const uint8_t *proxy, size_t size);
+extern int32_t web_attach(uint64_t host, uint32_t slot, uint64_t view);
+extern void web_action(uint32_t slot, int32_t action, const uint8_t *text, size_t length);
+extern uint64_t web_take(uint32_t slot, uint8_t *out, size_t capacity);
+extern uint32_t web_live(uint32_t slot, uint32_t *width, uint32_t *height, double *scale, uint32_t *background);
+extern void web_stop(void);
+
+enum { PATIENCE_MS = 20000, WIDTH = 640, HEIGHT = 480, MOST = 4 };
+static uint64_t now_ms(void) {
+    struct timespec at;
+    clock_gettime(CLOCK_MONOTONIC, &at);
+    return (uint64_t)at.tv_sec * 1000 + (uint64_t)at.tv_nsec / 1000000;
+}
+
+// ---- The window
+
+static struct { const GuestCalls *calls; void *self; } guests[MOST];
+static struct { int file; void (*ready)(void); } ear = {.file = -1};
+static GuestKey returned;
+static GuestCaret caret;
+static char copied[256];
+bool guest_arrives(uint64_t host, uint32_t slot, const GuestCalls *calls, void *guest) {
+    (void)host;
+    guests[slot].calls = calls;
+    guests[slot].self = guest;
+    calls->lies(guest, WIDTH, HEIGHT, 1, 60);
+    calls->shows(guest, true);
+    return true;
+}
+void guest_leaves(uint32_t slot) { guests[slot].calls = NULL; }
+void guest_appears(uint32_t slot) { (void)slot; }
+void guest_redraws(uint32_t slot) { (void)slot; }
+uint32_t guest_image(uint32_t slot, double *scale) { *scale = 1; return slot; }
+void guest_has_keyboard(uint32_t slot, bool has) { guests[slot].calls->has_keyboard(guests[slot].self, has); }
+void guest_returns_key(uint32_t slot, const GuestKey *key) { (void)slot; returned = *key; }
+void guest_points_as(uint32_t slot, GuestCursor cursor) { (void)slot; (void)cursor; }
+void guest_writes_at(uint32_t slot, const GuestCaret *at) { (void)slot; caret = *at; }
+void guest_copies(uint32_t slot, const GuestCopy *copy) {
+    (void)slot;
+    snprintf(copied, sizeof copied, "%.*s", (int)copy->text_size, (const char *)copy->text);
+}
+void guests_listen(int file, void (*ready)(void)) { ear.file = file; ear.ready = ready; }
+void guests_wake(void) {}
+uint64_t blood_linux_open_outside(const uint8_t *what, uint64_t len) { (void)what; return len; }
+uint64_t blood_linux_show_outside(const uint8_t *path, uint64_t len) { (void)path; return len; }
+
+static void listen_for(int ms) {
+    struct pollfd on = {.fd = ear.file, .events = POLLIN};
+    if (poll(&on, 1, ms) > 0 && ear.ready) ear.ready();
+}
+
+// ---- What a page says
+
+static char said[65536];
+// Waits until the page says `what`. All that it said before is in `said` then too.
+static bool hears(uint32_t slot, const char *what) {
+    size_t size = 0;
+    for (const uint64_t until = now_ms() + PATIENCE_MS; now_ms() < until; listen_for(50)) {
+        const uint64_t more = web_take(slot, (uint8_t *)said + size, sizeof said - size - 1);
+        size = size + more >= sizeof said - 1 ? 0 : size + more;
+        said[size] = 0;
+        if (strstr(said, what)) return true;
+    }
+    fprintf(stderr, "page %u never said %s, but: %.600s\n", slot, what, said);
+    return false;
+}
+static int number_of(const char *name) {
+    const char *at = strstr(said, name);
+    assert(at);
+    return atoi(at + strlen(name));
+}
+static void act(uint32_t slot, int action, const char *text) { web_action(slot, action, (const uint8_t *)text, strlen(text)); }
+static void open_page(uint32_t slot, const char *address) {
+    assert(web_open(slot, (const uint8_t *)address, strlen(address), NULL, 0) && web_attach(1, slot, slot));
+}
+static void go_to(uint32_t slot, const char *page) {
+    char address[4096];
+    assert(snprintf(address, sizeof address, "data:text/html,%s", page) < (int)sizeof address);
+    act(slot, ACTION_VISIT, address);
+}
+static void visit(uint32_t slot, const char *page) {
+    go_to(slot, page);
+    assert(hears(slot, "\"finished\":true"));
+}
+static bool shows(uint32_t slot, uint32_t color) {
+    GuestPicture p = {0};
+    uint32_t middle = 0;
+    for (const uint64_t until = now_ms() + PATIENCE_MS; now_ms() < until; listen_for(20)) {
+        if (!guests[slot].calls->draws(guests[slot].self, true, &p) || p.width != WIDTH || p.height != HEIGHT) continue;
+        memcpy(&middle, p.pixels + (size_t)HEIGHT / 2 * p.row + WIDTH / 2 * 4, sizeof middle);
+        if ((middle & 0xffffff) == color) return true;
+    }
+    fprintf(stderr, "page %u shows %ux%u with %06x in the middle, not %06x\n", slot, p.width, p.height, middle & 0xffffff, color);
+    return false;
+}
+
+// ---- What somebody does
+
+static void point(uint32_t slot, GuestAct act, GuestButton button, uint32_t held) {
+    const GuestPointer to = {.act = act, .button = button, .clicks = 1, .held = held, .x = WIDTH / 2.0f, .y = HEIGHT / 2.0f};
+    guests[slot].calls->points(guests[slot].self, &to);
+}
+static void click(uint32_t slot, GuestButton button) {
+    // A page finds out what is under the pointer only after it has drawn.
+    for (const uint64_t until = now_ms() + 300; now_ms() < until;) listen_for(20);
+    point(slot, GUEST_MOVES, button, 0);
+    point(slot, GUEST_DOWN, button, button == GUEST_LEFT ? HELD_LEFT : HELD_RIGHT);
+    point(slot, GUEST_UP, button, 0);
+}
+static void press(uint32_t slot, uint32_t code, uint32_t sym, uint32_t text, uint32_t held) {
+    GuestKey key = {.down = 1, .code = code, .sym = sym, .plain = sym, .text = text, .held = held};
+    guests[slot].calls->presses(guests[slot].self, &key);
+    key.down = 0;
+    guests[slot].calls->presses(guests[slot].self, &key);
+}
+static void end_browser(void) {
+    char path[64];
+    snprintf(path, sizeof path, "/proc/self/task/%d/children", getpid());
+    FILE *f = fopen(path, "re");
+    int child = 0;
+    assert(f && fscanf(f, "%d", &child) == 1 && kill(child, SIGKILL) == 0);
+    fclose(f);
+}
+static int answer(char *out, size_t room, const char *format, int id, const char *with) { return snprintf(out, room, format, id, with); }
+
+int main(void) {
+    signal(SIGPIPE, SIG_IGN);
+    const uint64_t begun = now_ms();
+    assert(web_start());
+    open_page(1, "data:text/html,<title>First %22page%22</title><body style='background:rgb(0,128,255)'>");
+    assert(hears(1, "\"finished\":true") && strstr(said, "\"started\":true") && strstr(said, "First \\u0022page\\u0022"));
+    assert(shows(1, 0x0080ff));
+    printf("first page after %llu ms\n", (unsigned long long)(now_ms() - begun));
+    uint32_t width, height, background;
+    double scale;
+    assert(web_live(1, &width, &height, &scale, &background) == 1 && width == WIDTH && height == HEIGHT && background == 0x0080ff);
+    act(1, ACTION_SHOW, "");
+
+    visit(1, "<title>Second</title>find me, find me");
+    assert(strstr(said, "\"back\":1"));
+    act(1, ACTION_FIND, "find me");
+    assert(hears(1, "\"matches\":2"));
+    act(1, ACTION_BACK, "");
+    assert(hears(1, "\"finished\":true") && strstr(said, "\"forward\":1"));
+
+    go_to(1, "<body onload='document.title = prompt(%22Name?%22, %22Ada%22)'>");
+    assert(hears(1, "\"dialog\":{") && strstr(said, "\"message\":\"Name?\"") && strstr(said, "\"answer\":\"Ada\""));
+    char reply[1024];
+    answer(reply, sizeof reply, "{\"id\":%d,\"accept\":true,\"text\":\"%s\"}", number_of("\"dialog\":{\"id\":"), "Grace \\u00e9");
+    act(1, ACTION_ANSWER, reply);
+    assert(hears(1, "\"title\":\"Grace \xc3\xa9\""));
+
+    // The pointer and the keys of the window, and what the page writes into the clipboard.
+    visit(1, "<body style=margin:0><textarea style='width:100vw;height:100vh' oninput='document.title = this.value'></textarea>");
+    click(1, GUEST_LEFT);
+    act(1, ACTION_FOCUS, "");
+    press(1, 38, 'a', 'a', 0);
+    press(1, 56, 'b', 'b', 0);
+    assert(hears(1, "\"title\":\"ab\"") && caret.writing == GUEST_WRITES);
+    guests[1].calls->types(guests[1].self, "한", strlen("한"));
+    assert(hears(1, "\"title\":\"ab한\""));
+    press(1, 38, 'a', 0, HELD_CONTROL);
+    press(1, 54, 'c', 0, HELD_CONTROL);
+    for (const uint64_t until = now_ms() + PATIENCE_MS; strcmp(copied, "ab한") && now_ms() < until;) listen_for(20);
+    assert(!strcmp(copied, "ab한"));
+    const GuestCopy other = {.text = (const uint8_t *)"from outside", .text_size = 12};
+    guests[1].calls->finds(guests[1].self, &other);
+    press(1, 55, 'v', 0, HELD_CONTROL);
+    assert(hears(1, "\"title\":\"from outside\""));
+    // One that it has no use for comes back.
+    press(1, 28, 't', 0, HELD_CONTROL);
+    for (const uint64_t until = now_ms() + PATIENCE_MS; returned.code != 28 && now_ms() < until;) listen_for(20);
+    assert(returned.code == 28 && returned.sym == 't' && returned.held == HELD_CONTROL);
+
+    // The client shows the menu, and the choice goes back.
+    guests[1].calls->types(guests[1].self, " and more", strlen(" and more"));
+    press(1, 38, 'a', 0, HELD_CONTROL);
+    click(1, GUEST_RIGHT);
+    assert(hears(1, "\"menu\":{") && strstr(said, "\"label\":\"Copy\""));
+    const char *copy = strstr(said, "\"label\":\"Copy\"");
+    while (strncmp(copy, "{\"id\":", 6)) copy--;
+    const int command = atoi(copy + 6);
+    snprintf(reply, sizeof reply, "{\"id\":%d,\"command\":%d}", number_of("\"menu\":{\"id\":"), command);
+    act(1, ACTION_CHOOSE, reply);
+    for (const uint64_t until = now_ms() + PATIENCE_MS; strcmp(copied, "from outside and more") && now_ms() < until;) listen_for(20);
+    assert(!strcmp(copied, "from outside and more"));
+
+    // Files, and a folder, which the page gets as the files in it.
+    char folder[] = "/tmp/page-test-XXXXXX", inside[64], file[96], second[96];
+    assert(mkdtemp(folder));
+    snprintf(inside, sizeof inside, "%s/inside", folder);
+    snprintf(file, sizeof file, "%s/one.txt", folder);
+    snprintf(second, sizeof second, "%s/two.txt", inside);
+    assert(mkdir(inside, 0700) == 0);
+    const char *files[] = {file, second};
+    for (int i = 0; i < 2; i++) {
+        FILE *f = fopen(files[i], "we");
+        assert(f && fputs("text", f) >= 0 && fclose(f) == 0);
+    }
+    static const char chooser[] = "<body style=margin:0><input type=file %s style='width:100vw;height:100vh' "
+                                  "onchange='document.title = [...this.files].map(f => f.name).sort().join()'>";
+    char page[512];
+    snprintf(page, sizeof page, chooser, "");
+    visit(1, page);
+    click(1, GUEST_LEFT);
+    assert(hears(1, "\"files\":{") && strstr(said, "\"many\":false,\"folder\":false,\"save\":false"));
+    answer(reply, sizeof reply, "{\"id\":%d,\"paths\":[\"%s\"]}", number_of("\"files\":{\"id\":"), file);
+    act(1, ACTION_GIVE_FILES, reply);
+    assert(hears(1, "\"title\":\"one.txt\""));
+    snprintf(page, sizeof page, chooser, "webkitdirectory");
+    visit(1, page);
+    click(1, GUEST_LEFT);
+    assert(hears(1, "\"files\":{") && strstr(said, "\"folder\":true"));
+    answer(reply, sizeof reply, "{\"id\":%d,\"paths\":[\"%s\"]}", number_of("\"files\":{\"id\":"), folder);
+    act(1, ACTION_GIVE_FILES, reply);
+    assert(hears(1, "\"title\":\"one.txt,two.txt\""));
+    assert(remove(second) == 0 && remove(inside) == 0 && remove(file) == 0 && remove(folder) == 0);
+
+    // A popup keeps its opener, and waits for the client in the slot that it was offered.
+    act(1, ACTION_OFFER, "2");
+    visit(1, "<body onclick='w = window.open(%22about:blank%22); w.document.write(%22<title>Child</title><body style=background:lime><script>opener.document.title = 1 + 1</script>%22); w.document.close()'>");
+    click(1, GUEST_LEFT);
+    assert(hears(1, "\"title\":\"2\"") && strstr(said, "\"popup\":2"));
+    assert(web_open(2, NULL, 0, NULL, 0) && web_attach(1, 2, 2));
+    assert(hears(2, "\"title\":\"Child\"") && shows(2, 0x00ff00));
+    act(2, ACTION_CLOSE, "");
+    assert(hears(2, "\"closed\":true"));
+
+    // A page that crashes says so, and can be loaded again. So can all when the whole browser ends by itself.
+    act(1, ACTION_VISIT, "chrome://crash");
+    assert(hears(1, "\"error\":-1000"));
+    visit(1, "<title>After the crash</title>");
+    end_browser();
+    assert(hears(1, "\"error\":-1000"));
+    act(1, ACTION_VISIT, "data:text/html,<title>A new browser</title><body style='background:rgb(9,8,7)'>");
+    assert(hears(1, "\"finished\":true") && strstr(said, "A new browser") && shows(1, 0x090807));
+
+    const uint64_t ending = now_ms();
+    web_stop();
+    printf("ended after %llu ms\n", (unsigned long long)(now_ms() - ending));
+    assert(now_ms() - ending < 1500);
+    // The rest of it goes by itself, and takes its profile along.
+    while (wait(NULL) > 0) {}
+    puts("the browser works");
+}

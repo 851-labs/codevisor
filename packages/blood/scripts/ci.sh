@@ -63,7 +63,10 @@ case "${1:-} ${2:-}" in
     timed sh packages/blood/login_item/linux/test.sh || failed="$failed login"
     if [ -n "$failed" ]; then echo "Failed:$failed" >&2; exit 1; fi
     ;;
-"run linux-package") timed ./b package ;;
+"run linux-package")
+    timed ./b package
+    sh packages/blood/webview/linux/test.sh --build build/packages/page-test
+    ;;
 "run pictures") pictures error ;;
 "run test-"* | "run client-"*)
     # Blood's own place for it goes by the folder of the checkout, which is a new one in each run.
