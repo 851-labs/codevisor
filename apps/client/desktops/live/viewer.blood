@@ -4,17 +4,18 @@ priv const DESKTOP: str = "/v1/screen-sharing/vnc/socket?displayId=vnc:desktop"
 
 linear struct Viewer {
     socket: http_client.WebSocket
+    who: str
     decoder: rfb.Decoder
     connection: client.desktops.Connection
 }
 enum End { Interrupted, Invalid, Refused, TimedOut }
 
-fn Viewer.open(address: api.Address) -> Viewer needs {
+fn Viewer.open(address: api.Address, who: str) -> Viewer needs {
     std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
 } fails { http_client.HttpFailure } {
     let socket = http_client.WebSocket.open(address.url, DESKTOP, api.live.headers(address), 10000)?
     let connection = client.desktops.Connection.Connecting { stage: .Handshake, since_ms: now() }
-    Viewer { socket: move socket, decoder: rfb.Decoder.new(), connection }
+    Viewer { socket: move socket, who: who.clone(), decoder: rfb.Decoder.new(), connection }
 }
 
 priv fn now() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
@@ -31,11 +32,12 @@ fn Viewer.input(mut v: Viewer, bytes: Vec<u8>) needs { std.sys.Net, std.sys.Rand
 
 fn Viewer.control(mut v: Viewer) needs { std.sys.Net, std.sys.Random, std.sys.Clock } fails { End } {
     if !(v.connection is .Live { .. }) { fail End.Refused }
-    v.socket.send_text(r#"{"type":"request","name":"Desktop viewer"}"#) ?? fail End.Interrupted
+    let who = std.json.encode(v.who)
+    v.socket.send_text("{\"type\":\"request\",\"name\":$who}") ?? fail End.Interrupted
     let _ = v.connection.on(.ControlChanged(.Requesting), now())
 }
 
-enum Update { Picture, Control, Cursor(u16, u16, rfb.Bitmap), Clipboard(str), ResizeRefused(u16), Bell }
+enum Update { Picture, Control, Taken(str), Cursor(u16, u16, rfb.Bitmap), Clipboard(str), ResizeRefused(u16), Bell }
 
 /// Only the worker waits here. A timeout preserves partially received rectangles. 0 only takes what is here.
 fn Viewer.next(mut v: Viewer, timeout_ms: u64) -> Update needs {
@@ -69,8 +71,8 @@ fn Viewer.next(mut v: Viewer, timeout_ms: u64) -> Update needs {
                 match message.str_or("type", "") ?? continue {
                     "granted" => { let _ = v.connection.on(.ControlChanged(.Granted), now()); return .Control }
                     "revoked" => {
-                        let _ = v.connection.on(.Refused(.TakenOver(.Some(message.str_or("by", "Another viewer") ?? "Another viewer"))), now())
-                        fail End.Refused
+                        let _ = v.connection.on(.ControlChanged(.ViewOnly), now())
+                        return .Taken(message.str_or("by", "Another viewer") ?? "Another viewer")
                     }
                     _ => {}
                 }

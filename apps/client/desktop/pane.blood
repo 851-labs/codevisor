@@ -2,12 +2,13 @@ namespace client.desktop
 
 /// A desktop connects by itself as soon as a person sees it, also after a restart. A tab that nobody looks at never
 /// starts a picture: not the restored workspace, not a tab behind another one, only what shows in a window in front.
-/// `Desk` lets go of one that was out of sight for long. Nothing of this takes control. After somebody closed or
-/// refused the connection it doesn't come back by itself in this run. The button stays for that.
+/// `Desk` lets go of one that was out of sight for long. It asks for control as soon as there is a picture, unless
+/// somebody chose to only look at that machine. After somebody closed or refused the connection it doesn't come back by
+/// itself in this run. The button stays for that.
 pub enum Pane {
     Choose(Option<str>)
     Offered(client.workspaces.DesktopSupport, Option<str>, client.workspaces.DesktopStart)
-    Requested(Transport, client.workspaces.DesktopStart)
+    Requested(Transport)
     Viewing(State)
 }
 pub enum PaneMsg {
@@ -31,9 +32,9 @@ pub fn PaneMsg.wish(m: PaneMsg) -> Option<Wish> {
     }
 }
 
-/// For a person who has just chosen it, so it doesn't ask again. It only looks, as one that connects by itself.
+/// For a person who has just chosen it, so it doesn't ask again.
 pub fn Pane.chosen(support: client.workspaces.DesktopSupport, display: Option<str>) -> Pane {
-    if target(support, display) is .Some(to) { return .Requested(to, .BySight) }
+    if target(support, display) is .Some(to) { return .Requested(to) }
     .Offered(support, display.clone(), .ByHand)
 }
 priv fn target(support: client.workspaces.DesktopSupport, display: Option<str>) -> Option<Transport> {
@@ -49,15 +50,13 @@ pub fn Pane.on(mut s: Pane, move m: PaneMsg, mut c: ui.Cmds<PaneMsg>) {
             s = .Offered(support, display.clone(), start)
         }
         .Seen => if s is .Offered(support, display, .BySight) && target(support, display) is .Some(to) {
-            s = .Requested(to, .BySight)
+            s = .Requested(to)
         }
         .Linux | .Mac => if s is .Offered(support, display, _) && target(support, display) is .Some(to) {
-            s = .Requested(to, .ByHand)
+            s = .Requested(to)
         }
-        .Start(machine) => if s is .Requested(target, start) {
-            let part = State.open(machine.clone(), target.clone())
-            if start is .BySight { part.only_look() }
-            s = .Viewing(move part)
+        .Start(machine) => if s is .Requested(target) {
+            s = .Viewing(State.open(machine.clone(), target.clone()))
         }
         .Setup | .Detach | .Viewer(.Stop) => if s is .Viewing(part) {
             let display: Option<str> = if part.transport is .Native(id) && !id.is_empty() { .Some(id.clone()) }
@@ -103,7 +102,7 @@ pub fn Pane.draw(s: Pane, size: ui.Size, controls: Controls, p: kit.Palette, mut
     }
     v.col("choice", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_M }) { mut v =>
         v.describe_name("Desktop")
-        if s is .Requested(_, _) { kit.spinner(mut v, "opening", "Opening desktop", 16.0, p); return }
+        if s is .Requested(_) { kit.spinner(mut v, "opening", "Opening desktop", 16.0, p); return }
         let label = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
         let .Offered(support, _, start) = s else {
             kit.spinner(mut v, "checking", "Checking desktop", 16.0, p)

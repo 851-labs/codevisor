@@ -64,7 +64,7 @@ fn App.update_view(mut a: App, view: window.View, mut sh: ui.Window, mut w: ui.S
         else { a.desks.all[i].desk.ask(route, move job, mut orders) }
     }
     let news = a.desks.all[i].desk.take_news(route)
-    a.desks.all[i].obey(move orders)
+    a.desks.all[i].obey(move orders, a.window.own_name())
     for one in move news {
         let msg: desktop.Msg = match move one {
             .Tell(msg) => move msg

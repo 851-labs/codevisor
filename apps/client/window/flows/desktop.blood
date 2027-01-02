@@ -83,6 +83,11 @@ pub fn State.reaches(s: State, id: client.workspaces.MachineId) -> bool {
 pub fn State.own_machines(s: State) -> Vec<client.workspaces.MachineId> {
     [m.id.clone() for m in s.known.machines if m.reach is .Online(.ThisComputer)]
 }
+/// What the other machines of the person read about this computer.
+pub fn State.own_name(s: State) -> str {
+    let own = s.known.machines.find({ m => m.reach is .Online(.ThisComputer) && !m.name.is_empty() })
+    if own is .Some(m) { m.name.clone() } else { "Another viewer" }
+}
 pub fn State.around(s: State, id: client.workspaces.MachineId, now_ms: i64) -> client.desktop.Around {
     let machine = s.known.machine(id)
     client.desktop.Around {

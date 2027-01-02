@@ -6,7 +6,10 @@ priv const DESKTOPS: u64 = 8
 pub layer Live(
     sessions: view worker.Sessions<client.desktops.Request, client.desktops.Event>
 ): client.desktops.Desktops {
-    fn open(id: u64, machine: client.workspaces.MachineId) { sessions.start(id, .Open(machine.clone()), .Close) }
+    fn open(id: u64, machine: client.workspaces.MachineId, who: str) {
+        sessions.start(id, .Open(machine.clone()), .Close)
+        sessions.send(id, .CallMe(who.clone()), { _ => false })
+    }
     fn send(id: u64, move request: client.desktops.Request) { sessions.send(id, move request, { _ => false }) }
     fn end(id: u64) { sessions.end(id, .Close) }
     fn take_events(id: u64) -> Vec<client.desktops.Event> {
@@ -60,13 +63,14 @@ priv fn view_desktop(end: std.sync.Channel<worker.WorkerEnd<client.desktops.Requ
     let jobs = line.receiver()
     defer std.sync.Receiver.release(move jobs)
     let .Some(.Open(machine)) = move line.next() else { return }
+    let .Some(.CallMe(who)) = move line.next() else { return }
     let .Ok(at) = move client.calls.Addresses.address(machine) else {
         line.post(.Connection(.Failed(.CantReach)))
         return
     }
     let state = client.desktops.Connection.Connecting { stage: .Handshake, since_ms: now() }
     loop {
-        let result = try Viewer.open(at)
+        let result = try Viewer.open(at, who)
         if move result is .Ok(viewer) {
             viewer.connection = move state
             let end = try viewer.follow(jobs, line)
@@ -114,7 +118,7 @@ priv fn Viewer.follow(
             .Request(job) => {
                 match job {
                     .Open(_) | .Close => return
-                    .ReceiveCopies(_) | .ReadClipboard | .SendClipboard | .System(_) | .Mac(_, _) => {}
+                    .CallMe(_) | .ReceiveCopies(_) | .ReadClipboard | .SendClipboard | .System(_) | .Mac(_, _) => {}
                     .Control => v.control()?
                     .Release => {
                         v.socket.send_text(r#"{"type":"release"}"#) ?? fail End.Interrupted
@@ -141,6 +145,11 @@ priv fn Viewer.follow(
                         .Err(.TimedOut) if number > 0 => break
                         .Err(reason) => fail move reason
                         .Ok(.Control) => line.post(.Connection(v.connection.clone()))
+                        // The one in control reads it, so it goes out before that one has lost it.
+                        .Ok(.Taken(by)) => {
+                            line.post(.Notice("$by took control."))
+                            line.post(.Connection(v.connection.clone()))
+                        }
                         .Ok(.Picture) => {
                             number += 1
                             if number == 1 {
