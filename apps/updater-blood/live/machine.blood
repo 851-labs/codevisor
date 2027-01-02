@@ -35,6 +35,7 @@ pub layer NativeMachine: updater.Machine needs { Native, std.sys.Clock, std.sys.
     fn runs_from(folder: str) -> bool { is_anything_in(folder) }
     fn start(folder: str, runs: updater.Runs) fails { updater.Refusal } {
         if !start_version(folder, runs) { fail updater.Refusal { what: "$folder could not be started" } }
+        if runs is .Desktop { .. } { Native.bring_forward(real_place(folder)) }
     }
     fn stop(folder: str, runs: updater.Runs) fails { updater.Refusal } {
         stop_service(runs)

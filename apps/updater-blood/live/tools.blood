@@ -6,6 +6,9 @@ pub shareable extern service Native {
     fn is_running(process: i64) -> i32 = "codevisor_is_running"
     fn end_process(process: i64, at_once: i32) -> i32 = "codevisor_end_process"
     fn next_process_in(folder: [u8], after: i64) -> i64 = "codevisor_next_process_in"
+    /// Windows leaves the window of a program behind the others if nobody clicked to start it. Waits some seconds for
+    /// that window, and leaves it there if somebody does something else meanwhile. Nothing elsewhere.
+    fn bring_forward(folder: [u8]) = "codevisor_bring_forward"
 }
 
 /// Long enough to copy an app or to check its signature on a slow disk.

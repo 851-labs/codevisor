@@ -19,6 +19,7 @@ log({
 
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`)
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const TITLE_THREAD = "title-thread"
 const replies = new Map()
 let nextAsk = 100
 const suffix = script.uniqueIds ? `-${randomUUID()}` : ""
@@ -59,7 +60,7 @@ const threads = { "thread/start": firstThread, "thread/fork": `thread-forked${su
 const nameOf = (params) => (params.input ?? []).find((item) => item.type === "text")?.text ?? ""
 
 const started = (method, params) => {
-  if (params.ephemeral) return { thread: { id: "title-thread" } }
+  if (params.ephemeral) return { thread: { id: TITLE_THREAD } }
   return { thread: { id: params.threadId ?? threads[method] }, model: script.model ?? "gpt-a" }
 }
 
@@ -80,7 +81,7 @@ const turnStarted = {
 }
 
 const startTurn = async (id, params) => {
-  const isTitle = params.threadId === "title-thread"
+  const isTitle = params.threadId === TITLE_THREAD
   if (!isTitle) {
     turns += 1
     thread = params.threadId
@@ -110,7 +111,8 @@ const answer = async (id, method, params) => {
   const scripted = script.responses?.[method]
   if (scripted?.error !== undefined) send({ id, error: scripted.error })
   else send({ id, result: scripted?.result ?? usual[method]?.(params) ?? {} })
-  await play(scripted?.after, turnName())
+  const isAboutTitle = method === "turn/interrupt" && params.threadId === TITLE_THREAD
+  if (!isAboutTitle) await play(scripted?.after, turnName())
 }
 
 const handle = ({ id, method, params = {}, result, error }) => {
