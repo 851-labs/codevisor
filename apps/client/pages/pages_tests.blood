@@ -532,15 +532,15 @@ test "the split header follows the matching chat through unread, waiting and idl
     }
     let s = State.new(w)
     let p = kit.standard_palette(false)
-    let unread = s.tabs[0].leaves[0].header_icon(s.remote, p)
+    let unread = s.tabs[0].leaves[0].header_icon(s.remote, s.host_harness, p)
     assert unread.color == p.blue && unread.status == ", unread"
     w.tabs[0].content = .Chat { id: chat.clone(), attention: .Approval }
     s.reconcile(w, 1)
-    let waiting = s.tabs[0].leaves[0].header_icon(s.remote, p)
+    let waiting = s.tabs[0].leaves[0].header_icon(s.remote, s.host_harness, p)
     assert waiting.color == p.red && waiting.status == ", waiting for approval"
     w.tabs[0].content = .Chat { id: chat.clone(), attention: .None }
     s.reconcile(w, 2)
-    let idle = s.tabs[0].leaves[0].header_icon(s.remote, p)
+    let idle = s.tabs[0].leaves[0].header_icon(s.remote, s.host_harness, p)
     assert idle.status.is_empty() && idle.symbol == client.icons.for_harness("codex")
 }
 
@@ -654,7 +654,7 @@ test "the hosted layout restores focus and shares without starting a second conv
     let chat = client.workspaces.ChatId { text: "bot" }
     let w = client.workspaces.Workspace {
         id: client.workspaces.WorkspaceId { text: "space" }, title: "Scratch"
-        machine: client.workspaces.MachineId { text: "local" }, main_chat: .Some(chat.clone())
+        machine: client.workspaces.MachineId { text: "local" }, main_chat: .Some(chat.clone()), harness: "codex"
         tabs: [remote_tab("review")]
     }
     let s = State.hosted(w, w.title, chat)
@@ -673,6 +673,13 @@ test "the hosted layout restores focus and shares without starting a second conv
     assert after.tabs.len() == 1 && after.tabs[0].splits[0].fractions[0] > 0.59
     assert after.tabs[0].active_leaf_id == before.tabs[0].active_leaf_id
     assert restored.tabs[0].leaves[0].content is .Placeholder(.Chat { .. }) && restored.next_write is .Idle
+    // Its header has the icon of the agent, also after somebody gave the bot another one.
+    let p = kit.standard_palette(false)
+    let home = restored.tabs[0].leaves[0].header_icon(restored.remote, restored.host_harness, p)
+    assert home.symbol == client.icons.for_harness("codex")
+    restored.rename_host("Scratch", "claude-code")
+    let changed = restored.tabs[0].leaves[0].header_icon(restored.remote, restored.host_harness, p)
+    assert changed.symbol == client.icons.for_harness("claude-code")
 }
 
 test "background browser links follow the source and a closed opener cannot insert a tab" {

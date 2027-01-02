@@ -108,6 +108,8 @@ pub struct State {
     priv stopping: Vec<client.workspaces.ChatId> = []
     priv closing_shells: Vec<(client.workspaces.Target, str)> = []
     priv main_chat: Option<client.workspaces.ChatId>
+    /// Of the conversation that the panes stand beside, if this is the dock of a bot.
+    priv host_harness: str = ""
     priv remote: Vec<client.workspaces.Tab>
     priv edits: client.pane_sync.Edits = client.pane_sync.Edits.new()
     priv next_write: NextWrite = .Idle

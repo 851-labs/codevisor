@@ -222,17 +222,17 @@ test "terminal activity follows the shared pane, not a title shared by two shell
     w.tabs.push(second)
     let s = State.new(w)
     let p = kit.standard_palette(true)
-    assert s.tabs[0].leaves[0].header_icon(s.remote, p).status == ""
-    assert s.tabs[1].leaves[0].header_icon(s.remote, p).status == ", working"
+    assert s.tabs[0].leaves[0].header_icon(s.remote, s.host_harness, p).status == ""
+    assert s.tabs[1].leaves[0].header_icon(s.remote, s.host_harness, p).status == ", working"
     w.tabs[1].terminal_activity = .Some(.Blocked)
     s.reconcile(w, 1)
-    assert s.tabs[1].leaves[0].header_icon(s.remote, p).color == p.red
+    assert s.tabs[1].leaves[0].header_icon(s.remote, s.host_harness, p).color == p.red
     w.tabs[1].terminal_activity = .Some(.Done)
     s.reconcile(w, 2)
-    assert s.tabs[1].leaves[0].header_icon(s.remote, p).color == p.blue
+    assert s.tabs[1].leaves[0].header_icon(s.remote, s.host_harness, p).color == p.blue
     w.tabs[1].terminal_activity = .Some(.Idle)
     s.reconcile(w, 3)
-    assert s.tabs[1].leaves[0].header_icon(s.remote, p).status == ""
+    assert s.tabs[1].leaves[0].header_icon(s.remote, s.host_harness, p).status == ""
 }
 
 test "recent files survive a restart only in this checkout on this machine" {
