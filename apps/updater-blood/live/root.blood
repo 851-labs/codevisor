@@ -124,7 +124,11 @@ pub fn Order.put(order: Order, version: updater.Waiting, mut rooms: Rooms) -> st
     if now == build { return "done" }
     let has_left = rooms.left is .Some(app) && is_whole_app(app, build, order.signed_by)
     let next = (if has_left { rooms.left.clone() } else { order.copy_to_room(folder, mut rooms) }) ?? return "The version could not be copied"
-    if !has_left && !is_whole_app(next, build, order.signed_by) { return "The version is not the one that was expected" }
+    if !has_left && !is_whole_app(next, build, order.signed_by) {
+        // Nobody else was ever in there.
+        forget(next)
+        return "The version is not the one that was expected"
+    }
     if (try std.sys.Fs.exchange(order.place, next)) is .Err(_) { return "The app could not be exchanged" }
     rooms.left = .Some(next)
     "done"
@@ -133,7 +137,10 @@ pub fn Order.put(order: Order, version: updater.Waiting, mut rooms: Rooms) -> st
 /// The new one belongs to whom the old one belonged, so nobody gains or loses a right with an update.
 priv fn Order.copy_to_room(order: Order, version: str, mut rooms: Rooms) -> Option<str> needs { Native, std.sys.Fs, std.sys.Process } {
     let copy = rooms.next()?
-    if !version.starts_with("/") || copy_tree(version, copy) != .Done { return .None }
+    if !version.starts_with("/") || copy_tree(version, copy) != .Done {
+        forget(copy)
+        return .None
+    }
     let owner = tool("/usr/bin/stat", ["-f", "%u:%g", order.place.clone()], SHORT_MS)?
     // The rights that came with the copy go before it belongs to anybody. What its owner may read, everybody may.
     let is_plain = run("/bin/chmod", ["-RPN", copy.clone()]) && run("/bin/chmod", ["-RP", "ug-s,go=u,go-w", copy.clone()])

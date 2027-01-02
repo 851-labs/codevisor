@@ -19,14 +19,14 @@ fn App.exchanged(a: App, s: Setup, wanted: client.updates.Exchange) -> Exchanged
 }
 
 /// Root runs nothing that another program could have changed. So this copies the updater from the app to a folder of
-/// root, has macOS check who signed the copy, and starts only that, with nothing of the person's environment. Every
-/// program has its whole path: a shell takes other names from that environment too. `Attempt.rights_command` of
-/// apps/updater-blood asks with the same text where no app can, and the tests of both compare it.
+/// root, has macOS check who signed the copy, and starts only that. The first shell does nothing but start another one
+/// without the environment of the person. `Attempt.rights_command` of apps/updater-blood asks with the same text where
+/// no app can, and the tests of both compare it.
 fn Exchanged.root_command(e: Exchanged, uid: u32, place: str) -> str {
     let home = "/var/run/codevisor-update-$uid-${e.old_build}-${e.new_build}"
     let program = "$home/$UPDATER_NAME"
     let words: Vec<str> = [
-        "/usr/bin/env", "-i", program.clone(), "serve-for", "$uid", place.clone(), e.staged.clone(), e.kept.clone()
+        program.clone(), "serve-for", "$uid", place.clone(), e.staged.clone(), e.kept.clone()
         "${e.old_build}", "${e.new_build}"
     ]
     let steps: Vec<str> = [
@@ -37,7 +37,8 @@ fn Exchanged.root_command(e: Exchanged, uid: u32, place: str) -> str {
         "{ ${line(words)} >/dev/null 2>&1 </dev/null & }"
     ]
     // The system shows what a command says when it fails.
-    "{ ${std.text.join(steps, " && ")}; } 2>/dev/null || { ${steps[0]}; ${line(["/bin/echo", NOT_BEGUN.clone()])} >&2; exit 1; }"
+    let whole = "{ ${std.text.join(steps, " && ")}; } 2>/dev/null || { ${steps[0]}; ${line(["/bin/echo", NOT_BEGUN.clone()])} >&2; exit 1; }"
+    "exec ${line(["/usr/bin/env", "-i", "/bin/sh", "-c", whole])}"
 }
 priv const UPDATER_NAME: str = "codevisor-update"
 priv const NOT_BEGUN: str = "Codevisor’s updater isn’t whole, so nothing was changed. Download Codevisor again and put it in the place of this one."

@@ -78,21 +78,15 @@ priv fn strange_attempt() -> Attempt {
     }
 }
 
-test "root starts only a copy that was checked, and no name can change the command" {
-    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
-        provide { Owned(strange_attempt(), false) } {
-            let command = strange_attempt().rights_command(501)
-            assert command.starts_with("{ ") && command.contains("; } 2>/dev/null || { '/bin/rm' '-rf' '/var/run/codevisor-update-501-1-2'; '/bin/echo' 'Codevisor’s updater isn’t whole")
-            let does = std.text.split(command, "; } 2>/dev/null || ")[0].replace("{ '/bin/rm'", "'/bin/rm'")
-            let steps = std.text.split(does, " && ")
-            let home = "/var/run/codevisor-update-501-1-2"
-            assert steps[0] == "'/bin/rm' '-rf' '$home'" && steps[1] == "'/bin/mkdir' '-m' '0700' '$home'"
-            assert steps[2] == "'/bin/cp' '-X' '/Apps/It'\\''s $$HOME; rm.app/Contents/Helpers/codevisor-update' '$home/codevisor-update'"
-            assert steps[3].starts_with("'/usr/bin/codesign' '--verify' '--strict' '-R=anchor apple generic and ")
-            assert steps[3].ends_with(" '$home/codevisor-update'")
-            assert steps[4].starts_with("{ '/usr/bin/env' '-i' '$home/codevisor-update' 'serve-for' '501' '/Apps/It'\\''s $$HOME; rm.app' '/a b' '/k' '1' '2' ")
-            assert steps[4].ends_with(" >/dev/null 2>&1 </dev/null & }") && steps.len() == 5
-        }
+test "no name can change the command: each shell reads the names as they are" {
+    if std.os.target_os() == 2 { return }
+    provide { std.sys.Host } {
+        // The words as a shell takes them, instead of what they do.
+        let command = strange_attempt().rights_command(501).replace("exec '/usr/bin/env' '-i' '/bin/sh' '-c' ", "printf %s ")
+        let inner = updater.live.tool("/bin/sh", ["-c", command], 5_000) ?? ""
+        assert inner.starts_with("{ '/bin/rm' '-rf' '/var/run/codevisor-update-501-1-2' && ")
+        assert inner.contains("'/Apps/It'\\''s $$HOME; rm.app/Contents/Helpers/codevisor-update'")
+        assert inner.contains("'serve-for' '501' '/Apps/It'\\''s $$HOME; rm.app' '/a b' '/k' '1' '2' >/dev/null")
     }
 }
 
@@ -112,7 +106,7 @@ test "the app hears in one line of JSON what has to be asked" {
 }
 
 /// The same text is in apps/client/installed/tests/updates_tests.blood.
-priv const COMMAND_FOR_ROOT: str = r#"{ '/bin/rm' '-rf' '/var/run/codevisor-update-501-5-6' && '/bin/mkdir' '-m' '0700' '/var/run/codevisor-update-501-5-6' && '/bin/cp' '-X' '/Applications/Codevisor.app/Contents/Helpers/codevisor-update' '/var/run/codevisor-update-501-5-6/codevisor-update' && '/usr/bin/codesign' '--verify' '--strict' '-R=anchor apple generic and identifier "com.851labs.HerdMan.update" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "C4M7D4G7LG"' '/var/run/codevisor-update-501-5-6/codevisor-update' && { '/usr/bin/env' '-i' '/var/run/codevisor-update-501-5-6/codevisor-update' 'serve-for' '501' '/Applications/Codevisor.app' '/me/fetched/it'\''s 6' '/me/old' '5' '6' >/dev/null 2>&1 </dev/null & }; } 2>/dev/null || { '/bin/rm' '-rf' '/var/run/codevisor-update-501-5-6'; '/bin/echo' 'Codevisor’s updater isn’t whole, so nothing was changed. Download Codevisor again and put it in the place of this one.' >&2; exit 1; }"#
+priv const COMMAND_FOR_ROOT: str = r#"exec '/usr/bin/env' '-i' '/bin/sh' '-c' '{ '\''/bin/rm'\'' '\''-rf'\'' '\''/var/run/codevisor-update-501-5-6'\'' && '\''/bin/mkdir'\'' '\''-m'\'' '\''0700'\'' '\''/var/run/codevisor-update-501-5-6'\'' && '\''/bin/cp'\'' '\''-X'\'' '\''/Applications/Codevisor.app/Contents/Helpers/codevisor-update'\'' '\''/var/run/codevisor-update-501-5-6/codevisor-update'\'' && '\''/usr/bin/codesign'\'' '\''--verify'\'' '\''--strict'\'' '\''-R=anchor apple generic and identifier "com.851labs.HerdMan.update" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "C4M7D4G7LG"'\'' '\''/var/run/codevisor-update-501-5-6/codevisor-update'\'' && { '\''/var/run/codevisor-update-501-5-6/codevisor-update'\'' '\''serve-for'\'' '\''501'\'' '\''/Applications/Codevisor.app'\'' '\''/me/fetched/it'\''\'\'''\''s 6'\'' '\''/me/old'\'' '\''5'\'' '\''6'\'' >/dev/null 2>&1 </dev/null & }; } 2>/dev/null || { '\''/bin/rm'\'' '\''-rf'\'' '\''/var/run/codevisor-update-501-5-6'\''; '\''/bin/echo'\'' '\''Codevisor’s updater isn’t whole, so nothing was changed. Download Codevisor again and put it in the place of this one.'\'' >&2; exit 1; }'"#
 test "the app and the updater ask for the same" {
     let attempt = Attempt {
         old_build: 5, new_build: 6, place: .Folder { path: "/Applications/Codevisor.app" }, staged: "/me/fetched/it's 6", kept: "/me/old"
