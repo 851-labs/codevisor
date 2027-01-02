@@ -37,7 +37,7 @@ fn Followed.unsent(f: Followed) -> Vec<Unsent> {
             .Accepted | .AwaitingStep | .Queued | .LeftQueue => continue
         }
         all.push(Unsent {
-            machine: f.machine.text.clone(), chat: f.chat.text.clone(), id: o.prompt.id.clone()
+            machine: f.machine.text.clone(), chat: f.chat.key(), id: o.prompt.id.clone()
             text: o.prompt.text.clone(), attachments: o.prompt.attachments.clone()
             waits_for_turn: o.prompt.delivery == .Queue, sent_at_ms: o.sent_at_ms, refused, action: o.action.clone()
             app: attribution_of(o.prompt)
@@ -65,7 +65,7 @@ fn Hub.read(folder: str) -> Hub needs { sqlite.Native, std.sys.Fs } {
 fn Hub.chats_to_resume(h: Hub) -> Vec<Job> {
     let all: Vec<Job> = []
     for u in h.saved {
-        let chat = client.workspaces.ChatId { text: u.chat.clone() }
+        let chat = client.workspaces.ChatId.of_key(u.chat)
         if u.refused is .Some(_) || all.any({ j => j is .Open { chat: other, .. } && other == chat }) { continue }
         all.push(.Open { machine: client.workspaces.MachineId { text: u.machine.clone() }, chat })
     }
@@ -73,7 +73,7 @@ fn Hub.chats_to_resume(h: Hub) -> Vec<Job> {
 }
 /// What should be in the file. Of a chat that nobody follows, what is there.
 fn Hub.unsent(h: Hub) -> Vec<Unsent> {
-    let all = [u.clone() for u in h.saved if !h.followed.any({ f => f.chat.text == u.chat })]
+    let all = [u.clone() for u in h.saved if !h.followed.any({ f => f.chat.key() == u.chat })]
     for f in h.followed { all.append_move(f.unsent()) }
     all
 }

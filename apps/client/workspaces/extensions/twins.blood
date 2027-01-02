@@ -1,0 +1,128 @@
+/// A computer that was set up from another one has its workspaces and chats, with the same IDs. Here each needs one of
+/// its own, or a click opens the other computer's, and a message goes there. The machine that had it first keeps the
+/// plain ID. The same on another one has that machine's name with it.
+namespace client.workspaces
+
+priv const TWIN_MARK: str = "@"
+
+pub fn WorkspaceId.key(id: WorkspaceId) -> str { twin_key(id.text, id.twin) }
+pub fn WorkspaceId.of_key(key: str) -> WorkspaceId {
+    let (text, twin) = twin_parts(key)
+    WorkspaceId { text, twin }
+}
+pub fn ChatId.key(id: ChatId) -> str { twin_key(id.text, id.twin) }
+pub fn ChatId.of_key(key: str) -> ChatId {
+    let (text, twin) = twin_parts(key)
+    ChatId { text, twin }
+}
+priv fn twin_key(text: str, twin: Option<MachineId>) -> str {
+    match twin { .Some(machine) => "$text$TWIN_MARK${machine.text}", .None => text.clone() }
+}
+priv fn twin_parts(key: str) -> (str, Option<MachineId>) {
+    let at = key.find(TWIN_MARK) ?? return (key.clone(), .None)
+    (key[..at].clone(), .Some(MachineId { text: key[at + TWIN_MARK.len()..].clone() }))
+}
+
+/// Gives what `machine` has the IDs that it goes by here. What had a name before keeps it, so that an open chat stays
+/// the same one.
+pub fn Snapshot.tell_apart(
+    s: Snapshot, machine: MachineId, mut workspaces: Vec<Workspace>, mut archived: Vec<Workspace>
+) {
+    let taken = s.taken_from(machine)
+    if taken.is_empty() { return }
+    for w in mut workspaces { w.name_twins(machine, taken) }
+    for w in mut archived { w.name_twins(machine, taken) }
+}
+/// The plain IDs that are another machine's. Almost always none is on two machines. A sandbox isn't set up from another
+/// computer: when its chat shows up on a second machine, the sandbox was replaced, and it is still the same chat.
+priv fn Snapshot.taken_from(s: Snapshot, machine: MachineId) -> Set<str> {
+    let taken = Set.new<str>()
+    let boxes = [m.id.clone() for m in s.machines if m.kind is .Sandbox]
+    if boxes.contains(machine) { return taken }
+    for w in s.workspaces { if !boxes.contains(w.machine) { w.add_taken(machine, mut taken) } }
+    for w in s.archived { if !boxes.contains(w.machine) { w.add_taken(machine, mut taken) } }
+    taken
+}
+priv fn Workspace.add_taken(w: Workspace, machine: MachineId, mut taken: Set<str>) {
+    let is_own = w.machine == machine
+    if w.id.twin.is_some() == is_own { let _ = taken.insert(w.id.text.clone()) }
+    for t in w.tabs {
+        if t.content is .Chat { id, .. } && id.twin.is_some() == is_own { let _ = taken.insert(id.text.clone()) }
+        for c in t.children { if c.id.twin.is_some() == is_own { let _ = taken.insert(c.id.text.clone()) } }
+    }
+}
+priv fn Workspace.name_twins(mut w: Workspace, machine: MachineId, taken: Set<str>) {
+    if taken.contains(w.id.text) { w.id.twin = .Some(machine.clone()) }
+    if w.main_chat is .Some(id) { w.main_chat = .Some(id.named(machine, taken)) }
+    for t in mut w.tabs {
+        if t.content is .Chat { id, attention } {
+            t.content = .Chat { id: id.named(machine, taken), attention: attention.clone() }
+        }
+        if t.content is .Run { owner, tool } {
+            t.content = .Run { owner: owner.named(machine, taken), tool: tool.clone() }
+        }
+        for c in mut t.children { c.id = c.id.named(machine, taken) }
+        let server = t.server_id.clone()
+        match t.parent {
+            .Created { chat, machine: home } => if home == machine || home.text == server {
+                t.parent = .Created { chat: chat.named(machine, taken), machine: home.clone() }
+            }
+            .Fork { chat, machine: home } => if home == machine || home.text == server {
+                t.parent = .Fork { chat: chat.named(machine, taken), machine: home.clone() }
+            }
+            .Root => {}
+        }
+    }
+}
+priv fn ChatId.named(id: ChatId, machine: MachineId, taken: Set<str>) -> ChatId {
+    if taken.contains(id.text) { ChatId { text: id.text.clone(), twin: .Some(machine.clone()) } } else { id.clone() }
+}
+
+priv fn copied(machine: str) -> Workspace {
+    let chat = ChatId { text: "chat" }
+    Workspace {
+        id: WorkspaceId { text: "space" }, title: "Work", machine: MachineId { text: machine.clone() }
+        main_chat: .Some(chat.clone())
+        tabs: [Tab { id: TabId { text: "tab" }, title: "Work", content: .Chat { id: chat, attention: .None } }]
+    }
+}
+priv fn news(w: Workspace) -> MachineUpdate {
+    .Workspaces { machine: w.machine.clone(), workspaces: [w.clone()], archived: [] }
+}
+priv fn twin_on(s: Snapshot, machine: str) -> Option<MachineId> {
+    let w = s.workspaces.find({ w => w.machine.text == machine })?
+    let .Chat { id, .. } = w.tabs[0].content else { return .None }
+    assert w.main_chat == .Some(id.clone()) && id.twin == w.id.twin
+    w.id.twin.clone()
+}
+test "a workspace that two machines have is another one on each, and stays what it was" {
+    let s = Snapshot {}
+    let _ = s.apply(news(copied("old")))
+    assert twin_on(s, "old") is .None
+    let _ = s.apply(news(copied("new")))
+    let first = WorkspaceId { text: "space" }
+    let second = WorkspaceId { text: "space", twin: .Some(MachineId { text: "new" }) }
+    assert twin_on(s, "old") is .None && twin_on(s, "new") == second.twin
+    assert s.workspace(first) is .Some(w) && w.machine.text == "old"
+    assert s.workspace(second) is .Some(other) && other.machine.text == "new"
+    // Whoever says something later changes nothing about that, also while the first one is gone.
+    let _ = s.apply(news(copied("old")))
+    assert twin_on(s, "old") is .None
+    let _ = s.apply(.Workspaces { machine: MachineId { text: "old" }, workspaces: [], archived: [] })
+    let _ = s.apply(news(copied("new")))
+    assert twin_on(s, "new") == second.twin
+}
+test "a chat whose sandbox was replaced is the same one on the new machine" {
+    let s = Snapshot { machines: [Machine {
+        id: MachineId { text: "new" }, name: "Linux", kind: .Sandbox, reach: .Online(.Relay)
+    }] }
+    let _ = s.apply(news(copied("old")))
+    let _ = s.apply(news(copied("new")))
+    assert twin_on(s, "new") is .None
+}
+test "what is stored for a twin is found again, and for all others nothing changes" {
+    let twin = ChatId { text: "chat", twin: .Some(MachineId { text: "cloud:new" }) }
+    assert ChatId { text: "chat" }.key() == "chat" && ChatId.of_key("chat") == ChatId { text: "chat" }
+    assert ChatId.of_key(twin.key()) == twin
+    assert std.json.encode(ChatId { text: "chat" }) == "{\"text\":\"chat\"}"
+}

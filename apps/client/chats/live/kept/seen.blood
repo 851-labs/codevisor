@@ -12,8 +12,8 @@ priv const MOST_STEP_BYTES: u64 = 1024 * 1024
 /// Where things are kept: client.sqlite with what isn't sent, and what the servers know too.
 struct Folders { profile: str, cache: str }
 /// An id is from a server, so it can't name another folder.
-priv fn file_of(folder: str, chat: client.workspaces.ChatId) -> str { "$folder/chats/${api.segment(chat.text)}.json" }
-priv fn steps_of(folder: str, chat: client.workspaces.ChatId) -> str { "$folder/chats/${api.segment(chat.text)}.steps" }
+priv fn file_of(folder: str, chat: client.workspaces.ChatId) -> str { "$folder/chats/${api.segment(chat.key())}.json" }
+priv fn steps_of(folder: str, chat: client.workspaces.ChatId) -> str { "$folder/chats/${api.segment(chat.key())}.steps" }
 priv fn steps_file(folder: str, chat: client.workspaces.ChatId, item: str) -> str {
     "${steps_of(folder, chat)}/${api.segment(item)}.json"
 }

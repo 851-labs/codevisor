@@ -3,10 +3,16 @@
 namespace client.workspaces
 
 @derive(Eq, Hash, Show, std.Json) pub struct MachineId { pub text: str }
-@derive(Eq, Hash, Show, std.Json) pub struct WorkspaceId { pub text: str }
+/// `twin` is its machine when another one has a workspace with the same text: see extensions/twins.blood. A server only
+/// hears the text, and what this computer stores goes by `key`.
+@derive(Eq, Hash, Show, std.Json) pub struct WorkspaceId {
+    pub text: str, @std.Json(omit_empty: true) pub twin: Option<MachineId> = .None
+}
 @derive(Eq, Hash, Show) pub struct TabId { pub text: str }
-/// A chat of an agent. It is its own on its machine, and no other machine has one with the same.
-@derive(Eq, Hash, Show, std.Json) pub struct ChatId { pub text: str }
+/// A chat of an agent. No other machine has one with the same, and `twin` sees to it as for a workspace.
+@derive(Eq, Hash, Show, std.Json) pub struct ChatId {
+    pub text: str, @std.Json(omit_empty: true) pub twin: Option<MachineId> = .None
+}
 
 @derive(Copy, Eq, Show, std.Variants) pub enum MachineKind {
     Laptop, IMac, MacMini, MacStudio, MacPro, Pc, Server, Sandbox
