@@ -43,7 +43,9 @@ test "an old, shortened or read-only prompt cannot be sent by a stale retry clic
     chat.items = [.Prompt(p.clone()), .Turn(turn.clone())]
     assert retry_prompt(chat, .Interactive) is .None
     // An event or another agent can start an answer too. The person's earlier message has nothing to do with it.
-    let started: Vec<client.chats.PromptSource> = [.Event, .Agent { chat: "other", machine: .None }, .App("Checklist")]
+    let started: Vec<client.chats.PromptSource> = [
+        .Event, .Agent { chat: "other", machine: .None }, .App { plugin: "Checklist", view: "v" }
+    ]
     for source in started {
         let by = client.chats.Prompt { id: "by", text: "Look", source: source.clone() }
         chat.items = [.Prompt(client.chats.Prompt { id: "mine", text: "Hi" }), .Prompt(by), .Turn(turn.clone())]

@@ -72,7 +72,7 @@ What pages of plugins stored in the Swift app stays in its WebKit folder. Chromi
 - [x] (S) Open the page of a plugin beside a bot, also after a restart.
 - [x] (S) Open the tab of an app that the Swift app opened from a chat, beside a chat or a bot. It comes from the machine of the tab, or from the one that the tab names.
 - [x] (L) Use an app returned by a tool inside chat and see it update while the agent works.
-- [ ] (S) Let an app write into the chat in its own name. What it writes is dropped for now.
+- [x] (S) Let an app write into the chat in its own name, also while the machine is away.
 - [ ] (S) Use an app in the conversation with a bot, where it stands like one of its messages.
 - [ ] (M) Move the same app beside chat, into a tab or picture in picture and bring it back with Show Here without losing its state.
 - [x] (M) Follow links inside the page and open outside web or mail links in the right app, with unsupported destinations blocked.

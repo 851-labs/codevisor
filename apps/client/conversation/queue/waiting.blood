@@ -87,7 +87,7 @@ test "what another agent, an event or an app sends never looks like the person w
             "Check totals · They add up."
         )
         (.Event, event.clone(), "Job finished", "Job finished")
-        (.App("Checklist"), "Two are open.", "Checklist sent a message", "Checklist · Two are open.")
+        (.App { plugin: "Checklist", view: "v" }, "Two are open.", "Checklist sent a message", "Checklist · Two are open.")
     ]
     for (source, text, title, queue) in sent {
         let prompt = client.chats.Prompt { id: "p", source: source.clone(), text: text.clone() }

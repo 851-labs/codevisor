@@ -65,6 +65,7 @@ pub fn State.apps_turn(
     let changed = s.apps.turn(mut window, visible, machine, replies, outside)
     // It opens in the browser or the mail app of the person. There is nothing more to say if it doesn't.
     for url in move s.apps.take_links() { let _ = client.links.Browser.open(url) }
+    for m in move s.apps.take_messages() { s.asks.push(.SendForApp(move m)) }
     if changed { s.dress_apps() }
     changed
 }
