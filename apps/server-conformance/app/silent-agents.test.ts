@@ -30,6 +30,12 @@ interface Capabilities {
   }>
 }
 
+interface Standings {
+  readonly entries: ReadonlyArray<{
+    readonly value: { readonly harnesses: ReadonlyArray<{ readonly id: string }> }
+  }>
+}
+
 interface Transcript {
   readonly items: ReadonlyArray<{ readonly stopDetail?: string; readonly retryable?: boolean }>
 }
@@ -61,19 +67,25 @@ const open = async (silenceMs = SILENCE_MS) => {
     writeFileSync(program, script, { mode: 0o755 })
   }
   const bringCodexBack = () => renameSync(`${program}.answers`, program)
-  const waiting = () =>
-    execFileSync("/bin/ps", ["-axo", "command"], { encoding: "utf8" })
-      .split("\n")
-      .filter((line) => line.includes(`${program} app-server`)).length
+  const waiting = () => running(`${program} app-server`)
   const row = async () =>
     shaped<ReadonlyArray<Harness>>(await ask("/v1/harnesses")).find(({ id }) => id === "codex")
+  const standing = async () => {
+    const { entries } = shaped<Standings>(await ask("/v1/sync/harness-readiness"))
+    return entries[0]?.value.harnesses.find(({ id }) => id === "codex")
+  }
   const starts = () => {
     const log = join(home, "starts")
     return existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").length : 0
   }
   const stop = () => stopServer(served, url, "SIGTERM")
-  return { ask, bringCodexBack, codex, home, replaceCodex, row, starts, stop, waiting }
+  return { ask, bringCodexBack, codex, home, replaceCodex, row, standing, starts, stop, waiting }
 }
+
+const running = (command: string): number =>
+  execFileSync("/bin/ps", ["-axo", "command"], { encoding: "utf8" })
+    .split("\n")
+    .filter((line) => line.includes(command)).length
 
 const highest = (count: () => number) => {
   let most = 0
@@ -85,17 +97,28 @@ const highest = (count: () => number) => {
 test.skipIf(process.platform === "win32")(
   "starts an agent that never answers once at a time, ends it, and then leaves it alone",
   async () => {
-    const { ask, bringCodexBack, codex, home, replaceCodex, row, starts, waiting } = await open()
+    const { ask, bringCodexBack, codex, home, replaceCodex, row, standing, starts, waiting } =
+      await open()
     await ask("/v1/harnesses/auth/refresh", {})
     await ask("/v1/projects", { id: "project", folderPath: join(home, "project") })
-    expect((await codex())?.configOptions).not.toEqual([])
+    const models = (await codex())?.configOptions
+    expect(models).not.toEqual([])
     await vi.waitFor(() => expect(waiting()).toBe(0), patience)
 
     replaceCodex(NEVER_ANSWERS)
     const most = highest(waiting)
     const looks = await Promise.all(Array.from({ length: 6 }, codex))
-    expect(looks.every((look) => look?.inspectionFailed === true)).toBe(true)
+    for (const look of looks) {
+      expect(look).toMatchObject({ inspectionFailed: true, configOptions: models })
+    }
     await vi.waitFor(async () => expect(await row()).toHaveProperty("silentSince"), patience)
+    await vi.waitFor(async () => {
+      expect(await standing()).toMatchObject({
+        state: "blocked",
+        reason: expect.stringContaining("Codex doesn’t answer."),
+        silentSince: expect.any(String)
+      })
+    }, patience)
     await vi.waitFor(() => expect(waiting()).toBe(0), patience)
     expect(most()).toBe(1)
 
@@ -120,20 +143,49 @@ test.skipIf(process.platform === "win32")(
 
     bringCodexBack()
     expect(await ask("/v1/harnesses/codex/retry", {})).not.toHaveProperty("silentSince")
-    expect((await codex())?.configOptions).not.toEqual([])
+    expect((await codex())?.configOptions).toEqual(models)
+    await vi.waitFor(
+      async () => expect(await standing()).toMatchObject({ state: "ready" }),
+      patience
+    )
   },
   120_000
 )
 
-const CLAUDE_FALLS_SILENT = `#!/bin/sh
+test.skipIf(process.platform === "win32")(
+  "sees in a chat that a silent agent answers again",
+  async () => {
+    const { ask, bringCodexBack, codex, home, replaceCodex, row } = await open()
+    await ask("/v1/harnesses/auth/refresh", {})
+    await ask("/v1/projects", { id: "project", folderPath: join(home, "project") })
+    replaceCodex(NEVER_ANSWERS)
+    await codex()
+    expect(await row()).toHaveProperty("silentSince")
+
+    bringCodexBack()
+    await ask("/v1/sessions", {
+      id: CHAT,
+      projectId: "project",
+      harnessId: "codex",
+      deferAgentSession: true
+    })
+    await ask(`/v1/sessions/${CHAT}/prompt`, { text: "hello" })
+    await vi.waitFor(async () => expect(await row()).not.toHaveProperty("silentSince"), patience)
+  },
+  120_000
+)
+
+const claudeThat = (does: string) => `#!/bin/sh
 case "$1" in
   --version) echo "2.1.300 (Claude Code)"; exit;;
   auth) echo '{"loggedIn":true,"authMethod":"claude.ai"}'; exit;;
 esac
-echo started >> "$HOME/claude-starts"
-trap "" TERM
-while :; do sleep 1; done
+${does}
 `
+const CLAUDE_FALLS_SILENT = claudeThat(`echo started >> "$HOME/claude-starts"
+trap "" TERM
+while :; do sleep 1; done`)
+const CLAUDE_ENDS = claudeThat("exit 1")
 
 test.skipIf(process.platform === "win32")(
   "says in the chat that Claude doesn't answer, and then leaves it alone",
@@ -161,6 +213,32 @@ test.skipIf(process.platform === "win32")(
     const before = starts()
     await ask("/v1/capabilities?harnessId=claude-code&check=now")
     expect(starts()).toBe(before)
+  },
+  120_000
+)
+
+test.skipIf(process.platform === "win32")(
+  "keeps the sign-in of a Claude that no longer answers when it is asked about it",
+  async () => {
+    const { ask, home } = await open()
+    const program = join(home, "bin/claude")
+    writeFileSync(program, CLAUDE_FALLS_SILENT, { mode: 0o755 })
+    const accounts = "/v1/harnesses/claude-code/accounts"
+    const { id: account } = shaped<Harness>(await ask(accounts, { label: "Test" }))
+    await ask(`${accounts}/${account}/auth/probe`, {})
+    await ask(`${accounts}/${account}/activate`, {})
+
+    writeFileSync(program, NEVER_ANSWERS)
+    const claudeIn = (rows: unknown) =>
+      shaped<ReadonlyArray<Harness>>(rows).find(({ id }) => id === "claude-code")
+    expect(claudeIn(await ask("/v1/harnesses/auth/refresh", {}))).toMatchObject({
+      enabled: true,
+      silentSince: expect.any(String)
+    })
+    await vi.waitFor(() => expect(running(`${program} auth status`)).toBe(0), patience)
+
+    writeFileSync(program, CLAUDE_ENDS)
+    expect(await ask("/v1/harnesses/claude-code/retry", {})).not.toHaveProperty("silentSince")
   },
   120_000
 )

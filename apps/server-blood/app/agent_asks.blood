@@ -9,7 +9,7 @@ pub fn App.ask_agent(app: App, request: server.link.Request) -> server.values.Va
     if app.silence.rests(harness, account, asked) is .Some(since) { fail app.silent_failure(request.method, harness, since) }
     match try app.runner.ask(request) {
         .Ok(answer) => {
-            if app.silence.end(harness, account) { app.tell_standing(harness) }
+            app.note_answer(harness, account)
             answer
         },
         .Err(failure) => {
@@ -17,6 +17,10 @@ pub fn App.ask_agent(app: App, request: server.link.Request) -> server.values.Va
             fail app.silent_failure(request.method, harness, app.note_silence(harness, account, asked))
         },
     }
+}
+
+pub fn App.note_answer(app: App, harness: str, account: str) needs { AppHost } {
+    if app.silence.end(harness, account) { app.tell_standing(harness) }
 }
 
 /// Gives since when the agent is silent.
@@ -31,7 +35,8 @@ priv fn App.silent_failure(app: App, operation: str, harness: str, since: f64) -
     server.link.Failure { operation: operation.clone(), message: server.silence.words(name, since, server.text.now_ms()), reason: .StayedSilent }
 }
 
-/// Apps read the list of agents again when they hear this.
+/// Apps read the list of agents again when they hear this. The other machines read the standing.
 priv fn App.tell_standing(app: App, harness: str) needs { AppHost } {
     let _ = try app.say("harness.lifecycle.updated", harness, server.values.object().with_text("harnessId", harness))
+    server.standings.refresh_later(app)
 }

@@ -13,7 +13,8 @@ file. So a start is only over when the program has said something, or is really 
 | Starting | 60 seconds without a word, and nobody asked | Over. It had nothing to say                                 |
 
 The server then leaves the agent alone for 1, 2, 5, 10, 15 and at last 30 minutes (`silence`), until it
-answers or a person sends a message or asks for it again. Its sign-in stays as it was.
+answers or a person sends a message or asks for it again. Its sign-in and its last known models stay as
+they were. The other machines read in `harness-readiness` that it is `blocked`, with `silentSince`.
 
 ## Harness protocol selection
 

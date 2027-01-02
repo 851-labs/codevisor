@@ -70,6 +70,7 @@ priv fn prepared(app: server.app.App, session: str, event: server.values.Value) 
 }
 
 priv fn prepared_output(app: server.app.App, session: str, event: server.values.Value, payload: server.values.Value) -> Change needs { server.app.AppHost } {
+    if app.silence.is_any() && payload.is_text("sessionUpdate", "agent_message_chunk") { note_answering_agent(app, session) }
     if payload.is_text("kind", "image_generation") { return .Output { events: [with_generated_image(app, event, payload)] } }
     .Output { events: app.annotator.annotate(session, with_tool_images(app, event, payload)) }
 }

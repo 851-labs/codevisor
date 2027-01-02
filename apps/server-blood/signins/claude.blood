@@ -5,9 +5,9 @@ priv const SIGN_OUT_PATIENCE_NS: u64 = 30000000000
 priv const PASTE_FIRST: str = "Paste the code from Claude's sign-in page"
 priv const QUIET_LOOK_NS: u64 = 250000000
 
-fn claude_standing(app: server.app.App, place: Place) -> server.values.Value needs { server.app.AppHost } {
+fn claude_standing(app: server.app.App, place: Place) -> server.values.Value needs { server.app.AppHost } fails { server.harness.Failure } {
     let asked = server.processes.Launch { program: place.program.clone(), args: ["auth", "status", "--json"], folder: place.folder.clone(), env: .Some(place.env.clone()), timeout_ns: .Some(CHECK_PATIENCE_NS_CLAUDE) }
-    let .Ok(output) = try asked.asked() else { return unknown_standing("Unable to check Claude sign-in") }
+    let .Some(output) = told_by(asked)? else { return unknown_standing("Unable to check Claude sign-in") }
     let status = server.values.parse_json_text(output.stdout) ?? server.values.object()
     if output.status != .Code(0) { return failed_claude_standing(output, status) }
     if !status.is_object() || !status.is_on("loggedIn") { return check_result("unauthenticated").with_all(claude_identity(status)).with("detail", server.values.null()) }

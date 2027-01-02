@@ -3,6 +3,7 @@ namespace server.standings
 priv const HARNESSES: str = "harness-readiness"
 priv const ACCOUNTS: str = "harness-accounts"
 priv const SIGN_IN_FIRST: str = "Sign in required"
+priv const SILENT: str = "silent"
 
 pub fn publish_accounts(app: server.app.App) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
     let shown: Vec<server.values.Value> = []
@@ -35,12 +36,13 @@ priv fn standing_row(app: server.app.App, harness: server.values.Value, refusal:
         .with_text("id", harness.said("id"))
         .with_text("name", harness.said("name"))
         .with_text("symbolName", harness.said("symbolName"))
-        .with_text("state", state)
+        .with_text("state", if state == SILENT { "blocked" } else { state })
         .with_flag("installed", is_installed)
         .with_flag("authRequired", harness.record("auth").said("state") != "notRequired")
         .with_flag("needsSignIn", is_wanted(harness) && is_installed && !has_access)
         .with_flag("canUninstall", is_installed && app.settings.has_installs && server.installs.can_uninstall(app, harness))
         .with_some_text("reason", reason)
+        .with_some_text("silentSince", if state == SILENT { harness.owned("silentSince") } else { .None })
         .with_some_text("version", if is_installed { harness.record("readiness").filled("version") } else { .None })
 }
 
@@ -51,6 +53,7 @@ priv fn state_of(harness: server.values.Value, refusal: Option<str>, is_installe
     if phase == "installing" || phase == "uninstalling" { return phase }
     if !is_wanted(harness) { return "disabled" }
     if !is_installed { return "notInstalled" }
+    if harness.has("silentSince") { return SILENT }
     if has_access { "ready" } else { "signInRequired" }
 }
 
@@ -58,6 +61,7 @@ priv fn reason_for(harness: server.values.Value, state: str, refusal: Option<str
     let sign_in = harness.record("auth")
     let reason: Option<str> = match state {
         "blocked" => if refusal is .None { harness.record("lifecycle").owned("error") } else { refusal.clone() },
+        "silent" => .Some(server.silence.no_answer(harness.said("name"))),
         "notInstalled" => harness.record("readiness").owned("detail"),
         "signInRequired" => if sign_in.said("state") == "error" || sign_in.said("state") == "unavailable" { sign_in.owned("detail") } else { .None },
         _ => .None,
