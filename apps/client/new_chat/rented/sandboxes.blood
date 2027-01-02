@@ -4,7 +4,10 @@ enum Place { Host, Sandbox(str) }
 enum Profiles { Initial, Loading(core.RequestId), Checking(core.RequestId, Vec<api.SandboxProfile>)
     Ready(Vec<ProfileChoice>), Failed(str) }
 
-enum Capacity { Checking, Available, Blocked(client.sandboxes.Problem), Server }
+/// `Server` has room as far as it says. Why it has none is a sentence for the person.
+enum Capacity { Checking, Available, Blocked(client.sandboxes.Problem, str), Server }
+/// Whether the server was asked about that. The provider can take a while to say it.
+enum RoomCheck { None, Wanted, Asked(core.RequestId) }
 struct ProfileChoice { id: str, name: str, provider: str, capacity: Capacity }
 
 fn State.checked(mut s: State, id: core.RequestId, answers: Vec<(str, client.sandboxes.Startup)>) {
@@ -12,19 +15,54 @@ fn State.checked(mut s: State, id: core.RequestId, answers: Vec<(str, client.san
     if request != id { return }
     let all: Vec<ProfileChoice> = []
     for p in profiles {
-        let capacity: Capacity = .Server
+        let capacity: Capacity = .Checking
         if p.provider is .Unrecognized(v) && v == "Orchard" {
             let start = answers.find({ a => a.0 == p.id }) ?? return
             capacity = match start.1 {
-                .Refuse(.Full) => .Blocked(.Full)
-                .Refuse(.Unavailable) => .Blocked(.Unavailable)
-                .Refuse(.NoHost) => .Blocked(.NoHost)
+                .Refuse(.Full) => .Blocked(.Full, "${p.name} is full. No GPU capacity available.")
+                .Refuse(.Unavailable) => blocked(.Unavailable), .Refuse(.NoHost) => blocked(.NoHost)
                 .Refuse(_) | .Interrupt(_) | .Paused | .Prepare => .Available
             }
         }
         all.push(ProfileChoice { id: p.id.clone(), name: p.name.clone(), provider: p.provider.text(), capacity })
     }
+    s.room = if all.any({ p => p.capacity is .Checking }) { .Wanted } else { .None }
     s.profiles = .Ready(move all)
+}
+priv fn blocked(problem: client.sandboxes.Problem) -> Capacity { .Blocked(problem, problem.message()) }
+/// Whether the answer was about what can be rented.
+fn State.hear_profiles(mut s: State, e: client.projects.Event) -> bool {
+    if e.answer is .Profiles(result) {
+        if s.profiles is .Loading(id) && id == e.id {
+            s.profiles = match result {
+                .Ok(page) => .Checking(id, page.profiles.clone()), .Err(why) => .Failed(why.message())
+            }
+        }
+        return true
+    }
+    let .Room(result) = e.answer else { return false }
+    if s.room is .Asked(id) && id == e.id { s.take_room(result) }
+    true
+}
+/// What there is no room for says why. Without an answer it is left to the provider, who refuses it when it is sent.
+priv fn State.take_room(mut s: State, answer: Result<api.SandboxAvailabilityResponse, api.Failure>) {
+    s.room = .None
+    let .Ready(all) = s.profiles else { return }
+    let next: Vec<ProfileChoice> = []
+    for p in all {
+        let now = p.clone()
+        if p.capacity is .Checking {
+            now.capacity = .Server
+            if answer is .Ok(said) && said.profiles.find({ a => a.profile_id == p.id }) is .Some(a)
+                && a.disabled_reason is .Some(why) {
+                let reason = if why.ends_with(".") { why.clone() } else { "$why." }
+                now.capacity = if a.full == .Some(true) { .Blocked(.Full, "${p.name} is full. $reason") }
+                    else { .Blocked(.Unavailable, "${p.name} can’t start. $reason") }
+            }
+        }
+        next.push(move now)
+    }
+    s.profiles = .Ready(move next)
 }
 fn State.profile_id(s: State) -> Option<str> {
     if s.place is .Sandbox(id) { .Some(id.clone()) } else { .None }
@@ -32,20 +70,23 @@ fn State.profile_id(s: State) -> Option<str> {
 
 fn State.capacity(s: State) -> Capacity {
     let .Sandbox(id) = s.place else { return .Available }
-    if s.profiles is .Failed(_) { return .Blocked(.Unavailable) }
+    if s.profiles is .Failed(_) { return blocked(.Unavailable) }
     let .Ready(all) = s.profiles else { return .Checking }
-    let .Some(choice) = all.find({ p => p.id == id }) else { return .Blocked(.Unavailable) }
+    let .Some(choice) = all.find({ p => p.id == id }) else {
+        return .Blocked(.Unavailable, "This sandbox profile was deleted. Choose another one.")
+    }
     choice.capacity.clone()
 }
 pub fn State.profiles(s: State, known: client.workspaces.Snapshot) -> Option<Msg> needs { client.projects.Projects } {
-    if !(s.profiles is .Initial) { return .None }
     let host = s.host(known)?
     if !(host.reach is .Online(_)) { return .None }
+    if s.room is .Wanted { return .Some(.Room(client.projects.Projects.ask(host.id, .Room))) }
+    if !(s.profiles is .Initial) { return .None }
     .Some(.Profiles(client.projects.Projects.ask(host.id, .Profiles)))
 }
 fn State.pick_host(mut s: State, id: str, known: client.workspaces.Snapshot) {
     if s.profiles is .Ready(all) && all.any({ item => item.id == id }) {
-        if s.place is .Sandbox(old) && old == id && s.capacity() is .Blocked(_) { s.profiles = .Initial }
+        if s.place is .Sandbox(old) && old == id && s.capacity() is .Blocked(_, _) { s.profiles = .Initial }
         s.place = .Sandbox(id.clone())
         return
     }
@@ -118,8 +159,8 @@ fn State.add_profiles(s: State, mut menu: kit.ComboMenu) {
                 id: item.id.clone(), title: item.name.clone(), symbol: client.icons.for_sandbox(item.provider)
                 section: "Sandboxes"
                 detail: match item.capacity {
-                    .Checking => "Checking…", .Blocked(.Full) => "Full", .Blocked(.NoHost) => "No eligible host"
-                    .Blocked(_) => "Unavailable", .Available | .Server => ""
+                    .Checking => "Checking…", .Blocked(.Full, _) => "Full"
+                    .Blocked(.NoHost, _) => "No eligible host", .Blocked(_, _) => "Unavailable", .Available | .Server => ""
                 }
             })
         }
@@ -214,11 +255,6 @@ fn State.profile_status(s: State, known: client.workspaces.Snapshot, p: kit.Pale
     }
     if !(s.place is .Sandbox(_)) { return }
     if s.capacity() is .Checking { note(mut v, "Checking availability…", p); return }
-    if s.capacity() is .Blocked(.Unavailable) {
-        note(mut v, "This sandbox is unavailable. Choose another machine or retry.", p)
-        kit.button(mut v, "reload profiles", "Retry Profiles", kit.Button {}, p, .ReloadProfiles)
-        return
-    }
     if s.setup.run is .Preparing(_, _, stage) { note(mut v, stage.title(), p) }
 }
 

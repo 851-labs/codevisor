@@ -109,12 +109,8 @@ fn elapsed(seconds: u64) -> str {
 }
 
 fn State.capacity_notice(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
-    let .Blocked(problem) = s.capacity() else { return }
-    let .Sandbox(id) = s.place else { return }
-    let .Ready(all) = s.profiles else { return }
-    let .Some(choice) = all.find({ item => item.id == id }) else { return }
-    let words = if problem is .Full { "${choice.name} is full. No GPU capacity available." }
-        else { problem.message() }
+    let .Blocked(_, words) = s.capacity() else { return }
+    if !(s.profiles is .Ready(_)) { return }
     let style = v.style(ui.Style { bg: .Some(p.orange.with_alpha(0.08)), radius: p.clamped_radius(18.0) })
     let pad = ui.Insets { left: 12.0, right: 6.0 }
     v.row("capacity", ui.Box { style, pad, gap: 8.0, align: .Center, h: .Fixed(37.0) }) { mut v =>

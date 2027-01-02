@@ -88,6 +88,7 @@ pub struct State {
     priv timing: SetupClock = .Stopped
     priv disclosure: Disclosure = .Closed
     priv profiles: Profiles = .Initial
+    priv room: RoomCheck = .None
     priv place: Place = .Host
     priv first: Option<StartingChat> = .None
     priv sandbox_reply: client.composer.State = client.composer.State.new()
@@ -107,7 +108,8 @@ pub enum Out {
 }
 pub enum Msg {
     Transcript(transcript.Msg), Typed(transcript.TypedPosition)
-    Profiles(core.RequestId), ReloadProfiles, ManageSizes, Checked(core.RequestId, Vec<(str, client.sandboxes.Startup)>)
+    Profiles(core.RequestId), Room(core.RequestId), ReloadProfiles, ManageSizes
+    Checked(core.RequestId, Vec<(str, client.sandboxes.Startup)>)
     ConnectionLimit(client.workspaces.WorkspaceId, client.workspaces.ChatId), Reconnect
     Backups, SandboxChanged, SandboxAction(Action), Logs, LogList(kit.terminal.LogMsg)
     Connected(client.sandboxes.Workspace)
@@ -269,9 +271,9 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool, sto
 fn State.availability(s: State, known: client.workspaces.Snapshot) -> client.composer.Availability {
     match s.capacity() {
         .Checking => return .Blocked(.CheckingSandbox)
-        .Blocked(.Full) => return .Blocked(.Full)
-        .Blocked(.NoHost) => return .Blocked(.NoHost)
-        .Blocked(_) => return .Blocked(.Unavailable)
+        .Blocked(.Full, _) => return .Blocked(.Full)
+        .Blocked(.NoHost, _) => return .Blocked(.NoHost)
+        .Blocked(_, _) => return .Blocked(.Unavailable)
         .Available | .Server => {}
     }
     if s.catalog is .Failed(_) | .Stale(_) | .Refreshing(_, _) { return .Unavailable }
