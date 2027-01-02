@@ -2,7 +2,9 @@ namespace server.webp
 
 struct Codes { lengths: Vec<u64>, codes: Vec<u64> }
 
-priv struct Node { weight: u64, left: i64, right: i64, symbol: i64 }
+priv struct Node { weight: u64, kind: NodeKind }
+
+priv enum NodeKind { Leaf { symbol: u64 }, Pair { left: u64, right: u64 } }
 
 const LONGEST_CODE: u64 = 15
 priv const LONGEST_LENGTH_CODE: u64 = 7
@@ -10,7 +12,6 @@ priv const LENGTH_ORDER: [u64; 19] = [17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 
 priv const FEWEST_LENGTHS: u64 = 4
 priv const LONG_ZEROS: u64 = 18
 priv const SHORT_ZEROS: u64 = 17
-priv const LEAF: i64 = -1
 
 fn codes_for(counts: Vec<u64>, longest: u64) -> Codes {
     let weights = counts.clone()
@@ -78,14 +79,14 @@ priv fn lengths_for(counts: Vec<u64>) -> Vec<u64> {
     for symbol in 0..counts.len() {
         if counts[symbol] == 0 { continue }
         open.push(nodes.len())
-        nodes.push(Node { weight: counts[symbol], left: LEAF, right: LEAF, symbol: symbol.to_i64() })
+        nodes.push(Node { weight: counts[symbol], kind: .Leaf { symbol } })
     }
-    if open.len() == 1 { lengths[nodes[0].symbol.to_u64()] = 1 }
+    if nodes.len() == 1 && nodes[0].kind is .Leaf { symbol } { lengths[symbol] = 1 }
     while open.len() > 1 {
         let left = lightest(mut open, nodes)
         let right = lightest(mut open, nodes)
         open.push(nodes.len())
-        nodes.push(Node { weight: nodes[left].weight + nodes[right].weight, left: left.to_i64(), right: right.to_i64(), symbol: LEAF })
+        nodes.push(Node { weight: nodes[left].weight + nodes[right].weight, kind: .Pair { left, right } })
     }
     if nodes.len() > 1 { measure(nodes, nodes.len() - 1, 0, mut lengths) }
     lengths
@@ -101,13 +102,13 @@ priv fn lightest(mut open: Vec<u64>, nodes: Vec<Node>) -> u64 {
 }
 
 priv fn measure(nodes: Vec<Node>, at: u64, depth: u64, mut lengths: Vec<u64>) {
-    let node = nodes[at].clone()
-    if node.left == LEAF {
-        lengths[node.symbol.to_u64()] = depth
-        return
+    match nodes[at].kind {
+        .Leaf { symbol } => lengths[symbol] = depth,
+        .Pair { left, right } => {
+            measure(nodes, left, depth + 1, mut lengths)
+            measure(nodes, right, depth + 1, mut lengths)
+        },
     }
-    measure(nodes, node.left.to_u64(), depth + 1, mut lengths)
-    measure(nodes, node.right.to_u64(), depth + 1, mut lengths)
 }
 
 priv fn deepest(lengths: Vec<u64>) -> u64 {
@@ -134,4 +135,10 @@ priv fn reversed(code: u64, length: u64) -> u64 {
     let turned: u64 = 0
     for at in 0..length { turned = (turned << 1) | ((code >> at) & 1) }
     turned
+}
+
+test "one symbol still has a code of one bit, and rarer ones have longer codes" {
+    assert lengths_for([0, 5, 0]) == [0, 1, 0]
+    assert lengths_for([0, 0]) == [0, 0]
+    assert lengths_for([8, 4, 2, 1, 1]) == [1, 2, 3, 4, 4]
 }
