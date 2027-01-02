@@ -64,7 +64,8 @@ extension ComputerUseHands {
         lastActionUptimes[computerUseAppScope(sessionID, pid)] = ProcessInfo.processInfo.systemUptime
       }
     }
-    return try ComputerUseConsent.$renew.withValue(consent(sessionID: sessionID, pid: pid, budget: budget)) {
+    let consent = ComputerUseConsent(renew: consent(sessionID: sessionID, pid: pid, budget: budget))
+    return try ComputerUseConsent.$current.withValue(consent) {
       guard let resolvedWindow else {
         return try handleWindowlessKeyboardTool(
           tool: tool, arguments: arguments, sessionID: sessionID, agentLabel: agentLabel, appName: appName, app: app)
