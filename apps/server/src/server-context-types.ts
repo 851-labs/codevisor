@@ -84,6 +84,7 @@ export interface CodevisorServerConfig {
   readonly updater?: CodevisorServerUpdater | undefined
   readonly restartSnapshotPath?: string | undefined
   readonly pausedTurnsPath?: string | undefined
+  readonly sandboxPausePath?: string | undefined
   readonly storageMovePath?: string | undefined
   readonly screenSharing?: ((request: ScreenSharingRequest) => Promise<unknown>) | undefined
   readonly desktops?: VNCDesktops | undefined
@@ -244,6 +245,7 @@ export interface RouteState {
   readonly restart: RestartCoordinator
   readonly updateRun: UpdateRun
   readonly storage: StorageMover
+  readonly sandboxPauses: import("./sandbox-pause.js").SandboxPauses
   readonly updateResume: UpdateResumer
   readonly updateSignature: { value?: string }
   readonly oauthReturns: OAuthReturns

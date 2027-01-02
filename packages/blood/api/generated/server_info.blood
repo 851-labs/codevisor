@@ -81,6 +81,10 @@ impl std.Json for HealthResponseDatabase {
     pub created_at: str
 }
 
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct RestartDrainRequest {
+    @std.Json(omit_empty: true) pub reason: Option<str> = .None
+}
+
 @derive(Eq, Show) pub enum RestartDrainStateState { Idle, Draining, Drained, Unrecognized(str) }
 pub fn RestartDrainStateState.text(x: RestartDrainStateState) -> str {
     match x { .Idle => "idle", .Draining => "draining", .Drained => "drained", .Unrecognized(text) => text.clone() }

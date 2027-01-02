@@ -32,4 +32,23 @@ describe("a sandbox with a background command", () => {
 
     expect(await pass(300)).toBeUndefined()
   })
+
+  it.each([
+    ["snapshot", [{ reason: "sandboxPause" }]],
+    ["in-place", []]
+  ] as const)(
+    "tells the server of a %s sandbox of the pause only when that ends its commands",
+    async (pauses, told) => {
+      const world = await fakeSandboxWorld(pauses)
+      const sandbox = await readySandbox(world)
+
+      await world.manager.stop(sandbox.id)
+      await world.settled()
+
+      const drains = world.calls.filter(
+        ({ method, path }) => method === "POST" && path === "/v1/restart/drain"
+      )
+      expect(drains.map(({ body }) => body)).toEqual(told)
+    }
+  )
 })

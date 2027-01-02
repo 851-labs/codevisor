@@ -454,6 +454,7 @@ export const runServe = (
         },
         restartSnapshotPath: join(dataDir, "restart-resume.json"),
         pausedTurnsPath: join(dataDir, "paused-for-update.json"),
+        sandboxPausePath: join(dataDir, "sandbox-pause.json"),
         storageMovePath,
         onShutdownRequested: () => {
           console.log("Codevisor server shutting down (requested by client)")
