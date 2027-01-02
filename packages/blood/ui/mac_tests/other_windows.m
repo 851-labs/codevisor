@@ -42,13 +42,22 @@ static void show_bar(void) {
     CHECK(blood_ui_ask(g_host, UI_ASK_BAR, 1u, wire.bytes, wire.length) == 1u);
 }
 
+static NSEvent *command_w(NSWindow *window, NSEventType type) {
+    return [NSEvent keyEventWithType:type location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand
+                           timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
+                          characters:@"w" charactersIgnoringModifiers:@"w" isARepeat:NO keyCode:kVK_ANSI_W];
+}
 static void press_w(NSWindow *window) {
-    for (int up = 0; up < 2; up++) {
-        [NSApp postEvent:[NSEvent keyEventWithType:up ? NSEventTypeKeyUp : NSEventTypeKeyDown location:NSZeroPoint
-                                     modifierFlags:NSEventModifierFlagCommand timestamp:NSProcessInfo.processInfo.systemUptime
-                                      windowNumber:window.windowNumber context:nil characters:@"w"
-                       charactersIgnoringModifiers:@"w" isARepeat:NO keyCode:kVK_ANSI_W] atStart:NO];
-    }
+    [NSApp postEvent:command_w(window, NSEventTypeKeyDown) atStart:NO];
+    [NSApp postEvent:command_w(window, NSEventTypeKeyUp) atStart:NO];
+    turn(0.3);
+}
+// As Chromium does: the page has the key first, and the menu gets it once the key is up again.
+static void hand_on_w_late(NSWindow *window) {
+    NSEvent *down = command_w(window, NSEventTypeKeyDown);
+    [NSApp postEvent:command_w(window, NSEventTypeKeyUp) atStart:NO];
+    turn(0.1);
+    [NSApp.mainMenu performKeyEquivalent:down];
     turn(0.3);
 }
 
@@ -81,11 +90,14 @@ int main(void) {
         CHECK(comes(^bool { return g_window.isKeyWindow; }), "no window has the keyboard after another one went away");
 
         show_bar();
-        other = open_other();
-        press_w(other);
-        CHECK(comes(^bool { return !other.isVisible; }), "Command-W leaves the window in front open");
-        CHECK(comes(^bool { return g_window.isKeyWindow; }), "no window has the keyboard after Command-W");
-        CHECK(g_chosen == 0, "Command-W also closed something in the window behind");
+        for (int late = 0; late < 2; late++) {
+            other = open_other();
+            if (late) hand_on_w_late(other);
+            else press_w(other);
+            CHECK(g_chosen == 0, "Command-W closed something in the window behind, late %d", late);
+            CHECK(comes(^bool { return !other.isVisible; }), "Command-W leaves the window in front open, late %d", late);
+            CHECK(comes(^bool { return g_window.isKeyWindow; }), "no window has the keyboard after Command-W, late %d", late);
+        }
         press_w(g_window);
         CHECK(g_chosen == 1, "our own Command-W was heard %d times", g_chosen);
         blood_ui_close(g_host);
