@@ -85,7 +85,12 @@ fn Stream.tick(mut s: Stream, now: u64) -> Option<client.voice.Sound> needs {
         s.phase = .Waiting
         return .Some(.Offer(std.text.from_utf8_lossy(offer)))
     }
-    let captured = client.voice.device.Native.read(s.device, mut s.mic)
+    // Without a device the line hears silence at the same pace, or the other side would take it for broken.
+    let has_device = s.route is .Ready
+    let captured = if has_device { client.voice.device.Native.read(s.device, mut s.mic) } else if now >= s.silence_at {
+        s.silence_at = now + 20
+        1920
+    } else { 0 }
     if s.phase is .Waiting { return .None }
     let status = screen_media.channel.call(s.peer, 103, []) ?? return .Some(.Failed(.Disconnected))
     match std.text.from_utf8_lossy(status) {
@@ -98,7 +103,7 @@ fn Stream.tick(mut s: Stream, now: u64) -> Option<client.voice.Sound> needs {
         _ => return .Some(.Failed(.Disconnected))
     }
     if captured == 1920 {
-        let pcm = if s.muted { s.silence.view_of() } else { s.mic.view_of() }
+        let pcm = if s.muted || !has_device { s.silence.view_of() } else { s.mic.view_of() }
         let _ = screen_media.channel.call(s.peer, 104, pcm) ?? return .Some(.Failed(.Disconnected))
         let level = peak(pcm)
         if level > s.local { s.local = level }
@@ -109,7 +114,8 @@ fn Stream.tick(mut s: Stream, now: u64) -> Option<client.voice.Sound> needs {
             let level = peak(s.speaker)
             if level > s.remote { s.remote = level }
         }
-        if client.voice.device.Native.write(s.device, s.speaker) != 0 {
+        // What nobody can hear is gone, as on a phone. Kept, it would come late for the rest of the call.
+        if !has_device || client.voice.device.Native.write(s.device, s.speaker) != 0 {
             s.speaker = []
             s.render_at = if s.render_at + 40 < now { now + 20 } else { s.render_at + 20 }
         }

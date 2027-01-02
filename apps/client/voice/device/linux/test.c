@@ -37,9 +37,29 @@ static void exercise(int duplex) {
     close_device(handle);
 }
 
+static uint64_t wait_for(uint64_t handle, uint64_t status) {
+    for (int i = 0; i < 3000 && cv_voice_status(handle) != status; ++i) usleep(1000);
+    return cv_voice_status(handle);
+}
+
+static void follow_default(void) {
+    assert(system("pactl load-module module-null-sink sink_name=voice_other >/dev/null && pactl set-default-sink voice_test") == 0);
+    uint64_t handle = cv_voice_open(1);
+    assert(wait_for(handle, 1) == 1);
+    for (int i = 0; i < 300; ++i, usleep(1000)) assert(cv_voice_status(handle) == 1);
+    assert(system("pactl set-default-sink voice_other") == 0);
+    assert(wait_for(handle, 4) == 4);
+    close_device(handle);
+    handle = cv_voice_open(1);
+    assert(wait_for(handle, 1) == 1);
+    close_device(handle);
+    puts("call followed another speaker");
+}
+
 int main(void) {
     exercise(0);
     exercise(1);
+    follow_default();
     int delays[] = {0, 1, 3, 7, 10, 15, 25, 50};
     for (size_t i = 0; i < sizeof delays / sizeof delays[0]; ++i) {
         uint64_t handle = cv_voice_open(1);
