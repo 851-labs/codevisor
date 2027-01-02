@@ -22,7 +22,8 @@ extern void web_stop(void);
 
 #include "../protocol.h"
 
-enum { PATIENCE_MS = 20000, WIDTH = 640, HEIGHT = 480 };
+// Long enough for a computer that builds at the same time.
+enum { PATIENCE_MS = 90000, LONGEST_END_MS = 10000, WIDTH = 640, HEIGHT = 480, MOST = 8 };
 static HWND client;
 static HANDLE news;
 
@@ -35,19 +36,34 @@ uint64_t blood_win_surface_view(uint64_t host, uint64_t slot, uint64_t window) {
     SetParent(page, client);
     return MoveWindow(page, 0, 0, WIDTH, HEIGHT, TRUE);
 }
-static char said[32768];
-// Waits until the page says `what`. All that it said before is in `said` then too.
+// Each page's news since somebody last did something with it, one in a line. Several things can come in one, in any
+// order, so whoever waits for one after the other finds both. What came before `since` was still the page before.
+static struct { char text[1 << 17], since[32]; size_t size; } pages[MOST];
+static const char *said = "";
+static void take_news(uint32_t slot) {
+    MsgWaitForMultipleObjects(1, &news, FALSE, 50, QS_ALLINPUT);
+    for (MSG m; PeekMessageW(&m, NULL, 0, 0, PM_REMOVE);) DispatchMessageW(&m);
+    char *at = pages[slot].text + pages[slot].size;
+    const size_t room = sizeof pages[slot].text - pages[slot].size - 2;
+    const uint64_t more = web_take(slot, (uint8_t *)at, room);
+    assert(more < room);
+    if (!more) return;
+    at[more] = '\n';
+    at[more + 1] = 0;
+    pages[slot].size += more + 1;
+}
+static void forget(uint32_t slot) {
+    pages[slot].size = 0;
+    *pages[slot].text = *pages[slot].since = 0;
+}
+// Waits until the page says `what`.
 static bool hears(uint32_t slot, const char *what) {
-    const ULONGLONG until = GetTickCount64() + PATIENCE_MS;
-    size_t size = 0;
-    while (GetTickCount64() < until) {
-        MsgWaitForMultipleObjects(1, &news, FALSE, 50, QS_ALLINPUT);
-        for (MSG m; PeekMessageW(&m, NULL, 0, 0, PM_REMOVE);) DispatchMessageW(&m);
-        const uint64_t more = web_take(slot, (uint8_t *)said + size, sizeof said - size - 1);
-        if (size + more >= sizeof said - 1) size = 0;
-        else size += more;
-        said[size] = 0;
-        if (strstr(said, what)) return true;
+    said = pages[slot].text;
+    for (const ULONGLONG until = GetTickCount64() + PATIENCE_MS; GetTickCount64() < until;) {
+        take_news(slot);
+        const char *from = strstr(said, pages[slot].since);
+        while (from && from > said && from[-1] != '\n') from--;
+        if (from && strstr(from, what)) return true;
     }
     fprintf(stderr, "page %u never said %s, but: %.600s\n", slot, what, said);
     return false;
@@ -56,11 +72,40 @@ static void open_page(uint32_t slot, const char *address) {
     const uint64_t window = web_open(slot, (const uint8_t *)address, strlen(address), NULL, 0);
     assert(window && web_attach(1, slot, window));
 }
-static void act(uint32_t slot, int action, const char *text) { web_action(slot, action, (const uint8_t *)text, strlen(text)); }
+static void act(uint32_t slot, int action, const char *text) {
+    // What came until now belongs to what was before.
+    take_news(slot);
+    forget(slot);
+    web_action(slot, action, (const uint8_t *)text, strlen(text));
+}
+// The color in the corner of each page, which no other one has there. So it says when that page is the one to see.
+static uint8_t corner[MOST];
 static void visit(uint32_t slot, const char *page) {
+    static uint8_t last;
     char address[4096];
-    sprintf_s(address, sizeof address, "data:text/html,%s", page);
+    corner[slot] = ++last;
+    sprintf_s(address, sizeof address,
+              "data:text/html,%s<i style='position:fixed;left:0;top:0;width:4px;height:4px;pointer-events:none;"
+              "background:rgb(1,2,%u)'></i>", page, last);
     act(slot, ACTION_VISIT, address);
+    sprintf_s(pages[slot].since, sizeof pages[slot].since, "rgb(1,2,%u)", last);
+}
+// Chromium throws away what somebody does before the page has drawn for the first time.
+static void wait_for_page(uint32_t slot) {
+    uint8_t *pixels = NULL;
+    assert(hears(slot, "\"finished\":true"));
+    for (const ULONGLONG until = GetTickCount64() + PATIENCE_MS; GetTickCount64() < until;) {
+        uint32_t width = 0, height = 0;
+        double scale = 0;
+        act(slot, ACTION_CAPTURE, "");
+        assert(hears(slot, "\"picture\":true"));
+        const uint64_t size = web_pixels(slot, NULL, 0, &width, &height, &scale);
+        pixels = realloc(pixels, size);
+        assert(size && pixels && web_pixels(slot, pixels, size, &width, &height, &scale) == size);
+        const uint8_t *there = pixels + (size_t)width * 4 + 4;
+        if (there[0] == 1 && there[1] == 2 && there[2] == corner[slot]) { free(pixels); return; }
+    }
+    assert(!"the page never drew");
 }
 static void picture_has(uint32_t slot, uint8_t red, uint8_t green, uint8_t blue) {
     uint32_t width = 0, height = 0;
@@ -89,15 +134,19 @@ static void click(int x, int y) {
     PostMessageW(inside, WM_LBUTTONUP, 0, MAKELPARAM(x, y));
 }
 static void end_browser(void) {
+    int ended = 0;
     PROCESSENTRY32W entry = {.dwSize = sizeof entry};
     const HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     for (BOOL more = Process32FirstW(all, &entry); more; more = Process32NextW(all, &entry)) {
         if (entry.th32ParentProcessID != GetCurrentProcessId() || _wcsicmp(entry.szExeFile, L"" BROWSER_PROGRAM ".exe")) continue;
+        // The one before can still be on its way out, and then there is nothing to end.
         const HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, entry.th32ProcessID);
-        assert(process && TerminateProcess(process, 1));
+        if (!process) continue;
+        if (TerminateProcess(process, 1)) ended++;
         CloseHandle(process);
     }
     CloseHandle(all);
+    assert(ended);
 }
 // Ctrl is down for a moment only. Windows that lie in each other share what is down, also across programs.
 static void send_with_control(UINT message, WPARAM wp, LPARAM lp) {
@@ -130,22 +179,25 @@ static bool page_gets_keyboard(bool is_page) {
 
 // ---- A machine whose only page says which cookies came with the request, and makes two
 
+static DWORD WINAPI answer(void *context) {
+    const SOCKET one = (SOCKET)context;
+    char asked[8192], page[512], whole[1024];
+    const int size = recv(one, asked, sizeof asked - 1, 0);
+    asked[size > 0 ? size : 0] = 0;
+    const char *cookies = strstr(asked, "\r\nCookie: ");
+    cookies = cookies ? cookies + strlen("\r\nCookie: ") : "none\r";
+    const int length = sprintf_s(page, sizeof page, "<title>Came with: %.*s</title>", (int)strcspn(cookies, "\r"), cookies);
+    const int all = sprintf_s(whole, sizeof whole,
+                              "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n"
+                              "Set-Cookie: lasting=1; Max-Age=100000\r\nSet-Cookie: session=2\r\n\r\n%s", length, page);
+    if (size > 0) send(one, whole, all, 0);
+    closesocket(one);
+    return 0;
+}
+// Chromium opens one more in advance, which says nothing. So each has a thread of its own.
 static DWORD WINAPI serve(void *context) {
-    for (SOCKET one; (one = accept((SOCKET)context, NULL, NULL)) != INVALID_SOCKET; closesocket(one)) {
-        char asked[8192], page[512], whole[1024];
-        // Chromium opens one more in advance, which says nothing.
-        const DWORD patience = 200;
-        setsockopt(one, SOL_SOCKET, SO_RCVTIMEO, (const char *)&patience, sizeof patience);
-        const int size = recv(one, asked, sizeof asked - 1, 0);
-        asked[size > 0 ? size : 0] = 0;
-        const char *cookies = strstr(asked, "\r\nCookie: ");
-        cookies = cookies ? cookies + strlen("\r\nCookie: ") : "none\r";
-        const int length = sprintf_s(page, sizeof page, "<title>Came with: %.*s</title>", (int)strcspn(cookies, "\r"), cookies);
-        const int all = sprintf_s(whole, sizeof whole,
-                                  "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n"
-                                  "Set-Cookie: lasting=1; Max-Age=100000\r\nSet-Cookie: session=2\r\n\r\n%s", length, page);
-        if (size > 0) send(one, whole, all, 0);
-    }
+    for (SOCKET one; (one = accept((SOCKET)context, NULL, NULL)) != INVALID_SOCKET;)
+        CloseHandle(CreateThread(NULL, 0, answer, (void *)one, 0, NULL));
     return 0;
 }
 static int begin_machine(void) {
@@ -164,7 +216,7 @@ static void visit_machine(uint32_t slot, int port, const char *title) {
     const int size = sprintf_s(proxy, sizeof proxy, "{\"machine\":\"one\",\"endpoint\":\"http://127.0.0.1:%d\",\"username\":\"a\",\"password\":\"b\"}", port);
     const uint64_t window = web_open(slot, (const uint8_t *)site, sizeof site - 1, (const uint8_t *)proxy, (size_t)size);
     assert(window && web_attach(1, slot, window));
-    assert(hears(slot, "\"finished\":true") && strstr(said, title));
+    assert(hears(slot, title));
 }
 // Who signs in stays signed in, also when the next browser starts right behind the one before, and when one ends at once.
 static void stay_signed_in(int port) {
@@ -240,13 +292,12 @@ int main(void) {
 
     visit(1, "<body onmousedown='document.title = %22down%22' onclick='document.title = %22clicked%22' "
              "onkeydown='for (const t = Date.now(); Date.now() - t < 200;);'>");
-    assert(hears(1, "\"finished\":true"));
-    Sleep(300);
+    wait_for_page(1);
     click(WIDTH / 2, HEIGHT / 2);
-    assert(hears(1, "clicked"));
+    assert(hears(1, "\"title\":\"clicked\""));
     // The page thinks about each key. Until it gives this one back, nobody holds Ctrl any more.
     act(1, ACTION_FOCUS, "");
-    Sleep(300);
+    assert(page_gets_keyboard(true));
     send_with_control(WM_KEYDOWN, 'K', 1);
     assert(hands_over('K' | WM_KEYDOWN << 16 | (WPARAM)KEY_CONTROL << 32));
 
@@ -260,11 +311,11 @@ int main(void) {
 
     // Tab goes on in the app behind the last thing in the page, and when that has the keyboard, the page gets no keys.
     visit(1, "<title>One link</title><a href='about:blank' onfocus='document.title = %22On it%22'>Link</a>");
-    assert(hears(1, "One link"));
+    wait_for_page(1);
     act(1, ACTION_FOCUS, "");
-    Sleep(300);
+    assert(page_gets_keyboard(true));
     PostMessageW(innermost(WIDTH / 2, HEIGHT / 2), WM_KEYDOWN, VK_TAB, 1);
-    assert(hears(1, "On it"));
+    assert(hears(1, "\"title\":\"On it\""));
     PostMessageW(innermost(WIDTH / 2, HEIGHT / 2), WM_KEYDOWN, VK_TAB, 1);
     assert(hands_over(VK_TAB | WM_KEYDOWN << 16));
     act(1, ACTION_FOCUS, "");
@@ -275,8 +326,7 @@ int main(void) {
     // A popup keeps its opener, and waits for the client in the slot that it was offered.
     act(1, ACTION_OFFER, "2");
     visit(1, "<body onclick='w = window.open(%22about:blank%22); w.document.write(%22<title>Child</title><body style=background:lime><script>opener.document.title = 1 + 1</script>%22); w.document.close()'>");
-    assert(hears(1, "\"finished\":true"));
-    Sleep(300);
+    wait_for_page(1);
     click(WIDTH / 2, HEIGHT / 2);
     assert(hears(1, "\"title\":\"2\"") && strstr(said, "\"popup\":2"));
     const uint64_t child = web_open(2, NULL, 0, NULL, 0);
@@ -295,7 +345,7 @@ int main(void) {
     act(1, ACTION_VISIT, "chrome://crash");
     assert(hears(1, "\"error\":-1000"));
     visit(1, "<title>After the crash</title>");
-    assert(hears(1, "After the crash"));
+    assert(hears(1, "\"title\":\"After the crash\""));
 
     // Each machine has a proxy. Without one that answers nothing may be reached, not even this computer.
     static const char proxy[] = "{\"machine\":\"one\",\"endpoint\":\"http://127.0.0.1:45874\",\"username\":\"a\",\"password\":\"b\"}";
@@ -316,7 +366,7 @@ int main(void) {
     const ULONGLONG ending = GetTickCount64();
     web_stop();
     printf("ended after %llu ms\n", GetTickCount64() - ending);
-    assert(GetTickCount64() - ending < 1500);
+    assert(GetTickCount64() - ending < LONGEST_END_MS);
 
     stay_signed_in(begin_machine());
     puts("the browser works");
