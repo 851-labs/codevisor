@@ -2,6 +2,8 @@ import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { DatabaseError } from "@codevisor/db"
+import { Effect } from "effect"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { makeFilePausedTurnStore, type PausedTurn } from "./paused-turns.js"
@@ -214,7 +216,7 @@ describe("continuing a paused chat", () => {
     expect(await chat.queuedTexts()).toEqual([notice, "queued earlier"])
   })
 
-  it("falls back to the notice when the harness doesn't start the interrupted turn in time", async () => {
+  it("closes a harness that doesn't start the interrupted turn in time, then sends the notice", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     const chat = await makeChat()
     const native = withNativeTurnResume(chat.agents, { startsTurn: false })
@@ -228,7 +230,22 @@ describe("continuing a paused chat", () => {
     expect(native.resumes).toEqual([
       { notice: updateResumeNotice(["Monitor CI"]), stoppedTasks: ["Monitor CI"] }
     ])
+    expect(chat.agents.closes).toEqual(["agent-paused"])
     expect(await chat.queuedTexts()).toEqual([updateResumeNotice(["Monitor CI"]), "queued earlier"])
+  })
+
+  it("doesn't tell a harness twice that continued although opening its chat failed", async () => {
+    const chat = await makeChat()
+    const native = withNativeTurnResume(chat.agents)
+    vi.spyOn(chat.services.db, "saveSessionRuntimeState").mockReturnValue(
+      Effect.fail(new DatabaseError({ operation: "saveSessionRuntimeState", message: "busy" }))
+    )
+
+    await chat.continueChat([], true)
+
+    expect(native.resumes).toHaveLength(1)
+    expect(chat.agents.closes).toEqual([])
+    expect(await chat.queuedTexts()).toEqual(["queued earlier"])
   })
 
   it("sends the notice instead of a native resume when the chat's agent is already running", async () => {

@@ -36,9 +36,10 @@ describe("Claude start selections", () => {
     expect(fake.models).toEqual([])
   })
 
-  it("moves a process started on an older release's Fable id onto the current row", async () => {
+  it("moves a process started on an older release's Fable id onto the current row, without waiting for it", async () => {
     const fake = new FakeQuery()
     vi.spyOn(fake, "supportedModels").mockResolvedValue(RELEASE_MODELS)
+    const setModel = vi.spyOn(fake, "setModel").mockReturnValue(new Promise(() => undefined))
     const created = await run(
       makeProvider(fake).createSession(definition, "/tmp", async () => {}, undefined, undefined, {
         configSelections: { model: "claude-fable-5[1m]" }
@@ -46,7 +47,7 @@ describe("Claude start selections", () => {
     )
 
     expect(fake.options?.model).toBe("claude-fable-5[1m]")
-    expect(fake.models).toEqual(["claude-fable-5-1[1m]"])
+    expect(setModel.mock.calls).toEqual([["claude-fable-5-1[1m]"]])
     expect(created.metadata.configOptions).toContainEqual(
       expect.objectContaining({ currentValue: "claude-fable-5-1[1m]", id: "model" })
     )

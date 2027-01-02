@@ -11,6 +11,7 @@ import {
 } from "./background-tasks.js"
 import type { ClaudeRuntimeState, ClaudeSession } from "./session.js"
 import { updateClaudeCommands } from "./skills.js"
+import { ensureObservedTurnStarted } from "./turn-lifecycle.js"
 import { finishDeferredTaskResult } from "./turn-recovery.js"
 
 type SystemMessage = Extract<SDKMessage, { type: "system" }>
@@ -155,7 +156,15 @@ export const reportRuntimeState = (session: ClaudeSession, state: ClaudeRuntimeS
   })
 }
 
+const startInterruptedTurn = (session: ClaudeSession): void => {
+  if (!session.awaitsInterruptedTurn) return
+
+  session.awaitsInterruptedTurn = false
+  void ensureObservedTurnStarted(session)
+}
+
 const emitRuntimeState = (session: ClaudeSession, message: SessionStateMessage): void => {
+  if (message.state === "running") startInterruptedTurn(session)
   reportRuntimeState(session, message.state)
   if (message.state === "idle") finishDeferredTaskResult(session)
 }

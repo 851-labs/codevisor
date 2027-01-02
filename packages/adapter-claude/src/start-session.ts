@@ -113,6 +113,7 @@ export const makeStartSession = (deps: StartSessionDeps) => {
       key: sessionKey,
       q,
       resumesInterruptedTurns,
+      awaitsInterruptedTurn: resumeTurn !== undefined,
       saved,
       startModel: startOptions.model,
       subagentTranscripts
@@ -131,7 +132,7 @@ export const makeStartSession = (deps: StartSessionDeps) => {
       const models = await modelsWithin(modelList, sessionOptions)
       if (models !== undefined) {
         adoptListedModels(created, models, knownModels)
-        await alignStartModel(created, startOptions.model)
+        void alignStartModel(created, startOptions.model)
       } else {
         adoptModelsWhenListed(created, modelList, knownModels, startOptions.model)
       }
@@ -176,6 +177,7 @@ interface ClaudeSessionSeed {
   readonly key: string
   readonly q: ClaudeQuery
   readonly resumesInterruptedTurns: boolean
+  readonly awaitsInterruptedTurn: boolean
   readonly saved: ConfigSelections
   readonly startModel: string | undefined
   readonly subagentTranscripts: (configDir: string) => SubagentTranscripts
@@ -242,6 +244,7 @@ const newClaudeSession = (seed: ClaudeSessionSeed): ClaudeSession => ({
   pendingQuestions: new Map(),
   q: seed.q,
   resumesInterruptedTurns: seed.resumesInterruptedTurns,
+  awaitsInterruptedTurn: seed.awaitsInterruptedTurn,
   retired: false,
   streamEnded: false,
   runtimeState: "idle",
