@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs"
+import { readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { expect, onTestFinished, test } from "vitest"
@@ -34,6 +34,20 @@ test("starts the server of an installed app with the app's own starter", async (
   })
   expect(readFileSync(asked, "utf8")).toBe("--server none\n")
   expect((await codevisor(["stop"], { home })).out).toBe("Codevisor server stopped\n")
+})
+
+test("has stopped a server that somebody else started only once it is gone", async () => {
+  const home = homeWithTmp()
+  const free = await answering({})
+  await codevisor(["start", "--port", String(Number(free.port) + 1)], { home })
+  const pidFile = join(home, ".codevisor/data/server.pid")
+  const pid = Number(readFileSync(pidFile, "utf8"))
+  rmSync(pidFile)
+
+  const stopped = await codevisor(["stop"], { home })
+
+  expect(stopped).toMatchObject({ code: 0, out: "Codevisor server stopped\n" })
+  expect(() => process.kill(pid, 0)).toThrow(/ESRCH/)
 })
 
 test("says why an update failed", async () => {

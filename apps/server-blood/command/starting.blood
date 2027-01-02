@@ -36,8 +36,11 @@ pub fn stop(desk: Desk, given: Option<u64>) -> u8 needs { server.app.AppHost } {
         say("Codevisor server is not running")
         return OK
     }
+    let last = server.boot.last_process(desk.data, port)
     let _ = ask(port, Question { path: "/v1/shutdown", method: "POST" })
     if !waited_for(STOP_ATTEMPTS, { => !is_answering(port) }) { return refuse("Server is still answering after the shutdown request") }
+    // It still saves and closes. Who starts one now would find it there and start none.
+    if last is .Some(pid) && !waited_for(STOP_ATTEMPTS, { => !server.processes.is_running(pid) }) { return refuse("Server (pid $pid) did not exit after the stop request") }
     say("Codevisor server stopped")
     OK
 }
