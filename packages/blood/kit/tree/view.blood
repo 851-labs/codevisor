@@ -381,7 +381,10 @@ priv fn State.draw_target(
     }, over) is .Some(y) {
         let folder = s.folder_at(y, v.now_ns)
         if s.accepts(one.id, folder) { .Some(folder) } else { .None }
-    } else if s.files_at is .Some(y) { .Some(s.folder_at(y - over, v.now_ns)) } else { .None }
+    } else if s.files_at is .Some(y) {
+        if s.rows.scroll_at_edge(mut v, y - over, h) is .Some(act) { v.tell(.Rows(act)) }
+        .Some(s.folder_at(y - over, v.now_ns))
+    } else { .None }
     let closed = match to { .Some(i) => i != ROOT && !s.nodes.entries[i].is_open, .None => false }
     let aim: Option<NodeRef> = if closed && to is .Some(i) { .Some(s.nodes.ref(i)) } else { .None }
     if aim != s.drop_target { v.tell(.HoverFolder(aim)) }
