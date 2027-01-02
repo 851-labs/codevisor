@@ -4,9 +4,15 @@ pub linear struct Scans { priv state: std.sync.Shared<std.sync.Mutex<State>> }
 
 priv struct State { next_id: u64, scans: Vec<Scan>, recordings: Vec<Recording> }
 
-priv struct Scan { id: u64, folder: str, stage: Stage, readers: u64 }
+priv struct Scan { id: u64, folder: str, is_urgent: bool, stage: Stage, readers: u64 }
 
-priv enum Stage { Queued, Running, Done { tree: Result<str, server.thrown.Thrown> } }
+priv enum Stage {
+    Queued,
+    Running,
+    /// Somebody waits for the same folder, so a quick scan answers for this slow one too.
+    Dropped { instead: u64 },
+    Done { tree: Result<str, server.thrown.Thrown> },
+}
 
 priv struct Recording { id: u64, folder: str }
 
@@ -23,11 +29,22 @@ pub fn Scans.release(move scans: Scans) {
     std.sync.Shared.release_mutex(move state)
 }
 
-pub fn Scans.shared_tree(scans: Scans, folder: str, scan: () -> Result<str, server.thrown.Thrown>) -> str needs { std.sys.Clock } fails { server.thrown.Thrown } {
-    let seat = scans.state.with_mutex({ mut state => state.join(folder) })
+/// Gives the folder's tree as it is now or later. One scan at a time serves everybody who asks, but nobody who waits
+/// for an answer stands behind a scan with lowered priority.
+pub fn Scans.shared_tree(
+    scans: Scans,
+    folder: str,
+    priority: server.git.Priority,
+    scan: (server.git.Priority, () -> bool) -> Result<Option<str>, server.thrown.Thrown>,
+) -> str needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let seat = scans.state.with_mutex({ mut state => state.join(folder, priority == .Normal) })
     if seat.leads {
-        while !scans.state.with_mutex({ mut state => state.starts(seat.id, folder) }) { look_again() }
-        let tree = scan()
+        let started: Option<server.git.Priority> = .None
+        while started is .None {
+            started = scans.state.with_mutex({ mut state => state.start(seat.id) })
+            if started is .None { look_again() }
+        }
+        let tree = scan(started ?? priority, { => scans.state.with_mutex({ mut state => state.is_dropped(seat.id) }) })
         scans.state.with_mutex({ mut state => state.settle(seat.id, tree) })
     }
     loop {
@@ -51,36 +68,63 @@ priv fn State.number(mut state: State) -> u64 {
     state.next_id
 }
 
-priv fn State.join(mut state: State, folder: str) -> Seat {
+priv fn State.join(mut state: State, folder: str, is_urgent: bool) -> Seat {
     for known in mut state.scans {
         if known.folder != folder || !(known.stage is .Queued) { continue }
         known.readers += 1
+        known.is_urgent = known.is_urgent || is_urgent
         return Seat { id: known.id, leads: false }
     }
     let id = state.number()
-    state.scans.push(Scan { id, folder: folder.clone(), stage: .Queued, readers: 1 })
+    state.scans.push(Scan { id, folder: folder.clone(), is_urgent, stage: .Queued, readers: 1 })
     Seat { id, leads: true }
 }
 
-priv fn State.starts(mut state: State, id: u64, folder: str) -> bool {
-    if state.scans.any({ known => known.folder == folder && known.stage is .Running }) { return false }
-    for known in mut state.scans { if known.id == id { known.stage = .Running } }
-    true
+/// Gives the priority to scan with, once it is this scan's turn.
+priv fn State.start(mut state: State, id: u64) -> Option<server.git.Priority> {
+    let at = state.scans.find_index({ known => known.id == id })?
+    let (folder, is_urgent) = (state.scans[at].folder.clone(), state.scans[at].is_urgent)
+    let freed: u64 = 0
+    for known in state.scans {
+        if known.folder != folder || !(known.stage is .Running) { continue }
+        if known.is_urgent || !is_urgent { return .None }
+        freed += known.readers
+    }
+    for known in mut state.scans { if known.folder == folder && known.stage is .Running { known.stage = .Dropped { instead: id } } }
+    state.scans[at].stage = .Running
+    state.scans[at].readers += freed
+    .Some(if is_urgent { .Normal } else { .Utility })
 }
 
-priv fn State.settle(mut state: State, id: u64, tree: Result<str, server.thrown.Thrown>) { for known in mut state.scans { if known.id == id { known.stage = .Done(tree.clone()) } } }
+priv fn State.is_dropped(state: State, id: u64) -> bool { state.scans.any({ known => known.id == id && known.stage is .Dropped { .. } }) }
+
+priv fn State.settle(mut state: State, id: u64, tree: Result<Option<str>, server.thrown.Thrown>) {
+    let done: Result<str, server.thrown.Thrown> = match tree {
+        .Ok(.Some(found)) => .Ok(found.clone()),
+        .Ok(.None) => return,
+        .Err(thrown) => .Err(thrown.clone()),
+    }
+    for known in mut state.scans { if known.id == id && known.stage is .Running { known.stage = .Done { tree: done.clone() } } }
+}
 
 priv fn State.take(mut state: State, id: u64) -> Option<Result<str, server.thrown.Thrown>> {
+    let wanted = id
+    for known in state.scans { if known.id == id && known.stage is .Dropped { instead } { wanted = instead } }
     let found: Option<Result<str, server.thrown.Thrown>> = .None
     for known in mut state.scans {
-        if known.id != id { continue }
+        if known.id != wanted { continue }
         if known.stage is .Done { tree } {
             known.readers -= 1
             found = .Some(tree.clone())
         }
     }
-    if found is .Some(_) { state.scans = [known.clone() for known in state.scans if known.readers > 0] }
+    if found is .Some(_) { state.forget_read() }
     found
+}
+
+priv fn State.forget_read(mut state: State) {
+    let kept: Vec<Scan> = [known.clone() for known in state.scans if known.readers > 0]
+    state.scans = [known.clone() for known in kept if !(known.stage is .Dropped { instead } && !kept.any({ other => other.id == instead }))]
 }
 
 priv fn State.enter(mut state: State, folder: str) -> u64 {
@@ -94,3 +138,40 @@ priv fn State.has_later(state: State, id: u64, folder: str) -> bool { state.reco
 priv fn State.has_earlier(state: State, id: u64, folder: str) -> bool { state.recordings.any({ known => known.folder == folder && known.id < id }) }
 
 priv fn look_again() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(LOOK_MS)) }
+
+test "somebody who waits starts at once, and those behind the slow scan get the same answer" {
+    let state = State { next_id: 0, scans: [], recordings: [] }
+    let slow = state.join("repo", false)
+    assert slow.leads && state.start(slow.id) == .Some(.Utility)
+    let quick = state.join("repo", true)
+    assert quick.leads && state.start(quick.id) == .Some(.Normal)
+    assert state.is_dropped(slow.id) && !state.is_dropped(quick.id)
+    state.settle(slow.id, .Ok(.Some("older")))
+    assert state.take(slow.id) is .None
+    state.settle(quick.id, .Ok(.Some("tree")))
+    assert state.take(slow.id) is .Some(.Ok("tree"))
+    assert state.take(quick.id) is .Some(.Ok("tree")) && state.scans.len() == 0
+}
+
+test "a slow scan that waits its turn is raised by somebody who waits" {
+    let state = State { next_id: 0, scans: [], recordings: [] }
+    let first = state.join("repo", false)
+    let _ = state.start(first.id)
+    let second = state.join("repo", false)
+    assert state.start(second.id) is .None
+    let person = state.join("repo", true)
+    assert !person.leads && person.id == second.id
+    assert state.start(second.id) == .Some(.Normal) && state.is_dropped(first.id)
+}
+
+test "a quick scan is waited for, and other folders don't matter" {
+    let state = State { next_id: 0, scans: [], recordings: [] }
+    let first = state.join("repo", true)
+    assert state.start(first.id) == .Some(.Normal)
+    let second = state.join("repo", true)
+    assert second.leads && state.start(second.id) is .None
+    let elsewhere = state.join("other", false)
+    assert state.start(elsewhere.id) == .Some(.Utility)
+    state.settle(first.id, .Ok(.Some("tree")))
+    assert state.start(second.id) == .Some(.Normal)
+}

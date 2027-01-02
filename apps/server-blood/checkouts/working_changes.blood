@@ -10,7 +10,7 @@ pub fn working_changes(git: server.git.Git, at: server.git.Place) -> WorkingChan
     let real_folder = server.files.real_path(at.folder)?
     if git.ask("head", ["rev-parse", "--verify", "--quiet", "HEAD"], at) is .None { return WorkingChanges { real_folder, files: [], is_cut_short: false } }
 
-    let listed = git.query_together("working-changes", [compared("--numstat"), compared("--name-status"), untracked()], at, .Utility)?
+    let listed = git.query_together("working-changes", [compared("--numstat"), compared("--name-status"), untracked()], at, .Normal)?
     let counts = counts_by_path(listed[0])
     let files = tracked_changes(listed[1], counts)
     for path in records_in(listed[2]) {

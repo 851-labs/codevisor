@@ -32,10 +32,10 @@ pub fn ScratchIndex.write_working_tree(scratch: ScratchIndex, git: server.git.Gi
     git.query("write-tree", with_scratch_settings(["write-tree"]), at, .Utility)?
 }
 
-pub fn ScratchIndex.write_tree_unless(scratch: ScratchIndex, git: server.git.Git, folder: str, is_stopped: () -> bool) -> Option<str> needs { server.git.GitHost } fails { server.thrown.Thrown } {
+pub fn ScratchIndex.write_tree_unless(scratch: ScratchIndex, git: server.git.Git, folder: str, priority: server.git.Priority, is_stopped: () -> bool) -> Option<str> needs { server.git.GitHost } fails { server.thrown.Thrown } {
     let at = scratch.place(folder)
-    if git.query_unless("add", with_scratch_settings(["add", "-A"]), at, .Utility, is_stopped)? is .None { return .None }
-    git.query_unless("write-tree", with_scratch_settings(["write-tree"]), at, .Utility, is_stopped)?
+    if git.query_unless("add", with_scratch_settings(["add", "-A"]), at, priority, is_stopped)? is .None { return .None }
+    git.query_unless("write-tree", with_scratch_settings(["write-tree"]), at, priority, is_stopped)?
 }
 
 priv fn keep_index_age(file: str, modified: std.time.Timestamp) needs { std.sys.Fs } fails { server.thrown.Thrown } {
