@@ -57,3 +57,14 @@ test "a sharper copy of the same frame shows without counting, and keeps what wa
     t.submit(9000000)
     assert t.submitted == 4 && t.last_ms == .Some(4)
 }
+
+test "a view that joins a desktop in the middle has skipped nothing" {
+    let t = Timing {}
+    t.upload(474)
+    assert t.dropped() == 0
+    t.submit(1)
+    t.upload(475)
+    t.upload(476)
+    t.submit(2)
+    assert t.dropped() == 1
+}

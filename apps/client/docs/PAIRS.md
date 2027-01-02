@@ -12,8 +12,8 @@ Both columns are from January 1, 2027, in the morning and in the evening. Take t
 | `bots-mascot`                  |             | 8.6 / 17.1  |                                                                |
 | `settings-developer`           | 12.5 / 13.9 | 12.6 / 14.3 | Wanted: the version of the app stands under the update channel |
 | `command-palette`              | 6.1 / 14.7  | 5.4 / 14.0  | Wanted: ours finds more, so it is taller                       |
-| `sharing-details`              |             | 14.0 / 8.4  |                                                                |
-| `sharing-viewer`               |             | 10.2 / 4.9  |                                                                |
+| `sharing-details`              |             | 5.0 / 4.6   | Wanted: the details hang from their own button                 |
+| `sharing-viewer`               |             | 1.3 / 1.4   |                                                                |
 | `bots-edit`                    |             | 7.1 / 3.3   |                                                                |
 | `settings-shortcuts`           | 11.0 / 10.4 | 6.1 / 6.0   |                                                                |
 | `chat-find`                    | 5.6 / 5.4   | 5.0 / 5.7   |                                                                |

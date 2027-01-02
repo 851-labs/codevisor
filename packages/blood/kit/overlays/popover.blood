@@ -42,6 +42,9 @@ pub struct PopoverStyle {
     pub radius: f32 = 0.0
     /// A second shadow around the glass, as the menu of a combo box has.
     pub has_second_shadow: bool = false
+    // Independent: a panel can have either.
+    /// A tip that points at the control, as the popovers of AppKit have. It needs a gap of `POINTER_GAP`.
+    pub has_pointer: bool = false
     /// The bar over the window's content. A panel stays below it.
     pub top_inset: f32 = TOOLBAR_HEIGHT
     /// What takes the keyboard when it opens: `kit.popover_id(v, key).child("field")`.
@@ -96,7 +99,7 @@ pub fn popover<Msg: std.Clone>(
 ) {
     let id = popover_id(v, key)
     let a = place_popover(mut v, key, s, size, o)
-    let g = open_popover(mut v, key, s, a, o, p)
+    let g = open_popover(mut v, key, s, a, o, p, o.has_pointer)
     if a.rect is .Some(r) {
         let fits = open_measured(mut v, size, r)
         body(mut v, r.w, r.h)
@@ -171,6 +174,8 @@ fn pointer_rect(panel: ui.Rect, anchor: ui.Rect) -> Option<ui.Rect> {
     let y = if up { panel.y - TIP_HEIGHT } else { panel.y + panel.h - 1.0 }
     .Some(ui.Rect.new(x - TIP_REACH, y, TIP_REACH * 2.0, TIP_HEIGHT + 1.0))
 }
+/// The `Placement.gap` of a panel whose tip touches its control almost.
+pub const POINTER_GAP: f32 = 13.0
 priv const TIP_HEIGHT: f32 = 11.0
 /// How far its foot goes to both sides.
 priv const TIP_REACH: f32 = 18.0

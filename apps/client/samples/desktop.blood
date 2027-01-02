@@ -77,18 +77,19 @@ priv fn test_card() -> rfb.Bitmap {
         (209, 211, 210), (216, 192, 69), (90, 197, 194), (86, 162, 97),
         (169, 97, 159), (196, 74, 81), (71, 93, 164)
     ]
-    let pixels: Vec<u8> = []
-    for y in 0..90 {
-        for x in 0..161 {
-            let (r, g, b) = colors[x / 23]
-            if y < 72 { pixels.append_copy([r, g, b, 255]) }
-            else {
-                let value = (x / 23 * 36).to_u8()
-                pixels.append_copy([value, value, value, 255])
-            }
-        }
+    // Large enough that its edges stay sharp in a window.
+    let (width, height) = (1288u64, 720u64)
+    let (bright, gray): (Vec<u8>, Vec<u8>) = ([], [])
+    for x in 0..width {
+        let i = x * 7 / width
+        let (r, g, b) = colors[i]
+        bright.append_copy([r, g, b, 255])
+        let value = (i * 36).to_u8()
+        gray.append_copy([value, value, value, 255])
     }
-    rfb.Bitmap { width: 161, height: 90, rgba: pixels }
+    let pixels: Vec<u8> = []
+    for y in 0..height { pixels.append_copy(if y < 565 { bright } else { gray }) }
+    rfb.Bitmap { width: width.to_u16(), height: height.to_u16(), rgba: pixels }
 }
 
 priv struct Sample { id: u64, events: Vec<client.desktops.Event>, updates: Vec<client.mac_viewer.Update> = [] }
