@@ -62,6 +62,8 @@ static void shell_set_covered(MacShell *s, bool covered) {
     if (covered == s->covered) return;
     s->covered = covered;
     s->cover_ticked = 0u;
+    // So that no spinner wakes the app for a step that nobody sees.
+    (void)inbox_push(s, (HostEvent){ .kind = UI_EV_SEEN, .a = !covered, .t_ns = shell_now_ns(s) });
     shell_sync_caret(s);
     panes_sync_covered(s);
     if (covered) {

@@ -247,8 +247,8 @@ priv fn draw_stop(p: kit.Palette, mut v: ui.View<Msg>) {
 
 priv fn draw_send(submission: Submission, editing: bool, p: kit.Palette, mut v: ui.View<Msg>) {
     let is_enabled = submission is .Send
-    let on = ui.clamp01(v.spring("on", if is_enabled { 1.0 } else { 0.0 }, p.scaled_motion(motion.SNAP)))
-    let fill = ui.Color.mix_srgb(p.secondary.scale_alpha(0.08), p.accent.scale_alpha(0.9), on)
+    // At once, as in the Swift app. A spring would draw the whole window many times for one letter.
+    let fill = if is_enabled { p.accent.scale_alpha(0.9) } else { p.secondary.scale_alpha(0.08) }
     let style = v.style(ui.Style {
         corners: .Circle, bg: .Some(fill), focus_for: kit.hit_id(v.scope_id().child("main"))
         hover_bg: if is_enabled { .Some(p.accent) } else { .None }
@@ -260,8 +260,8 @@ priv fn draw_send(submission: Submission, editing: bool, p: kit.Palette, mut v: 
         kit.hit_area(mut v, label, state, .SendPressed)
         v.describe_help(label, if editing && is_enabled { "Save queued message (↩)" } else { submission.help() })
         let icon = if editing { client.icons.Icon.SaveQueued.symbol() } else { client.icons.Icon.Send.symbol() }
-        let disabled = p.disabled_label(p.secondary, fill, 0.375)
-        let ink = ui.Color.mix_srgb(disabled, ui.Color.srgb(255, 255, 255, 1.0), on)
+        let white = ui.Color.srgb(255, 255, 255, 1.0)
+        let ink = if is_enabled { white } else { p.disabled_label(p.secondary, fill, 0.375) }
         v.col("icon", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.system_symbol("symbol", icon.name(), 20.0, 12.0, ui.SYMBOL_BOLD, .Color { color: ink })
         }

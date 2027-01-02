@@ -58,6 +58,8 @@
 #ifndef UI_PRESENT_OFFSCREEN
 #define UI_PRESENT_OFFSCREEN      0x8u
 #endif
+// Only a timer asked for the frame, so nothing waits for the refresh that shows it.
+#define UI_PRESENT_TIMER          0x20u
 
 
 // HostEvent.kind values matching packages/blood/ui/shell_core.blood.
@@ -95,6 +97,8 @@
 #define UI_EV_PICTURE     1031u
 #define UI_PICTURE_MISSING    1u
 #define UI_PICTURE_UNREADABLE 2u
+// Some of the window can be seen (a = 1) or none of it (a = 0), as behind another one. Matches ui.engine.EV_SEEN.
+#define UI_EV_SEEN        1032u
 // UI_EV_COMMIT mods bit: set when active marked/preedit text preceded the commit.
 // UI_MOD_REPEAT (16u, disjoint from UI_COMMIT_COMPOSED) is set instead when an uncomposed
 // commit came from OS key auto-repeat; the two flags are never combined.

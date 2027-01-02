@@ -3,20 +3,15 @@ namespace client.sidebar
 /// The pane, `w` by `h`.
 pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Msg>, animate: bool) {
     let p = page.on_pane()
-    let calm = !animate || p.reduce_motion || !(v.springs.pref is .Full)
-    if calm && s.spinner is .Scheduled(_) { v.tell(.Pause) }
+    let moves = animate && client.icons.may_move(v, p)
     v.stack("all", ui.Box { h: .Fill }) { mut v =>
         let height = s.list_height(h)
         let offset = s.list.offset(v.now_ns)
         if offset != s.git.offset || height != s.git.height { v.tell(.Viewed(offset, height)) }
-        if s.spinner is .Idle(_) && !calm && s.working_in_view() {
-            v.tell(.Animate)
-        }
         v.scope("list", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
             s.list.draw_with(p, mut v, w, height, .None) { mut v, row, h, motion =>
                 if s.is_busy(row.id) {
-                    let frame = if motion && !calm { s.spinner.frame() } else { 0 }
-                    client.icons.working_dots(mut v, s.list.symbol_center(row), h, frame, p)
+                    client.icons.working_dots(mut v, s.list.symbol_center(row), h, motion && moves, p)
                 }
             }
             v.main_stop()
@@ -24,38 +19,6 @@ pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Ms
         s.draw_footer(w, height, page, mut v)
         kit.scroll.pane_edge_effect(mut v, "edge", kit.TOOLBAR_HEIGHT, s.list.offset(v.now_ns), p, false)
     }
-}
-
-/// One timer per visible list. Offscreen rows and reduced motion never start another frame.
-enum Spinner { Idle(u64), Scheduled(u64), Stopping(u64) }
-fn Spinner.frame(spin: Spinner) -> u64 { match spin { .Idle(i) | .Scheduled(i) | .Stopping(i) => i } }
-
-// Rearm on the tick itself. Going through Idle here makes draw send Animate and paints each step twice.
-fn Spinner.advance(spin: Spinner, visible: bool) -> Spinner {
-    if visible && spin is .Scheduled(frame) { return .Scheduled((frame + 1) % 10) }
-    .Idle(spin.frame())
-}
-fn State.schedule(mut s: State, frame: u64, mut cmds: ui.Cmds<Msg>) {
-    s.spinner = .Scheduled(frame)
-    cmds.after(std.time.millis(125), .Frame)
-}
-
-test "only visible moving dots renew the timer" {
-    assert Spinner.Scheduled(9).advance(true) is .Scheduled(0)
-    assert Spinner.Scheduled(3).advance(false) is .Idle(3)
-    assert Spinner.Stopping(4).advance(true) is .Idle(4)
-    assert Spinner.Idle(5).advance(true) is .Idle(5)
-}
-
-fn State.working_in_view(s: State) -> bool {
-    let items = s.list.items()
-    // It is always near the top, and is soon a workspace.
-    if s.is_busy(SETUP_ROW) && items.any({ row => row.id == SETUP_ROW }) { return true }
-    if s.family.working.is_empty() { return false }
-    for (_, at) in s.git.visible {
-        if at < items.len && s.family.working.contains(items[at].id) { return true }
-    }
-    false
 }
 
 /// Code and Bots keep the same machine status and update button below their list.

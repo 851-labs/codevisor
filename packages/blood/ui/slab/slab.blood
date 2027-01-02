@@ -415,8 +415,8 @@ pub fn Decl.drifting(d: ui.engine.Decl) -> bool {
 /// none: a spinner far down a page must not keep the window awake.
 @derive(Copy, Eq) pub enum Drifting {
     Not
-    /// Only `Drift.Fade`, as in a spinner, which steps now and then.
-    Fades
+    /// Only signs that step now and then, such as a spinner. The next step is then.
+    At { due_ns: u64 }
     Always
 }
 

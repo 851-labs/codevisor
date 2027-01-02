@@ -75,6 +75,9 @@ Read them with care. The load of that Mac rose from 3 to 16 meanwhile, which mad
 
 - **Draw nothing when nothing changes.** Every frame costs battery. Number: `idle_frames` of `./b speed` is 0. Check: `a window that nobody touches draws nothing` in the speed tests.
 - **Let a field with the keyboard rest too.** Check: `a focused field at rest asks for no frames and no clock` in `ui/field/area_tests.blood`.
+- **Step a small sign without drawing the window.** The sign of a working chat changes eight times a second, and only its own dots are painted. Check: `chats at work move their small signs without drawing the window` in `window/tests/speed_tests.blood`.
+- **Let a click or a letter settle at once.** A spring on a button draws the whole window for as long as it moves. Check: `the first letter in an empty composer is there in a frame, and nothing moves on after it` there. The spring of Send alone took about 20 frames after the first letter.
+- **Keep a spinner still in a window that is covered.** Number: with two chats at work it took 8 to 13 ms of processor time in each second and 18 wakeups, and now 1 to 5 and 3. Check: `a sign that blinks wakes the window only at its own next step` in `ui/canvas_rest_tests.blood`.
 - **Slow down what moves forever when nobody can see it.** Check: `A covered window with a motion that never ends wakes the app less and less` in `ui/mac_program_tests.blood`. It needs a real screen.
 
 ## What people have set up for themselves
@@ -88,8 +91,7 @@ Read them with care. The load of that Mac rose from 3 to 16 meanwhile, which mad
 
 1. **Switching a tab in the Swift app.** Its main thread was busy for 126 ms at the first visit of a tab and for 49 to 50 ms at later ones, and the window came to rest after 178 to 313 ms. Medians of two runs of `Bench tab switch` on GitHub, January 1.
 2. **The Swift app at rest while chats work.** It took 1081 ms of processor time in each second, so one whole core, with two chats at work in the sidebar. That was the Debug build, and nobody has measured a release. The new client took 18 ms.
-3. **The new client at rest in the same state.** It took eight times what Miso does: 18 ms against 2 in each second, and 74 wakeups against 8. The small sign of a working chat moves in both.
-4. **The new client after the first letter in an empty field.** It drew 23 frames over 420 ms. Miso drew 11 over 205, and the Swift app one. The letter itself is there at once.
+3. **The new client at rest in the same state.** It took eight times what Miso does: 18 ms against 2 in each second, and 74 wakeups against 8. The small sign of a working chat moves in both. Since its steps no longer draw the window, a rented Mac showed 9 to 11 ms instead of 16 to 17, and 26 wakeups instead of about 60. What is left is a picture for each step: ours has eight in a second, as in the Swift app, and Miso's about four.
 
 ## Further than Miso
 

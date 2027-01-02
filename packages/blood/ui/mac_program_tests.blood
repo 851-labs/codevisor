@@ -234,6 +234,13 @@ priv fn passes_with(name: str, args: Vec<str>) -> bool needs { std.sys.Fs, std.s
     }
 }
 
+@tag("live") test "A frame that only a timer asked for leaves the display link off" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("timer_frames")?
+    }
+}
+
 @tag("live") test "A window goes on while it has no display, and draws once when displays change or wake" {
     if std.os.target_os() != 1u8 { return }
     provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {

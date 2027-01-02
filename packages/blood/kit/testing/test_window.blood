@@ -15,7 +15,11 @@ pub struct TestWindow<Page, Msg> {
     pub shell: ui.FakeShell = ui.FakeShell {}
     /// How long a frame takes, in nanoseconds.
     pub frame_ns: u64 = FRAME_NS
+    /// What it took so far to show the page, for a test that wants it to rest.
+    pub work: Work = Work {}
 }
+/// How many frames ran the `draw` of the page, and how many only painted what was there.
+@derive(Copy, Eq, Show) pub struct Work { pub drawn: u64 = 0, pub painted: u64 = 0 }
 
 priv const FRAME_NS: u64 = 16_000_000
 /// A frame of a 120 Hz display.
@@ -32,7 +36,11 @@ pub fn TestWindow.open<Page: ui.App<Msg>, Msg: std.Clone>(
 
 /// Draws a frame. What is painted on a container after its first child doesn't show, so no page may do that.
 priv fn TestWindow.show<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>) {
-    let _ = d.scene.show(mut d.page, mut d.shell, ui.OutlineText {})
+    match d.scene.show(mut d.page, mut d.shell, ui.OutlineText {}) {
+        .Idle => {}
+        .Paint | .Relayout => d.work.painted += 1
+        .Rebuild { .. } => d.work.drawn += 1
+    }
     assert d.scene.slab.v.lost_paints == 0
 }
 

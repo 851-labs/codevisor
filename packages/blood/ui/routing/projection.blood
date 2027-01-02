@@ -715,7 +715,7 @@ priv fn emit_canvas_rec(decl: ui.engine.Decl, rec: ui.canvas.Rec, t_ns: u64, nod
     }
     if visible {
         // A stroke may slide back in where the box shows, and one outside its box may show by itself.
-        if rec.drifts && box_shows(at, clip) { note_drift(decl, rec, mut shown) }
+        if rec.drifts && box_shows(at, clip) { note_drift(decl, rec, t_ns, mut shown) }
         for i in rec.from.to_u64()..rec.to.to_u64() {
             let moved = if rec.drifts { ui.canvas.drifted(decl.strokes[i], decl.drift[i], t_ns) } else { decl.strokes[i] }
             if scale != 1.0 || scale_y != 1.0 { moved = scale_stroke(moved, scale, scale_y) }
@@ -731,7 +731,7 @@ priv fn emit_canvas_rec(decl: ui.engine.Decl, rec: ui.canvas.Rec, t_ns: u64, nod
                     ui.engine.NO_CLIP
                 }
                 shown.live.push(ui.canvas.styled(moved, ix, alpha, node_ov))
-                if rec.drifts && !(decl.drift[i] is .Still) { note_drift(decl, rec, mut shown) }
+                if rec.drifts && !(decl.drift[i] is .Still) { note_drift(decl, rec, t_ns, mut shown) }
             }
         }
     }
@@ -753,12 +753,23 @@ priv fn box_shows(at: ui.Rect, clip: ui.Rect) -> bool {
     is_no_clip(clip) || at.x < clip.x + clip.w && at.x + at.w > clip.x && at.y < clip.y + clip.h && at.y + at.h > clip.y
 }
 @budget(max_heap_allocs: 0)
-priv fn note_drift(decl: ui.engine.Decl, rec: ui.canvas.Rec, mut shown: ui.engine.Shown) {
+priv fn note_drift(decl: ui.engine.Decl, rec: ui.canvas.Rec, t_ns: u64, mut shown: ui.engine.Shown) {
     if shown.drifting is .Always { return }
-    shown.drifting = .Fades
+    let next = if shown.drifting is .At { due_ns } { due_ns } else { std.u64.MAX }
     for i in rec.from.to_u64()..rec.to.to_u64() {
-        match decl.drift[i] { .Still | .Fade { .. } => {}, _ => shown.drifting = .Always }
+        match decl.drift[i] {
+            .Still => {}
+            .Fade { .. } => next = std.num.min<u64>(next, t_ns + FADE_STEP_NS)
+            .Blink { step_ns, .. } => if step_ns > 0u64 {
+                next = std.num.min<u64>(next, (t_ns / step_ns + 1u64) * step_ns)
+            }
+            .Slide { .. } | .Spin { .. } | .Fill { .. } | .Drain { .. } | .Breathe { .. } => {
+                shown.drifting = .Always
+                return
+            }
+        }
     }
+    if next != std.u64.MAX { shown.drifting = .At { due_ns: next } }
 }
 
 /// Phase 3b: resolves every declared canvas into `shown.live` / `shown.lives` (in each box's own

@@ -19,11 +19,6 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .Queue(action) => s.queue_action(move action, mut cmds)
         .OpenRun(_, _, _) => {}
         .ArchiveChild(_) => s.children.panel = .Closed
-        .AnimateChildren => if s.children.dots is .Idle(i) {
-            s.children.dots = .Scheduled(i)
-            cmds.after(std.time.millis(125), .ChildFrame)
-        }
-        .ChildFrame => if s.children.dots is .Scheduled(i) { s.children.dots = .Idle((i + 1) % 10) }
         .Children(event) => s.children.panel.on(event, mut cmds)
         .VisitChild(_, _) => s.children.panel = .Closed
         .InstallPressed(_, _) | .Live(_) => {}

@@ -20,7 +20,6 @@ fn Section.title(s: Section) -> str {
 }
 pub enum Retry { Info, Stats, Usage, Context }
 pub enum Msg {
-    AnimateAgents, AgentFrame
     History(history.Msg)
     Desktop(DesktopMsg)
     Gallery(GalleryMsg)
@@ -41,7 +40,6 @@ pub enum Out {
     Renamed(str, str), Open(str, kit.tree.Opening)
     Visit(client.workspaces.MachineId, client.workspaces.ChatId) }
 pub struct State {
-    priv dots: AgentDots = .Idle(0)
     priv reader: history.State = .Closed
     priv desktop: DesktopCard = .Idle
     priv cancel: Vec<core.RequestId> = []
@@ -75,11 +73,6 @@ fn State.select(mut s: State, section: Section) {
 }
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
-        .AnimateAgents => if s.dots is .Idle(i) {
-            s.dots = .Scheduled(i)
-            cmds.after(std.time.millis(125), .AgentFrame)
-        }
-        .AgentFrame => if s.dots is .Scheduled(i) { s.dots = .Idle((i + 1) % 10) }
         .Desktop(m) => return s.on_desktop(move m, mut cmds)
         .History(action) => cmds.scope({ (move x: history.Msg) -> Msg => .History(move x) }) { mut c =>
             s.reader.on(move action, mut c)

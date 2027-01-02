@@ -1,23 +1,42 @@
 namespace client.icons
 
 /// Braille dot masks from AgentActivityIndicator, with dots 1–3 down the left and 4–6 down the right.
-priv fn dots(frame: u64) -> u64 {
-    match frame {
-        0 => 11, 1 => 25, 2 => 57, 3 => 56, 4 => 60, 5 => 52, 6 => 38, 7 => 39, 8 => 7, _ => 15
-    }
-}
-pub fn working_dots<Msg>(mut v: ui.View<Msg>, x: f32, height: f32, frame: u64, p: kit.Palette) {
+priv const DOTS: [u32; 10] = [11, 25, 57, 56, 60, 52, 38, 39, 7, 15]
+priv const STEP_NS: u64 = 125_000_000
+
+/// The small sign of something at work. It steps by itself, without a timer and without another `draw`, and all of them
+/// step together. It stands still where `is_moving` is false.
+pub fn working_dots<Msg>(mut v: ui.View<Msg>, x: f32, height: f32, is_moving: bool, p: kit.Palette) {
     let box = ui.Rect.new(x - 7.0, (height - 15.0) / 2.0, 14.0, 14.0)
     kit.decoration(mut v, "working", box, ui.Style { blocks_input: false }) { mut v =>
         v.canvas("dots", ui.Size { w: 14.0, h: 14.0 }) { mut c, _ =>
-            let mask = dots(frame)
-            let stroke = ui.canvas.StrokeStyle { width: 1.9, ink: p.secondary, caps: ui.CAP_ROUND }
-            for i in 0..6 {
-                if (mask & (1u64 << i)) == 0 { continue }
+            for i in 0..6u32 {
+                let pattern = shown_in(i)
+                if !is_moving && pattern & 1 == 0 { continue }
+                let drift = if is_moving {
+                    ui.canvas.Drift.Blink { step_ns: STEP_NS, steps: 10, pattern }
+                } else { ui.canvas.Drift.Still }
                 let dx = 5.3 + (i / 3).to_f32() * 3.4
                 let dy = 4.0 + (i % 3).to_f32() * 3.4
+                let stroke = ui.canvas.StrokeStyle { width: 1.9, ink: p.secondary, caps: ui.CAP_ROUND, drift }
                 c.line(ui.canvas.Pt.new(dx, dy), ui.canvas.Pt.new(dx + 0.1, dy), stroke)
             }
         }
+    }
+}
+/// The steps in which the dot `i` is there, a bit for each.
+priv fn shown_in(i: u32) -> u32 {
+    let steps = 0u32
+    for at in 0..DOTS.len() { if (DOTS[at] >> i) & 1 == 1 { steps = steps | (1u32 << at.to_u32()) } }
+    steps
+}
+/// Whether the person wants to see things move.
+pub fn may_move<Msg>(v: ui.View<Msg>, p: kit.Palette) -> bool { !p.reduce_motion && v.springs.pref is .Full }
+
+test "each step shows the dots of its sign" {
+    for at in 0..DOTS.len() {
+        let seen = 0u32
+        for i in 0..6u32 { if (shown_in(i) >> at.to_u32()) & 1 == 1 { seen = seen | (1u32 << i) } }
+        assert seen == DOTS[at]
     }
 }

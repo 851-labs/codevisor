@@ -16,11 +16,12 @@ priv fn present_with_anim<Msg>(
     kind: ui.engine.FrameKind,
     active: bool,
     animating: bool,
+    cause: u64,
 ) -> u64 needs { ui.WindowHost } {
     let sync = present_needs_sync(sh, w, kind)
     if sync { sh.place_surfaces(w) }
     let bytes = w.slab.v.decl.bytes.view_of()
-    sh.flush_with_anim(bytes, kind, active, animating, if sync { ui.PRESENT_SYNC_TX } else { 0u64 })
+    sh.flush_with_anim(bytes, kind, active, animating, if sync { ui.PRESENT_SYNC_TX | cause } else { cause })
 }
 
 pub fn Window.present<Msg>(
@@ -77,6 +78,8 @@ struct RunDriver {
     measure_passes: u8 = 0u8
     poll_i: u64 = 0u64
     poll_n: u64 = 0u64
+    /// `PRESENT_TIMER` while the last events were nothing but the tick of a timer.
+    cause: u64 = 0u64
     /// The loop wants to be called between a frame and the wait for the next events.
     stops: bool = false
     /// `ui.app.Runner` lets macOS go on for all windows, so this one only takes its own events.
@@ -115,12 +118,12 @@ fn RunDriver.idle() -> RunDriver { RunDriver { ev: std.buf.filled<HostEvent>(0u6
 fn RunDriver.is_over(d: RunDriver) -> bool { d.stage is .Done }
 fn RunDriver.at_turn(d: RunDriver) -> bool { d.stage is .Turn }
 
-priv fn run_present<Msg>(mut sh: ui.Window, mut w: ui.Scene<Msg>, kind: FrameKind) needs { ui.WindowHost } {
+priv fn run_present<Msg>(mut sh: ui.Window, mut w: ui.Scene<Msg>, kind: FrameKind, cause: u64) needs { ui.WindowHost } {
     let _ = sh.set_cursor(w.cursor())
     // A window that only waits for a timer rests until then (see `rest_ms`).
     let active = if sh.mode is ui.SurfaceMode.Headless { w.wants_frame() } else { w.wants_frame_now() }
     if !(kind is FrameKind.Idle) || sh.has_pending_submit() || sh.needs_active_disarm(active) {
-        let _ = ui.present_with_anim(mut sh, mut w, kind, active, w.wants_frame_now())
+        let _ = ui.present_with_anim(mut sh, mut w, kind, active, w.wants_frame_now(), cause)
     }
     sync_selected_out(mut w, sh.host_handle())
 }
@@ -181,7 +184,7 @@ priv fn run_advance<Msg: std.Clone>(
             let kind = step_finish_host(mut w, mut sh, ht, ctx)
             w.slab.laid.end_host()
             d.marks.laid = d.now()
-            run_present(mut sh, mut w, kind)
+            run_present(mut sh, mut w, kind, d.cause)
             do_step = false
         }
         d.settle_middle(sh, mut w)
@@ -205,9 +208,11 @@ priv fn run_advance<Msg: std.Clone>(
                 let into: [HostEvent] = std.buf.slice_mut<HostEvent>(mut d.ev, 0u64, 32u64)
                 if d.drains { sh.drain(mut into) } else { sh.poll_window(rest_ms(sh, w, wait_ms), mut into, mut w, text) }
             }
+            d.cause = 0u64
             if d.poll_n == 0u64 && timer_tick(sh, w) is .Some(tick) {
                 d.ev.set(0u64, tick)
                 d.poll_n = 1u64
+                d.cause = ui.PRESENT_TIMER
             }
             d.marks.woke = if d.drains && d.timed { d.woken } else { d.now() }
             d.stage = .Done
@@ -218,6 +223,7 @@ priv fn run_advance<Msg: std.Clone>(
             d.settle_middle(sh, mut w)
             d.middle.begin(w, cur_ev)
             if cur_ev.kind == EV_LOOK { sync_look(mut sh, mut w) }
+            if cur_ev.kind == EV_SEEN { w.is_seen = cur_ev.a != 0 }
             if cur_ev.kind == EV_GLASS { w.glass_seen(cur_ev.a.to_u32(), cur_ev.b != 0) }
             if cur_ev.kind == EV_PICTURE { w.picture_told(cur_ev.a.to_u32(), ui.PictureFailure.from_code(cur_ev.b)) }
             let (rd, pump) = RouteDriver.begin_step_measured(mut sh, cur_ev, mut w)
@@ -292,7 +298,7 @@ fn RunDriver.after_draw_measured<Msg: std.Clone>(move d: RunDriver, mut sh: ui.W
             let kind = step_finish_host(mut w, mut sh, d.step_text, d.step_ctx)
             w.slab.laid.end_host()
             d.marks.laid = d.now()
-            run_present(mut sh, mut w, kind)
+            run_present(mut sh, mut w, kind, d.cause)
             run_advance(move d, mut sh, mut w, wait_ms, false)
         }
         .RouteEvent => {

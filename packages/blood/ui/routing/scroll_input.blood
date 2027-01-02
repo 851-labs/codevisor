@@ -651,7 +651,7 @@ fn scroll_cancel<Msg>(mut w: ui.Scene<Msg>) {
 fn scroll_tick<Msg>(mut w: ui.Scene<Msg>) {
     let now = w.now_ns
     if w.eph.bar_deadline(w.shown_ns) is .Some(due) && now >= due { w.eph.scroll_clock = w.eph.scroll_clock.wrapping_add(1) }
-    if w.slab.shown.drifting is .Fades && now >= w.shown_ns + FADE_STEP_NS { w.eph.scroll_clock = w.eph.scroll_clock.wrapping_add(1) }
+    if w.is_seen && w.slab.shown.drifting is .At { due_ns } && now >= due_ns { w.eph.scroll_clock = w.eph.scroll_clock.wrapping_add(1) }
     if w.eph.bar_grab is .Some(g) && g.paging && now >= g.again_ns {
         w.eph.bar_grab = .Some(BarGrab { again_ns: now + PAGE_AGAIN_NS, ..g })
         let _ = page_bar(mut w)

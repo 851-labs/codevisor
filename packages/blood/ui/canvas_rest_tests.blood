@@ -21,11 +21,12 @@ impl ui.App<Msg> for Page {
     fn on(mut s: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) { s.hidden = true }
 }
 priv const FADE: ui.canvas.Drift = .Fade { period_ns: 900_000_000, low: 0.1, turn: 0.0 }
+priv const BLINK: ui.canvas.Drift = .Blink { step_ns: 125_000_000, steps: 10, pattern: 0b11 }
 priv const SLIDE: ui.canvas.Drift = .Slide { period_ns: 900_000_000 }
 priv const FILL: ui.canvas.Drift = .Fill { period_ns: 900_000_000 }
 
 test "a canvas that moves asks for frames only while it is scrolled into view" {
-    for drift in [FADE, SLIDE, FILL] {
+    for drift in [FADE, BLINK, SLIDE, FILL] {
         let s = Page { drift }
         let w = ui.Scene.new<Msg>(100.0, 100.0)
         let shell = ui.FakeShell {}
@@ -36,7 +37,7 @@ test "a canvas that moves asks for frames only while it is scrolled into view" {
         rest(mut w, mut s, mut shell)
         assert w.wants_frame()
         // All of it is drawn frame by frame, and a spinner a step at a time.
-        assert w.wants_frame_now() == (drift != FADE)
+        assert w.wants_frame_now() == (drift != FADE && drift != BLINK)
         wheel(mut w, mut s, 240.0)
         rest(mut w, mut s, mut shell)
         assert !w.wants_frame()
@@ -57,4 +58,28 @@ priv fn rest(mut w: ui.Scene<Msg>, mut s: Page, mut shell: ui.FakeShell) {
         w.input(mut s, .Tick { now_ns: w.now_ns + 16_000_000 })
         let _ = w.step(s, mut shell, ui.OutlineText {})
     }
+}
+
+test "a sign that blinks wakes the window only at its own next step" {
+    let s = Page { drift: BLINK }
+    let w = ui.Scene.new<Msg>(100.0, 100.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step(s, mut shell, ui.OutlineText {})
+    wheel(mut w, mut s, 260.0)
+    rest(mut w, mut s, mut shell)
+    let due = w.next_deadline_ns() ?? return assert false
+    assert due % 125_000_000 == 0 && due > w.shown_ns && due - w.shown_ns <= 125_000_000
+    // Nothing is due before, and one frame then.
+    w.input(mut s, .Tick { now_ns: due - 1 })
+    assert !w.wants_frame_now()
+    w.input(mut s, .Tick { now_ns: due })
+    assert w.wants_frame_now()
+    let _ = w.step(s, mut shell, ui.OutlineText {})
+    assert !w.wants_frame_now() && w.next_deadline_ns() == .Some(due + 125_000_000)
+    // Behind another window it rests, and is due at once when that goes.
+    w.is_seen = false
+    assert !w.wants_frame()
+    rest(mut w, mut s, mut shell)
+    w.is_seen = true
+    assert w.next_deadline_ns() is .Some(_)
 }

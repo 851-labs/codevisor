@@ -162,6 +162,9 @@ pub const PRESENT_OFFSCREEN: u64 = 8u64
 /// drawable presentation on macOS (main thread) in lockstep with hosted native subviews; accepted as an
 /// ordinary present hint on Linux, Windows, and iOS.
 pub const PRESENT_SYNC_TX: u64 = 16u64
+/// Flag bit in `WindowHost.present_frame` (`UI_PRESENT_TIMER`) for a frame that only a timer asked for. Nobody
+/// scrolls or types then, so the display link doesn't have to run for it.
+pub const PRESENT_TIMER: u64 = 32u64
 /// Packed `WindowHost.shader_reload_status` state values (bits 32..35).
 pub const SHADER_RELOAD_IDLE: u32 = 0u32
 pub const SHADER_RELOAD_BUSY: u32 = 1u32
