@@ -296,6 +296,7 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
             .EarlierAway => if s.earlier is .Asked { .. } | .Coming { s.earlier = .Away }
             .Item(item) => {
                 if item is .Prompt(p) && p.source is .Written | .External { s.composer.sent() }
+                if item is .Turn(t) { s.keep_work_open(t) }
                 let _ = ids.insert(item.id().to_owned())
             }
             .Failed { reason } => s.stage = .Failed { reason: reason.clone() }

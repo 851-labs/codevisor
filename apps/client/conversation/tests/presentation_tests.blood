@@ -89,3 +89,39 @@ test "an answered question stands under what the agent said before it, live and 
         }
     }
 }
+
+test "work stays open when its turn ends while somebody reads in it, and folds when nobody does" {
+    provide { client.samples.Chats } {
+        for reads in [true, false] {
+            let d = open_chat("chart-token-spend-per-model-chat")
+            let step = client.chats.Step {
+                id: "edit", title: "Editing tones.ts", kind: .Write, stage: .Running, patch: .Some("tones.ts\n-old\n+new")
+            }
+            let t = client.chats.Turn { id: "t", progress: .Running(.Working("Editing tones.ts")), parts: [.Did(step.clone())] }
+            say(mut d, .Item(.Turn(t.clone())))
+            d.advance_ms(500)
+            if reads { d.press_with_keyboard("Editing tones.ts") }
+            d.advance_ms(500)
+            step.title = "Edited tones.ts"
+            step.stage = .Done { exit: .None }
+            t.parts = [.Did(step), .Said(client.chats.Message { id: "end", text: "It is done." })]
+            t.progress = .Ended { seconds: 12 }
+            say(mut d, .Item(.Turn(t)))
+            d.advance_ms(800)
+            assert d.shows("Worked for 12s") && d.shows("Edited tones.ts") == reads
+        }
+    }
+}
+
+test "only a step of a turn that runs goes on, and a cancelled command says so" {
+    let step = client.chats.Step { id: "run", title: "Running rm -rf build", kind: .Command, stage: .Running }
+    let t = client.chats.Turn { id: "t", progress: .Running(.Thinking), parts: [.Did(step.clone())] }
+    assert turn_step(t, step, []).is_running
+    t.progress = .Ended { seconds: 1 }
+    assert !turn_step(t, step, []).is_running
+    step.stage = .Cancelled
+    let cancelled = turn_step(t, step, [])
+    assert cancelled.title.ends_with(" · Cancelled") && cancelled.caption.is_empty()
+    step.stage = .Done { exit: .Some(1) }
+    assert turn_step(t, step, []).caption == step.title
+}
