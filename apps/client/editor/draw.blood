@@ -74,6 +74,7 @@ priv fn State.draw_document(
     let line = kit.field_id(v.scope_id().child("actions").child("line"))
     if source != s.source || query != s.query { v.tell_first(.Mounted(source, query, line)) }
     let height = size.h
+    let shows_page = s.panel is .Page(_) && !s.is_contested()
     if placement is .Pane || !s.status().is_empty() || s.panel is .Line(_) {
         height -= BAR_HEIGHT
         v.row("actions", bar) { mut v =>
@@ -115,7 +116,7 @@ priv fn State.draw_document(
                 if placement is .Pane { s.controls(p, mut v) }
             }
         }
-    } else {
+    } else if !shows_page {
         let spacer = v.open_stack("margin", ui.Box { h: .Fixed(16.0) })
         v.end(move spacer)
         height -= 16.0
@@ -124,7 +125,7 @@ priv fn State.draw_document(
         draw_preview(page, size.w, p, mut v)
         return
     }
-    if s.panel is .Page(_) && !s.is_contested() {
+    if shows_page {
         s.draw_page(ui.Size { w: size.w, h: std.num.max(1.0, height) }, p, mut v)
         return
     }
