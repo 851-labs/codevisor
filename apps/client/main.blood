@@ -106,7 +106,7 @@ pub fn main() -> u8 {
                 defer account_line.close(move account_end)
                 let layouts = storage.Line.new(1, workers.storage)
                 let choices = storage.Line.new(2, workers.storage)
-                if a.window.desktop is .Some(.Restoring(_)) {
+                if a.window.alone is .Desktop(.Restoring(_)) {
                     workers.local.send_latest(.Viewer, { _ => false })
                 }
                 provide {
@@ -273,6 +273,7 @@ pub fn main() -> u8 {
 /// Which window of the app looks active. None does while another app is in front.
 @derive(Copy, Eq) enum Activation { Active(window.WindowId), Away }
 /// The window, and the pictures of it that are still to take.
+// Independent: the recorder only looks at the window.
 struct App {
     recorder: Recorder = .Waiting
     report_server: u64 = 0

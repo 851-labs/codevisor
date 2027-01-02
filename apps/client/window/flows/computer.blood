@@ -50,4 +50,4 @@ fn State.draw_computer_setup(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     }
 }
 
-pub fn State.controls_workspace(s: State) -> bool { s.desktop is .None && s.simulator is .None }
+pub fn State.controls_workspace(s: State) -> bool { s.alone is .No }

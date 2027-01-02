@@ -13,6 +13,8 @@ enum Load {
     Ready(Vec<client.workspaces.Change>, client.workspaces.Extent, Watch), Unavailable(str)
 }
 
+// Independent: `chosen` is the branch that the person wants to compare with, and `compared` the one that the server
+// took. Branches can be looked through, and a comment written, while the changes come again.
 pub struct State {
     priv load: Load = .Waiting
     priv branches: Branches = .Closed

@@ -15,7 +15,7 @@ namespace client
     provide { std.sys.Host, samples.Desktops } {
         let a = App.from_args(["--samples", "--desktop"])?
         assert a.window.title() == "Desktop"
-        let .Some(.Viewing(s)) = move a.window.desktop else { return assert false }
+        let .Desktop(.Viewing(s)) = move a.window.alone else { return assert false }
         let asks = s.take_requests()
         assert asks.len() == 1 && asks[0] is .Open(machine) && machine.text == "vps"
     }
@@ -24,7 +24,7 @@ namespace client
 @tag("live") test "Mac displays are explicit, and never interpreted as simulator or Computer Use targets" {
     provide { std.sys.Host } {
         let a = App.from_args(["--samples", "--desktop", "--native", "--display", "wide"])?
-        assert a.window.desktop is .Some(.Viewing(s)) && s.transport is .Native(id) && id == "wide"
+        assert a.window.alone is .Desktop(.Viewing(s)) && s.transport is .Native(id) && id == "wide"
         assert (try App.from_args(["--desktop", "--display", "wide"])) is .Err(_)
         assert (try App.from_args(["--desktop", "--native", "--display", "simulator:demo"])) is .Err(_)
         assert (try App.from_args(["--desktop", "--native", "--display", "computer-use:demo"])) is .Err(_)

@@ -1,6 +1,7 @@
 namespace client.sidebar
 
 /// Indexed by snapshot position. A quiet child contributes activity even when omitted.
+// Independent: `timed` says where a workspace is in the list of all, and `quiet` which of them nobody has to look at.
 struct Family {
     timed: Map<client.workspaces.WorkspaceId, u64> = Map.new<client.workspaces.WorkspaceId, u64>()
     revealed: Option<client.workspaces.WorkspaceId> = .None

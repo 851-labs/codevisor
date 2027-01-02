@@ -1,6 +1,7 @@
 namespace client.launch
 
 @derive(Eq) pub enum Step { Pending, Running(Vec<str>), Done(Vec<str>), Skipped, Failed(str) }
+// Independent: the three steps go on beside each other, and each can fail or be left out.
 pub struct Progress {
     pub harnesses: Step = .Pending
     pub projects: Step = .Pending

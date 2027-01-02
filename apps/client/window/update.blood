@@ -113,44 +113,44 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.run(.NewChat, mut cmds)
         }
         .Viewer(id, action) => s.viewer_action(id, move action, mut cmds)
-        .Simulator(m) => if move std.mem.take(mut s.simulator) is .Some(part) {
+        .Simulator(m) => if move std.mem.replace(mut s.alone, .No) is .Simulator(part) {
             cmds.scope({ (move m: client.simulator.Msg) -> Msg => .Simulator(move m) }) { mut c =>
                 part.on(move m, mut c)
             }
-            s.simulator = .Some(move part)
+            s.alone = .Simulator(move part)
         } else if s.page_index() is .Some(i) {
             let action = s.pages[i].simulator_action(move m) ?? return
             let id = s.pages[i].id().to_owned()
             s.handle(.Page(move id, move action), mut cmds)
         }
-        .Desktop(m) => if s.desktop is .Some(.Viewing(_)) {
-            let .Some(.Viewing(part)) = move std.mem.take(mut s.desktop) else { return }
+        .Desktop(m) => if s.alone is .Desktop(.Viewing(_)) {
+            let .Desktop(.Viewing(part)) = move std.mem.replace(mut s.alone, .No) else { return }
             if m is .Stop && part.transport is .Vnc {
                 let setup = client.desktop_setup.flow.State { machine: part.machine.clone() }
-                s.desktop = .Some(.Managing(move setup, []))
+                s.alone = .Desktop(.Managing(move setup, []))
                 return
             }
             cmds.scope({ (move m: client.desktop.Msg) -> Msg => .Desktop(move m) }) { mut c => part.on(move m, mut c) }
-            s.desktop = .Some(.Viewing(move part))
+            s.alone = .Desktop(.Viewing(move part))
         }
-        .SetupChanged => if s.desktop is .Some(.Managing(setup, _)) && setup.phase is .Waiting(_) {
+        .SetupChanged => if s.alone is .Desktop(.Managing(setup, _)) && setup.phase is .Waiting(_) {
             cmds.after(std.time.millis(1000), .PollSetup)
         }
-        .PollSetup => if s.desktop is .Some(.Managing(setup, _)) && setup.phase is .Waiting(_) {
+        .PollSetup => if s.alone is .Desktop(.Managing(setup, _)) && setup.phase is .Waiting(_) {
             s.handle(.Setup(.Setup(.Check)), mut cmds)
         }
-        .Setup(m) => if s.desktop is .Some(.Managing(_, _)) {
-            let .Some(.Managing(setup, queue)) = move std.mem.take(mut s.desktop) else { return }
+        .Setup(m) => if s.alone is .Desktop(.Managing(_, _)) {
+            let .Desktop(.Managing(setup, queue)) = move std.mem.replace(mut s.alone, .No) else { return }
             match move m {
                 .Setup(action) => queue.push(move action)
                 .Terminal => {}
                 .CopyCommand(command) => cmds.copy_text(move command)
                 .Open => if setup.phase is .Ready(_) {
-                    s.desktop = .Some(.Viewing(client.desktop.State.open(setup.machine.clone(), .Vnc)))
+                    s.alone = .Desktop(.Viewing(client.desktop.State.open(setup.machine.clone(), .Vnc)))
                     return
                 }
             }
-            s.desktop = .Some(.Managing(move setup, move queue))
+            s.alone = .Desktop(.Managing(move setup, move queue))
         }
         .OpenAlert(target) => s.open_alert(target, mut cmds)
         .Import(m) => s.imports.on(move m)
@@ -387,9 +387,9 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                     s.handle(move m, mut cmds)
                 }
             }
-            if what is .Preference(.Changed(.DesktopChoices, _)) && s.desktop is .Some(.Restoring(target)) {
+            if what is .Preference(.Changed(.DesktopChoices, _)) && s.alone is .Desktop(.Restoring(target)) {
                 let machine = client.workspaces.MachineId { text: "local" }
-                s.desktop = .Some(.Viewing(client.desktop.State.open(move machine, target.clone())))
+                s.alone = .Desktop(.Viewing(client.desktop.State.open(move machine, target.clone())))
             }
             s.learn(move what, mut cmds)
         }

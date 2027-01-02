@@ -2,6 +2,8 @@
 namespace client.composer
 
 @derive(Copy) pub enum Surface { Chat, Bot }
+// Independent: a draft that came back, the skills an agent told of, a model that was waved away and a folder are four
+// subjects. `left_out` only counts.
 pub struct State {
     pub surface: Surface = .Chat
     priv tips: kit.TooltipState = kit.TooltipState.new()

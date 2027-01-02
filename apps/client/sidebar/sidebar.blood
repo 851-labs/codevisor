@@ -28,6 +28,7 @@ pub enum Out {
     NewChat, Feed, Workspace(client.workspaces.WorkspaceId), Archived(client.workspaces.WorkspaceId)
 }
 
+// Independent: what is read in the archive, a sandbox on its way and the signs of the tabs are three parts of the list.
 pub struct State {
     priv projects: Vec<ProjectHeading> = []
     /// What goes to every machine of the account. The feed keeps there what was read.

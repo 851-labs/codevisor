@@ -29,7 +29,7 @@ fn State.ask_inspector(mut s: State, space: client.workspaces.Workspace, now_ms:
 } {
     let .Some(host) = s.known.machine(space.machine) else { return }
     if s.inspector.reading() || s.panes.placement(.Inspector) is .Hidden || !(host.reach is .Online(_)) { return }
-    if s.desktop is .None && s.inspector.poll_desktop(host) { out.push(.Inspector(.Desktop(.Changed))) }
+    if !(s.alone is .Desktop(_)) && s.inspector.poll_desktop(host) { out.push(.Inspector(.Desktop(.Changed))) }
     for m in move s.inspector.thumbnails(space) { out.push(.Inspector(move m)) }
     s.inspector.poll_activity(space, now_ms)
     s.inspector.stands_at(space)

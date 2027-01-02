@@ -24,6 +24,7 @@ pub enum SuggestionMsg { Move { back: bool }, Accept, Hide, Pick(u64), Point(u64
 /// Whom something is written to. Each has a draft of its own.
 pub enum Target { Everybody, Reply(client.feed.posts.Post) }
 /// What somebody wants to post. Call `finish` once it is on its way, or `refuse`.
+// Not a state: `text` is what somebody wrote.
 pub struct Written {
     pub to: Target, pub text: str, pub mentions: Vec<client.feed.posts.Person>
     pub files: Vec<client.feed.attached.File>

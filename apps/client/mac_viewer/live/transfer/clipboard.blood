@@ -122,16 +122,16 @@ fn Media.clip(mut m: Media, move action: ClipAction) needs { screen_media.channe
     match move action {
         .Ignore => {}
         .Received(id, copy) => {
-            let _ = send_clip(m.handle, "\"result\":{\"id\":\"$id\"}")
+            let _ = send_clip(m.handle(), "\"result\":{\"id\":\"$id\"}")
             let purpose: client.desktops.Purpose = if m.receiving is .Listening { .Shared } else { .Asked }
             m.events.push(.Desktop(.Copied(move copy, purpose)))
         }
         .Notice(text) => m.events.push(.Desktop(.Notice(move text)))
         .Cancel(id, reason) => {
-            let _ = send_clip(m.handle, "\"cancel\":{\"id\":\"$id\"}")
+            let _ = send_clip(m.handle(), "\"cancel\":{\"id\":\"$id\"}")
             m.events.push(.Desktop(.Notice(move reason)))
         }
-        .Send(text) => if !send_clip(m.handle, text) {
+        .Send(text) => if !send_clip(m.handle(), text) {
             m.clipboard = .Idle
             m.events.push(.Desktop(.Notice("The clipboard channel is unavailable. Reconnect and try again.")))
         }

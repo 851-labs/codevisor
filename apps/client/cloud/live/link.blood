@@ -87,6 +87,7 @@ fn State.listen(mut s: State, end: worker.WorkerEnd<Job, Event>) needs {
     }
 }
 
+// Independent: each is something that the next turn has to do, and every kind of news can ask for any of them.
 priv fn State.follow(
     mut s: State, end: worker.WorkerEnd<Job, Event>, jobs: std.sync.Channel<relay_link.Job>
     events: std.sync.Channel<relay_link.Notice>, pairs: std.sync.Channel<client.cloud.paired.Plan>

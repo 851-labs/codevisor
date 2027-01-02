@@ -17,6 +17,7 @@ namespace webview
 }
 /// `inspected`: also while its Developer Tools are open.
 @derive(Eq, Show, std.Json) pub struct Check { pub id: u64, pub expression: str, pub inspected: bool = false }
+// Not a state: what Chromium is told, as it wants to hear it.
 @derive(Eq, Show, std.Json) pub struct Metrics {
     pub id: u64, pub width: u64, pub height: u64, pub ratio: f64, pub mobile: bool, pub touch: bool
 }
@@ -24,10 +25,12 @@ namespace webview
 @derive(std.Json) pub struct Response { pub id: u64, pub body: str }
 @derive(std.Json) pub struct ResizeResult { pub id: u64, pub ok: bool }
 /// What a check said. A page that couldn't be asked isn't `known`.
+// Not a state: what Chromium says, read once.
 @derive(std.Json) pub struct Activity { pub id: u64, pub safe: bool, pub known: bool = true }
 /// The menu of a place in the page, for where the client draws the page itself. `Command.Choose` answers it, if the
 /// person takes something. `x` and `y` are points of the page from its corner.
 @derive(std.Json) pub struct Menu { pub id: u64, pub x: f32, pub y: f32, pub items: Vec<MenuItem> }
+// Not a state: what Chromium says, read once.
 @derive(std.Json) pub struct MenuItem {
     pub id: i64, pub kind: ItemKind, pub enabled: bool, pub label: str
     /// What a submenu has in it.
@@ -37,6 +40,7 @@ namespace webview
 @derive(Copy, Eq, Show, std.Json) pub struct Choice { pub id: u64, pub command: i64 }
 /// The page wants files of the person, or a place to save one. `Command.GiveFiles` always answers it, without any path
 /// if the person wants none.
+// Not a state: what Chromium says, read once.
 @derive(std.Json) pub struct FileQuestion {
     pub id: u64, pub many: bool, pub folder: bool, pub save: bool, pub name: str
 }
@@ -54,6 +58,7 @@ namespace webview
 /// Without a width it says that the page that shows now has none, so far.
 @derive(std.Json) pub struct Icon { pub w: u64, pub h: u64, pub rgba: str }
 
+// Not a state: what Chromium says, read once.
 @derive(std.Json) pub struct Link { pub url: str, pub background: bool, pub popup: Option<u32> = .None }
 
 /// Where a page keeps what it stores, and what it may do.
@@ -109,6 +114,7 @@ pub service Pages {
 }
 
 enum Runtime { Cold, Running, Unavailable, Stopped }
+// Not a state: `wait` is a time. At 0 there is nothing to wait for.
 pub struct Window {
     pub now: u64 = 0
     pub wait: u64 = 0

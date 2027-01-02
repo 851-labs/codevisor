@@ -94,10 +94,12 @@ enum Origin { Local, Publishing(str, core.RequestId), Shared(str), Failed { id: 
 enum Progress { Queued, Sending(core.RequestId), Waiting(core.RequestId), Accepted, Refused(str) }
 struct Removal {
     id: str, index: u64, progress: Progress = .Queued
-    spot: Option<Spot> = .None
-    /// It ends once the machine has let the pane go.
-    shell: Option<(client.workspaces.Target, str)> = .None
+    /// Nothing for one that no person closed here.
+    closed: Option<ClosedPane> = .None
 }
+/// Where it goes back to, and the shell in it, which ends once the machine has let the pane go.
+struct ClosedPane { spot: Spot, shell: Option<(client.workspaces.Target, str)> = .None }
+fn Removal.spot(r: Removal) -> Option<view Spot> { if r.closed is .Some(c) { .Some(c.spot) } else { .None } }
 
 fn Tab.remote(item: client.workspaces.Tab, root: Option<str>) -> Tab {
     let tab = Tab.new(item.id, item.title, editor_content(root, item.content))
@@ -251,8 +253,8 @@ fn State.written(mut s: State, a: client.pane_sync.Answer, mut cmds: ui.Cmds<Msg
             return
         }
         if a.result is .Ok(_) | .Err(.Refused { status: 404, .. }) {
-            if move std.mem.replace(mut s.removals[i].shell, .None) is .Some(shell) {
-                s.closing_shells.push(move shell)
+            if move std.mem.take(mut s.removals[i].closed) is .Some(c) {
+                if move c.shell is .Some(shell) { s.closing_shells.push(move shell) }
             }
             if s.remote.any({ t => t.id.text == s.removals[i].id }) { s.removals[i].progress = .Accepted }
             else { let _ = s.removals.remove(i) ?? return }

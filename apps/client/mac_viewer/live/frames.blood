@@ -7,7 +7,7 @@ fn Video.close(move v: Video) needs { screen_media.decode.Native } {
 }
 
 priv fn Media.refresh(m: Media, stream: u8) needs { screen_media.channel.Native } {
-    let _ = screen_media.channel.call(m.handle, 6, [stream])
+    let _ = screen_media.channel.call(m.handle(), 6, [stream])
 }
 
 /// A strip as it came from the network. Its decoder gets it, and `strip` hears what came of it.
@@ -80,7 +80,7 @@ fn Media.strip(mut m: Media, s: Strip) needs {
     if s.token is .Some(token) {
         let ack: Vec<u8> = [s.stream]
         for i in 0..8 { ack.push(((token >> ((7 - i) * 8)) & 255).to_u8()) }
-        let _ = screen_media.channel.call(m.handle, 5, ack)
+        let _ = screen_media.channel.call(m.handle(), 5, ack)
     }
     m.show(result)
 }

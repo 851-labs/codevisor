@@ -22,8 +22,7 @@ fn State.plugin_turn(
     mut icons: client.media.PluginIcons
 ) -> bool
     needs { webview.Pages, client.web.Routes, client.links.Browser } {
-    let changed = s.offer_pages(shown, replies, mut icons)
-    let has_new_icon = false
+    let turned: Turned = if s.offer_pages(shown, replies, mut icons) { .Page } else { .Nothing }
     let machine = s.machine.clone()
     for i in s.browser_tabs {
         let tab = s.tabs[i].id.text
@@ -31,22 +30,19 @@ fn State.plugin_turn(
             if !(leaf.content is .Plugin(_)) { continue }
             let .Plugin(part) = std.mem.replace(mut leaf.content, .Placeholder(.Empty)) else { continue }
             let plugin = part.plugin().to_owned()
-            if icons.want(machine.text, plugin) { changed = true }
+            if icons.want(machine.text, plugin) { turned.add(.Page) }
             let icon = icons.picture(machine.text, plugin).to_owned()
-            if part.show_icon(icon) { has_new_icon = true }
-            let outside: Option<ui.Id> = .None
-            for card in s.cards {
-                if card.tab == tab && card.pane == leaf.pane && card.frame is .Window(key, _) { outside = .Some(key) }
-            }
+            if part.show_icon(icon) { turned.add(.Rows) }
+            let outside = card_window(s.cards, tab, leaf.pane)
             let visible = outside.is_some() || shown && s.selected == i
-            if part.turn(mut window, visible, machine, replies, outside) { changed = true }
+            if part.turn(mut window, visible, machine, replies, outside) { turned.add(.Page) }
             // It opens in the browser or the mail app of the person. There is nothing more to say if it doesn't.
             for url in move part.take_links() { let _ = client.links.Browser.open(url) }
             leaf.content = .Plugin(move part)
         }
     }
-    if has_new_icon { s.refresh_strip() }
-    changed || has_new_icon
+    if turned is .Rows { s.refresh_strip() }
+    !(turned is .Nothing)
 }
 
 priv fn State.offer_pages(

@@ -53,7 +53,7 @@ test "the viewer of a desktop ends with its window, also in menu bar mode" {
     let s = State.new(client.samples.snapshot())
     s.start_in_menu_bar()
     assert s.life() is .MenuBar { .. }
-    s.desktop = .Some(.Viewing(client.desktop.State.new()))
+    s.alone = .Desktop(.Viewing(client.desktop.State.new()))
     assert s.life() is .Windows && !s.runs_in_menu_bar()
 }
 test "quitting asks, and a tick in the box is for the next time" {

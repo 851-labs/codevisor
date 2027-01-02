@@ -52,6 +52,7 @@ pub fn State.selection(s: State) -> Option<client.models.Selection> {
     if missing_model(all[selected]) is .Some(_) { return .None }
     .Some(selection_for(all[selected]))
 }
+// Independent: a harness has its mode as a setting of its own or among the others, and only Plan has one to go back to.
 priv fn selection_for(h: client.models.Harness) -> client.models.Selection {
     let config = Map.new<str, str>()
     let mode: Option<str> = .None
