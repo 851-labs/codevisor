@@ -81,7 +81,7 @@ pub layer SelfUpdate(app: App): client.updates.OwnUpdates needs {
     fn kept() -> client.updates.Kept { if setup is .Some(s) { app.kept_version(s) } else { .Nothing } }
     fn go_back() -> Option<str> {
         let .Some(s) = setup else { return .Some(NO_UPDATER) }
-        let .Some(end) = s.call(["go-back", app.update(RECORD)], LONGEST_LOOK_MS) else { return .Some(NO_UPDATER) }
+        let .Some(end) = s.call(["go-back", app.update(RECORD)], LONGEST_RIGHTS_MS) else { return .Some(NO_UPDATER) }
         if end.status is .Code { code: 0 } { .None } else { .Some(std.text.trim(end.stderr)) }
     }
     fn take_request() -> bool { setup is .Some(_) && (try std.sys.Fs.remove(app.update_request())) is .Ok(_) }
