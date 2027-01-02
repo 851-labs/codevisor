@@ -146,9 +146,7 @@ function main() {
   const runs = runsWith("branch=main&event=workflow_dispatch")
   const due = [
     ...dueAfterMerges({ settings: queue, runs, changedSince: hasChanges }),
-    ...(process.env.GITHUB_EVENT_NAME === "schedule"
-      ? dueDaily({ settings: queue, now, lastOf: lastDaily })
-      : [])
+    ...dueDaily({ settings: queue, now, lastOf: lastDaily })
   ]
   const used = active.map(({ check, scope, use }) => `${check} (${scope}): ${use.jobs}`)
   console.log(`Active, with the machines they use: ${used.join(", ")}`)
