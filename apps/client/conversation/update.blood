@@ -110,6 +110,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.advance_plan()
             match move out {
                 .Some(.Preview(g)) => return .Some(.Preview(move g.files, g.index, g.focus))
+                .Some(.AgentSettings(obstacle)) => return .Some(.AgentSettings(move obstacle))
                 .Some(.RevealQuote { item_id, text }) => s.reveal(Source { item_id, text })
                 .Some(.Compact) => s.asks.push(.Send {
                     delivery: .Queue, text: "/compact", attachments: [], from: .None

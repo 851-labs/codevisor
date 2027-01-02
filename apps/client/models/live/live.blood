@@ -26,13 +26,16 @@ priv fn from_library(all: api.SkillsList) -> api.ComposerSkills {
     ] }
 }
 /// Why there is nothing to choose from a harness that a chat has.
-priv fn absence_of(harness: str, all: Vec<api.Harness>) -> str {
-    let .Some(h) = all.find({ h => h.id == harness }) else { return "This machine doesn’t know the agent of this chat" }
-    // One that is missing counts as turned off too.
-    if !(h.readiness.state is .Ready) { return "${h.name} isn’t installed on this machine" }
-    if !h.enabled { return "${h.name} is turned off in Settings" }
-    if h.auth is .Some(auth) && auth.state is .Unauthenticated | .Expired { return "Sign in to ${h.name} in Settings" }
-    "${h.name} doesn’t say which models it has"
+priv fn absence_of(harness: str, all: Vec<api.Harness>) -> client.models.Absence {
+    let .Some(h) = all.find({ h => h.id == harness }) else {
+        return .Unclear("This machine doesn’t know the agent of this chat")
+    }
+    // One that is missing, or that nobody is signed in to, isn't enabled either. What the person chose is beside that.
+    let is_wanted = h.desired_enabled ?? h.enabled
+    let need: client.models.Need = if !(h.readiness.state is .Ready) { .Install } else if !is_wanted { .TurnOn }
+        else if h.auth is .Some(auth) && auth.state is .Unauthenticated | .Expired { .SignIn }
+        else { return .Unclear("${h.name} doesn’t say which models it has") }
+    .Barred(client.models.Obstacle { harness: harness.clone(), name: h.name.clone(), need })
 }
 impl client.calls.Question<client.models.Event> for Question {
     fn request(q: Self) -> api.Request {
@@ -245,17 +248,17 @@ test "a harness that offers nothing says why" {
     let shared = r#""symbolName":"","source":"","launchKind":"cli""#
     let q = Question { action: .Absence("codex") }
     for (facts, expected) in [
-        (r#""enabled":false,"readiness":{"state":"ready"}"#, "Codex is turned off in Settings")
-        (r#""enabled":false,"readiness":{"state":"unavailable"}"#, "Codex isn’t installed on this machine")
+        (r#""enabled":false,"readiness":{"state":"ready"}"#, client.models.Need.TurnOn)
+        (r#""enabled":false,"readiness":{"state":"unavailable"}"#, .Install)
         (
-            r#""enabled":true,"readiness":{"state":"ready"},"auth":{"state":"expired","accounts":[],"loginMethods":[],"supportsMultipleAccounts":false}"#,
-            "Sign in to Codex in Settings"
+            r#""enabled":false,"desiredEnabled":true,"readiness":{"state":"ready"},"auth":{"state":"expired","accounts":[],"loginMethods":[],"supportsMultipleAccounts":false}"#,
+            .SignIn
         )
     ] {
         let text = "[{\"id\":\"codex\",\"name\":\"Codex\",$shared,$facts}]"
         let e = q.event(core.RequestId.new(1), .Answered(api.Json { text }))
-        assert e.answer is .Absence(.Ok(why)) && why == expected
+        assert e.answer is .Absence(.Ok(.Barred(one))) && one.need == expected && one.name == "Codex"
     }
     let e = q.event(core.RequestId.new(1), .Answered(api.Json { text: "[]" }))
-    assert e.answer is .Absence(.Ok(why)) && why == "This machine doesn’t know the agent of this chat"
+    assert e.answer is .Absence(.Ok(.Unclear(why))) && why == "This machine doesn’t know the agent of this chat"
 }

@@ -44,7 +44,7 @@ Find counts Markdown in answers, including code and table cells. The count exclu
 
 Failure notices wrap the explanation in place so the cause stays readable without hovering. Sign In takes me to the agent’s sign-in row. A forbidden request offers Switch Account alongside any eligible Retry. A usage limit offers Switch Account without a new send. These actions open settings for the agent of the affected chat. Retry sends the original complete prompt and its files under a new message ID. Only the last eligible answer offers it, and the click checks the turn ID again. An archive, a waiting message, a shortened prompt or an unanswered request prevents another send. Retrying a refused outgoing message remains a separate operation.
 
-When the agent of a chat can’t be used, the message field says why: it is turned off in Settings, it isn’t installed on this machine, or somebody has to sign in. It tries again by itself once that changes. After a message to an agent that is missing, the answer says so too and offers Install.
+When the agent of a chat can’t be used, the message field says why: it is turned off, it isn’t installed on this machine, or somebody has to sign in. A click opens the page of that agent in Settings, where that changes, and afterwards the field is ready by itself. Retry stands only where asking again can help, such as after a broken connection. After a message to an agent that is missing, the answer says so too and offers Install.
 
 **What the agent asked.** An answered question, and what somebody connected or allowed, stands under what the agent said before it. Opening it shows each question with its answer. It stays there after reopening the chat, and a goal stays over the message field.
 
@@ -69,7 +69,6 @@ Server-attributed task results, updates and messages from other agents stand in 
 ## Left
 
 - [ ] (M) Read back through thousands of messages without using more memory. Each message that was read keeps about 24 KB, so 5,000 of them took 118 MB.
-- [ ] (M) See earlier reasoning after reopening a chat when the provider shares it. Neither the Swift app nor this one shows its words, only the line “Thinking” while it lasts, and both servers leave them out of the history. So this is more than the switch needs, and begins in the servers.
 - [x] (M) See cached messages and attachments after restarting, even before my machine reconnects.
 - [x] (S) Tell an empty chat from one still loading, and see when the machine goes offline while reading cached messages.
 - [x] (S) Check the same failed-answer detail in an archived chat as in a live chat, with no Retry button.
@@ -90,6 +89,12 @@ Server-attributed task results, updates and messages from other agents stand in 
 - [x] (M) Follow sandbox startup and logs, wake a paused session and recognize a restart.
 - [x] (M) See when a usage limit resets and cancel an automatic resume.
 - [x] (L) With iOS Distribution enabled, see a build’s title and version on Mac, hand it to my iPhone and request another after expiry.
+
+## Later
+
+Neither the Swift app nor the servers have this, so the switch doesn't need it.
+
+- (M) See earlier reasoning after reopening a chat when the provider shares it. Both apps show only the line “Thinking” while it lasts, and both servers leave the words out of the history.
 
 ## Parity check
 

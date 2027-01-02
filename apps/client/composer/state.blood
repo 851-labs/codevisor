@@ -79,6 +79,8 @@ pub enum Out {
     Submit(str, Vec<client.chats.Attachment>)
     Queue(str, Vec<client.chats.Attachment>)
     Stop
+    /// To its page in the settings, as it can't be used before something is done there.
+    AgentSettings(client.models.Obstacle)
 }
 
 pub fn State.new() -> State { State {} }
@@ -132,7 +134,11 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
         .OpenControl(control) => s.open_control(control, mut cmds)
         .Setting(option) => s.setting(option, mut cmds)
         .PickerMenu => cmds.context_menu(s.picker_menu())
-        .OpenPicker => { s.open_picker(mut cmds); s.picker_title = s.picker.title() }
+        .OpenPicker => {
+            if s.picker is .Barred(obstacle) { return .Some(.AgentSettings(obstacle.clone())) }
+            s.open_picker(mut cmds)
+            s.picker_title = s.picker.title()
+        }
         .Pick(option, value) => { s.choose(option, value); s.picker_title = s.picker.title() }
         .Mounted { field } => s.field = field
         .File(.Preview(id)) => return s.preview_file(id)
