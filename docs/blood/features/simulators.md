@@ -47,9 +47,9 @@ A check stays open until it works on a real Mac and the matching view has been c
 - [x] (M) On a Mac with no devices, add the first simulator with a name, model and compatible OS. See progress and a useful error if creation or renaming fails. Managing, adding and renaming are sheets as in Swift, and an iPad that was made, started, renamed and deleted in them took a second for each step.
 - [ ] (S) Adjust Liquid Glass and see the saved value when I reopen Device Settings. waits for client-mac-2
 - [ ] (S) Try each color vision filter and grayscale, then turn the filter off. waits for client-mac-2
-- [ ] (S) Change Reduce Motion, Reduce Transparency, Show Borders and VoiceOver and see the changes on the device. waits for client-mac-2
+- [x] (S) Change Reduce Motion, Reduce Transparency, Show Borders and VoiceOver and see the changes on the device.
 - [ ] (M) Set volume and choose audio input and output, including the system default. Recognize a disconnected audio device in the list. waits for client-mac-2
-- [ ] (S) After a refused change, see the Mac’s current value and retry without losing other edits. waits for client-mac-2
+- [x] (S) After a refused change, see the Mac’s current value and retry without losing other edits. An alert says why, also when Device Settings has closed meanwhile.
 - [x] (S) Scroll the Apple Watch Digital Crown with a mouse wheel or trackpad. The watch ignores fractions of a step, so the host keeps what is left of one turn for the next.
 - [ ] (L) Change posture on a folding device, see the cover and inner screens fold into place and interact with the active face. waits for client-mac-2 to capture a folding simulator and its display changes
 

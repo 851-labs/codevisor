@@ -90,11 +90,15 @@ priv fn State.finish_sheet(mut s: State, confirmed: bool, move list: api.Simulat
     if from is .List { s.show_sheet(.Devices) }
 }
 priv fn State.explain(mut s: State, mut c: ui.Cmds<Msg>) {
-    let .Failed(why) = s.manager.operation else { return }
-    let alert = ui.Alert.new<Msg>("Simulator", why)
+    let said = std.mem.take(mut s.refusals)
+    if s.manager.operation is .Failed(why) {
+        said.push(why.clone())
+        s.manager.operation = .Idle
+    }
+    if said.is_empty() { return }
+    let alert = ui.Alert.new<Msg>("Simulator", std.text.join(said, "\n"))
     alert.cancel("OK")
     c.alert(move alert)
-    s.manager.operation = .Idle
 }
 
 priv fn name_of(list: api.SimulatorList, udid: str) -> Option<str> {
@@ -155,7 +159,7 @@ priv fn Draft.menu(d: Draft, choice: Choice, list: api.SimulatorList) -> ui.Menu
 
 /// Over the whole window, as a sheet is.
 fn State.draw_sheet(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
-    if s.manager.operation is .Failed(_) { v.tell(.Admin(.Explain)) }
+    if s.manager.operation is .Failed(_) || !s.refusals.is_empty() { v.tell(.Admin(.Explain)) }
     let .Ready(list) = s.manager.catalog else { return }
     match s.sheet {
         .Closed => {}

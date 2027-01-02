@@ -9,15 +9,17 @@ pub enum Settings {
     Ready(api.SimulatorSettings)
     Edited(api.SimulatorSettings, api.SimulatorSettingsChange)
     Saving(core.RequestId, api.SimulatorSettings, api.SimulatorSettingsChange, Option<api.SimulatorSettingsChange>)
-    Checking(core.RequestId, api.SimulatorSettings, str, Option<api.SimulatorSettingsChange>)
-    Refused(api.SimulatorSettings, str)
+    /// The host refused the last change, and is asked what the device has now.
+    Checking(core.RequestId, api.SimulatorSettings, Option<api.SimulatorSettingsChange>)
 }
+/// What an event was for the settings that wait for one.
+@derive(Eq) pub enum Receipt { NotMine, Taken, Refused(str) }
 
 pub fn Settings.shown(s: Settings) -> Option<api.SimulatorSettings> {
     match s {
         .Closed | .Opening | .Loading(_) | .Unavailable(_) => .None
-        .Ready(value) | .Refused(value, _) => .Some(value.clone())
-        .Checking(_, value, _, next) => {
+        .Ready(value) => .Some(value.clone())
+        .Checking(_, value, next) => {
             if next is .Some(edit) { .Some(apply(value, edit)) } else { .Some(value.clone()) }
         }
         .Edited(value, draft) => .Some(apply(value, draft))
@@ -31,17 +33,17 @@ pub fn Settings.shown(s: Settings) -> Option<api.SimulatorSettings> {
 pub fn Settings.edit(mut s: Settings, move edit: api.SimulatorSettingsChange) {
     let old = std.mem.replace(mut s, .Closed)
     s = match move old {
-        .Ready(value) | .Refused(value, _) => .Edited(move value, move edit)
+        .Ready(value) => .Edited(move value, move edit)
         .Edited(value, draft) => { combine(mut draft, edit); .Edited(move value, move draft) }
         .Saving(id, value, draft, next) => {
             let change = next ?? api.SimulatorSettingsChange { udid: edit.udid.clone() }
             combine(mut change, edit)
             .Saving(id, move value, move draft, .Some(move change))
         }
-        .Checking(id, value, why, next) => {
+        .Checking(id, value, next) => {
             let change = next ?? api.SimulatorSettingsChange { udid: edit.udid.clone() }
             combine(mut change, edit)
-            .Checking(id, move value, move why, .Some(move change))
+            .Checking(id, move value, .Some(move change))
         }
         .Closed => .Closed
         .Opening => .Opening
@@ -58,16 +60,15 @@ pub fn Settings.submit(mut s: Settings, target: Target) needs { Simulators } {
     }
 }
 
-pub fn Settings.receive(mut s: Settings, event: Event, target: Target) -> bool needs { Simulators } {
-    if s is .Checking(id, old, reason, next) {
-        if id != event.id { return false }
+pub fn Settings.receive(mut s: Settings, event: Event, target: Target) -> Receipt needs { Simulators } {
+    if s is .Checking(id, old, next) {
+        if id != event.id { return .NotMine }
         let current = if event.result is .Ok(.Settings(value)) { value.clone() } else { old.clone() }
-        s = if next is .Some(edit) { .Edited(move current, edit.clone()) }
-            else { .Refused(move current, reason.clone()) }
-        return true
+        s = if next is .Some(edit) { .Edited(move current, edit.clone()) } else { .Ready(move current) }
+        return .Taken
     }
     if s is .Loading(id) | .Saving(id, _, _, _) {
-        if id != event.id { return false }
+        if id != event.id { return .NotMine }
         if event.result is .Ok(.Settings(value)) {
             if s is .Saving(_, _, _, .Some(next)) { s = .Edited(value.clone(), next.clone()) }
             else { s = .Ready(value.clone()) }
@@ -75,13 +76,14 @@ pub fn Settings.receive(mut s: Settings, event: Event, target: Target) -> bool n
             let why = if event.result is .Err(error) { error.message() } else { "No device settings returned." }
             if s is .Saving(_, confirmed, _, next) {
                 let read = Simulators.ask(target.machine, .Settings(target.udid.clone()))
-                s = .Checking(read, confirmed.clone(), move why, next.clone())
+                s = .Checking(read, confirmed.clone(), next.clone())
+                return .Refused(move why)
             }
-            else { s = .Unavailable(move why) }
+            s = .Unavailable(move why)
         }
-        return true
+        return .Taken
     }
-    false
+    .NotMine
 }
 
 priv fn combine(mut draft: api.SimulatorSettingsChange, edit: api.SimulatorSettingsChange) {

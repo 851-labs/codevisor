@@ -19,6 +19,8 @@ pub struct State {
     pub manager: client.simulators.Manager
     priv popover: kit.PopoverState = .Closed
     priv settings: client.simulators.Settings = .Closed
+    /// What the Mac refused, and nobody has read yet.
+    priv refusals: Vec<str> = []
     priv shot: Screenshot = .Idle
     priv screen: Screen = .Detached
     priv sheet: Sheet = .Closed
@@ -102,11 +104,15 @@ fn State.advance(mut s: State, replies: [client.simulators.Event]) -> bool needs
     for event in replies {
         if s.refreshed(event) { changed = true; continue }
         if s.frame_event(event) { changed = true; continue }
-        if s.manager.target() is .Some(target) && s.settings.receive(event, target) {
-            s.settings.submit(target)
-            s.finish_settings()
-            changed = true
-            continue
+        if s.manager.target() is .Some(target) {
+            let receipt = s.settings.receive(event, target)
+            if receipt is .Refused(why) { s.refusals.push(why.clone()) }
+            if !(receipt is .NotMine) {
+                s.settings.submit(target)
+                s.finish_settings()
+                changed = true
+                continue
+            }
         }
         if !s.manager.awaits(event) { continue }
         s.manager.on(.Answer(event.clone()))
@@ -186,8 +192,8 @@ pub fn State.on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) {
 priv fn State.finish_settings(mut s: State) {
     if s.popover.is_open() { return }
     match s.settings {
-        .Saving(_, _, _, _) | .Edited(_, _) | .Checking(_, _, _, _) => {}
-        .Closed | .Opening | .Loading(_) | .Ready(_) | .Unavailable(_) | .Refused(_, _) => s.settings = .Closed
+        .Saving(_, _, _, _) | .Edited(_, _) | .Checking(_, _, _) => {}
+        .Closed | .Opening | .Loading(_) | .Ready(_) | .Unavailable(_) => s.settings = .Closed
     }
 }
 
