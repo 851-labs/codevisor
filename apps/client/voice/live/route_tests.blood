@@ -1,0 +1,70 @@
+namespace client.voice.live
+
+/// A computer whose devices change while a call runs. Opening one takes `OPENS_MS`.
+struct Computer { devices: Vec<(u64, Plug)>, open: Option<(u64, Plug)> = .None }
+@derive(Copy, Eq) enum Plug { Speaker, Headset, Nothing, Refused }
+priv const OPENS_MS: u64 = 200
+
+fn Computer.plug(c: Computer, now: u64) -> Plug {
+    let last: Plug = .Nothing
+    for (from, plug) in c.devices { if now >= from { last = plug } }
+    last
+}
+fn Computer.status(c: Computer, now: u64) -> client.voice.device.Status {
+    if c.plug(now) is .Refused { return .Denied }
+    let .Some((since, plug)) = c.open else { return .Unavailable }
+    if plug is .Nothing { return .Unavailable }
+    if c.plug(now) is .Nothing { return .Unavailable }
+    if c.plug(now) != plug { return .RouteChanged }
+    if now < since + OPENS_MS { .Opening } else { .Ready }
+}
+/// Runs until `end` and tells each time what the person sees, in tenths of a second.
+fn Computer.run(mut c: Computer, how: Use, end: u64) -> str {
+    let (route, seen): (Route, Vec<str>) = (.Opening { since: 0 }, [])
+    c.open = .Some((0, c.plug(0)))
+    let last: Option<client.voice.Route> = .None
+    for i in 0..end / 5 {
+        let now = i * 5
+        match route.step(c.status(now), how, now) {
+            .Stay => {}
+            .Reopen => c.open = .Some((now, c.plug(now)))
+            .Close => c.open = .None
+            .Fail(why) => { seen.push("${now / 100} ends: $why"); break }
+        }
+        let shown: Option<client.voice.Route> = if route is .Opening { .. } { .None } else { .Some(route.shown()) }
+        if shown != last { seen.push("${now / 100} ${shown ?? .Ready}"); last = shown }
+    }
+    std.text.join(seen, ", ")
+}
+
+test "another headset takes over within the same call, also twice in a row" {
+    let c = Computer { devices: [(0, .Speaker), (2000, .Headset), (2100, .Speaker)] }
+    assert c.run(.Call, 10_000) == "2 Route.Ready, 20 Route.Switching, 23 Route.Ready"
+}
+
+test "a call waits for a device that was pulled out, and goes on with the next one" {
+    let c = Computer { devices: [(0, .Headset), (2000, .Nothing), (7500, .Speaker)] }
+    assert c.run(.Call, 20_000) == "2 Route.Ready, 20 Route.Switching, 20 Route.Gone, 82 Route.Ready"
+}
+
+test "without a device for a minute the call ends, and a preview ends at once" {
+    let c = Computer { devices: [(0, .Headset), (2000, .Nothing)] }
+    assert c.run(.Call, 90_000) == "2 Route.Ready, 20 Route.Switching, 20 Route.Gone, 620 ends: Failure.NoDevice"
+    let c = Computer { devices: [(0, .Headset), (2000, .Nothing)] }
+    assert c.run(.Preview, 90_000) == "2 Route.Ready, 20 Route.Switching, 20 ends: Failure.NoDevice"
+}
+
+test "a call that begins without a device says so, and a microphone that is refused later ends it" {
+    let c = Computer { devices: [(0, .Nothing)] }
+    assert c.run(.Call, 5_000) == "0 ends: Failure.NoDevice"
+    let c = Computer { devices: [(0, .Speaker), (3000, .Refused)] }
+    assert c.run(.Call, 5_000) == "2 Route.Ready, 30 ends: Failure.MicrophoneDenied"
+}
+
+test "an echo canceller that never opens counts as gone and is tried again" {
+    let route: Route = .Switching { since: 0 }
+    assert route.step(.Opening, .Call, 5_000) == .Stay && route.step(.Opening, .Call, 5_001) == .Close
+    assert route.step(.Unavailable, .Call, 5_500) == .Stay && route.step(.Unavailable, .Call, 6_001) == .Reopen
+    assert route.step(.Opening, .Call, 6_100) == .Stay && route.step(.Ready, .Call, 6_300) == .Stay
+    assert route is .Ready
+}

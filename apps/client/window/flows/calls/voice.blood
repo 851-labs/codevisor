@@ -95,6 +95,8 @@ priv fn status(c: client.voice.line.Call, now: u64) -> str {
     let minutes = seconds / 60
     let rest = seconds % 60
     let tail = if rest < 10 { "0$rest" } else { "$rest" }
+    if chat.route is .Gone { return "No device · $minutes:$tail" }
+    if chat.route is .Switching { return "Switching · $minutes:$tail" }
     let state = if chat.remote > 0.02 { "Speaking" } else if chat.mic is .Muted { "Muted" } else { "Listening" }
     "$state · $minutes:$tail"
 }

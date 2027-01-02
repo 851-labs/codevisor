@@ -1,5 +1,6 @@
 #define _DEFAULT_SOURCE
 #include <dlfcn.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +13,8 @@ typedef struct { uint32_t max, length, prebuffer, minimum, fragment; } Buffer;
 typedef void (*Loaded)(void *, uint32_t, void *);
 typedef void (*Changed)(void *, int, uint32_t, void *);
 typedef void (*Done)(void *, int, void *);
+typedef struct { const char *user, *host, *version, *server; Sample sample; const char *sink, *source; } Server;
+typedef void (*Told)(void *, const Server *, void *);
 #define PULSE(F) \
  F(void *, mainloop_new, (void)) F(void, mainloop_free, (void *)) \
  F(void *, mainloop_get_api,(void *)) F(int, mainloop_iterate,(void *, int, int *)) \
@@ -28,14 +31,16 @@ typedef void (*Done)(void *, int, void *);
  F(int, stream_write,(void *,const void *,size_t,void (*)(void *),int64_t,int)) \
  F(void,context_set_subscribe_callback,(void *,Changed,void *)) \
  F(void *,context_subscribe,(void *,int,Done,void *)) \
+ F(void *,context_get_server_info,(void *,Told,void *)) \
  F(int, context_errno,(void *))
 
 typedef struct {
     void *lib, *loop, *context, *input, *output;
-    enum { OPENING, LOADING, STREAMS, REROUTE, FAILED, DENIED, CLOSING, CLOSED } state;
+    enum { OPENING, ASKING, LOADING, STREAMS, REROUTE, FAILED, DENIED, CLOSING, CLOSED } state;
     uint32_t filter;
     uint64_t mode;
     char mic[80], speaker[80];
+    char first_sink[256], first_source[256];
     const uint8_t *data;
     size_t available;
     size_t copied;
@@ -53,11 +58,27 @@ static int pump(Device *d) {
     return 1;
 }
 
+static bool is_other(const char *name, const char *first, const char *own) {
+    return name && strcmp(name, first) && strcmp(name, own);
+}
+
+static void told_defaults(void *context, const Server *server, void *p) {
+    (void)context;
+    Device *d = p;
+    if (!server || d->state != STREAMS) return;
+    if (is_other(server->sink, d->first_sink, d->speaker) || is_other(server->source, d->first_source, d->mic)) d->state = REROUTE;
+}
+
+static void ask_defaults(Device *d) {
+    void *op = d->context_get_server_info(d->context, told_defaults, d);
+    if (op) d->operation_unref(op);
+}
+
 static void changed(void *context, int event, uint32_t index, void *p) {
     (void)context;
     (void)index;
     Device *d = p;
-    if (d->state == STREAMS && (event & 15) == 7) d->state = REROUTE;
+    if (d->state == STREAMS && (event & 15) == 7) ask_defaults(d);
 }
 
 static void streams(Device *d) {
@@ -84,6 +105,19 @@ static void loaded(void *context, uint32_t id, void *p) {
     d->filter = id;
     if (id == UINT32_MAX) d->state = d->context_errno(context) == 1 ? DENIED : FAILED;
     else streams(d);
+}
+
+static void told_first(void *context, const Server *server, void *p) {
+    Device *d = p;
+    if (d->state != ASKING) return;
+    snprintf(d->first_sink, sizeof d->first_sink, "%s", server && server->sink ? server->sink : "");
+    snprintf(d->first_source, sizeof d->first_source, "%s", server && server->source ? server->source : "");
+    char args[256];
+    snprintf(args, sizeof args, "source_name=%s sink_name=%s aec_method=webrtc rate=48000 channels=1", d->mic, d->speaker);
+    d->state = LOADING;
+    void *op = d->context_load_module(context, "module-echo-cancel", args, loaded, d);
+    if (op) d->operation_unref(op);
+    else d->state = FAILED;
 }
 
 static void unloaded(void *context, int ok, void *p) {
@@ -147,10 +181,8 @@ uint64_t cv_voice_status(uint64_t handle) {
         else {
             snprintf(d->mic,sizeof d->mic,"codevisor_mic_%d",getpid());
             snprintf(d->speaker,sizeof d->speaker,"codevisor_speaker_%d",getpid());
-            char args[256];
-            snprintf(args,sizeof args,"source_name=%s sink_name=%s aec_method=webrtc rate=48000 channels=1",d->mic,d->speaker);
-            d->state = LOADING;
-            void *op = d->context_load_module(d->context,"module-echo-cancel",args,loaded,d);
+            d->state = ASKING;
+            void *op = d->context_get_server_info(d->context,told_first,d);
             if (!op) return 3;
             d->operation_unref(op);
         }

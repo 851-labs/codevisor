@@ -10,7 +10,8 @@ struct Stream {
     id: u64, device: u64, peer: u64, phase: Phase
     mic: Vec<u8> = [], silence: Vec<u8> = [], speaker: Vec<u8> = []
     muted: bool = false, caption: str = ""
-    render_at: u64 = 0, meter_at: u64 = 0, local: f32 = 0.0, remote: f32 = 0.0
+    route: Route = .Ready
+    render_at: u64 = 0, silence_at: u64 = 0, meter_at: u64 = 0, local: f32 = 0.0, remote: f32 = 0.0
 }
 
 pub fn run(end: std.sync.Channel<worker.WorkerEnd<client.voice.Job, client.voice.Event>>) needs {
@@ -60,7 +61,8 @@ priv fn Stream.listen(mut s: Stream, line: worker.WorkerEnd<client.voice.Job, cl
     client.voice.device.Native, screen_media.channel.Native, worker.Wake, std.sys.Clock
 } {
     let start = worker.now_ms()
-    let opened = start
+    let how: Use = if s.phase is .Preview(_, _, _) | .Draining(_) { .Preview } else { .Call }
+    s.route = .Opening { since: start }
     loop {
         match move line.next_within(5) {
             .Closed => return .Closed
@@ -83,26 +85,27 @@ priv fn Stream.listen(mut s: Stream, line: worker.WorkerEnd<client.voice.Job, cl
             .TimedOut => {}
         }
         let now = worker.now_ms()
-        let sound: Option<client.voice.Sound> = match client.voice.device.status(s.device) {
-            .RouteChanged => {
-                // A new default route needs its own echo canceller. Keep the peer, mute and timer.
-                client.voice.device.Native.close(s.device)
-                let duplex = if s.phase is .Preview(_, _, _) | .Draining(_) { 0u64 } else { 1u64 }
-                s.device = client.voice.device.Native.open(duplex)
-                s.speaker = []
-                s.render_at = 0
-                opened = now
-                .None
-            }
-            .Opening => if now > opened + 120000 { .Some(.Failed(.Timeout)) } else { .None }
-            .Denied => .Some(.Failed(.MicrophoneDenied))
-            .Unavailable => .Some(.Failed(.NoDevice))
-            .Ready => if s.phase is .Waiting && now > start + 150000 { .Some(.Failed(.Timeout)) } else { s.tick(now) }
+        let before = s.route.shown()
+        let sound: Option<client.voice.Sound> = match s.route.step(client.voice.device.status(s.device), how, now) {
+            .Fail(why) => .Some(.Failed(why))
+            .Close => { s.change_device(.None); .None }
+            // A new device needs its own echo canceller.
+            .Reopen => { s.change_device(.Some(if how is .Preview { 0 } else { 1 })); .None }
+            .Stay => if s.phase is .Waiting && now > start + 150000 { .Some(.Failed(.Timeout)) }
+                else if s.route is .Opening { .. } { .None } else { s.tick(now) }
         }
+        if s.route.shown() != before { line.post(.Audio(s.id, .Route(s.route.shown()))) }
         if move sound is .Some(event) {
             let done = event is .Finished || event is .Failed(_)
             line.post(.Audio(s.id, move event))
             if done { return .TimedOut }
         }
     }
+}
+/// What was about to be played belongs to the device that goes.
+priv fn Stream.change_device(mut s: Stream, mode: Option<u64>) needs { client.voice.device.Native } {
+    if s.device != 0 { client.voice.device.Native.close(s.device) }
+    s.device = if mode is .Some(m) { client.voice.device.Native.open(m) } else { 0 }
+    s.speaker = []
+    s.render_at = 0
 }

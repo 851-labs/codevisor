@@ -18,7 +18,7 @@ pub enum Reply {
     Settings(Result<api.VoiceSettings, api.Failure>)
     Preview(Result<api.VoicePreview, api.Failure>)
 }
-pub enum Failure {
+@derive(Eq, Show) pub enum Failure {
     MicrophoneDenied, NoDevice, Offline, Timeout, Disconnected, Provider(str), Unavailable, Preview
 }
 pub fn Failure.message(f: Failure) -> str {
@@ -35,8 +35,10 @@ pub fn Failure.message(f: Failure) -> str {
 }
 pub enum Action { Start, Accept(str), Mute(bool), Play(str), Stop, Permissions }
 pub struct Job { pub id: u64, pub action: Action }
+/// Whether there is something to talk and to listen with during a call.
+@derive(Copy, Eq, Show) pub enum Route { Ready, Switching, Gone }
 pub enum Sound {
-    Offer(str), Connected, Levels { local: f32, remote: f32 }, Caption(str), Finished, Failed(Failure)
+    Offer(str), Connected, Levels { local: f32, remote: f32 }, Caption(str), Route(Route), Finished, Failed(Failure)
 }
 pub enum Event { Server(u64, Reply), Audio(u64, Sound) }
 

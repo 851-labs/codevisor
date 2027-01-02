@@ -7,6 +7,7 @@ pub struct Conversation {
     pub line: Line, pub since: u64
     pub mic: Mic = .Open
     pub local: f32 = 0.0, pub remote: f32 = 0.0
+    pub route: client.voice.Route = .Ready
     pub caption: Option<Caption> = .None
 }
 /// What was said last, and when its newest word came.
@@ -135,6 +136,11 @@ priv fn State.audio(mut s: State, move sound: client.voice.Sound, now: u64) {
             c.local = if c.mic is .Muted { 0.0 } else { local }
             c.remote = remote
             if c.caption is .Some(said) && now >= said.at + CAPTION_REST_NS { c.caption = .None }
+            s.call = .Live(move c)
+        }
+        .Route(route) => if s.call is .Live(chat) {
+            let c = chat.clone()
+            c.route = route
             s.call = .Live(move c)
         }
         .Caption(text) => if s.call is .Live(chat) && !std.text.trim(text).is_empty() {

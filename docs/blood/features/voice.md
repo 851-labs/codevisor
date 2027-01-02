@@ -76,7 +76,9 @@ The Linux checks use an isolated server, two scratch profiles, a local WebRTC pe
 
 Retry checks the bot's machine before requesting audio. A normal hangup releases the line. A lost connection, an expired call and a provider refusal have separate advice. After a denial the microphone button opens the operating system's privacy settings on Mac and Windows. Returning to the app leaves retry up to the caller.
 
-When the system changes the default device, reopen the local audio stream and echo canceller, keeping the peer, mute choice and clock. Previews only open output. On Linux the synthetic tone moved from the first virtual speaker to the second during one call. The local provider exercised expiry, refusal and disconnect in both appearances. A window test covers retry while offline.
+When the system changes the default device, reopen the local audio stream and echo canceller, keeping the peer, mute choice and clock. `voice/live/route.blood` has the states: opening, ready, switching and gone. Without any device the line stays and hears silence, the panel says "No device", and the app tries again every second. After a minute the call ends, because it costs money and nobody can say a word. What the bot says meanwhile isn't kept. A device that is missing when the call begins still ends it at once. The tests play a computer whose devices change.
+
+On Linux our own echo canceller can become the default microphone. The app remembers the defaults from before it and ignores its own, or it would start over forever. Previews only open output. On Linux the synthetic tone moved from the first virtual speaker to the second during one call. The local provider exercised expiry, refusal and disconnect in both appearances. A window test covers retry while offline.
 
 ### Settings and panel checks
 
