@@ -19,11 +19,20 @@ fn Load.page(l: Load) -> Option<webview.Page> {
 /// device that opened the tab. So that is asked only if this one doesn't have it.
 enum Home { Here, Perhaps(client.workspaces.MachineId), There(client.workspaces.MachineId) }
 
+/// The ways that we have to show an app.
+priv const MODES: [client.web.DisplayMode; 2] = [.Inline, .Fullscreen]
+
+// Independent: how tall an app is, and whether it wants a frame.
+/// How an app wants to stand in a chat, as far as it said.
+@derive(Copy) pub struct Shape { pub height: Option<f32> = .None, pub has_frame: Option<bool> = .None }
+
 // Independent: whether the app is dark, and the color that its theme has behind pages.
 // Not a state: both are what the page was told last.
 pub struct State {
     priv launch: client.web.Launch
     priv mode: client.web.DisplayMode = .Fullscreen
+    /// The ways to show that the app knows, once it said so.
+    priv knows: Option<Vec<client.web.DisplayMode>> = .None
     priv home: Home = .Here
     priv load: Load = .Unopened
     priv snapshot: kit.web.Snapshot = .Waiting
@@ -40,6 +49,7 @@ pub struct State {
     /// What an app says. The page that a plugin has for a tab can only do what every page can.
     priv inbox: Inbox = .Shut
     priv messages: Vec<Message> = []
+    priv shape: Shape = Shape {}
     /// The file with the icon of its plugin, once there is one.
     priv icon: str = ""
 }
@@ -91,6 +101,20 @@ pub fn State.shows_as(mut s: State, mode: client.web.DisplayMode, request: Optio
     let id = if request is .Some(one) { std.json.encode(one) } else { "null" }
     s.commands.push(.Run("window.codevisorHost?.displayModeChanged('${mode.name()}', $id)"))
 }
+/// Whether it can go on like this, as far as we and the app know.
+pub fn State.can_show_as(s: State, mode: client.web.DisplayMode) -> bool {
+    [m for m in MODES].contains(mode) && (s.knows is .None || s.knows is .Some(known) && known.contains(mode))
+}
+pub fn State.shape(s: State) -> Shape { s.shape }
+pub fn State.mode(s: State) -> client.web.DisplayMode { s.mode }
+/// It goes on in another place, with everything that somebody did in it. The keyboard stays behind.
+pub fn State.moves(mut s: State, mode: client.web.DisplayMode, request: Option<str>) {
+    if s.surface is .Typed(_) { s.commands.push(.Keyboard(false)) }
+    s.surface = .Undrawn
+    s.shows_as(mode, request)
+}
+/// The control that it is in a place where it has been before.
+pub fn State.stands_at(mut s: State, id: ui.Id) { s.surface.moved(id) }
 /// Lets the app save what it has. Its page goes once `has_ended` says so.
 pub fn State.end(mut s: State, why: str) {
     if s.inbox is .Open(_) && s.load is .Loaded(_) | .Ready(_) {
@@ -102,6 +126,8 @@ pub fn State.has_ended(s: State) -> bool { s.inbox is .Ended || s.load.page().is
 
 /// What the app wants of whoever shows it.
 pub fn State.take_messages(mut s: State) -> Vec<Message> { std.mem.take(mut s.messages) }
+/// Which app it is. The page that a plugin has for a tab is none.
+pub fn State.view(s: State) -> Option<str> { if s.launch is .App { view, .. } { .Some(view.clone()) } else { .None } }
 pub fn State.plugin(s: State) -> view str from { s } { s.launch.plugin() }
 pub fn State.symbol(s: State) -> kit.Symbol { client.icons.for_plugin(s.icon) }
 /// Says whether its tab looks different now.
@@ -171,7 +197,7 @@ priv fn State.open(mut s: State, route: client.web.Route, mut window: webview.Wi
             s.inbox = .Shut
             if s.launch is .App { .. } {
                 display.mode = s.mode
-                display.modes = [s.mode]
+                display.modes = [m for m in MODES]
                 display.max_height = .Some(MAX_HEIGHT.to_u64())
                 home = .App { script: HANDLER.clone() }
                 s.inbox = .Open("")
@@ -227,11 +253,11 @@ priv fn State.hear(mut s: State, answer: str) {
         match move m {
             .Link(url) => s.links.push(move url)
             .Missing => s.load = .Failed(.Empty)
-            .Height(h) => s.messages.push(.Height(h))
+            .Height(h) => { s.shape.height = .Some(h); s.messages.push(.Height(h)) }
             .Said { text, view } => s.messages.push(.Said { text, view })
             .Wants(mode, request) => s.messages.push(.Wants(mode, move request))
-            .Knows(modes) => s.messages.push(.Knows(move modes))
-            .HasBorder(has) => s.messages.push(.HasBorder(has))
+            .Knows(modes) => s.knows = .Some(move modes)
+            .HasBorder(has) => { s.shape.has_frame = .Some(has); s.messages.push(.HasBorder(has)) }
             .Ends => s.messages.push(.Ends)
         }
     }

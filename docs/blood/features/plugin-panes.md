@@ -61,6 +61,8 @@ An app is 240 points tall until it says more, and then between 80 and 720. Where
 
 All apps share one store, which is gone when Codevisor quits. Otherwise their pages are kept apart as the table says.
 
+**An app has one page, which moves.** When an app asks for more room, its page goes on in a pane beside its chat, or in a tab after it where a split has no room (`apps/client/pages/flows/browser/apps.blood`). Nothing is loaded anew, so what somebody typed in it stays. Its place in the chat then says where it is and leads there. It comes back when the app asks for that or to be closed, or when its pane closes. Reopen and another device that opens the tab take the page out of the chat again. Each app is in one place at a time: whether the chat shows it follows from whether the workspace has a pane for it, so both survive a restart.
+
 What pages of plugins stored in the Swift app stays in its WebKit folder. Chromium can't read it, so a page starts there as on its first day. Only plugins that somebody made themselves have pages.
 
 ## Left
@@ -74,7 +76,8 @@ What pages of plugins stored in the Swift app stays in its WebKit folder. Chromi
 - [x] (L) Use an app returned by a tool inside chat and see it update while the agent works.
 - [x] (S) Let an app write into the chat in its own name, also while the machine is away.
 - [ ] (S) Use an app in the conversation with a bot, where it stands like one of its messages.
-- [ ] (M) Move the same app beside chat, into a tab or picture in picture and bring it back with Show Here without losing its state.
+- [x] (M) Move the same app beside chat or into a tab and bring it back without losing its state.
+- [ ] (M) Move the same app into picture in picture and bring it back with Show Here without losing its state.
 - [x] (M) Follow links inside the page and open outside web or mail links in the right app, with unsupported destinations blocked.
 - [ ] (L) Watch live browser activity, refresh it and keep a still picture when the machine goes offline. Apps that an agent uses show already: see [computer use](computer-use.md).
 - [ ] (M) Drag, resize, pin or reset a preview, move it between chat, a tab and full screen, and close it without losing typing focus.

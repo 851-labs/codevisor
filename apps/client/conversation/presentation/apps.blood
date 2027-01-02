@@ -54,6 +54,38 @@ fn State.on_app(mut s: State, move m: client.chat_apps.Msg, mut cmds: ui.Cmds<Ms
     s.dress_apps()
 }
 
+/// Where an app stands in this chat. Nothing for one of another chat.
+priv fn State.find_app(s: State, view: str) -> Option<client.chat_apps.Shown> {
+    for item in s.known.items {
+        let .Turn(t) = item else { continue }
+        for app in t.apps {
+            if app.view != view { continue }
+            return .Some(client.chat_apps.Shown { row: app_row_id(t.id, app), app: app.clone() })
+        }
+    }
+    .None
+}
+pub fn State.has_app(s: State, view: str) -> bool { s.find_app(view).is_some() }
+pub fn State.take_app_asks(mut s: State) -> Vec<client.chat_apps.Ask> { s.apps.take_asks() }
+/// The running page of an app goes into a pane, and comes back out of it.
+pub fn State.take_app_page(mut s: State, view: str) -> Option<client.plugin_page.State> { s.apps.take_page(view) }
+pub fn State.app_back(mut s: State, move page: client.plugin_page.State) {
+    let one = s.find_app(page.view() ?? "") ?? return
+    s.apps.come_back(one, move page)
+    s.dress_apps()
+}
+/// Something that an app says in this chat from its pane.
+pub fn State.app_says(mut s: State, text: str, view: str) {
+    let one = s.find_app(view) ?? return
+    s.asks.push(.SendForApp(client.chat_apps.Message { text: text.clone(), view: view.clone(), name: one.app.name }))
+}
+/// The apps of this workspace that have a pane. Says whether the chat looks different.
+pub fn State.place_apps(mut s: State, panes: Vec<(str, client.chat_apps.Place)>) -> bool {
+    if !s.apps.place(panes) { return false }
+    s.dress_apps()
+    true
+}
+
 /// Whether a page shows, which lies over what the window draws.
 pub fn State.has_web_page(s: State) -> bool { s.apps.has_page() }
 pub fn State.runs_apps(s: State) -> bool { !s.apps.is_idle() }

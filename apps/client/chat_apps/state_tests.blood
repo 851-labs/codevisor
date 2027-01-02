@@ -178,3 +178,50 @@ test "an app that couldn't load says why and can be tried again" {
         assert World.seen().opened.len() == 2
     }
 }
+
+test "an app that goes into a pane keeps its page, and its row says where it is" {
+    provide { Chromium, Server } {
+        let c = Chat.new()
+        c.see(["a"])
+        let slot = World.seen().opened[0]
+        World.say(slot, .Finished)
+        World.say(slot, .Painted)
+        c.settle()
+        c.hear(slot, r#"{"type":"size","height":300},{"type":"displayMode","mode":"fullscreen","requestId":"r"}"#)
+        assert c.state.take_asks() == [.Open(app("a").app, .Some("r"))] && c.card("a").content is .Page { .. }
+        let page = c.state.take_page("a") ?? return assert false
+        assert page.slot() == .Some(slot) && c.state.take_page("a") is .None
+        for (place, text, action) in [
+            (Place.Beside, "Open beside the chat.", "Show"), (.OwnTab, "Open in its own tab.", "Show Tab")
+        ] {
+            assert c.state.place([("a", place)]) && !c.state.place([("a", place)])
+            let .Note { text: says, action: button, .. } = c.card("a").content else { return assert false }
+            assert says == text && button == action
+        }
+        let cmds = ui.Cmds.new<Msg>()
+        c.state.on(.Row(app("a").row, .Act), mut cmds)
+        assert c.state.take_asks() == [.Show("a")]
+        // The pane closed, and nothing was loaded anew.
+        c.state.come_back(app("a"), move page)
+        assert !c.state.place([])
+        c.settle()
+        assert World.seen().opened == [slot] && c.card("a").height == 300.0
+        assert c.card("a").content is .Page { slot: .Some(shown), .. } && shown == slot
+    }
+}
+
+test "an app that knows no larger way to show stays in the chat" {
+    provide { Chromium, Server } {
+        let c = Chat.new()
+        c.see(["a"])
+        let slot = World.seen().opened[0]
+        World.say(slot, .Finished)
+        World.say(slot, .Painted)
+        c.settle()
+        c.hear(slot, r#"{"type":"appModes","modes":["inline"]},{"type":"displayMode","mode":"fullscreen","requestId":"r"}"#)
+        assert c.state.take_asks().is_empty()
+        assert World.seen().commands.any({ one =>
+            one.1 is .Run(script) && script.contains("displayModeChanged('inline', \"r\")")
+        })
+    }
+}

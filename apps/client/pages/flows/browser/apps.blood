@@ -1,0 +1,236 @@
+/// The apps of the chats here. Each has one page, which is in its chat or in a pane of its own, and goes on with
+/// everything that somebody did in it when it moves between the two.
+namespace client.pages
+
+priv fn State.app_pane(s: State, view: str) -> Option<(u64, u64)> {
+    for i in s.browser_tabs {
+        if s.tabs[i].leaves.find_index({ l =>
+            l.content is .Plugin(page) && page.view() is .Some(one) && one == view
+        }) is .Some(j) { return .Some((i, j)) }
+    }
+    .None
+}
+/// Lets a chat do something that only it can. Says whether there was one that `is_it`.
+priv fn State.with_chat(
+    mut s: State, is_it: client.conversation.State -> bool, act: (mut client.conversation.State) -> ()
+) -> bool {
+    for tab in mut s.tabs {
+        for leaf in mut tab.leaves {
+            if !(leaf.content is .Chat(part) && is_it(part)) { continue }
+            let .Chat(part) = std.mem.replace(mut leaf.content, .Placeholder(.Empty)) else { continue }
+            act(mut part)
+            leaf.content = .Chat(move part)
+            return true
+        }
+    }
+    false
+}
+
+/// What an app says that has a pane.
+fn State.hear_app(mut s: State, view: str, move m: client.plugin_page.Message) {
+    match move m {
+        .Said { text, view: own } => if own == view {
+            let _ = s.with_chat({ chat => chat.has_app(view) }) { mut chat => chat.app_says(text, view) }
+        }
+        .Wants(.Inline, request) => s.app_leaves(view, request)
+        .Wants(_, request) => s.app_stays(view, request)
+        .Ends => s.app_leaves(view, .None)
+        .Height(_) | .HasBorder(_) | .Knows(_) | .Link(_) | .Missing => {}
+    }
+}
+/// Without its chat there is nowhere to go back to.
+priv fn State.app_leaves(mut s: State, view: str, request: Option<str>) {
+    if !s.tabs.any({ tab => tab.leaves.any({ l => l.content is .Chat(chat) && chat.has_app(view) }) }) {
+        return s.app_stays(view, request)
+    }
+    s.tell_app(view, .Inline, request)
+    s.app_moves.want(.Back(view.clone()))
+}
+priv fn State.app_stays(mut s: State, view: str, request: Option<str>) { s.tell_app(view, .Fullscreen, request) }
+priv fn State.tell_app(mut s: State, view: str, mode: client.web.DisplayMode, request: Option<str>) {
+    let (i, j) = s.app_pane(view) ?? return
+    let .Plugin(page) = std.mem.replace(mut s.tabs[i].leaves[j].content, .Placeholder(.Empty)) else { return }
+    page.shows_as(mode, request)
+    s.tabs[i].leaves[j].content = .Plugin(move page)
+}
+
+fn State.move_app(mut s: State, move m: client.chat_apps.Move, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    match move m {
+        .Open(chat, app, request) => if s.app_pane(app.view).is_none() { s.open_app(chat, app, request, cmds.now()) }
+            else { s.show_app(app.view) }
+        .Show(view) => s.show_app(view)
+        .Back(view) => {
+            let (i, j) = s.app_pane(view) ?? return .None
+            return s.close(.Pane(s.tabs[i].id.text.clone(), s.tabs[i].leaves[j].pane), [], mut cmds)
+        }
+    }
+    s.go_to_pane(s.selected, s.tabs[s.selected].panes.focused(), mut cmds)
+    .Some(.WentIn)
+}
+priv fn State.show_app(mut s: State, view: str) {
+    let (i, j) = s.app_pane(view) ?? return
+    s.selected = i
+    let _ = s.tabs[i].panes.tree.focus_on(s.tabs[i].leaves[j].pane)
+}
+/// Beside its chat while there is room, or in a tab after it.
+priv fn State.open_app(
+    mut s: State, chat: client.workspaces.ChatId, app: client.chats.PluginApp, request: Option<str>, now: u64
+) {
+    let (tab, own) = s.locate_chat(chat) ?? return
+    let (i, j) = s.locate_content(tab, own) ?? return
+    let descriptor = client.workspaces.AppView {
+        view_id: app.view.clone(), server_id: app.plugin.clone()
+        machine_id: .Some(app.machine.clone() ?? s.machine.text.clone())
+        server_name: app.name.clone(), tool_name: app.tool.clone(), resource_uri: app.page.clone()
+    }.tab()
+    let content = client.contents.State.new(descriptor)
+    if move s.take_running(app.view) is .Some(page) {
+        page.moves(.Fullscreen, request)
+        content = .Plugin(move page)
+    }
+    if s.split_at(i, j, .Right, now) is .Some(pane) {
+        let wire_id = leaf_key(s.tabs[i].id.text, pane)
+        s.tabs[i].leaves.push(Leaf { wire_id, pane, title: app.name.clone(), content: move content, descriptor })
+        s.selected = i
+        let _ = s.tabs[i].panes.tree.focus_on(pane)
+        return
+    }
+    s.opened += 1
+    let fresh = Tab.new(client.workspaces.TabId { text: "new-${s.opened}" }, app.name, descriptor)
+    fresh.leaves[0].content = move content
+    kit.reorder.insert_item(mut s.tabs, i + 1, move fresh)
+    s.selected = i + 1
+}
+
+/// The page that this app has in its chat.
+priv fn State.take_running(mut s: State, view: str) -> Option<client.plugin_page.State> {
+    let out: Option<client.plugin_page.State> = .None
+    let _ = s.with_chat({ chat => chat.runs_apps() && chat.has_app(view) }) { mut chat =>
+        out = chat.take_app_page(view)
+    }
+    move out
+}
+
+/// The apps inside the chats.
+fn State.chat_apps_turn(
+    mut s: State, mut window: webview.Window, shown: bool, replies: Vec<client.web.Reply>
+) -> bool needs { webview.Pages, client.web.Routes, client.links.Browser } {
+    let changed = false
+    let machine = s.machine.clone()
+    s.app_moves.turn(mut window, machine, replies)
+    let panes = s.app_places()
+    for i in 0..s.tabs.len() {
+        let tab = s.tabs[i].id.text
+        for leaf in mut s.tabs[i].leaves {
+            if !(leaf.content is .Chat(part) && part.runs_apps()) { continue }
+            let .Chat(part) = std.mem.replace(mut leaf.content, .Placeholder(.Empty)) else { continue }
+            let places: Vec<(str, client.chat_apps.Place)> = []
+            for (view, at) in panes { places.push((view.clone(), if at == i { .Beside } else { .OwnTab })) }
+            if part.place_apps(places) { changed = true }
+            let outside = card_window(s.cards, tab, leaf.pane)
+            let visible = outside.is_some() || shown && s.selected == i
+            if part.apps_turn(mut window, visible, machine, replies, outside) { changed = true }
+            for ask in move part.take_app_asks() {
+                match move ask {
+                    .Open(app, request) => if leaf.descriptor is .Chat { id, .. } {
+                        s.app_moves.want(.Open(id.clone(), move app, move request))
+                    }
+                    .Show(view) => s.app_moves.want(.Show(move view))
+                }
+            }
+            leaf.content = .Chat(move part)
+        }
+    }
+    changed
+}
+/// The apps that have a pane, each with the number of its tab.
+priv fn State.app_places(s: State) -> Vec<(str, u64)> {
+    let out: Vec<(str, u64)> = []
+    for i in s.browser_tabs {
+        for leaf in s.tabs[i].leaves {
+            if leaf.content is .Plugin(page) && page.view() is .Some(view) { out.push((move view, i)) }
+        }
+    }
+    out
+}
+/// A page whose pane closed goes on in its chat. One that runs in a chat goes into the pane that came for its app, for
+/// example with Reopen or from another device. That is before the pane opens one of its own.
+fn State.settle_apps(mut s: State) -> bool {
+    let changed = false
+    for page in move s.app_moves.take_homeward() {
+        changed = true
+        let view = page.view() ?? continue
+        let waiting: Option<client.plugin_page.State> = .Some(move page)
+        let _ = s.with_chat({ chat => chat.has_app(view) }) { mut chat =>
+            if move std.mem.replace(mut waiting, .None) is .Some(one) {
+                if one.mode() is .Fullscreen { one.moves(.Inline, .None) } else { one.moves(one.mode(), .None) }
+                chat.app_back(move one)
+            }
+        }
+        if move waiting is .Some(one) { s.app_moves.bid_farewell(move one) }
+    }
+    for (view, _) in s.app_places() {
+        let (i, j) = s.app_pane(view) ?? continue
+        if s.tabs[i].leaves[j].content is .Plugin(page) && page.runs() { continue }
+        if move s.take_running(view) is .Some(page) {
+            page.moves(.Fullscreen, .None)
+            s.tabs[i].leaves[j].content = .Plugin(move page)
+            changed = true
+        }
+    }
+    changed
+}
+
+priv fn with_app(id: str) -> client.chats.PluginApp {
+    client.chats.PluginApp { view: id.clone(), plugin: "notes", name: "Notes", tool: "draw", page: "ui://notes/a" }
+}
+/// A chat whose agent showed an app, and a tab beside it.
+priv fn chat_with_app(mut cmds: ui.Cmds<Msg>) -> State {
+    let chat = client.workspaces.ChatId { text: "c" }
+    let tabs: Vec<client.workspaces.Tab> = []
+    for (name, content) in [
+        ("chat", client.workspaces.TabContent.Chat { id: chat.clone(), attention: .None }), ("more", .Changes)
+    ] {
+        tabs.push(client.workspaces.Tab {
+            id: client.workspaces.TabId { text: name.clone() }, title: name.clone(), content: content.clone()
+        })
+    }
+    let s = State.new(client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "demo" }, title: "Scratch", tabs: move tabs
+        machine: client.workspaces.MachineId { text: "desk" }
+    })
+    let turn = client.chats.Turn { id: "t", apps: [with_app("v")], progress: .Ended { seconds: 1 } }
+    let event = client.chats.ChatEvent { chat: chat.clone(), changes: [.Item(.Turn(move turn))] }
+    let _ = s.on(s.chat_message(chat, .Chat(.Event(move event))) ?? .Stopped, mut cmds)
+    s
+}
+
+test "an app opens beside its chat, is found there again, and goes back" {
+    let c = ui.Cmds.new<Msg>()
+    let s = chat_with_app(mut c)
+    let open = client.chat_apps.Move.Open(client.workspaces.ChatId { text: "c" }, with_app("v"), .None)
+    assert s.on(.App(open.clone()), mut c) is .Some(.WentIn) && s.tabs.len() == 2 && s.tabs[0].leaves.len() == 2
+    assert s.app_places() == [("v", 0)] && s.title() == "Notes"
+    let .App { record, .. } = s.tabs[0].leaves[1].descriptor else { return assert false }
+    assert client.workspaces.app_view(record) is .Some(about) && about.server_name == "Notes"
+        && about.machine_id == .Some("desk") && about.tool_name == "draw" && about.resource_uri == "ui://notes/a"
+    // It is there already.
+    let _ = s.on(.Tab(.Select("more")), mut c)
+    assert s.on(.App(open), mut c) is .Some(.WentIn) && s.selected == 0 && s.tabs[0].leaves.len() == 2
+    s.hear_app("v", .Wants(.Inline, .Some("r")))
+    for m in move s.take_closes() { let _ = s.on(move m, mut c) }
+    assert s.app_places().is_empty() && s.tabs[0].leaves.len() == 1 && s.title() == "chat"
+}
+
+test "an app gets a tab after its chat where a split has no room, and stays there without the chat" {
+    let c = ui.Cmds.new<Msg>()
+    let s = chat_with_app(mut c)
+    let area = kit.dock.DockArea { rect: ui.Rect.new(0.0, 0.0, 200.0, 700.0), gap: 1.0 }
+    let _ = s.on(.Panes(.Sized { dock_id: ui.Id.none(), area, is_motion_reduced: true, takes_keys: true }), mut c)
+    let _ = s.on(.App(.Open(client.workspaces.ChatId { text: "c" }, with_app("v"), .None)), mut c)
+    assert s.tabs.len() == 3 && s.app_places() == [("v", 1)] && s.selected == 1
+    let _ = s.on(.Tab(.Close("chat")), mut c)
+    s.hear_app("v", .Ends)
+    s.hear_app("v", .Wants(.Inline, .Some("r")))
+    assert s.take_closes().is_empty() && s.app_places() == [("v", 0)]
+}
