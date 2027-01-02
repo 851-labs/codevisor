@@ -11,5 +11,5 @@ test "Stage p95 uses nearest rank on a rolling window of 120 tiles" {
 test "Missing route samples keep network measurements without inventing a round trip" {
     let text = r#"{"rtt":null,"relay":null,"bytes":7000,"skipped":2,"recovered":17}"#
     let net = std.json.decode<Network>(text) ?? return assert false
-    assert net.rtt is .None && net.relay is .None && net.skipped == 2 && net.recovered == 17
+    assert net.rtt_us is .None && net.relay is .None && net.skipped == 2 && net.recovered == 17
 }

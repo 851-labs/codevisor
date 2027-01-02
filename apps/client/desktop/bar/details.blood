@@ -1,0 +1,107 @@
+namespace client.desktop
+
+priv const WIDTH: f32 = 300.0
+/// A row has 10 points above and below its text, and the card as many beside it.
+priv const EDGE: f32 = 10.0
+
+struct Fact { name: str, value: str }
+priv fn fact(name: str, value: str) -> Fact { Fact { name: name.clone(), value: value.clone() } }
+
+/// With `places` digits after the point.
+priv fn fixed(value: u64, unit: u64, places: u64) -> str {
+    let scale = 1u64
+    for _ in 0..places { scale *= 10 }
+    let whole = (value * scale + unit / 2) / unit
+    let rest = "${whole % scale}"
+    while rest.len() < places { rest = "0$rest" }
+    "${whole / scale}.$rest"
+}
+
+priv fn State.connection_facts(s: State) -> Vec<Fact> {
+    let facts: Vec<Fact> = [fact("Engine", if s.transport is .Vnc { "VNC" } else { "v2 · QUIC" })]
+    let .Some(d) = s.controls.diagnostics else { return move facts }
+    if d.relay is .Some(relay) { facts.push(fact("Route", if relay { "Relay" } else { "Direct" })) }
+    if d.rtt_us is .Some(us) { facts.push(fact("Round trip", "${fixed(us, 1000, 1)} ms")) }
+    facts.push(fact("Receiving", "${fixed(d.kbps, 1000, 2)} Mbps"))
+    if d.recovered > 0 { facts.push(fact("Recovery", "${d.recovered} FEC")) }
+    if d.connect_ms is .Some(ms) { facts.push(fact("Connected in", "$ms ms")) }
+    if d.streams > 1 { facts.push(fact("Streams", "${d.streams}")) }
+    move facts
+}
+
+priv fn State.video_facts(s: State) -> Vec<Fact> {
+    let facts: Vec<Fact> = []
+    let size = if s.controls.size() is .Some(shared) { shared }
+        else if s.picture is .Some(image) { (image.width, image.height) } else { (0u64, 0u64) }
+    if size.0 > 0 { facts.push(fact("Resolution", "${size.0} × ${size.1}")) }
+    facts.push(fact("Presented", "${s.timing.fps ?? 0}.0 fps"))
+    if s.controls.diagnostics is .Some(d) {
+        facts.push(fact("Decoder", d.decoder))
+        if d.decode_us > 0 { facts.push(fact("Decode p95", "${fixed(d.decode_us, 1000, 2)} ms")) }
+    }
+    move facts
+}
+
+/// How long things take, once something was measured.
+priv fn State.latency_facts(s: State) -> Vec<Fact> {
+    let facts: Vec<Fact> = []
+    let t = s.timing
+    if !t.samples.is_empty() {
+        let sorted = t.samples.clone()
+        sorted.sort()
+        let median = sorted[(sorted.len() - 1) / 2]
+        let high = sorted[(sorted.len() * 95 - 1) / 100]
+        facts.push(fact("Key to picture", "$median / $high ms"))
+    }
+    if s.controls.diagnostics is .Some(d) {
+        if d.capture_us > 0 { facts.push(fact("Capture p95", "${fixed(d.capture_us, 1000, 1)} ms")) }
+        if d.encode_us > 0 { facts.push(fact("Encode p95", "${fixed(d.encode_us, 1000, 1)} ms")) }
+        if d.skipped > 0 { facts.push(fact("Tiles skipped", "${d.skipped}")) }
+    }
+    if t.dropped() > 0 { facts.push(fact("Frames skipped", "${t.dropped()} of ${t.received}")) }
+    move facts
+}
+
+fn State.draw_details(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.scope("stats", { (move m: kit.PopoverMsg) -> Msg => .Details(m) }) { mut v =>
+        let style = kit.PopoverStyle { top_inset: 0.0 }
+        kit.popover(mut v, "panel", s.details, ui.Size { w: WIDTH, h: 0.0 }, style, p, {
+            (m: kit.PopoverMsg) -> kit.PopoverMsg => m
+        }) { mut v, w, _h =>
+            v.col("metrics", ui.Box { w: .Fixed(w), pad: ui.Insets.all(EDGE), gap: EDGE }) { mut v =>
+                facts(mut v, "Connection", s.connection_facts(), w - 2.0 * EDGE, p)
+                facts(mut v, "Video", s.video_facts(), w - 2.0 * EDGE, p)
+                let latency = s.latency_facts()
+                if !latency.is_empty() { facts(mut v, "Latency · p50 / p95", latency, w - 2.0 * EDGE, p) }
+            }
+        }
+    }
+}
+
+priv fn facts(mut v: ui.View<kit.PopoverMsg>, name: str, rows: Vec<Fact>, w: f32, p: kit.Palette) {
+    let style = v.style(ui.Style { bg: .Some(p.ink(0.034)), radius: p.clamped_radius(kit.RADIUS_GROUP) })
+    let inner = w - 2.0 * EDGE
+    v.col(name, ui.Box { w: .Fixed(w), pad: ui.Insets.xy(EDGE, 0.0), style }) { mut v =>
+        v.describe_role(.List)
+        v.describe_name(name)
+        let label = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
+        let font = ui.Font.aligned(p.size(.Body), ui.FACE_REGULAR, .Right)
+        let data = v.style(ui.Style { font, color: .Some(p.label) })
+        for i in 0..rows.len() {
+            if i > 0 { kit.divider(mut v, "line-$i", p) }
+            let row = ui.Box { w: .Fixed(inner), pad: ui.Insets.xy(0.0, EDGE), align: .Center, gap: kit.SPACE_S }
+            v.row("row-$i", row) { mut v =>
+                v.describe_role(.ListItem)
+                v.describe_name("${rows[i].name}: ${rows[i].value}")
+                v.text("label", rows[i].name, label)
+                v.text_box("value", rows[i].value, .Fill, .Hug, data)
+                v.decorative()
+            }
+        }
+    }
+}
+
+test "numbers come with the digits that the Swift app shows" {
+    assert fixed(14049, 1000, 1) == "14.0" && fixed(4820, 1000, 2) == "4.82" && fixed(1204, 1000, 2) == "1.20"
+    assert fixed(7, 1000, 2) == "0.01" && fixed(999999, 1000, 1) == "1000.0"
+}

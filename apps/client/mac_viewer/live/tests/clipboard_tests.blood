@@ -4,12 +4,14 @@ priv fn ack(index: u64) -> str {
     "{\"version\":1,\"message\":{\"ack\":{\"id\":\"ABC\",\"nextIndex\":$index}}}"
 }
 
+priv fn words(text: str) -> client.desktops.Copy { client.desktops.Copy { text: text.clone() } }
+
 test "Clipboard sends one acknowledged chunk at a time even across a UTF-8 boundary" {
     let c = Clipboard.Idle
     let text = "a".repeat(2047)
     text.push("λ")
-    assert c.begin("abc", text, 0) is .Send(start) && start.contains(r#""bytes":2049"#)
-    assert c.begin("other", "busy", 1) is .Notice(_)
+    assert c.begin("abc", words(text), 0) is .Send(start) && start.contains(r#""bytes":2049"#)
+    assert c.begin("other", words("busy"), 1) is .Notice(_)
     assert c.receive(r#"{"version":1,"message":{"ack":{"id":"other","nextIndex":0}}}"#, 2) is .Ignore
     let bytes = std.bytes.of_str(text)
     let first = std.enc.base64_str(bytes[0..2048], .Standard)
@@ -22,14 +24,14 @@ test "Clipboard sends one acknowledged chunk at a time even across a UTF-8 bound
 
 test "Invalid acknowledgments, expiry and host refusal finish a clipboard send" {
     let c = Clipboard.Idle
-    assert c.begin("abc", "x".repeat(65537), 0) is .Notice(_) && c is .Idle
-    assert c.begin("abc", "x".repeat(65536), 0) is .Send(_)
+    assert c.begin("abc", words("x".repeat(65537)), 0) is .Notice(_) && c is .Idle
+    assert c.begin("abc", words("x".repeat(65536)), 0) is .Send(_)
     assert c.receive(ack(1), 2) is .Cancel(_, _) && c is .Idle
-    assert c.begin("abc", "", 4) is .Send(_)
+    assert c.begin("abc", words(""), 4) is .Send(_)
     assert c.receive(ack(0), 5) is .Send(end) && end.contains(r#""end""#)
     assert c.check(10004) is .Ignore
     assert c.check(10005) is .Cancel(_, _) && c is .Idle
-    assert c.begin("abc", "example", 20000) is .Send(_)
+    assert c.begin("abc", words("example"), 20000) is .Send(_)
     let refused = r#"{"version":1,"message":{"result":{"id":"ABC","error":"Busy"}}}"#
     assert c.receive(refused, 20001) is .Notice("Busy") && c is .Idle
 }
@@ -41,7 +43,7 @@ test "Revoking control discards pending clipboard bytes before a late acknowledg
         lease: .Granted(Input { lease: "scratch", heartbeat: 1000 })
     }
     m.receiving = .Listening
-    assert m.clipboard.begin("abc", "example", 0) is .Send(_)
+    assert m.clipboard.begin("abc", words("example"), 0) is .Send(_)
     m.verdict(r#"{"version":1,"message":{"revoked":{"lease":"scratch","reason":"expired"}}}"#, 1)
     assert m.clipboard.receive(ack(0), 2) is .Ignore && m.clipboard is .Idle
     assert m.receiving is .Manual
@@ -59,7 +61,7 @@ test "A local read accepts just one matching plain text transfer, even across a 
     let second = r#"{"version":1,"message":{"chunk":{"id":"abc","index":1,"data":"uw=="}}}"#
     assert c.receive(first, 4) is .Send(_)
     assert c.receive(second, 5) is .Send(_)
-    assert c.receive(done, 6) is .Received(id, text) && id == "abc" && text == "λ"
+    assert c.receive(done, 6) is .Received(id, copy) && id == "abc" && copy.text == "λ"
     assert c.receive(done, 7) is .Ignore && c is .Idle
 }
 
@@ -88,7 +90,7 @@ test "Only the host can negotiate archived content and the receiver validates ev
     assert handshake(r#"{"version":2,"message":{"host":{"richContent":true}}}"#) is .Plain
     let bytes = archive("hi") ?? return assert false
     assert bytes.len() == 40
-    assert unarchive(bytes) == .Some("hi")
+    assert unarchive(bytes) == .Some(.Some("hi"))
     for n in 0..bytes.len() { assert unarchive(bytes[0..n]) is .None }
     bytes.push(0)
     assert unarchive(bytes) is .None
@@ -100,7 +102,7 @@ test "Two clipboard endpoints exchange a 96 KiB archive through acknowledgments 
     let source = Clipboard.Idle
     let sink = Clipboard.Idle
     let text = "λ".repeat(49152)
-    let .Send(header) = source.begin("abc", text, 0, .Archive) else { return assert false }
+    let .Send(header) = source.begin("abc", words(text), 0, .Archive) else { return assert false }
     assert header.contains("\"richContent\":true")
     assert sink.read("abc", 0, .Archive) is .Send(_)
     let packet = header.clone()
@@ -109,7 +111,7 @@ test "Two clipboard endpoints exchange a 96 KiB archive through acknowledgments 
         let .Send(next) = source.receive(envelope(reply), i + 1) else { return assert false }
         packet = next.clone()
     }
-    assert sink.receive(envelope(packet), 10) is .Received(_, got) && got == text
+    assert sink.receive(envelope(packet), 10) is .Received(_, got) && got.text == text && got.archive.len() == 98342
     assert sink is .Idle
 }
 
@@ -136,7 +138,7 @@ test "An opted in viewer accepts bounded host offers but never reads for the hos
     let chunk = "{\"version\":1,\"message\":{\"chunk\":{\"id\":\"$id\",\"index\":0,\"data\":\"aGk=\"}}}"
     assert c.receive(chunk, 4, .Listening) is .Send(_)
     let end = "{\"version\":1,\"message\":{\"end\":{\"id\":\"$id\"}}}"
-    assert c.receive(end, 5, .Listening) is .Received(_, "hi")
+    assert c.receive(end, 5, .Listening) is .Received(_, copy) && copy.text == "hi"
     assert c.receive(end, 6, .Listening) is .Ignore
 }
 
@@ -152,7 +154,46 @@ test "A private marker on any pasteboard item excludes the entire archive" {
         b.push_u32_be(name.len().to_u32())
         b.push_bytes(std.bytes.of_str(name))
         b.push_u32_be(0)
-        if suffix == "Public" { assert unarchive(b.view_of()) == .Some("scratch") }
+        if suffix == "Public" { assert unarchive(b.view_of()) == .Some(.Some("scratch")) }
         else { assert unarchive(b.view_of()) is .None }
     }
+}
+
+priv fn picture() -> Vec<u8> {
+    let name = "public.png"
+    let b = std.bytes.Bytes.new()
+    b.push_u32_be(1)
+    b.push_u32_be(1)
+    b.push_u32_be(name.len().to_u32())
+    b.push_bytes(std.bytes.of_str(name))
+    b.push_u32_be(3)
+    b.push_bytes([1, 2, 3])
+    b.view_of().to_vec()
+}
+
+test "a picture goes over as it is, and a host that only takes text says so when asked and nothing otherwise" {
+    let copy = client.desktops.Copy { archive: picture() }
+    assert unarchive(copy.archive) is .Some(.None)
+    let c = Clipboard.Idle
+    assert c.begin("abc", copy, 0, .Archive) is .Send(start) && start.contains("\"bytes\":${copy.archive.len()}")
+    c = .Idle
+    assert c.begin("abc", copy, 0, .Plain, .Asked) is .Notice(_) && c is .Idle
+    assert c.begin("abc", copy, 0, .Plain, .Shared) is .Ignore && c is .Idle
+}
+
+test "a copy made while another goes over follows it, and only the newest" {
+    let m = Media {
+        handle: 0, heart: .Resting(8000), answered: 0, first_frame: 0
+        connection: .Live { since_ms: 0, control: .Granted, tries: 0 }
+        lease: .Granted(Input { lease: "scratch", heartbeat: 1000 })
+    }
+    let done = r#"{"version":1,"message":{"result":{"id":"abc"}}}"#
+    assert m.clipboard.begin("abc", words(""), 0, .Plain, .Shared) is .Send(_)
+    m.next_copy = .Some(words("old"))
+    m.next_copy = .Some(words("new"))
+    assert m.clipboard.receive(ack(0), 1) is .Send(_)
+    assert m.clipboard.receive(done, 2) is .Ignore && m.clipboard is .Idle
+    assert m.next_copy is .Some(copy) && copy.text == "new"
+    m.control(.ViewOnly, 3)
+    assert m.next_copy is .None
 }

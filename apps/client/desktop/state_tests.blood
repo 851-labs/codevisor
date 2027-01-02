@@ -5,6 +5,13 @@ priv fn send(mut s: State, move msg: Msg) {
     s.on(move msg, mut c)
 }
 
+/// What the view asks for, without the clipboard that it shares by itself.
+priv fn asks(mut s: State) -> Vec<client.desktops.Request> {
+    let all = s.take_requests()
+    all.retain { r => !(r is .ReceiveCopies(_)) }
+    move all
+}
+
 priv fn click(mut s: State, x: f32, y: f32) {
     let e = ui.InputEvent {
         kind: .Down { button: .Left, clicks: 1 }, x, y, mods: ui.Mods {}, rect: ui.Rect.zero(), time_ns: 0
@@ -100,7 +107,7 @@ test "the Mac clipboard only sends on explicit request while control is granted"
     assert s.take_requests().is_empty() && s.clipboard is .None
     send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
     send(mut s, .Send)
-    let jobs = s.take_requests()
+    let jobs = asks(mut s)
     assert jobs.len() == 1 && jobs[0] is .SendClipboard
     send(mut s, .Mode(0))
     let _ = s.take_requests()
@@ -127,18 +134,18 @@ test "Mac system taps wait for a grant and never survive a lost session or run o
     let _ = s.take_requests()
     send(mut s, .Connection(.Live { control: .ViewOnly, since_ms: 0, tries: 0 }))
     send(mut s, .System(.Apps))
-    let asks = s.take_requests()
-    assert asks.len() == 1 && asks[0] is .Control
+    let first = asks(mut s)
+    assert first.len() == 1 && first[0] is .Control
     send(mut s, .Connection(.Live { control: .Requesting, since_ms: 0, tries: 0 }))
     send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
-    let taps = s.take_requests()
+    let taps = asks(mut s)
     assert taps.len() == 1 && taps[0] is .System(.Apps)
     send(mut s, .Connection(.Live { control: .ViewOnly, since_ms: 0, tries: 0 }))
     send(mut s, .System(.MissionControl))
     let _ = s.take_requests()
     send(mut s, .Connection(.Reconnecting { tries: 1, retry_at_ms: 10 }))
     send(mut s, .Connection(.Live { control: .Granted, since_ms: 12, tries: 1 }))
-    assert s.take_requests().is_empty()
+    assert asks(mut s).is_empty()
 }
 
 test "Get Clipboard requests Mac text only with control and has no effect after release" {
@@ -149,7 +156,7 @@ test "Get Clipboard requests Mac text only with control and has no effect after 
     assert s.take_requests().is_empty()
     send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
     send(mut s, .Get)
-    let jobs = s.take_requests()
+    let jobs = asks(mut s)
     assert jobs.len() == 1 && jobs[0] is .ReadClipboard
     send(mut s, .Mode(0))
     let _ = s.take_requests()
@@ -157,25 +164,40 @@ test "Get Clipboard requests Mac text only with control and has no effect after 
     assert s.take_requests().is_empty()
 }
 
-test "Automatic receipt is a local choice scoped to one native grant" {
+test "a Mac shares the clipboard with every grant, from what is on it, until the person turns that off" {
     let s = State.open(client.workspaces.MachineId { text: "studio" }, .Native(""))
     let _ = s.take_requests()
-    send(mut s, .Copies)
-    assert !(s.copies is .Receiving) && s.take_requests().is_empty()
-    send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
-    send(mut s, .Copies)
-    let jobs = s.take_requests()
-    assert s.copies is .Receiving && jobs.len() == 1 && jobs[0] is .ReceiveCopies(true)
-    send(mut s, .CopiesUnavailable)
-    assert !(s.copies is .Receiving)
-    send(mut s, .Copies)
-    send(mut s, .Mode(0))
-    assert !(s.copies is .Receiving)
+    send(mut s, .Connection(.Live { control: .ViewOnly, since_ms: 0, tries: 0 }))
+    assert s.batch().subscription is .Off && s.take_requests().is_empty()
+    for _ in 0..2 {
+        send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
+        let b = s.batch()
+        assert b.subscription is .Watching(0) && b.requests.len() == 1 && b.requests[0] is .ReceiveCopies(true)
+        send(mut s, .Board(.Seen(7)))
+        send(mut s, .Board(.Blur))
+        assert s.batch().subscription is .Watching(7)
+        send(mut s, .Connection(.Reconnecting { tries: 1, retry_at_ms: 10 }))
+        assert s.batch().subscription is .Off
+    }
     send(mut s, .Connection(.Live { control: .Granted, since_ms: 1, tries: 0 }))
-    assert !(s.copies is .Receiving)
+    let _ = s.batch()
     send(mut s, .Copies)
-    send(mut s, .Connection(.Reconnecting { tries: 1, retry_at_ms: 10 }))
-    assert !(s.copies is .Receiving)
+    let off = s.batch()
+    assert off.subscription is .Off && off.requests.len() == 1 && off.requests[0] is .ReceiveCopies(false)
+    assert off.edits.len() == 1 && off.edits[0] is .ShareClipboard(false)
+    send(mut s, .Mode(0))
+    send(mut s, .Connection(.Live { control: .Granted, since_ms: 2, tries: 0 }))
+    assert s.batch().subscription is .Off
+}
+
+test "a host that can't share copies leaves Send and Get" {
+    let s = State.open(client.workspaces.MachineId { text: "studio" }, .Native(""))
+    send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
+    send(mut s, .CopiesUnavailable)
+    let _ = s.take_requests()
+    assert s.batch().subscription is .Off
+    send(mut s, .Send)
+    assert s.take_requests()[0] is .SendClipboard
 }
 
 test "a hidden tab drops queued input and releases held keys and drags before control" {
@@ -197,17 +219,17 @@ test "a hidden tab drops queued input and releases held keys and drags before co
 test "a saved mode asks once at open and never grants itself control or sends clipboard contents" {
     let s = State.open(client.workspaces.MachineId { text: "studio" }, .Native(""))
     let _ = s.take_requests()
-    send(mut s, .Restore(Choices { machine: "studio", view_only: .Some(false), receive_copies: .Some(true) }))
+    send(mut s, .Restore(Choices { machine: "studio", view_only: .Some(false) }))
     send(mut s, .Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
     let control = s.take_requests()
     assert control.len() == 1 && control[0] is .Control
-    assert !s.connection.accepts_input() && !(s.copies is .Receiving)
+    assert !s.connection.accepts_input() && s.copies is .OnGrant
     send(mut s, .Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
     let jobs = s.take_requests()
     assert jobs.len() == 1 && jobs[0] is .ReceiveCopies(true)
     send(mut s, .Connection(.Reconnecting { tries: 1, retry_at_ms: 12 }))
     send(mut s, .Connection(.Live { control: .ViewOnly, tries: 1, since_ms: 12 }))
-    assert s.take_requests().is_empty() && !s.connection.accepts_input() && !(s.copies is .Receiving)
+    assert s.take_requests().is_empty() && !s.connection.accepts_input() && s.copies is .OnGrant
 }
 
 test "a refused control request leaves the previous preference alone" {
@@ -225,15 +247,12 @@ test "a refused control request leaves the previous preference alone" {
     assert edits.len() == 1 && edits[0] is .ViewOnly(false)
 }
 
-test "Linux sharing needs separate consent, skips the baseline and consumes an echo once" {
+test "a Linux desktop gets what is copied after the grant, and a copy doesn't go back to where it came from" {
     let s = State.new()
     let _ = s.take_requests()
-    send(mut s, .Restore(Choices { machine: "local", receive_copies: .Some(true) }))
     send(mut s, .Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
-    assert s.batch().subscription is .Off
-    send(mut s, .Copies)
     let b = s.batch()
-    assert b.subscription is .Baseline && b.requests.is_empty() && b.edits[0] is .ShareText(true)
+    assert b.subscription is .Baseline && b.requests.is_empty()
     send(mut s, .Board(.Seen(10)))
     send(mut s, .Board(.Sending(11, "draft")))
     send(mut s, .RemoteCopy("draft"))
@@ -248,17 +267,14 @@ test "Linux sharing needs separate consent, skips the baseline and consumes an e
     assert s.batch().subscription is .Off
 }
 
-test "Linux sharing waits for a new grant, stops on hide and stays off after reconnect" {
+test "sharing that was turned off stays off, and a hidden desktop waits for its next grant" {
     let s = State.new()
-    send(mut s, .Restore(Choices { machine: "local", share_text: .Some(true) }))
-    send(mut s, .Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
-    assert s.batch().subscription is .Off
-    send(mut s, .Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
-    assert s.batch().subscription is .Baseline
-    assert s.hidden_batch().subscription is .Off
+    send(mut s, .Restore(Choices { machine: "local", share_clipboard: false }))
     send(mut s, .Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
     assert s.batch().subscription is .Off
     send(mut s, .Copies)
-    send(mut s, .Connection(.Reconnecting { tries: 1, retry_at_ms: 12 }))
-    assert s.batch().subscription is .Off
+    assert s.batch().subscription is .Baseline
+    assert s.hidden_batch().subscription is .Off
+    send(mut s, .Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
+    assert s.batch().subscription is .Baseline
 }

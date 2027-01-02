@@ -18,12 +18,18 @@ pub service Desktops {
     Key { code: u16, down: bool, again: bool }
     Text(str)
 }
+/// What was copied. `archive` has every form of it, as Macs hand it to each other, and is empty for plain text.
+@derive(Eq, Show) pub struct Copy { pub text: str = "", pub archive: Vec<u8> = [] }
+/// Whether the person asked for it, or the clipboard is shared. Then nobody hears of each copy.
+@derive(Copy, Eq, Show) pub enum Purpose { Asked, Shared }
 pub enum Request {
+    /// Puts it on the clipboard over there.
+    Share(Copy, Purpose)
     /// With the modifiers that are held: Shift 1, Control 2, Option 4, Command 8, Caps Lock 16, fn 32.
     Mac(MacAction, u8)
     SendClipboard, ReadClipboard, ReceiveCopies(bool), Open(client.workspaces.MachineId), Close, Control, Release
     System(SystemKey)
-    Pointer(u8, u16, u16), Key(u32, bool), Clipboard(str), Resize(u16, u16)
+    Pointer(u8, u16, u16), Key(u32, bool), Resize(u16, u16)
 }
 /// Where the pixels of a picture are.
 pub enum Frame {
@@ -35,7 +41,7 @@ pub enum Event {
     Connection(Connection)
     Picture { frame: Frame, number: u64 }
     Cursor { shape: rfb.Bitmap, x: u16, y: u16 }
-    Clipboard(str), SharedCopy(str), CopiesUnavailable
+    Clipboard(str), Copied(Copy, Purpose), CopiesUnavailable
     Notice(str)
     /// Why the one window that it shows is off the screen of its Mac, or nothing once it is back.
     OffScreen(Option<str>)

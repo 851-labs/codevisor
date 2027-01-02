@@ -101,7 +101,7 @@ priv fn respond(mut q: Vec<client.desktops.Event>, request: client.desktops.Requ
         .Close => q.push(.Connection(.Off))
         .Control => q.push(.Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
         .Release => q.push(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
-        .Clipboard(text) => q.push(.Clipboard(text.clone()))
+        .Share(copy, _) => q.push(.Clipboard(copy.text.clone()))
         .Resize(_, _) => q.push(.Notice("The sample display has a fixed size."))
         .Pointer(_, _, _) | .Key(_, _) | .System(_) | .ReceiveCopies(_) | .ReadClipboard | .SendClipboard
             | .Mac(_, _) => {}
@@ -149,8 +149,8 @@ pub layer MacViewer: client.mac_viewer.MacViewer {
         updates.with { mut q =>
             q.push(displays(display))
             q.push(.Diagnostics(client.mac_viewer.Diagnostics {
-                decoder: "HEVC · Hardware", streams: 4, connect_ms: .Some(284), rtt: .Some(14), relay: .Some(false)
-                kbps: 4820, skipped: 2, recovered: 7, capture_us: 3200, encode_us: 2100, decode_us: 1200
+                decoder: "HEVC · Hardware", streams: 1, connect_ms: .Some(284), rtt_us: .Some(14000)
+                relay: .Some(false), kbps: 4820, skipped: 0, recovered: 0, capture_us: 0, encode_us: 0, decode_us: 1200
             }))
         }
         events.with { mut q =>
@@ -173,13 +173,11 @@ pub layer MacViewer: client.mac_viewer.MacViewer {
                 .Close => q.push(.Connection(.Off))
                 .Control => q.push(.Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
                 .Release => q.push(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
-                .Clipboard(text) => {
-                    let result = if text.len() > 65536 { "Clipboard text must be 64 KiB or smaller." }
-                        else { "Clipboard sent to the host." }
-                    q.push(.Notice(move result))
-                }
+                .Share(_, purpose) => if purpose is .Asked { q.push(.Notice("Clipboard sent to the host.")) }
                 .ReceiveCopies(_) => {}
-                .ReadClipboard => q.push(.Clipboard("Sample clipboard text"))
+                .ReadClipboard => {
+                    q.push(.Copied(client.desktops.Copy { text: "Sample clipboard text" }, .Asked))
+                }
                 .Open(_) | .Resize(_, _) | .Pointer(_, _, _) | .Key(_, _) | .System(_) | .SendClipboard
                     | .Mac(_, _) => {}
             }

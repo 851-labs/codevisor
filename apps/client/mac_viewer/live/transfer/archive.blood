@@ -38,8 +38,8 @@ priv fn count(data: [u8], mut at: u64) -> Option<u64> {
     .Some((r.u32_be() ?? return .None).to_u64())
 }
 
-/// Validate the entire archive before returning even the first text representation.
-fn unarchive(data: [u8]) -> Option<str> {
+/// The text in it, if there is any. Without an answer the archive is broken, or marked as private.
+fn unarchive(data: [u8]) -> Option<Option<str>> {
     if data.len() > ARCHIVE_LIMIT { return .None }
     let at = 0u64
     let items = count(data, mut at) ?? return .None
@@ -64,5 +64,5 @@ fn unarchive(data: [u8]) -> Option<str> {
             at += length
         }
     }
-    if at == data.len() { move text } else { .None }
+    if at == data.len() { .Some(move text) } else { .None }
 }

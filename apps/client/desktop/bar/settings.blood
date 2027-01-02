@@ -1,0 +1,83 @@
+/// What a person sets for the desktop of a machine, in a sheet. Nothing changes before Done.
+namespace client.desktop
+
+pub enum SettingsMsg { Open, Sheet(kit.DialogMsg), Resolution, Sound, Volume(f32), Screenshots }
+
+// Independent: each is a switch of its own in the sheet.
+struct Draft { follows_window: bool, plays_sound: bool, volume: f32, screenshots_here: bool }
+enum Settings { Closed, Editing(kit.DialogState, Draft) }
+
+priv fn State.draft(s: State) -> Draft {
+    let volume = s.controls.volume()
+    Draft {
+        follows_window: s.resolution.follows(), plays_sound: volume > 0
+        volume: if volume > 0 { volume.to_f32() / 100.0 } else { 1.0 }, screenshots_here: s.local_screenshots
+    }
+}
+
+fn State.on_settings(mut s: State, m: SettingsMsg, mut c: ui.Cmds<Msg>) {
+    if m is .Open {
+        let sheet = kit.DialogState.new()
+        sheet.open()
+        s.settings = .Editing(sheet, s.draft())
+        return
+    }
+    let .Editing(sheet, draft) = s.settings else { return }
+    match m {
+        .Open => {}
+        .Resolution => draft.follows_window = !draft.follows_window
+        .Sound => draft.plays_sound = !draft.plays_sound
+        .Volume(level) => draft.volume = ui.clamp01(level)
+        .Screenshots => draft.screenshots_here = !draft.screenshots_here
+        .Sheet(m) => if sheet.on(m, mut c) is .Some(answer) {
+            s.settings = .Closed
+            if answer is .Confirm { s.apply(draft, mut c) }
+            return
+        }
+    }
+    s.settings = .Editing(sheet, draft)
+}
+
+priv fn State.apply(mut s: State, new: Draft, mut c: ui.Cmds<Msg>) {
+    let old = s.draft()
+    if new.follows_window != old.follows_window { s.on(.Dynamic, mut c) }
+    if new.screenshots_here != old.screenshots_here { s.on(.LocalScreenshots, mut c) }
+    let level = if new.plays_sound { std.num.max(1.0, new.volume * 100.0).to_u8() } else { 0u8 }
+    if s.transport is .Native(_) && level != s.controls.volume() { s.controls.set_volume(level) }
+}
+
+pub fn State.draw_settings(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    let (sheet, draft) = match s.settings {
+        .Editing(sheet, draft) => (sheet, draft)
+        .Closed => (kit.DialogState.new(), s.draft())
+    }
+    let look = kit.Dialog { header: .Form, title: "Desktop Settings", confirm_title: "Done", position: .Top, w: 440.0 }
+    v.scope("settings", { (move m: SettingsMsg) -> Msg => .Settings(m) }) { mut v =>
+        kit.dialog(mut v, "sheet", sheet, look, p, { m => .Sheet(m) }) { mut v, w =>
+            let note = v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) })
+            let switch = kit.CheckboxStyle {}
+            v.col("display", ui.Box { w: .Fixed(w), gap: kit.SPACE_XS }) { mut v =>
+                kit.checkbox(mut v, "resolution", "Dynamic Resolution", checked(draft.follows_window), switch, p, .Resolution)
+                let words = "Resizes this machine’s screen to fit your window as you resize it."
+                v.text_box("about", words, .Fill, .Hug, note)
+            }
+            if s.transport is .Native(_) {
+                v.col("sound", ui.Box { w: .Fixed(w), gap: kit.SPACE_XS }) { mut v =>
+                    let name = "Play this machine’s sound"
+                    kit.checkbox(mut v, "plays", name, checked(draft.plays_sound), switch, p, .Sound)
+                    let state = kit.ControlState { is_enabled: draft.plays_sound }
+                    let slider = kit.Slider { w: 220.0, step: 0.05, state }
+                    kit.slider(mut v, "volume", "Volume", draft.volume, slider, p) { x => .Volume(x) }
+                }
+            }
+            if !(ui.key_style() is .Linux) {
+                v.col("keyboard", ui.Box { w: .Fixed(w), gap: kit.SPACE_XS }) { mut v =>
+                    let name = "Take screenshots on this computer"
+                    kit.checkbox(mut v, "screenshots", name, checked(draft.screenshots_here), switch, p, .Screenshots)
+                    v.text_box("about", "Their shortcuts aren’t sent to the other machine.", .Fill, .Hug, note)
+                }
+            }
+        }
+    }
+}
+priv fn checked(is_on: bool) -> kit.CheckState { if is_on { .On } else { .Off } }

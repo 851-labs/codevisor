@@ -14,7 +14,7 @@ pub service MacViewer {
 }
 pub struct Diagnostics {
     pub connect_ms: Option<u64> = .None
-    pub decoder: str, pub streams: u8, pub rtt: Option<u64>, pub relay: Option<bool>
+    pub decoder: str, pub streams: u8, pub rtt_us: Option<u64>, pub relay: Option<bool>
     pub kbps: u64, pub skipped: u64, pub recovered: u64
     pub capture_us: u64, pub encode_us: u64, pub decode_us: u64
 }

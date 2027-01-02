@@ -1,0 +1,92 @@
+/// The controls of a desktop in one line, arranged as in the toolbar of the Swift app. A tab that is alone in the
+/// window has them in the window's own toolbar, and every other desktop in a bar over the picture.
+namespace client.desktop
+
+const BAR: f32 = kit.TOOLBAR_HEIGHT
+priv const GAP: f32 = kit.SPACE_S
+/// Narrower than this the keys of the other Mac go, which its own keyboard shortcuts do too, and then the display.
+priv const WIDTH_WITH_KEYS: f32 = 560.0
+priv const WIDTH_WITH_DISPLAY: f32 = 400.0
+
+priv fn action(icon: client.icons.Icon, label: str) -> kit.ToolbarAction {
+    kit.ToolbarAction { symbol: icon.symbol(), label: label.clone() }
+}
+
+/// `size` is the room that the toolbar has for it. The middle stays in the middle of that while there is room.
+/// A window of its own says whose desktop it is, as every window has its title there.
+pub fn State.toolbar(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, has_title: bool = false) {
+    let .Live { control, .. } = s.connection else { return }
+    let modes = [action(.ViewDesktop, "View only"), action(.ControlDesktop, "Control the remote desktop")]
+    modes[if control is .ViewOnly { 0 } else { 1 }].is_selected = true
+    let is_mac = s.transport is .Native(_)
+    let keys: Vec<kit.ToolbarAction> = []
+    if is_mac && size.w >= WIDTH_WITH_KEYS {
+        keys.push(action(.DesktopApps, "Apps"))
+        keys.push(action(.DesktopWindows, "Mission Control"))
+        keys.push(action(.ShowDesktop, "Desktop"))
+    }
+    let middle = group_width(modes) + if keys.is_empty() { 0.0 } else { GAP + group_width(keys) }
+    let clipboard = [kit.ToolbarAction { opens_menu: true, ..action(.DesktopClipboard, "Clipboard") }]
+    let about = [action(.DesktopDetails, "Connection Details"), action(.DesktopSettings, "Settings")]
+    v.row("bar", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), align: .Center, gap: GAP }) { mut v =>
+        let side = std.num.max(0.0, (size.w - middle) / 2.0)
+        let front = s.front_width(side, size.w, middle)
+        v.row("front", ui.Box { w: .Fixed(front), h: .Fill, align: .Center }) { mut v =>
+            if has_title && front > 60.0 {
+                let font = p.font_with_face(.Title3, ui.FACE_SEMIBOLD)
+                let color = if p.dark || !p.is_active || p.has_increased_contrast { p.label } else { p.ink(0.7) }
+                let text = kit.truncate(mut v, s.name(), font, front - kit.SPACE_M, .Tail)
+                v.text("title", text, v.style(ui.Style { font, color: .Some(color) }))
+                v.describe_heading(1)
+            }
+        }
+        kit.toolbar_group(mut v, "mode", "Input mode", modes, kit.ToolbarGroup { selection_mode: .One }, p) { i =>
+            .Mode(i)
+        }
+        if control is .Requesting { kit.spinner(mut v, "grant", "Requesting control", 16.0, p) }
+        if !keys.is_empty() {
+            kit.toolbar_group(mut v, "keys", "Keys of the remote Mac", keys, kit.ToolbarGroup {}, p) { i =>
+                .System(if i == 0 { .Apps } else if i == 1 { .MissionControl } else { .Desktop })
+            }
+        }
+        v.spacer("room", .Fill, .Fixed(1.0))
+        if is_mac && size.w >= WIDTH_WITH_DISPLAY {
+            v.scope("mac", { (move m: client.mac_viewer.controls.Msg) -> Msg => .Mac(move m) }) { mut v =>
+                s.controls.draw(p, mut v)
+            }
+        }
+        kit.toolbar_group(mut v, "clipboard", "Clipboard", clipboard, kit.ToolbarGroup {}, p) { _ => .ClipboardMenu }
+        let anchor = kit.anchor(v, "about")
+        kit.toolbar_group(mut v, "about", "About this desktop", about, kit.ToolbarGroup {}, p) { i =>
+            if i == 0 { .Details(.Toggle(anchor)) } else { .Settings(.Open) }
+        }
+    }
+}
+
+priv fn group_width(actions: [kit.ToolbarAction]) -> f32 {
+    kit.toolbar_group_width([a.symbol.clone() for a in actions])
+}
+
+/// The space before the middle. It gives way when what comes after the middle needs more room.
+priv fn State.front_width(s: State, side: f32, width: f32, middle: f32) -> f32 {
+    let display: f32 = if s.transport is .Native(_) && width >= WIDTH_WITH_DISPLAY { s.controls.width() } else { 0.0 }
+    let after = display + 150.0 + GAP * 4.0
+    std.num.max(0.0, std.num.min(side, width - middle - after))
+}
+
+/// What the clipboard button opens.
+fn State.clipboard_menu(s: State) -> ui.Menu<Msg> {
+    let menu = ui.Menu.new<Msg>()
+    let can = s.connection.accepts_input()
+    let is_mac = s.transport is .Native(_)
+    menu.item("Use Shared Clipboard", .Copies)
+    menu.checked(!(s.copies is .Off))
+    menu.line()
+    // A Mac has everything already while the clipboard is shared.
+    let by_hand = can && !(is_mac && s.copies is .Sharing(_, _))
+    menu.item("Send Clipboard", .Send)
+    menu.enabled(by_hand)
+    menu.item("Get Clipboard", .Get)
+    menu.enabled(if is_mac { by_hand } else { s.clipboard is .Some(_) })
+    move menu
+}

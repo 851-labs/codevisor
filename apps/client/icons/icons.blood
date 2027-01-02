@@ -19,6 +19,9 @@ pub fn app_symbol() -> kit.Symbol { .Custom { name: MARK, width: ICON_SIDE } }
     Desktop, ComputerUse
     /// What can be done with a live view.
     AppWindow, OpenDesktop, MoveTo, CornerTopLeft, CornerTopRight, CornerBottomLeft, CornerBottomRight, UsualSize
+    /// The controls of a desktop that somebody looks at.
+    ViewDesktop, ControlDesktop, DesktopApps, DesktopWindows, ShowDesktop, DesktopClipboard, DesktopDetails
+    DesktopSettings, DesktopFailed
     /// What the system allows the app.
     DiskAccess, ScreenRecording, Accessibility, Alerts
     Simulator, SimulatorHome, SimulatorKeyboard, Screenshot, RotateLeft, RotateRight, DeviceSettings, DeviceActions
@@ -102,6 +105,9 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .AppWindow => .Window, .OpenDesktop => .Fullscreen, .MoveTo => .Move, .UsualSize => .FullscreenExit
         .CornerTopLeft => .CornerTopLeft, .CornerTopRight => .CornerTopRight
         .CornerBottomLeft => .CornerBottomLeft, .CornerBottomRight => .CornerBottomRight
+        .ViewDesktop => .Preview, .ControlDesktop => .Click, .DesktopApps => .Apps, .DesktopWindows => .Grouping
+        .ShowDesktop => .ShowDesktop, .DesktopClipboard => .Paste, .DesktopDetails => .Info
+        .DesktopSettings => .Settings, .DesktopFailed => .DesktopAlert
         .ComputerUse => .ComputerUse, .Accessibility => .Accessibility, .ScreenRecording => .RecordScreen
         .Simulator => .Phone, .SimulatorHome => .Apps, .SimulatorKeyboard => .Keyboard, .Screenshot => .Screenshot
         .TabletSimulator => .Tablet, .WatchSimulator => .Watch, .TvSimulator => .Tv, .NoSimulator => .PhoneOff

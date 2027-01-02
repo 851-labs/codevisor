@@ -113,8 +113,8 @@ priv fn Viewer.follow(
                     }
                     .Key(symbol, down) => if v.connection.accepts_input() { v.input(rfb.key(symbol, down))? }
                     .Pointer(buttons, x, y) => if v.connection.accepts_input() { v.input(rfb.pointer(buttons, x, y))? }
-                    .Clipboard(text) => if v.connection.accepts_input() {
-                        if rfb.clipboard(text) is .Some(bytes) { v.input(bytes)? }
+                    .Share(copy, _) => if v.connection.accepts_input() {
+                        if rfb.clipboard(copy.text) is .Some(bytes) { v.input(bytes)? }
                         else { line.post(.Notice("The clipboard exceeds 64 KiB.")) }
                     }
                     .Resize(w, h) => if v.connection.accepts_input() {

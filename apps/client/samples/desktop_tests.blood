@@ -1,13 +1,12 @@
 namespace client.samples
 
-test "native clipboard sample uses the UTF-8 byte limit and never offers the sent text back" {
+test "a Mac says that the clipboard has gone over only when somebody asked for it" {
     provide { MacViewer } {
-        client.mac_viewer.MacViewer.send(.Clipboard("λ".repeat(32768)))
-        client.mac_viewer.MacViewer.send(.Clipboard("λ".repeat(32769)))
+        let copy = client.desktops.Copy { text: "λ" }
+        client.mac_viewer.MacViewer.send(.Share(copy.clone(), .Shared))
+        client.mac_viewer.MacViewer.send(.Share(move copy, .Asked))
         let events = client.mac_viewer.MacViewer.take_events()
-        assert events.len() == 2
-        assert events[0] is .Notice("Clipboard sent to the host.")
-        assert events[1] is .Notice("Clipboard text must be 64 KiB or smaller.")
+        assert events.len() == 1 && events[0] is .Notice("Clipboard sent to the host.")
     }
 }
 
@@ -17,13 +16,13 @@ test "window clipboard and control events stay with the viewer that requested th
             client.desktops.Desktops.send_window(id, .Open(client.workspaces.MachineId { text: "$id" }))
         }
         client.desktops.Desktops.send_window(2, .Control)
-        client.desktops.Desktops.send_window(1, .Clipboard("first"))
+        client.desktops.Desktops.send_window(1, .Share(client.desktops.Copy { text: "first" }, .Asked))
         let second = client.desktops.Desktops.window_events(2)
         assert second.len() == 3 && second[2] is .Connection(.Live { control: .Granted, .. })
         assert client.desktops.Desktops.take_events().is_empty()
         client.desktops.Desktops.keep_windows([2])
         assert client.desktops.Desktops.window_events(1).is_empty()
-        client.desktops.Desktops.send_window(2, .Clipboard("second"))
+        client.desktops.Desktops.send_window(2, .Share(client.desktops.Copy { text: "second" }, .Asked))
         let events = client.desktops.Desktops.window_events(2)
         assert events.len() == 1 && events[0] is .Clipboard("second")
         client.desktops.Desktops.keep_windows([])
