@@ -28,10 +28,12 @@ final class Dictations: Sendable {
 
   func isAvailable() -> Answer {
     guard #available(macOS 26, *) else { return .no }
-    _ = language()
-    return desk.withLock { desk in
-      guard case .known(let language) = desk.language else { return .notKnownYet }
-      return language == nil ? .no : .yes
+    switch desk.withLock({ $0.language }) {
+    case .known(let language): return language == nil ? .no : .yes
+    case .looking: return .notKnownYet
+    case .unknown:
+      _ = language()
+      return .notKnownYet
     }
   }
 
