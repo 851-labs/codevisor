@@ -1,5 +1,8 @@
 // What becomes of photos once they are chosen, with made-up ones. No picker opens, and nobody's library is asked.
-#define ARRIVAL_SECONDS 2
+#define ARRIVAL_SECONDS arrival_seconds
+#include <stdint.h>
+// A busy Mac can take seconds to convert a photo. Only for one that never comes the test has to wait as long as this.
+static int64_t arrival_seconds = 60;
 // Clang asks this only of files that others include.
 #pragma clang diagnostic ignored "-Wnullability-completeness"
 #include "shell_mac.m"
@@ -47,7 +50,7 @@ static NSArray<NSString *> *copies(NSArray<NSItemProvider *> *photos, NSString *
     __block NSArray<NSString *> *got = nil;
     __block int times = 0;
     copy_photos(photos, folder, ^(NSArray<NSString *> *paths) { got = paths.copy; times++; });
-    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:10];
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:arrival_seconds + 10];
     while (!got && until.timeIntervalSinceNow > 0) [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
     CHECK(got && times == 1);
     return got;
@@ -85,10 +88,12 @@ int main(void) {
         CHECK(about.filePosixPermissions == 0700, "others can open the folder");
 
         // One that never comes doesn't keep the others.
+        arrival_seconds = 2;
         paths = copies(@[ photo(@"cloud", @[ UTTypeJPEG ], @[ jpeg ], true), photo(@"here", @[ UTTypeJPEG ], @[ jpeg ], false) ], folder);
         CHECK(paths.count == 2 && seen(paths[0]).state == UI_PARCEL_UNREADABLE && seen(paths[1]).state == UI_PARCEL_READY);
         CHECK(copies(@[], folder).count == 0);
         [NSFileManager.defaultManager removeItemAtPath:folder error:NULL];
+        arrival_seconds = 60;
 
         // The app hears of them as of the files of a panel, and of a cancel too.
         start();
