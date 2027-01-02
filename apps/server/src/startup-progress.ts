@@ -48,6 +48,8 @@ export interface ServerStartupProgress {
   readonly error?: string
 }
 
+const WORK_REPORT_INTERVAL_MS = 100
+
 export const makeStartupReporter = (
   args: Record<string, string>,
   log: (line: string) => void = console.error
@@ -58,6 +60,7 @@ export const makeStartupReporter = (
   const startedAt = new Date(Date.now() - process.uptime() * 1_000).toISOString()
   let stage: keyof typeof milestones = "loadingRuntime"
   let lastLog: string | undefined
+  let lastWork: { readonly id: string; readonly at: number } | undefined
   const report = (state: ServerStartupProgress["state"], work?: StartupWork, error?: string) => {
     const progress: ServerStartupProgress = {
       version: 1,
@@ -95,6 +98,11 @@ export const makeStartupReporter = (
       report(next === "ready" ? "ready" : "starting")
     },
     work(work: StartupWork) {
+      const at = performance.now()
+      const isLast = work.completed === work.total
+      if (!isLast && lastWork?.id === work.id && at - lastWork.at < WORK_REPORT_INTERVAL_MS) return
+
+      lastWork = { id: work.id, at }
       report("starting", work)
     },
     fail(cause: unknown) {

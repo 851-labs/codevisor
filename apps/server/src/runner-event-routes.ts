@@ -9,18 +9,24 @@ import { captureLeftoverTexts } from "./routes/assistant-artifacts.js"
 import { saveSessionEvent } from "./routes/session-events.js"
 import { findSession } from "./routes/session-workspace.js"
 import { run, type CodevisorServerServices, type EventFanout } from "./server-context.js"
+import type { StartupWork } from "./startup-progress.js"
 
 export const deliverRunnerEvents = async (
   services: CodevisorServerServices,
   fanout: EventFanout,
-  serverId: string
+  serverId: string,
+  onWork: (work: StartupWork) => void = () => undefined
 ): Promise<void> => {
   const events = services.runnerEvents
   if (events === undefined) return
 
+  let noteSaved = countSavedEvents(onWork)
+
   events.deliverTo({
-    sinkFor: (sessionId) => (event, saveReceipt) =>
-      saveSessionEvent({ services, fanout, serverId, sessionId }, event, saveReceipt),
+    sinkFor: (sessionId) => async (event, saveReceipt) => {
+      await saveSessionEvent({ services, fanout, serverId, sessionId }, event, saveReceipt)
+      noteSaved()
+    },
     exists: async (sessionId) => (await findSession(services.db, sessionId)) !== undefined,
     onSkipped: noteSkippedEvent,
     onLate: noteLateEvents,
@@ -31,10 +37,20 @@ export const deliverRunnerEvents = async (
     }
   })
   await Promise.race([events.delivered(), sleep(BACKLOG_WAIT_MS, undefined, { ref: false })])
+  noteSaved = () => undefined
   await captureLeftoverTexts(services, fanout, serverId)
 }
 
-const BACKLOG_WAIT_MS = 30_000
+// The Mac app restarts a server that reports nothing for 30 seconds.
+const BACKLOG_WAIT_MS = 20_000
+
+const countSavedEvents = (onWork: (work: StartupWork) => void): (() => void) => {
+  let completed = 0
+  return () => {
+    completed += 1
+    onWork({ id: "runner-events", name: "Saving agent events", completed, total: 0 })
+  }
+}
 
 const noteSkippedEvent = ({ route, waitedBefore }: SkippedEvent): void => {
   console.error(`[runner] Skipped an event of chat ${route}, which no longer exists`)

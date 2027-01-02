@@ -412,8 +412,8 @@ export const startCodevisorServer = (
             const port = isAddressInfo(address) ? address.port : config.port
             services.mcp?.setBaseUrl(`http://${config.host}:${port}`)
             try {
-              await deliverRunnerEvents(services, fanout, config.id)
-              await reconcileOrphanedSessionTurns(services, fanout, config.id)
+              await deliverRunnerEvents(services, fanout, config.id, config.onStartupWork)
+              await reconcileOrphanedSessionTurns(services, fanout, config.id, config.onStartupWork)
             } catch (cause) {
               server.close()
               reject(

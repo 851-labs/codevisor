@@ -457,6 +457,7 @@ export const runServe = (
             void lease.release().finally(() => processShutdown.exit(0))
           }, 250)
         },
+        onStartupWork: startup.work,
         sessionActivity,
         ...sharing,
         simulators: simulatorsProvider(dataDir),

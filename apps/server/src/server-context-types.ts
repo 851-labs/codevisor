@@ -40,6 +40,7 @@ import type { OAuthReturns } from "./routes/oauth-returns.js"
 import type { SignInHandoffs } from "./routes/sign-in-handoffs.js"
 import type { DesktopClipboard } from "./routes/vnc-clipboard-bridge.js"
 import type { Simulators } from "./simulators.js"
+import type { StartupWork } from "./startup-progress.js"
 import type { StorageMover } from "./storage/storage-mover.js"
 import type { UpdateResumer } from "./update-resume.js"
 import type { UpdateRun } from "./update-run.js"
@@ -79,6 +80,7 @@ export interface CodevisorServerConfig {
   readonly worktreeNameStyle: "production" | "development"
   readonly auth: CodevisorServerAuthConfig
   readonly onShutdownRequested?: (() => void) | undefined
+  readonly onStartupWork?: ((work: StartupWork) => void) | undefined
   readonly updater?: CodevisorServerUpdater | undefined
   readonly restartSnapshotPath?: string | undefined
   readonly pausedTurnsPath?: string | undefined
