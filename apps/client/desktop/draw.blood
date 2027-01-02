@@ -7,6 +7,7 @@ namespace client.desktop
 pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let (left, right) = v.look().caption_insets()
     s.draw_content(size, .Own { left, right }, p, mut v)
+    s.draw_tips(p, mut v)
 }
 
 fn State.draw_content(s: State, size: ui.Size, controls: Controls, p: kit.Palette, mut v: ui.View<Msg>) {
@@ -64,11 +65,11 @@ fn State.draw_content(s: State, size: ui.Size, controls: Controls, p: kit.Palett
             kit.toast_layer_in(mut v, "notices", s.toasts, room, p) { m => .Toast(m) }
         }
     }
-    s.draw_tips(p, mut v)
 }
 
-/// What opens from the controls. It is over everything else of the window.
+/// What opens from the controls. It is over everything else of the window, so a tab must not draw it in its pane.
 pub fn State.draw_tips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    if !(s.connection is .Live { .. }) { return }
     s.draw_details(p, mut v)
     s.draw_settings(p, mut v)
 }
