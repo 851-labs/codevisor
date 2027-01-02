@@ -46,6 +46,7 @@ priv fn sample() -> Record { Record { kind: 3, steps: [1, 2, 3], frames: [2, 1],
             assert !lines[2].contains("production")
             assert lines[2].contains("\"environment\":\"development\"")
             assert lines[2].contains("\"infer_ip\":\"never\"")
+            assert lines[2].contains(r#""user":{"geo":{"region":"not recorded"}}"#)
         }
     }
 }

@@ -31,6 +31,7 @@ const SHAPE = {
     gpu: { name: /^(Unknown|AMD|Intel|NVIDIA|Software|Apple)$/ }
   },
   sdk: { name: /^codevisor\.client$/, version: /^1$/, settings: { infer_ip: /^never$/ } },
+  user: { geo: { region: /^not recorded$/ } },
   breadcrumbs: [{ category: /^ui$/, message: /^[a-z]+( [a-z.]+)?$/ }],
   exception: { values: [{ type: /^[A-Za-z]+$/, stacktrace: { frames: [{ function: FUNCTION, instruction_addr: /^0x[0-9a-f]{1,8}$/, in_app: /^true$/ }] } }] }
 }
