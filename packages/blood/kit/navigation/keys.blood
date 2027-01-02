@@ -21,7 +21,7 @@ pub enum Msg {
     Drop
     CancelDrag { keys: bool }
     /// The row is back in its place.
-    ReturnEnded
+    CardGone
     Edit(str)
     EditSeen
     EditDone(bool)
@@ -94,7 +94,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<E
             s.is_drag_cancelled = keys
             s.cancel_drag(now)
         }
-        .ReturnEnded => s.drag = .None
+        .CardGone => if !s.is_dragging() { s.drag = .None }
         .Edit(text) => if s.rename is .Some(r) {
             s.rename = .Some(Rename { id: r.id.clone(), text: move text, had_focus: r.had_focus })
         }

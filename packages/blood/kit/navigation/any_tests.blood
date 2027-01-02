@@ -13,7 +13,7 @@ priv fn rows_in_groups(mut t: std.Tape) -> Vec<Item> {
         let title = if t.pick(4) == 0 { "Another $id" } else { "Row $id" }
         match t.pick(5) {
             0 => {
-                let drops: DropPolicy = match t.pick(3) { 0 => .None, 1 => .Into, _ => .Reorder }
+                let drops: DropPolicy = match t.pick(3) { 0 => .None, 1 => .Rest, _ => .Reorder }
                 let role: Role = if t.bool() { .Group } else { .Heading }
                 let expanded: Option<bool> = .Some(t.bool())
                 out.push(Item {

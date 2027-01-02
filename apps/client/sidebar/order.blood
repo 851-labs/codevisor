@@ -63,6 +63,38 @@ test "a section accepts a gap between rows as well as a drop on its title" {
     }] }
     s.show(known, .NewChat, 0)
     assert s.list.item("section:notes") is .Some(row) && row.drop_policy is .Reorder
+    assert s.list.item("Workspaces") is .Some(all) && all.drop_policy is .Rest
+}
+
+test "a workspace dropped on a section belongs there, until it is dropped on the title of the list" {
+    let s = State.new()
+    s.groups.sync = .Ready
+    s.groups.names.push(("0", "notes", "Notes"))
+    let known = client.workspaces.Snapshot { workspaces: [client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "w" }, title: "Work", machine: client.workspaces.MachineId { text: "m" }
+    }] }
+    s.file("workspace:w", .Some("section:notes"), known)
+    assert s.groups.sync is .Preparing(.Move(id, to)) && id == "w" && to == "notes"
+    s.groups.sync = .Ready
+    s.arrange(.Pin("w"))
+    s.file("workspace:w", .None, known)
+    assert !s.is_pinned(known.workspaces[0].id)
+}
+
+test "the rows of a machine only move among themselves and into sections" {
+    let known = client.workspaces.Snapshot { machines: [client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: "m" }, name: "Desktop", kind: .Server, reach: .Online(.Relay)
+    }], workspaces: [client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "w" }, title: "Work", machine: client.workspaces.MachineId { text: "m" }
+    }] }
+    let s = State.new()
+    s.choice = .Machine
+    s.show(known, .NewChat, 0)
+    assert s.list.item("machine:m") is .Some(row) && row.drop_policy is .None && row.can_move
+    s.choice = .Project
+    known.workspaces[0].project = "Notes"
+    s.show(known, .NewChat, 0)
+    assert s.list.items().all({ row => !(row.role is .Group) || row.drop_policy is .None })
 }
 
 priv fn Grouping.order_key(mode: Grouping) -> str {

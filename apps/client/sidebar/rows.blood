@@ -78,6 +78,7 @@ fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection)
             if !children.contains(key) {
                 let row = kit.navigation.Item.new(key, w.project, client.icons.Icon.Project.symbol())
                 row.role = .Group
+                row.drop_policy = .None
                 row.is_expanded = .Some(!s.folded.contains(group))
                 headings.push(move row)
             }
@@ -126,6 +127,7 @@ fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection)
         let title = all.id()
         let heading = kit.navigation.Item.heading(title, title)
         heading.is_expanded = .Some(!s.folded.contains(all))
+        heading.drop_policy = .Rest
         out.push(move heading)
         if !s.folded.contains(all) {
             s.add_setup(mut out)
@@ -178,6 +180,7 @@ priv fn machine_row(m: client.workspaces.Machine, is_folded: bool) -> kit.naviga
         Group.Machine(m.id.clone()).id(), m.name, client.icons.for_machine(m.kind).symbol()
     )
     row.role = .Group
+    row.drop_policy = .None
     row.is_expanded = .Some(!is_folded)
     if m.reach is .Online(_) { add_chat(mut row) }
     if m.reach is .Offline { reason, .. } {

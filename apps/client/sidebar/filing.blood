@@ -60,7 +60,11 @@ pub fn State.hear(mut s: State, update: client.workspaces.MachineUpdate, known: 
 }
 pub fn State.draw_dragged(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     v.scope("drag", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
-        s.list.draw_dragged(p.on_pane(), mut v)
+        s.list.draw_dragged(p.on_pane(), mut v) { mut v, row, h, _ =>
+            if s.is_busy(row.id) {
+                client.icons.working_dots(mut v, s.list.symbol_center(row), h, s.spinner.frame(), p.on_pane())
+            }
+        }
     }
 }
 fn State.drop(
@@ -80,21 +84,19 @@ fn State.drop(
         return
     }
     let .Some(.Workspace(key)) = Selection.of_row(id) else { return }
-    if s.family.quiet.contains(key) || before == .Some(id.clone()) { return }
-    if s.list.item(id) is .Some(old) && old.parent == parent {
-        s.place(key, parent, before, known)
-        return
-    }
-    if parent is .Some(row) && group_for(row, known, s.groups) is .Some(.Section(section)) {
-        s.arrange(.Move(key.text.clone(), section.clone()))
-        s.place(key, parent, before, known)
-    } else if s.groups.parent(key.text).is_some() && known.workspace(key) is .Some(w) {
-        if parent.is_none() || parent == .Some(Group.Machine(w.machine.clone()).id())
-            || parent == .Some(Group.project(w).id()) {
-            s.arrange(.Move(key.text.clone(), ""))
-            s.place(key, parent, before, known)
-        }
-    }
+    if s.family.quiet.contains(key) { return }
+    if !(s.list.item(id) is .Some(old) && old.parent == parent) { s.file(id, parent, known) }
+    s.place(key, parent, before, known)
+}
+/// Puts the workspace of a row into the section of the heading `group`, or into none.
+fn State.file(mut s: State, id: str, group: Option<str>, known: client.workspaces.Snapshot) {
+    let .Some(.Workspace(key)) = Selection.of_row(id) else { return }
+    if !s.groups.editable() || s.family.quiet.contains(key) { return }
+    let section = if group is .Some(row) && group_for(row, known, s.groups) is .Some(.Section(one)) { one.clone() }
+        else { "" }
+    // Who leaves the pins may still be in a section.
+    if section.is_empty() && s.is_pinned(key) { s.arrange(.Move(key.text.clone(), "")) }
+    if !section.is_empty() || s.groups.parent(key.text).is_some() { s.arrange(.Move(key.text.clone(), section)) }
 }
 
 priv const PINS: str = "sidebar.pinnedWorkspaces"

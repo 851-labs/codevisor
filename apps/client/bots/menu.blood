@@ -69,25 +69,29 @@ fn State.position(s: State, key: str) -> str {
     let x = s.homes.lookup(key) ?? return "z"
     s.placement.position(x)
 }
+priv fn section_of(row: Option<str>) -> Option<str> {
+    if row is .Some(id) && id.starts_with("section:") { .Some(id[8..].clone()) } else { .None }
+}
+/// Puts a bot into the section of the heading `group`, or into none, and says whether that was possible.
+fn State.file(mut s: State, key: str, group: Option<str>) -> bool {
+    let .Some(b) = s.find(key) else { return false }
+    let id = b.id.clone()
+    if !(s.groups.sync is .Ready) { return false }
+    s.groups.on(.Move(id, section_of(group) ?? ""))
+    true
+}
 priv fn State.siblings(s: State, group: Option<str>) -> Vec<str> {
     [x.id.clone() for x in s.list.items() if x.parent == group && s.homes.contains(x.id)]
 }
 fn State.drop(mut s: State, key: str, parent: Option<str>, before: Option<str>) {
+    if section_of(.Some(key.clone())) is .Some(id) {
+        s.groups.on(.Before(id, section_of(before)))
+        return
+    }
     if s.placement is .Pending(_) | .Writing(_, _) { return }
     let home = s.homes.lookup(key) ?? return
-    let group = parent.clone() ?? ""
-    if group == "archive" || before == .Some(key.clone()) { return }
     let old = s.list.item(key) ?? return
-    if old.parent != parent {
-        let b = s.find(key) ?? return
-        let id = b.id.clone()
-        if !(s.groups.sync is .Ready) { return }
-        if group.starts_with("section:") {
-            s.groups.on(.Move(id, group[8..].clone()))
-        } else if group.is_empty() || group == "machine:${home.machine.text}" {
-            s.groups.on(.Move(id, ""))
-        } else { return }
-    }
+    if old.parent != parent && !s.file(key, parent) { return }
     let siblings = s.siblings(parent)
     let left = ""
     let right = ""

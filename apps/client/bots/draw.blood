@@ -3,16 +3,7 @@ namespace client.bots
 pub fn State.sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     v.scope("rows", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
         s.list.draw_with(p.on_pane(), mut v, w, h, .None) { mut v, item, height, motion =>
-            if s.find(item.id) is .Some(b) {
-                let at = ui.Rect.new(20.0, height / 2.0 - 29.0, 48.0, 48.0)
-                kit.decoration(mut v, "portrait", at, ui.Style { blocks_input: false }) { mut v =>
-                    let open = s.selected is .Some(id) && id == item.id
-                    let pose: client.mascot.Activity = if item.preview is .Some(.Typing) {
-                        if motion && !s.sheet_open() { .Working } else { .StillWorking }
-                    } else if !open && s.asleep.contains(item.id) { .Asleep } else { .Idle }
-                    client.mascot.draw(mut v, b.mascot, at.w, pose, .Figure)
-                }
-            }
+            s.draw_face(item, height, motion && !s.sheet_open(), mut v)
         }
         v.main_stop()
     }
@@ -20,6 +11,26 @@ pub fn State.sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Ms
         let at = ui.Rect.new(10.0, kit.TOOLBAR_HEIGHT + kit.SPACE_S, w - 20.0, 30.0)
         kit.navigation.banner(mut v, "worktree", name, client.icons.Icon.DevelopmentWorktree.solid(), at, p)
         v.describe_name("Development worktree: $name")
+    }
+}
+/// Who the row is about, before its words.
+priv fn State.draw_face(
+    s: State, item: kit.navigation.Item, height: f32, motion: bool, mut v: ui.View<kit.navigation.Msg>
+) {
+    let .Some(b) = s.find(item.id) else { return }
+    let at = ui.Rect.new(20.0, height / 2.0 - 29.0, 48.0, 48.0)
+    kit.decoration(mut v, "portrait", at, ui.Style { blocks_input: false }) { mut v =>
+        let open = s.selected is .Some(id) && id == item.id
+        let pose: client.mascot.Activity = if item.preview is .Some(.Typing) {
+            if motion { .Working } else { .StillWorking }
+        } else if !open && s.asleep.contains(item.id) { .Asleep } else { .Idle }
+        client.mascot.draw(mut v, b.mascot, at.w, pose, .Figure)
+    }
+}
+/// The bot or the section under the pointer, over everything in the window.
+pub fn State.draw_dragged(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.scope("drag", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
+        s.list.draw_dragged(p.on_pane(), mut v) { mut v, item, height, _ => s.draw_face(item, height, false, mut v) }
     }
 }
 pub fn State.page(
