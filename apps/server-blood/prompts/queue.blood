@@ -9,11 +9,18 @@ pub fn steer_lane(chat: str) -> str { "steer:${std.text.lower(chat)}" }
 
 pub fn queue_of(app: server.app.App, chat: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => server.chats.queued_prompts(mut store.db, chat)? })? }
 
-pub fn shown_queue(app: server.app.App, chat: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } { server.values.list(app.with_store({ mut store => server.chats.visible_prompts(mut store.db, chat)? })?) }
+pub fn shown_queue(app: server.app.App, chat: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store =>
+        server.workspaces.require_session(mut store.db, chat)?
+        server.values.list(server.chats.visible_prompts(mut store.db, chat)?)
+    })?
+}
 
 pub fn publish_queue(app: server.app.App, chat: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
-    app.with_store({ mut store => server.delivery.write_queue(mut store, chat)? })?
-    shown_queue(app, chat)?
+    app.with_store({ mut store =>
+        server.delivery.write_queue(mut store, chat)?
+        server.values.list(server.chats.visible_prompts(mut store.db, chat)?)
+    })?
 }
 
 pub fn queue_from_system(app: server.app.App, chat: str, text: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
