@@ -10,6 +10,8 @@ const KNOWN_STATES: str = "packages/blood/tools/style/hidden/known.txt"
 /// Where nothing waits any more. There the rule `hidden` counts a suspicion too, and whoever knows better says why in a
 /// comment.
 const CLEAN: [str; 4] = [CLIENT, SHARED, SERVERS[0], SERVERS[1]]
+/// But not here yet. Take out a folder once `./b style --lives` has no line for it.
+const OPEN: [str; 0] = []
 /// What of packages/blood follows others.
 @derive(std.Json) struct Upstream { packages: Vec<str> }
 
