@@ -34,14 +34,17 @@ What people see every day comes first.
 - [ ] (S) The suggestions of a field in a page (`<datalist>`). Chromium doesn't give them to us without a window.
 - [ ] (S) Upload a whole folder to a page. The page gets its files without the folder's names, and a folder with a single file gives it nothing. Chromium asks in a window of its own first, and ends when it can't open one.
 - [x] The middle button in web pages: it pastes what was selected last in any program, and what somebody selects in a page can be pasted elsewhere the same way, but never a password. On a link it opens a tab.
-- [ ] (S) Printing and touch in web pages.
+- [x] (M) Use the whole app with a finger on a touchscreen, on Wayland. A tap is a click, a second one close to it a double click. Moving scrolls and glides on, and two fingers zoom. Resting and letting go opens the menu, and resting and then moving drags or selects. The window moves by its toolbar and grows at its edges. Web pages get the fingers themselves. Hold a word there to copy it, a link for its menu, or a field to paste. Before, no finger did anything, in the app or in a page.
+- [x] (S) Use the window on a tablet without a keyboard. It looked inactive there, and its rows took no click.
+- [ ] (S) The same touch on X11. There a finger is a mouse, so it selects where it should scroll.
+- [ ] (S) Handles at both ends of a selection in a web page, to make it longer with a finger.
+- [ ] (S) Printing in web pages.
 - [ ] (M) A real screen with 120 Hz, and one with 240. A frame takes about 2 ms with an NVIDIA card and 20 to 35 without one, but nobody has seen it on such a screen.
 - [x] Messages in Hebrew and Arabic, on every system: bold words, code, links, lists and wrapped lines are in the order in which people read them, in the transcript, the message field and the sidebar, with selection and caret.
 - [ ] (S) Scroll with a real touchpad on X11. It is smooth and glides there, and a finger should move the page as far as on Wayland, but no machine here has one.
 - [ ] (M) Present on Wayland with NVIDIA's driver. The trial machine's driver couldn't, so there the client used software. X11 works with it.
 - [ ] (S) Compare text and glass with the Mac at 200 %. So far that was done at 100 % only. The size of emoji above 13 pt is an assumption.
 - [ ] (S) Measure the start and the memory again once glass is compiled ahead. Before: 315 ms to the window and 392 to the first picture with a GPU, 359 and 385 without, and 74 and 131 MB of its own.
-- [ ] (S) A window without any keyboard attached looks inactive, because only the keyboard's focus tells the client that it is active.
 - [ ] (S) Save a speed baseline for a Linux machine, so that `./b speed` can tell when something gets slower.
 - [ ] (M) Packages from our own feed for apt and dnf, or from the distributions. Until then a person downloads the first one.
 - [ ] (S) Remove the newer versions in `~/.codevisor/versions` when the package goes. A package can't touch home folders, so they stay and take about 800 MB each.

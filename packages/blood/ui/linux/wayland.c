@@ -45,19 +45,39 @@ static const struct wp_fractional_scale_v1_listener fraction_listener = { .prefe
 static void shell_ping(void *data, struct xdg_wm_base *shell, uint32_t serial) { (void)data; xdg_wm_base_pong(shell, serial); }
 static const struct xdg_wm_base_listener shell_listener = { .ping = shell_ping };
 
+static void gets_keys(Window *w) {
+    wl.keyed = w;
+    window_focus(w, WINDOW_FOCUSED);
+}
+static void loses_keys(Window *w) {
+    keys_drop();
+    wl.marks = (Marks){ 0 };
+    if (wl.keyed == w) wl.keyed = NULL;
+    window_focus(w, WINDOW_BLURRED);
+}
+
+// A tablet can be without a keyboard, and then nobody says which window has it.
+static void give_keys(void) {
+    if (wl.keyboard) return;
+    if (wl.keyed && wl.keyed != wl.used) loses_keys(wl.keyed);
+    if (wl.used) gets_keys(wl.used);
+}
+
 static void top_configure(void *window, struct xdg_toplevel *top, int32_t width, int32_t height, struct wl_array *states) {
     (void)top;
     Native *n = native_of(window);
     WindowFill fill = FILLS_NOTHING;
+    typeof(n->next.use) use = NEXT_AT_REST;
     const uint32_t *state;
     wl_array_for_each(state, states) {
+        if (*state == XDG_TOPLEVEL_STATE_ACTIVATED) use = NEXT_IN_USE;
         WindowFill of = FILLS_NOTHING;
         if (*state == XDG_TOPLEVEL_STATE_FULLSCREEN) of = FILLS_SCREEN;
         else if (*state == XDG_TOPLEVEL_STATE_MAXIMIZED) of = FILLS_WORKSPACE;
         else if (*state >= XDG_TOPLEVEL_STATE_TILED_LEFT && *state <= XDG_TOPLEVEL_STATE_TILED_BOTTOM) of = FILLS_TILE;
         if (of > fill) fill = of;
     }
-    n->next = (typeof(n->next)){ width, height, fill };
+    n->next = (typeof(n->next)){ width, height, fill, use };
 }
 static void top_close(void *window, struct xdg_toplevel *top) { (void)top; window_push(window, (HostEvent){ .kind = UI_INBOX_EV_QUIT, .t_ns = host_now() }); }
 static void top_bounds(void *window, struct xdg_toplevel *top, int32_t width, int32_t height) {
@@ -91,6 +111,9 @@ static void shell_configure(void *window, struct xdg_surface *shell, uint32_t se
     if (anew && n->room.width > 0) width = fminf(width, fmaxf((float)n->room.width, w->min_w * zoom));
     if (anew && n->room.height > 0) height = fminf(height, fmaxf((float)n->room.height, w->min_h * zoom));
     n->configure = CONFIGURE_ACKED;
+    if (n->next.use == NEXT_IN_USE) wl.used = w;
+    else if (wl.used == w) wl.used = NULL;
+    give_keys();
     window_lies(w, n->next.width > 0 ? (float)n->next.width : width, n->next.height > 0 ? (float)n->next.height : height, n->next.fill);
 }
 static const struct xdg_surface_listener xdg_surface_listener_ = { .configure = shell_configure };
@@ -231,6 +254,7 @@ static void wayland_show(Window *w) {
 static void wayland_close(Window *w) {
     Native *n = native_of(w);
     if (wl.keyed == w) wl.keyed = NULL;
+    if (wl.used == w) wl.used = NULL;
     if (wl.pointed == w) wl.pointed = NULL;
     wayland_boards_forget(w);
     hide(w);
@@ -475,6 +499,38 @@ static void pinch_update(void *data, struct zwp_pointer_gesture_pinch_v1 *pinch,
 static void pinch_end(void *data, struct zwp_pointer_gesture_pinch_v1 *pinch, uint32_t serial, uint32_t ms, int32_t cancelled) { (void)data; (void)pinch; (void)serial; (void)ms; (void)cancelled; }
 static const struct zwp_pointer_gesture_pinch_v1_listener pinch_listener = { .begin = pinch_begin, .update = pinch_update, .end = pinch_end };
 
+// ---- Fingers
+
+static void finger_down(void *data, struct wl_touch *touch, uint32_t serial, uint32_t ms, struct wl_surface *surface, int32_t id, wl_fixed_t x, wl_fixed_t y) {
+    (void)data; (void)touch; (void)ms;
+    Window *w = window_of(surface);
+    wl.serial = wl.press_serial = serial;
+    if (!w) return;
+    float to_x, to_y;
+    wayland_place(w, x, y, &to_x, &to_y);
+    touch_down(w, (uint32_t)id, to_x, to_y);
+}
+static void finger_motion(void *data, struct wl_touch *touch, uint32_t ms, int32_t id, wl_fixed_t x, wl_fixed_t y) {
+    (void)data; (void)touch; (void)ms;
+    const Window *w = touch_window((uint32_t)id);
+    if (!w) return;
+    float to_x, to_y;
+    wayland_place(w, x, y, &to_x, &to_y);
+    touch_move((uint32_t)id, to_x, to_y);
+}
+static void finger_up(void *data, struct wl_touch *touch, uint32_t serial, uint32_t ms, int32_t id) {
+    (void)data; (void)touch; (void)ms;
+    wl.serial = serial;
+    touch_up((uint32_t)id);
+}
+static void finger_frame(void *data, struct wl_touch *touch) { (void)data; (void)touch; }
+static void finger_cancel(void *data, struct wl_touch *touch) { (void)data; (void)touch; touch_lost(); }
+static void finger_shape(void *data, struct wl_touch *touch, int32_t id, wl_fixed_t major, wl_fixed_t minor) { (void)data; (void)touch; (void)id; (void)major; (void)minor; }
+static void finger_orientation(void *data, struct wl_touch *touch, int32_t id, wl_fixed_t degrees) { (void)data; (void)touch; (void)id; (void)degrees; }
+static const struct wl_touch_listener touch_listener = {
+    .down = finger_down, .motion = finger_motion, .up = finger_up, .frame = finger_frame, .cancel = finger_cancel, .shape = finger_shape, .orientation = finger_orientation,
+};
+
 // ---- The keyboard
 
 static void keyboard_keymap(void *data, struct wl_keyboard *keyboard, uint32_t format, int32_t fd, uint32_t size) {
@@ -490,16 +546,14 @@ static void keyboard_keymap(void *data, struct wl_keyboard *keyboard, uint32_t f
 static void keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t serial, struct wl_surface *surface, struct wl_array *down) {
     (void)data; (void)keyboard; (void)down;
     wl.serial = serial;
-    wl.keyed = window_of(surface);
-    if (wl.keyed) window_focus(wl.keyed, WINDOW_FOCUSED);
+    Window *w = window_of(surface);
+    if (wl.keyed && wl.keyed != w) loses_keys(wl.keyed); // It had them without a keyboard.
+    if (w) gets_keys(w);
 }
 static void keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t serial, struct wl_surface *surface) {
     (void)data; (void)keyboard; (void)serial;
     Window *w = window_of(surface);
-    keys_drop();
-    wl.marks = (Marks){ 0 };
-    wl.keyed = NULL;
-    if (w) window_focus(w, WINDOW_BLURRED);
+    if (w) loses_keys(w);
 }
 static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t ms, uint32_t key, uint32_t state) {
     (void)data; (void)keyboard;
@@ -526,6 +580,7 @@ static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t has) {
         wl_keyboard_release(wl.keyboard);
         wl.keyboard = NULL;
         keys_drop();
+        give_keys();
     }
     if (has & WL_SEAT_CAPABILITY_POINTER && !wl.pointer) {
         wl.pointer = wl_seat_get_pointer(seat);
@@ -546,6 +601,15 @@ static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t has) {
         wl_pointer_release(wl.pointer);
         wl.pointer = NULL;
     }
+    if (has & WL_SEAT_CAPABILITY_TOUCH && !wl.touch) {
+        wl.touch = wl_seat_get_touch(seat);
+        wl_touch_add_listener(wl.touch, &touch_listener, NULL);
+    } else if (!(has & WL_SEAT_CAPABILITY_TOUCH) && wl.touch) {
+        touch_lost();
+        wl_touch_release(wl.touch);
+        wl.touch = NULL;
+    }
+    touch_is_there(wl.touch != NULL);
 }
 static void seat_name(void *data, struct wl_seat *seat, const char *name) { (void)data; (void)seat; (void)name; }
 static const struct wl_seat_listener seat_listener = { .capabilities = seat_capabilities, .name = seat_name };

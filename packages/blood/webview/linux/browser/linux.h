@@ -25,6 +25,7 @@ extern cef_render_handler_t rendering;
 // ---- input.c
 
 void point(Page *page, const GuestPointer *to);
+void touch(Page *page, const GuestFinger *is);
 void press(Page *page, const GuestKey *key);
 void key_page(Page *page, bool has);
 extern cef_frame_handler_t frames;
