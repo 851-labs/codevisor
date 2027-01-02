@@ -134,6 +134,8 @@ Everything not listed here should behave the same. If it doesn't, that's a bug.
 - A flag without its value and an extra word are refused. Node starts with a default instead.
 - The command only speaks to the server that runs with this person's data, and never guesses a port. `--port` with
   another one says that Codevisor isn't running, and `status --json` names no port then.
+- `codevisor stop` only ends the process that holds the lock on this person's data, or that has just answered as their
+  server. The number in `server.pid` isn't believed.
 - `codevisor restart --when-paused` pauses the chats first, and leaves the server alone when that would end
   somebody's work. `POST /v1/restart/drain` with the reason `systemUpdate` refuses then with 409 and `workRuns`.
 - `--log-level` is gone. Yes or no questions take a typed answer.

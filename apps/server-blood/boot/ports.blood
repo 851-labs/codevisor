@@ -64,7 +64,7 @@ pub fn last_start(data: str) -> Option<Start> needs { std.sys.Fs } {
     .Some(Start { port: port.to_u64(), boot_id: state.filled("bootId")?, pid: process_in(state) })
 }
 
-priv fn process_in(state: server.values.Value) -> Option<u64> {
+fn process_in(state: server.values.Value) -> Option<u64> {
     let pid = state.number_of("pid")?
     if pid > 1.0 && pid.floor() == pid { .Some(pid.to_u64()) } else { .None }
 }

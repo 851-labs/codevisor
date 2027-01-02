@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process"
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process"
 import { once } from "node:events"
 import {
   existsSync,
@@ -81,45 +81,76 @@ test.runIf(process.platform === "win32")(
   }
 )
 
-test.runIf(process.platform === "win32")(
-  "verifies the Windows server PID before stopping",
+const otherProgram = () => {
+  const other = spawn(process.execPath, ["-e", "process.stdin.resume()"])
+  onTestFinished(() => void other.kill("SIGKILL"))
+  const isRunning = () => other.exitCode === null && other.signalCode === null
+  return { pid: other.pid ?? 0, isRunning }
+}
+
+const commandFor = (home: string) => {
+  const data = join(home, "data")
+  const env = { ...serverEnvironment(home), HOME: home, CODEVISOR_DATA_DIR: data }
+  const run = (...args: string[]) =>
+    spawnSync(binary, ["cli", ...args], { env, encoding: "utf8", timeout: 25_000 })
+  return { data, run }
+}
+
+test("stops its server and never the program that a file names by mistake", async () => {
+  const home = homeWithTmp()
+  const port = await freePort()
+  const served = serve(home, ["--preferred-port", String(port)])
+  await ready(home, served)
+  const { data, run } = commandFor(home)
+  const other = otherProgram()
+  writeFileSync(join(data, "server.pid"), String(other.pid))
+  const idle = createConnection({ host: "127.0.0.1", port })
+  onTestFinished(() => void idle.destroy())
+  idle.write("GET /v1/health HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n")
+  await once(idle, "data")
+
+  expect(run("stop", "--port", String(port))).toMatchObject({
+    status: 0,
+    stdout: "Codevisor server stopped\n"
+  })
+  expect(await served.exit).toBe(process.platform === "win32" ? 0 : 143)
+  expect(other.isRunning()).toBe(true)
+})
+
+test("stops nothing when the server ended and another program has its number", async () => {
+  const home = homeWithTmp()
+  const served = serve(home, ["--preferred-port", String(await freePort())])
+  await ready(home, served)
+  const { data, run } = commandFor(home)
+  const owner = join(data, "codevisor-server.sqlite.server-owner.json")
+  const places = ["server-port.json", "server-startup.json"].map((name) => join(data, name))
+  const left = new Map([owner, ...places].map((path) => [path, readFileSync(path, "utf8")]))
+  served.child.kill("SIGKILL")
+  await served.exit
+  const other = otherProgram()
+  for (const [path, text] of left)
+    writeFileSync(path, text.replaceAll(String(served.child.pid), String(other.pid)))
+  writeFileSync(join(data, "server.pid"), String(other.pid))
+
+  expect(run("stop")).toMatchObject({ status: 0, stdout: "Codevisor isn't running for you\n" })
+  expect(run("status").stdout).toContain("Codevisor isn't running for you")
+  expect(other.isRunning()).toBe(true)
+})
+
+test.skipIf(process.platform === "win32")(
+  "ends its own server that no longer answers, and leaves the other program alone",
   async () => {
     const home = homeWithTmp()
-    const port = await freePort()
-    const served = serve(home, ["--preferred-port", String(port)])
+    const served = serve(home, ["--preferred-port", String(await freePort())])
     await ready(home, served)
-    const data = join(home, "data")
-    const env = {
-      ...serverEnvironment(home),
-      HOME: home,
-      CODEVISOR_DATA_DIR: data
-    }
-    const run = (...args: string[]) =>
-      execFileSync(binary, ["cli", ...args], {
-        env,
-        encoding: "utf8",
-        timeout: 20000,
-        stdio: "pipe"
-      })
-    const stale = spawn(process.execPath, ["-e", "process.stdin.resume()"], { env })
-    onTestFinished(() => {
-      stale.kill()
-    })
-    const pidFile = join(data, "server.pid")
-    writeFileSync(pidFile, String(stale.pid))
-    expect(() => run("stop", "--port", String(port))).toThrow(/Cannot verify/)
-    expect(readFileSync(pidFile, "utf8")).toBe(String(stale.pid))
-    expect(stale.exitCode).toBeNull()
-    const idle = createConnection({ host: "127.0.0.1", port })
-    onTestFinished(() => {
-      idle.destroy()
-    })
-    idle.write("GET /v1/health HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n")
-    await once(idle, "data")
-    writeFileSync(pidFile, String(served.child.pid))
-    expect(run("stop", "--port", String(port))).toContain("server stopped")
-    expect(await served.exit).toBe(0)
-    expect(existsSync(pidFile)).toBe(false)
+    const { data, run } = commandFor(home)
+    const other = otherProgram()
+    writeFileSync(join(data, "server.pid"), String(other.pid))
+    served.child.kill("SIGSTOP")
+    execFile("/bin/sh", ["-c", `sleep 7; kill -CONT ${served.child.pid}`])
+
+    expect(run("stop")).toMatchObject({ status: 0, stdout: "Codevisor server stopped\n" })
+    expect(other.isRunning()).toBe(true)
   }
 )
 
