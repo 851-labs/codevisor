@@ -53,6 +53,7 @@ pub linear struct App {
     pub deliveries: server.fleet.Deliveries,
     pub signins: server.signins.Desk,
     pub abilities: server.harnesses.Shelf,
+    pub silence: server.silence.Silence,
     pub limits: Notes,
     pub rounds: Names,
     late_events: Notes,
@@ -150,6 +151,7 @@ pub fn App.share(app: App) -> App {
         deliveries: app.deliveries.share(),
         signins: app.signins.share(),
         abilities: app.abilities.share(),
+        silence: app.silence.share(),
         limits: app.limits.share(),
         rounds: app.rounds.share(),
         late_events: app.late_events.share(),
@@ -215,7 +217,7 @@ pub fn App.share(app: App) -> App {
 }
 
 pub fn App.release(move app: App) needs { Parting } {
-    let App { settings, store, turnstile, saving, readers, feed, runner, cabinet, annotator, pausing, crew, agent_starts, lanes, clones, setups, worktree_setups, repo_urls, recaps, prompt_turns, prompt_actions, retrying, resuming, resume_slots, archiving, pull_requests, environments, trees, installs, refreshing, deliveries, signins, abilities, limits, rounds, late_events, git_checks, provider_flows, provider_pool, restarts, updates, suggestions, clients, handoffs, lines, proxy, gauges, checked_bundles, progress, departures, jobs, toolbox, gateways, turn_clients, suppressed, upstreams, vault, cloud, tickets, remote_browsers, git_sign_ins, shared, catalog, watching, plugin_cards, settling, app_keys, audited_apps, simulators, iphone, asking, repls, computer, recordings, calls, voice_previews, browsers, panes, screens, tasks, remote_tasks, copies, git, vm_tools, sandboxes, vnc_seats, desktops, fault_limiter, managed, bot_homes, storage, stressed, viewers, stage } = move app
+    let App { settings, store, turnstile, saving, readers, feed, runner, cabinet, annotator, pausing, crew, agent_starts, lanes, clones, setups, worktree_setups, repo_urls, recaps, prompt_turns, prompt_actions, retrying, resuming, resume_slots, archiving, pull_requests, environments, trees, installs, refreshing, deliveries, signins, abilities, silence, limits, rounds, late_events, git_checks, provider_flows, provider_pool, restarts, updates, suggestions, clients, handoffs, lines, proxy, gauges, checked_bundles, progress, departures, jobs, toolbox, gateways, turn_clients, suppressed, upstreams, vault, cloud, tickets, remote_browsers, git_sign_ins, shared, catalog, watching, plugin_cards, settling, app_keys, audited_apps, simulators, iphone, asking, repls, computer, recordings, calls, voice_previews, browsers, panes, screens, tasks, remote_tasks, copies, git, vm_tools, sandboxes, vnc_seats, desktops, fault_limiter, managed, bot_homes, storage, stressed, viewers, stage } = move app
     Turnstile.release(move turnstile)
     server.delivery.Saving.release(move saving)
     Readers.release(move readers)
@@ -305,6 +307,7 @@ pub fn App.release(move app: App) needs { Parting } {
     Names.release(move refreshing)
     server.signins.Desk.release(move signins)
     server.harnesses.Shelf.release(move abilities)
+    server.silence.Silence.release(move silence)
     Notes.release(move limits)
     std.sync.Shared.release_atomic(move stage)
 }
@@ -438,6 +441,7 @@ fn App.new(settings: Settings, move db: server.db.Database, move runner: server.
         deliveries: server.fleet.Deliveries.new(),
         signins: server.signins.Desk.new(),
         abilities: server.harnesses.Shelf.new(),
+        silence: server.silence.Silence.new(),
         limits: Notes.new(),
         stage: std.sync.Shared.new_atomic<u8>(RECOVERING),
     }

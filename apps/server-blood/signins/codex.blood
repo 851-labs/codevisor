@@ -10,7 +10,9 @@ fn read_codex_account(app: server.app.App, place: Place) -> server.values.Value 
     let deadline = std.sys.Clock.now() + CHECK_PATIENCE_NS
     let talk = start_talk(app, place, server.codex.arguments(false), server.codex.dialect())?
     defer Talk.end(move talk, app)
-    let _ = talk.ask_by("initialize", codex_introduction(), deadline, LATE_CHECK)?
+    if (try talk.ask_by("initialize", codex_introduction(), deadline, LATE_CHECK)) is .Err(failure) {
+        fail if app.agent_starts.awaits_any([place.program.clone()]) { server.harness.stayed_silent() } else { failure.clone() }
+    }
     talk.client.notify("initialized", .None)
     talk.ask_by("account/read", server.values.object().with_flag("refreshToken", false), deadline, LATE_CHECK)?
 }

@@ -20,6 +20,17 @@ pub fn abilities(app: server.app.App, request: server.http.Request) -> server.va
     server.values.object().with("harnesses", server.values.list(shown))
 }
 
+/// Somebody wants to know now whether a silent agent answers again.
+fn try_again(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
+    app.silence.try_again(id)
+    for harness in listed(app, Wanted { harness: .Some(id.clone()) })? {
+        let look = Look { harness: harness.clone(), folder: server.files.temporary_folder(), selections: .None, freshness: .Now }
+        if harness.is_on("enabled") && is_installed(harness) { let _ = inspected(app, look) }
+    }
+    for harness in listed(app, Wanted { harness: .Some(id.clone()) })? { return harness.clone() }
+    fail server.http.refused(404, "Harness not found: $id")
+}
+
 priv struct Look { harness: server.values.Value, folder: str, selections: Option<server.values.Value>, freshness: Freshness }
 
 priv linear struct Inquiry { app: server.app.App, look: Look, at: u64, answers: std.sync.Sink<(u64, server.values.Value)> }
@@ -76,7 +87,7 @@ priv fn checked(app: server.app.App, look: Look, account: Option<server.link.Acc
 
     let forgotten = app.abilities.times_forgotten()
     let params = server.values.object().with_text("harnessId", check.harness).with_text("cwd", look.folder).with_some("configSelections", look.selections.clone())
-    match try app.runner.ask(server.link.Request { method: "inspectHarness", params, account: account.clone() }) {
+    match try app.ask_agent(server.link.Request { method: "inspectHarness", params, account: account.clone() }) {
         .Ok(seen) => {
             let answer = Answer.Seen { value: shown_abilities(look.harness, seen) }
             app.abilities.keep(check, check_of(app, look, account).program, answer, server.text.now_ms(), forgotten)

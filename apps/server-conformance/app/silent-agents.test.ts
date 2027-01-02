@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process"
-import { mkdirSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { setTimeout as sleep } from "node:timers/promises"
 
 import { expect, onTestFinished, test, vi } from "vitest"
 
@@ -11,14 +10,28 @@ import { freePort, homeWithTmp, patience, ready, serve } from "./served.js"
 
 const CHAT = "00000000-0000-4000-8000-00000000000a"
 const SILENCE_MS = 1_500
-const NEVER_ANSWERS = '#!/bin/sh\ntrap "" TERM\nwhile :; do sleep 1; done\n'
+const NEVER_ANSWERS = `#!/bin/sh
+case "$1" in app-server) echo started >> "$HOME/starts";; esac
+trap "" TERM
+while :; do sleep 1; done
+`
+
+interface Harness {
+  readonly id: string
+  readonly enabled: boolean
+  readonly silentSince?: string
+}
 
 interface Capabilities {
   readonly harnesses: ReadonlyArray<{
-    readonly harness: { readonly id: string }
+    readonly harness: Harness
     readonly configOptions: ReadonlyArray<unknown>
     readonly inspectionFailed?: boolean
   }>
+}
+
+interface Transcript {
+  readonly items: ReadonlyArray<{ readonly stopDetail?: string; readonly retryable?: boolean }>
 }
 
 const open = async () => {
@@ -53,7 +66,13 @@ const open = async () => {
     execFileSync("/bin/ps", ["-axo", "command"], { encoding: "utf8" })
       .split("\n")
       .filter((line) => line.includes(`${program} app-server`)).length
-  return { ask, bringCodexBack, codex, home, replaceCodex, waiting }
+  const row = async () =>
+    shaped<ReadonlyArray<Harness>>(await ask("/v1/harnesses")).find(({ id }) => id === "codex")
+  const starts = () => {
+    const log = join(home, "starts")
+    return existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").length : 0
+  }
+  return { ask, bringCodexBack, codex, home, replaceCodex, row, starts, waiting }
 }
 
 const highest = (count: () => number) => {
@@ -64,31 +83,44 @@ const highest = (count: () => number) => {
 }
 
 test.skipIf(process.platform === "win32")(
-  "starts an agent that never answers once at a time, and ends it",
+  "starts an agent that never answers once at a time, ends it, and then leaves it alone",
   async () => {
-    const { ask, bringCodexBack, codex, home, replaceCodex, waiting } = await open()
+    const { ask, bringCodexBack, codex, home, replaceCodex, row, starts, waiting } = await open()
     await ask("/v1/harnesses/auth/refresh", {})
     await ask("/v1/projects", { id: "project", folderPath: join(home, "project") })
-    await ask("/v1/sessions", { id: CHAT, projectId: "project", harnessId: "codex" })
     expect((await codex())?.configOptions).not.toEqual([])
-    await vi.waitFor(() => expect(waiting()).toBeLessThanOrEqual(1), patience)
+    await vi.waitFor(() => expect(waiting()).toBe(0), patience)
 
     replaceCodex(NEVER_ANSWERS)
-    const kept = waiting()
     const most = highest(waiting)
     const looks = await Promise.all(Array.from({ length: 6 }, codex))
-    await ask("/v1/harnesses/auth/refresh", {})
-    await sleep(SILENCE_MS)
-
     expect(looks.every((look) => look?.inspectionFailed === true)).toBe(true)
-    expect(most()).toBeLessThanOrEqual(kept + 2)
-    await vi.waitFor(() => expect(waiting()).toBeLessThanOrEqual(kept), patience)
+    await vi.waitFor(async () => expect(await row()).toHaveProperty("silentSince"), patience)
+    await vi.waitFor(() => expect(waiting()).toBe(0), patience)
+    expect(most()).toBe(1)
+
+    const before = starts()
+    await Promise.all(Array.from({ length: 6 }, codex))
+    expect(starts()).toBe(before)
+    expect(await row()).toMatchObject({ enabled: true })
+
+    await ask("/v1/sessions", {
+      id: CHAT,
+      projectId: "project",
+      harnessId: "codex",
+      deferAgentSession: true
+    })
+    await ask(`/v1/sessions/${CHAT}/prompt`, { text: "hello" })
+    await vi.waitFor(async () => {
+      const { items } = shaped<Transcript>(await ask(`/v1/sessions/${CHAT}/transcript`))
+      expect(items.at(-1)?.stopDetail).toContain("Codex doesn’t answer.")
+    }, patience)
+    expect(starts()).toBe(before + 1)
+    await vi.waitFor(() => expect(waiting()).toBe(0), patience)
 
     bringCodexBack()
-    await vi.waitFor(
-      async () => expect((await codex())?.configOptions ?? []).not.toEqual([]),
-      patience
-    )
+    expect(await ask("/v1/harnesses/codex/retry", {})).not.toHaveProperty("silentSince")
+    expect((await codex())?.configOptions).not.toEqual([])
   },
   120_000
 )

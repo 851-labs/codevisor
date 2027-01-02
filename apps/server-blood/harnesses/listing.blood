@@ -8,8 +8,12 @@ pub fn listed(app: server.app.App, wanted: Wanted) -> Vec<server.values.Value> n
     let known = with_preferences(app, app.with_store({ mut store => server.accounts.with_harness_settings(mut store.db, found)? })?)?
     let chosen: Vec<server.values.Value> = [harness.clone() for harness in known if is_chosen(harness, wanted.harness)]
     if wanted.with_installs && app.settings.has_installs { chosen = [with_install(app, harness) for harness in chosen] }
+    chosen = [harness.clone().with_some_text("silentSince", silent_since(app, harness)) for harness in chosen]
     if app.settings.has_sign_ins { server.signins.with_sign_ins(app, chosen, wanted.looking)? } else { chosen }
 }
+
+/// The agent was started then and hasn't answered yet.
+priv fn silent_since(app: server.app.App, harness: server.values.Value) -> Option<str> needs { server.app.AppHost } { .Some(server.text.moment_text(app.silence.since(harness.said("id"))?)) }
 
 priv fn is_chosen(harness: server.values.Value, wanted: Option<str>) -> bool { if wanted is .Some(id) { harness.said("id") == id } else { true } }
 
