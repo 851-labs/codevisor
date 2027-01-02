@@ -742,6 +742,17 @@ static void downloaded(cef_download_image_callback_t *self, const cef_string_t *
     }
     RELEASE(image);
 }
+// Another page shows from now on, and not every one has an icon. Chromium says nothing of a new start when somebody left
+// a page that was still loading, so the client would keep the icon of that one.
+static void committed(cef_load_handler_t *self, cef_browser_t *b, cef_frame_t *frame, cef_transition_type_t how) {
+    NSNumber *slot = slots[@(b->get_identifier(b))];
+    if (slot && frame->is_main(frame)) {
+        [icons removeObjectForKey:slot];
+        update(b)[@"icon"] = @{@"w":@0, @"h":@0, @"rgba":@""};
+    }
+    RELEASE(frame);
+    RELEASE(b);
+}
 static void favicon(cef_display_handler_t *self, cef_browser_t *b, cef_string_list_t urls) {
     NSNumber *slot = slots[@(b->get_identifier(b))];
     cef_string_t url = {};
@@ -1101,7 +1112,8 @@ static cef_display_handler_t display = {
     .on_favicon_urlchange = favicon
 };
 static cef_load_handler_t load = {
-    .base = BASE(cef_load_handler_t), .on_loading_state_change = loading, .on_load_error = failed
+    .base = BASE(cef_load_handler_t), .on_loading_state_change = loading, .on_load_start = committed,
+    .on_load_error = failed
 };
 static cef_life_span_handler_t life = {.base = BASE(cef_life_span_handler_t), .on_before_popup = popup,
     .on_before_popup_aborted = aborted, .on_after_created = created,

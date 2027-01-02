@@ -341,6 +341,15 @@ test "restart keeps the last browser address on this device and skips sign-in ca
     assert !private.contains("secret")
 }
 
+test "a web page that nobody opened since the start keeps the title of its tab after the next" {
+    let w = scratch_workspace()
+    w.tabs[0].content = .Browser { address: "https://example.org/guide" }
+    w.tabs[0].title = "Guide"
+    let first = Layouts.read([], .None).open(w)
+    let second = State.from_layout(w, first.device_layout() ?? return assert false)
+    assert second.title() == "Guide"
+}
+
 test "reopening a shared browser uses the last public visit even before its acknowledgement" {
     let w = scratch_workspace()
     w.tabs[0].content = .Browser { address: "https://example.test/start" }

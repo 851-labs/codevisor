@@ -80,7 +80,14 @@ static void CEF_CALLBACK loading_failed(cef_load_handler_t *self, cef_browser_t 
     RELEASE(frame);
     RELEASE(browser);
 }
-static cef_load_handler_t load = {.base = BASE(cef_load_handler_t), .on_loading_state_change = loading_changed, .on_load_error = loading_failed};
+static void CEF_CALLBACK page_changed(cef_load_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, cef_transition_type_t how) {
+    Page *page = page_of(browser);
+    if (page && frame->is_main(frame)) drop_icon(page);
+    RELEASE(frame);
+    RELEASE(browser);
+}
+static cef_load_handler_t load = {.base = BASE(cef_load_handler_t), .on_loading_state_change = loading_changed, .on_load_start = page_changed,
+                                  .on_load_error = loading_failed};
 
 static void CEF_CALLBACK found(cef_find_handler_t *self, cef_browser_t *browser, int number, int count, const cef_rect_t *place, int index, int is_last) {
     Page *page = page_of(browser);

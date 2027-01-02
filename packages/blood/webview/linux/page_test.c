@@ -148,22 +148,40 @@ static void end_browser(int how) {
     fclose(f);
 }
 
-// ---- A machine whose only page says which cookies came with the request, and makes two
+// ---- A machine whose first page says which cookies came with the request, and makes two
 
+static const char slow[] = "<title>Slow</title><body><script>add = (to, what) => to.insertAdjacentHTML('beforeend', what);"
+                           "onload = () => { setTimeout(() => add(document.body, '<iframe src=/never>'), 100); setTimeout(() => add(document.head, `<link rel=icon "
+                           "href='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='>`), 400) }</script>";
+
+static void *attend(void *context) {
+    const int client = (int)(intptr_t)context;
+    char asked[8192], page[1024], whole[2048];
+    const ssize_t size = recv(client, asked, sizeof asked - 1, 0);
+    asked[size > 0 ? size : 0] = 0;
+    const char *cookies = strcasestr(asked, "\r\ncookie: ");
+    cookies = cookies ? cookies + strlen("\r\ncookie: ") : "none\r";
+    int length = snprintf(page, sizeof page, "<title>Came with: %.*s</title><style>:root{color-scheme:light dark;background:light-dark(rgb(1,2,3),black)}</style>"
+                          "<input autofocus oninput='document.title = this.value'>", (int)strcspn(cookies, "\r"), cookies);
+    if (strstr(asked, "GET /slow")) length = snprintf(page, sizeof page, "%s", slow);
+    if (strstr(asked, "GET /never")) sleep(60);
+    if (strstr(asked, "GET /next")) {
+        length = snprintf(page, sizeof page, "<title>Next</title>");
+        usleep(700000);
+    }
+    const int all = snprintf(whole, sizeof whole,
+                             "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n"
+                             "Set-Cookie: lasting=1; Max-Age=100000\r\nSet-Cookie: session=2\r\n\r\n%s", length, page);
+    // Chromium also connects ahead of time, and may ask for nothing.
+    if (size > 0) assert(send(client, whole, (size_t)all, MSG_NOSIGNAL) == all);
+    close(client);
+    return NULL;
+}
 static void *serve(void *context) {
     const int server = *(int *)context;
-    for (int client; (client = accept4(server, NULL, NULL, SOCK_CLOEXEC)) >= 0; close(client)) {
-        char asked[8192], page[1024], whole[2048];
-        const ssize_t size = recv(client, asked, sizeof asked - 1, 0);
-        asked[size > 0 ? size : 0] = 0;
-        const char *cookies = strcasestr(asked, "\r\ncookie: ");
-        cookies = cookies ? cookies + strlen("\r\ncookie: ") : "none\r";
-        const int length = snprintf(page, sizeof page, "<title>Came with: %.*s</title><style>:root{color-scheme:light dark;background:light-dark(rgb(1,2,3),black)}</style>"
-                                    "<input autofocus oninput='document.title = this.value'>", (int)strcspn(cookies, "\r"), cookies);
-        const int all = snprintf(whole, sizeof whole,
-                                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n"
-                                 "Set-Cookie: lasting=1; Max-Age=100000\r\nSet-Cookie: session=2\r\n\r\n%s", length, page);
-        if (size > 0) assert(send(client, whole, (size_t)all, MSG_NOSIGNAL) == all);
+    for (intptr_t client; (client = accept4(server, NULL, NULL, SOCK_CLOEXEC)) >= 0;) {
+        pthread_t guest;
+        assert(pthread_create(&guest, NULL, attend, (void *)client) == 0 && pthread_detach(guest) == 0);
     }
     return NULL;
 }
@@ -184,6 +202,19 @@ static int begin_machine(void) {
     assert(bind(server, (struct sockaddr *)&at, sizeof at) == 0 && listen(server, 8) == 0 && getsockname(server, (struct sockaddr *)&at, &size) == 0);
     assert(pthread_create(&machine, NULL, serve, &server) == 0);
     return ntohs(at.sin_port);
+}
+// Chromium doesn't say that a page begins when the one before was still loading. The icon of that one goes all the same.
+static void leave_loading(uint32_t slot, int port) {
+    char address[64];
+    snprintf(address, sizeof address, "http://127.0.0.1:%d/slow", port);
+    act(slot, ACTION_VISIT, address);
+    assert(hears(slot, "\"finished\":true"));
+    assert(strstr(strstr(said, "\"finished\""), "\"started\"") || hears(slot, "\"started\":true"));
+    snprintf(address, sizeof address, "http://127.0.0.1:%d/next", port);
+    act(slot, ACTION_VISIT, address);
+    assert(hears(slot, "\"title\":\"Next\"") && !strstr(said, "\"started\""));
+    const char *icon = strstr(said, "\"icon\":{\"w\":1");
+    assert(icon && strstr(icon, "\"icon\":{\"w\":0"));
 }
 // Who signs in stays signed in, also when the next browser starts right behind the one before, and after a logout, which
 // ends all programs at once.
@@ -317,8 +348,10 @@ int main(void) {
     act(2, ACTION_CLOSE, "");
     assert(hears(2, "\"closed\":true"));
 
-    // The first page of a machine waits until the way there is ready. What the window tells it meanwhile isn't lost.
     const int port = begin_machine();
+    leave_loading(1, port);
+
+    // The first page of a machine waits until the way there is ready. What the window tells it meanwhile isn't lost.
     visit_machine(3, port, "Came with: none");
     // As in the window, which gives a page no keys before it shows something.
     assert(shows(3, 0x010203));
