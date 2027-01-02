@@ -101,6 +101,7 @@ pub layer Live(
                             let text = std.bytes.to_str(bytes) ?? continue
                             if move client.simulators.device_state(text) is .Some(g) { out.push(.Geometry(move g)) }
                         }
+                        .Desktop(.Connection(.Failed(.NothingToView(_)))) => out.push(.NotReady)
                         .Desktop(.Connection(.Failed(why))) => out.push(.Failed(reason(why)))
                         .Desktop(.Notice(text)) => out.push(.Failed(move text))
                         .Desktop(_) => {}

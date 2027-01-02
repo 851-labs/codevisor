@@ -32,7 +32,11 @@ pub service Simulators {
 }
 
 /// The picture is as the device is when it is held upright, whichever way it is turned.
-pub enum Update { Picture(client.desktops.Frame), Geometry(DeviceState), Failed(str) }
+pub enum Update {
+    Picture(client.desktops.Frame), Geometry(DeviceState), Failed(str)
+    /// The device has no screen yet, as while it starts, or not any more. Another stream can find it later.
+    NotReady
+}
 /// Live textures start at 43. One slot per distinct visible simulator, shared across split panes.
 pub const VIEWERS: u64 = 4
 pub service Video {
