@@ -1,0 +1,51 @@
+/// What an administrator allows when they answer the question. The app makes it by itself, from what it has in its
+/// memory: the updater inside the app is a file, and where the app belongs to the person, their programs could change
+/// it.
+namespace client.installed
+
+/// The two versions that root may put into the place of the app, one each way.
+@derive(Eq) struct Exchanged { staged: str, kept: str, old_build: u64, new_build: u64 }
+
+fn App.exchanged(a: App, s: Setup, wanted: client.updates.Exchange) -> Exchanged needs { std.sys.Fs } {
+    match wanted {
+        .Update(release) => Exchanged {
+            staged: release.folder.clone(), kept: s.kept.clone(), old_build: a.build, new_build: release.build
+        }
+        // Root looks at the number and the signature of the one before.
+        .Return => Exchanged {
+            staged: "", kept: s.kept.clone(), old_build: Change.read(a).old_build, new_build: a.build
+        }
+    }
+}
+
+/// Root runs nothing that another program could have changed. So this copies the updater from the app to a folder of
+/// root, has macOS check who signed the copy, and starts only that, with nothing of the person's environment. Every
+/// program has its whole path: a shell takes other names from that environment too. `Attempt.rights_command` of
+/// apps/updater-blood asks with the same text where no app can, and the tests of both compare it.
+fn Exchanged.root_command(e: Exchanged, uid: u32, place: str) -> str {
+    let home = "/var/run/codevisor-update-$uid-${e.old_build}-${e.new_build}"
+    let program = "$home/$UPDATER_NAME"
+    let words: Vec<str> = [
+        "/usr/bin/env", "-i", program.clone(), "serve-for", "$uid", place.clone(), e.staged.clone(), e.kept.clone()
+        "${e.old_build}", "${e.new_build}"
+    ]
+    let steps: Vec<str> = [
+        line(["/bin/rm", "-rf", home.clone()])
+        line(["/bin/mkdir", "-m", "0700", home.clone()])
+        line(["/bin/cp", "-X", "$place/Contents/Helpers/$UPDATER_NAME", program.clone()])
+        line(["/usr/bin/codesign", "--verify", "--strict", "-R=$OUR_UPDATER", program.clone()])
+        "{ ${line(words)} >/dev/null 2>&1 </dev/null & }"
+    ]
+    // The system shows what a command says when it fails.
+    "{ ${std.text.join(steps, " && ")}; } 2>/dev/null || { ${steps[0]}; ${line(["/bin/echo", NOT_BEGUN.clone()])} >&2; exit 1; }"
+}
+priv const UPDATER_NAME: str = "codevisor-update"
+priv const NOT_BEGUN: str = "Codevisor’s updater isn’t whole, so nothing was changed. Download Codevisor again and put it in the place of this one."
+priv const OUR_UPDATER: str = "anchor apple generic and identifier \"com.851labs.HerdMan.update\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"C4M7D4G7LG\""
+
+priv fn line(words: [str]) -> str {
+    let quoted: Vec<str> = [quote(word) for word in words]
+    std.text.join(quoted, " ")
+}
+/// For a shell, which takes everything between two of these signs as it is.
+priv fn quote(word: str) -> str { "'${word.replace("'", "'\\''")}'" }

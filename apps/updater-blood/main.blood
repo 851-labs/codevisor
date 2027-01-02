@@ -1,10 +1,10 @@
 /// `codevisor-update <what> <record>`. The app, the server and people at a terminal use it.
 namespace updater
 
-priv const USAGE: str = "usage: codevisor-update keep-early <plan> | prepare <plan> <record> | watch <record> | resume <record> | restore <record> | go-back <record> | tidy <record> | status <record> | check <source> | fetch <source> | hand-over <wish> | page <frame> <app> <process> <light or dark>"
+priv const USAGE: str = "usage: codevisor-update keep-early <plan> | prepare <plan> <record> | watch <record> | resume <record> | restore <record> | go-back <record> | tidy <record> | status <record> | check <source> | fetch <source> | hand-over <wish> | page <frame> <app> <process> <light or dark> | rights <plan or record> | allow <plan or record> <reason>"
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+    provide { std.sys.Host, std.os.Libc, updater.live.Native, updater.live.NativeMachine } {
         let args = std.os.args()
         match (args.get_cloned(0) ?? "", args.len()) {
             ("keep-early", 2) => keep_early(args[1])
@@ -20,6 +20,9 @@ pub fn main() -> u8 {
             ("hand-over", 2) => hand_over(args[1])
             ("take-place", 2) => take_place(args[1])
             ("page", 5) => show_page(args[1], args[2], args[3], args[4])
+            ("allow", 3) => allow(args[1], args[2])
+            ("rights", 2) => rights(args[1])
+            ("serve-for", 7) => serve_for(args)
             _ => refuse(USAGE, 64)
         }
     }
@@ -29,12 +32,60 @@ pub fn main() -> u8 {
 /// app has ended. See `updater.HandOver`.
 priv fn hand_over(wish: str) -> u8 needs { updater.Machine, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let .Some(h) = updater.HandOver.read(wish) else { return refuse("$wish is no wish", 1) }
+    // Nobody is asked here: the other version would have to ask again right away.
+    if !(h.place is .Folder { path } && updater.Machine.rights_for(path) == .Own) { return refuse(updater.CANT_BE_REPLACED, 1) }
     if !h.can_begin() { return refuse("The other version is not whole", 1) }
     if leave_guard("take-place", wish, h.runs) { 0 } else { refuse("The guard could not be started", 1) }
 }
 priv fn take_place(wish: str) -> u8 needs { updater.Machine, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     let .Some(h) = updater.HandOver.read(wish) else { return refuse("$wish is no wish", 1) }
     if h.run() { 0 } else { refuse("The version stays as it was", 1) }
+}
+
+/// The answer of `prepare` and `go-back` when no administrator has allowed it yet.
+priv const NEEDS_RIGHTS: u8 = 77
+
+/// Comes before `prepare`, and before any chat pauses. Asks for an administrator with the system's own question, where
+/// one is needed. The right holds for this change and for its way back.
+priv fn allow(plan: str, words: str) -> u8 needs { updater.Machine, std.sys.Fs, std.sys.Stdio } {
+    let .Some(attempt) = updater.Attempt.read(plan) else { return refuse("$plan is no plan", 1) }
+    match attempt.allow(words) {
+        .Given => 0
+        .Cancelled => refuse("Cancelled", CANCELLED)
+        .Failed => refuse("An administrator could not allow it", 1)
+    }
+}
+priv const CANCELLED: u8 = 78
+
+/// For the app, which asks by itself, because macOS puts the name and the icon of the program that asks on top of its
+/// question. Takes a plan, or the record before going back. Changes nothing.
+priv fn rights(change: str) -> u8 needs { updater.Machine, std.sys.Fs, std.sys.Stdio } {
+    let .Some(attempt) = updater.Attempt.read(change) else { return refuse("$change is neither a plan nor a record", 1) }
+    let answer = attempt.rights_answer()
+    let _ = try std.sys.Stdio.write_out("${std.json.encode(answer)}\n")
+    0
+}
+/// Nothing when this change may begin, and come back.
+priv fn refuse_without_rights(attempt: updater.Attempt) -> Option<u8> needs { updater.Machine, std.sys.Stdio } {
+    match attempt.rights() {
+        .Own => .None
+        .Nobody => .Some(refuse(updater.CANT_BE_REPLACED, 1))
+        .Administrator => if attempt.has_root_mode() { .None } else {
+            .Some(refuse("An administrator has to allow this first. Try again.", NEEDS_RIGHTS))
+        }
+    }
+}
+
+/// The root mode. See `updater.live.Order`.
+priv fn serve_for(args: [str]) -> u8 needs {
+    updater.live.Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio
+} {
+    let uid = std.num.parse_u64(args[1]) ?? return refuse(USAGE, 64)
+    let old_build = std.num.parse_u64(args[5]) ?? return refuse(USAGE, 64)
+    let new_build = std.num.parse_u64(args[6]) ?? return refuse(USAGE, 64)
+    updater.live.Order {
+        uid: uid.to_u32(), place: args[2].clone(), staged: args[3].clone(), kept: args[4].clone(), old_build, new_build
+    }.serve()
 }
 
 /// Stands where the old app's window was, from its end until the new one's window is there.
@@ -80,6 +131,8 @@ priv fn prepare(plan: str, record: str) -> u8 needs { updater.Machine, std.sys.C
     let .Some(attempt) = updater.Attempt.read(plan) else { return refuse("$plan is no plan", 1) }
     let attempt = move attempt
     if attempt.current_build() != .Some(attempt.old_build) { return refuse("Another version is in place", 1) }
+    // Without a way back there is no change, also not one that Sparkle makes.
+    if refuse_without_rights(attempt) is .Some(code) { return code }
     await_early(attempt)
     if (try attempt.keep()) is .Err(refusal) { return give_up(attempt, refusal.what) }
     attempt.begun_ms = std.sys.Clock.wall().ns / 1_000_000
@@ -143,6 +196,7 @@ priv fn go_back(record: str) -> u8 needs { updater.Machine, std.sys.Env, std.sys
     let .Some(attempt) = updater.Attempt.read(record) else { return refuse("There was no update", 1) }
     if !(attempt.state is .Healthy) { return refuse("No update is in place", 1) }
     if updater.Machine.build_in(attempt.kept) != .Some(attempt.old_build) { return refuse("The version before is gone", 1) }
+    if refuse_without_rights(attempt) is .Some(code) { return code }
     if leave_guard("restore", record, attempt.runs) { return 0 }
     refuse("The guard could not be started", 1)
 }
@@ -192,6 +246,8 @@ priv fn follow(record: str, goes_back: bool) -> u8 needs { updater.Machine, std.
 /// Once the old version is back for good, the copies have done their work. After a success they stay for the way back.
 priv fn finish(attempt: updater.Attempt) -> u8 needs { updater.Machine, std.sys.Stdio } {
     if attempt.state is .Restored { .. } || attempt.state is .NotInstalled { .. } { attempt.forget_kept() }
+    // When the person has closed a version that wasn't ready yet, the next start still needs it.
+    if attempt.state.is_final() && attempt.rights() == .Administrator { updater.Machine.end_root_mode(attempt.change()) }
     std.sys.Stdio.eprintln(std.json.encode(attempt.state))
     if attempt.state is .RestoreFailed { .. } { 1 } else { 0 }
 }

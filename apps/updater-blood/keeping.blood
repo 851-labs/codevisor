@@ -19,6 +19,7 @@ pub fn Attempt.should_forget(attempt: Attempt, now_ms: i64, free_bytes: Option<u
             is_old || is_tight
         }
         .NotInstalled { .. } | .Restored { .. } => true
-        .Prepared | .WaitingForExit | .KeepingData { .. } | .Swapping | .Installed { .. } | .Starting { .. } | .Restoring { .. } | .Reopening { .. } | .RestoreFailed { .. } => false
+        .Prepared | .WaitingForExit | .KeepingData { .. } | .Swapping | .Installed { .. } | .Starting { .. } | .Restoring { .. }
+        | .Reopening { .. } | .RestoreFailed { .. } | .AwaitingRights { .. } => false
     }
 }

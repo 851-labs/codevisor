@@ -78,7 +78,7 @@ test "a state is written with a name that people can read" {
     assert std.json.encode(State.KeepingData { placed_by: .Sparkle }) == "{\"keeping_data\":{\"placed_by\":\"sparkle\"}}"
 }
 
-/// The same text is in the tests of the client, which writes it: apps/client/installed/updates_tests.blood.
+/// The same text is in the tests of the client, which writes it: apps/client/installed/tests/updates_tests.blood.
 test "the plan of an app that updates itself can be read" {
     let attempt = (try std.json.decode<Attempt>(PLAN_OF_THE_APP)).ok()
     assert attempt is .Some(plan) && plan.state == .WaitingForExit && plan.copies == .Early && plan.old_process == 7
@@ -103,7 +103,7 @@ test "the plan of a server that updates itself can be read" {
 priv const PLAN_OF_THE_SERVER: str = r#"{"old_build":5,"new_build":6,"place":{"folder":{"path":"/opt/codevisor"}},"staged":"/opt/codevisor.fetched/build-6","kept":"/opt/codevisor.previous","databases":[{"path":"/me/data/codevisor-server.sqlite","copy":"/me/data/update/codevisor-server.sqlite","existed":false}],"report":"/me/data/update/first-launch.json","runs":{"program":{"path":"bin/codevisor-server","args":["serve","--port","4567"],"log":"/me/server.log"}},"old_process":7,"state":"waiting_for_exit","begun_ms":0,"since_ms":0}"#
 priv const PLAN_OF_THE_APP: str = r#"{"old_build":5,"new_build":6,"place":{"folder":{"path":"/me/Codevisor.app"}},"staged":"/me/fetched/build-6","kept":"/me/old","databases":[{"path":"/me/.codevisor/data/codevisor-server.sqlite","copy":"/me/.codevisor/update/codevisor-server.sqlite","existed":false},{"path":"/me/own/client.sqlite","copy":"/me/.codevisor/update/client.sqlite","existed":false}],"report":"/me/.codevisor/update/first-launch.json","runs":{"app":{"agent":"the.server"}},"old_process":7,"state":"waiting_for_exit","begun_ms":0,"since_ms":0}"#
 priv const PLAN_ON_LINUX: str = r#"{"old_build":5,"new_build":6,"place":{"pointer":{"path":"/me/build","versions":"/me/versions","installed":"/there/app"}},"staged":"/me/fetched/build-6","kept":"/there/app","databases":[{"path":"/me/.codevisor/data/codevisor-server.sqlite","copy":"/me/.codevisor/update/codevisor-server.sqlite","existed":false},{"path":"/me/own/client.sqlite","copy":"/me/.codevisor/update/client.sqlite","existed":false}],"report":"/me/.codevisor/update/first-launch.json","runs":{"desktop":{"path":"bin/app","args":[],"server_unit":"codevisor-server.service"}},"old_process":7,"state":"waiting_for_exit","begun_ms":0,"since_ms":0}"#
-/// The same text is in apps/client/installed/between_tests.blood.
+/// The same text is in apps/client/installed/tests/between_tests.blood.
 test "the wish of an app that gives its place away can be read" {
     let wish = (try std.json.decode<HandOver>(WISH_OF_THE_APP)).ok()
     assert wish is .Some(h) && h.build == 4 && h.process == 7 && h.place == Place.Folder { path: "/me/Codevisor.app" }

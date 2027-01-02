@@ -1,0 +1,122 @@
+namespace updater
+
+/// A computer whose app only an administrator may replace. `allows` is what somebody answers when the guard asks, and a
+/// file stands for the root mode.
+priv layer Owned(attempt: Attempt, allows: bool): Machine needs { Machine, std.sys.Fs } {
+    fn build_in(path: str) -> Option<u64> { Machine.build_in(path) }
+    fn is_genuine(path: str) -> bool { Machine.is_genuine(path) }
+    fn introduce(path: str) { Machine.introduce(path) }
+    fn exchange(_path: str, _other: str) fails { Refusal } { fail Refusal { what: "Only an administrator may do that" } }
+    fn move_folder(from: str, to: str) fails { Refusal } { Machine.move_folder(from, to)? }
+    fn rights_for(_folder: str) -> Rights { .Administrator }
+    fn has_root_mode(_change: str) -> bool { std.sys.Fs.exists("${attempt.kept}.root-mode") ?? false }
+    fn hold_root_mode(_change: str) {}
+    fn put_in_place(_change: str, version: Waiting) fails { Refusal } {
+        if !(std.sys.Fs.exists("${attempt.kept}.root-mode") ?? false) { fail Refusal { what: "Nobody has allowed it" } }
+        let copy = "${attempt.kept}.copy"
+        Machine.copy(match version { .Staged => attempt.staged.clone(), .Kept => attempt.kept.clone() }, copy)?
+        Machine.exchange(attempt.place.current(), copy)?
+        Machine.remove(copy)
+    }
+    fn ask_for_rights(_change: str, command: str, _words: str) -> Permission {
+        if !allows || !command.contains("serve-for") { return .Cancelled }
+        let _ = try std.sys.write_text("${attempt.kept}.root-mode", "")
+        .Given
+    }
+    fn end_root_mode(_change: str) { Machine.remove("${attempt.kept}.root-mode") }
+    fn copy(from: str, to: str) fails { Refusal } { Machine.copy(from, to)? }
+    fn remove(path: str) { Machine.remove(path) }
+    fn settle() { Machine.settle() }
+    fn free_bytes(path: str) -> Option<u64> { Machine.free_bytes(path) }
+    fn is_running(process: u64) -> bool { Machine.is_running(process) }
+    fn runs_from(path: str) -> bool { Machine.runs_from(path) }
+    fn start(path: str, runs: Runs) fails { Refusal } { Machine.start(path, runs)? }
+    fn stop(path: str, runs: Runs) fails { Refusal } { Machine.stop(path, runs)? }
+}
+
+test "an app that belongs to the computer is exchanged by the root mode, and brought back by it" {
+    if std.os.target_os() == 2 { return }
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        let ends: Vec<(Vec<Act>, State, u64)> = [(WORKS, State.Healthy, 2), (CRASHES, State.Restored { why: .Crashed }, 1)]
+        for (does, end, build) in ends {
+            let dir = std.r#test.TempDir.with_prefix("updater-rights")?
+            defer dir.close_quiet()
+            let trial = trial(dir.path(), does, .InPlace)?
+            defer trial.finish()
+            std.sys.write_text("${trial.attempt.kept}.root-mode", "")?
+            provide { Owned(trial.attempt.clone(), false) } {
+                trial.attempt.keep()?
+                assert trial.ends() == end
+            }
+            assert trial.attempt.current_build() == .Some(build)
+        }
+    }
+}
+
+test "without an administrator the new version stays where it is, and the next start asks again" {
+    if std.os.target_os() == 2 { return }
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        let dir = std.r#test.TempDir.with_prefix("updater-rights")?
+        defer dir.close_quiet()
+        let trial = trial(dir.path(), CRASHES, .InPlace)?
+        defer trial.finish()
+        let attempt = trial.attempt.clone()
+        attempt.swap()?
+        attempt.state = .Restoring { why: .Crashed }
+        let left = provide { Owned(attempt.clone(), false) } { attempt.clone().guard(trial.record, QUICK) }
+        assert left.state == State.AwaitingRights { why: .Crashed }
+        assert left.current_build() == .Some(2) && Machine.build_in(left.kept) == .Some(1)
+        let back = provide { Owned(attempt.clone(), true) } { (move left).guard(trial.record, QUICK) }
+        assert back.state == State.Restored { why: .Crashed } && back.current_build() == .Some(1)
+    }
+}
+
+priv fn strange_attempt() -> Attempt {
+    Attempt {
+        old_build: 1, new_build: 2, place: .Folder { path: "/Apps/It's $$HOME; rm.app" }, staged: "/a b", kept: "/k"
+        databases: [], report: "", runs: .App { agent: "" }, old_process: 0, state: .WaitingForExit, begun_ms: 0, since_ms: 0
+    }
+}
+
+test "root starts only a copy that was checked, and no name can change the command" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        provide { Owned(strange_attempt(), false) } {
+            let command = strange_attempt().rights_command(501)
+            assert command.starts_with("{ ") && command.contains("; } 2>/dev/null || { '/bin/rm' '-rf' '/var/run/codevisor-update-501-1-2'; '/bin/echo' 'Codevisor’s updater isn’t whole")
+            let does = std.text.split(command, "; } 2>/dev/null || ")[0].replace("{ '/bin/rm'", "'/bin/rm'")
+            let steps = std.text.split(does, " && ")
+            let home = "/var/run/codevisor-update-501-1-2"
+            assert steps[0] == "'/bin/rm' '-rf' '$home'" && steps[1] == "'/bin/mkdir' '-m' '0700' '$home'"
+            assert steps[2] == "'/bin/cp' '-X' '/Apps/It'\\''s $$HOME; rm.app/Contents/Helpers/codevisor-update' '$home/codevisor-update'"
+            assert steps[3].starts_with("'/usr/bin/codesign' '--verify' '--strict' '-R=anchor apple generic and ")
+            assert steps[3].ends_with(" '$home/codevisor-update'")
+            assert steps[4].starts_with("{ '/usr/bin/env' '-i' '$home/codevisor-update' 'serve-for' '501' '/Apps/It'\\''s $$HOME; rm.app' '/a b' '/k' '1' '2' ")
+            assert steps[4].ends_with(" >/dev/null 2>&1 </dev/null & }") && steps.len() == 5
+        }
+    }
+}
+
+test "root may change only an app that is directly in /Applications" {
+    for path in ["/Applications/Codevisor.app", "/Applications/It's mine.app"] { assert is_in_applications(path) }
+    let others: Vec<str> = [
+        "", "/Applications", "/Applications/", "/Applications/Codevisor.app/", "/Applications/../etc", "/Applications/Tools/Codevisor.app"
+        "/Users/me/Applications/Codevisor.app", "Applications/Codevisor.app", "//Applications/Codevisor.app", "/Applications/../x.app"
+    ]
+    for path in others { assert !is_in_applications(path) }
+}
+
+test "the app hears in one line of JSON what has to be asked" {
+    assert std.json.encode(RightsAnswer.None) == "\"none\""
+    assert std.json.encode(RightsAnswer.Ask) == "\"ask\""
+    assert std.json.encode(RightsAnswer.Impossible { why: "b" }) == "{\"impossible\":{\"why\":\"b\"}}"
+}
+
+/// The same text is in apps/client/installed/tests/updates_tests.blood.
+priv const COMMAND_FOR_ROOT: str = r#"{ '/bin/rm' '-rf' '/var/run/codevisor-update-501-5-6' && '/bin/mkdir' '-m' '0700' '/var/run/codevisor-update-501-5-6' && '/bin/cp' '-X' '/Applications/Codevisor.app/Contents/Helpers/codevisor-update' '/var/run/codevisor-update-501-5-6/codevisor-update' && '/usr/bin/codesign' '--verify' '--strict' '-R=anchor apple generic and identifier "com.851labs.HerdMan.update" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "C4M7D4G7LG"' '/var/run/codevisor-update-501-5-6/codevisor-update' && { '/usr/bin/env' '-i' '/var/run/codevisor-update-501-5-6/codevisor-update' 'serve-for' '501' '/Applications/Codevisor.app' '/me/fetched/it'\''s 6' '/me/old' '5' '6' >/dev/null 2>&1 </dev/null & }; } 2>/dev/null || { '/bin/rm' '-rf' '/var/run/codevisor-update-501-5-6'; '/bin/echo' 'Codevisor’s updater isn’t whole, so nothing was changed. Download Codevisor again and put it in the place of this one.' >&2; exit 1; }"#
+test "the app and the updater ask for the same" {
+    let attempt = Attempt {
+        old_build: 5, new_build: 6, place: .Folder { path: "/Applications/Codevisor.app" }, staged: "/me/fetched/it's 6", kept: "/me/old"
+        ..strange_attempt()
+    }
+    assert attempt.rights_command(501) == COMMAND_FOR_ROOT
+}

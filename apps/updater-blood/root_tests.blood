@@ -1,0 +1,73 @@
+/// What root may put into /Applications. None of this needs root.
+namespace updater
+
+priv const OURS: str = "identifier \"made.up.ours\""
+priv const NUMBERS: str = "{\"version\":\"1.0.0\",\"buildNumber\":2}"
+
+/// A small app with a signature of its own.
+priv fn app(folder: str, identifier: str, build: u64) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$folder/Contents/MacOS")?
+    std.sys.write_text("$folder/Contents/Info.plist", "<plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>app</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>$build</string></dict></plist>")?
+    let _ = updater.live.tool("/bin/cp", ["/bin/echo", "$folder/Contents/MacOS/app"], 5_000)
+    let _ = updater.live.tool("/usr/bin/codesign", ["-f", "-s", "-", "-i", identifier.clone(), folder.clone()], 20_000)
+}
+
+test "root takes only a whole app with our signature and the build of the question" {
+    if std.os.target_os() != 1 { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("updater-root")?
+        defer dir.close_quiet()
+        let root = dir.path()
+        app("$root/ours", "made.up.ours", 2)?
+        app("$root/foreign", "somebody.else", 2)?
+        for name in ["numbers", "dangling"] {
+            std.sys.Fs.make_dir_all("$root/$name/Contents")?
+            std.sys.write_text("$root/$name/BUILD.json", NUMBERS)?
+        }
+        std.sys.Fs.symlink("nowhere", "$root/dangling/Contents/Info.plist")?
+        std.sys.Fs.symlink("ours", "$root/link")?
+        assert updater.live.is_whole_app("$root/ours", 2, OURS)
+        assert !updater.live.is_whole_app("$root/ours", 1, OURS)
+        for name in ["numbers", "dangling", "foreign", "link", "nothing"] {
+            assert !updater.live.is_whole_app("$root/$name", 2, OURS)
+        }
+    }
+}
+
+priv fn build_in(folder: str) -> u64 needs { std.sys.Process } {
+    std.num.parse_u64((updater.live.tool("/usr/bin/plutil", ["-extract", "CFBundleVersion", "raw", "-o", "-", "$folder/Contents/Info.plist"], 5_000) ?? "0").trim()) ?? 0
+}
+
+test "root exchanges only what it was asked for, and the old app is one step away even if its copy is damaged" {
+    if std.os.target_os() != 1 { return }
+    provide { std.sys.Host, updater.live.Native } {
+        let dir = std.r#test.TempDir.with_prefix("updater-root")?
+        defer dir.close_quiet()
+        let root = dir.path()
+        let place = "$root/App.app"
+        app(place, "made.up.ours", 1)?
+        app("$root/staged", "made.up.ours", 2)?
+        for name in ["home", "other", "full", "full/1"] { std.sys.Fs.make_dir_all("$root/$name")? }
+        let order = updater.live.Order {
+            uid: 0, place: place.clone(), staged: "$root/staged", kept: "$root/kept", old_build: 1, new_build: 2, signed_by: OURS.clone()
+        }
+        // The kept copy is nothing but a number, and a room that exists already isn't used.
+        std.sys.Fs.make_dir_all("$root/kept")?
+        std.sys.write_text("$root/kept/BUILD.json", "{\"buildNumber\":1}")?
+        let used = updater.live.Rooms.in_folder("$root/full")
+        assert order.put(.Staged, mut used) == "The version could not be copied" && build_in(place) == 1
+
+        let rooms = updater.live.Rooms.in_folder("$root/home")
+        assert order.put(.Staged, mut rooms) == "done" && build_in(place) == 2
+        assert order.put(.Staged, mut rooms) == "done" && build_in(place) == 2
+        assert order.put(.Kept, mut rooms) == "done" && build_in(place) == 1
+        assert order.put(.Staged, mut rooms) == "done" && build_in(place) == 2
+
+        // After a restart nothing of that is left, and the damaged copy isn't taken.
+        let later = updater.live.Rooms.in_folder("$root/other")
+        assert order.put(.Kept, mut later) == "The version is not the one that was expected" && build_in(place) == 2
+        std.sys.Fs.remove_tree(place)?
+        app(place, "made.up.ours", 7)?
+        assert order.put(.Staged, mut rooms) == "Another app is in the place" && build_in(place) == 7
+    }
+}

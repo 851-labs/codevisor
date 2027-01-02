@@ -8,8 +8,10 @@ priv layer OwnerOf(computer: Owner): Computer {
     fn has_own_server(_data: str) -> bool { computer.has_server }
     fn info(_name: str) -> str { "the key" }
     fn can_replace(_folder: str) -> bool { computer.can_replace }
-    fn run_as_admin(command: str, _words: str) -> AdminAnswer {
-        match command { "'/a b/updater' root" => .Ran, "cancel" => .Cancelled, _ => .Failed(" $command\n") }
+    /// The words of the question say what somebody answers. Nothing but our command is ever run.
+    fn run_as_admin(command: str, words: str) -> AdminAnswer {
+        if command != exchanged().root_command(std.os.current_euid() ?? 0, "/me/Codevisor.app") { return .Failed("Another one") }
+        match words { "Let it" => .Ran, "cancel" => .Cancelled, _ => .Failed(" $words\n") }
     }
     fn is_own(_process: i64) -> bool { false }
     fn start_agent(_name: str) {}
@@ -165,7 +167,23 @@ rights) cat "$here/answer" ;;
 *) exit 64 ;;
 esac
 "#
-@tag("live") test "the updater says what an administrator has to run, and nothing else is run" {
+fn exchanged() -> Exchanged {
+    Exchanged { staged: "/me/fetched/it's 6", kept: "/me/old", old_build: 5, new_build: 6 }
+}
+/// The same text is in the tests of apps/updater-blood, which asks with it where no app can.
+priv const COMMAND_FOR_ROOT: str = r#"{ '/bin/rm' '-rf' '/var/run/codevisor-update-501-5-6' && '/bin/mkdir' '-m' '0700' '/var/run/codevisor-update-501-5-6' && '/bin/cp' '-X' '/Applications/Codevisor.app/Contents/Helpers/codevisor-update' '/var/run/codevisor-update-501-5-6/codevisor-update' && '/usr/bin/codesign' '--verify' '--strict' '-R=anchor apple generic and identifier "com.851labs.HerdMan.update" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "C4M7D4G7LG"' '/var/run/codevisor-update-501-5-6/codevisor-update' && { '/usr/bin/env' '-i' '/var/run/codevisor-update-501-5-6/codevisor-update' 'serve-for' '501' '/Applications/Codevisor.app' '/me/fetched/it'\''s 6' '/me/old' '5' '6' >/dev/null 2>&1 </dev/null & }; } 2>/dev/null || { '/bin/rm' '-rf' '/var/run/codevisor-update-501-5-6'; '/bin/echo' 'Codevisor’s updater isn’t whole, so nothing was changed. Download Codevisor again and put it in the place of this one.' >&2; exit 1; }"#
+test "what an administrator allows is the same as in the updater, and comes from the app itself" {
+    assert exchanged().root_command(501, "/Applications/Codevisor.app") == COMMAND_FOR_ROOT
+    provide { std.sys.MemFs } {
+        let (app, setup) = (app_in("/me"), setup_in("/me"))
+        let release = client.updates.Release { version: "2.0.0", build: 6, folder: "/me/fetched/build-6" }
+        let update = Exchanged { staged: "/me/fetched/build-6", kept: "/me/old", old_build: 5, new_build: 6 }
+        assert app.exchanged(setup, .Update(release)) == update
+        let _ = app.write(RECORD, change_in(r#""healthy""#).replace("{", "{\"old_build\":4,"))
+        assert app.exchanged(setup, .Return) == Exchanged { staged: "", kept: "/me/old", old_build: 4, new_build: 5 }
+    }
+}
+@tag("live") test "the updater says whether an administrator has to allow it" {
     provide { std.sys.Host, std.tasks.PoolTasks, OwnerOf(Owner { can_replace: false }) } {
         let dir = std.r#test.TempDir.with_prefix("rights")?
         defer dir.close_quiet()
@@ -175,17 +193,18 @@ esac
         chmod.args = ["755", setup.program.clone()]
         let _ = std.sys.Process.run(chmod)?
         let not_allowed = client.updates.Trouble.NotAllowed.reason()
-        for (answer, rights, permission) in [
-            (r#""none""#, client.updates.Rights.Enough, client.updates.Permission.Given)
-            (r#"{"ask":{"command":"'/a b/updater' root"}}"#, .NeedsAdmin, .Given)
-            (r#"{"ask":{"command":"cancel"}}"#, .NeedsAdmin, .Cancelled)
-            (r#"{"ask":{"command":"No disk"}}"#, .NeedsAdmin, .Refused("No disk"))
-            (r#"{"impossible":{"why":"Move it"}}"#, .Impossible("Move it"), .Refused("Move it"))
-            ("what?", .Impossible(not_allowed.clone()), .Refused(not_allowed))
+        setup.place = .Folder { path: "/me/Codevisor.app" }
+        for (answer, words, rights, permission) in [
+            (r#""none""#, "Let it", client.updates.Rights.Enough, client.updates.Permission.Given)
+            (r#""ask""#, "Let it", .NeedsAdmin, .Given)
+            (r#""ask""#, "cancel", .NeedsAdmin, .Cancelled)
+            (r#""ask""#, "No disk", .NeedsAdmin, .Refused("No disk"))
+            (r#"{"impossible":{"why":"Move it"}}"#, "Let it", .Impossible("Move it"), .Refused("Move it"))
+            ("what?", "Let it", .Impossible(not_allowed.clone()), .Refused(not_allowed))
         ] {
             std.sys.write_text("${dir.path()}/answer", answer)?
             assert setup.rights("/a b/plan.json").shown() == rights
-            assert setup.ask_admin("/a b/plan.json", "Let it") == permission
+            assert setup.ask_admin("/a b/plan.json", exchanged(), words) == permission
         }
         assert std.sys.Fs.read_text("${dir.path()}/asked")?.contains("rights /a b/plan.json\n")
         // One that doesn't know the question yet refuses it.

@@ -39,6 +39,11 @@ fn Attempt.waiting_place(attempt: Attempt) -> str needs { Machine } {
 fn Attempt.swap(attempt: Attempt) needs { Machine, std.sys.Fs } fails { Refusal } {
     match attempt.place {
         .Folder { path } => {
+            if attempt.rights() == .Administrator {
+                if Machine.build_in(path) != .Some(attempt.new_build) { Machine.put_in_place(attempt.change(), .Staged)? }
+                Machine.remove(attempt.staged)
+                return
+            }
             if Machine.build_in(path) != .Some(attempt.new_build) { Machine.exchange(path, attempt.staged)? }
             if Machine.build_in(attempt.staged) == .Some(attempt.old_build) {
                 Machine.remove(attempt.kept)
@@ -74,7 +79,10 @@ fn Attempt.bring_back(attempt: Attempt, with_data: bool) needs { Machine, std.sy
     Machine.settle()
     match attempt.place {
         .Folder { path } => {
-            if exists(path) { Machine.exchange(path, attempt.kept)? } else { Machine.move_folder(attempt.kept, path)? }
+            if attempt.rights() == .Administrator {
+                Machine.put_in_place(attempt.change(), .Kept)?
+                Machine.remove(attempt.kept)
+            } else if exists(path) { Machine.exchange(path, attempt.kept)? } else { Machine.move_folder(attempt.kept, path)? }
         }
         .Pointer { path, installed, .. } => point(path, installed, attempt.old_build)?
     }
@@ -92,7 +100,8 @@ priv fn Attempt.clear_new(attempt: Attempt) needs { Machine } {
 /// Copies what the new version could damage, and the version that runs when Sparkle is about to replace it. Without
 /// all of that there is no way back, so then the change must not begin.
 pub fn Attempt.keep(mut attempt: Attempt) needs { Machine, std.sys.Fs } fails { Refusal } {
-    if attempt.state is .Prepared { attempt.keep_version()? }
+    // The root mode leaves nothing of the old version behind, as Sparkle does.
+    if attempt.state is .Prepared || attempt.rights() == .Administrator { attempt.keep_version()? }
     for database in mut attempt.databases {
         database.other().forget()
         database.keep()?
