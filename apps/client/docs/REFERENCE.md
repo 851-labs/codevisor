@@ -34,7 +34,7 @@ The Swift app has two looks, because macOS draws its frame. Our client has both.
 | Quiet words on glass            | stronger                                                           | weaker                               |
 | Sheets                          | rounder, with a shadow, and a main button that is off is pale blue | no shadow, and that button is gray   |
 
-**The pictures of `./b compare` come from macOS 27.0.** Those of `./b compare --macos-26` come from macOS 26.6, in a smaller window, and there are only a few: chats, bots, the palette, a new chat and a sheet. Both commands draw our client in the look that belongs to the pictures, whatever your Mac has. Before you compare with a picture that somebody took of a screen, ask which macOS it shows.
+**The pictures of `./b compare` come from macOS 27.0.** Those of `./b compare --macos-26` come from macOS 26.6: chats, bots, the palette, a sheet, the sidebar, the inspector and the pages of the settings. They are smaller, because that screen was, so the settings end below their first 690 points. That Mac always showed its scroll bars, and `--macos-26` draws ours with them too. Both commands draw our client in the look that belongs to the pictures, whatever your Mac has. Before you compare with a picture that somebody took of a screen, ask which macOS it shows.
 
 ```sh
 ./b compare --macos-26             # every picture of macOS 26

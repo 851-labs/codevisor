@@ -36,6 +36,8 @@ const { values: options, positionals } = parseArgs({
 
 const system = options["macos-26"] ? "macos-26" : ""
 const forced = [system, options.inactive ? "inactive" : ""].filter(Boolean)
+const scrollBarsOfThatMac = system ? ["legacy-scrollers"] : []
+const clientLook = [...forced, ...scrollBarsOfThatMac]
 const folder = forced.map((part) => `${part}/`).join("")
 const suffix = forced.map((part) => `-${part}`).join("")
 
@@ -44,7 +46,7 @@ const drive = (...words) =>
   execFileSync("sh", [join(root, "packages/blood/scripts/tool.sh"), "drive", ...words], {
     cwd: root,
     encoding: "utf8",
-    env: forced.length > 0 ? { ...process.env, MISO_LOOK: forced.join(",") } : process.env,
+    env: clientLook.length > 0 ? { ...process.env, MISO_LOOK: clientLook.join(",") } : process.env,
     stdio: ["ignore", "pipe", "inherit"]
   })
 
