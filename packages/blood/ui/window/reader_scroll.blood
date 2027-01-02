@@ -1,6 +1,60 @@
 /// The cursor of a screen reader moves through what is drawn. A list draws the rows in its view, so the next ones have to
 /// come into view before the cursor is at the edge.
+namespace ui
+
+/// What the cursor of a screen reader came to in a node: how far below the node's top it begins, and how tall it is.
+@derive(Copy, Show) pub struct ReaderPlace { pub y: f32, pub h: f32 }
+
+/// The node just closed brings what the cursor of a screen reader comes to into sight, with the message of `send`. A
+/// list without it gets the turn of a wheel instead.
+@inline
+pub fn View.on_reader<Msg>(mut v: ui.View<Msg>, send: |ui.ReaderPlace| -> Msg) {
+    if !ui.engine.mark_reader_last(mut v) { return }
+    let .Some(at) = ui.engine.take_reader_event(mut v) else { return }
+    v.reply = .Some(send(at))
+    v.input_reply = ui.engine.INPUT_REPLY_SEND
+}
+
 namespace ui.engine
+
+fn mark_reader_last<Msg>(mut v: ui.View<Msg>) -> bool {
+    if v.last_closed == ui.NO_NODE { return false }
+    let ix = v.last_closed.to_u64()
+    if ix < v.msg_floor || ix >= v.decl.len() || v.decl.id[ix].is_none() { return false }
+    insert_mark_sorted(mut v.decl, Mark {
+        node: v.last_closed, follows_reader: true, flags: 0, value_at: 0, value_len: 0
+    })
+    v.memo_edit(ix)
+    true
+}
+fn take_reader_event<Msg>(mut v: ui.View<Msg>) -> Option<ui.ReaderPlace> {
+    let .Some(req) = v.input_request else { return .None }
+    let .Reader { h } = req.event.kind else { return .None }
+    if v.decl.id[v.last_closed.to_u64()].bits != req.key { return .None }
+    let y = req.event.y
+    v.input_request = .None
+    v.request_consumed = true
+    .Some(ui.ReaderPlace { y, h })
+}
+/// Tells the node around `id` that follows a screen reader where its cursor is.
+fn tell_reader<Msg>(mut w: ui.Scene<Msg>, id: ui.Id) -> Option<(InputDriver, Pump<Msg>)> {
+    let at = w.rect_of(id)?
+    let node = w.slab.v.decl.find(id)?
+    let (key, rect) = loop (p: u32 = node) {
+        if p == ui.NO_NODE { return .None }
+        let i = p.to_u64()
+        if w.slab.v.decl.marks.any({ m => m.node == p && m.follows_reader }) {
+            break (w.slab.v.decl.id[i].bits, w.slab.shown.presented[i])
+        }
+        continue(w.slab.v.decl.parent[i])
+    }
+    let event = ui.InputEvent {
+        kind: .Reader { h: at.h }, x: 0.0, y: at.y - rect.y, rect, mods: ui.Mods {}, time_ns: w.now_ns
+    }
+    let d = InputDriver {}
+    let p = start_probe(mut d, mut w, key, .NotifyOnly, move event)
+    .Some((move d, move p))
+}
 
 /// How much of a list stays between the cursor and its edge, where the list goes on.
 priv const READER_ROOM: f32 = 0.25
@@ -26,10 +80,28 @@ fn reader_wheel<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> Option<ui.Input> {
     }
 }
 
+/// So much of a page is new when a screen reader turns it.
+priv const READER_PAGE: f32 = 0.8
+
+/// The wheel that turns a page of the list or scroll view that `id` is, or is in.
+fn reader_page<Msg>(w: ui.Scene<Msg>, id: ui.Id, down: bool) -> Option<ui.Input> {
+    let node = w.slab.v.decl.find(id)?
+    loop (p: u32 = node) {
+        if p == ui.NO_NODE { break .None }
+        let i = p.to_u64()
+        if w.slab.v.decl.kind[i] is .Scroll | .List { .. } {
+            let at = w.slab.shown.presented[i]
+            let dy = at.h * if down { READER_PAGE } else { 0.0 - READER_PAGE }
+            break .Some(.Wheel { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0, dy, precise: true })
+        }
+        continue(w.slab.v.decl.parent[i])
+    }
+}
+
 /// How far a list has to move for what is `len` high and starts `top` below its edge. Of something that is higher than
 /// the room, the start shows.
 @budget(max_heap_allocs: 0)
-priv fn reader_step(top: f32, len: f32, view: f32) -> f32 {
+pub fn reader_step(top: f32, len: f32, view: f32) -> f32 {
     let room = view * READER_ROOM
     let above = top - room
     let below = top + len - (view - room)

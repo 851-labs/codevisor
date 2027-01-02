@@ -1864,6 +1864,8 @@ pub enum InputKind {
     PasteItems { items: Vec<ui.Parcel> }
     /// Something dragged from another app. It goes to `View.on_drop` only.
     Drop { phase: ui.DropPhase, items: Vec<ui.Parcel>, moves: bool, way: ui.engine.DropWay }
+    /// The cursor of a screen reader came to something `h` tall in the node. It goes to `View.on_reader` only.
+    Reader { h: f32 }
     /// The system asks a node that declared `View.text_input` to select `lo..hi`, in UTF-16 units.
     Select { lo: u32, hi: u32 }
     /// This node gained keyboard focus.
@@ -2003,7 +2005,7 @@ pub fn InputMask.from_kind(kind: ui.InputKind) -> ui.InputMask {
         .Pinch => .Wheel
         .Paste | .PasteItems => .Key
         .Select => .Text
-        .Drop | .Outside => .Down
+        .Drop | .Outside | .Reader => .Down
     }
     ui.InputMask.of(flag)
 }
@@ -3521,6 +3523,8 @@ pub struct Mark {
     pub input_mask: u16 = 0u16
     pub right_click: Option<u32> = .None
     takes_drop: bool = false
+    /// From `View.on_reader`.
+    follows_reader: bool = false
     role: Option<ui.engine.Role> = Option.None
     /// Where in `Decl.bytes` the name from `View.describe_name` is.
     name: Option<(u32, u32)> = Option.None

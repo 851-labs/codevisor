@@ -56,7 +56,7 @@ pub fn DocPainter.draw_controls<M: std.Clone>(
         let is_said = i >= from && i < to
         if is_said { a.describe_text(mut v, i) }
         if !b.is_clipped {
-            if is_said || a.is_visible(a.y + b.y, b.height()) { describe_heading(mut v, a, i) }
+            if a.for_reader || a.is_visible(a.y + b.y, b.height()) { describe_heading(mut v, a, i) }
             describe_note(mut v, a, i)
             draw_links(mut v, a, root, i, a.x + b.x, a.y + b.y, send)
         }

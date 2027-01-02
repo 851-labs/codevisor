@@ -1,0 +1,66 @@
+/// A screen reader goes from heading to heading, from link to link and from message to message. It finds only what is
+/// in the tree, so the next of each is there too, however far away it is, and its cursor jumps to it.
+namespace transcript
+
+@derive(Copy, Eq) priv enum Landmark { Message, Heading, Link }
+
+priv fn Row.has_landmark(row: Row, kind: Landmark, assets: kit.markdown.Assets) -> bool {
+    if kind is .Message { return row.shape is .Prompt | .Reply }
+    if !(row.shape is .Reply) || !may_have(row.text, kind) { return false }
+    if row.doc is .Some(d) { d.has_landmark(kind) } else { row.parse_doc(assets).has_landmark(kind) }
+}
+/// Reading all of a long chat as Markdown would take too long, so this looks at the lines first.
+priv fn may_have(text: str, kind: Landmark) -> bool {
+    let in_code = false
+    for line in text.lines() {
+        let t = std.text.trim(line)
+        if t.starts_with("```") || t.starts_with("~~~") { in_code = !in_code; continue }
+        if in_code { continue }
+        let has = match kind {
+            .Heading => t.starts_with("#"), .Link => t.contains("](") || t.contains("http"), .Message => false
+        }
+        if has { return true }
+    }
+    false
+}
+priv fn kit.markdown.Doc.has_landmark(d: kit.markdown.Doc, kind: Landmark) -> bool {
+    match kind {
+        .Heading => d.blocks.any({ b => b.heading > 0 }), .Link => !d.links.is_empty(), .Message => false
+    }
+}
+/// The next row with each of them before row `from` and after row `to`, in their order.
+fn State.find_landmarks(s: State, from: u64, to: u64) -> Vec<RowId> {
+    let found: Vec<u64> = []
+    for kind in [Landmark.Message, .Heading, .Link] {
+        let i = from
+        while i > 0 { i -= 1; if s.rows[i].has_landmark(kind, s.assets) { found.push(i); break } }
+        for k in to + 1..s.rows.len() { if s.rows[k].has_landmark(kind, s.assets) { found.push(k); break } }
+    }
+    found.sort()
+    found.dedup()
+    [s.rows[i].id for i in found]
+}
+
+/// Lays them out right over and right under the rows in reach, which is well out of sight.
+fn FrameLayout.add_landmarks<Msg>(mut plan: FrameLayout, mut v: ui.View<Msg>, s: State) {
+    let last: view RowLayout = plan.rows[plan.rows.len() - 1]
+    let (first_row, last_row, top, down) = (plan.rows[0].row, last.row, plan.rows[0].y, last.y + last.h)
+    for id in s.landmarks {
+        let .Some(row) = s.row_index(id) else { continue }
+        if row >= first_row && row <= last_row { continue }
+        let shown = layout_row(mut v, s, plan.page_size, row)
+        if row > last_row {
+            shown.y = down
+            down += shown.h
+        } else {
+            for over in mut plan.landmarks { over.y -= shown.h }
+            shown.y = top - shown.h
+        }
+        plan.landmarks.push(move shown)
+    }
+}
+/// Whether the row is only there to jump to.
+@budget(max_heap_allocs: 0)
+fn FrameLayout.is_landmark(plan: FrameLayout, row: u64) -> bool {
+    row < plan.rows[0].row || row > plan.rows[plan.rows.len() - 1].row
+}

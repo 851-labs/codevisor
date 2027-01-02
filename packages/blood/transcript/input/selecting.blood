@@ -77,7 +77,11 @@ pub fn State.first_selected_message(s: State) -> Option<RowId> {
 pub fn State.clear_selection(mut s: State) { s.selection = .None }
 
 /// While the composer grows around a pasted quote, a frame at the bottom must not restart following.
-enum EndHold { Free, Finding, Quoting(u64), Disclosure(LineId) }
+enum EndHold {
+    Free, Finding, Quoting(u64), Disclosure(LineId)
+    /// What a screen reader is on would leave the window.
+    Reading
+}
 pub fn State.quoted(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.selection = .None
     let at = cmds.now()
@@ -89,7 +93,7 @@ fn State.holds_end(s: State) -> bool {
     if s.end_hold is .Disclosure(line) && s.line_index(line) is .Some((row, i)) && s.rows[row].lines[i].open {
         return true
     }
-    s.end_hold is .Quoting(_) || s.selection is .Some(chosen) && !chosen.is_empty()
+    s.end_hold is .Quoting(_) | .Reading || s.selection is .Some(chosen) && !chosen.is_empty()
 }
 
 /// The part of a work disclosure that was visible to Copy.
