@@ -2,8 +2,10 @@ namespace client.uploads.live
 
 pub enum Job { Send(Parcel), Stop(core.RequestId) }
 pub struct Parcel {
-    priv id: core.RequestId, priv machine: client.workspaces.MachineId, priv path: str, priv name: str
+    priv id: core.RequestId, priv machine: client.workspaces.MachineId, priv from: Origin, priv name: str
 }
+/// Where a file is before it goes up.
+priv enum Origin { Here(str), On(client.workspaces.MachineId, str) }
 
 /// What somebody pasted is kept beside their drafts. A cache could be emptied under them.
 priv fn pasted_folder(profile: str) -> str { "$profile/pasted" }
@@ -19,7 +21,16 @@ pub layer Live(line: view worker.ClientEnd<Job, client.uploads.Event>, profile: 
     }
     fn start(machine: client.workspaces.MachineId, path: str, name: str) -> core.RequestId {
         let id = serial.with { mut n => n += 1; core.RequestId.new(n) }
-        line.send(.Send(Parcel { id, machine: machine.clone(), path: path.clone(), name: name.clone() }), too_many)
+        let parcel = Parcel { id, machine: machine.clone(), from: .Here(path.clone()), name: name.clone() }
+        line.send(.Send(parcel), too_many)
+        id
+    }
+    fn copy(
+        from: client.workspaces.MachineId, file: client.chats.Attachment, to: client.workspaces.MachineId
+    ) -> core.RequestId {
+        let id = serial.with { mut n => n += 1; core.RequestId.new(n) }
+        let origin = Origin.On(from.clone(), file.file_id.clone())
+        line.send(.Send(Parcel { id, machine: to.clone(), from: origin, name: file.name.clone() }), too_many)
         id
     }
     fn stop(id: core.RequestId) { line.send(.Stop(id), too_many) }
@@ -60,7 +71,12 @@ pub fn run(
         }
         let .Some(one) = move waiting.try_remove(0) else { continue }
         let is_wanted = true
-        let result = upload(one) { sent, piece, of =>
+        let place = "$profile/copying"
+        let path = match move fetch(one, place) {
+            .Ok(path) => move path
+            .Err(why) => { line.post(client.uploads.Event { id: one.id, news: .Done(.Err(move why)) }); continue }
+        }
+        let result = upload(one, path) { sent, piece, of =>
             // A large one takes long enough for somebody to take it out again.
             while move line.try_next() is .Some(job) {
                 if take(mut waiting, move job, .Some(one.id)) { is_wanted = false }
@@ -70,6 +86,8 @@ pub fn run(
             }
             is_wanted
         }
+        // One that stays is overwritten by the next.
+        if path == place { let _ = try std.sys.Fs.remove(place) }
         if is_wanted { line.post(client.uploads.Event { id: one.id, news: .Done(move result) }) }
     }
 }
@@ -96,14 +114,38 @@ priv fn unread() -> api.Failure { .Unreadable { reason: "Can’t read this file"
 priv fn is_news(sent: u64, piece: u64, of: u64) -> bool {
     of > 0 && sent * 100 / of > sent.saturating_sub(piece) * 100 / of
 }
+/// A file on another machine comes here first. One goes up at a time, so they share the place where it waits.
+priv fn fetch(job: Parcel, place: str) -> Result<str, api.Failure> needs {
+    client.calls.Addresses, std.sys.Fs, std.sys.Net, std.sys.Poll
+} {
+    let (machine, id) = match job.from {
+        .Here(path) => return .Ok(path.clone())
+        .On(machine, id) => (machine.clone(), id.clone())
+    }
+    let at = match move client.calls.Addresses.address(machine) {
+        .Ok(at) => move at, .Err(why) => return .Err(move why)
+    }
+    let file = std.sys.Fs.open(place, .Truncate) ?? return .Err(no_room())
+    let is_full = false
+    let got = api.live.download(at, api.Request.new(.Get, "/v1/files/${api.segment(id)}")) { piece, _ =>
+        is_full = (try std.sys.Fs.write_all(file, piece)) is .Err(_)
+        !is_full
+    }
+    std.sys.Fs.close_quiet(move file)
+    if is_full { return .Err(no_room()) }
+    match got { .Ok(_) => .Ok(place.clone()), .Err(why) => .Err(why.clone()) }
+}
+priv fn no_room() -> api.Failure { .Unreadable { reason: "This computer can’t keep the file while it is copied" } }
 /// `goes_on` hears before each piece how much has left, and says whether somebody still wants the file there.
-priv fn upload(job: Parcel, goes_on: (u64, u64, u64) -> bool) -> Result<client.chats.Attachment, api.Failure> needs {
+priv fn upload(
+    job: Parcel, path: str, goes_on: (u64, u64, u64) -> bool
+) -> Result<client.chats.Attachment, api.Failure> needs {
     client.calls.Addresses, std.sys.Fs, std.sys.Net, std.sys.Poll
 } {
     let at = match move client.calls.Addresses.address(job.machine) {
         .Ok(at) => move at, .Err(why) => return .Err(move why)
     }
-    let file = std.sys.Fs.open(job.path, .Read) ?? return .Err(unread())
+    let file = std.sys.Fs.open(path, .Read) ?? return .Err(unread())
     defer std.sys.Fs.close_quiet(move file)
     let count = std.sys.Fs.size(file) ?? return .Err(unread())
     let request = api.post_files(api.PostFilesQuery { name: .Some(job.name.clone()) })
@@ -138,7 +180,7 @@ test "a file that nobody wants any more leaves the line, whether it waits or goe
     let machine = client.workspaces.MachineId { text: "laptop" }
     let waiting: Vec<Parcel> = []
     for n in 1..4 {
-        let one = Parcel { id: core.RequestId.new(n), machine: machine.clone(), path: "/$n.mov", name: "$n.mov" }
+        let one = Parcel { id: core.RequestId.new(n), machine: machine.clone(), from: .Here("/$n.mov"), name: "$n.mov" }
         assert !take(mut waiting, .Send(move one), .None)
     }
     assert !take(mut waiting, .Stop(core.RequestId.new(2)), .Some(core.RequestId.new(1)))

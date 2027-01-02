@@ -197,44 +197,6 @@ test "the sandbox sheets cancel without saving and submit the active profile fie
     }
 }
 
-test "an uploaded attachment survives an unsupported sandbox send and a switch back to the host" {
-    let d = open_window(1280.0, client.samples.snapshot())
-    provide { client.samples.Everything } {
-        settle_setup(mut d)
-        d.send_msg(.Draft(.Compose(.Pick(.Config("model"), "claude-sonnet-5-6"))))
-        d.type_text("Check this file")
-        let file = ui.Parcel { kind: .Image, source: "file:/sample/diagram.png", name: "diagram.png" }
-        d.send_msg(.Draft(.Compose(.File(.Dropped([file])))))
-        settle_setup(mut d)
-        d.click("Machine")
-        rest(mut d)
-        d.click("Linux")
-        settle_setup(mut d)
-        d.click("Message")
-        d.send_msg(.Draft(.Compose(.DraftPick(.Parameter(.Config("model"), "haiku")))))
-        d.key(.Enter)
-        settle_setup(mut d)
-        d.click("Edit Message")
-        settle_setup(mut d)
-        d.click("Machine")
-        rest(mut d)
-        d.click("This Mac")
-        settle_setup(mut d)
-        d.click("Message")
-        d.send_msg(.Draft(.Compose(.DraftPick(.Parameter(.Config("model"), "haiku")))))
-        d.key(.Enter)
-        for _ in 0..12 {
-            for m in move d.page.state.take_news() { d.send_msg(m) }
-            if d.page.state.shown is .Workspace(_) && d.page.state.chosen.records.starts.is_empty() { break }
-        }
-        let events = client.chats.Chats.take_events()
-        assert events.any({ e => e.changes.any({ change =>
-            change is .Item(.Prompt(p)) && p.text == "Check this file"
-                && p.attachments.len() == 1 && p.attachments[0].name == "diagram.png"
-        }) })
-    }
-}
-
 test "adding a provider keeps its key out of sight and goes on with the first profile" {
     let d = open_window(1280.0, client.samples.snapshot())
     provide { client.samples.Everything } {

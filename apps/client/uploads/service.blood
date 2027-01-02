@@ -12,6 +12,10 @@ pub service Uploads {
     /// long as a draft names it. The path has the ending of the name, or that of a PNG if there is none.
     fn paste_path(name: str) -> Option<str>
     fn start(machine: client.workspaces.MachineId, path: str, name: str) -> core.RequestId
+    /// Gives a file that one machine has to another one, which then knows it by an id of its own.
+    fn copy(
+        from: client.workspaces.MachineId, file: client.chats.Attachment, to: client.workspaces.MachineId
+    ) -> core.RequestId
     /// Nobody wants it there any more. Those behind it go on, and nothing more is heard of it.
     fn stop(id: core.RequestId)
     fn take_events() -> Vec<Event>

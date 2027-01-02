@@ -63,6 +63,9 @@ test "returning to the original machine after a restart recovers an uploaded fil
 priv layer Shelf: client.uploads.Uploads {
     fn paste_path(name: str) -> Option<str> { .Some("/pasted/$name") }
     fn start(_machine: client.workspaces.MachineId, _path: str, _name: str) -> core.RequestId { core.RequestId.new(1) }
+    fn copy(
+        _from: client.workspaces.MachineId, _file: client.chats.Attachment, _to: client.workspaces.MachineId
+    ) -> core.RequestId { core.RequestId.new(0) }
     fn stop(_id: core.RequestId) {}
     fn take_events() -> Vec<client.uploads.Event> { [] }
 }

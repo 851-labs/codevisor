@@ -47,7 +47,6 @@ struct Prompt {
 }
 enum Progress {
     Editing
-    NeedsHost(Prompt)
     Sandbox(Prompt, Action)
     Installing(Prompt, str)
     Preparing(Prompt)
@@ -57,6 +56,8 @@ enum Progress {
     /// It is set up, and this computer isn’t connected to it yet.
     Reaching(Prompt, Handover)
     AgentWaits(Prompt, Handover, str)
+    /// Its agent is ready. What goes along is still on the machine where it was written.
+    Copying(Prompt, Handover, Copies)
     HandingOver(Prompt, Handover)
     Disconnected(Prompt, Step, core.RequestId)
     Checkout(Prompt, str, Option<str>), Next(Prompt, Step)
@@ -108,7 +109,7 @@ pub enum Out {
 }
 pub enum Msg {
     Transcript(transcript.Msg), Typed(transcript.TypedPosition)
-    Profiles(core.RequestId), Room(core.RequestId), ReloadProfiles, ManageSizes
+    CopyAsked(core.RequestId), Profiles(core.RequestId), Room(core.RequestId), ReloadProfiles, ManageSizes
     Checked(core.RequestId, Vec<(str, client.sandboxes.Startup)>)
     ConnectionLimit(client.workspaces.WorkspaceId, client.workspaces.ChatId), Reconnect
     Backups, SandboxChanged, SandboxAction(Action), Logs, LogList(kit.terminal.LogMsg)
@@ -250,7 +251,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool, sto
             return .Some(.Sent(session.workspace.clone(), session.chat.clone()))
         }
         .Editing | .Installing(_, _) | .Building(_, _, _) | .SettingUp(_, _) | .Reaching(_, _)
-        | .AgentWaits(_, _, _) | .HandingOver(_, _) | .Sandbox(_, _) | .NeedsHost(_)
+        | .AgentWaits(_, _, _) | .HandingOver(_, _) | .Sandbox(_, _) | .Copying(_, _, _)
         | .Waiting(_, _, _) | .Disconnected(_, _, _) | .Failed(_, _, _) => return .None
     }
     let request: client.projects.Request = match step {
