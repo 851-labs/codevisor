@@ -68,9 +68,10 @@ priv fn State.new_target(mut s: State, channel: client.web.Channel) -> client.we
     s.browser_serial += 1
     client.web.Target { owner: channel.clone(), id: "target-${s.browser_serial}" }
 }
-/// What a page of a chat opened belongs to the chat too, which hears of it.
-fn State.hand_down(mut s: State, source: u64, mut part: client.browser.State) {
+/// What a page of a chat opened belongs to the chat too, which hears of it. The page beside it may be the person's.
+fn State.hand_down(mut s: State, source: u64, pane: kit.dock.PaneId, mut part: client.browser.State) {
     for j in 0..s.tabs[source].leaves.len() {
+        if s.tabs[source].leaves[j].pane != pane { continue }
         let .Browser(page) = s.tabs[source].leaves[j].content else { continue }
         let .Some(from) = page.owner() else { continue }
         if !s.grants.contains(from.owner) { continue }

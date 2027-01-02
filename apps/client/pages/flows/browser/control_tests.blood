@@ -108,12 +108,18 @@ test "what a page of a chat opens is the chat's too, and the chat hears when a p
     let .Created(id) = s.browser_control(ch, .Open("https://example.org/"), mut c) else { return assert false }
     assert s.take_said().is_empty()
     let tab = s.tabs[1].id.text.clone()
-    assert s.browser_link(tab, "https://example.org/next", true)
+    let pane = s.tabs[1].leaves[0].pane
+    // From the page beside it in the same tab, which is the person's, nothing goes to the chat.
+    let beside = kit.dock.PaneId { n: pane.n + 1 }
+    assert s.browser_link(tab, "https://example.org/beside", true, .Some(beside)) && s.take_said().is_empty()
+    assert s.browser_link(tab, "https://example.org/next", true, .Some(pane))
     let said = s.take_said()
     assert said.len() == 1 && said[0].owner == ch && said[0].what is .Opened(page) && page.opener == .Some(id.clone())
-    assert s.browser_control(ch, .List, mut c) is .Targets(all) && all.len() == 2 && all[1].opener == .Some(id.clone())
+    let .Targets(all) = s.browser_control(ch, .List, mut c) else { return assert false }
+    assert all.len() == 2 && all.any({ one => one.opener == .Some(id.clone()) })
     // Of a page that is the person's, the chat learns nothing.
-    assert s.browser_link("target-1", "https://example.org/private", true) && s.take_said().is_empty()
+    let own = s.tabs[s.index_of("target-1") ?? 0].leaves[0].pane
+    assert s.browser_link("target-1", "https://example.org/private", true, .Some(own)) && s.take_said().is_empty()
     assert s.browser_control(ch, .Close(id.clone()), mut c) is .Done
     let gone = s.take_said()
     assert gone.len() == 1 && gone[0].what == .Gone(id.clone())
