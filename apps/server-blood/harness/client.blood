@@ -149,7 +149,7 @@ priv fn ClientReader.run(move reader: ClientReader) needs { HarnessHost } {
         for line in lines.take(bytes) { deliver(client, incoming, line) }
     })
     start.settle_after_exit(client.child)
-    if !client.is_closed() { let _ = incoming.send(.Ended { message: client.end(stderr) }) }
+    if !client.is_closed() { let _ = incoming.send(.Ended { message: if start.was_given_up() { stayed_silent().message } else { client.end(stderr) } }) }
     incoming.close()
     ClientReader.release(ClientReader { client: move client, output: move output, incoming: move incoming, start: move start })
 }

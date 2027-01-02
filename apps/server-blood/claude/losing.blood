@@ -22,7 +22,7 @@ pub fn State.lose_process(mut state: State, message: str) -> Option<u64> needs {
         .Live { revivals } => revivals,
         .Reviving { attempt } => attempt,
     }
-    if attempts >= MOST_REVIVALS {
+    if attempts >= MOST_REVIVALS || server.harness.is_silence(message) {
         state.finish_lost_turn(message, lost)
         return .None
     }
