@@ -136,6 +136,7 @@ pub fn Item.id(i: Item) -> view str { match i { .Prompt(p) => p.id, .Turn(t) => 
     /// Oldest first.
     pub items: Vec<Item> = []
     pub waiting: Vec<WaitingPrompt> = []
+    pub setups: Vec<Setup> = []
     pub stop: Stop = .None
     pub resume: Resume = .Never
     /// Why the machine didn't do what the person asked for last: to stop, or to change the queue.

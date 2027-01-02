@@ -112,6 +112,7 @@ priv fn find_body(step: client.chats.Step, id: transcript.RowId) -> Option<clien
 }
 
 fn State.open_body(mut s: State, id: transcript.RowId) {
+    if setup_body(s.known, id) is .Some(source) { s.bodies.push(reading_for(source.item, source)); return }
     for item in s.known.items {
         if item is .Prompt(p) && p.more is .Some(source) && body_id(source) == id {
             s.bodies.push(reading_for(p.id, source))

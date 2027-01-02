@@ -7,7 +7,7 @@ struct Record {
     question: Option<client.chats.Questionnaire> = .None
     resolved: Set<str> = Set.new()
     plan: Plan = .None
-    todo: Vec<client.chats.Task> = []
+    todo: Vec<client.chats.Task> = [], setups: Vec<client.chats.Setup> = []
     resume: client.chats.Resume = .Never
     gate: Option<api.SessionUpdateGate> = .None
     goal: Option<client.chats.Goal> = .None
@@ -24,6 +24,7 @@ struct Record {
 }
 fn Record.of(page: api.TranscriptPage, wall_ms: i64 = 0) -> Record {
     let r = Record { items: items_of(page, wall_ms), before: page.next_before.clone(), cursor: page.event_cursor }
+    r.setups = setups_of(page)
     r.usage = page.usage.clone() ?? api.SessionUsage {}
     r.gate = page.update_gate.clone()
     if page.skills is .Some(known) { r.skills = .Some(agent_skills(known)) }
@@ -41,7 +42,7 @@ fn Record.words(r: Record, outgoing: Vec<Outgoing>) -> client.chats.Chat {
     client.chats.Chat {
         items: r.items.clone(), waiting: words_of(outgoing), has_earlier: r.before is .Some(_)
         context: r.context(), todo: r.todo.clone(), request: r.request(), goal: r.goal.clone(), gate: r.gate_words()
-        resume: r.resume, skills: r.skills.clone()
+        resume: r.resume, skills: r.skills.clone(), setups: r.setups.clone()
     }
 }
 priv fn Record.context(r: Record) -> Option<client.chats.ContextUsage> {

@@ -48,6 +48,8 @@ Failure notices wrap the explanation in place so the cause stays readable withou
 
 **Codevisor's own steps.** A workflow shows its description, and what it does right now while it runs. Its icon is that of the site, app or plugin that it uses, which comes from the machine of the chat. After a failure the title says why in a few words, and opening it gives the whole reason without the lines of the program. A success shows its result without empty parts, and its pictures, which open in the lightbox. Skills and the search for tools have titles of their own. Several of these in a row are “Used 3 integration tools”.
 
+**What was set up first.** Above the first answer stands how long the worktree, the project's own script or the return of a sandbox took, such as “Set up worktree in 1m 4s”. Its log comes from the machine when somebody opens the line. One that failed is open, with the reason. A sandbox that is being prepared shows its steps and its log in place of the chat, a paused one offers Wake, and a restart is a line between the messages.
+
 **iPhone builds.** Their cards show only while iOS Distribution is on. The Mac shows the app’s own icon, its version, and that the iPhone downloads it. After it has expired the card asks for a new build.
 
 **Mentions.** Only the feed has them. In a chat neither the Swift app nor this one gives an @ a meaning.
@@ -76,7 +78,7 @@ Server-attributed task results, updates and messages from other agents stand in 
 - [x] (S) Tell where the chat forked or earlier context was compacted.
 - [ ] (M) Read the goal, answer summary and setup requests in context after reopening a chat. This waits for client-composer.
 - [ ] (M) Use plugin cards and inline apps without leaving the answer. This waits for client-plugins.
-- [ ] (M) Follow sandbox startup and logs, wake a paused session and recognize a restart.
+- [x] (M) Follow sandbox startup and logs, wake a paused session and recognize a restart.
 - [x] (M) See when a usage limit resets and cancel an automatic resume.
 - [x] (L) With iOS Distribution enabled, see a build’s title and version on Mac, hand it to my iPhone and request another after expiry.
 

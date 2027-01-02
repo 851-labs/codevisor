@@ -1,0 +1,85 @@
+/// What was set up before the agent could work, above its first answer. The log opens below it.
+namespace client.conversation
+
+priv fn setup_line(s: client.chats.Setup) -> transcript.RowId {
+    if s.more is .Some(source) && !(s.stage is .Failed { .. }) { body_id(source) } else { row_id(s.id, "setup") }
+}
+priv fn setup_step(s: client.chats.Setup, bodies: Vec<Reading>) -> transcript.WorkStep {
+    let step = transcript.WorkStep { id: .Some(setup_line(s)), title: s.title(), detail: setup_log(s, bodies) }
+    let .Failed { why } = s.stage else { return step }
+    // Why it failed is there at once. The log is a line of its own below it.
+    let log = transcript.WorkStep { title: "Log", detail: step.detail.clone() }
+    log.id = .Some(if s.more is .Some(source) { body_id(source) } else { row_id(s.id, "log") })
+    step.symbol = client.icons.Icon.Warning.symbol()
+    step.open = true
+    step.detail = why.clone()
+    if !log.detail.is_empty() { step.children.push(move log) }
+    step
+}
+priv fn setup_log(s: client.chats.Setup, bodies: Vec<Reading>) -> str {
+    let source = s.more ?? return s.log.clone()
+    for body in bodies {
+        if body.line != body_id(source) { continue }
+        if body.progress is .Here(text) { return plain_log(text) }
+        if body.progress is .Failed(reason) { return "$reason\nReopen to try again." }
+    }
+    "Loading…"
+}
+/// The machine notes which stream every line came from, which says nothing to a person.
+priv fn plain_log(text: str) -> str {
+    let lines: Vec<str> = []
+    for line in text.split("\n") {
+        let words: view str = line
+        for stream in ["[stdout] ", "[stderr] "] { if line.starts_with(stream) { words = line[stream.len()..] } }
+        lines.push(words.to_owned())
+    }
+    std.text.join(lines, "\n").trim().clone()
+}
+priv fn add_setups(mut out: Vec<transcript.RowUpdate>, c: client.chats.Chat, after: Option<str>, bodies: Vec<Reading>) {
+    for s in c.setups {
+        if s.after != after { continue }
+        out.push(.Changed(transcript.Row.work(setup_step(s, bodies)).with_id(setup_line(s))))
+    }
+}
+/// Those from before the agent could work. They are at the very start, so they wait until that is loaded.
+fn opening_setups(mut out: Vec<transcript.RowUpdate>, c: client.chats.Chat, bodies: Vec<Reading>) {
+    if !c.has_earlier { add_setups(mut out, c, .None, bodies) }
+}
+/// Those after item `i`. The message that started the chat stands over the opening ones.
+fn setups_after(mut out: Vec<transcript.RowUpdate>, c: client.chats.Chat, i: u64, bodies: Vec<Reading>) {
+    if c.setups.is_empty() { return }
+    if i == 0 && c.items[0] is .Prompt(_) { opening_setups(mut out, c, bodies) }
+    add_setups(mut out, c, .Some(c.items[i].id().to_owned()), bodies)
+}
+fn setup_body(c: client.chats.Chat, id: transcript.RowId) -> Option<client.chats.Body> {
+    for s in c.setups { if s.more is .Some(source) && body_id(source) == id { return .Some(source.clone()) } }
+    .None
+}
+
+test "a setup stands between the first message and the answer, and its log comes when it is opened" {
+    let more = client.chats.Body { item: "setup:a", key: "worktree.setup", field: "text", revision: 0, bytes: 40 }
+    let setup = client.chats.Setup {
+        id: "s", kind: .Worktree, stage: .Done { ms: .Some(4000) }, more: .Some(more.clone())
+    }
+    let c = client.chats.Chat { setups: [setup.clone()], items: [
+        .Prompt(client.chats.Prompt { id: "p", text: "Start" })
+        .Turn(client.chats.Turn { id: "t", progress: .Ended { seconds: 0 }, parts: [
+            .Said(client.chats.Message { id: "m", text: "Done." })
+        ] })
+    ] }
+    let rows = rows_of(c, .All, [])
+    assert rows[1] is .Changed(row) && row.text == "Set up worktree in 4s" && row.id == body_id(more)
+    assert setup_body(c, body_id(more)) == .Some(more.clone())
+    let here = Reading {
+        owner: "s", line: body_id(more), source: more.clone(), progress: .Here("[stdout] one\n[stderr] two\n")
+    }
+    let loaded: Vec<Reading> = [here]
+    assert setup_step(setup, loaded).detail == "one\ntwo"
+    setup.stage = .Failed { why: "exit 1" }
+    let failed = setup_step(setup, loaded)
+    assert failed.open && failed.detail == "exit 1" && failed.children.len() == 1
+    assert failed.children[0].id == .Some(body_id(more)) && failed.children[0].detail == "one\ntwo"
+    // What came before the page that is loaded stays away until that is there.
+    c.has_earlier = true
+    assert !rows_of(c, .All, []).any({ r => r is .Changed(row) && row.id == body_id(more) })
+}

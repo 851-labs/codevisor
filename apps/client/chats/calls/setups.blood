@@ -1,0 +1,42 @@
+/// What was made ready before the agent could work: a worktree, the project's own script, or a sandbox that came back.
+namespace client.chats
+
+@derive(Eq, Show) pub struct Setup {
+    pub id: str
+    pub kind: SetupKind
+    pub stage: SetupStage
+    /// The item that it comes after. None for what came before the first.
+    pub after: Option<str> = .None
+    /// What it printed, if that came along, or where the machine keeps it.
+    pub log: str = ""
+    pub more: Option<Body> = .None
+}
+@derive(Copy, Eq, Show) pub enum SetupKind { Worktree, Project, Sandbox }
+@derive(Eq, Show) pub enum SetupStage { Running, Done { ms: Option<u64> }, Failed { why: str } }
+
+pub fn Setup.title(s: Setup) -> str {
+    let (active, done, what): (str, str, str) = match s.kind {
+        .Worktree => ("Setting up worktree", "Set up worktree", "set up worktree")
+        .Project => ("Setting up project", "Set up project", "set up project")
+        .Sandbox => ("Restoring sandbox", "Restored sandbox", "restore sandbox")
+    }
+    match s.stage {
+        .Running => "$active…"
+        .Failed { .. } => "Could not $what"
+        .Done { ms } => {
+            let all = ((ms ?? 0) + 500) / 1000
+            if all == 0 { "$done in a moment" } else if all < 60 { "$done in ${all}s" }
+            else { "$done in ${all / 60}m ${all % 60}s" }
+        }
+    }
+}
+
+test "a setup says what it was and how long it took" {
+    let s = Setup { id: "a", kind: .Worktree, stage: .Done { ms: .Some(64_400) } }
+    assert s.title() == "Set up worktree in 1m 4s"
+    s.stage = .Done { ms: .Some(300) }
+    assert s.title() == "Set up worktree in a moment"
+    s.kind = .Sandbox
+    s.stage = .Failed { why: "No disk" }
+    assert s.title() == "Could not restore sandbox"
+}
