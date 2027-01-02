@@ -101,5 +101,6 @@ priv fn transfers(mut menu: ui.Menu<Msg>) {
     menu.item("Download", .Offer(.Download))
     menu.item("Save As…", .Offer(.SaveAs))
     menu.item("Copy File", .Offer(.Copy))
+    if std.os.target_os() == 1 { menu.item("Share…", .Offer(.Share)) }
     menu.line()
 }

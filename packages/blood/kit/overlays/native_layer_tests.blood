@@ -1,7 +1,7 @@
 /// The menus and alerts that the window draws where the system has none, asked for as on the Mac.
 namespace kit.native_layer_tests
 
-priv enum Msg { Native(kit.NativeMsg), Did(str), Text(str), Row, Choice, More, Fill(str), Delete, Nothing }
+priv enum Msg { Native(kit.NativeMsg), Did(str), Text(str), Row, Choice, More, Fill(str), Delete, Tell, Nothing }
 priv struct Page { natives: kit.NativeState = kit.NativeState.new(), did: Vec<str> = [], text: str = "one two" }
 
 impl ui.App<Msg> for Page {
@@ -14,6 +14,7 @@ impl ui.App<Msg> for Page {
                 kit.pop_up_button(mut v, "choice", "Choice", "Blue", kit.PopUpButton { w: 120.0 }, p, .Choice)
                 kit.button(mut v, "more", "More", kit.Button {}, p, .More)
                 kit.button(mut v, "delete", "Delete", kit.Button {}, p, .Delete)
+                kit.button(mut v, "tell", "Tell", kit.Button {}, p, .Tell)
                 kit.text_field(
                     mut v, "field", "Field", s.text, kit.TextField { w: 200.0 }, p,
                     { (move t: str) -> Msg => .Text(move t) }
@@ -43,6 +44,7 @@ impl ui.App<Msg> for Page {
                 menu.item("Found", .Did("found"))
                 cmds.fill_menu(key, move menu)
             }
+            .Tell => cmds.alert(ui.Alert.new<Msg>("No room", "The disk is full."))
             .Delete => {
                 let alert = ui.Alert.new<Msg>("Delete it?", "It is gone for good.")
                 alert.button("Delete", .Destructive, .Did("deleted"))
@@ -194,4 +196,14 @@ test "the box of an alert goes with the button that is pressed" {
     d.key(.Escape)
     serve(mut d)
     assert d.page.did == ["later"] && !d.page.natives.is_open()
+}
+
+test "an alert that only tells something closes with OK" {
+    let d = page()
+    d.click("Tell")
+    serve(mut d)
+    assert d.page.natives.is_open()
+    d.click("OK")
+    serve(mut d)
+    assert !d.page.natives.is_open() && d.page.did.is_empty()
 }

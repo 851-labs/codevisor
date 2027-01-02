@@ -6,8 +6,19 @@ enum FileOffer {
     Request(client.media.Source, client.media.Destination)
     Fetching(core.RequestId, client.media.Destination)
     Submit(client.media.Export), Writing(core.RequestId, client.media.Destination)
+    /// A copy on this Mac for the share sheet, which the loop of the window opens.
+    Sharing(str), Refused
 }
-pub enum FileMsg { Picked, Copy(client.media.Event), Finished(client.media.Saved) }
+pub enum FileMsg { Picked, Copy(client.media.Event), Finished(client.media.Saved), Refused }
+
+/// Opens the share sheet over `host` once the copy is there. Says whether anything changed.
+fn FileOffer.present(mut o: FileOffer, host: u64) -> bool needs { ui.MacPanelHost } {
+    if !(o is .Sharing(_)) { return false }
+    let .Sharing(path) = std.mem.replace(mut o, .Idle) else { return false }
+    let wire = ui.engine.lend_wire([(path, ui.Rect.zero(), 0u32)])
+    if ui.MacPanelHost.share(host, wire.view_of()) == 0 { o = .Refused }
+    true
+}
 
 priv fn file_source(w: client.workspaces.Workspace, path: str) -> Option<client.media.Source> {
     let root = (w.root ?? return .None).replace("\\", "/")
@@ -48,7 +59,9 @@ fn State.offer_space_file(
         cmds.save_file(ui.FilePanel { name }, .FileOffer(.Picked))
         return
     }
-    let to: client.media.Destination = if action is .Copy { .Attachment(name) } else { .Downloads(name) }
+    let to: client.media.Destination = match action {
+        .Copy => .Attachment(name), .Share => .Panel(.Share, name), .Download | .SaveAs | .Preview => .Downloads(name)
+    }
     s.commands.offer = .Request(move item, move to)
 }
 
@@ -84,7 +97,12 @@ fn State.offer_event(mut s: State, move msg: FileMsg, mut cmds: ui.Cmds<Msg>) {
                 cmds.copy_parcel(ui.Parcel { kind: .Other, source: "file:$path", name: name.clone() })
             }
             if e.result is .Failed(reason) { cmds.alert(ui.Alert.new<Msg>("Couldn’t save file", reason.clone())) }
+            let shares = to is .Panel(_, _)
+            s.commands.offer = if e.result is .Saved(path) && shares { .Sharing(path.clone()) } else { .Idle }
+        }
+        .Refused => {
             s.commands.offer = .Idle
+            cmds.alert(ui.Alert.new<Msg>("Unable to Share", "The share sheet didn’t open. Try again."))
         }
     }
 }
@@ -93,6 +111,7 @@ fn State.take_copies(mut s: State, mut out: Vec<Msg>) needs { client.media.Libra
     // A cached thumbnail can finish synchronously. Take replies before starting this poll's requests.
     s.inspector.cancel_images()
     s.poll_offer()
+    if s.commands.offer is .Refused { out.push(.FileOffer(.Refused)) }
     let images: Vec<client.contents.PaneEvent> = []
     for e in move client.media.Library.take_events() {
         if s.commands.offer is .Fetching(id, _) && e.id == id { out.push(.FileOffer(.Copy(move e))) }

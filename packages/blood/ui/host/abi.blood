@@ -696,6 +696,7 @@ pub struct PanelNews { pub ticket: u64 = 0, pub what: u64 = 0, pub number: u64 =
 /// The share sheet and Quick Look of macOS, over the window `host`. `files` are as `ui.engine.lend_wire` writes them. Each
 /// call that opens one gives a ticket. `mac/panels_mac.inc` has the numbers.
 pub extern service MacPanelHost {
+    /// Opens beside the place of the first file, or at the pointer when that is empty.
     fn share(host: u64, files: [u8]) -> u64 = "blood_mac_share"
     fn preview(host: u64, op: u64, ticket: u64, at: u64, files: [u8]) -> u64 = "blood_mac_preview"
     /// Takes the oldest news of a kind of panel. Says whether there was any.

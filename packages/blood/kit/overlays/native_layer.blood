@@ -160,9 +160,11 @@ priv fn draw_native_alert<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, s:
     let .Alert { ask, dialog, box: ticked } = s.shown else { return }
     let .Alert { title, text, critical, buttons, box } = ask.what else { return }
     let at = AlertPlaces.of(buttons)
+    // An alert that only tells something gets the button that macOS gives it.
+    let only = if buttons.is_empty() { "OK".clone() } else { button_title(buttons, at.confirm) }
     let look = Dialog {
         title: title.clone(), text: text.clone(), symbol: if critical { .ExclamationmarkTriangleFill } else { .None }
-        confirm_title: button_title(buttons, at.confirm), alternate_title: button_title(buttons, at.alternate)
+        confirm_title: move only, alternate_title: button_title(buttons, at.alternate)
         cancel_title: if at.cancel == at.confirm { "" } else { button_title(buttons, at.cancel) }
         is_destructive: at.confirm is .Some(i) && buttons[i].1 is .Destructive
     }
