@@ -1,6 +1,6 @@
 namespace client.window
 
-/// Each machine owns its window. Native Mac viewers currently share a single media worker.
+/// Each machine has at most one window of its own.
 enum Display { Active(client.desktop.State), Paused(client.desktop.Transport) }
 struct ViewerWindow {
     id: u64, machine: client.workspaces.MachineId, title: str, display: Display, raised: u64 = 1
@@ -13,12 +13,10 @@ fn State.open_viewer(
     if s.windows.viewers.find_index({ v => v.machine == machine }) is .Some(i) {
         s.windows.viewers[i].raised += 1
         if s.windows.viewers[i].display is .Paused(_) {
-            s.make_room(target)
             s.windows.viewers[i].display = .Active(client.desktop.State.open(machine.clone(), move target))
         }
         return
     }
-    s.make_room(target)
     s.windows.viewers.push(ViewerWindow {
         id: std.sync.next_unique_id(), machine: machine.clone(), title: title.clone()
         display: .Active(client.desktop.State.open(machine.clone(), move target))
@@ -31,42 +29,12 @@ pub fn State.open_machine_desktop(mut s: State, id: client.workspaces.MachineId)
     let target: client.desktop.Transport = if machine.desktop is .Vnc { .Vnc } else { .Native("") }
     s.open_viewer(id, title, move target)
 }
-fn State.park_viewers(mut s: State) {
-    let i = s.page_index() ?? return
-    let space = s.known.workspace(s.pages[i].id()) ?? return
-    for v in mut s.windows.viewers {
-        if v.display is .Active(part) && (v.machine == space.machine || part.transport is .Native(_)) {
-            v.display = .Paused(part.transport.clone())
-        }
-    }
-}
-
-priv fn State.make_room(mut s: State, target: client.desktop.Transport) {
-    if target is .Vnc { return }
-    for v in mut s.windows.viewers {
-        if v.display is .Active(part) && part.transport is .Native(_) {
-            v.display = .Paused(part.transport.clone())
-        }
-    }
-}
-
-pub fn State.vnc_viewer(s: State, id: u64) -> bool {
-    s.windows.viewers.any({ v => v.id == id && v.display is .Active(part) && part.transport is .Vnc })
-}
-pub fn State.vnc_windows(s: State) -> Vec<u64> {
-    [v.id for v in s.windows.viewers if v.display is .Active(part) && part.transport is .Vnc]
-}
-
-fn State.in_window(s: State, machine: client.workspaces.MachineId) -> bool {
-    s.windows.viewers.any({ v => v.machine == machine && v.display is .Active(_) })
-}
 fn State.viewer_action(mut s: State, id: u64, move action: ViewerAction, mut c: ui.Cmds<Msg>) {
     let i = s.windows.viewers.find_index({ v => v.id == id }) ?? return
     match move action {
         .Close => s.windows.viewers.retain { v => v.id != id }
         .Resume => if s.windows.viewers[i].display is .Paused(target) {
             let transport = target.clone()
-            s.make_room(transport)
             let machine = s.windows.viewers[i].machine.clone()
             s.windows.viewers[i].display = .Active(client.desktop.State.open(move machine, move transport))
         }
@@ -82,12 +50,6 @@ fn State.viewer_action(mut s: State, id: u64, move action: ViewerAction, mut c: 
             s.windows.viewers[i].display = .Active(move part)
         }
     }
-}
-pub fn State.screen_window(s: State) -> WindowId {
-    for v in s.windows.viewers {
-        if v.display is .Active(part) && part.transport is .Native(_) { return .Viewer(v.id) }
-    }
-    .Main
 }
 fn State.viewer_batch(mut s: State, id: u64) -> Option<client.desktop.Batch> {
     let i = s.windows.viewers.find_index({ v => v.id == id && v.display is .Active(_) }) ?? return .None

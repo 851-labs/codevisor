@@ -1,27 +1,38 @@
 namespace client.desktops.live
 
+/// How many desktops can be open at the same time.
+priv const DESKTOPS: u64 = 8
+
 pub layer Live(
-    starts: view std.sync.Channel<Start>, windows: view std.sync.Mutex<Vec<Window>>
-    line: view worker.ClientEnd<client.desktops.Request, client.desktops.Event>
+    sessions: view worker.Sessions<client.desktops.Request, client.desktops.Event>
 ): client.desktops.Desktops {
-    fn send(move request: client.desktops.Request) {
-        line.send_latest(move request, { _ => false })
+    fn open(id: u64, machine: client.workspaces.MachineId) { sessions.start(id, .Open(machine.clone()), .Close) }
+    fn send(id: u64, move request: client.desktops.Request) { sessions.send(id, move request, { _ => false }) }
+    fn end(id: u64) { sessions.end(id, .Close) }
+    fn take_events(id: u64) -> Vec<client.desktops.Event> {
+        let why = "Too many desktops are open. Close one and try again."
+        sessions.take_events_if(id, .Connection(.Failed(.Unclassified(.Some(why)))), { _ => true })
     }
-    fn send_window(id: u64, move request: client.desktops.Request) {
-        send_to_window(starts, windows, id, request)
+}
+
+/// One reader for each desktop. Cancelling the parent joins them all.
+pub fn run(starts: std.sync.Channel<worker.Start<client.desktops.Request, client.desktops.Event>>) needs {
+    client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.tasks.Tasks
+} {
+    scope {
+        let readers: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        for _ in 1..DESKTOPS { readers.push(fork { serve(starts) }) }
+        serve(starts)
+        for task in move readers { std.tasks.Task.cancel(move task) }
     }
-    fn window_events(id: u64) -> Vec<client.desktops.Event> {
-        windows.with { mut all =>
-            let i = all.find_index({ w => w.id == id }) ?? return []
-            if all[i].link is .Connected(link) { return link.take_events() }
-            all.retain { w => w.id != id }
-            [.Connection(.Failed(.Unclassified(.Some("Another desktop is closing. Try again."))))]
-        }
+}
+priv fn serve(starts: std.sync.Channel<worker.Start<client.desktops.Request, client.desktops.Event>>) needs {
+    client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
+} {
+    while move (try starts.recv()) is .Ok(start) {
+        defer worker.Start.release(move start)
+        view_desktop(start.end())
     }
-    fn keep_windows(ids: Vec<u64>) {
-        windows.with { mut all => keep(mut all, ids) }
-    }
-    fn take_events() -> Vec<client.desktops.Event> { line.take_events() }
 }
 
 priv enum Turn { Request(client.desktops.Request), Read, End }
@@ -40,55 +51,49 @@ priv fn wait(v: Viewer, jobs: std.sync.Receiver<client.desktops.Request>) -> Tur
     .Request(move job)
 }
 
-pub fn run(
-    end: std.sync.Channel<worker.WorkerEnd<client.desktops.Request, client.desktops.Event>>, once: bool = false
-) needs {
+priv fn view_desktop(end: std.sync.Channel<worker.WorkerEnd<client.desktops.Request, client.desktops.Event>>) needs {
     client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
 } {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
     let jobs = line.receiver()
     defer std.sync.Receiver.release(move jobs)
-    while move line.next() is .Some(request) {
-        let .Open(machine) = move request else { continue }
-        let .Ok(at) = move client.calls.Addresses.address(machine) else {
-            line.post(.Connection(.Failed(.CantReach)))
-            if once { return }
-            continue
-        }
-        let state = client.desktops.Connection.Connecting { stage: .Handshake, since_ms: now() }
-        loop {
-            let result = try Viewer.open(at)
-            if move result is .Ok(viewer) {
-                viewer.connection = move state
-                let end = try viewer.follow(jobs, line)
-                state = viewer.connection.clone()
-                Viewer.close(move viewer)
-                match end {
-                    .Ok(_) => state = .Off
-                    .Err(.Invalid) => state = .Failed(.UpdateNeeded)
-                    .Err(.TimedOut) => state = .Failed(.NoVideo)
-                    .Err(.Interrupted) => { let _ = state.on(.Dropped(.NetworkBlocked), now()) }
-                    .Err(.Refused) => {}
-                }
-            } else {
-                let _ = state.on(.Dropped(.CantReach), now())
+    let .Some(.Open(machine)) = move line.next() else { return }
+    let .Ok(at) = move client.calls.Addresses.address(machine) else {
+        line.post(.Connection(.Failed(.CantReach)))
+        return
+    }
+    let state = client.desktops.Connection.Connecting { stage: .Handshake, since_ms: now() }
+    loop {
+        let result = try Viewer.open(at)
+        if move result is .Ok(viewer) {
+            viewer.connection = move state
+            let end = try viewer.follow(jobs, line)
+            state = viewer.connection.clone()
+            Viewer.close(move viewer)
+            match end {
+                .Ok(_) => state = .Off
+                .Err(.Invalid) => state = .Failed(.UpdateNeeded)
+                .Err(.TimedOut) => state = .Failed(.NoVideo)
+                .Err(.Interrupted) => { let _ = state.on(.Dropped(.NetworkBlocked), now()) }
+                .Err(.Refused) => {}
             }
-            line.post(.Connection(state.clone()))
-            let .Reconnecting { retry_at_ms, .. } = state else { break }
-            // Only a new frame can make the next connection live. Never replay queued input.
-            while now() < retry_at_ms {
-                let time = now()
-                if time >= retry_at_ms { break }
-                match move line.next_within(retry_at_ms - time) {
-                    .Closed => return
-                    .Job(.Close) => { state = .Off; line.post(.Connection(.Off)); break }
-                    .TimedOut | .Job(_) => {}
-                }
-            }
-            if state is .Off { break }
+        } else {
+            let _ = state.on(.Dropped(.CantReach), now())
         }
-        if once { return }
+        line.post(.Connection(state.clone()))
+        let .Reconnecting { retry_at_ms, .. } = state else { break }
+        // Only a new frame can make the next connection live. Never replay queued input.
+        while now() < retry_at_ms {
+            let time = now()
+            if time >= retry_at_ms { break }
+            match move line.next_within(retry_at_ms - time) {
+                .Closed => return
+                .Job(.Close) => { state = .Off; line.post(.Connection(.Off)); break }
+                .TimedOut | .Job(_) => {}
+            }
+        }
+        if state is .Off { break }
     }
 }
 
@@ -97,6 +102,7 @@ priv fn Viewer.follow(
     line: worker.WorkerEnd<client.desktops.Request, client.desktops.Event>
 ) needs { worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } fails { End } {
     let number = 0u64
+    let size = (0u16, 0u16)
     line.post(.Connection(v.connection.clone()))
     loop {
         let turn = if number == 0 { Turn.Read } else { wait(v, jobs) }
@@ -117,10 +123,8 @@ priv fn Viewer.follow(
                         if rfb.clipboard(copy.text) is .Some(bytes) { v.input(bytes)? }
                         else { line.post(.Notice("The clipboard exceeds 64 KiB.")) }
                     }
-                    .Resize(w, h) => if v.connection.accepts_input() {
-                        if v.decoder.display is .Some(id) { v.input(rfb.resize(id, w, h))? }
-                        else { line.post(.Notice("This VNC server doesn’t support changing display size.")) }
-                    }
+                    .Resize(w, h) => v.resize(w, h, line)?
+                    .OriginalSize => v.resize(size.0, size.1, line)?
                 }
                 if job is .Control | .Release { line.post(.Connection(v.connection.clone())) }
             }
@@ -132,7 +136,10 @@ priv fn Viewer.follow(
                     .Ok(.Control) => line.post(.Connection(v.connection.clone()))
                     .Ok(.Picture) => {
                         number += 1
-                        if number == 1 { line.post(.Connection(v.connection.clone())) }
+                        if number == 1 {
+                            line.post(.Connection(v.connection.clone()))
+                            size = (v.decoder.picture.width, v.decoder.picture.height)
+                        }
                         let frame = client.desktops.Frame.Pixels(v.decoder.picture.clone())
                         let picture = client.desktops.Event.Picture { frame, number }
                         line.post_latest(move picture, { old => old is .Picture { .. } })
@@ -141,10 +148,17 @@ priv fn Viewer.follow(
                         line.post_latest(.Cursor { x, y, shape: move shape }, { old => old is .Cursor { .. } })
                     }
                     .Ok(.Clipboard(text)) => line.post_latest(.Clipboard(move text), { old => old is .Clipboard(_) })
-                    .Ok(.ResizeRefused(_)) => line.post(.Notice("The display could not change size."))
+                    .Ok(.ResizeRefused(_)) => line.post(.Sizing(.Refused(.None)))
                     .Ok(.Bell) => {}
                 }
             }
         }
     }
+}
+
+priv fn Viewer.resize(
+    mut v: Viewer, w: u16, h: u16, line: worker.WorkerEnd<client.desktops.Request, client.desktops.Event>
+) needs { worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } fails { End } {
+    if !v.connection.accepts_input() || w == 0 || h == 0 { return }
+    if v.decoder.display is .Some(id) { v.input(rfb.resize(id, w, h))? } else { line.post(.Sizing(.Refused(.None))) }
 }

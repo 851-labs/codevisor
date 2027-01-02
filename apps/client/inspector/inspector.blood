@@ -189,7 +189,6 @@ pub fn State.change_workspace(mut s: State) {
 pub struct Subject {
     pub conversation: Option<view client.conversation.State> = .None
     pub archiving: Option<client.workspaces.ChatId> = .None
-    pub can_preview: bool = true
     pub parent_status: str = ""
     pub known: Option<view client.workspaces.Snapshot> = .None
     pub workspace: view client.workspaces.Workspace, pub machine: Option<view client.workspaces.Machine>

@@ -56,10 +56,13 @@ pub fn Tile.image(mut t: Tile, move access_unit: Vec<u8>, width: u64, height: u6
     image
 }
 
+pub fn image_size(image: u64) -> (u64, u64) needs { Native } {
+    let size = Native.size(image)
+    (size >> 32, size & 0xffffffff)
+}
 /// Four bytes for each pixel, for a system whose window doesn't take the image itself.
 pub fn read_pixels(image: u64) -> Option<(u64, u64, Vec<u8>)> needs { Native } {
-    let size = Native.size(image)
-    let (width, height) = (size >> 32, size & 0xffffffff)
+    let (width, height) = image_size(image)
     if width == 0 || height == 0 || width * height > 33554432 { return .None }
     let rgba = Vec.filled(width * height * 4, 0u8)
     if !Native.pixels(image, mut rgba) { return .None }

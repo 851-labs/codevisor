@@ -1,0 +1,147 @@
+/// One view of a desktop, in its turn: what the person did there goes out, and what came from over there goes in.
+namespace client
+
+/// What is on the clipboard here, in every form where the system allows it.
+priv fn copied(sh: ui.Window, purpose: desktops.Purpose, revision: u64) -> Option<desktops.Copy> needs {
+    ui.WindowHost, mac_host.Native
+} {
+    let archive = mac_host.clipboard(purpose is .Shared)
+    if !archive.is_empty() { return .Some(desktops.Copy { archive: move archive }) }
+    let text = if purpose is .Shared { sh.shared_text(revision) } else { sh.clipboard_read() }
+    .Some(desktops.Copy { text: move text? })
+}
+priv fn paste(mut sh: ui.Window, copy: desktops.Copy) -> bool needs { ui.WindowHost, mac_host.Native } {
+    if !copy.archive.is_empty() && mac_host.write_clipboard(copy.archive) { return true }
+    !copy.text.is_empty() && sh.clipboard_write(copy.text)
+}
+
+fn App.update_view(mut a: App, view: window.View, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn) needs {
+    desktops.Desktops, mac_viewer.MacViewer, mac_host.Native
+    ui.WindowHost, ui.MacUnsafeHost, screen_media.decode.Native, std.sys.Clock
+} {
+    let route = view.route.clone()
+    let batch = a.window.desktop_batch(view) ?? return
+    let wall_ms = std.time.wall_ns() / 1_000_000
+    let now = a.window.around(batch.machine, wall_ms)
+    if now != batch.around { a.send_view(view.window, mut w, route.message(.Around(move now))) }
+    if !batch.edits.is_empty() {
+        a.window.remember_desktop(batch.machine.text, batch.edits, wall_ms)
+    }
+    // The message that brought the picture has built the view already. What counts is that a frame went out.
+    if batch.receipt && t.seq != 0 {
+        a.send_view(view.window, mut w, route.message(.Submitted(ui.WindowHost.now_ns())))
+    }
+    a.offer_copy(view, mut batch, mut sh, mut w)
+    let desktop.Batch { transport: target, requests, controls, machine, subscription, is_open, .. } = move batch
+    let orders: Vec<desktop.Order> = []
+    let asks = requests.any({ r => r is .Open(_) })
+    // A view that is open always belongs to a desktop. A preview that was out of sight comes back to it here.
+    if asks || (is_open && !a.desks.all.any({ d => d.desk.has(route) })) {
+        let saved = a.window.desktop_choices(machine.text)
+        let i = a.desks.place(machine, target, saved)
+        a.desks.all[i].windows.retain { c => c.window != view.window }
+        a.desks.all[i].desk.join(route, view.showing, mut orders)
+        if route is .Preview(_) { saved.view_only = .Some(true); saved.share_clipboard = false }
+        if asks { a.send_view(view.window, mut w, route.message(.Restore(move saved))) }
+    }
+    let i = a.desks.all.find_index({ d => d.desk.has(route) }) ?? return
+    a.desks.all[i].desk.show(route, view.showing)
+    for control in move controls {
+        match move control {
+            .Choose(display) => orders.push(.Choose(move display))
+            .Sound(volume) => a.desks.all[i].desk.set_volume(volume, mut orders)
+        }
+    }
+    for request in move requests {
+        let job = if request is .SendClipboard {
+            let .Some(copy) = copied(sh, .Asked, 0) else {
+                a.send_view(view.window, mut w, route.message(.Notice("The clipboard is empty.")))
+                continue
+            }
+            desktops.Request.Share(move copy, .Asked)
+        } else { move request }
+        if job is .Close { a.desks.all[i].desk.leave(route, mut orders) }
+        else { a.desks.all[i].desk.ask(route, move job, mut orders) }
+    }
+    let news = a.desks.all[i].desk.take_news(route)
+    a.desks.all[i].obey(move orders)
+    for one in move news {
+        let msg: desktop.Msg = match move one {
+            .Tell(msg) => move msg
+            .Copied(copy, purpose) => {
+                // It may have been on its way when sharing ended.
+                if purpose is .Shared && subscription is .Off { continue }
+                let has_written = paste(mut sh, copy)
+                if purpose is .Shared {
+                    // This one came from there, so it doesn't go back.
+                    .Board(.Seen(sh.clipboard_revision() ?? continue))
+                } else if has_written { .Notice("Copied from the host.") }
+                else { .Notice("Couldn’t write the local clipboard.") }
+            }
+            .Text(text) => if subscription is .Watching(_) && sh.panel_has_key_focus() { .RemoteCopy(move text) }
+                else { .Clipboard(move text) }
+        }
+        a.send_view(view.window, mut w, route.message(move msg))
+    }
+}
+
+/// While the clipboard is shared, what somebody copies here goes over as soon as this window has the keyboard.
+priv fn App.offer_copy(
+    mut a: App, view: window.View, mut batch: desktop.Batch, mut sh: ui.Window, mut w: ui.Scene<window.Msg>
+) needs { mac_host.Native, ui.WindowHost } {
+    if batch.subscription is .Off { return }
+    let revision: Option<u64> = if sh.panel_has_key_focus() { sh.clipboard_revision() } else { .None }
+    let change: desktop.BoardChange = if revision is .Some(version) {
+        if batch.subscription is .Baseline { desktop.BoardChange.Seen(version) }
+        else if batch.subscription is .Watching(previous) && previous != version {
+            let copy = copied(sh, .Shared, version)
+            let sent = desktop.BoardChange.Seen(version)
+            if batch.transport is .Vnc && copy is .Some(c) { sent = .Sending(version, c.text.clone()) }
+            if move copy is .Some(c) { batch.requests.push(.Share(move c, .Shared)) }
+            move sent
+        } else { return }
+    } else if batch.subscription is .Watching(_) { .Blur } else { return }
+    a.send_view(view.window, mut w, view.route.message(.Board(move change)))
+}
+
+/// On a Mac the window draws from the memory that the decoder wrote to. Elsewhere it gets a copy.
+fn show_image(mut sh: ui.Window, image: u64, slot: u32) -> Option<kit.video.Surface> needs {
+    ui.WindowHost, ui.MacUnsafeHost, screen_media.decode.Native
+} {
+    let at = ui.ExternalSlot { raw: slot }
+    if sh.bind_external(at, .PixelBuffer, image, false) {
+        let (width, height) = screen_media.decode.image_size(image)
+        return .Some(kit.video.Surface { image: ui.ImageId.external(at), width, height })
+    }
+    let (width, height, rgba) = move (screen_media.decode.read_pixels(image) ?? return .None)
+    if !sh.upload_external(at, rgba, width, height, .Rgba8) { return .None }
+    .Some(kit.video.Surface { image: ui.ImageId.external(at), width, height })
+}
+fn show_pixels(mut sh: ui.Window, bitmap: rfb.Bitmap, slot: u32) -> Option<kit.video.Surface> needs { ui.WindowHost } {
+    let at = ui.ExternalSlot { raw: slot }
+    let (width, height) = (bitmap.width.to_u64(), bitmap.height.to_u64())
+    if !sh.upload_external(at, bitmap.rgba, width, height, .Rgba8) { return .None }
+    .Some(kit.video.Surface { image: ui.ImageId.external(at), width, height })
+}
+/// For who shows a frame just once. The newest one stays with the decoder until then.
+fn show_frame(mut sh: ui.Window, frame: desktops.Frame, slot: u32) -> Option<kit.video.Surface> needs {
+    ui.WindowHost, ui.MacUnsafeHost, screen_media.decode.Native
+} {
+    match frame {
+        .Pixels(bitmap) => show_pixels(mut sh, bitmap, slot)
+        .Shared { viewer, width, height } => {
+            let newest = screen_media.decode.Native.take(viewer)
+            // An event before this one has taken it already, or the viewer has closed.
+            if newest == 0 {
+                let image = ui.ImageId.external(ui.ExternalSlot { raw: slot })
+                return .Some(kit.video.Surface { image, width, height })
+            }
+            defer screen_media.decode.Native.release(newest)
+            show_image(mut sh, newest, slot)
+        }
+    }
+}
+
+fn App.send_view(mut a: App, id: window.WindowId, mut w: ui.Scene<window.Msg>, move msg: window.Msg) {
+    ui.dispatch_with(mut w, mut a, move msg, { a, mut v => draw_window(id, a, mut v) }, on)
+}

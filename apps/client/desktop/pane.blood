@@ -74,17 +74,26 @@ pub fn Pane.draw(s: Pane, size: ui.Size, controls: Controls, p: kit.Palette, mut
 }
 
 /// Keep image uploads in the window, outside the pane's update and draw passes.
+// Independent: a view that is open may have nothing new to say about its last picture.
 pub struct Batch {
     pub machine: client.workspaces.MachineId, pub edits: Vec<Edit>
-    /// What the desktop calls the machine.
-    pub name: str
+    pub around: Around
     pub transport: Transport
     pub subscription: Subscription
     pub receipt: bool
+    /// It shows a desktop, or waits for it.
+    pub is_open: bool
     pub requests: Vec<client.desktops.Request>
     pub controls: Vec<client.mac_viewer.controls.Request>
 }
 pub fn State.batch(mut s: State) -> Batch {
+    if s.mode is .RestoreControl && s.connection is .Live { control, .. } {
+        s.mode = .None
+        if control is .ViewOnly { s.requests.push(.Control) }
+    }
+    s.gather()
+}
+fn State.gather(mut s: State) -> Batch {
     let controls = s.controls.take_requests()
     for control in controls { if control is .Sound(volume) { s.edits.push(.Sound(volume)) } }
     let subscription: Subscription = if s.copies is .Sharing(_, watch) && s.connection.accepts_input() {
@@ -95,8 +104,9 @@ pub fn State.batch(mut s: State) -> Batch {
     } else { .Off }
     Batch {
         subscription, transport: s.transport.clone(), receipt: s.needs_receipt()
+        is_open: s.connection is .Connecting { .. } | .Live { .. } | .Reconnecting { .. }
         requests: s.take_requests(), controls: move controls
-        machine: s.machine.clone(), name: s.machine_name.clone(), edits: std.mem.take(mut s.edits)
+        machine: s.machine.clone(), around: s.around.clone(), edits: std.mem.take(mut s.edits)
     }
 }
 

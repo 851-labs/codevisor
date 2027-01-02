@@ -109,6 +109,7 @@ typedef struct MacShell {
     uint32_t           own_key_n;
     bool               holds_keys;       // The app waits for the next key of a sequence.
     bool               raw_keys;         // And none of them becomes text: it passes them on to another computer.
+    bool               shots_stay;       // But not the shortcuts for screenshots.
     // It shows a sheet that Metal draws.
     bool               draws_sheet;
     bool               unified_toolbar;
@@ -396,12 +397,15 @@ static inline void shell_borrow_cleanup(MacShell **sp) {
 // The numbers of `text_input.blood`. The editor with the keyboard holds a secret.
 #define UI_SECRET_INPUT 0xFFFFFFFFu
 // ui.IME_CAN_UNDO, ui.IME_CAN_REDO, ui.IME_READ_ONLY, ui.IME_HOLDS_KEYS, ui.IME_COMMANDS, ui.IME_ELSEWHERE
-// and ui.IME_RAW_KEYS, in UiImeCursor.active.
+// ui.IME_RAW_KEYS and ui.IME_SHOTS_STAY, in UiImeCursor.active.
 #define UI_IME_CAN_UNDO 2u
 #define UI_IME_HOLDS_KEYS 16u
 #define UI_IME_COMMANDS 32u
 #define UI_IME_ELSEWHERE 64u
 #define UI_IME_RAW_KEYS 128u
+#define UI_IME_SHOTS_STAY 512u
+// On what a Codevisor that shares this Mac types here (ScreenSharingInputInjector.eventTag).
+#define UI_TYPED_BY_US 0x435653435245454ELL
 #define UI_IME_CAN_REDO 4u
 #define UI_IME_READ_ONLY 8u
 
@@ -3119,12 +3123,13 @@ static uint32_t translate_mods(NSEventModifierFlags flags) {
 }
 
 static bool is_printable_key_scalar(uint32_t ch);
+static void key_tap_follow(void);
+static void key_tap_clicked(void);
 // A key as it is on the keyboard, for an app that passes it on. One that types nothing by itself, such as a dead key,
 // still needs a name: the private letter of its place.
 static void push_raw_key(MacShell *s, NSEvent *e, uint32_t kind, uint64_t ts) {
-    // Typed here by a Codevisor that shares this Mac (ScreenSharingInputInjector.eventTag). Two Macs that look at each
-    // other would send it back and forth for ever.
-    if (e.CGEvent && CGEventGetIntegerValueField(e.CGEvent, kCGEventSourceUserData) == 0x435653435245454ELL) return;
+    // Two Macs that look at each other would send it back and forth for ever.
+    if (e.CGEvent && CGEventGetIntegerValueField(e.CGEvent, kCGEventSourceUserData) == UI_TYPED_BY_US) return;
     uint32_t mods = translate_mods(e.modifierFlags);
     if (e.modifierFlags & NSEventModifierFlagCapsLock) mods |= UI_MOD_CAPS_LOCK;
     if (e.modifierFlags & NSEventModifierFlagFunction) mods |= UI_MOD_FUNCTION;
@@ -3560,6 +3565,7 @@ static uint64_t blood_ui_poll_impl(
                             }
                         }
                     } else if (t == NSEventTypeLeftMouseDown) {
+                        if (dst->raw_keys) key_tap_clicked();
                         NSView *sib_root = has_sibling ? hosted_sibling_root(dst, shell_hit_view(dst, e.locationInWindow)) : nil;
                         bool hit_sibling = sib_root != nil;
                         dst->left_drag_owner = hit_sibling ? 2u : 1u;
@@ -4832,7 +4838,8 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
     UiImeCursor next = cursor[0];
     bool holds_keys = (next.active & UI_IME_HOLDS_KEYS) != 0u;
     bool raw_keys = holds_keys && (next.active & UI_IME_RAW_KEYS) != 0u;
-    next.active &= ~(UI_IME_HOLDS_KEYS | UI_IME_RAW_KEYS);
+    bool shots_stay = raw_keys && (next.active & UI_IME_SHOTS_STAY) != 0u;
+    next.active &= ~(UI_IME_HOLDS_KEYS | UI_IME_RAW_KEYS | UI_IME_SHOTS_STAY);
     bool deactivated = false;
     pthread_mutex_lock(&s->mu);
     // A new `pad` means the app took the marked text itself, so the input method starts afresh.
@@ -4843,7 +4850,9 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
     bool elsewhere = next.x != last.x || next.y != last.y || next.w != last.w || next.h != last.h;
     s->ime_cursor = next;
     s->holds_keys = holds_keys;
+    bool passes_keys = s->raw_keys != raw_keys || s->shots_stay != shots_stay;
     s->raw_keys = raw_keys;
+    s->shots_stay = shots_stay;
     if (next.active == 0u || taken) {
         ui_ime_buf_clear(&s->ime_preedit);
         s->ime_preedit_sel_start = 0u;
@@ -4853,6 +4862,7 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
     }
     pthread_mutex_unlock(&s->mu);
     if (!s->headless) sync_secure_input(s, s->window.isKeyWindow);
+    if (passes_keys && !s->headless) dispatch_async(dispatch_get_main_queue(), ^{ key_tap_follow(); });
     if (deactivated && !s->headless && s->metal_view) {
         @autoreleasepool {
             [s->metal_view.inputContext discardMarkedText];
@@ -6790,7 +6800,7 @@ bool ui_shell_test_raw_keys(void) {
         }
         if (ok) {
             CGEventRef typed = CGEventCreateKeyboardEvent(NULL, 0, true);
-            if (typed) CGEventSetIntegerValueField(typed, kCGEventSourceUserData, 0x435653435245454ELL);
+            if (typed) CGEventSetIntegerValueField(typed, kCGEventSourceUserData, UI_TYPED_BY_US);
             NSEvent *e = typed ? [NSEvent eventWithCGEvent:typed] : nil;
             BORROW_SHELL(ms, h);
             if (ms && e) push_raw_key(ms, e, 7u, 1u);
@@ -6954,6 +6964,7 @@ uint64_t blood_ui_now_ns(void) { return any_scripted_headless() ? 0uLL : shell_n
 #include "place_mac.inc"
 #include "look_mac.inc"
 #include "menu_mac.inc"
+#include "key_tap_mac.inc"
 #include "cursor_mac.inc"
 #include "guest_mac.inc"
 #include "panes_mac.inc"

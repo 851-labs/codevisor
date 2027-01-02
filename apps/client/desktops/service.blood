@@ -1,11 +1,13 @@
 namespace client.desktops
 
+/// `id` is the caller's own number for a connection.
 pub service Desktops {
-    fn send(move request: Request)
-    fn send_window(id: u64, move request: Request)
-    fn window_events(id: u64) -> Vec<Event>
-    fn keep_windows(ids: Vec<u64>)
-    fn take_events() -> Vec<Event>
+    /// Starts it anew when it is there already.
+    fn open(id: u64, machine: client.workspaces.MachineId)
+    fn send(id: u64, move request: Request)
+    /// Nothing comes from it after this.
+    fn end(id: u64)
+    fn take_events(id: u64) -> Vec<Event>
 }
 @derive(Copy, Eq) pub enum SystemKey { Apps, MissionControl, Desktop }
 /// A place in the picture, from 0 to 1 in both directions.
@@ -29,7 +31,7 @@ pub enum Request {
     Mac(MacAction, u8)
     SendClipboard, ReadClipboard, ReceiveCopies(bool), Open(client.workspaces.MachineId), Close, Control, Release
     System(SystemKey)
-    Pointer(u8, u16, u16), Key(u32, bool), Resize(u16, u16)
+    Pointer(u8, u16, u16), Key(u32, bool), Resize(u16, u16), OriginalSize
 }
 /// Where the pixels of a picture are.
 pub enum Frame {
@@ -37,7 +39,16 @@ pub enum Frame {
     /// With the decoder, which keeps the newest one of this viewer for the window.
     Shared { viewer: u64, width: u64, height: u64 }
 }
+/// Whether the other computer lets a viewer change the size of its desktop, as far as it has said.
+@derive(Eq, Show) pub enum Sizing {
+    Possible
+    /// With its own words for why, if it has any.
+    Refused(Option<str>)
+}
 pub enum Event {
+    Sizing(Sizing)
+    /// The host took control back, in its words. The connection says so right after.
+    ControlLost(str)
     Connection(Connection)
     Picture { frame: Frame, number: u64 }
     Cursor { shape: rfb.Bitmap, x: u16, y: u16 }

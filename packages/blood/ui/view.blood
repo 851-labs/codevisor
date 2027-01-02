@@ -3445,7 +3445,12 @@ pub fn View.hold_keys<Msg>(mut v: ui.View<Msg>) { keep_keys(mut v, "hold keys", 
 /// Like `View.hold_keys`, and no key becomes text: each comes as `InputKind.Key` with `InputEvent.physical`, again
 /// while it is held, and as `KeyUp`. For a view of another computer, whose own keyboard layout says what they type.
 /// Call it only while that view has the keyboard, because text fields get nothing to type meanwhile.
-pub fn View.raw_keys<Msg>(mut v: ui.View<Msg>) { keep_keys(mut v, "raw keys", .Raw) }
+///
+/// A Mac that allows Accessibility to this app also gives it what it otherwise keeps, such as ⌘Tab and ⌘Space.
+/// `screenshots_stay` leaves it the shortcuts for screenshots, which the person may have changed.
+pub fn View.raw_keys<Msg>(mut v: ui.View<Msg>, screenshots_stay: bool = false) {
+    keep_keys(mut v, "raw keys", .Raw { shots_stay: screenshots_stay })
+}
 
 priv fn keep_keys<Msg>(mut v: ui.View<Msg>, name: str, turn: ui.engine.KeyTurn) {
     let depth = v.open.len()

@@ -8,49 +8,64 @@ pub enum Job {
 
 pub enum Output { Desktop(client.desktops.Event), Update(client.mac_viewer.Update) }
 
-pub layer Live(line: view worker.ClientEnd<Job, Output>): client.mac_viewer.MacViewer {
-    fn open(machine: client.workspaces.MachineId, display: str) {
-        line.send_latest(.Open(machine.clone(), display.clone()), { _ => true })
+/// How many Macs can be viewed at the same time.
+priv const MACS: u64 = 8
+
+pub layer Live(sessions: view worker.Sessions<Job, Output>): client.mac_viewer.MacViewer {
+    fn open(id: u64, machine: client.workspaces.MachineId, display: str) {
+        sessions.start(id, .Open(machine.clone(), display.clone()), .Send(.Close))
     }
-    fn send(move request: client.desktops.Request) {
-        line.send_latest(.Send(move request), { _ => false })
-    }
-    fn choose(display: str) {
-        line.send_latest(.Choose(display.clone()), { old => old is .Choose(_) })
-    }
-    fn sound(volume: u8) {
-        line.send_latest(.Sound(volume), { old => old is .Sound(_) })
-    }
-    fn take_updates() -> Vec<client.mac_viewer.Update> {
+    fn send(id: u64, move request: client.desktops.Request) { sessions.send(id, .Send(move request), { _ => false }) }
+    fn choose(id: u64, display: str) { sessions.send(id, .Choose(display.clone()), { old => old is .Choose(_) }) }
+    fn sound(id: u64, volume: u8) { sessions.send(id, .Sound(volume), { old => old is .Sound(_) }) }
+    fn end(id: u64) { sessions.end(id, .Send(.Close)) }
+    fn take_updates(id: u64) -> Vec<client.mac_viewer.Update> {
         let changes: Vec<client.mac_viewer.Update> = []
-        for e in move line.take_events_if({ old => old is .Update(_) }) {
+        for e in move sessions.take_events_if(id, no_worker(), { old => old is .Update(_) }) {
             if move e is .Update(change) { changes.push(move change) }
         }
         move changes
     }
-    fn take_events() -> Vec<client.desktops.Event> {
+    fn take_events(id: u64) -> Vec<client.desktops.Event> {
         let changes: Vec<client.desktops.Event> = []
-        for e in move line.take_events_if({ old => old is .Desktop(_) }) {
+        for e in move sessions.take_events_if(id, no_worker(), { old => old is .Desktop(_) }) {
             if move e is .Desktop(change) { changes.push(move change) }
         }
         move changes
     }
 }
+priv fn no_worker() -> Output {
+    .Desktop(.Connection(.Failed(.Unclassified(.Some("Too many desktops are open. Close one and try again.")))))
+}
 
-pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, Output>>) needs {
+/// One reader for each Mac. Cancelling the parent joins them all.
+pub fn run(starts: std.sync.Channel<worker.Start<Job, Output>>) needs {
     client.calls.Addresses, api.Transport, worker.Wake, std.tasks.Tasks
     std.sys.Random, std.sys.Clock, std.sys.Poll
     screen_media.channel.Native, screen_media.decode.Native
 } {
-    let line = end.recv() ?? return
-    defer worker.WorkerEnd.release(move line)
-    let jobs = line.receiver()
-    defer std.sync.Receiver.release(move jobs)
-    let job = line.next()
-    while move job is .Some(request) {
-        match move request {
-            .Open(machine, display) => job = follow(line, jobs, machine, display)
-            _ => job = line.next()
+    scope {
+        let readers: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        for _ in 1..MACS { readers.push(fork { serve(starts) }) }
+        serve(starts)
+        for task in move readers { std.tasks.Task.cancel(move task) }
+    }
+}
+priv fn serve(starts: std.sync.Channel<worker.Start<Job, Output>>) needs {
+    client.calls.Addresses, api.Transport, worker.Wake, std.tasks.Tasks
+    std.sys.Random, std.sys.Clock, std.sys.Poll
+    screen_media.channel.Native, screen_media.decode.Native
+} {
+    while move (try starts.recv()) is .Ok(start) {
+        defer worker.Start.release(move start)
+        let line = start.end().recv() ?? continue
+        defer worker.WorkerEnd.release(move line)
+        let jobs = line.receiver()
+        defer std.sync.Receiver.release(move jobs)
+        let job = line.next()
+        while move job is .Some(request) {
+            let .Open(machine, display) = move request else { break }
+            job = follow(line, jobs, machine, display)
         }
     }
 }

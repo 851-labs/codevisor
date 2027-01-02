@@ -1,0 +1,26 @@
+namespace worker
+
+priv enum Ask { Open(u64), Close }
+
+@tag("live") test "a session ends with its last job, and a new one with its number hears nothing of it" {
+    provide { Wake.Silent } {
+        let sessions = open_sessions<Ask, u64>(1)
+        defer Sessions.close(move sessions)
+        sessions.start(7, .Open(1), .Close)
+        let first = sessions.starts().recv()?
+        defer Start.release(move first)
+        let old = first.end().recv()?
+        defer WorkerEnd.release(move old)
+        assert old.next() is .Some(.Open(1))
+        old.post(10)
+        assert sessions.take_events_if(7, 0, { _ => true }) == [10]
+        old.post(11)
+        sessions.start(7, .Open(2), .Close)
+        assert old.next() is .Some(.Close)
+        assert sessions.take_events_if(7, 0, { _ => true }).is_empty()
+        // One waits already, so this one finds no place.
+        sessions.start(8, .Open(3), .Close)
+        assert sessions.take_events_if(8, 99, { _ => true }) == [99]
+        assert sessions.take_events_if(8, 99, { _ => true }).is_empty()
+    }
+}

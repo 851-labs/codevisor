@@ -76,12 +76,13 @@ pub struct KeyBind {
 /// whatever the key is (`View.any_key`). `Hold` hears none and only keeps them in the window (`View.hold_keys`), and
 /// `Raw` also keeps the system from making text of them (`View.raw_keys`).
 @derive(Eq, Show, Copy)
-pub enum KeyTurn { Normal, First, Any, Hold, Raw }
+pub enum KeyTurn { Normal, First, Any, Hold, Raw { shots_stay: bool } }
 
 /// Who gets a key first: the menu bar and input methods, or the window. `Raw` is the window too, and a key that would
-/// type something comes as `InputKind.Key` with its place on the keyboard.
+/// type something comes as `InputKind.Key` with its place on the keyboard. `shots_stay` leaves out the shortcuts for
+/// screenshots.
 @derive(Eq, Show, Copy)
-pub enum KeyHold { Free, Window, Raw }
+pub enum KeyHold { Free, Window, Raw { shots_stay: bool } }
 
 namespace ui
 

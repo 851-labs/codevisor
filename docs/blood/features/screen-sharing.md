@@ -14,33 +14,32 @@
 - [x] Show the missing Screen Recording message and the unavailable sound state on a Mac without audio devices.
 - [x] View a Mac from a second Mac over a link of 20 ms, with hardware HEVC in full color. The first picture came after 342 ms. Small colored text differs from the pixels on the shared screen by 0.6 of 255 on average.
 - [x] Click, double-click, right-click, drag and scroll there, and type with Shift and Command held. Each arrives at the point it was aimed at, in order. Keys that were still down when the viewer quit came up at once.
+- [x] Type there in a real window with the system's own key events: letters, Shift, Option, dead keys, arrows and ⌘C arrive by their place on the keyboard. With Accessibility allowed ⌘Tab and ⌘Space act on the shared Mac. Without it they stay, and the viewer says how to change that. ⇧⌘3 takes its picture here. Control–Option–Escape gives the keyboard back.
+- [x] Share the clipboard in both directions. Of 75 copies in a row all arrived, the middle one after 0.13 and 0.19 seconds. RTF, HTML and plain text of one copy arrive together, and so do pictures of 12 MB, byte for byte. What is marked as private never leaves. Twice a copy didn't go over, once right after the start and once after a minute of rest, and we could not make it happen again.
+- [x] See one Mac in a tab and in the preview of the Machine card at the same time, over one connection.
+- [x] Lose the network during control. After 14 seconds the picture goes on, and control is back a quarter of a second after the host has said that it took it.
 
 ## Left
 
 - [ ] (M) Match Swift’s pictures for a running Linux desktop opened from New Tab and in a split, including when I come back from another tab. waits for swift-reference
 - [ ] (M) Match Swift’s live remote preview in the Machine card and the separate viewer window in light and dark. waits for swift-reference
-- [ ] (M) Keep two Mac desktops visible at once. Opening another Mac viewer still pauses the first. Live check waits for client-mac
 - [ ] (M) Check the messages on a missing or unsupported machine, a Linux machine without a desktop and this Mac itself. The live Mac check waits for client-mac
 - [ ] (L) View a real Mac from Linux, Mac and Windows. Check the first picture, cursor position, sharp text and smooth updates with HEVC and H.264. Explain what an older Mac needs if I cannot decode HEVC. waits for client-mac and client-windows
 - [ ] (M) Take control of a Mac, click, drag, scroll, type and release keys without leaving keys or buttons held when I switch displays, lose control or return to View Only. waits for client-mac
 - [ ] (M) Select a Mac display, see progress, dismiss a failed switch and keep my preferred display when it is unplugged. Restore the right display in each pane. waits for client-mac
 - [ ] (M) Hear the Mac, mute it and restore the right volume next time without interrupting video. waits for client-mac
-- [ ] (M) Check that reopening a Mac remembers Receive Copies and requests fresh control only when I chose Control. waits for client-mac
+- [ ] (M) View two different Macs side by side. Every desktop has a connection of its own now, which the tests cover. Live check waits for a third Mac
 - [ ] (S) Check remembered display and volume choices after reopening a real Mac session. waits for client-mac
 - [ ] (S) From Mac and Windows, check that only new public text reaches a focused Linux desktop and that sharing stops when I release control. waits for client-mac and client-windows
-- [ ] (M) Share new text automatically with a Mac in both directions. Receive Copies currently listens only. Check private items, focus and control changes. Live check waits for client-mac
-- [ ] (M) Send and get text between separate machines, including older hosts limited to 64 KiB. Check automatic receipt and explain denied, unavailable, oversized, interrupted or canceled transfers. waits for client-mac
-- [ ] (L) Copy images and formatted content as well as text up to 32 MiB, without copying local file references. Check a large transfer with a Mac. waits for client-mac
-- [ ] (M) Explain why resizing a Mac display is unavailable or refused. waits for client-mac
-- [ ] (M) Honor my customized screenshot shortcuts and check local and remote capture on Mac and Windows. waits for client-mac and client-windows
+- [ ] (M) Send and get text by hand between separate machines, including older hosts limited to 64 KiB. Explain denied, unavailable, oversized, interrupted or canceled transfers. waits for client-mac
+- [ ] (S) Look at the words for a Mac that refuses a size, in its settings and as a notice. waits for client-mac
+- [ ] (S) Check changed screenshot shortcuts on a Mac, and the ones of Windows. waits for client-windows
 - [ ] (M) Set up Xfce and TigerVNC on a clean Linux machine, follow the install in its terminal, retry a failed step, start the desktop and open it. waits for a disposable Linux VM
 - [ ] (M) See why a connection is slow or failed, including waiting for the decoder, a busy viewer, missing permission, a sleeping or missing display, a changed session, an update, blocked network, no frames or repeated drops. Check the messages and retry actions with real connections. waits for client-mac
 - [ ] (M) Reconnect to a Mac after a network loss without typing into a stale picture. Stay disconnected after the host stops sharing or withdraws access. waits for client-mac
 - [ ] (M) See who is viewing this Mac, which display they see and whether they control it. Stop sharing from the menu bar even if the viewer stops responding. waits for client-mac
 - [ ] (M) Share this Mac only with the approved session. Refuse an invalid request before capture and let only one viewer control it. waits for client-mac
-- [ ] (M) Check that unavailable timings stay blank in Connection Details. The live capture p95 showed 0.0 ms. waits for client-mac
 - [ ] (M) Replace an outdated Linux desktop after seeing which programs close. Check both confirmation and cancellation. waits for a disposable Linux VM
-- [ ] (M) Enable and remember HDR only on displays and machines that support it. waits for client-mac
 - [ ] (M) Take over a Mac while another viewer switches displays. Release the first viewer’s input, explain the takeover and update the host indicator. waits for client-mac
 - [ ] (L) Share a Retina or temporary Mac display at the requested size, follow attached displays and recover if capture stalls. Check the cursor and sound after recovery. waits for client-mac
 - [ ] (M) After a stop, crash or replacement, release held input, stop sound and capture, remove temporary displays and let the Mac sleep again. waits for client-mac
@@ -114,7 +113,7 @@ The test measures key send to the first changed decoded picture. The viewer meas
 
 ### Linux connection and clipboard checks
 
-Use a private VNC socket and two viewers with separate profiles. Break the socket twice during a control session. The reconnect view shows progress and the attempt number, then returns to View Only after a fresh frame. Request control on both viewers in turn. The displaced viewer offers View Here. Stop sharing on the host while the other viewer is connected. It offers Connect and stays stopped until asked. No previous picture, cursor or clipboard text should survive these transitions.
+Use a private VNC socket and two viewers with separate profiles. Break the socket twice during a control session. The reconnect view shows progress and the attempt number, then a fresh frame, and only after it control again. Request control on both viewers in turn. The displaced viewer offers View Here. Stop sharing on the host while the other viewer is connected. It offers Connect and stays stopped until asked. No previous picture, cursor or clipboard text should survive these transitions.
 
 The status pane follows Swift’s 24-point inset, 12-point spacing and 380-point text width. It keeps Cancel while waiting and Desktop Setup on Linux errors so a user can back out or repair the host without closing the window.
 
@@ -126,11 +125,25 @@ For manual clipboard checks, run the viewer and the remote X11 desktop on separa
 
 ### Switching tabs
 
-New Tab and splits were checked against a running scratch Linux desktop. Switch to a new tab while controlling the desktop, then come back. The same VNC connection stays open and the desktop returns in View Only. Keeping the connection avoids taking over another viewer on return. Releasing control keeps a hidden tab from holding keys or a mouse button while I type elsewhere. A hidden picture does not count as presented. Closing the pane, leaving the workspace or starting a different viewer still releases the stream.
+New Tab and splits were checked against a running scratch Linux desktop. Switch to a new tab while controlling the desktop, then come back. The same connection stays open for a minute, and the desktop takes control again. Keeping the connection avoids taking over another viewer on return. Releasing control meanwhile keeps a hidden tab from holding keys or a mouse button while I type elsewhere. A hidden picture does not count as presented. Closing the pane releases the stream. Another workspace in front counts as hidden.
 
 ## Trying it with two Macs
 
 Two Macs that can't reach each other directly still work for a trial if something carries the server's port and the video's UDP port between them. Open a window on the shared Mac that writes down each event with its key code, click count, modifiers and place, and compare that with what was done on the other one. A `--script` without a window clicks, drags, scrolls and types, but it has no key codes: only a real keyboard in a real window proves `View.raw_keys`. For sharpness, compare a picture of the viewer at the size of the shared screen with a screenshot taken there.
+
+### One connection for each machine
+
+Each machine has one connection to its desktop, and every view of it shows the same picture: a tab, a window of its own and the preview in the Machine card (`apps/client/desktop/desk`). One view at a time has control. Taking it in another view goes by way of the host, which lets go of every key and button in between. Only a tab or a window is heard, a preview is silent.
+
+![One Mac in a tab and in the preview of the Machine card](screens/mac-tab-and-preview.png)
+
+A desktop that nothing shows stays connected for a minute, so coming back to a tab shows the picture at once and takes control again if you had it. After the last view has closed it ends within two seconds. When the network was away the viewer reconnects by itself, with five tries in fifteen seconds and then quietly after 15, 30, 60, 120 and 300 seconds, or as soon as the machine answers the rest of the app. Meanwhile it says why it failed. What the other side decided, such as Stop Sharing or a takeover, waits for you. A host that hears nothing for three seconds takes control back. The viewer asks for it again, at most three times a minute.
+
+### The shortcuts of macOS
+
+While you control a Mac from a Mac, ⌘Tab, ⌘Space and every other shortcut go there, once you have allowed Codevisor in System Settings under Accessibility. Without that macOS keeps them, and the viewer says so when control begins. The shortcuts for screenshots stay here as long as the settings of the desktop say so, also when you changed them in System Settings. After one of them Space, Return and Escape stay here too, for the panel that it opens, until you click the picture again. Press Control–Option–Escape to get the keyboard back.
+
+The engine does this with an event tap (`packages/blood/ui/mac/key_tap_mac.inc`). It runs only while a view with `View.raw_keys` has the keyboard of the key window.
 
 ## Selecting a viewer
 
@@ -142,7 +155,7 @@ Add `--samples` to check the toolbar and aspect fit against a test card without 
 
 The client tests and server fixtures cover installation, recovery and replacement. The live VNC checks used an already running desktop. To verify installation, start with a clean Linux guest that has its own package manager and service manager. Keep a snapshot before setup. Interrupt a step, retry from the terminal and open the desktop. For replacement, start with a legacy root desktop and an active terminal. Cancel once and check that the terminal still runs. Confirm the second time and check that the old session closes and the replacement runs as the intended user.
 
-Disconnect ends the VNC session. It leaves the desktop running and returns to a status check. Open Desktop starts in View Only. If you previously chose Control and the host agreed, the viewer asks again. A preview or automatic reconnect stays in View Only. This window deliberately waits for Open Desktop instead of showing the Swift starting spinner for a ready desktop. Automatically opening it here would immediately undo Disconnect.
+Disconnect ends the VNC session. It leaves the desktop running and returns to a status check. Open Desktop starts in View Only. If you previously chose Control and the host agreed, the viewer asks again. A preview stays in View Only. An automatic reconnect takes control again if you had it. This window deliberately waits for Open Desktop instead of showing the Swift starting spinner for a ready desktop. Automatically opening it here would immediately undo Disconnect.
 
 The setup view uses the Swift pane’s 24-point inset, 12-point spacing and 380-point text width. With no workspace terminal in a dedicated window, show the administrator command and offer Copy Command and Check Again. The client never runs the administrator command on its own. Stop Sharing forgets an unmanaged desktop. Remove Desktop closes a managed one. Both actions require confirmation.
 
@@ -167,6 +180,8 @@ A desktop host advertising `video-codecs` receives separate hardware and softwar
 H.264 uses High Profile 4:2:0 for compatibility with the [Microsoft decoder](https://learn.microsoft.com/en-us/windows/win32/medfound/h-264-video-decoder). On repeated captures the encoder asks for twice the moving-picture rate up to the profile ceiling. This reduces ringing around small text. Fine colored edges still lose chroma detail compared with 4:4:4. A Linux software comparison is a proxy for this tradeoff. Check the actual Mac encoder with the Swift text fidelity benchmark.
 
 Use the platform's VideoToolbox, Media Foundation or distribution-provided GStreamer decoder. No codec binaries are copied into the package. See [GStreamer licensing](https://gstreamer.freedesktop.org/documentation/frequently-asked-questions/licensing.html) and [FFmpeg licensing](https://www.ffmpeg.org/legal.html) for the distinction between software terms and patent coverage. The Linux probe may use the installed libav plugin. It does not redistribute FFmpeg.
+
+There is no switch for HDR. The Swift app has none with this engine either, as its stream says to the host that it can't show HDR.
 
 ### Reading Connection Details
 

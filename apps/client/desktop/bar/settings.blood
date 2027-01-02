@@ -51,33 +51,72 @@ pub fn State.draw_settings(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         .Editing(sheet, draft) => (sheet, draft)
         .Closed => (kit.DialogState.new(), s.draft())
     }
-    let look = kit.Dialog { header: .Form, title: "Desktop Settings", confirm_title: "Done", position: .Top, w: 440.0 }
+    let look = kit.Dialog { header: .Form, title: "Desktop Settings", confirm_title: "Done", position: .Top, w: 480.0 }
     v.scope("settings", { (move m: SettingsMsg) -> Msg => .Settings(m) }) { mut v =>
         kit.dialog(mut v, "sheet", sheet, look, p, { m => .Sheet(m) }) { mut v, w =>
-            let note = v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) })
-            let switch = kit.CheckboxStyle {}
-            v.col("display", ui.Box { w: .Fixed(w), gap: kit.SPACE_XS }) { mut v =>
-                kit.checkbox(mut v, "resolution", "Dynamic Resolution", checked(draft.follows_window), switch, p, .Resolution)
-                let words = "Resizes this machine’s screen to fit your window as you resize it."
-                v.text_box("about", words, .Fill, .Hug, note)
-            }
-            if s.transport is .Native(_) {
-                v.col("sound", ui.Box { w: .Fixed(w), gap: kit.SPACE_XS }) { mut v =>
-                    let name = "Play this machine’s sound"
-                    kit.checkbox(mut v, "plays", name, checked(draft.plays_sound), switch, p, .Sound)
-                    let state = kit.ControlState { is_enabled: draft.plays_sound }
-                    let slider = kit.Slider { w: 220.0, step: 0.05, state }
-                    kit.slider(mut v, "volume", "Volume", draft.volume, slider, p) { x => .Volume(x) }
-                }
-            }
-            if !(ui.key_style() is .Linux) {
-                v.col("keyboard", ui.Box { w: .Fixed(w), gap: kit.SPACE_XS }) { mut v =>
-                    let name = "Take screenshots on this computer"
-                    kit.checkbox(mut v, "screenshots", name, checked(draft.screenshots_here), switch, p, .Screenshots)
-                    v.text_box("about", "Their shortcuts aren’t sent to the other machine.", .Fill, .Hug, note)
-                }
-            }
+            kit.form(mut v, "form", w) { mut v => s.draw_form(draft, w, p, mut v) }
         }
     }
 }
-priv fn checked(is_on: bool) -> kit.CheckState { if is_on { .On } else { .Off } }
+priv fn State.draw_form(s: State, draft: Draft, w: f32, p: kit.Palette, mut v: ui.View<SettingsMsg>) {
+    kit.form_group(mut v, "machine", "Machine", "", w, p) { mut v =>
+        kit.form_value(mut v, "name", kit.FormRow { title: "Name", is_first: true, w }, s.name(), p)
+        if !s.around.route.is_empty() {
+            kit.form_value(mut v, "route", kit.FormRow { title: "Reached through", w }, s.around.route, p)
+        }
+        if !s.around.connected.is_empty() {
+            kit.form_value(mut v, "last", kit.FormRow { title: "Last connected", w }, s.around.connected, p)
+        }
+    }
+    kit.form_group(mut v, "display", "Display", s.size_words(), w, p) { mut v =>
+        let can = !(s.sizing is .Refused(_))
+        let state = kit.ControlState { is_enabled: can }
+        switch_row(mut v, "resolution", "Dynamic Resolution", draft.follows_window && can, state, w, p, .Resolution)
+    }
+    if s.transport is .Native(_) {
+        kit.form_group(mut v, "sound", "Sound", "", w, p) { mut v =>
+            let name = "Play this machine’s sound"
+            switch_row(mut v, "plays", name, draft.plays_sound, kit.ControlState {}, w, p, .Sound)
+            let row = kit.FormRow { title: "Volume", is_read_by_control: true, w }
+            kit.form_row(mut v, "volume", row, p) { mut v =>
+                let state = kit.ControlState { is_enabled: draft.plays_sound }
+                let slider = kit.Slider { w: kit.max_form_control_width(w), step: 0.05, state }
+                kit.slider(mut v, "level", "Volume", draft.volume, slider, p) { x => .Volume(x) }
+            }
+        }
+    }
+    if ui.key_style() is .Linux { return }
+    let note = "Their shortcuts aren’t sent to the other machine."
+    kit.form_group(mut v, "keyboard", "Keyboard", note, w, p) { mut v =>
+        let name = "Take screenshots on this ${if ui.key_style() is .Mac { "Mac" } else { "computer" }}"
+        switch_row(mut v, "screenshots", name, draft.screenshots_here, kit.ControlState {}, w, p, .Screenshots)
+    }
+}
+priv fn switch_row(
+    mut v: ui.View<SettingsMsg>, key: str, title: str, is_on: bool, state: kit.ControlState, w: f32, p: kit.Palette
+    move msg: SettingsMsg
+) {
+    let row = kit.FormRow { title: title.clone(), is_read_by_control: true, is_first: true, w }
+    kit.form_row(mut v, key, row, p) { mut v =>
+        kit.switch(mut v, "on", title, is_on, kit.Switch { state }, p) { _ => msg.clone() }
+    }
+}
+priv fn State.size_words(s: State) -> str {
+    if s.sizing is .Refused(_) { return SIZE_REFUSED }
+    let words = "Resizes this machine’s screen to fit your window as you resize it."
+    if s.transport is .Vnc { return words }
+    "$words While you’re connected, its own display mirrors the new size."
+}
+
+/// How long ago that is, as people say it.
+pub fn ago(ms: i64) -> str {
+    let minutes = ms / 60_000
+    if minutes < 1 { return "Just now" }
+    let (n, unit) = if minutes < 60 { (minutes, "minute") } else if minutes < 1440 { (minutes / 60, "hour") }
+        else { (minutes / 1440, "day") }
+    if n == 1 { "1 $unit ago" } else { "$n ${unit}s ago" }
+}
+test "a time is said in its largest unit" {
+    assert ago(5_000) == "Just now" && ago(60_000) == "1 minute ago" && ago(59 * 60_000) == "59 minutes ago"
+    assert ago(2 * 3_600_000) == "2 hours ago" && ago(50 * 3_600_000) == "2 days ago"
+}

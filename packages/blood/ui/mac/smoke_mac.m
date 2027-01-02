@@ -3944,6 +3944,7 @@ extern bool ui_shell_test_async_wakes(void);
 extern bool ui_shell_test_icon_ready_wake(void);
 extern bool ui_shell_test_ime_repeat(void);
 extern bool ui_shell_test_raw_keys(void);
+extern bool ui_shell_test_key_tap(void);
 extern bool ui_shell_test_modal_present_no_glyph_budget(void);
 #endif
 
@@ -4933,7 +4934,7 @@ int main(int argc, char **argv) {
             bool async_wakes = ui_shell_test_async_wakes();
             bool icon_wake = ui_shell_test_icon_ready_wake();
             bool ime_repeat = ui_shell_test_ime_repeat();
-            bool raw_keys = ui_shell_test_raw_keys();
+            bool raw_keys = ui_shell_test_raw_keys() && ui_shell_test_key_tap();
             bool modal_budget = ui_shell_test_modal_present_no_glyph_budget();
             bool color_emoji = verify_color_emoji();
             printf("label_changes=%s font_concurrency=%s\n", labels ? "ok" : "FAILED", fonts_mt ? "ok" : "FAILED");

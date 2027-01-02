@@ -43,7 +43,7 @@ fn Media.verdict(mut m: Media, payload: str, now: u64) {
             m.control(.ViewOnly, now)
         }
     } else if m.lease is .Granted(input) && message.revoked is .Some(r) && r.lease == input.lease {
-        m.events.push(.Desktop(.Notice(r.reason.clone())))
+        m.events.push(.Desktop(.ControlLost(r.reason.clone())))
         m.control(.ViewOnly, now)
     }
 }
@@ -117,11 +117,8 @@ fn Media.input(mut m: Media, request: client.desktops.Request, now: u64)
         } else { m.events.push(.Desktop(.Notice("Couldn’t request control."))) }
         return
     }
-    if request is .Resize(w, h) {
-        let text = "{\"version\":1,\"message\":{\"resize\":{\"width\":$w,\"height\":$h}}}"
-        let _ = screen_media.channel.call(m.handle, 14, std.bytes.of_str(text))
-        return
-    }
+    if request is .Resize(w, h) { m.ask_size("\"resize\":{\"width\":$w,\"height\":$h}"); return }
+    if request is .OriginalSize { m.ask_size("\"restore\":{}"); return }
     if !m.connection.accepts_input() { return }
     let .Some(video) = m.video else { return }
     let .Granted(state) = m.lease else { return }

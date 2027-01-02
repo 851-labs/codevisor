@@ -214,7 +214,8 @@ priv fn refresh_features(
 priv fn apply_features(mut host: client.workspaces.Machine, info: api.ServerInfo, server: Server) {
     host.simulators = simulator_support(info.features)
     host.upload_limit = if info.max_upload_bytes is .Some(n) && n > 0 { .Some(n.to_u64()) } else { .None }
-    host.desktop = desktop_support(info.platform, info.features, server.place is .Folder(_))
+    // A second server in a folder is there for trials with two machines, so it is as good as another one.
+    host.desktop = desktop_support(info.platform, info.features, server.id.text == "local")
 }
 
 fn desktop_support(platform: str, features: Option<Vec<str>>, local: bool) -> client.workspaces.DesktopSupport {

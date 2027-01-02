@@ -1,0 +1,93 @@
+/// Workers that each serve one session at a time, such as the connection to one desktop. The thread that draws has a
+/// number of its own for each session.
+namespace worker
+
+/// A fresh pair of ends belongs to one session and one attempt, so nothing of an old one reaches the next.
+pub linear struct Start<Job: std.Storable, Event: std.Storable> {
+    priv end: std.sync.Channel<WorkerEnd<Job, Event>>
+}
+enum Link<Job: std.Storable, Event: std.Storable> {
+    /// No worker was free for it.
+    Refused
+    Connected(ClientEnd<Job, Event>)
+}
+struct Session<Job: std.Storable, Event: std.Storable> { id: u64, link: Link<Job, Event> }
+pub struct Sessions<Job: std.Storable, Event: std.Storable> {
+    priv starts: std.sync.Channel<Start<Job, Event>>
+    priv all: std.sync.Mutex<Vec<Session<Job, Event>>>
+}
+
+/// `waiting` of them can wait for a free worker.
+pub fn open_sessions<Job: std.Storable, Event: std.Storable>(waiting: u64) -> Sessions<Job, Event> {
+    Sessions<Job, Event> {
+        starts: std.sync.Channel.new<Start<Job, Event>>(waiting), all: std.sync.Mutex.new<Vec<Session<Job, Event>>>([])
+    }
+}
+/// For the workers: each takes one, serves it, releases it and takes the next.
+pub fn Sessions.starts<Job: std.Storable, Event: std.Storable>(
+    s: Sessions<Job, Event>
+) -> view std.sync.Channel<Start<Job, Event>> from { s } { s.starts }
+pub fn Start.end<Job: std.Storable, Event: std.Storable>(
+    s: Start<Job, Event>
+) -> view std.sync.Channel<WorkerEnd<Job, Event>> from { s } { s.end }
+pub fn Start.release<Job: std.Storable, Event: std.Storable>(move s: Start<Job, Event>) {
+    let Start { end } = move s
+    close_worker_end<Job, Event>(move end)
+}
+
+/// Starts session `id` with its first job. One that had the number ends, and hears `last`.
+pub fn Sessions.start<Job: std.Storable, Event: std.Storable>(
+    s: Sessions<Job, Event>, id: u64, move first: Job, move last: Job
+) {
+    s.end(id, move last)
+    let (line, end) = open<Job, Event>()
+    let link = match move s.starts.try_send(Start<Job, Event> { end: move end }) {
+        .Ok(_) => {
+            line.send_latest(move first, { _ => false })
+            Link<Job, Event>.Connected(line)
+        }
+        .Err(.Full { item } | .Closed { item }) => {
+            Start.release<Job, Event>(move item)
+            line.release()
+            Link<Job, Event>.Refused
+        }
+    }
+    s.all.with { mut all => all.push(Session<Job, Event> { id, link: move link }) }
+}
+/// Nothing of it comes any more. Its worker hears `last` and is free again.
+pub fn Sessions.end<Job: std.Storable, Event: std.Storable>(s: Sessions<Job, Event>, id: u64, move last: Job) {
+    s.all.with { mut all =>
+        let i = all.find_index({ one => one.id == id }) ?? return
+        let Session { link, .. } = move (all.remove(i) ?? return)
+        if link is .Connected(line) {
+            line.send_latest(move last, { _ => true })
+            line.release()
+        }
+    }
+}
+pub fn Sessions.send<Job: std.Storable, Event: std.Storable>(
+    s: Sessions<Job, Event>, id: u64, move job: Job, replaces: Job -> bool
+) {
+    s.all.with { all =>
+        let i = all.find_index({ one => one.id == id }) ?? return
+        if all[i].link is .Connected(line) { line.send_latest(move job, { old => replaces(old) }) }
+    }
+}
+/// What came of session `id`. One that found no free worker says so with `refused`, once.
+pub fn Sessions.take_events_if<Job: std.Storable, Event: std.Storable>(
+    s: Sessions<Job, Event>, id: u64, move refused: Event, matches: Event -> bool
+) -> Vec<Event> {
+    s.all.with { mut all =>
+        let i = all.find_index({ one => one.id == id }) ?? return []
+        if all[i].link is .Connected(line) { return line.take_events_if({ e => matches(e) }) }
+        if !matches(refused) { return [] }
+        all.retain { one => one.id != id }
+        [move refused]
+    }
+}
+/// After the workers were cancelled.
+pub fn Sessions.close<Job: std.Storable, Event: std.Storable>(move s: Sessions<Job, Event>) {
+    let Sessions { starts, all } = move s
+    for one in std.sync.Mutex.into_inner(move all) { if one.link is .Connected(line) { line.release() } }
+    std.sync.Channel.close_drain(move starts) { move one => Start.release<Job, Event>(move one) }
+}

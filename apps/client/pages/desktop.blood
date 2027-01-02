@@ -1,29 +1,25 @@
 namespace client.pages
 
-/// Keep showing a desktop when the keyboard moves into a neighboring split.
-pub fn State.desktop(s: State) -> Option<(str, kit.dock.PaneId)> {
-    let tab = s.tabs[s.selected]
-    let focused = tab.focused_leaf()
-    if tab.leaves[focused].content is .Desktop(.Viewing(_)) {
-        return .Some((tab.id.text.clone(), tab.leaves[focused].pane))
+/// Every pane that shows a desktop, and whether its tab is in front.
+pub fn State.desktops(s: State) -> Vec<(str, kit.dock.PaneId, bool)> {
+    let out: Vec<(str, kit.dock.PaneId, bool)> = []
+    for i in 0..s.tabs.len() {
+        for leaf in s.tabs[i].leaves {
+            if !(leaf.content is .Desktop(.Viewing(_))) { continue }
+            out.push((s.tabs[i].id.text.clone(), leaf.pane, i == s.selected))
+        }
     }
-    for leaf in tab.leaves {
-        if leaf.content is .Desktop(.Viewing(_)) { return .Some((tab.id.text.clone(), leaf.pane)) }
-    }
-    .None
+    move out
 }
 
-pub fn State.hidden_desktop(s: State, tab: str, pane: kit.dock.PaneId) -> bool {
-    let i = s.index_of(tab) ?? return false
-    i != s.selected && s.tabs[i].leaves.any({ l => l.pane == pane && l.content is .Desktop(.Viewing(_)) })
-}
-
-pub fn State.desktop_batch(mut s: State, tab: str, pane: kit.dock.PaneId) -> Option<client.desktop.Batch> {
+pub fn State.desktop_batch(
+    mut s: State, tab: str, pane: kit.dock.PaneId, is_visible: bool
+) -> Option<client.desktop.Batch> {
     let i = s.index_of(tab) ?? return .None
     let j = s.tabs[i].leaves.find_index({ l => l.pane == pane && l.content is .Desktop(.Viewing(_)) }) ?? return .None
     let old = std.mem.replace(mut s.tabs[i].leaves[j].content, .Placeholder(.Empty))
     let .Desktop(.Viewing(part)) = move old else { return .None }
-    let batch = if i == s.selected { part.batch() } else { part.hidden_batch() }
+    let batch = if is_visible { part.batch() } else { part.hidden_batch() }
     s.tabs[i].leaves[j].content = .Desktop(.Viewing(move part))
     .Some(move batch)
 }

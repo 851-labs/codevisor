@@ -1,0 +1,37 @@
+/// The size of the shared desktop. The host makes a display of the size that the viewer asks for, and gives the Mac its
+/// own back when the viewer leaves.
+namespace client.mac_viewer.live
+
+@derive(std.Json) struct NoWords {}
+@derive(std.Json) struct Words { @std.Json(rename: "_0") text: str }
+@derive(std.Json) struct SizeMessage { ready: Option<NoWords>, unavailable: Option<Words> }
+@derive(std.Json) struct SizeEnvelope { version: u64, message: SizeMessage }
+
+fn Media.ask_size(mut m: Media, message: str) needs { screen_media.channel.Native } {
+    m.size = .Some(message.clone())
+    m.send_size()
+}
+priv fn Media.send_size(m: Media) needs { screen_media.channel.Native } {
+    let .Some(message) = m.size else { return }
+    let _ = screen_media.channel.call(m.handle, 14, std.bytes.of_str("{\"version\":1,\"message\":{$message}}"))
+}
+
+fn Media.sizing(mut m: Media, text: str) needs { screen_media.channel.Native } {
+    let answer = sizing_of(text) ?? return
+    if answer is .Possible { m.send_size() }
+    m.events.push(.Desktop(.Sizing(move answer)))
+}
+priv fn sizing_of(text: str) -> Option<client.desktops.Sizing> {
+    let reply = std.json.decode<SizeEnvelope>(text) ?? return .None
+    if reply.version != 1 { return .None }
+    if reply.message.unavailable is .Some(why) { return .Some(.Refused(.Some(why.text.clone()))) }
+    if reply.message.ready is .Some(_) { .Some(.Possible) } else { .None }
+}
+
+test "only a host that is ready or refuses says something about the size" {
+    assert sizing_of(r#"{"version":1,"message":{"ready":{}}}"#) is .Some(.Possible)
+    let refused = r#"{"version":1,"message":{"unavailable":{"_0":"The Mac couldn't change the display size."}}}"#
+    assert sizing_of(refused) is .Some(.Refused(.Some(why))) && why == "The Mac couldn't change the display size."
+    assert sizing_of(r#"{"version":1,"message":{"resized":{"width":1200,"height":720}}}"#) is .None
+    assert sizing_of(r#"{"version":2,"message":{"ready":{}}}"#) is .None
+}

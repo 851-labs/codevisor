@@ -251,6 +251,8 @@ pub const IME_ELSEWHERE: u32 = 64u32
 pub const IME_RAW_KEYS: u32 = 128u32
 /// The editor is a terminal, whose program wants to know what a key types with Alt (`EV_TEXT`).
 pub const IME_TERMINAL: u32 = 256u32
+/// With `IME_RAW_KEYS`: the shortcuts for screenshots are for this computer.
+pub const IME_SHOTS_STAY: u32 = 512u32
 
 /// `ImeCursor.active` for an editor with these steps to take back and to repeat.
 @budget(max_heap_allocs: 0)

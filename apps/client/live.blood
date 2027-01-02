@@ -33,12 +33,8 @@ struct Workers {
     priv preview_end: std.sync.Channel<worker.WorkerEnd<computer.Request, computer.Event>>
     control_line: worker.ClientEnd<control.live.Answer, control.live.Pending>
     priv control_end: std.sync.Channel<worker.WorkerEnd<control.live.Answer, control.live.Pending>>
-    mac: worker.ClientEnd<mac_viewer.live.Job, mac_viewer.live.Output>
-    priv mac_end: std.sync.Channel<worker.WorkerEnd<mac_viewer.live.Job, mac_viewer.live.Output>>
-    desktops: worker.ClientEnd<desktops.Request, desktops.Event>
-    viewer_starts: std.sync.Channel<desktops.live.Start>
-    viewer_links: std.sync.Mutex<Vec<desktops.live.Window>>
-    priv desktop_end: std.sync.Channel<worker.WorkerEnd<desktops.Request, desktops.Event>>
+    macs: worker.Sessions<mac_viewer.live.Job, mac_viewer.live.Output>
+    desktops: worker.Sessions<desktops.Request, desktops.Event>
     terminals: worker.ClientEnd<console.Job, workspaces.TerminalEvent>
     priv terminal_end: std.sync.Channel<worker.WorkerEnd<console.Job, workspaces.TerminalEvent>>
     documents: checkout.DocumentLines
@@ -138,8 +134,6 @@ fn Workers.open() -> Workers {
     let documents = checkout.DocumentLines.open()
     let (previews, preview_end) = worker.open<computer.Request, computer.Event>()
     let (control_line, control_end) = worker.open<control.live.Answer, control.live.Pending>()
-    let (mac, mac_end) = worker.open<mac_viewer.live.Job, mac_viewer.live.Output>()
-    let (screens, desktop_end) = worker.open<desktops.Request, desktops.Event>()
     let (terminals, terminal_end) = worker.open<console.Job, workspaces.TerminalEvent>()
     let (chats, chats_end) = chats.live.open()
     let (updates, updates_end) = worker.open<updates.live.Job, updates.Overview>()
@@ -151,9 +145,9 @@ fn Workers.open() -> Workers {
         records: move records, records_end: move records_end, saves: move saves, saves_end: move saves_end
         frames: move frames, frames_end: move frames_end
         shots: move shots, shots_end: move shots_end, previews: move previews, preview_end: move preview_end
-        control_line: move control_line, control_end: move control_end, mac: move mac, mac_end: move mac_end
-        viewer_starts: std.sync.Channel.new<desktops.live.Start>(16), viewer_links: std.sync.Mutex.new([])
-        desktops: move screens, desktop_end: move desktop_end
+        control_line: move control_line, control_end: move control_end
+        macs: worker.open_sessions<mac_viewer.live.Job, mac_viewer.live.Output>(16)
+        desktops: worker.open_sessions<desktops.Request, desktops.Event>(16)
         terminals: move terminals, terminal_end: move terminal_end
         documents: move documents
         filing: std.sync.Mutex.new(move filing), filing_end: move filing_end
@@ -200,7 +194,6 @@ fn Workers.run_while(
 } {
     let servers = folders.servers()
     let version = installed.version()
-    let viewer_count = servers.len()
     scope {
         let hosting = std.os.target_os() == MAC_OS && mac_host.start(folders.server_data)
         let companion = fork { if hosting { run_companion(folders.server_data) } }
@@ -294,11 +287,11 @@ fn Workers.run_while(
             if controls_workspace { control.live.run(k.control_end, [s.id.clone() for s in servers]) }
         }
         defer std.tasks.Task.cancel(move directing)
-        let viewing = fork { mac_viewer.live.run(k.mac_end) }
+        let macs = k.macs.starts()
+        let viewing = fork { mac_viewer.live.run(macs) }
         defer std.tasks.Task.cancel(move viewing)
-        let viewers = fork { desktops.live.run_windows(k.viewer_starts, viewer_count) }
-        defer std.tasks.Task.cancel(move viewers)
-        let sharing = fork { desktops.live.run(k.desktop_end) }
+        let screens = k.desktops.starts()
+        let sharing = fork { desktops.live.run(screens) }
         defer std.tasks.Task.cancel(move sharing)
         let streaming = fork { console.run(k.terminal_end) }
         defer std.tasks.Task.cancel(move streaming)
@@ -342,8 +335,8 @@ fn Workers.run_while(
 fn Workers.close(move k: Workers) {
     let Workers { search, search_end, browser, browser_end, saves, saves_end, local, local_end, terminals,
         terminal_end, storage, storage_end, reports, reports_end, downloads, downloads_end, records, records_end,
-        previews, preview_end, control_line, control_end, audio, audio_end, mac, mac_end, sound, sound_end, phone,
-        phone_end, desktops: screens, desktop_end, viewer_starts, viewer_links, machines, chats, chats_end, updates,
+        previews, preview_end, control_line, control_end, audio, audio_end, macs, sound, sound_end, phone,
+        phone_end, desktops: screens, machines, chats, chats_end, updates,
         updates_end, documents, filing, filing_end, startup, startup_end, layouts, layouts_end, bots, bots_end, setup,
         setup_end, bodies, bodies_end, agents, agents_end, plugins, plugins_end, skills, skills_end, models,
         models_end, inspections, inspections_end, devices, devices_end, video_starts, video_link, shots, shots_end,
@@ -381,11 +374,10 @@ fn Workers.close(move k: Workers) {
     frames.close(move frames_end)
     previews.close(move preview_end)
     control_line.close(move control_end)
-    mac.close(move mac_end)
+    worker.Sessions.close(move macs)
     sound.close(move sound_end)
     calls.Line.close(std.sync.Mutex.into_inner(move phone), move phone_end)
-    desktops.live.close_windows(move viewer_starts, move viewer_links)
-    screens.close(move desktop_end)
+    worker.Sessions.close(move screens)
     terminals.close(move terminal_end)
     archives.close(move archives_end)
     uploads.close(move uploads_end)

@@ -7,18 +7,20 @@ pub enum Msg {
     LocalScreenshots, ClipboardMenu, Settings(SettingsMsg)
     Dynamic, Room(u16, u16), Resized(u16, u16), Restore(Choices)
     System(client.desktops.SystemKey)
-    Named(str), StillConnecting(u64), Submitted(u64), Connect, Stop, Mode(u64), Send, Get, Details(kit.PopoverMsg)
+    Around(Around), StillConnecting(u64), Submitted(u64), Connect, Stop, Mode(u64), Send, Get, Details(kit.PopoverMsg)
     Clipboard(str), Connection(client.desktops.Connection), Picture(kit.video.Surface, u64), Notice(str)
-    Input(ui.InputEvent, ui.Size), Shape(kit.video.Surface, u16, u16)
+    Input(ui.InputEvent, ui.Size), Shape(kit.video.Surface, u16, u16), Sizing(client.desktops.Sizing)
 }
-/// Only an explicit open may request the remembered mode. Reconnects stay view-only.
+/// What the window knows and the desktop has words for.
+@derive(Eq) pub struct Around {
+    /// What the person calls the machine, what leads to it, and when they last saw its desktop.
+    pub machine: str = "", pub route: str = "", pub connected: str = ""
+    /// This Mac keeps ⌘Tab and the like for itself, because the person hasn’t allowed the app to take them.
+    pub keeps_system_keys: bool = false
+}
+/// `RestoreControl` asks as soon as the person sees a live picture: after they opened the desktop or came back to its
+/// tab, and when the connection came back.
 enum ModeIntent { None, RestoreControl, Asking }
-/// The clipboard is shared while this viewer controls the desktop. Until then it waits.
-enum CopyMode { Off, OnGrant, Sharing(u64, Watch) }
-/// Up to which change the clipboard here has gone over. `Baseline` starts with the next one.
-enum Watch { Baseline, Ready(u64), Sent(u64, str) }
-pub enum BoardChange { Blur, Seen(u64), Sending(u64, str) }
-pub enum Subscription { Off, Baseline, Watching(u64) }
 enum Tap { Idle, AwaitingControl(client.desktops.SystemKey) }
 enum Pointer { Away, Here(u16, u16, u8) }
 pub enum Transport { Vnc, Native(str) }
@@ -27,8 +29,7 @@ pub struct State {
     pub controls: client.mac_viewer.controls.State = client.mac_viewer.controls.State.new()
     pub transport: Transport
     pub machine: client.workspaces.MachineId
-    /// What the person calls it. Empty until the window has said so.
-    priv machine_name: str = ""
+    priv around: Around = Around {}
     priv connection: client.desktops.Connection = .Off
     priv pace: Pace = .Usual
     /// Counts what the person opened, for a timer that belongs to one of them.
@@ -47,10 +48,10 @@ pub struct State {
     priv timing: Timing = Timing {}
     priv local_screenshots: bool = true
     priv resolution: Resolution = .Fixed
+    priv sizing: client.desktops.Sizing = .Possible
     priv edits: Vec<Edit> = []
     priv mode: ModeIntent = .None
     priv preferred_size: Option<PictureSize> = .None
-    priv last_connected: Option<i64> = .None
     priv tap: Tap = .Idle
     priv details: kit.PopoverState = .Closed
     priv settings: Settings = .Closed
@@ -80,9 +81,10 @@ priv fn State.connect(mut s: State) {
     s.pointer = .Away
     s.pause_copies()
     s.timing = Timing {}
+    s.sizing = .Possible
     s.requests.push(.Open(s.machine.clone()))
 }
-fn State.name(s: State) -> str { if s.machine_name.is_empty() { "this machine" } else { s.machine_name.clone() } }
+fn State.name(s: State) -> str { if s.around.machine.is_empty() { "this machine" } else { s.around.machine.clone() } }
 pub fn State.take_requests(mut s: State) -> Vec<client.desktops.Request> { std.mem.take(mut s.requests) }
 
 pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
@@ -108,7 +110,6 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .Restore(saved) => if saved.machine == s.machine.text {
             s.preferred_size = saved.picture
-            s.last_connected = saved.connected_ms
             s.copies = if saved.share_clipboard { .OnGrant } else { .Off }
             s.mode = if saved.view_only == .Some(false) { .RestoreControl } else { .None }
             s.local_screenshots = saved.local_screenshots
@@ -121,9 +122,18 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.local_screenshots = !s.local_screenshots
             s.edits.push(.LocalScreenshots(s.local_screenshots))
         }
-        .Dynamic => if s.connection.accepts_input() {
-            s.resolution = if s.resolution.follows() { .Fixed } else { .Following }
-            s.edits.push(.Dynamic(s.resolution.follows()))
+        .Dynamic => {
+            let follows = !s.resolution.follows()
+            s.resolution = if follows { .Following } else { .Fixed }
+            s.edits.push(.Dynamic(follows))
+            if !follows && s.connection.accepts_input() { s.requests.push(.OriginalSize) }
+        }
+        .Sizing(sizing) => {
+            s.sizing = move sizing
+            if s.sizing is .Refused(why) && s.resolution.follows() && s.connection.accepts_input() {
+                let text = why.clone() ?? SIZE_REFUSED
+                s.toasts.show(kit.Toast { text }, mut c) { m => .Toast(m) }
+            }
         }
         .Room(w, h) => s.follow(w, h, mut c)
         .Resized(w, h) => s.settled(w, h)
@@ -150,34 +160,10 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             }
         }
         .Details(m) => s.details.on(m, mut c)
-        .Watch(id) => if s.copies is .Sharing(token, _) && token == id && s.connection.accepts_input() {
-            c.after(std.time.millis(250), .Watch(id))
-        }
-        .Board(change) => if s.copies is .Sharing(id, _) && s.connection.accepts_input() {
-            let watch: Watch = match move change {
-                // What is copied in another app here goes over too, once this window has the keyboard again.
-                .Blur => if s.transport is .Native(_) { return } else { .Baseline }
-                .Seen(version) => .Ready(version)
-                .Sending(version, text) => .Sent(version, move text)
-            }
-            s.copies = .Sharing(id, move watch)
-        }
-        .RemoteCopy(text) => if s.connection.accepts_input() && s.copies is .Sharing(id, watch) {
-            if watch is .Sent(version, last) && last == text {
-                s.copies = .Sharing(id, .Ready(version))
-            } else if !(watch is .Baseline) {
-                s.copies = .Sharing(id, .Baseline)
-                c.copy_text(text.clone())
-            }
-            s.clipboard = .Some(move text)
-        }
-        .Copies => {
-            let is_on = s.copies is .Off
-            if s.copies is .Sharing(_, _) && s.transport is .Native(_) { s.requests.push(.ReceiveCopies(false)) }
-            s.copies = if is_on { .OnGrant } else { .Off }
-            if is_on && s.connection.accepts_input() { s.share(mut c) }
-            s.edits.push(.ShareClipboard(is_on))
-        }
+        .Watch(id) => s.keep_watching(id, mut c)
+        .Board(change) => s.on_board(move change)
+        .RemoteCopy(text) => s.on_remote_copy(move text, mut c)
+        .Copies => s.switch_sharing(mut c)
         .CopiesUnavailable => if s.copies is .Sharing(_, _) {
             s.copies = .OnGrant
             let text = "Can’t share the clipboard. Try reconnecting."
@@ -192,7 +178,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .Notice(text) => s.toasts.show(kit.Toast { text: move text }, mut c) { m => .Toast(m) }
         .Toast(m) => { let _ = s.toasts.on(m, mut c) { m => .Toast(m) } }
-        .Named(name) => s.machine_name = move name
+        .Around(around) => s.around = move around
         .StillConnecting(opened) => if s.connection is .Connecting { .. } && s.opened == opened { s.pace = .Slow }
         .Connection(state) => {
             if s.connection is .Off && !(state is .Off) { return }
@@ -256,31 +242,31 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     }
 }
 
-/// A Mac gets what is on the clipboard here right away. A Linux desktop gets what is copied from now on.
-priv fn State.share(mut s: State, mut c: ui.Cmds<Msg>) {
-    let token = std.sync.next_unique_id()
-    s.copies = .Sharing(token, if s.transport is .Vnc { .Baseline } else { .Ready(0) })
-    if s.transport is .Native(_) { s.requests.push(.ReceiveCopies(true)) }
-    c.after(std.time.millis(250), .Watch(token))
-}
-priv fn State.pause_copies(mut s: State) { if s.copies is .Sharing(_, _) { s.copies = .OnGrant } }
 priv fn State.remember_session(mut s: State, next: client.desktops.Connection, mut c: ui.Cmds<Msg>) {
     if next is .Live { .. } && !(s.connection is .Live { .. }) { s.edits.push(.Connected) }
-    if next is .Reconnecting { .. } | .Off | .Failed(_) { s.mode = .None }
+    if next is .Off { s.mode = .None }
+    if next is .Reconnecting { .. } | .Failed(_) {
+        if s.connection is .Live { control: .Granted | .Requesting, .. } { s.mode = .RestoreControl }
+        if s.mode is .Asking { s.mode = .None }
+    }
     if s.mode is .Asking && next is .Live { control, .. } && !(control is .Requesting) {
         if control is .Granted { s.edits.push(.ViewOnly(false)) }
         s.mode = .None
     }
-    if s.mode is .RestoreControl && next is .Live { control, .. } {
-        s.mode = .None
-        if control is .ViewOnly { s.requests.push(.Control) }
-    }
     if next.accepts_input() && s.copies is .OnGrant { s.share(mut c) }
+    let has_begun = next.accepts_input() && !s.connection.accepts_input()
+    if has_begun && s.transport is .Native(_) && s.around.keeps_system_keys {
+        let place = "System Settings → Privacy & Security → Accessibility"
+        let how = "To send them too, allow Codevisor in $place."
+        let text = "⌘Tab, ⌘Space and other system shortcuts stay on this Mac. $how"
+        s.toasts.show(kit.Toast { text }, mut c) { m => .Toast(m) }
+    }
 }
 
-/// A hidden Linux desktop keeps decoding, but it cannot take control or count a presentation.
+/// A hidden desktop keeps its connection for a while, but it cannot have control or count a presentation.
 pub fn State.hidden_batch(mut s: State) -> Batch {
-    s.mode = .None
+    if s.connection is .Live { control: .Granted, .. } { s.mode = .RestoreControl }
+    if s.mode is .Asking { s.mode = .None }
     s.pause_copies()
     s.requests.retain { job =>
         job is .Key(_, false) | .Pointer(0, _, _) | .Release | .Close
@@ -292,7 +278,7 @@ pub fn State.hidden_batch(mut s: State) -> Batch {
         s.requests.push(.Release)
     }
     s.timing.key = .Idle
-    let batch = s.batch()
+    let batch = s.gather()
     batch.receipt = false
     move batch
 }

@@ -24,6 +24,8 @@ struct Media {
     format: Format = .Plain
     receiving: Subscription = .Manual
     clipboard: Clipboard = .Idle
+    /// The size that the viewer wants, in the words of the host, for when it is ready to hear it.
+    size: Option<str> = .None
     /// Copied while another copy was on its way.
     next_copy: Option<client.desktops.Copy> = .None
 }
@@ -229,6 +231,7 @@ priv fn Media.packet(mut m: Media, move packet: Vec<u8>, now: u64, t: Threads) n
         3 => if packet.len() <= 1025 && handshake(std.text.from_utf8_lossy(packet[1..])) is .Archive {
             m.format = .Archive
         }
+        4 => if packet.len() <= 1025 { m.sizing(std.text.from_utf8_lossy(packet[1..])) }
         6 => m.cursor(packet)
         8 => if packet.len() > 1 && packet.len() <= 4097 { m.events.push(.Simulator(packet[1..].to_vec())) }
         9 | 10 => m.frame(move packet, t)
