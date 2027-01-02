@@ -15,9 +15,12 @@ pub struct ToolbarAction {
     pub hides_menu_arrow: bool = false
     /// The menu is for choosing one of a few, and its symbol is what is chosen. The arrow points both ways then.
     pub is_picker: bool = false
-    /// A line stands before it, as it begins something else than the actions before.
+    /// A line with room around it stands before it, as it begins something else than the actions before. Once in a
+    /// group.
     pub begins_part: bool = false
 }
+/// How the chosen action stands out: with a fill behind its symbol, or with the symbol in the accent color.
+@derive(Copy, Eq) pub enum ChosenLook { Filled, Tinted }
 
 @derive(Copy) pub struct ToolbarGroup {
     /// 0 gives each action the room that AppKit does: that is `toolbar_group_width`. Otherwise all are as wide.
@@ -32,8 +35,11 @@ pub struct ToolbarAction {
     pub first_share: f32 = 1.0
     /// With `One` a screen reader says that it is a choice, and which of them is chosen.
     pub selection_mode: SelectionMode = .Momentary
+    pub chosen_look: ChosenLook = .Filled
 }
 
+/// What a line between two parts of a group adds to its width.
+pub const PART_GAP: f32 = 8.0
 /// The width of the back and forward buttons.
 pub const HISTORY_WIDTH: f32 = 73.0
 /// What AppKit has beside a symbol in its light, how wide that is at least, and what is between two of them. Measured
@@ -74,8 +80,13 @@ priv fn hide_first(mut at: Vec<ActionPlace>, share: f32, h: f32) {
 priv fn action_places(actions: [ToolbarAction], w: f32, h: f32) -> Vec<ActionPlace> {
     let n = actions.len()
     if w > 0.0 {
-        let each = w / n.to_f32()
-        return [ActionPlace { x: i.to_f32() * each, w: each, light: highlight_rect(i, n, w, h) } for i in 0..n]
+        let part = part_start(actions)
+        let inner = w - part_shift(n - 1, part)
+        let each = inner / n.to_f32()
+        return [ActionPlace {
+            x: i.to_f32() * each + part_shift(i, part), w: each
+            light: highlight_rect(i, n, inner, h).offset(part_shift(i, part), 0.0)
+        } for i in 0..n]
     }
     let out: Vec<ActionPlace> = []
     let (x, light_x): (f32, f32) = (0.0, HIGHLIGHT_INSET)
@@ -88,6 +99,12 @@ priv fn action_places(actions: [ToolbarAction], w: f32, h: f32) -> Vec<ActionPla
     }
     out
 }
+/// The first action of the second part, or the number of actions if there is only one part.
+priv fn part_start(actions: [ToolbarAction]) -> u64 {
+    actions.find_index({ a => a.begins_part }) ?? actions.len()
+}
+@budget(max_heap_allocs: 0)
+priv fn part_shift(i: u64, part: u64) -> f32 { if i >= part && part > 0 { PART_GAP } else { 0.0 } }
 priv const HIGHLIGHT_INSET: f32 = SPACE_XS
 /// Between the chosen action's fill and the capsule, above and below it and at its ends. Measured on macOS 27.
 priv const SELECTED_INSET: f32 = 3.5
@@ -122,7 +139,13 @@ priv fn selected_rect(i: u64, n: u64, w: f32, h: f32) -> ui.Rect {
 /// What the lights of a group follow: how wide it is now and as a whole, and how much of a pair's first action is in
 /// sight. A pair that closes has the looks of one action alone at `share` 0 and of a pair at 1, and in between every
 /// number of its second action is that far along from one to the other.
-@derive(Copy) priv struct GroupShape { n: u64, w: f32, full_w: f32, h: f32, share: f32, is_closing: bool }
+/// `part` is where the second part starts.
+@derive(Copy) priv struct GroupShape { n: u64, part: u64, w: f32, full_w: f32, h: f32, share: f32, is_closing: bool }
+/// Where the fill of action `i` is when all are in sight.
+@budget(max_heap_allocs: 0)
+priv fn GroupShape.fill(g: GroupShape, i: u64, w: f32) -> ui.Rect {
+    selected_rect(i, g.n, w - part_shift(g.n - 1, g.part), g.h).offset(part_shift(i, g.part), 0.0)
+}
 /// How much the light of action `i` is that of an action alone.
 @budget(max_heap_allocs: 0)
 priv fn GroupShape.alone(g: GroupShape, i: u64) -> f32 {
@@ -143,15 +166,15 @@ priv fn GroupShape.glow_share(g: GroupShape) -> f32 {
 @budget(max_heap_allocs: 0)
 priv fn GroupShape.light(g: GroupShape, i: u64, is_selected: bool, shine: ui.Rect, full: ui.Rect) -> ui.Rect {
     if g.n == 1 { return ui.Rect.new(0.0, 0.0, g.w, g.h) }
-    if !(g.is_closing && i == 1) { return if is_selected { selected_rect(i, g.n, g.w, g.h) } else { shine } }
-    let pair = if is_selected { selected_rect(i, g.n, g.full_w, g.h) } else { full }
+    if !(g.is_closing && i == 1) { return if is_selected { g.fill(i, g.w) } else { shine } }
+    let pair = if is_selected { g.fill(i, g.full_w) } else { full }
     lerp_rect(ui.Rect.new(0.0, 0.0, g.h, g.h), pair, g.share)
 }
 /// Where the fill of the chosen action `i` is in the group.
 @budget(max_heap_allocs: 0)
 priv fn GroupShape.chosen(g: GroupShape, i: u64) -> ui.Rect {
-    if !(g.is_closing && i == 1) { return selected_rect(i, g.n, g.w, g.h) }
-    lerp_rect(selected_rect(0, 1, g.h, g.h), selected_rect(i, g.n, g.full_w, g.h), g.share)
+    if !(g.is_closing && i == 1) { return g.fill(i, g.w) }
+    lerp_rect(selected_rect(0, 1, g.h, g.h), g.fill(i, g.full_w), g.share)
 }
 /// The fill of the chosen action on its way from one to another: `at` counts actions, and `opacity` goes to 0 with none
 /// chosen. `is_moving` from the frame in which another one is chosen until it has arrived.
@@ -215,7 +238,7 @@ pub fn toolbar_group_with_menus<Msg>(
     if share < 1.0 { hide_first(mut places, share, h) }
     let hidden: u64 = if share == 0.0 { 1 } else { 0 }
     let w = places[n - 1].x + places[n - 1].w
-    let shape = GroupShape { n, w, full_w, h, share, is_closing }
+    let shape = GroupShape { n, part: part_start(actions), w, full_w, h, share, is_closing }
     // Where each action starts, for the arrow keys and the highlight, which are measured in the whole capsule.
     let xs: Vec<f32> = [at.x for at in places]
     let ids: Vec<ui.Id> = [action_id(id, i) for i in 0..n]
@@ -238,14 +261,16 @@ pub fn toolbar_group_with_menus<Msg>(
                 let swell = press_growth(w, h) * glow
                 fill_rounded(mut v, whole.inset(-swell), glass_corner(h, p), p.glass_glow(glow * shape.glow_share()))
             }
-            let fill = chosen_fill(mut v, chosen, p)
+            let filled: Option<u64> = if g.chosen_look is .Filled { chosen } else { .None }
+            let fill = chosen_fill(mut v, filled, p)
             let hides_light = hides_chosen_light(
-                mut v, fill, chosen is .Some(i) && i < n && feels[i].is_hovered, p
+                mut v, fill, filled is .Some(i) && i < n && feels[i].is_hovered, p
             )
             for i in 1..n {
                 let near = [i - 1, i].any({ j => feels[j].is_hovered || feels[j].is_pressed })
                 if !(g.has_dividers || actions[i].begins_part) || near { continue }
-                let line = ui.Rect.new(xs[i] - 0.5, DIVIDER_INSET, 1.0, h - DIVIDER_INSET * 2.0)
+                let gap = if i == shape.part { PART_GAP } else { 0.0 }
+                let line = ui.Rect.new(xs[i] - (gap + 1.0) / 2.0, DIVIDER_INSET, 1.0, h - DIVIDER_INSET * 2.0)
                 fill_rounded(mut v, line, 0.0, p.shade(DIVIDER).scale_alpha(fill.divider_opacity(i)))
             }
             if fill.opacity > 0.0 {
@@ -265,7 +290,8 @@ pub fn toolbar_group_with_menus<Msg>(
                     v.stack("action-$i", cell) { mut v =>
                         let shine = places[i].light.offset(-xs[i], 0.0)
                         // Under the pointer the chosen one gets brighter as it is: a second shape in it would show.
-                        let lit = shape.light(i, actions[i].is_selected, places[i].light, full[i]).offset(-xs[i], 0.0)
+                        let is_filled = filled == .Some(i)
+                        let lit = shape.light(i, is_filled, places[i].light, full[i]).offset(-xs[i], 0.0)
                         let is_hovered = feels[i].is_hovered && !(hides_light && chosen == .Some(i))
                         glass_highlight(mut v, lit, shape.whole(i), Interaction { is_hovered, ..feels[i] }, p)
                         hit_area(mut v, actions[i].label, ControlState { is_enabled: live[i], ..g.state }, send(i))
@@ -290,7 +316,9 @@ pub fn toolbar_group_with_menus<Msg>(
                         let out: f32 = if arrow { MENU_ARROW_WIDTH / -2.0 } else if !pair { 0.0 } else if i == 0 {
                             -1.0
                         } else { 1.0 }
-                        let ink = if live[i] { p.glass_symbol_color(true, actions[i].is_selected) } else { p.ink(0.4) }
+                        let is_tinted = g.chosen_look is .Tinted && actions[i].is_selected
+                        let ink = if !live[i] { p.ink(0.4) } else if is_tinted { p.accent }
+                            else { p.glass_symbol_color(true, actions[i].is_selected) }
                         let weight = ui.SYMBOL_MEDIUM | ui.SYMBOL_LARGE
                         let mid = shine.x + shine.w / 2.0 + out
                         let arrow_x = mid + MENU_ARROW_OFFSET
@@ -300,7 +328,7 @@ pub fn toolbar_group_with_menus<Msg>(
                             let font = p.font_with_face(.Body, ui.FACE_MEDIUM)
                             let wide = v.measure_text(actions[i].title, font)
                             // A word is in the middle of its fill, which isn't that of its part at the ends.
-                            let fill = selected_rect(i, n, w, h).offset(-xs[i], 0.0)
+                            let fill = shape.fill(i, w).offset(-xs[i], 0.0)
                             let left = fill.x + (fill.w - wide) / 2.0 + if arrow { out } else { 0.0 }
                             if arrow { arrow_x = left + wide + 8.0 }
                             v.stack("title", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -402,7 +430,7 @@ priv fn closing_pair_numbers(share: f32, press: f32, is_selected: bool, p: Palet
     let full_w = places[1].x + places[1].w
     hide_first(mut places, share, h)
     let w = places[1].x + places[1].w
-    let shape = GroupShape { n: 2, w, full_w, h, share, is_closing: true }
+    let shape = GroupShape { n: 2, part: 2, w, full_w, h, share, is_closing: true }
     let light = glass_light(shape.whole(1), 1.0, press, p)
     let lit = shape.light(1, is_selected, places[1].light, full[1]).inset(-light.grow)
     let swell = press_growth(w, h) * press

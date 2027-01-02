@@ -1,0 +1,69 @@
+/// A simulator of this Mac, without a detour: the host keeps its newest picture in memory, and the window draws that.
+/// A view has a number, which nobody else uses.
+namespace client.mac_host
+
+priv const OPEN: u64 = 230
+priv const CLOSE: u64 = 231
+priv const WAIT: u64 = 232
+priv const PICTURE: u64 = 233
+priv const STATE: u64 = 234
+priv const END: u64 = 235
+priv const SEND: u64 = 236
+
+/// Says no where this app can't be the host of a Mac.
+pub fn open_simulator(view: u64, udid: str) -> bool needs { Native } {
+    let empty: Vec<u8> = []
+    Native.call(OPEN, view, std.bytes.of_str(udid), mut empty) == 1
+}
+/// Whoever waits for it hears that at once.
+pub fn close_simulator(view: u64) needs { Native } {
+    let empty: Vec<u8> = []
+    let _ = Native.call(CLOSE, view, [], mut empty)
+}
+@derive(Copy, Eq) pub enum SimulatorTurn { Quiet, News, Closed }
+/// Waits for something new, a second at most.
+pub fn wait_for_simulator(view: u64) -> SimulatorTurn needs { Native } {
+    let empty: Vec<u8> = []
+    match Native.call(WAIT, view, [], mut empty) { 0 => .Quiet, 1 => .News, _ => .Closed }
+}
+/// The newest picture that nobody has taken, or 0. It is one for `screen_media.decode`, which the caller releases.
+pub fn simulator_picture(view: u64) -> u64 needs { Native } {
+    let empty: Vec<u8> = []
+    Native.call(PICTURE, view, [], mut empty)
+}
+/// How the device lies now, if that changed, in the words of a stream.
+pub fn simulator_state(view: u64) -> Option<Vec<u8>> needs { Native } { part(STATE, view) }
+
+/// Why there is nothing to see.
+@derive(Eq, Show) pub enum SimulatorEnd {
+    /// It starts, or was shut down.
+    NothingToView
+    Failed(str)
+}
+pub fn simulator_end(view: u64) -> Option<SimulatorEnd> needs { Native } {
+    end_of((try std.bytes.to_str(part(END, view)?)).ok()?)
+}
+priv fn end_of(text: str) -> Option<SimulatorEnd> {
+    if text == "nothing-to-view" { return .Some(.NothingToView) }
+    if text.starts_with("failed ") { .Some(.Failed(text[7..].clone())) } else { .None }
+}
+/// What a person does with it, in the words of a stream.
+pub fn send_to_simulator(view: u64, message: [u8]) -> bool needs { Native } {
+    let empty: Vec<u8> = []
+    Native.call(SEND, view, message, mut empty) == 1
+}
+
+priv fn part(op: u64, view: u64) -> Option<Vec<u8>> needs { Native } {
+    let bytes: Vec<u8> = []
+    let size = Native.call(op, view, [], mut bytes)
+    if size == 0 || size > 8192 { return .None }
+    bytes.resize_u8(size, 0)
+    // A newer one of another size can have come in between. Then that one is asked for with the next news.
+    if Native.call(op, view, [], mut bytes) == size { .Some(move bytes) } else { .None }
+}
+
+test "why a simulator has nothing to show is told apart" {
+    assert end_of("nothing-to-view") == .Some(.NothingToView)
+    assert end_of("failed No such device.") == .Some(.Failed("No such device."))
+    assert end_of("") is .None
+}

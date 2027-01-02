@@ -3,7 +3,7 @@
 ## Verified on Mac
 
 - [x] Run Blood with its own Mac host and server. A live iPhone opened Safari and accepted typing with the Swift app closed.
-- [x] Stream a live iPhone simulator, type, tap and rotate with the frame. Five taps took 53–61 ms from dispatch to the first changed picture upload on the same Mac, with a median of 55 ms. In the window, a touch shows after 83 ms. In the Swift app it takes 100 to 108 ms on the same Mac, with 48 touches in each.
+- [x] Stream a live iPhone simulator, type, tap and rotate with the frame. Five taps took 53–61 ms from dispatch to the first changed picture upload on the same Mac, with a median of 55 ms. In the window, a touch shows after 50 to 67 ms. In the Swift app it takes 100 to 108 ms on the same Mac, with 48 touches in each. Of a page that changes with every frame, the window shows 57 frames a second with a fifth of a core. The Swift app shows 52 to 55 with half a core.
 - [x] Save a live simulator screenshot at its native 1206 × 2622 resolution and verify the PNG.
 - [x] Open Simulator from New Tab and Split Right on a Mac with Xcode. Searching for “sim” opened the device list in either pane.
 - [x] Find a running iPhone by its name and model, filter by watchOS and see phones, watches and TVs in Swift’s order. Escape kept the checked phone. Choosing a stopped phone showed Start.
@@ -67,6 +67,8 @@ Pane preferences retain device UDID and schema version. Host owns installed devi
 The frame is Xcode's own artwork, which `/chrome` sends as PDFs. `vector_pdf` draws them with the same pixels on macOS, Linux and Windows. `client.simulators.bezels` puts a frame together from its corners and sides or from one composite, cuts the shape of the screen out of it and adds the shadow. A worker does that for the size on screen and again when a pane changes by more than a quarter of a pixel for each point. The picture of the device lies behind the frame, so its corners and the camera need no mask of their own. No artwork of Apple is in the repository: the tests draw small pages of their own.
 
 A device that folds has two faces, the cover and the screen inside, each with a frame, a picture and a way it is built in. Only one is lit. `device/hinge.blood` has the geometry of the Swift app: two halves that lean about the hinge, and the cover on the back of the left one. `device/fold.blood` draws them with `ui.Corners.keep`, and maps a touch on a leaning half back to the flat screen. The cover and the inner screen have pictures of different shapes, so a picture goes to the face that it fits, in a texture of its own. When the other screen comes on, the Mac first sends black and half-drawn pictures. `client.simulators.Wake` holds them back, as Swift does, until the screen is lit and steady or 1.2 seconds are over. Until then a screen that hasn't shown anything yet has a blurred copy of the other one.
+
+A simulator of the computer that the app runs on doesn't go through the network. `Video.open` says so with `is_here`. The Mac host in the app then gives each picture to the window as it is in memory, without encoding, sending and decoding it (`client.mac_host`, calls 230 to 236, and `SimulatorOwnPane`). It shares the capture with streams to other machines. Where the app can't be the host of a Mac, the same pane uses the network.
 
 Before Xcode 27 a device with one screen has no list of displays. Both servers then take its size, corners and mask from the profile of the device.
 

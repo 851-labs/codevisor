@@ -57,13 +57,16 @@ priv fn Access.group(
 ) {
     let posture: Option<str> = if a.geometry is .Some(g) { g.posture.clone() } else { .None }
     let actions: Vec<kit.ToolbarAction> = [kit.ToolbarAction {
-        symbol: k.icon(family).symbol(), label: k.name(family)
+        symbol: if k is .Posture(name) && posture == .Some(name.clone()) { k.icon(family).shaded() }
+            else { k.icon(family).symbol() }
+        label: k.name(family)
         is_enabled: !(k is .Capture) || !s.shot.busy()
         is_selected: k is .Posture(name) && posture == .Some(name.clone())
         begins_part: k is .Posture(first) && first == "closed"
     } for k in keys]
     let wide = keys.len().to_f32() * CELL + if keys.len() > 1 { 4.0 } else { BAR_HEIGHT - CELL }
-    let look = kit.ToolbarGroup { w: wide, h: BAR_HEIGHT }
+    if actions.any({ a => a.begins_part }) { wide += kit.PART_GAP }
+    let look = kit.ToolbarGroup { w: wide, h: BAR_HEIGHT, chosen_look: .Tinted }
     kit.toolbar_group_with_menus(mut v, key, label, actions, look, p, { i => a.message(keys[i]) }) { i, at =>
         if i < keys.len() && keys[i] is .Turn { .Some(.TurnMenu(a.id, at)) } else { .None }
     }

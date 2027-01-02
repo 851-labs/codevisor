@@ -98,6 +98,7 @@ final class SimulatorStreamHost {
   private var devices: [String: Viewed] = [:]
   private var watchdog: Task<Void, Never>?
   private var isShutdown = false
+  var onStateChange: ((_ udid: String, _ state: ScreenSharingSimulatorState) -> Void)?
 
   private var now: TimeInterval { dependencies.now() }
 
@@ -108,6 +109,10 @@ final class SimulatorStreamHost {
   }
 
   var sessionCount: Int { sessions.count }
+
+  func isBooted(_ udid: String) throws -> Bool { try dependencies.isBooted(udid) }
+
+  func device(_ udid: String) -> (any SimulatorStreamDevice)? { devices[udid]?.device }
 
   func handle(_ request: ServerScreenSharingRequest) async -> ServerScreenSharingReply {
     await identity.describing(await respond(to: request), for: request)
@@ -219,7 +224,7 @@ final class SimulatorStreamHost {
     }
   }
 
-  private func screenSize(of device: any SimulatorStreamDevice) async -> CGSize? {
+  func screenSize(of device: any SimulatorStreamDevice) async -> CGSize? {
     for _ in 0..<Self.screenWait.tries where device.screenSize == nil {
       await dependencies.sleep(Self.screenWait.interval)
     }
@@ -264,7 +269,7 @@ final class SimulatorStreamHost {
     watchdog = nil
   }
 
-  private func attach(udid: String) throws -> any SimulatorStreamDevice {
+  func attach(udid: String) throws -> any SimulatorStreamDevice {
     let viewed = try devices[udid] ?? open(udid)
     viewed.viewers += 1
     do {
@@ -285,7 +290,7 @@ final class SimulatorStreamHost {
     return viewed
   }
 
-  private func release(udid: String) {
+  func release(udid: String) {
     guard let viewed = devices[udid] else { return }
 
     viewed.viewers -= 1
@@ -299,6 +304,7 @@ final class SimulatorStreamHost {
     guard let state = devices[udid]?.device.state else { return }
 
     for session in sessions.values where session.udid == udid { session.peer.channel.send(.state(state)) }
+    onStateChange?(udid, state)
   }
 
   private func receive(_ message: ScreenSharingSimulatorMessage, udid: String) {

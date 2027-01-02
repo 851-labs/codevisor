@@ -3,6 +3,7 @@ namespace client.simulators.media
 /// Each subscription gets a new inbox, so a late picture can never land on the next device.
 pub linear struct Start {
     priv target: client.simulators.Target
+    priv is_here: bool
     priv end: std.sync.Channel<
         worker.WorkerEnd<client.mac_viewer.live.SimulatorJob, client.mac_viewer.live.StreamEvent>
     >
@@ -19,7 +20,7 @@ pub fn close(move starts: std.sync.Channel<Start>, move current: std.sync.Mutex<
 }
 /// One reader for each pane that can show a device at the same time.
 pub fn run(starts: std.sync.Channel<Start>) needs {
-    client.calls.Addresses, api.Transport, worker.Wake, std.tasks.Tasks
+    client.mac_host.Native, client.calls.Addresses, api.Transport, worker.Wake, std.tasks.Tasks
     std.sys.Random, std.sys.Clock, std.sys.Poll
     screen_media.channel.Native, screen_media.decode.Native
 } {
@@ -31,13 +32,16 @@ pub fn run(starts: std.sync.Channel<Start>) needs {
     }
 }
 priv fn serve(starts: std.sync.Channel<Start>) needs {
-    client.calls.Addresses, api.Transport, worker.Wake, std.tasks.Tasks
+    client.mac_host.Native, client.calls.Addresses, api.Transport, worker.Wake, std.tasks.Tasks
     std.sys.Random, std.sys.Clock, std.sys.Poll
     screen_media.channel.Native, screen_media.decode.Native
 } {
     while move (try starts.recv()) is .Ok(start) {
         defer release(move start)
-        client.mac_viewer.live.run_simulator(start.end, start.target.machine, start.target.udid)
+        let view = screen_media.decode.Native.viewer()
+        // The pictures of another Mac come through the network. So do those of this one if it can't be their host.
+        if start.is_here && client.mac_host.open_simulator(view, start.target.udid) { show_own(start.end, view) }
+        else { client.mac_viewer.live.run_simulator(start.end, start.target.machine, start.target.udid) }
     }
 }
 
@@ -58,12 +62,12 @@ priv fn Link.close(mut link: Link) {
 pub layer Live(
     starts: view std.sync.Channel<Start>, current: view std.sync.Mutex<Vec<Connection>>
 ): client.simulators.Video {
-    fn open(stream: client.simulators.StreamId, target: client.simulators.Target) {
+    fn open(stream: client.simulators.StreamId, target: client.simulators.Target, is_here: bool) {
         current.with { mut links =>
             if links.any({ e => e.id == stream }) { return }
             let link = Link.Idle
             let (line, end) = worker.open<client.mac_viewer.live.SimulatorJob, client.mac_viewer.live.StreamEvent>()
-            match move starts.try_send(Start { target: target.clone(), end: move end }) {
+            match move starts.try_send(Start { target: target.clone(), is_here, end: move end }) {
                 .Ok(_) => link = .Connected(move line)
                 .Err(.Full { item } | .Closed { item }) => {
                     release(move item)

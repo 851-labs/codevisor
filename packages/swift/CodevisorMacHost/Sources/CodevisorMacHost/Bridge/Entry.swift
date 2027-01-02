@@ -24,12 +24,21 @@ public func macBridgeCall(
   guard count <= 32 * 1024 * 1024, capacity <= 8 * 1024 * 1024 + 16,
     input != nil || count == 0, output != nil || capacity == 0
   else { return 0 }
+  let given = UnsafeBufferPointer(start: input, count: Int(count))
+  let room = UnsafeMutableRawBufferPointer(start: output, count: Int(capacity))
   if op == 200 { return ScreenEvents.take(output, capacity) }
   if (201...211).contains(op) {
-    let bytes = Data(UnsafeBufferPointer(start: input, count: Int(count)))
+    let bytes = Data(given)
     DispatchQueue.main.async { ScreenDevices.shared.receive(op, ticket, bytes) }
     return 1
   }
+  if let call = SimulatorCall(rawValue: op) { return call.answer(ticket, Data(given), room) }
+  return companionCall(op, ticket, given, room)
+}
+
+private func companionCall(
+  _ op: UInt64, _ ticket: UInt64, _ given: UnsafeBufferPointer<UInt8>, _ room: UnsafeMutableRawBufferPointer
+) -> UInt64 {
   let bridge = Companion.shared
   if op == 6 || op == 7 {
     return bridge.wake(op == 6 ? .computerUse : .screenSharing).wait(milliseconds: ticket) ? 1 : 0
@@ -40,9 +49,9 @@ public func macBridgeCall(
       return 1
     }
     if let lane = BridgeLane(rawValue: op) {
-      return bridge.take(lane, into: UnsafeMutableRawBufferPointer(start: output, count: Int(capacity)))
+      return bridge.take(lane, into: room)
     }
-    let bytes = Data(UnsafeBufferPointer(start: input, count: Int(count)))
+    let bytes = Data(given)
     if op == 0, let path = String(data: bytes, encoding: .utf8) {
       guard bridge.start(directory: path) else { return 0 }
       #if CODEVISOR_COMPUTER_USE

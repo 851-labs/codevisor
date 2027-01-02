@@ -7,7 +7,7 @@ namespace client.simulators.media
     provide { std.sys.Host, worker.Wake.Silent, Live(starts, link) } {
         let id = client.simulators.StreamId { number: 1 }
         let machine = client.workspaces.MachineId { text: "studio" }
-        client.simulators.Video.open(id, client.simulators.Target { machine: machine.clone(), udid: "a" })
+        client.simulators.Video.open(id, client.simulators.Target { machine: machine.clone(), udid: "a" }, false)
         let first = starts.recv() ?? return assert false
         defer release(move first)
         assert first.target.udid == "a"
@@ -16,7 +16,7 @@ namespace client.simulators.media
         client.simulators.Video.send(id, .Button(.Home, true))
         assert line.next_within(100) is .Job(.Input(bytes)) && !bytes.is_empty()
         client.simulators.Video.close(id)
-        client.simulators.Video.open(id, client.simulators.Target { machine, udid: "b" })
+        client.simulators.Video.open(id, client.simulators.Target { machine, udid: "b" }, false)
         assert line.next_within(100) is .Job(.Close)
         line.post(.Desktop(.Connection(.Failed(.StoppedOnHost))))
         assert client.simulators.Video.updates(id).is_empty()

@@ -40,7 +40,8 @@ pub enum Update {
 /// So many different devices can show at a time. Panes with the same one share its stream.
 pub const VIEWERS: u64 = 4
 pub service Video {
-    fn open(stream: StreamId, target: Target)
+    /// `is_here` is for a simulator of the computer that this app runs on.
+    fn open(stream: StreamId, target: Target, is_here: bool)
     fn close(stream: StreamId)
     fn send(stream: StreamId, input: Input)
     fn updates(stream: StreamId) -> Vec<Update>

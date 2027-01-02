@@ -271,4 +271,26 @@ struct SimulatorStreamHostSessionTests {
     #expect(states.map(\.orientation) == [.portrait, .landscapeLeft])
     #expect(device.received == [.button(name: "home", down: true)])
   }
+
+  @Test("Another viewer in the same app shares the device of a stream and hears how it lies")
+  func sharedWithinTheApp() async throws {
+    let world = SimulatorStreamHostWorld()
+    let host = world.host()
+    _ = try await world.started(on: host)
+    #expect(try host.isBooted(SimulatorStreamHostWorld.udid))
+
+    let shared = try host.attach(udid: SimulatorStreamHostWorld.udid)
+    #expect(world.devices.count == 1)
+    #expect(host.device(SimulatorStreamHostWorld.udid) === shared)
+    var heard: [ScreenSharingSimulatorState] = []
+    host.onStateChange = { _, state in heard.append(state) }
+    world.devices[0].state.orientation = .landscapeLeft
+    world.devices[0].onChange?()
+    #expect(heard.map(\.orientation) == [.landscapeLeft])
+
+    host.shutdown()
+    #expect(!world.devices[0].isClosed)
+    host.release(udid: SimulatorStreamHostWorld.udid)
+    #expect(world.devices[0].isClosed)
+  }
 }

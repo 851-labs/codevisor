@@ -9,6 +9,8 @@ struct Devices {
     frames: Vec<FrameImages> = []
     /// Images of devices that don't show any more.
     gone: Vec<ui.ImageId> = []
+    /// The machines that are this computer.
+    here: Vec<workspaces.MachineId> = []
 }
 /// What the window holds of the frame in a pane, until another one takes its place or the pane is gone.
 struct FrameImages { face: simulators.FaceId, images: Vec<ui.ImageId> }
@@ -48,7 +50,8 @@ priv fn Devices.show(mut d: Devices, pane: simulators.PaneId, target: Option<sim
                 let slot = FIRST_DEVICE_SLOT
                 while d.viewers.any({ v => v.slot == slot }) { slot += 2 }
                 d.viewers.push(Viewer { id, slot })
-                simulators.Video.open(id, device)
+                let is_here = d.here.contains(device.machine)
+                simulators.Video.open(id, device, is_here)
             }
         }
     }
@@ -219,6 +222,7 @@ fn App.update_simulator(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Ms
     if mounts.is_empty() && a.devices.panes.is_empty() && a.devices.frames.is_empty() { return 0 }
     let now = ui.WindowHost.now_ns() / 1000000
     let changed = simulator.poll(mut mounts, now)
+    a.devices.here = a.window.own_machines()
     if a.devices.connect(mut mounts) { changed = true }
     for image in move std.mem.take(mut a.devices.gone) { sh.release_image(image) }
     let lost: Vec<simulators.StreamId> = []
