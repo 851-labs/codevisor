@@ -31,6 +31,7 @@ pub extern service Native {
     links: Option<Vec<Link>> = .None
     menu: Option<Menu> = .None
     files: Option<FileQuestion> = .None
+    hint: Option<str> = .None
     matches: Option<u64> = .None
     matchIndex: Option<u64> = .None
     zoom: Option<u64> = .None
@@ -212,6 +213,9 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
         }
         if update.files is .Some(files) {
             events.push(Event { page, generation: current, change: .Files(files.clone()) })
+        }
+        if update.hint is .Some(hint) {
+            events.push(Event { page, generation: current, change: .Hint(hint.clone()) })
         }
         if update.matches is .Some(n) { events.push(Event { page, generation: current, change: .Matches(n) }) }
         if update.matchIndex is .Some(n) { events.push(Event { page, generation: current, change: .Index(n) }) }

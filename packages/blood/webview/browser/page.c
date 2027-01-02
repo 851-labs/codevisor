@@ -42,7 +42,7 @@ static void drop_rows(Row **rows) {
     }
 }
 static void clear_news(News *n, bool also_rows) {
-    char *const texts[] = {n->title, n->address, n->icon, n->dialog, n->activity, n->resize, n->response, n->menu, n->files};
+    char *const texts[] = {n->title, n->address, n->icon, n->dialog, n->activity, n->resize, n->response, n->menu, n->files, n->hint};
     for (size_t i = 0; i < COUNT_OF(texts); i++) free(texts[i]);
     if (also_rows) {
         drop_rows(&n->links);
@@ -150,6 +150,7 @@ static Text written(const News *n) {
     put_json(&t, "response", n->response);
     put_json(&t, "menu", n->menu);
     put_json(&t, "files", n->files);
+    put_json(&t, "hint", n->hint);
     put_rows(&t, "links", n->links);
     put_rows(&t, "downloads", n->downloads);
     if (t.size) put(&t, "}");

@@ -54,6 +54,9 @@ void CEF_CALLBACK drag_answered(cef_render_handler_t *self, cef_browser_t *brows
 
 extern cef_context_menu_handler_t menus;
 extern cef_dialog_handler_t choosers;
+int CEF_CALLBACK hint_changed(cef_display_handler_t *self, cef_browser_t *browser, cef_string_t *text);
+// After a press it stays away until the pointer comes back.
+void hide_hint(Page *page);
 void choose(Page *page, const void *json, size_t size);
 void choose_files(Page *page, const void *json, size_t size);
 void drop_asks(const Page *page);

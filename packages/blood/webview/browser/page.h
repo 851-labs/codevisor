@@ -62,7 +62,7 @@ typedef struct {
     int back, forward, error, matches, match_index, zoom;
     uint32_t dismissed;
     // Each is JSON, or NULL.
-    char *title, *address, *icon, *dialog, *activity, *resize, *response, *menu, *files;
+    char *title, *address, *icon, *dialog, *activity, *resize, *response, *menu, *files, *hint;
     Row *links, *downloads;
 } News;
 
@@ -107,6 +107,7 @@ typedef struct Page {
     const Route *route;
     // What the client asked of it meanwhile, the first before the others.
     Order *kept;
+    bool has_hint; // The client shows what the page says about the place under the pointer.
     // In milliseconds, and how often somebody did something to it.
     uint64_t next_refresh;
     uint32_t touches;

@@ -48,7 +48,8 @@ void point(Page *page, const GuestPointer *to) {
     switch ((GuestAct)to->act) {
     case GUEST_MOVES: host->send_mouse_move_event(host, &at, 0); break;
     case GUEST_LEAVES: host->send_mouse_move_event(host, &at, 1); break;
-    case GUEST_DOWN: case GUEST_UP: click(page, host, &at, to); break;
+    case GUEST_DOWN: hide_hint(page); [[fallthrough]];
+    case GUEST_UP: click(page, host, &at, to); break;
     case GUEST_SCROLLS: scroll(host, at, to); break;
     }
     RELEASE(host);
@@ -109,6 +110,7 @@ void press(Page *page, const GuestKey *key) {
     if (key->down) {
         begin_clipboard();
         drop_menus(page);
+        hide_hint(page);
     }
     if (key->down && key->code < MOST_CODES) pressed[key->code] = *key;
     const bool is_enter = key->sym == XKB_KEY_Return || key->sym == XKB_KEY_KP_Enter;

@@ -292,6 +292,7 @@ static int run(const cef_main_args_t *args) {
     if (!stays) in_use = make_profile();
     if (in_use < 0) return 1;
     display.on_cursor_change = cursor_changed;
+    display.on_tooltip = hint_changed;
     client.get_frame_handler = get_frames;
     client.get_display_handler = get_display;
     client.get_render_handler = get_rendering;
