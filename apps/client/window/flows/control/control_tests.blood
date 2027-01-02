@@ -174,7 +174,7 @@ test "the Computer Use request blocks window edits until cancelled from the keyb
     let d = open_window(1280.0, known)
     d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: "review-the-palette" }))
     provide { client.samples.Everything } {
-        client.samples.SampleDevice.use_system(.Mac)
+        client.samples.SampleDevice.use_mac_without_access()
         for _ in 0..4 { for m in move d.page.state.take_news() { d.send_msg(m) } }
     }
     rest(mut d)
@@ -197,7 +197,7 @@ test "the sample grants Accessibility only after a person asks and dismisses on 
     let d = open_window(1280.0, known)
     d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: "review-the-palette" }))
     provide { client.samples.Everything } {
-        client.samples.SampleDevice.use_system(.Mac)
+        client.samples.SampleDevice.use_mac_without_access()
         for _ in 0..4 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         rest(mut d)
         assert d.shows("Allow Accessibility")

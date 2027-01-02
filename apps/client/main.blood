@@ -67,7 +67,7 @@ pub fn main() -> u8 {
                 if args.any({ arg => arg == "--all-online" }) { samples.SampleAccount.signed_in() }
                 if args.any({ arg => arg == "--no-posts" }) { samples.SamplePosts.clear() }
                 if args.any({ arg => arg == "--world" }) { samples.SampleFiling.without_pulls() }
-                if args.any({ arg => arg == "review-the-palette" }) { samples.SampleDevice.use_system(.Mac) }
+                if args.any({ arg => arg == "review-the-palette" }) { samples.SampleDevice.use_mac_without_access() }
                 while r.next(mut a, windows, draw_window, on, {
                     (mut a, id, mut sh, mut w, move t) -> (bool, u64) => a.run_turn(id, mut sh, mut w, t)
                 }, { (mut a, app, mut w) -> u64 => a.run_without_window(app, mut w) }) {
