@@ -156,6 +156,8 @@ Check these actions on separate disposable sessions. Run a terminal that updates
 
 The controls are in one line, arranged as in the Swift app: View and Control, the keys of the other Mac, then its display, the clipboard, the details and the settings. They are in the toolbar of the window when the desktop is alone in its tab, and in a bar over the picture otherwise. In a narrow window the keys go first, as their shortcuts work too, and then the display. The sound, the size and the screenshots are in the settings. A refused switch leaves the last confirmed display selected. Control–Option–Escape releases the keyboard and any drag without leaving Control mode. Switching to View Only also returns the control lease.
 
+![Connection Details in the Swift app, and in this one](screens/mac-toolbar.png)
+
 ### Native video compatibility
 
 A desktop host advertising `video-codecs` receives separate hardware and software decoder lists in the start request. The viewer tests a small refresh through the same parser and system decoder it will use for viewing, once while it runs. Only usable paths are listed. It also says whether it decodes HEVC 4:4:4. The host then sends the full color of each pixel while the link is fast enough, as the Swift app does, and 4:2:0 on a slow one. The host checks its low-delay VideoToolbox encoder before replacing the current viewer, tries HEVC first, and returns the selected codec in the grant. An older viewer sends no lists and keeps HEVC. An older host receives the original request only if the viewer can decode HEVC. Otherwise the viewer explains how to update the host or enable HEVC locally.
