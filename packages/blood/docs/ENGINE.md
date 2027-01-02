@@ -36,6 +36,7 @@ Besides the paths, which `./b upstream` takes care of. Say here what and why.
 - `InputEvent.text_source` is ours. It says whether text comes from a key, from one that is still down, or from an input method, for what has to hold a key down as long as the person does.
 - `transcript` has a row of ours, `RowKind.Delivery`: a few words under the right end of a person's message that say where it is. `State.is_writing` and `State.finish_writing` in `transcript/sync.blood` are ours too, for a stop button that stays until the last words are there.
 - `UiOutline.at_tenths` and `step_tenths` hold the points of an outline in half the room, for a whole set of icons.
+- `ui/mac/tint_mac.inc` is ours. It gives a dark window the tint that macOS mixes into it from the desktop, which Metal can't see. It puts the tinted backgrounds into the system's colors that `look_mac.inc` hands over, and the one of a sidebar after them (`SystemColors.pane`).
 
 ## Tests
 
