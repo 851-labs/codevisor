@@ -69,6 +69,12 @@ test "a server that the person installed has a row of its own, and the one of th
     assert h.hosts[0].plan() is .Some(p) && p.app is .Updates && p.server is .Updates
     let begun = h.begin(.Do(.Update(target.clone())))
     assert begun.len() == 1 && begun[0] is .Server { .. } && h.hosts[0].own is .Offered(_)
+    // The app waits for it, and the other way around.
+    let app = client.updates.Target { subject: .Codevisor, ..target.clone() }
+    assert h.begin(.Do(.Update(app.clone()))).is_empty() && h.overview().machines[0].has_to_wait(.Codevisor)
+    h.hosts[0].server = .Rest
+    assert h.begin(.Do(.Update(app))).len() == 1 && h.hosts[0].own.is_busy()
+    assert h.begin(.Do(.Update(target.clone()))).is_empty() && h.overview().machines[0].has_to_wait(.Server)
 
     let plain = laptop(.Server)
     let n = plain.overview().machines[0].clone()

@@ -76,7 +76,7 @@ priv fn component_row(
             let update = client.settings.rows.Button.new("Update", Msg.Updates(if c.warning.is_empty() {
                 .Run(.Update(target))
             } else { .Ask { target, title: "Update ${c.name} to $version?", warning: c.warning.clone() } }))
-            update.is_enabled = !(o.all is .Running)
+            update.is_enabled = !(o.all is .Running) && !m.has_to_wait(c.subject)
             buttons.push(move update)
         }
         .Working(work) => {
@@ -91,7 +91,7 @@ priv fn component_row(
                 ..client.settings.rows.Button.new("Details…", Msg.Updates(.Run(.Check)))
             })
             let again = client.settings.rows.Button.new("Try Again", Msg.Updates(.Run(.Update(target))))
-            again.is_enabled = !(o.all is .Running)
+            again.is_enabled = !(o.all is .Running) && !m.has_to_wait(c.subject)
             buttons.push(move again)
         }
     }
