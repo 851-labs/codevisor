@@ -15,8 +15,8 @@ Owned by client-errors. The switch is **Settings → General → Send crash and 
 - [x] (M) Go on when a part of my saved data is damaged, and start with a new file when all of it is. Keep what was damaged.
 - [x] (M) Say on one card that nothing can be saved while the disk is full, and save all of it once there is room.
 - [ ] (S) Try the crash reports of the Windows app on Arm64 and with a real graphics card.
-- [ ] (M) Keep the trace readable if I install an update before reopening the app. (waits for updater and release symbols)
-- [ ] (S) Report a failure to relaunch after an update. (waits for client-mac and the Linux and Windows updaters)
+- [x] (M) Send a crash also if I install an update before I open the app again. It names its own version and the places in that build. Their functions are in its package.
+- [x] (S) Report an update that didn’t start and gave its place back.
 - [ ] (S) After a crash, hang or failed start in the installed app, let support see readable functions and both versions in Sentry. (waits for the first real report)
 
 ## The first real report
@@ -146,4 +146,4 @@ The profile update opens the gate. Before opening a connection, the worker moves
 
 For a Linux hang check, give a headless client a full stdout pipe and a short `--bench` script. Keep the read end open. Let the client block writing its result, wait for a completed record, then drain the pipe. A scratch run reported `WindowHang` on restart with `client.App.run_turn`, `std.write_stdio` and `std.write_posix_all`. The control run waited ten seconds with no stalled work and left no report.
 
-Optimized Linux packages can omit frame pointers. The native recorder takes the trace with `libgcc_s.so.1`, which every Linux has, and resolves its functions before arming. Without that library it falls back to frame pointers, which can yield an empty trace. This does not cover a manually copied binary or a different build after an update.
+Optimized Linux packages can omit frame pointers. The native recorder takes the trace with `libgcc_s.so.1`, which every Linux has, and resolves its functions before arming. Without that library it falls back to frame pointers, which can yield an empty trace. This does not cover a manually copied binary.

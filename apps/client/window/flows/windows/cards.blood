@@ -63,6 +63,8 @@ fn State.tell_set_aside(mut s: State, mut cmds: ui.Cmds<Msg>) {
     }, mut cmds)
 }
 /// For the error reports, which say no more than that.
+pub fn State.update_came_back(s: State) -> bool { s.chosen.updates.overview().notice is .CameBack }
+/// The same.
 pub fn State.has_set_aside(s: State) -> bool { s.overlays.cards.has_set_aside }
 fn State.follow_disk(mut s: State, what: Unsaved, is_kept: bool, mut cmds: ui.Cmds<Msg>) {
     if is_kept { s.tell_saved(what, mut cmds) } else { s.tell_unsaved(what, mut cmds) }
