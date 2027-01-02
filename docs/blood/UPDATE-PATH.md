@@ -230,7 +230,7 @@ Machines cross at different times, so both clients must work with both servers.
 
 **The app on Linux** is new too, and it goes the same way as on Windows. What a package installed belongs to the system, so an update never touches it:
 
-- `/usr/lib/codevisor/app`: the version of the package, with `BUILD.json` at its top and the layout of a server's archive. `bin` has the app, its server, Node and ffmpeg, and `libexec` the runner and the guard. This is the `installed` of `Place.Pointer`.
+- `/usr/lib/codevisor/app`: a link to the version of the package in `/usr/lib/codevisor/versions/<build>`, with `BUILD.json` at its top and the layout of a server's archive. `bin` has the app, its server, Node and ffmpeg, and `libexec` the runner and the guard. This is the `installed` of `Place.Pointer`.
 - `~/.codevisor/versions/linux-<build>`: a newer version, in the same layout. `linux-build` beside `versions` has the number of the one that starts. Not in `XDG_DATA_HOME`: a terminal can have that variable while systemd doesn't, and then app and server would take different versions.
 - `/usr/lib/codevisor/codevisor-app`: the starter. Like the one on Windows it takes the version of `linux-build` only if the number is higher than that of the package and `BUILD.json` in the folder agrees. A newer package wins over an older update that way. `codevisor-app --server` starts the server of the same version, and that is what systemd runs for the person. So app and server always change together.
 - `~/.codevisor/fetch`: where a download waits. It has to be on the disk of `versions`, because the guard moves the new version with a rename.

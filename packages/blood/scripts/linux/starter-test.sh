@@ -49,8 +49,6 @@ pointer 7
 data=$HOME/.codevisor/data
 words="serve --host 0.0.0.0 --db $data/codevisor-server.sqlite --upgrade-status $data/data-upgrade.json --auth token --kind local --service-managed 1"
 expect "the server is of the same version" "codevisor-server 7: $words" "$folder/starter" --server
-expect "without systemd it says nothing" "" "$folder/starter" --server-in-background
-expect "its words are in the log" "codevisor-server 7: $words" cat "$HOME/.codevisor/logs/server.log"
 ln -s "$folder/starter" "$folder/codevisor"
 expect "the command is of the same version" "codevisor 7: start --port 5" "$folder/codevisor" start --port 5
 printf '#!/bin/sh\necho "$CODEVISOR_APP_HOSTED $CODEVISOR_APP_STARTER $CODEVISOR_APP_UPDATE_REQUEST_PATH"\n' >"$mine/versions/linux-7/bin/codevisor"

@@ -182,6 +182,7 @@ priv fn Terminals.answer(mut terminals: Terminals, request: u64, command: Comman
             terminals.finish_saving()
             terminals.done(request)
         },
+        .CountBusy => terminals.effects.push(.Count { request, count: terminals.count_busy() }),
     }
 }
 

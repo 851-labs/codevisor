@@ -29,6 +29,8 @@ pub enum Command {
     ExternalExit { terminal: str, code: Option<i64> },
     RemoveExternal { terminal: str },
     Save,
+    /// How many shells run a program right now.
+    CountBusy,
 }
 
 pub struct ClientFrame { pub client: str, pub seq: u64, pub action: ClientAction }

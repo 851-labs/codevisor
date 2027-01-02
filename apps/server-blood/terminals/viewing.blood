@@ -82,6 +82,12 @@ priv fn Terminals.clear(mut terminals: Terminals, at: u64) needs { TerminalHost 
     if is_at_prompt { terminals.type_into(at, REDRAW_KEY) }
 }
 
+pub fn Terminals.count_busy(terminals: Terminals) -> u64 needs { server.conpty.Host, PtyDevice } {
+    let busy: u64 = 0
+    for shell in terminals.shells { if !shell.phase.has_exited() && !shell.is_at_prompt() { busy += 1 } }
+    busy
+}
+
 priv fn Terminals.is_at_prompt(terminals: Terminals, at: u64) -> bool needs { server.conpty.Host, PtyDevice } {
     let .Some(key) = terminals.list[at].shell_key() else { return false }
     let .Some(shell) = terminals.shell_position(key) else { return false }

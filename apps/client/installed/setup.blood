@@ -54,8 +54,9 @@ priv fn App.mac_setup(a: App) -> Option<Setup> needs { Computer, std.sys.Fs, std
         place: .Folder { path: bundle }, runs: .App { agent: "com.851labs.Codevisor.ServerAgent" }
     })
 }
-/// What the package installed. Only the system changes it.
-priv const PACKAGED: str = "/usr/lib/codevisor/app"
+/// What the package installed. Only the system changes it. `app` in it is a link to the folder of the version that
+/// starts, and an older version runs on from its own after an update of the system.
+priv const PACKAGE: str = "/usr/lib/codevisor"
 priv const LINUX_APP: str = "bin/codevisor-app"
 /// The starter in `linux/starter.c` looks for newer versions in the same places. They aren't in XDG_DATA_HOME, because
 /// systemd doesn't know that one, and then the app and its server would be of different versions.
@@ -64,7 +65,9 @@ priv fn App.linux_setup(a: App) -> Option<Setup> needs { Computer, std.sys.Fs, s
     let folder = before(this, "/$LINUX_APP")?
     let (own, versions) = ("${a.home}/.codevisor", "${a.home}/.codevisor/versions")
     // The starter would never open the next version of one that somebody unpacked elsewhere.
-    if folder != PACKAGED && !folder.starts_with("$versions/") { return .None }
+    let is_packaged = folder.starts_with("$PACKAGE/")
+    if !is_packaged && !folder.starts_with("$versions/") { return .None }
+    let installed = if is_packaged { folder.clone() } else { "$PACKAGE/app" }
     let program = "$folder/libexec/$GUARD"
     let .Ok(true) = try std.sys.Fs.exists(program) else { return .None }
     // Without the key of our feeds nothing that comes could be trusted.
@@ -73,7 +76,7 @@ priv fn App.linux_setup(a: App) -> Option<Setup> needs { Computer, std.sys.Fs, s
     let processor = if std.os.host_cpu() == .X86_64 { "x64" } else { "arm64" }
     .Some(Setup {
         system: "linux-$processor-app", key, program, fetched: "$own/fetch", kept: folder
-        place: .Pointer { path: "$own/linux-build", versions, installed: PACKAGED }
+        place: .Pointer { path: "$own/linux-build", versions, installed }
         runs: .Desktop { path: LINUX_APP, args: [], server_unit: .None }
     })
 }

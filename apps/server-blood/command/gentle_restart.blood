@@ -1,0 +1,40 @@
+/// The restart after the system updated the app. Nobody asked for it, so it ends nothing: the chats pause before and go on
+/// after it, or the server stays as it is until the next start.
+namespace server.command
+
+/// The old server goes on. `service.c` of the app on Linux and its package know this number.
+priv const STAYS: u8 = 75
+priv const PAUSE_ATTEMPTS: u64 = 90
+priv const DRAIN: str = "/v1/restart/drain"
+
+priv enum Pausing { Paused, Refused { why: str }, NoAnswer }
+
+fn restart_when_paused(desk: Desk, given: Option<u64>) -> u8 needs { server.app.AppHost } {
+    let .Some(port) = own_port_soon(desk, .None) else { return restart(desk, given) }
+    if desk.build is .Some(build) && server.boot.last_build(desk.data) == .Some(build) { return OK }
+    match pause_chats(port) {
+        .Refused { why } => {
+            complain("Codevisor goes on with the version that runs until its next start. $why.")
+            STAYS
+        },
+        .Paused | .NoAnswer => {
+            let code = restart(desk, given)
+            if code != OK && own_port(desk, .None) is .Some(still) { let _ = ask(still, Question { path: DRAIN, method: "DELETE" }) }
+            code
+        },
+    }
+}
+
+priv fn pause_chats(port: u64) -> Pausing needs { server.https.Https, std.sys.Clock } {
+    let request = server.values.object().with_text("reason", server.restarts.UNASKED)
+    let .Some(asked) = ask(port, Question { path: DRAIN, method: "POST", body: .Some(request), patience_ms: SLOW_MS }) else { return .NoAnswer }
+    if asked.status != 202 { return .Refused { why: asked.trouble() } }
+    let state = ""
+    let is_over = waited_for(PAUSE_ATTEMPTS, { =>
+        state = if heard_as(ask(port, Question { path: DRAIN }), 200) is .Some(body) { body.said("state") } else { "draining" }
+        state != "draining"
+    })
+    if is_over && state == "drained" { return .Paused }
+    let _ = ask(port, Question { path: DRAIN, method: "DELETE" })
+    .Refused { why: "Its chats didn't pause" }
+}

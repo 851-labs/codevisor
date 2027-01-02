@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { openFeed } from "./try-feed.mjs"
-import { PACKAGED, UNIT, ask, buildIn, connected, data, environment, hasSystemd, health, healthyServer, home, openApp, processesOf, programOf, startOf, until, username } from "./try-person.mjs"
+import { PACKAGED, UNIT, ask, buildIn, connected, data, environment, hasSystemd, health, healthyServer, home, installedFolder, openApp, processesOf, programOf, startOf, until, username } from "./try-person.mjs"
 
 const own = join(home, ".codevisor")
 const ownServer = join(own, "server")
@@ -149,7 +149,7 @@ function read(path) {
 }
 
 function folderOf(build) {
-  return build === installed ? PACKAGED : join(own, `versions/linux-${build}`)
+  return build === installed ? installedFolder() : join(own, `versions/linux-${build}`)
 }
 
 function appNow() {

@@ -12,6 +12,7 @@
 #define INSTALLED "/usr/lib/codevisor"
 #endif
 #define STARTER INSTALLED "/codevisor-app"
+#define COMMAND "/usr/bin/codevisor"
 #define SERVER_NAME "codevisor-server"
 #define COMMAND_NAME "codevisor"
 
