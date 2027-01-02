@@ -157,12 +157,14 @@ static void now_has_keyboard(void *guest, bool has) {
     const uint8_t is = has;
     tell(((Slot *)guest)->slot, ASK_KEYBOARD, &is, 1, NULL, 0);
 }
-static void now_finds(void *guest, const GuestCopy *copy) {
+static void tell_copy(uint32_t slot, int32_t kind, const GuestCopy *copy) {
     const Copied about = {.text = (uint32_t)copy->text_size, .html = (uint32_t)copy->html_size, .png = (uint32_t)copy->png_size};
-    const Head head = {((Slot *)guest)->slot, ASK_CLIPBOARD, (uint32_t)(sizeof about + copy->text_size + copy->html_size + copy->png_size)};
+    const Head head = {slot, kind, (uint32_t)(sizeof about + copy->text_size + copy->html_size + copy->png_size)};
     if (browser.socket >= 0 && send_all(&head, sizeof head) && send_all(&about, sizeof about) && send_all(copy->text, copy->text_size) &&
         send_all(copy->html, copy->html_size)) send_all(copy->png, copy->png_size);
 }
+static void now_finds(void *guest, const GuestCopy *copy) { tell_copy(((Slot *)guest)->slot, ASK_CLIPBOARD, copy); }
+static void now_pastes(void *guest, const GuestCopy *selected) { tell_copy(((Slot *)guest)->slot, ASK_PASTE, selected); }
 static void now_drags(void *guest, const GuestDrag *over, const GuestLoad *load) {
     GuestLoad l = load ? *load : (GuestLoad){0};
     // The browser takes no longer message, and no page wants so much text.
@@ -179,7 +181,7 @@ static void now_lent(void *guest, uint32_t way, float x, float y) {
 }
 static const GuestCalls calls = {
     .lies = now_lies, .shows = now_shows, .draws = now_draws, .points = now_points, .presses = now_presses, .types = now_types, .marks = now_marks,
-    .has_keyboard = now_has_keyboard, .finds = now_finds, .drags = now_drags, .lent = now_lent,
+    .has_keyboard = now_has_keyboard, .finds = now_finds, .pastes = now_pastes, .drags = now_drags, .lent = now_lent,
 };
 
 // ---- What the browser says
@@ -271,6 +273,7 @@ static void take_message(Head about, const uint8_t *bytes) {
     case SAY_CURSOR: if (about.size == sizeof cursor) guest_points_as(s->slot, (GuestCursor)*(int32_t *)memcpy(&cursor, bytes, sizeof cursor)); break;
     case SAY_TAKES: if (about.size == sizeof way) guest_takes(s->slot, *(uint32_t *)memcpy(&way, bytes, sizeof way)); break;
     case SAY_LENDS: lends(s, bytes, about.size); break;
+    case SAY_SELECTED: guest_selects(s->slot, (const char *)bytes, about.size); break;
     case SAY_CARET: if (about.size == sizeof caret) guest_writes_at(s->slot, memcpy(&caret, bytes, sizeof caret)); break;
     default: break;
     }

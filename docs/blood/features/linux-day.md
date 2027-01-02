@@ -33,7 +33,8 @@ What people see every day comes first.
 - [ ] (M) Web pages with a screen reader. It reads the buttons around a page, and nothing in it.
 - [ ] (S) The suggestions of a field in a page (`<datalist>`). Chromium doesn't give them to us without a window.
 - [ ] (S) Upload a whole folder to a page. The page gets its files without the folder's names, and a folder with a single file gives it nothing. Chromium asks in a window of its own first, and ends when it can't open one.
-- [ ] (S) Printing, touch, and pasting with the middle button in web pages.
+- [x] The middle button in web pages: it pastes what was selected last in any program, and what somebody selects in a page can be pasted elsewhere the same way, but never a password. On a link it opens a tab.
+- [ ] (S) Printing and touch in web pages.
 - [ ] (M) A real screen with 120 Hz, and one with 240. A frame takes about 2 ms with an NVIDIA card and 20 to 35 without one, but nobody has seen it on such a screen.
 - [x] Messages in Hebrew and Arabic, on every system: bold words, code, links, lists and wrapped lines are in the order in which people read them, in the transcript, the message field and the sidebar, with selection and caret.
 - [ ] (S) Scroll with a real touchpad on X11. It is smooth and glides there, and a finger should move the page as far as on Wayland, but no machine here has one.

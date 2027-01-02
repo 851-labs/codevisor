@@ -109,6 +109,7 @@ void obey_here(Page *page, int32_t kind, const uint8_t *bytes, size_t size) {
     case ASK_CLIPBOARD: give_clipboard(bytes, size); break;
     case ASK_DRAG: drag(page, bytes, size); break;
     case ASK_LENT: lent(bytes, size); break;
+    case ASK_PASTE: paste_selected(page, bytes, size); break;
     case ASK_SEEN: see_page(page, size && *bytes); break;
     default: break;
     }
@@ -257,7 +258,8 @@ static cef_render_handler_t *CEF_CALLBACK get_rendering(cef_client_t *self) { (v
 static cef_context_menu_handler_t *CEF_CALLBACK get_menus(cef_client_t *self) { (void)self; return &menus; }
 static cef_dialog_handler_t *CEF_CALLBACK get_choosers(cef_client_t *self) { (void)self; return &choosers; }
 static cef_frame_handler_t *CEF_CALLBACK get_frames(cef_client_t *self) { (void)self; return &frames; }
-static cef_app_t app = {.base = BASE(cef_app_t)};
+static cef_render_process_handler_t *CEF_CALLBACK get_in_page(cef_app_t *self) { (void)self; return &in_page; }
+static cef_app_t app = {.base = BASE(cef_app_t), .get_render_process_handler = get_in_page};
 
 static const char *switch_of(int count, char **words, const char *name) {
     for (int i = 1; i < count; i++) if (!strncmp(words[i], name, strlen(name))) return words[i] + strlen(name);
@@ -292,6 +294,7 @@ static int run(const cef_main_args_t *args) {
     client.get_render_handler = get_rendering;
     client.get_context_menu_handler = get_menus;
     client.get_dialog_handler = get_choosers;
+    client.on_process_message_received = page_answered;
     cef_settings_t settings = {.size = sizeof settings, .log_severity = LOGSEVERITY_WARNING, .windowless_rendering_enabled = 1, .no_sandbox = is_open};
     char log[PATH_ROOM + 16];
     snprintf(log, sizeof log, "%s/chromium.log", profile);

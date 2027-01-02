@@ -209,13 +209,13 @@ void begin_clipboard(void) {
     host->was_hidden(host, 1);
     RELEASE(host);
 }
-void give_clipboard(const void *bytes, size_t size) {
+bool give_clipboard(const void *bytes, size_t size) {
     Copied about;
-    if (size < sizeof about) return;
+    if (size < sizeof about) return false;
     memcpy(&about, bytes, sizeof about);
     const size_t whole = (size_t)about.text + about.html + about.png;
     begin_clipboard();
-    if (whole != size - sizeof about || !whole || bridge.state == BRIDGE_FAILED) return;
+    if (whole != size - sizeof about || !whole || bridge.state == BRIDGE_FAILED) return false;
     const char *at = (const char *)bytes + sizeof about;
     const struct { const char *name; uint32_t size; } parts[] = {{"text", about.text}, {"html", about.html}, {"png", about.png}};
     Text t = {0};
@@ -235,6 +235,7 @@ void give_clipboard(const void *bytes, size_t size) {
     bridge.waits = t.text;
     later_by(LONGEST_GIVE_MS, gave_too_long, (void *)(uintptr_t)++bridge.round);
     if (bridge.state == BRIDGE_READY) give_now();
+    return true;
 }
 bool wait_for_clipboard(uint32_t slot, int32_t kind, const uint8_t *bytes, size_t size) {
     if (!is_busy()) return false;

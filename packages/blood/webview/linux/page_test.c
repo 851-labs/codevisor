@@ -62,6 +62,8 @@ void guest_copies(uint32_t slot, const GuestCopy *copy) {
     (void)slot;
     snprintf(copied, sizeof copied, "%.*s", (int)copy->text_size, (const char *)copy->text);
 }
+static char selected[256];
+void guest_selects(uint32_t slot, const char *text, size_t size) { (void)slot; snprintf(selected, sizeof selected, "%.*s", (int)size, text); }
 static uint32_t taken;
 void guest_takes(uint32_t slot, uint32_t way) { (void)slot; taken = way; }
 static struct { uint32_t ways, width, height, bytes; char text[64], name[64]; } loan;
@@ -151,9 +153,8 @@ static void visit(uint32_t slot, const char *page) {
     // The page before may still have said that it is finished.
     assert(hears_since(slot, own, "\"finished\":true"));
 }
-#define SAY_LOOK "document.title = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'"
 static void visit_dark(uint32_t slot) {
-    visit(slot, "<script>" SAY_LOOK "</script>");
+    visit(slot, "<script>document.title = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'</script>");
     assert(hears(slot, "\"title\":\"dark\""));
 }
 #define AS_THE_APP "<style>:root{color-scheme:light dark;background:light-dark(white,black)}</style>"
@@ -269,6 +270,54 @@ static int signal_pages(int process, int how) {
     }
     if (f) fclose(f);
     return count;
+}
+
+// The middle button pastes what somebody selected last, in any program.
+static bool writes_as(GuestWriting writing) {
+    for (const uint64_t until = now_ms() + PATIENCE_MS; caret.writing != writing && now_ms() < until;) listen_for(20);
+    return caret.writing == writing;
+}
+static bool is_selected(const char *text) {
+    for (const uint64_t until = now_ms() + PATIENCE_MS; strcmp(selected, text) && now_ms() < until;) listen_for(20);
+    if (strcmp(selected, text)) fprintf(stderr, "selected is \"%s\", not \"%s\"\n", selected, text);
+    return !strcmp(selected, text);
+}
+static void press_at(uint32_t slot, float x, float y, GuestButton button, uint32_t clicks) {
+    const uint32_t held = button == GUEST_MIDDLE ? HELD_MIDDLE : HELD_LEFT;
+    const GuestPointer down = {.act = GUEST_DOWN, .button = button, .clicks = clicks, .held = held, .x = x, .y = y};
+    const GuestPointer up = {.act = GUEST_UP, .button = button, .clicks = clicks, .x = x, .y = y};
+    guests[slot].calls->points(guests[slot].self, &down);
+    guests[slot].calls->points(guests[slot].self, &up);
+}
+static void select_things(void) {
+    visit(1, "<body style='margin:0;font:60px/200px sans-serif'>Selected<br>words");
+    wait_for_page(1);
+    press_at(1, 60, 100, GUEST_LEFT, 1);
+    press_at(1, 60, 100, GUEST_LEFT, 2);
+    assert(is_selected("Selected"));
+    // By the keys too, but not what a page selects by itself, and nothing secret.
+    press(1, 38, 'a', 0, HELD_CONTROL);
+    assert(is_selected("Selected\nwords"));
+    visit(1, "<input value=own onselect='document.title = this.value'><script>document.querySelector('input').select()</script>");
+    assert(hears(1, "\"title\":\"own\""));
+    wait_for_page(1);
+    visit(1, "<body style=margin:0><div id=host></div><script>const field = document.createElement('input'); field.type = 'password'; field.value = 'secret'; "
+             "field.style = 'font-size:60px;width:100vw'; field.onselect = () => document.title = field.selectionEnd; host.attachShadow({mode: 'closed'}).append(field)</script>");
+    wait_for_page(1);
+    press_at(1, 60, 30, GUEST_LEFT, 1);
+    press(1, 38, 'a', 0, HELD_CONTROL);
+    assert(hears(1, "\"title\":\"6\"") && writes_as(GUEST_WRITES_SECRETS));
+
+    const GuestCopy theirs = {.text = (const uint8_t *)"Selected ", .text_size = 9}, copy = {.text = (const uint8_t *)"copied ", .text_size = 7};
+    visit(1, "<body style=margin:0><textarea style='width:100vw;height:100vh;box-sizing:border-box;font:60px/200px monospace' "
+             "onpaste='trusted = event.isTrusted' oninput='document.title = trusted + this.value'>here</textarea>");
+    wait_for_page(1);
+    guests[1].calls->pastes(guests[1].self, &theirs);
+    press_at(1, 5, 100, GUEST_MIDDLE, 1);
+    assert(hears(1, "\"title\":\"trueSelected here\""));
+    guests[1].calls->finds(guests[1].self, &copy);
+    press(1, 55, 'v', 0, HELD_CONTROL);
+    assert(hears(1, "\"title\":\"trueSelected copied here\"") && is_selected("Selected\nwords"));
 }
 
 // ---- A machine whose first page says which cookies came with the request, and makes two
@@ -579,7 +628,7 @@ int main(void) {
     act(1, ACTION_FOCUS, "");
     press(1, 38, 'a', 'a', 0);
     press(1, 56, 'b', 'b', 0);
-    assert(hears(1, "\"title\":\"ab\"") && caret.writing == GUEST_WRITES);
+    assert(hears(1, "\"title\":\"ab\"") && writes_as(GUEST_WRITES));
     guests[1].calls->types(guests[1].self, "한", strlen("한"));
     assert(hears(1, "\"title\":\"ab한\""));
     press(1, 38, 'a', 0, HELD_CONTROL);
@@ -648,6 +697,7 @@ int main(void) {
     assert(remove(second) == 0 && remove(inside) == 0 && remove(file) == 0 && remove(folder) == 0);
 
     drag_things();
+    select_things();
 
     // A popup keeps its opener, and waits for the client in the slot that it was offered.
     act(1, ACTION_OFFER, "2");
@@ -680,10 +730,10 @@ int main(void) {
     // Also when that changes again before they have answered, and no page that comes later hears of it.
     for (int32_t i = 0; i < 4; i++) web_dark(i % 2);
     for (int i = 0; i < 2; i++) {
-        visit(1, "<body style='margin:0;height:100vh'><script>onkeydown = () => " SAY_LOOK "</script>");
-        wait_for_page(1);
-        press(1, 38, 'a', 'a', 0);
-        assert(hears(1, "\"title\":\"dark\""));
+        visit(1, "Words");
+        // What is asked this way is answered after all that was said about the look.
+        act(1, ACTION_CHECK, "{\"id\":1,\"inspected\":true,\"expression\":\"matchMedia('(prefers-color-scheme: dark)').matches\"}");
+        assert(hears(1, "\"activity\":{\"id\":1,\"safe\":true,\"known\":true}"));
     }
     act(1, ACTION_TOOLS, "");
     assert(hears(5, "\"closed\":true"));

@@ -110,22 +110,35 @@ UiImeCursor window_caret(const Window *w) {
 static uint32_t held_of(uint32_t mods, uint32_t buttons) {
     return (mods & UI_MOD_SHIFT ? HELD_SHIFT : 0u) | (mods & UI_MOD_CMD ? HELD_CONTROL : 0u) | (mods & UI_MOD_OPT ? HELD_ALT : 0u) | (mods & UI_MOD_CTRL ? HELD_LOGO : 0u) | buttons;
 }
-static uint64_t given; // The revision of the clipboard that the guests know. They share one.
-static void give_clipboard(Window *w, Guest *g) {
-    const uint64_t now = blood_ui_clipboard_revision(w->handle);
-    if (now && now == given) return;
-    given = now;
-    const Source from = board_source(w, BOARD_CLIPBOARD);
+// What the guests have as the clipboard. They share one.
+static struct {
+    enum { GIVEN_NOTHING, GIVEN_CLIPBOARD, GIVEN_SELECTED } what;
+    uint64_t revision; // GIVEN_CLIPBOARD
+} given;
+static void have_given(Window *w) { given = (typeof(given)){ GIVEN_CLIPBOARD, blood_ui_clipboard_revision(w->handle) }; }
+static void give(Window *w, Guest *g, Board board, void (*to)(void *guest, const GuestCopy *copy)) {
+    const Source from = board_source(w, board);
     GuestCopy copy = { 0 };
     uint8_t *text = source_text(from, &copy.text_size), *html = source_offered(from, "text/html", &copy.html_size), *png = source_offered(from, TYPE_PNG, &copy.png_size);
     if (ui_utf8_clamp(html, copy.html_size, copy.html_size) != copy.html_size) copy.html_size = 0u;
     copy.text = text;
     copy.html = html;
     copy.png = png;
-    g->calls->finds(g->self, &copy);
+    if (board == BOARD_CLIPBOARD || copy.text_size || copy.html_size || copy.png_size) to(g->self, &copy);
     free(text);
     free(html);
     free(png);
+}
+static void give_clipboard(Window *w, Guest *g) {
+    if (given.what == GIVEN_CLIPBOARD && given.revision && given.revision == blood_ui_clipboard_revision(w->handle)) return;
+    have_given(w);
+    give(w, g, BOARD_CLIPBOARD, g->calls->finds);
+}
+// A link has another use for the middle button.
+static void give_selected(Window *w, Guest *g) {
+    if (settings()->middle_in_text != MIDDLE_PASTES || g->cursor == GUEST_HAND) return;
+    given.what = GIVEN_SELECTED;
+    give(w, g, BOARD_SELECTION, g->calls->pastes);
 }
 bool guests_press(Window *w, Key key) {
     Guest *g = typed_into(w);
@@ -230,7 +243,9 @@ bool guests_button(Window *w, uint32_t button, bool down) {
     if (down) {
         all->holds = g;
         keys_to(w, g);
-        if (button == UI_BUTTON_RIGHT) give_clipboard(w, g);
+        if (button == UI_BUTTON_MIDDLE) give_selected(w, g);
+        // A page can have a button of its own that pastes.
+        else if (button == UI_BUTTON_RIGHT || given.what == GIVEN_SELECTED) give_clipboard(w, g);
     }
     GuestPointer to = pointer_of(w, g, down ? GUEST_DOWN : GUEST_UP);
     to.button = buttons[button].is;
@@ -519,7 +534,7 @@ bool guest_arrives(uint64_t host, uint32_t slot, const GuestCalls *calls, void *
     if (!g->slot) {
         *g = (Guest){ .next = guests, .slot = slot, .image = image, .calls = calls, .self = self, .shows = true };
         guests = g;
-        given = 0u;
+        given.what = GIVEN_NOTHING;
     }
     g->host = host;
     g->told = (typeof(g->told)){ 0 };
@@ -590,7 +605,12 @@ void guest_copies(uint32_t slot, const GuestCopy *copy) {
     const bool has = (!copy->text_size || cargo_add(cargo, TYPE_TEXT, copy->text, copy->text_size)) &&
         (!copy->html_size || cargo_add(cargo, "text/html", copy->html, copy->html_size)) && (!copy->png_size || cargo_add(cargo, TYPE_PNG, copy->png, copy->png_size));
     if (!has || !cargo->count) cargo_free(cargo);
-    else if (board_write(w, BOARD_CLIPBOARD, cargo)) given = blood_ui_clipboard_revision(w->handle);
+    else if (board_write(w, BOARD_CLIPBOARD, cargo)) have_given(w);
+}
+
+void guest_selects(uint32_t slot, const char *text, size_t size) {
+    const Guest *g = guest_in(slot);
+    if (g) (void)blood_ui_selected_write(g->host, (const uint8_t *)text, size);
 }
 
 static struct { int file; void (*ready)(void); } listens = { .file = -1 };

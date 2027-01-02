@@ -220,7 +220,7 @@ static int CEF_CALLBACK screen_info(cef_render_handler_t *self, cef_browser_t *b
 cef_render_handler_t rendering = {
     .base = BASE(cef_render_handler_t), .get_view_rect = view_rect, .get_screen_point = screen_point, .get_screen_info = screen_info, .on_popup_show = popup_shown,
     .on_popup_size = popup_sized, .on_paint = painted, .on_ime_composition_range_changed = composition_moved, .on_virtual_keyboard_requested = writing_changed,
-    .start_dragging = drag_begins, .update_drag_cursor = drag_answered,
+    .start_dragging = drag_begins, .update_drag_cursor = drag_answered, .on_text_selection_changed = selection_changed,
 };
 
 // ---- What the shared part asks
@@ -277,6 +277,7 @@ void forget_place(Page *page) {
     Sight *s = page->view;
     drop_asks(page);
     drop_drags(page);
+    drop_selected(page);
     drop_tools(page);
     if (!s) return;
     drop_sheet(s);
