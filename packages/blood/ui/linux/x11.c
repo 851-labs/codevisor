@@ -93,18 +93,24 @@ static uint32_t server_time(void) {
 
 // ---- Windows
 
-static int32_t margin_px(const Window *w) { return (int32_t)lroundf(frame_margin(w) * w->scale); }
-static int32_t width_px(const Window *w) { return (int32_t)lroundf((float)w->w_16 * w->scale * window_zoom(w) / 16.0f) + 2 * margin_px(w); }
-static int32_t height_px(const Window *w) { return (int32_t)lroundf((float)w->h_16 * w->scale * window_zoom(w) / 16.0f) + 2 * margin_px(w); }
+int32_t x11_margin(const Window *w) { return (int32_t)lroundf(frame_margin(w) * w->scale); }
+static int32_t width_px(const Window *w) { return (int32_t)lroundf((float)w->w_16 * w->scale * window_zoom(w) / 16.0f) + 2 * x11_margin(w); }
+static int32_t height_px(const Window *w) { return (int32_t)lroundf((float)w->h_16 * w->scale * window_zoom(w) / 16.0f) + 2 * x11_margin(w); }
 
 static void set_extents(const Window *w) {
-    const uint32_t m = (uint32_t)margin_px(w), around[4] = { m, m, m, m };
+    const uint32_t m = (uint32_t)x11_margin(w), around[4] = { m, m, m, m };
     x11_set(native_of(w)->id, ATOM(_GTK_FRAME_EXTENTS), XCB_ATOM_CARDINAL, 32, around, 4u);
+}
+void x11_least(const Window *w, int32_t *width, int32_t *height) {
+    const float scale = w->scale * window_zoom(w);
+    *width = (int32_t)ceilf(w->min_w * scale) + 2 * x11_margin(w);
+    *height = (int32_t)ceilf(w->min_h * scale) + 2 * x11_margin(w);
 }
 static void x11_limit(Window *w) {
     // WM_NORMAL_HINTS: flags, 4 that nobody reads any more, and the smallest size.
-    const float scale = w->scale * window_zoom(w);
-    uint32_t hints[18] = { [0] = 1u << 4, [5] = (uint32_t)ceilf(w->min_w * scale) + 2u * (uint32_t)margin_px(w), [6] = (uint32_t)ceilf(w->min_h * scale) + 2u * (uint32_t)margin_px(w) };
+    int32_t width, height;
+    x11_least(w, &width, &height);
+    uint32_t hints[18] = { [0] = 1u << 4, [5] = (uint32_t)width, [6] = (uint32_t)height };
     if (w->role == WINDOW_PANEL) {
         hints[0] |= 1u | (1u << 5); // User position, fixed size.
         hints[7] = hints[5];
@@ -146,7 +152,7 @@ static bool x11_open(Window *w, UiSurface *surface) {
     const struct { xcb_input_event_mask_t head; uint32_t mask; } input = {
         { XCB_INPUT_DEVICE_ALL_MASTER, 1u },
         XCB_INPUT_XI_EVENT_MASK_BUTTON_PRESS | XCB_INPUT_XI_EVENT_MASK_BUTTON_RELEASE | XCB_INPUT_XI_EVENT_MASK_MOTION | XCB_INPUT_XI_EVENT_MASK_ENTER
-            | XCB_INPUT_XI_EVENT_MASK_LEAVE | XCB_INPUT_XI_EVENT_MASK_DEVICE_CHANGED,
+            | XCB_INPUT_XI_EVENT_MASK_LEAVE | XCB_INPUT_XI_EVENT_MASK_DEVICE_CHANGED | x11.finger_events,
     };
     xcb_input_xi_select_events(x11.c, n->id, 1u, &input.head);
     n->present = xcb_generate_id(x11.c);
@@ -178,6 +184,7 @@ static void x11_close(Window *w) {
     Native *n = native_of(w);
     if (x11.keyed == w) x11.keyed = NULL;
     x11_drags_forget(w);
+    x11_fingers_forget(w);
     w->native = NULL;
     x11_leave_boards();
     xcb_sync_destroy_counter(x11.c, n->counter);
@@ -236,7 +243,7 @@ static void write_state(const Window *w) {
 static bool x11_display(Window *w, bool at_pointer, DisplayMetrics *out);
 static void place_panel(Window *w) {
     Native *n = native_of(w);
-    const int margin = margin_px(w);
+    const int margin = x11_margin(w);
     const bool saved = w->panel_origin.saved;
     if (saved) {
         n->x = (int)lroundf(fminf(32767, fmaxf(-32768, w->panel_origin.x * w->scale))) - margin;
@@ -327,14 +334,14 @@ static void hand_over(const Window *w, uint32_t what) {
     tell_root(native_of(w)->id, ATOM(_NET_WM_MOVERESIZE), (uint32_t)x11.root_x, (uint32_t)x11.root_y, what, x11.press_button, 1u);
     xcb_flush(x11.c);
 }
-static void x11_move(Window *w) { hand_over(w, 8u); }
+static void x11_move(Window *w) { if (!x11_finger_takes(w, EDGE_NONE)) hand_over(w, 8u); }
 static void x11_pull(Window *w, WindowEdge edge) {
     // Clockwise from the top left.
     static const uint32_t ways[] = {
         [EDGE_TOP | EDGE_LEFT] = 0u, [EDGE_TOP] = 1u, [EDGE_TOP | EDGE_RIGHT] = 2u, [EDGE_RIGHT] = 3u,
         [EDGE_BOTTOM | EDGE_RIGHT] = 4u, [EDGE_BOTTOM] = 5u, [EDGE_BOTTOM | EDGE_LEFT] = 6u, [EDGE_LEFT] = 7u,
     };
-    hand_over(w, ways[edge]);
+    if (!x11_finger_takes(w, edge)) hand_over(w, ways[edge]);
 }
 static void x11_menu(Window *w, float left, float top) {
     (void)left; (void)top;
@@ -471,7 +478,7 @@ static void state_changed(Window *w) {
     if (fill != w->fill) {
         // The shadow goes or comes, so as many pixels hold another window.
         const Window as = { .desktop = w->desktop, .fill = fill, .scale = w->scale, .lacks = w->lacks };
-        const int32_t m = 2 * margin_px(&as);
+        const int32_t m = 2 * x11_margin(&as);
         window_lies(w, (float)(n->width_px - m) / w->scale, (float)(n->height_px - m) / w->scale, fill);
         set_extents(w);
         x11_limit(w);
@@ -485,13 +492,21 @@ static void configured(Window *w, const xcb_configure_notify_event_t *e) {
         n->y = e->y;
         if (w->role == WINDOW_PANEL) {
             w->panel_origin.saved = true;
-            w->panel_origin.x = (int)lroundf((float)(n->x + margin_px(w)) / w->scale);
-            w->panel_origin.y = (int)lroundf((float)(n->y + margin_px(w)) / w->scale);
+            w->panel_origin.x = (int)lroundf((float)(n->x + x11_margin(w)) / w->scale);
+            w->panel_origin.y = (int)lroundf((float)(n->y + x11_margin(w)) / w->scale);
         }
+    } else {
+        // This one only says where it is in the frame that the window manager may have put around it.
+        xcb_translate_coordinates_reply_t *at = xcb_translate_coordinates_reply(x11.c, xcb_translate_coordinates(x11.c, n->id, x11.screen->root, 0, 0), NULL);
+        if (at) {
+            n->x = at->dst_x;
+            n->y = at->dst_y;
+        }
+        free(at);
     }
     n->width_px = e->width;
     n->height_px = e->height;
-    const int32_t m = 2 * margin_px(w);
+    const int32_t m = 2 * x11_margin(w);
     window_lies(w, (float)(e->width - m) / w->scale, (float)(e->height - m) / w->scale, w->fill);
 }
 
@@ -506,8 +521,14 @@ static void read_axes(const xcb_input_device_class_t *classes, int count) {
         x11.axes[x11.axis_count++] = (ScrollAxis){ .number = s->number, .way = s->scroll_type == XCB_INPUT_SCROLL_TYPE_VERTICAL ? SCROLLS_DOWN : SCROLLS_RIGHT, .step = step ? step : 1.0 };
     }
 }
+static bool is_touchscreen(const xcb_input_xi_device_info_t *d) {
+    for (xcb_input_device_class_iterator_t i = xcb_input_xi_device_info_classes_iterator(d); i.rem; xcb_input_device_class_next(&i))
+        if (i.data->type == XCB_INPUT_DEVICE_CLASS_TYPE_TOUCH && ((const xcb_input_touch_class_t *)i.data)->mode == XCB_INPUT_TOUCH_MODE_DIRECT) return true;
+    return false;
+}
 static void read_pointers(void) {
     x11.pointer_count = 0u;
+    bool any_screen = false;
     xcb_input_xi_query_device_reply_t *all = xcb_input_xi_query_device_reply(x11.c, xcb_input_xi_query_device(x11.c, XCB_INPUT_DEVICE_ALL), NULL);
     for (xcb_input_xi_device_info_iterator_t i = all ? xcb_input_xi_query_device_infos_iterator(all) : (xcb_input_xi_device_info_iterator_t){ 0 }; i.rem; xcb_input_xi_device_info_next(&i)) {
         const xcb_input_xi_device_info_t *d = i.data;
@@ -518,14 +539,17 @@ static void read_pointers(void) {
         // Only a trackpad can be tapped.
         xcb_input_xi_get_property_reply_t *tap = xcb_input_xi_get_property_reply(x11.c,
             xcb_input_xi_get_property(x11.c, d->deviceid, 0u, x11.atoms[X_TAPPING], XCB_ATOM_ANY, 0u, 1u), NULL);
-        x11.pointers[x11.pointer_count++] = (Pointer){ d->deviceid, tap && tap->type != XCB_ATOM_NONE ? SCROLL_FINGERS : SCROLL_WHEEL };
+        const bool is_screen = is_touchscreen(d);
+        any_screen |= is_screen;
+        x11.pointers[x11.pointer_count++] = (Pointer){ d->deviceid, is_screen ? DEVICE_TOUCHSCREEN : tap && tap->type != XCB_ATOM_NONE ? DEVICE_TRACKPAD : DEVICE_MOUSE };
         free(tap);
     }
     free(all);
+    touch_is_there(any_screen && x11.finger_events);
 }
-static ScrollSource source_of(xcb_input_device_id_t device) {
-    for (uint32_t i = 0; i < x11.pointer_count; i++) if (x11.pointers[i].device == device) return x11.pointers[i].source;
-    return SCROLL_WHEEL;
+static typeof(x11.pointers->is) kind_of(xcb_input_device_id_t device) {
+    for (uint32_t i = 0; i < x11.pointer_count; i++) if (x11.pointers[i].device == device) return x11.pointers[i].is;
+    return DEVICE_MOUSE;
 }
 
 float x11_points(const Window *w, float pixel) { return (pixel / w->scale - frame_margin(w)) / window_zoom(w); }
@@ -533,7 +557,7 @@ static float app_points(const Window *w, xcb_input_fp1616_t at) { return x11_poi
 static void scrolled(Window *w, const xcb_input_motion_event_t *e) {
     const uint32_t *mask = xcb_input_button_press_valuator_mask(e);
     const xcb_input_fp3232_t *value = xcb_input_button_press_axisvalues(e);
-    const ScrollSource source = source_of(e->sourceid);
+    const ScrollSource source = kind_of(e->sourceid) == DEVICE_TRACKPAD ? SCROLL_FINGERS : SCROLL_WHEEL;
     const float step = source == SCROLL_FINGERS ? FINGER_STEP : NOTCH;
     float dx = 0.0f, dy = 0.0f;
     bool any = false;
@@ -555,15 +579,16 @@ static void scrolled(Window *w, const xcb_input_motion_event_t *e) {
     if (dx != 0.0f || dy != 0.0f) input_scroll(w, source, dx / window_zoom(w), dy / window_zoom(w));
     else if (source == SCROLL_FINGERS) input_lift(w);
 }
+void x11_pressed(xcb_timestamp_t time, uint32_t button, int16_t x, int16_t y) {
+    x11.press_time = time;
+    x11.press_button = button;
+    x11.root_x = x;
+    x11.root_y = y;
+}
 static void pressed(Window *w, const xcb_input_button_press_event_t *e, bool down) {
     const uint32_t buttons[] = { [1] = UI_BUTTON_LEFT, [2] = UI_BUTTON_MIDDLE, [3] = UI_BUTTON_RIGHT };
     input_move(w, app_points(w, e->event_x), app_points(w, e->event_y));
-    if (down) {
-        x11.press_time = e->time;
-        x11.press_button = e->detail;
-        x11.root_x = (int16_t)(e->root_x >> 16);
-        x11.root_y = (int16_t)(e->root_y >> 16);
-    }
+    if (down) x11_pressed(e->time, e->detail, (int16_t)(e->root_x >> 16), (int16_t)(e->root_y >> 16));
     if (e->detail >= 1u && e->detail <= 3u) { input_button(w, buttons[e->detail], down); return; }
     if (down && (e->detail == 8u || e->detail == 9u)) guests_turn(w, e->detail == 9u);
     // A wheel without an axis, as in a virtual machine or over the network, is a button. One with an axis says both.
@@ -584,7 +609,7 @@ static void pointer_event(const xcb_ge_generic_event_t *g) {
         case XCB_INPUT_HIERARCHY: read_pointers(); return;
         default: break;
     }
-    if (x11_drags_pointer(g)) return;
+    if (x11_fingers_hear(g) || x11_drags_pointer(g)) return;
     Window *w = x11_window(e->event);
     if (!w) return;
     x11.time = e->time;
@@ -599,6 +624,8 @@ static void pointer_event(const xcb_ge_generic_event_t *g) {
             const xcb_input_enter_event_t *at = (const void *)g;
             // Another window may have scrolled on since.
             forget_axes();
+            // The pointer jumps to a finger, but it isn't what the person moves.
+            if (x11.finger_events && kind_of(at->sourceid) == DEVICE_TOUCHSCREEN) return;
             if (at->mode == XCB_INPUT_NOTIFY_MODE_GRAB || at->mode == XCB_INPUT_NOTIFY_MODE_PASSIVE_GRAB) return;
             if (g->event_type == XCB_INPUT_LEAVE) input_leave(w);
             else input_move(w, app_points(w, at->event_x), app_points(w, at->event_y));
@@ -813,6 +840,8 @@ static bool open_extensions(void) {
     xcb_sync_initialize_reply_t *s = xcb_sync_initialize_reply(x11.c, xcb_sync_initialize(x11.c, 3u, 1u), NULL);
     xcb_randr_query_version_reply_t *r = xcb_randr_query_version_reply(x11.c, xcb_randr_query_version(x11.c, 1u, 5u), NULL);
     const bool good = i && p && s && r && i->major_version >= 2u;
+    if (good && (i->major_version > 2u || i->minor_version >= 2u))
+        x11.finger_events = XCB_INPUT_XI_EVENT_MASK_TOUCH_BEGIN | XCB_INPUT_XI_EVENT_MASK_TOUCH_UPDATE | XCB_INPUT_XI_EVENT_MASK_TOUCH_END;
     free(i);
     free(p);
     free(s);
