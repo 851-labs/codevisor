@@ -171,6 +171,7 @@ Our rule that a state is one enum ([STRUCTURE](STRUCTURE.md)) goes before stayin
 | `kit.video.Player` | `duration`, `early_seek`, `is_seeking`, `frame_rounds` | `Length`: `Unknown`, `Known`, and `Look`: `Rests`, `Seeks`, `Arrives` |
 | `kit.DatePicker`, `kit.ColorPicker` | `draft`, `is_invalid` | `Draft`: `None`, `Typed`, `Refused` |
 | `transcript.State` | `pressed_at`, `drag`, `has_dragged`, `drag_overshoot`, `thumb_drag` | `Hand`: `Free`, `Pressed`, `Selects`, `Thumb` |
+| `ui.tokens.PositionedRun` | `is_atom`, `is_ellipsis`, `atom_id` | `RunKind`: `Text`, `Atom`, `Ellipsis`. The atom is the item at `item_ix`, which has its id |
 
 ## What we do differently
 

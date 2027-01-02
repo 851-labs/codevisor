@@ -50,8 +50,8 @@ priv fn expect_layout_err(
 }
 
 priv fn run_text(d: ui.tokens.RichDoc, r: ui.tokens.PositionedRun) -> str {
-    if r.is_ellipsis { return ui.tokens.RICH_ELLIPSIS }
-    if r.is_atom { return "[atom]" }
+    if r.kind is .Ellipsis { return ui.tokens.RICH_ELLIPSIS }
+    if r.kind is .Atom { return "[atom]" }
     let s: u64 = r.byte_start.to_u64()
     let e: u64 = s + r.byte_len.to_u64()
     assert std.text.is_char_boundary(d.text, s)
@@ -254,7 +254,7 @@ test "max_lines with EllipsisEnd, EllipsisStart, EllipsisMiddle, and Clip" {
     must_text(mut d, "abcdefgh", s_start)
     must_layout(d, 5i64 * 640i64, m, mut out)
     assert out.truncated && line_text(d, out, 0u64) == "…efgh"
-    assert out.runs[0u64].is_ellipsis
+    assert out.runs[0u64].kind is .Ellipsis
 
     // EllipsisMiddle on NoWrap (even & odd remaining budgets)
     d.clear()
@@ -341,7 +341,7 @@ test "multi-byte UTF-8 ellipsis truncation never splits mid-codepoint" {
             assert out.lines.len() == 1u64
             assert out.lines[0u64].width <= max_w
             for r in out.runs {
-                if !r.is_atom && !r.is_ellipsis {
+                if r.kind is .Text {
                     let bs: u64 = r.byte_start.to_u64()
                     let be: u64 = bs + r.byte_len.to_u64()
                     assert std.text.is_char_boundary(d.text, bs)
@@ -604,7 +604,11 @@ test "InlineAtom wrapping in Words mode and tag preservation on push_text_tagged
     assert out.lines.len() == 2u64
     assert line_text(d, out, 0u64) == "hi"
     assert line_text(d, out, 1u64) == "[atom]"
-    assert out.runs[1u64].is_atom && out.runs[1u64].atom_id == 99u32
+    assert out.runs[1u64].kind is .Atom
+    match d.items[out.runs[1u64].item_ix.to_u64()] {
+        ui.tokens.RichItem.Atom { atom } => assert atom.id == 99u32
+        ui.tokens.RichItem.Text { .. } => assert false
+    }
 }
 
 test "saturating arithmetic handles extreme i64 Pt64 values safely" {
@@ -679,7 +683,7 @@ test "TextOverflow.FadeEnd clips without ellipsis and sets clamped fade_width on
     must_layout(d, 5i64 * 640i64, m, mut out)
     assert out.truncated && out.lines[0u64].truncated && out.lines[0u64].fade_width == 1280u32
     assert line_text(d, out, 0u64) == "abcde"
-    assert !out.runs[0u64].is_ellipsis
+    assert !(out.runs[0u64].kind is .Ellipsis)
 
     // Narrower than fade width -> fade_width clamped to limit.
     must_layout(d, 640i64, m, mut out)
