@@ -11,7 +11,7 @@ namespace client.preferences
     DesktopChoices, CallAnchor, FavoriteModels
     InspectorPresented, InspectorTab, InspectorCollapsed, OpenProgress
     SidebarMode, SidebarCollapsed, SidebarSelections, SidebarGroups,
-    SidebarArchive, SidebarList, SidebarPinned
+    SidebarArchive, SidebarList, SidebarPinned, SidebarBotSections, SidebarBotArchive
     /// How many machines the account had last. The sidebar groups by it before the account has answered.
     AccountMachines
     Appearance, Shortcuts, PaletteUsage
@@ -61,8 +61,8 @@ pub fn Setting.default_value(s: Setting) -> Value {
         .KeepArchived => .Text(THIRTY_DAYS)
         // Neither could be chosen in the Swift app: it followed the system, and its keys were fixed.
         .CallAnchor => .Text("")
-        .SidebarMode => .Text("code"), .SidebarSelections => .Text("{}"), .SidebarGroups => .Text("[]")
-        .SidebarArchive | .SidebarCollapsed => .On(false)
+        .SidebarMode => .Text("code"), .SidebarSelections => .Text("{}"), .SidebarGroups | .SidebarBotSections => .Text("[]")
+        .SidebarBotArchive | .SidebarArchive | .SidebarCollapsed => .On(false)
         .DesktopChoices | .FavoriteModels | .OpenProgress | .HarnessNotices => .Text("[]")
         .SidebarList | .SidebarPinned | .InspectorPresented => .On(true)
         .AccountMachines => .Text("0")
@@ -86,6 +86,8 @@ pub fn Setting.places(s: Setting) -> Vec<Place> {
         .SidebarMode => [.PreferenceRow("sidebar.mode")]
         .SidebarCollapsed => [.PreferenceRow("sidebar.collapsed")]
         .SidebarSelections => [.PreferenceData("sidebar.lastSelections")]
+        .SidebarBotSections => [.PreferenceData("sidebar.collapsedBotSections")]
+        .SidebarBotArchive => [.PreferenceRow("sidebar.botArchivedExpanded")]
         .SidebarGroups => [.PreferenceData("sidebar.collapsedGroups")]
         .SidebarArchive => [.PreferenceRow("sidebar.archivedExpanded")]
         .SidebarList => [.PreferenceRow("sidebar.listExpanded")]
@@ -120,7 +122,8 @@ priv fn feature(name: str) -> Vec<Place> {
 pub fn Setting.is_remembered(s: Setting) -> bool {
     match s {
         .SidebarMode | .SidebarCollapsed | .SidebarSelections | .SidebarGroups | .SidebarArchive | .SidebarList
-        | .SidebarPinned | .AccountMachines | .InspectorPresented | .InspectorTab | .InspectorCollapsed
+        | .SidebarBotSections | .SidebarBotArchive | .SidebarPinned | .AccountMachines
+        | .InspectorPresented | .InspectorTab | .InspectorCollapsed
         | .DesktopChoices | .CallAnchor | .FavoriteModels | .OpenProgress | .HarnessNotices | .PaletteUsage => true
         .AskBeforeQuitting | .AskBeforeClosing | .MenuBarMode | .KeepArchived | .ShareAnalytics | .ShareCrashReports
         | .Appearance | .Shortcuts | .Notifications | .Banners | .Sounds | .FinishedSound | .QuestionSound

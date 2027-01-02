@@ -42,6 +42,7 @@ pub struct State {
     priv list: kit.navigation.State
     /// Nobody waits for them, so their portraits close their eyes.
     priv asleep: Set<str> = Set.new<str>()
+    pub fold_revision: u64 = 0
     priv folded: Vec<str> = ["archive"]
     priv order: Vec<str> = []
     /// How many posts are new, for somebody who has the feed.
@@ -225,7 +226,7 @@ pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, 
                 .Some(.Menu(key)) => { s.row_menu(key, known, mut cmds); return false }
                 .Some(.Toggled(id)) => {
                     s.changed()
-                    if s.folded.contains(id) { s.folded.retain { one => one != id } } else { s.folded.push(move id) }
+                    s.fold(id, !s.closed(id))
                 }
                 _ => return false
             }
@@ -300,7 +301,7 @@ pub fn State.reopen(mut s: State, id: str, known: client.workspaces.Snapshot, no
     if s.is_feed(id) { return s.open_feed(now) }
     let (i, j) = s.index.lookup(id) ?? return
     let group = if s.is_archived(id) { "archive" } else { s.groups.parent(s.directories[i].records[j].id) ?? "" }
-    s.folded.retain { one => one != group }
+    s.fold(group, false)
     s.projects = .Closed
     s.groups.prompt = .Closed
     s.selected = .Some(id.clone())

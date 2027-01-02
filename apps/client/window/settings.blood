@@ -117,6 +117,11 @@ fn State.apply_preference(mut s: State, setting: client.preferences.Setting) {
         .SidebarSelections | .Feed => if s.shown is .NewChat {
             s.restore_sidebar(s.chosen.preferences.text(.SidebarSelections))
         }
+        .SidebarBotSections | .SidebarBotArchive => {
+            // As in Swift, unreadable section IDs leave every section visible. The archive is independent.
+            let ids = std.json.decode<Vec<str>>(s.chosen.preferences.text(.SidebarBotSections)) ?? []
+            s.bots.restore_folds(ids, s.chosen.preferences.is_on(.SidebarBotArchive), s.known)
+        }
         .SidebarArchive => {
             s.sidebar.restore_archive(s.chosen.preferences.is_on(setting))
             s.sidebar.show(s.known, s.shown, 0)
@@ -151,8 +156,9 @@ fn State.apply_preference(mut s: State, setting: client.preferences.Setting) {
         | .DeveloperMode | .IosDistribution | .SentryEvents | .Voice | .CallAnchor | .HarnessNotices => {}
     }
 }
-priv const APPLIED_HERE: [client.preferences.Setting; 17] = [
+priv const APPLIED_HERE: [client.preferences.Setting; 19] = [
     .Appearance, .Shortcuts, .InspectorPresented, .InspectorTab, .InspectorCollapsed,
+    .SidebarBotSections, .SidebarBotArchive,
     .SidebarMode, .SidebarCollapsed, .SidebarSelections, .Feed, .SidebarGroups,
     .SidebarArchive, .SidebarList, .SidebarPinned, .AccountMachines, .FavoriteModels, .OpenProgress, .PaletteUsage
 ]

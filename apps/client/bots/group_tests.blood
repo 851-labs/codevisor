@@ -43,3 +43,21 @@ test "ungrouping returns members to their machines" {
     g.on(.Stamp("other", 18))
     assert g.names.is_empty() && g.parent("Test") is .None
 }
+
+test "bot folds use Swift UUIDs and survive a late cache read" {
+    let s = State.new()
+    let known = client.workspaces.Snapshot {}
+    let id = "ABCDEF01-1234-4567-8000-0123456789AB"
+    let key = "section:${std.text.lower(id)}"
+    assert !s.archive_open() && s.closed_sections().is_empty()
+    s.restore_folds([id.clone()], true, known)
+    s.restore(client.workspaces.BotLists {}, known)
+    assert s.closed(key) && s.archive_open()
+    assert s.fold_revision == 0
+    s.fold("archive", true)
+    assert !s.archive_open() && s.closed_sections() == [id.clone()]
+    s.fold(key, false)
+    assert s.closed_sections().is_empty() && s.fold_revision == 2
+    s.fold(key, true)
+    assert s.closed_sections() == [id.clone()]
+}

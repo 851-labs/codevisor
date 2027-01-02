@@ -38,6 +38,9 @@ priv fn load_once(folder: str) -> Kept needs { sqlite.Native, Defaults, std.sys.
             r#"{"hasCompletedOnboarding":true,"confirmBeforeQuitting":false,"other":1,"notificationSoundsEnabled":false,"chatFinishedSoundPath":"a.caf"}"#
         ))?
         d.apply([
+            .Put { table: .Preferences, key: "sidebar.collapsedBotSections",
+                json: r#"["ABCDEF01-1234-4567-8000-0123456789AB"]"# }
+            .Put { table: .Preferences, key: "sidebar.botArchivedExpanded", json: "true" }
             .Put { table: .Preferences, key: "sidebar.collapsedGroups", json: r#"["a","b"]"# }
             .Put { table: .Preferences, key: "sidebar.mode", json: "\"chat\"" }
             // Of another kind than it should be.
@@ -50,6 +53,8 @@ priv fn load_once(folder: str) -> Kept needs { sqlite.Native, Defaults, std.sys.
         assert !now.is_on(.AskBeforeQuitting) && now.is_on(.AskBeforeClosing)
         assert now.text(.FinishedSound) == "a.caf"
         assert now.value(.QuestionSound) == client.preferences.Setting.QuestionSound.default_value()
+        assert now.text(.SidebarBotSections) == r#"["ABCDEF01-1234-4567-8000-0123456789AB"]"#
+        assert now.is_on(.SidebarBotArchive)
         assert now.text(.SidebarGroups) == r#"["a","b"]"# && now.text(.SidebarMode) == "chat" && now.is_on(.SidebarList)
     }
 }

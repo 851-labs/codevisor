@@ -119,6 +119,7 @@ priv fn edit_scenario() needs { News } {
     rest(mut d)
     assert d.shows("Archived")
     d.click("Archived")
+    assert d.page.state.chosen.preferences.is_on(.SidebarBotArchive)
     rest(mut d)
     rest(mut d)
     assert d.shows("Gem, No messages yet")
@@ -148,9 +149,11 @@ test "pin a bot and move it to a group without losing its selection" {
         d.click("Review")
         rest(mut d)
         assert !d.shows("Pixel, Working…") && d.page.state.bots.destination() == .Some("bot:laptop:Pixel")
+        assert d.page.state.chosen.preferences.text(.SidebarBotSections) != "[]"
         d.click("Review")
         rest(mut d)
         assert d.shows("Pixel, Working…")
+        assert d.page.state.chosen.preferences.text(.SidebarBotSections) == "[]"
     }
 }
 
