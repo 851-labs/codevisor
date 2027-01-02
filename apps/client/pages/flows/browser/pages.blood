@@ -64,7 +64,7 @@ pub fn State.browser_turn(
     if turned is .Rows { s.refresh_strip() }
     if s.plugin_turn(mut window, shown, replies, mut icons) { turned.add(.Page) }
     for (source, pane, link) in links {
-        if s.index_of(source) is .Some(i) && s.tabs[i].hosted() {
+        if s.index_of(source) is .Some(i) && s.tabs[i].hosted() && !s.is_driven(i, pane) {
             // Chromium made the window already. Nobody keeps it, so it closes.
             if link.popup is .Some(slot) { let _ = window.adopt(slot) }
             if kit.is_web_url(link.url) { s.outside.push(link.url.clone()) }
@@ -79,6 +79,8 @@ pub fn State.browser_turn(
             s.insert_browser(i, link.url, link.background || s.selected != i, move part)
         } else { let _ = s.browser_link(source, link.url, link.background, .Some(pane)) }
     }
+    // What a chat's page opened stands beside a bot too.
+    if s.tabs.len() > 1 && s.tabs.any({ tab => tab.hosted() }) { s.fold_hosted() }
     !(turned is .Nothing)
 }
 

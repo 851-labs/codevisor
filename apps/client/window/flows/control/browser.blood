@@ -25,6 +25,10 @@ pub fn State.browser_decision(mut s: State) -> Option<client.browser_control.Dec
 pub fn State.browser_prompt(mut s: State, key: Option<client.browser_control.Scope>) -> bool {
     if s.overlays.browser_consent is .Asking(current, _) && key is .Some(next) && current == next { return false }
     if key is .Some(next) {
+        // The bots are only read once somebody has to see them.
+        if next.workspace(s.known).is_none() && s.bots.bot_of(next.machine, next.chat).is_none() {
+            s.bots.show(s.known, 0)
+        }
         let sheet = kit.DialogState.new()
         sheet.open()
         s.overlays.browser_consent = .Asking(next.clone(), sheet)
@@ -68,5 +72,6 @@ priv fn State.browser_chat_name(s: State, key: client.browser_control.Scope) -> 
         }
         return w.title.clone()
     }
+    if s.bots.bot_of(key.machine, key.chat) is .Some((_, name)) { return name.clone() }
     "Chat ${key.chat.text}"
 }

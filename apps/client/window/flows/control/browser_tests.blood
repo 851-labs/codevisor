@@ -65,3 +65,27 @@ test "the page controller receives the authorized scope and loses it on disconne
         assert page_call(mut d, 7, "Target.getTargets", "{}")[0] is .Error(_, _, _)
     }
 }
+
+test "the chat of a bot has pages of its own beside the conversation, also if nobody opened the bot" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    press(mut d, .Bots)
+    provide { client.samples.Everything } {
+        deliver_bots(mut d)
+        let pixel = browser_key(9)
+        pixel.chat.text = "pixel"
+        assert d.page.state.bots.bot_of(pixel.machine, pixel.chat) is .Some((_, name)) && name == "Pixel"
+        d.send_msg(.BrowserCommand(.Authorize(pixel.clone())))
+        let ask = client.browser_control.Call {
+            scope: pixel.clone(), ticket: 8, method: "Target.createTarget"
+            params: api.Json { text: r#"{"url":"https://example.test/"}"# }
+        }
+        d.send_msg(.BrowserCommand(.Run(ask.clone())))
+        assert d.page.state.take_browser_replies()[0] is .Result(_, 8, _)
+        ask.method = "Target.getTargets"
+        d.send_msg(.BrowserCommand(.Run(ask.clone())))
+        assert d.page.state.take_browser_replies()[0] is .Result(_, _, all) && all.text.contains("example.test")
+        d.send_msg(.BrowserCommand(.Disconnect(pixel.clone())))
+        d.send_msg(.BrowserCommand(.Run(ask.clone())))
+        assert d.page.state.take_browser_replies()[0] is .Error(_, _, _)
+    }
+}
