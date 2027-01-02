@@ -53,6 +53,16 @@ namespace kit
     Closed, Under(ui.Id), At { id: ui.Id, x: f32, y: f32 }, Over { id: ui.Id, lead: f32, row: u32 }
 }
 
+/// The press that opened the menu, as long as it goes on. A release chooses once the pointer has moved.
+@derive(Copy, Eq) priv enum MenuPress {
+    Up
+    /// The menu isn't on screen yet.
+    Opens
+    /// The pointer is still where it was then.
+    Rests { x: f32, y: f32 }
+    Drags
+}
+
 pub struct MenuState {
     priv place: MenuAnchor = .Closed
     /// Who had the keyboard before, and the layer that has it now. None before it is on screen.
@@ -70,11 +80,7 @@ pub struct MenuState {
     priv from_x: f32 = 0.0
     priv from_y: f32 = 0.0
     priv generation: u64 = 0
-    /// The press that opened it goes on, and a release chooses once the pointer has moved from where it was.
-    priv is_press_drag: bool = false
-    priv first_x: f32 = 0.0
-    priv first_y: f32 = 0.0
-    priv moved: bool = false
+    priv press: MenuPress = .Up
     /// The first letters of a row, as far as they are typed.
     priv typed: str = ""
 }
@@ -214,7 +220,7 @@ priv fn MenuState.handle_msg<Msg>(
         .OpenOver { id, lead, row, back } => {
             s = MenuState { place: .Over {
                 id, lead, row
-            }, highlighted: node_of(nodes, row), generation: s.generation, is_press_drag: true, return_focus: back }
+            }, highlighted: node_of(nodes, row), generation: s.generation, press: .Opens, return_focus: back }
             s.nodes = [n.clone() for n in nodes]
             // The press goes on in the menu.
             c.revoke(id)
@@ -223,16 +229,14 @@ priv fn MenuState.handle_msg<Msg>(
             if !s.layer.is_none() { return .None }
             if s.return_focus.is_none() { s.return_focus = back }
             s.layer = layer
-            s.first_x = x
-            s.first_y = y
+            if s.press == .Opens { s.press = .Rests { x, y } }
             c.focus(layer.child("keys"))
             if down is .Some(below) && s.highlighted is .Some(at) {
                 c.scroll(menu_list_id(layer, 0), .Node { node: menu_row_id(layer, 0, at), below }, false)
             }
         }
         .Release(over) => {
-            let chooses = s.is_press_drag && s.moved
-            s.is_press_drag = false
+            let chooses = std.mem.replace(mut s.press, .Up) == .Drags
             if chooses && over is .Some((node, name)) { return s.handle_msg(.Click { node, name }, nodes, mut c, send) }
         }
         .Dismiss => s.close(mut c)
@@ -260,7 +264,9 @@ priv fn MenuState.handle_msg<Msg>(
         }
         .Hover { level, node, name, x, y, next } => {
             if !is_same_node(nodes, node, name) { return .None }
-            if (x - s.first_x).abs() + (y - s.first_y).abs() > MENU_CLICK_SLOP { s.moved = true }
+            if s.press is .Rests { x: x0, y: y0 } && (x - x0).abs() + (y - y0).abs() > MENU_CLICK_SLOP {
+                s.press = .Drags
+            }
             let open = level < s.open_path.len()
             if open && s.open_path[level] == node {
                 s.open_path.truncate(level + 1)
@@ -599,12 +605,12 @@ pub fn custom_menu<Msg: std.Clone>(
             for level in 0..panels.len() {
                 let next: Option<ui.Rect> = if level + 1 < panels.len() { .Some(panels[level + 1].at) } else { .None }
                 draw_panel(
-                    mut v, s, nodes, panels[level], MenuPanelContext { level, next, drags: s.is_press_drag }, p, send
+                    mut v, s, nodes, panels[level], MenuPanelContext { level, next, drags: s.press != .Up }, p, send
                 )
             }
         }
         let away = send(.Dismiss)
-        let up: Option<Msg> = if s.is_press_drag { .Some(send(.Release(.None))) } else { .None }
+        let up: Option<Msg> = if s.press != .Up { .Some(send(.Release(.None))) } else { .None }
         v.on_input() { move e =>
             if e.kind is .Down { .. } { return .Send(away) }
             if e.kind is .Up { .. } && up is .Some(msg) { .Send(msg) } else { .Pass }

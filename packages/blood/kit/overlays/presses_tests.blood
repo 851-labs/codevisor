@@ -1,0 +1,91 @@
+/// What a hand can do to a menu that opens on a press, and to a control with a tooltip.
+namespace kit.presses_tests
+
+priv enum Msg { Menu(kit.MenuMsg), Did(str), Tip(kit.TooltipMsg) }
+priv struct Page { menu: kit.MenuState = kit.MenuState.new(), tips: kit.TooltipState = kit.TooltipState.new(), did: str = "" }
+priv fn choices() -> ui.Menu<Msg> {
+    let m = ui.Menu.new<Msg>()
+    for name in ["One", "Two", "Three", "Four", "Five"] { m.item(name, .Did(name.clone())) }
+    move m
+}
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(false)
+        let list = choices()
+        v.stack("root", ui.Box { h: .Fill }) { mut v =>
+            v.col("page", ui.Box { h: .Fill, pad: ui.Insets.all(60.0) }) { mut v =>
+                v.row("pop", ui.Box { w: .Fixed(80.0), h: .Fixed(24.0) }) { mut v => v.text("words", "One", .none()) }
+                let id = v.scope_id().child("pop")
+                v.on_input { move e => if e.kind is .Down { button: .Left, .. } {
+                    .Send(.Menu(.OpenOver { id, lead: 10.0, row: 1, back: ui.Id.none() }))
+                } else { .Pass } }
+                kit.tooltip(mut v, "pop", s.tips, "Number") { move m => .Tip(move m) }
+            }
+            kit.custom_menu(mut v, "menu", s.menu, list.nodes(), kit.CustomMenuStyle {}, p) { m => .Menu(m) }
+            kit.tooltip_layer(mut v, s.tips, p) { move m => .Tip(move m) }
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg {
+            .Did(what) => s.did = what.clone()
+            .Tip(m) => s.tips.on(m.clone(), mut cmds) { move m => .Tip(move m) }
+            .Menu(m) => {
+                let list = choices()
+                let picked = s.menu.on(m, list.nodes(), mut cmds) { m => .Menu(m) }
+                if picked is .Some(id) && list.take(id) is .Some(msg) { cmds.send(move msg) }
+            }
+        }
+    }
+}
+priv fn page() -> kit.testing.TestWindow<Page, Msg> { kit.testing.TestWindow.open(600.0, 400.0, Page {}) }
+
+test "a menu that opens on a press under every kind of press" {
+    let spots = kit.testing.PressSpots {
+        from: (80.0, 72.0), near: (82.0, 73.0), far: (90.0, 98.0), other: (90.0, 122.0), outside: (400.0, 350.0)
+    }
+    kit.testing.check_presses(page, spots, [
+        "press: down open , up open "
+        "move a little: down open , near open , up open "
+        "move far: down open , near open , far open , up shut Two"
+        "come back: down open , far open , back open , up shut One"
+        "leave and return: down open , far open , out open , on open , up shut Three"
+        "let go outside: down open , far open , out open , up open "
+        "Escape: down open , far open , Escape shut , on shut , up shut "
+        "Escape before a drag: down open , Escape shut , far shut , up shut "
+        "second button: down open , far open , other open , on open , up open "
+        "press during a drag: down open , far open , down open , on open , up open "
+        "lost: down open , far open , lost open , on open , up shut Three"
+    ]) { d => "${if d.page.menu.is_open() { "open" } else { "shut" }} ${d.page.did}" }
+}
+
+test "a tooltip waits, shows, goes with a press and comes back with the pointer" {
+    let d = page()
+    let told: Vec<str> = []
+    let moves: Vec<(str, f32, u64)> = [
+        ("over", 80.0, 100), ("waited", 80.0, 1600), ("away", 400.0, 100), ("back", 80.0, 100), ("away soon", 400.0, 1600)
+        ("again", 82.0, 1600)
+    ]
+    for (name, x, wait) in moves {
+        d.send_input(.Move { x, y: 72.0 })
+        d.advance_ms(wait)
+        d.draw_frames(2)
+        told.push("$name ${d.page.tips.pending_text()}/${d.page.tips.visible_text()}")
+    }
+    d.send_input(.Down { x: 82.0, y: 72.0 })
+    d.draw_frames(2)
+    told.push("pressed ${d.page.tips.pending_text()}/${d.page.tips.visible_text()}")
+    d.send_input(.Up { x: 82.0, y: 72.0 })
+    d.key(.Escape)
+    d.advance_ms(3000)
+    told.push("later ${d.page.tips.pending_text()}/${d.page.tips.visible_text()}")
+    d.send_input(.Move { x: 400.0, y: 300.0 })
+    d.draw_frames(2)
+    d.send_input(.Move { x: 80.0, y: 72.0 })
+    d.advance_ms(3000)
+    told.push("anew ${d.page.tips.pending_text()}/${d.page.tips.visible_text()}")
+    assert told == [
+        "over Number/", "waited Number/Number", "away /", "back Number/", "away soon /", "again Number/Number"
+        // The press opens the menu over the control, and with the menu gone the pointer has come back.
+        "pressed /", "later Number/Number", "anew Number/Number"
+    ]
+}

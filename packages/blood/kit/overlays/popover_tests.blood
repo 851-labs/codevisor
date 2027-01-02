@@ -318,15 +318,15 @@ test "a tip waits for the pointer to rest, and a press hides it" {
     let d = desk()
     d.send_input(.Move { x: 12.0, y: 204.0 })
     d.draw_frames(100)
-    assert !d.page.tips.is_due
+    assert d.page.tips.visible_text().is_empty()
     d.draw_frames(100)
-    assert d.page.tips.is_due && d.page.tips.text == "New  ⌘N"
+    assert d.page.tips.visible_text() == "New  ⌘N"
     assert d.scene.rect_of(ui.key("root").child("tips").child("place").child("tip")) is .Some(_)
     d.click_at(12.0, 204.0)
     assert d.scene.rect_of(ui.key("root").child("tips").child("place").child("tip")) is .None
     d.send_input(.Move { x: 300.0, y: 300.0 })
     d.draw_frames(4)
-    assert d.page.tips.hovered_id.is_none()
+    assert d.page.tips.hovered_id().is_none()
 }
 
 test "A tip finds its control on glass, and an action that is off" {
@@ -340,13 +340,13 @@ test "A tip finds its control on glass, and an action that is off" {
         let r = d.scene.rect_of(id) ?? ui.Rect.zero()
         d.send_input(.Move { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 })
         d.draw_frames(200)
-        assert d.page.tips.is_due && d.page.tips.text == words
+        assert d.page.tips.visible_text() == words
     }
     let r = d.scene.rect_of(kit.glass_id(line.child("side"))) ?? ui.Rect.zero()
     d.send_input(.Move { x: r.x + 18.0, y: r.y + 18.0 })
     d.send_input(.Down { x: r.x + 18.0, y: r.y + 18.0 })
     d.draw_frames(200)
-    assert !d.page.tips.is_due
+    assert d.page.tips.visible_text().is_empty()
 }
 
 test "a tip stays in the window" {
@@ -404,12 +404,12 @@ test "a tip goes when the palette covers its control" {
     let d = desk()
     d.send_input(.Move { x: 12.0, y: 204.0 })
     d.draw_frames(200)
-    assert d.page.tips.is_due
+    assert !d.page.tips.visible_text().is_empty()
     d.send_msg(.Palette(.Open { query: "" }))
     d.draw_frames(4)
-    assert d.page.tips.hovered_id.is_none() && !d.page.tips.is_due
+    assert d.page.tips.hovered_id().is_none() && d.page.tips.visible_text().is_empty()
     d.draw_frames(200)
-    assert !d.page.tips.is_due
+    assert d.page.tips.visible_text().is_empty()
 }
 
 test "Escape closes a panel before it reaches the field that has the keyboard" {
@@ -465,22 +465,22 @@ test "a control that is off has its tip, and nothing else" {
     d.draw_frames(2)
     d.send_input(.Move { x, y })
     d.draw_frames(190)
-    assert d.page.tips.is_due && d.page.tips.text == "New  ⌘N"
+    assert d.page.tips.visible_text() == "New  ⌘N"
     d.send_input(.Move { x, y: y + 200.0 })
     d.draw_frames(2)
-    assert !d.page.tips.is_due
+    assert d.page.tips.visible_text().is_empty()
 }
 
 test "a tip goes with its control" {
     let d = desk()
     d.send_input(.Move { x: 12.0, y: 204.0 })
     d.draw_frames(200)
-    assert d.page.tips.is_due
+    assert !d.page.tips.visible_text().is_empty()
     d.page.has_new_button = false
     d.send_msg(.Other)
     d.draw_frames(4)
-    assert d.page.tips.hovered_id != ui.key("root").child("page").child("tip line").child("new")
-    assert !d.page.tips.is_due
+    assert d.page.tips.hovered_id() != ui.key("root").child("page").child("tip line").child("new")
+    assert d.page.tips.visible_text().is_empty()
 }
 
 test "a tip goes when the person goes to another app, and stays away until the pointer comes back" {
