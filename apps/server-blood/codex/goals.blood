@@ -3,6 +3,14 @@ namespace server.codex
 priv const ACCOUNTING_INTERVAL_NS: u64 = 2000000000
 priv const STATUSES: [str; 6] = ["active", "paused", "blocked", "usageLimited", "budgetLimited", "complete"]
 
+/// The goal of the thread as the chat was told it. `Counting` is the same goal with newer numbers: they come several
+/// times a second while a turn runs, and wait until the last ones are `ACCOUNTING_INTERVAL_NS` old or the turn ends.
+pub enum Goal {
+    Unset,
+    Shown { goal: server.values.Value, at: u64 },
+    Counting { goal: server.values.Value, at: u64, next: server.values.Value },
+}
+
 pub fn goal_from(value: Option<server.values.Value>) -> Option<server.values.Value> {
     let given = value?
     let objective = text_in(given, "objective")?
@@ -23,31 +31,27 @@ pub fn goal_from(value: Option<server.values.Value>) -> Option<server.values.Val
 }
 
 pub fn State.show_goal(mut state: State, goal: server.values.Value) needs { server.harness.EmitHost } {
-    state.goal = .Some(goal.clone())
-    state.goal_sent_at = std.sys.Clock.now()
-    state.waiting_goal = .None
+    state.goal = .Shown { goal: goal.clone(), at: std.sys.Clock.now() }
     state.emitter.update(server.values.object().with("goal", goal.clone()))
 }
 
 pub fn State.clear_goal(mut state: State) needs { server.harness.EmitHost } {
-    state.goal = .None
-    state.waiting_goal = .None
+    state.goal = .Unset
     state.emitter.update(server.values.object().with_flag("goalCleared", true))
 }
 
 pub fn State.hear_goal(mut state: State, notice: server.values.Value) needs { server.harness.EmitHost } {
     let .Some(goal) = goal_from(server.harness.field_of(notice, "goal")) else { return }
     let is_from_turn = text_in(notice, "turnId") is .Some(_)
-    let is_recent = std.sys.Clock.now().saturating_sub(state.goal_sent_at) < ACCOUNTING_INTERVAL_NS
-    if is_from_turn && is_recent && !state.goal_changed(goal) {
-        state.waiting_goal = .Some(goal)
+    if is_from_turn && state.goal.counting(goal, std.sys.Clock.now()) is .Some(waiting) {
+        state.goal = waiting
         return
     }
     state.show_goal(goal)
 }
 
 pub fn State.flush_goal(mut state: State) needs { server.harness.EmitHost } {
-    if state.waiting_goal.clone() is .Some(goal) { state.show_goal(goal) }
+    if state.goal is .Counting { next, .. } { state.show_goal(next.clone()) }
 }
 
 pub fn Session.set_goal(session: Session, change: server.values.Value) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
@@ -69,13 +73,41 @@ pub fn Session.clear_goal(session: Session) needs { server.harness.HarnessHost }
     session.change { mut state => state.clear_goal() }
 }
 
-priv fn State.goal_changed(state: State, goal: server.values.Value) -> bool {
-    let .Some(known) = state.goal.clone() else { return true }
-    for name in ["objective", "status", "tokenBudget"] {
-        let before = server.harness.field_of(known, name) ?? server.values.null()
-        if !before.same_as(server.harness.field_of(goal, name) ?? server.values.null()) { return true }
+/// The goal with what was just heard waiting, when that only counts on and the chat was told a moment ago.
+priv fn Goal.counting(known: Goal, heard: server.values.Value, now: u64) -> Option<Goal> {
+    let (goal, at) = match known {
+        .Unset => return .None,
+        .Shown { goal, at } | .Counting { goal, at, .. } => (goal.clone(), at),
     }
-    false
+    if now.saturating_sub(at) >= ACCOUNTING_INTERVAL_NS || is_changed(goal, heard) { return .None }
+    .Some(.Counting { goal, at, next: heard.clone() })
+}
+
+priv fn is_changed(known: server.values.Value, goal: server.values.Value) -> bool {
+    ["objective", "status", "tokenBudget"].any({ name =>
+        let before = server.harness.field_of(known, name) ?? server.values.null()
+        !before.same_as(server.harness.field_of(goal, name) ?? server.values.null())
+    })
 }
 
 priv fn moment_in(goal: server.values.Value, name: str) -> str { server.text.moment_text((goal.number_of(name) ?? 0.0) * MS_IN_SECOND) }
+
+priv fn goal_with(status: str, tokens: f64) -> server.values.Value {
+    server.values.object().with_text("objective", "Ship").with_text("status", status).with_real("tokensUsed", tokens)
+}
+
+test "newer numbers of a goal wait, and the newest of them stays" {
+    let told = goal_with("active", 1.0)
+    assert Goal.Unset.counting(told, 5) is .None
+    let shown = Goal.Shown { goal: told.clone(), at: 5 }
+    let .Some(waiting) = shown.counting(goal_with("active", 2.0), 6) else { assert false; return }
+    let .Some(.Counting { at, next, .. }) = waiting.counting(goal_with("active", 3.0), 7) else { assert false; return }
+    assert at == 5
+    assert next.same_as(goal_with("active", 3.0))
+}
+
+test "a goal that changed, or whose numbers are old, doesn't wait" {
+    let shown = Goal.Shown { goal: goal_with("active", 1.0), at: 5 }
+    assert shown.counting(goal_with("complete", 2.0), 6) is .None
+    assert shown.counting(goal_with("active", 2.0), 5 + ACCOUNTING_INTERVAL_NS) is .None
+}

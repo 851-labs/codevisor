@@ -1,17 +1,15 @@
 namespace server.cloud
 
-priv const TOO_OLD: str = "the machine runs a Codevisor version without machine-to-machine channels"
-
 pub fn ask_machine(app: server.app.App, device: str, body: str, is_stopped: () -> bool) -> server.relay.Exchange needs { server.app.AppHost } fails { server.relay.ChannelFailure } {
-    let member = app.cloud.member() ?? fail server.relay.not_sent("not connected to the cloud relay", .None)
-    let .Some(opener) = move app.cloud.opener() else { fail server.relay.not_sent("not connected to the cloud relay", .None) }
+    let member = app.cloud.member() ?? fail .NotSent { reason: "not connected to the cloud relay" }
+    let .Some(opener) = move app.cloud.opener() else { fail .NotSent { reason: "not connected to the cloud relay" } }
     defer server.relay.Opener.release(move opener)
-    if !opener.is_ready() { fail server.relay.not_sent("not connected to the cloud relay", .None) }
-    let machines = app.cloud.machines() ?? fail server.relay.not_sent("the cloud relay does not support machine-to-machine channels yet", .None)
-    let target = machine_with(machines, device) ?? fail server.relay.not_sent("no such machine on this account", .None)
-    if device == member.device { fail server.relay.not_sent("no such machine on this account", .None) }
-    if !target.is_on("online") { fail server.relay.not_sent("the machine is offline", .None) }
-    if !target.is_on("machinePeers") { fail server.relay.not_sent(TOO_OLD, .Some("unsupported")) }
+    if !opener.is_ready() { fail .NotSent { reason: "not connected to the cloud relay" } }
+    let machines = app.cloud.machines() ?? fail .NotSent { reason: "the cloud relay does not support machine-to-machine channels yet" }
+    let target = machine_with(machines, device) ?? fail .NotSent { reason: "no such machine on this account" }
+    if device == member.device { fail .NotSent { reason: "no such machine on this account" } }
+    if !target.is_on("online") { fail .NotSent { reason: "the machine is offline" } }
+    if !target.is_on("machinePeers") { fail .Unsupported }
     opener.ask_gateway(server.relay.Target { device: device.clone(), public_key: target.said("publicKey") }, body, is_stopped)?
 }
 
