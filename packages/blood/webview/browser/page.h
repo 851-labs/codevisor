@@ -103,6 +103,7 @@ typedef struct Page {
     char *icon_link; // Where that icon is. Chromium says so several times while a page loads.
     Ask check, resize;
     bool has_device;
+    bool is_photographed; // The client has a picture of it with this device, as it lay in sight.
     Device device;
     cef_jsdialog_callback_t *dialog;
     uint32_t question;
@@ -167,6 +168,8 @@ void dress(const Page *page);
 void close_page(Page *page, bool at_once);
 bool send_method(cef_browser_host_t *host, int number, const char *method, const char *params);
 void set_device(Page *page, const void *json, size_t size);
+// Chromium can lose the size of a made-up device when it takes a picture.
+void repeat_device(Page *page);
 void check_page(Page *page, const void *json, size_t size);
 void evaluate(Page *page, const char *script);
 void fetch_page(Page *page, const void *json, size_t size);
