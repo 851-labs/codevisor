@@ -247,7 +247,7 @@ test "on every system a key does one thing in each place, and leaves alone what 
     for style in ui.KeyStyle.values() {
         let all = [c.for_kit_with(style) for c in Command.values()]
         let keymap = kit.commands.Keymap.new(all)
-        for place in ["", "navigation", "shell", "editor", "review", "browser", "chat", "bots", "workspace"] {
+        for place in ["", "navigation", "shell", "editor", "review", "browser", "chat", "bots", "workspace", "settings"] {
             let now: Vec<str> = if place.is_empty() { [] } else { [place.clone(), "navigation"] }
             let taken: Set<str> = Set.new()
             for c in Command.values() {

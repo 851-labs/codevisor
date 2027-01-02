@@ -24,8 +24,9 @@ pub fn all_rows(known: pages.Known) -> Vec<Found> {
         let .Sections(all) = page.body else { continue }
         for section in all {
             for r in section.rows {
-                // Explanations have no setting to visit. Linked pages already have their own results.
-                if r.tone is .Sentence || r.control is .Open { .. } { continue }
+                // Explanations have no setting to visit. Linked pages already have their own results, and only a plugin
+                // has no page that a link can name.
+                if r.tone is .Sentence || r.control is .Open { .. } && !(place is .Plugins) { continue }
                 out.push(Found {
                     link: places.Link.to(place, r.id), title: r.title.clone(), page: name.clone()
                     symbol: if r.lead is .Symbol(icon) { icon.clone() } else { symbol.clone() }

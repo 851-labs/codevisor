@@ -13,7 +13,7 @@ namespace client.chats
 }
 @derive(Eq, Show) pub struct AnswerOption { pub label: str, pub detail: str = "" }
 @derive(Eq, Show) pub enum QuestionKind {
-    Choose, Approval, Setup(api.QuestionPresentation), Plugin(client.workspaces.PluginLink)
+    Choose, Approval, Setup(api.QuestionPresentation), Plugin(client.workspaces.PluginLink), Build(PhoneBuild)
 }
 @derive(Eq, Show) pub struct Questionnaire {
     pub id: str

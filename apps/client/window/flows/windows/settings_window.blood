@@ -24,7 +24,7 @@ fn State.draw_settings(s: State, mut v: ui.View<Msg>) {
     let p = s.tools.palette(v.look())
     let size = ui.Size { w: v.width(), h: v.height() }
     v.stack("window", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-        s.commands.strokes.bind(mut v, s.commands.keymap, ["navigation"]) { m => .Keys(m) }
+        s.commands.strokes.bind(mut v, s.commands.keymap, ["settings", "navigation"]) { m => .Keys(m) }
         if s.launch.waits_for_data() {
             v.scope("launch", { (move m: client.launch.Msg) -> Msg => .Launch(move m) }) { mut v =>
                 client.welcome.draw(s.launch, p, mut v)
@@ -61,7 +61,9 @@ pub fn State.front(s: State) -> WindowId {
 /// What a command that the main window has too does in the settings, while nothing is over them.
 fn State.for_settings(s: State, c: Command) -> Option<client.settings.Msg> {
     if !(s.front() is .Settings) || s.adds_in(.Settings) { return .None }
-    if c is .Back { .Some(.GoInHistory(-1)) } else if c is .Forward { .Some(.GoInHistory(1)) } else { .None }
+    if c is .Back { return .Some(.GoInHistory(-1)) }
+    if c is .Forward { return .Some(.GoInHistory(1)) }
+    if c is .SearchSettings { .Some(.FocusSearch) } else { .None }
 }
 fn Windows.give_keys(mut w: Windows, id: WindowId) {
     if w.main is .Front(raised) && id is .Settings { w.main = .Behind(raised) }

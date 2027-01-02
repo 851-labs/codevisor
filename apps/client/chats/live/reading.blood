@@ -171,6 +171,7 @@ fn Record.take(
             return
         }
         if said.session_update is .Some("current_mode_update") { r.hear_agent(event.payload, mut changes); return }
+        if said.session_update is .Some("ios_build") { r.receive_build(event.payload, said, mut changes); return }
         if said.session_update is .Some("plan") {
             let plan = event.payload.read<api.SessionPlan>() ?? return
             let next = tasks(plan.entries)

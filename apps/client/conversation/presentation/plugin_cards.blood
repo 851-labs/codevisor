@@ -4,6 +4,7 @@ fn question_row(turn: str, a: client.chats.Interaction) -> transcript.Row {
     let id = row_id(turn, "question ${a.request.id}")
     if a.setup_request() is .Some(setup) { return setup_row(id, setup) }
     if a.plugin() is .Some(link) { return plugin_row(id, a, link) }
+    if a.build() is .Some(_) { return build_row(id, a) }
     let (title, body) = client.questions.summary(a)
     let step = transcript.WorkStep {
         id: .Some(id), symbol: client.icons.Icon.NeedsAnswer.symbol(), title: title.clone(), detail: move body

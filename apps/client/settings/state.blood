@@ -50,10 +50,13 @@ pub struct State {
     priv ids: Ids = Ids {}
     /// So many updates are offered, for the list.
     priv update_count: u64 = 0
+    /// For the tooltips, as the person may have others.
+    priv keys: Keys = Keys {}
     priv keyboard: Keyboard = .Settled
     /// How often their window was asked to come to the front.
     priv raised: u64 = 0
 }
+struct Keys { back: str = "", forward: str = "", search: str = "" }
 /// Where the keyboard goes as soon as that is on screen.
 @derive(Copy, Eq) enum Keyboard {
     Settled, List, Search
@@ -91,6 +94,10 @@ pub fn State.open(
 /// Call it after everything that changes what is known.
 pub fn State.refresh(mut s: State, known: pages.Known, now: u64) {
     if s.place is .Voice && !known.preferences.is_on(.Voice) { s.place = .General }
+    s.keys = Keys {
+        back: known.keymap.label("history.back"), forward: known.keymap.label("history.forward")
+        search: known.keymap.label("settings.search")
+    }
     s.page = pages.page(s.place, known)
     s.update_sheet(known)
     s.update_sandbox(known.sandboxes)
@@ -115,6 +122,11 @@ priv fn State.find_again(mut s: State, known: pages.Known) {
     let at = same ?? std.num.min(at, std.num.max(matches.len(), 1) - 1)
     s.search = .Found { query: query.clone(), matches, at }
 }
+/// What to look for once more: what was found last became known only after the person typed, and doesn't show yet.
+pub fn State.late_match(s: State) -> Option<str> {
+    let .Found { query, matches, at } = s.search else { return .None }
+    if matches.is_empty() || matches[at].link.place == s.place { .None } else { .Some(query.clone()) }
+}
 pub fn State.is_at(s: State, place: places.Place) -> bool { !(s.search is .Found { .. }) && s.place == place }
 /// Whether there is a page before this one, with -1, or after it, with 1.
 fn State.catalog_query(s: State) -> Option<view str> {
@@ -127,6 +139,7 @@ pub fn State.can_go(s: State, step: i32) -> bool {
     if s.catalog_query() is .Some(_) { return step < 0 }
     if step < 0 { !s.history.back.is_empty() || s.place.parent() is .Some(_) } else { !s.history.forward.is_empty() }
 }
+pub fn State.is_searching(s: State) -> bool { !(s.search is .Idle) }
 pub fn State.title(s: State) -> str { s.title.clone() }
 pub fn State.raise(mut s: State) { s.raised += 1 }
 pub fn State.raised(s: State) -> u64 { s.raised }
