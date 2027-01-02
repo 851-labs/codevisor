@@ -12,6 +12,7 @@ priv struct Machine {
     can_uninstall: bool,
     phase: str,
     failed_phase: str,
+    waits_to_install: bool,
 }
 
 priv const NO_INSTALLS: str = "Harness install unavailable on this machine"
@@ -81,6 +82,7 @@ priv fn machines_in(app: server.app.App) -> Vec<Machine> needs { server.app.AppH
             can_uninstall: is_installed && app.settings.has_installs && server.installs.can_uninstall(app, harness),
             phase: lifecycle.said("phase"),
             failed_phase: lifecycle.said("failedPhase"),
+            waits_to_install: !is_installed && server.installs.waits_to_install(app, harness.said("id")),
         })
     }
     machines
@@ -128,8 +130,8 @@ priv fn has_outdated_failure(machine: Machine, wanted: server.values.Value) -> b
 priv fn move_for(machine: Machine, wanted: server.values.Value) -> Move {
     if machine.phase == "installing" || machine.phase == "updating" || machine.phase == "uninstalling" { return .Stay }
     let is_wanted = wanted.is_on("installed")
-    if is_wanted && !machine.is_installed { return .Install }
-    if !is_wanted && machine.is_installed { return if machine.can_uninstall { .Uninstall } else { .Stay } }
+    if is_wanted && !machine.is_installed { return if machine.waits_to_install { .Stay } else { .Install } }
+    if !is_wanted && machine.is_installed { return if machine.can_uninstall && machine.failed_phase != "uninstalling" { .Uninstall } else { .Stay } }
     if wanted.is_on("enabled") && machine.is_installed && !machine.is_signed_in { .SignIn } else { .Stay }
 }
 

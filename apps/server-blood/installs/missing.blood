@@ -38,8 +38,11 @@ priv fn belongs_here(app: server.app.App, harness: str) -> bool needs { server.a
 
 priv fn install_failure(app: server.app.App, harness: str) -> Option<str> {
     let .Failed { failure } = app.installs.current(harness) else { return .None }
-    let .Command { action, reason, .. } = failure else { return .None }
-    if action is .Install { .. } { .Some(reason.clone()) } else { .None }
+    match failure {
+        .Recalled { reason } => .Some(reason.clone()),
+        .Command { action, reason, .. } => if action is .Install { .. } { .Some(reason.clone()) } else { .None },
+        .Update { .. } | .Removal { .. } => .None,
+    }
 }
 
 pub fn missing_words(app: server.app.App, harness: str) -> str {

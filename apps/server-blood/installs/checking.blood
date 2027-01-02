@@ -60,6 +60,7 @@ priv fn run_checks(app: server.app.App, harnesses: Option<Vec<str>>) needs { ser
         if !chosen.contains(harness.said("id")) { continue }
         if update_of(harness, home) is .Some(info) { save_update(app, harness.said("id"), info) }
     }
+    notice_newest_versions(app, harnesses)
 }
 
 priv fn update_of(found: server.values.Value, home: str) -> Option<server.values.Value> needs { server.processes.ProcessTable, std.sys.ProcSys, FeedHost, std.sys.Clock, std.sys.Process } {
@@ -139,6 +140,6 @@ priv fn is_wanted(id: str, harnesses: Option<Vec<str>>) -> bool {
 priv fn forget_failures(app: server.app.App, harnesses: Option<Vec<str>>) needs { server.app.AppHost } {
     for id in app.installs.names() {
         if harnesses is .Some(asked) { if !asked.contains(id) { continue } }
-        clear_failure(app, id)
+        if !has_failed_to_install(app, id) { clear_failure(app, id) }
     }
 }
