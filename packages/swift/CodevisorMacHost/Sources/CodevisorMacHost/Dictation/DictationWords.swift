@@ -29,7 +29,7 @@ struct DictationWords: Equatable, Sendable {
     return .words(settled: settled, unsure: String(whole.dropFirst(settled.count)))
   }
 
-  var isCutNeeded: Bool { !waiting.isEmpty }
+  var cutNeeded: Double? { waiting.last?.end }
 
   mutating func add(_ reading: DictationReading) {
     switch reading {

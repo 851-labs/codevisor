@@ -24,7 +24,7 @@ enum DictationStage: Equatable, Sendable {
   case asking
   case preparing
   case opening
-  case listening(DictationWords)
+  case listening(DictationTalk)
   case finishing(DictationWords)
   case over
 
@@ -36,22 +36,26 @@ enum DictationStage: Equatable, Sendable {
     case (.asking, .allowed): return go(to: .preparing, [.prepare])
     case (.preparing, .fetching(let done)): return [.tell(.preparing(done))]
     case (.preparing, .ready): return go(to: .opening, [.openMicrophone])
-    case (.opening, .opened): return go(to: .listening(DictationWords()), [.tell(.listening)])
+    case (.opening, .opened): return go(to: .listening(DictationTalk()), [.tell(.listening)])
     case (.asking, .finish), (.preparing, .finish), (.opening, .finish): return end([.done])
-    case (.listening, .loud(let level)): return [.tell(.level(level))]
-    case (.listening(let words), .read(let reading)):
-      let (after, steps) = Self.read(reading, into: words)
-      return go(to: .listening(after), steps)
-    case (.finishing(let words), .read(let reading)):
-      let (after, steps) = Self.read(reading, into: words)
-      return go(to: .finishing(after), steps)
-    case (.listening(let words), .finish): return go(to: .finishing(words), [.closeMicrophone])
+    case (.listening(var talk), .loud(let level)):
+      let cut = talk.hear(level).map { [DictationStep.cut($0)] } ?? []
+      return go(to: .listening(talk), [.tell(.level(level))] + cut)
+    case (.listening(var talk), .read(let reading)):
+      let before = talk.words.news
+      talk.read(reading)
+      return go(to: .listening(talk), Self.tell(talk.words.news, after: before))
+    case (.finishing(var words), .read(let reading)):
+      let before = words.news
+      words.add(reading)
+      return go(to: .finishing(words), Self.tell(words.news, after: before))
+    case (.listening(let talk), .finish): return go(to: .finishing(talk.words), [.closeMicrophone])
     case (.opening, .recognised), (.listening, .recognised):
       return end([.failed(.refused(DictationMessage.stopped))])
-    case (.finishing(let words), .recognised):
-      var whole = words
-      whole.end()
-      return end(whole.news == words.news ? [.done] : [whole.news, .done])
+    case (.finishing(var words), .recognised):
+      let before = words.news
+      words.end()
+      return end((words.news == before ? [] : [words.news]) + [.done])
     default: return []
     }
   }
@@ -65,14 +69,8 @@ enum DictationStage: Equatable, Sendable {
     go(to: .over, [.stop] + news.map { .tell($0) })
   }
 
-  private static func read(
-    _ reading: DictationReading, into words: DictationWords
-  ) -> (DictationWords, [DictationStep]) {
-    var after = words
-    after.add(reading)
-    let told: [DictationStep] = after.news == words.news ? [] : [.tell(after.news)]
-    guard case .better(let part) = reading, after.isCutNeeded else { return (after, told) }
-    return (after, told + [.cut(part.end)])
+  private static func tell(_ news: DictationNews, after before: DictationNews) -> [DictationStep] {
+    news == before ? [] : [.tell(news)]
   }
 }
 
