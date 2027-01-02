@@ -11,11 +11,10 @@ fn cloud_mode(args: [str], installed: bool) -> cloud.live.Mode {
 
 fn run_cloud(
     end: std.sync.Channel<worker.WorkerEnd<cloud.live.Job, cloud.live.Event>>
-    asking: std.sync.Channel<worker.WorkerEnd<calls.Job<providers.live.Question>, providers.Event>>
-    keeping: std.sync.Channel<worker.WorkerEnd<calls.Job<saved_chats.live.Question>, saved_chats.Event>>
+    workers: Workers
     mode: cloud.live.Mode, folder: str
 ) needs {
-    api.Transport, calls.Addresses, https.Client, cloud.vault.Native, sqlite.Native
+    updates.OwnUpdates, api.Transport, calls.Addresses, https.Client, cloud.vault.Native, sqlite.Native
     std.sys.Clock, std.sys.Fs, std.sys.Random, worker.Wake
     local_network.Lan, std.sys.Net, std.sys.Stdio, std.sys.Poll, std.tasks.Tasks,
     std.os.Libc, https.Native, screen_media.channel.Native, connection.Path
@@ -23,13 +22,13 @@ fn run_cloud(
     match mode {
         .Installed => match std.os.target() {
             .Linux => provide { cloud.vault.Files(folder) } {
-            run_signed_in(end, asking, keeping, mode, folder)
+            run_signed_in(end, workers, mode, folder)
         }
-            .Windows => provide { cloud.vault.Sealed(folder) } { run_signed_in(end, asking, keeping, mode, folder) }
-            _ => provide { cloud.vault.Keychain } { run_signed_in(end, asking, keeping, mode, folder) }
+            .Windows => provide { cloud.vault.Sealed(folder) } { run_signed_in(end, workers, mode, folder) }
+            _ => provide { cloud.vault.Keychain } { run_signed_in(end, workers, mode, folder) }
         }
         .Scratch { .. } | .Local => provide { cloud.vault.Temporary } {
-            run_signed_in(end, asking, keeping, mode, folder)
+            run_signed_in(end, workers, mode, folder)
         }
     }
 }
@@ -37,20 +36,24 @@ fn run_cloud(
 /// Everything that asks the cloud as the person who is signed in.
 priv fn run_signed_in(
     end: std.sync.Channel<worker.WorkerEnd<cloud.live.Job, cloud.live.Event>>
-    asking: std.sync.Channel<worker.WorkerEnd<calls.Job<providers.live.Question>, providers.Event>>
-    keeping: std.sync.Channel<worker.WorkerEnd<calls.Job<saved_chats.live.Question>, saved_chats.Event>>
+    workers: Workers
     mode: cloud.live.Mode, folder: str
 ) needs {
-    api.Transport, calls.Addresses, https.Client, cloud.vault.Items, sqlite.Native
+    updates.OwnUpdates, api.Transport, calls.Addresses, https.Client, cloud.vault.Items, sqlite.Native
     std.sys.Clock, std.sys.Fs, std.sys.Random, worker.Wake
     local_network.Lan, std.sys.Net, std.sys.Stdio, std.sys.Poll, std.tasks.Tasks,
     std.os.Libc, https.Native, screen_media.channel.Native, connection.Path
 } {
     scope {
-        let renting = fork { providers.live.run(asking, mode) }
+        let renting = fork { providers.live.run(workers.providers_end, mode) }
         defer std.tasks.Task.cancel(move renting)
-        let storing = fork { saved_chats.live.run(keeping, mode) }
+        let storing = fork { saved_chats.live.run(workers.saved_end, mode) }
         defer std.tasks.Task.cancel(move storing)
+        // A sandbox with the Cloud's runner is updated by the Cloud.
+        let renewing = fork {
+            provide { cloud.live.Places(mode) } { updates.live.run_worker(workers.updates_end, cloud.live.cloud()) }
+        }
+        defer std.tasks.Task.cancel(move renewing)
         cloud.live.run(end, mode, folder)
     }
 }

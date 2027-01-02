@@ -29,7 +29,7 @@ test "a kept version is offered until it is gone, and its failure stays until th
         api.testing.Server.answer(.Post, "/v1/restart/drain", drain_json("draining", 2))
         api.testing.Server.answer(.Get, "/v1/restart/drain", drain_json("draining", 2))
         scope {
-            let work = fork { run_worker(worker_end) }
+            let work = fork { run_worker(worker_end, the_cloud()) }
             client.updates.Updates.follow([this_mac()], "stable")
             script.with_mutex { mut s => s.kept = old_version() }
             let offered = "Everything is up to date | This Mac: Codevisor 1.0 | 0.9 until 7"
@@ -61,7 +61,7 @@ test "a kept version is offered until it is gone, and its failure stays until th
     } {
         answer_as_this_mac()
         scope {
-            let work = fork { run_worker(worker_end) }
+            let work = fork { run_worker(worker_end, the_cloud()) }
             client.updates.Updates.follow([this_mac()], "stable")
             let offered = "Everything is up to date | This Mac: Codevisor 1.0 | 0.9 until 7"
             assert wait_for(offered) == offered
@@ -89,7 +89,7 @@ test "a kept version is offered until it is gone, and its failure stays until th
     } {
         answer_as_this_mac()
         scope {
-            let work = fork { run_worker(worker_end) }
+            let work = fork { run_worker(worker_end, the_cloud()) }
             client.updates.Updates.follow([this_mac()], "stable")
             let offered = "Everything is up to date | This Mac: Codevisor 1.0 | 0.9 until 7"
             assert wait_for(offered) == offered

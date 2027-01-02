@@ -3,6 +3,7 @@ namespace client.updates.live
 
 // Independent: an app that can't update itself can still have a version before it, when Sparkle brought this one.
 struct Hub {
+    cloud: client.workspaces.MachineId = client.workspaces.MachineId { text: "" }
     hosts: Vec<Host> = []
     /// Where updates of servers come from: "stable" or "alpha".
     channel: str = "stable"
