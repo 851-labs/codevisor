@@ -14,6 +14,7 @@ final class FeedEditor {
   private var hidesNames = false
   @ObservationIgnored weak var view: FeedEditorView?
   @ObservationIgnored var post: () -> Void = {}
+  @ObservationIgnored var cancel: () -> Void = {}
   @ObservationIgnored private var shown: String?
   @ObservationIgnored private var isShowing = false
 
@@ -56,7 +57,7 @@ final class FeedEditor {
 
   func press(_ key: FeedEditorKey) -> Bool {
     let names = names
-    guard !names.isEmpty else { return key == .send && postNow() }
+    guard !names.isEmpty else { return pressWithoutNames(key) }
 
     switch key {
     case .up: highlighted = (highlighted + names.count - 1) % names.count
@@ -74,8 +75,22 @@ final class FeedEditor {
     view.focus()
   }
 
-  private func postNow() -> Bool {
-    post()
+  func startMention() {
+    guard let view else { return }
+
+    let selection = view.selection
+    let before = (view.typedText as NSString).substring(to: selection.location)
+    let needsSpace = before.last.map { !$0.isWhitespace } ?? false
+    view.insert(needsSpace ? " @" : "@", replacing: selection)
+    view.focus()
+  }
+
+  private func pressWithoutNames(_ key: FeedEditorKey) -> Bool {
+    switch key {
+    case .send: post()
+    case .escape: cancel()
+    case .up, .down, .tab: return false
+    }
     return true
   }
 }

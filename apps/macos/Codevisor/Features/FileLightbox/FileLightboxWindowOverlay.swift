@@ -19,7 +19,7 @@ private struct FileLightboxWindowAnchor: NSViewRepresentable {
   let lightbox: FileLightbox
   let environment: AppEnvironment
 
-  func makeCoordinator() -> FileLightboxWindowPresenter { FileLightboxWindowPresenter() }
+  func makeCoordinator() -> WindowOverlayPresenter { WindowOverlayPresenter() }
 
   func makeNSView(context: Context) -> NSView { NSView() }
 
@@ -31,50 +31,12 @@ private struct FileLightboxWindowAnchor: NSViewRepresentable {
     }
   }
 
-  static func dismantleNSView(_ view: NSView, coordinator: FileLightboxWindowPresenter) {
+  static func dismantleNSView(_ view: NSView, coordinator: WindowOverlayPresenter) {
     coordinator.remove()
   }
 }
 
-final class FileLightboxWindowPresenter {
-  private var overlay: FileLightboxOverlayView?
-  private var focusReturn: WindowFocusReturn?
-  private var keyMonitor: Any?
-
-  private static let fadeIn: TimeInterval = 0.14
-
-  func present(in window: NSWindow?, makeOverlay: () -> FileLightboxOverlayView) {
-    guard overlay == nil, let window, let frame = window.contentView?.superview else { return }
-
-    let overlay = makeOverlay()
-    overlay.frame = frame.bounds
-    overlay.autoresizingMask = [.width, .height]
-    overlay.alphaValue = 0
-    focusReturn = WindowFocusReturn(window: window)
-    frame.addSubview(overlay, positioned: .above, relativeTo: nil)
-    NSAnimationContext.runAnimationGroup { context in
-      context.duration = Self.fadeIn
-      overlay.animator().alphaValue = 1
-    }
-    self.overlay = overlay
-    keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-      self?.overlay?.consume(event) == true ? nil : event
-    }
-  }
-
-  func remove() {
-    guard let overlay else { return }
-
-    if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
-    keyMonitor = nil
-    overlay.removeFromSuperview()
-    self.overlay = nil
-    focusReturn?.restore()
-    focusReturn = nil
-  }
-}
-
-final class FileLightboxOverlayView: NSView {
+final class FileLightboxOverlayView: WindowOverlayView {
   private let lightbox: FileLightbox
 
   private enum Key {
@@ -85,20 +47,12 @@ final class FileLightboxOverlayView: NSView {
 
   init(lightbox: FileLightbox, environment: AppEnvironment) {
     self.lightbox = lightbox
-    super.init(frame: .zero)
-    let host = NSHostingView(rootView: FileLightboxPanel(lightbox: lightbox).themedRoot().environment(environment))
-    host.frame = bounds
-    host.autoresizingMask = [.width, .height]
-    addSubview(host)
+    super.init(content: FileLightboxPanel(lightbox: lightbox).themedRoot().environment(environment))
   }
 
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-  func consume(_ event: NSEvent) -> Bool {
-    guard event.window === window else { return false }
+  override func consume(_ event: NSEvent) -> Bool {
     if lightbox.isMarkingUp, consumeMarkupCommand(event) { return true }
-    if event.keyCode == Key.escape || isClose(event) {
+    if event.keyCode == Key.escape || Self.isCloseCommand(event) {
       lightbox.dismiss()
       return true
     }
@@ -107,10 +61,6 @@ final class FileLightboxOverlayView: NSView {
     page(for: event)
     return true
   }
-
-  override func mouseDown(with event: NSEvent) {}
-
-  override func scrollWheel(with event: NSEvent) {}
 
   private func consumeMarkupCommand(_ event: NSEvent) -> Bool {
     if event.keyCode == Key.escape {
@@ -126,10 +76,6 @@ final class FileLightboxOverlayView: NSView {
     return true
   }
 
-  private var holdsFocus: Bool {
-    (window?.firstResponder as? NSView)?.isDescendant(of: self) == true
-  }
-
   private func page(for event: NSEvent) {
     switch event.keyCode {
     case Key.leftArrow: lightbox.showPrevious()
@@ -140,10 +86,5 @@ final class FileLightboxOverlayView: NSView {
 
   private func isCommand(_ event: NSEvent) -> Bool {
     event.modifierFlags.contains(.command)
-  }
-
-  private func isClose(_ event: NSEvent) -> Bool {
-    event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
-      && event.charactersIgnoringModifiers == "w"
   }
 }

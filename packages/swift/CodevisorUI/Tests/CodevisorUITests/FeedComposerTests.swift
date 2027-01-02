@@ -66,6 +66,42 @@
 
       #expect(composer.draft.text == "Ships it")
     }
+
+    @Test(
+      "The mention button starts a name where the cursor is, apart from the word before it",
+      arguments: [
+        ("", "@snow-lobby "), ("Thanks", "Thanks @snow-lobby "), ("Thanks ", "Thanks @snow-lobby "),
+      ])
+    func mentionButton(text: String, expected: String) async throws {
+      let composer = try await FeedComposerFixture(continuing: text)
+      defer { composer.close() }
+
+      composer.feedEditor.startMention()
+      composer.update()
+      try composer.type("sno")
+      composer.update()
+      try composer.pressTab()
+
+      #expect(composer.draft.text == expected)
+    }
+
+    @Test("Escape hides the suggested names first, then asks to close")
+    func escape() async throws {
+      let composer = try await FeedComposerFixture(continuing: "Hi ")
+      defer { composer.close() }
+      var closes = 0
+      composer.feedEditor.cancel = { closes += 1 }
+      try composer.type("@sno")
+      composer.update()
+
+      try composer.pressEscape()
+      #expect(closes == 0)
+      #expect(composer.feedEditor.names.isEmpty)
+      try composer.pressEscape()
+
+      #expect(closes == 1)
+      #expect(composer.draft.text == "Hi @sno")
+    }
   }
 
   extension ServerFeedPost {

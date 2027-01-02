@@ -12,8 +12,7 @@ struct FeedMentionSuggestions: View {
         FeedMentionSuggestion(person: person, isHighlighted: index == highlighted) { pick(person) }
       }
     }
-    .padding(4)
-    .background(.fill.quaternary, in: .rect(cornerRadius: 10))
+    .padding(.horizontal, -6)
   }
 }
 

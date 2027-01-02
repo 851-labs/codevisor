@@ -11,7 +11,7 @@
       let view = FeedEditorView(usingTextLayoutManager: false)
       view.isScrollEnabled = false
       view.backgroundColor = .clear
-      view.font = .preferredFont(forTextStyle: .body)
+      view.font = FeedEditorFont.native
       view.adjustsFontForContentSizeCategory = true
       view.textContainerInset = .zero
       view.textContainer.lineFragmentPadding = 0
@@ -23,7 +23,9 @@
 
     var typedText: String { text ?? "" }
 
-    var caret: Int { NSMaxRange(selectedRange) }
+    var selection: NSRange { selectedRange }
+
+    var caret: Int { NSMaxRange(selection) }
 
     func show(_ text: String) {
       self.text = text
@@ -113,8 +115,9 @@
     }
 
     static func commands(choosingName: Bool) -> [(input: String, modifiers: UIKeyModifierFlags)] {
-      let choosing = inputs.filter { $0.value != .send }.map { ($0.key, UIKeyModifierFlags()) }
-      return [("\r", []), ("\r", .command)] + (choosingName ? choosing : [])
+      let choosing = inputs.filter { $0.value != .send && $0.value != .escape }.map { ($0.key, UIKeyModifierFlags()) }
+      return [("\r", []), ("\r", .command), (UIKeyCommand.inputEscape, UIKeyModifierFlags())]
+        + (choosingName ? choosing : [])
     }
 
     private static let inputs: [String: FeedEditorKey] = [

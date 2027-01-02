@@ -84,12 +84,21 @@ public final class FeedDraft: Identifiable {
 
     do {
       let post = try await feed.publish(request(with: media), on: machineId)
-      clear()
+      discard()
       return post
     } catch {
       failure = humanServerErrorMessage(error, fallback: "Your post wasn't sent. Try again.")
       return nil
     }
+  }
+
+  public func discard() {
+    text = ""
+    failure = nil
+    chosen = [:]
+    postId = Self.newId()
+    uploadMachineId = nil
+    for attachment in attachments.items { attachments.removeAttachment(id: attachment.id) }
   }
 
   private var trimmedText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -121,15 +130,6 @@ public final class FeedDraft: Identifiable {
     FeedMention.handles(in: trimmedText).sorted().compactMap { handle in
       chosen[handle] ?? feed?.people.first { $0.handle.lowercased() == handle }
     }
-  }
-
-  private func clear() {
-    text = ""
-    failure = nil
-    chosen = [:]
-    postId = Self.newId()
-    uploadMachineId = nil
-    for attachment in attachments.items { attachments.removeAttachment(id: attachment.id) }
   }
 
   private static func newId() -> String { UUID().uuidString.lowercased() }
