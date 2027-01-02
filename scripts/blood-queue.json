@@ -1,6 +1,7 @@
 {
   "jobs": 13,
   "macs": 3,
+  "branches": 6,
   "first": [
     "build",
     "release-alpha",
@@ -14,6 +15,7 @@
   "never": ["**/*.md"],
   "checks": {
     "check-client-blood-linux": {
+      "systems": ["linux"],
       "jobs": 4,
       "macs": 0,
       "daily": true,
@@ -32,6 +34,7 @@
       "except": ["apps/client/pictures/**"]
     },
     "check-client-blood-mac": {
+      "systems": ["mac"],
       "jobs": 2,
       "macs": 2,
       "daily": true,
@@ -51,6 +54,7 @@
       "except": ["apps/client/pictures/**"]
     },
     "check-client-blood-windows": {
+      "systems": ["windows"],
       "jobs": 2,
       "macs": 0,
       "daily": true,
@@ -69,6 +73,7 @@
       "except": ["apps/client/pictures/**"]
     },
     "check-client-pictures": {
+      "systems": ["linux", "mac", "windows"],
       "jobs": 3,
       "macs": 1,
       "daily": false,
@@ -88,6 +93,7 @@
       ]
     },
     "check-server-blood-linux": {
+      "systems": ["linux"],
       "jobs": 2,
       "macs": 0,
       "daily": true,
@@ -106,6 +112,7 @@
       ]
     },
     "check-server-blood-windows": {
+      "systems": ["windows"],
       "jobs": 1,
       "macs": 0,
       "daily": true,
@@ -125,6 +132,7 @@
       ]
     },
     "check-server-blood-mac": {
+      "systems": ["mac"],
       "jobs": 1,
       "macs": 1,
       "daily": true,
@@ -139,6 +147,7 @@
       ]
     },
     "check-updater-blood": {
+      "systems": ["linux", "mac", "windows"],
       "jobs": 3,
       "macs": 1,
       "daily": false,
@@ -150,6 +159,7 @@
       ]
     },
     "rehearse-server-update": {
+      "systems": ["linux"],
       "jobs": 1,
       "macs": 0,
       "daily": false,
@@ -170,6 +180,7 @@
       ]
     },
     "build-client-blood": {
+      "systems": ["linux", "mac", "windows"],
       "jobs": 4,
       "macs": 1,
       "daily": true,
@@ -191,6 +202,8 @@
       ]
     },
     "release-blood": {
+      "systems": ["linux", "mac", "windows"],
+      "onlyMain": true,
       "jobs": 3,
       "macs": 1,
       "daily": false,
@@ -205,6 +218,13 @@
         "packages/swift/CodeHighlighter/**",
         "packages/swift/CodevisorTheming/Sources/CodevisorTheming/Resources/Themes/**"
       ]
+    },
+    "test-blood-folders": {
+      "systems": ["linux", "mac", "windows"],
+      "jobs": 1,
+      "macs": 1,
+      "daily": false,
+      "paths": []
     }
   }
 }

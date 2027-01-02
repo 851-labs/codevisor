@@ -1,0 +1,78 @@
+name: Test Blood folders
+run-name: "Test Blood folders: ${{ inputs.system }} ${{ inputs.tests }} (${{ inputs.scope }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      system:
+        description: The system to test on
+        type: choice
+        options: [linux, mac, windows]
+        required: true
+      tests:
+        description: Folders or files with tests, with a space between them
+        type: string
+        required: true
+      scope:
+        description: Leave it. This asks the queue for a run.
+        type: choice
+        options: [all, branch]
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-blood-folders-${{ github.ref }}-${{ inputs.scope }}-${{ inputs.system }}
+  cancel-in-progress: true
+
+env:
+  TESTS: ${{ inputs.tests }}
+
+jobs:
+  linux:
+    if: ${{ inputs.scope == 'branch' && github.actor == 'github-actions[bot]' && inputs.system == 'linux' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/set-up-blood-linux
+        with:
+          part: linux
+      - run: |
+          read -ra tests <<<"$TESTS"
+          ./b test "${tests[@]}"
+  mac:
+    if: ${{ inputs.scope == 'branch' && github.actor == 'github-actions[bot]' && inputs.system == 'mac' }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      BLOOD_TEST_GIGABYTES: 14
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/select-xcode
+      - run: |
+          read -ra tests <<<"$TESTS"
+          ./b test "${tests[@]}"
+  windows:
+    if: ${{ inputs.scope == 'branch' && github.actor == 'github-actions[bot]' && inputs.system == 'windows' }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+      - shell: cmd
+        run: |
+          for /f "usebackq delims=" %%v in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%v"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          call b.cmd test %TESTS%

@@ -1,13 +1,18 @@
 name: Check client pictures
-run-name: Check client pictures (${{ inputs.scope }})
+run-name: "Check client pictures${{ inputs.system != 'all' && format(': {0}', inputs.system) || '' }} (${{ inputs.scope }})"
 
 on:
   workflow_dispatch:
     inputs:
       scope:
-        description: What it covers. The queue starts the other two on main.
+        description: Leave it. The queue starts the others. On a branch, this asks the queue for a run.
         type: choice
-        options: [all, merges, daily]
+        options: [all, merges, daily, branch]
+        default: all
+      system:
+        description: One system instead of all three
+        type: choice
+        options: [all, linux, mac, windows]
         default: all
 
 permissions:
@@ -15,16 +20,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: check-client-pictures-${{ github.ref }}-${{ inputs.scope }}
+  group: check-client-pictures-${{ github.ref }}-${{ inputs.scope }}-${{ inputs.system }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   turn:
-    if: inputs.scope == 'all'
+    if: ${{ inputs.scope == 'all' && github.ref == 'refs/heads/main' && (inputs.system == 'all' || inputs.system == 'mac') }}
     uses: ./.github/workflows/_wait-for-macs.yml
   mac:
     needs: turn
-    if: ${{ !failure() && !cancelled() }}
+    if: ${{ !failure() && !cancelled() && (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) && (inputs.system == 'all' || inputs.system == 'mac') }}
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
@@ -35,6 +40,7 @@ jobs:
         with:
           part: pictures
   linux:
+    if: ${{ (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) && (inputs.system == 'all' || inputs.system == 'linux') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -53,6 +59,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   windows:
+    if: ${{ (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) && (inputs.system == 'all' || inputs.system == 'windows') }}
     runs-on: windows-2025
     timeout-minutes: 45
     steps:

@@ -1,13 +1,18 @@
 name: Check Blood updater
-run-name: Check Blood updater (${{ inputs.scope }})
+run-name: "Check Blood updater${{ inputs.system != 'all' && format(': {0}', inputs.system) || '' }} (${{ inputs.scope }})"
 
 on:
   workflow_dispatch:
     inputs:
       scope:
-        description: What it covers. The queue starts the other two on main.
+        description: Leave it. The queue starts the others. On a branch, this asks the queue for a run.
         type: choice
-        options: [all, merges, daily]
+        options: [all, merges, daily, branch]
+        default: all
+      system:
+        description: One system instead of all three
+        type: choice
+        options: [all, linux, mac, windows]
         default: all
 
 permissions:
@@ -15,20 +20,20 @@ permissions:
   contents: read
 
 concurrency:
-  group: check-updater-blood-${{ github.ref }}-${{ inputs.scope }}
+  group: check-updater-blood-${{ github.ref }}-${{ inputs.scope }}-${{ inputs.system }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   turn:
-    if: inputs.scope == 'all'
+    if: ${{ inputs.scope == 'all' && github.ref == 'refs/heads/main' && (inputs.system == 'all' || inputs.system == 'mac') }}
     uses: ./.github/workflows/_wait-for-macs.yml
   unix:
     needs: turn
-    if: ${{ !failure() && !cancelled() }}
+    if: ${{ !failure() && !cancelled() && (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) && inputs.system != 'windows' }}
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-26, ubuntu-24.04]
+        runner: ${{ fromJSON(inputs.system == 'mac' && '["macos-26"]' || inputs.system == 'linux' && '["ubuntu-24.04"]' || '["macos-26", "ubuntu-24.04"]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
@@ -57,6 +62,7 @@ jobs:
           node --test apps/updater-blood/service.test.mjs
 
   windows:
+    if: ${{ (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) && (inputs.system == 'all' || inputs.system == 'windows') }}
     runs-on: windows-2022
     timeout-minutes: 20
     steps:

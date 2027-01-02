@@ -22,6 +22,7 @@ on:
       - Check Blood updater
       - Check client pictures
       - Rehearse a server's change to Blood
+      - Test Blood folders
 
 permissions:
   actions: write

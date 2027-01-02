@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: What it covers. The queue starts the other two on main.
+        description: Leave it. The queue starts the others. On a branch, this asks the queue for a run.
         type: choice
-        options: [all, merges, daily]
+        options: [all, merges, daily, branch]
         default: all
 
 permissions:
@@ -20,6 +20,7 @@ concurrency:
 
 jobs:
   parts:
+    if: ${{ (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -41,7 +42,7 @@ jobs:
           CLIENT_SYSTEM: windows
   client-tests:
     needs: parts
-    if: needs.parts.outputs.differs == 'true'
+    if: ${{ needs.parts.outputs.differs == 'true' && (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) }}
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -58,6 +59,7 @@ jobs:
           call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           call b.cmd test apps/client || exit /b 1
   check:
+    if: ${{ (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) }}
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
