@@ -3,6 +3,7 @@ import Foundation
 public struct TranscriptEventMarker: Sendable, Equatable {
   public let messageID: UUID
   public let events: [TranscriptEvent]
+  public private(set) var awaitsStep = false
 
   public init?(message: UserMessage) {
     guard let events = Self.events(of: message) else { return nil }
@@ -30,6 +31,12 @@ public struct TranscriptEventMarker: Sendable, Equatable {
     guard !kept.isEmpty else { return nil }
 
     return TranscriptEventMarker(messageID: messageID, events: kept)
+  }
+
+  func awaitingStep() -> TranscriptEventMarker {
+    var marker = self
+    marker.awaitsStep = true
+    return marker
   }
 
   func merging(_ later: TranscriptEventMarker) -> TranscriptEventMarker {

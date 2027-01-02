@@ -175,6 +175,7 @@ enum TranscriptRowAssembly {
   private static func appendDelivery(
     _ id: UUID, _ delivery: TranscriptDelivery, to rows: inout [TranscriptPresentationRow]
   ) {
+    guard !TranscriptEventRowProjection.applyDelivery(delivery, to: &rows) else { return }
     if let bubble = rows.popLast() { rows.append(bubble.spaced(TranscriptPresentationRow.deliveryGap)) }
     rows.append(.delivery(id, delivery))
   }
@@ -227,15 +228,17 @@ enum TranscriptRowAssembly {
     input: TranscriptProjectionInput,
     to rows: inout [TranscriptPresentationRow]
   ) {
-    rows.append(
-      .init(
-        id: .message(message.id),
-        content: .optimistic(message.presentingQuotes),
-        estimatedHeight: 90,
-        measurementRevision: TranscriptMessageRowMetrics.optimisticMeasurementRevision(
-          for: message
-        )
-      ))
+    if !TranscriptEventRowProjection.append(.user(message), to: &rows) {
+      rows.append(
+        .init(
+          id: .message(message.id),
+          content: .optimistic(message.presentingQuotes),
+          estimatedHeight: 90,
+          measurementRevision: TranscriptMessageRowMetrics.optimisticMeasurementRevision(
+            for: message
+          )
+        ))
+    }
     if let delivery = input.deliveries[message.id] {
       appendDelivery(message.id, delivery, to: &rows)
     }

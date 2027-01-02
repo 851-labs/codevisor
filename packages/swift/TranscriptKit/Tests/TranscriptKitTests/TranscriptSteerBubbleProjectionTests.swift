@@ -32,15 +32,43 @@ struct TranscriptSteerBubbleProjectionTests {
     #expect(delivered.contains { $0.id == .message(steer.id) })
   }
 
+  @Test(
+    "What another agent or Codevisor sent is the event line while it waits, never a bubble",
+    arguments: [
+      UserMessage(text: "Two nits on the PR", sentByAgentId: "agent-1"),
+      UserMessage(text: #"<codevisor-event type="session.turn_ended">Done</codevisor-event>"#, isEvent: true),
+    ])
+  func waitingEventIsALine(_ message: UserMessage) throws {
+    let running = AssistantMessage(turn: AssistantTurn(isGenerating: true))
+    let options = TranscriptProjectionOptions(includesConnectingRow: false)
+    let marker = try #require(TranscriptEventMarker(message: message))
+
+    let waiting = try TranscriptRowProjectionCache.project(
+      input(settled: [], active: .assistant(running), outgoing: [message], deliveries: [message.id: .awaitingStep]),
+      options: options)
+    let absorbed = try TranscriptRowProjectionCache.project(
+      input(settled: [], active: .assistant(running), outgoing: [message]), options: options)
+    let opening = try TranscriptRowProjectionCache.project(
+      input(settled: [], active: nil, pending: message, outgoing: [], deliveries: [message.id: .awaitingStep]),
+      options: options)
+
+    #expect(waiting.last?.content == .eventMarker(marker.awaitingStep(), inBotConversation: false))
+    #expect(absorbed.last?.content == .eventMarker(marker, inBotConversation: false))
+    #expect(opening.first?.content == .eventMarker(marker.awaitingStep(), inBotConversation: false))
+    let shown = Set((waiting + absorbed + opening).map(\.id))
+    #expect(shown.isDisjoint(with: [.message(message.id), .delivery(message.id)]))
+  }
+
   private func input(
     settled: [ConversationItem],
-    active: ConversationItem,
+    active: ConversationItem?,
+    pending: UserMessage? = nil,
     outgoing: [UserMessage],
     deliveries: [UUID: TranscriptDelivery] = [:]
   ) -> TranscriptProjectionInput {
     TranscriptProjectionInput(
       settledConversation: settled,
-      pendingUserMessage: nil,
+      pendingUserMessage: pending,
       activeItem: active,
       setupPhases: [],
       waitingBackgroundTaskDescription: nil,

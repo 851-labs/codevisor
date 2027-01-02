@@ -23,9 +23,17 @@ private struct TranscriptEventDividerLabel: View {
   let isActive: Bool
 
   var body: some View {
-    TranscriptEventTitle(
-      summary: summary, iconSize: 14, iconSpacing: 6, nameStyle: .primary, titleStyle: .secondary
-    )
+    HStack(spacing: 6) {
+      TranscriptEventTitle(
+        summary: summary, iconSize: 14, iconSpacing: 6, nameStyle: .primary, titleStyle: .secondary
+      )
+      if let waiting = summary.waiting {
+        Text(waiting)
+          .lineLimit(1)
+          .layoutPriority(1)
+          .foregroundStyle(.tertiary)
+      }
+    }
     .font(.caption)
     .foregroundStyle(.secondary)
     .padding(.horizontal, 8)

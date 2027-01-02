@@ -10,6 +10,15 @@ enum TranscriptEventRowProjection {
     return true
   }
 
+  static func applyDelivery(_ delivery: TranscriptDelivery, to rows: inout [TranscriptPresentationRow]) -> Bool {
+    guard let last = rows.last, case let .eventMarker(marker, inBotConversation) = last.content else { return false }
+
+    if delivery == .awaitingStep {
+      rows[rows.count - 1] = row(for: marker.awaitingStep(), inBotConversation: inBotConversation)
+    }
+    return true
+  }
+
   static func botFeedRow(for item: ConversationItem, spacingAfter: CGFloat) -> TranscriptPresentationRow? {
     guard let marker = marker(of: item)?.shownInBotConversation else { return nil }
 

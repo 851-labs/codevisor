@@ -34,6 +34,7 @@ struct PromptQueueRow: View {
         .help("Drag to reorder")
         .accessibilityHidden(true)
       content
+      PromptQueueSenderText(item)
       MessageAttributionText(item.attribution)
         .fixedSize()
       if !attachments.isEmpty {

@@ -112,6 +112,33 @@ extension SessionModelTests {
     model.shutdown()
   }
 
+  @Test("What another agent or Codevisor sent keeps its sender while it waits and until it reaches the transcript")
+  func waitingMessagesKeepTheirSender() async {
+    let (client, model) = await busySteeringModel(clock: SendClock())
+    let fromAgent = UserMessage(text: "Two nits on the PR", sentByAgentId: "agent-1", sentByAgentMachineId: "machine-1")
+    let event = UserMessage(text: #"<codevisor-event type="x">Done</codevisor-event>"#, isEvent: true)
+    var agentItem = steeredItem(fromAgent, client)
+    agentItem.sentByAgentId = "agent-1"
+    agentItem.sentByAgentMachineId = "machine-1"
+    var eventItem = steeredItem(event, client)
+    eventItem.origin = "system"
+
+    model.promptQueue.apply([agentItem, eventItem])
+
+    #expect(model.transcriptPendingMessages == [fromAgent, event])
+    #expect(model.transcriptDeliveries == [fromAgent.id: .awaitingStep, event.id: .awaitingStep])
+
+    model.promptQueue.apply([])
+
+    #expect(model.transcriptPendingMessages == [fromAgent, event])
+    #expect(model.transcriptDeliveries.isEmpty)
+
+    client.emit(steerEcho(1, client.sessionId, event))
+    await settleUntil { model.transcriptPendingMessages == [fromAgent] }
+    #expect(model.transcriptPendingMessages == [fromAgent])
+    model.shutdown()
+  }
+
   private func busySteeringModel(clock: SendClock) async -> (FakeSessionServerClient, SessionModel) {
     let sessionId = UUID()
     let client = FakeSessionServerClient(sessionId: sessionId)
