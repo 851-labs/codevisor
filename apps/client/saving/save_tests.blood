@@ -13,6 +13,13 @@ namespace client.saving
         assert std.sys.Fs.read_text(to)? == "old"
         assert save_as(request, to) is .Saved(path) && path == to
         assert std.sys.Fs.read_text(to)? == "new"
+        // The cache keeps its files for this person only, and a copy of one is a file like any other.
+        let kept = std.path.join(folder.path(), "kept")
+        std.sys.Fs.close_quiet(std.sys.Fs.open_mode_os(std.path.OsPath.from_str(kept), .CreateNew, 0o600)?)
+        let of_cache = client.media.Export { source: kept, content: .Original, to: .Picked(to.clone()) }
+        assert save_as(of_cache, to) is .Saved(_)
+        if std.os.target_os() == 1u8 { assert std.sys.Fs.stat(to)?.mode & 0o777 == 0o644 }
+        assert save_as(request, to) is .Saved(_)
         assert save_as(request, "${folder.path()}/./first") is .Failed(_)
         assert std.sys.Fs.read_text(from)? == "new"
         request.content = .Marked([])

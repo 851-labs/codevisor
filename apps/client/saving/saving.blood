@@ -26,8 +26,6 @@ pub shareable extern service Image {
     fn open_video(path: [u8], side: u64) -> u64 = "cv_markup_open_video"
     fn width(handle: u64) -> u64 = "cv_markup_width"
     fn height(handle: u64) -> u64 = "cv_markup_height"
-    /// Its color as 0xAARRGGBB, without the transparency in the colors.
-    fn pixel(handle: u64, x: u64, y: u64) -> u32 = "cv_markup_pixel"
     fn draw(handle: u64, rgb: u32, width: f32, points: [f32]) = "cv_markup_draw"
     fn save(handle: u64, path: [u8]) -> u64 = "cv_markup_save"
     fn close(handle: u64) = "cv_markup_close"
@@ -48,7 +46,8 @@ fn write(r: client.media.Export, target: str) -> client.media.ResultOfSave needs
     if target.is_empty() || r.source == target { return .Failed("Choose a different file for the copy") }
     match r.content {
         .Original => {
-            let options = std.sys.CopyOptions { overwrite: .FailIfExists }
+            // What lies in our cache is for this person only, but the copy is a file of theirs like any other.
+            let options = std.sys.CopyOptions { overwrite: .FailIfExists, mode: .Default }
             let _ = std.sys.Fs.copy_file_with(r.source, target, options) catch {
                 _ => return .Failed("Couldn’t save a copy. Choose a new file name.")
             }
@@ -58,7 +57,7 @@ fn write(r: client.media.Export, target: str) -> client.media.ResultOfSave needs
             if handle == 0 { return .Failed("Couldn’t open this picture for markup") }
             defer Image.close(handle)
             for l in lines { Image.draw(handle, l.rgb, l.width, l.points.view_of()) }
-            let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(target), .CreateNew, 0o600) catch {
+            let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(target), .CreateNew, 0o644) catch {
                 _ => return .Failed("Choose a new file name for this copy")
             }
             std.sys.Fs.close_quiet(move file)
