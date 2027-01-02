@@ -18,7 +18,9 @@ fn run_cloud(
     std.os.Libc, https.Native, screen_media.channel.Native, connection.Path
 } {
     match mode {
-        .Installed => provide { cloud.vault.Keychain } { cloud.live.run(end, mode, folder) }
+        .Installed => if std.os.target() == .Linux {
+            provide { cloud.vault.Files(folder) } { cloud.live.run(end, mode, folder) }
+        } else { provide { cloud.vault.Keychain } { cloud.live.run(end, mode, folder) } }
         .Scratch { .. } | .Local => provide { cloud.vault.Temporary } { cloud.live.run(end, mode, folder) }
     }
 }
@@ -32,8 +34,8 @@ test "a development launch needs its own instance and loopback port and cannot s
     assert cloud_mode([], true) is .Installed
 }
 
-fn open_callbacks(line: worker.ClientEnd<cloud.live.Job, cloud.live.Event>) needs { mac_host.Native } {
-    while move mac_host.opened_url() is .Some(url) {
+fn open_callbacks(line: worker.ClientEnd<cloud.live.Job, cloud.live.Event>) needs { ui.AppHost } {
+    while move ui.opened_link() is .Some(url) {
         if url.contains("://cloud-auth?") { line.send_latest(.Callback(move url), { _ => false }) }
     }
 }

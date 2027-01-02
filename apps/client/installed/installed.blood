@@ -196,11 +196,11 @@ priv const LOCK: str = "app-instance-21420c993e2ae1a3.lock"
 priv const LONGEST_HAND_OVER_MS: u64 = 5000
 
 /// Whether this is the only Codevisor that runs. The Swift app takes the same lock, and keeps it until the version that
-/// it updates to is in its place.
-pub fn App.claim(a: App) -> bool needs { Computer, std.sys.Fs, ui.AppHost } {
+/// it updates to is in its place. The one that runs already gets `link`.
+pub fn App.claim(a: App, link: str) -> bool needs { Computer, std.sys.Fs, ui.AppHost } {
     let has_folder = (try std.sys.Fs.make_dir_all(a.places.runtime)) is .Ok(_)
     let lock = "${a.places.runtime}/$LOCK"
     if std.os.target_os() == MAC_OS { return has_folder && Computer.claim(lock) }
     // Without a folder nobody knows, and then it runs all the same.
-    ui.claim_app(lock, LONGEST_HAND_OVER_MS) != .Taken
+    ui.claim_app(lock, link, LONGEST_HAND_OVER_MS) != .Taken
 }

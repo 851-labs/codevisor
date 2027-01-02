@@ -1,0 +1,90 @@
+/// For Linux, where no store for passwords is on every desktop, and the one that there is can ask for a password with
+/// each start. The server of this computer keeps its own keys in the same way.
+namespace client.cloud.vault
+
+/// Each item is a file that only this person can read, in a folder that nobody else can open.
+pub layer Files(folder: str): Items needs { std.sys.Fs } {
+    fn read(scope: str, name: str) -> Option<str> fails { Problem } {
+        let bytes = std.sys.Fs.read(file_of(folder, scope, name)) catch {
+            std.sys.IoError { kind, .. } => {
+                if kind == .NotFound { return .None }
+                fail Problem.Unavailable
+            }
+        }
+        .Some(std.bytes.to_str(bytes) ?? fail Problem.Invalid)
+    }
+    fn write(scope: str, name: str, value: Option<str>) fails { Problem } {
+        let path = file_of(folder, scope, name)
+        let text = value ?? {
+            // Nothing is lost when it was gone before.
+            std.sys.Fs.remove(path) catch {
+                std.sys.IoError { kind, .. } => if kind != .NotFound { fail Problem.Unavailable }
+            }
+            return
+        }
+        // Nothing is lost when these two fail: mostly the folders are there already, and without them the file fails.
+        let _ = try std.sys.Fs.make_dir_all(folder)
+        let _ = try std.sys.Fs.create_dir_mode("$folder/account", 0o700)
+        replace(path, std.bytes.of_str(text)) catch { _ => fail Problem.Unavailable }
+    }
+}
+
+priv fn file_of(folder: str, scope: str, name: str) -> str {
+    let item = if name.is_empty() { "roster" } else { name.clone() }
+    let out = "$folder/account/"
+    std.url.encode_component(mut out, "$scope.$item")
+    out
+}
+/// All of it or nothing, also when the power goes: a half key would lock the account.
+priv fn replace(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let next = "$path.new"
+    // Nothing is lost: there is only one when a crash left it behind, and if it stays, opening it fails.
+    let _ = try std.sys.Fs.remove(next)
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(next), .CreateNew, 0o600)?
+    let written = try {
+        std.sys.Fs.write_all(file, bytes)?
+        std.sys.Fs.sync(file, .Stable)?
+    }
+    std.sys.Fs.close_quiet(move file)
+    if written is .Err(problem) {
+        // Nothing is lost: what went wrong before is told, and the next write takes it away.
+        let _ = try std.sys.Fs.remove(next)
+        fail problem
+    }
+    std.sys.Fs.rename(next, path)?
+}
+
+test "a sign-in stays for the next start, and only signing out takes it away" {
+    provide { std.sys.MemFs } {
+        provide { Files("/me/client") } {
+            let s = Scope.Installed
+            assert (try s.read(.Session)) is .Ok(.None)
+            assert (try s.sign_out()) is .Ok(_)
+            assert (try s.write(.Session, .Some("first"))) is .Ok(_)
+            assert (try s.write(.Session, .Some("second"))) is .Ok(_)
+            assert (try s.write(.Roster, .Some("machines"))) is .Ok(_)
+            assert (try s.write(.Pins, .Some(r#"{"remote":"first"}"#))) is .Ok(_)
+        }
+        provide { Files("/me/client") } {
+            let s = Scope.Installed
+            assert (try s.read(.Session)) is .Ok(.Some("second"))
+            assert (try s.read(.Roster)) is .Ok(.Some("machines"))
+            assert (try Scope.Development("one").read(.Session)) is .Ok(.None)
+            assert (try s.sign_out()) is .Ok(_)
+            assert (try s.read(.Session)) is .Ok(.None)
+            assert (try s.pins()) is .Ok(pins) && pins.lookup("remote") == .Some("first")
+        }
+        // No name leads out of the folder, and nothing unfinished stays.
+        provide { Files("/me/client") } { assert (try Items.write("a/../b", "../../c", .Some("x"))) is .Ok(_) }
+        let all: Vec<str> = [f.name.clone() for f in std.sys.Fs.list("/me/client/account")?]
+        assert all.len() == 2 && !all.any({ name => name.contains("/") || name.ends_with(".new") })
+        assert (try std.sys.Fs.list("/me")) is .Ok(found) && found.len() == 1
+    }
+}
+test "a sign-in that can't be read isn't taken for none" {
+    provide { std.sys.MemFs } {
+        let path = file_of("/me", "com.851labs.Codevisor.cloud-session", "session-token")
+        assert (try std.sys.Fs.make_dir_all(path)) is .Ok(_)
+        provide { Files("/me") } { assert (try Scope.Installed.read(.Session)) is .Err(.Unavailable) }
+    }
+}

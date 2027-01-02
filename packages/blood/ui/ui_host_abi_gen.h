@@ -316,7 +316,8 @@ extern uint64_t blood_ui_place_surfaces(uint64_t host, const uint32_t *slots_ptr
 extern uint64_t blood_ui_app_open(uint64_t how);
 extern uint64_t blood_ui_app_show_in_dock(uint64_t app, uint64_t on);
 extern uint64_t blood_ui_app_set_item(uint64_t app, uint64_t token, const uint8_t *wire_ptr, uint64_t wire_len);
-extern uint64_t blood_ui_app_claim(const uint8_t *path_ptr, uint64_t path_len, uint64_t wait_ms);
+extern uint64_t blood_ui_app_claim(const uint8_t *path_ptr, uint64_t path_len, const uint8_t *link_ptr, uint64_t link_len, uint64_t wait_ms);
+extern uint64_t blood_ui_app_take_link(uint8_t *out_ptr, uint64_t out_len);
 
 #ifdef __cplusplus
 }

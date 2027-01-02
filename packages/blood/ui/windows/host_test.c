@@ -540,7 +540,7 @@ static HANDLE start_copy(const char *lock, const WCHAR *link) {
     CloseHandle(copy.hThread);
     return copy.hProcess;
 }
-static uint64_t claim(const char *lock, uint64_t wait_ms) { return blood_ui_app_claim((const uint8_t *)lock, strlen(lock), wait_ms); }
+static uint64_t claim(const char *lock, uint64_t wait_ms) { return blood_ui_app_claim((const uint8_t *)lock, strlen(lock), NULL, 0, wait_ms); }
 static uint64_t claim_of(HANDLE copy, uint64_t app) {
     DWORD told = STILL_ACTIVE;
     const ULONGLONG until = GetTickCount64() + 10000;

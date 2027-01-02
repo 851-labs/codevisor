@@ -197,7 +197,10 @@ static bool is_own_file(int file) {
     return fstat(file, &is) == 0 && S_ISREG(is.st_mode) && is.st_uid == geteuid() && fchmod(file, S_IRUSR | S_IWUSR) == 0;
 }
 
-uint64_t blood_ui_app_claim(const uint8_t *path, uint64_t len, uint64_t wait_ms) {
+// macOS gives a link to the copy that runs, and starts no other one for it.
+uint64_t blood_ui_app_claim(const uint8_t *path, uint64_t len, const uint8_t *link, uint64_t link_len, uint64_t wait_ms) {
+    (void)link;
+    (void)link_len;
     char file[PATH_MAX];
     if (!path || len == 0uLL || len >= sizeof file || memchr(path, 0, (size_t)len)) return 0uLL;
     memcpy(file, path, (size_t)len);

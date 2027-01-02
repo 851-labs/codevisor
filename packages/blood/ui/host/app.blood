@@ -41,7 +41,11 @@ pub extern service AppHost {
     fn set_item(app: u64, token: u64, wire: [u8]) -> u64 = "blood_ui_app_set_item"
     /// Makes this the only copy of the app that runs. The file at `path` belongs to it until it ends, however it ends.
     /// If another copy has it, that one gets `EV_REOPEN` and comes to the front, and has `wait_ms` to let go of it.
-    fn claim(path: [u8], wait_ms: u64) -> u64 = "blood_ui_app_claim"
+    /// `link` is what the system started this copy with, or empty. The copy that stays has it then.
+    fn claim(path: [u8], link: [u8], wait_ms: u64) -> u64 = "blood_ui_app_claim"
+    /// Moves the next link that the system opened with this app into `out` and gives its size, or 0 without one. One
+    /// that is larger than `out` stays, so this says too how much room it needs.
+    fn take_link(mut out: [u8]) -> u64 = "blood_ui_app_take_link"
 }
 
 /// The only copy of this app, or what to do about the other one.
@@ -56,9 +60,20 @@ pub enum Claim {
 }
 
 /// Asks for it before anything else, since two copies would write over each other's files. A copy that is about to end
-/// has `wait_ms` for that.
-pub fn claim_app(path: str, wait_ms: u64) -> Claim needs { AppHost } {
-    match AppHost.claim(path, wait_ms) { CLAIM_ALONE => .Alone, CLAIM_TAKEN => .Taken, _ => .Unknown }
+/// has `wait_ms` for that. It also gets `link`, with which the system started this one, or "".
+pub fn claim_app(path: str, link: str, wait_ms: u64) -> Claim needs { AppHost } {
+    match AppHost.claim(path, link, wait_ms) { CLAIM_ALONE => .Alone, CLAIM_TAKEN => .Taken, _ => .Unknown }
+}
+
+/// The next link that the system opened with this app, such as the answer of a sign-in in the browser. The app wakes up
+/// for it, and everything that isn't a link of its own is up to it.
+pub fn opened_link() -> Option<str> needs { AppHost } {
+    let none: [u8; 0] = []
+    let size = AppHost.take_link(mut none)
+    if size == 0 { return .None }
+    let bytes = Vec.filled(size, 0u8)
+    if AppHost.take_link(mut bytes) != size { return .None }
+    (try std.bytes.to_str(bytes)).ok()
 }
 
 /// The app in the menu bar, at the right: an icon with a menu.

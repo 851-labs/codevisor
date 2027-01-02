@@ -16,6 +16,8 @@ Usage: client
 --menu-bar starts in menu bar mode, so without a window.
 --light, --dark, --hud, --size, --shot, --script and --pictures are explained in packages/blood/docs/TOOLS.md.
 """
+/// What the system opens with the installed app, such as the answer of a sign-in in the browser.
+priv const LINKS: str = "codevisor://"
 priv const EXAMPLE: str = "add-skin-tones-to-the-picker"
 
 pub fn main() -> u8 {
@@ -33,9 +35,10 @@ pub fn main() -> u8 {
         let args = std.os.args()
         if dev_tools.start.print_help(args, USAGE) { return 0 }
         // Before anything of the person is opened: after an update that has to wait for a copy of it.
-        let app = if args.is_empty() { installed.App.find() } else { Option<installed.App>.None }
+        let link = if args.len() == 1 && args[0].starts_with(LINKS) { args[0].clone() } else { "" }
+        let app = if args.is_empty() || !link.is_empty() { installed.App.find() } else { Option<installed.App>.None }
         if app is .Some(one) {
-            if !one.claim() { return 0 }
+            if !one.claim(link) { return 0 }
             if one.between() is .Some(way) {
                 provide { std.tasks.PoolTasks } { bring_up_to_date(way) }
                 return 0

@@ -1,7 +1,7 @@
 /// Adapter: the cloud credentials and cached machines that both desktop clients use.
 Package {
     name: "client.cloud.vault"
-    caps: [.Random]
+    caps: [.Fs, .Random]
     ffi: Ffi {
         symbols: ["cv_cloud_item_*"]
         macos: Link {

@@ -11,7 +11,7 @@ NSMenu *ui_shell_test_item(void);
 static uint64_t g_app;
 
 static uint64_t claim(const char *file, uint64_t wait_ms) {
-    return blood_ui_app_claim((const uint8_t *)file, strlen(file), wait_ms);
+    return blood_ui_app_claim((const uint8_t *)file, strlen(file), NULL, 0, wait_ms);
 }
 
 // Waits for an event of `kind` in the app's own inbox. By the clock, because this Mac may be busy.

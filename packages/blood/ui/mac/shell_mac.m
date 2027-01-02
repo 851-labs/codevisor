@@ -2116,7 +2116,7 @@ static void sync_displays(void);
 
 static NSMutableArray<NSData *> *pending_open_urls;
 
-uint64_t ui_take_open_url(uint8_t *out, uint64_t capacity) {
+uint64_t blood_ui_app_take_link(uint8_t *out, uint64_t capacity) {
     NSData *data = pending_open_urls.firstObject;
     if (!data) return 0;
     if (data.length <= capacity) {
