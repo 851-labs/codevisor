@@ -2,6 +2,7 @@ namespace client.errors.live
 
 /// The values in a pending file are untrusted. Only numbers and closed vocabularies survive decoding.
 @derive(std.Json) struct Record {
+    /// The version of the system. Zero if it couldn't be read.
     kernel: u64 = 0
     adapter: u8 = 0
     server: u64 = 0
@@ -14,11 +15,12 @@ namespace client.errors.live
 @derive(std.Json) pub struct Build {
     pub version: str
     pub number: u64
-    pub channel: str
-    pub system: str
-    pub revision: str
-    pub graphics: str
 }
+priv const GRAPHICS: [str; 6] = ["Unknown", "AMD", "Intel", "NVIDIA", "Software", "Apple"]
+priv fn system_name() -> str {
+    match std.os.target() { .MacOs => "macOS", .Windows => "Windows", _ => "Linux" }
+}
+priv fn processor_name() -> str { if std.os.host_cpu() == .X86_64 { "x86_64" } else { "arm64" } }
 priv fn version_number(text: str) -> bool {
     let parts = std.text.split(text, ".")
     if parts.is_empty() || parts.len() > 3 { return false }
@@ -75,17 +77,12 @@ priv fn fault_name(code: u8) -> Option<str> {
 }
 
 /// Symbols come from the matching executable. Never take a function name from a log or the pending file.
-fn envelope(r: Record, b: Build, symbol: u32 -> Option<str>) -> Option<str> needs { std.sys.Random } {
-    if r.build != b.number || r.build == 0 || !version_number(b.version) || !version_number(b.revision) { return .None }
-    if b.channel != "alpha" && b.channel != "stable" { return .None }
-    if b.system != "Linux" && b.system != "Windows" && b.system != "macOS" { return .None }
-    if !["AMD", "Intel", "NVIDIA", "Apple", "Software", "Unknown"].any({ name => name == b.graphics }) { return .None }
+fn envelope(r: Record, b: Build, environment: str, symbol: u32 -> Option<str>) -> Option<str> needs { std.sys.Random } {
+    if r.build != b.number || r.build == 0 || !version_number(b.version) { return .None }
     if r.steps.len() > 8 || r.frames.len() > 64 { return .None }
-    if r.server > 1000000000000000000 || r.flags > 63 { return .None }
-    if r.kernel > 1000000000000000000 || r.adapter > 4 { return .None }
-    let vendors: [str; 5] = ["Unknown", "AMD", "Intel", "NVIDIA", "Software"]
-    let revision = if r.kernel == 0 { b.revision.clone() } else { server_name(r.kernel) }
-    let graphics = if r.kernel == 0 { b.graphics.clone() } else { vendors[r.adapter.to_u64()].clone() }
+    if r.server > 1000000000000000000 || r.flags > 127 { return .None }
+    if r.kernel > 1000000000000000000 || r.adapter > 5 { return .None }
+    let channel = if (r.flags & client.errors.ALPHA_UPDATES) != 0 { "alpha" } else { "stable" }
     let names: [str; 6] = ["connectedAgents", "developerMode", "feed", "iosDistribution", "sentryIntegrationPlugin", "voice"]
     let enabled: Vec<str> = []
     for i in 0..6 {
@@ -100,21 +97,27 @@ fn envelope(r: Record, b: Build, symbol: u32 -> Option<str>) -> Option<str> need
     let frames: Vec<str> = []
     for index in r.frames {
         let name = readable(symbol(index) ?? continue) ?? continue
-        frames.push("{\"function\":${std.json.encode(name)},\"in_app\":true}")
+        // Where in the program, for a function that the compiler put into another one.
+        let at = std.bytes.Bytes.new()
+        at.push_hex(index.to_u64(), 1, .Lower)
+        frames.push("{\"function\":${std.json.encode(name)},\"instruction_addr\":\"0x${at.into_str_lossy()}\",\"in_app\":true}")
     }
     frames.reverse()
     if frames.is_empty() { return .None }
     let id = std.Uuid.text(std.Uuid.v4() ?? return .None).replace("-", "")
     let head = "{\"event_id\":\"$id\"}\n{\"type\":\"event\"}\n"
-    let event = "{\"event_id\":\"$id\",\"platform\":\"other\",\"level\":\"error\",\"environment\":\"development\","
+    let event = "{\"event_id\":\"$id\",\"platform\":\"other\",\"level\":\"error\",\"environment\":\"$environment\","
     event.push("\"release\":\"codevisor-client@${b.version}\",\"dist\":\"${b.number}\",")
-    event.push("\"tags\":{\"runtime\":\"client\",\"update_channel\":\"${b.channel}\",")
+    event.push("\"tags\":{\"runtime\":\"client\",\"update_channel\":\"$channel\",")
     event.push("\"server_version\":\"${server_name(r.server)}\",")
     event.push("\"feature_flags\":\"${std.text.join(enabled, ",")}\"")
     for flag in enabled { event.push(",\"flag_$flag\":\"true\"") }
     event.push("},")
-    event.push("\"contexts\":{\"os\":{\"name\":\"${b.system}\",\"version\":\"$revision\"},")
-    event.push("\"gpu\":{\"name\":\"$graphics\"}},\"breadcrumbs\":[${std.text.join(crumbs, ",")}],")
+    event.push("\"contexts\":{\"os\":{\"name\":\"${system_name()}\",\"version\":\"${server_name(r.kernel)}\"},")
+    event.push("\"device\":{\"arch\":\"${processor_name()}\"},")
+    event.push("\"gpu\":{\"name\":\"${GRAPHICS[r.adapter.to_u64()]}\"}},\"breadcrumbs\":[${std.text.join(crumbs, ",")}],")
+    // Sentry would otherwise keep the address that the report came from.
+    event.push("\"sdk\":{\"name\":\"codevisor.client\",\"version\":\"1\",\"settings\":{\"infer_ip\":\"never\"}},")
     event.push("\"exception\":{\"values\":[{\"type\":\"$kind\",\"stacktrace\":{\"frames\":[${std.text.join(frames, ",")}]}}]}}")
     .Some("$head$event")
 }

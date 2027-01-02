@@ -11,7 +11,9 @@ namespace client.errors
     SessionArchived, SessionUnarchived, WorkspaceUpdated, WorkspaceDeleted
     WorkspacePaneUpdated, WorkspacePaneDeleted, HarnessLifecycleUpdated
 }
-@derive(Copy, Eq, Show) pub enum Fault { RestoreFailed, RenderFailed, BloodTrap, NativeCrash, WindowHang }
+@derive(Copy, Eq, Show, std.Json) pub enum Fault { RestoreFailed, RenderFailed, BloodTrap, NativeCrash, WindowHang }
+/// In the same byte as the six optional features, whose bits are below it.
+pub const ALPHA_UPDATES: u8 = 64
 pub service Reports {
     fn note(step: Step)
     fn report(fault: Fault)

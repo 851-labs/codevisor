@@ -17,7 +17,26 @@
 #include <string.h>
 #include <sys/ucontext.h>
 #include <unistd.h>
+#include <sys/sysctl.h>
+
+static uint64_t kernel;
+static unsigned graphics;
+#define CV_SYSTEM_CONTEXT
 #include "../linux/record.h"
+
+static uint64_t system_version(void) {
+    char text[32] = {0};
+    size_t size = sizeof text - 1;
+    unsigned major = 0, minor = 0, patch = 0;
+    if (sysctlbyname("kern.osproductversion", text, &size, NULL, 0)) return 0;
+    if (sscanf(text, "%5u.%5u.%5u", &major, &minor, &patch) < 1) return 0;
+    return (major * 1000000ULL + minor) * 1000000ULL + patch + 1;
+}
+#ifdef __arm64__
+enum { MAC_GRAPHICS = 5 };
+#else
+enum { MAC_GRAPHICS = 0 };
+#endif
 
 static _Atomic int pending = -1;
 static _Atomic uint64_t steps;
@@ -149,6 +168,8 @@ int cv_report_start(const char *path, size_t length, uint64_t number) {
     int fd = open(file, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return 0;
     build = number;
+    kernel = system_version();
+    graphics = MAC_GRAPHICS;
     if (fd > 2) start_observer(fd);
     atomic_store(&pending, fd);
     struct sigaction action = { .sa_sigaction = capture, .sa_flags = SA_SIGINFO | SA_RESETHAND };

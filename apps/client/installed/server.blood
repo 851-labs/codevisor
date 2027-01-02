@@ -48,8 +48,9 @@ pub fn Launch.run(l: Launch) needs { Computer, std.tasks.Tasks, std.sys.Fs, std.
     if end == .Healthy { await_window() ?? return }
     // What comes back in a second must not wait for an answer of the person.
     if end != .Healthy { Computer.quit_without_asking() }
-    l.say(end)
+    // Before the word, so that whoever hears it can catch crashes in its own way.
     if end == .Healthy { Computer.crash_as_usual() }
+    l.say(end)
 }
 
 /// Passes on every step of the server. One that stands still gets no more time from the guard.

@@ -5,9 +5,9 @@ namespace client
 @inline
 fn Workers.run_while(
     k: Workers, folders: Folders, controls_workspace: bool, own: installed.Launch,
-    testing: Option<Trial>, body: () -> ()
+    reported: Option<Reporting>, body: () -> ()
 ) needs {
-    installed.Computer, std.sys.Stdio, errors.live.Symbols
+    installed.Computer, std.sys.Stdio, errors.live.Symbols, https.Client
     mac_host.Native, voice.device.Native, screen_media.channel.Native, screen_media.decode.Native
     computer.permissions.Privacy, login_item.LoginItem, opener.Opener, sounds.Audio, erasure.System
     projects.storage.Disk, sqlite.Native, profile.Defaults, saving.Image
@@ -31,7 +31,7 @@ fn Workers.run_while(
         let browsing = fork { links.live.run(k.browser_end) }
         defer std.tasks.Task.cancel(move browsing)
         let listening = fork { sounds.run(k.audio_end, folders.profile, version) }
-        let replay = fork { if testing is .Some(t) { send_pending(k.reports_end, folders.profile, t) } }
+        let replay = fork { if reported is .Some(t) { send_pending(k.reports_end, folders.profile, t) } }
         defer std.tasks.Task.cancel(move replay)
         let opening = fork { profile.run(k.local_end, folders.profile, installed.Computer.info("CFBundleShortVersionString")) }
         let keeping = fork { storage.run_worker(k.storage_end, folders.profile) }

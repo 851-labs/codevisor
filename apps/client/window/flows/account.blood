@@ -34,5 +34,6 @@ pub fn State.report_flags(s: State) -> u8 {
     for i in 0..6 {
         if s.chosen.preferences.is_on(choices[i]) { mask = mask | (1u8 << i.to_u8()) }
     }
-    mask
+    let gets_alpha = s.chosen.preferences.text(.UpdateChannel) == client.preferences.ALPHA
+    if gets_alpha { mask | client.errors.ALPHA_UPDATES } else { mask }
 }

@@ -1,23 +1,62 @@
 namespace client.errors.live
 
-/// Trials have only a loopback port. A missing choice never opens a socket.
-pub enum Sharing { Off, Trial(u16) }
-fn deliver(path: str, sharing: Sharing, build: Build, symbol: u32 -> Option<str>) needs {
-    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
-} {
-    let .Trial(port) = sharing else { discard(path); return }
+/// Who gets a report. Only `receiver` chooses, and nothing outside of the program can name another address.
+@derive(Copy) pub enum Receiver {
+    /// A listener on this computer, for trials. It needs neither a release nor the switch.
+    Loopback(u16)
+    /// Our project at Sentry, the one of the Swift app and the server.
+    Production
+}
+/// A missing choice never opens a connection.
+pub enum Sharing { Off, To(Receiver) }
+
+/// The switch for every packaged app. It opens by hand, after somebody has looked at the first real report. A version,
+/// a channel or the server in the package must never open it: trials have all of those too.
+priv const IS_PRODUCTION_OPEN: bool = false
+
+priv const SENTRY: str = "https://o4506921350070272.ingest.us.sentry.io/api/4511781287231488/envelope/"
+/// It lets a client send and nothing else. Every copy of the Swift app has the same one.
+priv const SENTRY_KEY: str = "c293cd825b1545aa663f20c21a7b9d66"
+priv const TIMEOUT_MS: u64 = 10000
+
+/// Nobody gets reports of a build that isn't an installed app, or while `is_silenced`.
+pub fn receiver(is_installed: bool, is_silenced: bool) -> Option<Receiver> {
+    if IS_PRODUCTION_OPEN && is_installed && !is_silenced { .Some(.Production) } else { .None }
+}
+pub fn Receiver.environment(r: Receiver) -> str {
+    match r { .Loopback(_) => "development", .Production => "production" }
+}
+priv fn Receiver.request(r: Receiver, move body: str) -> https.Request {
+    let headers: Vec<str> = ["Content-Type: application/x-sentry-envelope"]
+    let url = match r {
+        .Loopback(port) => "http://127.0.0.1:$port/api/1/envelope/"
+        .Production => {
+            headers.push("X-Sentry-Auth: Sentry sentry_version=7, sentry_key=$SENTRY_KEY, sentry_client=codevisor-client/1")
+            SENTRY.clone()
+        }
+    }
+    https.Request { method: "POST", url, headers: move headers, body: move body, timeout_ms: TIMEOUT_MS }
+}
+
+enum Outcome { Taken, Refused, Later }
+fn Receiver.send(r: Receiver, move body: str) -> Outcome needs { https.Client } {
+    let answer = https.Client.send(r.request(move body)) ?? return .Later
+    if answer.status >= 200 && answer.status < 300 { return .Taken }
+    // Too slow, or too many at once. Any other refusal stays one, however often we ask.
+    let is_final = answer.status >= 400 && answer.status < 500 && answer.status != 408 && answer.status != 429
+    if is_final { .Refused } else { .Later }
+}
+
+fn deliver(path: str, sharing: Sharing, build: Build, symbol: u32 -> Option<str>)
+    needs { std.sys.Fs, std.sys.Random, https.Client } {
+    let .To(receiver) = sharing else { discard(path); return }
     // No readable file means there is nothing to send.
     let text = std.sys.Fs.read_text(path) ?? return
     let record = std.json.decode<Record>(text) ?? { discard(path); return }
-    let body = envelope(record, build, symbol) ?? { discard(path); return }
-    let c = http_client.Connection.open("http://127.0.0.1:$port", 3000) ?? return
-    defer c.close()
+    let body = envelope(record, build, receiver.environment(), symbol) ?? { discard(path); return }
     // Revocation removes the record. A missing or unreadable record must never leave the device.
     if (std.sys.Fs.read_text(path) ?? return) != text { return }
-    let response = c.ask(http_client.Question {
-        method: "POST", path: "/api/1/envelope/", body
-    }, 3000) ?? return
-    if response.status >= 200 && response.status < 300 { discard(path) }
+    if !(receiver.send(move body) is .Later) { discard(path) }
 }
 // A file that is already absent needs no cleanup.
 fn discard(path: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove(path) }

@@ -5,16 +5,17 @@
 /// of a developer. Its first line ties it to that one program.
 Package {
     name: "client.errors.live"
-    caps: [.Fs, .Net, .Random, .Scheduler]
+    caps: [.Fs, .Random]
+    test_caps: [.Net, .Scheduler]
     deps: [
         Dep { name: "client.errors" }
-        Dep { name: "http_client", caps: [.Net, .Random, .Scheduler] }
+        Dep { name: "https", allow_ffi: true }
     ]
     ffi: Ffi {
-        symbols: ["cv_report_*"]
-        linux: Link { c_sources: ["linux/capture.c", "linux/symbols.c"], c_flags: ["-std=c23"], libs: ["dl", "rt"] }
-        macos: Link { c_sources: ["mac/capture.c"], c_flags: ["-std=c23"], frameworks: ["CoreFoundation"] }
-        windows: Link { c_sources: ["windows/capture.c"], c_flags: ["-std=c23"], libs: ["dbghelp"] }
+        symbols: ["cv_report_*", "cv_trial_break"]
+        linux: Link { c_sources: ["linux/capture.c", "linux/symbols.c", "linux/trial.c"], c_flags: ["-std=c23"], libs: ["dl", "rt"] }
+        macos: Link { c_sources: ["mac/capture.c", "linux/trial.c"], c_flags: ["-std=c23"], frameworks: ["CoreFoundation"] }
+        windows: Link { c_sources: ["windows/capture.c", "windows/trial.c"], c_flags: ["-std=c23"], libs: ["dbghelp"] }
     }
     test_deps: [Dep { name: "http_client.testing", caps: [.Net, .Scheduler] }]
 }
