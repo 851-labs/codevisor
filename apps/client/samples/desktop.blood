@@ -93,7 +93,8 @@ priv fn test_card() -> rfb.Bitmap {
 }
 
 priv struct Sample { id: u64, events: Vec<client.desktops.Event>, updates: Vec<client.mac_viewer.Update> = [] }
-priv fn Sample.opened(id: u64) -> Sample {
+priv fn Sample.opened(id: u64, host: Host) -> Sample {
+    if host.failure() is .Some(why) { return Sample { id, events: [.Connection(.Failed(why.clone()))] } }
     Sample {
         id, events: [
             .Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 })
@@ -113,12 +114,12 @@ priv fn respond(mut q: Vec<client.desktops.Event>, request: client.desktops.Requ
     }
 }
 
-pub layer Desktops: client.desktops.Desktops {
+pub layer Desktops: client.desktops.Desktops needs { SampleHosts } {
     let open_ones: std.sync.Mutex<Vec<Sample>> = std.sync.Mutex.new([])
     fn open(id: u64, machine: client.workspaces.MachineId) {
         open_ones.with { mut all =>
             all.retain { one => one.id != id }
-            all.push(Sample.opened(id))
+            all.push(Sample.opened(id, SampleHosts.host()))
         }
     }
     fn send(id: u64, move request: client.desktops.Request) {
@@ -144,10 +145,17 @@ priv fn displays(display: str) -> client.mac_viewer.Update {
     }
 }
 
-pub layer MacViewer: client.mac_viewer.MacViewer {
+pub layer MacViewer: client.mac_viewer.MacViewer needs { SampleHosts } {
     let open_ones: std.sync.Mutex<Vec<Sample>> = std.sync.Mutex.new([])
     fn open(id: u64, machine: client.workspaces.MachineId, display: str) {
-        let new = Sample.opened(id)
+        let new = Sample.opened(id, SampleHosts.host())
+        if SampleHosts.host().failure() is .Some(_) {
+            open_ones.with { mut all =>
+                all.retain { one => one.id != id }
+                all.push(new.clone())
+            }
+            return
+        }
         new.updates.push(displays(display))
         new.updates.push(.Diagnostics(client.mac_viewer.Diagnostics {
             decoder: "HEVC · Hardware", streams: 1, connect_ms: .Some(284), rtt_us: .Some(14000)
@@ -183,7 +191,10 @@ pub layer MacViewer: client.mac_viewer.MacViewer {
                         one.events.push(.Copied(client.desktops.Copy { text: "Sample clipboard text" }, .Asked))
                     }
                     .Control | .Release => respond(mut one.events, request)
-                    .Open(_) | .Close | .Resize(_, _) | .OriginalSize | .Pointer(_, _, _) | .Key(_, _) | .System(_)
+                    .Resize(_, _) | .OriginalSize => if SampleHosts.host() == .FixedSize {
+                        one.events.push(.Sizing(.Refused(.Some("This Mac can't create a virtual display."))))
+                    }
+                    .Open(_) | .Close | .Pointer(_, _, _) | .Key(_, _) | .System(_)
                         | .SendClipboard | .ReceiveCopies(_) | .Mac(_, _) => {}
                 }
             }

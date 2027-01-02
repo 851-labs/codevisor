@@ -70,10 +70,7 @@ pub fn main() -> u8 {
         let r = dev_tools.start.runner<window.WindowId, window.Msg>(a.window.tools)
         match a.source.clone() {
             .Samples => provide { samples.Everything } {
-                if args.any({ arg => arg == "--all-online" }) { samples.SampleAccount.signed_in() }
-                if args.any({ arg => arg == "--no-posts" }) { samples.SamplePosts.clear() }
-                if args.any({ arg => arg == "--world" }) { samples.SampleFiling.without_pulls() }
-                if args.any({ arg => arg == "review-the-palette" }) { samples.SampleDevice.use_mac_without_access() }
+                set_up_samples(args)
                 while r.next(mut a, windows, draw_window, on, {
                     (mut a, id, mut sh, mut w, move t) -> (bool, u64) => a.run_turn(id, mut sh, mut w, t)
                 }, { (mut a, app, mut w) -> u64 => a.run_without_window(app, mut w) }) {

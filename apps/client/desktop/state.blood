@@ -92,7 +92,8 @@ pub fn State.take_requests(mut s: State) -> Vec<client.desktops.Request> { std.m
 
 pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     match move m {
-        .Mac(m) => if s.transport is .Native(_) {
+        .Mac(said) => if s.transport is .Native(_) {
+            let m = s.named(move said)
             if m is .Update(.Displays { current, .. }) && s.controls.changing_to(current) {
                 s.edits.push(.Display(current.clone()))
             }
@@ -140,7 +141,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Sizing(sizing) => {
             s.sizing = move sizing
             if s.sizing is .Refused(why) && s.resolution.follows() && s.connection.accepts_input() {
-                let text = why.clone() ?? SIZE_REFUSED
+                let text = s.in_its_name(why.clone() ?? SIZE_REFUSED)
                 s.toasts.show(kit.Toast { text }, mut c) { m => .Toast(m) }
             }
         }
@@ -185,7 +186,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Clipboard(text) => if s.transport is .Vnc && s.connection is .Live { .. } | .Connecting { .. } {
             s.clipboard = .Some(move text)
         }
-        .Notice(text) => s.toasts.show(kit.Toast { text: move text }, mut c) { m => .Toast(m) }
+        .Notice(text) => s.toasts.show(kit.Toast { text: s.in_its_name(text) }, mut c) { m => .Toast(m) }
         .Toast(m) => { let _ = s.toasts.on(m, mut c) { m => .Toast(m) } }
         .Around(around) => s.around = move around
         .StillConnecting(opened) => if s.connection is .Connecting { .. } && s.opened == opened { s.pace = .Slow }

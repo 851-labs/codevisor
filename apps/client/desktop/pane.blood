@@ -183,7 +183,7 @@ pub fn State.preview_status(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg
         match s.connection {
             .Failed(reason) => {
                 v.text_box("reason", s.explain(reason), .Fill, .Hug, quiet)
-                kit.button(mut v, "retry", retry_title(reason), small, p, .Connect)
+                if retry_title(reason) is .Some(title) { kit.button(mut v, "retry", title, small, p, .Connect) }
             }
             .Off => kit.button(mut v, "open", "Connect", small, p, .Connect)
             .Connecting { .. } | .Live { .. } | .Reconnecting { .. } => {

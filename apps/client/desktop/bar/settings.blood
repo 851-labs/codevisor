@@ -102,7 +102,7 @@ priv fn switch_row(
     }
 }
 priv fn State.size_words(s: State) -> str {
-    if s.sizing is .Refused(_) { return SIZE_REFUSED }
+    if s.sizing is .Refused(why) { return s.in_its_name(why.clone() ?? SIZE_REFUSED) }
     let words = "Resizes this machine’s screen to fit your window as you resize it."
     if s.transport is .Vnc { return words }
     "$words While you’re connected, its own display mirrors the new size."

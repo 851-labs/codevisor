@@ -203,7 +203,7 @@ priv fn passes(why: client.desktops.Failure) -> bool {
     match why {
         .CantReach | .NetworkBlocked | .NoVideo | .KeptDropping | .PermissionMissing | .Unclassified(_) => true
         .TakenOver(_) | .InUse(_) | .StoppedOnHost | .DisplayAsleep | .SessionSwitched | .NoDisplay | .NothingToView(_)
-        | .UnsupportedOnThisDevice | .UpdateNeeded => false
+        | .UnsupportedOnThisDevice | .UpdateNeeded | .ViewerOutdated => false
     }
 }
 /// Nothing shows it any more, and its connection has ended.

@@ -3,7 +3,9 @@ namespace client.desktops
 @derive(Copy, Eq, Show) pub enum Stage { ReachingHost, StartingHost, ConnectingMedia, Handshake, WaitingForVideo }
 @derive(Eq, Show) pub enum Failure {
     CantReach, TakenOver(Option<str>), InUse(Option<str>), StoppedOnHost, DisplayAsleep, SessionSwitched,
-    NoDisplay, NothingToView(Option<str>), UnsupportedOnThisDevice, PermissionMissing, UpdateNeeded,
+    NoDisplay, NothingToView(Option<str>), UnsupportedOnThisDevice, PermissionMissing
+    /// Codevisor is too old over there, or on the computer that looks.
+    UpdateNeeded, ViewerOutdated
     NetworkBlocked, NoVideo, KeptDropping, Unclassified(Option<str>)
 }
 @derive(Copy, Eq, Show) pub enum Control { ViewOnly, Requesting, Granted }

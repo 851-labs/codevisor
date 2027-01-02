@@ -1,7 +1,7 @@
 namespace client.samples
 
 test "a Mac says that the clipboard has gone over only when somebody asked for it" {
-    provide { MacViewer } {
+    provide { Hosts, MacViewer } {
         client.mac_viewer.MacViewer.open(1, client.workspaces.MachineId { text: "studio" }, "")
         let _ = client.mac_viewer.MacViewer.take_events(1)
         let copy = client.desktops.Copy { text: "λ" }
@@ -13,7 +13,7 @@ test "a Mac says that the clipboard has gone over only when somebody asked for i
 }
 
 test "what happens in one connection stays there" {
-    provide { Desktops } {
+    provide { Hosts, Desktops } {
         for id in [1u64, 2u64] { client.desktops.Desktops.open(id, client.workspaces.MachineId { text: "$id" }) }
         client.desktops.Desktops.send(2, .Control)
         let second = client.desktops.Desktops.take_events(2)
@@ -22,5 +22,17 @@ test "what happens in one connection stays there" {
         client.desktops.Desktops.end(1)
         client.desktops.Desktops.send(1, .Control)
         assert client.desktops.Desktops.take_events(1).is_empty()
+    }
+}
+
+test "each made-up host is found by its name, and one with a trouble never shows a picture" {
+    for name in host_names().replace(" or ", ", ").split(", ") {
+        let host = Host.named(name) ?? return assert false
+        provide { Hosts, Desktops, MacViewer } {
+            SampleHosts.behave(host)
+            client.mac_viewer.MacViewer.open(1, client.workspaces.MachineId { text: "studio" }, "")
+            let events = client.mac_viewer.MacViewer.take_events(1)
+            assert (events[0] is .Connection(.Failed(_))) == host.failure().is_some()
+        }
     }
 }

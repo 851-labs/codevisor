@@ -39,11 +39,11 @@ A Desktop tab connects by itself, view only, as soon as a person sees it, also a
 - [ ] (S) From Mac and Windows, check that only new public text reaches a focused Linux desktop and that sharing stops when I release control. waits for client-mac and client-windows
 - [x] Send and get text by hand between separate machines. Tried between Linux and a Mac in both directions, also with 900 KB.
 - [ ] (S) Look at the words for a clipboard that is denied or unavailable. Seen with a real Mac: canceled, timed out while the other Mac stood still, and more than 32 MB. Who asked for one always hears how it ended, also when the connection drops meanwhile. Copies of a shared clipboard say nothing, as nobody waits for them. A Mac that only takes 64 KiB of text can’t be met: every released one with the video connection that this viewer needs takes the large clipboard too.
-- [ ] (S) Look at the words for a Mac that refuses a size, in its settings and as a notice. waits for client-mac
+- [x] (S) Look at the words for a Mac that refuses a size, in its settings and as a notice. A normal Mac never refuses one, only a macOS that can’t make a virtual display. `--host fixed-size` shows the words in the samples.
 - [ ] (S) Check changed screenshot shortcuts on a Mac, and the ones of Windows. waits for client-windows
 - [x] (M) Set up Xfce and TigerVNC on a clean Linux machine, retry a failed step, start the desktop and open it. Tried on a fresh Ubuntu 24.04 whose package manager failed at first: after Try Again it took 25 seconds to install and the desktop opened.
 - [x] See why a connection is slow or failed, each with the right button: still connecting, unreachable, in use elsewhere, taken over, stopped on the other Mac, no permission to record the screen, a sleeping display and no picture. All of them seen with a real Mac.
-- [ ] (S) Look at the words for a changed session, a host that needs an update and a blocked network with a real Mac.
+- [ ] (S) Look at the words for a changed session and a blocked network with a real Mac. For a host that needs an update the made-up one (`--host outdated`) is enough, and looks right.
 - [x] (M) Reconnect to a Mac after a network loss without typing into a stale picture. Stay disconnected after the host stops sharing or withdraws access. Tried on a line that stood still for up to 20 seconds again and again: what was typed meanwhile never arrived late.
 - [x] (M) See who is viewing this Mac, which display they see and whether they control it. Stop sharing from the menu bar even if the viewer stops responding.
 - [x] (M) Share this Mac only with the approved session. Refuse an invalid request before capture and let only one viewer control it.
