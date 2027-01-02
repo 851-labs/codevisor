@@ -28,6 +28,7 @@
     "!apps/realtime/**",
     "!apps/turbo-cache/**",
     "!apps/www/**",
+    "!design/**",
     "!packages/cloud-db/**",
     "!packages/cloud-realtime/**",
     "!packages/vitest-config/**",
