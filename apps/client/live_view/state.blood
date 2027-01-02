@@ -209,6 +209,7 @@ fn failed(why: client.desktops.Failure) -> News {
         .PermissionMissing => .Failed("Allow Screen Recording on the host.")
         .InUse(_) => .Failed("Too many viewers are watching this agent.")
         .UpdateNeeded | .NoDisplay => .Failed("Update Codevisor on the host.")
+        .ViewerOutdated => .Failed("Update Codevisor on this computer.")
         .UnsupportedOnThisDevice => .Failed("Live view isn’t available on this device.")
         .NoVideo => .Failed("No picture arrived from the host.")
         .DisplayAsleep => .Failed("The display is asleep.")

@@ -18,6 +18,10 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env, std.sys.Cl
     if world.is_none() && !world_name.is_empty() {
         fail ArgumentError { reason: "--world is ordinary, panes, answer, offline or family, not $world_name" }
     }
+    let host = value_after(args, "--host")
+    if !host.is_empty() && samples.Host.named(host).is_none() {
+        fail ArgumentError { reason: "--host is ${samples.host_names()}, not $host" }
+    }
     let known = match source {
         .Samples => if args.any({ x => x == "--many" }) { samples.long_snapshot(MANY) }
             else if world is .Some(one) { one.snapshot() } else { samples.snapshot() }
@@ -49,7 +53,7 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env, std.sys.Cl
             "--simulator" => .Flag
             "--menu-bar" => .Flag
             "--samples" | "--many" | "--all-online" | "--no-posts" | "--feed" => .Flag
-            "--world" => .Value
+            "--world" | "--host" => .Value
             "--client-data" | "--server-data" | "--also-server" | "--cache" => .Value
             "--dev-cloud-port" | "--instance-id" => .Value
             "--open" => { open = .Some(value.clone()); .Value }

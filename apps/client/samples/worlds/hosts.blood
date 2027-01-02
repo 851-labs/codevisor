@@ -1,0 +1,43 @@
+/// What the made-up desktops do that go wrong, so that each message can be seen without a machine that has the trouble.
+namespace client.samples
+
+@derive(Copy, Eq) pub enum Host {
+    Willing
+    /// It shows its desktop, but keeps the size of it.
+    FixedSize
+    Asleep, Switched, Outdated, ViewerOutdated, Blocked, Forbidden, Stopped, TakenOver, NoDisplay, NoVideo, Dropping
+    Unreachable
+}
+pub fn host_names() -> str {
+    let first = "willing, fixed-size, asleep, switched, outdated, viewer-outdated, blocked, forbidden"
+    "$first, stopped, taken-over, no-display, no-video, dropping or unreachable"
+}
+pub fn Host.named(name: str) -> Option<Host> {
+    match name {
+        "willing" => .Some(.Willing), "fixed-size" => .Some(.FixedSize), "asleep" => .Some(.Asleep)
+        "switched" => .Some(.Switched), "outdated" => .Some(.Outdated), "viewer-outdated" => .Some(.ViewerOutdated)
+        "blocked" => .Some(.Blocked), "forbidden" => .Some(.Forbidden), "stopped" => .Some(.Stopped)
+        "taken-over" => .Some(.TakenOver), "no-display" => .Some(.NoDisplay), "no-video" => .Some(.NoVideo)
+        "dropping" => .Some(.Dropping), "unreachable" => .Some(.Unreachable), _ => .None
+    }
+}
+fn Host.failure(h: Host) -> Option<client.desktops.Failure> {
+    match h {
+        .Willing | .FixedSize => .None
+        .Asleep => .Some(.DisplayAsleep), .Switched => .Some(.SessionSwitched), .Outdated => .Some(.UpdateNeeded)
+        .ViewerOutdated => .Some(.ViewerOutdated), .Blocked => .Some(.NetworkBlocked)
+        .Forbidden => .Some(.PermissionMissing), .Stopped => .Some(.StoppedOnHost)
+        .TakenOver => .Some(.TakenOver(.Some("Test Mac"))), .NoDisplay => .Some(.NoDisplay)
+        .NoVideo => .Some(.NoVideo), .Dropping => .Some(.KeptDropping), .Unreachable => .Some(.CantReach)
+    }
+}
+
+pub service SampleHosts {
+    fn behave(host: Host)
+    fn host() -> Host
+}
+pub layer Hosts: SampleHosts {
+    let now: std.sync.Mutex<Host> = std.sync.Mutex.new(Host.Willing)
+    fn behave(host: Host) { now.with { mut h => h = host } }
+    fn host() -> Host { now.with { mut h => h } }
+}

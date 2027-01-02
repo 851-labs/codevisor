@@ -72,6 +72,7 @@ pub fn main() -> u8 {
             .Samples => provide { samples.Everything } {
                 if args.any({ arg => arg == "--all-online" }) { samples.SampleAccount.signed_in() }
                 if args.any({ arg => arg == "--no-posts" }) { samples.SamplePosts.clear() }
+                if samples.Host.named(value_after(args, "--host")) is .Some(host) { samples.SampleHosts.behave(host) }
                 if args.any({ arg => arg == "--world" }) { samples.SampleFiling.without_pulls() }
                 if args.any({ arg => arg == "review-the-palette" }) { samples.SampleDevice.use_mac_without_access() }
                 while r.next(mut a, windows, draw_window, on, {

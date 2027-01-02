@@ -126,6 +126,7 @@ priv fn reason(why: client.desktops.Failure) -> str {
         .PermissionMissing => "The Mac needs permission to share this simulator."
         .StoppedOnHost | .SessionSwitched => "The Mac stopped sharing the simulator."
         .UpdateNeeded => "Update Codevisor on the Mac."
+        .ViewerOutdated => "Update Codevisor on this computer."
         .NothingToView(.Some(text)) | .Unclassified(.Some(text)) => text.clone()
         .NothingToView(.None) | .Unclassified(.None) | .NoDisplay | .DisplayAsleep | .KeptDropping | .NoVideo =>
             "The simulator screen is unavailable."

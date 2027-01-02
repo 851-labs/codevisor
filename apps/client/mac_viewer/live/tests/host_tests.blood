@@ -98,3 +98,11 @@ test "Repeated drops exhaust the retry budget and host stops stay terminal" {
     v.end(.StoppedOnHost, 40)
     assert v.connection is .Failed(.StoppedOnHost)
 }
+
+test "a refusal says which of the two computers needs the update" {
+    let body = r#"{"version":1,"status":"unavailable","reason":"update-needed","displays":[],"message":"MESSAGE"}"#
+    let there = std.json.decode<Host>(body.replace("MESSAGE", "Update Codevisor to use Screen Sharing."))?
+    assert there.refusal("") is .Some(.UpdateNeeded)
+    let here = std.json.decode<Host>(body.replace("MESSAGE", "Update Codevisor on this device to view Studio."))?
+    assert here.refusal("") is .Some(.ViewerOutdated)
+}

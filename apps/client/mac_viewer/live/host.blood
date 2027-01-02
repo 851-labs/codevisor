@@ -45,7 +45,7 @@ fn Host.failure(h: Host) -> client.desktops.Failure {
         "stopped-on-host" => .StoppedOnHost
         "taken-over" => .TakenOver(h.holder_name.clone())
         "in-use" => .InUse(h.holder_name.clone())
-        "update-needed" => .UpdateNeeded
+        "update-needed" => if (h.message ?? "").contains("on this device") { .ViewerOutdated } else { .UpdateNeeded }
         "nothing-to-view" => .NothingToView(h.message.clone())
         _ if h.status == "permission-required" => .PermissionMissing
         _ => if h.status == "busy" { .InUse(h.holder_name.clone()) } else { .Unclassified(h.message.clone()) }
