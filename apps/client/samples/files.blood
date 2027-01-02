@@ -69,6 +69,8 @@ priv fn sample_list(what: client.workspaces.Listing) -> Result<client.workspaces
         client.workspaces.Entry { path: "generated", name: "generated", is_folder: true }
         entry("Northern.mp4", "Northern.mp4"), entry("README.md", "README.md"), entry("logo.png", "logo.png")
         entry("package.json", "package.json")
+        entry("\u{05D3}\u{05D5}\u{05D7}.pdf", "\u{05D3}\u{05D5}\u{05D7}.pdf")
+        entry("report\u{202E}gpj.exe", "report\u{202E}gpj.exe")
     ]
     let source: Vec<client.workspaces.Entry> = [entry("src/picker.ts", "picker.ts"), entry("src/search.ts", "search.ts")]
     match what {

@@ -47,3 +47,13 @@ test "a line has as many columns as letters that are drawn, and a place in it co
         true
     }
 }
+
+test "a name shows what hides or turns text, and stands on its own" {
+    // The right-to-left override that makes "report<RLO>gpj.exe" look like "reportexe.jpg" shows as its number.
+    assert tamed_name("report\u{202e}gpj.exe") == "\u{2068}reportU+202Egpj.exe\u{2069}"
+    // Hebrew and Arabic names keep their letters; only the isolate is added around them.
+    assert tamed_name("דוח.pdf") == "\u{2068}דוח.pdf\u{2069}"
+    assert tamed_name("notes.txt") == "\u{2068}notes.txt\u{2069}"
+    // An isolate or a zero-width joiner hidden in a name shows too.
+    assert tamed_name("a\u{2066}b") == "\u{2068}aU+2066b\u{2069}"
+}
