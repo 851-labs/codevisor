@@ -2,6 +2,7 @@
 #include <fcntl.h>
 #include <libproc.h>
 #include <mach/mach_time.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <sys/file.h>
@@ -74,6 +75,31 @@ static NSString *quoted(NSString *text) {
     return [NSString stringWithFormat:@"\"%@\"", [safe stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""]];
 }
 
+extern char **environ;
+
+static void withSystemEnvironment(void (^work)(void)) {
+    static char *values[6];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        size_t count = 0;
+        values[count++] = "PATH=/usr/bin:/bin:/usr/sbin:/sbin";
+        struct passwd *person = getpwuid(getuid());
+        if (person) {
+            if (asprintf(&values[count], "HOME=%s", person->pw_dir) > 0) count++;
+            if (asprintf(&values[count], "USER=%s", person->pw_name) > 0) count++;
+            if (asprintf(&values[count], "LOGNAME=%s", person->pw_name) > 0) count++;
+        }
+        char folder[PATH_MAX];
+        size_t length = confstr(_CS_DARWIN_USER_TEMP_DIR, folder, sizeof folder);
+        if (length > 0 && length <= sizeof folder && asprintf(&values[count], "TMPDIR=%s", folder) > 0) count++;
+        values[count] = NULL;
+    });
+    char **inherited = environ;
+    environ = values;
+    work();
+    environ = inherited;
+}
+
 int64_t installed_run_as_admin(const uint8_t *command, size_t length, const uint8_t *words, size_t count,
                                uint8_t *out, size_t room) {
     NSString *source = [NSString stringWithFormat:@"do shell script %@ with prompt %@ with administrator privileges",
@@ -81,9 +107,11 @@ int64_t installed_run_as_admin(const uint8_t *command, size_t length, const uint
     __block NSDictionary *trouble = nil;
     __block BOOL ran = NO;
     void (^ask)(void) = ^{
-        NSDictionary *said = nil;
-        ran = [[[NSAppleScript alloc] initWithSource:source] executeAndReturnError:&said] != nil;
-        trouble = said;
+        withSystemEnvironment(^{
+            NSDictionary *said = nil;
+            ran = [[[NSAppleScript alloc] initWithSource:source] executeAndReturnError:&said] != nil;
+            trouble = said;
+        });
     };
     if (NSThread.isMainThread) ask(); else dispatch_sync(dispatch_get_main_queue(), ask);
     if (ran) return 0;
