@@ -18,6 +18,10 @@ if [ -f "$app/Contents/Resources/AppIcon.icns" ]; then
     done
 fi
 sdk="apps/macos/Frameworks/Chromium/$arch"
-xcrun clang -std=c23 -fobjc-arc -Os -DWEB_ENGINE -dynamiclib -mmacosx-version-min=14 \
+requirement=$(node --input-type=module -e '
+    import { DESIGNATED_REQUIREMENT } from "./scripts/release/blood-app/identity.mjs"
+    console.log(JSON.stringify(DESIGNATED_REQUIREMENT))
+')
+xcrun clang "-DWEB_RELEASE_REQUIREMENT=$requirement" -framework Security -std=c23 -fobjc-arc -Os -DWEB_ENGINE -dynamiclib -mmacosx-version-min=14 \
     -isystem "$sdk/sdk" packages/blood/webview/mac/page.m -framework ImageIO -framework CoreGraphics \
     -framework AppKit -o "$app/Contents/Frameworks/WebPage.dylib"
