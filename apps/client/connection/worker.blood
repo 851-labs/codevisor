@@ -59,8 +59,10 @@ pub fn run_worker(
                 .Roster(rows) => {
                     stop_removed(mut running, rows)
                     let starts = worker.shared_lock(state).with { mut l =>
+                        let before = l.state.machines.len()
                         let starts = l.state.roster(servers.len(), rows)
                         post_machines(l)
+                        for (machine, all) in l.state.seen_from(before) { post_records(l, machine, all) }
                         starts
                     }
                     for start in starts {
@@ -325,7 +327,12 @@ priv fn post_machines(l: worker.SharedState<Hub, client.workspaces.MachineUpdate
 /// Says what a machine has now, in place of what the window hasn't taken yet.
 priv fn post_workspaces(l: worker.SharedState<Hub, client.workspaces.MachineUpdate>, i: u64) needs { worker.Wake } {
     let .Some(all) = l.state.machines[i].records else { return }
-    let id = l.state.machines[i].machine.id.clone()
+    post_records(l, l.state.machines[i].machine.id, all)
+}
+priv fn post_records(
+    l: worker.SharedState<Hub, client.workspaces.MachineUpdate>, id: client.workspaces.MachineId
+    all: api.NavigationSnapshot
+) needs { worker.Wake } {
     let (workspaces, archived) = collect_workspaces(all, id)
     let sessions = bot_sessions(all, id)
     l.post_merged(.BotSessions { machine: id.clone(), sessions }, { old, mut _new =>

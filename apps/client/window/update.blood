@@ -372,6 +372,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .SetAppearance(look) => s.choose(.Appearance, .Text(kit.appearance_id(look)))
         .ToggleHud => s.tools.toggle_hud()
         .Settings(m) => s.on_settings(move m, mut cmds)
+        .Rentals(m) => s.on_rentals(move m, mut cmds)
         .OpenSettings(link) => s.open_settings(.Some(link), now)
         .Keyed(id) => s.windows.give_keys(id)
         .Learned(what) => {

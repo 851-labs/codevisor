@@ -20,9 +20,14 @@ sanitizeAmbientEnvironment(process.env)
 const fakeAgent = process.argv.includes("--fake-agent")
   ? join(root, "tmp/.codevisor/fake-agent")
   : undefined
-const environment = fakeAgent
-  ? { ...process.env, ...fakeAgentEnvironment(fakeAgent) }
-  : process.env
+const cloudPort = process.argv[process.argv.indexOf("--dev-cloud-port") + 1]
+const environment = {
+  ...process.env,
+  ...(fakeAgent && fakeAgentEnvironment(fakeAgent)),
+  ...(process.argv.includes("--dev-cloud-port") && {
+    CODEVISOR_DEV_CLOUD_URL: `http://127.0.0.1:${cloudPort}`
+  })
+}
 const { appServerName, dataDirectory, layout, port } = await resolveDevelopmentInstance(
   root,
   environment

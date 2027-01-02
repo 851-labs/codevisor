@@ -1,0 +1,151 @@
+namespace client.rentals
+
+priv struct Desk { serial: u64 = 0, asked: Vec<str> = [] }
+priv service Notes { fn asked() -> Vec<str> }
+/// Notes what is asked, and answers nothing.
+priv layer Silent: Rentals, Notes {
+    let desk: std.sync.Mutex<Desk> = std.sync.Mutex.new(Desk {})
+    fn asked() -> Vec<str> { desk.with { mut d => d.asked.clone() } }
+    fn ask(machine: client.workspaces.MachineId, task: Task) -> core.RequestId {
+        desk.with { mut d =>
+            d.serial += 1
+            d.asked.push(match task { .List => "list on ${machine.text}", .Wake(box) => "wake $box" })
+            core.RequestId.new(d.serial)
+        }
+    }
+    fn take_events() -> Vec<Event> { [] }
+}
+priv fn world(move reach: client.workspaces.Reach) -> client.workspaces.Snapshot {
+    let home = client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: "local" }, name: "Desk", kind: .IMac, reach: .Online(.ThisComputer)
+    }
+    let box = client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: "cloud:one" }, name: "Linux", kind: .Sandbox, reach
+    }
+    client.workspaces.Snapshot { machines: [box, home] }
+}
+priv fn box(move power: Option<api.SandboxPower>, move error: Option<str> = .None) -> api.Sandbox {
+    api.Sandbox {
+        id: "box", name: "Linux", provider: .Daytona, project_id: "", state: .Ready, created_at: ""
+        device_id: .Some("one"), power, error
+    }
+}
+priv fn machine() -> client.workspaces.MachineId { client.workspaces.MachineId { text: "cloud:one" } }
+/// Asks until nothing is left to ask, and gives the number of the last question.
+priv fn settle(mut s: State, known: client.workspaces.Snapshot, mut c: ui.Cmds<Msg>) -> core.RequestId
+    needs { Rentals } {
+    let last = core.RequestId.new(0)
+    for _ in 0..4 {
+        let m = s.ask(known) ?? return last
+        if m is .Listing(id) | .Waking(_, id) { last = id }
+        s.on(move m, known, mut c)
+    }
+    last
+}
+priv fn listed(mut s: State, known: client.workspaces.Snapshot, boxes: Vec<api.Sandbox>, mut c: ui.Cmds<Msg>)
+    needs { Rentals } {
+    s.look_again()
+    let id = settle(mut s, known, mut c)
+    s.on(.Event(Event { id, answer: .Listed(.Ok(boxes.clone())) }), known, mut c)
+}
+
+test "pressing Wake twice asks once, and the card goes only when the machine is back" {
+    provide { Silent } {
+        let (s, c) = (State.new(), ui.Cmds.new<Msg>())
+        let away = world(.Offline { reason: "It’s off", last_seen: .None })
+        listed(mut s, away, [box(.Some(.Paused))], mut c)
+        assert s.power(machine()) == .Paused("")
+        s.wake(machine())
+        s.wake(machine())
+        assert s.power(machine()) is .Waking
+        let id = settle(mut s, away, mut c)
+        s.wake(machine())
+        s.on(.Event(Event { id, answer: .Woken("box", .Ok(box(.Some(.Waking)))) }), away, mut c)
+        listed(mut s, away, [box(.None)], mut c)
+        assert s.power(machine()) is .Waking
+        listed(mut s, world(.Online(.Relay)), [box(.None)], mut c)
+        assert s.power(machine()) is .Awake
+        let asked = Notes.asked()
+        assert asked.count({ a => a == "wake box" }) == 1
+        assert !asked.contains("list on cloud:one")
+    }
+}
+
+test "a message finds out that a machine rests which nobody has listed yet" {
+    provide { Silent } {
+        let (s, c) = (State.new(), ui.Cmds.new<Msg>())
+        let known = world(.Online(.Relay))
+        s.wake(machine())
+        let id = settle(mut s, known, mut c)
+        s.on(.Event(Event { id, answer: .Listed(.Ok([box(.Some(.Paused))])) }), known, mut c)
+        let _ = settle(mut s, known, mut c)
+        assert Notes.asked() == ["list on local", "wake box"]
+        assert s.power(machine()) is .Waking
+    }
+}
+
+test "a message to a machine that runs shows nothing" {
+    provide { Silent } {
+        let (s, c) = (State.new(), ui.Cmds.new<Msg>())
+        let known = world(.Online(.Relay))
+        listed(mut s, known, [box(.None)], mut c)
+        s.wake(machine())
+        let id = settle(mut s, known, mut c)
+        assert s.power(machine()) is .Awake
+        s.on(.Event(Event { id, answer: .Woken("box", .Ok(box(.None))) }), known, mut c)
+        assert s.power(machine()) is .Awake && s.ask(known).is_none()
+    }
+}
+
+test "a refused, failed or endless start says why and can be tried again" {
+    provide { Silent } {
+        let (s, c) = (State.new(), ui.Cmds.new<Msg>())
+        let away = world(.Connecting)
+        listed(mut s, away, [box(.Some(.Paused))], mut c)
+        s.wake(machine())
+        let id = settle(mut s, away, mut c)
+        let no = api.Failure.Refused { status: 409, message: "No capacity." }
+        s.on(.Event(Event { id, answer: .Woken("box", .Err(no)) }), away, mut c)
+        listed(mut s, away, [box(.Some(.Paused))], mut c)
+        assert s.power(machine()) == .Paused("Couldn’t wake it. No capacity.")
+        s.wake(machine())
+        id = settle(mut s, away, mut c)
+        s.on(.Event(Event { id, answer: .Woken("box", .Ok(box(.Some(.Waking)))) }), away, mut c)
+        listed(mut s, away, [box(.Some(.Paused), .Some("The disk is gone."))], mut c)
+        assert s.power(machine()) == .Paused("The disk is gone.")
+        s.wake(machine())
+        assert s.power(machine()) is .Waking
+        let _ = settle(mut s, away, mut c)
+        s.on(.GiveUp(1), away, mut c)
+        assert s.power(machine()) is .Waking
+        s.on(.GiveUp(3), away, mut c)
+        assert s.power(machine()) is .Paused(why) && why.contains("didn’t wake up")
+    }
+}
+
+test "an archive that waits wakes its machine, but not again and again" {
+    provide { Silent } {
+        let (s, c) = (State.new(), ui.Cmds.new<Msg>())
+        let away = world(.Connecting)
+        s.wake_once(machine())
+        assert s.ask(away) is .Some(.Listing(_))
+        listed(mut s, away, [box(.Some(.Paused))], mut c)
+        s.wake_once(machine())
+        let id = settle(mut s, away, mut c)
+        assert s.power(machine()) is .Waking
+        let no = api.Failure.Refused { status: 409, message: "No capacity." }
+        s.on(.Event(Event { id, answer: .Woken("box", .Err(no)) }), away, mut c)
+        listed(mut s, away, [box(.Some(.Paused))], mut c)
+        s.wake_once(machine())
+        let _ = settle(mut s, away, mut c)
+        assert Notes.asked().count({ a => a == "wake box" }) == 1
+    }
+}
+
+test "without a rented machine nobody asks for them" {
+    provide { Silent } {
+        let known = world(.Connecting)
+        known.machines.retain { m => !(m.kind is .Sandbox) }
+        assert State.new().ask(known).is_none()
+    }
+}

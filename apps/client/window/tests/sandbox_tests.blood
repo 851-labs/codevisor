@@ -92,6 +92,32 @@ test "the machine picker leads to the machines and to the sandboxes in the setti
     }
 }
 
+test "a paused sandbox says so in its chat and the button there wakes it" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    provide { client.samples.Everything } {
+        settle_setup(mut d)
+        d.click("Machine")
+        rest(mut d)
+        d.click("Linux")
+        settle_setup(mut d)
+        d.send_msg(.Draft(.Compose(.DraftPick(.Parameter(.Config("model"), "haiku")))))
+        d.click("Message")
+        d.type_text("Compare invoices")
+        d.key(.Enter)
+        settle_setup(mut d)
+        assert d.page.state.title() == "Compare invoices" && !d.says("Sandbox paused")
+        let .Some(box) = d.page.state.known.machines.find({ m => m.kind is .Sandbox }) else { return assert false }
+        let _ = client.sandboxes.SandboxSettings.request(.Pause(box.id.text.clone()))
+        settle_setup(mut d)
+        assert d.says("Sandbox paused") && d.says("Wake the sandbox to continue working.")
+        d.click("Wake")
+        settle_setup(mut d)
+        d.advance_ms(2100)
+        settle_setup(mut d)
+        assert !d.says("Sandbox paused") && d.page.state.title() == "Compare invoices"
+    }
+}
+
 test "provider deletion offers to archive the workspace before making any change" {
     let d = open_window(1280.0, client.samples.snapshot())
     provide { client.samples.Everything } {

@@ -6,6 +6,8 @@ pub service Catalog {
     fn session(chat: str) -> Option<client.models.Session>
     fn select(chat: str, option: client.models.OptionId, value: str)
     fn bot(profile: str, title: str) -> client.sandboxes.Reservation
+    fn boxes() -> Vec<api.Sandbox>
+    fn start(box: str) -> Result<api.Sandbox, api.Failure>
 }
 pub layer Sandboxes:
     client.sandboxes.Sandboxes, client.sandboxes.SandboxSettings, Catalog
@@ -39,6 +41,12 @@ pub layer Sandboxes:
         let result = store.with { mut s => s.reserve(profile, title, mut updates) }
         for u in updates { SampleWorld.say(u) }
         result
+    }
+    fn boxes() -> Vec<api.Sandbox> { store.with { mut s => s.boxes() } }
+    fn start(box: str) -> Result<api.Sandbox, api.Failure> {
+        let (now, update) = store.with { mut s => s.start(box) }
+        if update is .Some(u) { SampleWorld.say(u) }
+        now
     }
     fn request(operation: client.sandboxes.Operation) -> core.RequestId {
         let initial: Option<client.sandboxes.Account> = if operation is .Load {

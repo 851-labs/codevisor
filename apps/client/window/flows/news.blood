@@ -10,7 +10,7 @@ pub bundle News = {
     client.simulators.Frames
     client.desktop_setup.Setup
     client.projects.ProjectStore
-    client.projects.Projects, client.sandboxes.Sandboxes, client.sandboxes.SandboxSettings
+    client.projects.Projects, client.rentals.Rentals, client.sandboxes.Sandboxes, client.sandboxes.SandboxSettings
     client.workspaces.MachineService, client.workspaces.Documents, client.workspaces.Files, client.workspaces.Review
     client.workspaces.Filing, client.pane_sync.Panes
     client.workspaces.Bots, client.workspaces.Terminals, client.workspaces.Skills, client.workspaces.Plugins
@@ -131,6 +131,7 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
     for event in move client.chats.Chats.take_events() {
         let e = move event
         s.confirm_first(e)
+        s.wake_for(e)
         s.launch.chrome.receive(mut e)
         s.computer_setup.receive(mut e)
         if move s.inspector.history_event(e) is .Some(m) { out.push(.Inspector(move m)) }
@@ -160,6 +161,8 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
         out.push(.Draft(move m))
     }
     if visible && move s.draft.profiles(s.known) is .Some(m) { out.push(.Draft(move m)) }
+    for e in move client.rentals.Rentals.take_events() { out.push(.Rentals(.Event(move e))) }
+    if move s.chosen.rentals.ask(s.known) is .Some(m) { out.push(.Rentals(move m)) }
     for e in move client.workspaces.Documents.take_events() { events.push(.Document(move e)) }
     for e in move client.workspaces.Review.take_events() { events.push(.Review(move e)) }
     for e in move client.workspaces.Terminals.take_events() { events.push(.Terminal(move e)) }
@@ -242,6 +245,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
     let rows = updates.any({ u => u is .Machines(_) | .Workspaces { .. } })
     if rows { s.feed.people_changed() }
     let machines = updates.any({ u => u is .Machines(_) })
+    if machines { s.chosen.rentals.look_again() }
     let changed = updates.any({ u => u is .Machines(_) | .BotSessions { .. } | .Missed { .. } })
     let front = s.machine_in_front()
     let back: Vec<client.workspaces.MachineId> = []
@@ -301,7 +305,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
         }
         for one in move to_ask { s.chosen.harnesses.machines.want(.Some(one)) }
     }
-    if rows { s.project_navigation(now) }
+    if rows { s.follow_rentals(now); s.project_navigation(now) }
     if machines { s.chosen.harnesses.follow(s.known.machines) }
     for one in move back { s.chosen.harnesses.machines.want(.Some(one)) }
     if machines { s.feed.set_machines(s.known.machines, now) }

@@ -1,5 +1,15 @@
 namespace client.new_chat
 
+test "an account that connects after New Chat opened brings its sandboxes" {
+    let s = State.new()
+    s.profiles = .Ready([])
+    s.observe(.Machines([]))
+    assert s.profiles is .Initial
+    s.profiles = .Ready([ProfileChoice { id: "small", name: "Small", provider: "daytona", capacity: .Server }])
+    s.observe(.Machines([]))
+    assert s.profiles is .Ready(_)
+}
+
 test "a late answer about capacity cannot enable Send on a different host" {
     let s = State.new()
     let profile = client.samples.orchard_profiles()[0].clone()

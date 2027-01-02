@@ -52,7 +52,16 @@ pub fn DesktopSupport.available(s: DesktopSupport) -> bool { s is .LinuxSetup | 
     pub simulators: SimulatorSupport = .Unavailable
 }
 /// Who made a machine that goes away again. `owner` is the device that did, or the Cloud.
-@derive(Eq, Show) pub struct SandboxOrigin { pub provider: str, pub owner: str }
+@derive(Eq, Show) pub struct SandboxOrigin { pub provider: str, pub owner: str, pub power: Power = .Awake }
+/// A rented machine pauses by itself while nobody works on it, and says nothing then. That is no lost connection.
+@derive(Eq, Show) pub enum Power {
+    Awake, Waking
+    /// Why it didn't wake the last time, or nothing.
+    Paused(str)
+}
+pub fn Machine.power(m: Machine) -> Power { if m.sandbox is .Some(box) { box.power.clone() } else { .Awake } }
+/// Somebody would expect an answer, and there is none.
+pub fn Machine.is_away(m: Machine) -> bool { m.reach is .Offline { .. } && m.power() is .Awake }
 @derive(Eq, Show) pub struct Machine {
     pub id: MachineId, pub name: str, pub kind: MachineKind, pub reach: Reach
     /// What its server calls itself, and what the other machines of the person know it by. Empty until it has answered.

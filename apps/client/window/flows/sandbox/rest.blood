@@ -1,0 +1,34 @@
+namespace client.window
+
+/// Puts what the provider says of each rented machine where the sidebar and the chats look.
+fn State.follow_rentals(mut s: State, now: u64) {
+    for id in s.sidebar.archives_on() { s.chosen.rentals.wake_once(id) }
+    for m in mut s.known.machines {
+        let .Some(box) = m.sandbox else { continue }
+        m.sandbox = .Some(client.workspaces.SandboxOrigin { power: s.chosen.rentals.power(m.id), ..box.clone() })
+    }
+    for page in mut s.pages {
+        if s.known.workspace(page.id()) is .Some(w) && s.known.machine(w.machine) is .Some(m) {
+            page.rest(m.power(), now)
+        }
+    }
+}
+fn State.on_rentals(mut s: State, move m: client.rentals.Msg, mut cmds: ui.Cmds<Msg>) {
+    cmds.scope({ (move m: client.rentals.Msg) -> Msg => .Rentals(move m) }) { mut c =>
+        s.chosen.rentals.on(move m, s.known, mut c)
+    }
+    s.follow_rentals(cmds.now())
+    s.sidebar.show(s.known, s.shown, cmds.now())
+}
+/// A message to a machine that may rest. It waits under the chat until the machine is back.
+fn State.wake_for(mut s: State, e: client.chats.ChatEvent) {
+    let waits = e.changes.any({ c =>
+        c is .Waiting(all) && all.any({ w => w.stage is .Sending | .Waiting })
+    })
+    if !waits { return }
+    for w in s.known.workspaces {
+        if !w.tabs.any({ t => t.content is .Chat { id, .. } && id == e.chat }) { continue }
+        if s.known.machine(w.machine) is .Some(m) && m.kind is .Sandbox { s.chosen.rentals.wake(m.id) }
+        return
+    }
+}

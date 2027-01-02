@@ -1,0 +1,54 @@
+namespace client.samples
+
+priv struct Rented { serial: u64 = 0, events: Vec<client.rentals.Event> = [] }
+pub layer Rentals: client.rentals.Rentals needs { Catalog } {
+    let queue: std.sync.Mutex<Rented> = std.sync.Mutex.new(Rented {})
+    fn ask(machine: client.workspaces.MachineId, task: client.rentals.Task) -> core.RequestId {
+        let answer: client.rentals.Answer = match task {
+            .List => .Listed(.Ok(Catalog.boxes()))
+            .Wake(box) => .Woken(box.clone(), Catalog.start(box))
+        }
+        queue.with { mut q =>
+            q.serial += 1
+            let id = core.RequestId.new(q.serial)
+            q.events.push(client.rentals.Event { id, answer })
+            id
+        }
+    }
+    fn take_events() -> Vec<client.rentals.Event> { queue.with { mut q => std.mem.take(mut q.events) } }
+}
+
+priv fn box_of(m: client.sandboxes.Instance) -> api.Sandbox {
+    api.Sandbox {
+        id: m.id.clone(), name: m.workspace.clone(), provider: .Unrecognized("Orchard"), project_id: "ledger"
+        state: .Ready, created_at: "", machine_id: .Some(m.id.clone())
+        power: match m.power { .Running => .None, .Paused => .Some(.Paused), .Waking => .Some(.Waking) }
+    }
+}
+fn Orchard.boxes(s: Orchard) -> Vec<api.Sandbox> { [box_of(m) for m in s.account.instances] }
+/// A message that waits can have started it already.
+fn Orchard.start(mut s: Orchard, box: str)
+    -> (Result<api.Sandbox, api.Failure>, Option<client.workspaces.MachineUpdate>) {
+    let i = s.account.instances.find_index({ m => m.id == box }) ?? {
+        return (.Err(.Refused { status: 404, message: "This sandbox is gone." }), .None)
+    }
+    if !(s.account.instances[i].power is .Paused) { return (.Ok(box_of(s.account.instances[i])), .None) }
+    s.account.instances[i].power = .Waking
+    s.answers.push(client.sandboxes.Answer {
+        id: core.RequestId.new(s.serial), reply: .PowerChanged(box.clone(), .Waking)
+    })
+    (.Ok(box_of(s.account.instances[i])), .Some(s.roster()))
+}
+
+/// The first machine as if it were rented, and asleep. Only for a picture.
+pub fn paused_sandbox() -> (client.workspaces.MachineUpdate, client.rentals.Msg, client.rentals.Msg) {
+    let machines = snapshot().machines
+    machines[0].kind = .Sandbox
+    machines[0].sandbox = .Some(client.workspaces.SandboxOrigin { provider: "Orchard", owner: "orchard" })
+    let box = api.Sandbox {
+        id: "box", name: "Linux", provider: .Unrecognized("Orchard"), project_id: "ledger", state: .Ready
+        created_at: "", machine_id: .Some(machines[0].id.text.clone()), power: .Some(.Paused)
+    }
+    let id = core.RequestId.new(900)
+    (.Machines(move machines), .Listing(id), .Event(client.rentals.Event { id, answer: .Listed(.Ok([move box])) }))
+}

@@ -181,7 +181,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
     }
     .None
 }
-priv fn State.on_transcript(mut s: State, move out: Option<transcript.Out>, now: u64) -> Option<Out> {
+fn State.on_transcript(mut s: State, move out: Option<transcript.Out>, now: u64) -> Option<Out> {
     match move out {
         .Some(.RevealQuote { item_id, text }) => s.reveal(Source { item_id, text })
         .Some(.LoadAttachment(file)) => s.want_image(file, now)
@@ -194,7 +194,10 @@ priv fn State.on_transcript(mut s: State, move out: Option<transcript.Out>, now:
                 }
             }
         }
-        .Some(.RetryAnswer(row)) => s.retry_answer(row)
+        .Some(.RetryAnswer(row)) => {
+            if row == power_row_id() { return .Some(.Wake) }
+            s.retry_answer(row)
+        }
         .Some(.CancelResume(row)) => s.cancel_resume(row)
         .Some(.RunRowAction { row, key }) => {
             if key == "accept" || key == "decline" {

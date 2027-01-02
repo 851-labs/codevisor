@@ -6,7 +6,7 @@ namespace client
     Welcome, WelcomeReady, StartupSlow, StartupUpdate, StartupFailure, DiskAccess, ConnectChrome
     Bots, BotCall, BotEditor, BotMascot, BotProjects, SandboxBot
     ComputerUse, ComputerSetup, BrowserPermission, NewChat, NewChatFiles, ImportChats, SandboxClone, SandboxFull
-    Chat, Links, Tools
+    Chat, Links, Tools, SandboxPaused
     CloseWindow, Tabs, Nested, Agents, AgentRun, Archived, Split, Floating, Drawer, Palette
     History, Find, Quote, Ordered, Feed, FeedPictures, FeedPost, FeedPostFiles, FeedReply, FeedEmpty, Cards
     Photos, URLs, Activity, OfflineInspector, Harness, Machine, Files, Editor, Review
@@ -61,7 +61,7 @@ priv fn Picture.name(p: Picture) -> str {
         .HarnessList => "settings-harnesses", .HarnessesLoading => "settings-harnesses-loading"
         .HarnessesOffline => "settings-harnesses-offline"
         .HarnessPage => "settings-harness", .HarnessSignIn => "settings-harness-sign-in"
-        .SandboxClone => "sandbox-clone", .SandboxFull => "sandbox-full"
+        .SandboxClone => "sandbox-clone", .SandboxFull => "sandbox-full", .SandboxPaused => "sandbox-paused"
         .ImportChats => "import-chats"
         .NewChat => "new-chat", .NewChatFiles => "new-chat-files", .Chat => "chat", .Links => "chat-links"
         .CloseWindow => "close-window"
@@ -238,11 +238,12 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .Floating => [
             open, .Run("pane.split-right"), .Page(workspaces.WorkspaceId { text: samples.WITH_TABS.clone() }, .FloatFocused)
         ]
-        .SandboxClone => {
-            let text = ui.AreaMsg { act: .Insert { text: "Cache prompt prefixes between runs." } }
-            [.Draft(.Compose(.Edit(move text)))]
-        }
+        .SandboxClone => [.Draft(.Compose(.Edit(ui.AreaMsg { act: .Insert { text: "Cache prompt prefixes between runs." } })))]
         .SandboxFull => []
+        .SandboxPaused => {
+            let (all, asked, listed) = samples.paused_sandbox()
+            [.Machines([move all]), .Rentals(move asked), .Rentals(move listed), open]
+        }
         .ImportChats => [
             .AddProject(.Open)
             .AddProject(.Host(workspaces.MachineId { text: "laptop" }))

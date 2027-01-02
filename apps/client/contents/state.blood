@@ -44,7 +44,7 @@ pub enum Out {
     /// A file of the workspace, in a tab of its own.
     OpenFile(str), OpenBrowser(str), NewTab
     Preview(Vec<client.chats.PreviewFile>, i64, ui.Id)
-    TurnSetup(client.chats.SetupChoice)
+    TurnSetup(client.chats.SetupChoice), Wake
     PluginSettings(client.workspaces.PluginLink)
     AccountSettings(client.workspaces.ChatId, client.chats.AccountIssue)
     Progress(client.workspaces.ChatId, client.conversation.ProgressPanel)
@@ -149,6 +149,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, recent: Vec<s
             match out {
                 .Some(.Progress(chat, panel)) => .Some(.Progress(move chat, panel))
                 .Some(.TurnSetup(choice)) => .Some(.TurnSetup(move choice))
+                .Some(.Wake) => .Some(.Wake)
                 .Some(.PluginSettings(link)) => .Some(.PluginSettings(move link))
                 .Some(.AccountSettings(chat, issue)) => .Some(.AccountSettings(move chat, issue))
                 .Some(.Preview(files, at, me)) => .Some(.Preview(move files, at, me))
@@ -331,6 +332,12 @@ pub fn Msg.viewed() -> Msg { .Review(.Viewed) }
 pub fn Msg.comment() -> Msg { .Review(.Comment) }
 pub fn Msg.web(o: client.browser.Order) -> Msg { .Browser(client.browser.Msg.to_do(o)) }
 
+pub fn State.rest(mut s: State, power: client.workspaces.Power, now: u64) {
+    if !(s is .Chat(_)) { return }
+    let .Chat(part) = move std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
+    part.rest(power, now)
+    s = .Chat(move part)
+}
 pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
     s = match move std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) {
         .Picker(part) => { part.recover(why); .Picker(move part) }

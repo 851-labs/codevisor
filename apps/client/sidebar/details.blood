@@ -27,11 +27,11 @@ fn State.decorate(
         row.accessibility_hint = "pull request ${pr.number}, ${pr.standing()}"
     }
     if mode != .Machine && known.machine(w.machine) is .Some(m) {
-        if m.reach is .Online(_) && s.details.contains(.Machine) {
+        if !m.is_away() && s.details.contains(.Machine) {
             row.trailing_symbol = client.icons.for_machine(m.kind).symbol()
             row.tooltip = if row.tooltip.is_empty() { m.name.clone() } else { "${m.name} · ${row.tooltip}" }
         }
-        if m.reach is .Offline { reason, .. } {
+        if m.is_away() && m.reach is .Offline { reason, .. } {
             row.trailing_symbol = client.icons.Icon.Disconnected.symbol()
             row.tooltip = reason.clone()
             row.accessibility_label = "${row.accessibility_label}, disconnected"

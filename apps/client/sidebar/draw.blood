@@ -42,7 +42,7 @@ fn footer(known: client.workspaces.Snapshot) -> Footer {
         .None => {}
     }
     if known.machines.any({ m => m.reach is .Connecting | .CatchingUp }) { return .Syncing }
-    if known.machines.any({ m => m.reach is .Offline { .. } }) { return .Offline }
+    if known.machines.any({ m => m.is_away() }) { return .Offline }
     .Hidden
 }
 /// The line at the bottom without the hairline over it.

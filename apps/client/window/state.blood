@@ -64,7 +64,7 @@ pub enum Msg {
     /// The window is there.
     Start, BrowserChanged, SimulatorChanged
     /// Something is different on the machines.
-    Machines(Vec<client.workspaces.MachineUpdate>)
+    Machines(Vec<client.workspaces.MachineUpdate>), Rentals(client.rentals.Msg)
     OpenAlert(client.notifications.Target)
     /// A command of the menu bar, by its name.
     Run(str), Keys(kit.commands.KeySequenceMsg), Palette(client.palette.Msg)
@@ -191,7 +191,9 @@ pub fn State.open(mut s: State, id: client.workspaces.WorkspaceId, now: u64) {
 }
 /// Both navigation and control use the same starting tree, even before a page mounts.
 pub fn State.workspace_page(s: State, w: client.workspaces.Workspace) -> client.pages.State {
-    s.history.kept.layouts.open(w)
+    let page = s.history.kept.layouts.open(w)
+    if s.known.machine(w.machine) is .Some(m) { page.rest(m.power(), 0) }
+    page
 }
 
 /// Sidebar actions can edit a tab without navigating away from the visible workspace.

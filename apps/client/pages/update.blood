@@ -203,6 +203,7 @@ priv fn State.on_content(
         }
         .Some(.Progress(chat, panel)) => return .Some(.Progress(move chat, panel))
         .Some(.TurnSetup(choice)) => return .Some(.TurnSetup(move choice))
+        .Some(.Wake) => return .Some(.Wake)
         .Some(.PluginSettings(link)) => return .Some(.PluginSettings(move link))
         .Some(.AccountSettings(chat, issue)) => return .Some(.AccountSettings(move chat, issue))
         .Some(.Preview(files, at, me)) => return .Some(.Preview(move files, at, me))
@@ -353,6 +354,10 @@ priv fn State.send(mut s: State, move msg: client.contents.Msg, mut cmds: ui.Cmd
     s.on(.Content { tab, pane, msg }, mut cmds)
 }
 
+/// What each chat here shows while its rented machine rests.
+pub fn State.rest(mut s: State, power: client.workspaces.Power, now: u64) {
+    for tab in mut s.tabs { for leaf in mut tab.leaves { leaf.content.rest(power, now) } }
+}
 pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
     for r in mut s.recent {
         if !(r.descriptor is .Terminal) { continue }
