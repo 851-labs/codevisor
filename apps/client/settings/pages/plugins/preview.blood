@@ -11,32 +11,27 @@ fn Plugins.preview(mut p: Plugins, page: Preview) {
     if p.screen is .Entry(item, .Inspect(_)) { p.screen = .Entry(item.clone(), .Inspect(page)) }
 }
 fn capability_links(caps: api.PluginCapabilities) -> client.settings.rows.Section<Msg> {
-    let group = section("Capabilities", [])
+    section("Capabilities", capability_rows(caps, { page => .Preview(page) }))
+}
+fn capability_rows(caps: api.PluginCapabilities, open: Preview -> PluginAction) -> Vec<client.settings.rows.Row<Msg>> {
+    let rows: Vec<client.settings.rows.Row<Msg>> = []
     let counts = [
-        (Preview.Tools, caps.tools.len()), (.Skills, caps.skills.len()),
+        (Preview.Tools, caps.tools.len()), (.Skills, caps.skills.len())
         (.Events, caps.events.len()), (.Panes, caps.panes.len())
     ]
     for (page, count) in counts {
         if count == 0 { continue }
         let name = page.title()
-        group.rows.push(client.settings.rows.Row.open(
-            "list-$name", name, .Value("$count"), Msg.Plugin(.Preview(page))
-        ))
+        rows.push(client.settings.rows.Row.open("list-$name", name, .Value("$count"), Msg.Plugin(open(page))))
     }
-    group
+    rows
 }
 fn preview_page(item: api.PluginCatalogEntry, page: Preview, in_sheet: bool) -> client.settings.rows.Page<Msg> {
     let group = section(if in_sheet { "" } else { page.title() }, details(item.capabilities, page))
     if !in_sheet { group.buttons = [plug_button("Back", .Preview(.Summary))] }
     page_of([group])
 }
-fn contributions(caps: api.PluginCapabilities, mut pages: Vec<client.settings.rows.Section<Msg>>) {
-    for page in [Preview.Skills, .Events, .Panes] {
-        let items = details(caps, page)
-        if !items.is_empty() { pages.push(section("${page.title()} (${items.len()})", move items)) }
-    }
-}
-priv fn details(caps: api.PluginCapabilities, page: Preview) -> Vec<client.settings.rows.Row<Msg>> {
+fn details(caps: api.PluginCapabilities, page: Preview) -> Vec<client.settings.rows.Row<Msg>> {
     let items: Vec<client.settings.rows.Row<Msg>> = []
     match page {
         .Tools => for t in caps.tools {

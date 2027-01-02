@@ -120,7 +120,8 @@ fn wait_for(
         let (client_end, worker_end) = open()
         let known = last_seen(cache, servers)
         assert known.machines[0].name == "?" && known.workspaces.is_empty()
-        provide { LiveMachines(client_end) } {
+        let (fleet, fleet_end) = worker.open<client.fleet_sync.Job, ()>()
+        provide { LiveMachines(client_end, fleet) } {
             scope {
                 let serving = fork { http_client.testing.serve(listener, script) }
                 let work = fork { run_worker(worker_end, servers, cache) }
@@ -150,6 +151,7 @@ fn wait_for(
         assert next.machines[0].name == "Studio" && next.machines[0].reach is .Connecting
         assert next.workspaces == known.workspaces
         client_end.close(move worker_end)
+        fleet.close(move fleet_end)
         let _ = std.sync.Mutex.into_inner(move script)
     }
 }

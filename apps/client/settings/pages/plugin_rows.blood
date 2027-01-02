@@ -110,18 +110,8 @@ priv fn plugin_body(
             for s in p.servers { if s.id == id { return server_page(p, s, machine, k) } }
             page_of([plug_section("Plugin no longer installed", [])])
         }
-        .Events(items) => {
-            let group = plug_section("Automations", [])
-            for a in items {
-                let title = a.note ?? a.explained
-                let detail = if a.note is .Some(_) { "${a.plugin_name} · ${a.explained}" } else { a.plugin_name.clone() }
-                if a.paused_reason is .Some(reason) { detail = "$detail · Paused — $reason" }
-                let button = plug_button("Remove…", .Confirm(.Unsubscribe(a.id.clone())))
-                group.rows.push(client.settings.rows.Row.button("event-${a.id}", title, button).about(detail))
-            }
-            if items.is_empty() { group.rows.push(client.settings.rows.Row.sentence<Msg>("empty", "No automations yet")) }
-            page_of([group])
-        }
+        .Events(items, of) => automation_page(items, of, { id => k.chat_title(machine.id, id) })
+        .Contents(id, page) => installed_list(p, id, page)
     }
 }
 fn status(s: api.McpServer) -> client.settings.rows.Status {
@@ -176,7 +166,9 @@ fn server_page(
     }
     let sections: Vec<client.settings.rows.Section<Msg>> = []
     if !group.rows.is_empty() || !group.buttons.is_empty() { sections.push(move group) }
-    if p.screen is .Accounts(_, items, hooks) { sections.push(account_rows(id, s.enabled, items, hooks)) }
+    if p.screen is .Accounts(_, items, hooks) && p.has_accounts(s, items) {
+        sections.push(account_rows(id, s.enabled, items, hooks))
+    }
     if p.screen is .Account(d) && d.mode is .New(before) && before.is_empty() && d.spec.guide is .Some(guide) {
         let summary = client.settings.rows.Row.sentence<Msg>("summary", guide.summary)
         let accounts = section("Accounts", [move summary])
@@ -193,11 +185,7 @@ fn server_page(
         }
         if !rows.is_empty() { sections.push(section("Permissions", move rows).counts_for(.ThisComputer)) }
     }
-    let tools = client.settings.rows.Row.open(
-        "tools", "Tools", .Value("${s.tool_count}"), Msg.Plugin(.Ask(.Tools(id.clone())))
-    )
-    sections.push(section("Capabilities", [move tools]))
-    if s.capabilities is .Some(caps) { contributions(caps, mut sections) }
+    sections.push(installed_lists(p, s))
     let end = plug_section("", [])
     if s.can_remove { end.buttons.push(plug_button("Remove Plugin…", .Confirm(.Remove(id.clone())))) }
     sections.push(move end)
@@ -331,9 +319,9 @@ fn plugin_action(a: PluginAction, given: client.settings.rows.Given, mut cmds: u
             } else if q is .RemoveAccount(_, _) {
                 "Remove account?"
             } else if q is .Unsubscribe(_) { "Remove automation?" } else { "Remove plugin?" }
-            let text = if q is .Disconnect(_) { "Reconnect to use this server again." } else if q is .Unsubscribe(_) { "This automation will no longer run." } else {
-                "This removes it from all your machines."
-            }
+            let text = if q is .Disconnect(_) { "Reconnect to use this server again." }
+                else if q is .Unsubscribe(_) { "This automation will no longer run." }
+                else { "It will be removed from every machine." }
             let alert = ui.Alert.new<Msg>(title, text)
             alert.button(
                 if q is .Disconnect(_) { "Sign Out" } else { "Remove" }, .Destructive, .Plugin(.Ask(q.clone()))
@@ -342,7 +330,8 @@ fn plugin_action(a: PluginAction, given: client.settings.rows.Given, mut cmds: u
             cmds.alert(move alert)
             []
         }
-        .Theme(_) | .Probe(_) | .Preview(_) | .Fold(_) | .AddName | .DropName(_) | .Check | .CancelLogin
+        .Theme(_) | .Probe(_) | .Preview(_) | .List(_, _) | .Automations(_)
+        | .Fold(_) | .AddName | .DropName(_) | .Check | .CancelLogin
         | .Ask(_) | .Home | .Inspect(_)
         | .Open(_) | .Add | .Set(_, _)
         | .Retry | .Earlier(_) | .Write(_, _) | .Configure(_, _) | .Edit(_) | .Submit => [.Plugin(a.clone())]

@@ -256,7 +256,7 @@ test "plugin credentials never reach the client.sqlite settings store" {
         for name in ["Notebook", "Add Account"] {
             d.advance_ms(300)
             d.click(name)
-            for _ in 0..5 { for m in move d.page.state.learned() { d.send_msg(m) } }
+            for _ in 0..8 { for m in move d.page.state.learned() { d.send_msg(m) } }
         }
         d.advance_ms(300)
         assert d.tab_to("Workspace")

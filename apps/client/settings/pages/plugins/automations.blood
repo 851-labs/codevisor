@@ -1,0 +1,111 @@
+/// What runs because of events of a plugin. The page of each plugin counts its own, and the menu of the list has all.
+namespace client.settings.pages
+
+enum Automations { Needed, Asking(core.RequestId), Known(Vec<api.PluginEventSubscription>), Unavailable }
+
+fn Plugins.ask_automations(
+    p: Plugins, machine: client.workspaces.MachineId, mut out: Vec<PluginUpdate>
+) needs { client.workspaces.Plugins } {
+    if p.automations is .Needed && p.screen is .Server(_) | .Accounts(_, _, _) | .Chrome(_, _) {
+        out.push(.Counting(client.workspaces.Plugins.ask(machine, .Subscriptions, [])))
+    }
+}
+fn Plugins.automations_answer(mut p: Plugins, e: client.workspaces.PluginEvent) -> bool {
+    let .Asking(id) = p.automations else { return false }
+    if e.id != id { return false }
+    p.automations = if e.answer is .Ok(.Subscriptions(list)) {
+        .Known(list.subscriptions.clone())
+    } else { .Unavailable }
+    true
+}
+fn Plugins.automations_of(p: Plugins, server: str) -> Vec<api.PluginEventSubscription> {
+    if p.automations is .Known(all) { [a.clone() for a in all if a.plugin == server] } else { [] }
+}
+/// The lists of an installed plugin, as its server counts them. One that isn't from the catalog has only tools.
+fn installed_lists(p: Plugins, s: api.McpServer) -> client.settings.rows.Section<Msg> {
+    let group = section("Capabilities", [])
+    let count = p.automations_of(s.id).len()
+    if count > 0 {
+        group.rows.push(client.settings.rows.Row.open(
+            "automations", "Automations", .Value("$count"), Msg.Plugin(.Automations(s.id.clone()))
+        ))
+    }
+    if s.capabilities is .Some(caps) {
+        group.rows.append_move(capability_rows(caps, { page => .List(s.id.clone(), page) }))
+    } else {
+        group.rows.push(client.settings.rows.Row.open(
+            "tools", "Tools", .Value("${s.tool_count}"), Msg.Plugin(.Ask(.Tools(s.id.clone())))
+        ))
+    }
+    group
+}
+fn installed_list(p: Plugins, id: str, page: Preview) -> client.settings.rows.Page<Msg> {
+    let s = p.servers.find({ s => s.id == id })
+        ?? return page_of([plug_section("Plugin no longer installed", [])])
+    let rows = if s.capabilities is .Some(caps) { details(caps, page) } else { [] }
+    if rows.is_empty() { rows.push(client.settings.rows.Row.sentence<Msg>("empty", "Nothing here any more")) }
+    let group = section(page.title(), move rows)
+    group.buttons = [plug_button("Back", .Open(id.clone()))]
+    page_of([group])
+}
+/// `of` is the plugin whose page it was opened from.
+fn automation_page(
+    items: Vec<api.PluginEventSubscription>, of: Option<str>, chat: str -> Option<str>
+) -> client.settings.rows.Page<Msg> {
+    let group = section("Automations", [])
+    group.buttons = [match of {
+        .Some(id) => plug_button("Back", .Open(id.clone())), .None => plug_button("Back to Plugins", .Home)
+    }]
+    for a in items {
+        if of is .Some(id) && a.plugin != id { continue }
+        let about: Vec<str> = []
+        if of is .None { about.push(a.plugin_name.clone()) }
+        if a.note is .Some(_) { about.push(a.explained.clone()) }
+        if chat(a.session_id) is .Some(title) { about.push(move title) }
+        if a.paused_reason is .Some(reason) { about.push("Paused — $reason") }
+        let button = plug_button("Remove…", .Confirm(.Unsubscribe(a.id.clone())))
+        let item = client.settings.rows.Row.button("event-${a.id}", a.note ?? a.explained, button)
+        if !about.is_empty() { item = item.about(std.text.join(about, " · ")) }
+        group.rows.push(move item)
+    }
+    if group.rows.is_empty() { group.rows.push(client.settings.rows.Row.sentence<Msg>("empty", "No automations")) }
+    page_of([group])
+}
+fn Known.chat_title(k: Known, machine: client.workspaces.MachineId, chat: str) -> Option<str> {
+    for w in k.workspaces {
+        if w.machine != machine { continue }
+        for t in w.tabs {
+            if t.content is .Chat { id, .. } && id.text == std.text.lower(chat) {
+                return .Some(if t.title.is_empty() { w.title.clone() } else { t.title.clone() })
+            }
+        }
+    }
+    .None
+}
+/// Whether plugins of the catalog have accounts. Only the catalog says so, and an empty list doesn't mean it.
+enum HasAccounts { Asking(core.RequestId), Known(bool) }
+fn Plugins.ask_accounts(
+    p: Plugins, machine: client.workspaces.MachineId, mut out: Vec<PluginUpdate>
+) needs { client.workspaces.Plugins } {
+    let .Accounts(id, _, _) = p.screen else { return }
+    for s in p.servers {
+        if s.id != id { continue }
+        let catalog = s.catalog_id ?? return
+        if p.described.any({ one => one.0 == catalog }) { return }
+        let ask = client.workspaces.Plugins.ask(machine, .Details(catalog.clone()), [])
+        out.push(.Describing(ask, catalog.clone()))
+    }
+}
+fn Plugins.accounts_answer(mut p: Plugins, e: client.workspaces.PluginEvent) -> bool {
+    for one in mut p.described {
+        if !(one.1 is .Asking(id) && id == e.id) { continue }
+        // Without an answer the section shows, and its button says what is wrong.
+        one.1 = .Known(!(e.answer is .Ok(.Details(entry)) && entry.accounts is .None))
+        return true
+    }
+    false
+}
+fn Plugins.has_accounts(p: Plugins, s: api.McpServer, known: [api.PluginAccount]) -> bool {
+    let catalog = s.catalog_id ?? return true
+    !known.is_empty() || p.described.any({ one => one.0 == catalog && one.1 is .Known(true) })
+}

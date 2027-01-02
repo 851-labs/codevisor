@@ -1,0 +1,11 @@
+/// When what somebody typed is taken from the fields.
+namespace client.settings.pages
+
+pub fn Plugins.collecting(p: Plugins) -> bool {
+    if p.task is .Queued(.Accounts(_)) { return false }
+    p.screen is .Account(_) | .Add(_)
+}
+pub fn Plugins.ready_to_send(p: Plugins, machines: Vec<client.workspaces.Machine>) -> bool {
+    if p.machine(machines) is .None { return false }
+    p.task is .Queued(.SaveAccount(_, _, _)) | .Queued(.SignIn(_, _)) | .Queued(.Create(_)) | .Queued(.Update(_, _))
+}

@@ -106,7 +106,7 @@ pub fn main() -> u8 {
                     cloud.live.Account(account_line), cloud.live.Machines(account_line)
                     network.Native, SystemPath, local_network.Lan
                     web_host.Live(workers.web)
-                    connection.KnownAddresses, connection.LiveMachines(workers.machines)
+                    connection.KnownAddresses, connection.LiveMachines(workers.machines, workers.fleet)
                     sidebar_server.Live(workers.filing)
                     launch.live.Live(workers.startup)
                     pane_sync.live.Live(workers.layouts)

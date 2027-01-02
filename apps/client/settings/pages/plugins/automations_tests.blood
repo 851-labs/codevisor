@@ -1,0 +1,34 @@
+namespace client.settings.pages
+
+priv fn automation(id: str, plugin: str) -> api.PluginEventSubscription {
+    api.PluginEventSubscription {
+        id: id.clone(), session_id: "CHAT", plugin: plugin.clone(), plugin_name: "Lamp", event: "on"
+        arguments: std.Map.new(), explained: "When the lamp goes on", note: .Some("Say good evening"), once: false
+        created_by: .Agent, created_at: ""
+    }
+}
+
+test "a plugin counts its own automations, and names the chat of each" {
+    let p = Plugins.new()
+    p.servers = [api.McpServer {
+        id: "lamp", name: "Lamp", kind: .Managed, can_edit: false, can_remove: true, transport: .Stdio, args: []
+        enabled: true, auth_type: .None, connection_state: .Connected, tool_count: 1, created_at: "", updated_at: ""
+        capabilities: .Some(api.PluginCapabilities {
+            tools: [api.PluginToolDigest { name: "switch" }], skills: [], events: [api.PluginEventDigest { name: "on" }]
+            panes: [], ingress: []
+        })
+    }]
+    p.automations = .Known([automation("one", "lamp"), automation("two", "other")])
+    let lists = installed_lists(p, p.servers[0])
+    assert [r.title.clone() for r in lists.rows] == ["Automations", "Tools", "Events"]
+    assert lists.rows[0].control is .Open { status: .Value("1"), msg: .Plugin(.Automations("lamp")) }
+    assert lists.rows[2].control is .Open { msg: .Plugin(.List("lamp", .Events)), .. }
+
+    p.on(.Automations("lamp"))
+    assert p.screen is .Events(items, .Some(_)) && items.len() == 1
+    let page = automation_page(p.automations_of("lamp"), .Some("lamp"), { id => .Some("Evening in $id") })
+    let row = page.row("event-one") ?? return assert false
+    assert row.title == "Say good evening" && row.detail == "When the lamp goes on · Evening in CHAT"
+    let none = automation_page([], .None, { _ => .None })
+    assert none.row("empty") is .Some(_)
+}

@@ -1,0 +1,177 @@
+/// The worker that carries the lists between the machines that answer. `client.connection` tells it which those are and
+/// what changed there, so it goes on while no window is open, and asks nothing on a timer.
+namespace client.fleet_sync
+
+@derive(Eq) pub struct Peer { pub machine: client.workspaces.MachineId, pub kind: PeerKind = .Own }
+@derive(Copy, Eq) pub enum PeerKind { Own, Sandbox }
+pub enum Job {
+    /// Those that answer now.
+    Peers(Vec<Peer>)
+    /// What one of them says is new.
+    Changed(client.workspaces.MachineId, api.Json)
+    /// Events of this one are lost, so anything can be new.
+    Missed(client.workspaces.MachineId)
+}
+/// What this worker has to do with an update of the machines, if anything.
+pub fn Job.of(update: client.workspaces.MachineUpdate) -> Option<Job> {
+    match update {
+        .Machines(all) => .Some(.Peers([Peer {
+            machine: m.id.clone(), kind: if m.sandbox is .Some(_) { .Sandbox } else { .Own }
+        } for m in all if m.reach is .Online(_)]))
+        .Event { machine, event } => if event.kind is .SyncChanged {
+            .Some(.Changed(machine.clone(), event.payload.clone()))
+        } else { .None }
+        .Missed { machine } => .Some(.Missed(machine.clone()))
+        .Workspaces { .. } | .Sessions { .. } | .BotSessions { .. } => .None
+    }
+}
+
+/// The files of skills, which are too large for a list. They are named by what is in them.
+pub shareable service Archives {
+    fn read(at: api.Address, hash: str) -> Result<std.bytes.Bytes, api.Failure>
+    fn write(at: api.Address, hash: str, bytes: [u8]) -> Result<(), api.Failure>
+}
+pub layer LiveArchives: Archives needs { std.sys.Net, std.sys.Poll } {
+    fn read(at: api.Address, hash: str) -> Result<std.bytes.Bytes, api.Failure> {
+        api.live.transfer(at, api.get_sync_blob(hash), [])
+    }
+    fn write(at: api.Address, hash: str, bytes: [u8]) -> Result<(), api.Failure> {
+        match move api.live.transfer(at, api.put_sync_blob(hash), bytes.to_vec()) {
+            .Ok(_) => .Ok(()), .Err(why) => .Err(move why)
+        }
+    }
+}
+
+/// `folder` has `client.sqlite`. Without one nothing is kept, and a machine that comes later still gets everything.
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, ()>>, folder: str) needs {
+    api.Transport, client.calls.Addresses, Archives, worker.Wake, sqlite.Native, std.sys.Fs
+} {
+    let jobs = end.recv() ?? return
+    defer worker.WorkerEnd.release(move jobs)
+    let fleet = Fleet { replica: read_replica(folder) }
+    while move jobs.next() is .Some(job) {
+        fleet.take(move job)
+        fleet.save(folder)
+    }
+}
+
+struct Fleet {
+    replica: Replica = Replica {}
+    peers: Vec<Peer> = []
+    /// The lists that changed since they were saved.
+    unsaved: Vec<str> = []
+}
+
+fn Fleet.take(mut f: Fleet, move job: Job) needs { api.Transport, client.calls.Addresses, Archives } {
+    match move job {
+        .Peers(now) => {
+            let new = [p.clone() for p in now if !f.peers.contains(p)]
+            f.peers = move now
+            for p in new { f.meet(p) }
+        }
+        .Missed(machine) => if f.peers.find({ p => p.machine == machine }) is .Some(p) { f.meet(p.clone()) }
+        .Changed(machine, payload) => {
+            if !f.peers.any({ p => p.machine == machine && p.kind is .Own }) { return }
+            let change = payload.read<api.SyncDocument>() ?? return
+            if LISTS.any({ one => one == change.namespace_ }) { f.learn(machine, change.namespace_, change.entries) }
+        }
+    }
+}
+/// A machine answers that didn't before. It gets all that is known, and what it has goes to the others.
+priv fn Fleet.meet(mut f: Fleet, p: Peer) needs { api.Transport, client.calls.Addresses, Archives } {
+    let .Ok(at) = move client.calls.Addresses.address(p.machine) else { return }
+    if p.kind is .Sandbox {
+        // It is there for one task, and has the accounts that it was made with.
+        f.give(at, HARNESSES)
+        return
+    }
+    for list in LISTS {
+        let asked = api.put_sync(list, api.PutSyncRequest { entries: f.replica.entries(list) })
+        // A server that is older doesn't know every list.
+        let .Ok(now) = move api.Transport.send(at, asked).read<api.SyncDocument>() else { continue }
+        f.learn(p.machine, list, now.entries)
+    }
+    let after = [api.post_sync_mcps_reconcile(), api.post_sync_harnesses_reconcile(), api.post_sync_accounts_publish()]
+    for request in after {
+        // What it can't do now it does with the next change.
+        let _ = api.Transport.send(at, request)
+    }
+    f.carry_skills()
+}
+/// What one machine has goes to the others, if it is news.
+priv fn Fleet.learn(
+    mut f: Fleet, from: client.workspaces.MachineId, list: str, entries: [api.SyncEntry]
+) needs { api.Transport, client.calls.Addresses, Archives } {
+    if !f.replica.merge(list, entries) { return }
+    if !f.unsaved.contains(list) { f.unsaved.push(list.clone()) }
+    for p in f.peers {
+        if p.machine == from || p.kind is .Sandbox && list != HARNESSES { continue }
+        let .Ok(at) = move client.calls.Addresses.address(p.machine) else { continue }
+        f.give(at, list)
+    }
+    if list == SKILLS { f.carry_skills() }
+}
+priv fn Fleet.give(f: Fleet, at: api.Address, list: str) needs { api.Transport } {
+    let entries = f.replica.entries(list)
+    if entries.is_empty() { return }
+    if api.Transport.send(at, api.put_sync(list, api.PutSyncRequest { entries })) is .Failed(_) { return }
+    let after = match list {
+        "mcps" => api.post_sync_mcps_reconcile()
+        "harnesses" => api.post_sync_harnesses_reconcile()
+        "harness-credentials" | "harness-shared-accounts" =>
+            api.Request.new(.Post, "/v1/sync/credentials/reconcile")
+        _ => return
+    }
+    let _ = api.Transport.send(at, after)
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct SkillsState { missing_blobs: Vec<MissingBlob> = [] }
+@derive(std.Json) priv struct MissingBlob { hash: str }
+/// Each machine says which files it lacks. Another one has them.
+priv fn Fleet.carry_skills(f: Fleet) needs { api.Transport, client.calls.Addresses, Archives } {
+    let all: Vec<api.Address> = []
+    for p in f.peers {
+        if p.kind is .Own && move client.calls.Addresses.address(p.machine) is .Ok(at) { all.push(move at) }
+    }
+    for at in all {
+        let asked = api.post_sync_skills_reconcile()
+        let .Ok(state) = move api.Transport.send(at, asked).read<SkillsState>() else { continue }
+        let arrived = false
+        for lacks in state.missing_blobs {
+            for from in all {
+                if from == at { continue }
+                let .Ok(bytes) = move Archives.read(from, lacks.hash) else { continue }
+                if Archives.write(at, lacks.hash, bytes.view_of()) is .Ok(_) { arrived = true; break }
+            }
+        }
+        if arrived { let _ = api.Transport.send(at, api.post_sync_skills_reconcile()) }
+    }
+}
+
+priv fn read_replica(folder: str) -> Replica needs { sqlite.Native, std.sys.Fs } {
+    let out = Replica {}
+    if folder.is_empty() { return out }
+    // Without what was known the machines still tell each other, as soon as two of them answer.
+    let found = client.storage.Database.open_existing(folder) ?? return out
+    if move found is .Some(file) {
+        for list in LISTS {
+            let text = file.value(.Values, key_of(list)) ?? continue
+            if text is .Some(json) && (try std.json.decode<Vec<api.SyncEntry>>(json)) is .Ok(entries) {
+                let _ = out.merge(list, entries)
+            }
+        }
+        client.storage.Database.close(move file)
+    }
+    out
+}
+priv fn Fleet.save(mut f: Fleet, folder: str) needs { sqlite.Native, std.sys.Fs } {
+    if folder.is_empty() || f.unsaved.is_empty() { return }
+    let file = client.storage.Database.open(folder) ?? return
+    let changes: Vec<client.storage.Change> = []
+    for list in f.unsaved {
+        changes.push(.Put { table: .Values, key: key_of(list), json: std.json.encode(f.replica.entries(list)) })
+    }
+    // It is tried again with the next change.
+    if (try file.apply(changes)) is .Ok(_) { f.unsaved.clear() }
+    client.storage.Database.close(move file)
+}

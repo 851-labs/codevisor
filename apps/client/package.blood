@@ -84,7 +84,8 @@ Package {
         Dep { name: "client.browser_control.live", caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
         Dep { name: "client.library", caps: [.Clock, .Scheduler, .Process, .Net, .Random] }
         Dep { name: "client.network", allow_ffi: true }
-        Dep { name: "client.connection", caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
+        Dep { name: "client.connection", caps: [.Clock, .Fs, .Net, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "client.fleet_sync", caps: [.Clock, .Fs, .Net, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "client.installed", caps: [.Clock, .Env, .Fs, .Process, .Scheduler], allow_ffi: true }
         Dep { name: "worker", caps: [.Clock] }, Dep { name: "window_wake", caps: [.Clock], allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "dev_tools", allow_ffi: true }

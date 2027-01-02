@@ -202,7 +202,7 @@ fn Plugins.current_name(p: Plugins) -> Option<str> {
         .Server(key) | .Chrome(key, _) | .Accounts(key, _, _) => key.clone()
         .Account(d) if d.mode is .New(_) && d.spec.guide is .Some(_) => d.server.clone()
         .Account(_) | .SignIn(_, _, _, _) | .Installed | .Catalog(_, _) | .Entry(_, _) | .Tools(_, _)
-        | .Events(_) | .Add(_) => return .None
+        | .Events(_, _) | .Contents(_, _) | .Add(_) => return .None
     }
     for server in p.servers { if server.id == id { return .Some(server.name.clone()) } }
     .None

@@ -50,5 +50,5 @@ Linux checks used a 36-skill scratch library, an additional HTTP client adding a
 - [ ] (S) See the closed book and circled action icons from Swift in the library.
 - [ ] (M) Pick skills with the right invocation prefix in drafts and live chats, combining built-in, project, personal, plugin and shared skills without invalid entries or duplicate names. waits for client-composer
 - [ ] (M) See the library and chat picker refresh after changes to an agent or after adding or removing a skill on another machine.
-- [ ] (S) See a removal arrive on a second machine.
+- [x] See a removal arrive on a second machine.
 - [ ] (M) Keep the current chat’s skill choices on an older server or in a placeholder project. waits for client-composer

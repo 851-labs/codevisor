@@ -1,0 +1,133 @@
+namespace client.fleet_sync
+
+/// Two machines and a sandbox that merge as the real ones do, and keep the files of skills by their names.
+priv struct Host { lists: Replica = Replica {}, files: Vec<str> = [], lacks: Vec<str> = [], asked: Vec<str> = [] }
+priv shareable service Hosts {
+    fn set(name: str, change: (mut Host) -> ())
+    fn host(name: str) -> Host
+}
+priv struct Named { name: str, host: Host }
+priv layer FakeHosts: api.Transport, client.calls.Addresses, Archives, Hosts {
+    let all: std.sync.Mutex<Vec<Named>> = std.sync.Mutex.new([
+        Named { name: "a", host: Host {} }, Named { name: "b", host: Host {} }, Named { name: "box", host: Host {} }
+    ])
+    fn address(machine: client.workspaces.MachineId) -> Result<api.Address, api.Failure> {
+        .Ok(api.Address { url: machine.text.clone() })
+    }
+    fn set(name: str, change: (mut Host) -> ()) {
+        all.with { mut l => for x in mut l { if x.name == name { change(mut x.host) } } }
+    }
+    fn host(name: str) -> Host {
+        all.with { l =>
+            for x in l { if x.name == name { return x.host.clone() } }
+            Host {}
+        }
+    }
+    fn read(at: api.Address, hash: str) -> Result<std.bytes.Bytes, api.Failure> {
+        all.with { l =>
+            for x in l {
+                if x.name != at.url || !x.host.files.contains(hash) { continue }
+                return .Ok(std.bytes.Bytes.from_vec(std.bytes.of_str(hash)))
+            }
+            .Err(.Refused { status: 404, message: "Blob not found" })
+        }
+    }
+    fn write(at: api.Address, hash: str, _bytes: [u8]) -> Result<(), api.Failure> {
+        all.with { mut l =>
+            for x in mut l {
+                if x.name != at.url { continue }
+                x.host.files.push(hash.clone())
+                x.host.lacks.retain { h => h != hash }
+            }
+            .Ok(())
+        }
+    }
+    fn send(to: api.Address, request: api.Request) -> api.Reply {
+        all.with { mut l =>
+            for x in mut l {
+                if x.name != to.url { continue }
+                x.host.asked.push("${request.method.text()} ${request.path}")
+                if request.path == "/v1/sync/skills/reconcile" {
+                    let missing: Vec<MissingBlob> = []
+                    let lacks = x.host.lacks.clone()
+                    for h in lacks { missing.push(MissingBlob { hash: h.clone() }) }
+                    return .Answered(api.Json.of(SkillsState { missing_blobs: missing }))
+                }
+                if !(request.method is .Put) { return .Answered(api.Json { text: "{}" }) }
+                let list = request.path["/v1/sync/".len()..].clone()
+                let body = std.json.decode<api.PutSyncRequest>(request.body) ?? return .Answered(api.Json { text: "{}" })
+                let _ = x.host.lists.merge(list, body.entries)
+                let entries = x.host.lists.entries(list)
+                return .Answered(api.Json.of(api.SyncDocument { namespace_: list, entries }))
+            }
+            .Failed(.Unreachable { reason: "No such host" })
+        }
+    }
+}
+priv fn entry(key: str, at: i64, deleted: bool = false) -> api.SyncEntry {
+    api.SyncEntry {
+        key: key.clone(), value: api.Json { text: "$at" }, deleted: if deleted { .Some(true) } else { .None }
+        timestamp: api.SyncTimestamp { wall_ms: at, counter: 0, device_id: "d" }
+    }
+}
+priv fn peers(names: [str]) -> Job {
+    .Peers([Peer {
+        machine: client.workspaces.MachineId { text: n.clone() }, kind: if n == "box" { .Sandbox } else { .Own }
+    } for n in names])
+}
+priv fn change(from: str, list: str, entries: [api.SyncEntry]) -> Job {
+    let all = api.SyncDocument { namespace_: list.clone(), entries: entries.to_vec() }
+    .Changed(client.workspaces.MachineId { text: from.clone() }, api.Json.of(all))
+}
+
+test "two machines that meet have the same plugins, and a removal reaches the other" {
+    provide { FakeHosts } {
+        Hosts.set("a") { mut h => let _ = h.lists.merge("mcps", [entry("lamp", 1)]) }
+        Hosts.set("b") { mut h => let _ = h.lists.merge("mcps", [entry("shelf", 2)]) }
+        let f = Fleet {}
+        f.take(peers(["a", "b"]))
+        for name in ["a", "b"] { assert Hosts.host(name).lists.entries("mcps").len() == 2 }
+        assert Hosts.host("a").asked.contains("POST /v1/sync/mcps/reconcile")
+        f.take(change("a", "mcps", [entry("lamp", 9, true)]))
+        assert Hosts.host("b").lists.entries("mcps").any({ e => e.key == "lamp" && e.deleted == .Some(true) })
+        // What is known already is nobody's news, or the machines would tell each other forever.
+        let before = Hosts.host("a").asked.len() + Hosts.host("b").asked.len()
+        f.take(change("b", "mcps", [entry("lamp", 9, true), entry("shelf", 1)]))
+        assert Hosts.host("a").asked.len() + Hosts.host("b").asked.len() == before
+    }
+}
+
+test "a change reaches a machine that was away, though the one it came from is gone by then" {
+    provide { FakeHosts } {
+        let f = Fleet {}
+        f.take(peers(["a"]))
+        f.take(change("a", "settings", [entry("theme", 3)]))
+        f.take(peers([]))
+        assert Hosts.host("b").lists.entries("settings").is_empty()
+        f.take(peers(["b"]))
+        assert Hosts.host("b").lists.entries("settings").len() == 1
+    }
+}
+
+test "the files of a skill go from the machine that has them to the one that lacks them" {
+    provide { FakeHosts } {
+        Hosts.set("a") { mut h => h.files.push("hash") }
+        Hosts.set("b") { mut h => h.lacks.push("hash") }
+        let f = Fleet {}
+        f.take(peers(["a", "b"]))
+        assert Hosts.host("b").files == ["hash"] && Hosts.host("b").lacks.is_empty()
+    }
+}
+
+test "a sandbox hears only which harnesses there are, and nothing of it goes to the others" {
+    provide { FakeHosts } {
+        let f = Fleet {}
+        f.take(peers(["a", "box"]))
+        f.take(change("a", "plugin-accounts", [entry("key", 1)]))
+        f.take(change("a", "harnesses", [entry("codex", 1)]))
+        f.take(change("box", "settings", [entry("theme", 1)]))
+        let box = Hosts.host("box")
+        assert box.lists.entries("plugin-accounts").is_empty() && box.lists.entries("harnesses").len() == 1
+        assert Hosts.host("a").lists.entries("settings").is_empty()
+    }
+}
