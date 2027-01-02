@@ -442,6 +442,7 @@ typedef struct WinCaptionFrame {
 
 #include "files_win.h"
 #include "caret_win.h"
+#include "clause_win.h"
 #include "../touch.h"
 
 typedef struct WinShell {
@@ -1583,6 +1584,23 @@ static void sync_ime_windows(WinShell *s) {
     ImmReleaseContext(s->hwnd, himc);
 }
 
+// The part that the input method is converting, or `caret` when it converts none.
+static Clause clause_of(HIMC himc, int units, Clause caret) {
+    BYTE *marks = calloc((size_t)units + 1u, 1u);
+    if (!marks) return caret;
+    const LONG n = ImmGetCompositionStringW(himc, GCS_COMPATTR, marks, (DWORD)units);
+    const Clause part = clause_in(marks, n < units ? n : units);
+    free(marks);
+    return part.to > part.from ? part : caret;
+}
+
+// How many bytes the first `units` of `all` take as UTF-8, `most` at the most.
+static uint32_t utf8_bytes(const wchar_t *text, LONG units, int all, uint32_t most) {
+    if (units <= 0) return 0u;
+    const int n = WideCharToMultiByte(CP_UTF8, 0u, text, units < all ? (int)units : all, NULL, 0, NULL, NULL);
+    return n < 0 ? 0u : (uint32_t)n < most ? (uint32_t)n : most;
+}
+
 static void handle_ime_composition(WinShell *s, LPARAM lp) {
     if (!s || !s->hwnd) return;
     HIMC himc = ImmGetContext(s->hwnd);
@@ -1645,7 +1663,7 @@ static void handle_ime_composition(WinShell *s, LPARAM lp) {
     if (result_ok && (lp & GCS_COMPSTR) != 0) {
         LONG bytes = ImmGetCompositionStringW(himc, GCS_COMPSTR, NULL, 0u);
         uint32_t pre_len = 0u;
-        uint32_t byte_cur = 0u;
+        uint32_t byte_from = 0u, byte_to = 0u;
         bool emit_preedit = false;
         if (bytes > 0 && ((size_t)bytes % sizeof(wchar_t)) == 0u) {
             size_t wcount = (size_t)bytes / sizeof(wchar_t);
@@ -1668,18 +1686,13 @@ static void handle_ime_composition(WinShell *s, LPARAM lp) {
                                 }
                                 ReleaseSRWLockExclusive(&s->mu);
 
+                                Clause part = {.from = wc, .to = wc};
                                 if ((lp & GCS_CURSORPOS) != 0) {
-                                    LONG wcur = ImmGetCompositionStringW(himc, GCS_CURSORPOS, NULL, 0u);
-                                    if (wcur > 0) {
-                                        int cwc = (int)(wcur > (LONG)wc ? wc : (int)wcur);
-                                        int cb = WideCharToMultiByte(CP_UTF8, 0u, wbuf, cwc, NULL, 0, NULL, NULL);
-                                        if (cb > 0) {
-                                            byte_cur = (uint32_t)cb > pre_len ? pre_len : (uint32_t)cb;
-                                        }
-                                    }
-                                } else {
-                                    byte_cur = pre_len;
+                                    part.from = part.to = ImmGetCompositionStringW(himc, GCS_CURSORPOS, NULL, 0u);
                                 }
+                                if ((lp & GCS_COMPATTR) != 0) part = clause_of(himc, wc, part);
+                                byte_from = utf8_bytes(wbuf, part.from, wc, pre_len);
+                                byte_to = utf8_bytes(wbuf, part.to, wc, pre_len);
                             }
                             free(u8);
                         }
@@ -1702,8 +1715,8 @@ static void handle_ime_composition(WinShell *s, LPARAM lp) {
             (void)push_event_shell(s, (HostEvent){
                 .kind = UI_EV_PREEDIT,
                 .mods = pre_len,
-                .a = (int32_t)byte_cur,
-                .b = (int32_t)byte_cur,
+                .a = (int32_t)byte_from,
+                .b = (int32_t)byte_to,
                 .t_ns = ts,
             });
         }

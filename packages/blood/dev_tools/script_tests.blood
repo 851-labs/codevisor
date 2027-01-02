@@ -135,6 +135,14 @@ test "a line without a time starts now, with the same verbs" {
     assert parse_line("0.5 press Save") is .None && parse_line("") is .None
 }
 
+test "composed text has its clause in brackets" {
+    assert steps("0 compose に[ほん]か")[0].action == Action.Compose { text: "にほんか", from: 3, to: 9 }
+    assert steps("0 compose かな")[0].action == Action.Compose { text: "かな", from: 6, to: 6 }
+    assert steps("0 compose []")[0].action == Action.Compose { text: "", from: 0, to: 0 }
+    assert steps("0 commit 日本 語")[0].action == Action.Commit { text: "日本 語" }
+    assert parse_line("compose に[ほん") is .None && parse_line("commit") is .None
+}
+
 priv fn is_release(s: Step, key: i32) -> bool {
     s.action is .Event { kind, a, .. } && kind == ui.engine.EV_KEY_UP && a == key
 }

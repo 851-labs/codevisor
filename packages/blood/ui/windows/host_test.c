@@ -14,6 +14,7 @@ extern uint64_t blood_win_surface_view(uint64_t host, uint64_t slot, uint64_t wi
 
 #include "files_win.h"
 #include "caret_win.h"
+#include "clause_win.h"
 
 #include "../touch.h"
 // What ui.KeyLayout hears of a German keyboard, in this thread alone.
@@ -72,6 +73,19 @@ static void test_characters(void) {
     assert(!ui_win_decode_wm_char(&high, 0xd83d));
     assert(ui_win_decode_wm_char(&high, 0xde00) == 0x1f600 && !high);
 }
+static void test_clause(void) {
+    enum { TYPED = ATTR_INPUT, DONE = ATTR_CONVERTED, NOW = ATTR_TARGET_CONVERTED, RAW = ATTR_TARGET_NOTCONVERTED };
+    const BYTE typed[] = {TYPED, TYPED}, second[] = {DONE, DONE, NOW, NOW, NOW, DONE}, raw[] = {RAW, RAW, TYPED};
+    Clause part = clause_in(typed, ARRAYSIZE(typed));
+    assert(part.from == part.to);
+    part = clause_in(second, ARRAYSIZE(second));
+    assert(part.from == 2 && part.to == 5);
+    part = clause_in(raw, ARRAYSIZE(raw));
+    assert(part.from == 0 && part.to == 2);
+    part = clause_in(NULL, IMM_ERROR_NODATA);
+    assert(part.from == part.to);
+}
+
 static void test_caret(void) {
     QuadInst q[3] = {0};
     assert(last_caret(q, 3) == UINT32_MAX);
@@ -757,6 +771,7 @@ static void test_copies(uint64_t host) {
 int main(int count, char **words) {
     if (count == 4 && !strcmp(words[1], "COPY")) return (int)claim(words[2], words[3], 200);
     test_caret();
+    test_clause();
     test_gestures();
     test_characters();
     test_first_theme();

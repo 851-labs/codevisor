@@ -1829,25 +1829,24 @@ static bool is_title_press(NSEvent *e) {
     if (wake) post_wakeup_event();
 }
 
+// What is marked becomes text, as if it had been inserted. macOS asks for it when it ends a composition by itself.
 - (void)unmarkText {
-    BORROW_SHELL(s, self.shellHandle);
-    if (!s) return;
-    uint64_t ts = shell_now_ns(s);
-    pthread_mutex_lock(&s->mu);
-    bool pushed = false;
-    bool had = s->ime_preedit.len > 0u;
-    ui_ime_buf_clear(&s->ime_preedit);
-    s->ime_key_repeat = false;
-    s->ime_preedit_sel_start = 0u;
-    s->ime_preedit_sel_end = 0u;
-    inbox_drop_stale_preedit_locked(s);
-    if (had && !inbox_tail_is_preedit_clear_locked(s)) {
-        pushed = inbox_push_locked(s, (HostEvent){ .kind = UI_EV_PREEDIT, .mods = 0u, .a = 0, .b = 0, .t_ns = ts });
+    NSString *marked = nil;
+    {
+        BORROW_SHELL(s, self.shellHandle);
+        if (!s) return;
+        ImePreeditSnap snap = { 0 };
+        snapshot_ime_preedit(s, &snap);
+        if (snap.buf.len > 0u) {
+            marked = [[NSString alloc] initWithBytes:ui_ime_buf_data(&snap.buf) length:snap.buf.len encoding:NSUTF8StringEncoding];
+        }
+        ui_ime_buf_free(&snap.buf);
+        pthread_mutex_lock(&s->mu);
+        s->ime_key_repeat = false;
+        s->ime_handled_key = true;
+        pthread_mutex_unlock(&s->mu);
     }
-    bool wake = pushed && !s->headless && !s->ime_in_key && !tl_live_poll.in_appkit_send;
-    s->ime_handled_key = true;
-    pthread_mutex_unlock(&s->mu);
-    if (wake) post_wakeup_event();
+    if (marked) [self insertText:marked replacementRange:NSMakeRange(NSNotFound, 0)];
 }
 
 // Anchors both markedRange and selectedRange at cursor.sel_start and converts UTF-8 byte offsets
@@ -5796,11 +5795,11 @@ bool ui_shell_test_async_wakes(void) {
             ok = false;
         }
 
-        if (ok && async_wake_fire_and_wait(h, "unmarkText", ^{
-                [view unmarkText];
+        if (ok && async_wake_fire_and_wait(h, "empty setMarkedText", ^{
+                [view setMarkedText:@"" selectedRange:NSMakeRange(0, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
             }, &ev)) {
             if (!(ev.kind == UI_EV_PREEDIT && ev.mods == 0u)) {
-                fprintf(stderr, "async_wakes failed: unmarkText kind=%u mods=%u\n",
+                fprintf(stderr, "async_wakes failed: empty setMarkedText kind=%u mods=%u\n",
                         ev.kind, ev.mods);
                 ok = false;
             }
@@ -6990,6 +6989,7 @@ uint64_t blood_ui_now_ns(void) { return any_scripted_headless() ? 0uLL : shell_n
 #include "panes_mac.inc"
 #include "pane_menus_mac.inc"
 #include "drag_mac.inc"
+#include "composing_mac.inc"
 #include "pane_access_mac.inc"
 #include "panels_mac.inc"
 #include "photos_mac.inc"

@@ -11,6 +11,9 @@
 ///     2.2 wheel 0 -600 0.5             scroll as fingers on a trackpad do
 ///     2.9 key cmd+shift+p | key escape
 ///     3.0 type hello
+///     3.0 compose に[ほん]           mark text as an input method does, with the clause that it converts
+///     3.0 compose []                as Escape there: nothing is marked any more
+///     3.0 commit 日本               what the input method makes of it in the end
 ///     3.0 pick 2                    choose the second item of the open menu, or close it with 0
 ///     3.0 pick 1 ticked             press the first button of an alert with its box ticked
 ///     3.0 choose /Projects/lamp     answer an open file dialog, only without a window; pick 0 cancels it
@@ -39,6 +42,9 @@ namespace dev_tools.script
     /// Files of another app that are held over a point, or let go where they were held last.
     CarryFiles { x: f64, y: f64, paths: Vec<str> }
     DropFiles
+    /// Marks text as an input method does, with its clause from and to these bytes.
+    Compose { text: str, from: u64, to: u64 }
+    Commit { text: str }
     Settle
     Screenshot { name: str }
     /// What follows counts as a part of its own in the report.
@@ -57,7 +63,7 @@ namespace dev_tools.script
 fn Action.needs_window(a: Action) -> bool {
     match a {
         .Event { .. } | .PressLabel { .. } | .ResizeWindow { .. } | .Show(_) | .Screenshot { .. }
-        | .CarryFiles { .. } | .DropFiles => true
+        | .CarryFiles { .. } | .DropFiles | .Compose { .. } | .Commit { .. } => true
         .PickMenuItem { .. } | .ChooseFile { .. } | .Settle | .Mark { .. } | .ClickDock | .ChooseCommand { .. } | .Quit => false
     }
 }
@@ -148,6 +154,14 @@ priv fn key(chord: str) -> Action fails { std.Malformed } {
     .Event { kind: ui.engine.EV_KEY, mods, a: code, b: 0 }
 }
 
+/// `に[ほん]` is にほん with ほん as its clause. Without brackets the caret is at the end.
+priv fn marked(words: str) -> Action fails { std.Malformed } {
+    let from = words.find("[") ?? return .Compose { text: words.clone(), from: words.len, to: words.len }
+    let rest = words[from + 1..]
+    let length = rest.find("]") ?? fail std.Malformed { at: from }
+    .Compose { text: "${words[..from]}${rest[..length]}${rest[length + 1..]}", from, to: from + length }
+}
+
 /// How far along an eased movement is at `t` from 0 to 1.
 priv fn eased(t: f64) -> f64 { t * t * (3.0 - 2.0 * t) }
 
@@ -192,14 +206,14 @@ priv fn wheel(mut out: Vec<Step>, at: u64, dx: f64, dy: f64, length: f64) {
 /// The word after the time of a line, which says what happens.
 @derive(Copy, Eq) enum Verb {
     Move, Down, Up, Click, RightClick, Glide, Drag, Wheel, Press, Key, Type, Pick, Choose, Settle
-    Shot, Mark, Size, Front, Behind, Side, With, Hold, Dock, Menu, Item, Quit, Carry, Drop
+    Shot, Mark, Size, Front, Behind, Side, With, Hold, Dock, Menu, Item, Quit, Carry, Drop, Compose, Commit
 }
 priv fn Verb.parse(word: str) -> Option<Verb> {
     .Some(match word {
         "move" => .Move, "down" => .Down, "up" => .Up, "click" => .Click, "rightclick" => .RightClick
         "glide" => .Glide, "drag" => .Drag, "wheel" => .Wheel, "press" => .Press, "key" => .Key, "type" => .Type
         "pick" => .Pick, "choose" => .Choose, "settle" => .Settle, "shot" => .Shot, "mark" => .Mark, "size" => .Size
-        "carry" => .Carry, "drop" => .Drop
+        "carry" => .Carry, "drop" => .Drop, "compose" => .Compose, "commit" => .Commit
         "front" => .Front, "behind" => .Behind, "side" => .Side
         "with" => .With, "hold" => .Hold, "dock" => .Dock, "menu" => .Menu, "item" => .Item, "quit" => .Quit
         _ => return .None
@@ -214,7 +228,7 @@ priv fn Verb.argument_kind(v: Verb) -> ArgumentKind {
         .Glide | .Drag => .Numbers(5)
         .Wheel => .Numbers(3)
         .Press | .Key | .Type | .Pick | .Choose | .Shot | .Mark | .Side | .With | .Hold | .Menu | .Item
-        | .Carry | .Drop => .Words
+        | .Carry | .Drop | .Compose | .Commit => .Words
         .Settle | .Front | .Behind | .Dock | .Quit => .Nothing
     }
 }
@@ -308,6 +322,8 @@ priv fn add_line(mut out: Vec<Step>, line: str) fails { std.Malformed } {
             out.push(Step { at_ms: at, action: .CarryFiles { x, y, paths } })
             if verb is .Drop { out.push(Step { at_ms: at + 64, action: .DropFiles }) }
         }
+        .Compose => out.push(Step { at_ms: at, action: marked(rest)? })
+        .Commit => out.push(Step { at_ms: at, action: .Commit { text: rest } })
         .Settle => out.push(Step { at_ms: at, action: .Settle })
         .Shot => out.push(Step { at_ms: at, action: .Screenshot { name: rest } })
         .Mark => out.push(Step { at_ms: at, action: .Mark { name: rest } })
