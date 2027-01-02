@@ -22,6 +22,7 @@ fn command_groups() -> Vec<(str, Vec<Command>)> {
         ("Files", [Command.Save, .ShowFind, .Jump, .Undo, .Redo])
         ("Changes", [Command.Scope, .Files, .Switch, .Previous, .Next, .Viewed, .Comment])
         ("Browser", [Command.OpenLocation, .Reload, .LoadAnew, .ZoomIn, .ZoomOut, .ResetZoom, .DevTools])
+        ("Calls", [Command.MuteCall, .EndCall])
         ("Codevisor", [Command.Settings, .SearchSettings, .Updates, .Shortcuts, .ShowWindow, .CloseWindow, .Quit])
     ]
 }
@@ -43,6 +44,7 @@ priv fn Command.note(c: Command) -> str {
         (.ToggleDebugOverlay, "With developer commands on"), (.FindChat, "While a chat has the keyboard")
         (.Save, "While a file has the keyboard"), (.ShowFind, "In a file, a web page or a terminal")
         (.Scope, "While the changes have the keyboard"), (.OpenLocation, "While a web page has the keyboard")
+        (.MuteCall, "During a call, whatever has the keyboard"), (.EndCall, "Also while it still connects")
     ] { if one == c { return note.clone() } }
     ""
 }

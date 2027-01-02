@@ -22,11 +22,12 @@ fn Command.mac_keys(c: Command) -> (str, str) {
         .NextRegion => "f6", .PreviousRegion => "shift+f6", .FocusLeft => "ctrl+cmd+left"
         .FocusRight => "ctrl+cmd+right", .FocusUp => "ctrl+cmd+up", .FocusDown => "ctrl+cmd+down"
         .Save => "cmd+s", .ShowFind => "cmd+f", .Jump => "ctrl+g", .Undo => "cmd+z", .Redo => "shift+cmd+z"
-        .Scope => "shift+cmd+m", .Files => "shift+cmd+f", .Switch => "shift+cmd+u"
+        .MuteCall => "shift+cmd+m", .Files => "shift+cmd+f", .Switch => "shift+cmd+u"
         .Previous => "ctrl+up", .Next => "ctrl+down", .Viewed => "shift+cmd+v", .Comment => "shift+cmd+l"
         .OpenLocation => "cmd+l", .DevTools => "opt+cmd+i", .Reload => "cmd+r", .LoadAnew => "shift+cmd+r"
         .ZoomIn => "cmd+=", .ZoomOut => "cmd+-", .ResetZoom => "cmd+0"
-        .SplitLeft | .SplitUp | .ShowWindow | .Updates | .Shortcuts => ""
+        // Nobody should end a call by accident.
+        .EndCall | .Scope | .SplitLeft | .SplitUp | .ShowWindow | .Updates | .Shortcuts => ""
         .Settings => "cmd+,", .Quit => "cmd+q"
     }
     (usual, if c is .ShowFind { "cmd+f" } else { "" })
@@ -64,13 +65,13 @@ fn Command.pc_keys(c: Command) -> (str, str) {
         .FocusUp => ("shift+opt+up", ""), .FocusDown => ("shift+opt+down", "")
         .Save => ("cmd+s", ""), .ShowFind => ("cmd+f", "shift+cmd+f"), .Jump => ("cmd+g", "")
         .Undo => ("cmd+z", ""), .Redo => ("shift+cmd+z or cmd+y", "")
-        .Scope => ("shift+cmd+m", ""), .Files => ("shift+cmd+f", ""), .Switch => ("shift+cmd+u", "")
+        .MuteCall => ("shift+cmd+m", "shift+cmd+m"), .Files => ("shift+cmd+f", ""), .Switch => ("shift+cmd+u", "")
         .Previous => ("cmd+up", ""), .Next => ("cmd+down", ""), .Viewed => ("shift+cmd+v", "")
         .Comment => ("shift+cmd+l", "")
         .OpenLocation => ("cmd+l", ""), .DevTools => ("shift+cmd+i or f12", "")
         .Reload => ("cmd+r or f5", ""), .LoadAnew => ("cmd+f5 or shift+f5", "")
         .ZoomIn => ("cmd+=", ""), .ZoomOut => ("cmd+-", ""), .ResetZoom => ("cmd+0", "")
-        .SplitLeft | .SplitUp | .ShowWindow | .Updates | .Shortcuts => ("", "")
+        .EndCall | .Scope | .SplitLeft | .SplitUp | .ShowWindow | .Updates | .Shortcuts => ("", "")
         .Settings => ("cmd+,", "cmd+,"), .Quit => ("cmd+q", "shift+cmd+q")
     }
 }
@@ -89,7 +90,7 @@ fn Command.place(c: Command) -> str {
         | .ToggleInspector | .SplitRight | .SplitDown | .NextPane | .PreviousPane | .NextTab | .PreviousTab
         | .NextWorkspace | .PreviousWorkspace
         | .NextRegion | .PreviousRegion | .FocusLeft | .FocusRight | .FocusUp | .FocusDown | .SplitLeft | .SplitUp
-        | .CloseTab | .Reopen | .ToggleDebugOverlay
+        | .CloseTab | .Reopen | .ToggleDebugOverlay | .MuteCall | .EndCall
         | .ShowWindow | .Settings | .Updates | .Shortcuts | .Quit => ""
     }
 }

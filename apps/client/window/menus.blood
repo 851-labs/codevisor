@@ -105,6 +105,7 @@ fn State.menu_bar(s: State) -> ui.Menu<Msg> {
             s.add_items(mut b, [Command.ZoomIn, .ZoomOut, .ResetZoom])
         }
     }
+    if s.can_run(.EndCall) { m.menu("Call") { mut c => s.add_items(mut c, [Command.MuteCall, .EndCall]) } }
     if s.simulator_commands() is .Some(items) { items.add(mut m) { move action => .Simulator(move action) } }
     m.menu("Window") { mut w =>
         w.standard(.Minimize)

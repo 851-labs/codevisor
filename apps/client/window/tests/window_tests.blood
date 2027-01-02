@@ -255,7 +255,7 @@ test "on every system a key does one thing in each place, and leaves alone what 
                 let label = keymap.label_in(c.id(), now)
                 // Only in the menus and the palette.
                 if c is .NewBot | .NewProject | .SplitLeft | .SplitUp | .ShowWindow | .Updates | .Shortcuts
-                    | .CloseTab | .PinWorkspace | .RenameWorkspace | .ToggleDebugOverlay {
+                    | .CloseTab | .PinWorkspace | .RenameWorkspace | .ToggleDebugOverlay | .EndCall | .Scope {
                     assert label.is_empty()
                     continue
                 }
