@@ -50,3 +50,18 @@ test "a row that stays under every kind of press" {
         "lost: down rests [selected a], far rests [selected a], lost rests [selected a], on rests [selected a], up rests [selected a]"
     ]) { d => said(d) }
 }
+test "after Escape the button drags nothing, also once the card has gone" {
+    let d = dragged_page()
+    d.send_input(.Down { x: 120.0, y: 12.0 })
+    d.send_input(.Move { x: 120.0, y: 60.0 })
+    d.key(.Escape)
+    d.advance_ms(600)
+    assert d.page.list.drag.card() is .None
+    d.send_input(.Move { x: 120.0, y: 77.0 })
+    d.send_input(.Up { x: 120.0, y: 77.0 })
+    d.draw_frames(2)
+    assert said(d) == "rests [selected a]"
+    d.send_input(.Down { x: 120.0, y: 12.0 })
+    d.send_input(.Move { x: 120.0, y: 60.0 })
+    assert d.page.list.is_dragging()
+}

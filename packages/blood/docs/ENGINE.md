@@ -156,6 +156,14 @@ C, in `packages/blood/ui/mac`. An `.inc` is a part of `shell_mac.m`, `metal_mac.
 | `build-metallib.sh` | builds the shaders. Upstream does it with a command of its own tools since v0.0.27 |
 | `uploads_mac.inc` | draws new glyphs and icons into the atlases, which takes less memory than copying |
 
+## States that are ours
+
+Our rule that a state is one enum ([STRUCTURE](STRUCTURE.md)) goes before staying close to upstream. In a merge keep our side of these types, and bring upstream's change into it. `presses_tests.blood` beside each says what a press and a drag has to do after that.
+
+| Type | Upstream | Here |
+| --- | --- | --- |
+| `kit.navigation.State` | `drag`, `is_drag_cancelled`, `DragState` with `Hand` and a `generation` | `Drag`: `None`, `Held`, `LetGo` while the card fades, `Escaped` |
+
 ## What we do differently
 
 What macOS does decides. We keep our side of a conflict in these places.

@@ -59,7 +59,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<E
             s.scroll.on(m, now)
         }
         .Press(id) => {
-            s.is_drag_cancelled = false
+            s.drag.release_button()
             s.touch = .Pointer
             return s.activate(id, .Click, now, mut cmds)
         }
@@ -88,14 +88,11 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<E
             s.focus_group = .None
             s.touch = .Keys
         }
-        .Drag { id, drag: pull } => if !s.is_drag_cancelled { s.drag_to(id, pull, now, mut cmds) }
+        .Drag { id, drag: pull } => s.drag_to(id, pull, now, mut cmds)
         .AutoScroll(turn) => s.auto_scroll(turn, now, mut cmds)
         .Drop => return s.drop(now)
-        .CancelDrag { keys } => {
-            s.is_drag_cancelled = keys
-            s.cancel_drag(now)
-        }
-        .CardGone => if !s.is_dragging() { s.drag = .None }
+        .CancelDrag { keys } => s.cancel_drag(if keys { .Down } else { .Up }, now)
+        .CardGone => if !s.is_dragging() { s.drag.lose_card() }
         .Edit(text) => if s.rename is .Some(r) {
             s.rename = .Some(Rename { id: r.id.clone(), text: move text, had_focus: r.had_focus })
         }
