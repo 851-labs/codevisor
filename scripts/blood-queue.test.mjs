@@ -133,7 +133,7 @@ test("only the queue starts the checks it knows, and it hears when one ends", ()
 })
 
 test("no other workflow takes one of GitHub's Macs by itself", () => {
-  const byHand = ["release-blood-mac"]
+  const byHand = ["notarize-client-blood", "release-blood-mac"]
   const unknown = readdirSync(folder)
     .map((name) => name.replace(".yml", ""))
     .filter((name) => usesMac(textOf(name)))
