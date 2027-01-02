@@ -146,6 +146,49 @@ describe("loadAgentSession", () => {
     expect(closed).toEqual(["personal"])
     expect(runtime.loadedAgentSessions()).toMatchObject([{ harnessAccountId: "work" }])
   })
+
+  it("keeps a turn that starts while the session still loads, but not what was replayed before it", async () => {
+    let emitLater: RuntimeEmit | undefined
+    const provider: AgentProvider = {
+      id: "claude",
+      readiness: () => ({ state: "ready" }),
+      createSession: () => Effect.die("unused"),
+      loadSession: (_definition, sessionId, _cwd, emit) =>
+        Effect.promise(async () => {
+          emitLater = emit
+          for (const event of [text("replayed"), turn("started"), text("first")]) await emit(event)
+          return { handle: handleThatExits([], "only").handle, sessionId }
+        })
+    }
+    const runtime = makeAgentRuntime({ env: { PATH: "/bin" }, providers: { claude: provider } })
+    const received: Array<unknown> = []
+    await Effect.runPromise(
+      runtime.loadAgentSession("claude-code", "agent-1", "/tmp/early", ({ payload }) => {
+        received.push(payload)
+      })
+    )
+    await emitLater?.(text("second"))
+    await emitLater?.(turn("ended"))
+
+    expect(received).toEqual([
+      { turnState: "started" },
+      { text: "first" },
+      { text: "second" },
+      { turnState: "ended" }
+    ])
+  })
+})
+
+const turn = (turnState: string): RuntimeEvent => ({
+  kind: "session.updated",
+  subjectId: "agent-1",
+  payload: { turnState }
+})
+
+const text = (said: string): RuntimeEvent => ({
+  kind: "session.output",
+  subjectId: "agent-1",
+  payload: { text: said }
 })
 
 const account = (id: string): HarnessAccountContext => ({ id, profileKind: "managed" })
