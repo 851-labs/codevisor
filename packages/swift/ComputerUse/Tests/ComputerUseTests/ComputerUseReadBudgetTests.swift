@@ -59,6 +59,7 @@ struct ComputerUseReadBudgetTests {
     #expect(!budget.isExhausted)
     var byte: UInt8 = 1
     #expect(write(pair[1], &byte, 1) == 1)
+    #expect(shutdown(pair[1], SHUT_RDWR) == 0)
     Darwin.close(pair[1])
     #expect(!budget.isExhausted)
     #expect(recv(pair[0], &byte, 1, 0) == 1)
