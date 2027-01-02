@@ -119,7 +119,7 @@ priv fn sent_message(run: server.gateway.Run, args: server.values.Value) -> serv
     let text = text_in(args, "text")?
     if server.text.unit_length(text) > LONGEST_MESSAGE { fail misuse("text is too long") }
     let body = server.values.object().with_text("text", text).with_some_text("delivery", one_of(args, "delivery", DELIVERIES.to_vec())?)
-    let origin = run.remote ?? server.values.object()
+    let origin = run.caller_origin() ?? server.values.object()
     if origin.filled("sessionId") is .Some(sender) {
         body.put("sentByAgentId", server.values.text(sender))
         body.put("sentByAgentMachineId", server.values.text(origin.said("machineId")))

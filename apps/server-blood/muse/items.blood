@@ -111,7 +111,7 @@ priv fn Item.action(item: Item, edge: Edge, kind: str, title: str) -> Vec<server
 
 priv fn Item.compaction(item: Item, edge: Edge) -> Vec<server.values.Value> {
     if edge != .Started && item.is_running() { return [] }
-    let ended = if item.status == "completed" { "completed" } else { "failed" }
+    let ended = if item.progress == .Completed { "completed" } else { "failed" }
     [update_of("context_compaction").with_text("compactionId", item.id).with_text("status", if edge == .Started { "started" } else { ended })]
 }
 

@@ -8,6 +8,7 @@ priv const FIRST_ERROR: u64 = 300
 
 pub linear struct Link { priv url: str, priv token: str, priv state: std.sync.Shared<std.sync.Mutex<State>> }
 
+// Independent: a server names a session only if it keeps one, and its version comes in the answer to another message.
 priv linear struct State { session: Option<str>, protocol: Option<str>, listening: Option<server.https.Stream> }
 
 priv linear struct Delivery { link: Link, listeners: server.processes.Crew, message: server.values.Value }

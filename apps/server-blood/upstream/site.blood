@@ -4,6 +4,7 @@ pub linear struct Site { url: str, headers: Vec<server.https.Header>, proof: Pro
 
 pub enum Proof { Open, Token { token: str }, SignedIn { id: str } }
 
+// Independent: a server names a session only if it keeps one, and its version comes in the answer to another message.
 struct SiteState { next: u64 = 0, session: Option<str> = .None, protocol: Option<str> = .None, address: str }
 
 struct Exchange { method: str, params: server.values.Value, timeout_ns: u64 = REQUEST_NS }

@@ -1,5 +1,6 @@
 namespace server.command.tools
 
+// Independent: a server names a session only if it keeps one, and its version comes in the answer to another message.
 struct Gateway { url: str, token: str, session: Option<str> = .None, protocol: Option<str> = .None }
 
 struct Trouble { message: str, is_gone: bool = false }

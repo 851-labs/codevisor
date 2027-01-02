@@ -135,7 +135,7 @@ priv fn wait_for_new_download(act: Act, page: server.tabs.Page, budget: u64) -> 
     let begun = act.browser.wait_for_event("Browser.downloadWillBegin", sessions, after, budget)?
     let id = begun.params.said("guid")
     let known = act.browser.download(id) ?? fail plain("The download could not be followed")
-    server.tabs.json_result(server.values.object().with_text("event", "download").with_text("downloadId", known.id).with_text("guid", known.id).with_text("url", known.address).with_text("suggestedFilename", known.name).with_some_text("path", known.path).with_some_text("state", known.state))
+    server.tabs.json_result(server.values.object().with_text("event", "download").with_text("downloadId", known.id).with_text("guid", known.id).with_text("url", known.address).with_text("suggestedFilename", known.name).with_some_text("path", known.path).with_some_text("state", known.progress.word()))
 }
 
 priv fn expect_download(act: Act, page: server.tabs.Page, budget: u64) needs { server.app.AppHost } fails { server.thrown.Thrown } {
@@ -151,8 +151,8 @@ priv fn wait_for_download(act: Act) -> server.values.Value needs { server.app.Ap
     let deadline = std.sys.Clock.now() + act.budget()? * NS_PER_MS
     loop {
         if act.browser.download(id) is .Some(download) {
-            if download.state == .Some("canceled") { fail plain("Download was canceled") }
-            if download.state == .Some("completed") { return server.tabs.json_result(server.values.object().with_text("path", act.browser.download_path(download))) }
+            if download.progress == .Canceled { fail plain("Download was canceled") }
+            if download.progress == .Completed { return server.tabs.json_result(server.values.object().with_text("path", act.browser.download_path(download))) }
         }
         if std.sys.Clock.now() >= deadline { fail plain("Timed out waiting for download") }
         pause(LOOK_MS)

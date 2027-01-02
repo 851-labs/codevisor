@@ -2,7 +2,7 @@ namespace server.boot
 
 pub linear struct Doorkeeper { priv may_go: std.sync.Shared<std.sync.Atomic<bool>>, priv thread: std.sys.Thread<server.http.Listener> }
 
-pub struct Greeting { pub settings: server.values.Value, pub upgrade_status: str }
+pub struct Greeting { pub settings: server.values.Value, pub upgrade_file: str }
 
 priv linear struct Post { may_go: std.sync.Shared<std.sync.Atomic<bool>>, listener: server.http.Listener, greeting: Greeting }
 
@@ -70,7 +70,7 @@ priv fn Greeting.health(greeting: Greeting) -> server.values.Value needs { std.s
 }
 
 priv fn Greeting.latest_upgrade(greeting: Greeting) -> Option<server.values.Value> needs { std.sys.Fs } {
-    let step = read_state(greeting.upgrade_status)?
+    let step = read_state(greeting.upgrade_file)?
     if step.is_text("bootId", greeting.settings.said("bootId")) { .Some(step) } else { .None }
 }
 

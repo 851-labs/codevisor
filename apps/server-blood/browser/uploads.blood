@@ -13,7 +13,7 @@ priv const TOO_LARGE: str = "These files are too large to send to another machin
 pub fn with_files(run: server.gateway.Run, tool: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
     if !UPLOAD_TOOLS.to_vec().contains(tool) || clears_files(tool, args) { return args.clone() }
     let asked = asked_files(tool, args)?
-    let files = if run.remote is .Some(caller) { files_of_caller(run, caller, asked)? } else { files_here(run.app, run.door.chat, asked)? }
+    let files = if run.caller_origin() is .Some(caller) { files_of_caller(run, caller, asked)? } else { files_here(run.app, run.door.chat, asked)? }
     args.clone().with("paths", server.values.texts(files))
 }
 

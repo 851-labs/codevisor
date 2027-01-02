@@ -4,14 +4,14 @@
 /// step goes on after a power cut too.
 namespace server.boot
 
-priv linear struct Opening { given: Given, startup: Startup, status: str }
+priv linear struct Opening { given: Given, startup: Startup, upgrade_file: str }
 
 priv const WAIT_NS: u64 = 5_000_000
 /// Often enough for the guard, and seldom enough for a slow disk.
 priv const WAITS_PER_LOOK: u64 = 100
 
 fn open_data(given: Given, claim: Claim, signals: std.sys.SignalWatcher, startup: Startup, status: str) -> Opened needs { server.app.AppHost, std.sys.Signals } fails { server.thrown.Thrown } {
-    let opening = Opening { given: given.clone(), startup: startup.share(), status: status.clone() }
+    let opening = Opening { given: given.clone(), startup: startup.share(), upgrade_file: status.clone() }
     match move std.sys.Thread.spawn<Opening, Result<Opened, server.thrown.Thrown>>(move opening, std.sys.Thread.Options {}, { move opening => opening_done(move opening) }) {
         .Ok(thread) => {
             await_opening(thread, claim, signals, startup)
@@ -26,8 +26,8 @@ fn open_data(given: Given, claim: Claim, signals: std.sys.SignalWatcher, startup
 }
 
 priv fn opening_done(move opening: Opening) -> Result<Opened, server.thrown.Thrown> needs { server.app.AppHost } {
-    let Opening { given, startup, status } = move opening
-    let outcome = move try open_all(given, startup, status)
+    let Opening { given, startup, upgrade_file } = move opening
+    let outcome = move try open_all(given, startup, upgrade_file)
     Startup.release(move startup)
     move outcome
 }

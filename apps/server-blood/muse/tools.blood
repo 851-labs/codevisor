@@ -21,7 +21,7 @@ pub fn described_call(update: str, item: Item, tool: str, args: server.values.Va
 
 pub fn settled_call(item: Item, tool: str, args: server.values.Value) -> server.values.Value {
     let output = item.said("visibleOutput")
-    let is_failed = item.status != "completed"
+    let is_failed = item.progress != .Completed
     let shell = if tool_kind(tool) == "execute" { shell_result(output) } else { ShellResult { output: output.clone() } }
     let change = if is_failed { FileChange {} } else { file_change(item, tool, args) }
     let said = if is_failed { server.text.either(item.said("failureReason"), shell.output) } else { shell.output.clone() }

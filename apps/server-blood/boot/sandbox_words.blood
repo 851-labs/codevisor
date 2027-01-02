@@ -12,7 +12,7 @@ fn run_sandbox_errand(data: str, words: Vec<str>) -> Option<u8> needs { server.a
     if words.contains(PROVISION) { return .Some(told(try server.managed.provision(data, server.environment.Environment.inherited().filled("HOME") ?? server.environment.account_home() ?? "/", given_input()))) }
     let at = words.find_index({ word => word == ACTIVATE }) ?? return .None
     if at + UPDATE_WORDS >= words.len() { return .Some(told(Result<(), server.managed.Trouble>.Err(server.managed.broken("Missing staged update")))) }
-    let update = server.managed.Update { stage: words[at + 1].clone(), device: words[at + 2].clone(), allows_idle: words[at + 3] == "idle", version: words[at + 4].clone() }
+    let update = server.managed.Update { staged: words[at + 1].clone(), device: words[at + 2].clone(), allows_idle: words[at + 3] == "idle", version: words[at + 4].clone() }
     match try server.managed.activate(data, update) {
         .Ok(is_installed) => .Some(if is_installed { 0 } else { NOT_NOW }),
         .Err(problem) => .Some(told(Result<(), server.managed.Trouble>.Err(problem.clone()))),

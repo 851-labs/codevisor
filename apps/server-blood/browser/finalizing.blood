@@ -16,7 +16,7 @@ fn mark_tab(act: Act) -> server.values.Value needs { server.app.AppHost } fails 
     let id = act.args.owned("id") ?? act.held().selected ?? fail plain("There is no selected tab to mark")
     act.change({ mut held =>
         held.lose_mark(id)
-        held.marks.push(Marked { id: id.clone(), status: status.clone() })
+        held.marks.push(Marked { id: id.clone(), is_handoff: status == HANDOFF })
     })
     server.tabs.json_result(server.values.object().with_text("id", id).with_text("status", status))
 }
@@ -75,7 +75,7 @@ priv fn handoff_for(act: Act) -> Handoff fails { server.thrown.Thrown } {
     let front: Option<str> = .None
     for mark in act.held().marks {
         keeps.push(mark.id.clone())
-        if mark.status == HANDOFF && act.place.kind != .Managed { front = .Some(mark.id.clone()) }
+        if mark.is_handoff && act.place.kind != .Managed { front = .Some(mark.id.clone()) }
     }
     Handoff { keeps, keeps_all: act.args.is_on("turnEnded"), front }
 }

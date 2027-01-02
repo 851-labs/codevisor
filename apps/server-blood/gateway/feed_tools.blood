@@ -18,7 +18,7 @@ fn feed_tool_answer(run: Run, tool: str, args: server.values.Value) -> server.va
 }
 
 priv fn require_feed(run: Run) needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
-    if run.remote is .Some(_) || is_external(run.door.chat) { fail problem(NOT_FROM_HERE) }
+    if run.caller is .Some(_) || is_external(run.door.chat) { fail problem(NOT_FROM_HERE) }
     if !server.feeddesk.is_on(run.app) { fail problem(TURNED_OFF) }
 }
 

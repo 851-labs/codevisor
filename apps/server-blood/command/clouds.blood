@@ -1,5 +1,6 @@
 namespace server.command
 
+// Not a state: it is the server's word, which the command shows as it is, also one that it doesn't know.
 struct Registration { device: Option<str>, address: str, state: str }
 
 struct Trouble { message: str }
