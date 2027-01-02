@@ -12,6 +12,7 @@ on:
 
 permissions:
   actions: read
+  checks: read
   contents: read
 
 concurrency:
@@ -35,10 +36,12 @@ jobs:
         uses: ./.github/actions/merges-since-pass
         with:
           workflow: check-client-blood-windows.yml
+          counts-from: look
       - id: parts
         run: sh packages/blood/scripts/ci.sh plan differs >> "$GITHUB_OUTPUT"
         env:
           BASE_COMMIT: ${{ steps.since.outputs.base }}
+          RED_TESTS: ${{ steps.since.outputs.red-tests }}
           CLIENT_SYSTEM: windows
   client-tests:
     needs: parts
