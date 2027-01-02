@@ -162,6 +162,8 @@ pub struct Ephemera {
     tap_until: u64 = 0
     /// The node the VoiceOver cursor is on: the a11y tree keeps it after it scrolls away.
     voice: ui.Id
+    /// The list around it, or the one that it is on.
+    voice_list: ui.Id = ui.Id.none()
     pointer_x: f32
     pointer_y: f32
     /// The cursor that a press with the left button keeps, see `routing/cursor.blood`.

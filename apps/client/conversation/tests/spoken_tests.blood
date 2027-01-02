@@ -36,3 +36,27 @@ test "an answer that arrives is said to somebody with a screen reader, whose cur
         assert d.scene.take_announced().is_empty()
     }
 }
+
+test "older messages come long before a screen reader gets to them, so that it finds the headings in them" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let items: Vec<client.chats.Item> = []
+        for i in 0..60u64 {
+            items.push(.Prompt(client.chats.Prompt { id: "p$i", text: "Question $i" }))
+            items.push(.Turn(client.chats.Turn {
+                id: "t$i", progress: .Ended { seconds: 1 }
+                parts: [.Said(client.chats.Message { id: "t$i-1", text: "Answer $i." })]
+            }))
+        }
+        say(mut d, .Whole(client.chats.Chat { items, has_earlier: true }))
+        d.advance_ms(600)
+        // What the chat before this one had asked for.
+        d.page.state.asks = []
+        d.page.state.earlier = .Resting
+        d.send_input(.Wheel { x: 450.0, y: 300.0, dy: -40.0, precise: true })
+        // That many are enough for somebody who scrolls.
+        assert !d.page.state.asks.any({ a => a is .LoadEarlier })
+        d.move_reader([f.id for f in d.scene.outline() if f.role is .ListItem && f.name == "You"][0])
+        assert d.page.state.asks.any({ a => a is .LoadEarlier })
+    }
+}

@@ -92,14 +92,22 @@ priv fn State.paint(
         if keys is .Some(m) { .Send(m) } else { on_input(s, e, hit, moving, place, thumb, tools) }
     }
     v.always_tab()
-    if s.has_window_page_keys { page_keys(mut v, s, place) }
+    // Somebody with a screen reader has the keyboard on a link of an answer, for one.
+    if s.has_window_page_keys { page_keys(mut v, s, place, true) }
+        else if v.focus_within(v.scope_id()) { page_keys(mut v, s, place, false) }
     // Rows that fold or a long line that unwraps can bring the end back, and then the page follows it again.
     let free = s.hand is .Free && !plan.is_busy()
     if s.anchor is .End && s.holds_end() && free && place.anchor is .Row { .. } {
         v.tell(.HoldSelection(place.anchor))
     }
     if s.anchor is .Row { .. } && plan.final_room_below < 0.5 && free && !s.holds_end() { v.tell(.ReachedEnd) }
-    if s.anchor is .End && s.hand is .Free && plan.loses_reader(s) { v.tell(.HoldReader(place.anchor)) }
+    if plan.reach > 0.0 && s.landmarks.of != s.rows.len() {
+        v.tell(.RowsToJumpTo { first: plan.rows[0].row, last: plan.rows[plan.rows.len() - 1].row })
+    }
+    if s.anchor is .End && s.hand is .Free && !plan.rows.is_empty() && (plan.loses_reader(s) || plan.is_entered()) {
+        v.tell(.HoldReader(place.anchor))
+    }
+    if s.end_hold is .Reading && s.reader is .None && !plan.has_reader { v.tell(.ReaderLeft) }
     if free && !s.is_moving(v.now_ns) && s.overscroll == 0.0 { plan.remember_line(s, mut v) }
     // A selection can start beside the words.
     if s.hand is .Selects { .. } { v.cursor(.Text) }
@@ -125,12 +133,14 @@ priv fn State.paint(
 }
 
 /// The keys that turn pages work while a button beside the text has the keyboard.
-priv fn page_keys(mut v: ui.View<Msg>, s: State, at: ScrollPosition) {
+/// Space does too when `with_space` says so, where it has no button to press.
+priv fn page_keys(mut v: ui.View<Msg>, s: State, at: ScrollPosition, with_space: bool) {
     let shift = ui.Mods { shift: true }
     for (key, mods) in [
         (ui.KeyIn.PageUp, ui.Mods {}), (.PageDown, ui.Mods {}), (.Home, ui.Mods {}), (.End, ui.Mods {})
         (.Space, ui.Mods {}), (.Space, shift)
     ] {
+        if key is .Space && !with_space { continue }
         if on_key(s, key, mods, at) is .Send(m) { v.key(key, mods, m) }
     }
 }
@@ -320,7 +330,9 @@ priv fn paint_message(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, matche
     }
     let says = r.row.shape is .Reply
     if a.has_controls() {
-        a.draw_controls(mut v, says) { move act => g.text_message(r.row.id, move act) }
+        a.draw_controls(mut v, says, { mut v, slot => draw_slot(mut v, g, r, slot) }) { move act =>
+            g.text_message(r.row.id, move act)
+        }
     } else if says { a.describe_texts(mut v) }
 }
 

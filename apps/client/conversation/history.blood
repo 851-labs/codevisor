@@ -30,13 +30,15 @@ fn State.request_earlier(mut s: State) {
 }
 /// So many rows over the one that is read, older messages are asked for. It is about four screens.
 priv const ROWS_AHEAD: u64 = 48
+/// A screen reader finds headings and links only in what has come, and jumps much further than one scrolls.
+priv const ROWS_AHEAD_OF_READER: u64 = 400
 /// Who scrolls back doesn't have to wait at the first message: the ones before it come in time.
 fn State.look_ahead(mut s: State) {
     if !s.known.has_earlier || !(s.earlier is .Resting) { return }
     // Find asks for what it needs by itself.
     if s.search is .Open(r) && r.phase is .Paging(_, _, _) { return }
     let above = s.transcript.rows_above() ?? return
-    if above >= ROWS_AHEAD { return }
+    if above >= (if s.transcript.has_reader() { ROWS_AHEAD_OF_READER } else { ROWS_AHEAD }) { return }
     s.request_earlier()
     if s.asks.any({ a => a is .LoadEarlier }) { s.earlier = .Coming }
 }

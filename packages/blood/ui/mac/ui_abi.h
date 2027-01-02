@@ -75,6 +75,8 @@ bool       ui_mac_a11y_update(
     const uint8_t *text_bytes, uint64_t text_len,
     uint64_t focus_id, bool focus_changed
 );
+// Gives a screen reader that asks right now time for its next questions, up to 8 ms.
+void       ui_mac_a11y_answer(void);
 bool       ui_mac_a11y_announce(UiMacA11y *a, const uint8_t *text, uint64_t text_len, bool polite);
 // For a tree that has only a part of the view: what holds its roots, and where in the view it begins, in points.
 void       ui_mac_a11y_place(UiMacA11y *a, void *container, float x, float y);

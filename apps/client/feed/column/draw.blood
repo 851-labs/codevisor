@@ -37,7 +37,7 @@ pub fn Column.open<M>(c: Column, mut v: ui.View<M>, room: Room, send: (move Msg)
     let first = if is_sized { c.item_at(offset - OVERSCAN) } else { 0 }
     let end = if is_sized { c.item_at(offset + room.h + OVERSCAN) + 1 } else { 0 }
     // The cursor of a screen reader goes on to the next one, also from one that is taller than the column.
-    if is_sized && v.has_reader() {
+    if is_sized && v.reader_in(focus) {
         first = first.saturating_sub(1)
         end = std.num.min(end + 1, count)
     }

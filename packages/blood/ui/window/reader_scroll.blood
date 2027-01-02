@@ -36,11 +36,26 @@ fn take_reader_event<Msg>(mut v: ui.View<Msg>) -> Option<ui.ReaderPlace> {
     v.request_consumed = true
     .Some(ui.ReaderPlace { y, h })
 }
+/// The cursor of a screen reader came to `id`.
+fn reader_goes<Msg>(mut w: ui.Scene<Msg>, id: ui.Id) -> bool {
+    let list = ui.Id.none()
+    if w.slab.v.decl.find(id) is .Some(node) {
+        let p = node
+        while p != ui.NO_NODE {
+            if w.slab.v.decl.kind[p.to_u64()] is .List { .. } { list = w.slab.v.decl.id[p.to_u64()]; break }
+            p = w.slab.v.decl.parent[p.to_u64()]
+        }
+    }
+    let moved = w.eph.voice_list != list
+    w.eph.voice_list = list
+    w.eph.voice_to(id) || moved
+}
 /// Tells the node around `id` that follows a screen reader where its cursor is.
 fn tell_reader<Msg>(mut w: ui.Scene<Msg>, id: ui.Id) -> Option<(InputDriver, Pump<Msg>)> {
     let at = w.rect_of(id)?
     let node = w.slab.v.decl.find(id)?
-    let (key, rect) = loop (p: u32 = node) {
+    // On the list itself it isn't in it yet.
+    let (key, rect) = loop (p: u32 = w.slab.v.decl.parent[node.to_u64()]) {
         if p == ui.NO_NODE { return .None }
         let i = p.to_u64()
         if w.slab.v.decl.marks.any({ m => m.node == p && m.follows_reader }) {

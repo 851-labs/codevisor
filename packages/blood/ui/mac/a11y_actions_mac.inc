@@ -98,8 +98,18 @@
         break;
     }
     if (!hit) return nil;
-    id target = hit.isItemRow ? (id)[hit part:UI_A11Y_PART_CELL] : hit.isTextRow ? (id)[hit part:UI_A11Y_PART_WORDS] : (id)hit;
-    return [[NSAccessibilityCustomRotorItemResult alloc] initWithTargetElement:target];
+    id target = hit.isItemRow ? (id)[hit part:UI_A11Y_PART_CELL] : (id)hit;
+    // A message whose texts say all of it begins with the first of them.
+    if (hit.isTextRow) target = hit.rowWords.length > 0 ? (id)[hit part:UI_A11Y_PART_WORDS] : (id)hit.readChildren.firstObject;
+    if (!target) return nil;
+    NSAccessibilityCustomRotorItemResult *result = [[NSAccessibilityCustomRotorItemResult alloc] initWithTargetElement:target];
+    // VoiceOver lists them all, and "Answer" alone doesn't tell which.
+    if (rows && hit.valueText.length > 0) {
+        NSString *words = [hit.valueText componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet].firstObject;
+        if (words.length > 80u) words = [[words substringToIndex:[words rangeOfComposedCharacterSequenceAtIndex:80u].location] stringByAppendingString:@"…"];
+        result.customLabel = [NSString stringWithFormat:@"%@: %@", hit.labelText, words];
+    }
+    return result;
 }
 
 // Whether a right click here opens a menu: this element's own, or that of one around it.

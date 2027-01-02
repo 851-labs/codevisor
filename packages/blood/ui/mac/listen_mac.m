@@ -22,8 +22,7 @@ static void line(NSString *kind, NSString *words) {
 
 static void said(id element, NSAccessibilityNotificationName name, NSDictionary *info) {
     (void)element;
-    (void)name;
-    line(@"said", info[NSAccessibilityAnnouncementKey]);
+    if ([name isEqualToString:NSAccessibilityAnnouncementRequestedNotification]) line(@"said", info[NSAccessibilityAnnouncementKey]);
 }
 
 // The name, state and value of one element, without what is in it.
@@ -77,7 +76,7 @@ static void jump_through(NSAccessibilityElement *list) {
         for (NSUInteger i = 0; i < 1000; i++) {
             NSAccessibilityCustomRotorItemResult *hit = [rotor.itemSearchDelegate rotor:rotor resultForSearchParameters:search];
             if (!hit) break;
-            line([@"jump by " stringByAppendingString:kind], words_of((id)hit.targetElement));
+            line([@"jump by " stringByAppendingString:kind], hit.customLabel ?: words_of((id)hit.targetElement));
             search.currentItem = hit;
         }
     }
@@ -112,6 +111,10 @@ static void listen_to(id each) {
         return;
     }
     NSString *kind = el.accessibilityRoleDescription ?: role;
+    // It sets the focus only on what also tells whether it has it, and a list scrolls by that.
+    bool follows = [el isAccessibilitySelectorAllowed:@selector(isAccessibilityFocused)]
+        && [el isAccessibilitySelectorAllowed:@selector(setAccessibilityFocused:)];
+    if (!follows) line([@"SILENT for the list around " stringByAppendingString:kind], words);
     line(words.length > 0 ? kind : [@"SILENT " stringByAppendingString:kind], words);
 }
 

@@ -40,7 +40,7 @@ priv const THREAD_LINE_WIDTH: f32 = 2.0
 priv const THREAD_LINE_GAP: f32 = 4.0
 
 /// Draws it in the open container, which is as large as the layout says.
-pub fn PostLayout.draw<M: std.Clone>(
+pub fn PostLayout.draw<M: std.Clone + std.Storable>(
     l: PostLayout, mut v: ui.View<M>, s: PostView, look: Look, tools: TextTools, tips: kit.TooltipState
     p: kit.Palette, send: (move Action) -> M from {}
 ) {
@@ -195,7 +195,7 @@ pub fn draw_avatar<M>(mut v: ui.View<M>, at: ui.Rect, face: client.feed.posts.Fa
     }
     v.decorative()
 }
-priv fn PostLayout.draw_text<M: std.Clone>(
+priv fn PostLayout.draw_text<M: std.Clone + std.Storable>(
     l: PostLayout, mut v: ui.View<M>, s: PostView, look: Look, tools: TextTools, tips: kit.TooltipState
     p: kit.Palette, send: (move Action) -> M from {}
 ) {
@@ -214,7 +214,7 @@ priv fn PostLayout.draw_text<M: std.Clone>(
     kit.place(mut v, "text", ui.Rect.new(l.x, l.text_y, l.text_w, l.text_h)) { mut v =>
         a.paint(mut v)
         if a.has_controls() {
-            a.draw_controls(mut v, false) { move act => match move act {
+            a.draw_controls(mut v, false, { mut _v, _slot => }) { move act => match move act {
                 .OpenLink { to, .. } => send(.OpenLink(to)), .Tip(m) => send(.Tip(move m))
                 // Words without markup have nothing else.
                 _ => send(.Tip(.Leave(ui.Id.none())))

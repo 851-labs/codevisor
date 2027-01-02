@@ -29,20 +29,27 @@ pub fn DocPainter.paint<Msg>(a: DocPainter, mut v: ui.View<Msg>) {
 /// Whether it has anything for `draw_controls` to draw.
 pub fn DocPainter.has_controls(a: DocPainter) -> bool {
     let l = a.layout
-    if !l.panels.is_empty() || !l.tables.is_empty() || !l.images.is_empty() || !a.doc.links.is_empty() { return true }
+    if !l.panels.is_empty() || !l.tables.is_empty() || !l.images.is_empty() || !l.slots.is_empty() { return true }
+    if !a.doc.links.is_empty() { return true }
     a.doc.blocks.any({ b => b.heading > 0 })
 }
 /// Draws code with its buttons and tables that move sideways, and makes the headings and links elements. With `says`
 /// the texts are elements too. All of it comes in the order in which somebody reads, as a screen reader goes by that.
-pub fn DocPainter.draw_controls<M: std.Clone>(
-    a: DocPainter, mut v: ui.View<M>, says: bool, send: (move DocAction) -> M
+/// `draw_slot` draws what the app shows in a place of the text.
+pub fn DocPainter.draw_controls<M: std.Clone + std.Storable>(
+    a: DocPainter, mut v: ui.View<M>, says: bool, draw_slot: (mut ui.View<M>, u64) -> (), send: (move DocAction) -> M
 ) {
     let l = a.layout
+    let slot: u64 = 0
     let root = v.scope_id()
     let (from, to) = if says { a.texts_to_say() } else { (0u64, 0u64) }
     let (panel, table, image): (u64, u64, u64) = (0, 0, 0)
     for i in 0..l.texts.len() {
         let b: view LaidText = l.texts[i]
+        while slot < l.slots.len() && l.slots[slot].rect.y <= b.y {
+            draw_slot(mut v, l.slots[slot].slot)
+            slot += 1
+        }
         while image < l.images.len() && l.images[image].block < b.block {
             a.draw_image_in_sight(mut v, l.images[image], send)
             image += 1
@@ -65,6 +72,10 @@ pub fn DocPainter.draw_controls<M: std.Clone>(
             if one.h > 0.0 && a.is_visible(a.y + one.y, one.h) { draw_panel(mut v, a, one, send) }
             panel += 1
         }
+    }
+    while slot < l.slots.len() {
+        draw_slot(mut v, l.slots[slot].slot)
+        slot += 1
     }
     while image < l.images.len() {
         a.draw_image_in_sight(mut v, l.images[image], send)

@@ -4,6 +4,7 @@
 @implementation UiA11yPart
 
 - (NSAccessibilityRole)accessibilityRole {
+    somebody_asked();
     switch (self.kind) {
         case UI_A11Y_PART_ROW:    return NSAccessibilityRowRole;
         case UI_A11Y_PART_CELL:   return NSAccessibilityCellRole;
@@ -81,9 +82,9 @@
     if (selector == @selector(accessibilityRowIndexRange) || selector == @selector(accessibilityColumnIndexRange) ||
         selector == @selector(isAccessibilityEnabled)) return cell;
     if (selector == @selector(setAccessibilityFocused:)) return self.speaks || self.isWords;
-    if (selector == @selector(isAccessibilityFocused) || selector == @selector(accessibilityCustomActions)) {
-        return self.speaks;
-    }
+    // VoiceOver sets the focus only on what also tells whether it has it, and a list scrolls by that.
+    if (selector == @selector(isAccessibilityFocused)) return self.speaks || (self.isWords && self.owner.isTextRow);
+    if (selector == @selector(accessibilityCustomActions)) return self.speaks;
     if (selector == @selector(accessibilityValue) || selector == @selector(accessibilityHelp)) return self.isWords;
     if (selector == @selector(accessibilityRows) || selector == @selector(accessibilityVisibleRows)) {
         return self.kind == UI_A11Y_PART_COLUMN;
