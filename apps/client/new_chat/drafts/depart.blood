@@ -80,9 +80,10 @@ pub fn State.may_exist(s: State) -> bool {
         .Waiting(_, step, _) | .Disconnected(_, step, _) | .Next(_, step) | .Failed(_, step, _) => {
             step is .Start(_) | .Mode(_, _)
         }
-        .Joining(_, _) | .SentToMachine(_, _) | .Remote(_, _, _) | .Unlinked(_, _, _) => true
+        .Joining(_, _) | .SentToMachine(_, _) | .Remote(_, _, _) | .Unlinked(_, _, _) | .HandingOver(_, _) => true
         .Editing | .NeedsHost(_) | .Sandbox(_, _) | .Installing(_, _) | .Preparing(_) | .Building(_, _, _)
-        | .SettingUp(_, _) | .Checkout(_, _, _) | .Halted(_, _, _) | .OpeningBackups(_) => false
+        | .SettingUp(_, _) | .Reaching(_, _) | .AgentWaits(_, _, _) | .Checkout(_, _, _) | .Halted(_, _, _)
+        | .OpeningBackups(_) => false
     }
 }
 pub fn State.keep_follow_up(mut s: State, mut book: client.composer.DraftBook) {
