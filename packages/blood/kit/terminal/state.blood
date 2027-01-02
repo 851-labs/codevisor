@@ -228,7 +228,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .Press { spot, clicks, extend } => s.selection_drag.press(spot, clicks, extend, s.strip(spot.line))
         .Drag { spot, overshoot: pull } => {
             if s.selection_drag.drag(spot, pull, s.strip(spot.line)) is .Some(turn) {
-                cmds.after(AUTOSCROLL_INTERVAL, .AutoScroll(turn))
+                cmds.after(kit.scroll.EDGE_SCROLL_INTERVAL, .AutoScroll(turn))
             }
         }
         .AutoScroll(turn) => if s.selection_drag.autoscroll_step(turn) is .Some(by) {
@@ -238,7 +238,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             let line = std.num.min(s.screen.first() + (down / TEXT_STYLE.line_height()).to_u64(), s.screen.end() - 1)
             let col = if by < 0.0 { 0 } else { s.screen.cols() }
             s.selection_drag.extend_to(PointerCell { line, col, edge: col }, s.strip(line))
-            cmds.after(AUTOSCROLL_INTERVAL, .AutoScroll(turn))
+            cmds.after(kit.scroll.EDGE_SCROLL_INTERVAL, .AutoScroll(turn))
         }
         .Release => if s.selection_drag.release() { s.selection_drag.selection = .None }
         .Hover(link) => s.hover = link

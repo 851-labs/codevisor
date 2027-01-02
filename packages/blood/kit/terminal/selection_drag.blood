@@ -10,17 +10,13 @@ struct SelectionDrag {
 /// The left button: up, down on a cell, or dragging the end of the selection.
 @derive(Copy) priv enum Press {
     Up, Down(PointerCell)
-    /// With how far beyond the top or the bottom the pointer is, for the timer that scrolls on.
-    Drags { overshoot: f32 }
+    /// With the line where it began, and how far beyond the top or the bottom the pointer is, for the timer that
+    /// scrolls on.
+    Drags { line: u64, overshoot: f32 }
 }
 
 /// What a move of the pointer does: nothing is held, it stays on the cell of the press, or it drags.
 @derive(Copy, Eq) enum Hold { Free, Rests, Drags }
-
-const AUTOSCROLL_INTERVAL: std.time.Duration = std.time.millis(16)
-/// How much of the way beyond the edge a drag scrolls in each step.
-priv const AUTOSCROLL_SHARE: f32 = 0.4
-priv const MAX_AUTOSCROLL_POINTS: f32 = 40.0
 
 /// A press on a line that reads `strip`.
 fn SelectionDrag.press(mut h: SelectionDrag, spot: PointerCell, clicks: u32, extend: bool, strip: terminal.StyledLine) {
@@ -49,8 +45,9 @@ fn SelectionDrag.drag(mut h: SelectionDrag, spot: PointerCell, pull: f32, strip:
     // Something else began, such as another screen, while the button was down.
     if h.press is .Up { return .None }
     h.extend_to(spot, strip)
-    let scrolls = h.press is .Drags { overshoot } && overshoot != 0.0
-    h.press = .Drags { overshoot: pull }
+    let scrolls = h.press is .Drags { overshoot, .. } && overshoot != 0.0
+    let line = match h.press { .Down(from) => from.line, .Drags { line, .. } => line, .Up => spot.line }
+    h.press = .Drags { line, overshoot: pull }
     if pull == 0.0 || scrolls { return .None }
     h.autoscroll_count += 1
     .Some(h.autoscroll_count)
@@ -58,14 +55,23 @@ fn SelectionDrag.drag(mut h: SelectionDrag, spot: PointerCell, pull: f32, strip:
 /// How far to scroll when timer `turn` is due.
 @budget(max_heap_allocs: 0)
 fn SelectionDrag.autoscroll_step(h: SelectionDrag, turn: u64) -> Option<f32> {
-    let .Drags { overshoot } = h.press else { return .None }
+    let .Drags { overshoot, .. } = h.press else { return .None }
     if turn != h.autoscroll_count || overshoot == 0.0 { return .None }
-    .Some(std.num.clamp(overshoot * AUTOSCROLL_SHARE, 0.0 - MAX_AUTOSCROLL_POINTS, MAX_AUTOSCROLL_POINTS))
+    .Some(kit.scroll.edge_scroll_step(overshoot))
 }
 /// The button went up. Answers whether it was a click that selected nothing.
 fn SelectionDrag.release(mut h: SelectionDrag) -> bool {
     let was_down = std.mem.replace(mut h.press, .Up) is .Down(_)
     was_down && h.selection is .Some(chosen) && chosen.is_empty()
+}
+/// How far the pointer at `y`, over `spot`, is past the lines that show from `top` to `bottom`.
+fn SelectionDrag.pull(h: SelectionDrag, spot: PointerCell, y: f32, top: f32, bottom: f32) -> f32 {
+    let has_left = match h.press {
+        .Up => false
+        .Down(from) => from.line != spot.line
+        .Drags { line, .. } => line != spot.line
+    }
+    kit.scroll.past_edge_of_pane(y, top, bottom, has_left)
 }
 /// Whether the button is down, and a move that ends at `spot`, `pull` points past an edge, drags.
 fn SelectionDrag.hold(h: SelectionDrag, spot: PointerCell, pull: f32) -> Hold {

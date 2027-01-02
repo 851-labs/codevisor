@@ -109,7 +109,7 @@ priv fn LogState.reply(s: LogState, e: ui.InputEvent, place: LogViewport) -> ui.
         }
         .Move => {
             let spot = s.spot(place, e.x, e.y)
-            let pull = if e.y < 0.0 { e.y } else if e.y > place.h { e.y - place.h } else { 0.0 }
+            let pull = s.selection_drag.pull(spot, e.y, 0.0, place.h)
             match s.selection_drag.hold(spot, pull) {
                 .Free => {}
                 .Rests => return .Take

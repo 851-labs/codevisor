@@ -286,7 +286,9 @@ priv fn State.input(s: State, move e: ui.InputEvent, seen: kit.cells.Viewport, o
             let at = if s.long_line(i) is .Some(known) { byte_at(known.layout, line, col) }
                 else { byte_at(kit.cells.LineLayout.of(line, .None, 4), line, col) }
             let index = s.buffer.line_start(i) + at
-            if clicks == 0 { .Send(.Drag(index)) } else { .Send(.Press(index, clicks, mods)) }
+            if clicks > 0 { return .Send(.Press(index, clicks, mods)) }
+            let has_left = s.selection is .Drag(_, from, _) && s.buffer.line_of(from) != i
+            .Send(.Drag { at: index, past: kit.scroll.past_edge_of_pane(e.y, 0.0, s.scroll.viewport_len, has_left) })
         }
         .Text { text } | .Paste { text } => .Send(.Insert(text.clone()))
         .Key { key, .. } => key_reply(key, mods)

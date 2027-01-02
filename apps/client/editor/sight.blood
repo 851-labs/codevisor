@@ -12,7 +12,7 @@ priv const CARET_MARGIN: f32 = 4.0
 priv const MAX_LONG_LINES: u64 = 64
 
 priv fn State.line_len(s: State, line: u64) -> u64 { s.buffer.line_end(line) - s.buffer.line_start(line) }
-priv fn State.lines_in_sight(s: State, now: u64) -> (u64, u64) {
+fn State.lines_in_sight(s: State, now: u64) -> (u64, u64) {
     let first = (std.num.max(0.0, s.scroll.offset(now)) / LINE_HEIGHT).to_u64()
     let count = s.buffer.line_count()
     let end = first + (s.scroll.viewport_len / LINE_HEIGHT).to_u64() + 2
@@ -47,8 +47,8 @@ fn State.column_of(s: State, at: u64) -> u64 {
     layout.column(s.buffer.slice(start, at), kit.cells.ColumnMark { byte: 0, column: 0 }, at - start)
 }
 fn Msg.moves_caret(m: Msg) -> bool {
-    m is .Insert(_) | .Erase(_, _) | .Step(_, _, _) | .Press(_, _, _) | .Drag(_) | .Place(_, _) | .Move(_, _) | .Undo
-        | .Redo | .Cut | .Go | .Find(_)
+    m is .Insert(_) | .Erase(_, _) | .Step(_, _, _) | .Press(_, _, _) | .Drag { .. } | .Place(_, _) | .Move(_, _)
+        | .Undo | .Redo | .Cut | .Go | .Find(_)
 }
 /// Brings the caret into sight, in both directions.
 fn State.reveal_caret(mut s: State, now: u64) {

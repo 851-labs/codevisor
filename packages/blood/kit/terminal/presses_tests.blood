@@ -51,10 +51,10 @@ test "only a drag past an edge scrolls, and only its own timer" {
     h.press(from, 1, false, strip)
     assert h.hold(from, 0.0) == .Rests && h.hold(to, 0.0) == .Drags
     let .Some(first) = h.drag(to, 5.0, strip) else { assert false; return }
-    assert h.drag(to, 10.0, strip) is .None && h.autoscroll_step(first) == .Some(4.0)
+    assert h.drag(to, 40.0, strip) is .None && h.autoscroll_step(first) == .Some(12.0)
     assert h.drag(to, 0.0, strip) is .None && h.autoscroll_step(first) is .None
     let .Some(second) = h.drag(to, -5.0, strip) else { assert false; return }
-    assert h.autoscroll_step(first) is .None && h.autoscroll_step(second) == .Some(-2.0)
+    assert h.autoscroll_step(first) is .None && h.autoscroll_step(second) == .Some(-4.0)
     let _ = h.release()
     assert h.autoscroll_step(second) is .None && h.hold(to, 0.0) == .Free
 }

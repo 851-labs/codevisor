@@ -15,14 +15,35 @@ test "drag selects whole words backwards and a triple click includes the line en
     let c = ui.Cmds.new<Msg>()
     s.on(.Press(6, 2, ui.Mods {}), mut c)
     assert s.selected_text() == "green"
-    s.on(.Drag(2), mut c)
+    s.on(.Drag { at: 2, past: 0.0 }, mut c)
     assert s.selected_text() == "blue green"
     s.on(.Release, mut c)
     s.on(.Press(4, 3, ui.Mods {}), mut c)
     assert s.selected_text() == "blue green\n"
     s.on(.Press(1, 1, ui.Mods {}), mut c)
-    s.on(.Drag(4), mut c)
+    s.on(.Drag { at: 4, past: 0.0 }, mut c)
     assert s.selected_text() == "lue"
+}
+
+test "a selection held at the bottom edge scrolls on with the pointer at rest, until it is let go" {
+    let lines: Vec<str> = ["line $i" for i in 0..200u64]
+    let s = source(std.text.join(lines, "\n"))
+    s.scroll.viewport_len = 20.0 * LINE_HEIGHT
+    s.scroll.content_len = 200.0 * LINE_HEIGHT
+    let c = ui.Cmds.new<Msg>()
+    s.on(.Press(0, 1, ui.Mods {}), mut c)
+    s.on(.Drag { at: s.buffer.line_end(19), past: 9.0 }, mut c)
+    let before = s.scroll.offset(0)
+    for _ in 0..30 { s.on(.EdgeScroll(1), mut c) }
+    assert s.scroll.offset(0) == before + 30.0 * 4.0
+    assert s.buffer.line_of(s.carets[0].head) >= 26 && s.carets[0].anchor == 0
+    // Back in the text, and after the release, its timer does nothing.
+    s.on(.Drag { at: s.buffer.line_end(10), past: 0.0 }, mut c)
+    let rest = s.scroll.offset(0)
+    s.on(.EdgeScroll(1), mut c)
+    s.on(.Release, mut c)
+    s.on(.EdgeScroll(1), mut c)
+    assert s.scroll.offset(0) == rest
 }
 
 test "Delete and Backspace treat combined letters and emoji as one step, also next to newlines" {

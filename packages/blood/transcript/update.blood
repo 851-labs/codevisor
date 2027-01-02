@@ -1,8 +1,6 @@
 /// What happens to the transcript with each message.
 namespace transcript
 
-/// How often a drag past an edge moves the page.
-priv const DRAG_SCROLL_INTERVAL: std.time.Duration = std.time.millis(16)
 
 /// Folds, scrolls, selects and copies by itself. Says what the owner has to do, such as open a link.
 pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
@@ -58,28 +56,27 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             s.hand = .Pressed { x, y }
             s.begin_selection(pos, clicks, extend)
         }
-        .Drag { x, y, from, height } => {
+        .Drag { x, y, from, past } => {
             let scrolls = match s.hand {
                 .Selects { overshoot, .. } => overshoot != 0.0
                 .Pressed { .. } => false
                 // The pane was closed, or something else ended it while the button was down.
                 .Free | .Thumb { .. } => return .None
             }
-            let overshoot = if y < 0.0 { y } else if y > height { y - height } else { 0.0 }
-            s.hand = .Selects { x, y, overshoot }
+            s.hand = .Selects { x, y, overshoot: past }
             s.hover = .Text
-            if overshoot != 0.0 && !scrolls {
+            if past != 0.0 && !scrolls {
                 s.stop_and_anchor(from)
                 s.autoscroll_count += 1
-                cmds.after(DRAG_SCROLL_INTERVAL, .DragTimer(s.autoscroll_count))
+                cmds.after(kit.scroll.EDGE_SCROLL_INTERVAL, .DragTimer(s.autoscroll_count))
             }
         }
         .DragTimer(turn) => if s.hand is .Selects { overshoot, .. } && overshoot != 0.0 && turn == s.autoscroll_count {
             if s.anchor is .Row { row, within } {
-                s.anchor = .Row { row, within: within + std.num.clamp(overshoot * 0.4, -40.0, 40.0) }
+                s.anchor = .Row { row, within: within + kit.scroll.edge_scroll_step(overshoot) }
             }
             s.show_scrollbar(now)
-            cmds.after(DRAG_SCROLL_INTERVAL, .DragTimer(turn))
+            cmds.after(kit.scroll.EDGE_SCROLL_INTERVAL, .DragTimer(turn))
         }
         .Release { pos, link } => {
             let held = std.mem.replace(mut s.hand, .Free)
