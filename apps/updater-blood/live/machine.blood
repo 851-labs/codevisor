@@ -14,6 +14,24 @@ pub layer NativeMachine: updater.Machine needs { Native, std.sys.Clock, std.sys.
             std.sys.IoError { .. } => fail updater.Refusal { what: "$from could not be moved to $to" }
         }
     }
+    fn rights_for(folder: str) -> updater.Rights {
+        if std.os.target_os() != 1 { return .Own }
+        match Native.can_replace(folder) {
+            1 => .Own
+            0 => if updater.is_in_applications(folder) { .Administrator } else { .Nobody }
+            _ => .Nobody
+        }
+    }
+    fn has_root_mode(change: str) -> bool { await_root_mode(change) }
+    fn hold_root_mode(change: str) { let _ = ask_root_mode(change, "stay") }
+    fn put_in_place(change: str, version: updater.Waiting) fails { updater.Refusal } {
+        let answer = ask_root_mode(change, match version { .Staged => "staged", .Kept => "kept" }) ?? "The root mode is gone"
+        if answer != "done" { fail updater.Refusal { what: answer } }
+    }
+    fn ask_for_rights(change: str, command: str, words: str) -> updater.Permission {
+        ask_for_administrator(change, command, words)
+    }
+    fn end_root_mode(change: str) { let _ = ask_root_mode(change, "end") }
     fn copy(from: str, to: str) fails { updater.Refusal } {
         match copy_tree(from, to) {
             .Done => {}

@@ -79,7 +79,7 @@ pub fn scan_app(folder: str) needs { std.sys.Fs, std.sys.Process } {
 }
 
 /// The same rule that macOS keeps permissions and Keychain items by.
-priv const SIGNED_BY_US: str = "anchor apple generic and identifier \"com.851labs.HerdMan\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"C4M7D4G7LG\""
+const SIGNED_BY_US: str = "anchor apple generic and identifier \"com.851labs.HerdMan\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"C4M7D4G7LG\""
 
 pub fn start_version(folder: str, runs: updater.Runs) -> bool needs { std.sys.Process } {
     match runs {

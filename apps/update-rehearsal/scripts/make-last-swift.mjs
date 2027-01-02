@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process"
-import { copyFileSync, cpSync, mkdirSync, readdirSync, rmSync } from "node:fs"
+import {
+  copyFileSync,
+  cpSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from "node:fs"
 import { join } from "node:path"
 
 import { checkApp, signApp } from "../../../scripts/release/blood-app/sign.mjs"
@@ -22,6 +30,7 @@ addHelper()
 stamp("CFBundleVersion", build)
 stamp("CFBundleShortVersionString", "0.9.0")
 stamp("SUPublicEDKey", publicKey)
+stampServer()
 signApp(folder)
 checkApp(folder)
 
@@ -48,6 +57,12 @@ function addHelper() {
 
 function stamp(key, value) {
   execFileSync("plutil", ["-replace", key, "-string", value, join(contents, "Info.plist")])
+}
+
+function stampServer() {
+  const manifest = join(contents, "Resources/server/darwin-arm64/BUILD.json")
+  const about = JSON.parse(readFileSync(manifest, "utf8"))
+  writeFileSync(manifest, JSON.stringify({ ...about, buildNumber: Number(build) }))
 }
 
 function clone(from, to) {

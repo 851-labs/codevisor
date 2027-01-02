@@ -6,6 +6,22 @@ pub struct Refusal {
     pub what: str
 }
 
+/// Whose rights it takes to exchange the app. The guard itself is always a program of the person.
+@derive(std.Eq, std.Show, Copy)
+pub enum Rights {
+    Own
+    /// The app belongs to the computer. Its root mode exchanges it: see `updater.live.Order`.
+    Administrator
+    /// Nobody can: the disk can only be read, or only root may write there and it isn't /Applications.
+    Nobody
+}
+/// What came of the system's question for an administrator.
+@derive(std.Eq, std.Show, Copy)
+pub enum Permission { Given, Cancelled, Failed }
+/// Which of the two versions that the root mode knows.
+@derive(std.Eq, std.Show, Copy)
+pub enum Waiting { Staged, Kept }
+
 /// What the guard does to the computer. Tests have a computer of their own.
 pub shareable service Machine {
     /// The build number of the version in this folder.
@@ -19,6 +35,16 @@ pub shareable service Machine {
     /// Exchanges two folders of one disk in one step.
     fn exchange(folder: str, other: str) fails { Refusal }
     fn move_folder(from: str, to: str) fails { Refusal }
+    fn rights_for(folder: str) -> Rights
+    /// Whether the root mode for this change is there. Waits for one that is just starting.
+    fn has_root_mode(change: str) -> bool
+    /// From here on it stays for as long as this process.
+    fn hold_root_mode(change: str)
+    /// Has the root mode check one of the two versions and put it in the place of the app.
+    fn put_in_place(change: str, version: Waiting) fails { Refusal }
+    /// Asks for an administrator with the system's own question, and returns once the root mode for this change listens.
+    fn ask_for_rights(change: str, command: str, words: str) -> Permission
+    fn end_root_mode(change: str)
     /// Copies a file or a folder. It takes no room at first where the disk can do that.
     fn copy(from: str, to: str) fails { Refusal }
     fn remove(path: str)

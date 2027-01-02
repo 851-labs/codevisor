@@ -132,7 +132,7 @@ fn Launch.say(l: Launch, progress: Progress) needs { std.sys.Fs, std.sys.Stdio }
 
 /// `update.json`, as far as the new version needs it. Only the guard writes it.
 @derive(std.Json) struct Change {
-    new_build: u64 = 0, state: std.json.Value = .Null, databases: Vec<Kept> = []
+    old_build: u64 = 0, new_build: u64 = 0, state: std.json.Value = .Null, databases: Vec<Kept> = []
     /// Where the version before is, and since when this state holds.
     kept: str = "", since_ms: i64 = 0
 }
