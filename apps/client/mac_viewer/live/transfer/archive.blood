@@ -38,13 +38,20 @@ priv fn count(data: [u8], mut at: u64) -> Option<u64> {
     .Some((r.u32_be() ?? return .None).to_u64())
 }
 
-/// The text in it, if there is any. Without an answer the archive is broken, or marked as private.
-fn unarchive(data: [u8]) -> Option<Option<str>> {
+@derive(Eq, Show) enum Contents {
+    /// Something was copied, but there is nothing in it.
+    Blank
+    Text(str)
+    /// Such as a picture.
+    Other
+}
+/// What is in it. Without an answer the archive is broken, or marked as private.
+fn unarchive(data: [u8]) -> Option<Contents> {
     if data.len() > ARCHIVE_LIMIT { return .None }
     let at = 0u64
     let items = count(data, mut at) ?? return .None
     if items == 0 || items > data.len() / 13 { return .None }
-    let text: Option<str> = .None
+    let found = Contents.Blank
     for _ in 0..items {
         let reps = count(data, mut at) ?? return .None
         if reps == 0 || reps > (data.len() - at) / 9 { return .None }
@@ -58,11 +65,12 @@ fn unarchive(data: [u8]) -> Option<Option<str>> {
             at += n
             let length = count(data, mut at) ?? return .None
             if length > data.len() - at { return .None }
-            if text is .None && name == UTF8_TYPE {
-                text = .Some(std.text.from_utf8(data[at..at + length].to_vec()) ?? return .None)
-            }
+            if name == UTF8_TYPE && !(found is .Text(_)) {
+                let text = std.text.from_utf8(data[at..at + length].to_vec()) ?? return .None
+                if length > 0 { found = .Text(move text) }
+            } else if length > 0 && found is .Blank { found = .Other }
             at += length
         }
     }
-    if at == data.len() { .Some(move text) } else { .None }
+    if at == data.len() { .Some(move found) } else { .None }
 }

@@ -90,7 +90,7 @@ test "Only the host can negotiate archived content and the receiver validates ev
     assert handshake(r#"{"version":2,"message":{"host":{"richContent":true}}}"#) is .Plain
     let bytes = archive("hi") ?? return assert false
     assert bytes.len() == 40
-    assert unarchive(bytes) == .Some(.Some("hi"))
+    assert unarchive(bytes) == .Some(.Text("hi"))
     for n in 0..bytes.len() { assert unarchive(bytes[0..n]) is .None }
     bytes.push(0)
     assert unarchive(bytes) is .None
@@ -154,7 +154,7 @@ test "A private marker on any pasteboard item excludes the entire archive" {
         b.push_u32_be(name.len().to_u32())
         b.push_bytes(std.bytes.of_str(name))
         b.push_u32_be(0)
-        if suffix == "Public" { assert unarchive(b.view_of()) == .Some(.Some("scratch")) }
+        if suffix == "Public" { assert unarchive(b.view_of()) == .Some(.Text("scratch")) }
         else { assert unarchive(b.view_of()) is .None }
     }
 }
@@ -173,7 +173,7 @@ priv fn picture() -> Vec<u8> {
 
 test "a picture goes over as it is, and a host that only takes text says so when asked and nothing otherwise" {
     let copy = client.desktops.Copy { archive: picture() }
-    assert unarchive(copy.archive) is .Some(.None)
+    assert unarchive(copy.archive) is .Some(.Other)
     let c = Clipboard.Idle
     assert c.begin("abc", copy, 0, .Archive) is .Send(start) && start.contains("\"bytes\":${copy.archive.len()}")
     c = .Idle
@@ -243,4 +243,18 @@ test "a copy that the connection cut short is told once the picture is back" {
     v.end(.NetworkBlocked, 3)
     v.connection = .Live { since_ms: 4, control: .ViewOnly, tries: 2 }
     assert v.news() is .None
+}
+
+test "a clipboard with nothing in it says so to the one who asked for it" {
+    let data = archive("") ?? return assert false
+    assert unarchive(data) is .Some(.Blank)
+    let chunk = std.enc.base64_str(data, .Standard)
+    for (purpose, is_told) in [(client.desktops.Purpose.Asked, true), (.Shared, false)] {
+        let c = Clipboard.Receiving { format: .Archive, id: "abc", size: data.len(), data: [], next: 0, until: 9, purpose }
+        let sent = r#"{"version":1,"message":{"chunk":{"id":"abc","index":0,"data":"DATA"}}}"#.replace("DATA", chunk)
+        assert c.receive(sent, 1, .Manual, .Archive) is .Send(_)
+        let end = c.receive(r#"{"version":1,"message":{"end":{"id":"abc"}}}"#, 2, .Manual, .Archive)
+        assert end is .Cancel(_, why) && why == (if is_told { .Some("The clipboard is empty.") } else { .None })
+        assert c is .Idle
+    }
 }

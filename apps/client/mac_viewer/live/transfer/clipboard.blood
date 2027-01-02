@@ -68,7 +68,7 @@ fn Clipboard.purpose(c: Clipboard) -> Option<client.desktops.Purpose> {
 /// For a host that only takes text.
 priv fn plain(copy: client.desktops.Copy) -> Option<str> {
     if copy.archive.is_empty() { return .Some(copy.text.clone()) }
-    unarchive(copy.archive) ?? .None
+    if unarchive(copy.archive) is .Some(.Text(text)) { .Some(text.clone()) } else { .None }
 }
 
 fn Clipboard.stop(mut c: Clipboard, reason: str) -> ClipAction {
@@ -189,8 +189,12 @@ priv fn Clipboard.incoming(mut c: Clipboard, msg: ClipMessage, now: u64) -> Clip
         if data.len() != size { return .Cancel(id.clone(), purpose.hears(BROKEN)) }
         if format is .Archive {
             let why = "The clipboard has nothing that can be shared."
-            let text = unarchive(data) ?? return .Cancel(id.clone(), purpose.hears(why))
-            return .Received(id.clone(), client.desktops.Copy { text: text ?? "", archive: move data })
+            let text = match move unarchive(data) ?? return .Cancel(id.clone(), purpose.hears(why)) {
+                .Blank => return .Cancel(id.clone(), purpose.hears("The clipboard is empty."))
+                .Text(text) => move text
+                .Other => ""
+            }
+            return .Received(id.clone(), client.desktops.Copy { text: move text, archive: move data })
         }
         let why = "The clipboard has no supported text."
         let text = (try std.text.from_utf8(data)).ok() ?? return .Cancel(id.clone(), purpose.hears(why))
