@@ -57,3 +57,13 @@ test "a name shows what hides or turns text, and stands on its own" {
     // An isolate or a zero-width joiner hidden in a name shows too.
     assert tamed_name("a\u{2066}b") == "\u{2068}aU+2066b\u{2069}"
 }
+
+test "a name shown on its own is marked but not wrapped, and a plain name is left alone" {
+    // A row or a tab stands on its own, so it needs the marks but not the isolate.
+    assert shown_name("report\u{202e}gpj.exe") == "reportU+202Egpj.exe"
+    // A plain name, and a Hebrew one, come back as they were, so a long list pays nothing for them.
+    assert shown_name("notes.txt") == "notes.txt"
+    assert shown_name("דוח.pdf") == "דוח.pdf"
+    // A control character that is only one byte is marked too.
+    assert shown_name("a\u{7}b") == "a\u{2407}b"
+}

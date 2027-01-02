@@ -215,7 +215,7 @@ fn State.draw_node(s: State, mut v: ui.View<Msg>, f: FrameContext, r: kit.list.R
     }
     // The name as it is shown: a character that can't be seen or that turns text around has its number, and the name
     // can't reorder the row around it. The real name stays for the screen reader, the disclosure, and a search's marks.
-    let shown = kit.cells.tamed_name(name)
+    let shown = kit.cells.shown_name(name)
     // One spring for the arrow and the icon, with the shape of the one that moves the rows.
     let turn = if n.is_folder {
         draw_arrow(mut v, r, p, x, s.nodes.ref(l.node), e.is_open, name, s.turned(l.node, f.now))
