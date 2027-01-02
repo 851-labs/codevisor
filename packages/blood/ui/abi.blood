@@ -328,7 +328,11 @@ pub const IMAGE_EXTERNAL: u32 = 2147483648u32
     top_left: Spot, top_right: Spot, bottom_right: Spot, bottom_left: Spot
     /// How much of the width and of the height of the image a round corner takes, from 0 to a half.
     round: Spot = Spot { x: 0.0, y: 0.0 }
+    keep: Keep = .All
 }
+/// The part of a laid image that is drawn, up to a line across it, as of something that folds there. The line is a
+/// fraction of the width or height of the image.
+@derive(Copy, Eq, Show) pub enum Keep { All, LeftOf(f32), RightOf(f32), Above(f32), Below(f32) }
 
 /// External texture slots are 1 through this (`UI_MAX_EXTERNAL` in `ui_host_abi.h`).
 pub const MAX_EXTERNAL: u32 = 64u32

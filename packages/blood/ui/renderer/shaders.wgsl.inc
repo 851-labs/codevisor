@@ -714,6 +714,15 @@ fn corner_of_bits(bits: f32) -> vec2f {
     return vec2f(f32(n >> 16u), f32(n & 0xFFFFu)) / 32512.0;
 }
 
+// How much of a pixel is in the part of a laid image that is kept (`keep_code` in gpu/abi.blood).
+fn kept_cov(code: f32, uv: vec2f, width: vec2f) -> f32 {
+    let a = abs(code);
+    if (a < 0.5) { return 1.0; }
+    let lies = a > 2.5;
+    let beyond = select(uv.x - (a - 1.0), uv.y - (a - 3.0), lies) / max(select(width.x, width.y, lies), 1e-6);
+    return saturate(0.5 - select(-beyond, beyond, code > 0.0));
+}
+
 // Bit 6 of the flags lays the image between four corners of its rect.
 @vertex fn image_vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> ImageVOut {
     let m = images[iid];
@@ -737,6 +746,8 @@ fn corner_of_bits(bits: f32) -> vec2f {
     let rim = length(beyond) - 1.0;
     let rim_width = max(fwidth(rim), 1e-5);
     let rim_cov = select(1.0, saturate(0.5 - rim / rim_width), rounding.x > 0.0 && rounding.y > 0.0);
+    let uv_width = fwidth(in.uv);
+    let kept = select(1.0, kept_cov(tint.z, in.uv, uv_width), laid);
     if (laid) { tint = vec4f(tint.w); }
     let pt = frag_pt(in.pos);
     var clip_cov = 1.0;
@@ -749,7 +760,7 @@ fn corner_of_bits(bits: f32) -> vec2f {
         discard;
     }
     let c = textureSampleLevel(tex, linear_s, in.uv, 0.0);
-    let out_col = to_target(vec4f(c.rgb * c.a, c.a) * tint) * clip_cov * rim_cov;
+    let out_col = to_target(vec4f(c.rgb * c.a, c.a) * tint) * clip_cov * rim_cov * kept;
     if (out_col.a <= 0.0005) { discard; }
     return out_col;
 }

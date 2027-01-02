@@ -270,6 +270,15 @@ priv fn spot(x: f32, y: f32) -> ui.Spot { ui.Spot { x, y } }
         }
         let soft = green_at(mut sh, image, round, [(1, 32), (1, 1), (28, 1), (20, 32)])
         assert soft[0] > 240 && soft[1] < 60 && soft[2] > 240 && soft[3] > 240
+        // A part of it: a line beside it at a quarter, which is turned with it, and one across it at the middle.
+        let first = green_at(mut sh, image, ui.Corners { keep: .LeftOf(0.25), ..turned }, [(32, 10), (32, 22)])
+        assert first[0] > 240 && first[1] < 60
+        let rest = green_at(mut sh, image, ui.Corners { keep: .RightOf(0.25), ..turned }, [(32, 10), (32, 22)])
+        assert rest[0] < 60 && rest[1] > 240
+        let over = green_at(mut sh, image, ui.Corners { keep: .Above(0.5), ..turned }, [(50, 10), (14, 10)])
+        assert over[0] > 240 && over[1] < 60
+        let under = green_at(mut sh, image, ui.Corners { keep: .Below(0.5), ..turned }, [(50, 10), (14, 10)])
+        assert under[0] < 60 && under[1] > 240
         sh.release_image(image)
         assert sh.core.gpu.error is .None
     }
