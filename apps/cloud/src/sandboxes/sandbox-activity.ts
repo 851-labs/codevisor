@@ -16,9 +16,10 @@ export const activityOf = async (reach: SandboxReach, now: number): Promise<Sand
     return { lastActive: now, lastChat: 0, isSettled: false }
   const commands = await reach.invoke("codevisor.shell.activity", {}).catch(() => undefined)
   const running = field(commands, "running")
-  if (typeof running === "number" && running > 0)
-    return { lastActive: now, lastChat: 0, isSettled: false }
-  const commandsAt = field(commands, "lastActiveAt")
+  const isRunning = typeof running === "number" && running > 0
+  const workedAt = field(commands, "lastWorkedAt")
+  if (isRunning && workedAt === undefined) return { lastActive: now, lastChat: 0, isSettled: false }
+  const commandsAt = [field(commands, "lastActiveAt"), workedAt]
   const lastChat = Math.max(
     0,
     ...agents.map((agent: unknown) => {
@@ -28,8 +29,11 @@ export const activityOf = async (reach: SandboxReach, now: number): Promise<Sand
   )
   return {
     lastChat,
-    isSettled: Array.isArray(items) && typeof running === "number",
-    lastActive: Math.max(lastChat, timeOf(typeof commandsAt === "string" ? commandsAt : undefined))
+    isSettled: Array.isArray(items) && typeof running === "number" && !isRunning,
+    lastActive: Math.max(
+      lastChat,
+      ...commandsAt.map((at) => timeOf(typeof at === "string" ? at : undefined))
+    )
   }
 }
 

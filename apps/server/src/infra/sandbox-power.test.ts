@@ -96,6 +96,23 @@ describe("pausing an idle sandbox", () => {
     expect(await harness.record()).toMatchObject({ power: "paused" })
   })
 
+  it("follows the work of a background command when the server measures it", async () => {
+    const harness = await readySandbox("in-place", "15")
+    const commands = (activity: unknown) => {
+      harness.controls.answer = (tool) =>
+        tool === "codevisor.shell.activity" ? activity : undefined
+    }
+
+    commands({ running: 0, lastWorkedAt: "2026-10-23T00:40:00.000Z" })
+    await harness.tick(50)
+    const whileWorking = await harness.record()
+    commands({ running: 1, lastWorkedAt: "2026-10-23T00:40:00.000Z" })
+    await harness.tick(5)
+
+    expect(whileWorking?.power).toBeUndefined()
+    expect(await harness.record()).toMatchObject({ power: "paused" })
+  })
+
   it("never pauses with Never, and keeps extending the provider's timeout an hour ahead", async () => {
     const harness = await readySandbox("in-place", "never")
 

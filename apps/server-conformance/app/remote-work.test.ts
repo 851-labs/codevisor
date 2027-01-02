@@ -181,7 +181,7 @@ test("runs a command in the background, lists it with its workspace, and reports
     callerAgentId: chat
   })
   const { taskId } = shaped<{ taskId: string }>(started.body)
-  expect(await get("/v1/exec/activity")).toEqual({ running: 1 })
+  expect(await get("/v1/exec/activity")).toMatchObject({ running: 1 })
   expect(await get(tasks)).toMatchObject({
     items: [{ taskId, sessionId: chat, machine: { machineId: "server-a" } }]
   })
