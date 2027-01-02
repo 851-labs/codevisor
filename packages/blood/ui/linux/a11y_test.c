@@ -253,6 +253,8 @@ static void does_what_a_reader_asks(void) {
     SAYS(ASK(ROW, "Action", "DoAction", INT(3)), " 0");
     SAYS(ASK(FIELD, "Component", "GrabFocus"), " 1");
     SAYS(got(UI_EV_A11Y_ACTION), "2 5 0");
+    SAYS(ASK(ROW, "Component", "ScrollTo", UINT(0)), " 1");
+    SAYS(got(UI_EV_A11Y_ACTION), "3 2 0");
     DBusMessage *set = call_of(SLIDE, "Value", "Set");
     DBusMessageIter at, box;
     (void)dbus_message_set_interface(set, DBUS_INTERFACE_PROPERTIES);

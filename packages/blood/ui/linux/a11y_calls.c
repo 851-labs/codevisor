@@ -402,7 +402,11 @@ static bool component_call(const Asked *on, const char *name, DBusMessageIter *i
         const bool can = on->n && a11y_states(on->n) & STATE(FOCUSABLE);
         if (can) a11y_act(on->w, on->n, UI_A11Y_ACT_FOCUS);
         bus_putb(out, can);
-    } else if (!strncmp(name, "Set", 3u) || !strncmp(name, "ScrollTo", 8u)) bus_putb(out, false); // The app places everything itself.
+    } else if (!strncmp(name, "ScrollTo", 8u)) {
+        // The reader's cursor got there. The app says how far its list goes along, and draws what comes next.
+        if (on->n) a11y_act(on->w, on->n, UI_A11Y_ACT_VOICE);
+        bus_putb(out, on->n != NULL);
+    } else if (!strncmp(name, "Set", 3u)) bus_putb(out, false); // The app places everything itself.
     else return false;
     return true;
 }

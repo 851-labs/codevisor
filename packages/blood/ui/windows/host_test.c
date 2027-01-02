@@ -210,6 +210,9 @@ static void test_provider(uint64_t host) {
     assert(SUCCEEDED(IInvokeProvider_Invoke((IInvokeProvider *)invoke)));
     IUnknown_Release(invoke);
     IUnknown *pattern = NULL;
+    assert(SUCCEEDED(IRawElementProviderSimple_GetPatternProvider(item, 10017, &pattern)) && pattern);
+    assert(SUCCEEDED(IScrollItemProvider_ScrollIntoView((IScrollItemProvider *)pattern)));
+    IUnknown_Release(pattern);
     assert(SUCCEEDED(IRawElementProviderSimple_GetPatternProvider(item, 10010, &pattern)) && !pattern);
     node.role = UI_A11Y_ROLE_RADIO;
     node.flags = UI_A11Y_FLAG_CHECKED;
@@ -840,7 +843,7 @@ int main(int count, char **words) {
     int n = blood_ui_poll(host, 0, ev, 32);
     blood_ui_stop_clock(0);
     int timed = 0;
-    int presses = 0;
+    int presses = 0, shown = 0;
     bool typed = false, moved = false, refreshed = false, asked_for_menu = false;
     for (int i = 0; i < n; i++) {
         if (ev[i].t_ns == 123456789 && (ev[i].kind == UI_INBOX_EV_MENU || ev[i].kind == UI_INBOX_EV_TEXT))
@@ -849,6 +852,8 @@ int main(int count, char **words) {
             refreshed = true;
         if (ev[i].kind == UI_EV_A11Y_ACTION && ev[i].mods == UI_A11Y_ACT_PRESS && ev[i].a == 42)
             ++presses;
+        if (ev[i].kind == UI_EV_A11Y_ACTION && ev[i].mods == UI_A11Y_ACT_VOICE && ev[i].a == 42)
+            ++shown;
         if (ev[i].kind == 8 && ev[i].b == 0xe9)
             typed = true;
         if (ev[i].kind == UI_INBOX_EV_KEY && ev[i].a == UI_KEY_F10 && ev[i].mods == UI_MOD_SHIFT)
@@ -858,6 +863,7 @@ int main(int count, char **words) {
     }
     assert(timed == 2);
     assert(presses == 3); // Invoke, Select and Expand. No press for a no-op, disabled or stale item.
+    assert(shown == 1);   // ScrollIntoView.
     assert(typed && moved && refreshed && asked_for_menu);
     test_layout_text(host, hwnd);
     test_key_layout(host);
