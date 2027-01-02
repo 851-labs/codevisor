@@ -88,13 +88,15 @@ final class AppPreviewHost {
       return identity.ending(for: request)
         ?? .init(status: "stopped", message: "The live view ended on the host Mac.")
     }
-    guard previews.control(sessionID) != nil else {
+    guard let control = previews.control(sessionID) else {
       end(owner: owner, session: session)
       return Self.stoppedControlling
     }
 
     session.expiresAt = now + Self.lifetime
-    return .init(status: session.state, message: previews.notice(sessionID))
+    var reply = ServerScreenSharingReply(status: session.state, message: previews.notice(sessionID))
+    reply.displays = [display(control, sessionID: sessionID, target: request.displayId ?? "")]
+    return reply
   }
 
   private func admit(_ request: ServerScreenSharingRequest, sessionID: String) async -> ServerScreenSharingReply {

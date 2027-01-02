@@ -39,11 +39,8 @@ final class AppPreviews {
   }
 
   func bringForward(_ session: String) {
-    guard let control = controls[session.lowercased()],
-      let app = NSRunningApplication(processIdentifier: control.pid)
-    else { return }
-    if NSApp.isActive { NSApp.yieldActivation(to: app) }
-    app.activate()
+    guard let control = controls[session.lowercased()] else { return }
+    computerUseShowWindow(control.window, of: control.pid)
   }
 
   func apply(_ next: [Control]) {

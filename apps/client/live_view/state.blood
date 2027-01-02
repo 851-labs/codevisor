@@ -10,6 +10,8 @@ pub enum Msg {
 /// What its worker says.
 pub enum News {
     Waiting, Starting(str), Ended, Failed(str), OffScreen(bool)
+    /// The agent went on to another app.
+    Renamed(str)
     Picture(kit.video.Surface, u64), Cursor(Option<kit.video.Cursor>)
 }
 
@@ -125,13 +127,14 @@ pub fn State.on(mut s: State, number: u64, move m: Msg, mut cmds: ui.Cmds<Msg>) 
             }
             s.views[at].session = .Following(s.last, move next)
         }
-        .Press => {
-            let t = s.views[at].target
-            s.wish = .Some(if t.is_here() { .ShowApp(t.chat.clone()) } else { .OpenDesktop(t.machine.clone()) })
-        }
+        .Press => s.press(at)
         .Menu => cmds.context_menu(s.views[at].menu())
         .Move(corner) => s.views[at].placement = .Card(corner)
-        .Drag(e, r, room) => s.views[at].placement.drag(e, r, room)
+        .Drag(e, r, room) => {
+            s.views[at].placement.drag(e, r, room)
+            // The engine leaves the click of what can be dragged to the drag.
+            if kit.images.gesture_of(e) is .Some(.Press) { s.press(at) }
+        }
         .Grow(by) => {
             let aspect = s.views[at].aspect()
             s.views[at].sizing.grow(by, aspect)
@@ -148,6 +151,10 @@ pub fn State.on(mut s: State, number: u64, move m: Msg, mut cmds: ui.Cmds<Msg>) 
         .Heard(news) => s.views[at].hear(move news)
     }
 }
+priv fn State.press(mut s: State, at: u64) {
+    let t = s.views[at].target
+    s.wish = .Some(if t.is_here() { .ShowApp(t.chat.clone()) } else { .OpenDesktop(t.machine.clone()) })
+}
 fn View.aspect(v: View) -> f32 { if v.session is .Following(_, play) { play.aspect() } else { 1.6 } }
 
 fn View.hear(mut v: View, move news: News) {
@@ -157,6 +164,11 @@ fn View.hear(mut v: View, move news: News) {
         .Starting(title) => match move playback {
             .Lost { reason, .. } => .Lost { title: move title, reason: move reason }
             .Nothing | .Coming(_) | .Live { .. } => .Coming(move title)
+        }
+        .Renamed(name) => match move playback {
+            .Live { surface, number, cursor, sight, .. } => .Live { title: move name, surface, number, cursor, sight }
+            .Lost { reason, .. } => .Lost { title: move name, reason: move reason }
+            .Coming(_) => .Coming(move name), .Nothing => .Nothing
         }
         .Failed(reason) => match move playback {
             .Live { title, .. } | .Lost { title, .. } => .Lost { title: move title, reason: move reason }

@@ -208,6 +208,35 @@ test "a click shows the app that is on this computer, and opens the desktop of a
     assert s.take_wish() is .Some(.OpenDesktop(machine)) && machine.text == "studio"
 }
 
+test "a click of the mouse counts as one, and moving the card doesn't" {
+    let s = State.new()
+    s.follow([target("one")])
+    show(mut s, "one")
+    let room = ui.Size { w: 940.0, h: 700.0 }
+    let card = ui.Rect.new(608.0, 12.0, 320.0, 200.0)
+    let e = ui.DragEvent {
+        kind: .Start, x: 700.0, y: 100.0, start_x: 700.0, start_y: 100.0, dx: 0.0, dy: 0.0, rect: card
+    }
+    tell(mut s, .Drag(e, card, room))
+    assert s.take_wish() is .None
+    tell(mut s, .Drag(ui.DragEvent { kind: .End, ..e }, card, room))
+    assert s.take_wish() is .Some(.ShowApp(chat)) && chat.text == "one"
+    assert s.views[at(s, "one")].placement is .Card(.TopRight)
+    tell(mut s, .Drag(e, card, room))
+    tell(mut s, .Drag(ui.DragEvent { kind: .End, dx: -600.0, strayed: 600.0, ..e }, card, room))
+    assert s.take_wish() is .None && s.views[at(s, "one")].placement.corner() == .TopLeft
+}
+
+test "the name follows the agent to its next app while the picture stays" {
+    let s = State.new()
+    s.follow([target("one")])
+    tell(mut s, .Heard(.Renamed("Notes")))
+    assert !s.views[at(s, "one")].visible()
+    show(mut s, "one")
+    tell(mut s, .Heard(.Renamed("Notes")))
+    assert s.views[at(s, "one")].session is .Following(_, .Live { title: "Notes", number: 1, .. })
+}
+
 test "the menu moves it, and the keyboard makes it larger" {
     let s = State.new()
     s.follow([target("one")])

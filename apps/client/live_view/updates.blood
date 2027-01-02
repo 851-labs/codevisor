@@ -13,7 +13,7 @@ pub fn State.understand(
     let one = s.view(number)?
     let news: News = match move update {
         .Waiting => .Waiting
-        .Starting(title) => .Starting(move title)
+        .Starting(title) => .Starting(move title), .Renamed(title) => .Renamed(move title)
         .HidePointer => .Cursor(.None)
         .Pointer { shape, x, y, hot } => {
             if !one.has_picture() { return .None }

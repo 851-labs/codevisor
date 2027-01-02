@@ -145,7 +145,7 @@ fn Subscription.view(
     let pointer = Pointer {}
     let next = client.mac_viewer.live.watch_preview(s.target.machine, s.id, jobs, 33) { move turn =>
         match move turn {
-            .Titled(title) => post(line, .Starting(move title))
+            .Titled(title) => post(line, .Starting(move title)), .Renamed(title) => post(line, .Renamed(move title))
             .Event(event) => {
                 if event is .Connection(.Failed(.NothingToView(_))) { post(line, .Waiting); return false }
                 pointer.frame(event)

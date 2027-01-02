@@ -10,7 +10,7 @@ pub fn Target.is_here(t: Target) -> bool { t.machine.text == "local" }
 /// the one that it uses now. That last one is for a live view that somebody closed.
 @derive(Copy, Eq) pub enum Begin { Announced, Now, AfterPause }
 pub enum Update {
-    Waiting, Starting(str), Desktop(client.desktops.Event)
+    Waiting, Starting(str), Renamed(str), Desktop(client.desktops.Event)
     Pointer { shape: rfb.Bitmap, x: u64, y: u64, hot: u64 }, HidePointer
 }
 /// How many live views a window has at once, one for each chat that is beside the others.

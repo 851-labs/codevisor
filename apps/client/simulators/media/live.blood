@@ -108,7 +108,7 @@ pub layer Live(
                         .Desktop(.Connection(.Failed(.NothingToView(_)))) => out.push(.NotReady)
                         .Desktop(.Connection(.Failed(why))) => out.push(.Failed(reason(why)))
                         .Desktop(.Notice(text)) => out.push(.Failed(move text))
-                        .Desktop(_) => {}
+                        .Desktop(_) | .Renamed(_) => {}
                     }
                 }
             }

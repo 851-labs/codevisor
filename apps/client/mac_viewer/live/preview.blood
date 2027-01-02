@@ -3,6 +3,8 @@ namespace client.mac_viewer.live
 pub enum PreviewTurn {
     /// The name of what it shows, once at the start.
     Titled(str)
+    /// What it shows now has another name.
+    Renamed(str)
     Event(client.desktops.Event)
     /// `step_ms` went by.
     Tick
@@ -48,6 +50,7 @@ priv fn show_preview<Job: std.Storable + std.Portable>(
 } {
     loop {
         while move s.event() is .Some(next) {
+            if next is .Renamed(name) { if !turn(.Renamed(name.clone())) { return .TimedOut }; continue }
             let .Desktop(event) = move next else { continue }
             let event: client.desktops.Event = match move event {
                 .Picture { frame, number } => {
