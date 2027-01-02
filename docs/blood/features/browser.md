@@ -3,7 +3,8 @@
 ## Left
 
 - [ ] (L) Open a live page on the workspace’s machine from a tab, split or chat link. Start at Google or the saved address and keep the same page when I move it.
-- [ ] (L) Update from Swift and stay signed in on each machine with the same browser profile. Keep cookies in sync when switching clients.
+- [x] (L) Keep local browser sign-ins when updating from Swift on Mac and when going back.
+- [ ] (L) Verify the signed update across multiple machines and keep cookies in sync when switching clients.
 - [x] (M) Use ⌘L to edit an address or search Google. Keep focus and typed text and explain empty or invalid input.
 - [x] (M) Suggest matches from my last 200 visits per profile and online search. Ignore stale results and keep typed addresses out of search suggestions.
 - [x] (M) See the page title, icon, address, startup and first paint. Go back or forward, stop loading, reload with ⌘R or bypass the cache with ⌘⇧R.
@@ -81,7 +82,7 @@ The seed process calls the Swift app's `ChromiumBrowserConnection.makeView`. A l
 
 The same bundle then runs the client’s C adapter on another fresh copy of the seed. Five pages alternate between the original proxy and a second proxy that requires authentication. The second machine must reach the same origin without either marker. Run the adapter again on that copy to check that session cookies survive its shutdown too. The client adds a third marker that must survive relaunch. The runner restores the original Swift executable and opens the client's closed copy with Swift's connection. All three markers must arrive. The untouched seed must still have only its original two. This exercises rollback on the pinned build using a mock keychain. It does not establish access to the signing identity's keychain item or live cookie sync. The runner removes the temporary homes on exit. The adapter’s first page is in `build/cef/child.png`.
 
-Keep the Swift bundle identity and signing identity on upgrade. The production root is Application Support under the bundle identifier, then `Chromium-v2`. Each machine uses the lowercase SHA-256 of its UTF-8 ID under that root. The storage library scopes Keychain queries by bundle identifier. The test overrides the root in both processes, uses a mock Keychain and runs ad hoc signed. It tests the directory mapping, session persistence and page rendering. A signed update over a disposable installation still has to verify Keychain access.
+Keep the Swift bundle identity and signing identity on upgrade. The production root is Application Support under the bundle identifier, then `Chromium-v2`. Each machine uses the lowercase SHA-256 of its UTF-8 ID under that root. The storage library scopes Keychain queries by bundle identifier. The test overrides the root in both processes, uses a mock Keychain and runs ad hoc signed. It tests the directory mapping, session persistence and page rendering. The signed round trip below checks Keychain access separately.
 
 One arm64 run with Chromium 152.0.7977.54 on a static 960 × 600 local page gave the following sums of `ri_phys_footprint` for the probe and its descendants after two seconds at each step.
 
@@ -127,7 +128,9 @@ Check the release bundle against [the embed script](../../../scripts/embed-chrom
 - That same directory contains a helper app for every entry in `chromiumHelperSuffixes`. Use `chromiumHelperName` on the product name. For Codevisor the base helper is `Codevisor Browser Helper.app`. Each bundle needs its Info.plist and the corresponding executable in Contents/MacOS.
 - `Contents/Resources` contains `Chromium-DevTools.js`, `Chromium-DevTools-resources.json`, `Chromium-LICENSE.txt` and `Chromium-CREDITS.html`. The last two are distribution notices.
 
-The client itself chooses a fresh disposable root and mock keychain by default. Packaging needs no test-profile flag. Keep that default until a migration using only synthetic profiles has demonstrated that the Swift and Blood clients preserve sign-in and keep machines isolated. Never point a development or migration test at a person's profile.
+The signed Mac release opens the existing Swift folder in place. The client must load `CodevisorBrowserStorage.dylib` at process startup so Chromium uses the bundle’s Keychain item. Loading the adapter later cannot install the interposition in time. The release check requires the startup link and the adapter refuses to open the kept profile if the library is absent. Development, ad hoc staging and sample runs use disposable storage with a mock Keychain. Never point a development or migration test at a person's profile.
+
+A signed rehearsal with a made-up local site and a linked test account preserved an expiring cookie and a session cookie. Blood added two more. All four survived a Blood relaunch and a return to Swift. Without the startup link Chromium created a different key and deleted the cookies. Keep both clients on the same pinned Chromium build while rollback is supported. This rehearsal did not cover multiple machines, downloads or a Mac with standalone Chromium installed.
 
 ### Chat-owned pages
 

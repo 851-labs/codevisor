@@ -83,6 +83,9 @@ void web_stop(void) {
 }
 #else
 #import <ImageIO/ImageIO.h>
+#ifdef WEB_RELEASE_REQUIREMENT
+#import <Security/Security.h>
+#endif
 #include <stdatomic.h>
 #import <CommonCrypto/CommonDigest.h>
 #include "include/capi/cef_devtools_message_observer_capi.h"
@@ -268,6 +271,28 @@ static BOOL preference(cef_request_context_t *context, NSString *key, NSString *
     free(name.str);
     return ok;
 }
+// Only the signed release shares Swift's browser data. The staging bundle has
+// the same identifier before signing, and the development adapter has no requirement.
+static BOOL usesSwiftProfiles(void) {
+#ifdef WEB_RELEASE_REQUIREMENT
+    NSArray *arguments = NSProcessInfo.processInfo.arguments;
+    for (NSString *flag in @[@"--samples", @"--headless", @"--script", @"--shot", @"--pictures", @"--bench",
+                              @"--use-mock-keychain"]) {
+        if ([arguments containsObject:flag]) return NO;
+    }
+    SecRequirementRef requirement = NULL;
+    if (SecRequirementCreateWithString(CFSTR(WEB_RELEASE_REQUIREMENT), kSecCSDefaultFlags, &requirement)) return NO;
+    SecCodeRef code = NULL;
+    BOOL matches = SecCodeCopySelf(kSecCSDefaultFlags, &code) == errSecSuccess &&
+        SecCodeCheckValidity(code, kSecCSDefaultFlags, requirement) == errSecSuccess;
+    if (code) CFRelease(code);
+    CFRelease(requirement);
+    return matches;
+#else
+    return NO;
+#endif
+}
+
 int32_t web_start(void) {
     NSBundle *bundle = NSBundle.mainBundle;
     NSString *name = bundle.executablePath.lastPathComponent;
@@ -277,6 +302,14 @@ int32_t web_start(void) {
     NSString *path = [dir stringByAppendingPathComponent:[helper stringByAppendingString:@".app"]];
     NSString *exe = [NSBundle bundleWithPath:path].executablePath;
     if (!exe) return 0;
+    BOOL keep = usesSwiftProfiles();
+    if (keep) {
+        // The release links this at launch. Loading it here would be too late to scope Keychain calls.
+        NSString *storage = [dir stringByAppendingPathComponent:@"CodevisorBrowserStorage.dylib"];
+        void *loaded = dlopen(storage.fileSystemRepresentation, RTLD_NOLOAD | RTLD_LAZY);
+        if (!loaded) return 0;
+        dlclose(loaded);
+    }
     NSString *framework = @"Chromium Embedded Framework.framework/Chromium Embedded Framework";
     void *lib = dlopen([dir stringByAppendingPathComponent:framework].fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
     if (!lib) return 0;
@@ -296,10 +329,18 @@ int32_t web_start(void) {
     if (!version || strcmp(version, CEF_API_HASH_PLATFORM)) return 0;
     char *argv[] = {(char *)bundle.executablePath.fileSystemRepresentation, "--disable-background-networking",
                     "--disable-component-update", "--no-first-run", "--disable-auto-reload",
-                    "--disable-chrome-login-prompt", "--disable-quic", "--use-mock-keychain", NULL};
-    cef_main_args_t args = {sizeof(argv) / sizeof(*argv) - 1, argv};
-    temporaryRoot = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
-    profileRoot = [temporaryRoot stringByAppendingPathComponent:@"Chromium-v2"];
+                    "--disable-chrome-login-prompt", "--disable-quic", NULL, NULL};
+    int argc = sizeof(argv) / sizeof(*argv) - 2;
+    if (keep) {
+        NSString *support = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
+        if (!support.length || !bundle.bundleIdentifier.length) return 0;
+        profileRoot = [[support stringByAppendingPathComponent:bundle.bundleIdentifier] stringByAppendingPathComponent:@"Chromium-v2"];
+    } else {
+        argv[argc++] = "--use-mock-keychain";
+        temporaryRoot = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+        profileRoot = [temporaryRoot stringByAppendingPathComponent:@"Chromium-v2"];
+    }
+    cef_main_args_t args = {argc, argv};
 #ifdef WEB_PROFILE_PROBE
     NSString *home = NSHomeDirectory();
     if (![home.stringByDeletingLastPathComponent.lastPathComponent hasPrefix:@"browser-fixture-"] ||
@@ -1289,6 +1330,6 @@ void web_stop(void) {
     if (browsers.count) { NSLog(@"Chromium did not close all pages at quit"); return; }
     [contexts removeAllObjects];
     shutdownCEF();
-    [NSFileManager.defaultManager removeItemAtPath:temporaryRoot error:NULL];
+    if (temporaryRoot) [NSFileManager.defaultManager removeItemAtPath:temporaryRoot error:NULL];
 }
 #endif
