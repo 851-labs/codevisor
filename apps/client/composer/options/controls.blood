@@ -13,16 +13,25 @@ fn choice_name(opt: client.models.Parameter) -> str {
 priv const STARTERS_LIMIT: str = "access:"
 fn State.open_control(s: State, control: Control, mut cmds: ui.Cmds<Msg>) {
     match s.picker {
-        .Ready(h) | .Refused(h, _) => open_control_menu(h, control, mut cmds)
-        .Draft(d) => if d.catalog is .Ready { all, selected } { open_control_menu(all[selected], control, mut cmds) }
+        .Ready(h) | .Refused(h, _) => open_control_menu(h, control, s.browser, mut cmds)
+        .Draft(d) => if d.catalog is .Ready { all, selected } {
+            open_control_menu(all[selected], control, s.browser, mut cmds)
+        }
         .Pending(_, _) | .Saving(_, _, _) | .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Absent(_)
         | .Checking(_) | .Failed(_) | .Barred(_) => {}
     }
 }
-priv fn open_control_menu(h: client.models.Harness, control: Control, mut cmds: ui.Cmds<Msg>) {
+priv fn open_control_menu(
+    h: client.models.Harness, control: Control, browser: client.chats.BrowserAccess, mut cmds: ui.Cmds<Msg>
+) {
     let menu = ui.Menu.new<Msg>()
     if control is .Mode {
         for opt in h.options { if is_mode(opt.id) && !opt.choices.is_empty() { choices(opt, mut menu); break } }
+        if browser is .Allowed | .Refused {
+            if !menu.is_empty() { menu.line() }
+            menu.header(if browser is .Allowed { "Browser Allowed" } else { "Browser Not Allowed" })
+            menu.item("Ask Me Again", .AskAgainForBrowser)
+        }
     } else {
         for i in settings_of(h) {
             if !menu.is_empty() { menu.line() }

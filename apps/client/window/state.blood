@@ -60,7 +60,6 @@ pub enum Msg {
     Computer(u64, client.live_view.Msg)
     ChromeSetup(client.chrome_setup.Msg)
     ComputerSetup(client.computer_setup.Msg)
-    BrowserConsent(u64, kit.DialogMsg)
     BrowserCommand(client.browser_control.Command)
     Desktop(client.desktop.Msg)
     AddProject(client.add_project.Msg)
@@ -108,7 +107,6 @@ pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg { .Sidebar(client.side
 
 /// What the kit shows over the whole window.
 struct Overlays {
-    browser_consent: BrowserConsent = .Idle
     tooltips: kit.TooltipState = kit.TooltipState.new()
     natives: Natives = Natives {}
     cards: Cards = Cards {}

@@ -115,6 +115,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             match move out {
                 .Some(.Preview(g)) => return .Some(.Preview(move g.files, g.index, g.focus))
                 .Some(.AgentSettings(obstacle)) => return .Some(.AgentSettings(move obstacle))
+                .Some(.AskAgainForBrowser) => s.browser_word = .Some(.TakeBack)
                 .Some(.RevealQuote { item_id, text }) => s.reveal(Source { item_id, text })
                 .Some(.Compact) => s.asks.push(.Send {
                     delivery: .Queue, text: "/compact", attachments: [], from: .None
@@ -386,9 +387,4 @@ priv fn State.advance_plan(mut s: State) {
     }
     s.questions.proceeded()
     s.asks.push(.Send { delivery: .Automatic, text: move words, attachments: [], from: .None })
-}
-
-priv fn bot_question(request: Option<client.chats.Request>) -> Option<client.chats.Request> {
-    if request is .Some(.Question(q)) { return .Some(.Question(q.clone())) }
-    .None
 }

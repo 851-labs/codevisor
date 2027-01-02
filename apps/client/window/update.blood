@@ -79,7 +79,6 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .ComputerSetup(m) => s.setup_computer(move m, mut cmds)
-        .BrowserConsent(serial, m) => s.answer_browser(serial, m, mut cmds)
         .BrowserCommand(command) => s.browser_command(move command, mut cmds)
         // Refresh the sidebar after a page event without moving the keyboard out of the address field.
         .BrowserChanged => s.on_browser_changed(mut cmds)

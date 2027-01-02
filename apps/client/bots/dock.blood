@@ -95,6 +95,9 @@ pub fn State.focus_toward(mut s: State, side: kit.dock.Side, mut cmds: ui.Cmds<M
     }
 }
 
+pub fn State.follows(s: State, machine: client.workspaces.MachineId) -> bool {
+    s.directories.any({ d => d.machine == machine })
+}
 /// The bot whose conversation this is, and its name.
 pub fn State.bot_of(
     s: State, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId
@@ -108,6 +111,10 @@ pub fn State.bot_of(
     }
     .None
 }
+pub fn State.each_chat(
+    mut s: State
+    visit: (client.workspaces.MachineId, client.workspaces.ChatId, mut client.conversation.State) -> ()
+) { s.pages.each_chat(visit) }
 pub fn State.browse(
     mut s: State, key: str, owner: client.web.Channel, action: client.web.Action, mut cmds: ui.Cmds<Msg>
 ) -> client.web.Answer {

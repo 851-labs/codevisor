@@ -9,6 +9,7 @@ pub struct State {
     /// The revision that a screen reader was told about.
     priv told: u64 = 0
     priv keeping: Keeping = .Settled
+    priv browser_word: Option<client.chats.BrowserWord> = .None
 }
 pub fn State.revision(s: State) -> u64 { s.revision }
 pub fn State.new() -> State { State {} }
@@ -55,6 +56,7 @@ pub fn State.observe(mut s: State, request: Option<client.chats.Request>, plan: 
         return
     }
     let .Some(.Question(q)) = request else {
+        if s.asks_for_browser() { return }
         // A failed mode switch belongs to the local follow-up after the approval disappeared.
         if s.state is .Editing(f) | .Failed(f, _) {
             if f.purpose is .Plan(_, .Cleared) { return }
@@ -163,6 +165,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
                 s.state = .PlanCleared(doc.clone())
                 return
             }
+            if f.purpose is .Browser { s.browser_word = .Some(.Refuse); return }
             let id = f.request.id.clone()
             if f.purpose is .Plan(_, _) {
                 f.pages[0].picked = Set.new()
@@ -210,6 +213,10 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
                 else if f.purpose is .Plan(doc, .Cleared) {
                     if f.next_step() is .Some(_) { s.state = .Continue(move f) }
                     else { s.state = .PlanCleared(doc.clone()) }
+                    return
+                } else if f.purpose is .Browser {
+                    s.browser_word = .Some(if f.pages[0].picked.contains(0) { .Allow } else { .Refuse })
+                    c.announce("Answer sent")
                     return
                 } else if move f.reply() is .Some(reply) {
                     c.announce("Answer sent")

@@ -2,7 +2,8 @@ namespace server.browser
 
 /// The app may ask its person first whether this chat may use the browser.
 priv const PANE_SETUP_MS: u64 = 30000
-priv const DECLINED: str = "Browser access was declined for this chat"
+/// How the app begins what it says about the person's answer: that there is none yet, or that it was no.
+priv const ABOUT_ACCESS: str = "Browser access "
 
 fn opened(app: server.app.App, place: Place, project: Option<str>) -> server.tabs.Browser needs { server.app.AppHost } fails { server.thrown.Thrown } {
     let ready = open_now(app, place)
@@ -34,7 +35,7 @@ priv fn open_fresh(app: server.app.App, place: Place, project: Option<str>) -> s
         .Builtin => open_pane(app, place.chat)?,
     }
     if (try announce(browser)) is .Err(thrown) {
-        let told = if thrown.message != DECLINED && browser.host() is .Some(host) { pane_unreachable("The Codevisor app on ${host.name} didn't start its built-in browser. Check that Mac for a blocking dialog or browser error.") } else { thrown }
+        let told = if !thrown.message.starts_with(ABOUT_ACCESS) && browser.host() is .Some(host) { pane_unreachable("The Codevisor app on ${host.name} didn't start its built-in browser. Check that Mac for a blocking dialog or browser error.") } else { thrown }
         shut(app, browser)
         server.tabs.Browser.release(move browser)
         fail told

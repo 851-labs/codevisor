@@ -37,3 +37,14 @@ namespace client.chats
     pub used: i64
     pub seconds: i64 = 0
 }
+
+/// Whether a chat may have web pages of its own, as far as somebody has to know it.
+@derive(Copy, Eq, Show) pub enum BrowserAccess {
+    /// Nobody was asked, because the chat may do everything or never wanted one.
+    Unsaid
+    /// The chat waits for the person.
+    Open
+    Allowed, Refused
+}
+/// What the person says to it.
+@derive(Copy, Eq, Show) pub enum BrowserWord { Allow, Refuse, TakeBack }

@@ -24,7 +24,7 @@ pub fn State.keep(mut s: State, kept: str) -> Option<str> {
 
 /// A plan has no id of its own.
 priv fn Form.name(f: Form) -> str {
-    match f.purpose { .Question => f.request.id.clone(), .Plan(document, _) => "plan $document" }
+    match f.purpose { .Question => f.request.id.clone(), .Plan(document, _) => "plan $document", .Browser => "browser" }
 }
 /// Until the machine has the answer, it can still be refused or get lost.
 priv fn State.to_keep(s: State) -> str {

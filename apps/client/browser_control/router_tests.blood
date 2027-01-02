@@ -37,8 +37,9 @@ priv fn ready(mut r: Router, link: Link) -> Option<Call> {
     r.hear(packet(link, OPEN), known, .None)
     r.hear(connect(link), known, .None)
     r.hear(command(link), known, .None)
-    let key = r.question() ?? return .None
-    r.decide(.Allow(move key))
+    r.restore([])
+    r.say(r.channels[r.channels.len() - 1].scope.holder(), true)
+    r.settle(1)
     let .Run(call) = r.commands[1] else { return .None }
     let copy = call.clone()
     r.out.clear()
@@ -155,38 +156,63 @@ test "socket loss cancels queued work without cancelling another server" {
     assert r.channels.len() == 1 && r.channels[0].scope == other.scope
 }
 
-test "an approval only releases the requesting connection and archiving detaches its page" {
-    let r = Router.new()
-    let known = catalog()
-    let link = server("one")
-    assert r.turn(known, .None, [packet(link, OPEN), connect(link), command(link)]).is_empty()
-    let out = r.answers([])
-    assert out.len() == 1 && out[0].text.contains(r#""showing":false"#)
-    let .Some(key) = move r.question() else { return assert false }
-    let commands = r.turn(known, .None, [], .Some(.Allow(key.clone())))
-    assert commands.len() == 2 && commands[0] == .Authorize(key.clone())
-    assert commands[1] is .Run(call) && call.scope == key
+priv fn holder(link: Link) -> Holder {
+    Holder { machine: link.machine.clone(), chat: client.workspaces.ChatId { text: "garden" } }
+}
+priv fn begin(link: Link) -> Vec<Incoming> { [packet(link, OPEN), connect(link), command(link)] }
+priv fn news(link: Link, what: Packet) -> Incoming { Incoming { link: link.clone(), packet: what.clone() } }
+
+test "a chat that may do everything gets its pages without a question" {
+    let (r, known, link) = (Router.new(), catalog(), server("one"))
+    // Until it is known what was said before, nothing is asked for.
+    assert r.turn(known, .None, begin(link), 1).is_empty() && r.take_errands().is_empty()
+    assert r.turn(known, .None, [news(link, .Kept([]))], 2).is_empty()
+    assert r.take_errands() == [.Read(holder(link))] && r.questions().is_empty()
+    let commands = r.turn(known, .None, [news(link, .Mode(holder(link).chat, .Everything))], 3)
+    assert commands.len() == 2 && commands[0] is .Authorize(_) && commands[1] is .Run(_) && r.questions().is_empty()
+    // Each time it takes up a page, its mode is looked at again. In another one it loses them, and is asked for.
+    let attach = r#"{"id":"a","method":"Target.attachToTarget","params":{"targetId":"target-1"}}"#
+    let _ = r.turn(known, .None, [data(link, attach)], 4)
+    assert r.take_errands() == [.Read(holder(link))]
+    let ended = r.turn(known, .None, [news(link, .Mode(holder(link).chat, .Asks))], 5)
+    assert ended.any({ c => c is .Disconnect(_) }) && r.questions() == [holder(link)]
     let old = known.workspaces.remove(0)?
     known.archived.push(move old)
-    let revoked = r.turn(known, .None, [command(link)])
-    assert revoked == [.Disconnect(key.clone())]
-    let closed = r.answers([])
-    assert closed.len() == 1 && closed[0].text.contains(r#""type":"close""#)
+    assert r.turn(known, .None, begin(link), 6).is_empty()
 }
 
-test "disconnect wins over an approval in the same turn and denial never releases a call" {
-    let r = Router.new()
-    let link = server("one")
-    let known = catalog()
-    let _ = r.turn(known, .None, [packet(link, OPEN), connect(link), command(link)])
-    let .Some(before) = move r.question() else { return assert false }
-    let again: Vec<Incoming> = [packet(link, CLOSE), packet(link, OPEN), connect(link), command(link)]
-    assert r.turn(known, .None, move again, .Some(.Allow(before.clone()))).is_empty()
-    let .Some(after) = move r.question() else { return assert false }
-    assert after != before
+test "in any other chat the person is asked once, also after the agent gave up, and it holds for every connection" {
+    let (r, known, link) = (Router.new(), catalog(), server("one"))
+    let _ = r.turn(known, .None, [news(link, .Kept([])), news(link, .Mode(holder(link).chat, .Asks))], 1)
+    assert r.questions().is_empty()
+    let _ = r.turn(known, .None, begin(link), 2)
+    let _ = r.turn(known, .None, [news(link, .Mode(holder(link).chat, .Asks))], 3)
     let _ = r.answers([])
-    assert r.turn(known, .None, [], .Some(.Deny(after.clone()))).is_empty()
+    assert r.questions() == [holder(link)]
+    let _ = r.turn(known, .None, [], 3 + PATIENCE_MS)
+    assert r.answers([])[0].text.contains("waits for the person") && r.questions() == [holder(link)]
+    let _ = r.turn(known, .None, [packet(link, CLOSE)], 40000)
+    r.take_errands()
+    r.say(holder(link), true)
+    assert r.take_errands() == [.Keep([Said { machine: "one", chat: "garden", allowed: true }])]
+    assert r.turn(known, .None, begin(link), 40001).len() == 2 && r.questions().is_empty()
+    // The same chat on another machine is another one.
+    let other = server("two")
+    assert r.turn(known, .None, begin(other), 40002).is_empty()
+
+    r.take_back(holder(link))
+    assert r.take_errands().any({ e => e == .Keep([]) })
+    assert r.turn(known, .None, [], 40003).any({ c => c is .Disconnect(_) })
+    assert r.answers([]).any({ o => o.text.contains(r#""type":"close""#) })
+}
+
+test "a refusal holds after a restart, and no call goes through" {
+    let (r, known, link) = (Router.new(), catalog(), server("one"))
+    let kept = [Said { machine: "one", chat: "garden", allowed: false }]
+    let input = begin(link)
+    input.push(news(link, .Kept(kept.to_vec())))
+    assert r.turn(known, .None, move input, 1).is_empty()
+    assert r.answers([])[1].text.contains("declined") && r.questions().is_empty()
+    assert r.turn(known, .None, [command(link)], 2).is_empty()
     assert r.answers([])[0].text.contains("declined")
-    assert r.turn(known, .None, [command(link)]).is_empty()
-    assert r.question() is .None && r.answers([])[0].text.contains("declined")
 }

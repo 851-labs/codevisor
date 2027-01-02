@@ -359,10 +359,10 @@ fn App.next_picture(
     a.window = window.State.new(move snapshot, .Some(samples.READ_UNTIL_MS))
     if picture is .BotCall | .BotInspector { a.window.restore_bots(samples.pixel_selected()) }
     if picture is .BrowserPermission {
-        let _ = a.window.browser_prompt(.Some(browser_control.Scope {
+        a.browser_host.router.wait_for_person(browser_control.Holder {
             machine: workspaces.MachineId { text: "laptop" }
-            chat: workspaces.ChatId { text: "${samples.WITH_TABS}-chat" }, channel: "sample", serial: 1
-        }))
+            chat: workspaces.ChatId { text: "${samples.WITH_TABS}-chat" }
+        })
     }
     if picture is .SandboxClone | .SandboxFull {
         // Restore the choice before the catalog arrives. Let Orchard prepare and report its own failure.

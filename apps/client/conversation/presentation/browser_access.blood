@@ -1,0 +1,19 @@
+/// The chat's own web pages: the question stands above the message, and what was said beside the modes.
+namespace client.conversation
+
+pub fn State.browser_access(s: State) -> client.chats.BrowserAccess { s.composer.browser }
+pub fn State.set_browser_access(mut s: State, access: client.chats.BrowserAccess) {
+    s.composer.browser = access
+    s.questions.ask_for_browser(access is .Open)
+}
+/// What the person has said since the last time.
+pub fn State.take_browser_word(mut s: State) -> Option<client.chats.BrowserWord> {
+    if move s.questions.take_browser_word() is .Some(word) { return .Some(word) }
+    std.mem.take(mut s.browser_word)
+}
+
+/// A bot has no plans of its own.
+fn bot_question(request: Option<client.chats.Request>) -> Option<client.chats.Request> {
+    if request is .Some(.Question(q)) { return .Some(.Question(q.clone())) }
+    .None
+}

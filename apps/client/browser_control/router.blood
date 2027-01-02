@@ -4,11 +4,15 @@ pub struct Showing { pub machine: client.workspaces.MachineId, pub chat: client.
 enum Presence { Unavailable, Background, Showing, Focused }
 struct Pending { ticket: u64, id: api.Json }
 struct Waiting { call: Call, id: api.Json }
-enum Stage { Opening, Ready, Asking(Vec<Waiting>), Connected(Vec<Pending>), Denied }
-@derive(Eq, Show) pub enum Decision { Allow(Scope), Deny(Scope) }
+/// With `Asking` comes since when, or 0 if nobody has looked yet.
+enum Stage { Opening, Ready, Asking(Vec<Waiting>, u64), Connected(Vec<Pending>), Denied }
 // Independent: `scope` is whose it is, and never changes.
 struct Channel { scope: Scope, link: Link, stage: Stage = .Opening }
+// Independent: what the person allows outlives every connection.
 pub struct Router {
+    priv entries: Vec<Entry> = []
+    priv kept: Kept = .Unread
+    priv errands: Vec<Errand> = []
     priv channels: Vec<Channel> = []
     priv next: u64 = 0
     priv commands: Vec<Command> = []
@@ -55,6 +59,8 @@ fn Router.drop(mut r: Router, index: u64, notify: bool) {
 fn Router.hear(mut r: Router, move incoming: Incoming, known: client.workspaces.Snapshot, showing: Option<Showing>) {
     let link = incoming.link
     match move incoming.packet {
+        .Kept(all) => r.restore(all)
+        .Mode(chat, mode) => r.learn(Holder { machine: link.machine.clone(), chat }, mode)
         .Open(name, chat) => {
             if r.index(link, name) is .Some(i) { r.drop(i, false) }
             r.next += 1
@@ -71,7 +77,9 @@ fn Router.hear(mut r: Router, move incoming: Incoming, known: client.workspaces.
         .Data(name, q) => {
             let i = r.index(link, name) ?? return
             r.next += 1
+            let method = q.method.clone()
             r.channels[i].receive(move q, known, showing, r.next, mut r.out, mut r.commands)
+            r.look_again(i, method)
         }
     }
 }
@@ -83,7 +91,7 @@ fn Router.index(r: Router, link: Link, name: str) -> Option<u64> {
 /// Revoke before dispatch and before draining replies, even on a turn without socket input.
 pub fn Router.turn(
     mut r: Router, known: client.workspaces.Snapshot, showing: Option<Showing>, move packets: Vec<Incoming>
-    decision: Option<Decision> = .None
+    now: u64
 ) -> Vec<Command> {
     let i = r.channels.len()
     while i > 0 {
@@ -92,7 +100,7 @@ pub fn Router.turn(
         if !(c.stage is .Opening) && !c.scope.exists(known) { r.drop(i, true) }
     }
     for p in move packets { r.hear(move p, known, showing) }
-    if decision is .Some(choice) { r.decide(choice) }
+    r.settle(now)
     std.mem.take(mut r.commands)
 }
 

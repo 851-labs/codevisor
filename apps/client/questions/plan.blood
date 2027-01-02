@@ -1,7 +1,7 @@
 namespace client.questions
 
 /// The server exposes a completed plan separately from harness questions.
-enum Purpose { Question, Plan(str, Approval) }
+enum Purpose { Question, Plan(str, Approval), Browser }
 enum Approval { Pending, Cleared }
 pub enum NextStep { Implement(str), Feedback(str) }
 fn Form.plan(document: str) -> Form {

@@ -26,7 +26,7 @@ const press = (name) => `await tab.playwright.getByRole("button", { name: "${nam
 const said = `await tab.playwright.locator("#said").textContent()`
 const greet = (name) => `await tab.playwright.getByLabel("Name").fill("${name}"); ${press("Greet")} ${said}`
 const STEPS = [
-  ["A page opens behind the tab in front. The app may ask whether the chat is allowed to: allow it, and go to the new tab.",
+  ["A page opens behind the tab in front. If the chat has no full access, a question stands in it: allow it. Then go to the new tab.",
     `var tab = await browser.tabs.new(); await tab.goto("${address}"); await tab.title()`, (it) => it === "Trial"],
   ["Beside the address stands “Chat controls this page · Take over”. A pointer glides to Greet, and the page says Hello Ada.", greet("Ada"), (it) => it === "Hello Ada"],
   ["The page shows smaller in the pane and says 1600 x 1200. The bar with the dimensions is there.",
