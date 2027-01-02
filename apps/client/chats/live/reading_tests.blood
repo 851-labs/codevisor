@@ -412,3 +412,11 @@ test "live context carries a partial count forward and ignores totals and child 
     let _ = h.hear("session.updated", r#"{"sessionUpdate":"usage_update","parentToolCallId":"sub","used":3}"#)
     assert h.shown.context is .Some(b) && b.used == 60 && b.size == 100
 }
+
+test "a chat starts with the skills its server knows, and follows what the agent says" {
+    let h = hearing(page(0, [], r#","skills":{"invocationPrefix":"/","skills":[{"name":"one","invocation":"/one"}]}"#))?
+    assert h.shown.skills is .Some(a) && a.all.len() == 1 && a.all[0].invocation == "/one"
+    let _ = h.hear("session.output",
+        r#"{"sessionUpdate":"available_skills_update","invocationPrefix":"/","skills":[],"commands":["compact"]}"#)
+    assert h.shown.skills is .Some(b) && b.all.is_empty() && b.commands == ["compact"] && h.shown.items.is_empty()
+}

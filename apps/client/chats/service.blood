@@ -44,7 +44,7 @@ pub service Chats {
 @derive(Eq, Show) pub enum Connection { Current, Offline, Recovering(Recovery), Removed(str) }
 
 @derive(Eq, Show) pub enum Change {
-    Context(ContextUsage)
+    Context(ContextUsage), Skills(AgentSkills)
     Todo(Vec<Task>)
     Request(Option<Request>), Goal(Option<Goal>), Gate(Option<Gate>)
     /// It was changed in another window, or by the agent. The composer keeps it, and a chat doesn't.
@@ -77,6 +77,7 @@ pub fn add_change(mut changes: Vec<Change>, move change: Change) {
         .Request(_) => changes.find_index({ c => c is .Request(_) })
         .Gate(_) => changes.find_index({ c => c is .Gate(_) })
         .Context(_) => changes.find_index({ c => c is .Context(_) })
+        .Skills(_) => changes.find_index({ c => c is .Skills(_) })
         .Todo(_) => changes.find_index({ c => c is .Todo(_) })
         .Goal(_) => changes.find_index({ c => c is .Goal(_) })
         .Mode(_) => changes.find_index({ c => c is .Mode(_) })
@@ -90,6 +91,7 @@ pub fn Chat.apply(mut c: Chat, move change: Change) {
     match move change {
         .Whole(all) => c = move all
         .Context(value) => c.context = .Some(move value)
+        .Skills(value) => c.skills = .Some(move value)
         .Item(item) => c.put(move item)
         .Waiting(all) => c.waiting = move all
         .Stop(stop) => c.stop = stop

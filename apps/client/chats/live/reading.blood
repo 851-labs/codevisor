@@ -3,7 +3,7 @@ namespace client.chats.live
 
 /// What is known of a chat: all up to `cursor`, from its first item here on.
 struct Record {
-    usage: api.SessionUsage = api.SessionUsage {}
+    usage: api.SessionUsage = api.SessionUsage {}, skills: Option<client.chats.AgentSkills> = .None
     question: Option<client.chats.Questionnaire> = .None
     resolved: Set<str> = Set.new()
     plan: Plan = .None
@@ -26,6 +26,7 @@ fn Record.of(page: api.TranscriptPage, wall_ms: i64 = 0) -> Record {
     let r = Record { items: items_of(page, wall_ms), before: page.next_before.clone(), cursor: page.event_cursor }
     r.usage = page.usage.clone() ?? api.SessionUsage {}
     r.gate = page.update_gate.clone()
+    if page.skills is .Some(known) { r.skills = .Some(agent_skills(known)) }
     r.resume = resume_of(page.auto_resume)
     r.load_requests(page)
     if page.session_plan is .Some(plan) { r.todo = tasks(plan.entries) }
@@ -40,7 +41,7 @@ fn Record.words(r: Record, outgoing: Vec<Outgoing>) -> client.chats.Chat {
     client.chats.Chat {
         items: r.items.clone(), waiting: words_of(outgoing), has_earlier: r.before is .Some(_)
         context: r.context(), todo: r.todo.clone(), request: r.request(), goal: r.goal.clone(), gate: r.gate_words()
-        resume: r.resume
+        resume: r.resume, skills: r.skills.clone()
     }
 }
 priv fn Record.context(r: Record) -> Option<client.chats.ContextUsage> {
@@ -170,6 +171,7 @@ fn Record.take(
             r.receive_plugin(event.payload, said, mut changes)
             return
         }
+        if said.session_update is .Some("available_skills_update") { r.hear_skills(event.payload, mut changes); return }
         if said.session_update is .Some("current_mode_update") { r.hear_agent(event.payload, mut changes); return }
         if said.session_update is .Some("ios_build") { r.receive_build(event.payload, said, mut changes); return }
         if said.session_update is .Some("plan") {

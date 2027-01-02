@@ -15,6 +15,8 @@ pub struct State {
     priv command_list: ui.Id = ui.Id.none()
     priv previous_effort: Map<ModelKey, str> = Map.new()
     priv skills: Skills = .Unknown
+    /// What the agent says it has, in place of what its harness had when the chat was opened.
+    priv announced: Option<api.SessionSkills> = .None
     priv fork: Fork = .Idle
     priv location: Location = .Other
     priv session: SessionStart = .New
@@ -108,7 +110,7 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
         .Goal(msg) => s.goal_msg(msg, availability, mut cmds)
         .AskedGoal(id) => if s.goal is .Pending(change) { s.goal = .Saving(id, change.clone()) }
         .Suggest(action) => return s.suggest(move action, availability, mut cmds)
-        .AskedSkills(id) => s.skills = .Fetching(id)
+        .AskedSkills(id) => s.skills = .Fetching(id, s.skills.known())
         .DraftStarted(target, id) => {
             s.search = .Closed
             s.start_draft(move target, id)

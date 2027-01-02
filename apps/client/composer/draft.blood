@@ -39,7 +39,7 @@ pub fn State.ask_draft(
 ) -> Option<Msg> needs { client.models.Models } {
     let target = Target { machine: machine.clone(), cwd: cwd.clone() }
     if s.picker is .Draft(d) && d.target == target && !(d.catalog is .Recheck(_)) {
-        if s.skills is .Unknown && s.suggestions is .Open(_, _, _) {
+        if s.skills.is_wanted() && s.suggestions is .Open(_, _, _) {
             return .Some(.AskedSkills(client.models.Models.ask(machine, .Skills(.None))))
         }
         return s.ask_again(machine, .None, cwd)
@@ -144,6 +144,7 @@ fn State.pick_draft(mut s: State, move pick: DraftPick) {
 fn State.start_draft(mut s: State, move target: Target, id: core.RequestId) {
     s.search = .Closed
     s.skills = .Unknown
+    s.announced = .None
     s.suggestions = .Closed
     let previous: Option<client.models.Selection> = .None
     if move s.remembered_selection() is .Some(saved) {

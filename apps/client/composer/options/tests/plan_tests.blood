@@ -90,7 +90,7 @@ priv fn answer(mut s: State, mode: str, move said: Result<client.models.Confirma
 
 priv fn toggled(h: client.models.Harness) -> str {
     let typed = Token { trigger: .Slash, start: 0, end: 5, query: "plan" }
-    for found in typed.matches(.Unknown, h) {
+    for found in typed.matches(.Unknown, h, .None) {
         if found.action is .Configure(_, value) { return value.clone() }
     }
     ""

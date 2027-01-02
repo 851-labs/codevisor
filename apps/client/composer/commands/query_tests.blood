@@ -163,3 +163,40 @@ test "the slash list starts with goal before compact and names the source of a s
     assert s.suggestions is .Open(_, rows, 0) && rows.len() == 3 && rows[0].title == "/goal"
         && rows[0].origin().is_empty() && rows[1].title == "/compact" && rows[2].origin() == "Codevisor"
 }
+
+test "the list asks again each time it opens, and shows what it had meanwhile" {
+    let s = State.new()
+    s.picker = .Ready(example("demo"))
+    s.editor.focused = true
+    s.skills = .Loaded([api.ComposerSkill { name: "review", builtin: false }])
+    s.editor.reset("/")
+    s.find_suggestions()
+    assert s.skills.is_wanted() && s.suggestions is .Open(_, rows, _) && rows.any({ r => r.title == "/review" })
+    let id = core.RequestId.new(7)
+    s.skills = .Fetching(id, s.skills.known())
+    s.editor.reset("/r")
+    s.find_suggestions()
+    assert !s.skills.is_wanted() && s.suggestions is .Open(_, rows, _) && rows.len() == 1
+    s.hear(client.models.Event { id, answer: .Skills(.Err(.Interrupted { reason: "Away" })) })
+    assert s.skills is .Loaded(all) && all.len() == 1
+    s.skills = .Fetching(id, s.skills.known())
+    s.hear(client.models.Event { id, answer: .Skills(.Ok(api.ComposerSkills {
+        skills: [api.ComposerSkill { name: "release", builtin: false }]
+    })) })
+    s.find_suggestions()
+    assert s.suggestions is .Open(_, rows, _) && rows.len() == 1 && rows[0].title == "/release"
+}
+test "what the agent announces takes the place of what its harness had" {
+    let s = State.new()
+    let h = example("demo")
+    h.skills = .Some(api.SessionSkills { invocation_prefix: "/", skills: [
+        api.SessionSkill { name: "old", invocation: "/old" }
+    ] })
+    s.picker = .Ready(move h)
+    s.editor.focused = true
+    s.editor.reset("$")
+    s.observe_skills(client.chats.AgentSkills { prefix: "$", all: [
+        client.chats.AgentSkill { name: "fresh", invocation: "$$fresh" }
+    ] })
+    assert s.suggestions is .Open(_, rows, _) && rows.len() == 1 && rows[0].title == "$$fresh"
+}

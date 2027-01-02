@@ -43,12 +43,14 @@ A possible addition beyond Swift is a folder picker that imports ordinary direct
 
 When a sync arrives during a list read, the client discards that reply and reads once more. The last list stays usable while it refreshes. An editor takes priority and cancelling it lets the list catch up. A failed read offers Try Again for that skill.
 
+The list in a chat asks for the shared skills each time it opens, as in Swift, and shows those from before until the answer is there. What the agent itself announces during a chat takes the place of what its harness had when the chat was opened.
+
 Linux checks used a 36-skill scratch library, an additional HTTP client adding and removing skills, a malformed file and a server restart. The editor stayed open across an external removal and retry reopened the requested file after reconnection.
 
 ## Left
 
-- [ ] (S) See the closed book and circled action icons from Swift in the library.
+- [x] See the closed book and circled action icons from Swift in the library.
 - [ ] (M) Pick skills with the right invocation prefix in drafts and live chats, combining built-in, project, personal, plugin and shared skills without invalid entries or duplicate names. waits for client-composer
-- [ ] (M) See the library and chat picker refresh after changes to an agent or after adding or removing a skill on another machine.
+- [x] See the library and chat picker refresh after changes to an agent or after adding or removing a skill on another machine.
 - [x] See a removal arrive on a second machine.
 - [ ] (M) Keep the current chat’s skill choices on an older server or in a placeholder project. waits for client-composer
