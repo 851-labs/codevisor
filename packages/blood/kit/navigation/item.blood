@@ -75,6 +75,8 @@ pub fn Tint.color(k: Tint, p: kit.Palette) -> ui.Color {
     pub symbol_gap: f32 = 7.0
     /// What stays free behind the title also when nothing stands there.
     pub trailing_gap: f32 = 0.0
+    /// Space between the title and an end symbol. The subtitle keeps the usual gap.
+    pub title_symbol_gap: f32 = 7.0
     /// What lies between its fill and the next row, as a part of `height`.
     pub space_below: f32 = 1.0
     pub is_secondary: bool = false

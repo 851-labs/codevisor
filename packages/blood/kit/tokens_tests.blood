@@ -222,6 +222,16 @@ test "a selection has the accent only with the keyboard and in the window in fro
     assert behind.selection(true).fill == p.selected_inactive && behind.selected_color(true, p.red) == p.red
 }
 
+test "a selected unread dot uses the dark selection and respects custom accents and contrast" {
+    let p = kit.standard_palette(true)
+    assert p.selected_pane_accent() == ui.Color.from_rgb(0x31C0FF, 1.0)
+    let custom = kit.Palette { sidebar_symbol: p.green, ..p }
+    assert custom.selected_pane_accent() == p.vibrant_on_pane(p.green)
+    let strong = kit.Palette { has_increased_contrast: true, ..p }
+    assert strong.selected_pane_accent() == p.sidebar_symbol
+    assert strong.on_pane().orange == p.orange
+}
+
 test "colors on a pane are within 6 levels of those of the Swift app" {
     let seen: [(bool, u32, u32); 6] = [
         (false, 0xFF8D28, 0xED8020), (false, 0xFF383C, 0xEE2A2D), (false, 0x007AFF, 0x0073E9)
