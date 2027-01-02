@@ -171,7 +171,7 @@ fn LookInk.of(look: ui.Look) -> LookInk {
             own.selection ?? c.selected_text_background
         } else { own.selection_quiet ?? c.unemphasized_selected_text_background }
         glass_tone: (if look.dark { LIQUID_DARK } else { 0u32 }) | (if look.reduce_transparency { LIQUID_SOLID } else { 0u32 })
-            | (if look.contrast { LIQUID_CONTRAST } else { 0u32 })
+            | (if look.contrast { LIQUID_CONTRAST } else { 0u32 }) | (if look.active { 0u32 } else { LIQUID_FLAT })
         glass_solid: own.window ?? c.window_background
     }
 }

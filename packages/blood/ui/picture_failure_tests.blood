@@ -1,0 +1,54 @@
+/// Pictures that can't be drawn: what the renderer says about a damaged file and one that is gone.
+namespace ui.picture_failure_tests
+
+enum NoMsg { Never }
+priv const WHOLE: str = "47494638396102000100800000000000ffffff2c00000000020001000002020c0a003b"
+
+struct Shown { name: str, is_shown: bool }
+fn draw(s: Shown, mut v: ui.View<NoMsg>) {
+    let size = ui.Size { w: 20.0, h: 10.0 }
+    if s.is_shown { v.picture("picture", size, ui.Picture { name: s.name.clone() }, ui.StyleId.none()) }
+    else { v.rect("nothing", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) }
+}
+
+/// A frame of a window without a screen that shows the picture of `path`, or none, and what `View.picture_failure` says
+/// in the next one.
+priv fn failure_after_frame(
+    mut sh: ui.Window, mut w: ui.Scene<NoMsg>, name: str, is_shown: bool = true
+) -> Option<ui.PictureFailure> needs { ui.WindowHost } {
+    w.invalidate()
+    let kind = w.step_host_with(Shown { name: name.clone(), is_shown }, mut sh, draw)
+    let _ = sh.present_offscreen(mut w, kind, false)
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.NO_EVENT)
+    let n = { let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32); sh.drain(mut into) }
+    for i in 0..n {
+        let e = ev.get(i)
+        if e.kind == ui.engine.EV_PICTURE { w.picture_told(e.a.to_u32(), ui.PictureFailure.from_code(e.b)) }
+    }
+    if w.slab.v.picture_failure(name) is .Some(f) { .Some(f) } else { w.draft.picture_failure(name) }
+}
+
+@tag("live") test "a damaged file and one that is gone are told apart, and one that comes back shows when it is seen again" {
+    if std.os.target_os() != 1u8 { return }
+    provide { ui.WindowHost, std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("picture_failures")?
+        defer std.r#test.TempDir.close_quiet(move folder)
+        let (whole, damaged, gone): (str, str, str) = (
+            folder.join("whole.gif")?, folder.join("damaged.png")?, folder.join("gone.png")?
+        )
+        std.sys.Fs.write(whole, std.text.from_hex(WHOLE)?)?
+        std.sys.write_text(damaged, "no image")?
+        let sh = ui.Window.open(100.0, 40.0, "pictures", .Light, ui.SurfaceMode.Headless { scale: ui.BackingScale.Scale1x })
+        defer sh.close()
+        let w = ui.Scene.new<NoMsg>(100.0, 40.0)
+        ui.engine.sync_look(mut sh, mut w)
+        assert failure_after_frame(mut sh, mut w, "file:$whole") is .None
+        assert failure_after_frame(mut sh, mut w, "file:$damaged") == .Some(.Unreadable)
+        assert failure_after_frame(mut sh, mut w, "file:$gone") == .Some(.Missing)
+        // While it is in sight nobody looks at the file again.
+        std.sys.Fs.write(gone, std.text.from_hex(WHOLE)?)?
+        assert failure_after_frame(mut sh, mut w, "file:$gone") == .Some(.Missing)
+        assert failure_after_frame(mut sh, mut w, "file:$gone", false) == .Some(.Missing)
+        assert failure_after_frame(mut sh, mut w, "file:$gone") is .None
+    }
+}

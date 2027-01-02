@@ -117,6 +117,8 @@ _Static_assert((size_t)GLYPH_MAX_PX * (size_t)GLYPH_MAX_PX * 4u <= LARGE_GLYPH_B
 #define FACE_BOLD_ITALIC 8
 #define FACE_USER         16
 #define FACE_SLOTS        256
+// Font.tabular_digits: the face below this bit with digits of one width. A face registered up here wins.
+#define FACE_TABULAR      128
 
 // Render targets hold sRGB-encoded color and blend it as it is, the way Core Animation and AppKit
 // do (to_target in shaders.metal.inc). An _sRGB format would blend linear light instead: 10% white
@@ -499,6 +501,8 @@ struct UiMetal {
     void                     (*glass_turned)(uint64_t, uint32_t, bool);
     uint64_t                   glass_host;
     uint32_t                   glass_idle_frames;
+    void                     (*picture_told)(uint64_t, uint32_t, uint32_t);
+    uint64_t                   picture_host;
     CAMetalLayer              *layer;
     // Set in place of a layer when a window of another process shows the frames.
     struct UiShare            *share;
@@ -1032,6 +1036,14 @@ static CTFontRef with_feature_array(CTFontRef base, CGFloat pt, CFArrayRef featu
     return base;
 }
 
+// Gives every digit the same width, as NSFont.monospacedDigitSystemFont does, and keeps the other features.
+static CTFontRef with_monospaced_numbers(CTFontRef base, CGFloat pt, CFArrayRef others) {
+    NSMutableArray *all = [NSMutableArray arrayWithArray:(__bridge NSArray *)others ?: @[]];
+    [all addObject:@{ (__bridge id)kCTFontFeatureTypeIdentifierKey : @(kNumberSpacingType),
+                      (__bridge id)kCTFontFeatureSelectorIdentifierKey : @(kMonospacedNumbersSelector) }];
+    return with_feature_array(base, pt, (__bridge CFArrayRef)all);
+}
+
 // Attaches kCTFontOpticalSizeAttribute = pt to a system-face font so SF switches between its
 // Text and Display optical designs at the exact drawn size instead of a fixed default.
 static CTFontRef with_optical_size(CTFontRef base, CGFloat pt) {
@@ -1052,18 +1064,27 @@ static CTFontRef with_optical_size(CTFontRef base, CGFloat pt) {
     return base;
 }
 
+// Caller holds font_mu. Whether `key` is a face with FACE_TABULAR, and in `*face` the one below it.
+static bool split_tabular_face(const UiMetal *m, uint8_t key, uint8_t *face) {
+    bool tabular = (key & FACE_TABULAR) != 0u && m->faces[key].desc == NULL;
+    *face = tabular ? (uint8_t)(key & ~FACE_TABULAR) : key;
+    return tabular;
+}
+
 // Caller holds font_mu.
-static CTFontRef get_font_locked(UiMetal *m, uint16_t size_milli, uint8_t face) {
+static CTFontRef get_font_locked(UiMetal *m, uint16_t size_milli, uint8_t key) {
     // A zero size is the invalid/non-positive sentinel: draw nothing, never clamp up to 6 pt.
     if (!m || size_milli == 0u) return NULL;
     for (uint32_t i = 0; i < m->font_count; i++) {
-        if (m->fonts[i].size_milli == size_milli && m->fonts[i].face == face) {
+        if (m->fonts[i].size_milli == size_milli && m->fonts[i].face == key) {
             m->fonts[i].last_use = ++m->font_clock;
             return m->fonts[i].font;
         }
     }
     CGFloat pt = (CGFloat)size_milli / 64.0;
     if (pt < 6.0) pt = 6.0;
+    uint8_t face = key;
+    bool tabular = split_tabular_face(m, key, &face);
     CTFontRef base = NULL;
     bool system_face = false;
     if (m->faces[face].desc) {
@@ -1111,7 +1132,11 @@ static CTFontRef get_font_locked(UiMetal *m, uint16_t size_milli, uint8_t face) 
     if (!base) base = CTFontCreateWithName(CFSTR("Helvetica"), pt, NULL);
     if (!base) return NULL;
     if (system_face) base = with_optical_size(base, pt);
-    if (m->faces[face].features) base = with_feature_array(base, pt, m->faces[face].features);
+    if (tabular) {
+        base = with_monospaced_numbers(base, pt, m->faces[face].features);
+    } else if (m->faces[face].features) {
+        base = with_feature_array(base, pt, m->faces[face].features);
+    }
     // The cache always owns the face it returns: a new one takes a free slot, and a full cache
     // releases its coldest face before overwriting it, so a frame never adds an uncached +1
     // reference that nothing ever gives back. Evicting a face leaves the glyph atlas alone: each
@@ -1127,13 +1152,13 @@ static CTFontRef get_font_locked(UiMetal *m, uint16_t size_milli, uint8_t face) 
         }
         if (m->fonts[slot].font) CFRelease(m->fonts[slot].font);
     }
-    m->fonts[slot] = (CachedFont){ size_milli, face, base, ++m->font_clock };
+    m->fonts[slot] = (CachedFont){ size_milli, key, base, ++m->font_clock };
     return base;
 }
 
 // Returns a +1 retained CTFontRef so concurrent LRU eviction or face rebinding never frees a
 // borrowed font while a caller is measuring, querying metrics, or shaping a run.
-static CTFontRef copy_font_with_meta(UiMetal *m, uint16_t size_milli, uint8_t face,
+static CTFontRef copy_font_with_meta(UiMetal *m, uint16_t size_milli, uint8_t key,
                                      bool *out_system_mono, bool *out_has_features,
                                      bool *out_disable_kern) {
     if (out_system_mono) *out_system_mono = false;
@@ -1141,10 +1166,12 @@ static CTFontRef copy_font_with_meta(UiMetal *m, uint16_t size_milli, uint8_t fa
     if (out_disable_kern) *out_disable_kern = false;
     if (!m || size_milli == 0u) return NULL;
     os_unfair_lock_lock(&m->font_mu);
-    CTFontRef font = get_font_locked(m, size_milli, face);
+    CTFontRef font = get_font_locked(m, size_milli, key);
     if (font) CFRetain(font);
+    uint8_t face = key;
+    bool tabular = split_tabular_face(m, key, &face);
     if (out_system_mono) *out_system_mono = (face == FACE_MONO && m->faces[FACE_MONO].desc == NULL);
-    if (out_has_features) *out_has_features = (m->faces[face].features != NULL);
+    if (out_has_features) *out_has_features = tabular || m->faces[face].features != NULL;
     if (out_disable_kern) *out_disable_kern = m->faces[face].disable_kern;
     os_unfair_lock_unlock(&m->font_mu);
     return font;
@@ -1188,11 +1215,11 @@ static void txb_frame_cache_clear(UiMetal *m) {
     os_unfair_lock_unlock(&m->txb_frame_mu);
 }
 
-// Caller holds font_mu. Drops every cached CTFontRef built from slot `face`.
+// Caller holds font_mu. Drops every cached CTFontRef built from slot `face`, also with FACE_TABULAR.
 static void evict_cached_fonts_locked(UiMetal *m, uint8_t face) {
     uint32_t kept = 0;
     for (uint32_t i = 0; i < m->font_count; i++) {
-        if (m->fonts[i].face == face) {
+        if (((m->fonts[i].face ^ face) & ~FACE_TABULAR) == 0) {
             if (m->fonts[i].font) CFRelease(m->fonts[i].font);
         } else {
             m->fonts[kept++] = m->fonts[i];
@@ -1632,10 +1659,19 @@ static void ui_ct_fill_caret_table(CTLineRef line, CFIndex utf16_len,
 }
 
 // Font.measure_key() packs 11 feature bits (0x7ff00: letter_spacing, tabular_digits) above the
-// 8-bit face slot. Mask to the slot until CoreText measurement applies those bits.
+// 8-bit face slot. CoreText measurement applies tabular_digits, as FACE_TABULAR, and masks the rest.
+#define KEY_TABULAR (512u << 8)
 static inline uint8_t measure_key_face(uint32_t key) {
     _Static_assert(FACE_SLOTS == 256, "8-bit face slot mask requires 256 slots");
-    return (uint8_t)(key & 255u);
+    return (uint8_t)((key & 255u) | ((key & KEY_TABULAR) ? FACE_TABULAR : 0u));
+}
+
+// The run's features are in the lane of its line pitch, at the same bits as in Font.measure_key().
+static bool run_has_tabular_digits(const TextRun *tr) {
+    const uint8_t both = UI_RUN_BANDED | UI_RUN_CLIP_INDEX;
+    uint32_t lane1 = 0u;
+    memcpy(&lane1, (const uint8_t *)&tr->clip + sizeof(uint32_t), sizeof(lane1));
+    return (tr->align & both) == both && (lane1 & KEY_TABULAR) != 0u;
 }
 
 /// One shaped line for hit testing, caret placement, selection and reveal. Each
@@ -1914,7 +1950,7 @@ float ui_metal_measure_text(
     if (!m || !text || text_len == 0 || text_len > 1048576u || !(size_pt > 0.0f) || isnan(size_pt) || isinf(size_pt)) return 0.0f;
     uint16_t size_milli = txb_size_milli(size_pt);
     bool custom_family = family != NULL && family_len > 0 && family_len <= 4096u;
-    uint8_t face = measure_key_face(weight);
+    uint8_t face = custom_family ? (uint8_t)(weight & 255u) : measure_key_face(weight);
 
     bool cacheable = !custom_family && text_len <= WIDTH_MAX_BYTES;
     uint64_t gen = 0;
@@ -3967,6 +4003,12 @@ static bool shape_runs_to_glyphs(
         }
         // size_milli == 0 encodes a non-positive/NaN/Inf point size: draw zero pixels.
         if (tr->size_milli == 0u) continue;
+        TextRun tabular_run;
+        if (run_has_tabular_digits(tr)) {
+            tabular_run = *tr;
+            tabular_run.face |= FACE_TABULAR;
+            tr = &tabular_run;
+        }
         if (!text_bytes || tr->byte_len == 0 || (uint64_t)tr->byte_off + (uint64_t)tr->byte_len > text_len) continue;
         if (!isfinite(tr->rect[0]) || !isfinite(tr->rect[1]) || !isfinite(tr->rect[2]) || !isfinite(tr->rect[3])) continue;
         if (!(tr->rect[2] > 1.0f) || !(tr->rect[3] > 1.0f) || tr->rgba[3] == 0) continue;
@@ -4809,6 +4851,11 @@ uint64_t ui_metal_evict_icon(UiMetal *m, const uint8_t *key, uint64_t key_len) {
 void ui_metal_set_glass_cb(UiMetal *m, void (*turned)(uint64_t, uint32_t, bool), uint64_t host) {
     m->glass_turned = turned;
     m->glass_host = host;
+}
+
+void ui_metal_set_picture_cb(UiMetal *m, void (*told)(uint64_t, uint32_t, uint32_t), uint64_t host) {
+    m->picture_told = told;
+    m->picture_host = host;
 }
 
 void ui_metal_set_icon_ready_cb(UiMetal *m, void (*cb)(void *), void *ctx) {
@@ -6924,6 +6971,7 @@ uint64_t ui_metal_render_frame(
         }
 
         pictures_collect(m, icons, icon_count, text_bytes, text_len);
+        pictures_fade(m, idst, base_i_count + ov_i_count);
 
         // Pre-scan icons and text runs for band occupancy per layer so unbanded frames keep the
         // single-pass fast path without touching per-band range tables.

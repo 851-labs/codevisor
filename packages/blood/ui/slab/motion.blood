@@ -933,6 +933,12 @@ pub fn start_tracks(decl: ui.engine.Decl, laid: ui.engine.Laid, prev: ui.engine.
                 if returning && style.fold && !t.has_track(id, ui.Prop.Alpha) {
                     t.transition(id, ui.Prop.Alpha, motion.Pose { x: 0.0, v: 0.0 }, 0.0, t_ns, style.transition)
                 }
+                if returning && slot(t, id, ui.Prop.Alpha) < t.items.len() && !t.is_pinned(id, ui.Prop.Alpha) {
+                    // It goes on from what the last frame showed, and doesn't get darker before it turns around.
+                    let p = t.at(id, ui.Prop.Alpha, t_ns)
+                    let shows = motion.Pose { x: std.num.max<f32>(p.x, ui.clamp01(prev.alpha[value])), v: std.num.max<f32>(p.v, 0.0) }
+                    t.transition(id, ui.Prop.Alpha, shows, 0.0, t_ns, style.transition)
+                }
                 // Exit ghost Alpha tracks store combined (presented) alpha, whereas live tracks
                 // store local raw presence opacity before applying `opacity_window` and multiplying
                 // by ancestors. Convert back to local raw space on re-entry to avoid a jump.

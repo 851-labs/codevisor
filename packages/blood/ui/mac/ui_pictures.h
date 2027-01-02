@@ -8,7 +8,7 @@
 #include "offers_mac.h"
 
 /// Paints `name` into a context `width` by `height` pixels large with the origin at the top left. It runs away from
-/// the main thread. False leaves the picture empty.
+/// the main thread. False leaves the picture empty, and `View.picture_failure` says `Unreadable`.
 typedef bool (*UiPicturePainter)(CGContextRef context, const char *name, uint32_t width, uint32_t height);
 
 typedef struct UiPainterOffer { const char *prefix; UiPicturePainter paint; } UiPainterOffer;

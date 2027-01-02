@@ -54,6 +54,7 @@ priv fn given(args: [str]) -> Result<(Options, dev_tools.tools.DevTools), str> n
         assert given(["--listen", "code-1"]) is .Err(why) && why.contains("need --headless")
         assert given(["--headless", "--size", "900"]) is .Err(_) && given(["--headless", "--scale", "3"]) is .Err(_)
         assert given(["--headless", "--listen", "../x"]) is .Err(why) && why.contains("no name")
+        assert given(["--pictures", "--headless", "--listen", "a"]) is .Err(why) && why.contains("without --listen")
     }
 }
 

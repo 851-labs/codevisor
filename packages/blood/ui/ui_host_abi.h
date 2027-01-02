@@ -90,6 +90,11 @@
 #define UI_EV_GLASS       1028u
 // The app came to the front (a = 1) or went behind (a = 0). Only the host of the app itself gets it. Matches ui.EV_ACTIVE.
 #define UI_EV_ACTIVE      1029u
+// The pictures with the number a (`same` of a request) could not be drawn: b = UI_PICTURE_*, or 0 once one could again.
+// Matches ui.engine.EV_PICTURE. Miso has the number 1029 for it, which is UI_EV_ACTIVE here, and 1030 is EV_PASTE_SELECTED.
+#define UI_EV_PICTURE     1031u
+#define UI_PICTURE_MISSING    1u
+#define UI_PICTURE_UNREADABLE 2u
 // UI_EV_COMMIT mods bit: set when active marked/preedit text preceded the commit.
 // UI_MOD_REPEAT (16u, disjoint from UI_COMMIT_COMPOSED) is set instead when an uncomposed
 // commit came from OS key auto-repeat; the two flags are never combined.

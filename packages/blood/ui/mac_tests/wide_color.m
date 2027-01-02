@@ -27,6 +27,21 @@ static NSString *file(NSString *name, CFStringRef space, float r, float g, float
     return path;
 }
 
+// A file that is red and larger than it has to be stays whole in a box of another shape, and nothing is around it.
+static void check_fit(NSString *path) {
+    CGContextRef c = picture_file(path.fileSystemRepresentation, 128, 32, true);
+    CHECK(c);
+    const uint32_t *px = CGBitmapContextGetData(c);
+    size_t row = CGBitmapContextGetBytesPerRow(c) / 4u;
+    CHECK(px[16u * row + 64u] >> 24 == 255u && px[16u * row + 50u] >> 24 == 255u && px[16u * row + 46u] == 0u && px[16u * row + 81u] == 0u);
+    CGContextRelease(c);
+    c = picture_file(path.fileSystemRepresentation, 128, 128, true);
+    px = CGBitmapContextGetData(c);
+    // No larger than it is: 32 pixels are 32 points, which are 64 pixels here.
+    CHECK(px[64u * 128u + 34u] >> 24 == 255u && px[64u * 128u + 30u] == 0u);
+    CGContextRelease(c);
+}
+
 // A gray page with the image on its left half, and a symbol of its own colors on the right one.
 static void draw(UiMetal *m, uint32_t image, NSString *path, const char *icon) {
     static uint32_t number = PICTURE;
@@ -104,6 +119,7 @@ int main(void) {
         NSString *half = file(@"half.png", kCGColorSpaceDisplayP3, 1, 0, 0, 0.5f);
         Texel p3_red = by_colorsync(1, 0, 0), p3_green = by_colorsync(0, 1, 0);
         CHECK(p3_red.c[0] > 1.05f && p3_red.c[1] < -0.1f && p3_green.c[0] < -0.3f);
+        check_fit(plain);
         UiMetal *m = ui_metal_create(NULL, W, H, 1, true);
         CHECK(m);
         m->test_wide_offscreen = true;

@@ -2083,8 +2083,8 @@ pub fn InputMask.difference(m: ui.InputMask, other: ui.InputMask) -> ui.InputMas
 /// nearest node with `on_input` covering `InputMask.Flag.Down` (right-button presses continue past
 /// `.Pass` to same-node `on_right_click` or lower `.Down` / `on_right_click` handlers,
 /// stopping at modal blockers and revoked or stale-frozen controls). `Wheel` and `Pan` events
-/// returning `.Pass` continue to enclosing `on_input` handlers covering `InputMask.Flag.Wheel`
-/// (skipping non-ancestor siblings and, during momentum, out-of-lineage handlers, and stopping at
+/// returning `.Pass` continue to whatever `on_input` handler covering `InputMask.Flag.Wheel` lies behind,
+/// around it or not (skipping those behind a scroll view that moves that way, and stopping at
 /// modal blockers and revoked or stale-frozen controls) before falling through to scrolling. Key
 /// order is `on_key`, then
 /// non-`Hotkey` `on_input` (unless it returns `.Pass`), then eligible focused editable single-line

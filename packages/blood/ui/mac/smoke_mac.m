@@ -1080,6 +1080,39 @@ static bool verify_measure_key_face_mask(void) {
     return ok;
 }
 
+// Font.tabular_digits gives all digits one width, in each weight, and the run draws them so.
+static bool verify_tabular_digits(void) {
+    enum { N = 128 * 64 * 4 };
+    static uint8_t plain[N], tabular[N], slot[N];
+    UiMetal *m = ui_metal_create(NULL, 128, 64, 1, true);
+    if (!m) return false;
+    const uint32_t tnum = 512u << 8;
+    bool ok = true;
+    for (uint32_t face = 0u; face < 4u; face++) {
+        float zero = ui_metal_measure_text(m, (const uint8_t *)"0", 1u, 11.0f, face | tnum, NULL, 0);
+        float one = ui_metal_measure_text(m, (const uint8_t *)"1", 1u, 11.0f, face, NULL, 0);
+        ok = ok && zero > one + 0.5f;
+        for (char c = '1'; c <= '9'; c++) {
+            const uint8_t two[2] = { (uint8_t)c, (uint8_t)c };
+            ok = ok && ui_metal_measure_text(m, two, 1u, 11.0f, face | tnum, NULL, 0) == zero
+                && fabsf(ui_metal_measure_text(m, two, 2u, 11.0f, face | tnum, NULL, 0) - zero * 2.0f) < 0.001f;
+        }
+    }
+    const uint8_t digits[] = "1171";
+    TextRun t = run(8.0f, 8.0f, 112.0f, 40.0f, 0u, 4u, 24u, 1u);
+    ok = ok && label_pixels(m, &t, digits, plain, N);
+    const uint32_t lanes[2] = { UI_NO_CLIP, tnum };
+    memcpy(&t.clip, lanes, sizeof(lanes));
+    t.align |= UI_RUN_BANDED | UI_RUN_CLIP_INDEX;
+    ok = ok && label_pixels(m, &t, digits, tabular, N);
+    t = run(8.0f, 8.0f, 112.0f, 40.0f, 0u, 4u, 24u, 1u | 128u);
+    ok = ok && label_pixels(m, &t, digits, slot, N);
+    ok = ok && memcmp(plain, tabular, N) != 0 && memcmp(tabular, slot, N) == 0;
+    ui_metal_destroy(m);
+    if (!ok) fprintf(stderr, "tabular_digits failed\n");
+    return ok;
+}
+
 static bool verify_tabular_colon(void) {
     UiMetal *m = ui_metal_create(NULL, 64, 64, 1, true);
     if (!m) return false;
@@ -5007,7 +5040,7 @@ int main(int argc, char **argv) {
 #ifdef UI_METAL_TEST
     bool exact_size_ok = verify_exact_size();
     bool measure_key_ok = verify_measure_key_face_mask();
-    bool colon_ok = verify_tabular_colon();
+    bool colon_ok = verify_tabular_colon() && verify_tabular_digits();
     bool text_cache_ok = verify_text_caches();
     bool label_cache_ok = verify_label_cache() && verify_long_paragraph() && verify_fast_text_and_clip_dedup();
 #else

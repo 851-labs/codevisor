@@ -85,19 +85,26 @@ void ui_picture_give(UiPictureJob job, CGContextRef bitmap) {
         if (j->all->closed || j->picture->scale != j->scale) return;
         [j->all->shared setObject:pixels forKey:hash];
         j->picture->pixels = pixels;
-        j->picture->before = nil;
+        picture_offer(j->picture);
     }
     if (j->done) return;
-    dispatch_async(j->all->arrivals, ^{
-        bool closed;
-        @synchronized(j->all) { closed = j->all->closed; }
-        if (!closed && !atomic_load(&j->m->icon_shutdown)) picture_arrived(j->m);
-    });
+    picture_tell(j->m, j->all, 0);
 }
 
 void ui_picture_end(UiPictureJob job) {
     UiJob *j = CFBridgingRelease(job);
+    bool changed = false;
+    @synchronized(j->all) {
+        UiPicture *p = j->picture;
+        if (!j->all->closed && p->scale == j->scale) {
+            UiPixels *was = picture_shown(j->all, p);
+            p->done = true;
+            picture_offer(p);
+            changed = picture_shown(j->all, p) != was;
+        }
+    }
     if (j->done) dispatch_semaphore_signal(j->done);
+    else if (changed) picture_tell(j->m, j->all, 0);
 }
 
 void ui_picture_lapse(UiPictureJob job) {

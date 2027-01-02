@@ -11,6 +11,32 @@ namespace tools.upstream
     packages: Vec<str>
     /// Those of them that are a part of one of Miso's apps, with their folder there, such as `code/client/transcript`.
     apps: Map<str, str> = Map.new()
+    /// The commit of those that follow another one than `commit`.
+    ahead: Map<str, str> = Map.new()
+}
+priv fn Versions.commit_of(v: Versions, name: str) -> str { v.ahead.get_cloned(name) ?? v.commit.clone() }
+/// The commits that these packages follow, each once.
+fn Versions.commits(v: Versions, names: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in names {
+        let commit = v.commit_of(name)
+        if !out.contains(commit) { out.push(commit) }
+    }
+    out
+}
+/// Those of `packages` with one of these names that follow `commit`.
+fn Versions.followed_at(v: Versions, commit: str, packages: Vec<Followed>, names: Vec<str>) -> Vec<Followed> {
+    [p.clone() for p in packages if names.contains(p.name) && v.commit_of(p.name) == commit]
+}
+/// The same with these packages at `commit`.
+fn Versions.moved_to(v: Versions, commit: str, names: Vec<str>) -> Versions {
+    let out = v.clone()
+    for name in names { let _ = out.ahead.insert(name.clone(), commit.clone()) }
+    if out.packages.all({ name => out.commit_of(name) == commit }) {
+        out.commit = commit.clone()
+        out.ahead = Map.new()
+    }
+    out
 }
 priv const VERSIONS_FILE: str = "packages/blood/upstream.json"
 fn read_versions(root: str) -> Versions needs { std.sys.Fs } fails { UpstreamError } {
@@ -41,15 +67,15 @@ fn Followed.our_path(p: Followed, theirs: str) -> Option<str> {
 }
 
 /// A clone in build/, which is only read. `current` is the version of it that we have.
-struct Source { origin: Origin, clone: str, packages: Vec<Followed>, apps: Map<str, str>, current: str }
+struct Source { origin: Origin, clone: str, packages: Vec<Followed>, apps: Map<str, str> }
 fn Source.open(root: str, origin: Origin, known: Versions) -> Source
     needs { std.sys.Fs, std.sys.Process } fails { UpstreamError } {
-    let (name, address, packages, current): (str, str, Vec<str>, str) = match origin {
-        .Miso => ("miso", known.repository.clone(), known.packages.clone(), known.commit.clone())
-        .Blood => ("blood", "https://github.com/anomalyco/blood", ["abi", "ui"], known.blood.clone())
+    let (name, address, packages): (str, str, Vec<str>) = match origin {
+        .Miso => ("miso", known.repository.clone(), known.packages.clone())
+        .Blood => ("blood", "https://github.com/anomalyco/blood", ["abi", "ui"])
     }
     let s = Source {
-        origin, clone: "$root/build/upstream/$name.git", apps: known.apps.clone(), current
+        origin, clone: "$root/build/upstream/$name.git", apps: known.apps.clone()
         packages: [Followed.new(origin, one, known.apps) for one in packages]
     }
     // Where nobody can look, git clones again and says what is wrong.
@@ -69,7 +95,7 @@ fn output_of(r: tools.common.ProcessResult) -> str fails { UpstreamError } {
     if !r.is_success { fail UpstreamError { reason: r.stderr.trim() } }
     r.stdout.clone()
 }
-fn Source.commit_of(s: Source, version: str) -> str needs { std.sys.Process } fails { UpstreamError } {
+fn Source.short_name(s: Source, version: str) -> str needs { std.sys.Process } fails { UpstreamError } {
     s.git(["rev-parse", "--short=8", "$version^{commit}"])?.trim()
 }
 
@@ -154,4 +180,11 @@ test "a part of an app gets a name and a place of its own" {
     assert Followed.new(.Blood, "ui", apps).our_path("pkg/ui/a") == .Some("packages/blood/ui/a")
     let said = with_our_names(std.bytes.of_str("namespace miso_code.client.transcript.rows"), apps)
     assert said == std.bytes.of_str("namespace transcript.rows")
+}
+test "packages that move alone are ahead, and all of them together are not" {
+    let v = Versions { repository: "", commit: "a", blood: "", packages: ["kit", "ui"] }
+    let one = v.moved_to("b", ["ui"])
+    assert one.commit == "a" && one.commit_of("ui") == "b" && one.commits(one.packages) == ["a", "b"]
+    let both = one.moved_to("b", ["kit"])
+    assert both.commit == "b" && both.ahead.is_empty()
 }

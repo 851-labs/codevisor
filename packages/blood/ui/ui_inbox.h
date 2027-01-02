@@ -39,6 +39,7 @@ static inline bool ui_inbox_is_never_drop(uint32_t kind) {
         case UI_INBOX_EV_QUIT:
         case UI_EV_DROP:
         case UI_EV_LOOK:
+        case UI_EV_PICTURE:
             return true;
         default:
             return false;

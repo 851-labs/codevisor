@@ -17,7 +17,7 @@ pub struct Options {
 
 pub enum OptionError {
     Unknown(str), Missing(str), InvalidValue { option: str, value: str }
-    Theme(str), Unreadable(str), Script(str), Size(str), Name(str), NotHeadless
+    Theme(str), Unreadable(str), Script(str), Size(str), Name(str), NotHeadless, ListensToPictures
 }
 pub fn OptionError.message(p: OptionError) -> str {
     match p {
@@ -30,6 +30,7 @@ pub fn OptionError.message(p: OptionError) -> str {
         .Size(size) => "$size is no size like 1240x820, or no scale like 1 or 2"
         .Name(name) => "\"$name\" is no name of letters, digits and dashes, 32 at most"
         .NotHeadless => "--listen, --size and --scale need --headless"
+        .ListensToPictures => "--pictures goes through its pictures by itself, without --listen"
     }
 }
 
@@ -131,6 +132,7 @@ pub fn parse(mut k: dev_tools.tools.DevTools, args: [str], own: (str, str) -> Ap
     }
     let alone = args.any({ a => a == "--scale" })
     if !k.headless.is_on && (alone || !k.drive_name.is_empty() || k.headless.size is .Some(_)) { fail .NotHeadless }
+    if o.pictures && !k.drive_name.is_empty() { fail .ListensToPictures }
     move o
 }
 

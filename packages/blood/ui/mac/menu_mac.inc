@@ -245,6 +245,9 @@ static void push_answer(uint64_t host, uint32_t kind, uint32_t id, uint32_t toke
 @property NSColor *tint, *under;  // Of the symbol. With `under` it has two parts.
 @property bool lit;  // It is on the selection, all in the color of the words there.
 @property NSImage *own, *plain;  // What it has off the selection and on it.
+@property NSString *title;  // `NSMenuItem.title` has the shortcut too once an attributed title does.
+@property NSString *keys;  // Its shortcut, where the title shows it: see `align_shortcuts`.
+@property CGFloat keys_end;  // Where that ends, from the start of the title.
 @end
 @implementation UiMenuPick
 @end
@@ -374,13 +377,31 @@ static void show_menu_image(NSMenuItem *item, uint32_t kind) {
 #endif
 }
 
+// The title in `ink`, and behind a tab the shortcut in the gray that AppKit has for one. Nil if a plain title will do.
+static NSAttributedString *menu_title(UiMenuPick *pick, NSColor *ink) {
+    if (!ink && !pick.keys) return nil;
+    NSMutableDictionary *look = [@{ NSFontAttributeName : [NSFont menuFontOfSize:0] } mutableCopy];
+    if (ink) look[NSForegroundColorAttributeName] = ink;
+    if (!pick.keys) return [[NSAttributedString alloc] initWithString:pick.title attributes:look];
+    NSMutableParagraphStyle *line = [[NSMutableParagraphStyle alloc] init];
+    line.tabStops = @[ [[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentRight location:pick.keys_end options:@{}] ];
+    look[NSParagraphStyleAttributeName] = line;
+    NSMutableAttributedString *all = [[NSMutableAttributedString alloc] initWithString:[pick.title stringByAppendingString:@"\t"] attributes:look];
+    look[NSForegroundColorAttributeName] = NSColor.tertiaryLabelColor;
+    [all appendAttributedString:[[NSAttributedString alloc] initWithString:pick.keys attributes:look]];
+    return all;
+}
+
 // Red and the colors of an icon would be hard to read on the selection, so a lit row has none. AppKit gives a template
 // image the color of the words. Icons painted in many colors and those of the Finder keep them, as in our lists.
 static void paint_menu_item(NSMenuItem *item, UiMenuPick *pick, bool lit) {
     const bool red = pick.destructive && pick.enabled && !lit;
     pick.lit = lit;
-    item.attributedTitle = red ? [[NSAttributedString alloc] initWithString:item.title attributes:@{
-        NSForegroundColorAttributeName : NSColor.systemRedColor, NSFontAttributeName : [NSFont menuFontOfSize:0] }] : nil;
+    // An open menu shows nothing at all for a row that had an attributed title and has none anymore, so a red one gets
+    // another in the color of the selection.
+    NSColor *ink = !pick.destructive || !pick.enabled ? nil : lit ? NSColor.selectedMenuItemTextColor : NSColor.systemRedColor;
+    if (!pick.title) pick.title = item.title;
+    item.attributedTitle = menu_title(pick, ink);
     if (lit && !pick.plain) pick.plain = menu_symbol(pick.symbol, nil, nil);
     if (!lit && !pick.own) pick.own = menu_symbol(pick.symbol, pick.tint ?: (red ? NSColor.systemRedColor : nil), pick.under);
     item.image = lit ? pick.plain : pick.own;
@@ -462,6 +483,87 @@ static NSString *spoken_title(NSString *title) {
     }
     return [spoken isEqualToString:title] ? nil : spoken;
 }
+
+// The shortcut of an item as AppKit writes it.
+static NSString *shortcut_text(NSMenuItem *item) {
+    static const struct { unichar key; const char *sign; } named[] = {
+        { NSCarriageReturnCharacter, "↩" }, { NSTabCharacter, "⇥" }, { 27, "⎋" }, { ' ', "Space" }, { NSBackspaceCharacter, "⌫" },
+        { NSDeleteFunctionKey, "⌦" }, { NSLeftArrowFunctionKey, "←" }, { NSRightArrowFunctionKey, "→" }, { NSUpArrowFunctionKey, "↑" },
+        { NSDownArrowFunctionKey, "↓" }, { NSPageUpFunctionKey, "⇞" }, { NSPageDownFunctionKey, "⇟" }, { NSHomeFunctionKey, "↖" },
+        { NSEndFunctionKey, "↘" },
+    };
+    if (item.keyEquivalent.length == 0) return nil;
+    NSEventModifierFlags mods = item.keyEquivalentModifierMask;
+    unichar key = [item.keyEquivalent characterAtIndex:0];
+    NSString *sign = item.keyEquivalent.uppercaseString;
+    for (size_t i = 0; i < sizeof named / sizeof *named; i++) if (named[i].key == key) sign = @(named[i].sign);
+    if (key >= NSF1FunctionKey && key < NSF1FunctionKey + 12) sign = [NSString stringWithFormat:@"F%d", key - NSF1FunctionKey + 1];
+    return [NSString stringWithFormat:@"%@%@%@%@%@", (mods & NSEventModifierFlagControl) ? @"⌃" : @"", (mods & NSEventModifierFlagOption) ? @"⌥" : @"",
+        (mods & NSEventModifierFlagShift) ? @"⇧" : @"", (mods & NSEventModifierFlagCommand) ? @"⌘" : @"", sign];
+}
+
+// A shortcut of several presses comes behind the title and two spaces, as in the tooltips.
+static void take_key_sequence(NSMenuItem *item, UiMenuPick *pick) {
+    NSRange gap = [item.title rangeOfString:@"  "];
+    if (gap.location == NSNotFound) return;
+    NSString *keys = [item.title substringFromIndex:NSMaxRange(gap)];
+    if ([keys rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"⌃⌥⇧⌘"]].location == NSNotFound) return;
+    pick.keys = keys;
+    item.title = [item.title substringToIndex:gap.location];
+}
+
+static CGFloat menu_text_width(NSString *text) {
+    return ceil([text sizeWithAttributes:@{ NSFontAttributeName : [NSFont menuFontOfSize:0] }].width);
+}
+
+// How much further in the titles beside images start than those without. AppKit goes by the ink of a symbol and not by
+// the size of its image, so it is asked, with a menu of nothing else.
+static CGFloat image_column(NSMenu *menu) {
+    NSMenu *images = [[NSMenu alloc] init], *none = [[NSMenu alloc] init];
+    [none addItemWithTitle:@"M" action:nil keyEquivalent:@""];
+    for (NSMenuItem *item in menu.itemArray) {
+        if (!item.image) continue;
+        NSMenuItem *one = [images addItemWithTitle:@"M" action:nil keyEquivalent:@""];
+        one.image = item.image;
+        show_menu_image(one, UI_ANSWER_POPUP);
+    }
+    return images.numberOfItems ? images.size.width - none.size.width : 0;
+}
+
+// Between the longest title and the longest shortcut.
+static const CGFloat kShortcutGap = 23.0;
+
+// An NSMenuItem has one key, and AppKit gives those a column of their own. In a menu with a longer shortcut all of them
+// are therefore part of the titles, behind a tab, so that they end at the same place in each row. Only for menus that open at a
+// place: in the menu bar AppKit has to know the keys.
+static void align_shortcuts(NSMenu *menu) {
+    CGFloat titles = 0, keys = 0;
+    bool sequences = false;
+    for (NSMenuItem *item in menu.itemArray) {
+        UiMenuPick *pick = item.representedObject;
+        if ([pick isKindOfClass:[UiMenuPick class]] && pick.keys) sequences = true;
+    }
+    if (!sequences) return;
+    const CGFloat images = image_column(menu);
+    for (NSMenuItem *item in menu.itemArray) {
+        UiMenuPick *pick = item.representedObject;
+        bool ours = [pick isKindOfClass:[UiMenuPick class]];
+        titles = MAX(titles, menu_text_width(ours ? pick.title : item.title) + (item.image ? images : 0));
+        if (!ours) continue;
+        if (!pick.keys && (pick.keys = shortcut_text(item))) {
+            item.accessibilityLabel = spoken_title([NSString stringWithFormat:@"%@  %@", pick.title, pick.keys]);
+        }
+        if (pick.keys) keys = MAX(keys, menu_text_width(pick.keys));
+    }
+    for (NSMenuItem *item in menu.itemArray) {
+        UiMenuPick *pick = item.representedObject;
+        if (![pick isKindOfClass:[UiMenuPick class]] || !pick.keys) continue;
+        pick.keys_end = titles + kShortcutGap + keys - (item.image ? images : 0);
+        item.keyEquivalent = @"";
+        paint_menu_item(item, pick, false);
+    }
+}
+
 static NSMenu *read_menu(Wire *w, NSString *title, uint64_t host, uint32_t kind, uint32_t token) {
     // Every menu in a menu is a call, also in AppKit, and the bytes may come from an app in a pane.
     static uint32_t depth;
@@ -496,6 +598,7 @@ static NSMenu *read_menu(Wire *w, NSString *title, uint64_t host, uint32_t kind,
             if (flags & 64) pick.tint = wire_color(w);
             if (flags & 128) pick.under = wire_color(w);
             item.representedObject = pick;
+            if (kind == UI_ANSWER_POPUP) take_key_sequence(item, pick);
             paint_menu_item(item, pick, false);
             show_menu_image(item, kind);
             [menu addItem:item];
@@ -540,6 +643,7 @@ static NSMenu *read_menu(Wire *w, NSString *title, uint64_t host, uint32_t kind,
         } else w->bad = true;
     }
     depth--;
+    if (kind == UI_ANSWER_POPUP) align_shortcuts(menu);
     return menu;
 }
 
@@ -699,6 +803,20 @@ static const CGFloat kPopUpTitleInset = 18.5;
 // Where titles start in a menu without a check mark, and how far from the image before them. From NSMenu.size.
 static const CGFloat kTitleInset = 16.5, kImageGap = 6.0;
 
+// AppKit takes the place of a menu for that of its first row, which begins this far under the top of the menu.
+static const CGFloat kMenuInset = 5;
+
+// Where the first row of a pull-down menu goes whose top belongs at `under`. AppKit would push a menu without room under
+// its button up over it. An NSPopUpButton puts it on top of the button, which begins `back` over `under`.
+static CGFloat pull_down_y(NSView *view, NSPoint under, CGFloat back, CGFloat height) {
+    NSPoint at = [view.window convertPointToScreen:[view convertPoint:under toView:nil]];
+    NSScreen *screen = view.window.screen;
+    for (NSScreen *s in NSScreen.screens) if (NSPointInRect(at, s.frame)) { screen = s; break; }
+    NSRect room = screen.visibleFrame;
+    bool fits = at.y - height >= NSMinY(room), fits_over = at.y + back + height <= NSMaxY(room);
+    return (!fits && fits_over ? under.y - back - height : under.y) + kMenuInset;
+}
+
 static void open_popup(uint64_t host, uint32_t token, uint32_t style, NSRect at, NSData *wire) {
     NSView *view = nil;
     CGFloat scale = 1;
@@ -714,6 +832,7 @@ static void open_popup(uint64_t host, uint32_t token, uint32_t style, NSRect at,
         g_popup.menu = menu;
         for (void (^fill)(void) in g_fills) fill();
         [g_fills removeAllObjects];
+        if (style == 1) point.y = pull_down_y(view, point, at.size.height * scale, menu.size.height);
         if (style == 2) {
             for (NSMenuItem *item in menu.itemArray) if (item.state == NSControlStateValueOn) { over = item; break; }
             if (!over) over = menu.itemArray.firstObject;
@@ -855,6 +974,25 @@ NSMenu *ui_shell_test_popup(uint64_t host, uint32_t token, NSData *wire) {
 void ui_shell_test_answer(uint64_t host, uint32_t token, NSData *paths) { keep_answer(host, token, paths); }
 #endif
 
+// Return presses the first button that destroys nothing. AppKit has none when the first one does. A button has one key, so
+// Escape gets a button of its own, which nobody sees, for a cancel button that has Return.
+static void set_default_button(NSAlert *alert) {
+    for (NSButton *button in alert.buttons) {
+        if (button.hasDestructiveAction) continue;
+        bool cancels = [button.keyEquivalent isEqualToString:@"\033"];
+        button.keyEquivalent = @"\r";
+        if (!cancels) return;
+        NSButton *escape = [NSButton buttonWithTitle:@"" target:button action:@selector(performClick:)];
+        escape.frame = NSZeroRect;
+        escape.bordered = NO;
+        escape.refusesFirstResponder = YES;
+        escape.accessibilityElement = NO;
+        escape.keyEquivalent = @"\033";
+        [alert.window.contentView addSubview:escape];
+        return;
+    }
+}
+
 // `alone` leaves the cancel buttons out and gets the number of the button that answers without anybody, or 0. The tag
 // of a button is its number. NULL when the bytes are wrong.
 static NSAlert *read_alert(NSData *wire, uint32_t *alone) {
@@ -880,6 +1018,7 @@ static NSAlert *read_alert(NSData *wire, uint32_t *alone) {
         if ((role & 3u) == 1u) button.keyEquivalent = @"\033";
         button.hasDestructiveAction = (role & 3u) == 2u;
     }
+    set_default_button(alert);
     return w.bad ? nil : alert;
 }
 

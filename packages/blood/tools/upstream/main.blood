@@ -7,7 +7,8 @@ namespace tools.upstream
 
 priv const HELP: str = """
   ./b upstream status                    what we changed since the version that we follow
-  ./b upstream merge miso COMMIT         which files a newer Miso would change, and where it is in the way of ours
+  ./b upstream merge miso COMMIT         which files a newer Miso would change, and where it is in the way of ours.
+                                         With names of packages behind it, only those, such as ui abi
   ./b upstream merge blood TAG           the same for a release of Blood, for ui and abi
   ./b upstream add PACKAGE               takes one more package from Miso, at the version that we follow. A part of
                                          an app is named by its folder, such as apps/code/client/transcript
@@ -23,8 +24,10 @@ pub fn main() -> u8 {
         let task: Task = match given.len() {
             1 if given[0] == "status" => .Status
             2 if given[0] == "add" => .Add(given[1].clone())
-            3 if given[0] == "merge" && given[1] == "miso" => .Merge(.Miso, given[2].clone(), does_write)
-            3 if given[0] == "merge" && given[1] == "blood" => .Merge(.Blood, given[2].clone(), does_write)
+            3 if given[0] == "merge" && given[1] == "blood" => .Merge(.Blood, given[2].clone(), [], does_write)
+            n if n >= 3 && given[0] == "merge" && given[1] == "miso" => {
+                .Merge(.Miso, given[2].clone(), given[3..].to_vec(), does_write)
+            }
             _ => {
                 std.sys.Stdio.eprintln(HELP)
                 return if words.contains("--help") { 0 } else { 2 }
@@ -38,7 +41,7 @@ pub fn main() -> u8 {
         0
     }
 }
-enum Task { Status, Add(str), Merge(Origin, str, bool) }
+enum Task { Status, Add(str), Merge(Origin, str, Vec<str>, bool) }
 
 priv fn run(task: Task, root: str, temp: str)
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { UpstreamError } {
@@ -46,8 +49,12 @@ priv fn run(task: Task, root: str, temp: str)
     match task {
         .Status => {
             let source = Source.open(root, .Miso, known)?
-            let theirs = source.export(known.commit, source.packages, "$temp/theirs")?
-            for line in compare_with_ours(root, theirs, source.packages)? { print_line(line)? }
+            for commit in known.commits(known.packages) {
+                let packages = known.followed_at(commit, source.packages, known.packages)
+                print_line("At $commit")?
+                let theirs = source.export(commit, packages, "$temp/$commit")?
+                for line in compare_with_ours(root, theirs, packages)? { print_line(line)? }
+            }
         }
         .Add(what) => {
             let name = std.path.file_name(what) ?? what.clone()
@@ -63,14 +70,22 @@ priv fn run(task: Task, root: str, temp: str)
             write_versions(root, now)?
             print_line("${theirs.paths.len()} files. ./b check says which packages it needs, and THIRD_PARTY_NOTICES.md may need a part")?
         }
-        .Merge(origin, version, does_write) => {
-            let source = Source.open(root, origin, known)?
-            source.merge(root, temp, version, does_write)?
-            if does_write {
-                let now = known.clone()
-                match origin { .Miso => now.commit = source.commit_of(version)?, .Blood => now.blood = version.clone() }
-                write_versions(root, now)?
+        .Merge(.Blood, version, _, does_write) => {
+            let source = Source.open(root, .Blood, known)?
+            source.merge(root, temp, version, known.blood, source.packages, does_write)?
+            if does_write { write_versions(root, Versions { blood: version.clone(), ..known })? }
+        }
+        .Merge(.Miso, version, only, does_write) => {
+            for name in only {
+                if !known.packages.contains(name) { fail UpstreamError { reason: "we have no package $name from Miso" } }
             }
+            let names = if only.is_empty() { known.packages.clone() } else { only.clone() }
+            let source = Source.open(root, .Miso, known)?
+            for commit in known.commits(names) {
+                let packages = known.followed_at(commit, source.packages, names)
+                source.merge(root, "$temp/$commit", version, commit, packages, does_write)?
+            }
+            if does_write { write_versions(root, known.moved_to(source.short_name(version)?, names))? }
         }
     }
 }
