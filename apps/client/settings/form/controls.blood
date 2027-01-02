@@ -1,6 +1,7 @@
 /// What a row has at its end or under its name, by what its `Control` says.
 namespace client.settings.form
 
+priv const KEY: str = "control"
 priv const SECRET_WIDTH: f32 = 180.0
 /// Keys are signs on a Mac and words on a PC, such as Ctrl+Shift+Tab.
 priv fn keys_width() -> f32 { if ui.key_style() is .Mac { 120.0 } else { 150.0 } }
@@ -12,70 +13,19 @@ fn State.draw_control<M: std.Clone + std.Storable>(
 ) {
     let state = kit.ControlState { is_enabled: place.is_enabled }
     let widest = kit.max_form_control_width(place.w)
-    let key = "control"
     let help = kit.spoken_shortcuts(r.shown_detail())
     let says = kit.explained(r.title, help)
     match r.control {
         .Switch { is_on, size, msg } => {
-            kit.switch(mut v, key, says, is_on, kit.Switch { size, state }, p) { on =>
+            kit.switch(mut v, KEY, says, is_on, kit.Switch { size, state }, p) { on =>
                 .Send(msg.clone(), .Switch(on))
             }
         }
-        .Choice { options, selected, picker, msg, .. } => {
-            let value = selected.clone()
-            for o in options { if o.id == selected { value = o.title.clone() } }
-            if picker is .Segments {
-                let items = [kit.Segment { title: o.title.clone() } for o in options]
-                let index = options.find_index({ o => o.id == selected }) ?? 0
-                let look = kit.Segmented { has_equal_widths: true, state }
-                kit.segmented_control(mut v, key, says, items, [index], look, p) { i =>
-                    .Send(msg.clone(), .Choice(options[i].id.clone()))
-                }
-                return
-            }
-            if picker is .Search(_) {
-                let w = std.num.min(widest, std.f32.ceil(v.measure_text(value, p.font(.Body))) + 38.0)
-                let look = kit.ComboButton { label: r.title.clone(), help, w, state }
-                let closed = kit.ComboBox.new()
-                let box = if s.picker is .Open(id, active) && id == r.id { active } else { closed }
-                kit.combo_button(mut v, key, box, search_menu(r), look, p) { move m => .Picker(r.id.clone(), move m) }
-                return
-            }
-            let look = kit.PopUpButton { is_borderless: true, state }
-            look.w = std.num.min(kit.pop_up_button_width(mut v, value, look, p.metrics), widest)
-            kit.pop_up_button(mut v, key, says, value, look, p, .OpenMenu(r.id.clone()))
-        }
-        .Copyable { display, value, label } => {
-            let id = kit.hit_id(v.scope_id().child(key))
-            let font = p.font(.Body)
-            let side: f32 = 24.0
-            let short = kit.truncate(mut v, display, font, std.num.max(0.0, widest - side - 4.0), .Middle)
-            let w = std.num.min(widest, std.f32.ceil(v.measure_text(short, font)) + side + 4.0)
-            let ink = if !place.is_enabled { p.tertiary } else if v.is_pressed(id) { p.label }
-                else if v.is_hovered(id) { p.accent } else { p.secondary }
-            let style = ui.Style { focus_for: id, radius: p.metrics.radii.small }
-            v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(side), style: v.style(style) }) { mut v =>
-                let copy = v.scope_id().child("copy")
-                if place.is_enabled && (v.is_hovered(id) || v.is_focused(id)) {
-                    // The label and its symbol form a single keyboard and VoiceOver target.
-                    let look = kit.IconButton { side, role: .Ghost, is_tab_stop: false }
-                    kit.copy_button(mut v, "copy", label, value, s.copies, look, p) { move m => .Copied(move m) }
-                    v.decorative()
-                }
-                let rect = ui.Rect.new(side, 4.0, std.num.max(0.0, w - side), 16.0)
-                kit.place_decorative_text(mut v, "text", short, rect, font, ink)
-                let enabled = kit.ControlState { takes_focus: true, ..state }
-                kit.hit_area(mut v, label, enabled, .CopyValue(r.id.clone(), copy))
-                v.describe_help(label, value)
-                if place.is_enabled && v.is_focused(id) {
-                    v.key_first(.Char('c'), ui.Mods { cmd: true }, .CopyValue(r.id.clone(), copy))
-                }
-            }
-            kit.tooltip(mut v, key, s.tooltips, "$label: $value") { move m => .Tooltip(move m) }
-        }
+        .Choice { .. } => s.draw_choice(r, widest, state, p, mut v)
+        .Copyable { .. } => s.draw_copyable(r, widest, state, p, mut v)
         .Buttons { status, buttons } => {
             let w: ui.Sizing = if r.is_led_by_control { .Fill } else { .Hug }
-            v.row(key, ui.Box { w, h: .Hug, align: .Center, gap: r.button_gap }) { mut v =>
+            v.row(KEY, ui.Box { w, h: .Hug, align: .Center, gap: r.button_gap }) { mut v =>
                 let is_small = r.lead is .Tile(_)
                 let is_after = r.indent > 0.0 || r.is_led_by_control
                 if is_small && status is .Done(words) { draw_done(words, p, mut v) }
@@ -90,7 +40,7 @@ fn State.draw_control<M: std.Clone + std.Storable>(
             }
         }
         .Open { status, .. } => {
-            v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, gap: kit.LABEL_GAP }) { mut v =>
+            v.row(KEY, ui.Box { w: .Hug, h: .Hug, align: .Center, gap: kit.LABEL_GAP }) { mut v =>
                 draw_status(status, widest - CHEVRON_SIDE - kit.LABEL_GAP, p, mut v)
                 let fold = r.lead is .Fold(_)
                 if !fold { kit.chevron(mut v, 0.0, CHEVRON_SIDE, p.tertiary) }
@@ -101,14 +51,14 @@ fn State.draw_control<M: std.Clone + std.Storable>(
                 w: widest, prompt: prompt.clone(), error: problem_of(r), help, is_plain: true, state
             }
             let shown = s.draft_of(r.id) ?? value.clone()
-            kit.text_field(mut v, key, r.title, shown, look, p) { move text => .Type(r.id.clone(), move text) }
+            kit.text_field(mut v, KEY, r.title, shown, look, p) { move text => .Type(r.id.clone(), move text) }
         }
         .Secret { status, prompt, done, .. } => {
             draw_status(status, widest - SECRET_WIDTH - kit.SPACE_S, p, mut v)
             let look = kit.TextField {
                 w: SECRET_WIDTH, prompt: prompt.clone(), error: problem_of(r), help, is_plain: true, state
             }
-            s.secret_input(key, r, look, p, mut v)
+            s.secret_input(KEY, r, look, p, mut v)
             if r.submit is .Beside && s.has_secret(r.id) {
                 kit.button(mut v, "done", done, kit.Button { role: .Primary, state }, p, .TypeSecret(r.id.clone(), .Submit))
             }
@@ -118,11 +68,74 @@ fn State.draw_control<M: std.Clone + std.Storable>(
                 title: r.title.clone(), w: keys_width(), errors: problems.clone(), is_hovered: place.is_pointed
                 rests_as_cap: true, state
             }
-            let _ = kit.shortcut_list(mut v, key, r.id, keys, s.shortcuts, look, p) { m => .Shortcut(r.id.clone(), m) }
+            let _ = kit.shortcut_list(mut v, KEY, r.id, keys, s.shortcuts, look, p) { m => .Shortcut(r.id.clone(), m) }
         }
         .Pictures { .. } => ()
         .LongField { .. } => if r.editor_layout is .Inline(_) { s.draw_area(r, widest, state, p, mut v) }
     }
+}
+priv fn State.draw_choice<M: std.Clone + std.Storable>(
+    s: State, r: client.settings.rows.Row<M>, widest: f32, state: kit.ControlState, p: kit.Palette
+    mut v: ui.View<Msg<M>>
+) {
+    let .Choice { options, selected, picker, msg, .. } = r.control else { return }
+    let help = kit.spoken_shortcuts(r.shown_detail())
+    let says = kit.explained(r.title, help)
+    let value = selected.clone()
+    for o in options { if o.id == selected { value = o.title.clone() } }
+    if picker is .Segments {
+        let items = [kit.Segment { title: o.title.clone() } for o in options]
+        let index = options.find_index({ o => o.id == selected }) ?? 0
+        let look = kit.Segmented { has_equal_widths: true, state }
+        kit.segmented_control(mut v, KEY, says, items, [index], look, p) { i =>
+            .Send(msg.clone(), .Choice(options[i].id.clone()))
+        }
+        return
+    }
+    if picker is .Search(_) {
+        let w = std.num.min(widest, std.f32.ceil(v.measure_text(value, p.font(.Body))) + 38.0)
+        let look = kit.ComboButton { label: r.title.clone(), help, w, state }
+        let closed = kit.ComboBox.new()
+        let box = if s.picker is .Open(id, active) && id == r.id { active } else { closed }
+        kit.combo_button(mut v, KEY, box, search_menu(r), look, p) { move m => .Picker(r.id.clone(), move m) }
+        return
+    }
+    let look = kit.PopUpButton { is_borderless: true, state }
+    look.w = std.num.min(kit.pop_up_button_width(mut v, value, look, p.metrics), widest)
+    kit.pop_up_button(mut v, KEY, says, value, look, p, .OpenMenu(r.id.clone()))
+}
+/// A text that a press copies. The symbol for it shows under the pointer.
+priv fn State.draw_copyable<M: std.Clone + std.Storable>(
+    s: State, r: client.settings.rows.Row<M>, widest: f32, state: kit.ControlState, p: kit.Palette
+    mut v: ui.View<Msg<M>>
+) {
+    let .Copyable { display, value, label } = r.control else { return }
+    let id = kit.hit_id(v.scope_id().child(KEY))
+    let font = p.font(.Body)
+    let side: f32 = 24.0
+    let short = kit.truncate(mut v, display, font, std.num.max(0.0, widest - side - 4.0), .Middle)
+    let w = std.num.min(widest, std.f32.ceil(v.measure_text(short, font)) + side + 4.0)
+    let ink = if !state.is_enabled { p.tertiary } else if v.is_pressed(id) { p.label }
+        else if v.is_hovered(id) { p.accent } else { p.secondary }
+    let style = ui.Style { focus_for: id, radius: p.metrics.radii.small }
+    v.stack(KEY, ui.Box { w: .Fixed(w), h: .Fixed(side), style: v.style(style) }) { mut v =>
+        let copy = v.scope_id().child("copy")
+        if state.is_enabled && (v.is_hovered(id) || v.is_focused(id)) {
+            // The label and its symbol form a single keyboard and VoiceOver target.
+            let look = kit.IconButton { side, role: .Ghost, is_tab_stop: false }
+            kit.copy_button(mut v, "copy", label, value, s.copies, look, p) { move m => .Copied(move m) }
+            v.decorative()
+        }
+        let rect = ui.Rect.new(side, 4.0, std.num.max(0.0, w - side), 16.0)
+        kit.place_decorative_text(mut v, "text", short, rect, font, ink)
+        let enabled = kit.ControlState { takes_focus: true, ..state }
+        kit.hit_area(mut v, label, enabled, .CopyValue(r.id.clone(), copy))
+        v.describe_help(label, value)
+        if state.is_enabled && v.is_focused(id) {
+            v.key_first(.Char('c'), ui.Mods { cmd: true }, .CopyValue(r.id.clone(), copy))
+        }
+    }
+    kit.tooltip(mut v, KEY, s.tooltips, "$label: $value") { move m => .Tooltip(move m) }
 }
 priv const CHEVRON_SIDE: f32 = 12.0
 
