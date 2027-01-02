@@ -1,0 +1,136 @@
+// Drags on X11 from an app that has a file which is nowhere yet: this program is that app too, on a thread and a connection
+// of its own. Run it with test.sh, which starts a screen without a monitor for it.
+#define _GNU_SOURCE
+#include "x11.h"
+#include "parcels.h"
+#include "pictures.h"
+#include "../mac/host_numbers_mac.h"
+#include <assert.h>
+#include <fcntl.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+#define WAIT_NS 10000000000uLL
+#define CONTENT "- [ ] buy milk\n"
+
+// Chromium leaves the file to us, and file-roller writes it where we say.
+typedef enum { HAS_THE_BYTES, WRITES_THE_FILE } Habit;
+typedef struct { Habit habit; xcb_window_t over; atomic_bool finished; } OtherApp;
+
+static xcb_atom_t atom(xcb_connection_t *c, const char *name) {
+    xcb_intern_atom_reply_t *r = xcb_intern_atom_reply(c, xcb_intern_atom(c, 0, (uint16_t)strlen(name), name), NULL);
+    assert(r);
+    const xcb_atom_t is = r->atom;
+    free(r);
+    return is;
+}
+static void tell(xcb_connection_t *c, xcb_window_t to, const char *type, const uint32_t *data) {
+    xcb_client_message_event_t m = { .response_type = XCB_CLIENT_MESSAGE, .format = 32, .window = to, .type = atom(c, type) };
+    memcpy(m.data.data32, data, sizeof m.data.data32);
+    xcb_send_event(c, 0, to, 0u, (const char *)&m);
+    xcb_flush(c);
+}
+// Puts the file at the address that the other side wrote on our window.
+static void write_file(xcb_connection_t *c, xcb_window_t own) {
+    xcb_get_property_reply_t *p = xcb_get_property_reply(c, xcb_get_property(c, 0, own, atom(c, "XdndDirectSave0"), XCB_ATOM_ANY, 0u, 1024u), NULL);
+    char uri[1024] = "";
+    assert(p && xcb_get_property_value_length(p) < (int)sizeof uri);
+    memcpy(uri, xcb_get_property_value(p), (size_t)xcb_get_property_value_length(p));
+    free(p);
+    assert(!strncmp(uri, "file:///", 8u));
+    FILE *f = fopen(uri + 7, "wx");
+    assert(f && fputs(CONTENT, f) >= 0 && fclose(f) == 0);
+}
+static void hand_over(xcb_connection_t *c, Habit habit, const xcb_selection_request_event_t *e) {
+    const xcb_atom_t text = atom(c, "text/plain"), save = atom(c, "XdndDirectSave0"), bytes = atom(c, "application/octet-stream");
+    xcb_selection_notify_event_t answer = { .response_type = XCB_SELECTION_NOTIFY, .time = e->time, .requestor = e->requestor, .selection = e->selection, .target = e->target };
+    const char *gives = e->target == save ? (habit == WRITES_THE_FILE ? "S" : "F") : e->target == bytes && habit == HAS_THE_BYTES ? CONTENT : NULL;
+    if (e->target == save && habit == WRITES_THE_FILE) write_file(c, e->owner);
+    if (gives) {
+        xcb_change_property(c, XCB_PROP_MODE_REPLACE, e->requestor, e->property, text, 8, (uint32_t)strlen(gives), gives);
+        answer.property = e->property;
+    }
+    xcb_send_event(c, 0, e->requestor, 0u, (const char *)&answer);
+    xcb_flush(c);
+}
+static void *other_app(void *context) {
+    OtherApp *const app = context;
+    xcb_connection_t *const c = xcb_connect(NULL, NULL);
+    assert(!xcb_connection_has_error(c));
+    const xcb_screen_t *const screen = xcb_setup_roots_iterator(xcb_get_setup(c)).data;
+    const xcb_window_t own = xcb_generate_id(c);
+    xcb_create_window(c, XCB_COPY_FROM_PARENT, own, screen->root, 0, 0, 10, 10, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT, screen->root_visual, 0u, NULL);
+    const xcb_atom_t save = atom(c, "XdndDirectSave0"), copy = atom(c, "XdndActionCopy");
+    xcb_change_property(c, XCB_PROP_MODE_REPLACE, own, save, atom(c, "text/plain"), 8, 8u, "list.txt");
+    xcb_set_selection_owner(c, own, atom(c, "XdndSelection"), XCB_CURRENT_TIME);
+    tell(c, app->over, "XdndEnter", (uint32_t[5]){ own, 5u << 24, save, atom(c, "application/octet-stream"), 0u });
+    tell(c, app->over, "XdndPosition", (uint32_t[5]){ own, 0u, 60u << 16 | 60u, XCB_CURRENT_TIME, copy });
+    const xcb_atom_t status = atom(c, "XdndStatus"), finished = atom(c, "XdndFinished");
+    enum { HOVERS, DROPPED } state = HOVERS;
+    for (xcb_generic_event_t *e; !atomic_load(&app->finished) && (e = xcb_wait_for_event(c)); free(e)) {
+        const xcb_client_message_event_t *const m = (const void *)e;
+        const uint8_t is = e->response_type & 0x7Fu;
+        if (is == XCB_SELECTION_REQUEST) hand_over(c, app->habit, (const void *)e);
+        else if (is != XCB_CLIENT_MESSAGE) continue;
+        else if (m->type == finished) atomic_store(&app->finished, true);
+        else if (m->type != status || state == DROPPED) continue;
+        else if (m->data.data32[1] & 1u) {
+            tell(c, app->over, "XdndDrop", (uint32_t[5]){ own, 0u, XCB_CURRENT_TIME, 0u, 0u });
+            state = DROPPED;
+        } else tell(c, app->over, "XdndPosition", (uint32_t[5]){ own, 0u, 60u << 16 | 60u, XCB_CURRENT_TIME, copy });
+    }
+    xcb_disconnect(c);
+    return NULL;
+}
+
+// The only file that came, as the app hears of it.
+static void check_landed(uint64_t host) {
+    uint8_t wire[1024];
+    const uint64_t len = blood_ui_parcels(host, UI_PARCELS_LANDED, wire, sizeof wire);
+    ParcelHead p = { 0 };
+    Wire w = wire_of(wire, len);
+    assert(len && len <= sizeof wire && wire_struct(&w, &p, sizeof p));
+    char *const source = words_copy(wire_words(&w)), *const name = words_copy(wire_words(&w));
+    assert(p.kind == UI_PARCEL_TEXT && p.state == UI_PARCEL_READY && !strcmp(name, "list.txt") && !strncmp(source, "held:", 5u));
+    char text[64] = "";
+    const int file = picture_held(source);
+    assert(file >= 0 && pread(file, text, sizeof text - 1u, 0) == (ssize_t)strlen(CONTENT) && !strcmp(text, CONTENT));
+    (void)close(file);
+    assert(picture_release(strtoull(source + 5, NULL, 10)));
+    free(source);
+    free(name);
+}
+static void test_file_from(Habit habit, uint64_t host) {
+    OtherApp app = { .habit = habit };
+    {
+        BORROW(w, host);
+        app.over = ((const Native *)w->native)->id;
+    }
+    pthread_t thread;
+    assert(pthread_create(&thread, NULL, other_app, &app) == 0);
+    uint32_t landed = 0u;
+    for (const uint64_t until = blood_ui_probe_clock() + WAIT_NS; !atomic_load(&app.finished) && blood_ui_probe_clock() < until;) {
+        HostEvent all[64];
+        const uint64_t n = blood_ui_poll(host, 20u, all, 64u);
+        for (uint64_t i = 0; i < n; i++) {
+            if (all[i].kind != UI_EV_DROP) continue;
+            if ((all[i].mods & 7u) == UI_DROP_OVER) (void)blood_ui_answer_drop(host, UI_TAKES_COPY);
+            if ((all[i].mods & 7u) != UI_DROP_LAND) continue;
+            check_landed(host);
+            landed++;
+        }
+    }
+    assert(atomic_load(&app.finished) && pthread_join(thread, NULL) == 0 && landed == 1u);
+}
+
+int main(void) {
+    const uint64_t host = blood_ui_open(300u, 200u, (const uint8_t *)"Test", 4u, 0u);
+    assert(host);
+    test_file_from(HAS_THE_BYTES, host);
+    test_file_from(WRITES_THE_FILE, host);
+    (void)blood_ui_close(host);
+    (void)puts("x11: ok");
+    return 0;
+}
