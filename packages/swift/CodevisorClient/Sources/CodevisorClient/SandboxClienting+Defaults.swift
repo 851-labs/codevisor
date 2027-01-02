@@ -61,7 +61,8 @@ public extension SandboxClienting {
     return sandbox
   }
 
-  func destroySandbox(id: String) async throws {}
+  func destroySandbox(id: String, discardingChats: Bool) async throws {}
+  func destroySandbox(id: String) async throws { try await destroySandbox(id: id, discardingChats: false) }
 
   func wakeSandbox(id: String) async throws -> ServerSandbox {
     throw CodevisorServerClientError.invalidResponse

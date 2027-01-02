@@ -25,6 +25,10 @@ extension SyncFakeServerClient {
     return bot
   }
 
+  func deleteBot(id: String) async throws {
+    lock.withLock { _bots.removeAll { $0.id == id } }
+  }
+
   func projectCloneAccess(url: String) async throws -> ServerProjectCloneAccess {
     guard let cloneAccessHandler else { throw CodevisorServerClientError.invalidResponse }
     return cloneAccessHandler(url)

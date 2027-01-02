@@ -151,7 +151,7 @@ extension MachineController {
         $0.deviceId == cloud.deviceId && $0.workspaceId.flatMap(UUID.init(uuidString:)) == workspaceId
       })
     else { return }
-    try await owner.destroySandbox(id: sandbox.id)
+    try await SandboxDeletion(owner: owner, sandboxId: sandbox.id).finish(looking: sandboxDeletionLooks)
   }
 
   private func sandboxOwnerClient(of origin: CloudEphemeralOrigin) -> (any SandboxClienting)? {

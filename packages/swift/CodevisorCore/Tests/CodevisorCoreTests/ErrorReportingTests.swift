@@ -51,6 +51,17 @@ struct ErrorReportingTests {
     #expect(reported?.site.function == "aReportSaysWhereItCameFromAndNothingOfTheText()")
   }
 
+  @Test func aReportThatStaysOutlivesTheOthers() async {
+    let reporter = ErrorReporter()
+    reporter.autoDismissDelay = .zero
+    reporter.report("Stays", staysUntilDismissed: true)
+    reporter.report("Goes")
+
+    while reporter.entries.count > 1 { await Task.yield() }
+
+    #expect(reporter.entries.map(\.title) == ["Stays"])
+  }
+
   @Test func anUnknownErrorDomainIsNotNamed() {
     let error = NSError(domain: "Maren Lindqvist", code: 7)
     #expect(ReportedError(site: DiagnosticSite(), detail: nil, error: error).errorType == "NSError 7")

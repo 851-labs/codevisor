@@ -177,7 +177,6 @@ public final class BotListModel {
     refreshGenerations[bot.serverId, default: 0] += 1
     recordsByServer[bot.serverId]?.removeAll { $0.id == bot.record.id }
     await machines.refreshNavigationState(for: bot.serverId)
-    try await machines.retireSandbox(forDeletedWorkspace: bot.workspaceId, on: bot.serverId)
   }
 
   private func store(_ record: ServerBot, on serverId: String) {
