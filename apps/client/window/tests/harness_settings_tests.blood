@@ -9,7 +9,7 @@ fn open_page(move place: client.settings.places.Place) -> kit.testing.TestWindow
     d
 }
 /// So many turns of the loop.
-priv fn turn(mut d: kit.testing.TestWindow<Page, Msg>, times: u64) needs { News } {
+fn turn(mut d: kit.testing.TestWindow<Page, Msg>, times: u64) needs { News } {
     for _ in 0..times { for m in d.page.state.take_news() { d.send_msg(m) } }
     d.advance_ms(300)
 }

@@ -76,9 +76,9 @@ fn Draft.title(d: Draft) -> str {
         .Ready { all, selected } => selected_title(all[selected])
     }
 }
-fn Draft.menu(d: Draft, mut cmds: ui.Cmds<Msg>) {
-    if d.catalog is .Recheck(_) | .Loading(_, _) { return }
+fn Draft.menu(d: Draft) -> ui.Menu<Msg> {
     let menu = ui.Menu.new<Msg>()
+    if d.catalog is .Recheck(_) | .Loading(_, _) { return menu }
     if d.catalog is .Ready { all, selected } { available(all, selected, mut menu) }
     if !d.sign_ins.is_empty() && d.catalog is .Ready { .. } { menu.line() }
     for h in d.sign_ins {
@@ -87,7 +87,7 @@ fn Draft.menu(d: Draft, mut cmds: ui.Cmds<Msg>) {
     if !d.sign_ins.is_empty() || d.catalog is .Ready { .. } { menu.line() }
     menu.item("Refresh Harnesses", .DraftAction(.Refresh))
     menu.item("Manage Harnesses…", .DraftAction(.Manage))
-    cmds.pull_down(move menu)
+    menu
 }
 priv fn available(all: Vec<client.models.Harness>, selected: u64, mut menu: ui.Menu<Msg>) {
     menu.header("Harness")

@@ -90,9 +90,9 @@ priv fn State.draw_options(s: State, h: client.models.Harness, room: f32, p: kit
             if s.search is .Open { surface: .Popup(popup), .. } {
                 kit.make_combo_button(mut v, popup, says, combo_message)
             } else { kit.make_combo_button(mut v, kit.ComboBox.new(), says, combo_message) }
-            v.on_menu(.OpenPicker)
             label.draw(mut v, icon, model, w, SIDE, style)
         }
+        v.on_menu(.PickerMenu)
     }
     if width > 0.0 {
         kit.place(mut v, "settings", ui.Rect.new(w, 0.0, width, SIDE)) { mut v =>

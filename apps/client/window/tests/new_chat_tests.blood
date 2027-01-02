@@ -233,3 +233,15 @@ test "a machine in a long list is found by its name, and one that is away says s
     rest(mut d)
     assert d.says("Render node 12") && !d.says("Render node 37")
 }
+
+test "a right click on the model shows the accounts of the agent" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        press(mut d, .NewChat)
+        turn(mut d, 8)
+        let all = menu_of(mut d, "Harness and model")?
+        for item in ["Account", "✓ Default", "Work", "Manage Harnesses…"] { assert all.any({ one => one == item }) }
+        // Nothing beside it has this menu.
+        assert !menu_of(mut d, "Attach")?.any({ one => one == "Account" })
+    }
+}

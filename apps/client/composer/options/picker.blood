@@ -227,21 +227,23 @@ pub fn State.recover(mut s: State) {
 }
 fn State.open_picker(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.picker is .Failed(_) { s.picker = .Initial; return }
+    cmds.pull_down(s.picker_menu())
+}
+/// Everything there is to choose, with the accounts of the agent. An empty one doesn't open.
+fn State.picker_menu(mut s: State) -> ui.Menu<Msg> {
     s.recheck_models()
     let menu = ui.Menu.new<Msg>()
     match s.picker {
-        .Draft(d) => {
-            d.menu(mut cmds)
-        }
+        .Draft(d) => return d.menu()
         .Ready(h) | .Refused(h, _) => {
             if s.picker is .Refused(_, reason) { menu.header(reason) }
             menu.header(h.title)
             parameters(h, mut menu)
-            cmds.pull_down(move menu)
         }
         .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Failed(_) | .Pending(_, _)
         | .Saving(_, _, _) => {}
     }
+    menu
 }
 fn selected_title(h: client.models.Harness) -> str {
     let text = h.title.clone()
