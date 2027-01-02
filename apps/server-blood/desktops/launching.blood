@@ -17,9 +17,10 @@ pub fn with_desktop(app: server.app.App, given: server.environment.Environment) 
     if is_codevisors { for name in ["DISPLAY", "XAUTHORITY", DISPLAY_MARK, CONFIG_MARK] { env.remove(name) } }
     let display = own ?? return env
     if has_display(env) { return env }
-    let shows = ":${display.number ?? return env}"
+    let x11 = display.x11() ?? return env
+    let shows = ":${x11.number}"
     env.set("DISPLAY", shows)
-    env.set("XAUTHORITY", display.xauthority ?? return env)
+    env.set("XAUTHORITY", x11.xauthority ?? return env)
     env.set(DISPLAY_MARK, shows)
     env.set(CONFIG_MARK, machine.config())
     env
@@ -36,7 +37,8 @@ pub fn answer_for_errand(app: server.app.App, about: server.values.Value) needs 
 priv fn Machine.running_display(machine: Machine) -> Option<server.vnc.Display> needs { MachineHost } {
     if machine.recorded_keeper() is .None { return .None }
     let display = machine.display() ?? return .None
-    if display.number is .None || display.xauthority is .None || !machine.is_up(display.socket) { return .None }
+    let x11 = display.x11() ?? return .None
+    if x11.xauthority is .None || !machine.is_up(display.socket) { return .None }
     .Some(display)
 }
 

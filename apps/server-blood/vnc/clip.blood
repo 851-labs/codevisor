@@ -26,8 +26,8 @@ priv const SETTLE_NS: u64 = 150000000
 
 fn Clip.new(app: server.app.App, display: Display, outbox: server.http.Outbox) -> Clip needs { server.app.AppHost } {
     let news = std.sync.Channel.unbounded<News>()
-    let is_offered = display.is_scalable() || (std.os.target() == .Windows && display.socket == WINDOWS)
-    let x11 = display.x11() ?? []
+    let is_offered = display.is_scalable() || (std.os.target() == .Windows && display.kind is .WindowsScreen { .. })
+    let x11 = display.environment()
     let watcher: Option<server.processes.Child> = if is_offered { start_watching(app, x11, news.sink(), outbox) } else { .None }
     let life: Life = if !is_offered { .Unsupported } else if watcher is .Some(_) { .Starting } else { .Closed }
     Clip {

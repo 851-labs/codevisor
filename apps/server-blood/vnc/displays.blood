@@ -4,17 +4,20 @@ pub const DESKTOP_ID: str = "vnc:desktop"
 pub const SCREEN_ID: str = "vnc:screen"
 pub const OUTDATED: str = "This machine's desktop was set up for an older version of Codevisor. Set it up again to share it."
 
-pub struct Display {
-    pub socket: str,
-    pub has_audio: bool = false,
-    pub preview: Option<server.computer.WindowPreview> = .None,
-    pub name: str,
-    pub is_screen: bool,
-    pub is_xfce: bool,
-    pub number: Option<u64>,
-    pub xauthority: Option<str>,
-    pub size: Option<Size>,
+/// Something of this machine that can be watched, at `socket`.
+pub struct Display { pub socket: str, pub name: str, pub kind: DisplayKind }
+
+pub enum DisplayKind {
+    /// The desktop that Codevisor set up, as its entry in the file says.
+    Desktop { x11: Option<X11>, is_xfce: bool, size: Option<Size> },
+    /// The screen that the person in front of a Linux machine sees.
+    Screen,
+    WindowsScreen { has_audio: bool, size: Size },
+    /// The one window on Windows that an agent uses now.
+    Window { preview: server.computer.WindowPreview, size: Size },
 }
+
+pub struct X11 { pub number: u64, pub xauthority: Option<str> }
 
 pub struct Size { pub width: u64, pub height: u64 }
 
@@ -26,18 +29,46 @@ priv const HIGHEST_NUMBER: u64 = 65535
 priv const SIZE: str = r"^([0-9]{2,5})x([0-9]{2,5})$"
 
 pub fn Display.id(display: Display) -> str {
-    if display.preview is .Some(_) { return display.socket.clone() }
-    if display.is_screen { SCREEN_ID.clone() } else { DESKTOP_ID.clone() }
+    match display.kind {
+        .Window { .. } => display.socket.clone(),
+        .Screen | .WindowsScreen { .. } => SCREEN_ID.clone(),
+        .Desktop { .. } => DESKTOP_ID.clone(),
+    }
 }
 
-pub fn Display.x11(display: Display) -> Option<Vec<(str, str)>> {
-    let number = display.number ?? return .None
-    let env: Vec<(str, str)> = [("DISPLAY", ":$number")]
-    if display.xauthority is .Some(cookies) { env.push(("XAUTHORITY", cookies.clone())) }
-    .Some(env)
+/// Whether it is what the person in front of the machine sees. Nobody resizes or removes that from elsewhere.
+pub fn Display.is_screen(display: Display) -> bool {
+    match display.kind {
+        .Screen | .WindowsScreen { .. } => true,
+        .Desktop { .. } | .Window { .. } => false,
+    }
 }
 
-pub fn Display.is_scalable(display: Display) -> bool { display.is_xfce && display.number is .Some(_) }
+pub fn Display.has_audio(display: Display) -> bool { display.kind is .WindowsScreen { has_audio: true, .. } }
+
+pub fn Display.size(display: Display) -> Option<Size> {
+    match display.kind {
+        .Desktop { size, .. } => size.clone(),
+        .WindowsScreen { size, .. } | .Window { size, .. } => .Some(size.clone()),
+        .Screen => .None,
+    }
+}
+
+pub fn Display.x11(display: Display) -> Option<X11> {
+    if display.kind is .Desktop { x11, .. } { x11.clone() } else { .None }
+}
+
+pub fn Display.number(display: Display) -> Option<u64> { .Some((display.x11() ?? return .None).number) }
+
+/// What a program needs in its environment to draw there.
+pub fn Display.environment(display: Display) -> Vec<(str, str)> {
+    let x11 = display.x11() ?? return []
+    let env: Vec<(str, str)> = [("DISPLAY", ":${x11.number}")]
+    if x11.xauthority is .Some(cookies) { env.push(("XAUTHORITY", cookies.clone())) }
+    env
+}
+
+pub fn Display.is_scalable(display: Display) -> bool { display.kind is .Desktop { x11: .Some(_), is_xfce: true, .. } }
 
 pub fn config_text(folder: str) -> str needs { std.sys.Fs } { server.files.text_of(config_path(folder)) ?? "" }
 
@@ -63,7 +94,7 @@ pub fn screen_in(text: str) -> Option<Display> {
     if entry.owned("service") is .None { return .None }
     let vnc = section_of(text, SCREEN_ENTRY) ?? return .None
     let socket = absolute(vnc.owned("socket")) ?? return .None
-    .Some(Display { socket, name: name_or(vnc, "Screen"), is_screen: true, is_xfce: false, number: .None, xauthority: .None, size: .None })
+    .Some(Display { socket, name: name_or(vnc, "Screen"), kind: .Screen })
 }
 
 pub fn service_in(text: str, id: str) -> Option<str> {
@@ -75,12 +106,12 @@ priv fn desktop_at(socket: str, vnc: server.values.Value) -> Display {
     Display {
         socket: socket.clone(),
         name: name_or(vnc, "Desktop"),
-        is_screen: false,
-        is_xfce: vnc.is_text("desktop", "xfce"),
-        number: number_in(vnc),
-        xauthority: absolute(vnc.owned("xauthority")),
-        size: size_in(vnc.said("defaultSize")),
+        kind: .Desktop { x11: x11_in(vnc), is_xfce: vnc.is_text("desktop", "xfce"), size: size_in(vnc.said("defaultSize")) },
     }
+}
+
+priv fn x11_in(vnc: server.values.Value) -> Option<X11> {
+    .Some(X11 { number: number_in(vnc) ?? return .None, xauthority: absolute(vnc.owned("xauthority")) })
 }
 
 priv fn section_of(text: str, id: str) -> Option<server.values.Value> {
@@ -114,4 +145,15 @@ priv fn size_in(text: str) -> Option<Size> {
     let width = std.num.parse_i64(found.said(1)) ?? return .None
     let height = std.num.parse_i64(found.said(2)) ?? return .None
     .Some(Size { width: width.to_u64(), height: height.to_u64() })
+}
+
+test "the file says what each display is, and what can be done with it" {
+    let text = r##"{"displays":[{"id":"desktop","service":"systemd","vnc":{"socket":"/run/a","display":7,"xauthority":"/run/x","desktop":"xfce","defaultSize":"1280x800"}},{"id":"screen","service":"systemd","vnc":{"socket":"/run/b","desktop":"xfce","display":3}}]}"##
+    let .Some(offer) = offer_in(text) else { assert false; return }
+    assert [display.id() for display in offer.displays] == [DESKTOP_ID, SCREEN_ID]
+    assert [display.is_screen() for display in offer.displays] == [false, true]
+    assert [display.is_scalable() for display in offer.displays] == [true, false]
+    assert offer.displays[0].environment() == [("DISPLAY", ":7"), ("XAUTHORITY", "/run/x")]
+    assert offer.displays[1].environment() == []
+    assert offer.displays[1].size() is .None
 }

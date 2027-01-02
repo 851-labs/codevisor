@@ -25,7 +25,7 @@ priv fn session_of(display: Display) -> Session needs { server.processes.Process
 
     let entries = std.text.split(server.files.text_of("/proc/$panel/environ")?, "\0")
     let bus = server.environment.Environment.of(entries).filled(BUS) ?? fail server.thrown.Thrown.plain("The desktop session has no D-Bus address")
-    let env = x11_environment(display.x11() ?? [])
+    let env = x11_environment(display.environment())
     env.set(BUS, bus)
     Session { env }
 }

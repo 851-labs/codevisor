@@ -55,7 +55,7 @@ priv fn server_info(app: server.app.App) -> server.values.Value needs { server.a
 priv fn screen_features(app: server.app.App) -> Vec<str> needs { server.app.AppHost } {
     if server.companion.shares_screen(app) { return ["screen-sharing-v1", "computer-use-stream-v1"] }
     let offer = server.vnc.offer_of(app) ?? return []
-    if std.os.target() == .Windows || offer.displays.any({ display => !display.is_screen }) { return ["screen-sharing-v1", "computer-use-stream-v1"] }
+    if std.os.target() == .Windows || offer.displays.any({ display => !display.is_screen() }) { return ["screen-sharing-v1", "computer-use-stream-v1"] }
     ["screen-sharing-v1"]
 }
 
