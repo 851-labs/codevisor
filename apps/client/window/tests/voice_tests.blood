@@ -21,6 +21,7 @@ test "a voice call belongs to the root bot, stays open on another page and ends 
         d.click("Back to Conversation")
         settle_phone(mut d)
         assert d.shows("Call")
+        assert !d.page.state.can_run(.MuteCall) && !d.page.state.can_run(.EndCall)
         d.click("Call")
         settle_phone(mut d)
         assert d.shows("End call") && d.shows("Mute") && !d.shows("Call")
@@ -181,3 +182,31 @@ test "a caption shows its newest two lines over the call and goes with the call"
     }
 }
 
+test "the keyboard mutes a call from any page, and ends it without a key" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        d.page.state.tools.headless.is_on = true
+        press(mut d, .Bots)
+        settle_phone(mut d)
+        d.click("Pixel, Working…")
+        d.page.state.chosen.preferences.choose(.Voice, .On(true))
+        settle_phone(mut d)
+        d.click("Call")
+        settle_phone(mut d)
+        press(mut d, .Code)
+        settle_phone(mut d)
+        assert menu_lines(d.page.state).contains("Call: Mute Call")
+        press(mut d, .MuteCall)
+        settle_phone(mut d)
+        assert d.shows("Unmute") && menu_lines(d.page.state).contains("Call: Unmute Call")
+        d.click("Unmute")
+        settle_phone(mut d)
+        assert d.shows("Mute") && d.page.state.command_now(.MuteCall).title == "Mute Call"
+        d.send_msg(.Run("call.end"))
+        settle_phone(mut d)
+        assert !d.shows("End call")
+        press(mut d, .MuteCall)
+        assert !d.page.state.can_run(.MuteCall) && !d.page.state.can_run(.EndCall)
+        assert !menu_lines(d.page.state).any({ line => line.starts_with("Call: ") })
+    }
+}

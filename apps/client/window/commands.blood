@@ -27,6 +27,7 @@ fn Commands.new() -> Commands {
     NextRegion, PreviousRegion, FocusLeft, FocusRight, FocusUp, FocusDown
     Save, ShowFind, Jump, Undo, Redo, Scope, Files, Switch, Previous, Next, Viewed, Comment
     OpenLocation, DevTools, Reload, LoadAnew, ZoomIn, ZoomOut, ResetZoom
+    MuteCall, EndCall
     ShowWindow, Settings, SearchSettings, Updates, Shortcuts, Quit
 }
 fn Command.for_kit(c: Command) -> kit.commands.Command { c.for_kit_with(ui.key_style()) }
@@ -38,6 +39,7 @@ fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command 
         .PinWorkspace => ("workspace.pin", "Pin Workspace"), .RenameWorkspace => ("workspace.rename", "Rename Workspace…")
         .ToggleDebugOverlay => ("debug-overlay", "Toggle Debug Overlay")
         .SearchSettings => ("settings.search", "Search Settings")
+        .MuteCall => ("call.mute", "Mute Call"), .EndCall => ("call.end", "End Call")
         .NewBot => ("bot.new", "New Bot…"), .ArchiveBot => ("bot.archive", "Archive Bot")
         .Bots => ("bots", "Switch to Bots"), .Code => ("code", "Switch to Code"), .Feed => ("feed", "Show Feed")
         .NewProject => ("project.new", "New Project…")
@@ -118,7 +120,7 @@ priv fn Command.page_action(c: Command) -> Option<client.pages.Action> {
         | .Bots | .Code | .Feed | .NewChat | .CloseWindow | .ShowCommands | .ToggleSidebar | .ToggleInspector
         | .NextWorkspace | .PreviousWorkspace | .NextRegion | .PreviousRegion | .FocusLeft | .FocusRight | .FocusUp
         | .FocusDown | .ShowWindow | .Settings | .Updates | .Shortcuts | .Quit
-        | .PinWorkspace | .RenameWorkspace | .ToggleDebugOverlay | .SearchSettings => .None
+        | .PinWorkspace | .RenameWorkspace | .ToggleDebugOverlay | .SearchSettings | .MuteCall | .EndCall => .None
     }
 }
 /// Whether it works while the main window is closed or behind the settings. It brings that to the front then.
@@ -132,9 +134,14 @@ fn State.first_chord(s: State, c: Command) -> Option<kit.Chord> {
     let all = s.commands.keymap.chords_of(c.id())
     if all.is_empty() { .None } else { .Some(all[0]) }
 }
+/// Whether it is about the call, which goes on whatever the window shows.
+priv fn Command.is_for_call(c: Command) -> bool { c is .MuteCall | .EndCall }
 /// Whether it can be done now.
 fn State.can_run(s: State, c: Command) -> bool {
     if c is .ShowWindow | .Quit { return true }
+    if c is .MuteCall { return s.chosen.voice.call is .Live(_) }
+    // Also while it still connects.
+    if c is .EndCall { return s.chosen.voice.call.attempt().is_some() }
     if c is .Settings | .Updates | .Shortcuts { return s.controls_workspace() }
     if s.front() is .Settings && c is .Close | .CloseWindow { return true }
     // What covers the main window isn't over the settings.
@@ -205,6 +212,7 @@ fn State.title_now(s: State, c: Command) -> Option<str> {
     if c is .PinWorkspace && s.workspace_in_front() is .Some(id) && s.sidebar.is_pinned(id) {
         return .Some("Unpin Workspace")
     }
+    if c is .MuteCall && s.chosen.voice.call is .Live(call) && call.mic is .Muted { return .Some("Unmute Call") }
     .None
 }
 /// The one that the page shows, with its row in the sidebar.
@@ -220,6 +228,7 @@ fn State.run(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
 }
 priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
     if !s.can_run(c) { return }
+    if c.is_for_call() { return s.handle(.Voice(if c is .MuteCall { .ToggleMute } else { .Stop }), mut cmds) }
     if s.front() is .Settings && c is .Close && s.adds_in(.Settings) { return s.handle(.AddProject(.Cancel), mut cmds) }
     if s.front() is .Settings && c is .Close | .CloseWindow { return s.on_settings(.Close, mut cmds) }
     if s.for_settings(c) is .Some(m) { return s.on_settings(move m, mut cmds) }
@@ -356,6 +365,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         .Tab1 | .Tab2 | .Tab3 | .Tab4 | .Tab5 | .Tab6 | .Tab7 | .Tab8 | .Tab9
         | .CloseTab | .Reopen => {}
         .NextTab | .PreviousTab => s.bots.step(c is .PreviousTab, now)
+        .MuteCall | .EndCall => {}
     }
 }
 

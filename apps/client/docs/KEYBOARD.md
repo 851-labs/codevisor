@@ -66,6 +66,8 @@ The live view of an app that an agent uses is a control of its chat. Return show
 | Split Right                                                                                                   | ⌘D              | Ctrl+D, Ctrl+Shift+E in a shell       |
 | Split Down                                                                                                    | ⇧⌘D             | Ctrl+Shift+D                          |
 | Split Left or Split Up                                                                                        | Command palette | Command palette                       |
+| Mute Call and Unmute Call, while one is live                                                                  | ⇧⌘M             | Ctrl+Shift+M                          |
+| End Call, which has no key so that nobody ends one by accident                                                | Command palette | Command palette                       |
 
 A command that shows something also moves there: a new tab, a split, a file from the palette, Find. One that starts something goes to the main control, whatever had the keyboard there before: New Chat goes to the message, also from its own page, and a new bot to the message for it. Toggle Sidebar and Toggle Inspector only show and hide, except that a drawer is a layer and takes the keyboard.
 

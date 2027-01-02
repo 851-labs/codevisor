@@ -2,7 +2,7 @@
 namespace client.window
 
 /// Everything in the menu bar, a line for each: "File: New Chat", and "View/Split: Split Left" in a submenu.
-priv fn menu_lines(s: State) -> Vec<str> {
+fn menu_lines(s: State) -> Vec<str> {
     let out: Vec<str> = []
     let path: Vec<str> = []
     for one in ui.decode_menu(s.menu_bar().encode_bytes().view_of()) ?? [] {
@@ -32,9 +32,9 @@ test "every command is in the menu bar once, and on the page of shortcuts once" 
     d.page.state.choose(.DeveloperMode, .On(true))
     let lines = menu_lines(d.page.state)
     for c in Command.values() {
-        // macOS has its own Undo and Redo where the app has none, and a page on the web brings its own menu. What only
-        // counts in the window of the settings stands there.
-        if c is .Undo | .Redo | .SearchSettings || c.place() == "browser" { continue }
+        // macOS has its own Undo and Redo where the app has none. A page on the web and a call bring their own menu.
+        // What only counts in the window of the settings stands there.
+        if c is .Undo | .Redo | .SearchSettings | .MuteCall | .EndCall || c.place() == "browser" { continue }
         let shown = 0
         for one in taking_turns(c) {
             let title = d.page.state.command_now(one).title

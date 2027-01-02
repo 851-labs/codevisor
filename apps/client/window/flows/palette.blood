@@ -10,6 +10,7 @@ fn palette_commands() -> Vec<(client.palette.Section, Vec<(Command, client.icons
         ])
         (.General, [
             (Command.NewChat, client.icons.Icon.NewChat), (.NewBot, .NewBot), (.NewProject, .NewProject)
+            (.MuteCall, .Mute), (.EndCall, .HangUp)
             (.Settings, .General), (.Updates, .Updates), (.Shortcuts, .Shortcuts)
         ])
         (.View, [
