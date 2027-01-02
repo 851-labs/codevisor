@@ -4,7 +4,8 @@ namespace opener
 pub shareable service Opener {
     /// A web address, a folder or a file. False when nothing opened.
     fn open(what: str) -> bool
-    /// A file where it lies, selected in its folder. False when nothing opened.
+    /// A file where it lies, selected in its folder. False when nothing opened. On Windows nobody hears that a file is
+    /// missing, and some other folder opens.
     fn show(path: str) -> bool
 }
 
@@ -24,16 +25,28 @@ pub layer System: Opener needs { Linux, std.sys.Process } {
     fn show(path: str) -> bool {
         match std.os.target() {
             .Linux => Linux.show(path) == 1
-            .Windows => is_done("explorer.exe", ["/select,$path"])
+            .Windows => starts("explorer.exe", selected(path))
             _ => is_done("/usr/bin/open", ["-R", path.clone()])
         }
     }
 }
+/// As one word, a path with a space would get quotes around both, and with slashes it isn't a path for Explorer. Then
+/// some other folder opens.
+priv fn selected(path: str) -> Vec<str> { ["/select,", std.text.replace(path, "/", "\\")] }
 priv fn is_done(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+    exit_code(program, args) == .Some(0)
+}
+/// For a program whose answer says nothing. Explorer gives 1, whether it found the file or not.
+priv fn starts(program: str, args: Vec<str>) -> bool needs { std.sys.Process } { exit_code(program, args) is .Some(_) }
+priv fn exit_code(program: str, args: Vec<str>) -> Option<u8> needs { std.sys.Process } {
     let c = std.sys.command(program)
     c.args = args.clone()
     match try std.sys.Process.run_status(c) {
-        .Ok(o) => o.status is .Code(0)
-        .Err(_) => false
+        .Ok(o) => if o.status is .Code(n) { .Some(n) } else { .None }
+        .Err(_) => .None
     }
+}
+
+test "a file with a space in its path stays one word for Explorer" {
+    assert selected("C:\\Users\\a b/Downloads/a film.mp4") == ["/select,", "C:\\Users\\a b\\Downloads\\a film.mp4"]
 }
