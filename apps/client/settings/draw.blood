@@ -53,7 +53,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                 }
             }
             // The shadow of a panel lies on the same ground as the page.
-            let ground = if p.floats_sidebar() { Option.None } else { .Some(p.content_background) }
+            let ground: Option<ui.Color> = if p.floats_sidebar() { .None } else { .Some(p.content_background) }
             let page = v.style(ui.Style { clip_children: true, bg: ground })
             v.stack("page", ui.Box { h: .Fill, style: page }) { mut v =>
                 s.draw_page(ui.Size { w: std.num.max(size.w - room, 1.0), h: size.h }, p, mut v)
