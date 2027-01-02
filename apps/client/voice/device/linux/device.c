@@ -31,7 +31,7 @@ typedef void (*ToldDevice)(void *, const Info *, int, void *);
  F(void *, stream_new,(void *,const char *,const Sample *,void *)) F(int, stream_get_state,(void *)) \
  F(int, stream_connect_playback,(void *,const char *,const Buffer *,int,void *,void *)) \
  F(int, stream_connect_record,(void *,const char *,const Buffer *,int)) \
- F(int, stream_disconnect,(void *)) F(void, stream_unref,(void *)) \
+ F(const char *, stream_get_device_name,(void *)) F(int, stream_disconnect,(void *)) F(void, stream_unref,(void *)) \
  F(size_t, stream_readable_size,(void *)) F(int,stream_peek,(void *,const void **,size_t *)) \
  F(int, stream_drop,(void *)) F(size_t,stream_writable_size,(void *)) \
  F(int, stream_write,(void *,const void *,size_t,void (*)(void *),int64_t,int)) \
@@ -44,7 +44,8 @@ enum { KEEP_LATENCY = 0, ADJUST_LATENCY = 0x2000 };
 
 typedef struct {
     void *lib, *loop, *context, *input, *output;
-    enum { OPENING, ASKING, STREAMS, REROUTE, FAILED } state;
+    enum { OPENING, ASKING, STREAMS, LOOKING, MOVING, REROUTE, FAILED } state;
+    struct timespec moving_since;
     uint64_t mode;
     char sink[256], source[256];
     char canceller[256];
@@ -66,26 +67,7 @@ static int pump(Device *d) {
     return 1;
 }
 
-static bool is_other(const char *name, const char *first) { return name && strcmp(name, first); }
-
-static void told_defaults(void *context, const Server *server, void *p) {
-    (void)context;
-    Device *d = p;
-    if (!server || d->state != STREAMS) return;
-    if (is_other(server->sink, d->sink) || is_other(server->source, d->source)) d->state = REROUTE;
-}
-
-static void ask_defaults(Device *d) {
-    void *op = d->context_get_server_info(d->context, told_defaults, d);
-    if (op) d->operation_unref(op);
-}
-
-static void changed(void *context, int event, uint32_t index, void *p) {
-    (void)context;
-    (void)index;
-    Device *d = p;
-    if (d->state == STREAMS && (event & 15) == 7) ask_defaults(d);
-}
+static void changed(void *context, int event, uint32_t index, void *p);
 
 static void streams(Device *d) {
     const Sample mono = {3, 48000, 1};
@@ -118,30 +100,81 @@ static void await(Device *d, void *op) {
     else d->state = FAILED;
 }
 
+static bool is_asking(const Device *d) { return d->state == ASKING || d->state == LOOKING; }
+
+static void ask_defaults(Device *d);
+
 static void told_sink(void *context, const Info *info, int end, void *p) {
     (void)context;
     Device *d = p;
-    if (d->state != ASKING) return;
+    if (!is_asking(d)) return;
     if (info) d->cancels_echo = d->canceller[0] && !strcmp(canceller_of(d, info), d->canceller);
-    else if (end > 0) streams(d);
-    else d->state = FAILED;
+    else if (end <= 0) d->state = d->state == LOOKING ? REROUTE : FAILED;
+    else if (d->state == ASKING) streams(d);
+    else {
+        d->state = d->cancels_echo ? REROUTE : MOVING;
+        ask_defaults(d);
+    }
 }
 
 static void told_source(void *context, const Info *info, int end, void *p) {
     Device *d = p;
-    if (d->state != ASKING) return;
+    if (!is_asking(d)) return;
     if (info) snprintf(d->canceller, sizeof d->canceller, "%s", canceller_of(d, info));
     else if (end > 0) await(d, d->context_get_sink_info_by_name(context, d->sink, told_sink, d));
-    else d->state = FAILED;
+    else d->state = d->state == LOOKING ? REROUTE : FAILED;
+}
+
+static void look_at(Device *d, const Server *server) {
+    snprintf(d->sink, sizeof d->sink, "%s", server->sink);
+    snprintf(d->source, sizeof d->source, "%s", server->source);
+    await(d, d->context_get_source_info_by_name(d->context, d->source, told_source, d));
 }
 
 static void told_first(void *context, const Server *server, void *p) {
+    (void)context;
     Device *d = p;
     if (d->state != ASKING) return;
-    if (!server || !server->sink || !server->source) { d->state = FAILED; return; }
-    snprintf(d->sink, sizeof d->sink, "%s", server->sink);
-    snprintf(d->source, sizeof d->source, "%s", server->source);
-    await(d, d->context_get_source_info_by_name(context, d->source, told_source, d));
+    if (!server || !server->sink || !server->source) d->state = FAILED;
+    else look_at(d, server);
+}
+
+static void told_defaults(void *context, const Server *server, void *p) {
+    (void)context;
+    Device *d = p;
+    if (!server || (d->state != STREAMS && d->state != MOVING)) return;
+    if (!server->sink || !server->source) { d->state = REROUTE; return; }
+    if (!strcmp(server->sink, d->sink) && !strcmp(server->source, d->source)) return;
+    d->state = d->cancels_echo ? REROUTE : LOOKING;
+    if (d->state == REROUTE) return;
+    clock_gettime(CLOCK_MONOTONIC, &d->moving_since);
+    look_at(d, server);
+}
+
+static void ask_defaults(Device *d) {
+    void *op = d->context_get_server_info(d->context, told_defaults, d);
+    if (op) d->operation_unref(op);
+}
+
+static void changed(void *context, int event, uint32_t index, void *p) {
+    (void)context;
+    (void)index;
+    Device *d = p;
+    if ((d->state == STREAMS || d->state == MOVING) && (event & 15) == 7) ask_defaults(d);
+}
+
+static bool is_on(Device *d, void *stream, const char *device) {
+    const char *name = stream ? d->stream_get_device_name(stream) : device;
+    return name && !strcmp(name, device);
+}
+
+static void follow(Device *d) {
+    enum { LONGEST_MOVE_MS = 1000 };
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    const int64_t ms = (now.tv_sec - d->moving_since.tv_sec) * 1000 + (now.tv_nsec - d->moving_since.tv_nsec) / 1000000;
+    if (is_on(d, d->output, d->sink) && is_on(d, d->input, d->source)) d->state = STREAMS;
+    else if (ms > LONGEST_MOVE_MS) d->state = REROUTE;
 }
 
 void cv_voice_close(uint64_t handle) {
@@ -192,9 +225,10 @@ uint64_t cv_voice_status(uint64_t handle) {
             await(d, d->context_get_server_info(d->context,told_first,d));
         }
     }
+    if (d->state==MOVING) follow(d);
     if (d->state==REROUTE) return 4;
     if (d->state==FAILED) return 3;
-    if (d->state!=STREAMS) return 0;
+    if (d->state!=STREAMS && d->state!=LOOKING && d->state!=MOVING) return 0;
     int output = d->stream_get_state(d->output);
     int input = d->input ? d->stream_get_state(d->input) : 2;
     if (output>2 || input>2) return d->context_errno(d->context)==1 ? 2 : 3;

@@ -9,8 +9,8 @@ It needs Node, ffmpeg, Python with `aiortc`, `aiohttp`, `av` and `numpy`, and tw
 3. `node room.mjs --played "CABLE B" --microphone "CABLE B" --echo check --out build/echo-trial/check` sends a click round in a loop and says how long it takes. Go on only when it is below 100 ms. With 171 ms a canceller that works looked as if it did nothing.
 4. For each app, once with each of `alone`, `loud` and `quiet`:
    1. `python peer.py build/echo-trial build/echo-trial/APP/loud loud`
-   2. Start the call in the app.
-   3. `node room.mjs --played "CABLE A" --microphone "CABLE B" --echo loud --out build/echo-trial/APP/loud` runs for 75 seconds.
+   2. `node room.mjs --played "CABLE A" --microphone "CABLE B" --echo loud --out build/echo-trial/APP/loud` runs for 75 seconds.
+   3. Start the call two seconds later, so that the room is there from its first word. A room that appears during the call makes every canceller begin to learn in the middle.
    4. End the call, and then `peer.py`.
 5. `node measure.mjs build/echo-trial build/echo-trial/APP build/echo-trial/OTHER`
 
