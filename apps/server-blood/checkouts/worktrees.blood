@@ -3,10 +3,9 @@ namespace server.checkouts
 pub struct NewWorktree { pub path: str, pub branch: str, pub start: Option<str> }
 
 pub fn add_worktree(git: server.git.Git, wanted: NewWorktree, at: server.git.Place, on_line: (str, str) -> ()) needs { server.git.GitHost } fails { server.thrown.Thrown } {
-    let program = git.executable(at.env)?
     let args: Vec<str> = ["worktree", "add", wanted.path.clone(), "-b", wanted.branch.clone()]
     if wanted.start is .Some(start) { args.push(start.clone()) }
-    let launch = server.processes.Launch { program, args, folder: at.folder.clone(), env: at.env.clone() }
+    let launch = git.launch(args, at)?
     let followed: server.processes.Followed = match try launch.follow(on_line, { => false }) {
         .Ok(followed) => followed.clone(),
         .Err(thrown) => fail server.git.git_error("worktree", thrown.message),
