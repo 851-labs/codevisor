@@ -250,6 +250,13 @@ describe("cloud dev", () => {
     )
   })
 
+  it("keeps wrangler's trace store off unless somebody asks for it", () => {
+    expect(cloudWranglerEnvironment({}).X_LOCAL_OBSERVABILITY).toBe("false")
+    expect(cloudWranglerEnvironment({ X_LOCAL_OBSERVABILITY: "true" }).X_LOCAL_OBSERVABILITY).toBe(
+      "true"
+    )
+  })
+
   it("refuses an explicit cloud port that's taken", async () => {
     const port = await listen(() => {}, "0.0.0.0")
     await expect(

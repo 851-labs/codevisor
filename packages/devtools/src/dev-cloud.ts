@@ -43,7 +43,11 @@ const readinessPollMilliseconds = 250
 export function cloudWranglerEnvironment(
   environment: Environment = process.env
 ): Record<string, string | undefined> {
-  return { ...environment, WRANGLER_BUILD_CONDITIONS: CLOUD_WRANGLER_BUILD_CONDITIONS }
+  return {
+    X_LOCAL_OBSERVABILITY: "false",
+    ...environment,
+    WRANGLER_BUILD_CONDITIONS: CLOUD_WRANGLER_BUILD_CONDITIONS
+  }
 }
 
 export async function readCloudDevVariables(
