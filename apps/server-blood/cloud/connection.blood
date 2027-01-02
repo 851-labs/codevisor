@@ -97,7 +97,7 @@ priv fn Keeping.wait(keeping: Keeping, delay_ms: f64, hub: server.relay.Hub, rec
 }
 
 pub fn log_connection(app: server.app.App, line: str) needs { server.app.AppHost } {
-    log("${server.text.moment_text(server.text.now_ms())} [${app.cloud.machine_name() ?? app.settings.name}] $line")
+    log("${server.text.moment_text(server.text.now_ms())} [${app.cloud.machine_name() ?? app.settings.machine_name}] $line")
 }
 
 priv fn Keeping.note(keeping: Keeping, line: str) needs { server.app.AppHost } { log_connection(keeping.app, line) }
@@ -209,7 +209,7 @@ priv fn Keeping.hello(keeping: Keeping, identity: Identity, hub: server.relay.Hu
     let device = server.values.object()
         .with_text("deviceId", identity.device)
         .with_text("kind", "machine")
-        .with_text("name", app.cloud.machine_name() ?? app.settings.name)
+        .with_text("name", app.cloud.machine_name() ?? app.settings.machine_name)
         .with_text("publicKey", identity.public_key)
         .with_text("os", server.routes.platform_name())
         .with_some_text("icon", app.settings.icon)

@@ -29,6 +29,7 @@ pub fn Given.configuration(given: Given, id: str, plan: Plan, port: u16) -> serv
         .with("auth", auth)
         .with_text("icon", machine_icon())
         .with_text("hostname", given.hostname)
+        .with_text("machineName", given.flags.get("name") ?? given.hostname)
         .with_text("dataDirectory", data)
         .with_text("databasePath", given.places.database)
         .with_text("homeDirectory", given.places.home)
