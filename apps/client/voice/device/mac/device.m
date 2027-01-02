@@ -32,8 +32,10 @@ static size_t transfer(Ring *r, void *buffer, size_t n, bool write, bool whole) 
 typedef struct {
     AudioUnit unit;
     AudioDeviceID inputDevice, outputDevice;
-    NSTimeInterval nextCheck;
-    enum { PREVIEW, PERMISSION, STARTING, RUNNING, FAILED } phase;
+    uint32_t seenChanges;
+    NSTimeInterval lookAt;
+    enum { PREVIEW, PERMISSION, STARTING, RUNNING, CHANGED, FAILED } phase;
+    bool duplex;
     Ring mic, speaker;
     int16_t input[4096];
     _Atomic int error;
@@ -68,7 +70,51 @@ static AudioDeviceID defaultDevice(AudioObjectPropertySelector selector) {
     return device;
 }
 
+/// How often the system chose another microphone or speaker since the app began. Counted once for every handle.
+static _Atomic uint32_t routeChanges;
+/// A headset brings a speaker and a microphone, one after the other.
+static const NSTimeInterval SETTLING = 0.2;
+
+static void watchRoutes(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dispatch_queue_t queue = dispatch_queue_create("dev.codevisor.voice.routes", DISPATCH_QUEUE_SERIAL);
+        AudioObjectPropertySelector selectors[] = {
+            kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice
+        };
+        for (int i = 0; i < 2; i++) {
+            AudioObjectPropertyAddress property = {
+                selectors[i], kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain
+            };
+            AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &property, queue,
+                ^(UInt32 count, const AudioObjectPropertyAddress *changed) { atomic_fetch_add(&routeChanges, 1); });
+        }
+    });
+}
+
+/// 1 while the devices are the ones it began with, 4 when the system has others now and 3 when one is missing.
+static uint64_t route(Device *d) {
+    bool failed = atomic_load(&d->error);
+    uint32_t changes = atomic_load(&routeChanges);
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    if (changes != d->seenChanges) {
+        d->seenChanges = changes;
+        d->lookAt = now + SETTLING;
+    }
+    if (!failed && (d->lookAt == 0 || now < d->lookAt)) return 1;
+    d->lookAt = 0;
+    AudioDeviceID output = defaultDevice(kAudioHardwarePropertyDefaultOutputDevice);
+    AudioDeviceID input = d->duplex ? defaultDevice(kAudioHardwarePropertyDefaultInputDevice) : d->inputDevice;
+    if (output == kAudioObjectUnknown || (d->duplex && input == kAudioObjectUnknown)) d->phase = FAILED;
+    // The output of a preview follows the system by itself.
+    else if (d->duplex && (input != d->inputDevice || output != d->outputDevice)) d->phase = CHANGED;
+    else if (failed) d->phase = FAILED;
+    return d->phase == RUNNING ? 1 : d->phase == CHANGED ? 4 : 3;
+}
+
 static int start(Device *d, bool duplex) {
+    watchRoutes();
+    d->seenChanges = atomic_load(&routeChanges);
     d->outputDevice = defaultDevice(kAudioHardwarePropertyDefaultOutputDevice);
     if (d->outputDevice == kAudioObjectUnknown) return 3;
     if (duplex) {
@@ -107,7 +153,10 @@ void cv_voice_permissions(void) {
 
 uint64_t cv_voice_open(uint64_t duplex) {
     Device *d = calloc(1, sizeof *d);
-    if (d) d->phase = duplex ? PERMISSION : PREVIEW;
+    if (d) {
+        d->phase = duplex ? PERMISSION : PREVIEW;
+        d->duplex = duplex;
+    }
     return (uint64_t)d;
 }
 
@@ -115,18 +164,9 @@ uint64_t cv_voice_status(uint64_t handle) {
     @autoreleasepool {
         Device *d = (Device *)handle;
         if (!d || d->phase == FAILED) return 3;
-        if (d->phase == RUNNING && d->inputDevice != kAudioObjectUnknown) {
-            NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
-            if (now >= d->nextCheck || atomic_load(&d->error)) {
-                d->nextCheck = now + 1;
-                if (d->inputDevice != defaultDevice(kAudioHardwarePropertyDefaultInputDevice) ||
-                    d->outputDevice != defaultDevice(kAudioHardwarePropertyDefaultOutputDevice)) return 4;
-            }
-        }
-        if (atomic_load(&d->error)) return 3;
-        if (d->phase == RUNNING) return 1;
-        bool duplex = d->phase != PREVIEW;
-        if (duplex) {
+        if (d->phase == CHANGED) return 4;
+        if (d->phase == RUNNING) return route(d);
+        if (d->duplex) {
             if (![AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeAudio]) return 3;
             AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
             if (status == AVAuthorizationStatusNotDetermined) {
@@ -140,7 +180,7 @@ uint64_t cv_voice_status(uint64_t handle) {
             if (status != AVAuthorizationStatusAuthorized) return 2;
         }
         d->phase = FAILED;
-        return start(d, duplex);
+        return start(d, d->duplex);
     }
 }
 
