@@ -190,6 +190,28 @@ test "the cover of the start fades over the window that it reveals" {
     assert d.shows("New chat") && !d.shows("Starting Codevisor") && d.scene.wants_frame()
 }
 
+test "the start shows after two seconds that it goes on, and after six that it takes a while" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    // As the app itself begins it, before its window draws for the first time.
+    let _ = d.page.state.launch.on(.Begin)
+    d.redraw()
+    d.send_msg(.Launch(.Opened(.Returning)))
+    d.send_msg(.Launch(.Reach(.Updating)))
+    let id = core.RequestId.new(7)
+    d.send_msg(.Launch(.Sent(id)))
+    let busy = api.HealthResponse { ok: false, version: "1", database: .Migrating }
+    d.send_msg(.Launch(.Health(id, .Ok(move busy))))
+    let before = d.work.painted
+    d.advance_ms(1800)
+    assert d.work.painted - before < 3
+    d.advance_ms(1800)
+    assert d.work.painted - before > 5 && !d.shows("Continue Anyway")
+    d.advance_ms(2600)
+    assert d.shows("Continue Anyway") && d.says("Codevisor is taking a while to start…")
+    d.click("Continue Anyway")
+    assert !d.page.state.launch.covered()
+}
+
 test "damaged data is said once, on the page of the start" {
     let d = open_window(1280.0, client.samples.snapshot())
     d.send_msg(.Launch(.Begin))

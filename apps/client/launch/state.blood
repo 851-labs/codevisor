@@ -18,8 +18,8 @@ pub enum Health {
 @derive(Eq, Show) pub struct Upgrade {
     pub id: str, pub name: str, pub completed: i64, pub total: i64, pub is_done: bool = false
 }
-/// A start that takes a moment shows no progress, so nothing flickers.
-@derive(Copy, Eq) pub enum Patience { Fresh, Waiting }
+/// How long somebody has looked at the start. One that takes a moment shows no progress, so nothing flickers.
+@derive(Copy, Eq) pub enum Patience { Unseen, Fresh, Waiting, Slow }
 pub enum Probe { Due, Waiting(core.RequestId), Resting }
 pub enum Gate {
     Ready
@@ -56,6 +56,8 @@ pub enum OpenResult { Opened, Failed }
 @derive(Copy, Eq) pub enum Help { Idle, Queued(Target), Opening(Target), Failed(Target) }
 pub enum Msg {
     Begin
+    /// The page of the start is on the screen.
+    Shown
     Opened(Profile)
     Problem(Failure)
     /// Time has passed since the start, or since that try: see `Patience` and `Wait`.

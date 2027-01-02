@@ -5,7 +5,7 @@ fn title(gate: client.launch.Gate) -> str {
     match gate {
         .Ready => ""
         .Opening | .Reading | .Server(_, .Starting) | .Health(_, .Starting, _) => "Starting Codevisor"
-        .Server(_, .Slow | .Late) => "Codevisor is taking a while to start…"
+        .Server(_, .Slow | .Late) => TAKES_A_WHILE
         .Health(_, .Upgrade(_), _) => "Updating Codevisor"
         .Health(_, .Git(_), _) => if std.os.target_os() == 1 {
             "Codevisor Needs Apple’s Developer Tools"
@@ -21,7 +21,11 @@ fn title(gate: client.launch.Gate) -> str {
     }
 }
 
+priv const TAKES_A_WHILE: str = "Codevisor is taking a while to start…"
+
 pub fn draw(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    // From here on somebody waits, however the start began.
+    if s.patience is .Unseen && s.covered() { v.tell(.Shown) }
     match s.gate {
         .Ready => {}
         .Opening | .Reading | .Server(_, .Starting | .Slow | .Late) | .Health(_, .Starting, _) => s.draw_start(p, mut v)
@@ -31,20 +35,21 @@ pub fn draw(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
 }
 /// The mark alone, so that an ordinary start shows nothing that is gone again at once.
 priv fn State.draw_start(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
-    let is_slow = s.gate is .Server(_, .Slow | .Late)
+    let is_slow = s.is_slow()
+    let title = if is_slow { TAKES_A_WHILE } else { title(s.gate) }
     let style = v.style(ui.Style { bg: .Some(p.window_background) })
     let box = ui.Box { w: .Fill, h: .Fill, gap: 14.0, align: .Center, justify: .Center, style }
     v.col("start", box) { mut v =>
         v.describe_dialog()
-        v.describe_name(title(s.gate))
+        v.describe_name(title)
         plain_mark(p, mut v)
         // Its place is kept, so the mark stays where it is.
         v.stack("progress", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0) }) { mut v =>
-            if is_slow || s.patience is .Waiting { kit.spinner(mut v, "wait", title(s.gate), 16.0, p) }
+            if is_slow || s.patience is .Waiting | .Slow { kit.spinner(mut v, "wait", title, 16.0, p) }
         }
         if is_slow {
             let words = ui.Style { font: p.font(.Callout), color: .Some(p.secondary) }
-            v.text("slow", title(s.gate), v.style(words))
+            v.text("slow", title, v.style(words))
             kit.button(mut v, "continue", "Continue Anyway", kit.Button { help: WITHOUT_SERVER }, p, .Continue)
         }
     }
