@@ -264,6 +264,17 @@ test "reopening a waiting chat and receiving a later release leave the queue alo
     assert h.shown.gate is .None
 }
 
+test "a wait says what it is for, and doesn't guess when the server gives no reason" {
+    let h = hearing(page(0, [], ""))?
+    let event = "session.updateGate.updated"
+    let _ = h.hear(event, r#"{"state":"waiting","harnessId":"demo","harnessName":"Demo","reason":"updating"}"#)
+    assert h.shown.gate == .Some(.Updating("Demo"))
+    let _ = h.hear(event, r#"{"state":"waiting","harnessId":"demo","harnessName":"Demo","reason":"later"}"#)
+    assert h.shown.gate == .Some(.Preparing("Demo"))
+    let _ = h.hear(event, r#"{"state":"waiting","harnessId":"demo","harnessName":"Demo"}"#)
+    assert h.shown.gate == .Some(.Preparing("Demo"))
+}
+
 test "a provider refusal carries its own explanation live and after reopening" {
     let h = hearing(page(0, [answer("t", "", r#","isGenerating":true"#)], ""))?
     let _ = h.hear("session.updated", r#"{"turnState":"ended","chatItemId":"t","stopReason":"end_turn","stopKind":"refused","stopDetail":"No thanks"}"#)

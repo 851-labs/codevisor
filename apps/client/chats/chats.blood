@@ -99,8 +99,8 @@ pub fn Item.id(i: Item) -> view str { match i { .Prompt(p) => p.id, .Turn(t) => 
     Refused { reason: str }
 }
 
-/// A machine can hold several queued messages for the same operation.
-@derive(Eq, Show) pub enum Gate { Installing(str), Updating(str) }
+/// A machine can hold several queued messages for the same operation. Older servers don't say which one it is.
+@derive(Eq, Show) pub enum Gate { Installing(str), Updating(str), Preparing(str) }
 
 @derive(Eq, Show) pub struct ContextUsage { pub used: i64, pub size: i64 }
 /// What an agent may do. `before_plan` is where it goes back to when it has planned.

@@ -13,6 +13,21 @@ test "the missing agent has to have an install method on this machine" {
     assert installation(h, machine, "other") is .Unavailable
 }
 
+test "a way to install that doesn't work on this machine isn't offered in the chat" {
+    let machine = client.workspaces.MachineId { text: "laptop" }
+    for available in [false, true] {
+        let h = client.harnesses.Harnesses.new()
+        h.follow(client.samples.snapshot().machines)
+        let id = core.RequestId.new(1)
+        h.machines.sent(machine, id)
+        let brew = client.harnesses.Way { id: "brew", name: "Homebrew", command: "brew install demo", available }
+        let demo = client.harnesses.Harness { id: "demo", name: "Demo", program: .Missing { ways: [move brew] } }
+        let _ = h.machines.take(id, .Ok([move demo]))
+        let now = installation(h, machine, "demo")
+        assert if available { now == .Available { name: "Demo", method: "brew" } } else { now == .Unavailable }
+    }
+}
+
 test "install from a missing turn uses the agent and machine of the chat" {
     provide { client.samples.Everything } {
         let known = client.samples.snapshot()

@@ -103,6 +103,7 @@ pub fn State.draw(
         if s.known.gate is .Some(gate) {
             let text = match gate {
                 .Installing(name) => "Installing $name…", .Updating(name) => "Updating $name…"
+                .Preparing(name) => "Getting $name ready…"
             }
             kit.place(mut v, "gate", ui.Rect.new(x, y - 32.0, column, 24.0)) { mut v =>
                 let short = kit.truncate(mut v, text, p.font(.Body), column, .Tail)
