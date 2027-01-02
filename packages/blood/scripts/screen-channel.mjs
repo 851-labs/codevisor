@@ -19,7 +19,8 @@ if (!library || !["arm64", "x64"].includes(arch) || !["debug", "release"].includ
 
 const hash = createHash("sha256")
 for (const file of [fileURLToPath(import.meta.url), join(root, "rust-toolchain.toml"), join(net, "Cargo.toml"), join(channel, "Cargo.lock")]) await include(file)
-for (const crate of [channel, join(net, "crates/codevisor-net"), join(net, "crates/codevisor-media")]) {
+const vendored = (await readdir(join(channel, "vendor"))).toSorted().map((name) => join(channel, "vendor", name))
+for (const crate of [channel, join(net, "crates/codevisor-net"), join(net, "crates/codevisor-media"), ...vendored]) {
   await include(join(crate, "Cargo.toml"))
   const entries = await readdir(join(crate, "src"), { recursive: true, withFileTypes: true })
   const files = entries.filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name))

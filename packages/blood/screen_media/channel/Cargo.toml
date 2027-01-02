@@ -29,6 +29,16 @@ str0m = { version = "0.26.0", default-features = false, features = ["aws-lc-rs"]
 [dev-dependencies]
 iroh-relay = { version = "=1.2.0", default-features = false, features = ["server", "test-utils", "tls-ring"] }
 
+# Its source is in vendor, as published, because one person maintains it. Only src/voice/echo.rs knows of it.
+[patch.crates-io]
+sonora = { path = "vendor/sonora" }
+sonora-aec3 = { path = "vendor/sonora-aec3" }
+sonora-agc2 = { path = "vendor/sonora-agc2" }
+sonora-common-audio = { path = "vendor/sonora-common-audio" }
+sonora-fft = { path = "vendor/sonora-fft" }
+sonora-ns = { path = "vendor/sonora-ns" }
+sonora-simd = { path = "vendor/sonora-simd" }
+
 # Without optimization the echo canceller takes thirty times as long.
 [profile.dev.package.sonora]
 opt-level = 3
