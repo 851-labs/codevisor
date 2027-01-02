@@ -391,6 +391,33 @@ test "a tab moves among the tabs of its row, which goes past others with all tha
     assert drops(d)[1] == .Dropped { id: "b", group: .None, before: .Some("a") }
 }
 
+test "a row among groups goes past each as a whole, and they past it" {
+    let one = Item { role: .Group, can_move: true, drop_policy: .None, is_expanded: .Some(true), ..Item.new("one", "One", .None) }
+    let s = listed([
+        Item.heading("notes", "Notes"), Item { is_among_groups: true, ..row_in("notes", "filed") }, row_in("notes", "c")
+        Item { drop_policy: .Rest, ..Item.heading("all", "All") }
+        Item { is_among_groups: true, ..Item.new("loose", "Loose", .None) }, one.clone(), row_in("one", "a")
+        Item { id: "two", ..one }, row_in("two", "b")
+    ], "")
+    s.can_drag_rows = true
+    let d = desk(move s)
+    // Over the rows of a group there is no place but before or after all of it.
+    carry(mut d, "loose", top_of(d, "a") + 26.0)
+    carry(mut d, "loose", H - 1.0)
+    carry(mut d, "two", top_of(d, "loose") + 3.0)
+    carry(mut d, "filed", top_of(d, "one") + 3.0)
+    assert drops(d) == [
+        .Dropped { id: "loose", group: .None, before: .Some("two") }
+        .Dropped { id: "loose", group: .None, before: .None }
+        .Dropped { id: "two", group: .None, before: .Some("loose") }
+        .Dropped { id: "filed", group: .None, before: .Some("one") }
+    ]
+    // One that belongs to a group elsewhere has no place among them, and a row in a group stays there.
+    carry(mut d, "c", top_of(d, "a"))
+    carry(mut d, "a", top_of(d, "loose"))
+    assert drops(d)[4..] == [.Dropped { id: "c", group: .None, before: .None }]
+}
+
 test "renaming keeps the new title on Return and the old one on Escape" {
     let d = desk(listed([Item.new("a", "Old", .Folder)], "a"))
     rename(mut d, "a", "Old")

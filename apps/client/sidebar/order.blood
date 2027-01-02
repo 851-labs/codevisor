@@ -107,6 +107,7 @@ priv fn order_id(id: str) -> str {
         let parts = std.text.split(id, ":")
         if parts.len() == 3 { return std.text.upper(parts[2]) }
     }
+    if Selection.of_row(id) is .Some(.Workspace(w)) { return "no-project:${std.text.upper(w.text)}" }
     if id.starts_with("repository:") { return "repo|${id[11..]}" }
     id.clone()
 }
@@ -116,18 +117,26 @@ priv fn State.saved_order(s: State, mode: Grouping) -> Vec<str> {
     value.read<Vec<str>>() ?? []
 }
 
-fn State.sort_headings(s: State, mode: Grouping, mut headings: Vec<kit.navigation.Item>) {
-    for h in mut headings { h.can_move = true }
+/// What stands at the top of the list: a machine or a project with its rows, or a workspace without a project.
+enum Block { Group(kit.navigation.Item), Loose(u64) }
+
+/// As they were arranged by hand. A workspace without a project that nobody has placed comes first, and a group last.
+fn State.in_saved_order(
+    s: State, mode: Grouping, known: client.workspaces.Snapshot, move blocks: Vec<Block>
+) -> Vec<Block> {
     let order = s.saved_order(mode)
-    if order.is_empty() { return }
     let ranks = Map.new<str, u64>()
-    for i in 0..order.len() { let _ = ranks.insert(order[i].clone(), i) }
-    let positions = Map.new<str, u64>()
-    for i in 0..headings.len() {
-        let rank = ranks.lookup(order_id(headings[i].id)) ?? (order.len() + i)
-        let _ = positions.insert(headings[i].id.clone(), rank)
+    for i in 0..order.len() { let _ = ranks.insert(order[i].clone(), i + 1) }
+    let all: Vec<(u64, u64, Block)> = []
+    for block in move blocks {
+        let rank = match block {
+            .Group(row) => ranks.lookup(order_id(row.id)) ?? (order.len() + 1)
+            .Loose(i) => ranks.lookup(order_id(Selection.Workspace(known.workspaces[i].id.clone()).row_id())) ?? 0
+        }
+        all.push((rank, all.len(), move block))
     }
-    headings.sort_by({ a, b => (positions.lookup(a.id) ?? 0).cmp(positions.lookup(b.id) ?? 0) })
+    all.sort_by({ a, b => a.0.cmp(b.0).then(a.1.cmp(b.1)) })
+    [move block for (_, _, block) in move all]
 }
 
 /// Keep the slots of headings on machines that have not checked in.
@@ -143,19 +152,23 @@ priv fn arranged(saved: Vec<str>, shown: Vec<str>) -> Vec<str> {
     result
 }
 
-fn State.move_heading(mut s: State, id: str, before: Option<str>) {
+/// Puts a machine, a project or a workspace without one in front of another at the top of the list, or at the end.
+fn State.move_block(mut s: State, id: str, before: Option<str>, known: client.workspaces.Snapshot) {
     let mode = s.grouping()
     let shown: Vec<str> = []
     let moving = order_id(id)
     if before == .Some(id.clone()) { return }
     for h in s.list.items() {
-        if !(h.role is .Group) || !h.can_move || h.id == id { continue }
+        let is_block = h.role is .Group && h.can_move || h.is_among_groups && h.parent.is_none()
+        if !is_block || h.id == id { continue }
         if before == .Some(h.id.clone()) { shown.push(moving.clone()) }
         shown.push(order_id(h.id))
     }
     if before.is_none() { shown.push(move moving) }
     else if !shown.contains(moving) { return }
-    let updated = arranged(s.saved_order(mode), shown)
+    let saved = s.saved_order(mode)
+    for w in known.archived { saved.retain { key => key != order_id(Selection.Workspace(w.id.clone()).row_id()) } }
+    let updated = arranged(saved, shown)
     s.preferences.set(mode.order_key(), .Some(api.Json.of(updated)))
 }
 
@@ -191,6 +204,36 @@ test "machine headings move with their children and project order stays independ
     assert s.list.items()[2].id == "repository:b"
     assert s.saved_order(.Machine) == ["b", "a"]
     assert s.saved_order(.Project) == ["repo|b", "repo|a"]
+}
+
+test "a workspace without a project goes between the projects, and they past it" {
+    let known = client.workspaces.Snapshot {}
+    for (id, project) in [("one", "One"), ("loose", ""), ("two", "Two"), ("other", "")] {
+        known.workspaces.push(client.workspaces.Workspace {
+            id: client.workspaces.WorkspaceId { text: id.clone() }, title: id.clone()
+            machine: client.workspaces.MachineId { text: "m" }, project: project.clone()
+        })
+    }
+    let s = State.new()
+    s.set_grouping(.Project)
+    s.groups.sync = .Ready
+    // Until somebody places them, they come first.
+    assert order_of(mut s, known) == ["loose", "other", "project:m:One", "one", "project:m:Two", "two"]
+    s.drop("workspace:loose", .None, .Some("project:m:Two"), known)
+    assert order_of(mut s, known) == ["other", "project:m:One", "one", "loose", "project:m:Two", "two"]
+    assert s.saved_order(.Project) == ["no-project:OTHER", "ONE", "no-project:LOOSE", "TWO"]
+    s.drop("project:m:Two", .None, .Some("workspace:other"), known)
+    assert order_of(mut s, known) == ["project:m:Two", "two", "other", "project:m:One", "one", "loose"]
+    // What is archived gives up its place.
+    known.archived = [known.workspaces.try_remove(3) ?? return]
+    assert order_of(mut s, known) == ["project:m:Two", "two", "project:m:One", "one", "loose"]
+    s.drop("workspace:loose", .None, .Some("project:m:One"), known)
+    assert s.saved_order(.Project) == ["TWO", "no-project:LOOSE", "ONE"]
+}
+priv fn order_of(mut s: State, known: client.workspaces.Snapshot) -> Vec<str> {
+    s.show(known, .NewChat, 0)
+    [if row.id.starts_with("workspace:") { row.title.clone() } else { row.id.clone() }
+        for row in s.list.items() if row.role is .Group || row.id.starts_with("workspace:")]
 }
 
 test "the order of projects without a repository uses the server UUID" {

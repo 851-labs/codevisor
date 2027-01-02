@@ -202,7 +202,7 @@ pub fn State.on(
                 return .Some(.Tab(tab.clone(), .Move(index)))
             }
             if s.list.item(key) is .Some(h) && h.role is .Group && h.can_move {
-                s.move_heading(key, before)
+                s.move_block(key, before, known)
                 s.show(known, selection, cmds.now())
             } else if Selection.of_row(key) is .Some(.Workspace(id)) && s.list.item(key) is .Some(row) {
                 let parent = row.parent.clone()
