@@ -5,7 +5,9 @@ fn State.follow_rentals(mut s: State, now: u64) {
     for id in s.sidebar.archives_on() { s.chosen.rentals.wake_once(id) }
     for m in mut s.known.machines {
         let .Some(box) = m.sandbox else { continue }
-        m.sandbox = .Some(client.workspaces.SandboxOrigin { power: s.chosen.rentals.power(m.id), ..box.clone() })
+        m.sandbox = .Some(client.workspaces.SandboxOrigin {
+            power: s.chosen.rentals.power(m.id), account: s.chosen.account_of(m.id), ..box.clone()
+        })
     }
     for page in mut s.pages {
         if s.known.workspace(page.id()) is .Some(w) && s.known.machine(w.machine) is .Some(m) {
@@ -16,6 +18,16 @@ fn State.follow_rentals(mut s: State, now: u64) {
         }
         page.show_builds(s.chosen.build_cards(), now)
     }
+}
+priv fn Chosen.account_of(
+    c: Chosen, machine: client.workspaces.MachineId
+) -> Option<client.workspaces.SandboxAccount> {
+    let (id, needs_name) = c.rentals.account(machine)?
+    let name = ""
+    if needs_name {
+        for a in c.providers.accounts() { if a.id == id { name = (a.identity ?? a.label ?? "").clone() } }
+    }
+    .Some(client.workspaces.SandboxAccount { id, name })
 }
 priv fn Chosen.start_of(
     mut c: Chosen, w: client.workspaces.Workspace, chat: client.workspaces.ChatId

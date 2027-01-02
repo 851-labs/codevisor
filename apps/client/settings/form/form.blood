@@ -17,6 +17,9 @@ pub enum Msg<M> {
     Again(str)
     Shortcut(str, kit.ShortcutListMsg)
     CopyValue(str, ui.Id), Copied(kit.CopyMsg)
+    /// A button that opens a panel with something to read, by its row and its place there.
+    Read { row: str, button: u64, me: ui.Id }
+    ReadingPanel(kit.PopoverMsg), ReadingText(kit.markdown.Msg), CopyReading(str)
     Tooltip(kit.TooltipMsg)
     /// The arrow keys go on to this control.
     Focus(ui.Id)
@@ -64,6 +67,7 @@ pub struct State {
     /// A single field that submits on Enter.
     priv secret: Option<(str, kit.SecretState)> = .None
     priv picker: Picker = .Closed
+    priv reading: ReadingPanel = .Closed
     priv shortcuts: kit.ShortcutListState
     priv tooltips: kit.TooltipState
     priv copies: kit.CopyFeedback = kit.CopyFeedback.new()
@@ -106,6 +110,7 @@ pub fn State.follow<M>(mut s: State, page: client.settings.rows.Page<M>) {
     if s.picker is .Open(id, _) {
         if !(page.row(id) is .Some(row) && row.control is .Choice { picker: .Search(_), .. }) { s.picker = .Closed }
     }
+    s.follow_reading(page)
     s.drafts.retain { d =>
         let .Some(r) = page.row(d.row) else { return false }
         d.stage is .Typing || !(r.state is .Ready)
@@ -165,6 +170,10 @@ pub fn State.on<M: std.Clone + std.Storable>(
             return .Some(.Sent(move msg, .Press))
         }
         .Shortcut(id, m) => return s.on_shortcut(id, m, page, mut cmds)
+        .Read { row, button, me } => s.read(row, button, me, page, mut cmds)
+        .ReadingPanel(m) => s.on_reading(m, mut cmds)
+        .ReadingText(m) => s.on_reading_text(move m, mut cmds)
+        .CopyReading(text) => cmds.copy_text(text)
         .Tooltip(m) => s.tooltips.on(move m, mut cmds) { move m => .Tooltip(move m) }
         .Focus(id) => {
             cmds.focus(id)

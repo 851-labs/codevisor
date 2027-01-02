@@ -55,7 +55,22 @@ pub fn DesktopSupport.available(s: DesktopSupport) -> bool { s is .LinuxSetup | 
     pub desktop_start: DesktopStart = .BySight
 }
 /// Who made a machine that goes away again. `owner` is the device that did, or the Cloud.
-@derive(Eq, Show) pub struct SandboxOrigin { pub provider: str, pub owner: str, pub power: Power = .Awake }
+@derive(Eq, Show) pub struct SandboxOrigin {
+    pub provider: str, pub owner: str, pub power: Power = .Awake
+    /// Which of the person's accounts there pays for it, once the provider's list has said so.
+    pub account: Option<SandboxAccount> = .None
+}
+/// It has a name only where the person has several at one provider.
+@derive(Eq, Show) pub struct SandboxAccount { pub id: str, pub name: str = "" }
+/// What people call who runs it.
+pub fn SandboxOrigin.provider_name(o: SandboxOrigin) -> str {
+    match o.provider {
+        "e2b" => "E2B", "modal" => "Modal", "daytona" => "Daytona", "vercel" => "Vercel Sandbox"
+        "instabox" => "InstaBox", "runpod" => "Runpod", "tart" => "Tart", "tart-orchard" => "Tart Orchard"
+        "apple-container" => "Apple Containers"
+        _ => o.provider.clone()
+    }
+}
 /// A rented machine pauses by itself while nobody works on it, and says nothing then. That is no lost connection.
 @derive(Eq, Show) pub enum Power {
     Awake, Waking

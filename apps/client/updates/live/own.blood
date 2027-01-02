@@ -77,7 +77,12 @@ priv fn version_of(release: client.updates.Release, channel: str) -> str {
 fn look_for_own(
     state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, is_new: bool
 ) needs { client.updates.OwnUpdates, worker.Wake } {
+    let brings: Brings = if client.updates.OwnUpdates.brings_server() { .Server } else { .Nothing }
     let wanted = worker.shared_lock(state).with { mut l =>
+        if l.state.updates_itself {
+            l.state.brings = brings
+            for h in mut l.state.hosts { if h.own.is_here() { h.brings = brings } }
+        }
         let host = l.state.this_computer() ?? return Option<str>.None
         if host.own.is_here() && !host.own.is_busy() { .Some(l.state.channel.clone()) } else { .None }
     }

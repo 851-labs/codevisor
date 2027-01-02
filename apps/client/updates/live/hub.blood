@@ -11,6 +11,8 @@ struct Hub {
     all: client.updates.UpdateAll = .Idle
     /// Whether this app can bring itself to a newer version.
     updates_itself: bool = false
+    brings: Brings = .Server
+    app_version: str = ""
     notice: client.updates.Notice = .None
     way_back: Option<client.updates.WayBack> = .None
     /// What the window has heard last.
@@ -23,6 +25,7 @@ enum Order {
     LookAround
     LookAt(client.workspaces.MachineId)
     Server { machine: client.workspaces.MachineId, start: Start }
+    Sandboxes(Vec<client.workspaces.MachineId>)
     Harness { machine: client.workspaces.MachineId, id: str }
     Cancel(client.workspaces.MachineId)
     /// The app on this computer.
@@ -52,13 +55,13 @@ fn Hub.change_own(mut h: Hub, change: (mut Own) -> ()) {
 fn Hub.follow(mut h: Hub, machines: Vec<client.workspaces.Machine>) -> Vec<client.workspaces.MachineId> {
     let (old, back): (Vec<Host>, Vec<client.workspaces.MachineId>) = (std.mem.take(mut h.hosts), [])
     for m in machines {
-        // Sandboxes come with their providers, in a list of their own.
-        if m.kind is .Sandbox { continue }
         let known: Option<Host> = .None
         if old.find_index({ one => one.machine.id == m.id }) is .Some(i) { known = old.try_remove(i) }
         let host = move known ?? Host {
             machine: client.workspaces.Machine { reach: .Connecting, ..m.clone() }
             own: if h.updates_itself && m.id.text == THIS_COMPUTER { .Current } else { .Elsewhere }
+            brings: if h.updates_itself && m.id.text == THIS_COMPUTER { h.brings } else { .Nothing }
+            app_version: h.app_version.clone()
         }
         let was_there = host.is_online()
         host.machine = m.clone()
@@ -73,7 +76,8 @@ fn Hub.overview(h: Hub) -> client.updates.Overview {
     client.updates.Overview {
         check: h.check, all: h.all, notice: h.notice, way_back: h.way_back.clone()
         app: if is_replaced || is_left { .MustEnd } else { .Stays }
-        machines: [host.overview(h.channel) for host in h.hosts if host.knows_something()]
+        machines: [host.overview(h.channel) for host in h.hosts if !host.is_sandbox() && host.knows_something()]
+        sandboxes: h.sandbox_groups()
     }
 }
 priv fn Host.knows_something(h: Host) -> bool {
@@ -107,12 +111,21 @@ fn Hub.begin(mut h: Hub, move job: Job) -> Vec<Order> {
         .Do(.Check) => if h.begin_round(true) { [.LookAround] } else { [] }
         .Resume { machine, version, build } => h.begin_server(machine, .Resume(Goal { version, build }))
         .Do(.Update(client.updates.Target { machine, subject })) => match subject {
-            .Codevisor => h.begin_server(machine, .Ask([]))
+            .Codevisor => if h.index(machine) is .Some(i) && h.hosts[i].own.is_here() { h.begin_own(i) }
+                else { h.begin_server(machine, .Ask([])) }
+            .Server => h.begin_server(machine, .Ask([]))
             .Harness(id) => {
                 h.change(machine) { mut host => host.begin(id, .Some(.Waiting)) }
                 [.Harness { machine, id }]
             }
         }
+        .Do(.UpdateSandboxes(id)) => {
+            if h.overview().is_busy() { return [] }
+            let out: Vec<Order> = []
+            for machine in move h.sandboxes_behind(id) { out.append_move(h.begin_server(move machine, .Ask([]))) }
+            out
+        }
+        .Do(.CheckSandboxes(id)) => [.Sandboxes(h.sandboxes_to_ask(id))]
         .Do(.Cancel(target)) => [.Cancel(target.machine.clone())]
         .Do(.UpdateAll) => h.begin_all()
         .Do(.GoBack) => h.begin_return()
@@ -123,26 +136,24 @@ fn Hub.begin(mut h: Hub, move job: Job) -> Vec<Order> {
 priv fn Hub.begin_server(mut h: Hub, move machine: client.workspaces.MachineId, move start: Start) -> Vec<Order> {
     let i = h.index(machine) ?? return []
     if h.way_back is .Some(w) && w.is_taken() { return [] }
-    if h.hosts[i].own.is_here() {
-        // What its server says of an update is about the one that this app runs.
-        if h.hosts[i].own.is_busy() || start is .Resume(_) { return [] }
-        h.hosts[i].own.begin(LOOKING)
-        return [.Own]
-    }
+    // What the server of the app says of an update is about the one that this app runs.
+    if h.hosts[i].brings is .Server { return [] }
     if h.hosts[i].server is .Updating(_) { return [] }
     h.hosts[i].server = .Updating(work("Updating…"))
     [.Server { machine, start }]
+}
+priv fn Hub.begin_own(mut h: Hub, i: u64) -> Vec<Order> {
+    if h.hosts[i].own.is_busy() || h.way_back is .Some(w) && w.is_taken() { return [] }
+    h.hosts[i].own.begin(LOOKING)
+    [.Own]
 }
 priv fn Hub.begin_all(mut h: Hub) -> Vec<Order> {
     if h.overview().is_busy() { return [] }
     let plans: Vec<Plan> = []
     for host in mut h.hosts {
         if host.plan() is .Some(p) {
-            match p.server {
-                .Updates => host.server = .Updating(work("Updating…"))
-                .ComesWithApp => host.own.begin(WAITING_FOR_OTHERS)
-                .Stays => {}
-            }
+            if p.server is .Updates { host.server = .Updating(work("Updating…")) }
+            if p.app is .Updates { host.own.begin(WAITING_FOR_OTHERS) }
             plans.push(move p)
         }
     }

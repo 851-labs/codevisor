@@ -9,9 +9,8 @@ pub struct Updates { pub overview: view client.updates.Overview, pub clock: view
     /// Asks first, because the new version changes something that the person should know.
     Ask { target: client.updates.Target, title: str, warning: str }
     AskToGoBack { version: str }
-    /// All of what a failed update said.
-    ShowFailure { title: str, machine: str, reason: str }
-    Copy(str)
+    /// What went wrong with sandboxes, and with `asks_again` also those that gave no answer.
+    ShowSandboxes { group: client.updates.SandboxGroupId, troubles: str, asks_again: bool }
 }
 
 priv const GOING_BACK: str = "Codevisor restarts with that version. What you did since the update stays. Chats that are working pause and go on afterwards."
@@ -24,7 +23,10 @@ priv const SUMMARY_ROW_HEIGHT: f32 = 45.0
 fn updates(k: Known) -> client.settings.rows.Page<Msg> {
     let o = k.updates.overview
     let sections: Vec<client.settings.rows.Section<Msg>> = [section("", [summary(k.updates)])]
-    if !(o.check is .First) { for m in o.machines { sections.push(machine_section(m, o)) } }
+    if !(o.check is .First) {
+        for m in o.machines { sections.push(machine_section(m, o)) }
+        if !o.sandboxes.is_empty() { sections.push(section("Sandboxes", [sandbox_row(g, o) for g in o.sandboxes])) }
+    }
     if o.way_back is .Some(w) { sections.push(section("Previous version", [way_back(w, k.updates)])) }
     client.settings.rows.Page { row_height: .Some(UPDATE_ROW_HEIGHT), ..page_of(move sections) }
 }
@@ -37,19 +39,18 @@ priv fn summary(u: Updates) -> client.settings.rows.Row<Msg> {
     }
     let check = client.settings.rows.Button.new("Check Again", Msg.Updates(.Run(.Check)))
     check.is_enabled = !is_checking && !o.is_busy()
+    check.is_busy = is_checking
     let buttons: Vec<client.settings.rows.Button<Msg>> = [move check]
     if !(o.check is .First) && o.count() > 0 {
         buttons.push(client.settings.rows.Button {
-            kind: .Primary, is_enabled: !o.is_busy()
+            kind: .Primary, is_enabled: !o.is_busy() && !is_checking, is_busy: o.all is .Running
             ..client.settings.rows.Button.new("Update All", Msg.Updates(.Run(.UpdateAll)))
         })
     }
-    let status: client.settings.rows.Status = if is_checking {
-        .Progress { words: "Checking for updates", share: .None }
-    } else if o.all is .Running { .Progress { words: "Updating", share: .None } } else { .Quiet }
-    let first = row("updates", o.title(), .Buttons { status, buttons: move buttons }).about(detail)
+    let first = row("updates", o.title(), .Buttons { status: .Quiet, buttons: move buttons }).about(detail)
         .found_by("version upgrade new release latest check")
     first.height = .Some(SUMMARY_ROW_HEIGHT)
+    first.button_gap = 16.0
     move first
 }
 priv fn machine_section(
@@ -64,11 +65,13 @@ priv fn component_row(
     c: client.updates.Component, m: client.updates.OnMachine, o: client.updates.Overview
 ) -> client.settings.rows.Row<Msg> {
     let target = client.updates.Target { machine: m.id.clone(), subject: c.subject.clone() }
-    let id = match c.subject { .Codevisor => "codevisor ${m.id.text}", .Harness(id) => "$id ${m.id.text}" }
+    let id = match c.subject {
+        .Codevisor => "codevisor ${m.id.text}", .Server => "server ${m.id.text}", .Harness(id) => "$id ${m.id.text}"
+    }
     let status: client.settings.rows.Status = .Quiet
     let buttons: Vec<client.settings.rows.Button<Msg>> = []
     match c.state {
-        .Current | .Unchecked { .. } => {}
+        .Unasked | .Current | .Unchecked { .. } => {}
         .Available { version } => {
             let update = client.settings.rows.Button.new("Update", Msg.Updates(if c.warning.is_empty() {
                 .Run(.Update(target))
@@ -81,20 +84,53 @@ priv fn component_row(
             if work.can_cancel { buttons.push(.new("Cancel", Msg.Updates(.Run(.Cancel(target))))) }
         }
         .Failed { reason } => {
-            buttons.push(.new("Details…", Msg.Updates(.ShowFailure {
-                title: "${c.name} couldn’t update", machine: m.name.clone(), reason: reason.clone()
-            })))
+            buttons.push(client.settings.rows.Button {
+                opens: .Some(client.settings.rows.Reading {
+                    title: "${c.name} couldn’t update", about: m.name.clone(), text: reason.clone()
+                })
+                ..client.settings.rows.Button.new("Details…", Msg.Updates(.Run(.Check)))
+            })
             let again = client.settings.rows.Button.new("Try Again", Msg.Updates(.Run(.Update(target))))
             again.is_enabled = !(o.all is .Running)
             buttons.push(move again)
         }
     }
     let plain = row(id, c.name, .Buttons { status, buttons: move buttons }).found_by("update version ${m.name}")
+    plain.button_gap = kit.SPACE_S
     let out = match c.subject {
-        .Codevisor => plain.with_quiet_icon(client.icons.app_symbol())
+        .Codevisor | .Server => plain.with_quiet_icon(client.icons.app_symbol())
         .Harness(id) => plain.with_quiet_logo(client.icons.for_harness(id))
     }
     if c.state is .Failed { .. } { out.about_problem(c.detail()) } else { out.about(c.detail()) }
+}
+/// All sandboxes of one provider. Which of them is meant, its second line says.
+priv fn sandbox_row(
+    g: client.updates.SandboxGroup, o: client.updates.Overview
+) -> client.settings.rows.Row<Msg> {
+    let (status, buttons): (client.settings.rows.Status, Vec<client.settings.rows.Button<Msg>>) = (.Quiet, [])
+    let standing = g.standing()
+    match standing {
+        .Updating | .Checking => status = .Progress { words: g.detail(), share: .None }
+        .Current => status = .Current("Up to date")
+        .Failed | .Unchecked | .Behind => {
+            if !(standing is .Behind) {
+                let asks_again = !g.unchecked().is_empty()
+                let show = UpdateAction.ShowSandboxes { group: g.id.clone(), troubles: g.troubles(), asks_again }
+                let details = client.settings.rows.Button.new("Details…", Msg.Updates(show))
+                buttons.push(client.settings.rows.Button { kind: .Link, ..details })
+            }
+            if !g.behind().is_empty() {
+                let title = if g.failed().is_empty() { "Update" } else { "Try Again" }
+                let update = client.settings.rows.Button.new(title, Msg.Updates(.Run(.UpdateSandboxes(g.id.clone()))))
+                update.is_enabled = !o.is_busy() && !(o.check is .Again { .. })
+                buttons.push(move update)
+            }
+        }
+    }
+    let plain = row("sandboxes ${g.id.provider} ${g.id.account}", g.name, .Buttons { status, buttons: move buttons })
+        .found_by("sandbox update version").with_quiet_icon(client.icons.for_sandbox(g.id.provider))
+    plain.button_gap = kit.SPACE_M
+    if standing is .Failed { plain.about_problem(g.detail()) } else { plain.about(g.detail()) }
 }
 priv fn way_back(w: client.updates.WayBack, u: Updates) -> client.settings.rows.Row<Msg> {
     let button = client.settings.rows.Button.new("Go Back…", Msg.Updates(.AskToGoBack { version: w.version.clone() }))
@@ -129,13 +165,13 @@ fn on_update(move action: UpdateAction, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
             alert.cancel("Cancel")
             cmds.alert(move alert)
         }
-        .ShowFailure { title, machine, reason } => {
-            let alert = ui.Alert.new<Msg>(title, "$machine\n\n$reason")
-            alert.button("Copy", .Normal, .Updates(.Copy(reason)))
-            alert.cancel("Done")
+        .ShowSandboxes { group, troubles, asks_again } => {
+            let title = if asks_again { "Couldn’t check all versions" } else { "Sandbox updates failed" }
+            let alert = ui.Alert.new<Msg>(title, troubles)
+            if asks_again { alert.button("Check Again", .Normal, .Updates(.Run(.CheckSandboxes(group)))) }
+            alert.cancel(if asks_again { "Cancel" } else { "Done" })
             cmds.alert(move alert)
         }
-        .Copy(text) => cmds.copy_text(text)
     }
     []
 }

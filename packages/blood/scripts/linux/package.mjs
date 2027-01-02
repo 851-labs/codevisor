@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
@@ -48,6 +48,7 @@ const nfpm = await packager()
 for (const kind of ["deb", "rpm", "archlinux"]) {
   execFileSync(nfpm, ["package", "--config", config, "--packager", kind, "--target", output], { cwd: root, stdio: "inherit" })
 }
+archiveForUpdates()
 rmSync(staged, { recursive: true })
 for (const script of Object.values(scripts)) rmSync(script)
 cpSync(join(dirname(process.env.BLOOD_CC), "fonts"), join(output, "fonts"), { recursive: true })
@@ -91,6 +92,13 @@ function stageServer() {
   execFileSync("cp", ["-a", runtime, app])
   if (values.server === undefined) rmSync(runtime, { recursive: true })
   return built
+}
+
+function archiveForUpdates() {
+  symlinkSync(`/${SANDBOX}`, join(app, "bin/browser/chrome-sandbox"))
+  const archive = join(output, `Codevisor-Linux-${process.arch}.tar.gz`)
+  const nobody = ["--owner=0", "--group=0", "--numeric-owner"]
+  execFileSync("tar", ["-czf", archive, ...nobody, "-C", dirname(app), "app"], { stdio: "inherit" })
 }
 
 function writeScripts() {

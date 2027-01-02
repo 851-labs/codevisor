@@ -178,7 +178,7 @@ fn update_all(
         for i in 0..plans.len() { all.push(fork { update_machine(state, own_jobs, plans[i]) }) }
         for one in move all { std.tasks.Task.join_ok(move one) }
     }
-    if plans.any({ p => p.server is .ComesWithApp }) { end_with_app(state, plans) }
+    if plans.any({ p => p.app is .Updates }) { end_with_app(state, plans) }
     worker.shared_lock(state).with { mut l =>
         l.state.all = .Idle
         publish(mut l)
@@ -203,16 +203,15 @@ priv fn update_machine(
 ) needs {
     client.updates.OwnUpdates, api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock
 } {
-    match p.server {
-        .Updates => update_server(state, own_jobs, p.machine, .Ask(p.harnesses.clone()))
-        .Stays => if !p.harnesses.is_empty() { update_harnesses(state, own_jobs, p.machine, p.harnesses, false) }
-        .ComesWithApp => if !p.harnesses.is_empty() {
-            // The app is fetched before any chat pauses, because that can take long or fail.
-            let is_fetched = fetch_own(state) is .Newer(_)
-            show_own(state, work(WAITING_FOR_OTHERS))
-            update_harnesses(state, own_jobs, p.machine, p.harnesses, is_fetched)
-        }
+    if p.server is .Updates { update_server(state, own_jobs, p.machine, .Ask(p.harnesses.clone())); return }
+    if p.harnesses.is_empty() { return }
+    let pauses_for_app = p.app is .Updates && client.updates.OwnUpdates.brings_server()
+    if pauses_for_app {
+        // The app is fetched before any chat pauses, because that can take long or fail.
+        pauses_for_app = fetch_own(state) is .Newer(_)
+        show_own(state, work(WAITING_FOR_OTHERS))
     }
+    update_harnesses(state, own_jobs, p.machine, p.harnesses, pauses_for_app)
 }
 /// In one run, so that a chat pauses only once. With `holds_chats` they stay paused for the update of the app, too.
 priv fn update_harnesses(

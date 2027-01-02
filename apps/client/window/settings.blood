@@ -212,13 +212,7 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
             s.chosen.projects.learn(move update)
             if listed { s.project_headings(cmds.now()) }
         }
-        .Sandbox(update) => match move s.chosen.providers.on(update) {
-            .Some(.ProfilesChanged) => s.draft.reload_sandboxes()
-            .Some(.LookSoon) => cmds.after(std.time.millis(2_000), .Learned(.Sandbox(.LookAgain)))
-            // The question belongs to the window of the settings, which takes it in its own turn.
-            .Some(.Confirm(loss)) => s.tell_settings(.Form(.Send(.Sandbox(.AskRemove(loss)), .Press)))
-            .None => {}
-        }
+        .Sandbox(update) => s.on_providers(move update, mut cmds)
         .SandboxArchive(answer) => { let _ = s.chosen.archive.receive(answer) }
         .Skill(update) => s.chosen.skills.learn(move update)
         .ClearTest(id) => s.chosen.device.clear_test(id)

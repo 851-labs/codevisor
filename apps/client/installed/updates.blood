@@ -24,6 +24,9 @@ pub layer SelfUpdate(app: App): client.updates.OwnUpdates needs {
 } {
     let setup: Option<Setup> = setup_of(app)
     fn is_possible() -> bool { setup is .Some(_) }
+    fn version() -> str {
+        Computer.info(if std.os.target() == .MacOs { "CFBundleShortVersionString" } else { "version" })
+    }
     fn brings_server() -> bool { !Computer.has_own_server(app.data()) }
     fn follow(channel: str) {
         if setup is .None { return }

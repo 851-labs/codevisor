@@ -48,11 +48,32 @@ fn look_at(
     }
 }
 
+/// The person wants to know it now, so they ask where their updates come from.
+fn look_at_sandboxes(
+    state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, own_jobs: std.sync.Sink<Job>
+    machines: Vec<client.workspaces.MachineId>
+) needs { api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks } {
+    scope {
+        let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        for i in 0..machines.len() { all.push(fork { ask(state, own_jobs, machines[i], true) }) }
+        for one in move all { std.tasks.Task.join_ok(move one) }
+    }
+}
+
 priv fn ask(
     state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, own_jobs: std.sync.Sink<Job>
     machine: client.workspaces.MachineId, is_new: bool
 ) needs { api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks } {
-    let .Ok(at) = client.calls.Addresses.address(machine) else { return }
+    let (is_sandbox, is_unknown) = worker.shared_lock(state).with { mut l =>
+        let i = l.state.index(machine) ?? return (false, false)
+        (l.state.hosts[i].is_sandbox(), l.state.hosts[i].version is .Unasked)
+    }
+    let .Ok(at) = client.calls.Addresses.address(machine) else {
+        if is_sandbox { missed(state, machine) }
+        return
+    }
+    // It comes with the harnesses of its image. A new one never looked where its updates come from.
+    if is_sandbox { ask_about_server(state, own_jobs, machine, at, is_new || is_unknown); return }
     scope {
         let server = fork { ask_about_server(state, own_jobs, machine, at, is_new) }
         ask_about_harnesses(state, machine, at, is_new)
@@ -71,7 +92,7 @@ priv fn ask_about_server(
         if l.state.channel != channel { return }
         l.state.change(machine) { mut h =>
             if h.server is .Updating(_) { return }
-            if h.own.is_here() {
+            if h.brings is .Server {
                 if answer is .Ok(info) { h.version = .Read(info.clone()) }
                 return
             }
@@ -85,13 +106,24 @@ priv fn ask_about_server(
                 .Err(.Refused { .. } | .Unreadable { .. }) => if is_new || h.version.info() is .None {
                     h.version = .Unread(h.version.info())
                 }
-                .Err(.Unreachable { .. } | .Interrupted { .. }) => {}
+                // A sandbox is only listed while it runs, so its row has to say something.
+                .Err(.Unreachable { .. } | .Interrupted { .. }) => if h.is_sandbox() && h.version is .Unasked {
+                    h.version = .Unread(.None)
+                }
             }
         }
         publish(mut l)
     }
     if move under_way is .Some(goal) {
         let _ = own_jobs.send(.Resume { machine: machine.clone(), version: goal.version, build: goal.build })
+    }
+}
+priv fn missed(
+    state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, machine: client.workspaces.MachineId
+) needs { worker.Wake } {
+    worker.shared_lock(state).with { mut l =>
+        l.state.change(machine) { mut h => if h.version is .Unasked { h.version = .Unread(.None) } }
+        publish(mut l)
     }
 }
 /// A failure from while nobody here followed it. One of an older version says nothing about this one.

@@ -27,8 +27,12 @@ pub struct Button {
     /// At most this wide, if it isn't 0. A title that is too long gets an ellipsis, here and with `w`.
     pub max_w: f32 = 0.0
     pub state: ControlState = ControlState {}
+    /// What it began goes on: a spinner stands where the title was, and the button keeps its width.
+    pub is_busy: bool = false
 }
 
+/// The small spinner of AppKit.
+priv const BUSY_SIDE: f32 = 16.0
 /// How much red is behind the title of `Removal`, measured in a sheet of macOS 27.
 priv const REMOVAL_FILL: f32 = 0.2
 priv const REMOVAL_FILL_PRESSED: f32 = 0.3
@@ -121,11 +125,18 @@ pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, b: Button, p: Pale
         let short: view str = if fits { label } else { truncate(mut v, label, font, room, .Middle) }
         let text = v.measure_text(short, font)
         // AppKit puts a centered title on the nearest pixel.
-        paint_line(mut v, short, std.f32.round(w - text + lead) / 2.0, text + 4.0, font, color)
-        let name: view str = if !b.accessibility_label.is_empty() { b.accessibility_label } else { label }
+        if !b.is_busy { paint_line(mut v, short, std.f32.round(w - text + lead) / 2.0, text + 4.0, font, color) }
+        let called: view str = if !b.accessibility_label.is_empty() { b.accessibility_label } else { label }
+        let working = if b.is_busy { "$called, in progress" } else { "" }
+        let name: view str = if b.is_busy { working } else { called }
         hit_area(mut v, name, b.state, move msg)
         if !b.help.is_empty() && b.state.is_enabled { v.describe_help(name, b.help) }
-        if !b.symbol.is_none() {
+        if b.is_busy {
+            place_at(mut v, "busy", (w - BUSY_SIDE) / 2.0, (h - BUSY_SIDE) / 2.0) { mut v =>
+                spinner(mut v, "spinner", "", BUSY_SIDE, p)
+                v.decorative()
+            }
+        } else if !b.symbol.is_none() {
             let half = (beside - b.symbol_gap) / 2.0
             draw_symbol(
                 mut v, "symbol", b.symbol,

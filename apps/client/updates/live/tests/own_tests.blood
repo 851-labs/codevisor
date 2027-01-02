@@ -12,6 +12,7 @@ struct Script {
 }
 layer Scripted(script: std.sync.Shared<std.sync.Mutex<Script>>): client.updates.OwnUpdates {
     fn is_possible() -> bool { script.with_mutex { s => s.is_possible } }
+    fn version() -> str { "1.0" }
     fn brings_server() -> bool { script.with_mutex { s => s.brings_server } }
     fn follow(channel: str) { script.with_mutex { mut s => s.calls.push("follow $channel") } }
     fn look(channel: str) -> client.updates.Found {
@@ -54,6 +55,7 @@ priv fn this_mac() -> client.workspaces.Machine {
     }
 }
 priv const OF_THIS_SERVER: str = r#"{"currentVersion":"1.0","latestVersion":"9.9","updateAvailable":true,"channel":"stable","migrationState":"idle","lastApply":{"state":"installing","at":"x"}}"#
+priv const CURRENT_SERVER: str = r#"{"currentVersion":"9.9","latestVersion":"9.9","updateAvailable":false,"channel":"stable","migrationState":"idle"}"#
 priv fn drain_json(state: str, remaining: u64) -> str {
     "{\"state\":\"$state\",\"remaining\":$remaining,\"startedAt\":\"\",\"pausedSessionIds\":[]}"
 }
@@ -170,13 +172,14 @@ test "a failure stays until the person looks again or something newer is out" {
         LiveUpdates(client_end), Scripted(script)
     } {
         answer_as_this_mac()
+        api.testing.Server.answer(.Get, "/v1/update", CURRENT_SERVER)
         scope {
             let work = fork { run_worker(worker_end) }
             client.updates.Updates.follow([this_mac()], "stable")
-            let offered = "1 update available | This Mac: Codevisor 1.0 → 1.1"
+            let offered = "1 update available | This Mac: Codevisor 1.0 → 1.1 | This Mac: Codevisor server 9.9"
             assert wait_for(offered) == offered
             update_this_app()
-            let leaving = "1 update available | This Mac: Codevisor Restarting… | ends"
+            let leaving = "1 update available | This Mac: Codevisor Restarting… | This Mac: Codevisor server 9.9 | ends"
             assert wait_for(leaving) == leaving
             std.tasks.Task.cancel(move work)
             assert !api.testing.Server.asked().any({ one => one.contains("drain") })

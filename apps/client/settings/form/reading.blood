@@ -1,0 +1,89 @@
+/// The panel of a button that only has something to read.
+namespace client.settings.form
+
+enum ReadingPanel { Closed, Open { row: str, button: u64, panel: kit.PopoverState, text: kit.markdown.State } }
+
+/// As wide and as tall as the details of a failed update in the Swift app.
+priv const READING_WIDTH: f32 = 400.0
+priv const LONGEST_READING: f32 = 220.0
+
+fn draw_reading_button<M: std.Clone + std.Storable>(
+    key: str, row: str, k: u64, b: client.settings.rows.Button<M>, p: kit.Palette, mut v: ui.View<Msg<M>>
+) {
+    let look = kit.Button { state: kit.ControlState { is_enabled: b.is_enabled } }
+    kit.button(mut v, key, b.title, look, p, .Read { row: row.clone(), button: k, me: kit.anchor(v, key) })
+}
+priv fn reading_of<M>(
+    page: client.settings.rows.Page<M>, row: str, k: u64
+) -> Option<view client.settings.rows.Reading> {
+    let .Some(r) = page.row(row) else { return .None }
+    let .Buttons { buttons, .. } = r.control else { return .None }
+    if k >= buttons.len() { return .None }
+    let .Some(reading) = buttons[k].opens else { return .None }
+    .Some(reading)
+}
+fn State.read<M: std.Clone + std.Storable>(
+    mut s: State, row: str, button: u64, me: ui.Id, page: client.settings.rows.Page<M>, mut cmds: ui.Cmds<Msg<M>>
+) {
+    if s.reading is .Open { row: old, button: k, .. } && old == row && k == button {
+        s.on_reading(.Dismiss { restore: true }, mut cmds)
+        return
+    }
+    let .Some(reading) = reading_of(page, row, button) else { return }
+    let text = kit.markdown.State.code(reading.text, "")
+    s.reading = .Open { row: row.clone(), button, panel: .Opening { anchor: me }, text: move text }
+}
+fn State.on_reading<M: std.Clone + std.Storable>(mut s: State, m: kit.PopoverMsg, mut cmds: ui.Cmds<Msg<M>>) {
+    let .Open { row, button, panel, text } = move std.mem.replace(mut s.reading, .Closed) else { return }
+    cmds.scope({ (move m: kit.PopoverMsg) -> Msg<M> => .ReadingPanel(m) }) { mut c => panel.on(m, mut c) }
+    if panel.is_open() { s.reading = .Open { row, button, panel, text: move text } }
+}
+fn State.on_reading_text<M: std.Clone + std.Storable>(
+    mut s: State, move m: kit.markdown.Msg, mut cmds: ui.Cmds<Msg<M>>
+) {
+    let .Open { row, button, panel, text } = move std.mem.replace(mut s.reading, .Closed) else { return }
+    let _ = cmds.scope({ (move m: kit.markdown.Msg) -> Msg<M> => .ReadingText(move m) }) { mut c =>
+        text.on(move m, mut c)
+    }
+    s.reading = .Open { row, button, panel, text: move text }
+}
+/// A row that changed has nothing to read any more.
+fn State.follow_reading<M>(mut s: State, page: client.settings.rows.Page<M>) {
+    if s.reading is .Open { row, button, .. } && reading_of(page, row, button) is .None { s.reading = .Closed }
+}
+
+fn State.draw_reading<M: std.Clone + std.Storable>(
+    s: State, page: client.settings.rows.Page<M>, p: kit.Palette, mut v: ui.View<Msg<M>>
+) {
+    let none = kit.PopoverState.Closed
+    let panel = if s.reading is .Open { panel, .. } { panel } else { none }
+    let style = kit.PopoverStyle {
+        placement: kit.Placement { side: .Below, alignment: .Center, gap: kit.POINTER_GAP }
+        radius: 12.0, has_pointer: true
+    }
+    let size = ui.Size { w: READING_WIDTH, h: 0.0 }
+    kit.popover(mut v, "reading", panel, size, style, p, { m => .ReadingPanel(m) }) { mut v, w, _h =>
+        let .Open { row, button, text, .. } = s.reading else { return }
+        let .Some(reading) = reading_of(page, row, button) else { return }
+        let inner = w - kit.SPACE_L * 2.0
+        v.col("padded", ui.Box { h: .Hug, pad: ui.Insets.all(kit.SPACE_L), gap: kit.SPACE_M }) { mut v =>
+            v.col("head", ui.Box { h: .Hug, gap: 2.0 }) { mut v =>
+                v.text_box("title", reading.title, .Fill, .Hug, v.style(ui.Style {
+                    font: p.font(.Headline), color: .Some(p.label)
+                }))
+                v.text_box("about", reading.about, .Fill, .Hug, v.style(ui.Style {
+                    font: p.font(.Callout), color: .Some(p.secondary)
+                }))
+            }
+            kit.scroll.area(mut v, "text", p, ui.Box { h: .Hug, max_h: LONGEST_READING }, kit.scroll.ScrollAreaStyle {
+            }) { mut v =>
+                v.scope("words", { (move m: kit.markdown.Msg) -> Msg<M> => .ReadingText(move m) }) { mut v =>
+                    let _ = text.draw(p, mut v, reading.title, inner)
+                }
+            }
+            v.row("foot", ui.Box { h: .Hug, justify: .End }) { mut v =>
+                kit.button(mut v, "copy", "Copy", kit.Button {}, p, .CopyReading(reading.text.clone()))
+            }
+        }
+    }
+}

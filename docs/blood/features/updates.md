@@ -27,13 +27,15 @@ The page is there for the servers and harnesses of every machine: look, update o
 
 On the Mac the app updates itself too: it downloads, pauses the chats, ends, and is back with everything in its place. Update All takes it last, and not at all after a server that failed. Nothing is left to do after the restart, because everything else is done by then. Another device can ask for it and sees how far it is. A version that came back after a failed update says so once. `apps/client/installed` knows where the app is and calls the updater, which [the handoff plan](../UPDATE-PATH.md#the-blood-updater) describes. A second copy of Codevisor can't be in the way: the lock allows only one for each data folder.
 
+Running sandboxes stand together by provider, and by account where there are several. A group says the most urgent thing about its servers, updates those that are behind and asks those that said nothing. One that rests isn't asked, because that would wake it. A server that a person installed beside the app has a row of its own, “Codevisor server”, and is updated by itself. Update All does both, the app last.
+
 After an update the page offers the version before, with the last day for it, and asks before it goes back. The chats pause first and go on afterwards, as with an update. The server of this computer gives that version up after seven days, or as soon as less than 20 GB of the disk is free, and then the page no longer offers it.
 
-- [ ] (S) See sandboxes in a group of their own for each provider, and update those. waits for client-foundation
+- [x] (S) See sandboxes in a group of their own for each provider, and update those.
 - [ ] (S) Publish the app for Linux and Windows in the feed. Both update themselves as the Mac app does, once a release brings them and the key of the feed (`updateKey` in `BUILD.json`).
-- [ ] (S) On a computer whose server I installed myself, see and update that server too. So far the row of this computer is only about the app.
+- [x] (S) On a computer whose server I installed myself, see and update that server too.
 - [ ] (S) Update the app where only an administrator may replace it. Today’s app asks for the password. So far the page says to move Codevisor to your own Applications folder.
-- [ ] (S) See the page as in the Swift app to the last point: the second line of a row is one point smaller, and the spinner stands beside its button instead of in it. Both come from the shared rows. waits for client-settings
+- [x] (S) See the page as in the Swift app to the last point, with the spinner in its button and a panel with all that a failed update said.
 
 ## Swift references
 
