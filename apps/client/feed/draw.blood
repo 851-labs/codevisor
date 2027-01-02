@@ -116,10 +116,10 @@ priv fn State.draw_post(
     let .Some(one) = s.view_of(l, i, v.now_ns) else { return }
     let laid = post.lay_out(mut v, one, s.text_tools, p_width(l), p)
     let selected: Option<post.Selected> = .None
-    if s.chosen is .Some(c) && c.key == key && c.selection.bytes(0) is .Some((from, to)) {
+    if s.touch.chosen() is .Some(c) && c.key == key && c.selection.bytes(0) is .Some((from, to)) {
         selected = .Some(post.Selected { from, to, has_keyboard })
     }
-    let is_pressed = s.press is .Opening { key: pressed, .. } && pressed == key
+    let is_pressed = s.touch is .Opening { key: pressed, .. } && pressed == key
     let has_ring = has_keyboard && l.at == .Some(key)
     let look = post.Look {
         ground: if is_pressed { .Pressed } else if has_ring { .Ring } else { .Plain }, selected
@@ -146,7 +146,7 @@ priv fn State.hear_pointer(
     // Only the post under the pointer has to find out what is there.
     if v.input_request is .Some(asked) && asked.key == l.column.item_id(v, i).bits {
         let (x, y) = (asked.event.x, asked.event.y)
-        let is_held = s.press is .Down { key: held, .. } | .Selecting(held) && held == key
+        let is_held = s.touch.held_key() == .Some(key)
         if is_held || laid.is_beside_text(x, y) { hit = laid.hit(mut v, one.text, x, y) }
     }
     v.on_input { move e => s.reply_to_pointer(key, e, hit) }
@@ -165,7 +165,7 @@ priv fn State.reply_to_pointer(
             .Send(.Pointer(.Press { key, byte, clicks, extends: e.mods.shift, x: e.x, y: e.y }))
         }
         .Move => {
-            if s.press is .Down { key: held, .. } | .Selecting(held) && held == key {
+            if s.touch.held_key() == .Some(key) {
                 let .Some(at) = byte else { return .Take }
                 return .Send(.Pointer(.Drag { byte: at, x: e.x, y: e.y }))
             }

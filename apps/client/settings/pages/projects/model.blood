@@ -5,6 +5,7 @@ pub struct Projects {
     priv screen: ProjectScreen = .List
 }
 pub fn Projects.new() -> Projects { Projects {} }
+// Independent: the list can be looked up again while a change is on its way, and either can fail.
 struct ProjectHost {
     storage: Storage = .Initial
     machine: client.workspaces.MachineId

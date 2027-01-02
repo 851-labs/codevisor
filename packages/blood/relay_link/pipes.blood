@@ -1,6 +1,7 @@
 namespace relay_link
 
 /// Nonblocking local sockets. A reader with a full socket keeps its own credit until the write completes.
+// Independent: the program can have said all it has while the other side still has room or sends.
 linear struct Pipe {
     machine: str
     id: str

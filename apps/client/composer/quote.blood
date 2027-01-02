@@ -2,6 +2,7 @@
 namespace client.composer
 
 pub enum QuoteRole { Assistant, User }
+// Not a state: `text` is what somebody selected.
 pub struct Quote {
     pub item_id: str
     pub text: str

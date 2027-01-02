@@ -38,6 +38,7 @@ pub layer Live(line: view Mutex<client.calls.Line<Question, client.answers.Event
     fn take_events() -> Vec<client.answers.Event> { line.with { mut l => l.take_events() } }
 }
 
+// Not a state: what a server says, read once and then turned into what it means.
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Browser {
     chrome_available: bool
     chrome_connected: bool

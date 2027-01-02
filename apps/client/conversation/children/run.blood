@@ -75,6 +75,7 @@ priv fn retain_history(old: Vec<client.chats.Item>, mut fresh: Vec<client.chats.
     }
 }
 
+// Independent: each of these is about another turn of the chat.
 pub fn State.follow_run(mut s: State, move previous: Run, tool: str, now: u64) -> Run {
     let items: Vec<client.chats.Item> = []
     let thread = s.thread_of(tool)

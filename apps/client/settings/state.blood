@@ -32,6 +32,7 @@ pub enum Msg {
 /// For the window.
 @derive(Eq) pub enum Out { Close, Page(pages.Out) }
 
+// Independent: the keyboard can go to the field before or after something is searched for.
 pub struct State {
     priv place: places.Place
     priv title: str

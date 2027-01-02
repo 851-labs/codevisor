@@ -11,6 +11,8 @@ namespace client.chats
 }
 @derive(Copy, Eq, Show) pub enum SkillOutcome { Found, Missing }
 /// A program of the agent that uses apps, sites and plugins.
+// Independent: a program says what all of it is about, what it uses right now and how it ended each by itself, and can
+// leave out any.
 @derive(Eq, Show) pub struct Workflow {
     pub description: str = ""
     /// What the program says of itself while it runs.

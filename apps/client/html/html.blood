@@ -9,6 +9,7 @@ enum Stage {
 /// Of a model: whether it stands there, and a picture of how the person turned it.
 enum View { Blank, Ready, Taking, Failed, Taken(Snapshot) }
 @derive(Eq) pub struct Snapshot { pub path: str, pub width: u64, pub height: u64 }
+// Independent: the page tells of its model, and can have shown it before or lost it since.
 pub struct State {
     /// Below the checkout, or whole.
     priv path: str

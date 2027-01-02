@@ -1,5 +1,6 @@
 namespace client.harnesses.live
 
+// Not a state: what the other machines and the Swift app read, made once from `Wanted`.
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Preference {
     name: str
     symbol_name: str

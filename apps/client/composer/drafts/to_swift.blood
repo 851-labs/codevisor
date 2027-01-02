@@ -11,6 +11,7 @@ pub struct SwiftArchives {
     pub taken: Vec<client.drafts.DraftPlace> = []
 }
 /// The Swift app keeps what is written in a chat without a project or a model.
+// Not a state: what the Swift app will read, made once from a draft.
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct SwiftChat {
     prompt: str, attachments: Vec<SwiftFile>, is_goal_composer_armed: bool, is_goal_editing: bool
     composer_text_before_goal_edit: Option<str>

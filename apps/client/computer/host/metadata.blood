@@ -1,5 +1,6 @@
 namespace client.computer.host
 
+// Not a state: what an agent reads of a recording, made once from its `capture`.
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Metadata {
     recording_id: str
     status: str

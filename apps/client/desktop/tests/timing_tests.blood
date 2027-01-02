@@ -5,16 +5,16 @@ test "A skipped update counts once and a key waits for a new picture" {
     t.upload(1)
     t.key_down(10000000)
     t.submit(13000000)
-    assert t.last_ms is .None
+    assert t.last_ms() is .None
     t.upload(2)
     t.upload(4)
     assert t.dropped() == 2
     t.submit(34000000)
-    assert t.last_ms == .Some(24) && t.submitted == 2
+    assert t.last_ms() == .Some(24) && t.submitted == 2
     t.submit(36000000)
     assert t.dropped() == 2
     t.upload(1)
-    assert t.dropped() == 0 && t.last_ms is .None
+    assert t.dropped() == 0 && t.last_ms() is .None
 }
 
 test "Key samples keep the oldest outstanding key and only the last 120 completed timings" {
@@ -38,9 +38,9 @@ test "Presented rate counts submissions and ignores intervening skipped pictures
     t.upload(3)
     t.submit(1200000000)
     t.rate(1500000000)
-    assert t.fps == .Some(2) && t.dropped() == 2
+    assert t.fps() == .Some(2) && t.dropped() == 2
     t.rate(2500000000)
-    assert t.fps == .Some(0)
+    assert t.fps() == .Some(0)
 }
 
 test "a sharper copy of the same frame shows without counting, and keeps what was counted" {
@@ -52,10 +52,10 @@ test "a sharper copy of the same frame shows without counting, and keeps what wa
     t.key_down(5000000)
     t.upload(3)
     t.submit(6000000)
-    assert t.received == 3 && t.submitted == 3 && t.dropped() == 0 && t.last_ms is .None
+    assert t.received == 3 && t.submitted == 3 && t.dropped() == 0 && t.last_ms() is .None
     t.upload(4)
     t.submit(9000000)
-    assert t.submitted == 4 && t.last_ms == .Some(4)
+    assert t.submitted == 4 && t.last_ms() == .Some(4)
 }
 
 test "a view that joins a desktop in the middle has skipped nothing" {

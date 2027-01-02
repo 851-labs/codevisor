@@ -84,7 +84,7 @@ priv fn signing_in(a: client.account.Account) -> client.settings.rows.Row<Msg> {
             return me_row(why.message(), .Quiet, [move cancel, .new("Try Again", Msg.Act(.Again))]).problem()
         }
         let buttons: Vec<client.settings.rows.Button<Msg>> = [move cancel]
-        if !page.is_empty() { buttons.push(.new("Open Again", Msg.OpenPage(page.clone()))) }
+        if page is .Open { url, .. } { buttons.push(.new("Open Again", Msg.OpenPage(url.clone()))) }
         return me_row("Go on with ${provider.title()} in your browser. This page follows by itself.", .Progress {
             words: "Waiting for the browser", share: .None
         }, move buttons)

@@ -7,6 +7,7 @@ namespace client.composer
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct SwiftFile {
     id: str, name: str, kind: str, mime_type: Option<str> = .None, staged_path: Option<str> = .None
 }
+// Not a state: what the Swift app wrote, read once and then turned into a draft.
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct SwiftEntry {
     project_id: Option<str> = .None
     project_server_id: Option<str> = .None

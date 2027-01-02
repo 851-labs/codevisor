@@ -68,6 +68,7 @@ pub fn OnMachines.each<T: std.Storable>(o: OnMachines<T>) -> view Vec<OnMachine<
     /// None has, and this is why the first one didn't.
     Nothing { machine: client.workspaces.MachineId, problem: Problem }
 }
+// Independent: one machine can have failed while another one still looks.
 pub fn OnMachines.overview<T: std.Storable>(o: OnMachines<T>) -> Overview {
     let first: Option<Overview> = .None
     let is_looking = false

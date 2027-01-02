@@ -10,6 +10,7 @@ enum Tools {
     Open(Vec<State>)
 }
 /// How much room they have at the side and at the bottom, once somebody has dragged the line there.
+// Independent: each side keeps the size that somebody gave it there.
 struct ToolsRoom {
     width: Option<f32> = .None, height: Option<f32> = .None
     grip: kit.panes.DividerDrag = kit.panes.DividerDrag.new()

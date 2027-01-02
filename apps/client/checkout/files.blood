@@ -1,5 +1,6 @@
 namespace client.checkout
 
+// Not a state: what a server says, read once and then turned into what it means.
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Item {
     name: str, path: str, is_directory: bool, is_symbolic_link: bool
 }

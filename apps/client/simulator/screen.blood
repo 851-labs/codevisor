@@ -29,6 +29,7 @@ enum Screen {
 }
 /// Between two tries while a device starts.
 const REST_MS: u64 = 1000
+// Independent: how the device lies comes from the Mac, and the picture that stands in is made here.
 struct Access {
     id: client.simulators.StreamId
     target: client.simulators.Target

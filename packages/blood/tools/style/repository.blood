@@ -14,6 +14,7 @@ const CLEAN: [str; 2] = SERVERS
 @derive(std.Json) struct Upstream { packages: Vec<str> }
 
 /// All that the rules look at. Paths and folders are as from the root.
+// Not a state: the same files in several forms, read once at the start and then only looked at.
 struct Repo {
     /// The text of our files, and what `split` leaves of it.
     texts: Map<str, str> = Map.new()

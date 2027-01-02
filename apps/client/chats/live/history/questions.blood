@@ -149,6 +149,7 @@ fn Record.receive_question(mut r: Record, event: api.EventEnvelope, said: Said,
     }
 }
 
+// Not a state: what a server says has changed, each or none, read once.
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct StatusUpdate {
     goal_cleared: bool = false
     pending_plan_approval: Option<bool> = .None

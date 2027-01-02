@@ -34,7 +34,7 @@ priv fn State.video_facts(s: State) -> Vec<Fact> {
     let size = if s.controls.size() is .Some(shared) { shared }
         else if s.picture is .Some(image) { (image.width, image.height) } else { (0u64, 0u64) }
     if size.0 > 0 { facts.push(fact("Resolution", "${size.0} × ${size.1}")) }
-    facts.push(fact("Presented", "${s.timing.fps ?? 0}.0 fps"))
+    facts.push(fact("Presented", "${s.timing.fps() ?? 0}.0 fps"))
     if s.controls.diagnostics is .Some(d) {
         facts.push(fact("Decoder", d.decoder))
         if d.decode_us > 0 { facts.push(fact("Decode p95", "${fixed(d.decode_us, 1000, 2)} ms")) }

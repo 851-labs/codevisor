@@ -1,6 +1,7 @@
 /// The account as far as it is known, and what the person is doing with it.
 namespace client.account
 
+// Independent: whoever is signed in can link a provider to the account, and `entry` is how somebody gets in.
 pub struct Account {
     pub standing: client.remote.Load<Session> = .First(.Rest)
     /// The ways to sign in that the cloud offers.
@@ -8,7 +9,6 @@ pub struct Account {
     pub agents: client.remote.Load<ConnectedAgents> = .First(.Rest)
     pub entry: Entry = .Rest
     priv linking: Option<(core.RequestId, Provider)> = .None
-    priv browser: Option<core.RequestId> = .None
     priv deeds: client.remote.Deeds<Deed> = client.remote.no_deeds()
     /// A sign-in was given up, for the cloud to forget too.
     priv dropped: Dropped = .Nothing
@@ -46,15 +46,14 @@ pub fn Account.open(mut a: Account) {
 pub fn Account.open_agents(mut a: Account) { a.agents.want() }
 
 pub fn Account.run(mut a: Account, move act: Act) {
-    if act is .SignIn(_) | .Again | .Cancel { a.browser = .None }
     match move act {
         .SignIn(.Email) => a.entry = .Email(EmailEntry { email: a.last_email() })
-        .SignIn(provider) => a.entry = .Browser { provider, page: "", ask: .Wanted }
+        .SignIn(provider) => a.entry = .Browser { provider, page: .None, ask: .Wanted }
         .Show(form) => a.change_email { mut e => e = e.at(form) }
         .WriteEmail(text) => a.change_email { mut e => e.email = std.text.trim(text).clone() }
         .WriteCode(text) => a.change_email { mut e => e.code = digits_of(text) }
         .Send(errand) => a.send(errand)
-        .Again => if a.entry is .Browser { provider, .. } { a.entry = .Browser { provider, page: "", ask: .Wanted } }
+        .Again => if a.entry is .Browser { provider, .. } { a.entry = .Browser { provider, page: .None, ask: .Wanted } }
         .Back => {
             let .Email(e) = a.entry else { return }
             let .Some(before) = e.form.before() else { return }
@@ -171,7 +170,11 @@ priv fn finished(answer: Result<Outcome, api.Failure>) -> Result<(), api.Failure
 priv fn Account.set_entry_ask(mut a: Account, move ask: client.remote.Ask) {
     a.entry = match a.entry {
         .Rest => .Rest
-        .Browser { provider, page, .. } => .Browser { provider, page: page.clone(), ask }
+        .Browser { provider, page, .. } => {
+            // Nobody waits for a page that failed.
+            let now: BrowserPage = if ask is .Failed(_) { .None } else { page.clone() }
+            .Browser { provider, page: now, ask }
+        }
         .Email(e) => {
             let next = e.clone()
             if next.work is .Some(work) { next.work = .Some(Work { errand: work.errand, ask }) }
@@ -182,11 +185,10 @@ priv fn Account.set_entry_ask(mut a: Account, move ask: client.remote.Ask) {
 priv fn Account.take_step(mut a: Account, id: core.RequestId, answer: Result<After, api.Failure>) -> Option<str> {
     let is_awaited = match a.entry {
         .Rest => false
-        .Browser { ask, .. } => ask.awaits(id) || a.browser == .Some(id)
+        .Browser { ask, page, .. } => ask.awaits(id) || page is .Open { id: opened, .. } && opened == id
         .Email(e) => e.ask().awaits(id)
     }
     if !is_awaited { return .None }
-    a.browser = .None
     match answer {
         .Err(why) => a.set_entry_ask(.Failed(why.clone()))
         .Ok(.SignedIn(who)) => {
@@ -195,8 +197,7 @@ priv fn Account.take_step(mut a: Account, id: core.RequestId, answer: Result<Aft
             a.entry = .Rest
         }
         .Ok(.Page(url)) => if a.entry is .Browser { provider, .. } {
-            a.browser = .Some(id)
-            a.entry = .Browser { provider, page: url.clone(), ask: .Rest }
+            a.entry = .Browser { provider, page: .Open { url: url.clone(), id }, ask: .Rest }
             return .Some(url.clone())
         }
         .Ok(.CodeSent) => a.change_email { mut e =>

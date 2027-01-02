@@ -1,12 +1,14 @@
 /// A sign-in from the first choice to the end.
 namespace client.account
 
+/// The page that the cloud opened for a sign-in. What becomes of it comes under the same `id`.
+@derive(Eq) pub enum BrowserPage { None, Open { url: str, id: core.RequestId } }
 /// How far the person is with signing in.
 @derive(Eq) pub enum Entry {
     /// Nobody is signing in.
     Rest
-    /// The browser has it. `page` opens it again, and is empty until the cloud has said where.
-    Browser { provider: Provider, page: str, ask: client.remote.Ask }
+    /// The browser has it.
+    Browser { provider: Provider, page: BrowserPage, ask: client.remote.Ask }
     Email(EmailEntry)
 }
 @derive(Eq) pub struct EmailEntry {

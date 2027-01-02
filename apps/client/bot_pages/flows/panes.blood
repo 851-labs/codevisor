@@ -1,5 +1,6 @@
 namespace client.bot_pages
 
+// Independent: `page` is which one it is, and never changes.
 struct Pane { page: Page, chat: client.conversation.State, machine: client.workspaces.MachineId }
 
 fn State.start(mut s: State) {

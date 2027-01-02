@@ -11,6 +11,8 @@ enum Display { Current, Held(u64) }
 /// What is in sight, for a screen reader, and where the cursor is in it, in UTF-16 units.
 @derive(Eq) struct Spoken { text: str = "", caret: u32 = 0 }
 struct Row { line: u64, revision: u64, strip: terminal.StyledLine }
+// Independent: what is being written, and which shell it is, come from two sides, and the cursor is where the last
+// output left it.
 pub struct State {
     priv connection: Connection = .Opening(.Open)
     priv grid: client.workspaces.Grid = client.workspaces.Grid { cols: 80, rows: 24 }

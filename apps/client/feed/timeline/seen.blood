@@ -4,51 +4,58 @@ namespace client.feed.timeline
 pub struct Seen {
     /// Nobody knows what was read before this computer or a machine of the account said so. Until then nothing is new,
     /// and nothing is asked, as it decides how much is worth loading.
-    priv marks: Option<Marks> = .None
-    /// Counts the changes of `marks`.
+    priv read: Option<Read> = .None
+    /// Counts the changes of the marks.
     priv serial: u64 = 0
-    /// What was new when the page was opened lies above this. It stays there while the page is open.
-    priv divider_ms: Option<i64> = .None
 }
+priv struct Read {
+    marks: Marks
+    /// What was new when the page was opened lies above this. It stays there while the page is open.
+    divider_ms: Option<i64> = .None
+}
+fn Seen.divider_ms(s: Seen) -> Option<i64> { if s.read is .Some(r) { r.divider_ms } else { .None } }
 /// What was read, and how often that changed.
-pub fn Timeline.marks(t: Timeline) -> Option<Marks> { t.seen.marks.clone() }
+pub fn Timeline.marks(t: Timeline) -> Option<Marks> {
+    if t.seen.read is .Some(r) { .Some(r.marks.clone()) } else { .None }
+}
 pub fn Timeline.marks_serial(t: Timeline) -> u64 { t.seen.serial }
 /// What was read before, or on another device by now.
 pub fn Timeline.set_marks(mut t: Timeline, move marks: Marks) {
-    if t.seen.marks is .Some(old) && old == marks { return }
-    t.seen.marks = .Some(move marks)
+    if t.seen.read is .Some(old) && old.marks == marks { return }
+    t.seen.read = .Some(Read { marks: move marks, divider_ms: t.seen.divider_ms() })
     t.seen.serial += 1
 }
 priv fn Timeline.is_unread(t: Timeline, one: Thread) -> bool {
     let .Some(news) = one.news_ms else { return false }
-    let .Some(marks) = t.seen.marks else { return false }
-    one.has_root() && !marks.has(one.id, news)
+    let .Some(read) = t.seen.read else { return false }
+    one.has_root() && !read.marks.has(one.id, news)
 }
 /// For the sidebar: how many threads have something new.
 pub fn Timeline.unread_count(t: Timeline) -> u64 { t.threads.count { one => t.is_unread(one) } }
 
 /// The top of the page shows. Says whether anything was new.
 pub fn Timeline.see(mut t: Timeline) -> bool {
-    let .Some(marks) = t.seen.marks else { return false }
+    let .Some(read) = t.seen.read.clone() else { return false }
     let newest: i64 = 0
     for one in t.threads { if one.has_root() { newest = std.num.max(newest, one.bumped_ms) } }
-    if newest <= marks.until_ms { return false }
+    if newest <= read.marks.until_ms { return false }
     // The first time everything is new, and a line under all of it says nothing.
-    if t.seen.divider_ms is .None && marks.until_ms > 0 && t.unread_count() > 0 {
-        t.seen.divider_ms = .Some(marks.until_ms)
+    if read.divider_ms is .None && read.marks.until_ms > 0 && t.unread_count() > 0 {
+        read.divider_ms = .Some(read.marks.until_ms)
     }
-    let next = marks.clone()
-    next.see(newest)
-    t.set_marks(move next)
+    read.marks.see(newest)
+    t.seen.read = .Some(move read)
+    t.seen.serial += 1
     true
 }
 /// A thread is open by itself.
 pub fn Timeline.see_thread(mut t: Timeline, root: str) {
     let .Some(news) = t.thread(root).and_then({ move one => one.news_ms }) else { return }
-    let .Some(marks) = t.seen.marks else { return }
-    let next = marks.clone()
+    let next = t.marks() ?? return
     next.see_thread(root, news)
     t.set_marks(move next)
 }
 /// The page was left. What is on it now isn't new the next time.
-pub fn Timeline.leave(mut t: Timeline) { t.seen.divider_ms = .None }
+pub fn Timeline.leave(mut t: Timeline) {
+    if t.seen.read is .Some(r) { t.seen.read = .Some(Read { marks: r.marks.clone() }) }
+}
