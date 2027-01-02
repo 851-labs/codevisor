@@ -130,11 +130,10 @@ If the download fails, the window says why and offers to try again. A power cut 
 
 ### What the client doesn't do yet
 
-Settings, sign-in, this device's key, machines, tabs, splits, the open chat and drafts come across, and are there again after going back. These are still missing:
+Settings, sign-in, this device's key, machines, tabs, splits, the open chat, drafts and the pages of plugins come across, and are there again after going back. What is left:
 
-| Missing      | Where it stands                                                                                                                                                                                                                                     | Who builds it, in [the areas](features/README.md) |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| Plugin panes | The client doesn't show them yet. A tab with one stays on the server and is there after going back. What a self-made plugin's page remembered in the browser storage starts empty. It is still there after going back. No plugin of ours has a page | [Plugin panes](features/plugin-panes.md)          |
+- **Apps that a tool shows inside a chat** don't show there yet, and can't be moved beside it. In a tab they open. See [plugin panes](features/plugin-panes.md).
+- **What the page of a self-made plugin remembered** in the browser storage starts empty. It is still there after going back. No plugin of ours has a page.
 
 ### What is taken over more than once
 
@@ -274,16 +273,39 @@ Today's appcast and server feeds stay as long as anyone runs a Swift or TypeScri
 
 ## Before the switch
 
-- [ ] The Blood client covers [every area](features/README.md), and passes the first-launch list with realistic data
-- [ ] The Blood server passes the conformance suite with no open entry under "Missing" that a Mac user would notice
-- [x] The rehearsal passes with the last Swift version's own hook, including failures, a power cut and a way back
-- [x] The rehearsal passes with the real Blood server, also without the app on Mac, Linux and Windows
-- [x] The real Blood client crosses and comes back in every case of the rehearsal
-- [ ] Nothing is left of [what the client doesn't do yet](#what-the-client-doesnt-do-yet)
-- [ ] The Blood app is notarized and stapled, and Gatekeeper accepts it on a Mac that never saw Codevisor
-- [ ] The last Swift version is out on Stable with the guard switched on, and stays in the feed for good
-- [ ] Alpha has crossed first, without lost data or restores we can't explain
-- [ ] Someone decided what happens to Intel Mac servers
+What stands between us and offering the new app to people on a Mac, as of January 2, 2027. The way there and back is tried in every case of the [rehearsal](#the-rehearsal), with a large folder and the packaged app. Linux, Windows and servers without the app can follow later, each by itself.
+
+**Decisions of the owner**
+
+| What                                                              | What we recommend                                                                                                                   |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| May a test build go to Apple for notarization?                    | Yes, soon. It is the one step that nobody could try yet. Nothing is published with it                                               |
+| Which of the [open points](features/README.md) have to be done?   | About 110 are open and 320 done. Most are checks or rare cases. The owner should see the list of those that a Mac user would notice |
+| Which version is the last Swift one?                              | The first after 0.1.122 that has the three points of today's app below                                                              |
+| How long does Alpha use the new app before Stable gets it?        | At least two weeks                                                                                                                  |
+| Below how much free space does the way back end early?            | 5 GB, and 1 GB on the first day. Today it is 20 GB, so on a Mac with less than that the way back is open for one minute             |
+| What happens to servers on Intel Macs?                            | They keep the TypeScript server                                                                                                     |
+| Is a version that somebody left on purpose offered to them again? | Yes, when they ask for updates. Today it is refused like one that crashed                                                           |
+
+**Work that is left**
+
+| What                                                                                                                       | Who or what it waits for                                  |
+| -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| Today's app doesn't offer the new one where the guard couldn't bring it back, and says what helps                          | Ready on a branch. Merging is open again after 0.1.122    |
+| Today's app tells us when the new one didn't work and it is back. Now only the person hears it, so we couldn't judge Alpha | The updater's agent, for 0.1.123                          |
+| The guard goes into the release of the last Swift version (`CODEVISOR_UPDATE_GUARD`), which today's releases leave out     | The releases' agent, once the owner has named the version |
+| The new app shows the apps of plugins inside a chat                                                                        | [Plugin panes](features/plugin-panes.md)                  |
+| What the owner picks from the open points                                                                                  | The owner of each [area](features/README.md)              |
+
+**Then, in this order**
+
+- [ ] A notarized build opens on a Mac that never saw Codevisor, and Gatekeeper has no complaint
+- [ ] The last Swift version is on Alpha, and its published file crosses and comes back on a rented Mac
+- [ ] It is on Stable and stays in the feed for good, also as `last-swift.json` for those who skip it
+- [ ] Alpha gets the new app. Every version that came back is explained, and no data was lost
+- [ ] Stable gets the new app
+
+Taking the new app out of the feed stops further crossings at any time.
 
 ## The rehearsal
 
