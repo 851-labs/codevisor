@@ -11,6 +11,9 @@ pub struct Review {
 
 pub struct ReviewRequest { pub mode: str, pub base: Option<str>, pub known_revision: Option<str> }
 
+/// An open diff that looks again by itself names the revision that it shows. Everybody else waits for the answer.
+priv fn ReviewRequest.priority(request: ReviewRequest) -> server.git.Priority { if request.known_revision is .None { .Normal } else { .Utility } }
+
 priv struct Trees { old: str, new: str, base: Option<str> = .None }
 
 priv const TURN_START_REF: str = "refs/worktree/codevisor/turn-start"
@@ -21,7 +24,7 @@ pub fn review(git: server.git.Git, scans: Scans, request: ReviewRequest, at: ser
     let trees = compared_trees(git, scans, request, at)?
     let revision = "${trees.old}..${trees.new}"
     let is_unchanged = (request.known_revision ?? "") == revision
-    let compared: Option<ComparedFiles> = if is_unchanged { .None } else { .Some(compare_files(git, trees.old, trees.new, at)?) }
+    let compared: Option<ComparedFiles> = if is_unchanged { .None } else { .Some(compare_files(git, trees.old, trees.new, at, request.priority())?) }
     Review { mode: request.mode.clone(), root, base: trees.base, revision, compared }
 }
 
@@ -37,7 +40,7 @@ priv fn record_start(git: server.git.Git, at: server.git.Place, is_stopped: () -
     let scratch = scratch_index(at.env)?
     defer scratch.remove()
     let _: Option<()> = try scratch.copy_real_index(git, at)
-    let tree = scratch.write_tree_unless(git, at.folder, is_stopped)? ?? return false
+    let tree = scratch.write_tree_unless(git, at.folder, .Utility, is_stopped)? ?? return false
     let commit: Vec<str> = ["commit-tree", tree]
     if git.ask("rev-parse", ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], at) is .Some(head) {
         commit.push("-p")
@@ -68,23 +71,23 @@ priv fn compared_trees(git: server.git.Git, scans: Scans, request: ReviewRequest
     match request.mode {
         "uncommitted" => {
             let old = head_tree(git, at)?
-            Trees { old, new: working_tree(git, scans, at)? }
+            Trees { old, new: working_tree(git, scans, at, request.priority())? }
         },
         "unstaged" => {
-            let old = staged_tree(git, at)?
-            Trees { old, new: working_tree(git, scans, at)? }
+            let old = staged_tree(git, at, request.priority())?
+            Trees { old, new: working_tree(git, scans, at, request.priority())? }
         },
         "staged" => {
             let old = head_tree(git, at)?
-            Trees { old, new: staged_tree(git, at)? }
+            Trees { old, new: staged_tree(git, at, request.priority())? }
         },
         "branch" => {
             let (old, base) = branch_start(git, request.base, at)?
-            Trees { old, new: working_tree(git, scans, at)?, base: .Some(base) }
+            Trees { old, new: working_tree(git, scans, at, request.priority())?, base: .Some(base) }
         },
         _ => {
             let old = turn_start(git, at)?
-            Trees { old, new: working_tree(git, scans, at)? }
+            Trees { old, new: working_tree(git, scans, at, request.priority())? }
         },
     }
 }
@@ -94,26 +97,22 @@ priv fn head_tree(git: server.git.Git, at: server.git.Place) -> str needs { serv
     git.query("empty-tree", ["hash-object", "-t", "tree", "/dev/null"], at)?
 }
 
-priv fn working_tree(git: server.git.Git, scans: Scans, at: server.git.Place) -> str needs { server.git.GitHost, std.sys.Random } fails { server.thrown.Thrown } {
-    scans.shared_tree(at.folder, { => try scanned_tree(git, at) })?
+priv fn working_tree(git: server.git.Git, scans: Scans, at: server.git.Place, priority: server.git.Priority) -> str needs { server.git.GitHost, std.sys.Random } fails { server.thrown.Thrown } {
+    scans.shared_tree(at.folder, priority, { pace, is_dropped => try scanned_tree(git, at, pace, is_dropped) })?
 }
 
-priv fn scanned_tree(git: server.git.Git, at: server.git.Place) -> str needs { server.git.GitHost, std.sys.Random } fails { server.thrown.Thrown } {
-    let scratch = scratch_index(at.env)?
-    defer scratch.remove()
-    captured_tree(git, scratch, at)?
-}
-
-priv fn captured_tree(git: server.git.Git, scratch: ScratchIndex, at: server.git.Place) -> str needs { server.git.GitHost } fails { server.thrown.Thrown } {
-    let _: Option<()> = try scratch.copy_real_index(git, at)
-    scratch.write_working_tree(git, at.folder)?
-}
-
-priv fn staged_tree(git: server.git.Git, at: server.git.Place) -> str needs { server.git.GitHost, std.sys.Random } fails { server.thrown.Thrown } {
+priv fn scanned_tree(git: server.git.Git, at: server.git.Place, priority: server.git.Priority, is_dropped: () -> bool) -> Option<str> needs { server.git.GitHost, std.sys.Random } fails { server.thrown.Thrown } {
     let scratch = scratch_index(at.env)?
     defer scratch.remove()
     let _: Option<()> = try scratch.copy_real_index(git, at)
-    match try git.query("write-tree", with_scratch_settings(["write-tree"]), scratch.place(at.folder), .Utility) {
+    scratch.write_tree_unless(git, at.folder, priority, is_dropped)?
+}
+
+priv fn staged_tree(git: server.git.Git, at: server.git.Place, priority: server.git.Priority) -> str needs { server.git.GitHost, std.sys.Random } fails { server.thrown.Thrown } {
+    let scratch = scratch_index(at.env)?
+    defer scratch.remove()
+    let _: Option<()> = try scratch.copy_real_index(git, at)
+    match try git.query("write-tree", with_scratch_settings(["write-tree"]), scratch.place(at.folder), priority) {
         .Ok(tree) => tree.clone(),
         .Err(thrown) => {
             if !thrown.message.contains("unmerged") { fail thrown.clone() }

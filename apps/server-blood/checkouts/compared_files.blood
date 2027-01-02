@@ -32,18 +32,18 @@ priv const MOST_TEXT_BYTES: u64 = 12582912
 priv const SNIFFED_TEXT_BYTES: u64 = 8000
 priv const LINK_TO_COMMIT: str = "160000"
 
-pub fn compare_files(git: server.git.Git, old: str, new: str, at: server.git.Place) -> ComparedFiles needs { server.git.GitHost } fails { server.thrown.Thrown } {
-    let listed = git.query_bytes("diff-tree", ["diff-tree", "-r", "-z", "-M", "--raw", old.clone(), new.clone()], "", at, .Utility)?
+pub fn compare_files(git: server.git.Git, old: str, new: str, at: server.git.Place, priority: server.git.Priority) -> ComparedFiles needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let listed = git.query_bytes("diff-tree", ["diff-tree", "-r", "-z", "-M", "--raw", old.clone(), new.clone()], "", at, priority)?
     let changes: Vec<Change> = [change.clone() for change in changes_in(std.text.from_utf8_lossy(listed.view_of())) if !change.is_submodule()]
     changes.sort_by_key { change => server.text.code_units(change.path) }
     let total = changes.len()
     changes.truncate(MOST_FILES)
 
-    let sizes = blob_sizes(git, blobs_of(changes), at)?
+    let sizes = blob_sizes(git, blobs_of(changes), at, priority)?
     let shown = within_budget(changes, sizes)
     let small: Vec<Change> = []
     for index in 0..changes.len() { if shown[index] { small.push(changes[index].clone()) } }
-    let texts = blob_texts(git, blobs_of(small), at)?
+    let texts = blob_texts(git, blobs_of(small), at, priority)?
 
     let files: Vec<ComparedFile> = []
     for index in 0..changes.len() { files.push(changes[index].compared(shown[index], texts)) }
@@ -95,8 +95,8 @@ priv fn asked_for(blobs: Vec<str>) -> str {
     asked
 }
 
-priv fn blob_sizes(git: server.git.Git, blobs: Vec<str>, at: server.git.Place) -> Map<str, u64> needs { server.git.GitHost } fails { server.thrown.Thrown } {
-    let answered = git.query_bytes("cat-file-check", ["cat-file", "--batch-check"], asked_for(blobs), at, .Utility)?
+priv fn blob_sizes(git: server.git.Git, blobs: Vec<str>, at: server.git.Place, priority: server.git.Priority) -> Map<str, u64> needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let answered = git.query_bytes("cat-file-check", ["cat-file", "--batch-check"], asked_for(blobs), at, priority)?
     let sizes = Map.new<str, u64>()
     for line in std.text.from_utf8_lossy(answered.view_of()).split("\n") {
         let words = line.split(" ")
@@ -123,8 +123,8 @@ priv fn within_budget(changes: Vec<Change>, sizes: Map<str, u64>) -> Vec<bool> {
     shown
 }
 
-priv fn blob_texts(git: server.git.Git, blobs: Vec<str>, at: server.git.Place) -> Map<str, Option<str>> needs { server.git.GitHost } fails { server.thrown.Thrown } {
-    let answered = git.query_bytes("cat-file", ["cat-file", "--batch"], asked_for(blobs), at, .Utility)?
+priv fn blob_texts(git: server.git.Git, blobs: Vec<str>, at: server.git.Place, priority: server.git.Priority) -> Map<str, Option<str>> needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let answered = git.query_bytes("cat-file", ["cat-file", "--batch"], asked_for(blobs), at, priority)?
     let bytes = answered.view_of()
     let texts = Map.new<str, Option<str>>()
     let start: u64 = 0
