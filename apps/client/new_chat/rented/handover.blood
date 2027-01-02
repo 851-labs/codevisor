@@ -24,15 +24,55 @@ fn State.hand_over(s: State, h: Handover) -> Option<client.projects.FirstMessage
     next.target.sandbox = .None
     next.target.project = .Some(h.project.clone())
     next.body.project_id = h.project.clone()
+    if s.progress is .HandingOver(text, _) { next.attachments = text.attachments.clone() }
     // The accounts of that machine have their own ids.
     next.body.harness_account_id = .None
     .Some(move next)
 }
 fn agent_answer(text: Prompt, h: Handover, asked: core.RequestId, answer: client.projects.AgentAnswer) -> Progress {
     match answer {
-        .Ready => .HandingOver(text.clone(), h.clone())
+        .Ready => if text.attachments.is_empty() { .HandingOver(text.clone(), h.clone()) }
+            else { .Copying(text.clone(), h.clone(), Copies {}) }
         .Waiting(why) => .AgentWaits(text.clone(), h.clone(), why.clone())
         .Unknown(why) => if why.is_for_later() { .Disconnected(text.clone(), .Agent(h.clone()), asked) }
             else { .Failed(text.clone(), .Agent(h.clone()), why.message()) }
+    }
+}
+
+/// The files of the message, one after the other. `there` are those that the new machine has by now.
+struct Copies { there: Vec<client.chats.Attachment> = [], ask: CopyAsk = .Wanted }
+enum CopyAsk { Wanted, Asked(core.RequestId) }
+
+fn State.ask_copy(s: State, known: client.workspaces.Snapshot) -> Option<Msg> needs { client.uploads.Uploads } {
+    let .Copying(text, h, copies) = s.progress else { return .None }
+    if !(copies.ask is .Wanted) { return .None }
+    for id in [s.first?.intent.target.machine.clone(), h.machine.text.clone()] {
+        let m = known.machine(client.workspaces.MachineId { text: id.clone() })?
+        if !(m.reach is .Online(_)) { return .None }
+    }
+    let from = client.workspaces.MachineId { text: s.first?.intent.target.machine.clone() }
+    .Some(.CopyAsked(client.uploads.Uploads.copy(from, text.attachments[copies.there.len()], h.machine)))
+}
+fn State.copying(mut s: State, id: core.RequestId) {
+    let .Copying(text, h, copies) = s.progress else { return }
+    s.progress = .Copying(text.clone(), h.clone(), Copies { there: copies.there.clone(), ask: .Asked(id) })
+}
+fn State.takes_copy(s: State, e: client.uploads.Event) -> bool {
+    s.progress is .Copying(_, _, copies) && copies.ask is .Asked(id) && id == e.id
+}
+fn State.copied(mut s: State, e: client.uploads.Event) {
+    let .Copying(text, h, copies) = s.progress else { return }
+    let .Done(result) = e.news else { return }
+    s.progress = match result {
+        .Ok(file) => {
+            let there = copies.there.clone()
+            there.push(file.clone())
+            if there.len() < text.attachments.len() { .Copying(text.clone(), h.clone(), Copies { there }) }
+            else { .HandingOver(Prompt { text: text.text.clone(), attachments: there }, h.clone()) }
+        }
+        // Trying again looks at the agent once more and sends all of them.
+        .Err(why) => .Failed(
+            text.clone(), .Agent(h.clone()), "“${text.attachments[copies.there.len()].name}” couldn’t be sent. ${why.message()}"
+        )
     }
 }

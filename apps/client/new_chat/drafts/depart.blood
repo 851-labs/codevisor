@@ -81,8 +81,9 @@ pub fn State.may_exist(s: State) -> bool {
             step is .Start(_) | .Mode(_, _)
         }
         .Joining(_, _) | .SentToMachine(_, _) | .Remote(_, _, _) | .Unlinked(_, _, _) | .HandingOver(_, _) => true
-        .Editing | .NeedsHost(_) | .Sandbox(_, _) | .Installing(_, _) | .Preparing(_) | .Building(_, _, _)
-        | .SettingUp(_, _) | .Reaching(_, _) | .AgentWaits(_, _, _) | .Checkout(_, _, _) | .Halted(_, _, _)
+        .Editing | .Sandbox(_, _) | .Installing(_, _) | .Preparing(_) | .Building(_, _, _)
+        | .SettingUp(_, _) | .Reaching(_, _) | .Copying(_, _, _) | .AgentWaits(_, _, _)
+        | .Checkout(_, _, _) | .Halted(_, _, _)
         | .OpeningBackups(_) => false
     }
 }

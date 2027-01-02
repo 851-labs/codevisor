@@ -11,6 +11,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
     // A machine switch can require another upload in the same turn as Return.
     if m is .Compose(.File(_)) && s.progress is .Preparing(_) { s.progress = .Editing }
     if s.installing() && m is .Machine(_) | .Project(_) | .Location(_) | .Setup { return .None }
+    if m is .Compose(.Uploaded(e)) && s.takes_copy(e) { s.copied(e); s.refresh(c.now()); return .None }
     if s.first.is_some() && m is .Compose(.Model(_) | .Uploaded(_) | .FileNews(.Picture(_))) {
         if move m is .Compose(reply) { return s.on_follow_up(move reply, mut c) }
         return .None
@@ -83,6 +84,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
         }
         .Profiles(id) => s.profiles = .Loading(id)
         .Room(id) => s.room = .Asked(id)
+        .CopyAsked(id) => s.copying(id)
         .Setup => if s.target is .Missing(source) && s.machine is .Some(machine)
             && known.machine(source.machine) is .Some(m) && m.reach is .Online(_) {
             return .Some(.Setup(machine.clone(), source.clone()))
@@ -115,9 +117,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
                     s.refresh(c.now())
                     return .Some(.Setup(destination.clone(), source.clone()))
                 }
-                s.progress = if s.place is .Sandbox(_) && !prompt.attachments.is_empty() {
-                    .NeedsHost(move prompt)
-                } else if s.preview(known) is .Some(_) { .Sandbox(move prompt, .Send) }
+                s.progress = if s.preview(known) is .Some(_) { .Sandbox(move prompt, .Send) }
                 else { .Preparing(move prompt) }
                 if s.progress is .Sandbox(_, _) { s.use_chat_column() }
                 s.refresh(c.now())

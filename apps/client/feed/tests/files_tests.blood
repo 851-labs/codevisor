@@ -29,6 +29,9 @@ priv layer Busy: client.uploads.Uploads {
     fn start(_machine: client.workspaces.MachineId, _path: str, _name: str) -> core.RequestId {
         core.RequestId.new(count.with { mut n => n += 1; n })
     }
+    fn copy(
+        _from: client.workspaces.MachineId, _file: client.chats.Attachment, _to: client.workspaces.MachineId
+    ) -> core.RequestId { core.RequestId.new(0) }
     fn stop(_id: core.RequestId) {}
     fn take_events() -> Vec<client.uploads.Event> { [] }
 }

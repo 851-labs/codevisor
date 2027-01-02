@@ -29,6 +29,17 @@ pub layer Uploads: client.uploads.Uploads, SampleUploads {
             id
         }
     }
+    fn copy(
+        _from: client.workspaces.MachineId, file: client.chats.Attachment, _to: client.workspaces.MachineId
+    ) -> core.RequestId {
+        desk.with { mut d =>
+            d.serial += 1
+            let id = core.RequestId.new(d.serial)
+            let copied = client.chats.Attachment { file_id: "copy of ${file.file_id}", ..file.clone() }
+            d.events.push(client.uploads.Event { id, news: .Done(.Ok(move copied)) })
+            id
+        }
+    }
     fn stop(id: core.RequestId) {
         desk.with { mut d =>
             d.events.retain { e => e.id != id }
