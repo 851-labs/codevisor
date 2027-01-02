@@ -88,172 +88,20 @@ pub fn Plugins.observe(mut p: Plugins, update: client.workspaces.MachineUpdate) 
     }
 }
 pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
-    let e = match move update {
-        .Icon(event) => return p.images.receive(event)
-        .Checking(id) => { p.login(.Asking(id)); return }
-        .Counting(id) => { p.automations = .Asking(id); return }
-        .Describing(id, catalog) => { p.described.push((catalog, .Asking(id))); return }
-        .Detecting(id, url) => { p.folds.detection = .Looking(id, url); return }
-        .Inventory(list) => return p.started_list(move list)
-        .Peer(peer) => return p.started_peer(move peer)
-        .Fetching(id, key) => {
-            p.fetching(id, key)
-            return
-        }
-        .FormClosed => {
-            if p.collecting() && p.task is .Queued(_) { p.task = .Ready }
-            return
-        }
-        .Poll(id) => {
-            if p.awaiting(id) && p.task is .Ready { p.on(.Check) }
-            return
-        }
-        .Timeout(id) => {
-            if p.task is .Waiting(_, .SignIn(_, _)) | .Queued(.SignIn(_, _)) { return }
-            if p.screen is .SignIn(server, login, progress, resume) &&
-                (progress is .Waiting(current) | .Pending(current)) && current == id {
-                p.screen = .SignIn(server.clone(), login.clone(), .Expired, resume.clone())
-                p.task = .Ready
-            }
-            return
-        }
-        .Started(id, request) => {
-            p.task = .Waiting(id, request)
-            return
-        }
-        .Answer(event) => move event
-    }
-    if p.found_auth(e) || p.list_answer(e) || p.peer_answer(e) || p.login_answer(e) { return }
-    if p.automations_answer(e) || p.accounts_answer(e) { return }
-    if p.screen is .Accounts(_, _, _) && p.hook_answer(e) { return }
-    let .Waiting(id, request) = p.task else { return }
-    if e.id != id { return }
-    let q = request.clone()
-    p.task = .Ready
-    match move e.answer {
-        .Err(why) => {
-            if why is .Refused { status: 404, .. } && q is .Status(id) {
-                p.servers.retain { s => s.id != id }
-            }
-            if p.screen is .Entry(_, .StartingAccount(id)) { p.screen = .Server(id.clone()) }
-            let reason = if why is .Interrupted { .. } {
-                "The connection ended. Check what changed before trying again."
-            } else { why.message() }
-            p.task = .Failed(q, reason)
-        }
-        .Ok(.Rejected(key)) => {
-            p.task = .Invalid("The server refused setup. Check the fields and enter credentials again.")
-            if p.screen is .Account(d) {
-                let draft = d.clone()
-                for f in d.spec.fields {
-                    if f.key != key { continue }
-                    draft.go_to(key)
-                    p.task = .Invalid("The server refused ${f.label}. Enter it again.")
-                }
-                p.screen = .Account(draft)
-            }
-        }
-        .Ok(.Ingress(_)) => {}
-        .Ok(.Opened) => if q is .InstallChrome(server, _) { p.task = .Queued(.Chrome(server.clone())) }
-        .Ok(.Chrome(status)) => if q is .Chrome(server) { p.screen = .Chrome(server.clone(), status) }
-        .Ok(.Guide(guide)) => if p.screen is .Account(d) && !guide.steps.is_empty() {
-            let draft = d.clone()
-            draft.setup = .Guide(guide, 0, 0)
-            p.screen = .Account(draft)
-        }
-        .Ok(.Saved) => if q is .SaveAccount(server, _, _) { p.task = .Queued(.Accounts(server.clone())) }
-        .Ok(.Browser) => if q is .SignIn(server, login) {
-            let resume: Resume = if p.screen is .Account(d) { .Form(d.clone()) } else { .Browser }
-            p.screen = .SignIn(server.clone(), login.clone(), .Waiting(id), resume)
-        }
-        .Ok(.Servers(servers)) => {
-            if p.screen is .SignIn(server, .Server, _, _) && servers.any({ s =>
-                s.id == server && s.connection_state is .Connected
-            }) { p.screen = .Server(server.clone()) }
-            p.lists = []
-            p.servers = move servers
-        }
-        .Ok(.Catalog(list)) => p.screen = .Catalog("", list.entries)
-        .Ok(.Details(entry)) => if q is .Configure(server, _, mode) {
-            if entry.accounts is .Some(spec) {
-                p.begin_account(server, mode, spec)
-            }
-            else { p.task = .Invalid("This plugin doesn’t use separate accounts.") }
-        } else { p.show_offer(entry) }
-        .Ok(.Options(_)) => {}
-        .Ok(.Changed(server)) => {
-            if opens_browser(q, server) {
-                p.task = .Queued(.SignIn(server.id.clone(), .Server))
-            }
-            if q is .Install(catalog, _, _) && p.screen is .Entry(offer, _) &&
-                offer.item.id == catalog && offer.item.accounts is .Some(_) {
-                // A previous install may have been turned off on this machine.
-                p.screen = .Entry(offer.clone(), .StartingAccount(server.id.clone()))
-                p.task = .Queued(.Status(server.id.clone()))
-            } else { p.screen = .Server(server.id.clone()) }
-            p.servers.retain { s => s.id != server.id }
-            p.servers.push(move server)
-        }
-        .Ok(.Enabled(state)) => {
-            p.after_status(q, state)
-            for s in mut p.servers {
-                if s.id != state.server.id { continue }
-                s = state.server.clone()
-                s.enabled = state.enabled
-            }
-        }
-        .Ok(.Tools(items)) => if q is .Tools(server) { p.screen = .Tools(server.clone(), items) }
-        .Ok(.Accounts(list)) => if q is .Accounts(server) {
-            if p.screen is .Entry(offer, .StartingAccount(expected)) && server == expected &&
-                offer.item.accounts is .Some(spec) {
-                let before = [a.id.clone() for a in list.accounts]
-                let setup = spec.clone()
-                p.begin_account(server, .New(before), setup)
-                return
-            }
-            if p.screen is .SignIn(_, login, progress, resume) {
-                if login is .Again(expected, wanted, _) {
-                    for a in list.accounts {
-                        if a.id != expected || !(a.status is .Ok) { continue }
-                        let actual = a.identity ?? "Unknown account"
-                        if actual != wanted {
-                            let conflict = Progress.Mismatch(wanted.clone(), actual.clone())
-                            p.screen = .SignIn(server.clone(), login.clone(), conflict, resume.clone())
-                            return
-                        }
-                    }
-                }
-                let connected = list.accounts.any { a =>
-                    if !(a.status is .Ok) { return false }
-                    match login {
-                        .Add(before, _) => !before.contains(a.id)
-                        .Again(expected, _, _) => expected == a.id && resume.changed(a)
-                        .Server => false
-                    }
-                }
-                if !connected {
-                    if progress is .Waiting(attempt) {
-                        p.screen = .SignIn(server.clone(), login.clone(), .Pending(attempt), resume.clone())
-                    }
-                    return
-                }
-            }
-            let hooks = p.hooks_for(server, list.accounts)
-            p.screen = .Accounts(server.clone(), list.accounts, hooks)
-        }
-        .Ok(.Subscriptions(list)) => {
-            let of: Option<str> = if p.screen is .Events(_, id) { id.clone() } else { .None }
-            p.screen = .Events(list.subscriptions, of)
-        }
-        .Ok(.Removed) => {
-            if q is .Remove(server) {
-                p.servers.retain { s => s.id != server }
-                p.screen = .Installed
-            }
-            if q is .RemoveAccount(server, _) { p.task = .Queued(.Accounts(server.clone())) }
-            if q is .Unsubscribe(_) { p.task = .Queued(.Subscriptions) }
-        }
-        .Ok(.Detected(info)) => p.detected_on_submit(info)
+    match move update {
+        .Icon(event) => p.images.receive(event)
+        .Checking(id) => p.login(.Asking(id))
+        .Counting(id) => p.automations = .Asking(id)
+        .Describing(id, catalog) => p.described.push((catalog, .Asking(id)))
+        .Detecting(id, url) => p.folds.detection = .Looking(id, url)
+        .Inventory(list) => p.started_list(move list)
+        .Peer(peer) => p.started_peer(move peer)
+        .Fetching(id, key) => p.fetching(id, key)
+        .FormClosed => if p.collecting() && p.task is .Queued(_) { p.task = .Ready }
+        .Poll(id) => if p.awaiting(id) && p.task is .Ready { p.on(.Check) }
+        .Timeout(id) => p.expire(id)
+        .Started(id, request) => p.task = .Waiting(id, request)
+        .Answer(event) => p.take_answer(move event)
     }
 }
 pub fn Plugins.on(mut p: Plugins, move a: PluginAction) { p.act(move a, []) }
@@ -372,5 +220,18 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
         }
         .Set(field, text) => p.change(field, text)
         .Field(_) | .Toggle(_) | .Confirm(_) | .Retry => {}
+    }
+}
+
+/// Always read the requesting workspace's machine. A catalog link can outlive an install.
+pub fn Plugins.follow(mut p: Plugins, machine: client.workspaces.MachineId, link: client.workspaces.PluginLink) {
+    if p.screen is .SignIn(_, _, _, _) | .Account(_) | .Add(_) { return }
+    if p.task is .Waiting(_, _) | .Queued(_) { return }
+    p = Plugins.new()
+    p.target = .Chosen(machine.clone())
+    match link {
+        .Catalog(id) => p.on(.Inspect(id.clone()))
+        .Installed(id) => p.on(.Open(id.clone()))
+        .Unavailable => {}
     }
 }

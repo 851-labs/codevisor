@@ -1,0 +1,104 @@
+/// What a machine answered, and the page that it leads to.
+namespace client.settings.pages
+
+fn Plugins.take_answer(mut p: Plugins, move e: client.workspaces.PluginEvent) {
+    if p.found_auth(e) || p.list_answer(e) || p.peer_answer(e) || p.login_answer(e) { return }
+    if p.automations_answer(e) || p.accounts_answer(e) { return }
+    if p.screen is .Accounts(_, _, _) && p.hook_answer(e) { return }
+    let .Waiting(id, request) = p.task else { return }
+    if e.id != id { return }
+    let q = request.clone()
+    p.task = .Ready
+    match move e.answer {
+        .Err(why) => p.fail(q, why)
+        .Ok(.Rejected(key)) => p.refuse(key)
+        .Ok(.Ingress(_)) => {}
+        .Ok(.Opened) => if q is .InstallChrome(server, _) { p.task = .Queued(.Chrome(server.clone())) }
+        .Ok(.Chrome(status)) => if q is .Chrome(server) { p.screen = .Chrome(server.clone(), status) }
+        .Ok(.Guide(guide)) => if p.screen is .Account(d) && !guide.steps.is_empty() {
+            let draft = d.clone()
+            draft.setup = .Guide(guide, 0, 0)
+            p.screen = .Account(draft)
+        }
+        .Ok(.Saved) => if q is .SaveAccount(server, _, _) { p.task = .Queued(.Accounts(server.clone())) }
+        .Ok(.Browser) => if q is .SignIn(server, login) {
+            let resume: Resume = if p.screen is .Account(d) { .Form(d.clone()) } else { .Browser }
+            p.screen = .SignIn(server.clone(), login.clone(), .Waiting(id), resume)
+        }
+        .Ok(.Servers(servers)) => {
+            if p.screen is .SignIn(server, .Server, _, _) && servers.any({ s =>
+                s.id == server && s.connection_state is .Connected
+            }) { p.screen = .Server(server.clone()) }
+            p.lists = []
+            p.servers = move servers
+        }
+        .Ok(.Catalog(list)) => p.screen = .Catalog("", list.entries)
+        .Ok(.Details(entry)) => if q is .Configure(server, _, mode) {
+            if entry.accounts is .Some(spec) { p.begin_account(server, mode, spec) } else {
+                p.task = .Invalid("This plugin doesn’t use separate accounts.")
+            }
+        } else { p.show_offer(entry) }
+        .Ok(.Options(_)) => {}
+        .Ok(.Changed(server)) => p.replace(q, move server)
+        .Ok(.Enabled(state)) => {
+            p.after_status(q, state)
+            for s in mut p.servers {
+                if s.id != state.server.id { continue }
+                s = state.server.clone()
+                s.enabled = state.enabled
+            }
+        }
+        .Ok(.Tools(items)) => if q is .Tools(server) { p.screen = .Tools(server.clone(), items) }
+        .Ok(.Accounts(list)) => if q is .Accounts(server) { p.take_accounts(server, move list.accounts) }
+        .Ok(.Subscriptions(list)) => {
+            let of: Option<str> = if p.screen is .Events(_, id) { id.clone() } else { .None }
+            p.screen = .Events(list.subscriptions, of)
+        }
+        .Ok(.Removed) => {
+            if q is .Remove(server) {
+                p.servers.retain { s => s.id != server }
+                p.screen = .Installed
+            }
+            if q is .RemoveAccount(server, _) { p.task = .Queued(.Accounts(server.clone())) }
+            if q is .Unsubscribe(_) { p.task = .Queued(.Subscriptions) }
+        }
+        .Ok(.Detected(info)) => p.detected_on_submit(info)
+    }
+}
+priv fn Plugins.fail(mut p: Plugins, q: client.workspaces.PluginRequest, why: api.Failure) {
+    if why is .Refused { status: 404, .. } && q is .Status(id) {
+        p.servers.retain { s => s.id != id }
+    }
+    if p.screen is .Entry(_, .StartingAccount(id)) { p.screen = .Server(id.clone()) }
+    let reason = if why is .Interrupted { .. } {
+        "The connection ended. Check what changed before trying again."
+    } else { why.message() }
+    p.task = .Failed(q.clone(), reason)
+}
+/// The machine names the field that it doesn't accept.
+priv fn Plugins.refuse(mut p: Plugins, key: str) {
+    p.task = .Invalid("The server refused setup. Check the fields and enter credentials again.")
+    if p.screen is .Account(d) {
+        let draft = d.clone()
+        for f in d.spec.fields {
+            if f.key != key { continue }
+            draft.go_to(key)
+            p.task = .Invalid("The server refused ${f.label}. Enter it again.")
+        }
+        p.screen = .Account(draft)
+    }
+}
+/// A server that is new or not as it was.
+priv fn Plugins.replace(mut p: Plugins, q: client.workspaces.PluginRequest, move server: api.McpServer) {
+    if opens_browser(q, server) {
+        p.task = .Queued(.SignIn(server.id.clone(), .Server))
+    }
+    if q is .Install(catalog, _, _) && p.screen is .Entry(offer, _) &&
+        offer.item.id == catalog && offer.item.accounts is .Some(_) {
+        // A previous install may have been turned off on this machine.
+        p.screen = .Entry(offer.clone(), .StartingAccount(server.id.clone()))
+        p.task = .Queued(.Status(server.id.clone()))
+    } else { p.screen = .Server(server.id.clone()) }
+    p.servers.retain { s => s.id != server.id }
+    p.servers.push(move server)
+}
