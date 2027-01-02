@@ -52,35 +52,30 @@ by name in `app/inside-node.json`. They replace a service, a function or the clo
 process, or look at its memory, and none of that reaches another process. The `app` kit covers the same
 areas from outside:
 
-| Area                                   | Skipped | What the tests do                                                                        | Covered in `app` by                                                                                        |
-| -------------------------------------- | ------: | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| Chats and turns                        |      23 | Hold a turn, a job or a retry inside the process, or watch calls to a fake agent runtime | `chat-agents`, `chat-accounts`, `gateway`, `usage-limits`, `remote-work`                                   |
-| Bots                                   |      20 | Run several machines in one process, or move the process's own clock                     | `machine-bots`, `bot-fork-machines`, `bot-pictures`, `usage-limits`, `cloud-sandboxes`                     |
-| Agents and files on other machines     |      38 | Run several machines in one process, or hand the server a fake gateway                   | `fleet`, `machine-bots`, `feed`, `remote-work`, `cloud`, `cloud-sandboxes`                                 |
-| Projects and workspaces                |       6 | Wait for a job inside the process, move its clock, or break a step in the middle         | `branch-pull-requests`, `remote-work`                                                                      |
-| Sign-ins and accounts                  |      24 | Hand the server a fake account service                                                   | `account-sign-ins`, `provider-sign-ins`, `shared-accounts`, `git-hosts`, `first-run`                       |
-| Plugins, tool servers and skills       |      24 | Hand the server a fake plugin, tool server or skill manager                              | `plugin-accounts`, `plugin-discovery`, `plugin-events`, `managed-plugins`, `mcps`, `native-mcps`, `skills` |
-| Messages of an app                     |       1 | Expect what the Blood server does differently on purpose: it says who wrote them         | `app-messages`                                                                                             |
-| Settings that sync                     |       8 | Seed or watch the tool server manager and the harness installer inside the process       | `old-identity`, `mcps`, `harness-installs`                                                                 |
-| Sandboxes                              |      39 | Hand the server a fake sandbox service                                                   | `sandboxes`, `cloud-sandboxes`, `managed-plugins`                                                          |
-| Codevisor Cloud and direct connections |       9 | Hand the server a fake cloud connection                                                  | `cloud`                                                                                                    |
-| Screens, simulators and voice          |      37 | Hand the server a fake desktop, screen, simulator or voice service                       | `desktop-setup`, `desktop-command`, `linux-desktops`, `screen-sharing`, `simulators`, `voice`              |
-| Starting, updating and pages           |      17 | Start parts of the server by hand, or hand it a fake updater or page reader              | `serve`, `updates`, `app-update-progress`, `web-pages`, `machine-doors`                                    |
-| Test tools                             |       3 | Test the test fixtures or a tool for developers                                          | Not needed                                                                                                 |
+| Area                                   | Skipped | What the tests do                                                                        | Covered in `app` by                                                                                                       |
+| -------------------------------------- | ------: | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Chats and turns                        |      23 | Hold a turn, a job or a retry inside the process, or watch calls to a fake agent runtime | `chat-agents`, `chat-accounts`, `gateway`, `usage-limits`, `remote-work`, `events-while-reading`, `two-at-once`           |
+| Bots                                   |      20 | Run several machines in one process, or move the process's own clock                     | `machine-bots`, `bot-fork-machines`, `bot-pictures`, `usage-limits`, `cloud-sandboxes`                                    |
+| Agents and files on other machines     |      38 | Run several machines in one process, or hand the server a fake gateway                   | `fleet`, `machine-bots`, `feed`, `remote-work`, `cloud`, `cloud-sandboxes`                                                |
+| Projects and workspaces                |       6 | Wait for a job inside the process, move its clock, or break a step in the middle         | `branch-pull-requests`, `remote-work`, `a-minute-later`                                                                   |
+| Sign-ins and accounts                  |      24 | Hand the server a fake account service                                                   | `account-sign-ins`, `provider-sign-ins`, `shared-accounts`, `git-hosts`, `first-run`                                      |
+| Plugins, tool servers and skills       |      24 | Hand the server a fake plugin, tool server or skill manager                              | `plugin-accounts`, `plugin-discovery`, `plugin-events`, `managed-plugins`, `mcps`, `native-mcps`, `skills`, `two-at-once` |
+| Messages of an app                     |       1 | Expect what the Blood server does differently on purpose: it says who wrote them         | `app-messages`                                                                                                            |
+| Settings that sync                     |       8 | Seed or watch the tool server manager and the harness installer inside the process       | `old-identity`, `mcps`, `harness-installs`                                                                                |
+| Sandboxes                              |      39 | Hand the server a fake sandbox service                                                   | `sandboxes`, `cloud-sandboxes`, `managed-plugins`                                                                         |
+| Codevisor Cloud and direct connections |       9 | Hand the server a fake cloud connection                                                  | `cloud`                                                                                                                   |
+| Screens, simulators and voice          |      37 | Hand the server a fake desktop, screen, simulator or voice service                       | `desktop-setup`, `desktop-command`, `linux-desktops`, `screen-sharing`, `simulators`, `voice`                             |
+| Starting, updating and pages           |      17 | Start parts of the server by hand, or hand it a fake updater or page reader              | `serve`, `updates`, `app-update-progress`, `web-pages`, `machine-doors`, `awake`                                          |
+| Test tools                             |       3 | Test the test fixtures or a tool for developers                                          | Not needed                                                                                                                |
 
 Nothing outside Node covers these, because they need a fault or a moment that only the process itself
 can cause:
 
 - A new agent's first message can't be saved, and somebody has switched the branch of its new worktree
-  meanwhile (`routes/agent-start`).
-- A tool server is removed while it is being turned off for one machine (`routes/mcp-machine`).
+  meanwhile (`routes/agent-start`). It takes a disk that refuses one write in the same second.
 - One server keeps trying to save while another sends the same chat's messages
-  (`routes/prompt-queue-retry`).
-- An event arrives while an app is still reading older ones (`routes/events`).
-- The answer about a pull request is a minute old (`routes/git-review`), and a folder's remote is added
-  after the project (`routes/project-repo-identity`).
-- The browser is told which kind of device a message came from (`routes/session-browser-cleanup`).
-- The computer stays awake only while an agent works (`server`).
+  (`routes/prompt-queue-retry`). The test runs two servers in one process. Outside Node each has its
+  own, and a second one on the same data is refused (`app/serve`).
 
 `node run.mjs server --every-test` runs the skipped tests too. `node run.mjs server --on-node` runs all
 of them against the TypeScript server in a process of its own (`app/node-server.mjs`). A new test that
@@ -91,6 +86,8 @@ Blood shows a gap in Blood.
 
 Where the TypeScript server is wrong and Blood is right:
 
+- The tools, the sign-in or the connection of a tool server that doesn't exist. The TypeScript server
+  answers with 500, Blood with 404.
 - A terminal whose id starts with a colon, such as `:bg:job`, belongs to any chat that has no agent
   yet, so archiving that chat's workspace refuses the terminal. In Blood it belongs to no chat.
 - When Chrome connects twice and the older connection answers last, the TypeScript server keeps the
@@ -119,6 +116,38 @@ The kits import the server's and the packages' TypeScript by name, as `@codeviso
 The `browser` kit leaves out three tests that read a picture's data inside the agent's code. An agent
 never sees that data, because the server hands it a file. `app/browser-pictures.test.ts` covers the
 same pictures through the whole server.
+
+## Comparing both servers on one folder
+
+The kits above show that both servers keep their promises. `compare` shows what nobody thought of:
+each server gets its own fresh copy of the same home folder, one after the other, and every answer is
+compared field by field.
+
+```sh
+node ../update-rehearsal/scripts/heavy-folder.mjs <unpacked released server> ~/compared 0.5 300
+node run.mjs compare ~/compared                  # --part reading|changes, --only word, --many 60, --report file
+```
+
+- **Reading:** every route that the TypeScript server's source names, with real ids from the folder,
+  the next pages included.
+- **Changes:** the same run of changes (`compare/changes.mjs`): create, rename, move, archive, queue,
+  settings, with a scripted Codex, then a wrong body for every route that writes. It compares the
+  answers, the events that apps hear, what the routes say afterwards and every row in the database.
+
+Both servers make up ids, each its own. An id of the one must stand for the same thing everywhere in the
+other (`compare/twins.mjs`).
+
+`compare/left-out.mjs` names every field that isn't compared, and why: moments, ids that a server makes
+up, words drawn at random. Add a field only when you know why it differs. Otherwise it's a gap: repair
+it, and write a test that runs against both servers.
+
+Run it on a quiet computer. On a busy one, questions take longer than their 60 seconds, and what a change
+sets off is heard only during the next one. Both then show up as differences.
+
+The folder is put back at the end. Give it where it was made, because the projects in it know their
+place, and keep four times its size free on the disk. Build both servers first. The command refuses your
+own home folder, but a server finds the agents that are installed on the computer, so use one without
+any, or hide them.
 
 ## Load
 
