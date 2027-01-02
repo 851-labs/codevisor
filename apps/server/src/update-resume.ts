@@ -21,7 +21,8 @@ import {
 import { isRecord } from "./unknown-values.js"
 import { forgetUpdatePause } from "./update-pauses.js"
 
-export const UPDATE_RESUME_STAGGER_MS = 3_000
+export const WOKEN_TOGETHER = 3
+export const LONGEST_WAKE_MS = 3_000
 export const NATIVE_RESUME_START_MS = 20_000
 
 export interface UpdateResumer {
@@ -31,50 +32,87 @@ export interface UpdateResumer {
   readonly close: () => void
 }
 
+interface TurnStart {
+  readonly within: (ms: number) => Promise<boolean>
+  readonly stop: () => void
+}
+
 export interface UpdateResumerDeps {
   readonly pausedTurns: PausedTurnStore
-  readonly continueSession: (turn: PausedTurn) => Promise<void>
-  readonly staggerMs?: number | undefined
+  readonly continueSession: (turn: PausedTurn) => Promise<Continued>
+  readonly watchTurnStart: (sessionId: string) => TurnStart
   readonly log?: ((line: string) => void) | undefined
 }
 
+export type Continued = "woken" | "left"
+
 export const makeUpdateResumer = (deps: UpdateResumerDeps): UpdateResumer => {
   const { pausedTurns, continueSession } = deps
-  const staggerMs = deps.staggerMs ?? UPDATE_RESUME_STAGGER_MS
   const log = deps.log ?? ((line: string) => console.log(line))
-  const timers = new Map<string, NodeJS.Timeout>()
+  const places = new Map<string, NodeJS.Timeout>()
+  let waiting: ReadonlyArray<PausedTurn> = []
 
-  const fire = async (turn: PausedTurn): Promise<void> => {
-    timers.delete(turn.sessionId)
-    try {
-      await continueSession(turn)
-    } catch (cause) {
-      log(`Could not continue ${turn.sessionId} after the update: ${failureMessage(cause)}`)
-    }
-    pausedTurns.remove(turn.sessionId)
+  const isWaiting = (sessionId: string): boolean =>
+    waiting.some((turn) => turn.sessionId === sessionId)
+
+  const leavePlace = (sessionId: string): void => {
+    if (!places.has(sessionId)) return
+    clearTimeout(places.get(sessionId))
+    places.delete(sessionId)
+    wakeNext()
   }
 
-  const schedule = (turn: PausedTurn, slot: number): void => {
-    const timer = setTimeout(() => void fire(turn), slot * staggerMs)
-    timer.unref()
-    timers.set(turn.sessionId, timer)
+  const fire = async (turn: PausedTurn): Promise<Continued> => {
+    try {
+      return await continueSession(turn)
+    } catch (cause) {
+      log(`Could not continue ${turn.sessionId} after the update: ${failureMessage(cause)}`)
+      return "left"
+    } finally {
+      pausedTurns.remove(turn.sessionId)
+    }
+  }
+
+  const wake = async (turn: PausedTurn): Promise<void> => {
+    const { sessionId } = turn
+    places.set(
+      sessionId,
+      setTimeout(() => leavePlace(sessionId), LONGEST_WAKE_MS)
+    )
+    const started = deps.watchTurnStart(sessionId)
+    try {
+      if ((await fire(turn)) === "woken") await started.within(LONGEST_WAKE_MS)
+    } finally {
+      started.stop()
+      leavePlace(sessionId)
+    }
+  }
+
+  const wakeNext = (): void => {
+    while (places.size < WOKEN_TOGETHER) {
+      const [next, ...rest] = waiting
+      if (next === undefined) return
+      waiting = rest
+      void wake(next)
+    }
   }
 
   return {
     resume: (turns) => {
-      const waiting = turns.filter((turn) => !timers.has(turn.sessionId))
-      if (waiting.length > 0) log(`Continuing ${waiting.length} chat(s) paused for the update`)
-      waiting.forEach(schedule)
+      const added = turns.filter(({ sessionId }) => !isWaiting(sessionId) && !places.has(sessionId))
+      if (added.length > 0) log(`Continuing ${added.length} chat(s) paused for the update`)
+      waiting = [...waiting, ...added]
+      wakeNext()
     },
-    isPending: (sessionId) => timers.has(sessionId),
+    isPending: isWaiting,
     cancel: (sessionId) => {
-      clearTimeout(timers.get(sessionId))
-      timers.delete(sessionId)
+      waiting = waiting.filter((turn) => turn.sessionId !== sessionId)
       pausedTurns.remove(sessionId)
     },
     close: () => {
-      for (const timer of timers.values()) clearTimeout(timer)
-      timers.clear()
+      waiting = []
+      for (const timer of places.values()) clearTimeout(timer)
+      places.clear()
     }
   }
 }
@@ -85,20 +123,21 @@ export const continueAfterUpdate = async (
   routeState: RouteState,
   serverId: string,
   turn: PausedTurn
-): Promise<void> => {
+): Promise<Continued> => {
   const { sessionId } = turn
   forgetUpdatePause(services, sessionId)
-  if (!(await canContinue(services, sessionId))) return
-  if (await waitsForAnswer(services, turn)) return
+  if (!(await canContinue(services, sessionId))) return "left"
+  if (await waitsForAnswer(services, turn)) return "left"
   const notice = noticeFor(routeState, turn)
   routeState.sandboxPauses.tell(sessionId)
   if (await resumedNatively(services, fanout, serverId, turn, notice)) {
     void drainPromptQueue(services, fanout, routeState, serverId, sessionId).catch(swallowError)
-    return
+    return "woken"
   }
 
   await queueRestartResumeOnce(services, sessionId, notice)
   void drainPromptQueue(services, fanout, routeState, serverId, sessionId).catch(swallowError)
+  return "woken"
 }
 
 const noticeFor = (
@@ -180,7 +219,7 @@ const agentSessionIdOf = async (
 ): Promise<string> =>
   (await run(services.db.getSessionSummary(sessionId))).agentSessionId ?? sessionId
 
-const watchTurnStart = (fanout: EventFanout, sessionId: string) => {
+export const watchTurnStart = (fanout: EventFanout, sessionId: string): TurnStart => {
   let started = false
   let wake: (() => void) | undefined
   const stop = fanout.subscribe((event) => {

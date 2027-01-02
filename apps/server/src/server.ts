@@ -78,7 +78,7 @@ import {
 import { handleRequest } from "./server-router.js"
 import { forwardSharedAccountEvents } from "./shared-account-events.js"
 import { startServerStorage } from "./storage/server-storage.js"
-import { continueAfterUpdate, makeUpdateResumer } from "./update-resume.js"
+import { continueAfterUpdate, makeUpdateResumer, watchTurnStart } from "./update-resume.js"
 import { makeServerUpdateRun } from "./update-run-server.js"
 
 export * from "./server-context.js"
@@ -118,7 +118,8 @@ export const makeCodevisorServerApp = (
   const sandboxPauses = makeSandboxPauses(config.sandboxPausePath)
   const updateResume = makeUpdateResumer({
     pausedTurns,
-    continueSession: (turn) => continueAfterUpdate(services, fanout, routeState, config.id, turn)
+    continueSession: (turn) => continueAfterUpdate(services, fanout, routeState, config.id, turn),
+    watchTurnStart: (sessionId) => watchTurnStart(fanout, sessionId)
   })
   const restart = makeRestartCoordinator({
     services,

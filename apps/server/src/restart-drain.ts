@@ -58,6 +58,11 @@ export interface RestartCoordinatorDeps {
   readonly onChange?: (() => void) | undefined
 }
 
+interface PauseRound {
+  readonly isLate: boolean
+  readonly ended: Set<string>
+}
+
 export const makeRestartCoordinator = (deps: RestartCoordinatorDeps): RestartCoordinator => {
   const { services, fanout, turns, pausedTurns, redrain } = deps
   const log = deps.log ?? ((line: string) => console.log(line))
@@ -151,14 +156,17 @@ export const makeRestartCoordinator = (deps: RestartCoordinatorDeps): RestartCoo
     }
   }
 
-  const interruptTurn = async (target: PauseTarget): Promise<void> => {
-    const { turn } = target
-    markPausingForUpdate(services, turn.sessionId)
+  const interruptTurn = async (target: PauseTarget, round: PauseRound): Promise<void> => {
+    const { sessionId } = target.turn
+    markPausingForUpdate(services, sessionId)
     const outcome = await stopTurn(target).catch((cause: unknown) => {
-      log(`Restart drain could not interrupt ${turn.sessionId}: ${failureMessage(cause)}`)
+      if (round.isLate) return undefined
+      log(`Restart drain could not interrupt ${sessionId}: ${failureMessage(cause)}`)
       return undefined
     })
-    if (outcome?.runtimeState === "retire") recordRetiredTurn(target, outcome)
+    if (outcome?.runtimeState !== "retire") return
+    round.ended.add(sessionId)
+    recordRetiredTurn(target, outcome)
   }
 
   const stopTurn = async ({ agentSessionId, turn }: PauseTarget): Promise<CancelResult> => {
@@ -185,16 +193,21 @@ export const makeRestartCoordinator = (deps: RestartCoordinatorDeps): RestartCoo
     ])
   }
 
-  const pauseLiveTurns = async (myGeneration: number, pauseScope: PauseScope): Promise<void> => {
-    const sessionIds = await liveSessionsIn(pauseScope)
+  const pauseLiveTurns = async (
+    myGeneration: number,
+    pauseScope: PauseScope,
+    round: PauseRound
+  ): Promise<void> => {
+    const live = await liveSessionsIn(pauseScope)
+    const sessionIds = live.filter((sessionId) => !round.ended.has(sessionId))
     if (sessionIds.length === 0) return
 
     const targets = (await Promise.all(sessionIds.map(pauseTarget))).filter(isDefined)
     if (generation !== myGeneration) return
 
     pausedTurns.add(targets.map((target) => target.turn))
-    log(`Restart drain pausing ${targets.length} live turn(s)`)
-    await destructive(Promise.all(targets.map(interruptTurn)))
+    if (!round.isLate) log(`Restart drain pausing ${targets.length} live turn(s)`)
+    await destructive(Promise.all(targets.map((target) => interruptTurn(target, round))))
   }
 
   let wakeDrain: (() => void) | undefined
@@ -212,10 +225,13 @@ export const makeRestartCoordinator = (deps: RestartCoordinatorDeps): RestartCoo
   const waitUntilIdle = async (
     until: number,
     myGeneration: number,
-    pauseScope: PauseScope
+    pauseScope: PauseScope,
+    ended: Set<string>
   ): Promise<void> => {
     while ((await countLive(pauseScope)) > 0 && Date.now() < until) {
       await pollPause()
+      if (generation !== myGeneration) return
+      await pauseLiveTurns(myGeneration, pauseScope, { isLate: true, ended })
       if (generation !== myGeneration) return
     }
   }
@@ -244,10 +260,11 @@ export const makeRestartCoordinator = (deps: RestartCoordinatorDeps): RestartCoo
     myGeneration: number,
     pauseScope: PauseScope
   ): Promise<RestartDrainState> => {
-    await pauseLiveTurns(myGeneration, pauseScope)
+    const ended = new Set<string>()
+    await pauseLiveTurns(myGeneration, pauseScope, { isLate: false, ended })
     if (generation !== myGeneration) return state()
 
-    await waitUntilIdle(Date.now() + PAUSE_SETTLE_MS, myGeneration, pauseScope)
+    await waitUntilIdle(Date.now() + PAUSE_SETTLE_MS, myGeneration, pauseScope, ended)
     if (generation !== myGeneration) return state()
 
     let finalized = true

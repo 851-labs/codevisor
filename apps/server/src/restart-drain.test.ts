@@ -8,10 +8,10 @@ import {
   UpdateInfo,
   type UpdateApplyState
 } from "@codevisor/api"
-import { Schema } from "effect"
-import { describe, expect, it } from "vitest"
+import { Effect, Schema } from "effect"
+import { describe, expect, it, vi } from "vitest"
 
-import { observableFixture } from "./changes-test-support.js"
+import { fixtureChanged, observableFixture } from "./changes-test-support.js"
 import { updateResumeNotice } from "./restart-notice.js"
 import { pauseForUpdate, restartStatePaths } from "./restart-test-support.js"
 import { UPDATING_MESSAGE } from "./routes/prompt-delivery.js"
@@ -339,29 +339,44 @@ describe("restart drain", () => {
     const paths = restartStatePaths()
     const { state, updater } = makeUpdater()
     const server = await startWithApp(services, undefined, { ...paths, updater })
-    const first = await openSession(server, "First", "first")
-    const second = await openSession(server, "Second", "second")
-    expect((await prompt(server, first, "prompt until cancelled")).status).toBe(202)
-    expect((await prompt(server, second, "prompt until cancelled")).status).toBe(202)
-    await waitFor(() => agents.prompts.length === 2)
+    const chats: Array<string> = []
+    for (const name of ["first", "second", "third", "fourth"]) {
+      const chat = await openSession(server, name, name)
+      expect((await prompt(server, chat, "prompt until cancelled")).status).toBe(202)
+      chats.push(chat)
+      await waitFor(() => agents.prompts.length === chats.length)
+    }
+    const [first, last] = [chats[0]!, chats[3]!]
     await jsonRequest(server, "/v1/update/apply", { method: "POST" })
     await waitFor(() => state.applyCalls === 1)
     await run(server.close)
-
-    const restarted = await startWithApp(services, undefined, paths)
-    await waitFor(() => agents.prompts.length === 3)
-    expect(agents.prompts[2]).toEqual(["agent-codex-first", updateResumeNotice([])])
-    expect((await jsonRequest(restarted, "/v1/restart/drain")).body).toMatchObject({
-      state: "idle",
-      pausedSessionIds: [second]
+    const silent: Array<readonly [string, string]> = []
+    const ending = Promise.withResolvers<{ stopReason: string }>()
+    vi.spyOn(services.agents, "prompt").mockImplementation((agentSessionId, input) => {
+      silent.push([agentSessionId, typeof input === "string" ? input : input.text])
+      fixtureChanged()
+      return Effect.promise(() => ending.promise)
     })
 
-    expect(await prompt(restarted, second, "what happened?")).toEqual({
+    const restarted = await startWithApp(services, undefined, paths)
+    await waitFor(() => silent.length === 3)
+    expect(new Set(silent)).toEqual(
+      new Set(
+        ["first", "second", "third"].map((name) => [`agent-codex-${name}`, updateResumeNotice([])])
+      )
+    )
+    expect((await jsonRequest(restarted, "/v1/restart/drain")).body).toMatchObject({
+      state: "idle",
+      pausedSessionIds: [last]
+    })
+
+    expect(await prompt(restarted, last, "what happened?")).toEqual({
       status: 409,
       body: { error: UPDATING_MESSAGE, code: "updating" }
     })
     expect((await prompt(restarted, first, "carry on", "queue")).status).toBe(202)
-    expect(pausedSessionIds(paths.pausedTurnsPath)).toEqual([second])
+    expect(pausedSessionIds(paths.pausedTurnsPath)).toEqual([last])
+    ending.resolve({ stopReason: "end_turn" })
   })
 
   it("refuses prompts, steers, queued sends, and goals while paused, and keeps the continue", async () => {

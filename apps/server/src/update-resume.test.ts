@@ -25,8 +25,9 @@ import { markPausingForUpdate, withUpdatePauseStop } from "./update-pauses.js"
 import {
   continueAfterUpdate,
   makeUpdateResumer,
+  LONGEST_WAKE_MS,
   NATIVE_RESUME_START_MS,
-  UPDATE_RESUME_STAGGER_MS
+  WOKEN_TOGETHER
 } from "./update-resume.js"
 
 const pausedAt = "2026-10-20T00:00:00.000Z"
@@ -44,15 +45,26 @@ const makeHarness = (path = makeStorePath()) => {
   const pausedTurns = makeFilePausedTurnStore(path)
   const continued: Array<string> = []
   const logs: Array<string> = []
+  const speakers = new Map<string, () => void>()
   const resumer = makeUpdateResumer({
     pausedTurns,
     continueSession: async ({ sessionId }) => {
       if (sessionId === "broken") throw new Error("session is gone")
       continued.push(sessionId)
+      return sessionId.startsWith("asks") ? "left" : "woken"
+    },
+    watchTurnStart: (sessionId) => {
+      const { promise, resolve } = Promise.withResolvers<boolean>()
+      speakers.set(sessionId, () => resolve(true))
+      return { within: () => promise, stop: () => speakers.delete(sessionId) }
     },
     log: (line) => logs.push(line)
   })
-  return { path, pausedTurns, continued, logs, resumer }
+  const speaks = async (sessionId: string) => {
+    speakers.get(sessionId)?.()
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  return { path, pausedTurns, continued, logs, resumer, speaks }
 }
 
 const pendingIds = (harness: ReturnType<typeof makeHarness>): ReadonlyArray<string> =>
@@ -62,56 +74,74 @@ describe("update resumer", () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }))
   afterEach(() => vi.useRealTimers())
 
-  it("staggers the continues so paused chats do not all start at once", async () => {
+  it("wakes the next chat as soon as one of the first speaks", async () => {
     const harness = makeHarness()
-    harness.pausedTurns.add(paused("a", "b", "c"))
+    harness.pausedTurns.add(paused("a", "b", "c", "d", "e"))
 
     harness.resumer.resume(harness.pausedTurns.read())
     await vi.advanceTimersByTimeAsync(0)
-    expect(harness.continued).toEqual(["a"])
-
-    await vi.advanceTimersByTimeAsync(UPDATE_RESUME_STAGGER_MS - 1)
-    expect(harness.continued).toEqual(["a"])
-    await vi.advanceTimersByTimeAsync(1)
-    expect(harness.continued).toEqual(["a", "b"])
-
-    await vi.advanceTimersByTimeAsync(UPDATE_RESUME_STAGGER_MS)
     expect(harness.continued).toEqual(["a", "b", "c"])
+    expect(harness.continued).toHaveLength(WOKEN_TOGETHER)
+
+    await harness.speaks("b")
+    expect(harness.continued).toEqual(["a", "b", "c", "d"])
+    await harness.speaks("a")
+    expect(harness.continued).toEqual(["a", "b", "c", "d", "e"])
     expect(pendingIds(harness)).toEqual([])
-    expect(harness.logs).toEqual(["Continuing 3 chat(s) paused for the update"])
+    expect(harness.logs).toEqual(["Continuing 5 chat(s) paused for the update"])
+  })
+
+  it("lets slow chats hold the others up for three seconds at most", async () => {
+    const harness = makeHarness()
+    harness.pausedTurns.add(paused("a", "b", "c", "d"))
+
+    harness.resumer.resume(harness.pausedTurns.read())
+    await vi.advanceTimersByTimeAsync(LONGEST_WAKE_MS - 1)
+    expect(harness.continued).toEqual(["a", "b", "c"])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(harness.continued).toEqual(["a", "b", "c", "d"])
+  })
+
+  it("keeps no place for a chat that stays as it is", async () => {
+    const harness = makeHarness()
+    harness.pausedTurns.add(paused("asks-1", "asks-2", "asks-3", "a"))
+
+    harness.resumer.resume(harness.pausedTurns.read())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(harness.continued).toEqual(["asks-1", "asks-2", "asks-3", "a"])
   })
 
   it("drops a chat's continue when the user stops it first", async () => {
     const harness = makeHarness()
-    harness.pausedTurns.add(paused("a", "b"))
+    harness.pausedTurns.add(paused("a", "b", "c", "d"))
     harness.resumer.resume(harness.pausedTurns.read())
     await vi.advanceTimersByTimeAsync(0)
-    expect(harness.resumer.isPending("b")).toBe(true)
+    expect(harness.resumer.isPending("d")).toBe(true)
 
-    harness.resumer.cancel("b")
+    harness.resumer.cancel("d")
     harness.resumer.cancel("never-paused")
 
-    expect(harness.resumer.isPending("b")).toBe(false)
+    expect(harness.resumer.isPending("d")).toBe(false)
     expect(pendingIds(harness)).toEqual([])
-    await vi.advanceTimersByTimeAsync(UPDATE_RESUME_STAGGER_MS * 2)
-    expect(harness.continued).toEqual(["a"])
+    await vi.advanceTimersByTimeAsync(LONGEST_WAKE_MS * 2)
+    expect(harness.continued).toEqual(["a", "b", "c"])
   })
 
   it("keeps waiting continues on disk when the server stops before they fire", async () => {
     const first = makeHarness()
-    first.pausedTurns.add(paused("a", "b"))
+    first.pausedTurns.add(paused("a", "b", "c", "d"))
     first.resumer.resume(first.pausedTurns.read())
     await vi.advanceTimersByTimeAsync(0)
 
     first.resumer.close()
-    await vi.advanceTimersByTimeAsync(UPDATE_RESUME_STAGGER_MS)
-    expect(first.continued).toEqual(["a"])
+    await vi.advanceTimersByTimeAsync(LONGEST_WAKE_MS)
+    expect(first.continued).toEqual(["a", "b", "c"])
 
     const second = makeHarness(first.path)
     second.resumer.resume(second.pausedTurns.read())
     second.resumer.resume(second.pausedTurns.read())
     await vi.advanceTimersByTimeAsync(0)
-    expect(second.continued).toEqual(["b"])
+    expect(second.continued).toEqual(["d"])
     expect(pendingIds(second)).toEqual([])
   })
 

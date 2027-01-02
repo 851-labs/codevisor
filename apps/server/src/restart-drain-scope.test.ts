@@ -189,7 +189,23 @@ describe("pausing chats for a harness update", () => {
 
     await expect(first).resolves.toMatchObject({ state: "idle" })
     await expect(widened).resolves.toMatchObject({ state: "idle" })
-    expect(world.interrupted).toEqual(["agent-claude"])
+    expect(new Set(world.interrupted)).toEqual(new Set(["agent-claude"]))
     expect(world.phases.at(-1)).toBe("idle")
+  })
+
+  it("stops a turn again that began only after it was stopped", async () => {
+    const world = await makeWorld([])
+    world.holdInterrupts.add("agent-claude")
+    markTurnLive(world.services, world.sessions.claude.id)
+
+    const drained = world.coordinator.begin(allChats)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(world.interrupted).toEqual(["agent-claude"])
+    world.holdInterrupts.clear()
+    await vi.advanceTimersByTimeAsync(300)
+
+    await expect(drained).resolves.toMatchObject({ state: "drained", remaining: 0 })
+    expect(world.interrupted).toEqual(["agent-claude", "agent-claude"])
+    world.coordinator.close()
   })
 })
