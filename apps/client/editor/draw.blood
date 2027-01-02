@@ -110,7 +110,8 @@ priv fn State.draw_document(
                 let state = s.status()
                 let room = std.num.max(48.0, size.w - 152.0 - v.measure_text(state, p.font(.Body)))
                 if !path.is_empty() {
-                    v.text("path", kit.truncate(mut v, path, p.font(.Body), room, .Middle), v.style(look))
+                    let shown = kit.cells.shown_name(path)
+                    v.text("path", kit.truncate(mut v, shown, p.font(.Body), room, .Middle), v.style(look))
                 }
                 if !state.is_empty() { v.text("state", state, v.style(look)) }
                 if placement is .Pane { s.controls(p, mut v) }
