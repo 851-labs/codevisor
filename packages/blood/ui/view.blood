@@ -3389,6 +3389,14 @@ pub fn View.surface<Msg>(mut v: ui.View<Msg>, key: str, slot_id: u32, w: ui.Sizi
     v.surface_styled(key, slot_id, w, h, ui.StyleId.none())
 }
 
+/// The same for a view that stays where nothing lies over it, such as a page that other things float over. Only macOS can
+/// do that so far. Elsewhere it hides as a whole like the others.
+pub fn View.surface_that_stays<Msg>(mut v: ui.View<Msg>, key: str, slot_id: u32, w: ui.Sizing, h: ui.Sizing) {
+    v.surface(key, slot_id, w, h)
+    let last = v.decl.surfaces.len() - 1
+    v.decl.surfaces[last].way = .Stays
+}
+
 /// Like `View.surface`, attaching `style` upfront.
 pub fn View.surface_styled<Msg>(mut v: ui.View<Msg>, key: str, slot_id: u32, w: ui.Sizing, h: ui.Sizing, style: ui.StyleId) {
     let node = put_styled(mut v, key, ui.engine.Kind.Surface { slot: slot_id }, w, h, 0.0, Option<u32>.None, "", style)

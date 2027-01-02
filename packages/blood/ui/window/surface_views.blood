@@ -1,7 +1,8 @@
 /// Native views in the places of `View.surface` on macOS, such as a web page. The shell keeps each in a box of its own
 /// over the Metal view, cut to the part of the surface on screen, and moves it in the transaction of the frame that has
 /// it there, so it never lags behind what Metal draws. While the window draws something over a surface
-/// (`SurfacePlacement.covered`) its view is hidden, and what the app drew in its place under the surface shows.
+/// (`SurfacePlacement.cover`) its view is hidden, and what the app drew in its place under the surface shows. One that
+/// stays (`View.surface_that_stays`) is hidden only there.
 namespace ui
 
 /// How many numbers `WindowHost.place_surfaces` has for each surface: 13 and 4 for each of its `SurfaceParts`.
@@ -60,10 +61,11 @@ fn Window.place_surfaces<Msg>(sh: ui.Window, w: ui.Scene<Msg>) needs { ui.Window
     let geometry: Vec<f32> = Vec.with_capacity(all.len * SURFACE_GEOMETRY_LEN)
     for p in all {
         let part = ui.engine.clip_to(p.clip, p.rect)
-        let shows = p.visible && !p.covered && part.w > 0.0 && part.h > 0.0
+        let is_there = p.visible && part.w > 0.0 && part.h > 0.0
+        let shows = match p.cover { .Clear if is_there => 1.0f32, .Partly if is_there => -1.0, _ => 0.0 }
         slots.push(p.slot_id)
         for n in [p.rect.x, p.rect.y, p.rect.w, p.rect.h, part.x, part.y, part.w, part.h] { geometry.push(n) }
-        for n in [p.radii.tl, p.radii.tr, p.radii.br, p.radii.bl, if shows { 1.0f32 } else { 0.0 }] { geometry.push(n) }
+        for n in [p.radii.tl, p.radii.tr, p.radii.br, p.radii.bl, shows] { geometry.push(n) }
         for i in 0..ui.engine.SURFACE_PARTS {
             let r = p.parts.rects[i]
             for n in [r.x, r.y, r.w, r.h] { geometry.push(n) }

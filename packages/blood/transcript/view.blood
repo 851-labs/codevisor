@@ -55,12 +55,16 @@ priv fn State.paint(
     let clear = if header.kind is .Pane && header.h > 0.0 && s.top > header.h { s.top } else { 0.0 }
     let selection = live_selection(plan, mut v, s, h)
     plan.refresh_link(mut v, s)
+    // An app is live below the bar, and where the edge of that ends.
+    let edge = if header.h <= 0.0 { 0.0 } else {
+        match header.kind { .Pane => kit.scroll.top_edge_reach(), .Window => kit.scroll.title_edge_reach(p) }
+    }
     let g = DrawContext {
         s, plan, p, now: v.now_ns, animates: v.springs.pref is .Full, selection
         selection_color: p.selected_text_background(
             s.focused
         )
-        player, clear_top: std.num.max(s.top, header.h), clear_bottom: h - cover
+        player, clear_top: std.num.max(s.top, header.h + edge), clear_bottom: h - cover
     }
     draw_send_animations(mut v, g)
     let style = v.style(ui.Style { clip_children: true, opacity: s.page_opacity(mut v) })

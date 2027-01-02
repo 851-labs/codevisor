@@ -19,13 +19,18 @@ namespace client.plugin_page
     Ends
     /// Our page is there, and the app in it isn't.
     Missing
+    /// What the wheel can move there, under the pointer.
+    Scrolls(webview.Scrolls)
+    /// The keyboard came into the page, and nothing there has it.
+    Entered
 }
 /// The shortest and the tallest that an app gets in a chat.
 pub const MIN_HEIGHT: f32 = 80.0
 pub const MAX_HEIGHT: f32 = 720.0
 
-/// Runs in the page before it begins. Frames have it too, and there it does nothing. One answer has to fit into the
-/// news of a page, so a long one comes in parts.
+/// Runs in the page before it begins, and in the frame of the app, where it only looks what the wheel could move: that
+/// goes to the chat around the app, unless what is under the pointer has more to show that way. One answer has to fit
+/// into the news of a page, so a long one comes in parts.
 const HANDLER: str = r#"
 if (window === window.top) {
   const waiting = []
@@ -50,6 +55,40 @@ if (window === window.top) {
     left = left.slice(7000)
     return (left === '' ? '.' : '+') + part
   }
+  addEventListener('message', ({ source, data }) => {
+    if (source !== window.frames[0] || data?.method !== 'codevisor/scrolls') return
+    postMessage({ type: 'scrolls', mode: data.params?.to })
+  })
+  // After a click the app has it a moment later. Otherwise nobody would see where it is.
+  addEventListener('focus', () => setTimeout(() => {
+    if (document.activeElement === document.body) postMessage({ type: 'entered' })
+  }, 50))
+} else if (window.parent === window.top) {
+  let over = null
+  let told = 'neither'
+  const moves = (at, down) => {
+    const room = down ? at.scrollHeight - at.clientHeight - at.scrollTop : at.scrollTop
+    if (room < 1) return false
+    const how = getComputedStyle(at).overflowY
+    return how === 'auto' || how === 'scroll' || (at === document.scrollingElement && how === 'visible')
+  }
+  const can = (down) => {
+    for (let at = over; at instanceof Element; at = at.assignedSlot ?? at.parentElement ?? at.getRootNode().host) {
+      if (moves(at, down)) return true
+    }
+    return false
+  }
+  const look = () => {
+    const [up, down] = [can(false), can(true)]
+    const to = up && down ? 'both' : up ? 'up' : down ? 'down' : 'neither'
+    if (to === told) return
+    told = to
+    window.top.postMessage({ jsonrpc: '2.0', method: 'codevisor/scrolls', params: { to } }, '*')
+  }
+  const quietly = { capture: true, passive: true }
+  addEventListener('pointermove', (e) => { over = e.composedPath()[0]; look() }, quietly)
+  addEventListener('pointerout', (e) => { if (e.relatedTarget === null) { over = null; look() } }, quietly)
+  addEventListener('scroll', look, quietly)
 }
 "#
 /// Waits until the page has something to say.
@@ -88,6 +127,11 @@ priv fn Raw.message(r: Raw) -> Option<Message> {
         "prefersBorder" => .Some(.HasBorder(r.value?))
         "requestTeardown" => .Some(.Ends)
         "frameFailed" => .Some(.Missing)
+        "scrolls" => match r.mode? {
+            "up" => .Some(.Scrolls(.Up)), "down" => .Some(.Scrolls(.Down)), "both" => .Some(.Scrolls(.Both))
+            _ => .Some(.Scrolls(.Neither))
+        }
+        "entered" => .Some(.Entered)
         _ => .None
     }
 }
@@ -111,11 +155,13 @@ test "what the page says is taken only as far as it makes sense" {
 {"type":"openLink","url":"https://example.org/"},{"type":"message","text":"  Go on ","viewId":"v"},
 {"type":"message","text":"Go on","viewId":""},{"type":"displayMode","mode":"pip","requestId":"display-mode-1"},
 {"type":"displayMode","mode":"cinema"},{"type":"appModes","modes":["inline","cinema","fullscreen"]},
-{"type":"prefersBorder","value":false},{"type":"requestTeardown"},{"type":"frameFailed"},{"type":"else"}]
+{"type":"prefersBorder","value":false},{"type":"requestTeardown"},{"type":"frameFailed"},{"type":"else"},
+{"type":"scrolls","mode":"both"},{"type":"scrolls","mode":"sideways"},{"type":"scrolls"},{"type":"entered"}]
 """
     assert b.take(said.trim()) == [
         .Height(211.0), .Height(MAX_HEIGHT), .Link("https://example.org/"), .Said { text: "Go on", view: "v" }
         .Wants(.Pip, .Some("display-mode-1")), .Knows([.Inline, .Fullscreen]), .HasBorder(false), .Ends, .Missing
+        .Scrolls(.Both), .Scrolls(.Neither), .Entered
     ]
 }
 test "a long answer comes in parts, and a page that says nonsense is not heard" {

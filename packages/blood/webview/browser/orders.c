@@ -288,6 +288,17 @@ static void set_state(Page *page, bool is_frozen) {
     send_method(host, next_number(), "Page.setWebLifecycleState", is_frozen ? "{\"state\":\"frozen\"}" : "{\"state\":\"active\"}");
     RELEASE(host);
 }
+// Chromium goes on from nowhere to the first thing in a page, or to the last. So this presses Tab for it.
+static void walk_in(Page *page, bool is_backward) {
+    static const char *const types[] = {"rawKeyDown", "keyUp"};
+    char params[160];
+    cef_browser_host_t *host = page->browser->get_host(page->browser);
+    for (size_t i = 0; i < COUNT_OF(types); i++) {
+        snprintf(params, sizeof params, "{\"type\":\"%s\",\"key\":\"Tab\",\"code\":\"Tab\",\"windowsVirtualKeyCode\":9,\"modifiers\":%d}", types[i], is_backward ? 8 : 0);
+        send_method(host, next_number(), "Input.dispatchKeyEvent", params);
+    }
+    RELEASE(host);
+}
 static void give_focus(Page *page) {
     cef_browser_host_t *host = page->browser->get_host(page->browser);
     host->set_focus(host, 1);
@@ -327,6 +338,7 @@ static void act(Page *page, const Order *order) {
     case ACTION_VISIT: visit(page, order); break;
     case ACTION_RUN: run_script(page, order); break;
     case ACTION_EVALUATE: evaluate_script(page, order); break;
+    case ACTION_WALK: walk_in(page, size && *(const char *)bytes == '1'); break;
     case ACTION_BACK: b->go_back(b); break;
     case ACTION_FORWARD: b->go_forward(b); break;
     case ACTION_RELOAD: b->reload(b); break;

@@ -21,7 +21,7 @@ pub enum AppContent {
     /// The button of its note.
     Act
     /// Whether the page has the keyboard of the window.
-    Keyboard(bool)
+    Keyboard(kit.web.Typing)
     /// The control that its page is.
     At(ui.Id)
 }

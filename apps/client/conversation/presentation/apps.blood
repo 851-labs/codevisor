@@ -50,6 +50,7 @@ fn State.app_said(mut s: State, out: Option<transcript.Out>, mut cmds: ui.Cmds<M
     true
 }
 fn State.on_app(mut s: State, move m: client.chat_apps.Msg, mut cmds: ui.Cmds<Msg>) {
+    if m is .Leave { let field = s.composer.surface_id(); if !field.is_none() { cmds.focus(field) } }
     cmds.scope({ (move m: client.chat_apps.Msg) -> Msg => .Apps(move m) }) { mut c => s.apps.on(move m, mut c) }
     s.dress_apps()
 }

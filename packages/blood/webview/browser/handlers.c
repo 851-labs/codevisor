@@ -320,7 +320,7 @@ static int CEF_CALLBACK wants_focus(cef_focus_handler_t *self, cef_browser_t *br
 cef_focus_handler_t focus = {.base = BASE(cef_focus_handler_t), .on_set_focus = wants_focus, .on_take_focus = keyboard_left};
 
 // As Chromium counts keys on every system.
-enum { KEY_F1 = 0x70, KEY_F12 = 0x7B, CHORD = EVENTFLAG_CONTROL_DOWN | EVENTFLAG_ALT_DOWN };
+enum { KEY_ESCAPE = 0x1B, KEY_F1 = 0x70, KEY_F12 = 0x7B, CHORD = EVENTFLAG_CONTROL_DOWN | EVENTFLAG_ALT_DOWN };
 // The app has these even if the page would take them, as in every browser: nobody must be caught in a page.
 static bool is_reserved(const cef_key_event_t *key) {
     return (key->modifiers & CHORD) == EVENTFLAG_CONTROL_DOWN && key->windows_key_code && strchr("\tTWN", key->windows_key_code);
@@ -340,10 +340,12 @@ static int CEF_CALLBACK key_before_page(cef_keyboard_handler_t *self, cef_browse
     RELEASE(browser);
     return is_taken;
 }
+// An app is a part of a chat, and Escape leads back to it. A page in a tab keeps that for itself.
 static int CEF_CALLBACK key_after_page(cef_keyboard_handler_t *self, cef_browser_t *browser, const cef_key_event_t *key, cef_event_handle_t event) {
-    const bool is_taken = is_shortcut(key) && key->type != KEYEVENT_CHAR;
-    Page *page = is_taken ? page_of(browser) : NULL;
-    if (page) hand_over(page, key, event);
+    Page *page = page_of(browser);
+    const bool leaves = key->windows_key_code == KEY_ESCAPE && page && page->script;
+    const bool is_taken = (leaves || is_shortcut(key)) && key->type != KEYEVENT_CHAR;
+    if (is_taken && page) hand_over(page, key, event);
     RELEASE(browser);
     return is_taken;
 }

@@ -26,17 +26,34 @@ fn surface_parts(decl: ui.engine.Decl, shown: ui.engine.Shown, i: u64, area: ui.
         if shown.style[j].overlay { overlay_end = std.num.max(overlay_end, end_of(decl, j)) }
         if j < i && (end_of(decl, j) > i || in_overlay || j >= overlay_end) { continue }
         if !(takes_pointer(decl, j) || row_paints(decl, shown, j, live)) || !reaches(shown, j, area) { continue }
-        let part = ui.engine.clip_to(area, ui.engine.clip_to(shown.clip[j], shown.presented[j]))
-        let is_known = for k in 0..count { if holds(parts.rects[k], part) { break true } } else { false }
-        if is_known { continue }
-        if count < SURFACE_PARTS {
-            parts.rects[count] = part
-            count += 1
-        } else {
-            parts.rects[count - 1] = around(parts.rects[count - 1], part)
-        }
+        parts.add(mut count, ui.engine.clip_to(area, ui.engine.clip_to(shown.clip[j], shown.presented[j])))
     }
     parts
+}
+/// The holes in a surface that stays: each where something lies over it, as far as the shadow of that goes, and half as many
+/// places further where the thing itself is, which gets the clicks.
+pub const SURFACE_HOLES: u64 = 3
+@budget(max_heap_allocs: 0)
+priv fn SurfaceParts.cut(mut all: SurfaceParts, mut count: u64, shown: ui.engine.Shown, j: u64, area: ui.Rect) {
+    let hole = ui.engine.clip_to(area, with_shadow(shown, j))
+    let thing = ui.engine.clip_to(area, ui.engine.clip_to(shown.clip[j], shown.presented[j]))
+    for k in 0..count { if holds(all.rects[k], hole) && holds(all.rects[k + SURFACE_HOLES], thing) { return } }
+    if count < SURFACE_HOLES {
+        all.rects[count] = hole
+        all.rects[count + SURFACE_HOLES] = thing
+        count += 1
+        return
+    }
+    all.rects[count - 1] = around(all.rects[count - 1], hole)
+    all.rects[count - 1 + SURFACE_HOLES] = around(all.rects[count - 1 + SURFACE_HOLES], thing)
+}
+@budget(max_heap_allocs: 0)
+priv fn SurfaceParts.add(mut all: SurfaceParts, mut count: u64, part: ui.Rect) {
+    for k in 0..count { if holds(all.rects[k], part) { return } }
+    if count < SURFACE_PARTS {
+        all.rects[count] = part
+        count += 1
+    } else { all.rects[count - 1] = around(all.rects[count - 1], part) }
 }
 @budget(max_heap_allocs: 0)
 priv fn takes_pointer(decl: ui.engine.Decl, j: u64) -> bool {
@@ -54,11 +71,31 @@ priv fn around(a: ui.Rect, b: ui.Rect) -> ui.Rect {
     ui.Rect { x, y, w: right - x, h: bottom - y }
 }
 
-/// Whether a row that paints after the surface of node `i`, or one of the overlay layer outside it, reaches into
-/// `area`, the part of the surface on screen. Rows that only lay out others paint nothing and don't count.
+/// How the surface of node `i` is covered, whose part on screen is `area`, and which parts of it are not its own.
 @budget(max_heap_allocs: 0)
-fn surface_is_covered(decl: ui.engine.Decl, shown: ui.engine.Shown, i: u64, area: ui.Rect) -> bool {
+fn cover_of(
+    decl: ui.engine.Decl, shown: ui.engine.Shown, i: u64, area: ui.Rect, way: ui.engine.SurfaceWay
+) -> (ui.engine.SurfaceCover, ui.engine.SurfaceParts) {
+    let count: u64 = 0
+    let under = SurfaceParts {}
+    let is_covered = collect_cover(decl, shown, i, area, way, mut under, mut count)
+    if !is_covered { return (.Clear, surface_parts(decl, shown, i, area)) }
+    if way is .Stays {
+        let is_whole = for k in 0..count { if holds(under.rects[k], area) { break true } } else { false }
+        if !is_whole { return (.Partly, under) }
+    }
+    (.Whole, surface_parts(decl, shown, i, area))
+}
+/// Whether a row that paints after the surface of node `i`, or one of the overlay layer outside it, reaches into `area`.
+/// Rows that only lay out others paint nothing and don't count. For a surface that stays, `under` gets what each covers,
+/// with its shadow.
+@budget(max_heap_allocs: 0)
+priv fn collect_cover(
+    decl: ui.engine.Decl, shown: ui.engine.Shown, i: u64, area: ui.Rect, way: ui.engine.SurfaceWay
+    mut under: SurfaceParts, mut count: u64
+) -> bool {
     if !(area.w > 0.0 && area.h > 0.0) { return false }
+    let all = way is .Stays
     let n = std.num.min(shown.presented.len(), std.num.min(shown.style.len(), shown.alpha.len()))
     let live = std.num.min(shown.live_row_len(), decl.len())
     let own_end = end_of(decl, i)
@@ -73,22 +110,40 @@ fn surface_is_covered(decl: ui.engine.Decl, shown: ui.engine.Shown, i: u64, area
             if is_ancestor || in_overlay || j >= overlay_end { continue }
         }
         if !row_paints(decl, shown, j, live) { continue }
-        if reaches(shown, j, area) { return true }
+        if !reaches(shown, j, area) { continue }
+        if !all { return true }
+        under.cut(mut count, shown, j, area)
     }
     // Pictures and drawings belong to rows that paint nothing of their own.
     for at in decl.images {
         let j = at.node.to_u64()
-        if is_above(decl, i, own_end, j, in_overlay, shown, live) && reaches(shown, j, area) { return true }
+        if !is_above(decl, i, own_end, j, in_overlay, shown, live) || !reaches(shown, j, area) { continue }
+        if !all { return true }
+        under.cut(mut count, shown, j, area)
     }
     for at in decl.tris {
         let j = at.node.to_u64()
-        if is_above(decl, i, own_end, j, in_overlay, shown, live) && reaches(shown, j, area) { return true }
+        if !is_above(decl, i, own_end, j, in_overlay, shown, live) || !reaches(shown, j, area) { continue }
+        if !all { return true }
+        under.cut(mut count, shown, j, area)
     }
     for rec in decl.canvases {
         let j = rec.node.to_u64()
-        if is_above(decl, i, own_end, j, in_overlay, shown, live) && reaches(shown, j, area) { return true }
+        if !is_above(decl, i, own_end, j, in_overlay, shown, live) || !reaches(shown, j, area) { continue }
+        if !all { return true }
+        under.cut(mut count, shown, j, area)
     }
-    false
+    count > 0
+}
+/// How far the widest shadow of floating glass goes.
+priv const GLASS_SHADOW_REACH: f32 = 24.0
+/// What row `j` shows of itself and around itself.
+@budget(max_heap_allocs: 0)
+priv fn with_shadow(shown: ui.engine.Shown, j: u64) -> ui.Rect {
+    let (st, r) = (shown.style[j], shown.presented[j])
+    let cast = if st.shadow_alpha > 0.0 { st.shadow_blur * 2.0 + st.shadow_dy.abs() } else { 0.0 }
+    let reach = if st.glass is .Flat { cast } else { std.num.max(cast, GLASS_SHADOW_REACH) }
+    ui.engine.clip_to(shown.clip[j], ui.Rect.new(r.x - reach, r.y - reach, r.w + reach * 2.0, r.h + reach * 2.0))
 }
 
 /// Whether node `i` or one of its ancestors lies in the overlay layer.

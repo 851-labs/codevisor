@@ -36,7 +36,7 @@ fn State.hear_app(mut s: State, view: str, move m: client.plugin_page.Message) {
         .Wants(.Pip, request) => s.app_leaves(view, .Pip, request)
         .Wants(_, request) => s.app_stays(view, request)
         .Ends => s.app_leaves(view, .Inline, .None)
-        .Height(_) | .HasBorder(_) | .Knows(_) | .Link(_) | .Missing => {}
+        .Height(_) | .HasBorder(_) | .Knows(_) | .Link(_) | .Missing | .Scrolls(_) | .Entered => {}
     }
 }
 /// Without its chat there is nowhere to go back to.

@@ -167,6 +167,9 @@ pub fn title_edge_effect<Msg>(mut v: ui.View<Msg>, key: str, h: f32, above: f32,
     v.rect("blur", ui.Box { h: .Fixed(h + SOFT_EDGE_REACH), style: v.style(soft) })
     v.end(move g)
 }
+/// How far these two go on under the bar.
+pub fn top_edge_reach() -> f32 { 1.0 }
+pub fn title_edge_reach(p: kit.Palette) -> f32 { if p.goes_under_title() { SOFT_EDGE_REACH } else { top_edge_reach() } }
 /// Lies between a page that goes on under bars `h` tall and what is on those bars. It stops clicks and wheels, which
 /// would reach the page, and moves the window as a title bar does. Nothing of it shows: the page draws the blur.
 pub fn cover<Msg>(mut v: ui.View<Msg>, key: str, h: f32) {

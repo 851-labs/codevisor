@@ -130,6 +130,11 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
             .Point(message) => Native.action(page.slot, 31, message)
             .Run(script) => Native.action(page.slot, 36, script)
             .Evaluate(script) => Native.action(page.slot, 37, script)
+            .Scrolls(where_) => {
+                let digit = match where_ { .Neither => "0", .Up => "1", .Down => "2", .Both => "3" }
+                Native.action(page.slot, 38, digit)
+            }
+            .Walk(way) => Native.action(page.slot, 39, match way { .Forward => "0", .Backward => "1" })
             .Choose(choice) => Native.action(page.slot, 33, std.json.encode(choice))
             .GiveFiles(files) => Native.action(page.slot, 34, std.json.encode(files))
             .Offer(child) => Native.action(page.slot, 29, "${child.slot}")

@@ -68,6 +68,8 @@ pub fn State.take_asks(mut s: State) -> Vec<Ask> { std.mem.take(mut s.asks) }
 pub fn State.has_page(s: State) -> bool {
     s.apps.any({ a => (a.stage is .Small(_) || s.in_sight.contains(a.row)) && a.page.slot().is_some() })
 }
+/// Whether somebody is in an app with the keyboard.
+pub fn State.has_keyboard(s: State) -> bool { s.apps.any({ a => a.page.has_keyboard() }) }
 /// Whether there is anything to run.
 pub fn State.is_idle(s: State) -> bool { s.in_sight.is_empty() && s.apps.is_empty() && s.ending.is_empty() }
 
@@ -187,7 +189,7 @@ pub fn State.turn(
                     s.ending.push(move old)
                     a.stage = .Closed
                 }
-                .Knows(_) | .Link(_) | .Missing => {}
+                .Knows(_) | .Link(_) | .Missing | .Scrolls(_) | .Entered => {}
             }
         }
     }
@@ -203,10 +205,13 @@ pub enum Msg {
     /// The colors of the app changed, or the chat was drawn for the first time.
     StandOn(Ground)
     Card(CardMsg)
+    /// Somebody wants back to the message field, which the chat has.
+    Leave
 }
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     match move m {
         .StandOn(ground) => s.ground = .Some(ground)
+        .Leave => {}
         .Card(m) => s.on_card(move m, mut cmds)
         .Page(row, what) => s.pass(row, move what, mut cmds)
         .Row(row, .Act) => {

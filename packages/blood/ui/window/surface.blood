@@ -6,7 +6,12 @@ namespace ui.engine
 /// One declared `Kind.Surface` leaf recorded in `Decl.surfaces` so phase 3 collects placements in
 /// `O(surfaces)` without scanning trees that host no native subviews.
 @derive(Eq, Copy)
-pub struct SurfaceAt { node: u32, slot_id: u32 }
+pub struct SurfaceAt { node: u32, slot_id: u32, way: SurfaceWay = .Hides }
+
+/// What a native view does when the window draws something over a part of it: it goes as a whole, or stays beside that.
+@derive(Eq, Copy) pub enum SurfaceWay { Hides, Stays }
+/// How much of a surface is under what the window draws. One that hides is never `Partly` covered.
+@derive(Eq, Copy, Show) pub enum SurfaceCover { Clear, Partly, Whole }
 
 /// Resolved placement of a `View.surface` slot for the committed frame, in window points.
 /// `clip` is `ui.Rect.zero()` when unclipped, or `empty_clip()` when clipped out; `visible` is
@@ -19,9 +24,9 @@ pub struct SurfacePlacement {
     clip: ui.Rect
     visible: bool
     overlay: bool
-    /// Something that the window draws lies over it. The shell hides the native view meanwhile.
-    covered: bool = false
-    /// Where the pointer is the app's, though the surface is there.
+    /// Where something that the window draws lies over it, the shell hides the native view meanwhile.
+    cover: SurfaceCover = .Clear
+    /// Where the pointer is the app's, though the surface is there. Of one that is `Partly` covered, its holes: see `SURFACE_HOLES`.
     parts: ui.engine.SurfaceParts = ui.engine.SurfaceParts {}
 }
 
@@ -52,7 +57,7 @@ priv fn same_placement(a: ui.engine.SurfacePlacement, b: ui.engine.SurfacePlacem
     a.slot_id == b.slot_id
         && a.visible == b.visible
         && a.overlay == b.overlay
-        && a.covered == b.covered
+        && a.cover == b.cover
         && a.parts == b.parts
         && rect_close(a.rect, b.rect)
         && radii_close(a.radii, b.radii)
@@ -103,6 +108,8 @@ pub fn collect_surfaces(decl: ui.engine.Decl, mut shown: ui.engine.Shown) {
         let visible = std.f32.is_finite(alpha) && alpha > 0.0
             && rect.w > 0.0 && rect.h > 0.0
             && (ui.engine.is_no_clip(clip) || (clipped.w > 0.0 && clipped.h > 0.0))
+        let (cover, parts) = if visible { ui.engine.cover_of(decl, shown, i, clipped, sa.way) }
+            else { (SurfaceCover.Clear, ui.engine.SurfaceParts {}) }
         shown.surfaces.push(ui.engine.SurfacePlacement {
             slot_id: sa.slot_id
             rect
@@ -110,8 +117,8 @@ pub fn collect_surfaces(decl: ui.engine.Decl, mut shown: ui.engine.Shown) {
             clip
             visible
             overlay: st.overlay
-            covered: visible && ui.engine.surface_is_covered(decl, shown, i, clipped)
-            parts: if visible { ui.engine.surface_parts(decl, shown, i, clipped) } else { ui.engine.SurfaceParts {} }
+            cover
+            parts
         })
     }
 }

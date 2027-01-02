@@ -246,6 +246,10 @@ static void press(uint32_t slot, uint32_t code, uint32_t sym, uint32_t text, uin
     key.down = 0;
     guests[slot].calls->presses(guests[slot].self, &key);
 }
+static bool gives_back(uint32_t code) {
+    for (const uint64_t until = now_ms() + PATIENCE_MS; returned.code != code && now_ms() < until;) listen_for(20);
+    return returned.code == code;
+}
 static FILE *children_of(int process) {
     char path[64];
     snprintf(path, sizeof path, "/proc/%d/task/%d/children", process, process);
@@ -355,6 +359,7 @@ static void *attend(void *context) {
     if (strstr(asked, "GET /slow")) length = snprintf(page, sizeof page, "%s", slow);
     if (strstr(asked, "GET /writing")) length = snprintf(page, sizeof page, "%s", writing);
     if (strstr(asked, "GET /document")) length = snprintf(page, sizeof page, "%s", document);
+    if (strstr(asked, "GET /framed")) length = snprintf(page, sizeof page, "<script>document.write(`<iframe src='http://localhost:${location.port}/'></iframe>`)</script>");
     if (strstr(asked, "GET /never")) sleep(60);
     if (strstr(asked, "GET /next")) {
         length = snprintf(page, sizeof page, "<title>Next</title>");
@@ -534,9 +539,28 @@ static void hear_an_app(int port) {
     assert(hears(12, "\"evaluated\":{\"text\":\"first \xc3\xa9\"}"));
     act(12, ACTION_EVALUATE, "5");
     assert(hears(12, "\"evaluated\":{}"));
+    // Escape leads out of it, as soon as the app has no use for that any more.
+    enum { ESCAPE_CODE = 9, ESCAPE = 0xFF1B };
+    act(12, ACTION_FOCUS, "");
+    run(12, "addEventListener('keydown', (e) => { e.preventDefault(); document.title = 'closed a menu' }, {once: true}); document.title = 'a menu'", "\"title\":\"a menu\"");
+    press(12, ESCAPE_CODE, ESCAPE, 0, 0);
+    assert(hears(12, "\"title\":\"closed a menu\"") && returned.code != ESCAPE_CODE);
+    press(12, ESCAPE_CODE, ESCAPE, 0, 0);
+    assert(gives_back(ESCAPE_CODE) && returned.sym == ESCAPE);
     act(12, ACTION_EVALUATE, "new Promise(() => {})");
     act(12, ACTION_RUN, "location.reload()");
     assert(hears(12, "\"evaluated\":{}"));
+    act(12, ACTION_CLOSE, "");
+    assert(hears(12, "\"closed\":true"));
+}
+// The app itself is in a frame from elsewhere, which is a program of its own. The script is there too.
+static void reach_a_frame(int port) {
+    static const char home[] = "{\"app\":true,\"script\":\"if (window === top) addEventListener('message', (e) => { document.title = e.data });"
+                               " else top.postMessage('also at ' + location.hostname, '*')\"}";
+    char address[64];
+    snprintf(address, sizeof address, "http://127.0.0.1:%d/framed", port);
+    assert(web_open(12, (const uint8_t *)address, strlen(address), (const uint8_t *)home, strlen(home)) && web_attach(1, 12, 12));
+    assert(hears(12, "\"title\":\"also at localhost\""));
     act(12, ACTION_CLOSE, "");
     assert(hears(12, "\"closed\":true"));
 }
@@ -793,8 +817,7 @@ int main(void) {
     assert(hears(1, "\"title\":\"from outside later\""));
     // One that it has no use for comes back.
     press(1, 28, 't', 0, HELD_CONTROL);
-    for (const uint64_t until = now_ms() + PATIENCE_MS; returned.code != 28 && now_ms() < until;) listen_for(20);
-    assert(returned.code == 28 && returned.sym == 't' && returned.held == HELD_CONTROL);
+    assert(gives_back(28) && returned.sym == 't' && returned.held == HELD_CONTROL);
 
     // The client shows the menu, and the choice goes back.
     guests[1].calls->types(guests[1].self, " and more", strlen(" and more"));
@@ -894,6 +917,7 @@ int main(void) {
 
     stay_a_guest(port);
     hear_an_app(port);
+    reach_a_frame(port);
 
     // The first page of a machine waits until the way there is ready. What the window tells it meanwhile isn't lost.
     visit_machine(3, port, "Came with: none");

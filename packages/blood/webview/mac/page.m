@@ -132,6 +132,8 @@ void web_stop(void) {
 @property(nonatomic, copy) NSString *script;
 @property(nonatomic, copy) NSString *goesTo;
 @property(nonatomic) int install;
+// Of an app: what is under the pointer can scroll up with 1, and down with 2.
+@property(nonatomic) int scrolls;
 @property(nonatomic, copy) NSDictionary *device;
 // The client has a picture of this page with this device in a pane of this size.
 @property(nonatomic) BOOL isPhotographed;
@@ -479,6 +481,7 @@ static BOOL sendMethod(cef_browser_host_t *, int, NSString *, NSDictionary *);
 @implementation WebContainer
 // An app in a chat is as tall as it needs, so up and down scrolls the chat around it. The window asks for this.
 - (BOOL)leavesScrollingToWindow { return self.script != nil; }
+- (BOOL)scrollsItselfDown:(BOOL)down { return (self.scrolls & (down ? 2 : 1)) != 0; }
 - (void)revealFrame:(NSNumber *)ticket {
     if (self.reveal != ticket.intValue) return;
     self.reveal = 0;
@@ -568,10 +571,15 @@ static void activityResult(NSNumber *slot, id value) {
     };
     [activity removeObjectForKey:slot];
 }
-static BOOL sendMethod(cef_browser_host_t *host, int identifier, NSString *method, NSDictionary *params) {
-    NSDictionary *request = @{@"id":@(identifier), @"method":method, @"params":params};
+// To a frame that runs in a program of its own, or to the page without one.
+static BOOL sendTo(NSString *frame, cef_browser_host_t *host, int identifier, NSString *method, NSDictionary *params) {
+    NSMutableDictionary *request = [@{@"id":@(identifier), @"method":method, @"params":params} mutableCopy];
+    request[@"sessionId"] = frame;
     NSData *data = [NSJSONSerialization dataWithJSONObject:request options:0 error:NULL];
     return data && host->send_dev_tools_message(host, data.bytes, data.length);
+}
+static BOOL sendMethod(cef_browser_host_t *host, int identifier, NSString *method, NSDictionary *params) {
+    return sendTo(nil, host, identifier, method, params);
 }
 
 static BOOL isDark;
@@ -582,14 +590,35 @@ static void dress(cef_browser_t *b) {
     RELEASE(host);
 }
 static void observe(cef_browser_host_t *, NSNumber *);
-// Chromium keeps both for every page that comes.
+// Chromium keeps both for every page that comes, and says so when `number` comes back. A frame is there already when we hear
+// of it.
+static void giveScript(NSString *frame, cef_browser_host_t *host, WebContainer *view, int number) {
+    sendTo(frame, host, ++sequence, @"Page.enable", @{});
+    sendTo(frame, host, number, @"Page.addScriptToEvaluateOnNewDocument", @{@"source":view.script, @"runImmediately":@(frame != nil)});
+}
 static void beginWithScript(cef_browser_t *b, WebContainer *view) {
     cef_browser_host_t *host = b->get_host(b);
     observe(host, @(view.slot));
-    sendMethod(host, ++sequence, @"Page.enable", @{});
     view.install = ++sequence;
-    sendMethod(host, sequence, @"Page.addScriptToEvaluateOnNewDocument", @{@"source":view.script});
+    // A frame from elsewhere is a program of its own, and gets nothing that the page has.
+    sendMethod(host, ++sequence, @"Target.setAutoAttach", @{@"autoAttach":@YES, @"waitForDebuggerOnStart":@NO, @"flatten":@YES});
+    giveScript(nil, host, view, view.install);
     RELEASE(host);
+}
+static void happened(cef_dev_tools_message_observer_t *self, cef_browser_t *b, const cef_string_t *method, const void *params, size_t size) {
+    NSNumber *slot = slots[@(b->get_identifier(b))];
+    RELEASE(b);
+    if (!parents[slot].script || ![text(method) isEqual:@"Target.attachedToTarget"]) return;
+    NSDictionary *about = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:params length:size] options:0 error:NULL];
+    NSString *frame = about[@"sessionId"];
+    // Chromium takes no message while it tells of this one.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        cef_browser_t *page = browsers[slot].pointerValue;
+        if (!page || !frame.length) return;
+        cef_browser_host_t *host = page->get_host(page);
+        giveScript(frame, host, parents[slot], ++sequence);
+        RELEASE(host);
+    });
 }
 // One that can be light or dark is what the app is, also where the person chose something else than the Mac has.
 void web_dark(int32_t is) {
@@ -820,7 +849,8 @@ static int spoke(cef_dev_tools_message_observer_t *self, cef_browser_t *b, const
     return 1;
 }
 static cef_dev_tools_message_observer_t observer = {
-    .base = BASE(cef_dev_tools_message_observer_t), .on_dev_tools_message = spoke, .on_dev_tools_method_result = result
+    .base = BASE(cef_dev_tools_message_observer_t), .on_dev_tools_message = spoke, .on_dev_tools_method_result = result,
+    .on_dev_tools_event = happened
 };
 static void observe(cef_browser_host_t *host, NSNumber *slot) {
     if (registrations[slot]) return;
@@ -1361,6 +1391,65 @@ static int chooseFile(cef_dialog_handler_t *self, cef_browser_t *b, cef_file_dia
 static cef_dialog_handler_t fileHandler = {.base = BASE(cef_dialog_handler_t), .on_file_dialog = chooseFile};
 static cef_dialog_handler_t *get_files(cef_client_t *self) { return &fileHandler; }
 
+// ---- The keyboard, as browser/handlers.c has it for Linux and Windows
+
+// What the window draws itself lies beside the page, under it.
+static NSView *windowsOwn(NSWindow *window) {
+    for (NSView *view in window.contentView.subviews) if ([view isKindOfClass:NSClassFromString(@"UiMetalView")]) return view;
+    return nil;
+}
+static BOOL hasKeyboard(NSView *page) {
+    NSResponder *now = page.window.firstResponder;
+    return [now isKindOfClass:NSView.class] && [(NSView *)now isDescendantOf:page];
+}
+// Something of the app has the keyboard now, which draws that itself. macOS still gives the keys to the page.
+static void leave(NSView *page) {
+    if (page.window && hasKeyboard(page)) [page.window makeFirstResponder:windowsOwn(page.window)];
+}
+// The window gets the key as if the page had never been there.
+static void handOver(cef_browser_t *b, NSEvent *key) {
+    WebContainer *page = parents[slots[@(b->get_identifier(b))]];
+    if (!page.window || !key) return;
+    leave(page);
+    [NSApp postEvent:key atStart:YES];
+}
+// A page would otherwise take the keyboard as soon as it is loaded, also from somebody who writes.
+static int wantsFocus(cef_focus_handler_t *self, cef_browser_t *b, cef_focus_source_t source) {
+    RELEASE(b);
+    return source == FOCUS_SOURCE_NAVIGATION;
+}
+// Tab went past the last thing in the page, or before the first. It goes on in the app.
+static void keyboardLeft(cef_focus_handler_t *self, cef_browser_t *b, int next) {
+    enum { TAB = 48 };
+    NSString *typed = next ? @"\t" : @"\x19";
+    NSWindow *window = parents[slots[@(b->get_identifier(b))]].window;
+    handOver(b, [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:next ? 0 : NSEventModifierFlagShift
+        timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil characters:typed
+        charactersIgnoringModifiers:typed isARepeat:NO keyCode:TAB]);
+    RELEASE(b);
+}
+// An app is a part of a chat, and Escape leads back to it if the app has no use for it. A page in a tab keeps it.
+static int keyAfterPage(cef_keyboard_handler_t *self, cef_browser_t *b, const cef_key_event_t *key, cef_event_handle_t event) {
+    enum { ESCAPE = 53 };
+    BOOL leaves = (key->type == KEYEVENT_RAWKEYDOWN || key->type == KEYEVENT_KEYDOWN) && key->native_key_code == ESCAPE &&
+        parents[slots[@(b->get_identifier(b))]].script;
+    if (leaves) handOver(b, (__bridge NSEvent *)event);
+    RELEASE(b);
+    return leaves;
+}
+// Chromium goes on from nowhere to the first thing in a page, or to the last. So this presses Tab for it.
+static void walk(cef_browser_t *b, BOOL backward) {
+    cef_browser_host_t *host = b->get_host(b);
+    for (NSString *type in @[@"rawKeyDown", @"keyUp"])
+        sendMethod(host, ++sequence, @"Input.dispatchKeyEvent", @{@"type":type, @"key":@"Tab", @"code":@"Tab",
+            @"windowsVirtualKeyCode":@9, @"nativeVirtualKeyCode":@48, @"modifiers":backward ? @8 : @0});
+    RELEASE(host);
+}
+static cef_focus_handler_t focus = {.base = BASE(cef_focus_handler_t), .on_set_focus = wantsFocus, .on_take_focus = keyboardLeft};
+static cef_keyboard_handler_t keyboard = {.base = BASE(cef_keyboard_handler_t), .on_key_event = keyAfterPage};
+static cef_focus_handler_t *get_focus(cef_client_t *self) { return &focus; }
+static cef_keyboard_handler_t *get_keyboard(cef_client_t *self) { return &keyboard; }
+
 static void closed(cef_life_span_handler_t *self, cef_browser_t *b) {
     NSNumber *key = @(b->get_identifier(b));
     NSNumber *slot = slots[key];
@@ -1507,6 +1596,7 @@ static cef_permission_handler_t permissions = {
 };
 static cef_permission_handler_t *get_permissions(cef_client_t *self) { return &permissions; }
 static cef_client_t client = {.base = BASE(cef_client_t), .get_display_handler = get_display, .get_permission_handler = get_permissions,
+    .get_focus_handler = get_focus, .get_keyboard_handler = get_keyboard,
     .get_download_handler = get_download, .get_context_menu_handler = get_menu, .get_dialog_handler = get_files,
     .get_jsdialog_handler = get_dialog, .get_find_handler = get_find, .get_request_handler = get_request, .get_load_handler = get_load, .get_life_span_handler = get_life};
 
@@ -1682,6 +1772,9 @@ void web_action(uint32_t slot, int32_t action, const uint8_t *url, size_t length
     }
     if (!b) return;
     if (action == 30 || action == 31) { speak(b, @(slot), url, length, action == 31); return; }
+    if (action == 35) { leave(parents[@(slot)]); return; }
+    if (action == 38) { parents[@(slot)].scrolls = length ? url[0] - '0' : 0; return; }
+    if (action == 39) { walk(b, length && url[0] == '1'); return; }
     if (action == 37) {
         evaluate(b, @(slot), [[NSString alloc] initWithBytes:url length:length encoding:NSUTF8StringEncoding]);
         return;

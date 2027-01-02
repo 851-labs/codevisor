@@ -17,12 +17,19 @@ namespace webview
     Run(str)
     /// The same, and the text that it gives comes as `Evaluated`, also later if it gives a promise. Only one waits.
     Evaluate(str)
+    /// What the wheel does over an app, as its page says it. Anywhere else in it the chat scrolls.
+    Scrolls(Scrolls)
+    /// Tab brought the keyboard into a page where nothing has it, and goes on to the first thing there, or to the last.
+    Walk(Way)
     Offer(Page), RequestClose, Fetch(Fetch), DevTools, Resize(Metrics), Check(Check), Freeze, Thaw
     Choose(Choice), GiveFiles(Files)
     Find(str, Step), EndFind, Zoom(Zoom), Answer(Reply), File(u64, FileAction)
 }
 /// The client's own questions have the numbers below it.
 pub const DRIVER_NUMBER: u64 = 1000000000
+/// Whether what is under the pointer can still scroll up, or down.
+@derive(Copy, Eq, Show) pub enum Scrolls { Neither, Up, Down, Both }
+@derive(Copy, Eq, Show) pub enum Way { Forward, Backward }
 /// `inspected`: also while its Developer Tools are open.
 @derive(Eq, Show, std.Json) pub struct Check { pub id: u64, pub expression: str, pub inspected: bool = false }
 // Not a state: what Chromium is told, as it wants to hear it.

@@ -1,6 +1,6 @@
 namespace kit.web.surface_tests
 
-@derive(Eq, Copy) enum Msg { Keyboard(bool) }
+@derive(Eq, Copy) enum Msg { Keyboard(kit.web.Typing) }
 enum Layer { Divider, Sheet }
 priv fn draw(layer: Layer, mut v: ui.View<Msg>) {
     let color = ui.Color { r: 0.2, g: 0.3, b: 0.4, a: 1.0 }
@@ -24,18 +24,18 @@ test "the divider leaves the page live and a sheet hides it only while open" {
     for layer in [Layer.Divider, Layer.Sheet, Layer.Divider] {
         scene.invalidate()
         let _ = scene.step_with(layer, mut window, ui.OutlineText {}, draw)
-        assert scene.surface(1) is .Some(page) && page.visible && page.covered == (is_drawn || layer is .Sheet)
+        assert scene.surface(1) is .Some(page) && page.visible && (page.cover == .Whole) == (is_drawn || layer is .Sheet)
         assert scene.surfaces_changed()
     }
 }
 
-struct Pane { has: Vec<bool> = [] }
+struct Pane { has: Vec<kit.web.Typing> = [] }
 impl ui.App<Msg> for Pane {
     fn draw(a: Pane, mut v: ui.View<Msg>) {
         let _ = a
         let p = kit.standard_palette(false)
         v.col("pane", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            kit.button(mut v, "before", "Before", kit.Button {}, p, .Keyboard(false))
+            kit.button(mut v, "before", "Before", kit.Button {}, p, .Keyboard(.Away))
             kit.web.surface(mut v, "page", "Emoji picker", .None, .Waiting, p.content_background) { has => .Keyboard(has) }
         }
     }
@@ -49,11 +49,16 @@ test "a page that is still to come is a control, which Tab reaches and leaves" {
     let d = kit.testing.TestWindow.open(300.0, 200.0, Pane {})
     d.key(.Tab)
     d.key(.Tab)
-    assert d.page.has == [true]
+    assert d.page.has == [.Forward]
     d.key(.Tab, ui.Mods { shift: true })
-    assert d.page.has == [true, false]
+    assert d.page.has == [.Forward, .Away]
+    // From the first thing in the window back to the last.
+    d.key(.Tab, ui.Mods { shift: true })
+    assert d.page.has == [.Forward, .Away, .Backward]
+    d.key(.Tab)
+    d.page.has.clear()
     d.click("Emoji picker")
-    assert d.page.has == [true, false, true]
+    assert d.page.has == [.Forward]
 }
 
 priv fn draw_under_bars(clear: kit.web.Clear, mut v: ui.View<Msg>) {

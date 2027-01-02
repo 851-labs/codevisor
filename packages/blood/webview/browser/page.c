@@ -237,10 +237,15 @@ void close_page(Page *page, bool at_once) {
 
 // ---- The tools for developers, which the client asks with too
 
-bool send_method(cef_browser_host_t *host, int number, const char *method, const char *params) {
+// To a frame that runs in a program of its own, or to the page with NULL.
+static bool send_to(const char *frame, cef_browser_host_t *host, int number, const char *method, const char *params) {
     Text t = {0};
     put(&t, "{\"id\":");
     put_number(&t, number);
+    if (frame) {
+        put(&t, ",\"sessionId\":");
+        put_quoted(&t, frame);
+    }
     put(&t, ",\"method\":");
     put_quoted(&t, method);
     put(&t, ",\"params\":");
@@ -250,6 +255,7 @@ bool send_method(cef_browser_host_t *host, int number, const char *method, const
     free(t.text);
     return is_sent;
 }
+bool send_method(cef_browser_host_t *host, int number, const char *method, const char *params) { return send_to(NULL, host, number, method, params); }
 static bool is_dark;
 void dress(const Page *page) {
     cef_browser_host_t *host = page->browser->get_host(page->browser);
@@ -269,16 +275,49 @@ Page *begun_page(cef_browser_t *browser) {
     Page *page = page_of(browser);
     return page && !page->goes_to ? page : NULL;
 }
-// Chromium keeps both for every page that comes.
-static void begin_with_script(Page *page, cef_browser_host_t *host) {
+// Chromium keeps both for every page that comes, and says so when `number` comes back.
+static void give_script(const char *frame, cef_browser_host_t *host, const Page *page, int number) {
     Text t = {0};
     put(&t, "{\"source\":");
     put_quoted(&t, page->script);
-    put(&t, "}");
-    page->install = next_number();
-    send_method(host, next_number(), "Page.enable", "{}");
-    send_method(host, page->install, "Page.addScriptToEvaluateOnNewDocument", t.text);
+    // A frame is there already when we hear of it.
+    put(&t, frame ? ",\"runImmediately\":true}" : "}");
+    send_to(frame, host, next_number(), "Page.enable", "{}");
+    send_to(frame, host, number, "Page.addScriptToEvaluateOnNewDocument", t.text);
     free(t.text);
+}
+static void begin_with_script(Page *page, cef_browser_host_t *host) {
+    page->install = next_number();
+    // A frame from elsewhere is a program of its own, and gets nothing that the page has.
+    send_method(host, next_number(), "Target.setAutoAttach", "{\"autoAttach\":true,\"waitForDebuggerOnStart\":false,\"flatten\":true}");
+    give_script(NULL, host, page, page->install);
+}
+typedef struct { uint32_t slot; char *frame; } NewFrame;
+static void meet_frame(void *context) {
+    NewFrame *new = context;
+    const Page *page = page_in(new->slot);
+    if (page && page->browser && page->script) {
+        cef_browser_host_t *host = page->browser->get_host(page->browser);
+        give_script(new->frame, host, page, next_number());
+        RELEASE(host);
+    }
+    free(new->frame);
+    free(new);
+}
+static void CEF_CALLBACK happened(cef_dev_tools_message_observer_t *self, cef_browser_t *browser, const cef_string_t *method, const void *params, size_t size) {
+    (void)self;
+    const Page *page = page_of(browser);
+    char *name = page && page->script ? utf8_of(method) : NULL;
+    Json *json = name && !strcmp(name, "Target.attachedToTarget") ? json_of(params, size) : NULL;
+    NewFrame *new = json ? calloc(1, sizeof *new) : NULL;
+    if (new) {
+        // Chromium takes no message while it tells of this one.
+        *new = (NewFrame){page->slot, json_text(json, "sessionId")};
+        later(meet_frame, new);
+    }
+    free(name);
+    if (json) RELEASE(json);
+    RELEASE(browser);
 }
 void join_page(Page *page, cef_browser_t *browser) {
     cef_browser_host_t *host = browser->get_host(browser);
@@ -457,7 +496,7 @@ static int CEF_CALLBACK spoke(cef_dev_tools_message_observer_t *self, cef_browse
     return is_taken;
 }
 cef_dev_tools_message_observer_t observer = {.base = BASE(cef_dev_tools_message_observer_t), .on_dev_tools_message = spoke,
-                                             .on_dev_tools_method_result = answered};
+                                             .on_dev_tools_method_result = answered, .on_dev_tools_event = happened};
 
 static void shrink(Json *place, double by) {
     static const char *const names[] = {"x", "y"};

@@ -15,18 +15,30 @@ namespace ui.surface_cover_tests
     waits: bool = false
     /// A row of words under the page, declared after it.
     words_below: bool = false
+    /// The page stays beside what lies over it.
+    stays: bool = false
+    /// A round button with a shadow over the lower edge of the page.
+    button: bool = false
 }
 
 priv fn draw(s: Page, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { w: .Fixed(300.0), h: .Fixed(300.0) }) { mut v =>
         if s.panel_first && s.panel_bottom > 0.0 { draw_panel(s, true, mut v) }
         v.col("place", ui.Box { pad: ui.Insets { left: 10.0, top: 50.0 } }) { mut v =>
-            v.surface("page", 3, .Fixed(200.0), .Fixed(100.0))
+            if s.stays { v.surface_that_stays("page", 3, .Fixed(200.0), .Fixed(100.0)) }
+            else { v.surface("page", 3, .Fixed(200.0), .Fixed(100.0)) }
             if s.words_below {
                 v.text_box("words", "Loaded", .Fixed(200.0), .Fixed(20.0), v.style(ui.Style {}))
             }
         }
         if !s.panel_first && s.panel_bottom > 0.0 { draw_panel(s, false, mut v) }
+        if s.button {
+            v.col("at", ui.Box { pad: ui.Insets { left: 100.0, top: 130.0 } }) { mut v =>
+                let fill = ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+                let look = ui.Style { bg: .Some(fill), shadow_alpha: 0.5, shadow_blur: 4.0, shadow_dy: 2.0 }
+                v.rect("button", ui.Box { w: .Fixed(30.0), h: .Fixed(30.0), style: v.style(look) })
+            }
+        }
         if s.waits {
             v.stack("waits", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
                 let _ = v
@@ -46,7 +58,7 @@ priv fn placed(s: Page) -> Option<ui.engine.SurfacePlacement> {
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     w.surface(3)
 }
-priv fn covered(s: Page) -> bool { placed(s) is .Some(p) && p.covered }
+priv fn covered(s: Page) -> bool { placed(s) is .Some(p) && p.cover == .Whole }
 priv fn parts(s: Page) -> Vec<ui.Rect> { if placed(s) is .Some(p) { parts_of(p) } else { [] } }
 priv fn parts_of(p: ui.engine.SurfacePlacement) -> Vec<ui.Rect> { [r for r in p.parts.rects if r.w > 0.0] }
 
@@ -55,6 +67,23 @@ test "a panel over a page covers it, and one that ends above it or paints nothin
     assert covered(Page { panel_bottom: 60.0 })
     assert !covered(Page { panel_bottom: 50.0 })
     assert !covered(Page { panel_bottom: 60.0, panel_fill: false })
+}
+test "a page that stays is hidden only where something lies over it, with its shadow" {
+    let open = placed(Page { stays: true }) ?? return assert false
+    assert open.cover == .Clear && parts_of(open).is_empty()
+    let bar = placed(Page { stays: true, panel_bottom: 60.0 }) ?? return assert false
+    let edge = ui.Rect { x: 10.0, y: 50.0, w: 200.0, h: 10.0 }
+    assert bar.cover == .Partly && parts_of(bar) == [edge, edge]
+    let both = placed(Page { stays: true, panel_bottom: 60.0, button: true }) ?? return assert false
+    assert both.cover == .Partly && parts_of(both).len() == 4
+    // The hole goes as far as the shadow, and the clicks around the button are for the page.
+    let holes = ui.engine.SURFACE_HOLES
+    let at = if both.parts.rects[0].y == 50.0 { 1u64 } else { 0 }
+    assert both.parts.rects[at] == ui.Rect { x: 90.0, y: 120.0, w: 50.0, h: 30.0 }
+    assert both.parts.rects[at + holes] == ui.Rect { x: 100.0, y: 130.0, w: 30.0, h: 20.0 }
+    // Under all of something it hides like the others.
+    assert covered(Page { stays: true, panel_bottom: 200.0 })
+    assert covered(Page { button: true })
 }
 test "what comes before a page lies under it, unless it is in the overlay layer" {
     assert covered(Page { panel_bottom: 60.0, panel_first: true })
@@ -73,5 +102,5 @@ test "a panel that fades out covers the page until it is gone, and gives the poi
     let _ = w.step_with(Page { panel_bottom: 60.0 }, mut sh, ui.OutlineText {}, draw)
     w.invalidate()
     let _ = w.step_with(Page {}, mut sh, ui.OutlineText {}, draw)
-    assert w.surface(3) is .Some(p) && p.covered && parts_of(p).is_empty()
+    assert w.surface(3) is .Some(p) && p.cover == .Whole && parts_of(p).is_empty()
 }

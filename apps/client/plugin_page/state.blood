@@ -47,11 +47,13 @@ pub struct State {
     priv inbox: Inbox = .Shut
     priv messages: Vec<Message> = []
     priv shape: Shape = Shape {}
+    /// Where Tab goes on in an app in which nothing has the keyboard yet, once for each time that it comes there.
+    priv way: Option<webview.Way> = .None
     /// The file with the icon of its plugin, once there is one.
     priv icon: str = ""
 }
 pub enum Msg {
-    PageAt(ui.Id), Keyboard(bool), PutMenus, Chose(webview.Choice), Retry, Tip(kit.TooltipMsg)
+    PageAt(ui.Id), Keyboard(kit.web.Typing), PutMenus, Chose(webview.Choice), Retry, Tip(kit.TooltipMsg)
     Behind(Paper)
 }
 
@@ -89,6 +91,7 @@ pub fn State.problem(s: State) -> Option<str> {
 pub fn State.runs(s: State) -> bool {
     match s.load { .Unopened | .Failed(_) => false, .Asking(_) | .Loading(_) | .Loaded(_) | .Ready(_) => true }
 }
+pub fn State.has_keyboard(s: State) -> bool { s.surface is .Typed(_) }
 /// What the app has behind it.
 pub fn State.behind(mut s: State, color: ui.Color) { s.look.paper = .Some(Paper.of(color)) }
 /// Answers what the app asked with `Wants`, and tells it how it shows now.
@@ -251,6 +254,8 @@ priv fn State.hear(mut s: State, answer: str) {
         match move m {
             .Link(url) => s.links.push(move url)
             .Missing => s.load = .Failed(.Empty)
+            .Scrolls(how) => s.commands.push(.Scrolls(how))
+            .Entered => if std.mem.take(mut s.way) is .Some(way) { s.commands.push(.Walk(way)) }
             .Height(h) => { s.shape.height = .Some(h); s.messages.push(.Height(h)) }
             .Said { text, view } => s.messages.push(.Said { text, view })
             .Wants(mode, request) => s.messages.push(.Wants(mode, move request))
@@ -265,9 +270,10 @@ priv fn State.hear(mut s: State, answer: str) {
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     match move m {
         .PageAt(id) => s.surface.moved(id)
-        .Keyboard(has) => {
-            s.surface.typed(has)
-            if s.load.page().is_some() { s.commands.push(.Keyboard(has)) }
+        .Keyboard(now) => {
+            s.surface.typed(now)
+            s.way = match now { .Away => .None, .Forward => .Some(.Forward), .Backward => .Some(.Backward) }
+            if s.load.page().is_some() { s.commands.push(.Keyboard(!(now is .Away))) }
         }
         .PutMenus => for menu in move std.mem.take(mut s.menus) {
             let page = s.surface.id()

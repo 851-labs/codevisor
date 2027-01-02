@@ -17,6 +17,10 @@ enum {
     ACTION_CLEAR_FILE, ACTION_TOOLS, ACTION_CHECK, ACTION_FREEZE, ACTION_THAW, ACTION_DEVICE, ACTION_FETCH,
     ACTION_ASK_CLOSE, ACTION_OFFER, ACTION_SPEAK, ACTION_POINT, ACTION_CHOOSE = 33, ACTION_GIVE_FILES,
     ACTION_LEAVE, ACTION_RUN, ACTION_EVALUATE,
+    // A digit: 1 if what is under the pointer in an app can scroll up, 2 down, 3 both, 0 neither. Only macOS asks so far.
+    ACTION_SCROLLS,
+    // A digit: Tab goes to the first thing in the page for 0, or to the last for 1.
+    ACTION_WALK,
     // `Opening`, then the address, then the session of a proxy as JSON.
     ASK_OPEN = 100,
     // `Place`: the client has taken the page that a popup already has.

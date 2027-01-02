@@ -1,0 +1,20 @@
+namespace client.conversation
+
+test "Escape leads out of an app to the message, and only the next one stops the agent" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.page.state.host_apps(.Card)
+        let app = client.chats.PluginApp { view: "v", plugin: "notes", name: "Notes", tool: "draw", page: "ui://notes/a" }
+        say(mut d, .Whole(client.chats.Chat { items: [
+            .Turn(client.chats.Turn { id: "t", apps: [move app], progress: .Running(.Writing) })
+        ] }))
+        d.advance_ms(500)
+        d.page.state.asks.clear()
+        assert d.tab_to("Notes") && d.page.state.apps.has_keyboard()
+        d.key(.Escape)
+        assert d.focused_name().starts_with("Message") && !d.page.state.apps.has_keyboard()
+        assert d.page.state.asks.is_empty()
+        d.key(.Escape)
+        assert d.page.state.asks.len() == 1 && d.page.state.asks[0] is .Stop
+    }
+}

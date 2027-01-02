@@ -55,14 +55,14 @@ test "a browser beside the focused pane stays live at its new width and yields t
         let full = d.scene.surfaces()[0]
         press(mut d, .SplitRight)
         rest(mut d)
-        assert d.scene.surface(full.slot_id) is .Some(page) && page.visible && !page.covered
+        assert d.scene.surface(full.slot_id) is .Some(page) && page.visible && page.cover == .Clear
             && page.rect.w < full.rect.w
         d.key(.Char('k'), ui.Mods { cmd: true })
         rest(mut d)
-        assert d.scene.surface(full.slot_id) is .Some(page) && page.covered
+        assert d.scene.surface(full.slot_id) is .Some(page) && page.cover == .Whole
         d.key(.Escape)
         rest(mut d)
-        assert d.scene.surface(full.slot_id) is .Some(page) && page.visible && !page.covered
+        assert d.scene.surface(full.slot_id) is .Some(page) && page.visible && page.cover == .Clear
     }
 }
 

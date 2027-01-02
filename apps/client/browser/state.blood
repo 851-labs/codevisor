@@ -71,7 +71,8 @@ pub struct State {
 pub enum Msg {
     TakeOver, Devices, Size(SizeMsg), DevTools, Downloads, File(u64, webview.FileAction)
     Answer(u64, str), Reply(u64, kit.DialogMsg)
-    PageAt(ui.Id), Keyboard(bool), PutAsks, Chose(webview.Choice), Gave(u64), Tip(kit.TooltipMsg), Tools(ToolsMsg)
+    PageAt(ui.Id), Keyboard(kit.web.Typing)
+    PutAsks, Chose(webview.Choice), Gave(u64), Tip(kit.TooltipMsg), Tools(ToolsMsg)
     FindAt(ui.Id), ShowFind, Find(kit.FindMsg), Zoom(webview.Zoom)
     Anchor(ui.Id), Highlight(bool), Choose(str)
     Edit(str), Submit, Cancel, OpenLocation, Navigate(webview.Navigation), Update(webview.Event)
@@ -251,9 +252,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<web
             s.question = .Some(Question { answer: text.clone(), ..q.clone() })
         }
         .PageAt(id) => s.surface.moved(id)
-        .Keyboard(has) => {
-            s.surface.typed(has)
-            if s.load.page().is_some() { s.commands.push(.Keyboard(has)) }
+        .Keyboard(now) => {
+            s.surface.typed(now)
+            if s.load.page().is_some() { s.commands.push(.Keyboard(!(now is .Away))) }
         }
         .PutAsks => s.put_asks(mut cmds)
         .Chose(choice) => s.commands.push(.Choose(choice))

@@ -104,6 +104,8 @@ On Windows and Linux, use the same Swift pictures to check layout, sizes and ord
 | Plugin page       | A page that fails says “Couldn’t load this plugin’s page” with Try Again, and has the keyboard.           | The words and the button are those of web pages.                   |
 | Plugin page       | The old `window.codevisor` is gone. Pages speak the MCP Apps protocol, as the plugin guide says.          | It told a page the folder of the workspace, and no guide names it. |
 | App in a chat     | What went wrong is said in the words of a plugin’s page in a tab, such as “The link … has expired.”       | Both are the same page, so they say the same.                      |
+| App in a chat     | The wheel moves a list inside the app first, and the chat at its end.                                     | There it only moves the chat, so the list needs its bar.           |
+| App in a chat     | Escape leads from the app to the message field, and Tab goes through the app and on.                      | There the keyboard gets in and out with a click only.              |
 
 A message whose machine is away says "Waiting to send" and goes out when the machine is back. The Swift app gives up after 30 seconds with "Not Delivered", and the person has to send it again.
 

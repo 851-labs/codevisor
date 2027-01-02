@@ -56,7 +56,10 @@ pub fn State.draw(
     }
     if !replacing && s.typed != .Some(typed) { v.tell(.TypedAt(typed)) }
     let running = s.availability(v.now_ns) == .Running
-    if s.search is .Open(_) {
+    if s.apps.has_keyboard() {
+        // The app has it first. What it has no use for leads out of it, and doesn't stop the agent.
+        v.key(.Escape, ui.Mods {}, .Apps(.Leave))
+    } else if s.search is .Open(_) {
         if v.focus_within(v.scope_id()) { v.key(.Escape, ui.Mods {}, .Find(.Close)) }
     } else if !s.children.panel.is_open() && ask == 0.0 && running && !s.composer.composing()
         && s.composer.queued_id().is_none() {

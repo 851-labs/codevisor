@@ -16,7 +16,7 @@ pub enum CardMsg {
     Drag(ui.DragEvent, ui.Rect, ui.Size)
     /// An edge of a card that is so wide, to the right or to the left.
     Resize(ui.DragEvent, f32, f32)
-    At(ui.Id), Keyboard(bool)
+    At(ui.Id), Keyboard(kit.web.Typing)
     /// It shows, and no live view is beside it.
     Alone
 }
