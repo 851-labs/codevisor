@@ -1,0 +1,128 @@
+/// An event that can't be saved waits in a file, and what its chat sends after it waits behind it, in order. Every other
+/// chat goes on, and so does the start.
+namespace server.app
+
+priv const FOLDER: str = "late-events"
+priv const LONGEST_DELAY_MS: u64 = 60_000
+priv const FIRST_DELAY_MS: u64 = 1000
+priv const SLICE_MS: u64 = 250
+priv const ASIDE: str = "Put the events of a chat aside, because one can't be saved"
+priv const DROPPED: str = "Dropped events of a chat, because too many wait to be saved"
+
+enum LateOutcome { Through, Stuck, Deleted }
+
+fn App.resume_late_events(app: App) needs { AppHost } {
+    for chat in server.journal.late_chats(app.late_folder()) {
+        let records = server.journal.late_records(app.late_folder(), chat)
+        if records.len() == 0 {
+            server.journal.remove_late(app.late_folder(), chat)
+            continue
+        }
+        app.late_events.put(late_name(chat), held_through(records[records.len() - 1].seq))
+        app.start_late(chat, .OfLastStart)
+    }
+}
+
+fn App.holds_late(app: App, journal: str, route: str) -> bool { app.late_events.get(late_name(server.journal.LateChat { journal: journal.clone(), route: route.clone() })) is .Some(_) }
+
+/// Whether the event now waits behind an earlier one of its chat.
+fn App.waits_behind(app: App, arrived: server.link.Arrived) -> bool needs { AppHost } fails { std.sys.IoError } {
+    let chat = chat_of(arrived)
+    let name = late_name(chat)
+    if app.late_events.get(name) is .None { return false }
+    app.in_lane(name, { =>
+        let .Some(held) = app.late_events.get(name) else { return false }
+        app.add_late(chat, held, arrived)?
+        true
+    })?
+}
+
+/// False when the chat doesn't exist, as it may still be in the making.
+fn App.put_aside(app: App, arrived: server.link.Arrived, failure: server.db.Failure) -> bool needs { AppHost } fails { std.sys.IoError } {
+    if (try server.sessions.session_of(app, arrived.route)) is .Ok(.None) { return false }
+    let chat = chat_of(arrived)
+    app.in_lane(late_name(chat), { => app.add_late(chat, held_through(0), arrived)? })?
+    std.sys.Stdio.eprintln("[runner] Put the events of chat ${arrived.route} aside, to save them later: ${failure.message}")
+    app.report_late(ASIDE, server.values.object().with_text("cause", failure.code))
+    app.start_late(chat, .Now)
+    true
+}
+
+fn App.save_late_events(app: App, chat: server.journal.LateChat, since: LateSince) needs { AppHost } {
+    let saved: u64 = 0
+    let failures: u64 = match since { .Now => 1, .OfLastStart => 0 }
+    while !app.is_closing() {
+        app.rest_after(failures)
+        let before = saved
+        match app.save_in_order(chat, mut saved) {
+            .Through => {
+                failures = 0
+                if app.let_go(chat, saved) {
+                    std.sys.Stdio.eprintln("[runner] Saved the events of chat ${chat.route} that had been put aside")
+                    return
+                }
+            },
+            .Stuck => failures = if saved > before { 1 } else { failures + 1 },
+            .Deleted => {
+                let _ = app.let_go(chat, std.u64.MAX)
+                return
+            },
+        }
+    }
+}
+
+priv fn App.save_in_order(app: App, chat: server.journal.LateChat, mut saved: u64) -> LateOutcome needs { AppHost } {
+    for record in server.journal.late_records(app.late_folder(), chat) {
+        if app.is_closing() { return .Stuck }
+        if record.seq <= saved { continue }
+        let arrived = server.link.arrived_in(server.runner.message_value(record.message(chat.journal)))
+        if (try app.apply_once(arrived)) is .Err(_) {
+            return if (try server.sessions.session_of(app, chat.route)) is .Ok(.None) { .Deleted } else { .Stuck }
+        }
+        saved = record.seq
+    }
+    .Through
+}
+
+/// Nothing waits any more, unless something came after `saved` meanwhile.
+priv fn App.let_go(app: App, chat: server.journal.LateChat, saved: u64) -> bool needs { AppHost } {
+    let name = late_name(chat)
+    app.in_lane(name, { =>
+        if app.late_events.get(name) is .Some(held) && kept_through(held) > saved { return false }
+        server.journal.remove_late(app.late_folder(), chat)
+        app.late_events.drop(name)
+        true
+    })
+}
+
+priv fn App.add_late(app: App, chat: server.journal.LateChat, held: server.values.Value, arrived: server.link.Arrived) needs { AppHost } fails { std.sys.IoError } {
+    if arrived.seq <= kept_through(held) { return }
+    let event = server.journal.Event { kind: arrived.event.said("kind"), subject: arrived.event.said("subjectId"), payload: arrived.event.part("payload") ?? server.values.null() }
+    let record = server.journal.Record.of(arrived.seq, arrived.route, event, arrived.answers)
+    if server.journal.append_late(app.late_folder(), chat, record)? {
+        app.late_events.put(late_name(chat), held.clone().with_number("kept", arrived.seq))
+        return
+    }
+    app.late_events.put(late_name(chat), held.clone().with_flag("isFull", true))
+    if held.is_on("isFull") { return }
+    std.sys.Stdio.eprintln("[runner] Too many events of chat ${chat.route} wait, so the next ones are dropped")
+    app.report_late(DROPPED, server.values.object())
+}
+
+priv fn App.rest_after(app: App, failures: u64) needs { std.sys.Clock } {
+    if failures == 0 { return }
+    let until = std.sys.Clock.now() + std.num.min(LONGEST_DELAY_MS, FIRST_DELAY_MS << std.num.min(failures - 1, 6)) * 1_000_000
+    while !app.is_closing() && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.millis(SLICE_MS.to_i64())) }
+}
+
+priv fn App.report_late(app: App, message: str, tags: server.values.Value) needs { AppHost } { server.telemetry.report(app, server.telemetry.Fault { component: "runner-events", kind: "Error", message: message.clone(), tags: tags.clone() }) }
+
+priv fn App.late_folder(app: App) -> str { server.files.join(app.settings.data, FOLDER) }
+
+priv fn chat_of(arrived: server.link.Arrived) -> server.journal.LateChat { server.journal.LateChat { journal: arrived.journal.clone(), route: arrived.route.clone() } }
+
+priv fn late_name(chat: server.journal.LateChat) -> str { "late:${chat.journal}:${chat.route}" }
+
+priv fn held_through(seq: u64) -> server.values.Value { server.values.object().with_number("kept", seq) }
+
+priv fn kept_through(held: server.values.Value) -> u64 { (held.number_of("kept") ?? 0.0).to_u64() }

@@ -1,0 +1,58 @@
+/// Events that can't be saved yet, in a file for each chat. The TypeScript server writes and reads the same files.
+namespace server.journal
+
+priv const LONGEST_FILE: u64 = 33554432
+
+@derive(Eq) pub struct LateChat { pub journal: str, pub route: str }
+
+fn LateChat.path(chat: LateChat, folder: str) -> str { "$folder/${chat.journal}.${chat.route}$SUFFIX" }
+
+/// The chats that have events waiting. What was written only in part when a server ended is dropped.
+pub fn late_chats(folder: str) -> Vec<LateChat> needs { std.sys.Fs } {
+    let chats: Vec<LateChat> = []
+    let .Ok(entries) = try std.sys.Fs.list(folder) else { return chats }
+    for entry in entries {
+        let .Some(chat) = late_chat_in(entry.name) else { continue }
+        let path = chat.path(folder)
+        let .Ok(bytes) = try std.sys.Fs.read(path) else { continue }
+        let valid = parse_records(bytes.view_of(), .Last).valid_bytes
+        if valid < bytes.len() { let _ = try truncate_to(path, valid) }
+        chats.push(chat.clone())
+    }
+    chats
+}
+
+pub fn late_records(folder: str, chat: LateChat) -> Vec<Record> needs { std.sys.Fs } {
+    let .Ok(bytes) = try std.sys.Fs.read(chat.path(folder)) else { return [] }
+    parse_records(bytes.view_of(), .Last).records
+}
+
+/// Whether there was room for it. What fails half-way leaves nothing behind.
+pub fn append_late(folder: str, chat: LateChat, record: Record, longest: u64 = LONGEST_FILE) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = chat.path(folder)
+    let before = if (try std.sys.Fs.read(path)) is .Ok(bytes) { bytes.len() } else { 0 }
+    if before + record.len() > longest { return false }
+
+    std.sys.Fs.make_dir_all(folder)?
+    if (try write_end(path, record)) is .Err(problem) {
+        let _ = try truncate_to(path, before)
+        fail problem.clone()
+    }
+    true
+}
+
+pub fn remove_late(folder: str, chat: LateChat) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove(chat.path(folder)) }
+
+priv fn write_end(path: str, record: Record) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, record.bytes())?
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+priv fn late_chat_in(name: str) -> Option<LateChat> {
+    if !name.ends_with(SUFFIX) { return .None }
+    let .Ok(at) = try name.find(".") else { return .None }
+    if at + 1 >= name.len() - SUFFIX.len() { return .None }
+    .Some(LateChat { journal: name[..at].clone(), route: name[at + 1..name.len() - SUFFIX.len()].clone() })
+}
