@@ -3,6 +3,8 @@ namespace client.composer
 priv const ROW: f32 = 29.0
 
 fn State.find_suggestions(mut s: State) {
+    // A bot is talked to, not operated.
+    if s.surface is .Bot { s.suggestions = .Closed; return }
     if !s.editor.focused || s.composing() || !(s.purpose is .Message) { s.suggestions = .Closed; return }
     let .Some(t) = token(s.editor) else { s.suggestions = .Closed; return }
     if s.suggestions is .Dismissed(old) && old == t { return }

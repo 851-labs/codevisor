@@ -18,7 +18,7 @@ The server may supply a text resource alongside even a short prompt. Up and Down
 
 Send and Return check the same conditions. The tooltip and accessible help explain a blocked action, including a missing model in New Chat. A chat already using the agent’s default can keep it.
 
-Queued messages sit above the editor in machine order. Select the text to edit it, Return to save or Escape to cancel. The original editor keeps its selection, undo stack, files and quotes. The draft database keeps that message even during a queue edit. Reordering also works with tab stops so a keyboard user can move a message without dragging. Send now takes the selected message out of line. Delete removes it. While Stop is pending its button becomes a spinner.
+Queued messages sit above the editor in machine order. Select the text to edit it, Return to save or Escape to cancel. The original editor keeps its selection, undo stack, files and quotes. The draft database keeps that message even during a queue edit. The one being edited is highlighted, and choosing another takes that one up instead. Dragging or ⌥↑ and ⌥↓ moves a message. Send Now takes it out of line, where the agent can take a message in the middle of a turn. Remove also ends an edit of it. The menu of a row has all of this. What another agent, an app or an event sent can be moved, sent and removed, but not edited. Up to 220 points of the queue show, and more scrolls. A question of the agent stands above the queue. When the machine refuses an edit, the queue keeps the words from before, and the new ones show as not delivered with the reason. While Stop is pending its button becomes a spinner.
 
 On Linux, Return that completes a marked syllable leaves the message in the field. Press Return again to send. The composer checks for confirmation before accepting a suggestion or queueing a message. Other editors still receive the key.
 
@@ -87,11 +87,10 @@ Photos and films can be dropped straight from the Photos app, and keep their nam
 - [ ] (M) Refresh after an account, installation or session change without replacing a choice I just made. Check a running chat after the server retires its model.
 - [ ] (S) Open Manage Harnesses or the right Sign In page and see newly available models when I return. This waits for client-settings.
 - [ ] (M) See account limits without reopening the chat.
-- [ ] (S) Send a file without text in a bot pane.
 - [ ] (M) Keep uploads when switching projects and re-upload local files when changing machines. Verify with two live machines.
-- [ ] (S) Use /plan, /goal, /persistent, /compact and /fork only where supported. Restore my previous effort, keep a side chat from forking and keep commands out of bot chats.
+- [ ] (S) Use /compact and /fork to the end, and keep a side chat from forking. /plan and /persistent go on and off on a live server and restore the effort from before, and bots have no commands.
 - [ ] (S) Check spoken names, availability and progress with a screen reader.
-- [ ] (S) Check a queue edit with attachments while a question arrives, and show why a queue change was refused. Check the narrowest split and a queue longer than three messages.
+- [ ] (S) Check the queue in the narrowest split.
 
 ## Swift references
 

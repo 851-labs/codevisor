@@ -49,8 +49,11 @@ fn wait_for(
                 client.chats.Chats.change_queue(chat, .Order(["b", "a"]))
                 let sorted = read_until(mut shown, mut failed, "t: Hel (Writing) | [Two Queued] | [One Queued]")
                 client.chats.Chats.change_queue(chat, .Edit { id: "b", text: "Better", attachments: [] })
-                let refused = wait_for(mut shown, { c => c.problem is .Some(_) })
-                let (kept, why) = (line(shown), shown.problem.clone())
+                // The words from before stay in the queue, and those of now aren't lost.
+                let why = "[Better Refused { reason: Unknown attachment file }]"
+                let kept = read_until(mut shown, mut failed, "$sorted | $why")
+                let better = shown.waiting[shown.waiting.len() - 1].prompt.id.clone()
+                client.chats.Chats.discard(chat, better)
                 client.chats.Chats.change_queue(chat, .SendNow("b"))
                 let now = read_until(mut shown, mut failed, "t: Hel (Writing) | [Two Accepted] | [One Queued]")
                 // The agent has it already. What the person wrote now is queued anew.
@@ -66,7 +69,7 @@ fn wait_for(
                 std.tasks.Task.cancel(move serving)
                 assert first == "t: Hel (Writing) | [One Queued] | [Two Queued]"
                 assert sorted == "t: Hel (Writing) | [Two Queued] | [One Queued]"
-                assert refused && kept == sorted && why == .Some("Unknown attachment file")
+                assert kept == "$sorted | $why"
                 assert now == "t: Hel (Writing) | [Two Accepted] | [One Queued]" && shown.problem is .None
                 assert later == "t: Hel (Writing) | [Two Accepted] | [Later Queued]"
                 assert stopping && stopped

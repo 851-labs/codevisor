@@ -1,0 +1,51 @@
+namespace client.conversation
+
+priv fn queue_of(words: [str]) -> client.chats.Chat {
+    client.chats.Chat {
+        items: [.Turn(client.chats.Turn { id: "now", progress: .Running(.Writing) })]
+        waiting: [client.chats.WaitingPrompt {
+            prompt: client.chats.Prompt { id: word.clone(), text: word.clone() }, stage: .Queued
+        } for word in words]
+    }
+}
+test "a queued message moves with Option and an arrow, and is taken up with Space" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        say(mut d, .Whole(queue_of(["first", "second", "third"])))
+        d.advance_ms(500)
+        // No agent is known here that takes a message in the middle of its turn.
+        assert !d.shows("Send Now") && d.shows("Remove")
+        assert d.tab_to("Edit queued message second")
+        d.key(.Up, ui.Mods { opt: true })
+        assert d.page.state.asks[0] is .ChangeQueue(.Order(ids)) && ids == ["second", "first", "third"]
+        d.page.state.asks.clear()
+        d.key(.Down, ui.Mods { opt: true })
+        assert d.page.state.asks[0] is .ChangeQueue(.Order(ids)) && ids == ["first", "third", "second"]
+        d.page.state.asks.clear()
+        d.send_msg(.Composer(.File(.Connect(client.workspaces.MachineId { text: "laptop" }))))
+        d.press_with_keyboard("Edit queued message second")
+        d.advance_ms(200)
+        assert d.page.state.composer.queued_id() == .Some("second")
+        assert d.page.state.composer.text() == "second"
+        assert d.focused_name().starts_with("Message")
+        // Removing it ends the edit, and what was written before is back.
+        d.send_msg(.Queue(.Delete("second")))
+        assert d.page.state.composer.queued_id() is .None && d.page.state.composer.text().is_empty()
+        assert d.page.state.asks[0] is .ChangeQueue(.Delete(gone)) && gone == "second"
+    }
+}
+
+test "what another agent sent can be moved and removed while it waits, but not edited" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let chat = queue_of(["first", "second"])
+        chat.waiting[0].prompt.source = .App("Checklist")
+        say(mut d, .Whole(move chat))
+        d.send_msg(.Composer(.File(.Connect(client.workspaces.MachineId { text: "laptop" }))))
+        d.advance_ms(500)
+        d.press_with_keyboard("Queued message Checklist")
+        assert d.page.state.composer.queued_id() is .None
+        d.key(.Down, ui.Mods { opt: true })
+        assert d.page.state.asks[0] is .ChangeQueue(.Order(ids)) && ids == ["second", "first"]
+    }
+}

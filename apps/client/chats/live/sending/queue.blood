@@ -30,6 +30,13 @@ priv fn Followed.queue_anew(mut f: Followed, text: str, attachments: Vec<client.
     let prompt = client.chats.Prompt { id, text: text.clone(), attachments: attachments.clone(), delivery: .Queue }
     f.outgoing.push(Outgoing { prompt, stage: .Unsent })
 }
+/// The queue keeps the words from before. Those of now wait beside it, where they can be sent again or thrown away.
+priv fn Followed.keep_refused(
+    mut f: Followed, text: str, attachments: Vec<client.chats.Attachment>, reason: str
+) needs { std.sys.Random } {
+    f.queue_anew(text, attachments)
+    f.outgoing[f.outgoing.len() - 1].stage = .Refused { reason: reason.clone() }
+}
 /// What the machine hasn't answered yet is in none of its lists, so it is changed once more.
 fn Followed.repeat_changes(mut f: Followed) { for change in f.changes { apply_to_queue(mut f.outgoing, change) } }
 
@@ -64,7 +71,9 @@ fn settle_change(
             .Err(why) => {
                 // One that the agent has already is simply there.
                 let is_taken = change is .Delete(_) && why is .Refused { status: 409, .. }
-                if !is_taken { l.state.followed[i].problem = .Some(why.message()) }
+                if change is .Edit { text, attachments, .. } {
+                    l.state.followed[i].keep_refused(text, attachments, why.message())
+                } else if !is_taken { l.state.followed[i].problem = .Some(why.message()) }
             }
         }
         if queue is .Some(all) {
