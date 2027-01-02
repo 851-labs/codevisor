@@ -31,6 +31,53 @@ pub fn Plugins.awaiting(p: Plugins, id: core.RequestId) -> bool {
     let .SignIn(_, _, progress, _) = p.screen else { return false }
     (progress is .Waiting(current) | .Pending(current)) && current == id
 }
+/// The browser took too long.
+fn Plugins.expire(mut p: Plugins, id: core.RequestId) {
+    if p.task is .Waiting(_, .SignIn(_, _)) | .Queued(.SignIn(_, _)) { return }
+    if p.screen is .SignIn(server, login, progress, resume) &&
+        (progress is .Waiting(current) | .Pending(current)) && current == id {
+        p.screen = .SignIn(server.clone(), login.clone(), .Expired, resume.clone())
+        p.task = .Ready
+    }
+}
+fn Plugins.take_accounts(mut p: Plugins, server: str, move accounts: Vec<api.PluginAccount>) {
+    if p.screen is .Entry(offer, .StartingAccount(expected)) && server == expected &&
+        offer.item.accounts is .Some(spec) {
+        let before = [a.id.clone() for a in accounts]
+        let setup = spec.clone()
+        p.begin_account(server, .New(before), setup)
+        return
+    }
+    if p.screen is .SignIn(_, login, progress, resume) {
+        if login is .Again(expected, wanted, _) {
+            for a in accounts {
+                if a.id != expected || !(a.status is .Ok) { continue }
+                let actual = a.identity ?? "Unknown account"
+                if actual != wanted {
+                    let conflict = Progress.Mismatch(wanted.clone(), actual.clone())
+                    p.screen = .SignIn(server.clone(), login.clone(), conflict, resume.clone())
+                    return
+                }
+            }
+        }
+        let connected = accounts.any { a =>
+            if !(a.status is .Ok) { return false }
+            match login {
+                .Add(before, _) => !before.contains(a.id)
+                .Again(expected, _, _) => expected == a.id && resume.changed(a)
+                .Server => false
+            }
+        }
+        if !connected {
+            if progress is .Waiting(attempt) {
+                p.screen = .SignIn(server.clone(), login.clone(), .Pending(attempt), resume.clone())
+            }
+            return
+        }
+    }
+    let hooks = p.hooks_for(server, accounts)
+    p.screen = .Accounts(server.clone(), accounts, hooks)
+}
 
 test "only a live browser attempt polls and only one check can be in flight" {
     let p = Plugins.new()
