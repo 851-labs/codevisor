@@ -154,7 +154,7 @@ test "contract: MotionPref values and motion tokens settle monotonically and Ins
 }
 
 test "contract: FACE_* font slots and TextTrim variants are distinct" {
-    let faces: [u8; 8] = [
+    let faces: [u8; 11] = [
         ui.FACE_REGULAR,
         ui.FACE_MEDIUM,
         ui.FACE_SEMIBOLD,
@@ -162,10 +162,13 @@ test "contract: FACE_* font slots and TextTrim variants are distinct" {
         ui.FACE_MONO,
         ui.FACE_LIGHT,
         ui.FACE_TABULAR_MONO,
+        ui.FACE_ITALIC,
+        ui.FACE_MEDIUM_ITALIC,
+        ui.FACE_BOLD_ITALIC,
         ui.FACE_USER,
     ]
-    for i in 0..8u64 {
-        for j in (i + 1u64)..8u64 {
+    for i in 0..11u64 {
+        for j in (i + 1u64)..11u64 {
             assert faces[i] != faces[j]
         }
     }

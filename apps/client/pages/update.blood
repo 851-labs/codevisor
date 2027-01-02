@@ -89,6 +89,9 @@ priv fn State.on_tab(mut s: State, move action: TabAction, mut cmds: ui.Cmds<Msg
             s.selected = s.index_of(id) ?? return .None
         }
         .Close(id) => return s.close(.Tab(id), [], mut cmds)
+        .Keep(id) => if s.index_of(id) is .Some(i) && s.tabs[i].lifetime is .Preview {
+            s.tabs[i].lifetime = .Permanent
+        }
         .Rename { id, title } => {
             let i = s.index_of(id) ?? return .None
             let name = std.text.trim(title)

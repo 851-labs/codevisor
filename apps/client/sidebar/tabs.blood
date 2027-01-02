@@ -6,7 +6,8 @@ namespace client.sidebar
 }
 /// What a row shows.
 pub enum Target { Row(Selection), Tab(Tab), ArchivedTab(Tab) }
-pub enum TabAction { Close, Move(u64) }
+/// To keep a tab is to say that the next file to look at shall not take its place.
+pub enum TabAction { Close, Keep, Move(u64) }
 fn Tab.key(t: Tab) -> str { "tab:${t.workspace.text.len()}:${t.workspace.text}:${t.id}" }
 
 struct Strip {
@@ -46,7 +47,12 @@ fn State.append_workspace(
         for i in 0..data.items.len() {
             if i == main { continue }
             let t = data.items[i]
-            rows.push(nested(w.id, t.id, t.title, t.symbol, owner, indentation, t.can_close))
+            let side = nested(w.id, t.id, t.title, t.symbol, owner, indentation, t.can_close)
+            if t.is_preview {
+                side.is_preview = true
+                side.accessibility_hint = "preview"
+            }
+            rows.push(move side)
         }
     } else {
         let main = main_index(w)

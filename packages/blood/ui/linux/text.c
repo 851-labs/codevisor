@@ -252,6 +252,7 @@ UiText *ui_text_create(float scale) {
     own_face(UI_OWN_SANS, 400, &t->faces[UI_FACE_TABULAR_MONO]);
     own_face(UI_OWN_ITALIC, 400, &t->faces[UI_FACE_ITALIC]);
     own_face(UI_OWN_ITALIC, 700, &t->faces[UI_FACE_BOLD_ITALIC]);
+    own_face(UI_OWN_ITALIC, 500, &t->faces[UI_FACE_MEDIUM_ITALIC]);
     return t;
 }
 

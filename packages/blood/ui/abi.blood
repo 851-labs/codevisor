@@ -302,9 +302,10 @@ pub const FACE_BOLD: u8 = 3u8
 pub const FACE_MONO: u8 = 4u8
 pub const FACE_LIGHT: u8 = 5u8
 pub const FACE_TABULAR_MONO: u8 = 6u8
-/// The system face leaning, regular and bold, for emphasis.
+/// The system face leaning, regular, medium and bold, for emphasis. Windows has 9 and 10 for its symbols.
 pub const FACE_ITALIC: u8 = 7u8
 pub const FACE_BOLD_ITALIC: u8 = 8u8
+pub const FACE_MEDIUM_ITALIC: u8 = 11u8
 pub const FACE_USER: u8 = 16u8
 
 /// An image the renderer holds, uploaded with `MacShell.upload_image`, or an external texture slot

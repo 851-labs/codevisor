@@ -370,6 +370,7 @@ pub fn State.on(
             s.file(id, group, known)
             s.show(known, selection, cmds.now())
         }
+        .Some(.Kept(id)) => return s.tab(id).map({ move tab => Out.Tab(move tab, .Keep) })
         .Some(.Toggled(id)) => {
             let group = group_for(id, known, s.groups) ?? return .None
             if s.folded.contains(group) { s.folded.retain { one => one != group } } else { s.folded.push(group) }

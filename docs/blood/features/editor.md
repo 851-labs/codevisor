@@ -2,7 +2,7 @@
 
 ## Left
 
-- [ ] (S) Recognize a temporary tab by its italics, keep it with a double-click and hide tab actions in tabless bot workspaces. waits for client-sidebar
+- [ ] (S) Hide tab actions in tabless bot workspaces.
 - [ ] (S) Tell why draft and sent attachments are read-only.
 - [ ] (M) Switch between source and rendered HTML with linked files from the workspace. waits for client-browser and client-reader
 - [ ] (M) Preview a 3D model from the file pane. waits for client-reader

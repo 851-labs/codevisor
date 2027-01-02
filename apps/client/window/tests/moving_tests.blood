@@ -164,6 +164,19 @@ test "the sidebar opens and closes one nested tab on its own page" {
     assert d.shows("Terminal, nested tab")
 }
 
+test "a double click on the tab of a file that was looked at keeps it" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace_by_id(mut d)
+    let i = d.page.state.page_index() ?? 0
+    for path in ["one.md", "two.md"] { d.page.state.pages[i].open_file(path, false) }
+    rest(mut d)
+    assert !d.shows("one.md, nested tab")
+    for _ in 0..2 { d.click("two.md, nested tab") }
+    d.page.state.pages[i].open_file("three.md", false)
+    rest(mut d)
+    assert d.shows("two.md, nested tab") && d.shows("three.md, nested tab")
+}
+
 test "a link reveals a quiet agent and Back hides it again without hiding forks" {
     let d = open_window(1280.0, client.samples.with_agents())
     let child = "Fix search for flag emoji, waits for your answer"

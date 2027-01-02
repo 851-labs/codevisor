@@ -80,6 +80,9 @@ pub fn Tint.color(k: Tint, p: kit.Palette) -> ui.Color {
     pub is_secondary: bool = false
     pub is_emphasized: bool = false
     pub truncates_middle: bool = false
+    /// The row is only there until another takes its place, such as a file that was looked at. Its title leans, and a
+    /// double click keeps it, see `Event.Kept`.
+    pub is_preview: bool = false
     pub symbol_tint: Tint = .Secondary
     /// A color that is the same in every look, instead of `symbol_tint`.
     pub symbol_color: Option<ui.Color> = .None

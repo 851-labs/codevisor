@@ -7,7 +7,7 @@ pub enum Msg {
     /// A fold is over.
     Settled
     Scroll(kit.scroll.ScrollMsg)
-    Press(str), OpenBeside(str)
+    Press(str), OpenBeside(str), Keep(str)
     Toggle(str)
     Action { id: str, action: str }
     Hover(str)
@@ -64,6 +64,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<E
             return s.activate(id, .Click, now, mut cmds)
         }
         .OpenBeside(id) => return .Some(.OpenedBeside(move id))
+        .Keep(id) => return .Some(.Kept(move id))
         .Toggle(id) => return s.toggle(id)
         .Action { id, action } => if s.row_actions && s.layout.index.contains(id) {
             return .Some(.ActionPressed { id: move id, action: move action })

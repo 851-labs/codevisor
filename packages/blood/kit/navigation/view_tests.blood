@@ -552,6 +552,20 @@ test "rows that open beside still scroll the list, have menus and are selected b
     assert d.page.list.offset(d.scene.now_ns) > 0.0
 }
 
+test "the title of a preview leans, and a double click keeps it" {
+    let items = rows_of(3, 30.0)
+    items[1].is_preview = true
+    let s = listed(move items, "0")
+    s.title_face = ui.FACE_MEDIUM
+    let d = desk(move s)
+    assert face(d, "Row 0") == ui.FACE_MEDIUM && face(d, "Row 1") == ui.FACE_MEDIUM_ITALIC
+    for _ in 0..2 { d.click_at(100.0, 45.0) }
+    assert d.page.events == [.Selected { id: "1", by: .Click }, .Kept("1")]
+    // Any other row is only selected again.
+    for _ in 0..2 { d.click_at(100.0, 75.0) }
+    assert d.page.events[2..] == [.Selected { id: "2", by: .Click }, .Selected { id: "2", by: .Click }]
+}
+
 test "between two rows is near the edge of one, and nothing goes in front of a heading" {
     let items = rows_of(3, 30.0)
     kit.reorder.insert_item(mut items, 0, Item { height: 30.0, ..Item.heading("top", "Top") })
@@ -583,16 +597,19 @@ test "a click on a folder leaves the keyboard where it is, as in Swift" {
     assert d.scene.eph.focus == list_id(d) && d.page.list.focused_id() == .Some("notes")
 }
 
-/// How opaque the color of `words` is in the last frame.
-priv fn strength(d: kit.testing.TestWindow<Model, Msg>, words: str) -> f32 {
+/// The `words` as they were painted in the last frame.
+priv fn painted(d: kit.testing.TestWindow<Model, Msg>, words: str) -> ui.engine.PaintTextAt {
     let decl: view ui.engine.Decl = d.scene.slab.v.decl
     for t in decl.paint_texts {
         let from = t.byte_off.to_u64()
-        if std.text.from_utf8_lossy(decl.bytes[from..from + t.byte_len.to_u64()]) == words { return t.color_a }
+        if std.text.from_utf8_lossy(decl.bytes[from..from + t.byte_len.to_u64()]) == words { return t }
     }
     assert false
-    0.0
+    decl.paint_texts[0]
 }
+/// How opaque the color of `words` is.
+priv fn strength(d: kit.testing.TestWindow<Model, Msg>, words: str) -> f32 { painted(d, words).color_a }
+priv fn face(d: kit.testing.TestWindow<Model, Msg>, words: str) -> u8 { painted(d, words).face }
 test "the selected row has the accent once a key was used in the list, and what is on it stays legible" {
     let d = desk(listed([Item { detail: "2m", ..Item.new("a", "Here", .Doc) }, Item.new("b", "There", .Doc)], "a"))
     let p = kit.standard_palette(true)
