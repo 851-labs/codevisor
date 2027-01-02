@@ -63,8 +63,7 @@ fn State.call_window(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
 priv fn call_focus(system: client.device.System) -> ui.PanelFocus {
     if system is .Mac { .NoKey } else { .NonActivating }
 }
-/// On Windows the clear part of a panel takes the clicks that are meant for what is behind it, so the panel has no room
-/// for captions there yet.
+/// On Windows the margin of the panel is an opaque rectangle yet, which captions would make larger.
 fn captions_float_on(system: client.device.System) -> bool { !(system is .Windows) }
 /// What the panel of the call shows over the controls.
 priv fn State.caption(s: State) -> Option<str> {

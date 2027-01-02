@@ -406,6 +406,41 @@ static void test_places(void) {
     blood_ui_close(host);
 }
 
+static bool lets_through(HWND hwnd) { return GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT; }
+static LRESULT press_at(HWND hwnd, float x, float y) {
+    const float scale = GetDpiForWindow(hwnd) / 96.f;
+    POINT p = {lroundf(x * scale), lroundf(y * scale)};
+    ClientToScreen(hwnd, &p);
+    return SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(p.x, p.y));
+}
+// A panel of two parts takes presses on them, and lets through those beside them until the pointer is gone.
+static void test_panel_parts(void) {
+    static const float both[] = {20, 85, 160, 50, 25, 20, 20, 160, 50, 16};
+    const uint64_t host = blood_ui_open(200, 150, (void *)"Parts", 5, UI_WINDOW_FLOATING_PANEL | UI_WINDOW_IN_PARTS);
+    const HWND hwnd = ui_win_hwnd_for_host(host);
+    SetWindowPos(hwnd, NULL, 100, 100, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    ShowWindow(hwnd, SW_SHOWNA);
+    // All of it takes presses as long as nobody says what it is made of.
+    assert(press_at(hwnd, 5, 5) == HTCLIENT && blood_ui_set_panel_parts(host, both, 10));
+    assert(!blood_ui_set_panel_parts(host, both, 7) && !blood_ui_set_panel_parts(host, both, 1000));
+    assert(press_at(hwnd, 100, 40) == HTCLIENT && press_at(hwnd, 100, 110) == HTCLIENT && !lets_through(hwnd));
+    SetCursorPos(0, 0);
+    static const float beside[][2] = {{100, 75}, {22, 87}, {5, 110}, {100, 145}}; // Between them, a corner and two shadows.
+    for (int i = 0; i < 4; i++) {
+        assert(press_at(hwnd, beside[i][0], beside[i][1]) == HTTRANSPARENT && lets_through(hwnd));
+        // The pointer isn't there any more.
+        for (int wait = 0; wait < 100 && lets_through(hwnd); wait++) {
+            MSG m;
+            while (PeekMessageW(&m, hwnd, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+            Sleep(5);
+        }
+        assert(!lets_through(hwnd) && press_at(hwnd, 100, 110) == HTCLIENT);
+    }
+    // A caption that goes leaves nothing behind.
+    assert(blood_ui_set_panel_parts(host, both, 5) && press_at(hwnd, 100, 40) == HTTRANSPARENT);
+    blood_ui_close(host);
+}
+
 // The app opens each window hidden and shows it with its first frame, which has to have the theme of Windows.
 static void test_first_theme(void) {
     static const uint64_t kinds[2] = {UI_WINDOW_STANDARD | UI_WINDOW_START_HIDDEN, UI_WINDOW_STANDARD | UI_WINDOW_START_HIDDEN | UI_WINDOW_LIGHT};
@@ -761,6 +796,7 @@ int main(int count, char **words) {
 
     test_alert(host, hwnd);
     test_places();
+    test_panel_parts();
     test_surfaces();
     test_ticks(host);
     test_menu_places();

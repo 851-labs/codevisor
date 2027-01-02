@@ -181,6 +181,6 @@ test "a caption shows its newest two lines over the call and goes with the call"
     }
 }
 
-test "captions float where clicks beside them reach what is behind, which Windows can't do yet" {
+test "captions don't float on Windows until the margin of their panel is clear" {
     assert captions_float_on(.Mac) && captions_float_on(.Linux) && !captions_float_on(.Windows)
 }

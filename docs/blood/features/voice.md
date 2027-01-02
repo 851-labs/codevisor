@@ -16,7 +16,8 @@ Voice choice and credential state come from `voice` sync. Swift uses `voice.call
 
 - [ ] (M) Switch default CoreAudio input and output during an active call and again while muted. Check both audio directions, mute and elapsed time. The virtual Mac reported no devices even with the virtual drivers installed.
 - [ ] (M) Plug a headset in and out during a call on Windows. The shared part handles it and the Windows part reports it, but nobody has tried: none of the machines has one.
-- [ ] (M) Let clicks beside the call panel reach the window behind it on Windows. Today its clear margin takes them. Captions in the floating panel stay off there until this works.
+- [ ] (M) Show the desktop around the call panel on Windows. Its margin is an opaque rectangle today, so captions stay off in the floating panel there.
+- [ ] (M) Drag the call panel on Windows, and fit it when the scale of its display changes.
 - [ ] (S) Look at the floating panel with a caption on a Mac in dark. In light on macOS 26 it looks right.
 
 ## Parity check
@@ -98,7 +99,7 @@ The speaker monitor received decoded audio. With synthetic input connected to th
 
 The summary takes a click back to the original machine and bot. As in the Swift handle, a movement of up to three points still counts as a click. Dragging farther only moves the controls, even if the pointer returns to the start. Keyboard activation opens the bot directly. A call stays muted and keeps its start time through these moves.
 
-Captions float above the controls in the same glass. They show the newest two lines, and go five seconds after the last word. The window keeps room for them during the whole call, so the controls don't move when somebody speaks. On the Mac, X11 and Wayland only the capsule and the caption take the pointer, and a press beside them goes to the window below. On the Mac a press on the panel leaves the keyboard with the window that has it, as in the Swift app, so Tab no longer reaches the panel there. On Windows the whole panel takes it, and has no captions yet, see Left.
+Captions float above the controls in the same glass. They show the newest two lines, and go five seconds after the last word. The window keeps room for them during the whole call, so the controls don't move when somebody speaks. Only the capsule and the caption take the pointer, and a press beside them goes to the window below. On the Mac a press on the panel leaves the keyboard with the window that has it, as in the Swift app, so Tab no longer reaches the panel there. On Windows the floating panel has no captions yet, see Left. It lets everything through from the moment that the pointer is beside its parts until it isn't any more. A region would do the same and cut off the soft shadows. A finger beside the parts is still taken there.
 
 The Linux checks use an isolated server, two scratch profiles, a local WebRTC peer and virtual sound devices. They cover a delayed answer after cancellation, switching bots and a second client calling the same bot. The first client releases its input when the server closes its line. A peer lost without a normal close can only be described as a lost connection. No account or provider credential is needed.
 

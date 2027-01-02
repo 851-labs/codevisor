@@ -594,6 +594,9 @@ typedef struct WinShell {
     bool              no_key;
     bool              activating;
     bool              ignores_mouse;
+    bool              in_parts;
+    float             parts[20]; // Of up to four parts: x, y, width, height and the radius of the corners, in points.
+    uint32_t          part_n;
     bool              wants_glass;
     bool              glass_dark;
     bool              dwm_glass_applied;
@@ -2017,6 +2020,7 @@ static void send_touch(WinShell *s, UINT message, Contact contact) {
 #include "private_board.inc"
 #include "places.inc"
 #include "surface_views.inc"
+#include "panel_parts.inc"
 static inline LRESULT def_window_proc_unborrowed(
     UiHostBorrow *wb, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
 ) {
@@ -2062,6 +2066,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                 return 0;
             }
             if (wp == TIMER_CARET) { blink_caret(s); return 0; }
+            if (wp == TIMER_PARTS) { look_for_pointer(s); return 0; }
             if (wp == TIMER_OVERLAY) {
                 KillTimer(hwnd, TIMER_OVERLAY);
                 if (s->gpu && !s->hidden) ui_gpu_prepare_overlay(s->gpu);
@@ -2171,6 +2176,10 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
 
         case WM_NCHITTEST:
             if ((GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT) != 0) {
+                return HTTRANSPARENT;
+            }
+            if (is_beside_parts(s, (POINT){ (short)LOWORD(lp), (short)HIWORD(lp) })) {
+                let_presses_through(s, true);
                 return HTTRANSPARENT;
             }
             if (s->unified_toolbar && !s->fullscreen) {
@@ -3247,6 +3256,8 @@ static bool init_windowed_surface(WinShell *s) {
     DWORD ex_base = 0u;
     if (win_shell_non_activating(s)) ex_base |= WS_EX_NOACTIVATE;
     if (s->ignores_mouse) ex_base |= WS_EX_LAYERED | WS_EX_TRANSPARENT;
+    // Only a layered window can let presses through to other apps (panel_parts.inc).
+    if (s->in_parts) ex_base |= WS_EX_LAYERED;
     if (s->is_panel || s->is_overlay) ex_base |= WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
 
     // Resolve the active (or primary) monitor work area so new standard windows open centered.
@@ -3296,7 +3307,7 @@ static bool init_windowed_surface(WinShell *s) {
             tl_win_creating_hwnd = NULL;
             break;
         }
-        if (s->ignores_mouse) {
+        if (s->ignores_mouse || s->in_parts) {
             (void)SetLayeredWindowAttributes(hwnd, 0u, 255u, LWA_ALPHA);
         }
         // Keep IME disabled until blood_ui_set_ime_cursor activates a text input field.
@@ -3930,6 +3941,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
     s->no_key = ((kind & UI_WINDOW_NO_KEY) != 0uLL) || s->is_overlay;
     s->activating = ((kind & UI_WINDOW_ACTIVATING) != 0uLL) && !s->no_key;
     s->ignores_mouse = (kind & UI_WINDOW_IGNORES_MOUSE) != 0uLL;
+    s->in_parts = base_kind == UI_WINDOW_FLOATING_PANEL && (kind & UI_WINDOW_IN_PARTS) != 0uLL && !s->ignores_mouse;
     s->opacity = 1.0f;
     if ((kind & UI_WINDOW_HEADLESS_DAEMON) != 0uLL) {
         s->headless_daemon = true;
@@ -6290,6 +6302,5 @@ uint64_t blood_ui_selected_write(uint64_t host, const uint8_t *text, uint64_t le
 #include "host.inc"
 #include "app.inc"
 uint64_t blood_ui_set_own_keys(uint64_t host, const uint32_t *keys_ptr, uint64_t keys_len) { return 0; }
-uint64_t blood_ui_set_panel_parts(uint64_t host, const float *parts_ptr, uint64_t parts_len) { return 0; }
 uint64_t blood_ui_pick_menu_item(uint64_t host, uint64_t id) { return 0; }
 uint64_t blood_ui_refuse_quit(void) { return 0; }
