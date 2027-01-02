@@ -411,7 +411,7 @@ priv fn remap_position(p: kit.markdown.Pos, ids: Vec<RowId>, now: Map<RowId, u64
     } else { .None }
 }
 /// Adds up the guessed heights again.
-priv fn State.update_row_offsets(mut s: State) {
+fn State.update_row_offsets(mut s: State) {
     s.row_offsets = [0.0]
     for i in 0..s.rows.len() { s.row_offsets.push(s.row_offsets[i] + s.rows[i].estimate_height()) }
 }

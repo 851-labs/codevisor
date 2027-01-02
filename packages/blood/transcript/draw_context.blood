@@ -13,6 +13,9 @@ struct DrawContext {
     selection_color: ui.Color
     /// The one video that the window has open, which may be a film of the transcript.
     player: view kit.video.Player
+    /// What the window's bars leave clear, for what can't show through them.
+    clear_top: f32 = 0.0
+    clear_bottom: f32 = 1.0e9
 }
 
 /// One row while it is drawn: its data, its layout, and where its content starts in the open container.

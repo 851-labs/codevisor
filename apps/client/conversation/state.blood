@@ -24,6 +24,7 @@ pub struct State {
     priv field: ui.Id = ui.Id.none()
     priv tiles: Vec<Tile> = []
     priv art: Art = Art {}
+    priv apps: client.chat_apps.State = client.chat_apps.State.new()
     priv words: WordsPanel = .Closed
     /// How the sandbox was set up that this chat began with.
     priv start: Option<client.chats.Setup> = .None
@@ -103,6 +104,7 @@ pub enum Msg {
     FromDraft(Option<client.models.Selection>)
     LoadingSign(client.chats.Sign, core.RequestId), DarkSigns(bool)
     Words(kit.PopoverMsg), WordsText(kit.markdown.Msg)
+    Apps(client.chat_apps.Msg)
     LoadingShot(str, core.RequestId), LoadingBuildIcon(str, core.RequestId)
     LoadingImage(str, core.RequestId), Image(client.media.Event)
     Reading(transcript.RowId, core.RequestId), Body(client.chats.BodyEvent)

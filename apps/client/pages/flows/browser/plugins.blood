@@ -41,8 +41,28 @@ fn State.plugin_turn(
             leaf.content = .Plugin(move part)
         }
     }
+    if s.chat_apps_turn(mut window, shown, replies) { turned.add(.Page) }
     if turned is .Rows { s.refresh_strip() }
     !(turned is .Nothing)
+}
+/// The apps inside the chats.
+priv fn State.chat_apps_turn(
+    mut s: State, mut window: webview.Window, shown: bool, replies: Vec<client.web.Reply>
+) -> bool needs { webview.Pages, client.web.Routes, client.links.Browser } {
+    let changed = false
+    let machine = s.machine.clone()
+    for i in 0..s.tabs.len() {
+        let tab = s.tabs[i].id.text
+        for leaf in mut s.tabs[i].leaves {
+            if !(leaf.content is .Chat(part) && part.runs_apps()) { continue }
+            let .Chat(part) = std.mem.replace(mut leaf.content, .Placeholder(.Empty)) else { continue }
+            let outside = card_window(s.cards, tab, leaf.pane)
+            let visible = outside.is_some() || shown && s.selected == i
+            if part.apps_turn(mut window, visible, machine, replies, outside) { changed = true }
+            leaf.content = .Chat(move part)
+        }
+    }
+    changed
 }
 
 priv fn State.offer_pages(

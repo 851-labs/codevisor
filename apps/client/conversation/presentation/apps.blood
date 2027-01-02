@@ -1,0 +1,112 @@
+/// The apps that tools showed, in the answer that they belong to: under the work and over the words.
+namespace client.conversation
+
+priv fn app_row_id(turn: str, app: client.chats.PluginApp) -> transcript.RowId { row_id(turn, "app ${app.view}") }
+/// One that nobody has seen yet. Its page comes with `State.dress_apps`.
+fn app_rows(mut out: Vec<transcript.Row>, t: client.chats.Turn, art: Art) {
+    if art.hosts_apps is .No { return }
+    for app in t.apps {
+        out.push(transcript.Row.app(client.chat_apps.first_card(app)).with_id(app_row_id(t.id, app)))
+    }
+}
+fn keep_app_rows(mut out: Vec<transcript.RowUpdate>, t: client.chats.Turn, art: Art) {
+    if art.hosts_apps is .No { return }
+    for app in t.apps { out.push(.Unchanged(app_row_id(t.id, app))) }
+}
+
+/// Whether the window runs the pages of apps here. Where nobody does, an app would only ever load.
+@derive(Copy, Eq, Show) enum HostsApps { No, Yes }
+pub fn State.host_apps(mut s: State) { s.art.hosts_apps = .Yes }
+
+/// Gives each app in `s.transcript` what is known of it. Rows that were made again don't know it.
+fn State.dress_apps(mut s: State) {
+    if s.apps.is_idle() { return }
+    for item in s.known.items {
+        let .Turn(t) = item else { continue }
+        for app in t.apps {
+            let row = app_row_id(t.id, app)
+            if s.apps.has(row) { s.transcript.show_app(row, s.apps.card(row, app)) }
+        }
+    }
+}
+priv fn State.show_apps(mut s: State, rows: Vec<transcript.RowId>) {
+    let shown: Vec<client.chat_apps.Shown> = []
+    for item in s.known.items {
+        let .Turn(t) = item else { continue }
+        for app in t.apps {
+            let row = app_row_id(t.id, app)
+            if rows.contains(row) { shown.push(client.chat_apps.Shown { row, app: app.clone() }) }
+        }
+    }
+    s.apps.show(move shown)
+    s.dress_apps()
+}
+
+/// What the transcript says of its apps. Says whether it was that.
+fn State.app_said(mut s: State, out: Option<transcript.Out>, mut cmds: ui.Cmds<Msg>) -> bool {
+    if out is .Some(.AppsInSight(rows)) { s.show_apps(rows); return true }
+    let .Some(.App(row, m)) = out else { return false }
+    s.on_app(.Row(row, m), mut cmds)
+    true
+}
+fn State.on_app(mut s: State, move m: client.chat_apps.Msg, mut cmds: ui.Cmds<Msg>) {
+    cmds.scope({ (move m: client.chat_apps.Msg) -> Msg => .Apps(move m) }) { mut c => s.apps.on(move m, mut c) }
+    s.dress_apps()
+}
+
+/// Whether a page shows, which lies over what the window draws.
+pub fn State.has_web_page(s: State) -> bool { s.apps.has_page() }
+pub fn State.runs_apps(s: State) -> bool { !s.apps.is_idle() }
+/// After every event of the app, for a chat that runs apps. Says whether it looks different now.
+pub fn State.apps_turn(
+    mut s: State, mut window: webview.Window, visible: bool
+    machine: client.workspaces.MachineId, replies: Vec<client.web.Reply>, outside: Option<ui.Id>
+) -> bool needs { webview.Pages, client.web.Routes, client.links.Browser } {
+    let changed = s.apps.turn(mut window, visible, machine, replies, outside)
+    // It opens in the browser or the mail app of the person. There is nothing more to say if it doesn't.
+    for url in move s.apps.take_links() { let _ = client.links.Browser.open(url) }
+    if changed { s.dress_apps() }
+    changed
+}
+
+test "an app stands under the work and over the words, also in rows that were kept, and only where it can run" {
+    let app = client.chats.PluginApp { view: "v", plugin: "notes", name: "Notes", tool: "draw", page: "ui://notes/a" }
+    let step = client.chats.Step { id: "s", title: "Draw", kind: .Other(""), stage: .Done { exit: .None } }
+    let turn = client.chats.Turn {
+        id: "t", apps: [app.clone()], parts: [.Did(step), .Said(client.chats.Message { id: "m", text: "There it is." })]
+        progress: .Ended { seconds: 4 }
+    }
+    let c = client.chats.Chat { items: [.Turn(turn.clone())] }
+    let hosted = Surroundings { art: Art { hosts_apps: .Yes } }
+    for is_over in [true, false] {
+        turn.progress = if is_over { .Ended { seconds: 4 } } else { .Running(.Writing) }
+        c.items = [.Turn(turn.clone())]
+        let fresh = rows_of(c, .All, [], [], .Unknown, .Resting, 0, hosted)
+        let kept = rows_of(c, .Items(Set.new()), [], [], .Unknown, .Resting, 0, hosted)
+        assert fresh.len() == kept.len()
+        for i in 0..fresh.len() { assert fresh[i].id() == kept[i].id() }
+        let at = fresh.find_index({ r => r.id() == app_row_id("t", app) }) ?? return assert false
+        let words = fresh.find_index({ r => r.id() == message_row_id("t", "m") }) ?? return assert false
+        assert at == 1 && words == at + 1
+    }
+    assert !rows_of(c, .All, []).any({ r => r.id() == app_row_id("t", app) })
+}
+
+test "what an app says stays when its turn goes on" {
+    let app = client.chats.PluginApp { view: "v", plugin: "notes", name: "Notes", tool: "draw", page: "ui://notes/a" }
+    let turn = client.chats.Turn { id: "t", apps: [app.clone()], progress: .Running(.Thinking) }
+    let s = State.new(client.workspaces.ChatId { text: "c" })
+    s.host_apps()
+    let cmds = ui.Cmds.new<Msg>()
+    let begun = client.chats.ChatEvent { chat: s.chat.clone(), changes: [.Item(.Turn(turn.clone()))] }
+    let _ = s.on(.Event(move begun), mut cmds)
+    assert !s.runs_apps() && s.transcript.rows.any({ row => row.id == app_row_id("t", app) })
+    s.show_apps([app_row_id("t", app), row_id("t", "working")])
+    assert s.runs_apps() && !s.has_web_page()
+    turn.parts.push(.Said(client.chats.Message { id: "m", text: "There it is." }))
+    turn.progress = .Ended { seconds: 4 }
+    let ended = client.chats.ChatEvent { chat: s.chat.clone(), changes: [.Item(.Turn(move turn))] }
+    let _ = s.on(.Event(move ended), mut cmds)
+    s.show_apps([])
+    assert s.runs_apps() && s.transcript.rows.any({ row => row.id == app_row_id("t", app) })
+}

@@ -60,7 +60,7 @@ priv fn State.paint(
         selection_color: p.selected_text_background(
             s.focused
         )
-        player
+        player, clear_top: std.num.max(s.top, header.h), clear_bottom: h - cover
     }
     draw_send_animations(mut v, g)
     let style = v.style(ui.Style { clip_children: true, opacity: s.page_opacity(mut v) })
@@ -109,6 +109,8 @@ priv fn State.paint(
         .PreviousConversation => false
     }
     if !heard { v.tell(.SpeechLeft) }
+    let apps = plan.apps_in_sight(s, h)
+    if apps != s.apps_in_sight { v.tell(.AppsInSight(move apps)) }
     if plan.has_finished_removal(s, v.now_ns) { v.tell(.RemovalDone(plan.final_anchor(s))) }
     if s.footnote_target is .Some(pos) {
         v.tell(.FootnoteLocated(plan.scroll_to_show(mut v, s, kit.markdown.Caret { pos })))
@@ -264,6 +266,7 @@ priv fn draw_entry(
             .Status => if alpha > 0.0 { draw_status(mut v, g, r) }
             .Delivery => draw_delivery(mut v, g, r)
             .Card => if row.card is .Some(card) { draw_card(mut v, g, r, card) }
+            .App => if row.app is .Some(app) { draw_app(mut v, g, r, app) }
         }
     }
     if row.style is .Direct(.Some(time)) { draw_stamp(mut v, g, r, time, 9.0) }
@@ -337,7 +340,7 @@ fn Row.accessibility_name(r: Row) -> str {
         .Prompt => "You", .Reply => "Answer", .Work => "Work", .Actions => "Answer actions", .Status => "Status"
         .History(_) => "History"
         .Generation(_) => "Image generation"
-        .Note => "Note", .Delivery => "Delivery", .Code => "File", .Card => "Needs an answer"
+        .Note => "Note", .Delivery => "Delivery", .Code => "File", .Card => "Needs an answer", .App => r.text.clone()
     }
 }
 /// What a screen reader says for the row. The lines of work and their text have elements of their own.
@@ -346,7 +349,7 @@ priv fn accessibility_text(row: Row, doc: kit.markdown.Doc) -> view str {
         .Note if !row.text.is_empty() => ""
         .Prompt | .Reply | .Note | .Code => accessibility_excerpt(doc.text)
         .Actions => "Answer actions"
-        .History(_) | .Work | .Status | .Generation(_) | .Delivery | .Card => row.text[0..]
+        .History(_) | .Work | .Status | .Generation(_) | .Delivery | .Card | .App => row.text[0..]
     }
 }
 /// A very long text is cut for the screen reader.

@@ -28,7 +28,7 @@ extern uint64_t web_take(uint32_t slot, uint8_t *out, size_t capacity);
 extern uint32_t web_live(uint32_t slot, uint32_t *width, uint32_t *height, double *scale, uint32_t *background);
 extern void web_stop(void);
 
-enum { PATIENCE_MS = 20000, WIDTH = 640, HEIGHT = 480, MOST = 12 };
+enum { PATIENCE_MS = 20000, WIDTH = 640, HEIGHT = 480, MOST = 13 };
 static uint64_t now_ms(void) {
     struct timespec at;
     clock_gettime(CLOCK_MONOTONIC, &at);
@@ -521,6 +521,23 @@ static void stay_a_guest(int port) {
     visit_guest(11, port, "/gone", "one");
     assert(hears(11, "\"error\":401"));
 }
+// What a tool showed in a chat. The client's script is there first, and the client can wait for what the page says.
+static void hear_an_app(int port) {
+    static const char home[] = "{\"app\":true,\"script\":\"window.early = 'first'\"}";
+    char address[64];
+    snprintf(address, sizeof address, "http://127.0.0.1:%d/", port);
+    assert(web_open(12, (const uint8_t *)address, strlen(address), (const uint8_t *)home, strlen(home)) && web_attach(1, 12, 12));
+    assert(hears(12, "\"finished\":true"));
+    act(12, ACTION_EVALUATE, "new Promise((done) => setTimeout(() => done(window.early + ' \\u00e9'), 100))");
+    assert(hears(12, "\"evaluated\":{\"text\":\"first \xc3\xa9\"}"));
+    act(12, ACTION_EVALUATE, "5");
+    assert(hears(12, "\"evaluated\":{}"));
+    act(12, ACTION_EVALUATE, "new Promise(() => {})");
+    act(12, ACTION_RUN, "location.reload()");
+    assert(hears(12, "\"evaluated\":{}"));
+    act(12, ACTION_CLOSE, "");
+    assert(hears(12, "\"closed\":true"));
+}
 static void drag_things(void) {
     visit(1, "<body ondragover='event.preventDefault()' ondrop='event.preventDefault(); const d = event.dataTransfer, n = d.files.length, f = d.files[0], all = [[...d.types].join(), "
              "d.getData(%22text/plain%22), d.getData(%22text/uri-list%22)]; if (!f) document.title = all.join(); "
@@ -746,6 +763,7 @@ int main(void) {
     open_document(5, port);
 
     stay_a_guest(port);
+    hear_an_app(port);
 
     // The first page of a machine waits until the way there is ready. What the window tells it meanwhile isn't lost.
     visit_machine(3, port, "Came with: none");

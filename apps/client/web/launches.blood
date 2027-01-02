@@ -23,12 +23,29 @@ pub fn Launch.plugin(l: Launch) -> view str from { l } {
     Unusable
 }
 
-/// The page looks as the app does, and takes the whole place that it has.
-pub fn shown_as(address: str, is_dark: bool) -> Option<str> {
+/// The ways to show an app, by the words of the MCP Apps protocol: in the chat, in a small picture over it, or in a tab
+/// or beside the chat.
+@derive(Copy, Eq, Show, std.Variants) pub enum DisplayMode { Inline, Pip, Fullscreen }
+pub fn DisplayMode.name(m: DisplayMode) -> str { match m { .Inline => "inline", .Pip => "pip", .Fullscreen => "fullscreen" } }
+pub fn DisplayMode.named(name: str) -> Option<DisplayMode> {
+    for m in DisplayMode.values() { if m.name() == name { return .Some(m) } }
+    .None
+}
+// Independent: how the app looks, and how much room a chat has for it.
+/// How a page begins. `modes` are those that the client offers to an app, and nobody offers any to the page of a tab.
+@derive(Eq, Show) pub struct Display {
+    pub is_dark: bool, pub mode: DisplayMode = .Fullscreen, pub modes: Vec<DisplayMode> = []
+    /// For an app, whose place in a chat is as tall as the app wants up to here.
+    pub max_height: Option<u64> = .None
+}
+pub fn shown_as(address: str, display: Display) -> Option<str> {
     let url = navigation(address) ?? return .None
     let start = if url.query is .None { "?" } else { "&" }
-    let theme = if is_dark { "dark" } else { "light" }
-    .Some("${url.text}${start}theme=$theme&platform=desktop&displayMode=fullscreen")
+    let theme = if display.is_dark { "dark" } else { "light" }
+    let text = "${url.text}${start}theme=$theme&platform=desktop&displayMode=${display.mode.name()}"
+    if !display.modes.is_empty() { text.push("&modes=${std.text.join([m.name() for m in display.modes], ",")}") }
+    if display.max_height is .Some(h) { text.push("&maxHeight=$h") }
+    .Some(move text)
 }
 
 /// Where a page may lead: the web and mail, which both open outside of the app. Nothing else of this computer.
@@ -42,11 +59,12 @@ pub fn outside(address: str) -> Option<str> {
 }
 
 test "a page is told how the app looks" {
-    assert shown_as("http://127.0.0.1:4000/v1/plugins/panes/a.b/", true)
+    assert shown_as("http://127.0.0.1:4000/v1/plugins/panes/a.b/", Display { is_dark: true })
         == .Some("http://127.0.0.1:4000/v1/plugins/panes/a.b/?theme=dark&platform=desktop&displayMode=fullscreen")
-    assert shown_as("http://127.0.0.1:4000/app?token=a.b", false)
-        == .Some("http://127.0.0.1:4000/app?token=a.b&theme=light&platform=desktop&displayMode=fullscreen")
-    assert shown_as("file:///etc/hosts", false) == .None
+    let inline = Display { is_dark: false, mode: .Inline, modes: [.Inline, .Fullscreen], max_height: .Some(720) }
+    let how = "theme=light&platform=desktop&displayMode=inline&modes=inline,fullscreen&maxHeight=720"
+    assert shown_as("http://127.0.0.1:4000/app?token=a.b", inline) == .Some("http://127.0.0.1:4000/app?token=a.b&$how")
+    assert shown_as("file:///etc/hosts", inline) == .None
 }
 
 test "a page leads only to the web and to mail" {

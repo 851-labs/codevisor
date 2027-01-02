@@ -106,6 +106,7 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item, a
             if shows_work(t, seconds) { out.push(.Unchanged(row_id(t.id, "work"))) }
             keep_proposal(mut out, t)
         }
+        keep_app_rows(mut out, t, art)
         if shows_compaction(t) { out.push(.Unchanged(row_id(t.id, "compaction"))) }
         for part in t.parts {
             if part is .Did(step) && generation(step, t.progress) is .Some(_) {
@@ -127,6 +128,7 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item, a
         if shows_time(t, end) { out.push(.Unchanged(row_id(t.id, "working"))) }
         keep_proposal(mut out, t)
     }
+    keep_app_rows(mut out, t, art)
     if shows_compaction(t) { out.push(.Unchanged(row_id(t.id, "compaction"))) }
     for i in 0..t.parts.len() {
         let part = t.parts[i]
@@ -195,6 +197,7 @@ priv fn turn_rows(
             if work_row(t, seconds, bodies, art) is .Some(row) { out.push(move row) }
             proposal_rows(mut out, t, bodies)
         }
+        app_rows(mut out, t, art)
         if shows_compaction(t) { out.push(compaction_row(t)) }
         for part in t.parts {
             if part is .Did(step) && generation(step, t.progress) is .Some(state) {
@@ -233,6 +236,7 @@ priv fn turn_rows(
         if shows_time(t, end) { out.push(working_row(t, end, bodies, 0, art)) }
         proposal_rows(mut out, t, bodies)
     }
+    app_rows(mut out, t, art)
     if shows_compaction(t) { out.push(compaction_row(t)) }
     for i in 0..n {
         if i < end && !(t.parts[i] is .Did(step) && step.kind is .ImageGeneration) { continue }

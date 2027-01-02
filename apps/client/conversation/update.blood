@@ -55,6 +55,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .LoadingBuildIcon(build, id) => s.loading_build_icon(build, id)
         .Words(m) => s.on_words(m, mut cmds)
         .WordsText(m) => return s.on_words_text(move m, mut cmds)
+        .Apps(m) => s.on_app(move m, mut cmds)
         .DarkSigns(dark) => s.show_signs_for(dark, now)
         .Image(event) => s.image_arrived(move event, now)
         .Body(event) => s.receive_body(event, now)
@@ -190,6 +191,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             }
             if toggle is .Some(_) { s.drop_hidden(now) }
             if out is .Some(.AddToChat) { s.add_quote(mut cmds); return .None }
+            if s.app_said(out, mut cmds) { return .None }
             if s.agent_action(out, mut cmds) { return .None }
             return s.on_transcript(move out, now)
         }
@@ -323,6 +325,7 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
     if paging {
         let rows = rows_of(s.known, changed, s.bodies, s.tiles, s.install, s.earlier, now, s.surroundings())
         s.transcript.sync_history(move rows, earlier_row_id(), now)
+        s.dress_apps()
         s.prepend_find()
     } else { s.sync_rows(changed, now) }
     s.drop_hidden(now)
@@ -332,6 +335,7 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
 fn State.sync_rows(mut s: State, changed: Changed, now: u64) {
     let rows = rows_of(s.known, changed, s.bodies, s.tiles, s.install, s.earlier, now, s.surroundings())
     s.transcript.sync(move rows, now)
+    s.dress_apps()
     s.observe_timer(now)
     s.refresh_find(0)
 }

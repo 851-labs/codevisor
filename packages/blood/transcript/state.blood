@@ -91,6 +91,8 @@ pub struct State {
     priv disables_motion: bool = false
     /// One row on a page that scrolls by itself.
     priv is_embedded_row: bool = false
+    /// Their rows, as the last frame showed them.
+    priv apps_in_sight: Vec<RowId> = []
     priv tips: kit.TooltipState = kit.TooltipState.new()
     priv empty_doc: kit.markdown.Doc = kit.markdown.Doc {}
     /// Messages between the composer and their bubble.

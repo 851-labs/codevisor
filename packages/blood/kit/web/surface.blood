@@ -37,11 +37,49 @@ pub fn surface_with_spinner<Msg>(
     }
     page_place(mut v, name, keyboard)
 }
+/// The part of a page `h` tall that nothing lies over, from its own top.
+@derive(Copy) pub struct Clear { pub top: f32, pub bottom: f32, pub h: f32 }
+/// The same for a page that scrolls under bars. The native view shows only where it is clear, and its picture where a bar
+/// lies over it. A bar over the view itself would hide all of it.
+pub fn surface_under_bars<Msg>(
+    mut v: ui.View<Msg>, key: str, name: str, slot: Option<u32>, snapshot: Snapshot, clear: Clear, p: kit.Palette
+    keyboard: |bool| -> Msg
+) {
+    // The card around it has the color.
+    let box = page_box(mut v, snapshot, ui.Color.clear())
+    v.stack(key, box) { mut v =>
+        if snapshot is .Waiting {
+            v.col("loading", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                kit.spinner(mut v, "spinner", "Loading page", 16.0, p)
+            }
+        }
+        page_layers(mut v, .None, snapshot)
+        if slot is .Some(slot) { clear_part(mut v, slot, clear) }
+    }
+    page_place(mut v, name, keyboard)
+}
+priv fn clear_part<Msg>(mut v: ui.View<Msg>, slot: u32, clear: Clear) {
+    let room = page_room()
+    let h = clear.h - room * 2.0
+    let (top, bottom) = (std.num.max(0.0, clear.top - room), std.num.min(h, clear.bottom - room))
+    if bottom - top < 1.0 { return }
+    let cut = v.style(ui.Style { clip_children: true })
+    kit.place_at(mut v, "clear", 0.0, top) { mut v =>
+        // What doesn't fit goes out over its top, and the page's end under it.
+        v.col("part", ui.Box { w: .Fill, h: .Fixed(bottom - top), justify: .End, style: cut }) { mut v =>
+            v.stack("to", ui.Box { w: .Fill, h: .Fixed(bottom) }) { mut v =>
+                v.surface("native", slot, .Fill, .Fixed(h))
+            }
+        }
+    }
+}
+/// On each side of the page, for the line of a divider. A box for a page of a certain size has to be so much larger.
+@budget(max_heap_allocs: 0)
+pub fn page_room() -> f32 { if std.os.target() == .Linux { 0.0 } else { 1.0 } }
 priv fn page_box<Msg>(mut v: ui.View<Msg>, snapshot: Snapshot, loading: ui.Color) -> ui.Box {
     let background = match snapshot { .Waiting => loading, .Ready { background, .. } => background }
     let style = v.style(ui.Style { bg: .Some(background), clip_children: true })
-    let room = if std.os.target() == .Linux { 0.0f32 } else { 1.0 }
-    ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(room), style }
+    ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(page_room()), style }
 }
 priv fn page_layers<Msg>(mut v: ui.View<Msg>, slot: Option<u32>, snapshot: Snapshot) {
     if snapshot is .Ready { image, size, .. } { v.image("snapshot", size, image) }

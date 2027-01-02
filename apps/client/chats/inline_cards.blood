@@ -32,3 +32,16 @@ pub fn Interaction.build(a: Interaction) -> Option<view PhoneBuild> from { a } {
     for q in a.request.questions { if q.kind is .Build(b) { return .Some(b) } }
     .None
 }
+
+/// An app that a tool of a plugin showed in an answer. The answer keeps it.
+@derive(Eq, Show) pub struct PluginApp {
+    /// What the server knows this showing by.
+    pub view: str
+    /// Of which plugin it is, and what people call that.
+    pub plugin: str
+    pub name: str
+    pub tool: str
+    pub page: str
+    /// Where the plugin runs, if somebody said so, in the words of the chat's machine.
+    pub machine: Option<str> = .None
+}
