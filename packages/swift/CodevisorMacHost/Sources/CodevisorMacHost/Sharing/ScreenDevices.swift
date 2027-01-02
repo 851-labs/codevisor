@@ -8,6 +8,7 @@ final class ScreenDevices {
   static let shared = ScreenDevices()
   private var challenges = ScreenSharingHostChallenges()
   private var current: ScreenBroadcast?
+  private let endings = ScreenCaptureEndings()
   private var inspecting: [UInt64: Task<Void, Never>] = [:]
 
   struct Request: Decodable { let request: ServerScreenSharingRequest }
@@ -30,7 +31,7 @@ final class ScreenDevices {
       do {
         let start = try JSONDecoder().decode(Start.self, from: data)
         guard current == nil else { throw CancellationError() }
-        let broadcast = try ScreenBroadcast(ticket: ticket, start: start)
+        let broadcast = try ScreenBroadcast(ticket: ticket, start: start, endings: endings)
         current = broadcast
         broadcast.listen()
       } catch { ScreenEvents.send(.init(ticket: ticket, kind: "failed")) }
