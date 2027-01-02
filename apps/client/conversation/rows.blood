@@ -50,15 +50,7 @@ fn rows_of(
         match item {
             .Prompt(p) => {
                 if p.more is .Some(source) { out.push(.Changed(message_control(source, bodies))) }
-                let text = message_text(p.text, p.more, bodies)
-                if notice_row(p, text, around.senders) is .Some(row) {
-                    out.push(.Changed(move row))
-                    if !p.attachments.is_empty() {
-                        let files = transcript.Row.prompt("").with_id(row_id(p.id, "notice files"))
-                        attach(mut files, p.attachments, tiles)
-                        out.push(.Changed(move files))
-                    }
-                } else { out.push(.Changed(prompt_row(p, bodies, tiles))) }
+                for row in move sent_rows(p, bodies, tiles, around.senders) { out.push(.Changed(move row)) }
             }
             .Turn(t) => {
                 let active = t.progress is .NotInstalled(_) && c.items[c.items.len() - 1].id() == t.id
@@ -76,7 +68,7 @@ fn rows_of(
     // A bot can publish the user's message before the session takes it from the queue.
     for w in c.waiting {
         let shown = c.items.any({ item => item.id() == w.prompt.id })
-        for row in move waiting_rows(w, shown, tiles, now) { out.push(.Changed(move row)) }
+        for row in move waiting_rows(w, shown, tiles, now, around.senders) { out.push(.Changed(move row)) }
     }
     out
 }
@@ -281,59 +273,10 @@ priv fn activity_row(c: client.chats.Chat) -> Option<transcript.Row> {
     .Some(transcript.Row.status(text).with_id(activity_row_id()))
 }
 priv fn first_line(text: str) -> str { text[..text.find("\n") ?? text.len()].clone() }
-/// The line under a message that is on its way, which can have a menu.
-fn stage_row_id(prompt: str) -> transcript.RowId { row_id(prompt, "stage") }
-const SEND_NOW: str = "send-now"
-const SEND_AGAIN: str = "send-again"
-const DELETE: str = "delete"
-/// A prompt on its way has the row that it keeps when its turn begins.
-priv fn waiting_rows(w: client.chats.WaitingPrompt, shown: bool, tiles: Vec<Tile>, now: u64) -> Vec<transcript.Row> {
-    let out: Vec<transcript.Row> = []
-    if !shown && !(w.stage is .Queued) {
-        let prompt = prompt_row(w.prompt, [], tiles)
-        if w.stage is .Sending { prompt.delivery = .Sending(now) }
-        out.push(move prompt)
-    }
-    let waits = client.icons.Icon.Waiting.symbol()
-    let line = match w.stage {
-        .Sending | .Accepted => return out
-        .Waiting => transcript.Row.delivery("Waiting to send", waits)
-        .Queued => return out
-        .AwaitingStep => {
-            let row = transcript.Row.delivery("Waiting on tool", waits)
-            row.extra_actions = [row_action(SEND_NOW, "Send Now", .Send), row_action(DELETE, "Delete", .Remove)]
-            row
-        }
-        .Refused { reason } => {
-            let row = transcript.Row.undelivered("Not Delivered", client.icons.Icon.Failed.symbol(), reason)
-            row.extra_actions = [row_action(SEND_AGAIN, "Try Again", .Again), row_action(DELETE, "Delete", .Remove)]
-            row
-        }
-    }
-    out.push(line.with_id(stage_row_id(w.prompt.id)))
-    out
-}
-priv fn row_action(key: str, label: str, icon: client.icons.Icon) -> transcript.RowAction {
-    let is_destructive = key == DELETE
-    transcript.RowAction { key: key.clone(), label: label.clone(), symbol: icon.symbol(), is_destructive }
-}
-
 test "how long a turn took reads short" {
     let all: Vec<u64> = [7, 60, 75, 3600, 5000, 90000]
     let text = std.text.join([transcript.work_duration(s) for s in all], ", ")
     assert text == "7s, 1m 0s, 1m 15s, 1h 0m, 1h 23m, 1d 1h"
-}
-
-test "a queued message that already arrived appears once in history and leaves the strip" {
-    let prompt = client.chats.Prompt { id: "one", text: "Review" }
-    let chat = client.chats.Chat {
-        items: [.Prompt(prompt.clone())], waiting: [client.chats.WaitingPrompt { prompt, stage: .Queued }]
-    }
-    assert rows_of(chat, .All, []).len() == 1
-    assert queued(chat).is_empty()
-    chat.items = []
-    assert rows_of(chat, .All, []).is_empty()
-    assert queued(chat) == [0]
 }
 
 test "reusing a turn preserves every row id and its order" {

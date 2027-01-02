@@ -13,6 +13,11 @@ fn prompt_source(
     if attribution is .Some(app) && !app.plugin.is_empty() { return .App(app.plugin.clone()) }
     .Written
 }
+/// Who sent a message that waits on the machine. The queue calls an event one of the system.
+fn queue_source(q: api.PromptQueueItem) -> client.chats.PromptSource {
+    if q.origin is .Some(.System) { return .Event }
+    prompt_source(.None, q.sent_by_agent_id, q.sent_by_agent_machine_id, q.attribution)
+}
 /// A stored prompt can have a resource even when the entire text is already inline.
 /// Only recall a complete text field. Unknown and partial previews stay out of the editor.
 fn history_source(i: api.TranscriptItem) -> client.chats.PromptSource {

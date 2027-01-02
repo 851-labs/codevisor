@@ -53,7 +53,9 @@ fn note_queue(mut all: Vec<Outgoing>, queue: Vec<api.PromptQueueItem>) {
         let via: Option<str> = if q.attribution is .Some(a) && !a.plugin.trim().is_empty() {
             .Some(a.plugin.trim())
         } else { .None }
-        let prompt = client.chats.Prompt { id: q.id.clone(), text: q.text.clone(), attachments: move attachments, via }
+        let prompt = client.chats.Prompt {
+            id: q.id.clone(), text: q.text.clone(), attachments: move attachments, via, source: queue_source(q)
+        }
         all.push(Outgoing { prompt, stage: if q.steered == .Some(true) { .AwaitingStep } else { .Queued } })
     }
     for o in move before {
@@ -123,4 +125,27 @@ test "queued messages show the name of the app that sent them" {
     let shown = words_of(all)
     assert shown[0].prompt.via == .Some("Checklist")
     assert shown[1].prompt.via is .None
+}
+
+test "who sent a message is known from the first moment, also when it waits and when the chat is opened again" {
+    let from = queued("agent")
+    from.sent_by_agent_id = .Some("totals")
+    from.sent_by_agent_machine_id = .Some("studio")
+    from.steered = .Some(true)
+    let event = queued("event")
+    event.origin = .Some(.System)
+    let app = queued("app")
+    app.attribution = .Some(api.PromptAttribution { view_id: "view", plugin: "Checklist" })
+    let mine = queued("mine")
+    mine.origin = .Some(.User)
+    // A chat that is opened again knows only the queue.
+    let all: Vec<Outgoing> = []
+    note_queue(mut all, [from, event, app, mine])
+    let wanted: Vec<client.chats.PromptSource> = [
+        .Agent { chat: "totals", machine: .Some("studio") }, .Event, .App("Checklist"), .Written
+    ]
+    assert [w.prompt.source.clone() for w in words_of(all)] == wanted
+    // Between the queue and its turn.
+    note_queue(mut all, [])
+    assert stages(all)[0] == "agent Accepted" && [w.prompt.source.clone() for w in words_of(all)] == wanted
 }

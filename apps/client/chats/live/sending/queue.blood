@@ -53,7 +53,8 @@ fn settle_change(
     if answer is .Err(why) && why.is_for_later() { return false }
     // Whatever was refused, the machine knows how its queue is.
     let refused = answer is .Err(why) && !why.is_gone()
-    let queue: Option<Vec<api.PromptQueueItem>> = if refused { read_queue(at, chat.text) } else { .None }
+    let queue: Option<Vec<api.PromptQueueItem>> = if refused && read_queue(at, chat.text) is .Ok(all) { .Some(all) }
+        else { .None }
     worker.shared_lock(state).with { mut l =>
         let i = l.state.index_of(number) ?? return
         let _ = l.state.followed[i].changes.try_remove(0)
@@ -87,9 +88,32 @@ priv fn Followed.note_gone(mut f: Followed, change: client.chats.QueueChange) ne
     }
 }
 priv fn api.Failure.is_gone(why: api.Failure) -> bool { why is .Refused { status: 404, .. } }
-priv fn read_queue(at: api.Address, chat: str) -> Option<Vec<api.PromptQueueItem>> needs { api.Transport } {
-    match move api.Transport.send(at, api.get_session_queue(chat)).read<Vec<api.PromptQueueItem>>() {
-        .Ok(all) => .Some(move all), .Err(_) => .None
+priv fn read_queue(
+    at: api.Address, chat: str
+) -> Result<Vec<api.PromptQueueItem>, api.Failure> needs { api.Transport } {
+    api.Transport.send(at, api.get_session_queue(chat)).read<Vec<api.PromptQueueItem>>()
+}
+/// Takes in what waits in a chat that was just read. The events say only how the queue changes after that, so without
+/// it a waiting message would stay unseen. False when the machine can't say now, and the chat has to be read again.
+fn take_queue(
+    at: api.Address, number: u64, chat: client.workspaces.ChatId
+    state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>
+) -> bool needs { api.Transport, worker.Wake } {
+    let answer = read_queue(at, chat.text)
+    worker.shared_lock(state).with { mut l =>
+        match answer {
+            .Ok(all) => {
+                let i = l.state.index_of(number) ?? return true
+                note_queue(mut l.state.followed[i].outgoing, all)
+                l.state.followed[i].repeat_changes()
+                post(l, chat, [.Waiting(words_of(l.state.followed[i].outgoing))])
+                true
+            }
+            .Err(why) => {
+                if why.is_for_later() { forget(mut l, number) }
+                !why.is_for_later()
+            }
+        }
     }
 }
 /// What `SendNow` is answered says what becomes of the message. The others say what the queue event says too.

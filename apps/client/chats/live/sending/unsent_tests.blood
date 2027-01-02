@@ -57,6 +57,7 @@ priv fn ids_in(folder: str) -> Vec<str> needs { sqlite.Native, std.sys.Fs } {
         let prompt = "/v1/sessions/c/prompt"
         let script = std.sync.Mutex.new(http_client.testing.Script.new([
             ("/v1/sessions/c/transcript", .Json(page(4, [answer("t", "Hi", "")], "")))
+            ("/v1/sessions/c/queue", .Json("[]"))
             (prompt.clone(), .Refusal(409, r#"{"error":"Not now"}"#))
             (prompt.clone(), .Refusal(503, r#"{"error":"Starting"}"#))
         ]))

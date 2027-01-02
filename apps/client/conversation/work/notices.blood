@@ -21,6 +21,17 @@ fn is_notice(p: client.chats.Prompt) -> bool {
     p.source is .Agent { .. } | .App(_) | .Event | .ForkMarker
 }
 
+/// Who a message in the queue is from, and what an event says. Empty for what a person wrote.
+fn notice_title(p: client.chats.Prompt, senders: Vec<Child>) -> str {
+    match p.source {
+        .Written | .External => ""
+        .Event => event_step(p.text, p.id, senders).title
+        .ForkMarker => "Chat forked"
+        .Agent { chat, machine } => sender_name(senders, chat, machine)
+        .App(plugin) => plugin.clone()
+    }
+}
+
 fn notice_row(p: client.chats.Prompt, text: str, senders: Vec<Child>) -> Option<transcript.Row> {
     let id = row_id(p.id, "prompt")
     let step = match p.source {
