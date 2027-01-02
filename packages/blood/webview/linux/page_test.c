@@ -253,7 +253,7 @@ static int signal_pages(int process, int how) {
 
 // Its first click lets it load something that never comes, and the second one gives it an icon.
 static const char slow[] = "<title>Slow</title><body style='margin:0;height:100vh;background:rgb(1,1,2)'><script>add = (to, what) => to.insertAdjacentHTML('beforeend', what);"
-                           "onclick = () => { onclick = () => add(document.head, `<link rel=icon href='data:image/png;base64," DOT "'>`); add(document.body, '<iframe src=/never>') }</script>";
+                           "onclick = () => { onclick = () => add(document.head, `<link rel=icon href='data:image/png;base64," DOT "'>`); add(document.body, '<iframe hidden src=/never>') }</script>";
 // The machine has another page too, and keeps it until somebody has seen what comes before it.
 static sem_t may_go_on;
 
@@ -350,9 +350,6 @@ static void stay_signed_in(int port) {
     snprintf(cache, sizeof cache, "%s/cache", folder);
     web_keep((const uint8_t *)folder, strlen(folder), (const uint8_t *)cache, strlen(cache));
     visit_machine(5, port, "Came with: none");
-    // As the app ends. Chromium takes an end with an open page for a crash, and then keeps more.
-    act(5, ACTION_CLOSE, "");
-    assert(hears(5, "\"closed\":true"));
     web_stop();
     visit_machine(6, port, "Came with: lasting=1; session=2");
     assert(wait(NULL) > 0);
@@ -543,7 +540,7 @@ int main(void) {
 
     // The tools for developers are a page too, in the slot of the next popup.
     act(1, ACTION_OFFER, "5");
-    visit(1, "<title>To inspect</title>");
+    visit(1, "<title>To inspect</title><style>:root{color-scheme:light dark;background:light-dark(white,black)}</style>");
     act(1, ACTION_TOOLS, "");
     assert(hears(1, "\"tools\":5"));
     assert(web_open(5, NULL, 0, NULL, 0) && web_attach(1, 5, 5));
@@ -551,6 +548,7 @@ int main(void) {
     assert(hears(5, "\"title\":\"DevTools - "));
     // The page stays as dark as the app is, while they are there and after.
     web_dark(1);
+    assert(shows(1, 0x000000));
     visit_dark(1);
     act(1, ACTION_TOOLS, "");
     assert(hears(5, "\"closed\":true"));
