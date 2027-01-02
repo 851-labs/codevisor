@@ -29,6 +29,7 @@ pub enum Msg {
     Wall(client.local_time.WallClock), CheckClock(i64)
     RemoteMenu(client.conversation.Child), ArchiveRemote(client.conversation.Child)
     Work(Intent)
+    RemoveArrival(client.rentals.Arrival)
     Tabs(kit.ScrollingTabsMsg), Fold(Card)
     Started(Query, core.RequestId), Answer(client.inspections.Event), Retry(Retry), Resample(core.RequestId)
     CheckDetails(core.RequestId)
@@ -42,6 +43,7 @@ pub enum Out {
     Terminal(str), Desktop(client.desktop.Transport), Window(client.desktop.Transport)
     Preview(Vec<client.media.Source>, i64, ui.Id)
     Renamed(str, str), Open(str, kit.tree.Opening), Link(str)
+    RemoveArrival(client.rentals.Arrival)
     Visit(client.workspaces.MachineId, client.workspaces.ChatId) }
 pub struct State {
     priv reader: history.State = .Closed
@@ -101,6 +103,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             cmds.context_menu(move menu)
         }
         .ArchiveRemote(_) => {}
+        .RemoveArrival(one) => return .Some(.RemoveArrival(move one))
         .Work(intent) => return s.readings.activity.on(move intent, mut cmds)
         .Gallery(m) => return s.readings.gallery.on(move m, mut cmds)
         .Show(section) => s.turn_to(section, cmds.now())

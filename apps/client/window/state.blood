@@ -215,7 +215,7 @@ fn State.show(mut s: State, move what: client.sidebar.Selection, now: u64) {
     s.shell.requested = .None
     if s.shown != what { s.inspector.change_workspace() }
     s.shown = move what
-    if s.page_index() is .Some(i) { s.pages[i].observe_children(s.known.workspaces) }
+    s.show_children()
     s.panes.show_page(s.shown is .Workspace(_))
     s.sidebar.select(s.known, s.shown, now)
 }

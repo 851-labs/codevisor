@@ -6,8 +6,9 @@ pub struct State {
     priv list: Listing = .Wanted
     priv wakes: Vec<Wake> = []
     priv serial: u64 = 0
+    pub arrivals: Arrivals = Arrivals {}
 }
-priv enum Listing { Wanted, Asked(core.RequestId), Known }
+enum Listing { Wanted, Asked(core.RequestId), Known }
 /// Somebody wants this machine to run. At most one for each.
 priv struct Wake { machine: str, serial: u64, phase: Phase }
 priv enum Phase {
@@ -21,6 +22,7 @@ pub enum Msg {
     Listing(core.RequestId), Waking(str, core.RequestId), Event(Event)
     /// Time to look how a start goes on, and the end of waiting for it.
     Look, GiveUp(u64)
+    Arrival(ArrivalMsg)
 }
 priv const LOOK_MS: i64 = 2000
 priv const LONGEST_WAKE_MS: i64 = 180_000
@@ -98,12 +100,14 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
         .GiveUp(serial) => for w in mut s.wakes {
             if w.serial == serial && !(w.phase is .Failed(_)) { w.phase = .Failed(NOT_AWAKE) }
         }
-        .Event(e) => s.hear(move e, known, mut cmds)
+        .Arrival(m) => s.arrivals.on(move m)
+        .Event(e) => if !s.arrivals.hear(e, mut cmds) { s.hear(move e, known, mut cmds) }
     }
 }
 
 priv fn State.hear(mut s: State, move e: Event, known: client.workspaces.Snapshot, mut cmds: ui.Cmds<Msg>) {
     match move e.answer {
+        .Removed(_) => {}
         .Listed(result) => {
             if !(s.list is .Asked(id) && id == e.id) { return }
             s.list = .Known

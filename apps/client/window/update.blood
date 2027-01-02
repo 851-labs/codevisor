@@ -305,6 +305,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                     cmds.alert(ui.Alert.new<Msg>("Chat changed", "Select the files again in the intended chat."))
                 }
             }
+            if out is .Some(.RemoveArrival(one)) { s.chosen.rentals.arrivals.remove(one) }
             if out is .Some(.Link(url)) && s.page_index() is .Some(i) {
                 s.pages[i].open_web(url)
                 s.go_to(.Page, mut cmds)
@@ -331,6 +332,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             if m is .Content { msg: .Chat(.ArchiveChild(agent)), .. } {
                 s.confirm_archive(agent, mut cmds)
             }
+            if m is .Content { msg: .Chat(.RemoveArrival(one)), .. } { s.chosen.rentals.arrivals.remove(one) }
             let host: client.preview.Host = if m is .Content { tab, pane, .. }
                 && s.pages[i].window_of(tab, pane) is .Some(key) { .Pane(key) } else { .Main }
             if m is .Content { msg: .Chat(.InstallPressed(chat, previous)), .. } {

@@ -65,7 +65,7 @@ enum ConnectionPosition { Hidden, Above, Beside(f32) }
 /// Keep the two accessories together unless that would cover the scroll control in a narrow pane.
 fn State.connection_position(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) -> ConnectionPosition {
     let title = s.connection_title() ?? return .Hidden
-    if s.children.items.is_empty() { return .Above }
+    if s.children.is_empty() { return .Above }
     let font = p.font(.Callout)
     let dx = v.measure_text(s.children.title(), font).ceil() + 38.0 + 8.0
     if dx + v.measure_text(title, font).ceil() + 38.0 + 8.0 < (w - 28.0) / 2.0 { .Beside(dx) } else { .Above }

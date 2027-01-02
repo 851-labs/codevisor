@@ -13,28 +13,46 @@ namespace client.conversation
 
 struct Children {
     items: Vec<Child> = []
+    /// Those that have no chat yet.
+    arrivals: Vec<client.rentals.Arrival> = []
     panel: kit.PopoverState = .Closed
 }
+fn Children.is_empty(c: Children) -> bool { c.items.is_empty() && c.arrivals.is_empty() }
+fn Children.count(c: Children) -> u64 { c.items.len() + c.arrivals.len() }
 
 pub fn State.set_children(mut s: State, move items: Vec<Child>) {
-    if items.is_empty() { s.children.panel = .Closed }
     s.children.items = move items
+    s.children.drop_arrived()
+}
+/// Agents that this chat started on machines that are still being set up.
+pub fn State.set_arrivals(mut s: State, all: Vec<client.rentals.Arrival>) {
+    s.children.arrivals = [one.clone() for one in all if one.parent == s.chat]
+    s.children.drop_arrived()
+}
+pub fn State.arrivals(s: State) -> view Vec<client.rentals.Arrival> { s.children.arrivals }
+/// A child on the machine that was set up for it takes the place of its arrival.
+priv fn Children.drop_arrived(mut c: Children) {
+    let machines = [child.machine.clone() for child in c.items]
+    c.arrivals.retain { one => !(one.machine is .Some(machine) && machines.contains(machine)) }
+    if c.is_empty() { c.panel = .Closed }
 }
 
 fn Children.title(c: Children) -> str {
-    if c.items.len() == 1 { "1 Agent" } else { "${c.items.len()} Agents" }
+    if c.count() == 1 { "1 Agent" } else { "${c.count()} Agents" }
 }
 
 fn Children.harness(c: Children) -> Option<str> {
-    if c.items.is_empty() { return .None }
-    let id = c.items[0].harness
+    if c.is_empty() { return .None }
+    let id = if c.items.is_empty() { c.arrivals[0].harness } else { c.items[0].harness }
     if id.is_empty() || c.items.any({ child => child.harness != id }) { return .None }
+    if c.arrivals.any({ one => one.harness != id }) { return .None }
     .Some(id.clone())
 }
 
 fn Children.draw_count(c: Children, x: f32, y: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let count: u64 = 0
     for child in c.items { if child.attention is .Working { count += 1 } }
+    for one in c.arrivals { if one.stage is .Running(_) { count += 1 } }
     let title = c.title()
     let label = if count == 0 { title.clone() } else { "$title, $count working" }
     let font = p.font(.Callout)
@@ -80,8 +98,8 @@ priv fn Child.status(c: Child) -> (kit.Symbol, str) {
 priv fn Child.key(c: Child) -> str { "child:${c.machine.text}:${c.chat.text}" }
 
 fn Children.draw_panel(c: Children, p: kit.Palette, mut v: ui.View<Msg>) {
-    if c.items.is_empty() { return }
-    let h = std.num.min(380.0, 20.0 + c.items.len().to_f32() * 51.0)
+    if c.is_empty() { return }
+    let h = std.num.min(380.0, 20.0 + c.count().to_f32() * 51.0)
     let content = kit.scroll.content_id(kit.popover_id(v, "agents").child("list"))
     let holder = kit.anchor(v, "agents")
     let pane: Option<ui.Rect> = if c.panel.is_open() && v.place_of(holder) is .Some(at) {
@@ -90,7 +108,7 @@ fn Children.draw_panel(c: Children, p: kit.Palette, mut v: ui.View<Msg>) {
     let style = kit.PopoverStyle {
         pane
         placement: kit.Placement { side: .Above }, radius: 12.0
-        focus: content.child("card").child("rows").child(c.items[0].key())
+        focus: if c.items.is_empty() { content } else { content.child("card").child("rows").child(c.items[0].key()) }
     }
     kit.popover(mut v, "agents", c.panel, ui.Size { w: 300.0, h }, style, p, { m => .Children(m) }) {
         mut v, width, height =>
@@ -132,8 +150,35 @@ fn Children.draw_panel(c: Children, p: kit.Palette, mut v: ui.View<Msg>) {
                         }
                     }
                 }
+                for one in c.arrivals { arrival_row(one, w, p, mut v) }
             }
         }
+    }
+}
+
+/// It has no chat to open yet. One whose setup failed can only be taken away.
+priv fn arrival_row(one: client.rentals.Arrival, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let is_running = one.is_running()
+    let detail = one.detail()
+    let room = w - 69.0
+    let title = kit.truncate(mut v, one.title, p.font(.Body), room, .Tail)
+    let sub = kit.truncate(mut v, detail, p.font(.Caption), room, .Tail)
+    v.stack("arrival:${one.sandbox}", ui.Box { w: .Fixed(w), h: .Fixed(51.0) }) { mut v =>
+        v.describe_role(.ListItem)
+        v.describe_name("${one.title}, ${if is_running { "setting up" } else { "failed" }}")
+        v.describe(0, detail)
+        if is_running { client.icons.working_dots(mut v, 19.0, 51.0, client.icons.may_move(v, p), p) }
+        else {
+            let icon = client.icons.Icon.ChatFailed.symbol()
+            kit.draw_symbol(mut v, "icon", icon, 19.0, 16.0, 0, p.secondary)
+            kit.place(mut v, "remove", ui.Rect.new(w - 32.0, 12.5, 26.0, 26.0)) { mut v =>
+                kit.icon_button(mut v, "action", "Remove ${one.title}", client.icons.Icon.Remove.symbol(),
+                    kit.IconButton { side: 26.0 }, p, .RemoveArrival(one.clone()))
+            }
+        }
+        let text = ui.Rect.new(35.0, 10.0, room, 16.0)
+        kit.place_text(mut v, "title", title, text, p.font(.Body), p.label)
+        kit.place_text(mut v, "step", sub, ui.Rect.new(35.0, 27.0, room, 14.0), p.font(.Caption), p.secondary)
     }
 }
 
@@ -151,7 +196,7 @@ fn Children.destination(c: Children, chat: str) -> Option<Msg> {
 pub fn State.hide_child(mut s: State, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId) {
     if s.children.items.find_index({ c => c.machine == machine && c.chat == chat }) is .Some(i) {
         let _ = s.children.items.remove(i) catch { std.NotFound => return }
-        if s.children.items.is_empty() { s.children.panel = .Closed }
+        if s.children.is_empty() { s.children.panel = .Closed }
     }
 }
 

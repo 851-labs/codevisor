@@ -18,7 +18,14 @@ fn State.on_rentals(mut s: State, move m: client.rentals.Msg, mut cmds: ui.Cmds<
         s.chosen.rentals.on(move m, s.known, mut c)
     }
     s.follow_rentals(cmds.now())
+    s.show_children()
     s.sidebar.show(s.known, s.shown, cmds.now())
+}
+/// The agents that the chats of the page in front have started, with those whose machine is still being set up.
+fn State.show_children(mut s: State) {
+    let i = s.page_index() ?? return
+    s.pages[i].observe_children(s.known.workspaces)
+    s.pages[i].observe_arrivals(s.chosen.rentals.arrivals.all())
 }
 /// A message to a machine that may rest. It waits under the chat until the machine is back.
 fn State.wake_for(mut s: State, e: client.chats.ChatEvent) {

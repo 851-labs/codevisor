@@ -72,7 +72,7 @@ pub enum Msg {
     Clock(client.local_time.WallClock), ClockDue(i64)
     ToggleProgress
     Queue(QueueAction)
-    ArchiveChild(Child)
+    ArchiveChild(Child), RemoveArrival(client.rentals.Arrival)
     Children(kit.PopoverMsg), VisitChild(client.workspaces.MachineId, client.workspaces.ChatId)
     /// For the live view, which is the window's.
     Live(client.live_view.Msg)

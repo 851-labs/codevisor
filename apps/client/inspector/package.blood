@@ -3,6 +3,7 @@ Package {
     name: "client.inspector"
     caps: []
     deps: [
+        Dep { name: "client.rentals" }
         Dep { name: "client.local_time" }
         Dep { name: "client.desktop_setup" }, Dep { name: "client.desktop_setup.flow" }
         Dep { name: "client.desktop_setup.pane", allow_ffi: true }, Dep { name: "client.desktop", allow_ffi: true }

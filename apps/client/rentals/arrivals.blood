@@ -1,0 +1,143 @@
+/// Agents whose machine is still being set up. They have no chat yet, so the list of machines is the one that knows.
+namespace client.rentals
+
+/// A child that somebody can see before it has a chat.
+@derive(Eq, Show) pub struct Arrival {
+    pub sandbox: str
+    /// The machine that sets it up, and so knows how far it is.
+    pub host: client.workspaces.MachineId
+    pub parent: client.workspaces.ChatId
+    pub title: str, pub harness: str
+    /// Its own machine, once that has joined the account. A child on it takes the place of this.
+    pub machine: Option<client.workspaces.MachineId> = .None
+    pub stage: ArrivalStage
+    priv created_at: str
+}
+pub fn Arrival.is_running(a: Arrival) -> bool { a.stage is .Running(_) }
+/// The step it is at, or why it failed.
+pub fn Arrival.detail(a: Arrival) -> str { match a.stage { .Running(text) | .Failed(text) => text.clone() } }
+@derive(Eq, Show) pub enum ArrivalStage { Running(str), Failed(str) }
+
+pub struct Arrivals { priv hosts: Vec<Host> = [], priv removal: Removal = .None }
+priv struct Host { machine: client.workspaces.MachineId, list: Listing = .Wanted, all: Vec<Arrival> = [] }
+/// One at a time: a second one waits for the first.
+priv enum Removal { None, Wanted(Arrival), Asked(core.RequestId, Arrival) }
+pub enum ArrivalMsg {
+    Asked(client.workspaces.MachineId, core.RequestId), Removing(core.RequestId), Look(client.workspaces.MachineId)
+}
+priv const ARRIVAL_LOOK_MS: i64 = 3000
+
+fn arrival(box: api.Sandbox, host: client.workspaces.MachineId) -> Option<Arrival> {
+    if box.agent_id is .Some(_) { return .None }
+    let .Some(agent) = box.agent else { return .None }
+    let .Some(parent) = agent.created_by_agent_id else { return .None }
+    let stage: ArrivalStage = match box.state {
+        .Creating | .Bootstrapping | .Syncing | .Cloning => .Running(step(box))
+        .Ready => .Running("Preparing the agent")
+        .Failed => .Failed((box.error ?? "The sandbox couldn’t be set up.").clone())
+        .Destroying | .Archived | .Unrecognized(_) => return .None
+    }
+    let machine: Option<client.workspaces.MachineId> = .None
+    if box.device_id is .Some(device) { machine = .Some(client.workspaces.MachineId { text: "cloud:$device" }) }
+    .Some(Arrival {
+        sandbox: box.id.clone(), host: host.clone(), parent: client.workspaces.ChatId { text: parent.clone() }
+        title: agent.title.clone(), harness: agent.harness.clone(), machine: move machine, stage: move stage
+        created_at: box.created_at.clone()
+    })
+}
+/// In the words of the Swift app.
+priv fn step(box: api.Sandbox) -> str {
+    let stage: api.SandboxSetupStage = .Create
+    if box.steps is .Some(steps) && !steps.is_empty() {
+        stage = steps[steps.len() - 1].stage.clone()
+        for one in steps { if one.ended_at is .None { stage = one.stage.clone() } }
+    }
+    match stage {
+        .Tart => "Installing Tart", .Container => "Installing Apple’s container tool"
+        .Image => if box.provider is .AppleContainer { "Building the Linux image" } else { "Setting up macOS" }
+        .Create => "Creating sandbox", .Boot => "Booting sandbox", .Install => "Installing Codevisor"
+        .SignIn => "Signing in to Codevisor", .Sync => "Syncing your setup"
+        .Clone => if box.project_name is .Some(name) { "Cloning $name" } else { "Preparing the folder" }
+        .Unrecognized(_) => "Setting up"
+    }
+}
+
+/// Something began to be set up there, or that machine is new.
+pub fn Arrivals.want(mut a: Arrivals, machine: client.workspaces.MachineId) {
+    for h in mut a.hosts { if h.machine == machine { h.list = .Wanted; return } }
+    a.hosts.push(Host { machine: machine.clone() })
+}
+/// A machine says each step of a setup as it goes on.
+pub fn Arrivals.observe(mut a: Arrivals, updates: [client.workspaces.MachineUpdate]) {
+    for u in updates { if u is .Event { machine, event } && event.kind is .SandboxSetup { a.want(machine) } }
+}
+/// Each machine that sandboxes can be made on is asked once when it is there.
+pub fn Arrivals.follow(mut a: Arrivals, machines: [client.workspaces.Machine]) {
+    a.hosts.retain { h => machines.any({ m => m.id == h.machine }) }
+    for m in machines {
+        if m.reach is .Online(_) && !(m.kind is .Sandbox) && !a.hosts.any({ h => h.machine == m.id }) { a.want(m.id) }
+    }
+}
+/// Those of all machines, the oldest first.
+pub fn Arrivals.all(a: Arrivals) -> Vec<Arrival> {
+    let out: Vec<Arrival> = []
+    for h in a.hosts {
+        for one in h.all { if !out.any({ known => known.sandbox == one.sandbox }) { out.push(one.clone()) } }
+    }
+    out.sort_by({ a, b => a.created_at.cmp(b.created_at) })
+    out
+}
+pub fn Arrivals.remove(mut a: Arrivals, one: Arrival) { if a.removal is .None { a.removal = .Wanted(one.clone()) } }
+
+pub fn Arrivals.ask(a: Arrivals, known: client.workspaces.Snapshot) -> Vec<Msg> needs { Rentals } {
+    let out: Vec<Msg> = []
+    if a.removal is .Wanted(one) {
+        out.push(.Arrival(.Removing(Rentals.ask(one.host, .Remove(one.sandbox.clone())))))
+    }
+    for h in a.hosts {
+        if !(h.list is .Wanted) { continue }
+        if !(known.machine(h.machine) is .Some(m) && m.reach is .Online(_)) { continue }
+        out.push(.Arrival(.Asked(h.machine.clone(), Rentals.ask(h.machine, .List))))
+    }
+    move out
+}
+
+fn Arrivals.on(mut a: Arrivals, move m: ArrivalMsg) {
+    match move m {
+        .Asked(machine, id) => for h in mut a.hosts { if h.machine == machine { h.list = .Asked(id) } }
+        .Removing(id) => if a.removal is .Wanted(one) { a.removal = .Asked(id, one.clone()) }
+        .Look(machine) => a.want(machine)
+    }
+}
+/// Whether the answer was for this list. An old server without sandboxes has no arrivals.
+fn Arrivals.hear(mut a: Arrivals, e: Event, mut cmds: ui.Cmds<Msg>) -> bool {
+    match e.answer {
+        .Listed(result) => {
+            let i = a.hosts.find_index({ h => h.list is .Asked(id) && id == e.id }) ?? return false
+            a.hosts[i].list = .Known
+            let machine = a.hosts[i].machine.clone()
+            if result is .Ok(boxes) {
+                let all: Vec<Arrival> = []
+                for box in boxes { if move arrival(box, machine) is .Some(one) { all.push(move one) } }
+                if all.any({ one => one.stage is .Running(_) }) {
+                    cmds.after(std.time.millis(ARRIVAL_LOOK_MS), .Arrival(.Look(machine)))
+                }
+                a.hosts[i].all = move all
+            }
+            true
+        }
+        .Removed(result) => {
+            let .Asked(id, one) = a.removal.clone() else { return false }
+            if id != e.id { return false }
+            a.removal = .None
+            a.want(one.host)
+            if result is .Err(why) {
+                let alert = ui.Alert.new<Msg>("Couldn’t remove agent", "${one.title} couldn’t be removed. ${why.message()}")
+                alert.cancel("OK")
+                cmds.alert(move alert)
+            }
+            true
+        }
+        .Woken(_, _) => false
+    }
+}

@@ -40,7 +40,7 @@ pub fn State.draw(
     let progress = s.progress_height(column, y, p, mut v)
     if progress > 0.0 { above += progress + 8.0 }
     let progress_y = y - above
-    let accessory = !s.children.items.is_empty()
+    let accessory = !s.children.is_empty()
     if accessory { above += 36.0 }
     // The transcript counts from the left edge of the same column.
     let text = c.text_rect(c.height())
