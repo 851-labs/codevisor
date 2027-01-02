@@ -27,10 +27,13 @@ pub fn State.depart(mut s: State) -> Option<(client.workspaces.Workspace, State)
     let editor = s.composer.next_message()
     let place = s.place.clone()
     let next = State {
-        machine: s.machine.clone(), place: move place, lookup: .Answered, composer: move editor
+        place: move place, lookup: .Answered, composer: move editor
         target: if s.target is .Project { id, location } { .Project { id: id.clone(), location } }
             else if s.target is .Remembered(id) { .Remembered(id.clone()) } else { .Scratch }
-        catalog: if s.catalog.items() is .Some(all) { .Ready(all.to_owned()) } else { .Initial }
+        host: Host {
+            machine: s.host.machine.clone()
+            catalog: if s.host.catalog.items() is .Some(all) { .Ready(all.to_owned()) } else { .Initial }
+        }
         writing: std.mem.replace(mut s.writing, .First), choices: std.mem.take(mut s.choices)
         stars: s.stars.clone(), recent: std.mem.take(mut s.recent)
     }
@@ -46,7 +49,7 @@ pub fn State.take_back(mut s: State, move page: State) {
     page.choices = std.mem.take(mut s.choices)
     page.stars = s.stars.clone()
     page.recent = std.mem.take(mut s.recent)
-    page.catalog = std.mem.replace(mut s.catalog, .Initial)
+    page.host.catalog = std.mem.replace(mut s.host.catalog, .Initial)
     page.add_words(move next)
     page.composer.project_changed()
     s = move page

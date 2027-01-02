@@ -12,7 +12,7 @@ pub fn State.models(s: State, known: client.workspaces.Snapshot, visible: bool) 
         return .Some(.FollowUp(page.editor.ask_draft(host.id, cwd, s.project_id())?))
     }
     let active = s.progress is .Preparing(_) || visible && s.progress is .Editing
-    if !active || !(s.catalog is .Ready(_)) { return .None }
+    if !active || !(s.host.catalog is .Ready(_)) { return .None }
     let host = s.host(known)?
     if !(host.reach is .Online(_)) { return .None }
     let cwd: Option<str> = .None

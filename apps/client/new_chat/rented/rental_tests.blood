@@ -266,11 +266,11 @@ priv fn type_in(mut s: State, words: str, mut c: ui.Cmds<Msg>) {
 }
 priv fn writing(words: str) -> State {
     let s = State.new()
-    s.machine = .Some(client.workspaces.MachineId { text: "laptop" })
+    s.host.machine = .Some(client.workspaces.MachineId { text: "laptop" })
     s.place = .Sandbox("small")
     s.target = .Scratch
-    s.catalog = .Ready([])
-    s.profiles = .Ready([
+    s.host.catalog = .Ready([])
+    s.host.profiles = .Ready([
         client.sandboxes.ProfileChoice { id: "small", name: "Small", provider: "daytona", capacity: .Server }
         client.sandboxes.ProfileChoice { id: "gpu", name: "GPU", provider: "runpod", capacity: .Server }
     ])

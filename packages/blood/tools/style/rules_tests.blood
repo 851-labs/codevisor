@@ -46,6 +46,7 @@ test "each rule finds its offence" {
         ("states", "apps/client/list/list.blood", "pub struct Load { pub is_loading: bool, pub has_failed: bool }\n")
         ("states", "apps/client/list/list.blood", "pub struct Load { pub is_loading: bool, pub answer: Option<str> }\n")
         ("hidden", "apps/client/list/list.blood", "pub fn place() -> i64 { return -1 }\n")
+        ("hidden", "apps/client/list/list.blood", "pub struct Side { pub link: Option<str> = .None, pub old: Option<str> = .None }\npub fn a(mut s: Side) { s.link = .None }\npub fn b(mut s: Side) { s.old = .None }\n")
         ("icons", "apps/client/list/list.blood", "pub fn icon() -> kit.Symbol { kit.Symbol.Gear }\n")
         ("icons", "apps/client/list/list.blood", "pub fn icon() -> kit.Item { kit.Item { symbol: .Gear } }\n")
         ("kinds", "apps/client/bare/package.blood", "Package { name: \"client.bare\", caps: [] }\n")

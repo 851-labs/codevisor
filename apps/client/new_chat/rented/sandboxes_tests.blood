@@ -2,12 +2,12 @@ namespace client.new_chat
 
 test "an account that connects after New Chat opened brings its sandboxes" {
     let s = State.new()
-    s.profiles = .Ready([])
+    s.host.profiles = .Ready([])
     s.observe(.Machines([]))
-    assert s.profiles is .Initial
-    s.profiles = .Ready([client.sandboxes.ProfileChoice { id: "small", name: "Small", provider: "daytona", capacity: .Server }])
+    assert s.host.profiles is .Initial
+    s.host.profiles = .Ready([client.sandboxes.ProfileChoice { id: "small", name: "Small", provider: "daytona", capacity: .Server }])
     s.observe(.Machines([]))
-    assert s.profiles is .Ready(_)
+    assert s.host.profiles is .Ready(_)
 }
 
 test "a late answer about capacity cannot enable Send on a different host" {
@@ -15,7 +15,7 @@ test "a late answer about capacity cannot enable Send on a different host" {
     let profile = client.samples.orchard_profiles()[0].clone()
     let id = core.RequestId.new(5)
     s.place = .Sandbox(profile.id.clone())
-    s.profiles = .Checking(id, [profile.clone()])
+    s.host.profiles = .Checking(id, [profile.clone()])
     s.checked(core.RequestId.new(4), [(profile.id.clone(), .Prepare)])
     assert s.capacity() is .Checking
     assert s.availability(client.samples.snapshot()) is .Blocked(.CheckingSandbox)
@@ -72,7 +72,7 @@ test "a missing saved sandbox never turns into a host send and retry checks the 
     s.restore(move saved)
     assert s.capacity() is .Checking
     let id = core.RequestId.new(14)
-    s.profiles = .Loading(id)
+    s.host.profiles = .Loading(id)
     s.hear(client.projects.Event { id, answer: .Profiles(.Ok(api.SandboxProfilesResponse { profiles: [] })) })
     s.checked(id, [])
     assert s.remembered() == .Some(choice.clone())
@@ -80,8 +80,8 @@ test "a missing saved sandbox never turns into a host send and retry checks the 
     let menu = s.machine_menu(known)
     assert menu.options.any({ o => o.id == menu.selected && o.title == "Unavailable sandbox" })
     s.pick_host(profile.id, known)
-    assert s.profiles is .Initial && s.capacity() is .Checking
-    s.profiles = .Checking(id, [profile.clone()])
+    assert s.host.profiles is .Initial && s.capacity() is .Checking
+    s.host.profiles = .Checking(id, [profile.clone()])
     s.checked(id, [(profile.id.clone(), .Prepare)])
     assert s.capacity() is .Available
     s.pick_host("laptop", known)
@@ -113,9 +113,9 @@ test "a profile without room says why, and one that nobody could check is left t
         ]
         for answers in [Answers.Yes, .No] {
             let s = State.new()
-            s.machine = .Some(client.workspaces.MachineId { text: "laptop" })
+            s.host.machine = .Some(client.workspaces.MachineId { text: "laptop" })
             let first = core.RequestId.new(1)
-            s.profiles = .Checking(first, profiles.clone())
+            s.host.profiles = .Checking(first, profiles.clone())
             s.checked(first, [])
             s.place = .Sandbox("full")
             assert s.capacity() is .Checking

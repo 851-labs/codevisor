@@ -7,7 +7,7 @@ enum Picker { Machine(u64), Project }
 
 /// Host and server IDs are stable even when two rows have the same title.
 priv fn State.favorite_id(s: State, picker: Picker, id: str, profile: bool) -> str {
-    let host = if s.machine is .Some(m) { m.text.clone() } else { "" }
+    let host = if s.host.machine is .Some(m) { m.text.clone() } else { "" }
     match picker {
         .Machine(_) => if profile { "profile-${host.len()}-$host$id" } else { "machine-$id" }
         .Project => if id == ":scratch" || id.starts_with(":copy-") { id.clone() }
@@ -67,7 +67,7 @@ priv fn toggle_favorite(mut ids: Vec<str>, key: str) {
 test "favorite machines and profiles keep their order and never steal a selection" {
     let s = State.new()
     let machine = client.workspaces.MachineId { text: "local" }
-    s.machine = .Some(machine)
+    s.host.machine = .Some(machine)
     let menu = kit.ComboMenu { selected: "this", options: [
         kit.ComboOption { id: "this", title: "Computer" }
         kit.ComboOption { id: "other", title: "Server" }
@@ -80,7 +80,7 @@ test "favorite machines and profiles keep their order and never steal a selectio
         toggle_favorite(mut s.stars.machines, key)
     }
     let next = State.new()
-    next.machine = s.machine.clone()
+    next.host.machine = s.host.machine.clone()
     next.restore_favorites(s.favorites())
     next.order_favorites(.Machine(2), mut menu)
     assert menu.selected == "this" && menu.options[0].title == "Orchard" && menu.options[1].title == "Server"
@@ -89,19 +89,19 @@ test "favorite machines and profiles keep their order and never steal a selectio
 
 test "No project and a server project can be pinned separately, even across a rename" {
     let s = State.new()
-    s.machine = .Some(client.workspaces.MachineId { text: "first" })
+    s.host.machine = .Some(client.workspaces.MachineId { text: "first" })
     let one = api.Project { id: "p", name: "One", origin: .Codevisor, locations: [], created_at: "" }
-    s.catalog = .Ready([one.clone()])
+    s.host.catalog = .Ready([one.clone()])
     s.choose("")
     let menu = s.project_menu(true, [])
     let .Available(key) = menu.options[1].favorite else { return assert false }
     toggle_favorite(mut s.stars.projects, key)
     toggle_favorite(mut s.stars.projects, ":scratch")
-    s.catalog = .Ready([api.Project { name: "Renamed", ..one }])
+    s.host.catalog = .Ready([api.Project { name: "Renamed", ..one }])
     let now = s.project_menu(true, [])
     assert now.options[0].title == "Renamed" && now.options[1].id == now.selected
     assert now.options[2].favorite is .Unsupported
-    s.machine = .Some(client.workspaces.MachineId { text: "other" })
+    s.host.machine = .Some(client.workspaces.MachineId { text: "other" })
     let other = s.project_menu(true, [])
     assert other.options[0].title == "No project" && other.options[1].favorite is .Available(_)
     toggle_favorite(mut s.stars.projects, ":scratch")

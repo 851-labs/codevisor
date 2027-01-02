@@ -107,7 +107,7 @@ fn elapsed(seconds: u64) -> str {
 
 fn State.capacity_notice(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     let .Blocked(_, words) = s.capacity() else { return }
-    if !(s.profiles is .Ready(_)) { return }
+    if !(s.host.profiles is .Ready(_)) { return }
     let style = v.style(ui.Style { bg: .Some(p.orange.with_alpha(0.08)), radius: p.clamped_radius(18.0) })
     let pad = ui.Insets { left: 12.0, right: 6.0 }
     v.row("capacity", ui.Box { style, pad, gap: 8.0, align: .Center, h: .Fixed(37.0) }) { mut v =>
@@ -156,7 +156,7 @@ pub fn State.cancel_setup(mut s: State) {
 pub fn State.installed(mut s: State, move machine: client.workspaces.MachineId, move p: api.Project, now: u64) {
     if !s.installing() { return }
     let .Installing(text, _) = move std.mem.replace(mut s.progress, .Editing) else { return }
-    if s.machine != .Some(machine.clone()) { return }
+    if !s.host.is(machine) { return }
     let .Missing(from) = s.target else { return }
     if from.project.repo_key is .Some(key) && !key.is_empty() && p.repo_key != .Some(key.clone()) { return }
     // A local connection can use an alias while the server reports its durable ID.
@@ -196,7 +196,7 @@ pub fn State.pending_row(s: State) -> Option<client.workspaces.Setup> {
         else if s.progress is .Unlinked(_, _, _) | .Disconnected(_, _, _) { .Disconnected }
         else { .Running }
     let sandbox = "Sandbox"
-    if s.place is .Sandbox(id) && s.profiles is .Ready(all)
+    if s.place is .Sandbox(id) && s.host.profiles is .Ready(all)
         && all.find({ p => p.id == id }) is .Some(profile) { sandbox = profile.name.clone() }
     .Some(client.workspaces.Setup { project, sandbox, phase })
 }
