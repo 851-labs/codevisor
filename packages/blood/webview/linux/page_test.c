@@ -5,6 +5,7 @@
 #include <assert.h>
 #include <poll.h>
 #include <pthread.h>
+#include <semaphore.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -86,43 +87,68 @@ static void listen_for(int ms) {
 
 // ---- What a page says
 
-static char said[65536];
-// Waits until the page says `what`. All that it said before is in `said` then too.
-static bool hears(uint32_t slot, const char *what) {
-    size_t size = 0;
+// Each page's news since somebody last did something with it, one in a line. Several things can come in one, in any order,
+// so whoever waits for one of them after the other finds both.
+static struct { char text[1 << 18]; size_t size; } news[MOST];
+static const char *said = "";
+static void take_news(uint32_t slot) {
+    typeof(*news) *n = &news[slot];
+    const uint64_t more = web_take(slot, (uint8_t *)n->text + n->size, sizeof n->text - n->size - 2);
+    assert(n->size + more < sizeof n->text - 2);
+    if (more) n->text[n->size + more] = '\n';
+    n->size += more ? more + 1 : 0;
+    n->text[n->size] = 0;
+}
+static void forget(uint32_t slot) {
+    take_news(slot);
+    news[slot].size = 0;
+    *news[slot].text = 0;
+}
+// Waits until the page says `what`, in the news with `first` or in a later one.
+static bool hears_since(uint32_t slot, const char *first, const char *what) {
+    said = news[slot].text;
     for (const uint64_t until = now_ms() + PATIENCE_MS; now_ms() < until; listen_for(50)) {
-        const uint64_t more = web_take(slot, (uint8_t *)said + size, sizeof said - size - 1);
-        size = size + more >= sizeof said - 1 ? 0 : size + more;
-        said[size] = 0;
-        if (strstr(said, what)) return true;
+        take_news(slot);
+        const char *from = strstr(said, first);
+        while (from && from > said && from[-1] != '\n') from--;
+        if (from && strstr(from, what)) return true;
     }
     fprintf(stderr, "page %u never said %s, but: %.600s\n", slot, what, said);
     return false;
 }
+static bool hears(uint32_t slot, const char *what) { return hears_since(slot, "", what); }
 static int number_of(const char *name) {
     const char *at = strstr(said, name);
     assert(at);
     return atoi(at + strlen(name));
 }
-static void act(uint32_t slot, int action, const char *text) { web_action(slot, action, (const uint8_t *)text, strlen(text)); }
+static void act(uint32_t slot, int action, const char *text) {
+    forget(slot);
+    web_action(slot, action, (const uint8_t *)text, strlen(text));
+}
 static void open_page(uint32_t slot, const char *address) {
     assert(web_open(slot, (const uint8_t *)address, strlen(address), NULL, 0) && web_attach(1, slot, slot));
 }
-// Each page has a dot in its corner, of a color that no other one has.
-static uint8_t dot;
+// The color in the corner of each page, which no other one has there. So it says when that page is the one to see.
+static uint32_t corner[MOST];
 static void go_to(uint32_t slot, const char *page) {
+    static uint8_t last;
     char address[4096];
-    const int size = snprintf(address, sizeof address, "data:text/html,%s<i style='position:fixed;left:0;top:0;width:4px;height:4px;pointer-events:none;background:rgb(1,2,%u)'></i>", page, ++dot);
+    corner[slot] = 0x010200 | ++last;
+    const int size = snprintf(address, sizeof address, "data:text/html,%s<i style='position:fixed;left:0;top:0;width:4px;height:4px;pointer-events:none;background:rgb(1,2,%u)'></i>", page, last);
     assert(size < (int)sizeof address);
     act(slot, ACTION_VISIT, address);
 }
 static void visit(uint32_t slot, const char *page) {
+    char own[32];
     go_to(slot, page);
-    assert(hears(slot, "\"finished\":true"));
+    snprintf(own, sizeof own, "rgb(1,2,%u)", corner[slot] & 0xff);
+    // The page before may still have said that it is finished.
+    assert(hears_since(slot, own, "\"finished\":true"));
 }
 static void visit_dark(uint32_t slot) {
     visit(slot, "<script>document.title = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'</script>");
-    assert(strstr(said, "\"title\":\"dark\""));
+    assert(hears(slot, "\"title\":\"dark\""));
 }
 static bool shows_at(uint32_t slot, uint32_t x, uint32_t y, uint32_t color) {
     GuestPicture p = {0};
@@ -137,7 +163,10 @@ static bool shows_at(uint32_t slot, uint32_t x, uint32_t y, uint32_t color) {
 }
 static bool shows(uint32_t slot, uint32_t color) { return shows_at(slot, WIDTH / 2, HEIGHT / 2, color); }
 // Chromium throws away what somebody does before the page has drawn for the first time.
-static void wait_for_page(uint32_t slot) { assert(shows_at(slot, 1, 1, 0x010200 | dot)); }
+static void wait_for_page(uint32_t slot) {
+    assert(shows_at(slot, 1, 1, corner[slot]));
+    forget(slot);
+}
 
 // ---- What somebody does
 
@@ -163,6 +192,7 @@ static bool takes(uint32_t way) {
     return taken == way;
 }
 static void drop(uint32_t slot, const GuestLoad *load, const char *title) {
+    wait_for_page(slot);
     taken = 0;
     drag(slot, GUEST_DRAG_COMES, GUEST_COPY | GUEST_MOVE, false, HEIGHT / 2.0f, load);
     assert(takes(GUEST_COPY));
@@ -202,9 +232,11 @@ static void end_browser(int how) {
 
 // ---- A machine whose first page says which cookies came with the request, and makes two
 
-static const char slow[] = "<title>Slow</title><body><script>add = (to, what) => to.insertAdjacentHTML('beforeend', what);"
-                           "onload = () => { setTimeout(() => add(document.body, '<iframe src=/never>'), 100); setTimeout(() => add(document.head, `<link rel=icon "
-                           "href='data:image/png;base64," DOT "'>`), 400) }</script>";
+// Its first click lets it load something that never comes, and the second one gives it an icon.
+static const char slow[] = "<title>Slow</title><body style='margin:0;height:100vh;background:rgb(1,1,2)'><script>add = (to, what) => to.insertAdjacentHTML('beforeend', what);"
+                           "onclick = () => { onclick = () => add(document.head, `<link rel=icon href='data:image/png;base64," DOT "'>`); add(document.body, '<iframe src=/never>') }</script>";
+// The machine has another page too, and keeps it until somebody has seen what comes before it.
+static sem_t may_go_on;
 
 // A whole link, which first leads to another place of the same page and then to another page.
 static const char document[] = "<body style='margin:0;background:rgb(1,1,1)'><a id=a style='display:block;height:100vh' href='#there'></a>"
@@ -224,7 +256,7 @@ static void *attend(void *context) {
     if (strstr(asked, "GET /never")) sleep(60);
     if (strstr(asked, "GET /next")) {
         length = snprintf(page, sizeof page, "<title>Next</title>");
-        usleep(700000);
+        assert(sem_wait(&may_go_on) == 0);
     }
     const int all = snprintf(whole, sizeof whole,
                              "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n"
@@ -248,7 +280,7 @@ static void visit_machine(uint32_t slot, int port, const char *title) {
     snprintf(proxy, sizeof proxy, "{\"machine\":\"one\",\"endpoint\":\"http://127.0.0.1:%d\",\"username\":\"a\",\"password\":\"b\"}", port);
     assert(web_open(slot, (const uint8_t *)site, strlen(site), (const uint8_t *)proxy, strlen(proxy)) && web_attach(1, slot, slot));
     act(slot, ACTION_FOCUS, "");
-    assert(hears(slot, "\"finished\":true") && strstr(said, title));
+    assert(hears(slot, "\"finished\":true") && hears(slot, title));
 }
 // A document moves within itself, and the client opens everything else that somebody clicks.
 static void open_document(uint32_t slot, int port) {
@@ -256,7 +288,7 @@ static void open_document(uint32_t slot, int port) {
     char address[64];
     snprintf(address, sizeof address, "http://127.0.0.1:%d/document", port);
     assert(web_open(slot, (const uint8_t *)address, strlen(address), (const uint8_t *)way, strlen(way)) && web_attach(1, slot, slot));
-    assert(hears(slot, "\"finished\":true") && shows(slot, 0x010101));
+    corner[slot] = 0x010101;
     click(slot, GUEST_LEFT);
     assert(hears(slot, "\"title\":\"moved\""));
     click(slot, GUEST_LEFT);
@@ -269,6 +301,7 @@ static int begin_machine(void) {
     socklen_t size = sizeof at;
     static int server;
     pthread_t machine;
+    assert(sem_init(&may_go_on, 0, 0) == 0);
     server = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     assert(bind(server, (struct sockaddr *)&at, sizeof at) == 0 && listen(server, 8) == 0 && getsockname(server, (struct sockaddr *)&at, &size) == 0);
     assert(pthread_create(&machine, NULL, serve, &server) == 0);
@@ -279,13 +312,16 @@ static void leave_loading(uint32_t slot, int port) {
     char address[64];
     snprintf(address, sizeof address, "http://127.0.0.1:%d/slow", port);
     act(slot, ACTION_VISIT, address);
-    assert(hears(slot, "\"finished\":true"));
-    assert(strstr(strstr(said, "\"finished\""), "\"started\"") || hears(slot, "\"started\":true"));
+    corner[slot] = 0x010102;
+    assert(hears(slot, "\"title\":\"Slow\"") && hears(slot, "\"finished\":true"));
+    click(slot, GUEST_LEFT);
+    assert(hears(slot, "\"started\":true"));
     snprintf(address, sizeof address, "http://127.0.0.1:%d/next", port);
     act(slot, ACTION_VISIT, address);
-    assert(hears(slot, "\"title\":\"Next\"") && !strstr(said, "\"started\""));
-    const char *icon = strstr(said, "\"icon\":{\"w\":1");
-    assert(icon && strstr(icon, "\"icon\":{\"w\":0"));
+    click(slot, GUEST_LEFT);
+    assert(hears(slot, "\"icon\":{\"w\":1"));
+    assert(sem_post(&may_go_on) == 0);
+    assert(hears(slot, "\"title\":\"Next\"") && hears_since(slot, "\"icon\":{\"w\":1", "\"icon\":{\"w\":0") && !strstr(said, "\"started\""));
 }
 // Who signs in stays signed in, also when the next browser starts right behind the one before, and after a logout, which
 // ends all programs at once.
@@ -295,6 +331,9 @@ static void stay_signed_in(int port) {
     snprintf(cache, sizeof cache, "%s/cache", folder);
     web_keep((const uint8_t *)folder, strlen(folder), (const uint8_t *)cache, strlen(cache));
     visit_machine(5, port, "Came with: none");
+    // As the app ends. Chromium takes an end with an open page for a crash, and then keeps more.
+    act(5, ACTION_CLOSE, "");
+    assert(hears(5, "\"closed\":true"));
     web_stop();
     visit_machine(6, port, "Came with: lasting=1; session=2");
     assert(wait(NULL) > 0);
@@ -382,7 +421,7 @@ int main(void) {
     act(1, ACTION_FIND, "find me");
     assert(hears(1, "\"matches\":2"));
     act(1, ACTION_BACK, "");
-    assert(hears(1, "\"finished\":true") && strstr(said, "\"forward\":1"));
+    assert(hears(1, "\"finished\":true") && hears(1, "\"forward\":1"));
 
     go_to(1, "<body onload='document.title = prompt(%22Name?%22, %22Ada%22)'>");
     assert(hears(1, "\"dialog\":{") && strstr(said, "\"message\":\"Name?\"") && strstr(said, "\"answer\":\"Ada\""));
@@ -463,7 +502,7 @@ int main(void) {
     act(1, ACTION_OFFER, "2");
     visit(1, "<body onclick='w = window.open(%22about:blank%22); w.document.write(%22<title>Child</title><body style=background:lime><script>opener.document.title = 1 + 1</script>%22); w.document.close()'>");
     click(1, GUEST_LEFT);
-    assert(hears(1, "\"title\":\"2\"") && strstr(said, "\"popup\":2"));
+    assert(hears(1, "\"title\":\"2\"") && hears(1, "\"popup\":2"));
     assert(web_open(2, NULL, 0, NULL, 0) && web_attach(1, 2, 2));
     assert(hears(2, "\"title\":\"Child\"") && shows(2, 0x00ff00));
     act(2, ACTION_CLOSE, "");
@@ -473,7 +512,7 @@ int main(void) {
     visit(1, "<link rel=icon href='data:image/png;base64," DOT "'><body style='margin:0;height:100vh' onclick='history.pushState(null, %22%22)'>");
     assert(hears(1, "\"icon\":{\"w\":1"));
     click(1, GUEST_LEFT);
-    assert(hears(1, "\"started\":true") && (strstr(said, "\"icon\":{\"w\":1") || hears(1, "\"icon\":{\"w\":1")));
+    assert(hears(1, "\"started\":true") && hears(1, "\"icon\":{\"w\":1"));
 
     // The tools for developers are a page too, in the slot of the next popup.
     act(1, ACTION_OFFER, "5");
@@ -513,7 +552,7 @@ int main(void) {
     end_browser(SIGKILL);
     assert(hears(1, "\"error\":-1000"));
     act(1, ACTION_VISIT, "data:text/html,<title>A new browser</title><body style='background:rgb(9,8,7)'>");
-    assert(hears(1, "\"finished\":true") && strstr(said, "A new browser") && shows(1, 0x090807));
+    assert(hears(1, "\"finished\":true") && hears(1, "A new browser") && shows(1, 0x090807));
     visit_dark(1);
 
     const uint64_t ending = now_ms();
