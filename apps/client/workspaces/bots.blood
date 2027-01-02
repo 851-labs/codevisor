@@ -13,6 +13,8 @@ namespace client.workspaces
     pub machine: MachineId, pub id: str, pub attention: Attention, pub preview: str
     /// As in `Tab`.
     pub attention_sequence: i64 = 0, pub is_unread: bool = false
+    /// It is on the phone with another agent.
+    pub talks: bool = false
 }
 pub struct BotParameter {
     pub id: str, pub title: str, pub current: str, pub choices: Vec<api.SessionConfigSelectOption>

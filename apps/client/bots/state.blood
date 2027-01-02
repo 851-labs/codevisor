@@ -42,8 +42,8 @@ pub struct State {
     priv index: Map<str, (u64, u64)> = Map.new<str, (u64, u64)>()
     priv selected: Option<str> = .None
     priv list: kit.navigation.State
-    /// Nobody waits for them, so their portraits close their eyes.
-    priv asleep: Set<str> = Set.new<str>()
+    /// What the portraits show.
+    priv doing: Map<str, client.mascot.Activity> = Map.new<str, client.mascot.Activity>()
     pub fold_revision: u64 = 0
     priv folded: Vec<str> = ["archive"]
     priv order: Vec<str> = []

@@ -2,5 +2,8 @@
 Package {
     name: "client.mascot"
     caps: []
-    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "api" }]
+    deps: [
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "api" }, Dep { name: "motion", source: .Blood }
+        Dep { name: "kit", allow_ffi: true }
+    ]
 }

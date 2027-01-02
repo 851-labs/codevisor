@@ -18,7 +18,7 @@ priv fn triangles(s: Shown) -> Vec<ui.engine.TriInst> {
 }
 
 test "every hat and every pair of glasses is drawn in every pose, and takes few triangles" {
-    for activity in [Activity.Idle, .StillWorking, .Asleep] {
+    for activity in [Activity.Idle, .Working, .Asleep, .Calling, .Waiting] {
         let plain = triangles(Shown { look: look("mint"), activity }).len()
         assert plain > 100
         for item in HATS { assert triangles(Shown { look: look("mint", item.id), activity }).len() > plain }

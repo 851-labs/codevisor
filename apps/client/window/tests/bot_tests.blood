@@ -46,6 +46,8 @@ test "bots keep their selection and leave Code's tabs in place" {
     d.click("Pinned")
     rest(mut d)
     assert !d.shows("Pixel, Working…")
+    // The open bot looks at the pointer for a moment after a click.
+    for _ in 0..80 { d.advance_ms(100) }
     assert !d.scene.wants_frame_now()
 }
 

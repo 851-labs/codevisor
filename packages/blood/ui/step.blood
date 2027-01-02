@@ -3198,6 +3198,9 @@ fn InputDriver.begin_input_with_meta<Msg: std.Clone>(mut w: ui.Scene<Msg>, ev: u
 }
 
 fn InputDriver.start_input<Msg: std.Clone>(mut w: ui.Scene<Msg>, ev: ui.Input, serial: u64, meta: InputMeta) -> (InputDriver, Pump<Msg>) {
+    if ev is ui.Input.Move { .. } && (w.slab.v.follows_pointer || w.staged && w.draft.follows_pointer) {
+        w.pending = w.pending.join(ui.engine.FrameKind.Rebuild { cause: ui.engine.Cause.Msg })
+    }
     w.input_stashed = .None
     w.input_pending_msg.clear()
     w.input_pending_grip = .None

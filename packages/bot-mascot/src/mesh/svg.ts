@@ -59,7 +59,8 @@ export const readTransform = (source = ""): Affine =>
     SAME
   )
 
-const stepOf = (name: string, [a = 0, b, c = 0]: number[]): Affine => {
+const stepOf = (name: string, [a = 0, b, c = 0, d = 0, e = 0, f = 0]: number[]): Affine => {
+  if (name === "matrix") return [a, b ?? 0, c, d, e, f]
   if (name === "translate") return [1, 0, 0, 1, a, b ?? 0]
   if (name === "scale") return [a, 0, 0, b ?? a, 0, 0]
   if (name !== "rotate") throw new Error(`no such transform: ${name}`)

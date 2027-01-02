@@ -20,3 +20,29 @@ test "bot rows distinguish an unread preview, typing and the two ways a bot wait
     describe(mut row, session)
     assert row.preview is .Some(.Notice(.Red)) && row.subtitle == "Something went wrong"
 }
+
+test "a face shows what its bot does, and the open one looks at the person" {
+    let agent = client.workspaces.BotAgent { session: "b", title: "", project: .None, harness: "", attention: .Working }
+    let x = client.workspaces.BotSession {
+        machine: client.workspaces.MachineId { text: "home" }, id: "a", attention: .Working, preview: "Done", talks: true
+    }
+    assert activity(x) == .Calling
+    x.talks = false
+    assert activity(x) == .Working
+    x.attention = .None
+    assert activity(x) == .Asleep
+    x.agents = [agent]
+    assert activity(x) == .Waiting
+    x.agents[0].attention = .Question
+    assert activity(x) == .Idle
+    let s = State.new()
+    for (doing, open) in [
+        (client.mascot.Activity.Asleep, client.mascot.Activity.Watching), (.Waiting, .Watching), (.Calling, .Calling)
+    ] {
+        let _ = s.doing.insert("bot", doing)
+        s.selected = .None
+        assert s.activity("bot") == doing
+        s.selected = .Some("bot")
+        assert s.activity("bot") == open
+    }
+}

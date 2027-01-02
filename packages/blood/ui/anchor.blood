@@ -147,6 +147,15 @@ pub fn View.watch_outside<Msg>(mut v: ui.View<Msg>, anchor: ui.Id) {
 /// The node with the keyboard's focus, or `Id.none()`.
 pub fn View.focused_id<Msg>(mut v: ui.View<Msg>) -> ui.Id { reads(mut v).focus }
 
+/// Draws again each time the pointer moves over the window, for what looks at it wherever it is. That is a whole draw for
+/// each move, so ask only while it is seen.
+@budget(max_heap_allocs: 0)
+pub fn View.follow_pointer<Msg>(mut v: ui.View<Msg>) -> (f32, f32) {
+    v.stop_memo()
+    v.follows_pointer = true
+    (v.decl.pointer_x, v.decl.pointer_y)
+}
+
 /// Where the pointer is now. Moving it doesn't draw again. Negative while it is elsewhere.
 @budget(max_heap_allocs: 0)
 pub fn View.pointer_now<Msg>(v: ui.View<Msg>) -> (f32, f32) { (v.decl.pointer_x, v.decl.pointer_y) }
