@@ -16,7 +16,7 @@ Uploads, renames and deletions wait in one line, and the one that runs shows und
 
 Copy, Download and a drag take all that is selected, folders too. What another machine has comes here first, and a folder comes as one archive. Downloads get a name that nothing in the folder has, and the line under the list opens that folder. A drag of remote files begins once they are here, if the button is still down then. Let go where they came from, nothing is doubled.
 
-A folder with a hundred thousand files lists in about a second, which is mostly the server, and scrolls in under a millisecond a frame. The open folders are looked at again every five seconds, and less often when that takes long.
+A folder with a hundred thousand files lists in about a second, which is mostly the server, and scrolls in under a millisecond a frame. The open folders are looked at again every five seconds, and less often when that takes long. Each workspace keeps the folders that are open in it, also after a restart.
 
 ## State and service
 

@@ -65,6 +65,8 @@ pub fn State.open_folders(s: State) -> Vec<str> {
     for folder in s.remembered { if !out.contains(folder) { out.push(folder.clone()) } }
     out
 }
+/// Another number when `open_folders` can have changed.
+pub fn State.turns(s: State) -> u64 { s.tree.turns() }
 /// Opens these again as soon as they are listed. Only for a list that hasn't asked for anything yet.
 pub fn State.remember(mut s: State, move folders: Vec<str>) {
     s.remembered = folders.clone()
@@ -127,7 +129,10 @@ fn State.listed(
             if directory {
                 while !s.reopen.is_empty() {
                     let folder = s.reopen.pop() catch { std.NotFound => break }
-                    if !s.tree.is_folder(folder) { continue }
+                    if !s.tree.is_folder(folder) {
+                        if s.is_gone(folder) { s.remembered.retain { one => one != folder } }
+                        continue
+                    }
                     if s.remembered.contains(folder) { s.tree.set_open(folder, true) }
                     s.remembered.retain { one => one != folder }
                     if !s.tree.is_open(folder) { s.tree.cancel_load(folder); continue }

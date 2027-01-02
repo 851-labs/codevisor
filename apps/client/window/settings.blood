@@ -141,6 +141,7 @@ fn State.apply_preference(mut s: State, setting: client.preferences.Setting) {
         .InspectorPresented => s.panes.restore_inspector(s.chosen.preferences.is_on(setting))
         .InspectorTab => s.inspector.restore_tab(s.chosen.preferences.text(setting))
         .InspectorCollapsed => s.inspector.restore_collapsed(s.chosen.preferences.text(setting))
+        .InspectorFolders => s.inspector.restore_folders(s.chosen.preferences.text(setting))
         .FavoriteModels => s.show_favorites()
         .Appearance => s.appearance = kit.appearance_from_id(s.chosen.preferences.text(.Appearance))
         .Shortcuts => {
@@ -155,8 +156,8 @@ fn State.apply_preference(mut s: State, setting: client.preferences.Setting) {
         | .DeveloperMode | .SentryEvents | .Voice | .CallAnchor | .HarnessNotices => {}
     }
 }
-priv const APPLIED_HERE: [client.preferences.Setting; 20] = [
-    .Appearance, .Shortcuts, .InspectorPresented, .InspectorTab, .InspectorCollapsed,
+priv const APPLIED_HERE: [client.preferences.Setting; 21] = [
+    .Appearance, .Shortcuts, .InspectorPresented, .InspectorTab, .InspectorCollapsed, .InspectorFolders,
     .SidebarBotSections, .SidebarBotArchive,
     .SidebarMode, .SidebarCollapsed, .SidebarSelections, .Feed, .SidebarGroups,
     .SidebarArchive, .SidebarList, .SidebarPinned, .AccountMachines, .FavoriteModels, .OpenProgress, .PaletteUsage

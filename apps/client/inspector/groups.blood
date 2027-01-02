@@ -125,3 +125,40 @@ pub fn State.restore_collapsed(mut s: State, text: str) {
         } else { s.other_cards.push(name.clone()) }
     }
 }
+
+/// The folders that were open under Files in a workspace.
+@derive(std.Json) struct Visit { workspace: str, folders: Vec<str> }
+/// What is kept is read before the first frame, so it has to stay small.
+priv const MOST_VISITS: u64 = 50
+priv const MOST_FOLDERS: u64 = 300
+
+fn State.reopen_folders(mut s: State) {
+    let .Some(id) = s.files_of else { return }
+    let .Some(i) = s.visits.find_index({ one => one.workspace == id.text }) else { return }
+    s.files.remember(s.visits[i].folders.clone())
+}
+fn State.note_folders(mut s: State) {
+    s.noted_turns = s.files.turns()
+    let .Some(id) = s.files_of else { return }
+    let folders = s.files.open_folders()
+    // A folder is no use without the one that it is in, which has the shorter path.
+    folders.sort_by({ a, b => a.len().cmp(b.len()) })
+    folders.truncate(MOST_FOLDERS)
+    let others = std.mem.take(mut s.visits)
+    others.retain { one => one.workspace != id.text }
+    if !folders.is_empty() { s.visits.push(Visit { workspace: id.text.clone(), folders: move folders }) }
+    s.visits.append_move(move others)
+    s.visits.truncate(MOST_VISITS)
+}
+/// The open folders of all workspaces for the next start, when somebody has opened or closed one.
+pub fn State.take_folders(mut s: State) -> Option<str> {
+    if s.noted_turns == s.files.turns() { return .None }
+    s.note_folders()
+    .Some(std.json.encode(s.visits))
+}
+pub fn State.restore_folders(mut s: State, text: str) {
+    // What can't be read opens nothing, and the next folder that somebody opens replaces it.
+    s.visits = std.json.decode<Vec<Visit>>(text) ?? return
+    // The store can answer after the list is here. Then nobody has touched it yet.
+    if s.files.turns() == 0 { s.reopen_folders() }
+}

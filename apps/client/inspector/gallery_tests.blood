@@ -136,3 +136,21 @@ test "each workspace keeps the folders that are open in it" {
     s.stands_at(space("one"))
     assert s.files.open_folders() == ["src"]
 }
+test "the folders of each workspace are open again after a restart" {
+    let old = State.new()
+    old.stands_at(space("one"))
+    old.files.remember(["src/deep", "src"])
+    old.change_workspace()
+    old.stands_at(space("two"))
+    old.files.remember(["docs"])
+    old.note_folders()
+    let text = std.json.encode(old.visits)
+    for is_late in [false, true] {
+        let new = State.new()
+        if !is_late { new.restore_folders(text) }
+        new.stands_at(space("one"))
+        if is_late { new.restore_folders(text) }
+        assert new.files.open_folders() == ["src", "src/deep"]
+        assert new.take_folders().is_none()
+    }
+}
