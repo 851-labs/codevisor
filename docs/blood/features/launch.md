@@ -17,7 +17,7 @@ GET `/v1/first-run`, POST `/v1/first-run/folders/{folder}` and `/v1/first-run/cl
 
 ## Verified on Mac
 
-On macOS 26.6.2, a disposable Swift-format profile kept its notification grant through a packaged Blood update. Testing a signed Swift-to-Blood upgrade is still open.
+On macOS 26.6.2, a disposable Swift-format profile kept its notification grant through a packaged Blood update.
 
 - [x] Launch before the server is ready, then retry when it starts. Typing and ⌘, stayed out of the covered window.
 - [x] Allow two recent projects together in Documents. Not Now skipped Downloads and Desktop. The answers survived a server restart.
@@ -31,13 +31,19 @@ On macOS 26.6.2, a disposable Swift-format profile kept its notification grant t
 - [x] Start the packaged app while a stand-in for the server was away for four seconds and then brought its data to a new version. The mark stood alone, then each step came with its count.
 - [x] Start it without a server, with one that had written down why it ended, and with a damaged file of data. After 20 seconds the first two said so, with Try Again and Continue Anyway. The third said it at once and offered the data folder. Try Again went on with the start once the file was repaired. A server that came late was taken without a click.
 
+- [x] Keep the permissions of the Swift app in this one. Accessibility, Screen Recording and Full Disk Access were allowed in System Settings for the published Swift app, before a Blood version had ever been there. After dozens of updates in both directions, the signed Blood app took pictures of Calculator, recorded its window and pressed its buttons. macOS asked nothing, and the settings show all three as granted. Microphone, Desktop and Documents, which the Swift app had asked for, stayed allowed too. Those three were used by a stand-in with the same signature.
+
+macOS knows an app by its identifier and the signature, which are the same in both, word for word. An app that is signed in another way, such as a development build, has to be allowed again.
+
+![What the settings say after the update from the Swift app](screens/permissions-kept.png)
+
 ![Each step while the data is brought to a new version](screens/start-update.png)
 
 ![After six seconds without a server](screens/start-slow.png)
 
 ## Verified on Linux
 
-Two scratch profiles made with the Swift migration SQL and its checksum opened straight into the workspace twice in each appearance, even though the server offered fresh setup. The completion flag, an unknown settings field, sound list, draft, preference, schema checksum and completed migration record survived. Packaged Mac permission grants still need a separate check.
+Two scratch profiles made with the Swift migration SQL and its checksum opened straight into the workspace twice in each appearance, even though the server offered fresh setup. The completion flag, an unknown settings field, sound list, draft, preference, schema checksum and completed migration record survived.
 
 A real local server found three project directories from synthetic harness histories. Both themes showed their names, the detected harness and the completed model lookup. A second scratch server used a private Git search directory for its installation probe. It reported Git missing, then ready after Git became available. The client resumed without a restart, showed the eight imported projects as names and a remaining count, and kept keystrokes out of the covered workspace.
 
@@ -67,7 +73,6 @@ A successful recent-project scan with no results shows a checkmark and “None f
 
 ## Left
 
-- [ ] (M) Keep settled permissions when upgrading from the packaged Swift app. (waits for client-mac-2)
 - [ ] (M) Wait for a macOS folder prompt and retry after macOS denies access. The development server already had access. (waits for client-mac)
 - [ ] (S) See the steps of a real update of large data from a Swift version. So far a stand-in told them.
 - [ ] (S) Open the issue report from the page of a real failure, and try again when the browser doesn’t open. So far only with made-up data. Show Data Folder opened the Finder from a real one.
