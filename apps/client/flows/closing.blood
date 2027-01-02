@@ -1,4 +1,4 @@
-/// How the workers of the window end.
+/// The workers of the window: how they run beside it, and how they end.
 namespace client
 
 /// Runs them while `body` runs, which is the loop of the window. `own` starts the server of an installed app.
@@ -155,6 +155,7 @@ fn Workers.run_while(
         let _ = k.skills.with { mut l => l.flush(deadline) }
         let _ = k.devices.with { mut l => l.flush(deadline) }
         let _ = k.starts.with { mut l => l.flush(deadline) }
+        let _ = k.providers.with { mut l => l.flush(deadline) }
         let _ = k.rentals.with { mut l => l.flush(deadline) }
         let _ = k.feed.with { mut l => l.flush(deadline) }
         let _ = k.review.with { mut l => l.flush(deadline) }
@@ -172,7 +173,8 @@ fn Workers.close(move k: Workers) {
         updates_end, documents, filing, filing_end, startup, startup_end, layouts, layouts_end, bots, bots_end, setup,
         setup_end, bodies, bodies_end, agents, agents_end, plugins, plugins_end, skills, skills_end, models,
         models_end, inspections, inspections_end, devices, devices_end, video_starts, video_link, shots, shots_end,
-        frames, frames_end, answers, answers_end, starts, starts_end, rentals, rentals_end, archives, archives_end,
+        frames, frames_end, answers, answers_end, starts, starts_end, rentals, rentals_end, providers,
+        providers_end, archives, archives_end,
         feed, feed_end, web, web_end, sites, sites_end,
         review, review_end, machines_end, fleet, fleet_end, files, files_end, uploads,
         uploads_end, transfers, transfers_end }
@@ -192,6 +194,7 @@ fn Workers.close(move k: Workers) {
     calls.Line.close(std.sync.Mutex.into_inner(move devices), move devices_end)
     simulators.media.close(move video_starts, move video_link)
     calls.Line.close(std.sync.Mutex.into_inner(move starts), move starts_end)
+    calls.Line.close(std.sync.Mutex.into_inner(move providers), move providers_end)
     calls.Line.close(std.sync.Mutex.into_inner(move rentals), move rentals_end)
     calls.Line.close(std.sync.Mutex.into_inner(move feed), move feed_end)
     calls.Line.close(std.sync.Mutex.into_inner(move review), move review_end)

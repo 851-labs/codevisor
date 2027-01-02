@@ -1,0 +1,46 @@
+namespace client.providers
+
+/// Who is asked. Most providers belong to the account and are in the cloud. Those that run on a Mac of the person are
+/// known to that Mac's server.
+@derive(Eq) pub enum Place { Cloud, Machine(client.workspaces.MachineId) }
+pub enum Task {
+    ReadConsent, Agree(i64)
+    /// Who can be added and what each wants to know. Of a machine also what it can run itself.
+    Vendors(Place), Info(client.workspaces.MachineId)
+    Accounts(Place), Profiles(Place), Machines(Place)
+    /// What this account may rent.
+    Options(Place, str)
+    /// Without an id it is a new one.
+    SaveAccount(Place, Option<str>, api.SaveSandboxAccountRequest)
+    SaveProfile(Place, Option<str>, api.SaveSandboxProfileRequest)
+    /// With its profiles, and the machines that they rented.
+    RemoveAccount(Place, str)
+    RemoveProfile(Place, str)
+    /// Gives a rented machine back.
+    Release(Place, str)
+}
+/// A server can say which field it means, or give the choices that it only knows by now.
+pub struct Refusal { pub why: api.Failure, pub about: About = .All }
+pub enum About { All, Field(str), Choices(api.SandboxField) }
+pub enum Answer {
+    Consent(Result<api.SandboxConsentResponse, api.Failure>)
+    Vendors(Result<api.SandboxProvidersResponse, api.Failure>), Info(Result<api.ServerInfo, api.Failure>)
+    Accounts(Result<Vec<api.SandboxAccount>, api.Failure>), Profiles(Result<Vec<api.SandboxProfile>, api.Failure>)
+    Machines(Result<Vec<api.Sandbox>, api.Failure>)
+    Options(Result<api.SandboxAccountMaximumsResponse, api.Failure>)
+    AccountSaved(Result<api.SandboxAccount, Refusal>), ProfileSaved(Result<api.SandboxProfile, Refusal>)
+    Done(Result<(), api.Failure>)
+}
+pub struct Event { pub id: core.RequestId, pub answer: Answer }
+pub service Providers {
+    fn ask(task: Task) -> core.RequestId
+    fn take_events() -> Vec<Event>
+}
+
+/// Whether the cloud rents from them, also while every computer of the person is off.
+pub fn is_in_cloud(vendor: api.SandboxProviderKind) -> bool {
+    match vendor {
+        .Daytona | .E2b | .Instabox | .Runpod | .Vercel | .Modal => true
+        .Tart | .TartOrchard | .AppleContainer | .Unrecognized(_) => false
+    }
+}

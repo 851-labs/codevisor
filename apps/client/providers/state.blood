@@ -1,0 +1,217 @@
+/// The providers and their profiles as far as they are known, and what the person is doing with them.
+namespace client.providers
+
+pub struct State {
+    pub consent: client.remote.Load<api.SandboxConsentResponse> = .First(.Rest)
+    priv agreement: client.remote.Ask = .Rest
+    priv vendors: client.remote.Load<api.SandboxProvidersResponse> = .First(.Rest)
+    priv cloud: Lists = Lists {}
+    /// What the computer that the window works with has.
+    priv own: Lists = Lists {}
+    /// What the cloud rents now.
+    priv rented: client.remote.Load<Vec<api.Sandbox>> = .First(.Rest)
+    /// Those that answer now, and the names of the others.
+    priv machines: Vec<client.workspaces.Machine> = []
+    priv away: Vec<str> = []
+    /// What each machine can run itself, who it is, and what it runs.
+    priv macs: client.remote.OnMachines<api.SandboxProvidersResponse> = client.remote.no_machines()
+    priv infos: client.remote.OnMachines<api.ServerInfo> = client.remote.no_machines()
+    priv running: client.remote.OnMachines<Vec<api.Sandbox>> = client.remote.no_machines()
+    /// What each account may rent.
+    priv options: Vec<(str, client.remote.Load<api.SandboxAccountMaximumsResponse>)> = []
+    pub open: Open = .Nothing
+    /// The profile whose page somebody works on.
+    priv page: Option<Form> = .None
+    priv removal: Removal = .Nobody
+    priv deeds: client.remote.Deeds<Deed> = client.remote.no_deeds()
+}
+struct Lists {
+    accounts: client.remote.Load<Vec<api.SandboxAccount>> = .First(.Rest)
+    profiles: client.remote.Load<Vec<api.SandboxProfile>> = .First(.Rest)
+}
+/// What is open over the list.
+pub enum Open { Nothing, Vendors, Setup(Form) }
+/// Before a provider goes, it is looked up which work goes with it.
+enum Removal { Nobody, Looking(str) }
+@derive(Eq) pub enum Deed { Account(Place, str), Profile(str), Machine(str) }
+
+@derive(Eq) pub enum Act {
+    Agree, Look
+    /// Adds a provider: who that is, and then with what they know us.
+    Add, Choose(str), Back
+    Edit(str), AddProfile(str)
+    Write(Spot, str, str), Fold(Spot, Folds)
+    Save, Close
+    AskRemoval(str), RemoveAccount(str), RemoveProfile(str)
+    /// A rented machine that couldn't be deleted is given back once more.
+    Release(str)
+}
+/// The form over the list, or the one on the page of a profile.
+@derive(Eq) pub enum Spot { Sheet, Page(str) }
+pub enum Question {
+    Consent, Agreement, Vendors, Rented, Accounts(Place), Profiles(Place), Options(str)
+    Macs(client.workspaces.MachineId), Info(client.workspaces.MachineId), Running(client.workspaces.MachineId)
+    Sheet, Page, Deed(Deed)
+}
+pub enum Update { Sent(Question, core.RequestId), Event(Event) }
+/// What the window does next.
+pub enum Turn { Confirm(Loss), ProfilesChanged }
+
+pub fn State.new() -> State { State {} }
+
+/// A page about sandboxes shows now.
+pub fn State.look(mut s: State) {
+    s.consent.want()
+    s.vendors.want()
+    s.rented.want()
+    s.cloud.accounts.want()
+    s.cloud.profiles.want()
+    s.own.accounts.want()
+    s.own.profiles.want()
+    s.macs.want(.None)
+    s.deeds.forget_failed()
+}
+pub fn State.follow(mut s: State, machines: Vec<client.workspaces.Machine>) {
+    let able = [m.clone() for m in machines if m.reach is .Online(_) && !(m.kind is .Sandbox)]
+    s.away = [m.name.clone() for m in machines if !(m.reach is .Online(_)) && !(m.kind is .Sandbox)]
+    if able == s.machines { return }
+    let is_new = [m.id.clone() for m in able if !s.machines.any({ old => old.id == m.id })]
+    let had_own = s.own_machine() is .Some(_)
+    s.machines = move able
+    s.macs.follow(s.machines)
+    s.infos.follow(s.machines)
+    s.running.follow(s.machines)
+    if s.consent.ask() is .Rest && s.consent.value() is .None { return }
+    for id in is_new { s.macs.want(.Some(id.clone())) }
+    if !had_own { s.own.accounts.want(); s.own.profiles.want() }
+}
+fn State.own_machine(s: State) -> Option<client.workspaces.MachineId> {
+    if s.machines.find({ m => m.reach is .Online(.ThisComputer) }) is .Some(m) { return .Some(m.id.clone()) }
+    if s.machines.is_empty() { .None } else { .Some(s.machines[0].id.clone()) }
+}
+
+/// Who can be added: those that run on a machine of the person, then those of the cloud.
+pub fn State.vendors(s: State) -> Vec<api.SandboxProviderInfo> {
+    let own: Vec<api.SandboxProviderInfo> = []
+    if s.own_machine() is .Some(id) && s.macs.of(id) is .Some(now) { own = now.providers.clone() }
+    let out = [v.clone() for v in own if !is_in_cloud(v.id)]
+    // A server knows them too, for while the cloud doesn't answer.
+    if s.vendors.value() is .Some(now) { for v in now.providers { out.push(v.clone()) } }
+    else { for v in own { if is_in_cloud(v.id) { out.push(v.clone()) } } }
+    out
+}
+pub fn State.vendor(s: State, id: api.SandboxProviderKind) -> Option<api.SandboxProviderInfo> {
+    let found = s.vendors().find({ v => v.id == id })?
+    .Some(found.clone())
+}
+pub fn State.accounts(s: State) -> Vec<api.SandboxAccount> {
+    let out: Vec<api.SandboxAccount> = []
+    if s.cloud.accounts.value() is .Some(all) { out = all.to_owned() }
+    if s.own.accounts.value() is .Some(all) {
+        for a in all { if !out.any({ one => one.id == a.id }) { out.push(a.clone()) } }
+    }
+    out
+}
+pub fn State.profiles(s: State) -> Vec<api.SandboxProfile> {
+    let out: Vec<api.SandboxProfile> = []
+    if s.cloud.profiles.value() is .Some(all) { out = all.to_owned() }
+    if s.own.profiles.value() is .Some(all) {
+        for p in all { if !out.any({ one => one.id == p.id }) { out.push(p.clone()) } }
+    }
+    out
+}
+/// Whether nothing is awaited any more that the first look at the page needs.
+pub fn State.is_loaded(s: State) -> bool {
+    let has_own = s.own_machine() is .Some(_)
+    has_said(s.consent) && has_said(s.vendors) && has_said(s.cloud.accounts) && has_said(s.cloud.profiles)
+        && (!has_own || has_said(s.own.accounts) && has_said(s.own.profiles))
+}
+priv fn has_said<T: std.Storable>(l: client.remote.Load<T>) -> bool {
+    l.value() is .Some(_) || l.ask() is .Failed(_)
+}
+/// Why the list can't be shown, when nobody gave one.
+pub fn State.trouble(s: State) -> Option<str> {
+    if s.cloud.accounts.value() is .Some(_) || s.own.accounts.value() is .Some(_) { return .None }
+    let .Failed(why) = s.cloud.accounts.ask() else { return .None }
+    .Some(why.message())
+}
+pub fn State.needs_consent(s: State) -> bool { s.consent.value() is .Some(now) && !now.agreed }
+pub fn State.agreement(s: State) -> client.remote.Ask { s.agreement.clone() }
+/// The Macs that can run machines themselves.
+pub fn State.hosts(s: State) -> Vec<Host> {
+    let out: Vec<Host> = []
+    for m in s.machines {
+        let .Some(can) = s.macs.of(m.id) else { continue }
+        if can.capabilities.is_empty() { continue }
+        let .Some(who) = s.infos.of(m.id) else { continue }
+        out.push(Host {
+            server: who.id.clone(), name: m.name.clone(), capabilities: can.capabilities.clone()
+            maximums: can.maximums.clone()
+        })
+    }
+    out
+}
+/// What the provider said when they should delete a machine of an archived chat.
+pub fn State.undeleted(s: State) -> Vec<api.Sandbox> {
+    let out: Vec<api.Sandbox> = []
+    let all: Vec<api.Sandbox> = []
+    if s.rented.value() is .Some(now) { all = now.to_owned() }
+    for one in s.running.each() { if one.load.value() is .Some(now) { all.append_cloned(now) } }
+    for m in all { if m.backup_error is .Some(_) && !out.any({ one => one.id == m.id }) { out.push(m.clone()) } }
+    out
+}
+pub fn State.release_progress(s: State, machine: str) -> client.remote.Ask {
+    s.deeds.progress({ d => d is .Machine(id) && id == machine })
+}
+/// How far the removal of a provider is, while the work that goes with it is looked up too.
+pub fn State.removal_progress(s: State, account: str) -> client.remote.Ask {
+    if s.removal is .Looking(id) && id == account { return .Wanted }
+    s.deeds.progress({ d => d is .Account(_, id) && id == account })
+}
+pub fn State.profile_removal(s: State, profile: str) -> client.remote.Ask {
+    s.deeds.progress({ d => d is .Profile(id) && id == profile })
+}
+
+/// What an account is called: its provider, and whose it is there or on which Mac it runs.
+pub fn State.title(s: State, account: api.SandboxAccount) -> str {
+    let title = s.plain_title(account)
+    let .Some(label) = account.label else { return title }
+    let is_shared = s.accounts().any({ a => a.id != account.id && s.plain_title(a) == title })
+    if is_shared && !title.ends_with(label) { "$title ($label)" } else { title }
+}
+priv fn State.plain_title(s: State, a: api.SandboxAccount) -> str {
+    let vendor = s.vendor(a.provider)
+    let name = if vendor is .Some(v) { v.display_name.clone() } else { a.provider.text() }
+    if home_of(a, vendor) is .Some(server) {
+        let host = s.hosts().find({ h => h.server == server })
+        return "$name · ${if host is .Some(h) { h.name.clone() } else { "another Mac" }}"
+    }
+    let whose = a.identity ?? a.label ?? return name
+    "$name · $whose"
+}
+/// The Mac that runs the machines of this account, by the id of its server.
+priv fn home_of(a: api.SandboxAccount, vendor: Option<api.SandboxProviderInfo>) -> Option<str> {
+    let field = vendor?.account_fields.find({ f => f.type_ is .Machine })?
+    a.values.lookup(field.key)?.as_str()
+}
+
+/// The form over the list, or of this profile, with what is known by now.
+pub fn State.sheet(s: State) -> Option<Form> { if s.open is .Setup(f) { .Some(s.informed(f)) } else { .None } }
+pub fn State.page(s: State, profile: str) -> Option<Form> {
+    if s.page is .Some(f) && f.subject is .Profile { id, .. } && id == profile { return .Some(s.informed(f)) }
+    let all = s.profiles()
+    let p = all.find({ p => p.id == profile })?
+    .Some(s.informed(.of_profile(p, s.vendor(p.provider)?)))
+}
+fn State.informed(s: State, f: Form) -> Form {
+    let options: Option<api.SandboxAccountMaximumsResponse> = .None
+    let home = ""
+    if f.account() is .Some(id) {
+        for (account, load) in s.options {
+            if account == id && load.value() is .Some(now) { options = .Some(now.to_owned()) }
+        }
+        let all = s.accounts()
+        if all.find({ a => a.id == id }) is .Some(a) { home = home_of(a, .Some(f.vendor.clone())) ?? "" }
+    }
+    f.knowing(options, s.hosts(), home)
+}

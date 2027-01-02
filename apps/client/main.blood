@@ -140,6 +140,7 @@ pub fn main() -> u8 {
                     library.LiveSkills(workers.skills)
                     projects.storage.Disk, projects.storage.Live(workers.records)
                     projects.live.Live(workers.starts), rentals.live.Live(workers.rentals)
+                    providers.live.Live(workers.providers)
                     library.LivePlugins(workers.plugins), cloud.live.Consents(account_line)
                     chats.live.LiveChats(workers.chats)
                     find.live.Live(workers.search)
@@ -165,7 +166,9 @@ pub fn main() -> u8 {
                                 if enabled { browser_control.live.run(end, folders.profile) }
                             }
                             defer std.tasks.Task.cancel(move host)
-                            let cloud_task = fork { run_cloud(account_end, mode, folders.profile) }
+                            let cloud_task = fork {
+                                run_cloud(account_end, workers.providers_end, mode, folders.profile)
+                            }
                             defer std.tasks.Task.cancel(move cloud_task)
                             while r.next(mut a, windows, { id, a, mut v =>
                                 if a.recorder is .Recording(_) { errors.live.Native.busy(1) }

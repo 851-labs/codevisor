@@ -1,51 +1,14 @@
 namespace client.sandboxes
 
-/// A provider can have several profiles. An archived chat belongs to its recipients even after the provider is gone.
-@derive(Eq) pub struct Provider {
-    pub id: str
-    pub name: str
-    pub host: Host
-    pub location: str = "West"
-    pub profiles: Vec<Profile> = []
-}
-@derive(Eq) pub enum Host { Cloud, Mac(str) }
+/// The machines of the sample provider, and the chats that were saved when one went.
+@derive(Eq) pub struct Provider { pub id: str, pub profiles: Vec<Profile> = [] }
 @derive(Eq) pub struct Profile {
     pub id: str
     pub name: str
-    pub size: Size
-    pub image: str
-    pub custom: Image = .Default
     pub startup: Startup = .Prepare
     pub release: Release = .Current
 }
-@derive(Eq) pub enum Image { Default, Custom(str) }
-@derive(Copy, Eq) pub enum Size { Small, Large, Gpu }
-pub fn Size.cost(size: Size) -> str {
-    match size {
-        .Small => "2 CPUs · 4 GB · USD 0.08/hour"
-        .Large => "4 CPUs · 8 GB · USD 0.16/hour"
-        .Gpu => "4 CPUs · 8 GB · 1 GPU · USD 0.72/hour"
-    }
-}
-@derive(Eq) pub enum Access { Disabled, Enabled }
-@derive(Eq) pub enum Credential { Missing, Saved }
-@derive(Eq) pub enum Plugin { Bundled(str), Https(str, Auth) }
-@derive(Eq) pub enum Auth { Bearer(Credential), OAuth(str, Credential) }
-@derive(Eq) pub struct Integration {
-    pub label: str
-    pub account: str
-    pub plugin: Plugin
-}
-@derive(Eq) pub struct Environment {
-    pub access: Access = .Disabled
-    pub project: str = ""
-    pub repository: str = ""
-    pub git: Credential = .Missing
-    pub plugins: Vec<Integration> = []
-}
-@derive(Eq) pub enum BackupCheck { Unchecked, Failed(str) }
 @derive(Eq) pub struct Instance {
-    pub backup_check: BackupCheck = .Unchecked
     pub id: str
     pub workspace: str
     pub provider: str
@@ -55,18 +18,13 @@ pub fn Size.cost(size: Size) -> str {
 }
 @derive(Copy, Eq) pub enum Power { Running, Paused, Waking }
 @derive(Eq) pub struct Account {
-    pub eligible_hosts: Vec<str> = []
-    pub access: Access = .Disabled
     pub providers: Vec<Provider> = []
-    pub other_profiles: Vec<Profile> = []
     pub instances: Vec<Instance> = []
     pub backups: Vec<Backup> = []
-    pub environment: Environment = Environment {}
 }
 pub enum Operation {
-    Load, Save(Account), Check(str), Apply(str), Pause(str), Wake(str)
+    Load, Pause(str), Wake(str)
     ArchiveCheck(str), Archive(str), Destroy(str)
-    ReviewGroup(ArchiveGroup), ArchiveAll(ArchiveGroup)
     Restore(str, str), Share(str, str), Delete(str)
 }
 pub enum Reply {

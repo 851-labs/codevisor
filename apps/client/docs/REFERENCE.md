@@ -112,8 +112,7 @@ The card of an iPhone app that an agent built shows our phone, and not the icon 
 
 The search of Settings finds plugins by their names, and its key can be changed under Shortcuts like any other.
 
-Sandbox settings lists workspaces using a provider or profile and offers Archive for each one.
-An explicit confirmation per workspace gives people a chance to push changes before losing the machine.
+Settings › Sandboxes says why something failed on the page itself, with Try Again, where the Swift app shows an alert. A reason such as the id of a machine has to stay readable while somebody looks for it at the provider. Advanced is a row that opens, as its fields are rows too.
 
 The inspector keeps task output inline so the chat stays visible. Copy Link has its own tab stop so keyboard users can copy a destination without opening a context menu. Machine calls the elapsed wait **Response** because it includes scheduling and server work. Harness keeps a successful card visible alongside a failed one so people can read the available measurements while retrying.
 
