@@ -15,7 +15,7 @@ pub linear struct Agents {
 
 pub struct Call { pub method: str, pub params: server.values.Value }
 
-priv linear struct Closing { entry: Entry, done: std.sync.Sink<()> }
+priv linear struct Closing { entry: Entry, host: server.harness.Host, patience: Patience, done: std.sync.Sink<()> }
 
 pub fn Agents.new(move host: server.harness.Host, to_server: server.wire.Outgoing) -> Agents {
     Agents { host: move host, sessions: Sessions.new(), order: server.harness.Turnstile.new(), changes: server.harness.Turnstile.new(), versions: server.harness.Versions.new(), closed: std.sync.Shared.new(std.sync.WaitFlag.new()), to_server: to_server.share() }
@@ -59,7 +59,7 @@ pub fn Agents.close_all(agents: Agents) needs { server.harness.HarnessHost } {
     }
     let waiting = entries.len()
     let done = std.sync.Channel.unbounded<()>()
-    std.Vec.drain_with(move entries, { move entry => close_aside(agents.host, move entry, done.sink()) })
+    std.Vec.drain_with(move entries, { move entry => close_aside(agents.host, move entry, .ForRestart, done.sink()) })
     let deadline = std.sys.Clock.now() + CLOSE_PATIENCE_NS
     for finished in 0..waiting { if done.recv_timeout(deadline.saturating_sub(std.sys.Clock.now())) is .Err(_) { break } }
     std.sync.Channel.release(move done)
@@ -69,7 +69,7 @@ pub fn Agents.close_all(agents: Agents) needs { server.harness.HarnessHost } {
 
 pub fn close_later(host: server.harness.Host, move entry: Entry) needs { server.harness.HarnessHost } {
     let ignored = std.sync.Channel.unbounded<()>()
-    close_aside(host, move entry, ignored.sink())
+    close_aside(host, move entry, .ForPerson, ignored.sink())
     std.sync.Channel.release(move ignored)
 }
 
@@ -83,18 +83,20 @@ priv fn Call.session(call: Call) -> Option<str> {
     .Some(call.params.text_of("agentSessionId")?.to_owned())
 }
 
-priv fn close_aside(host: server.harness.Host, move entry: Entry, move done: std.sync.Sink<()>) needs { server.harness.HarnessHost } {
-    let closing = Closing { entry: move entry, done: move done }
+priv fn close_aside(host: server.harness.Host, move entry: Entry, patience: Patience, move done: std.sync.Sink<()>) needs { server.harness.HarnessHost } {
+    let closing = Closing { entry: move entry, host: host.share(), patience, done: move done }
     host.crew.keep(std.sys.Thread.spawn<Closing, ()>(move closing, std.sys.Thread.Options {}, |move closing| {
-        let Closing { entry, done } = move closing
-        Entry.close(move entry)
+        let Closing { entry, host, patience, done } = move closing
+        Entry.close_within(move entry, host.crew, patience)
         let _ = done.send(())
         std.sync.Sink.release(move done)
+        server.harness.Host.release(move host)
     }), { move refused => Closing.release(move refused) })
 }
 
 priv fn Closing.release(move closing: Closing) needs { server.harness.Leaving } {
-    let Closing { entry, done } = move closing
+    let Closing { entry, host, patience, done } = move closing
     Entry.release(move entry)
     std.sync.Sink.release(move done)
+    server.harness.Host.release(move host)
 }

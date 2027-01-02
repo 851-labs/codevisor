@@ -53,6 +53,8 @@ pub fn Server.stop(engine: Server) needs { std.sys.Process, std.sys.ProcSys } {
     if !engine.child.wait_exit(STOP_PATIENCE_NS) { engine.child.signal(std.sys.SIGKILL) }
 }
 
+pub fn Server.end_by_force(engine: Server) needs { server.processes.StopHost } { engine.child.stop_with(server.processes.AT_ONCE) }
+
 pub fn Server.ask(engine: Server, ask: Ask) -> server.values.Value needs { server.https.Https } fails { Problem } {
     let request = engine.request_to("${ask.path}${ask.place()}")
     request.method = ask.method.clone()

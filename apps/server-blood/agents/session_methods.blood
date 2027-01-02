@@ -2,10 +2,9 @@ namespace server.agents
 
 pub fn Agents.answer_for_session(agents: Agents, call: Call, gate: server.harness.Gate) -> Option<server.values.Value> needs { server.harness.HarnessHost } fails { server.harness.Failure } {
     let id = call.text("sessionId")
-    if call.method == "cancel" { return .Some(agents.stop_turn(id, false)?) }
-    if call.method == "pauseForRestart" { return .Some(agents.stop_turn(id, true)?) }
+    if call.method == "cancel" || call.method == "pauseForRestart" { return .Some(agents.stop_turn(id, call)?) }
     if call.method == "closeAgentSession" {
-        agents.close(id)
+        agents.close(id, Patience.of(call))
         return .None
     }
     let found: Option<Entry> = agents.sessions.find(id)
@@ -25,24 +24,26 @@ priv fn Call.answer_unloaded(call: Call, id: str) -> Option<server.values.Value>
     fail server.harness.refused("sessionFor", "Agent session is not loaded: $id")
 }
 
-priv fn Agents.stop_turn(agents: Agents, id: str, is_restarting: bool) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+priv fn Agents.stop_turn(agents: Agents, id: str, call: Call) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
     let place = agents.changes.join(id)
     defer server.harness.Place.leave(move place)
     place.wait()
     let found: Option<Entry> = agents.sessions.find(id)
     let .Some(entry) = move found else { fail server.harness.failed("Agent session is not loaded: $id") }
-    let outcome = if is_restarting { try entry.handle.pause_for_restart() } else { try entry.handle.cancel() }
-    Entry.release(move entry)
-    let stopped = server.harness.passed(outcome)?
+    defer Entry.release(move entry)
+    let limit = entry.limit(agents.host.crew, Patience.of(call))
+    defer Limit.lift(move limit)
+    let stopped = limit.judge(if call.method == "pauseForRestart" { try entry.handle.pause_for_restart() } else { try entry.handle.cancel() })?
+    if limit.is_broken() { entry.handle.settle_stopped() }
     if stopped is .Retires { .. } && agents.sessions.take(id) is .Some(retired) { Entry.close(move retired) }
     stopped.to_value()
 }
 
-priv fn Agents.close(agents: Agents, id: str) needs { server.harness.HarnessHost } {
+priv fn Agents.close(agents: Agents, id: str, patience: Patience) needs { server.harness.HarnessHost } {
     let place = agents.changes.join(id)
     defer server.harness.Place.leave(move place)
     place.wait()
-    if agents.sessions.take(id) is .Some(entry) { Entry.close(move entry) }
+    if agents.sessions.take(id) is .Some(entry) { Entry.close_within(move entry, agents.host.crew, patience) }
 }
 
 priv fn Entry.answer(entry: Entry, call: Call, gate: server.harness.Gate) -> Option<server.values.Value> needs { server.harness.HarnessHost } fails { server.harness.Failure } {

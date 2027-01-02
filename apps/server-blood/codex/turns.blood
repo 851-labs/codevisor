@@ -78,6 +78,11 @@ pub fn Session.cancel(session: Session) -> server.harness.Stopped needs { server
     .Reusable
 }
 
+pub fn Session.settle_stopped(session: Session) needs { server.harness.HarnessHost } {
+    let running = session.change { mut state => state.turn.current() }
+    if running is .Some(id) { session.end_turn(server.values.object().with_text("id", id).with_text("status", "interrupted")) }
+}
+
 priv fn State.interrupt(mut state: State) -> Option<str> needs { server.harness.EmitHost } {
     let turn = state.turn.current()?
     state.turn.on(.Cancel)

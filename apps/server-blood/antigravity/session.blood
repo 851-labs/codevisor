@@ -48,6 +48,13 @@ pub fn Session.close(session: Session) needs { server.harness.HarnessHost } {
     server.harness.Client.release(move known)
 }
 
+pub fn Session.end_by_force(session: Session) needs { server.harness.HarnessHost } {
+    let client: Option<server.harness.Client> = session.change { mut state => state.process.client() }
+    let .Some(known) = move client else { return }
+    known.end_by_force()
+    server.harness.Client.release(move known)
+}
+
 pub fn Session.follow(session: Session, number: u64, move incoming: std.sync.Channel<server.harness.Incoming>) needs { server.harness.HarnessHost } {
     let follower = Follower { session: session.share(), number, incoming: move incoming }
     session.host.crew.keep(std.sys.Thread.spawn<Follower, ()>(move follower, std.sys.Thread.Options {}, |move follower| {

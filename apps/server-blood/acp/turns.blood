@@ -15,15 +15,17 @@ pub fn Session.prompt(session: Session, prompt: server.harness.Prompt, gate: ser
 
 pub fn Session.ask_prompt(session: Session, prompt: server.harness.Prompt, gate: server.harness.Gate) -> TurnEnd needs { server.harness.HarnessHost } fails { server.harness.Failure } {
     let asked = session.change { mut state =>
-        state.running_prompts += 1
+        state.prompts.begin()
         let request = server.values.object().with("prompt", prompt_blocks(prompt, state.agent.takes_images)).with_text("sessionId", state.session)
         state.client.ask("session/prompt", .Some(request))
     }
     gate.open()
     let reply = try server.harness.Pending.receive(move asked)
-    session.change { mut state => state.running_prompts -= 1 }
+    let is_stopped = session.change { mut state => state.prompts.end() }
     match reply {
         .Ok(response) => turn_end_from(response),
+        // Its program hung and ended by force.
+        .Err(_) if is_stopped && session.client.is_closed() => ended("cancelled"),
         .Err(refusal) => match stop_for(refusal, session.about.flavour, server.text.now_ms()) {
             .Some(end) => end,
             .None => fail thrown(refusal, "prompt"),
@@ -31,12 +33,19 @@ pub fn Session.ask_prompt(session: Session, prompt: server.harness.Prompt, gate:
     }
 }
 
+/// The turn is over for the chat at once. The stop waits for the agent's own answer, so that a program that hangs ends
+/// with the turn and not with the next message. One that can't load a chat again is left alone: it would lose this one.
 pub fn Session.cancel(session: Session) -> server.harness.Stopped needs { server.harness.HarnessHost } {
-    session.change { mut state =>
+    let answered: Option<server.harness.Gate> = session.change { mut state =>
         state.stop_flavoured_turn()
         state.cancel_questions()
         state.client.notify("session/cancel", .Some(server.values.object().with_text("sessionId", state.session)))
         state.emitter.relay(turn_event(state.session, server.harness.new_id(), "ended", server.values.object().with_text("stopReason", "cancelled")))
+        if state.agent.can_load { state.prompts.stop() } else { .None }
+    }
+    if move answered is .Some(gate) {
+        gate.wait()
+        server.harness.Gate.release(move gate)
     }
     .Reusable
 }
@@ -89,7 +98,7 @@ pub fn TurnEnd.shown_stop(end: TurnEnd, harness: str) -> server.values.Value {
 }
 
 priv fn State.steering_request(state: State, prompt: server.harness.Prompt) -> Option<server.values.Value> {
-    if !state.agent.can_steer || state.running_prompts == 0 { return .None }
+    if !state.agent.can_steer || !state.prompts.is_any() { return .None }
     let behavior = server.values.object().with("steering", server.values.object().with_text("idleBehavior", "promptRequired"))
     .Some(server.values.object().with("_meta", behavior).with("prompt", prompt_blocks(prompt, state.agent.takes_images)).with_text("sessionId", state.session))
 }

@@ -2,6 +2,8 @@ namespace server.processes
 
 @derive(Copy) pub struct Patience { pub grace_ns: u64, pub force_ns: u64 = 2000000000, pub hangs_up: bool = false }
 
+pub const AT_ONCE: Patience = Patience { grace_ns: 0 }
+
 priv const FIRST_WAIT_NS: u64 = 25000000
 priv const LONGEST_WAIT_NS: u64 = 400000000
 

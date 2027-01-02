@@ -66,6 +66,12 @@ pub fn Sessions.loaded(sessions: Sessions) -> Vec<LoadedSession> {
     })
 }
 
+fn Entry.close_within(move entry: Entry, crew: server.processes.Crew, patience: Patience) needs { server.harness.HarnessHost } {
+    let limit = entry.limit(crew, patience)
+    Entry.close(move entry)
+    Limit.lift(move limit)
+}
+
 pub fn Entry.close(move entry: Entry) needs { server.harness.HarnessHost } {
     entry.handle.wind_up()
     entry.emitter.abandon()

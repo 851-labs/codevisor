@@ -51,6 +51,10 @@ pub fn Session.close(session: Session) needs { server.harness.HarnessHost } {
     session.client.close_fully()
 }
 
+pub fn Session.settle_stopped(session: Session) needs { server.harness.HarnessHost } {
+    session.change { mut state => state.end_turn(.None, server.text.now_ms()) }
+}
+
 priv fn Session.take_in(session: Session, event: server.harness.Incoming) needs { server.harness.HarnessHost } {
     match event {
         .Notice { method, params } => {
