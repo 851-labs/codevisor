@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -211,6 +211,36 @@ describe("project routes", () => {
       payload: { id: projectId, name: "Renamed" }
     })
   })
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "refuses a folder that it can't read, and adds it once it can",
+    async () => {
+      const { server } = await start()
+      const folderPath = mkdtempSync(join(tmpdir(), "codevisor-closed-project-"))
+      tempDirs.push(folderPath)
+      const add = (): ReturnType<typeof jsonRequest> =>
+        jsonRequest(server, "/v1/projects", {
+          body: JSON.stringify({ folderPath }),
+          method: "POST"
+        })
+
+      chmodSync(folderPath, 0o000)
+      try {
+        expect(await add()).toMatchObject({
+          status: 403,
+          body: {
+            code: "permission_denied",
+            error:
+              "Codevisor can’t read this folder. Change its permissions, then add the project again."
+          }
+        })
+      } finally {
+        chmodSync(folderPath, 0o700)
+      }
+      expect(itemsOf((await jsonRequest(server, "/v1/projects")).body)).toEqual([])
+      expect((await add()).status).toBe(201)
+    }
+  )
 
   it("addresses projects by id case-insensitively", async () => {
     const { server } = await start()
