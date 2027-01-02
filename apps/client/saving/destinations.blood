@@ -17,6 +17,7 @@ fn perform(r: client.media.Export, downloads: str, cache: str) -> client.media.R
     match r.to {
         .Picked(path) => save_as(r, path)
         .Reveal => reveal(r.source)
+        .Open => open_outside(r.source)
         .Panel(_, name) | .Attachment(name) => {
             if cache.is_empty() { return .Failed("No local folder for a temporary copy.") }
             let id = std.Uuid.v4() ?? return .Failed("Couldn’t create a temporary copy.")
@@ -42,6 +43,9 @@ fn perform(r: client.media.Export, downloads: str, cache: str) -> client.media.R
 
 priv fn reveal(path: str) -> client.media.ResultOfSave needs { opener.Opener } {
     if opener.Opener.show(path) { .Saved(path.clone()) } else { .Failed("Can’t show the saved copy in its folder.") }
+}
+priv fn open_outside(path: str) -> client.media.ResultOfSave needs { opener.Opener } {
+    if opener.Opener.open(path) { .Saved(path.clone()) } else { .Failed("Couldn’t open this file.") }
 }
 
 test "downloads discard parent paths and keep extensions when choosing an unused name" {

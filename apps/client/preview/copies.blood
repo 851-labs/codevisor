@@ -30,6 +30,15 @@ fn State.original(mut s: State, e: client.media.Event) {
 priv fn Gallery.streaming(g: Gallery) -> bool {
     g.stage is .Movie(video, _, _) && video.location is .Stream(_)
 }
+/// The local file behind a page that can't be shown, for Open and Show in Folder.
+priv fn Gallery.shown_path(g: Gallery) -> Option<str> {
+    match g.stage {
+        .Unsupported(path) => .Some(path.clone())
+        .Unreadable(path, _) => .Some(path.clone())
+        .Request | .Loading(_, _) | .Waiting(_) | .Movie(_, _, _) | .Image(_, _, _, _) => .None
+        .Sheet(_, _) | .Reading(_) | .Failed(_) => .None
+    }
+}
 fn Gallery.copy_request(g: Gallery) -> Option<(str, client.media.Representation)> {
     if g.stage is .Movie(video, _, _) && video.location is .Disk {
         return .Some((video.clip.path.clone(), .Original))
@@ -82,6 +91,7 @@ fn State.status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
             .Panel(_, _) => "Preparing local copy…"
             .Attachment(_) => "Preparing attachment…"
             .Reveal => "Opening folder…"
+            .Open => "Opening…"
             .Picked(_) | .Downloads(_) => "Saving copy…"
         }
         .Done(path) => {
@@ -135,6 +145,9 @@ fn State.export_action(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         c.copy_text(path.clone())
     } else if m is .Reveal && s.save is .Done(path) {
         s.save = .Submit(client.media.Export { source: path.clone(), content: .Original, to: .Reveal })
+    } else if m is .Reveal | .OpenOutside && !s.save.busy() && s.shown is .Some(g) && g.shown_path() is .Some(path) {
+        let to: client.media.Destination = if m is .OpenOutside { .Open } else { .Reveal }
+        s.save = .Submit(client.media.Export { source: path.clone(), content: .Original, to })
     } else if m is .RetrySave && s.save is .Unavailable(_, _, _) {
         if move std.mem.replace(mut s.save, .Idle) is .Unavailable(item, to, _) {
             s.save = .Fetch(move item, move to)
