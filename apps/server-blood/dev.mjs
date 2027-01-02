@@ -133,8 +133,8 @@ async function nativeEnvironment() {
   }
   const { nativeLibrary } = await import("./native/library.mjs")
   const compiler = await cCompiler()
-  const ghostty = await ghosttyLibrary(repo, output)
   const net = await netLibrary(repo, output, compiler)
+  const ghostty = await ghosttyLibrary(repo, output)
   const quickjs = await quickjsSources(output)
   const native = await nativeLibrary({ cwd, repo, output, compiler, ghostty, net, quickjs })
   const libraries = [native, ghostty, net, process.env.LIBRARY_PATH]

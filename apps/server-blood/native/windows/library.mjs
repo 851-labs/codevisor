@@ -40,8 +40,8 @@ export function copyWindowsRuntime(bin) {
 }
 
 export async function windowsEnvironment(repo, output, blooded) {
-  const ghostty = await ghosttyLibrary(repo, output)
   const net = await netLibrary(repo, output)
+  const ghostty = await ghosttyLibrary(repo, output)
   const native = await windowsLibrary(repo, output, ghostty, net)
   const libraries = [native, ghostty, net, process.env.LIB]
   return { ...process.env, ...blooded, LIB: libraries.filter(Boolean).join(";") }
