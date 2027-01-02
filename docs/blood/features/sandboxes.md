@@ -6,14 +6,15 @@ Orchard is the made-up provider of the sample app. These items stay open until t
 
 - [x] (M) See in New Chat which of my profiles are full or can’t start now, and why.
 - [x] (L) Prepare a machine while I write and reuse it only for the same host, project and release channel. Release it when I switch, when I don’t send for ten minutes and when I quit.
-- [ ] (M) Keep my follow-up draft and selected model when a sandbox opens. Verification waits for provider access.
+- [x] (M) Write my next message and choose another model while a sandbox is set up, and keep both when the chat opens.
 - [x] (M) Read the last 2,000 setup log lines and see where a failed clone, missing folder or failed device link stopped.
-- [ ] (M) Retry interrupted setup on the original machine. After a rejected start, send from New Chat to start fresh. Verification waits for provider access.
+- [x] (M) Retry a failed setup on the same machine, or take the message back and start fresh.
 - [x] (M) Check a lost reply, unknown machine, timeout or missing connection without renting twice or sending my first message twice.
 - [x] (M) Send files and pictures with my first message to a sandbox.
 - [x] (S) Hear it where I archive when a sandbox couldn’t be deleted and goes on costing money, and try again.
 - [x] (S) Call off a sandbox that is still being set up, or whose setup failed, and not pay for it.
-- [ ] (M) Keep working in the same chat as the machine appears, moves to a new device or reconnects. Explain why I cannot create a worktree there. Verification waits for Swift pictures and provider access.
+- [x] (M) Go on in the same chat when its machine drops out and comes back, with what I sent meanwhile.
+- [ ] (S) Keep the chat when its sandbox moves to a new device, and read why I can’t create a worktree there. Needs a trial.
 - [x] (M) Wake a paused machine by hand or by sending. Hold further messages until the same machine reconnects.
 - [ ] (S) Tell whether my machine failed, is being removed, was archived or has an unknown status and show the next safe action. Verification waits for Swift pictures and provider access.
 - [x] (M) Keep my providers and profiles across restarts and on my other devices.

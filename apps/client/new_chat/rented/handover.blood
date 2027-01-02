@@ -25,6 +25,11 @@ fn State.hand_over(s: State, h: Handover) -> Option<client.projects.FirstMessage
     next.target.project = .Some(h.project.clone())
     next.body.project_id = h.project.clone()
     if s.progress is .HandingOver(text, _) { next.attachments = text.attachments.clone() }
+    // What was chosen for the next message while the machine was set up counts from the start, as in the Swift app.
+    if s.first?.editor.selection() is .Some(pick) && pick.harness_id == next.body.harness_id {
+        next.body.config_selections = .Some(pick.picks())
+        next.mode = pick.mode_id.clone()
+    }
     // The accounts of that machine have their own ids.
     next.body.harness_account_id = .None
     .Some(move next)
