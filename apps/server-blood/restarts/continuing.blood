@@ -84,25 +84,36 @@ priv fn continue_turn(app: server.app.App, chat: str, turn: server.values.Value)
 priv fn has_resumed_itself(app: server.app.App, session: server.values.Value, turn: server.values.Value) -> bool needs { server.app.AppHost } {
     let chat = session.said("id")
     let agent = session.owned("agentSessionId") ?? chat.clone()
-    if !turn.is_on("resumesInterruptedTurn") || server.sessions.is_loaded(app, .Some(agent)) { return false }
+    if !turn.is_on("resumesInterruptedTurn") || server.sessions.is_loaded(app, .Some(agent.clone())) { return false }
 
     let notice = update_notice(turn)
     let following = app.feed.follow(["session.updated"])
-    let problem = try {
+    // Opening can fail after the agent went on, so only what it does counts.
+    let _ = try {
         let interrupted = server.values.object().with_text("notice", notice).with("stoppedTasks", server.values.texts(turn.texts_of("stoppedTasks")))
         let _ = server.sessions.started_agent(app, chat, .Interrupted { turn: interrupted })?
-        Option<str>.None
     } catch {
-        server.http.Refused { message, .. } => .Some(message),
-        server.http.Gone {} => .Some("The connection closed"),
-        server.db.Failure { message, .. } => .Some(message),
-        server.link.Failure { message, .. } => .Some(message),
+        server.http.Refused { .. } => {},
+        server.http.Gone {} => {},
+        server.db.Failure { .. } => {},
+        server.link.Failure { .. } => {},
     }
-    let has_started = problem is .None && turn_starts(following, chat)
+    let opened = agent_of(app, chat) ?? agent
+    let has_started = server.sessions.is_loaded(app, .Some(opened.clone())) && turn_starts(following, chat)
     server.app.Following.end(move following)
-    if !has_started { return false }
+    if !has_started {
+        // One that is only slow would otherwise hear of the same update twice.
+        if (try server.archives.close_agent(app, opened)) is .Err(failure) { log("Could not close the agent of $chat: ${failure.message}") }
+        return false
+    }
     let told: Option<()> = try server.prompts.record_prompt(app, chat, server.delivery.Prompt { message: server.db.new_id(), text: notice, origin: .Some("system") })
-    told is .Some(_)
+    if told is .None { log("Could not note the update in $chat") }
+    true
+}
+
+priv fn agent_of(app: server.app.App, chat: str) -> Option<str> needs { server.app.AppHost } {
+    let session: Option<server.values.Value> = try server.sessions.summary_of(app, chat)
+    session?.owned("agentSessionId")
 }
 
 priv fn turn_starts(following: server.app.Following, chat: str) -> bool needs { std.sys.Clock } {

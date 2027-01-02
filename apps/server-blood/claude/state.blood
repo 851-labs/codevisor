@@ -41,13 +41,14 @@ pub linear struct Beginning {
     pub profile: str,
     pub program: str,
     pub choices: Choices,
+    pub resumes_turn: bool,
     pub client: server.harness.Client,
     pub emitter: server.harness.Emitter,
     pub memory: server.harness.Memory,
 }
 
 pub fn State.new(move beginning: Beginning) -> State {
-    let Beginning { key, folder, profile, program, choices, client, emitter, memory } = move beginning
+    let Beginning { key, folder, profile, program, choices, resumes_turn, client, emitter, memory } = move beginning
     State {
         key,
         folder,
@@ -56,7 +57,7 @@ pub fn State.new(move beginning: Beginning) -> State {
         emitter: move emitter,
         memory: move memory,
         phase: .Opening,
-        runtime: .Idle,
+        runtime: if resumes_turn { .Resuming } else { .Idle },
         result_error: .None,
         choices,
         skills: SkillList { program },

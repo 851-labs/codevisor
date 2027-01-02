@@ -1,5 +1,9 @@
+import assert from "node:assert/strict"
+import { createServer } from "node:http"
+import { after } from "node:test"
+
 import { idle, init, reply, result, state } from "./claude-scripts.mjs"
-import { gateway, scenariosFor, sleepAWhile } from "./scenarios.mjs"
+import { gateway, isEnd, scenariosFor, sleepAWhile } from "./scenarios.mjs"
 
 const { conversation, same, open, say, play } = scenariosFor("claude-code", {
   turns: { "": [init(), ...reply()] }
@@ -102,6 +106,33 @@ for (const [name, selections] of Object.entries({
   ])
 }
 
+const anthropic = createServer((request, answer) => {
+  const isAsked =
+    request.url === "/v1/models?limit=1000" && request.headers.authorization === "Bearer secret"
+  answer.writeHead(isAsked ? 200 : 404, { "content-type": "application/json" })
+  const id = "claude-haiku-5-5"
+  answer.end(JSON.stringify({ data: [{ id, display_name: "Claude Haiku 5.5", line: "haiku" }] }))
+})
+await new Promise((listening) => anthropic.listen(0, "127.0.0.1", listening))
+after(() => anthropic.close())
+
+same("offers the models that Anthropic lists for a signed-in account", {}, async (side) => {
+  const env = {
+    CLAUDE_CODE_OAUTH_TOKEN: "secret",
+    ANTHROPIC_BASE_URL: `http://127.0.0.1:${anthropic.address().port}`
+  }
+  const account = { id: "signed-in", profileKind: "managed", env }
+  const opened = await side.ask(
+    side.agents.createAgentSession("claude-code", side.folder, side.sink, account, undefined, {
+      modelListTimeoutMs: 30_000
+    })
+  )
+  side.session = opened.value
+  const picked = await pick(side, "model", "haiku")
+  assert.match(JSON.stringify(picked), /claude-haiku-5-5/)
+  return [opened, picked]
+})
+
 same("runs a bot with a gateway", {}, async (side) => {
   const opened = await side.ask(
     side.agents.createAgentSession("claude-code", side.folder, side.sink, undefined, gateway, {
@@ -119,7 +150,7 @@ same("runs a bot with a gateway", {}, async (side) => {
 
 const interrupted = { modeId: "acceptEdits", notice: "Codevisor restarted.", stoppedTasks: [] }
 const id = "11111111-1111-4111-8111-111111111111"
-const resume = (side, resumeInterruptedTurn, toolGateway) => {
+const resume = (side, resumeInterruptedTurn, toolGateway, configSelections) => {
   side.session = id
   return side.ask(
     side.agents.loadAgentSession(
@@ -129,9 +160,7 @@ const resume = (side, resumeInterruptedTurn, toolGateway) => {
       side.sink,
       undefined,
       toolGateway,
-      {
-        resumeInterruptedTurn
-      }
+      { resumeInterruptedTurn, configSelections }
     )
   )
 }
@@ -143,6 +172,16 @@ same("carries on with an interrupted turn", carriesOn, async (side) => {
   const loaded = await resume(side, interrupted, gateway)
   await sleepAWhile()
   await side.untilEvent("the end", ({ payload }) => payload?.turnState === "ended")
+  return [loaded]
+})
+const carriesOnAtOnce = {
+  responses: { initialize: { after: reply("Carried on") }, set_model: { silent: true } }
+}
+same("carries on while its chat still opens, on a renamed model", carriesOnAtOnce, async (side) => {
+  const loaded = await resume(side, interrupted, undefined, { model: "claude-opus-5[1m]" })
+  await side.untilEvent("the end", isEnd)
+  const said = JSON.stringify(side.events)
+  assert.match(said, /"turnState":"started".*Carried on/)
   return [loaded]
 })
 same("carries on in an unknown mode", {}, async (side) => [

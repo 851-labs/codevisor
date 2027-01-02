@@ -202,6 +202,7 @@ export interface ClaudeSession {
   turnCompletion: Deferred<void> | undefined
   cancelInFlight: Promise<CancelResult> | undefined
   readonly resumesInterruptedTurns: boolean
+  awaitsInterruptedTurn: boolean
   retired: boolean
   streamEnded: boolean
   runtimeState: ClaudeRuntimeState

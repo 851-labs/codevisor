@@ -23,6 +23,8 @@ pub fn State.hear_system(mut state: State, message: server.values.Value) needs {
         "background_tasks_changed" => state.replace_tasks(message.items_of("tasks")),
         "session_state_changed" => {
             let name = message.owned("state") ?? ""
+            // Claude says that it runs long before the first words of the turn that it goes on with.
+            if name == "running" && state.runtime is .Resuming { state.notice_turn() }
             state.announce_runtime(name)
             if name == "idle" { state.resolve_held_result() }
         },

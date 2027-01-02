@@ -128,30 +128,45 @@ const resumedNatively = async (
   try {
     await ensureAgentSessionFor(services, fanout, serverId, sessionId, {
       resumeInterruptedTurn: { notice, stoppedTasks }
-    })
-    if (!(await started.within(NATIVE_RESUME_START_MS))) return false
-    await recordUserPrompt(services, fanout, serverId, sessionId, {
-      messageId: randomUUID(),
-      text: notice,
-      attachments: undefined,
-      origin: "system",
-      startsTurn: false
-    })
-    return true
-  } catch {
-    return false
+    }).catch(swallowError)
+    const isOpen = await agentSessionLoaded(services, sessionId)
+    if (!isOpen || !(await started.within(NATIVE_RESUME_START_MS))) {
+      await closeAgentSession(services, sessionId)
+      return false
+    }
   } finally {
     started.stop()
   }
+
+  await recordUserPrompt(services, fanout, serverId, sessionId, {
+    messageId: randomUUID(),
+    text: notice,
+    attachments: undefined,
+    origin: "system",
+    startsTurn: false
+  }).catch(swallowError)
+  return true
+}
+
+const closeAgentSession = async (
+  services: CodevisorServerServices,
+  sessionId: string
+): Promise<void> => {
+  const agentSessionId = await agentSessionIdOf(services, sessionId)
+  await run(services.agents.closeAgentSession(agentSessionId)).catch(swallowError)
 }
 
 const agentSessionLoaded = async (
   services: CodevisorServerServices,
   sessionId: string
-): Promise<boolean> => {
-  const { agentSessionId } = await run(services.db.getSessionSummary(sessionId))
-  return services.agents.loadedAgentSessionIds().includes(agentSessionId ?? sessionId)
-}
+): Promise<boolean> =>
+  services.agents.loadedAgentSessionIds().includes(await agentSessionIdOf(services, sessionId))
+
+const agentSessionIdOf = async (
+  services: CodevisorServerServices,
+  sessionId: string
+): Promise<string> =>
+  (await run(services.db.getSessionSummary(sessionId))).agentSessionId ?? sessionId
 
 const watchTurnStart = (fanout: EventFanout, sessionId: string) => {
   let started = false

@@ -1,4 +1,4 @@
-import type { InterruptedTurnResume } from "@codevisor/agent-runtime"
+import type { InterruptedTurnResume, RuntimeEvent } from "@codevisor/agent-runtime"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import {
@@ -6,9 +6,11 @@ import {
   FakeQuery,
   initMessage,
   makeProvider,
+  payloadOf,
   resultMessage,
   run,
-  streamEvent
+  streamEvent,
+  systemMessage
 } from "./test-support.js"
 
 const STREAM_RECOVERY_BACKOFF_MS = 1_000
@@ -45,7 +47,8 @@ const runningTurn = async (checkVersion: () => Promise<string>) => {
 
 const resumedLaunch = async (
   checkVersion: () => Promise<string>,
-  resumeInterruptedTurn?: InterruptedTurnResume
+  resumeInterruptedTurn?: InterruptedTurnResume,
+  onEvent: (event: RuntimeEvent) => void = () => undefined
 ) => {
   const fake = new FakeQuery()
   await run(
@@ -53,13 +56,24 @@ const resumedLaunch = async (
       definition,
       "paused-session",
       "/tmp",
-      async () => undefined,
+      async (event) => onEvent(event),
       undefined,
       undefined,
       resumeInterruptedTurn === undefined ? undefined : { resumeInterruptedTurn }
     )
   )
   return fake
+}
+
+const turnsAfterRunning = async (resumeInterruptedTurn?: InterruptedTurnResume) => {
+  const turns: Array<unknown> = []
+  const fake = await resumedLaunch(resumingVersion, resumeInterruptedTurn, (event) => {
+    const { turnState } = payloadOf(event)
+    if (turnState !== undefined) turns.push(turnState)
+  })
+  fake.push(systemMessage("session_state_changed", { state: "running" }))
+  await fake.drain()
+  return turns
 }
 
 describe("pausing Claude for a Codevisor restart", () => {
@@ -108,6 +122,11 @@ describe("pausing Claude for a Codevisor restart", () => {
         expect.not.arrayContaining(resumeEnvKeys)
       )
     }
+  })
+
+  it("starts the continued turn as soon as Claude runs, before its first words", async () => {
+    expect(await turnsAfterRunning(notice)).toEqual(["started"])
+    expect(await turnsAfterRunning()).toEqual([])
   })
 
   it("drops the interrupted-turn resume when it relaunches Claude after a stream death", async () => {
