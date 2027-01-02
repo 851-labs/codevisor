@@ -47,16 +47,18 @@ pub layer SelfUpdate(app: App): client.updates.OwnUpdates needs {
         let .Some(s) = setup else { return .Failed(.Broken) }
         fetch_from(app, s, app.source(s, channel))
     }
-    fn rights() -> client.updates.Rights { if setup is .Some(s) { s.rights() } else { .Impossible } }
+    fn rights(wanted: client.updates.Exchange) -> client.updates.Rights {
+        let .Some(s) = setup else { return .Impossible(NO_UPDATER) }
+        let .Some(plan) = app.change_file(s, wanted) else { return .Impossible(NO_HOME) }
+        s.rights(plan).shown()
+    }
     fn ask_admin(wanted: client.updates.Exchange) -> client.updates.Permission {
         let .Some(s) = setup else { return .Refused(NO_UPDATER) }
-        match wanted {
-            .Return => s.ask_admin(app.update(RECORD), "An administrator has to allow going back to the version before.")
-            .Update(release) => {
-                let .Some(path) = app.write_plan(s, release) else { return .Refused(NO_HOME) }
-                s.ask_admin(path, "An administrator has to allow the update to Codevisor ${release.version}.")
-            }
-        }
+        let .Some(plan) = app.change_file(s, wanted) else { return .Refused(NO_HOME) }
+        s.ask_admin(plan, match wanted {
+            .Update(release) => "An administrator has to allow the update to Codevisor ${release.version}."
+            .Return => "An administrator has to allow going back to the version before."
+        })
     }
     fn prepare(release: client.updates.Release) -> Option<str> {
         let .Some(s) = setup else { return .Some(NO_UPDATER) }
@@ -118,9 +120,21 @@ fn fetch_from(
 ) -> client.updates.Found needs { Computer, std.tasks.Tasks, std.sys.Fs, std.sys.Process } {
     let .Some(path) = app.write(SOURCE, std.json.encode(source)) else { return .Failed(.NoRoom) }
     // Nobody waits for a long download that can't be used.
-    if s.rights() is .Impossible { return .Failed(.NotAllowed) }
+    if !s.may_replace() {
+        let .Some(look) = s.call(["check", path.clone()], LONGEST_LOOK_MS) else { return .Failed(.Broken) }
+        let offer = found((try std.json.decode<Fetched>(look.stdout)).ok())
+        let .Newer(release) = offer else { return offer }
+        let .Some(plan) = app.write_plan(s, release) else { return .Failed(.NoRoom) }
+        if s.rights(plan) is .Impossible { .. } { return .Failed(.NotAllowed) }
+    }
     let _ = s.call(["fetch", path], LONGEST_FETCH_MS) ?? return .Failed(.Broken)
     found(Fetched.read(s))
+}
+/// What says how the change goes: a new plan, or what the last update left behind.
+priv fn App.change_file(
+    a: App, s: Setup, wanted: client.updates.Exchange
+) -> Option<str> needs { Computer, std.sys.Fs } {
+    match wanted { .Update(release) => a.write_plan(s, release), .Return => .Some(a.update(RECORD)) }
 }
 priv fn App.write_plan(
     a: App, s: Setup, release: client.updates.Release

@@ -10,6 +10,9 @@ namespace client.installed
 /// How macOS answered when it was asked to run the server.
 @derive(Copy, Eq) pub enum AgentAnswer { Pending, Started, TurnedOff, Refused }
 
+/// What became of the system's question for an administrator. `Failed` has what the system said, or nothing.
+@derive(Eq, Show) pub enum AdminAnswer { Ran, Cancelled, Failed(str) }
+
 /// What a full read of a database showed.
 @derive(Copy, Eq) pub enum Data { Missing, Whole, Damaged, Unreadable }
 
@@ -28,6 +31,9 @@ pub shareable service Computer {
     fn info(name: str) -> str
     /// Whether this account may put something else in the place of this folder.
     fn can_replace(folder: str) -> bool
+    /// Runs `command` in a shell as an administrator, after the system has asked for one with `words` and the name of
+    /// this app. Only for the Mac. It takes as long as the person does, and the window waits with them.
+    fn run_as_admin(command: str, words: str) -> AdminAnswer
     /// Whether this process is a program inside this version of the app.
     fn is_own(process: i64) -> bool
     /// Has the system start the server, in place of one that it runs already. That one has to end first, which can take
@@ -74,6 +80,7 @@ pub shareable extern service Native {
     fn has_own_server(data: [u8]) -> i64 = "installed_has_own_server"
     fn info(name: [u8], mut out: [u8]) -> u64 = "installed_info"
     fn can_replace(folder: [u8]) -> i64 = "installed_can_replace"
+    fn run_as_admin(command: [u8], words: [u8], mut out: [u8]) -> i64 = "installed_run_as_admin"
     fn is_own(process: i64) -> i64 = "installed_is_own"
     fn start_agent(name: [u8]) = "installed_start_agent"
     fn agent_answer() -> i64 = "installed_agent_answer"
@@ -100,6 +107,13 @@ pub layer ThisComputer: Computer needs { Native } {
         (try std.text.from_utf8(out[..length].to_vec())).ok() ?? ""
     }
     fn can_replace(folder: str) -> bool { Native.can_replace(folder) == 1 }
+    fn run_as_admin(command: str, words: str) -> AdminAnswer {
+        let out: [u8; 512] = [0; 512]
+        match Native.run_as_admin(command, words, mut out) {
+            0 => .Ran, 1 => .Cancelled
+            n => .Failed(std.text.from_utf8_lossy(out[..std.num.min(n.to_u64() - 2, 512)]))
+        }
+    }
     fn is_own(process: i64) -> bool { Native.is_own(process) == 1 }
     fn start_agent(name: str) { Native.start_agent(name) }
     fn agent_answer() -> AgentAnswer {
