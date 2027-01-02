@@ -2,14 +2,15 @@
 Package {
     name: "client.cloud.vault"
     caps: [.Fs, .Random]
+    test_caps: [.Env]
     ffi: Ffi {
         symbols: ["cv_cloud_item_*"]
         macos: Link {
-            c_sources: ["mac/items.m"]
+            c_sources: ["mac/items.m", "windows/absent.c"]
             c_flags: ["-std=c23", "-fobjc-arc"]
             frameworks: ["Foundation", "Security"]
         }
-        linux: Link { c_sources: ["mac/absent.c"] }
-        windows: Link { c_sources: ["mac/absent.c"] }
+        linux: Link { c_sources: ["mac/absent.c", "windows/absent.c"] }
+        windows: Link { c_sources: ["mac/absent.c", "windows/seal.c"], c_flags: ["-std=c23"], libs: ["crypt32"] }
     }
 }

@@ -18,9 +18,11 @@ fn run_cloud(
     std.os.Libc, https.Native, screen_media.channel.Native, connection.Path
 } {
     match mode {
-        .Installed => if std.os.target() == .Linux {
-            provide { cloud.vault.Files(folder) } { cloud.live.run(end, mode, folder) }
-        } else { provide { cloud.vault.Keychain } { cloud.live.run(end, mode, folder) } }
+        .Installed => match std.os.target() {
+            .Linux => provide { cloud.vault.Files(folder) } { cloud.live.run(end, mode, folder) }
+            .Windows => provide { cloud.vault.Sealed(folder) } { cloud.live.run(end, mode, folder) }
+            _ => provide { cloud.vault.Keychain } { cloud.live.run(end, mode, folder) }
+        }
         .Scratch { .. } | .Local => provide { cloud.vault.Temporary } { cloud.live.run(end, mode, folder) }
     }
 }

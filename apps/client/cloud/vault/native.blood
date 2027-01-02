@@ -3,6 +3,9 @@ namespace client.cloud.vault
 pub shareable extern service Native {
     fn read(scope: [u8], name: [u8], mut out: [u8]) -> i64 = "cv_cloud_item_read"
     fn write(scope: [u8], name: [u8], value: [u8], remove: i32) -> i32 = "cv_cloud_item_write"
+    /// Only on Windows. Each gives the size of the whole result, which is in `out` if it fits, or less than 0.
+    fn seal(plain: [u8], mut out: [u8]) -> i64 = "cv_cloud_item_seal"
+    fn unseal(sealed: [u8], mut out: [u8]) -> i64 = "cv_cloud_item_unseal"
 }
 pub layer Keychain: Items needs { Native } {
     fn read(scope: str, name: str) -> Option<str> fails { Problem } {
