@@ -42,6 +42,7 @@ export interface SentryEvent {
     readonly version: string
     readonly settings: { readonly infer_ip: "never" }
   }
+  readonly user: { readonly geo: { readonly region: "not recorded" } }
   readonly exception: { readonly values: ReadonlyArray<SentryException> }
 }
 
@@ -62,6 +63,7 @@ export const buildSentryEvent = (
     tags,
     fingerprint: fingerprint(cause, report, tags),
     sdk: { name: "codevisor.server", version: "1", settings: { infer_ip: "never" } },
+    user: { geo: { region: "not recorded" } },
     exception: { values: exceptions(cause, report.sentence).toReversed() }
   }
 }

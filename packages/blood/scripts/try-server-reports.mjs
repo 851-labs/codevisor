@@ -23,7 +23,7 @@ const PRIVATE = [PERSON, "Maren", "Lindqvist", PROJECT, "Norrland", SAID, "March
 const work = mkdtempSync(join(tmpdir(), "server-reports-"))
 const home = join(work, PERSON)
 const folder = join(home, PROJECT)
-const FIELDS = new Set(["event_id", "timestamp", "platform", "level", "release", "environment", "tags", "sdk", "fingerprint", "exception", "dist"])
+const FIELDS = new Set(["event_id", "timestamp", "platform", "level", "release", "environment", "tags", "sdk", "user", "fingerprint", "exception", "dist"])
 const TAGS = new Set(["runtime", "language", "server_version", "os", "os_version", "arch", "feature_flags", "component", "update_channel", "stop_kind", "harness_id", "origin", "route", "held_up", "cause", "sqlite_code"])
 const ERRORS = {
   paths: `stream error: could not read ${folder}/plan for the board.docx, retrying '${folder}/notes.md'`,
@@ -49,6 +49,7 @@ try {
     assert.deepEqual(Object.keys(event).filter((name) => !FIELDS.has(name)), [])
     assert.deepEqual(Object.keys(event.tags).filter((name) => !TAGS.has(name) && !name.startsWith("flag_")), [])
     assert.equal(event.sdk.settings.infer_ip, "never")
+    assert.deepEqual(event.user, { geo: { region: "not recorded" } })
   }
   const names = [hostname(), userInfo().username].filter((name) => name !== PRODUCT)
   const told = [...PRIVATE, ...names].filter((secret) => receiver.asked.some(({ raw }) => raw.toString("utf8").includes(secret)))
