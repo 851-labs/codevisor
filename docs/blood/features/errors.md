@@ -6,7 +6,7 @@ Owned by client-errors. The switch is **Settings → General → Send crash and 
 
 - [x] (S) Explain in General that the two privacy choices apply to every computer on my account.
 - [x] (L) Keep my choice on all my machines. An older copy of my settings must never switch reporting back on.
-- [ ] (L) When I allow reports, tell Codevisor about unexpected errors while I work, without sending my chats, names, paths, addresses or credentials. (everything is built and tried. Waits for the owner of the releases to send the first real report)
+- [ ] (L) When I allow reports, tell Codevisor about unexpected errors while I work, without sending my chats, names, paths, addresses or credentials. (everything is built and tried. Waits for the owner of the releases to look at the first real reports in Sentry)
 - [x] (M) On Mac, include my update channel, system version and graphics hardware.
 - [x] (L) If the app crashes on my Mac, send a readable trace the next time I start it, including crashes in native code.
 - [x] (M) On Linux ARM64, show where the installed app crashed or stopped responding.
@@ -17,28 +17,19 @@ Owned by client-errors. The switch is **Settings → General → Send crash and 
 - [ ] (S) Try the crash reports of the Windows app on Arm64 and with a real graphics card.
 - [x] (M) Send a crash also if I install an update before I open the app again. It names its own version and the places in that build. Their functions are in its package.
 - [x] (S) Report an update that didn’t start and gave its place back.
-- [ ] (S) After a crash, hang or failed start in the installed app, let support see readable functions and both versions in Sentry. (waits for the first real report)
+- [ ] (S) After a crash, hang or failed start in the installed app, let support see readable functions and both versions in Sentry. (waits for a look at the first real reports)
 
 ## The first real report
 
-Nobody has sent one yet, and only the owner of the releases does.
+One crash of the client and one error of the server were sent on 2 January 2027, with the environment `trial` and the release `0.0.0-trial`, so that nobody takes them for real ones. Sentry accepted both. The owner of the releases still looks at what Sentry stored, above all whether an IP address is there.
 
-1. Take the envelope that `try-reports.mjs PROGRAM --keep first-report.envelope` wrote, and read it: it is one page of text.
-2. Put `production` in the place of `development` in it. Nothing else changes.
-3. Send it with the address and the key that `delivery.blood` has:
-
-   ```sh
-   curl -sS -H 'Content-Type: application/x-sentry-envelope' \
-     -H "X-Sentry-Auth: Sentry sentry_version=7, sentry_key=$KEY, sentry_client=codevisor-client/1" \
-     --data-binary @first-report.envelope "$ADDRESS"
-   ```
-
-4. Look at it in Sentry: the four functions, the system, both versions, and no address of the sender. Make it from a real Alpha package, so that no made-up version gets into Sentry.
-5. Then set `IS_PRODUCTION_OPEN`, and change the last line of the test beside it.
+`IS_PRODUCTION_OPEN` stays closed until then, and until it is decided whether people are asked about reports. Whoever opens it changes the last line of the test beside it. Send another real report only with the owner's word, and with the same environment and release.
 
 ## What the server sends
 
 An error of an agent can quote anything: the chat, a name, a host, a key. A list of patterns can't know all of that. So free text never leaves. `apps/server-blood/telemetry/known_words.blood` has the words that may: names of system errors, types of errors of the providers, a few phrases, a status and an exit code. Of a text without any of them `other` is sent. Routes only have words of our API, tags only what we wrote, and frames only our own functions and files.
+
+The TypeScript server keeps the same rule, in `known-words.ts`. Both servers and the client tell Sentry not to keep the IP address (`infer_ip: never`).
 
 `node packages/blood/scripts/try-server-reports.mjs` lets a made-up agent fail with everything private in one sentence, and looks for it in what arrives. `--app FOLDER` takes a packaged server. `Build the Blood app` does that every day.
 

@@ -1,16 +1,23 @@
 import type { IncomingMessage } from "node:http"
 
+import { endpoints } from "@codevisor/api"
+
 export const routeTag = (request: Pick<IncomingMessage, "method" | "url"> | undefined): string => {
   const pathname = URL.parse(request?.url ?? "/", "http://localhost")?.pathname ?? "/"
-  const segments = pathname.split("/").filter(Boolean).slice(0, maxSegments).map(routeSegment)
-  return `${request?.method ?? "?"} /${segments.join("/")}`
+  return knownRoute(`${request?.method ?? "?"} ${pathname}`)
+}
+
+export const knownRoute = (route: string): string => {
+  const [method = "", path = ""] = route.split(" ")
+  const segments = path.split("/").filter(Boolean).slice(0, maxSegments)
+  const known = segments.map((segment) => (routeWords.has(segment) ? segment : ":id"))
+  return `${methods.has(method) ? method : "?"} /${known.join("/")}`
 }
 
 const maxSegments = 5
-
-const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i
-
-const routeSegment = (segment: string): string => {
-  if (uuid.test(segment)) return ":id"
-  return /^[a-z][a-z\d-]*$/.test(segment) ? segment : ":id"
-}
+const methods = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"])
+const routeWords = new Set(
+  endpoints
+    .flatMap((endpoint) => endpoint.slice(endpoint.indexOf("/")).split("/"))
+    .filter((segment) => segment !== "" && !segment.startsWith(":"))
+)

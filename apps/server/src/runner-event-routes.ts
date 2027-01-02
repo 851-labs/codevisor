@@ -4,7 +4,7 @@ import { DatabaseError } from "@codevisor/db"
 import { WINDOW_EVENTS, type LateNotice, type SkippedEvent } from "@codevisor/runner"
 import { Effect } from "effect"
 
-import { reportServerError } from "./infra/diagnostics/server-diagnostics.js"
+import { reportServerError, type ReportSentence } from "./infra/diagnostics/server-diagnostics.js"
 import { captureLeftoverTexts } from "./routes/assistant-artifacts.js"
 import { saveSessionEvent } from "./routes/session-events.js"
 import { findSession } from "./routes/session-workspace.js"
@@ -55,9 +55,10 @@ const countSavedEvents = (onWork: (work: StartupWork) => void): (() => void) => 
 const noteSkippedEvent = ({ route, waitedBefore }: SkippedEvent): void => {
   console.error(`[runner] Skipped an event of chat ${route}, which no longer exists`)
   const held = heldUp(waitedBefore)
-  reportServerError(new Error("Skipped an event of a chat that no longer exists"), {
+  reportServerError(new Error("Skipped an event"), {
     component: "runner-events",
-    groupBy: held,
+    sentence: "Skipped an event of a chat that no longer exists",
+    groupBy: "held_up",
     tags: { held_up: held }
   })
 }
@@ -79,15 +80,15 @@ const noteLateEvents = (notice: LateNotice): void => {
   reportLateEvents("Dropped events of a chat, because too many wait to be saved", {})
 }
 
-const reportLateEvents = (message: string, tags: Readonly<Record<string, string>>): void =>
-  reportServerError(new Error(message), { component: "runner-events", tags })
+const reportLateEvents = (sentence: ReportSentence, tags: Readonly<Record<string, string>>): void =>
+  reportServerError(new Error(sentence), { component: "runner-events", sentence, tags })
 
 const causeTags = (cause: unknown): Readonly<Record<string, string>> => {
   if (!(cause instanceof DatabaseError)) {
-    return { cause: cause instanceof Error ? cause.name : typeof cause }
+    return { error_name: cause instanceof Error ? cause.name : "Error" }
   }
   const { operation, sqliteCode } = cause
-  return { cause: operation, ...(sqliteCode === undefined ? {} : { sqlite_code: sqliteCode }) }
+  return { operation, ...(sqliteCode === undefined ? {} : { sqlite_code: sqliteCode }) }
 }
 
 const heldUp = (waitedBefore: number): string => {

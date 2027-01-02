@@ -3,7 +3,6 @@ import {
   telemetryContext,
   type TelemetrySettings
 } from "../telemetry/telemetry-settings.js"
-import { scrubDiagnosticText } from "./scrub.js"
 import {
   buildSentryEvent,
   type DiagnosticEnvironment,
@@ -11,7 +10,7 @@ import {
 } from "./sentry-event.js"
 import type { SendSentryEvent } from "./sentry-transport.js"
 
-export type { DiagnosticReport } from "./sentry-event.js"
+export type { DiagnosticReport, ReportSentence } from "./sentry-event.js"
 
 export interface ServerDiagnosticsOptions {
   readonly settings: TelemetrySettings
@@ -51,7 +50,6 @@ let installed: ServerDiagnostics | undefined
 
 const rateWindowMs = 10 * 60_000
 const maxReportsPerWindow = 20
-const reportKeyLength = 160
 
 interface RateLimiter {
   readonly admits: (key: string) => boolean
@@ -75,8 +73,7 @@ const makeRateLimiter = (now: () => number): RateLimiter => {
 
 const reportKey = (cause: unknown, report: DiagnosticReport): string => {
   const summary = cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause)
-  const group = report.groupBy === undefined ? "" : scrubDiagnosticText(report.groupBy)
-  return `${report.component} ${group} ${scrubDiagnosticText(summary).slice(0, reportKeyLength)}`
+  return JSON.stringify([report.component, report.groupBy, report.tags, summary])
 }
 
 const contextTags = async (settings: TelemetrySettings): Promise<Record<string, string>> => {
