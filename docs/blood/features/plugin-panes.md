@@ -47,7 +47,7 @@ The page looks as the app does. Chromium tells every page whether the app is dar
 
 An answer of 400 or more is a failure and not a page, because nobody sees an address there. A page that was closed or failed starts anew with a new address.
 
-New Tab asks for what the plugins offer when it shows, and again after one of them changed (`mcp.updated`). A tab keeps the plugin and its page as the Swift app does, `plugin:{id}` and the type of the pane, so both apps open the same tabs.
+New Tab asks for what the plugins offer when it shows, and again after one of them changed (`mcp.updated`). An icon is good for a day, as its server says, and is asked for again when a plugin of its machine changes. The one from before stays until the new one is there, also while the machine is away. A tab keeps the plugin and its page as the Swift app does, `plugin:{id}` and the type of the pane, so both apps open the same tabs.
 
 ## How an app shows in a chat
 
@@ -67,7 +67,7 @@ What pages of plugins stored in the Swift app stays in its WebKit folder. Chromi
 
 - [x] (L) Choose a plugin in New Tab and open its page on the right machine, including after restarting the app.
 - [x] (S) See the plugin's own icon in New Tab, on its tab and in the sidebar, for a light and a dark app.
-- [ ] (S) See the new icon of a plugin after an update changed it. The copy on this computer stays for now, also in the settings.
+- [x] (S) See the new icon of a plugin after an update changed it, also in the settings.
 - [x] (S) See a plugin's page light or dark as the app is, also when that changes while it is open.
 - [x] (S) Open the page of a plugin beside a bot, also after a restart.
 - [x] (S) Open the tab of an app that the Swift app opened from a chat, beside a chat or a bot. It comes from the machine of the tab, or from the one that the tab names.

@@ -163,3 +163,27 @@ test "a short read is accepted only at the end of the original" {
         assert document(path, .Pdf, .Page(4), .Some(folder.path())).document is .Unavailable(_)
     }
 }
+
+@tag("live") test "an icon that changed takes another path, and the one from before is good for a day" {
+    provide { std.sys.Host } {
+        let folder = std.test.TempDir.with_prefix("icons")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let path = "${folder.path()}/board.png"
+        let (one, two, three): (Vec<u8>, Vec<u8>, Vec<u8>) = ([1], [2], [3])
+        assert IconCopy.last(path) is .None
+        assert keep_icon(path, .None, one.view_of(), false) is .Some(first) && first == path
+        let old = std.sys.Clock.wall()
+        old.ns -= ICON_AGE_NS + 1
+        std.sys.Fs.set_times(path, .At(old), .At(old))?
+        assert IconCopy.last(path) is .Some(copy) && !copy.is_good(std.sys.Clock.wall().ns)
+        assert keep_icon(path, IconCopy.last(path), one.view_of(), true) is .Some(_)
+        assert IconCopy.last(path) is .Some(copy) && !copy.is_good(std.sys.Clock.wall().ns)
+        assert keep_icon(path, IconCopy.last(path), one.view_of(), false) is .Some(same) && same == path
+        assert IconCopy.last(path) is .Some(copy) && copy.is_good(std.sys.Clock.wall().ns)
+        std.sys.Fs.set_times(path, .At(old), .At(old))?
+        let second = other_place(path)
+        assert keep_icon(path, IconCopy.last(path), two.view_of(), false) is .Some(place) && place == second
+        assert IconCopy.last(path) is .Some(copy) && copy.path == second
+        assert keep_icon(path, IconCopy.last(path), three.view_of(), false) is .Some(third) && third == path
+    }
+}
