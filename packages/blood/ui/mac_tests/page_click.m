@@ -9,6 +9,8 @@ static int g_presses;
 @interface Page : NSView
 @end
 @implementation Page
+// The window is behind all others here.
+- (BOOL)acceptsFirstMouse:(NSEvent *)e { (void)e; return YES; }
 - (void)mouseDown:(NSEvent *)e { (void)e; g_presses++; }
 - (void)rightMouseDown:(NSEvent *)e { (void)e; g_presses++; }
 @end
