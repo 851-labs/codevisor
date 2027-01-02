@@ -136,6 +136,7 @@ fn App.update_simulator(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Ms
                     .Geometry(id, move g)
                 }
                 .Failed(why) => .Lost(id, move why)
+                .NotReady => .NotReady(id, now)
                 .Picture(frame) => match show_frame(mut sh, frame, v.slot) {
                     .Some(surface) => {
                         let _ = a.devices.streams.update(id, .Streaming)
@@ -147,8 +148,9 @@ fn App.update_simulator(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Ms
             }
             changed = true
             for m in mut mounts { if m.state.stream() == .Some(id) { m.state.present(msg.clone()) } }
-            if msg is .Lost(_, why) {
-                let _ = a.devices.streams.update(id, .Failed(why.clone()))
+            if msg is .Lost(_, _) | .NotReady(_, _) {
+                let why = if msg is .Lost(_, told) { told.clone() } else { "The simulator isn’t ready." }
+                let _ = a.devices.streams.update(id, .Failed(why))
                 lost.push(id)
                 break
             }

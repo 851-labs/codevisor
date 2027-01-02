@@ -12,13 +12,21 @@ pub enum ScreenEvent {
     Picture(client.simulators.StreamId, kit.video.Surface)
     Geometry(client.simulators.StreamId, client.simulators.DeviceState)
     Lost(client.simulators.StreamId, str)
+    /// There was no screen to show at this time, in milliseconds.
+    NotReady(client.simulators.StreamId, u64)
     Input(client.simulators.StreamId, ui.InputEvent)
     Press(client.simulators.StreamId, client.simulators.Button)
     Rotate(client.simulators.StreamId, bool)
     Posture(client.simulators.StreamId, str)
 }
 pub struct Delivery { pub stream: client.simulators.StreamId, pub input: client.simulators.Input }
-enum Screen { Detached, Waiting(Access), Showing(Access, kit.video.Surface), Failed(str) }
+enum Screen {
+    Detached, Waiting(Access), Showing(Access, kit.video.Surface), Failed(str)
+    /// Until this time, and then it is asked for again.
+    Resting(u64)
+}
+/// Between two tries while a device starts.
+const REST_MS: u64 = 1000
 struct Access {
     id: client.simulators.StreamId
     target: client.simulators.Target
@@ -71,6 +79,7 @@ fn State.screen_event(mut s: State, move event: ScreenEvent) -> Vec<Delivery> {
         .Waiting(access) => (move access, Option<kit.video.Surface>.None)
         .Detached => return []
         .Failed(reason) => { s.screen = .Failed(move reason); return [] }
+        .Resting(until) => { s.screen = .Resting(until); return [] }
     }
     let messages: Vec<client.simulators.Input> = []
     let family = device.device_type.product_family
@@ -89,6 +98,12 @@ fn State.screen_event(mut s: State, move event: ScreenEvent) -> Vec<Delivery> {
             messages = [.Hardware(name.clone(), true), .Hardware(name.clone(), false)]
         }
         .Surface(id, surface) if id == a.id => a.surface = surface
+        .NotReady(id, now) if a.id == id => {
+            s.screen = .Resting(now + REST_MS)
+            // The list says whether the device goes on starting or was shut down.
+            s.refresh = .Paused
+            return deliveries(a.id, a.contacts.release())
+        }
         .Lost(id, reason) if a.id == id => {
             s.screen = .Failed(reason.clone())
             return deliveries(a.id, a.contacts.release())
@@ -119,7 +134,7 @@ fn State.screen_event(mut s: State, move event: ScreenEvent) -> Vec<Delivery> {
         }
         .Hold(_, _, _) | .Hardware(_, _) | .Room(_, _) | .Release(_, _)
         | .Surface(_, _) | .Attach(_, _) | .Picture(_, _) | .Geometry(_, _) | .Input(_, _)
-        | .Lost(_, _) | .Press(_, _) | .Rotate(_, _) | .Posture(_, _) => {}
+        | .Lost(_, _) | .NotReady(_, _) | .Press(_, _) | .Rotate(_, _) | .Posture(_, _) => {}
     }
     let id = a.id
     s.screen = if frame is .Some(image) { .Showing(move a, image) } else { .Waiting(move a) }

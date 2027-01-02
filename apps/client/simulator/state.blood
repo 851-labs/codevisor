@@ -91,7 +91,7 @@ pub fn State.take_inputs(mut s: State) -> Vec<Delivery> { std.mem.take(mut s.out
 fn State.advance(mut s: State, replies: [client.simulators.Event]) -> bool needs { client.simulators.Simulators } {
     let changed = !s.pending.is_empty()
     for action in move std.mem.take(mut s.pending) {
-        if s.screen is .Failed(_) { s.screen = .Detached }
+        if s.screen is .Failed(_) | .Resting(_) { s.screen = .Detached }
         s.popover = .Closed
         s.settings = .Closed
         s.manager.on(move action)
@@ -192,8 +192,8 @@ priv fn State.finish_settings(mut s: State) {
 }
 
 pub fn State.visible_target(s: State) -> Option<client.simulators.Target> {
-    if !(s.screen is .Failed(_)) {
-        return s.manager.target()
+    match s.screen {
+        .Detached | .Waiting(_) | .Showing(_, _) => s.manager.target()
+        .Failed(_) | .Resting(_) => .None
     }
-    .None
 }

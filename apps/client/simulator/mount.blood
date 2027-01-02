@@ -33,6 +33,7 @@ pub fn poll(mut mounts: Vec<Mount>, now: u64) -> bool
     needs { client.simulators.Simulators, client.simulators.Screenshots } {
     let changed = false
     for m in mut mounts {
+        if m.state.screen is .Resting(until) && now >= until { m.state.screen = .Detached; changed = true }
         m.state.check_list(m.visible, now)
         if m.state.advance([]) { changed = true }
         if m.state.save_screenshot() { changed = true }
@@ -96,15 +97,18 @@ fn State.refreshed(mut s: State, event: client.simulators.Event) -> bool {
 pub fn next_check(mut mounts: Vec<Mount>, now: u64) -> u64 {
     let wait = 0u64
     for m in mut mounts {
+        if m.visible && m.state.screen is .Resting(until) { wait = sooner(wait, until, now) }
         if !m.visible || !(m.state.manager.catalog is .Ready(_)) || !(m.state.manager.operation is .Idle) { continue }
         if m.state.refresh is .Paused {
             let busy = m.state.manager.device() is .Some(d) && client.simulators.power(d) is .Transition(_)
             m.state.refresh = .Due(now + if busy { 1000 } else { 6000 })
         }
-        if m.state.refresh is .Due(at) {
-            let delay = if at > now { at - now } else { 1u64 }
-            if wait == 0 || delay < wait { wait = delay }
-        }
+        if m.state.refresh is .Due(at) { wait = sooner(wait, at, now) }
     }
     wait
+}
+/// The shorter wait, where 0 is none.
+priv fn sooner(wait: u64, at: u64, now: u64) -> u64 {
+    let delay = if at > now { at - now } else { 1u64 }
+    if wait == 0 || delay < wait { delay } else { wait }
 }

@@ -133,6 +133,7 @@ fn State.refresh_frame(mut s: State) needs { client.simulators.Simulators } {
             .Showing(move a, image)
         }
         .Detached => .Detached
+        .Resting(until) => .Resting(until)
         .Failed(reason) => .Failed(move reason)
     }
 }
@@ -144,6 +145,7 @@ fn State.frame_event(mut s: State, e: client.simulators.Event) -> bool {
         .Waiting(a) => { handled = a.frame.receive(e); .Waiting(move a) }
         .Showing(a, image) => { handled = a.frame.receive(e); .Showing(move a, image) }
         .Detached => .Detached
+        .Resting(until) => .Resting(until)
         .Failed(reason) => .Failed(move reason)
     }
     handled
@@ -159,6 +161,7 @@ pub fn State.next_wish(mut s: State, density: f64) -> Option<client.simulators.F
         .Waiting(a) => { wish = a.next_wish(family, density); .Waiting(move a) }
         .Showing(a, image) => { wish = a.next_wish(family, density); .Showing(move a, image) }
         .Detached => .Detached
+        .Resting(until) => .Resting(until)
         .Failed(reason) => .Failed(move reason)
     }
     wish
@@ -171,6 +174,7 @@ pub fn State.show_art(mut s: State, move art: Art, density: f64) {
         .Waiting(a) => { a.show_art(move art, family, density); .Waiting(move a) }
         .Showing(a, image) => { a.show_art(move art, family, density); .Showing(move a, image) }
         .Detached => .Detached
+        .Resting(until) => .Resting(until)
         .Failed(reason) => .Failed(move reason)
     }
 }

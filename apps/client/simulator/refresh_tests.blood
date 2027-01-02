@@ -48,6 +48,27 @@ test "a transition checks after one second and a list failure keeps the last goo
     }
 }
 
+test "a device that has no screen yet is asked for again after a second, and isn't a failure" {
+    let machine = client.workspaces.MachineId { text: "studio" }
+    let panes: Vec<Mount> = [Mount { location: .Window, visible: true, state: State.workspace(machine, .Some("one")) }]
+    provide { client.samples.simulators.Host, client.samples.simulators.Screenshots } {
+        assert poll(mut panes, 0)
+        let target = panes[0].state.visible_target() ?? return assert false
+        let stream = client.simulators.StreamId { number: 1 }
+        panes[0].state.present(.Attach(target.clone(), stream))
+        panes[0].state.present(.NotReady(stream, 5000))
+        assert panes[0].state.visible_target() is .None && panes[0].state.stream() is .None
+        let _ = poll(mut panes, 5001)
+        assert next_check(mut panes, 5001) == 999
+        assert panes[0].state.visible_target() is .None
+        assert poll(mut panes, 6000)
+        assert panes[0].state.visible_target() == .Some(target)
+        // An answer that comes late belongs to nobody.
+        panes[0].state.present(.NotReady(stream, 6000))
+        assert panes[0].state.visible_target().is_some()
+    }
+}
+
 test "an offline host drops actions and stale replies and rechecks the selected device on return" {
     let machine = client.workspaces.MachineId { text: "studio" }
     let panes: Vec<Mount> = [Mount { location: .Window, visible: true, state: State.workspace(machine, .Some("one")) }]
