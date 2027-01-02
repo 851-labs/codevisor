@@ -631,3 +631,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## PDFium
+
+The app for Linux brings PDFium, https://pdfium.googlesource.com/pdfium, as it is built by https://github.com/bblanchon/pdfium-binaries. It is used under the Apache License 2.0 and the BSD 3-Clause License. The licenses of everything in it are in `/usr/share/licenses/codevisor/pdfium`.

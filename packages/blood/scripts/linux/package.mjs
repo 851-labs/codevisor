@@ -54,7 +54,7 @@ cpSync(join(dirname(process.env.BLOOD_CC), "fonts"), join(output, "fonts"), { re
 
 function stage() {
   const own = join(root, "apps/client/linux")
-  for (const [name, program] of Object.entries({ client: "codevisor-app", "libscreen_channel.so": "libscreen_channel.so" })) {
+  for (const [name, program] of Object.entries({ client: "codevisor-app", "libscreen_channel.so": "libscreen_channel.so", "libpdfium.so": "libpdfium.so" })) {
     put(join(root, "build", name), `${HOME}/app/bin/${program}`, 0o755)
     execFileSync("strip", ["--strip-debug", join(app, "bin", program)])
   }
@@ -72,6 +72,7 @@ function stage() {
     put(join(root, `apps/cloud/assets/icons/codevisor-${size}.png`), icon)
   }
   put(join(own, `${APP_ID}-symbolic.svg`), `usr/share/icons/hicolor/symbolic/apps/${APP_ID}-symbolic.svg`)
+  cpSync(join(root, "build/pdfium-licenses"), join(staged, "usr/share/licenses/codevisor/pdfium"), { recursive: true })
   put(join(root, "LICENSE"), "usr/share/licenses/codevisor/LICENSE")
   put(join(root, "packages/blood/THIRD_PARTY_NOTICES.md"), "usr/share/licenses/codevisor/THIRD_PARTY_NOTICES.md")
 }
