@@ -27,7 +27,7 @@ Orchard is the made-up provider of the sample app. These items stay open until t
 - [x] (M) Start a chat from an image of my own.
 - [x] (M) Pick a saved profile for a bot and keep my edits if its machine cannot start.
 - [ ] (M) Check each machine’s version, see partial or missing reports, review update details, apply an update and check again after a failure. Checking was tried with a real sandbox. Updating one with the Cloud’s runner waits for a release that is newer than it.
-- [ ] (S) Restore a chat on a second device that was signed in when it was archived. Built, and waits for a trial with two apps.
+- [x] (S) Restore a chat on a second device that was signed in when it was archived.
 - [x] (L) Restore a chat on a new sandbox, with its messages, and go on with it.
 - [x] (S) Hear that this device has no key for a chat, and where to restore it instead.
 - [x] (M) See how many profiles and workspaces go with a provider before I delete it, and what is lost.
