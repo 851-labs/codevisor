@@ -1,0 +1,157 @@
+/// Which control a menu opens at, when something else has the keyboard, after a scroll, and when it opens later.
+namespace ui.menu_place_tests
+
+@derive(Eq, Show)
+priv enum Msg { Open, Later, Context, ContextLater, Type(str), Chose }
+
+priv struct State { text: str = "", has_button: bool = true }
+
+priv fn field() -> ui.Id { ui.key("root").child("draft") }
+priv fn button(key: str) -> ui.Id { ui.key("root").child("page").child(key) }
+
+/// A field that has the keyboard, and a page of 600 points whose controls start 100 points down.
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { h: .Fill }) { mut v =>
+        v.field("draft", "Draft", s.text, ui.FieldSpec {}, |move t: str| -> Msg { .Type(move t) })
+        v.scroll("page", ui.Box { h: .Fixed(200.0) }) { mut v =>
+            v.row("space", ui.Box { w: .Fixed(200.0), h: .Fixed(100.0) }) { mut _v => () }
+            if s.has_button {
+                // As the controls of the kit, it leaves the keyboard where it is.
+                v.button_box("menu", "Menu", .Fixed(80.0), .Fixed(24.0), ui.StyleId.none(), .Open)
+                v.keep_focus()
+            }
+            v.button_box("later", "Later", .Fixed(80.0), .Fixed(24.0), ui.StyleId.none(), .Later)
+            v.keep_focus()
+            v.row("file", ui.Box { w: .Fixed(200.0), h: .Fixed(24.0) }) { mut _v => () }
+            v.on_menu(.ContextLater)
+            v.row("link", ui.Box { w: .Fixed(200.0), h: .Fixed(24.0) }) { mut _v => () }
+            v.on_right_click(.Context)
+            v.row("rest", ui.Box { w: .Fixed(200.0), h: .Fixed(404.0) }) { mut _v => () }
+        }
+    }
+}
+priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let m = ui.Menu.new<Msg>()
+    m.item("One", .Chose)
+    match move msg {
+        .Open => cmds.pull_down(move m)
+        .Later => cmds.after(std.time.millis(50), .Open)
+        .Context => cmds.context_menu(move m)
+        .ContextLater => cmds.after(std.time.millis(50), .Context)
+        .Type(text) => s.text = move text
+        .Chose => {}
+    }
+    move cmds
+}
+
+priv struct Desk { w: ui.Scene<Msg>, s: State = State {}, sh: ui.FakeShell = ui.FakeShell {} }
+priv fn Desk.open() -> Desk {
+    let d = Desk { w: ui.Scene.open<Msg>(64, 400.0, 300.0) }
+    d.step()
+    d.input(.Focus { id: field() })
+    d
+}
+priv fn Desk.step(mut d: Desk) { let _ = d.w.step_with(d.s, mut d.sh, ui.OutlineText {}, draw) }
+priv fn Desk.input(mut d: Desk, e: ui.Input) {
+    d.w.input_with(mut d.s, e, draw, on)
+    d.step()
+}
+priv fn Desk.wait(mut d: Desk) { for _ in 0..10 { d.input(.Tick { now_ns: d.w.now_ns + 8_333_333 }) } }
+priv fn Desk.rect(d: Desk, key: str) -> ui.Rect { d.w.rect_of(button(key)) ?? ui.Rect.zero() }
+priv fn Desk.click(mut d: Desk, key: str) {
+    let r = d.rect(key)
+    d.input(.Down { x: r.x + 9.0, y: r.y + 9.0 })
+    d.input(.Up { x: r.x + 9.0, y: r.y + 9.0 })
+}
+priv fn Desk.right_click(mut d: Desk, x: f32, y: f32) {
+    for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] {
+        let ev = ui.engine.HostEvent {
+            kind, mods: 1u32 << ui.engine.BUTTON_SHIFT, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: 0u64
+        }
+        let _ = ui.engine.dispatch_host_event_with(ev, mut d.w, mut d.s, draw, on)
+        d.step()
+    }
+}
+/// Where the host is told to open the menu that waits.
+priv fn Desk.place(d: Desk) -> Option<ui.MenuPlace> {
+    if d.w.menus.errands.len() != 1 { return .None }
+    match d.w.menus.errands[0] {
+        .Popup { style, owner, pointer, .. } => .Some(d.w.popup_place(style, owner, pointer))
+        _ => .None
+    }
+}
+/// Under a button of 24 points at `r`.
+priv fn under(r: ui.Rect) -> Option<ui.MenuPlace> {
+    .Some(ui.MenuPlace { x: r.x - 5.0, y: r.bottom() + 3.0, w: 0.0, h: 27.0 })
+}
+
+test "a click on any button opens its menu under it, and not at what has the keyboard" {
+    let d = Desk.open()
+    assert d.w.focused() == field()
+    d.click("menu")
+    assert d.w.focused() == field()
+    assert d.w.menus.owner == button("menu") && d.place() == under(d.rect("menu"))
+}
+
+test "Space and Return open the menu of the button with the keyboard" {
+    for key in [ui.KeyIn.Space, ui.KeyIn.Enter] {
+        let d = Desk.open()
+        d.input(.Focus { id: button("menu") })
+        d.input(.Key { key, mods: ui.Mods {} })
+        assert d.place() == under(d.rect("menu"))
+    }
+}
+
+test "after a scroll a menu opens where its button is now" {
+    let d = Desk.open()
+    let before = d.rect("menu")
+    d.input(.Wheel { x: 20.0, y: 150.0, dy: 60.0 })
+    d.wait()
+    let r = d.rect("menu")
+    assert r.y < before.y - 30.0
+    d.click("menu")
+    assert d.place() == under(r)
+}
+
+test "a menu that waits for what goes into it opens where it was asked for" {
+    let d = Desk.open()
+    d.click("later")
+    assert d.place() is .None
+    d.input(.Move { x: 300.0, y: 20.0 })
+    d.wait()
+    assert d.place() == under(d.rect("later"))
+
+    let d = Desk.open()
+    let y = d.rect("file").y + 5.0
+    d.right_click(40.0, y)
+    assert d.place() is .None
+    d.input(.Move { x: 300.0, y: 20.0 })
+    d.wait()
+    assert d.place() == .Some(ui.MenuPlace { x: 40.0, y, w: 0.0, h: 0.0 })
+}
+
+test "a right click that a row hears by itself opens its menu at the pointer" {
+    let d = Desk.open()
+    let y = d.rect("link").y + 5.0
+    d.right_click(40.0, y)
+    assert d.w.menus.owner == button("link")
+    assert d.place() == .Some(ui.MenuPlace { x: 40.0, y, w: 0.0, h: 0.0 })
+}
+
+test "a press elsewhere ends what was pressed before" {
+    let d = Desk.open()
+    d.click("later")
+    d.input(.Key { key: .Right, mods: ui.Mods {} })
+    d.wait()
+    assert d.w.menus.owner == field()
+}
+
+test "the menu of a button that is gone opens at the pointer" {
+    let d = Desk.open()
+    let r = d.rect("menu")
+    d.click("menu")
+    d.s.has_button = false
+    d.w.invalidate()
+    d.step()
+    assert d.place() == .Some(ui.MenuPlace { x: r.x + 4.0, y: r.y + 12.0, w: 0.0, h: 3.0 })
+}

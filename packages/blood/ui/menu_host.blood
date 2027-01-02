@@ -28,10 +28,10 @@ pub enum MenuStyle {
 
 @derive(Copy, Eq, Show)
 pub enum AlertRole {
-    /// The first button added is the default one, whatever its role.
     Normal
     /// Escape presses it.
     Cancel
+    /// Its words are red, and it is never the default one.
     Destructive
 }
 
@@ -52,7 +52,7 @@ pub struct Alert<Msg> {
 
 pub fn Alert.new<Msg>(title: str, text: str) -> ui.Alert<Msg> { ui.Alert<Msg> { title: title.clone(), text: text.clone() } }
 
-/// Adds a button that sends `msg`. The first is the default one.
+/// Adds a button that sends `msg`. The first one that isn't destructive is the default, which Return presses.
 pub fn Alert.button<Msg>(mut a: ui.Alert<Msg>, label: str, role: ui.AlertRole, move msg: Msg) {
     a.push(label, role, Option<Msg>.Some(move msg))
 }
@@ -259,7 +259,8 @@ priv fn View.take_menu_input<Msg>(mut v: ui.View<Msg>, style: ui.MenuStyle, move
 pub fn View.menu_open<Msg>(v: ui.View<Msg>, id: ui.Id) -> bool { !id.is_none() && v.menu_owner == id }
 
 /// Where a menu opens, in window points: its top-left corner, and for a pop-up button the least width
-/// it may have. `EV_MENU` brings the choice back.
+/// it may have. A pull-down menu without room under its button ends `h` over that corner. `EV_MENU` brings the choice
+/// back.
 @derive(Copy, Eq, Show)
 struct MenuPlace { x: f32, y: f32, w: f32, h: f32 }
 
@@ -270,13 +271,23 @@ fn menu_place(style: ui.MenuStyle, r: ui.Rect, pointer: Option<(f32, f32)>) -> M
             .Some((x, y)) => MenuPlace { x, y, w: 0.0, h: 0.0 }
             .None => MenuPlace { x: r.x, y: r.bottom(), w: 0.0, h: 0.0 }
         }
-        .PullDown => MenuPlace { x: r.x, y: r.bottom() + PULL_DOWN_GAP, w: 0.0, h: 0.0 }
+        .PullDown => MenuPlace {
+            x: r.x - PULL_DOWN_OUTDENT, y: r.bottom() + PULL_DOWN_GAP, w: 0.0, h: r.h + PULL_DOWN_GAP
+        }
         .PopUp => MenuPlace { x: r.x, y: r.y, w: r.w, h: r.h }
         .Over { lead, .. } => MenuPlace { x: r.x + lead, y: r.y, w: 0.0, h: r.h }
     }
 }
-/// The Swift app opens its menus this far under a button.
-const PULL_DOWN_GAP: f32 = 4.0
+/// How far under a button AppKit opens the menu of an `NSPopUpButton` that pulls down, and how far to the left of it: the
+/// highlight of the rows then begins where the button does. Measured on macOS 27.
+const PULL_DOWN_GAP: f32 = 3.0
+const PULL_DOWN_OUTDENT: f32 = 5.0
+
+/// Where the menu of `owner` opens now. A control that is gone had the pointer over it.
+fn Scene.popup_place<Msg>(w: ui.Scene<Msg>, style: ui.MenuStyle, owner: ui.Id, pointer: Option<(f32, f32)>) -> ui.MenuPlace {
+    let r = w.rect_of(owner) ?? ui.Rect.new(w.eph.pointer_x, w.eph.pointer_y, 0.0, 0.0)
+    ui.menu_place(style, r, pointer)
+}
 
 namespace ui.engine
 
@@ -422,7 +433,8 @@ enum Errand {
 struct MenuDesk<Msg> {
     /// The node whose menu is open.
     owner: ui.Id = ui.Id.none()
-    /// The node that a menu press or key reached in the current input turn.
+    /// The control whose press or key sent the last message, until its menu opens or something else is pressed. None for
+    /// a key that no control asked for a menu with: then it's the one with the focus.
     trigger: Option<ui.Id> = .None
     /// Where the pointer was when it opened the menu. None for a key.
     pressed_at: Option<(f32, f32)> = .None
@@ -567,6 +579,8 @@ fn take_asks<Msg>(mut w: ui.Scene<Msg>, mut sink: ui.Cmds<Msg>) {
                 w.menus.popup_token = token
                 w.menus.popup = .Some(move offer)
                 w.menus.errands.push(.Popup { token, owner, style, pointer: w.menus.pressed_at, wire: move wire })
+                w.menus.trigger = .None
+                w.menus.pressed_at = .None
                 // The menu swallows the release, so the press ends here.
                 w.eph.input_grip = .None
                 let _ = w.eph.press_to(ui.Id.none())
@@ -616,7 +630,6 @@ fn take_asks<Msg>(mut w: ui.Scene<Msg>, mut sink: ui.Cmds<Msg>) {
             .DragOut { at, radius } => w.menus.errands.push(.DragOut { at, radius, wire: move wire })
         }
     }
-    w.menus.trigger = .None
 }
 
 fn close_popup<Msg>(mut w: ui.Scene<Msg>) {
@@ -739,7 +752,7 @@ fn run_errands<Msg>(host: u64, mut w: ui.Scene<Msg>) needs { ui.WindowHost } {
                 if w.menus.popup is .Some(_) { w.answer_native(host, id, []) }
             }
             .Popup { token, owner, style, pointer, wire } => {
-                let at = ui.menu_place(style, w.rect_of(owner) ?? ui.Rect.zero(), pointer)
+                let at = w.popup_place(style, owner, pointer)
                 let kind: u64 = match style { .Context => 0, .PullDown => 1, .PopUp => 2, .Over { id, .. } => 3 | id.to_u64() << 8 }
                 if ui.WindowHost.popup_menu(host, token.to_u64(), kind, at.x, at.y, at.w, at.h, wire.view_of()) == 0 { close_popup(mut w) }
             }

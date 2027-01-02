@@ -107,6 +107,21 @@ test "the renderer is told about dark, Reduce Transparency and Increase Contrast
     assert tone == (ui.engine.LIQUID_DARK | ui.engine.LIQUID_SOLID | ui.engine.LIQUID_CONTRAST).to_f32()
 }
 
+priv fn rim(q: ui.engine.QuadInst) -> f32 { std.simd.f16x4.to_array(q.shadow)[3].to_f32() }
+
+test "glass is flat in a window that isn't active, and a held thumb stays a lens" {
+    assert rim(glass_of(App { look: ui.Look.standard(true) })[0]) > 0.0
+    let flat = glass_of(App { look: ui.Look { active: false, ..ui.Look.standard(true) } })[0]
+    assert rim(flat) < 0.0 && std.simd.f16x4.to_array(flat.shadow)[1].to_f32() == ui.engine.LIQUID_DARK.to_f32()
+    let at = ui.Rect.new(0.0, 0.0, 40.0, 40.0)
+    let lenses: [(ui.Lens, bool); 5] = [(.Whole, false), (.Rim, false), (.Under(0.5), false), (.Clear(1.0), false), (.Sharp, true)]
+    for (lens, is_flat) in lenses {
+        let g = ui.GlassLook { lens: .Some(lens) }.pack()
+        let q = ui.engine.liquid_quad(at, ui.Rect.zero(), 0u32, 20.0, g, ui.Color.clear(), ui.Color.clear(), ui.engine.LIQUID_FLAT, 1.0)
+        assert (rim(q) < 0.0) == is_flat
+    }
+}
+
 test "a lens and a ripple are told to the renderer, and solid glass keeps its color instead of a ripple" {
     let ripple: Option<ui.Ripple> = .Some(ui.Ripple { x: 8.0, y: -4.0, age: 0.5 })
     let at = ui.Rect.new(0.0, 0.0, 40.0, 40.0)

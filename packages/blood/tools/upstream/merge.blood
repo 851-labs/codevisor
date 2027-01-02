@@ -42,12 +42,14 @@ fn compare_with_ours(root: str, theirs: Exported, packages: Vec<Followed>) -> Ve
 }
 
 /// Brings what changed between our version and `version` into our files.
-fn Source.merge(s: Source, root: str, temp: str, version: str, does_write: bool)
+fn Source.merge(
+    s: Source, root: str, temp: str, version: str, current: str, packages: Vec<Followed>, does_write: bool
+)
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { UpstreamError } {
-    let base = s.export(s.current, s.packages, "$temp/base")?
-    let theirs = s.export(version, s.packages, "$temp/theirs")?
-    let ours = our_files(root, s.packages)?
-    let moved = s.renames(version, ours)?
+    let base = s.export(current, packages, "$temp/base")?
+    let theirs = s.export(version, packages, "$temp/theirs")?
+    let ours = our_files(root, packages)?
+    let moved = s.renames(current, version, packages, ours)?
     let arrived = Set.new<str>()
     for path in ours {
         if !holds(base.paths, path) { continue }
@@ -74,11 +76,11 @@ fn Source.merge(s: Source, root: str, temp: str, version: str, does_write: bool)
     }
 }
 /// Where upstream moved files that we have to a path that is free here.
-priv fn Source.renames(s: Source, version: str, ours: Vec<str>) -> Map<str, str>
+priv fn Source.renames(s: Source, current: str, version: str, packages: Vec<Followed>, ours: Vec<str>) -> Map<str, str>
     needs { std.sys.Process } fails { UpstreamError } {
-    let args: Vec<str> = ["diff", "-M45%", "--diff-filter=R", "--name-status", s.current.clone(), version.clone(), "--"]
-    for p in s.packages { args.push(p.folder.clone()) }
-    parse_renames(s.git(args)?, s.packages, ours)
+    let args: Vec<str> = ["diff", "-M45%", "--diff-filter=R", "--name-status", current.clone(), version.clone(), "--"]
+    for p in packages { args.push(p.folder.clone()) }
+    parse_renames(s.git(args)?, packages, ours)
 }
 priv fn parse_renames(said: str, packages: Vec<Followed>, ours: Vec<str>) -> Map<str, str> {
     let out = Map.new<str, str>()

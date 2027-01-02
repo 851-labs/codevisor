@@ -694,6 +694,9 @@ pub const LIQUID_LENS: u32 = 8u32
 /// In `Liquid.ground`: the glass does nothing for words on it.
 pub const LIQUID_PLAIN: u32 = 1024u32
 pub const LIQUID_RIPPLE: u32 = 16u32
+/// The window isn't active, where AppKit's glass is flat. In the quad, a rim below 0 says so, because the number that
+/// holds the other bits has no room for one more.
+pub const LIQUID_FLAT: u32 = 2048u32
 
 @budget(max_heap_allocs: 0)
 priv fn halves(a: ui.Half, b: ui.Half, c: ui.Half, d: ui.Half) -> simd<f16, 4> {
@@ -718,6 +721,8 @@ pub fn liquid_quad(rect: ui.Rect, clip: ui.Rect, flags: u32, radius: f32, g: ui.
     let own = g.night.value().to_f32()
     let lift = std.num.max(g.lift.value().to_f32(), natural_lift(rect, g))
     let night: f32 = if own >= 0.0 { own } else if (tone & ui.engine.LIQUID_DARK) != 0u32 { 1.0 } else { 0.0 }
+    // A thumb that is held stays a lens.
+    let flat = (tone & ui.engine.LIQUID_FLAT) != 0u32 && ((kinds & ui.engine.LIQUID_LENS) == 0u32 || g.frost.value().to_f32() >= 6.0)
     ui.engine.QuadInst {
         rect: rect4(rect)
         clip: rect4(clip)
@@ -727,7 +732,7 @@ pub fn liquid_quad(rect: ui.Rect, clip: ui.Rect, flags: u32, radius: f32, g: ui.
         border: halves(g.frost, g.press, ui.Half.of(lift), ui.Half.of(ui.clamp01(alpha_mul)))
         fill: premul(tint, 1.0)
         second_ink: if solid_glass { premul(solid, 1.0) } else { halves(g.x, g.y, g.age, ui.Half.of(night)) }
-        shadow: halves(ui.Half.of(g.ground.to_f32()), ui.Half.of((tone | kinds).to_f32()), g.shadow, g.rim)
+        shadow: halves(ui.Half.of(g.ground.to_f32()), ui.Half.of(((tone & ~ui.engine.LIQUID_FLAT) | kinds).to_f32()), g.shadow, if flat { ui.Half.of(-1.0) } else { g.rim })
     }
 }
 

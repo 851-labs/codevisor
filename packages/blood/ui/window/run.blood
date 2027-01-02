@@ -219,6 +219,7 @@ priv fn run_advance<Msg: std.Clone>(
             d.middle.begin(w, cur_ev)
             if cur_ev.kind == EV_LOOK { sync_look(mut sh, mut w) }
             if cur_ev.kind == EV_GLASS { w.glass_seen(cur_ev.a.to_u32(), cur_ev.b != 0) }
+            if cur_ev.kind == EV_PICTURE { w.picture_told(cur_ev.a.to_u32(), ui.PictureFailure.from_code(cur_ev.b)) }
             let (rd, pump) = RouteDriver.begin_step_measured(mut sh, cur_ev, mut w)
             if !(pump is .Done) {
                 d.route = move rd

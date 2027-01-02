@@ -982,7 +982,7 @@ fn glass_piece(pt: vec2f, ix: u32, aa: f32) -> GlassAt {
     let oval = vec2f(p.x, p.y * half_size.x / max(half_size.y, 1.0));
     let oval_len = length(oval);
     var away = e.away;
-    if (oval_len > 1e-4) { away = mix(away, oval / oval_len, 0.5 * border.x * card); }
+    if (oval_len > 1e-4) { away = mix(away, oval / oval_len, 0.5 * border.x * sat((half_min - 32.0) * 0.5) * select(0.0, 1.0, shadow.w >= 0.0)); }
     let second = half4(quads[ix].second_ink);
     let tone = u32(shadow.y);
     return GlassAt(e.d, away, border, to_target(half4(quads[ix].fill)), to_target(second), half_min, card,
@@ -1060,15 +1060,16 @@ fn glass_dim(given: vec3f, frost: f32) -> vec3f {
 
 fn glass_press(half_min: f32) -> f32 { return mix(0.4, 0.65, sat((half_min - 32.0) / 20.0)); }
 
-fn glass_tone(c: vec3f, frost: f32, press: f32, dark: bool, plain: bool) -> vec3f {
-    let veil = glass_grade(c, 1.081, 0.125, select(mix(1.066, 0.956, smoothstep(0.0, 0.3, frost)), 1.066, plain));
+fn glass_tone(c: vec3f, frost: f32, press: f32, dark: bool, plain: bool, flat: bool) -> vec3f {
+    var veil = glass_grade(c, 1.081, 0.125, select(mix(1.066, 0.956, smoothstep(0.0, 0.3, frost)), 1.066, plain));
+    if (flat) { veil = select(glass_grade(c, 0.95, 0.2, 1.0) * 0.9 + 0.1, glass_grade(c, 0.8, 0.05, 1.0) * 0.95 + 0.05, dark); }
     if (frost <= 0.0) { return veil; }
     var full = vec3f(0.0);
     if (dark) {
-        full = glass_grade(glass_press_bright(c, press), 1.125, 0.125, 1.3);
+        full = glass_grade(glass_press_bright(c, press), 1.125, select(0.125, 0.08, flat), 1.3);
         if (!plain) { full = glass_dim(full, frost); }
     } else {
-        full = glass_grade(glass_press_bright(c, 0.06), 1.03, 0.4, 1.2) * 0.8 + 0.2;
+        full = glass_grade(glass_press_bright(c, 0.06), select(1.03, 0.96, flat), 0.4, 1.2) * 0.8 + 0.2;
     }
     let toned = mix(veil, full, frost);
     if (dark || plain) { return toned; }
@@ -1076,11 +1077,17 @@ fn glass_tone(c: vec3f, frost: f32, press: f32, dark: bool, plain: bool) -> vec3
     return mix(toned, vec3f(1.0), max(mix(0.55, 0.51, sat((frost - 0.7) / 0.3)) - light, 0.0) / (1.0 - light) * smoothstep(0.3, 0.7, frost));
 }
 
+// How far large glass looks past its edge, at most.
+const GLASS_REACH: f32 = 140.0;
+
 fn glass_shine(c: vec3f, frost: f32) -> vec3f {
     let full = vec3f(dot(c, vec3f(1.1202, -0.1894, -0.0190)), dot(c, vec3f(-0.0563, 0.9871, -0.0191)),
         dot(c, vec3f(-0.0563, -0.1893, 1.1574))) + 0.1471;
-    return clamp(mix(1.337 * c - 0.075 * glass_luma(c) + 0.2, full, frost), vec3f(-0.75), vec3f(1.0));
+    return clamp(1.0954451 * mix(1.3333 * c - 0.0667 * glass_luma(c) + 0.2, full, frost), vec3f(-0.75), vec3f(1.0864));
 }
+
+// The same over a lens, whose lights were measured without the gain.
+fn lens_shine(c: vec3f) -> vec3f { return clamp(1.337 * c - 0.075 * glass_luma(c) + 0.2, vec3f(-0.75), vec3f(1.0)); }
 
 fn glass_fall(x: f32) -> f32 {
     let t = clamp(x, -2.0, 2.0);
@@ -1112,7 +1119,7 @@ fn glass_seen(uv: vec2f, lod: f32) -> vec3f {
     return mix(textureSampleLevel(near_tex, linear_s, uv, 0.0).rgb, wide, max(lod, 0.0));
 }
 
-fn glass_body(pt: vec2f, a: GlassAt, frost: f32, dark: bool, plain: bool) -> vec3f {
+fn glass_body(pt: vec2f, a: GlassAt, frost: f32, dark: bool, plain: bool, flat: bool) -> vec3f {
     let viewport = max(u.viewport_pt, vec2f(1.0));
     let uv = pt / viewport;
     let away = a.away / viewport;
@@ -1120,22 +1127,25 @@ fn glass_body(pt: vec2f, a: GlassAt, frost: f32, dark: bool, plain: bool) -> vec
     let deep = 0.8 * a.card;
     let shallow = 0.4 * a.card;
     let inner = -glass_bend(depth, min(20.0, mix(0.72, 0.5, frost) * a.half_min), min(60.0, mix(1.3, 1.0, frost) * a.half_min));
-    let outer = glass_bend(depth, mix(16.0, 30.0, a.card), mix(16.0, 32.0, a.card));
+    let outer = glass_bend(depth, clamp(0.4 * a.half_min, 16.0, GLASS_REACH), clamp(0.5 * a.half_min, 16.0, GLASS_REACH));
     let origin = vec2f(inner, outer) - depth;
     var radius = mix(vec2f(deep), vec2f(shallow), clamp((origin + a.half_min) / max(a.half_min - 1.0, 1e-4), vec2f(0.0), vec2f(1.0)));
     radius = mix(mix(vec2f(1.5), vec2f(0.75), clamp((origin + a.half_min) / a.half_min, vec2f(0.0), vec2f(1.0))),
         10.0 * mix(radius, vec2f(0.5), clamp(origin + 1.0, vec2f(0.0), vec2f(1.0))), frost);
+    // Flat glass is as blurred at its edge as in its middle, and clear glass is blurred too.
+    if (flat) { radius = vec2f(mix(10.0 + 10.0 * sat((a.half_min - 24.0) / 36.0), 4.0 + 4.0 * a.card, frost)); }
 
     let seen = glass_seen(uv + inner * away, glass_level(radius.x));
     let soft = glass_seen(uv, glass_level(16.0));
     var c = mix(mix(seen, select(max(seen, soft), min(seen, soft), dark), 0.9 * frost), soft, 0.5 * frost);
-    c = mix(c, glass_seen(uv + outer * away, glass_level(radius.y)), 0.6 * frost * sat(a.d + 1.0));
-    c = glass_tone(c, frost, glass_press(a.half_min), dark, plain);
+    if (!flat) { c = mix(c, glass_seen(uv + outer * away, glass_level(radius.y)), 0.6 * frost * sat(a.d + 1.0)); }
+    c = glass_tone(c, frost, glass_press(a.half_min), dark, plain, flat);
 
     let bleed = mix(0.0, select(0.5, 0.8, dark), a.card) * frost;
-    if (bleed > 0.001) {
-        let far = glass_bend(depth, 68.6, 68.6);
-        var around = glass_seen(uv + far * away, glass_level(68.6));
+    if (!flat && bleed > 0.001) {
+        let reach = min(0.7 * a.half_min, GLASS_REACH);
+        let far = glass_bend(depth, reach, reach);
+        var around = glass_seen(uv + far * away, glass_level(reach));
         if (dark) { around = glass_grade(around, 0.5, 0.125, 1.0); } else { around = glass_grade(around, 1.0, 0.9, 1.2); }
         let luma = sat(glass_luma(c));
         let room = select(luma, 1.0 - luma, dark);
@@ -1148,9 +1158,9 @@ fn glass_body(pt: vec2f, a: GlassAt, frost: f32, dark: bool, plain: bool) -> vec
 // `sharp_tex` has every pixel of the places under lenses.
 fn at_sharp(at: vec2f) -> vec3f { return textureSampleLevel(sharp_tex, linear_s, at * d.place.zw - d.place.xy, 0.0).rgb; }
 
-fn glass_unblurred(pt: vec2f, a: GlassAt, dark: bool) -> vec3f {
+fn glass_unblurred(pt: vec2f, a: GlassAt, dark: bool, flat: bool) -> vec3f {
     let at = pt - a.away * glass_bend(max(-a.d, 0.0), 0.55 * a.half_min, 1.1 * a.half_min);
-    return glass_tone(at_sharp(at), 1.0, glass_press(a.half_min), dark, true);
+    return glass_tone(at_sharp(at), 1.0, glass_press(a.half_min), dark, true, flat);
 }
 
 fn glass_draw(dark: bool, pos: vec4f, pt: vec2f, under: vec3f, a: GlassAt, fallen: f32, lanes: vec4f, clear: bool) -> QuadFOut {
@@ -1163,17 +1173,19 @@ fn glass_draw(dark: bool, pos: vec4f, pt: vec2f, under: vec3f, a: GlassAt, falle
     let frost = a.look.x;
     let press = a.look.y;
     let lift = a.look.z;
-    let shade = lanes.z;
-    let shine = lanes.w;
+    // In a window that isn't active glass is flat: no light, no shadow, and nothing of what lies around it.
+    let flat = lanes.w < 0.0;
+    let shade = select(lanes.z, 0.0, flat);
+    let shine = max(lanes.w, 0.0);
     let cov = sat(0.5 - a.d / px);
     let depth = -a.d;
 
     var face = a.solid.rgb;
     if (!solid && cov > 0.0) {
-        if (clear) { face = glass_unblurred(pt, a, dark); } else { face = glass_body(pt + a.slope * 40.0, a, frost, dark, plain); }
+        if (clear) { face = glass_unblurred(pt, a, dark, flat); } else { face = glass_body(pt + a.slope * 40.0, a, frost, dark, plain, flat); }
         face = sat3(face - a.slope.y * 0.5);
         let ring = fallen / 5.0;
-        if (!clear) { face *= 1.0 - 0.06 * frost * sat(glass_fall(ring * 0.7071) - glass_fall((ring + 0.8) * 0.7071)); }
+        if (!clear && !flat) { face *= 1.0 - 0.06 * frost * sat(glass_fall(ring * 0.7071) - glass_fall((ring + 0.8) * 0.7071)); }
     }
     if (cov > 0.0) {
         if (solid) { face = face * (1.0 - a.tint.a) + a.tint.rgb; } else { face = glass_tinted(face, a.tint, dark); }
@@ -1182,15 +1194,15 @@ fn glass_draw(dark: bool, pos: vec4f, pt: vec2f, under: vec3f, a: GlassAt, falle
 
     var line = 0.0;
     if (cov < 1.0 && a.d < 1.0 + aa && !solid) {
-        let spread = select(mix(0.258819, -0.275637, frost), 0.258819, dark);
+        let spread = mix(0.258819, select(select(-0.275637, 0.258819, dark), -0.5, flat), frost);
         let k = (1.0 - cov) * sat((1.0 - a.d) / px + 0.5);
         let l = glass_lit(a.away.x, spread) * k;
         let r = glass_lit(-a.away.x, spread) * k;
-        line = (l / (1.5 - 0.5 * l) + r / (1.5 - 0.5 * r)) * min(shine, 1.0);
+        line = (l / (1.5 - 0.5 * l) + r / (1.5 - 0.5 * r)) * select(min(shine, 1.0), mix(1.0, 1.25, frost), flat);
     }
     var light = 0.0;
     if (!contrast && !solid) {
-        let angle = mix(1.396263, 1.570796, a.card);
+        let angle = mix(1.396263, 1.570796, sat((a.half_min - 48.0) / 48.0));
         let narrow = cos(angle);
         let wide = cos(angle * 0.65);
         let into = sat(depth / px + 0.5);
@@ -1209,9 +1221,9 @@ fn glass_draw(dark: bool, pos: vec4f, pt: vec2f, under: vec3f, a: GlassAt, falle
     var c = face;
     var hidden = cov;
     if (cov < 1.0) {
-        let toned = min(glass_tone(page, frost, glass_press(a.half_min), dark, plain), page);
+        let toned = min(glass_tone(page, frost, glass_press(a.half_min), dark, plain, flat), page);
         c = face * cov + mix(page, toned, line) * (1.0 - cov);
-        c = sat3(c * (1.0 - 0.25 * line * (3.0 - 2.0 * c)));
+        c = sat3(c * (1.0 - select(0.25, 0.1875, flat) * line * (3.0 - 2.0 * c)));
         hidden = cov + (1.0 - cov) * min(max(line, light), 1.0);
     }
     c = sat3(c * (1.0 - light) + glass_shine(c, frost) * light) - page * (1.0 - hidden);
@@ -1267,7 +1279,7 @@ fn glass_clear(pos: vec4f, pt: vec2f, under: vec3f, a: GlassAt, ring_d: f32, lan
         let lit = abs(a.away.y);
         let glow = sat(1.0 - depth / 6.74) * lit;
         let light = 0.407 * glow / (12.3333 - 11.3333 * glow) + 0.149 * lit * sat((1.0 - depth) / px + 0.5);
-        c += light * min(lanes.w, 1.0) * (glass_shine(c, 0.0) - c);
+        c += light * min(lanes.w, 1.0) * (lens_shine(c) - c);
     }
     let line = (1.0 - cov) * sat((1.0 - a.d) / px + 0.5) * by;
     let ink = lens_ink(under, a.away, dark, contrast);
@@ -1317,7 +1329,7 @@ fn glass_lens(pos: vec4f, pt: vec2f, under: vec3f, a: GlassAt, ring_d: f32, lane
         let lit = abs(a.away.y);
         let glow = sat(1.0 - depth / 8.0) * lit;
         let light = 0.59 * glow / (12.3333 - 11.3333 * glow) + 0.23 * lit * sat((1.0 - depth) / px + 0.5);
-        c += light * min(lanes.w, 1.0) * (glass_shine(c, 0.0) - c);
+        c += light * min(lanes.w, 1.0) * (lens_shine(c) - c);
     }
     let line = (1.0 - cov) * sat((1.0 - a.d) / px + 0.5);
     let ink = lens_ink(under, a.away, dark, contrast);

@@ -955,6 +955,13 @@ static void on_glass_turned(uint64_t host, uint32_t slot, bool dark) {
     if (!s->headless) post_wakeup_event();
 }
 
+static void on_picture_told(uint64_t host, uint32_t same, uint32_t failure) {
+    BORROW_SHELL(s, host);
+    if (!s) return;
+    (void)inbox_push(s, (HostEvent){ .kind = UI_EV_PICTURE, .a = (int32_t)same, .b = (int32_t)failure, .t_ns = shell_now_ns(s) });
+    if (!s->headless) post_wakeup_event();
+}
+
 static void on_shader_ready(void *ctx) {
     MacShell *s = (MacShell *)ctx;
     if (!s) return;
@@ -2848,6 +2855,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
             if (atomic_load(&g_ui_pictures_late)) ui_metal_set_icon_ready_cb(s->metal, on_icon_ready, s);
             ui_metal_set_shader_ready_cb(s->metal, on_shader_ready, s);
             ui_metal_set_glass_cb(s->metal, on_glass_turned, handle);
+            ui_metal_set_picture_cb(s->metal, on_picture_told, handle);
             return handle;
         }
     }
@@ -2991,6 +2999,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
         ui_metal_set_icon_ready_cb(s->metal, on_icon_ready, s);
         ui_metal_set_shader_ready_cb(s->metal, on_shader_ready, s);
         ui_metal_set_glass_cb(s->metal, on_glass_turned, handle);
+        ui_metal_set_picture_cb(s->metal, on_picture_told, handle);
 
         if (@available(macOS 14.0, *)) {
             if ([win respondsToSelector:@selector(displayLinkWithTarget:selector:)]) {

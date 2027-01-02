@@ -134,6 +134,9 @@ void     ui_metal_set_icon_ready_cb(UiMetal *m, void (*cb)(void *), void *ctx);
 // Calls `turned` from any thread, with `host`, when the watched glass in `slot` lies over dark or bright things
 // and its quad said otherwise.
 void     ui_metal_set_glass_cb(UiMetal *m, void (*turned)(uint64_t host, uint32_t slot, bool dark), uint64_t host);
+// Calls `told` from any thread, with `host`, when a picture could not be drawn (UI_PICTURE_*), and with 0 once one can
+// be drawn again. `same` is the number that all pictures of one thing share.
+void     ui_metal_set_picture_cb(UiMetal *m, void (*told)(uint64_t host, uint32_t same, uint32_t failure), uint64_t host);
 void     ui_metal_set_shader_ready_cb(UiMetal *m, void (*cb)(void *), void *ctx);
 void     ui_metal_set_post_pass(UiMetal *m, UiMetalPostPassFn fn, void *ctx);
 // The opaque color, in sRGB, that every frame starts from. Without it they start transparent.

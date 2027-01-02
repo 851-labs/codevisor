@@ -2016,7 +2016,7 @@ priv enum ProbeRole {
     MoveHover { target: InputTarget, x: f32, y: f32 }
     UpCaptured { target: InputTarget, button: ui.Button, started_on_top: bool, x: f32, y: f32 }
     CancelCaptured
-    Wheel { x: f32, y: f32, idx: u64, owner: ui.authority.Owner }
+    Wheel { x: f32, y: f32, idx: u64 }
     Key
     Composing { key: u64, empty: bool }
     CommitText { key: u64 }
@@ -3097,10 +3097,12 @@ priv fn accept_input_down<Msg>(mut d: InputDriver, mut w: ui.Scene<Msg>, grip: I
     w.eph.drag = .None
     let rel = w.eph.press_to(ui.Id.none())
     let gid = ui.Id { bits: grip.owner.key }
+    if reply is .Some(_) {
+        w.menus.trigger = .Some(gid)
+        if opens_menu || grip.button is .Right { w.menus.pressed_at = .Some((x, y)) }
+    }
     if opens_menu {
         // A menu borrows the pointer. What was being typed keeps its focus and caret.
-        w.menus.trigger = .Some(gid)
-        w.menus.pressed_at = .Some((x, y))
         d.need = d.need.join(ui.paint_if(rel))
     }
     let (keeps, _) = if w.staged { w.draft.decl.press_marks(gid) } else { w.slab.v.decl.press_marks(gid) }
@@ -3202,9 +3204,11 @@ fn InputDriver.start_input<Msg: std.Clone>(mut w: ui.Scene<Msg>, ev: ui.Input, s
     // Also when a handler takes the press.
     if ev is ui.Input.Down { .. } && meta.button is .Left && focus_waiting(w) { ui.clear_pending_focus(mut w) }
     if ev is ui.Input.Key { .. } { w.key_handled = false }
-    // A press through accessibility names its control, which need not have the focus.
-    w.menus.trigger = match ev { ui.Input.Activate { id } => if w.control(id) is .Some(_) { .Some(id) } else { .None }, _ => .None }
-    w.menus.pressed_at = .None
+    // An app may open the menu of a press later, once it has what goes into it, so only the next press or key ends that.
+    if ev is ui.Input.Down { .. } | ui.Input.Key { .. } | ui.Input.Activate { .. } {
+        w.menus.trigger = .None
+        w.menus.pressed_at = .None
+    }
     let meta = if meta.time_ns != 0u64 {
         meta
     } else {
@@ -3472,7 +3476,7 @@ fn InputDriver.start_input<Msg: std.Clone>(mut w: ui.Scene<Msg>, ev: ui.Input, s
         ui.Input.Wheel { x, y, .. } | ui.Input.Pan { x, y, .. } => {
             let before = w.pointer_routes_len()
             w.input_stashed = .Some(clone_input(ev))
-            if next_wheel_probe(mut d, mut w, x, y, before, .None) is .Some(pr) {
+            if next_wheel_probe(mut d, mut w, x, y, before) is .Some(pr) {
                 return (move d, move pr)
             }
             w.input_stashed = .None
@@ -3484,7 +3488,7 @@ fn InputDriver.start_input<Msg: std.Clone>(mut w: ui.Scene<Msg>, ev: ui.Input, s
             // Only a node with `on_input` does something with it.
             let before = w.pointer_routes_len()
             w.input_stashed = .Some(clone_input(ev))
-            if next_wheel_probe(mut d, mut w, x, y, before, .None) is .Some(pr) { return (move d, move pr) }
+            if next_wheel_probe(mut d, mut w, x, y, before) is .Some(pr) { return (move d, move pr) }
             w.input_stashed = .None
             return (move d, .Done)
         }
@@ -3596,18 +3600,18 @@ priv fn finish_up_captured_hover<Msg>(mut d: InputDriver, mut w: ui.Scene<Msg>, 
     w.input_down_passed.clear()
 }
 
-/// Asks the next node with `on_input` under a stashed wheel, pan or pinch, from the route `before` down. With
-/// `enclosing_of`, which let it pass, only those around that one.
+/// Asks the next node with `on_input` under a stashed wheel, pan or pinch, from the route `before` down. What lets it
+/// pass is as if it weren't there, so the one behind it is asked too. One behind a scroll view that the wheel moves
+/// isn't.
 priv fn next_wheel_probe<Msg>(
     mut d: InputDriver, mut w: ui.Scene<Msg>, x: f32, y: f32, before: u64,
-    enclosing_of: Option<ui.authority.Owner>,
 ) -> Option<Pump<Msg>> {
     let cursor = before
     loop {
         let (p, rect, idx) = w.pick_wheel(x, y, cursor)?
         cursor = idx
         let owner = p.target.owner
-        if enclosing_of is .Some(passed) && !in_subtree(w.members, passed, owner) { continue }
+        if w.input_stashed is .Some(ev) && is_behind_scroll_view(w, ev, owner, idx) { continue }
         let kind: ui.InputKind = match w.input_stashed {
             .Some(ui.Input.Wheel { dx, dy, precise, phase, momentum_phase, .. }) => {
                 .Wheel { dx, dy, precise, phase, momentum: momentum_phase }
@@ -3619,7 +3623,7 @@ priv fn next_wheel_probe<Msg>(
         let meta = d.input_meta
         let ev = make_pos_ev(move kind, x, y, rect, meta.mods, meta.time_ns)
         ev.is_swipe_locked = ui.engine.is_swipe_locked(w)
-        return .Some(start_probe(mut d, mut w, owner.key, .Wheel { x, y, idx, owner }, move ev))
+        return .Some(start_probe(mut d, mut w, owner.key, .Wheel { x, y, idx }, move ev))
     }
 }
 
@@ -3841,7 +3845,7 @@ priv fn InputDriver.go_on<Msg: std.Clone>(mut d: InputDriver, mut w: ui.Scene<Ms
                         return .On { msg: move msg }
                     }
                 }
-                .Wheel { x, y, idx, owner } => {
+                .Wheel { x, y, idx } => {
                     if handled {
                         let taken = std.mem.replace(mut w.input_stashed, .None)
                         // The fingers are off, whoever took the event: content they had stretched comes back.
@@ -3855,7 +3859,7 @@ priv fn InputDriver.go_on<Msg: std.Clone>(mut d: InputDriver, mut w: ui.Scene<Ms
                             d.phase = .AfterDraw
                             return .On { msg: move msg }
                         }
-                    } else if next_wheel_probe(mut d, mut w, x, y, idx, .Some(owner)) is .Some(p) {
+                    } else if next_wheel_probe(mut d, mut w, x, y, idx) is .Some(p) {
                         return p
                     } else if replay_stashed_input(mut d, mut w) is .Some(p) {
                         return p
@@ -4076,6 +4080,9 @@ pub fn take_pick_msg<Msg: std.Clone>(
         if action.kind == kind && action.key == t.owner.key { break .Some(action.msg) }
     } else { .None }
     let .Some(i) = slot else { return .None }
+    // Its message may open a menu. A click, a default button or VoiceOver leaves the focus elsewhere.
+    w.menus.trigger = .Some(ui.Id { bits: t.owner.key })
+    if kind is .Secondary { w.menus.pressed_at = .Some((w.eph.pointer_x, w.eph.pointer_y)) }
     .Some(w.bindings[b].msgs[i.to_u64()].clone())
 }
 

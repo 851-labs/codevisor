@@ -157,8 +157,9 @@ pub fn View.wrap_rich<Msg>(mut v: ui.View<Msg>, text: str, spans: [ui.RichSpan],
 }
 priv const SPACE_BYTES: [u8; 1] = [' ']
 
+/// Where the word at `from` ends, which is where a line can break.
 @budget(max_heap_allocs: 0)
-priv fn word_end(b: [u8], from: u64) -> u64 {
+pub fn word_end(b: [u8], from: u64) -> u64 {
     let i = from
     let opens = false
     // The hyphens that open a word stay with it, as in `--force`.

@@ -79,6 +79,36 @@ fn on_wheel<Msg>(mut w: ui.Scene<Msg>, x: f32, y: f32, dx: f32, dy: f32, phase: 
     if free_held(mut w) { .Paint } else { need }
 }
 
+/// Whether a scroll view that `ev` moves lies under the pointer in front of the control `behind`, which has the route
+/// `at`. The wheel is for the view then, wherever in it the pointer is: over a row, a divider or nothing at all. A
+/// control around the view isn't behind it.
+@budget(max_heap_allocs: 0)
+fn is_behind_scroll_view<Msg>(w: ui.Scene<Msg>, ev: ui.Input, behind: ui.authority.Owner, at: u64) -> bool {
+    let (x, y, dx, dy, momentum) = match ev {
+        .Wheel { x, y, dx, dy, momentum_phase, .. } => (x, y, dx, dy, momentum_phase)
+        .Pan { x, y, dy } => (x, y, 0.0f32, dy, ui.ScrollPhase.None)
+        _ => return false
+    }
+    let routes: view ui.authority.RouteTable = if w.routing.pointer_frozen { w.routing.pointer_routes } else { w.latch.routes() }
+    let cursor = w.pointer_routes_len()
+    loop {
+        let .Some((range, ix)) = w.scroll_range_below(x, y, cursor) else { return false }
+        if ix < at { return false }
+        cursor = ix
+        if !wheel_moves(w, range, dx, dy, momentum) { continue }
+        if routes.rows[ix].target is .Some(view) && !in_subtree(w.members, view.owner, behind) { return true }
+    }
+}
+
+/// Whether a wheel event is for the scroll view `s`: it has anything to scroll that way, or already has the gesture.
+/// An event without movement begins or ends a gesture that may go any way.
+@budget(max_heap_allocs: 0)
+fn wheel_moves<Msg>(w: ui.Scene<Msg>, s: ScrollRange, dx: f32, dy: f32, momentum: ui.ScrollPhase) -> bool {
+    if w.eph.swipe.id.bits == s.key && (is_swipe_locked(w) || !(momentum is .None)) { return true }
+    if dx == 0.0 && dy == 0.0 { return s.most > 0.0 || s.most_x > 0.0 }
+    (if dy.abs() >= dx.abs() { s.most } else { s.most_x }) > 0.0
+}
+
 /// Whether fingers on the trackpad move a scroll view, and went so far that the gesture stays with it.
 @budget(max_heap_allocs: 0)
 pub fn is_swipe_locked<Msg>(w: ui.Scene<Msg>) -> bool {
@@ -454,7 +484,7 @@ fn shown_zone<Msg>(w: ui.Scene<Msg>, id: ui.Id, axis: ScrollAxis) -> Option<ui.R
     let node = w.slab.v.decl.find(id)?
     if w.slab.shown.id.len() < w.slab.v.decl.len() { return .None }
     let z = bar_zone(w.slab.v.decl, node.to_u64(), axis)?
-    .Some(clear_corners(w.eph, w.slab.shown.presented[z], axis))
+    .Some(clear_window_corners(w.eph, w.slab.shown.presented[z], axis))
 }
 
 /// Whether something drawn over the scroller strip at node `z` covers `(x, y)`: a control, a panel

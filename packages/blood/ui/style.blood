@@ -365,6 +365,8 @@ pub struct Style {
     /// its `View.shared` tag, and a `fold` row that jumps past others, is drawn over the rest of its
     /// layer until it lands. Needs `animate`.
     lift: f32 = 0.0
+    /// Draws it and all in it over the rest of its layer, and so over what fades out there.
+    raised: bool = false
     /// Its fill at the top of its flight. Without one it keeps its own.
     lift_bg: Option<ui.Color> = .None
     /// Clips descendants, local group marks, canvas strokes, and attached triangles to the
@@ -660,7 +662,7 @@ pub struct Font {
     line_height: f32 = 0.0
     /// Keep first ascent and last descent at their natural height.
     trim_line_height: bool = true
-    /// Ask Android to use the font’s equal-width digits (OpenType tnum).
+    /// The font’s equal-width digits (OpenType tnum), on Android and the Mac.
     tabular_digits: bool = false
     /// Additional spacing in points, applied by Android's text shaper.
     letter_spacing: f32 = 0.0

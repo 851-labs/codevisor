@@ -20,5 +20,10 @@
   ],
   "apps": {
     "transcript": "code/client/transcript"
+  },
+  "ahead": {
+    "abi": "96c97569",
+    "dev_tools": "96c97569",
+    "ui": "96c97569"
   }
 }

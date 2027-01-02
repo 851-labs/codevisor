@@ -3,9 +3,17 @@
 namespace ui
 
 /// Where a node is on screen, in window points. `seen` is the part no scroll view cuts off. It is
-/// empty when the node is out of sight or gone.
+/// empty when the node is out of sight or gone. One that is gone but still fades out has its `rect`.
 @derive(Copy, Eq)
-pub struct Place { pub rect: ui.Rect = ui.Rect.zero(), pub seen: ui.Rect = ui.Rect.zero() }
+pub struct Place {
+    pub rect: ui.Rect = ui.Rect.zero()
+    pub seen: ui.Rect = ui.Rect.zero()
+    /// The edges of the window that `rect` reaches, for a scroller that has to end before a round corner.
+    pub edges: WindowEdges = WindowEdges {}
+}
+/// Edges of the window.
+@derive(Copy, Eq)
+pub struct WindowEdges { pub left: bool = false, pub top: bool = false, pub right: bool = false, pub bottom: bool = false }
 
 @budget(max_heap_allocs: 0)
 pub fn Place.is_seen(p: Place) -> bool { p.seen.w > 0.0 && p.seen.h > 0.0 }
@@ -40,9 +48,21 @@ fn pinned_shift(decl: Decl, shown: Shown, i: u64) -> (f32, f32) {
     (0.0, 0.0)
 }
 
+/// Where node `id` is in a window as big as `window`.
+@budget(max_heap_allocs: 0)
+fn place_in_window(decl: Decl, shown: Shown, id: ui.Id, window: ui.Size) -> ui.Place {
+    let at = place_in(decl, shown, id)
+    ui.Place { edges: if at.is_seen() { edges_of(at.rect, window) } else { ui.WindowEdges {} }, ..at }
+}
+
 @budget(max_heap_allocs: 0)
 fn place_in(decl: Decl, shown: Shown, id: ui.Id) -> ui.Place {
-    let .Some(node) = decl.find(id) else { return ui.Place {} }
+    let .Some(node) = decl.find(id) else {
+        for i in shown.exiting_from.to_u64()..shown.id.len() {
+            if shown.id[i] == id && shown.alpha[i] > 0.0 { return ui.Place { rect: shown.presented[i] } }
+        }
+        return ui.Place {}
+    }
     let i = node.to_u64()
     if i >= shown.presented.len() || shown.id[i] != id { return ui.Place {} }
     let rect = shown.presented[i]
@@ -55,16 +75,17 @@ namespace ui
 fn Scene.refresh_places<Msg>(mut w: Scene<Msg>) {
     let n = w.slab.v.decl.asks.len()
     let same = n == w.places.len()
+    let window = w.slab.v.vp()
     if same {
         for i in 0..n {
             let id = w.slab.v.decl.asks[i]
-            let now = ui.engine.place_in(w.slab.v.decl, w.slab.shown, id)
+            let now = ui.engine.place_in_window(w.slab.v.decl, w.slab.shown, id, window)
             if w.places[i].id != id || w.places[i].at != now { same = false }
         }
     }
     if same { return }
     w.places.clear()
-    for id in w.slab.v.decl.asks { w.places.push(ui.engine.PlaceAt { id, at: ui.engine.place_in(w.slab.v.decl, w.slab.shown, id) }) }
+    for id in w.slab.v.decl.asks { w.places.push(ui.engine.PlaceAt { id, at: ui.engine.place_in_window(w.slab.v.decl, w.slab.shown, id, window) }) }
     if n > 0 { w.pending = w.pending.join(ui.engine.FrameKind.Rebuild { cause: .Motion }) }
 }
 

@@ -21,6 +21,9 @@ typedef struct { double most, sum, n; } Off;
 #define GLASS_MEAN (g_scale == 1 ? 1.2 : 0.8)
 // The line along the rim, on an even ground. Elsewhere it bends letters, and a single pixel of one says nothing.
 #define GLASS_MOST 24.0
+// In a window that isn't active, AppKit's glass blurs only what lies inside its edge, so small glass differs more.
+#define FLAT_MEAN 2.0
+#define FLAT_MOST 170.0
 
 // Pixels for each point. Glass is judged on both kinds of display, because the line along its rim is a point wide.
 static int g_scale = SHARPEST;
@@ -226,6 +229,8 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         if (![NSProcessInfo.processInfo isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion){ 27, 0, 0 }]) { puts("ok"); return 0; }
         setenv("MISO_BACKGROUND", "1", 1);
+        // How tinted a person wants the glass of the Mac to be changes AppKit's side only. This is what a new Mac has.
+        [NSUserDefaults.standardUserDefaults setVolatileDomain:@{ @"NSGlassTintAmount": @0.5 } forName:NSArgumentDomain];
         [NSApplication sharedApplication];
         NSApp.activationPolicy = NSApplicationActivationPolicyAccessory;
         id<MTLDevice> gpu = MTLCreateSystemDefaultDevice();
@@ -276,7 +281,8 @@ int main(int argc, char **argv) {
                     printf("%-22s %d× %-5s %-8s largest %3.0f  mean %.2f\n", cases[i].name, g_scale, cases[i].dark ? "dark" : "light",
                            cases[i].active ? "active" : "inactive", most, mean);
                     // Out of 255. AppKit's own noise is up to 2.
-                    if (mean > (glass ? GLASS_MEAN : 1.0) || most > (glass ? GLASS_MOST : 14.0)) {
+                    bool flat = !cases[i].active;
+                    if (mean > (glass ? flat ? FLAT_MEAN : GLASS_MEAN : 1.0) || most > (glass ? flat ? FLAT_MOST : GLASS_MOST : 14.0)) {
                         fprintf(stderr, "%s, %s, %s: %g at most and %g on average\n", cases[i].name, cases[i].dark ? "dark" : "light",
                                 cases[i].active ? "active" : "inactive", most, mean);
                         good = false;

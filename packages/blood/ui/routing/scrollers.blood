@@ -39,6 +39,7 @@ pub const EDGE_TOP_KEY: str = "scroll edge top"
 pub const EDGE_BOTTOM_KEY: str = "scroll edge bottom"
 pub const EDGE_RIGHT_KEY: str = "scroll edge right"
 pub const EDGE_LEFT_KEY: str = "scroll edge left"
+pub const EDGE_CLEAR_KEY: str = "scroll edge clear"
 
 /// A scroller that shows. It leaves the list once it has faded.
 @derive(Copy)
@@ -222,25 +223,38 @@ priv fn show_part(d: Decl, j: u64, alpha: f32, mut shown: Shown) {
     for k in j..d.end[j].to_u64() { shown.alpha[k] = base * alpha }
 }
 
-/// A scroller's strip without what the window's rounded corners cut off.
+/// The edges of a window as big as `window` that `r` reaches.
 @budget(max_heap_allocs: 0)
-fn clear_corners(e: Ephemera, zone: ui.Rect, axis: ScrollAxis) -> ui.Rect {
+fn edges_of(r: ui.Rect, window: ui.Size) -> ui.WindowEdges {
     let near: f32 = 2.0
-    if !(e.win_w > 0.0) { return zone }
+    ui.WindowEdges { left: r.x <= near, top: r.y <= near, right: r.x + r.w >= window.w - near, bottom: r.y + r.h >= window.h - near }
+}
+
+/// A scroller's strip without what the window's rounded corners cut off. `edges` are those that the strip reaches.
+@budget(max_heap_allocs: 0)
+pub fn clear_corners(zone: ui.Rect, axis: ScrollAxis, edges: ui.WindowEdges) -> ui.Rect {
     if axis is .Y {
-        if zone.x + zone.w < e.win_w - near { return zone }
-        let top: f32 = if zone.y <= near { CORNER_CLEAR } else { 0.0 }
-        let bottom: f32 = if zone.y + zone.h >= e.win_h - near { CORNER_CLEAR } else { 0.0 }
+        if !edges.right { return zone }
+        let top: f32 = if edges.top { CORNER_CLEAR } else { 0.0 }
+        let bottom: f32 = if edges.bottom { CORNER_CLEAR } else { 0.0 }
         return ui.Rect { y: zone.y + top, h: ui.nonneg_f32(zone.h - top - bottom), ..zone }
     }
-    if zone.y + zone.h < e.win_h - near { return zone }
-    let left: f32 = if zone.x <= near { CORNER_CLEAR } else { 0.0 }
-    let right: f32 = if zone.x + zone.w >= e.win_w - near { CORNER_CLEAR } else { 0.0 }
+    if !edges.bottom { return zone }
+    let left: f32 = if edges.left { CORNER_CLEAR } else { 0.0 }
+    let right: f32 = if edges.right { CORNER_CLEAR } else { 0.0 }
     ui.Rect { x: zone.x + left, w: ui.nonneg_f32(zone.w - left - right), ..zone }
+}
+/// The same for a strip that lies at `zone` in the window.
+@budget(max_heap_allocs: 0)
+fn clear_window_corners(e: Ephemera, zone: ui.Rect, axis: ScrollAxis) -> ui.Rect {
+    if !(e.win_w > 0.0) { return zone }
+    clear_corners(zone, axis, edges_of(zone, ui.Size { w: e.win_w, h: e.win_h }))
 }
 
 /// Where the content of scroll view `i`, clipped to `view`, fades out: `ClipCorners.fade`. As wide as the boxes at
 /// `EDGE_LEFT_KEY` and `EDGE_RIGHT_KEY`, and no wider than what goes on past that side, so it comes and goes with it.
+/// With a box at `EDGE_CLEAR_KEY` nothing shows over the outer part that is as wide as that, for an arrow there. The
+/// fade then comes and goes within `EDGE_RAMP` points of scrolling, as what is over such an edge does.
 @budget(max_heap_allocs: 0)
 fn side_fade(d: Decl, laid: Laid, eph: Ephemera, i: u64, view: ui.Rect, now: u64) -> [f32; 4] {
     let (left, right) = (scroll_part(d, i, EDGE_LEFT_KEY), scroll_part(d, i, EDGE_RIGHT_KEY))
@@ -249,7 +263,17 @@ fn side_fade(d: Decl, laid: Laid, eph: Ephemera, i: u64, view: ui.Rect, now: u64
     let past = laid_scroll_range(d, laid, i, d.id[i]).most_x - x
     let before = if left is .Some(j) { std.num.min<f32>(laid.target[j].w, ui.nonneg_f32(x)) } else { 0.0 }
     let after = if right is .Some(j) { std.num.min<f32>(laid.target[j].w, ui.nonneg_f32(past)) } else { 0.0 }
-    [view.x, before, view.x + view.w, after]
+    let .Some(j) = scroll_part(d, i, EDGE_CLEAR_KEY) else { return [view.x, before, view.x + view.w, after] }
+    let clear = laid.target[j].w
+    let (from, to) = (std.f32.smoothstep(0.0, EDGE_RAMP, x), std.f32.smoothstep(0.0, EDGE_RAMP, past))
+    let (soft_left, soft_right) = (edge_width(laid, left, clear), edge_width(laid, right, clear))
+    [view.x + clear * from, soft_left * from, view.x + view.w - clear * to, soft_right * to]
+}
+
+/// How much of the box at `part`, if it is there, is left beside `clear` points.
+@budget(max_heap_allocs: 0)
+priv fn edge_width(laid: Laid, part: Option<u64>, clear: f32) -> f32 {
+    if part is .Some(j) { ui.nonneg_f32(laid.target[j].w - clear) } else { 0.0 }
 }
 
 /// Puts the scrollers and the scroll edges of every scroll view where its offset at `now` has them.
@@ -276,7 +300,7 @@ priv fn place_bar(d: Decl, eph: Ephemera, i: u64, axis: ScrollAxis, view: f32, m
     let legacy = eph.legacy_bars && most > 0.0
     if !legacy && (bar is .None || most <= 0.0) { return }
     let .Some(z) = bar_zone(d, i, axis) else { return }
-    let zone = clear_corners(eph, shown.presented[z], axis)
+    let zone = clear_window_corners(eph, shown.presented[z], axis)
     let b = bar ?? Bar { id: d.id[i], axis }
     let a: f32 = if legacy { 1.0 } else { b.alpha(now) }
     let w = if legacy { BAR_WIDE } else { b.width(now) }

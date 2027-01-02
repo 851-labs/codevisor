@@ -1,0 +1,95 @@
+/// A wheel over a scroll view is for that view wherever the pointer is in it, and not for what lies behind it.
+namespace ui.scroll_behind_tests
+
+@derive(Copy, Eq) priv enum Msg { Behind, Around }
+/// A view 100 by 100 with a row, a gap and more rows, over something that takes every wheel.
+@derive(Copy) priv struct Page { rows: u64 = 20, takes_around: bool = false, passes_over: bool = false, behind: u64 = 0, around: u64 = 0 }
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        v.stack("root", ui.Box { h: .Fill }) { mut v =>
+            v.rect("behind", ui.Box { w: .Fixed(200.0), h: .Fixed(200.0) })
+            v.on_input { move e => if e.kind is .Wheel { .. } { .Send(.Behind) } else { .Pass } }
+            v.col("around", ui.Box { w: .Fixed(100.0), h: .Fixed(100.0) }) { mut v =>
+                v.scroll("view", ui.Box { w: .Fixed(100.0), h: .Fixed(100.0), gap: 10.0 }) { mut v =>
+                    for i in 0..s.rows { v.button_box("row $i", "Row", .Fixed(100.0), .Fixed(30.0), ui.StyleId.none(), .Around) }
+                }
+            }
+            if s.takes_around {
+                v.on_input { move e => if e.kind is .Wheel { .. } { .Send(.Around) } else { .Pass } }
+            }
+            if s.passes_over {
+                // The edge of a pane, for example.
+                v.rect("over", ui.Box { w: .Fixed(200.0), h: .Fixed(200.0) })
+                v.on_input { move _e => .Pass }
+            }
+        }
+    }
+    fn on(mut s: Page, m: Msg, mut _c: ui.Cmds<Msg>) {
+        match m { .Behind => s.behind += 1, .Around => s.around += 1 }
+    }
+}
+priv struct Desk { scene: ui.Scene<Msg>, page: Page, shell: ui.FakeShell = ui.FakeShell {} }
+priv fn desk(page: Page) -> Desk {
+    let d = Desk { scene: ui.Scene.headless<Msg>(200.0, 200.0), page }
+    d.send(.Tick { now_ns: 1_000_000_000 })
+    move d
+}
+priv fn Desk.send(mut d: Desk, e: ui.Input) {
+    d.scene.input(mut d.page, e)
+    let _ = d.scene.show(mut d.page, mut d.shell, ui.OutlineText {})
+}
+/// Fingers on the trackpad at `y`, in the middle of the view.
+priv fn Desk.swipe(mut d: Desk, y: f32, dx: f32, dy: f32, phase: ui.ScrollPhase, momentum: ui.ScrollPhase = .None) {
+    d.send(.Tick { now_ns: d.scene.now_ns + 8_000_000 })
+    d.send(.Wheel { x: 50.0, y, dx, dy, phase, momentum_phase: momentum, precise: true })
+}
+priv fn Desk.offset(d: Desk) -> f32 { d.scene.scroll_of(ui.key("root").child("around").child("view")) }
+/// In the gap after the first row.
+priv const GAP_Y: f32 = 35.0
+
+test "a wheel in a gap scrolls the view as over a row, and what is behind doesn't hear of it" {
+    for y in [15.0f32, GAP_Y] {
+        let d = desk(Page {})
+        d.send(.Wheel { x: 50.0, y, dy: 20.0, precise: true })
+        assert d.offset() == 20.0 && d.page.behind == 0
+        // Beside the view it is for what is there.
+        d.send(.Wheel { x: 150.0, y, dy: 20.0, precise: true })
+        assert d.offset() == 20.0 && d.page.behind == 1
+    }
+}
+
+test "all of a gesture in a gap is for the view, also where it turns, and its momentum" {
+    let d = desk(Page {})
+    d.swipe(GAP_Y, 0.0, 0.0, .Began)
+    for _ in 0..3 { d.swipe(GAP_Y, 0.0, 10.0, .Changed) }
+    let at = d.offset()
+    d.swipe(GAP_Y, 9.0, 1.0, .Changed)
+    d.swipe(GAP_Y, 0.0, 0.0, .Ended)
+    d.swipe(GAP_Y, 0.0, 5.0, .None, .Began)
+    d.swipe(GAP_Y, 0.0, 0.0, .None, .Ended)
+    assert at >= 20.0 && d.offset() == at + 6.0 && d.page.behind == 0
+}
+
+test "what is behind gets a wheel that goes another way, or over a view with nothing to scroll" {
+    let d = desk(Page {})
+    d.send(.Wheel { x: 50.0, y: GAP_Y, dx: 20.0, dy: 0.0, precise: true })
+    assert d.page.behind == 1 && d.offset() == 0.0
+    let d = desk(Page { rows: 2 })
+    d.send(.Wheel { x: 50.0, y: GAP_Y, dy: 20.0, precise: true })
+    assert d.page.behind == 1
+}
+
+test "what is around the view is still asked before it" {
+    let d = desk(Page { takes_around: true })
+    d.send(.Wheel { x: 50.0, y: GAP_Y, dy: 20.0, precise: true })
+    assert d.page.around == 1 && d.page.behind == 0 && d.offset() == 0.0
+}
+
+test "what lets a wheel pass is as if it weren't there, for a view and for what scrolls itself" {
+    let d = desk(Page { passes_over: true })
+    d.send(.Wheel { x: 50.0, y: GAP_Y, dy: 20.0, precise: true })
+    assert d.offset() == 20.0 && d.page.behind == 0
+    d.send(.Wheel { x: 150.0, y: GAP_Y, dy: 20.0, precise: true })
+    assert d.page.behind == 1
+}

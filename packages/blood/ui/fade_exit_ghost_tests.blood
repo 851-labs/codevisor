@@ -583,7 +583,8 @@ test "re-entering a fading child under a translucent parent preserves presented 
     step_alpha(mut w, mut app, mut sh, t0 + FRAME_NS)
     step_alpha(mut w, mut app, mut sh, t0 + FRAME_NS * 3u64)
     let t_re = t0 + FRAME_NS * 4u64
-    let want_child = w.motion.at(child, .Alpha, t_re).x
+    // It goes on from the frame before, not from where the fade would be by now.
+    let want_child = w.motion.at(child, .Alpha, t0 + FRAME_NS * 3u64).x
     assert want_child > 0.05 && want_child < 0.39
     ui.dispatch_with(mut w, mut app, .SetChild { on: true }, alpha_app_draw, alpha_app_on)
     step_alpha(mut w, mut app, mut sh, t_re)
@@ -598,8 +599,8 @@ test "re-entering a fading child under a translucent parent preserves presented 
     step_alpha(mut w, mut app, mut sh, t1 + FRAME_NS)
     step_alpha(mut w, mut app, mut sh, t1 + FRAME_NS * 3u64)
     let t_both = t1 + FRAME_NS * 4u64
-    let want_p = w.motion.at(parent, .Alpha, t_both).x
-    let want_c = w.motion.at(child, .Alpha, t_both).x
+    let want_p = w.motion.at(parent, .Alpha, t1 + FRAME_NS * 3u64).x
+    let want_c = w.motion.at(child, .Alpha, t1 + FRAME_NS * 3u64).x
     assert want_p > 0.05 && want_c > 0.04
     ui.dispatch_with(mut w, mut app, .SetParent { on: true, op: 0.5 }, alpha_app_draw, alpha_app_on)
     step_alpha(mut w, mut app, mut sh, t_both)

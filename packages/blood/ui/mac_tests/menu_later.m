@@ -60,6 +60,16 @@ int main(void) {
         CHECK(menu.numberOfItems == 1 && [[menu itemAtIndex:0].title isEqualToString:@"E"]);
         // The submenu is gone, and nothing happens.
         CHECK(fill(TOKEN, 2, 'F') && menu.numberOfItems == 1);
+        // A red row has its words in both states: without an attributed title it would be empty while the menu is open.
+        static const uint8_t red[] = { 2, 1, 1 | 16, 3, 0, 0, 0, 1, 0, 'X' };
+        NSMenu *danger = ui_shell_test_popup(g_host, TOKEN, [NSData dataWithBytes:red length:sizeof red]);
+        NSMenuItem *remove = [danger itemAtIndex:0];
+        for (int lit = 0; lit < 3; lit++) {
+            [danger.delegate menu:danger willHighlightItem:lit == 1 ? remove : nil];
+            NSColor *ink = [remove.attributedTitle attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL];
+            CHECK([remove.attributedTitle.string isEqualToString:@"X"]);
+            CHECK(ink == (lit == 1 ? NSColor.selectedMenuItemTextColor : NSColor.systemRedColor), "%s", ink.description.UTF8String);
+        }
         blood_ui_close(g_host);
         puts("ok");
     }

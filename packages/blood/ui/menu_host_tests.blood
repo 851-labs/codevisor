@@ -386,7 +386,7 @@ test "menus open at the pointer, under a control or over it" {
     let r = ui.Rect.new(10.0, 20.0, 100.0, 28.0)
     assert ui.menu_place(.Context, r, .Some((3.0, 4.0))) == ui.MenuPlace { x: 3.0, y: 4.0, w: 0.0, h: 0.0 }
     assert ui.menu_place(.Context, r, .None) == ui.MenuPlace { x: 10.0, y: 48.0, w: 0.0, h: 0.0 }
-    assert ui.menu_place(.PullDown, r, .None) == ui.MenuPlace { x: 10.0, y: 52.0, w: 0.0, h: 0.0 }
+    assert ui.menu_place(.PullDown, r, .None) == ui.MenuPlace { x: 5.0, y: 51.0, w: 0.0, h: 31.0 }
     assert ui.menu_place(.PopUp, r, .None) == ui.MenuPlace { x: 10.0, y: 20.0, w: 100.0, h: 28.0 }
 }
 

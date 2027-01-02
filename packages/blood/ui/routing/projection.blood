@@ -542,7 +542,7 @@ fn commit_for<S: ui.engine.Backend>(decl: ui.engine.Decl, laid: ui.engine.Laid, 
         shown.parent.push(p_node)
         shown.end.push(decl.end[i])
         let up = motion.lifts.ids.len() > 0u64 && is_aloft(motion, id, t_ns)
-        shown.raised.push(up || (p_node != ui.NO_NODE && shown.raised[p_node.to_u64()]))
+        shown.raised.push(up || shown.style[i].raised || (p_node != ui.NO_NODE && shown.raised[p_node.to_u64()]))
         shown.lift.push(if up { lift_height(motion, id, t_ns) } else { 0.0 })
         shown.clip.push(p_clip)
         shown.clip_radii.push(p_clip_radii)
