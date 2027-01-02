@@ -72,14 +72,14 @@ public struct StepClock {
 }
 
 public enum LaunchctlPrintOutput {
-  public static func isRunning(_ result: CommandResult) -> Bool? {
-    if result.exitCode == 3 || result.exitCode == 113 { return false }
-    guard result.exitCode == 0 else { return nil }
-    if let pid = pid(in: result.standardOutput), pid > 0 { return true }
+  public static func jobState(_ result: CommandResult) -> ServerJobState {
+    if result.exitCode == 3 || result.exitCode == 113 { return .stopped }
+    guard result.exitCode == 0 else { return .unknown }
+    if let pid = pid(in: result.standardOutput).flatMap(Int32.init(exactly:)), pid > 0 { return .running(pid: pid) }
     let lines = result.standardOutput.split(whereSeparator: \.isNewline)
       .map { $0.trimmingCharacters(in: .whitespaces) }
-    if lines.contains("state = not running") || lines.contains("state = waiting") { return false }
-    return nil
+    if lines.contains("state = not running") || lines.contains("state = waiting") { return .stopped }
+    return .unknown
   }
 
   public static func pid(in output: String) -> Int? {

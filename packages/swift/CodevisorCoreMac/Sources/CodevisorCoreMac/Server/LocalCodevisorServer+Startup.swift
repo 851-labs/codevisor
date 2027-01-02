@@ -26,7 +26,7 @@ extension LocalCodevisorServer {
       let result = await waitUntilHealthy(
         process: nil, expectedBootId: nil, requiresBundledIdentity: true,
         initialAttemptLimit: managedStartupPollAttempts,
-        jobProbe: service.isJobRunning
+        jobProbe: service.jobState
       )
       guard case let .unavailable(message) = result else { return result }
       captureStartupDiagnostics(message)

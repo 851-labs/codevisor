@@ -58,6 +58,7 @@ public final class LocalCodevisorServer: LocalServerControlling {
   let healthPollInterval: Duration
   let healthPollAttempts: Int
   let managedStartupPollAttempts: Int
+  let processWork: ServerProcessWork.Reader
   let lifecycleLog: ServerLifecycleLog
   public internal(set) var startupStep: String?
   var process: Process?
@@ -107,13 +108,14 @@ public final class LocalCodevisorServer: LocalServerControlling {
     dataUpgradeStatusURL: URL = LocalCodevisorServer.defaultDataUpgradeStatusURL(),
     startupStatusURL: URL? = nil,
     startupStallTimeout: Duration = .seconds(30),
-    startupMaximumDuration: Duration = .seconds(10 * 60),
+    startupMaximumDuration: Duration = .seconds(60 * 60),
     computerUseBridge: ComputerUseBridge? = nil,
     serverEnvironmentProvider: @escaping ServerEnvironmentProvider = LocalCodevisorServer.defaultServerEnvironment,
     launcher: @escaping Launcher = LocalCodevisorServer.launchProcess,
     healthPollInterval: Duration = .milliseconds(250),
     healthPollAttempts: Int = 2400,
     managedStartupPollAttempts: Int = 120,
+    processWork: @escaping ServerProcessWork.Reader = ServerProcessWork.read,
     staleListenerTerminator: ListenerTerminator? = nil,
     shutdownProbe: (@MainActor () async -> Bool)? = nil
   ) {
@@ -138,6 +140,7 @@ public final class LocalCodevisorServer: LocalServerControlling {
     self.healthPollInterval = healthPollInterval
     self.healthPollAttempts = healthPollAttempts
     self.managedStartupPollAttempts = managedStartupPollAttempts
+    self.processWork = processWork
     self.staleListenerTerminator = staleListenerTerminator
     self.lifecycleLog = ServerLifecycleLog(fileURL: logURL)
   }
