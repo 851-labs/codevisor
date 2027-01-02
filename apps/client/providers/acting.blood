@@ -177,6 +177,9 @@ priv fn State.take(mut s: State, e: Event) -> Option<Turn> {
             }
         } else { s.consent.take(e.id, answer.clone()) }
         .Vendors(answer) => {
+            if answer is .Ok(now) {
+                for v in now.providers { if !s.named.any({ old => old.id == v.id }) { s.named.push(v.clone()) } }
+            }
             s.vendors.take(e.id, answer.clone())
             if s.macs.take(e.id, answer.clone()) && answer is .Ok(can) && !can.capabilities.is_empty() {
                 for one in s.macs.each() {
