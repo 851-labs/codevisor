@@ -87,6 +87,14 @@ test "the channel can’t be changed while something is updated" {
     d.advance_ms(300)
     assert d.says("Wait until the update is done.")
 }
+test "a version that went because the disk was full is named with the room it made, and nobody can go back" {
+    let d = open_updates("stable")
+    let previous = client.updates.Previous.GivenUp { freed_bytes: 1_240_000_000 }
+    hear(mut d, client.updates.Overview { previous, ..client.samples.updates() })
+    d.advance_ms(300)
+    assert d.shows("Previous version") && d.shows("Removed to make room") && !d.shows("Go Back…")
+    assert d.shows("Your disk was almost full, and this freed 1.24 GB. You can’t go back to that version any more.")
+}
 test "the version before the update is offered with its last day, and asked about before anything happens" {
     let d = open_updates(client.samples.UPDATED_CHANNEL)
     provide { client.samples.Updates } {

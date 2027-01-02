@@ -94,8 +94,9 @@ beside the program, and the guard takes it along.
 ## What it keeps, and how long
 
 The record, the old version and the copies are in `~/.codevisor/update`. A server without the app has them in `update` in
-its data folder, and its old version beside the new one. They go after 7 days, or as soon as less than 20 GB of the disk
-is free, but never before the new version has shown that it works. The Blood server calls `tidy` every hour.
+its data folder, and its old version beside the new one. They go after 7 days, or as soon as less than 5 GB of the disk
+is free, and on the first day only below 1 GB. They never go before the new version has shown that it works.
+`keeping.blood` has these numbers. The Blood server calls `tidy` every hour.
 
 ## Work on it
 

@@ -6,17 +6,19 @@ priv fn old_version() -> client.updates.Kept { .Version { version: "0.9", until_
 test "a kept version is offered until it is gone, and its failure stays until then" {
     let h = Hub {}
     h.take_kept(.Nothing)
-    assert h.way_back is .None && h.begin_return().is_empty()
+    assert h.previous is .Nothing && h.begin_return().is_empty()
     h.take_kept(old_version())
-    assert h.way_back == .Some(client.updates.WayBack { version: "0.9", until_ms: 7 })
+    assert h.previous == .Kept(client.updates.WayBack { version: "0.9", until_ms: 7 })
     assert h.begin_return().len() == 1 && h.begin_return().is_empty() && h.overview().is_busy()
     h.take_kept(.Nothing)
-    assert h.way_back is .Some(_)
-    h.way_back = .Some(client.updates.WayBack { version: "0.9", until_ms: 7, going: .Failed { reason: "No" } })
+    assert h.previous is .Kept(_)
+    h.previous = .Kept(client.updates.WayBack { version: "0.9", until_ms: 7, going: .Failed { reason: "No" } })
     h.take_kept(old_version())
-    assert h.way_back is .Some(w) && w.going == .Failed { reason: "No" }
+    assert h.previous is .Kept(w) && w.going == .Failed { reason: "No" }
+    h.take_kept(.GivenUp { freed_bytes: 9 })
+    assert h.previous == .GivenUp { freed_bytes: 9 } && h.begin_return().is_empty()
     h.take_kept(.Nothing)
-    assert h.way_back is .None
+    assert h.previous is .Nothing
 }
 @tag("live") test "the app pauses its chats, leaves the guard behind and asks to be closed for the version before" {
     let (client_end, worker_end) = worker.open<Job, client.updates.Overview>()

@@ -77,7 +77,7 @@ priv fn waits_for_copy(change: server.values.Value) -> bool {
 
 priv fn is_over(change: server.values.Value) -> bool {
     let state = change.record("state")
-    change.is_text("state", "healthy") || state.has("restored") || state.has("restore_failed") || state.has("not_installed")
+    change.is_text("state", "healthy") || state.has("given_up") || state.has("restored") || state.has("restore_failed") || state.has("not_installed")
 }
 
 /// `resume` brings the guard back after a power cut, when nobody else does. One that is still at work stays the only one.

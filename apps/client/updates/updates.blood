@@ -7,7 +7,7 @@ namespace client.updates
     pub all: UpdateAll = .Idle
     pub app: ThisApp = .Stays
     pub notice: Notice = .None
-    pub way_back: Option<WayBack> = .None
+    pub previous: Previous = .Nothing
     pub machines: Vec<OnMachine> = []
     pub sandboxes: Vec<SandboxGroup> = []
 }
@@ -27,7 +27,14 @@ namespace client.updates
     /// The version that they updated to didn't work.
     CameBack
 }
-/// The version of this app from before the last update. It is there for some days, and never replaced meanwhile.
+/// The version of this app from before the last update.
+@derive(Eq, Show) pub enum Previous {
+    Nothing
+    /// It is there for some days, and never replaced meanwhile.
+    Kept(WayBack)
+    /// It went early, because the disk was almost full.
+    GivenUp { freed_bytes: u64 }
+}
 @derive(Eq, Show) pub struct WayBack {
     pub version: str, pub until_ms: i64, pub app: KeptApp = .Blood, pub going: Return = .Offered
 }
@@ -118,12 +125,12 @@ pub fn Overview.count(o: Overview) -> u64 {
 }
 /// Whether the Swift app is opened as soon as this one has ended.
 pub fn Overview.returns_to_swift(o: Overview) -> bool {
-    o.way_back is .Some(w) && w.going is .Leaving && w.app is .Swift
+    o.previous is .Kept(w) && w.going is .Leaving && w.app is .Swift
 }
 pub fn WayBack.is_taken(w: WayBack) -> bool { w.going is .Working(_) | .Leaving }
 /// Whether something is being updated or taken back, so that nothing else may begin.
 pub fn Overview.is_busy(o: Overview) -> bool {
-    o.all is .Running || o.way_back is .Some(w) && w.is_taken()
+    o.all is .Running || o.previous is .Kept(w) && w.is_taken()
         || o.machines.any({ m => m.each().any({ c => c.is_working() }) }) || o.sandboxes.any({ g => g.is_working() })
 }
 

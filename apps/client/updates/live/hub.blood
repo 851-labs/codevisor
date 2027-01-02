@@ -15,7 +15,7 @@ struct Hub {
     brings: Brings = .Server
     app_version: str = ""
     notice: client.updates.Notice = .None
-    way_back: Option<client.updates.WayBack> = .None
+    previous: client.updates.Previous = .Nothing
     /// What the window has heard last.
     told: client.updates.Overview = client.updates.Overview {}
     orders: Vec<(u64, Order)> = []
@@ -75,9 +75,9 @@ fn Hub.follow(mut h: Hub, machines: Vec<client.workspaces.Machine>) -> Vec<clien
 }
 fn Hub.overview(h: Hub) -> client.updates.Overview {
     let is_replaced = h.this_computer() is .Some(host) && host.own is .Leaving
-    let is_left = h.way_back is .Some(w) && w.going is .Leaving
+    let is_left = h.previous is .Kept(w) && w.going is .Leaving
     client.updates.Overview {
-        check: h.check, all: h.all, notice: h.notice, way_back: h.way_back.clone()
+        check: h.check, all: h.all, notice: h.notice, previous: h.previous.clone()
         app: if is_replaced || is_left { .MustEnd } else { .Stays }
         machines: [host.overview(h.channel) for host in h.hosts if !host.is_sandbox() && host.knows_something()]
         sandboxes: h.sandbox_groups()
@@ -140,7 +140,7 @@ fn Hub.begin(mut h: Hub, move job: Job) -> Vec<Order> {
 }
 priv fn Hub.begin_server(mut h: Hub, move machine: client.workspaces.MachineId, move start: Start) -> Vec<Order> {
     let i = h.index(machine) ?? return []
-    if h.way_back is .Some(w) && w.is_taken() { return [] }
+    if h.previous is .Kept(w) && w.is_taken() { return [] }
     // What the server of the app says of an update is about the one that this app runs.
     if h.hosts[i].brings is .Server { return [] }
     if h.hosts[i].server is .Updating(_) { return [] }
@@ -151,7 +151,7 @@ priv fn Hub.begin_server(mut h: Hub, move machine: client.workspaces.MachineId, 
 }
 priv fn Hub.begin_own(mut h: Hub, i: u64, asker: Asker) -> Vec<Order> {
     if h.hosts[i].own.is_busy() || h.hosts[i].server is .Updating(_) { return [] }
-    if h.way_back is .Some(w) && w.is_taken() { return [] }
+    if h.previous is .Kept(w) && w.is_taken() { return [] }
     h.hosts[i].own.begin(LOOKING)
     [.Own(asker)]
 }
