@@ -199,8 +199,8 @@ const unixEnvironment = ({ home, bin }) => {
   const shell = join(bin, "shell")
   writeProgram(join(bin, "codex"), `exec "${process.execPath}" "${fakeCodex}" "$@"`)
   const inTerminalTab = "if [ -t 0 ]; then exec /bin/sh -i; fi"
-  const printEnvironment = "exec /usr/bin/env"
-  writeProgram(shell, `${inTerminalTab}\n${printEnvironment}`)
+  const withoutProfile = 'for command; do :; done\nexec /bin/sh -c "$command"'
+  writeProgram(shell, `${inTerminalTab}\n${withoutProfile}`)
   const node = join(bin, "node")
   rmSync(node, { force: true })
   symlinkSync(process.execPath, node)
@@ -309,7 +309,8 @@ const addGoose = (folder, bin) => {
   if (process.platform !== "win32") {
     writeProgram(
       join(bin, "goose"),
-      `FAKE_AGENT_SCRIPT="${path}" exec "${process.execPath}" "${fakeGoose}" "$@"`
+      `if [ "$1" = update ]; then exec "${join(bin, "brew")}"; fi
+FAKE_AGENT_SCRIPT="${path}" exec "${process.execPath}" "${fakeGoose}" "$@"`
     )
     return
   }
