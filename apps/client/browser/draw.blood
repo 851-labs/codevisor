@@ -12,10 +12,6 @@ pub fn State.draw(
 
 priv fn State.parts(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, controls: bool, active: bool) {
     v.col("parts", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        if !(s.driver is .Person) {
-            kit.button(mut v, "take-over", "Chat controls this page · Take over",
-                kit.Button { size: .Small }, p, .TakeOver)
-        }
         s.dimensions(size.w, p, mut v)
         if controls {
             let pad = ui.Insets { left: kit.SPACE_S, right: kit.SPACE_S }
@@ -69,7 +65,10 @@ pub fn State.toolbar(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>, 
         kit.toolbar_history(mut v, "history", "Navigation", history, p) { direction =>
             if direction < 0 { .Navigate(.Back) } else { .Navigate(.Forward) }
         }
-        let extra = if s.downloads.is_empty() { 0.0 } else { 32.0 + kit.SPACE_S }
+        // In the row of the address, so that the page stays where it is when it changes hands.
+        let (notice, notice_w) = take_over_notice(width)
+        let extra = (if s.downloads.is_empty() { 0.0 } else { 32.0 + kit.SPACE_S })
+            + if s.driver is .Person { 0.0 } else { notice_w + kit.SPACE_S }
         let w = std.num.clamp(width - kit.HISTORY_WIDTH - kit.SPACE_S - extra, 80.0, 600.0)
         let box = ui.Box { w: .Fixed(w), h: .Fixed(32.0) }
         v.glass_box("location", p.glass(p.clamped_radius(16.0)), box) { mut v =>
@@ -94,11 +93,21 @@ pub fn State.toolbar(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>, 
                 }
             }
         }
+        if !(s.driver is .Person) {
+            let button = kit.Button { size: .Small, w: notice_w, accessibility_label: TAKE_OVER }
+            kit.button(mut v, "take-over", notice, button, p, .TakeOver)
+        }
         if !s.downloads.is_empty() {
             let button = kit.IconButton { role: .Ghost, side: 32.0 }
             kit.icon_button(mut v, "downloads", "Downloads", client.icons.Icon.Download.symbol(), button, p, .Downloads)
         }
     }
+}
+
+priv const TAKE_OVER: str = "Chat controls this page · Take over"
+/// The words and their room, shorter where the address needs it.
+priv fn take_over_notice(width: f32) -> (str, f32) {
+    if width >= 560.0 { (TAKE_OVER, 236.0) } else { ("Take Over", 76.0) }
 }
 
 /// From the edge of its capsule to the address.

@@ -28,7 +28,7 @@ const greet = (name) => `await tab.playwright.getByLabel("Name").fill("${name}")
 const STEPS = [
   ["A page opens behind the tab in front. The app may ask whether the chat is allowed to: allow it, and go to the new tab.",
     `var tab = await browser.tabs.new(); await tab.goto("${address}"); await tab.title()`, (it) => it === "Trial"],
-  ["Over the page stands “Chat controls this page · Take over”. A pointer glides to Greet, and the page says Hello Ada.", greet("Ada"), (it) => it === "Hello Ada"],
+  ["Beside the address stands “Chat controls this page · Take over”. A pointer glides to Greet, and the page says Hello Ada.", greet("Ada"), (it) => it === "Hello Ada"],
   ["The page shows smaller in the pane and says 1600 x 1200. The bar with the dimensions is there.",
     `var view = await tab.capabilities.get("viewport"); await view.set({ width: 1600, height: 1200 }); await tab.playwright.waitForTimeout(600); await tab.playwright.locator("#size").textContent()`,
     (it) => it === "1600 x 1200"],

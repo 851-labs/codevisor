@@ -358,7 +358,10 @@ fn State.receive(mut s: State, move e: webview.Event) {
             s.sized(r)
         }
         .Activity(a) => s.checked(e.page, a)
-        .CaptureFailed => if s.load is .WaitingForPaint(_) { s.load = .Failed(e.page, -2) }
+        // The picture before is as good as a new one while nothing hides the page.
+        .CaptureFailed => if s.load is .WaitingForPaint(_) {
+            s.load = if s.snapshot is .Ready { .. } { .Ready(e.page) } else { .Failed(e.page, -2) }
+        }
         .History(history) => s.history = history
         .Painted => {
             if s.load is .Loading(_) { s.load = .Painting(e.page) }

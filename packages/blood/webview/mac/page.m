@@ -133,6 +133,8 @@ void web_stop(void) {
 @property(nonatomic, copy) NSString *goesTo;
 @property(nonatomic) int install;
 @property(nonatomic, copy) NSDictionary *device;
+// The client has a picture of this page with this device in a pane of this size.
+@property(nonatomic) BOOL isPhotographed;
 @property(nonatomic) NSTimeInterval nextRefresh;
 @property(nonatomic) int reveal;
 - (void)changed;
@@ -503,6 +505,7 @@ static BOOL sendMethod(cef_browser_host_t *, int, NSString *, NSDictionary *);
 - (void)setFrameSize:(NSSize)size {
     [super setFrameSize:size];
     if (!self.slot) return;
+    self.isPhotographed = NO;
     // Let Chromium lay out the new viewport before asking it for a PNG. A capture on
     // the first tick of a split can leave the old full-width picture under the pane.
     schedule(NULL, 0);
@@ -640,6 +643,16 @@ static void resizeResult(NSNumber *slot, BOOL ok) {
     [resizes removeObjectForKey:slot];
 }
 
+// How much smaller a made-up device shows, so that all of it has room.
+static CGFloat shownScale(WebContainer *container, NSDictionary *device) {
+    CGFloat w = [device[@"width"] doubleValue], h = [device[@"height"] doubleValue];
+    return w > 0 && h > 0 ? MIN(1, MIN(NSWidth(container.bounds) / w, NSHeight(container.bounds) / h)) : 1;
+}
+static BOOL sendDevice(cef_browser_host_t *host, int number, WebContainer *container, NSDictionary *device) {
+    return sendMethod(host, number, @"Emulation.setDeviceMetricsOverride", @{
+        @"width":device[@"width"], @"height":device[@"height"], @"scale":@(shownScale(container, device)),
+        @"dontSetVisibleSize":@YES, @"deviceScaleFactor":device[@"ratio"], @"mobile":device[@"mobile"]});
+}
 static void resizePage(cef_browser_t *browser, NSNumber *slot, const uint8_t *bytes, size_t length) {
     NSData *data = [NSData dataWithBytes:bytes length:length];
     NSDictionary *size = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
@@ -650,13 +663,12 @@ static void resizePage(cef_browser_t *browser, NSNumber *slot, const uint8_t *by
     CGFloat w = [size[@"width"] doubleValue], h = [size[@"height"] doubleValue];
     NSRect bounds = container.bounds;
     BOOL reset = w == 0 && h == 0;
-    CGFloat scale = reset ? 1 : MIN(1, MIN(NSWidth(bounds) / w, NSHeight(bounds) / h));
-    NSString *method = reset ? @"Emulation.clearDeviceMetricsOverride" : @"Emulation.setDeviceMetricsOverride";
-    NSDictionary *params = reset ? @{} : @{@"width":@(w), @"height":@(h), @"scale":@(scale),
-        @"dontSetVisibleSize":@YES, @"deviceScaleFactor":size[@"ratio"], @"mobile":size[@"mobile"]};
+    CGFloat scale = shownScale(container, size);
     int first = ++sequence, second = ++sequence;
     resizes[slot] = @{@"id":size[@"id"], @"first":@(first), @"second":@(second)};
-    if (!registrations[slot] || !(scale > 0) || !sendMethod(host, first, method, params) ||
+    if (!registrations[slot] || !(scale > 0) ||
+        !(reset ? sendMethod(host, first, @"Emulation.clearDeviceMetricsOverride", @{})
+                : sendDevice(host, first, container, size)) ||
         !sendMethod(host, second, @"Emulation.setTouchEmulationEnabled", @{@"enabled":size[@"touch"]})) {
         resizeResult(slot, NO);
     } else {
@@ -666,6 +678,29 @@ static void resizePage(cef_browser_t *browser, NSNumber *slot, const uint8_t *by
                                                    w*scale, h*scale);
     }
     RELEASE(host);
+}
+
+// The picture of a made-up device as its pane shows it: smaller, in the middle, and the color of its corner around it.
+static NSMutableData *inPane(NSData *rgba, size_t w, size_t h, CGSize pane, CGRect place) {
+    size_t wide = (size_t)pane.width, high = (size_t)pane.height;
+    NSMutableData *out = [NSMutableData dataWithLength:wide * high * 4];
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    CGBitmapInfo info = (CGBitmapInfo)kCGImageAlphaPremultipliedLast;
+    CGDataProviderRef bytes = CGDataProviderCreateWithCFData((__bridge CFDataRef)rgba);
+    CGImageRef image = CGImageCreate(w, h, 8, 32, w * 4, rgb, info, bytes, NULL, true, kCGRenderingIntentDefault);
+    CGContextRef ctx = CGBitmapContextCreate(out.mutableBytes, wide, high, 8, wide * 4, rgb, info);
+    if (image && ctx) {
+        const uint8_t *corner = rgba.bytes;
+        CGContextSetRGBFillColor(ctx, corner[0] / 255.0, corner[1] / 255.0, corner[2] / 255.0, 1);
+        CGContextFillRect(ctx, CGRectMake(0, 0, wide, high));
+        CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+        CGContextDrawImage(ctx, place, image);
+    } else out = nil;
+    if (ctx) CGContextRelease(ctx);
+    if (image) CGImageRelease(image);
+    CGDataProviderRelease(bytes);
+    CGColorSpaceRelease(rgb);
+    return out;
 }
 
 static void result(cef_dev_tools_message_observer_t *self, cef_browser_t *b, int identifier, int success,
@@ -709,6 +744,21 @@ static void result(cef_dev_tools_message_observer_t *self, cef_browser_t *b, int
         return;
     }
     if (![requests[slot] isEqual:@(identifier)]) return;
+    // Chromium shows a page in full size while it takes a picture of it, and sometimes leaves it so.
+    CGSize pane = CGSizeZero;
+    CGRect place = CGRectZero;
+    cef_browser_t *photographed = view.device ? browsers[slot].pointerValue : NULL;
+    if (photographed) {
+        cef_browser_host_t *host = photographed->get_host(photographed);
+        sendDevice(host, ++sequence, view, view.device);
+        NSView *child = (__bridge NSView *)host->get_window_handle(host);
+        CGFloat dots = view.window.backingScaleFactor ?: 1;
+        pane = CGSizeMake(NSWidth(view.bounds) * dots, NSHeight(view.bounds) * dots);
+        place = CGRectMake(NSMinX(child.frame) * dots, NSMinY(child.frame) * dots,
+                           NSWidth(child.frame) * dots, NSHeight(child.frame) * dots);
+        RELEASE(host);
+        view.isPhotographed = success;
+    }
     NSData *reply = [NSData dataWithBytes:bytes length:size];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSDictionary *json = success ? [NSJSONSerialization JSONObjectWithData:reply options:0 error:NULL] : nil;
@@ -731,6 +781,11 @@ static void result(cef_dev_tools_message_observer_t *self, cef_browser_t *b, int
             } else rgba = nil;
         }
         if (image) CGImageRelease(image);
+        if (rgba && pane.width >= 1 && pane.height >= 1) {
+            rgba = inPane(rgba, w, h, pane, place);
+            w = (size_t)pane.width;
+            h = (size_t)pane.height;
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (![requests[slot] isEqual:@(identifier)]) return;
             [requests removeObjectForKey:slot];
@@ -785,8 +840,7 @@ static void speak(cef_browser_t *b, NSNumber *slot, const uint8_t *bytes, size_t
     observe(host, slot);
     NSData *message = [NSData dataWithBytes:bytes length:length];
     WebContainer *container = (WebContainer *)((__bridge NSView *)host->get_window_handle(host)).superview;
-    CGFloat w = [container.device[@"width"] doubleValue], h = [container.device[@"height"] doubleValue];
-    CGFloat scale = w > 0 && h > 0 ? MIN(1, MIN(NSWidth(container.bounds) / w, NSHeight(container.bounds) / h)) : 1;
+    CGFloat scale = shownScale(container, container.device);
     NSMutableDictionary *json = isPoint && scale > 0 && scale < 0.9999
         ? [NSJSONSerialization JSONObjectWithData:message options:NSJSONReadingMutableContainers error:NULL] : nil;
     if (json[@"params"]) {
@@ -811,6 +865,14 @@ uint64_t web_heard(uint32_t slot, uint8_t *out, size_t capacity) {
     return message.length;
 }
 static void capture(cef_browser_t *b, NSNumber *slot) {
+    WebContainer *container = parents[slot];
+    // Each picture shows a smaller page in full size for a moment. In sight it isn't needed: a new one is taken as soon as
+    // something hides the page, and until then the one before stays.
+    if (container.isPhotographed && container.device && shownScale(container, container.device) < 0.9999
+        && !container.isHiddenOrHasHiddenAncestor) {
+        update(b)[@"picture"] = @NO;
+        return;
+    }
     cef_browser_host_t *host = b->get_host(b);
     observe(host, slot);
     requests[slot] = @(++sequence);
@@ -951,6 +1013,7 @@ static void committed(cef_load_handler_t *self, cef_browser_t *b, cef_frame_t *f
         cef_string_userfree_t now = frame->get_url(frame);
         leaveEmpty(b, text(now));
         if (now) freeString(now);
+        parents[slot].isPhotographed = NO;
         [icons removeObjectForKey:slot];
         update(b)[@"icon"] = @{@"w":@0, @"h":@0, @"rgba":@""};
     }
@@ -1633,7 +1696,11 @@ void web_action(uint32_t slot, int32_t action, const uint8_t *url, size_t length
         return;
     }
     if (action == 27) { fetchPage(b, slot, url, length); return; }
-    if (action == 26) { resizePage(b, @(slot), url, length); return; }
+    if (action == 26) {
+        parents[@(slot)].isPhotographed = NO;
+        resizePage(b, @(slot), url, length);
+        return;
+    }
     if (action >= 22 && action <= 25) { inspect(b, @(slot), action, url, length); return; }
     if (action >= 18 && action <= 21) { downloadAction(@(slot), action, url, length); return; }
     if (action == 17) { answerDialog(@(slot), url, length); return; }

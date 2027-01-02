@@ -100,6 +100,11 @@ test "a failed first capture ends loading and a later missed refresh preserves a
     loaded.receive(event(1, .Painted))
     loaded.receive(event(1, .CaptureFailed))
     assert loaded.load is .Ready(_)
+    let again = opened()
+    again.snapshot = .Ready { image: ui.ImageId.none(), size: ui.Size { w: 1.0, h: 1.0 }, background: ui.Color.clear() }
+    again.receive(event(1, .Finished))
+    again.receive(event(1, .CaptureFailed))
+    assert again.load is .Ready(_)
 }
 
 test "the address and the page hand each other the keyboard" {
@@ -463,6 +468,20 @@ test "taking over a chat page answers what waited and ends access before typing"
     d.click("Chat controls this page · Take over")
     assert d.page.state.driver is .Person && d.page.state.take_said()[0].what is .Refused(5, _)
     assert d.page.state.control(chat_channel(), asks(6, "Page.reload"), 3) is .Refused(_)
+}
+
+test "the pointer of the chat goes with it, and the page stays where it is" {
+    let s = driven()
+    joined(mut s)
+    let _ = told(mut s)
+    let d = kit.testing.TestWindow.open(900.0, 440.0, Pane { state: move s })
+    let top = d.rect_of(d.page.state.name())
+    d.click("Chat controls this page · Take over")
+    assert d.page.state.commands.any({ c => c is .Run(script) && script.contains("codevisor-pointer-layer") })
+    d.redraw()
+    assert !d.shows("Chat controls this page · Take over")
+    let after = d.rect_of(d.page.state.name())
+    assert after.y == top.y && after.h == top.h
 }
 
 test "Stay keeps the same child and Leave waits for Chromium to confirm the close" {

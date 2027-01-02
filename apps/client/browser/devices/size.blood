@@ -84,7 +84,8 @@ fn Device.answer(mut d: Device, result: webview.ResizeResult) {
 
 fn State.dimensions(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     if s.device.status is .Normal { return }
-    let bar = ui.Box { w: .Fill, h: .Fixed(36.0), align: .Center, gap: kit.SPACE_XS }
+    let pad = ui.Insets { left: kit.SPACE_S, right: kit.SPACE_S }
+    let bar = ui.Box { w: .Fill, h: .Fixed(36.0), align: .Center, gap: kit.SPACE_XS, pad }
     v.row("devices", bar) { mut v =>
         let small = kit.Button { size: .Small }
         kit.button(mut v, "sizes", "Dimensions", small, p, .Size(.Menu))

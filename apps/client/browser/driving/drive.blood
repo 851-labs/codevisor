@@ -60,7 +60,12 @@ priv fn State.let_go(mut s: State, why: str) {
     }
     s.driver = .Owned(drive.target.clone())
 }
+/// What draws the chat's pointer in the page, for the browser tools of a server.
+priv const REMOVE_POINTER: str = "document.getElementById('codevisor-pointer-layer')?.remove()"
 fn State.take_over(mut s: State) {
+    // It lies there for a minute after the chat is done, too.
+    if s.driver is .Person { return }
+    if s.load.page().is_some() { s.commands.push(.Run(REMOVE_POINTER)) }
     s.let_go("The person took this page over")
     s.driver = .Person
 }
