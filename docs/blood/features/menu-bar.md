@@ -15,6 +15,7 @@
 - [x] Quit in the menu bar, with its question, from the main window, the settings, the pages of the first start, and after the settings were closed with ⌘W.
 - [x] Restart with the button in Settings after Screen Recording was allowed. It ended without a question and was open again at once, with the message in the composer. The permission was pretended.
 - [x] Turn “Open at login” on and off in the packaged app. macOS said the same each time.
+- [x] Log out with ⇧⌘Q and log in again with “Open at login” on and the Mac's own “Reopen windows when logging in” off, in the signed app. It ended without a question. Three seconds after the Finder it was open again, with its window in the same place and the same chat, and its server was back without help. As with any login item, the Finder keeps the keyboard.
 - [x] Find the Browser menu while a page on the web has the keyboard, and only then.
 
 ![Commands available with no window open](screens/menu-bar.png)
@@ -27,7 +28,7 @@ The same mode is called "Notification area mode" there. The icon stays when the 
 
 ## Left
 
-- [ ] (S) Log in and find Codevisor open, with "Open at login" turned on. macOS has it on its list, but nobody has logged in to try.
+- [ ] (S) Log in with "Open at login" and menu bar mode both turned on, and find the icon without a window. So far only tried with a window.
 
 ## State and wire
 
