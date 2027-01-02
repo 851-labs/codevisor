@@ -24,7 +24,9 @@ forget_versions() {
         runuser -u "$person" -- sh -c '
             cd "$1/.codevisor" || exit
             for version in versions/linux-*; do
-                case "${version#versions/linux-}" in "" | *[!0-9]*) ;; *) rm -rf "$version" ;; esac
+                # With what the updater puts beside one, such as linux-7.early.
+                build=${version#versions/linux-}
+                case "${build%%.*}" in "" | *[!0-9]*) ;; *) rm -rf "$version" ;; esac
             done
             rm -rf fetch linux-build
             rmdir versions' sh "$home" </dev/null >/dev/null 2>&1 || true
