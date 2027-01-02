@@ -1,0 +1,95 @@
+name: Notarize a test build of the Blood app
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: A run of "Build the Blood app" from the last day that was started by hand on main.
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: notarize-client-blood
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  RUN_ID: ${{ inputs.run_id }}
+  VERSION: 0.0.1
+
+jobs:
+  turn:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/_wait-for-macs.yml
+  notarize:
+    needs: turn
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 10
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+        timeout-minutes: 10
+      - name: Take only an app that main built
+        id: built
+        timeout-minutes: 5
+        run: |
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")"
+          jq -e '.path == ".github/workflows/build-client-blood.yml" and .head_branch == "main" and .event == "workflow_dispatch"' <<<"$run" >/dev/null \
+            || { echo "Run $RUN_ID isn't one of Build the Blood app that was started by hand on main." >&2; exit 1; }
+          echo "build=$(jq -r .run_number <<<"$run")" >> "$GITHUB_OUTPUT"
+      - name: Download the signed app
+        timeout-minutes: 15
+        run: |
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name codevisor-blood-mac --dir build/signed
+          ditto -x -k build/signed/Codevisor-mac.zip build/app
+      - name: Check every part, identifier, permission and signature
+        env:
+          BUILD: ${{ steps.built.outputs.build }}
+        run: node scripts/release/blood-app/check.mjs build/app/Codevisor.app "$VERSION" "$BUILD"
+      - name: Let Apple check it and staple the ticket
+        timeout-minutes: 40
+        env:
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: node scripts/release/blood-app/notarize.mjs build/app/Codevisor.app
+      - name: Pack it
+        run: |
+          mkdir build/notarized
+          ditto -c -k --keepParent build/app/Codevisor.app build/notarized/Codevisor-mac.zip
+      - name: Keep it for a day
+        timeout-minutes: 15
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: codevisor-blood-mac-notarized
+          path: build/notarized/Codevisor-mac.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  try:
+    needs: notarize
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 10
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+        timeout-minutes: 10
+      - name: Download it on a Mac that never saw Codevisor
+        timeout-minutes: 15
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name codevisor-blood-mac-notarized --dir build/downloaded
+          ditto -x -k build/downloaded/Codevisor-mac.zip build/app
+      - name: Ask Gatekeeper as for a download
+        run: |
+          spctl --status || sudo spctl --global-enable
+          node scripts/release/blood-app/gatekeeper.mjs build/app/Codevisor.app
