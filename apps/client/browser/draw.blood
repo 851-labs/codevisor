@@ -3,7 +3,14 @@ namespace client.browser
 pub fn State.draw(
     s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, controls: bool = true, active: bool = true
 ) {
-    v.col("browser", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+    v.stack("browser", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        s.parts(size, p, mut v, controls, active)
+        kit.tooltip_layer(mut v, s.tips, p) { move m => .Tip(move m) }
+    }
+}
+
+priv fn State.parts(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, controls: bool, active: bool) {
+    v.col("parts", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         if !(s.driver is .Person) {
             kit.button(mut v, "take-over", "Chat controls this page · Take over",
                 kit.Button { size: .Small }, p, .TakeOver)
@@ -44,6 +51,7 @@ pub fn State.draw(
                     .Keyboard(has)
                 }
                 v.main_stop()
+                kit.tooltip_around(mut v, id, s.tips, s.hint) { move m => .Tip(move m) }
             }
         }
     }

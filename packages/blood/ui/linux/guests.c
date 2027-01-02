@@ -197,11 +197,11 @@ bool guests_move(Window *w, bool may) {
     Guest *g = w->guests->holds ? w->guests->holds : may ? guest_at(w, w->at_x, w->at_y) : NULL;
     if (g != w->guests->over) {
         leave(w);
-        // What the app drew under the pointer before must not stay lit.
-        if (g) tell_app(w, UI_INBOX_EV_MOVE, keys_mods() | UI_MOVE_FREE, -1.0f, -1.0f);
         w->guests->over = g;
     }
     if (!g) return false;
+    // The app has nothing but the guest there, so what it drew under the pointer before doesn't stay lit.
+    if (is_in(g->at + 4, w->at_x, w->at_y)) tell_app(w, UI_INBOX_EV_MOVE, keys_mods() | UI_MOVE_FREE, w->at_x, w->at_y);
     const GuestPointer to = pointer_of(w, g, GUEST_MOVES);
     g->calls->points(g->self, &to);
     return true;

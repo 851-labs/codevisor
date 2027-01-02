@@ -6,7 +6,32 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { MOST_OPEN = 32, MOST_IN_FOLDER = 50000 };
+enum { MOST_OPEN = 32, MOST_IN_FOLDER = 50000, MOST_IN_HINT = 600 };
+
+// What the page says about the place under the pointer, or nothing. The client waits a moment and shows it there.
+static void hint(Page *page, const char *text) {
+    Text t = {0};
+    put_quoted(&t, text);
+    set_json(&news_of(page)->hint, t.text);
+    page->has_hint = *text;
+}
+void hide_hint(Page *page) {
+    if (page->has_hint) hint(page, "");
+}
+int CEF_CALLBACK hint_changed(cef_display_handler_t *self, cef_browser_t *browser, cef_string_t *text) {
+    (void)self;
+    Page *page = page_of(browser);
+    size_t length = text && text->str ? text->length : 0;
+    if (length > MOST_IN_HINT) length = MOST_IN_HINT;
+    // Not half of a letter.
+    if (length && (text->str[length - 1] & 0xfc00) == 0xd800) length--;
+    const cef_string_t some = {.str = length ? text->str : NULL, .length = length};
+    char *utf8 = utf8_of(&some);
+    if (page) hint(page, utf8 ? utf8 : "");
+    free(utf8);
+    RELEASE(browser);
+    return 1;
+}
 
 typedef struct Asked {
     struct Asked *next;

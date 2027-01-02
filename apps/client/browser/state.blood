@@ -51,11 +51,14 @@ pub struct State {
     priv inspection: u64 = 0
     priv generation: u64 = 0
     priv snapshot: kit.web.Snapshot = .Waiting
+    /// What the page says about the place under the pointer, where Chromium can't show it.
+    priv hint: str = ""
+    priv tips: kit.TooltipState = kit.TooltipState.new()
 }
 pub enum Msg {
     TakeOver, Devices, Size(SizeMsg), DevTools, Downloads, File(u64, webview.FileAction)
     Answer(u64, str), Reply(u64, kit.DialogMsg)
-    PageAt(ui.Id), Keyboard(bool), PutAsks, Chose(webview.Choice), Gave(u64)
+    PageAt(ui.Id), Keyboard(bool), PutAsks, Chose(webview.Choice), Gave(u64), Tip(kit.TooltipMsg)
     FindAt(ui.Id), ShowFind, Find(kit.FindMsg), Zoom(webview.Zoom)
     Anchor(ui.Id), Highlight(bool), Choose(str)
     Edit(str), Submit, Cancel, OpenLocation, Navigate(webview.Navigation), Update(webview.Event)
@@ -232,6 +235,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<web
         .PutAsks => s.put_asks(mut cmds)
         .Chose(choice) => s.commands.push(.Choose(choice))
         .Gave(id) => s.give_files(id, cmds)
+        .Tip(m) => s.tips.on(m.clone(), mut cmds) { move t => .Tip(move t) }
         .FindAt(id) => s.find_field = id
         .ShowFind => {
             s.query.start("", false)
@@ -293,6 +297,7 @@ fn State.receive(mut s: State, move e: webview.Event) {
     match move e.change {
         .Started(address) => {
             s.question = .None
+            s.hint = ""
             s.original = .None
             s.generation = e.generation
             s.display = display_address(address)
@@ -306,6 +311,7 @@ fn State.receive(mut s: State, move e: webview.Event) {
         .Link(link) => s.links.push(move link)
         .Menu(menu) => s.asks.push(.Menu(move menu))
         .Files(question) => s.asks.push(.Files(move question))
+        .Hint(hint) => s.hint = move hint
         .Download(row) => s.progress(move row)
         .Question(q) => {
             if s.exit is .Releasing && q.kind == 3 {

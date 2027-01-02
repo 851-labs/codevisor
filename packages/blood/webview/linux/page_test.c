@@ -136,10 +136,13 @@ static void point(uint32_t slot, GuestAct act, GuestButton button, uint32_t held
     const GuestPointer to = {.act = act, .button = button, .clicks = 1, .held = held, .x = WIDTH / 2.0f, .y = HEIGHT / 2.0f};
     guests[slot].calls->points(guests[slot].self, &to);
 }
-static void click(uint32_t slot, GuestButton button) {
+static void rest(uint32_t slot) {
     // A page finds out what is under the pointer only after it has drawn.
     for (const uint64_t until = now_ms() + 300; now_ms() < until;) listen_for(20);
-    point(slot, GUEST_MOVES, button, 0);
+    point(slot, GUEST_MOVES, GUEST_LEFT, 0);
+}
+static void click(uint32_t slot, GuestButton button) {
+    rest(slot);
     point(slot, GUEST_DOWN, button, button == GUEST_LEFT ? HELD_LEFT : HELD_RIGHT);
     point(slot, GUEST_UP, button, 0);
 }
@@ -336,6 +339,16 @@ int main(void) {
     assert(shows(1, 0x000000));
     web_dark(0);
     assert(shows(1, 0xffffff));
+
+    // What it says about a place, which the client shows there. Half a letter isn't one.
+    visit(1, "<body style='margin:0;height:100vh' title='One&%2310;&quot;two&quot;'>");
+    rest(1);
+    assert(hears(1, "\"hint\":\"One\\u000a\\u0022two\\u0022\""));
+    visit(1, "<body style='margin:0;height:100vh' onload='document.body.title = %22x%22 + String.fromCodePoint(0x1f389).repeat(1000)'>");
+    rest(1);
+    assert(hears(1, "\"hint\":\"x\xf0\x9f\x8e\x89") && strstr(said, "\xf0\x9f\x8e\x89\""));
+    click(1, GUEST_LEFT);
+    assert(hears(1, "\"hint\":\"\""));
 
     visit(1, "<title>Second</title>find me, find me");
     assert(strstr(said, "\"back\":1"));

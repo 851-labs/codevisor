@@ -3,7 +3,7 @@ namespace client.browser
 priv struct Pane { state: State, sent: Vec<webview.Navigation> = [] }
 impl ui.App<Msg> for Pane {
     fn draw(a: Pane, mut v: ui.View<Msg>) {
-        a.state.draw(ui.Size { w: v.width(), h: v.height() }, kit.standard_palette(false), mut v)
+        a.state.draw(ui.Size { w: v.width(), h: v.height() }, kit.palette_of(v.look()), mut v)
     }
     fn on(mut a: Pane, m: Msg, mut cmds: ui.Cmds<Msg>) {
         if move a.state.on(m.clone(), mut cmds) is .Some(action) { a.sent.push(move action) }
@@ -386,4 +386,27 @@ test "a page says before a quit whether something would be lost, and can be clos
     assert s.request_close() == .Some(page) && !s.is_asked()
     let gone = State.new("")
     assert !gone.ask_before_quit() && gone.take_objection() is .None
+}
+
+test "a hint of the page shows under the pointer, and goes with the page" {
+    let s = opened()
+    s.load = .Ready(webview.Page { slot: 42 })
+    let d = kit.testing.TestWindow.open(620.0, 400.0, Pane { state: move s })
+    d.send_input(.Move { x: 300.0, y: 200.0 })
+    d.advance_ms(2000)
+    assert d.page.state.tips.visible_text() == ""
+    d.send_msg(.Update(event(1, .Hint("Save the draft"))))
+    d.draw_frames(1)
+    d.advance_ms(1600)
+    assert d.page.state.tips.visible_text() == "Save the draft"
+    let tip = ui.key("browser").child("tips").child("place").child("tip")
+    let .Some(at) = d.scene.rect_of(tip) else { assert false; return }
+    assert (at.x, at.y) == (300.0, 218.0)
+    d.send_msg(.Update(event(1, .Hint(""))))
+    d.draw_frames(1)
+    assert d.page.state.tips.visible_text() == ""
+    d.send_msg(.Update(event(1, .Hint("Another"))))
+    d.send_msg(.Update(event(2, .Started(HOME.clone()))))
+    d.advance_ms(2000)
+    assert d.page.state.tips.visible_text() == ""
 }

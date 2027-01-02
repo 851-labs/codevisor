@@ -57,6 +57,8 @@ pub enum Change {
     Matches(u64), Index(u64), Percent(u64)
     Fetched(Response), Resized(ResizeResult), Pressure, Activity(Activity)
     Changed, Painted, CaptureFailed, Finished, Failed(i32), Closed
+    /// What the page says about the place under the pointer, or nothing. Only where the client draws the page itself.
+    Hint(str)
 }
 
 @derive(Copy) pub struct Picture { pub image: ui.ImageId, pub size: ui.Size, pub background: ui.Color }

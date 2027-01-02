@@ -70,7 +70,7 @@ pub fn TooltipState.on<Msg>(
     }
 }
 
-/// Gives the control just declared as `key` a tooltip, whatever kind it is.
+/// Gives the control just declared as `key` a tooltip, whatever kind it is. Without a text it has none.
 pub fn tooltip<Msg>(mut v: ui.View<Msg>, key: str, s: TooltipState, text: str, send: (move TooltipMsg) -> Msg) {
     let id = v.scope_id().child(key)
     tooltip_around(mut v, id, s, text, send)
@@ -114,8 +114,9 @@ pub fn tooltip_area<Msg>(
 }
 
 priv fn update_tooltip<Msg>(
-    mut v: ui.View<Msg>, over: bool, id: ui.Id, s: TooltipState, text: str, send: (move TooltipMsg) -> Msg
+    mut v: ui.View<Msg>, hovered: bool, id: ui.Id, s: TooltipState, text: str, send: (move TooltipMsg) -> Msg
 ) {
+    let over = hovered && !text.is_empty()
     if over && (s.hovered_id != id || s.text != text) { v.tell(send(.Enter { id, text: text.clone() })) }
     if !over && s.hovered_id == id { v.tell(send(.Leave(id))) }
     if !over || s.hovered_id != id || s.is_hidden { return }
