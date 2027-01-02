@@ -7,5 +7,6 @@ Package {
         Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "client.workspaces" }
         Dep { name: "worker", caps: [.Clock] }, Dep { name: "core" }
         Dep { name: "http_client", caps: [.Net, .Random, .Scheduler] }
+        Dep { name: "lookout", caps: [.Scheduler] }
     ]
 }

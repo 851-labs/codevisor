@@ -5,7 +5,7 @@ priv const GRACE_NS: u64 = 60000000000
 priv const QUIET: u64 = 30000000000
 priv const PATIENCE: u64 = 10000000000
 enum Exit { Lost, Rejected, Replace(Plan), Stop, Quit }
-priv enum Turn { Command(Job), Network, Open(u64), Traffic(u64), Timer, Cancel }
+enum Turn { Command(Job), Network, Open(u64), Traffic(u64) }
 
 /// Stop reading local sockets during a reconnect. The kernel applies backpressure to the writers.
 /// A matching welcome continues at the next sequence number without repeating a request.
@@ -104,83 +104,92 @@ fn Link.serve(
     defer { since = std.sync.wait_clock_ns() }
     let deadline = std.sync.wait_clock_ns() + QUIET
     let ping = false
-    let buffered = true
+    let all = lookout.Lookout.new()
+    defer all.close()
     loop {
-        let batch = std.bytes.Bytes.new()
-        let turn = l.wait(socket, jobs, if buffered { std.sync.wait_clock_ns() } else { deadline })
-        if turn is .Timer && buffered { turn = .Network }
-        match move turn {
-            .Cancel => return .Quit
-            .Command(job) => if move l.change(job.clone(), notices) is .Some(result) { return move result }
-            .Timer => {
-                if ping && std.sync.wait_clock_ns() < deadline + PATIENCE {
-                    note("relay heartbeat timed out")
-                    return .Lost
-                }
-                if (try socket.send_text(r#"{"t":"ping"}"#)) is .Err(_) { return .Lost }
-                ping = true
-                deadline = std.sync.wait_clock_ns() + PATIENCE
-            }
-            .Open(i) => {
-                if move l.doors[i].accept(l.plan.login.secret, mut batch) is .Some(p) {
-                    l.pipes.push_linear(move p)
-                }
-            }
-            .Traffic(i) => if !l.pipes[i].ready(mut batch) { l.remove(i, mut batch) }
-            .Network => {
-                match move try socket.message(1) {
-                    .Ok(.Text(text)) => {
-                        let control = std.json.decode<Control>(text) ?? return .Lost
-                        l.control(control, notices)
-                    }
-                    .Ok(.Binary(bytes)) => if !l.incoming(bytes.view_of(), mut batch) { return .Lost }
-                    .Ok(.Closed(code)) => {
-                        note("relay closed ($code)")
-                        return .Lost
-                    }
-                    .Err(.TimedOut) => { buffered = false; continue }
-                    .Err(_) => return .Lost
-                }
-                ping = false
-                deadline = std.sync.wait_clock_ns() + QUIET
-                buffered = true
-            }
+        if l.take_in(mut socket, notices) ?? return .Lost {
+            ping = false
+            deadline = std.sync.wait_clock_ns() + QUIET
         }
-        if !batch.is_empty() && (try socket.send_binary(batch.view_of())) is .Err(_) {
-            // It is unknown how much of this frame was sent. Never repeat it on a different session.
-            l.resume = .None
-            return .Lost
+        if std.sync.wait_clock_ns() >= deadline {
+            if ping && std.sync.wait_clock_ns() < deadline + PATIENCE {
+                note("relay heartbeat timed out")
+                return .Lost
+            }
+            if (try socket.send_text(r#"{"t":"ping"}"#)) is .Err(_) { return .Lost }
+            ping = true
+            deadline = std.sync.wait_clock_ns() + PATIENCE
+        }
+        for turn in move l.look(mut all, socket, jobs, deadline) ?? return .Quit {
+            let batch = std.bytes.Bytes.new()
+            match move turn {
+                .Traffic(i) => if !l.pipes[i].ready(mut batch) { l.remove(i, mut batch) }
+                .Open(i) => {
+                    if move l.doors[i].accept(l.plan.login.secret, mut batch) is .Some(p) {
+                        l.pipes.push_linear(move p)
+                    }
+                }
+                .Network => if (try socket.receive()) is .Err(_) { return .Lost }
+                .Command(job) => if move l.change(job.clone(), notices) is .Some(result) { return move result }
+            }
+            if !l.send(mut socket, batch) { return .Lost }
         }
     }
 }
 
-priv fn Link.wait(
-    l: Link, socket: http_client.WebSocket, jobs: std.sync.Receiver<Job>, deadline: u64
-) -> Turn needs { std.sys.Poll } {
-    if move jobs.try_recv() is .Ok(job) { return .Command(move job) }
-    let slot = std.sync.IoSlot.new()
-    // Closing the slot drops all its watches.
-    defer { let _ = try std.sync.IoSlot.close(move slot) }
-    let sources: Vec<std.sync.WaitSource> = []
+/// Handles every message that is here as a whole and says whether there was one, or nothing once the line is over.
+priv fn Link.take_in(
+    mut l: Link, mut socket: http_client.WebSocket, notices: std.sync.Channel<Notice>
+) -> Option<bool> needs { Host } {
+    let heard = false
+    while move (try socket.held()).ok()? is .Some(message) {
+        // Answers go out before the next message: a stream that goes on after a cut counts on them.
+        let batch = std.bytes.Bytes.new()
+        match move message {
+            .Text(text) => l.control((try std.json.decode<Control>(text)).ok()?, notices)
+            .Binary(bytes) => if !l.incoming(bytes.view_of(), mut batch) { return .None }
+            .Closed(code) => {
+                note("relay closed ($code)")
+                return .None
+            }
+        }
+        if !l.send(mut socket, batch) { return .None }
+        heard = true
+    }
+    .Some(heard)
+}
+
+priv fn Link.send(mut l: Link, mut socket: http_client.WebSocket, batch: std.bytes.Bytes) -> bool needs { Host } {
+    if batch.is_empty() || (try socket.send_binary(batch.view_of())) is .Ok(_) { return true }
+    // It is unknown how much of this frame was sent. Never repeat it on a different session.
+    l.resume = .None
+    false
+}
+
+/// Waits until something can go on and gives all that can, so that a long download keeps nobody else waiting.
+/// The last stream is the first: when one ends, only those that had their turn change places.
+fn Link.look(
+    l: Link, mut all: lookout.Lookout, socket: http_client.WebSocket, jobs: std.sync.Receiver<Job>, deadline: u64
+) -> Option<Vec<Turn>> needs { std.sys.Poll } {
     let turns: Vec<Turn> = []
-    for i in 0..l.pipes.len() {
+    for behind in 0..l.pipes.len() {
+        let i = l.pipes.len() - 1 - behind
         let wants = l.pipes[i].interest()
         if wants.is_empty() { continue }
-        sources.push(slot.io(l.pipes[i].socket.borrow(), wants) ?? return .Cancel)
+        all.watch(l.pipes[i].socket.borrow(), wants) ?? return .None
         turns.push(.Traffic(i))
     }
     for i in 0..l.doors.len() {
-        sources.push(slot.io(l.doors[i].socket.borrow(), std.sys.Interest.of(.Readable)) ?? return .Cancel)
+        all.watch(l.doors[i].socket.borrow(), std.sys.Interest.of(.Readable)) ?? return .None
         turns.push(.Open(i))
     }
-    sources.push(socket.watch(mut slot) ?? return .Cancel)
+    socket.watch(mut all) ?? return .None
     turns.push(.Network)
-    let commands = slot.chan(jobs)
-    sources.push(commands.source())
-    let result: Option<Option<u32>> = try std.sync.wait_any(mut slot, sources, .Some(deadline))
-    if move slot.remove_chan(move commands) is .Some(job) { return .Command(move job) }
-    let index = result ?? return .Cancel
-    let .Some(i) = index else { return .Timer }
-    if i.to_u64() == turns.len() { return .Command(jobs.recv() ?? return .Cancel) }
-    turns[i.to_u64()].clone()
+    match move all.wait(jobs, .Some(deadline)) {
+        // It may take streams away, so it comes alone.
+        .Job(one) => .Some([.Command(move one)])
+        .Ready(places) => .Some([turns[i].clone() for i in places])
+        .Nothing => .Some([])
+        .Closed => .None
+    }
 }

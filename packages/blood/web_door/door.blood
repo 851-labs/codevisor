@@ -138,35 +138,26 @@ fn Doors.open(mut d: Doors, machine: str, line: str, theirs: Key) -> Option<Entr
 
 priv enum Turn { Job(Job), Stir, End }
 /// Waits until there is something to do for somebody. Whoever it was for finds out by trying.
-priv fn Doors.wait(d: Doors, jobs: std.sync.Receiver<Job>) -> Turn needs { std.sys.Poll } {
-    if move jobs.try_recv() is .Ok(job) { return .Job(move job) }
-    let slot = std.sync.IoSlot.new()
-    // It owns only the watches, and the sockets stay open.
-    defer { let _ = try std.sync.IoSlot.close(move slot) }
-    let sources: Vec<std.sync.WaitSource> = []
+priv fn Doors.wait(
+    d: Doors, mut all: lookout.Lookout, jobs: std.sync.Receiver<Job>
+) -> Turn needs { std.sys.Poll } {
     let deadline: Option<u64> = .None
     for i in 0..d.all.len() {
         let reads = std.sys.Interest.of(.Readable)
-        if d.all[i].has_room() { sources.push(slot.io(d.all[i].socket.borrow(), reads) ?? return .End) }
+        if d.all[i].has_room() { all.watch(d.all[i].socket.borrow(), reads) ?? return .End }
         for k in 0..d.all[i].guests.len() {
-            sources.push(slot.io(d.all[i].guests[k].near.borrow(), reads) ?? return .End)
+            all.watch(d.all[i].guests[k].near.borrow(), reads) ?? return .End
             let until = d.all[i].guests[k].until_ns
             deadline = .Some(std.num.min(deadline ?? until, until))
         }
         for k in 0..d.all[i].passages.len() {
             if d.all[i].passages[k].until() is .Some(until) { deadline = .Some(std.num.min(deadline ?? until, until)) }
             let (near, far) = (d.all[i].passages[k].near_interest(), d.all[i].passages[k].far_interest())
-            if !near.is_empty() { sources.push(slot.io(d.all[i].passages[k].near.borrow(), near) ?? return .End) }
-            if !far.is_empty() { sources.push(slot.io(d.all[i].passages[k].far.borrow(), far) ?? return .End) }
+            if !near.is_empty() { all.watch(d.all[i].passages[k].near.borrow(), near) ?? return .End }
+            if !far.is_empty() { all.watch(d.all[i].passages[k].far.borrow(), far) ?? return .End }
         }
     }
-    let commands = slot.chan(jobs)
-    sources.push(commands.source())
-    let woken: Option<Option<u32>> = try std.sync.wait_any(mut slot, sources, deadline)
-    if move slot.remove_chan(move commands) is .Some(job) { return .Job(move job) }
-    let source = woken ?? return .End
-    if source is .Some(i) && i.to_u64() + 1 == sources.len() { return .Job(jobs.recv() ?? return .End) }
-    .Stir
+    match move all.wait(jobs, deadline) { .Job(job) => .Job(move job), .Ready(_) | .Nothing => .Stir, .Closed => .End }
 }
 
 /// Runs until its task is cancelled or the app lets go of its end.
@@ -177,8 +168,10 @@ pub fn run(channel: std.sync.Channel<worker.WorkerEnd<Job, Opened>>) needs { Hos
     defer std.sync.Receiver.release(move jobs)
     let doors = Doors.new()
     defer Doors.close(move doors)
+    let all = lookout.Lookout.new()
+    defer lookout.Lookout.close(move all)
     loop {
-        match move doors.wait(jobs) {
+        match move doors.wait(mut all, jobs) {
             .End => return
             .Stir => {}
             .Job(.Close { machine }) => doors.shut(machine)

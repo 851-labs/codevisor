@@ -89,14 +89,23 @@ pub fn WebSocket.message(mut s: WebSocket, timeout_ms: u64) -> Message needs {
 } fails { HttpFailure } {
     s.connection.limit(timeout_ms)
     loop {
+        if move s.held()? is .Some(message) { return move message }
+        s.connection.receive()?
+    }
+}
+/// Takes in what has come, once [[WebSocket.watch]] says that there is something. [[WebSocket.held]] then has it.
+pub fn WebSocket.receive(mut s: WebSocket) needs { std.sys.Net } fails { HttpFailure } { s.connection.read()? }
+
+/// The next message, if all of it is here already. This never waits.
+pub fn WebSocket.held(mut s: WebSocket) -> Option<Message> needs {
+    std.sys.Net, std.sys.Random
+} fails { HttpFailure } {
+    loop {
         let next = match s.framing {
             .WebSocket => take_frame(mut s.connection.received)?
             .Channel => take_channel(mut s.connection.received)?
         }
-        let .Some(frame) = move next else {
-            s.connection.receive()?
-            continue
-        }
+        let .Some(frame) = move next else { return .None }
         match frame.kind {
             .Ping => s.send(.Pong, frame.payload)?
             .Pong => {}
@@ -107,10 +116,10 @@ pub fn WebSocket.message(mut s: WebSocket, timeout_ms: u64) -> Message needs {
                 }
                 // It is over either way, so nobody has to hear whether this arrived.
                 let _ = try s.send(.Close, frame.payload)
-                return .Closed(code)
+                return .Some(.Closed(code))
             }
             .Text | .Binary | .Continuation => {
-                if move append(mut s.parts, frame)? is .Some(message) { return move message }
+                if move append(mut s.parts, frame)? is .Some(message) { return .Some(move message) }
             }
         }
     }
@@ -155,10 +164,10 @@ priv fn WebSocket.send(
 }
 
 /// Wakes a worker when the peer sends something, along with the worker's other inputs.
-pub fn WebSocket.watch(s: WebSocket, mut slot: std.sync.IoSlot) -> std.sync.WaitSource needs {
-    std.sys.Poll
-} fails { std.sys.IoError } {
-    slot.io(s.connection.socket.borrow(), std.sys.Interest.of(.Readable))?
+pub fn WebSocket.watch(
+    s: WebSocket, mut l: lookout.Lookout
+) needs { std.sys.Poll } fails { std.sys.IoError } {
+    l.watch(s.connection.socket.borrow(), std.sys.Interest.of(.Readable))?
 }
 
 /// Remote display input and RFB negotiation are binary on the same socket as control messages.

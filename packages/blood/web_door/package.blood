@@ -5,6 +5,7 @@ Package {
     caps: [.Clock, .Net, .Random, .Scheduler]
     deps: [
         Dep { name: "http_client", caps: [.Net, .Random, .Scheduler] }
+        Dep { name: "lookout", caps: [.Scheduler] }
         Dep { name: "worker", caps: [.Clock] }
     ]
 }
