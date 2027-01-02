@@ -9,7 +9,7 @@ enum Route {
     /// The system has other devices now, or the last ones broke.
     Switching { attempt: Attempt }
     /// There is no device to talk or to listen with. The line stays, and somebody can plug one in.
-    Gone { since: u64, attempt: Attempt }
+    Gone { since: u64, why: client.voice.Failure, attempt: Attempt }
 }
 enum Attempt { Resting { until: u64 }, Opening { since: u64 } }
 /// What the worker does with the device.
@@ -34,10 +34,11 @@ fn Route.step(mut r: Route, status: client.voice.device.Status, how: Use, now: u
             .Ready => { r = .Ready; .Stay }
             .RouteChanged => .Reopen
             .Unavailable => .Fail(.NoDevice)
+            .Combined => .Fail(.CombinedDevice)
             .Opening | .Denied => if now > since + ASKING_MS { .Fail(.Timeout) } else { .Stay }
         }
         .Ready => match status {
-            .RouteChanged | .Unavailable => r.settle(now)
+            .RouteChanged | .Unavailable | .Combined => r.settle(now)
             .Ready | .Opening | .Denied => .Stay
         }
         .Switching { attempt: .Resting { until } } => if now < until { .Stay } else {
@@ -47,21 +48,23 @@ fn Route.step(mut r: Route, status: client.voice.device.Status, how: Use, now: u
         .Switching { attempt: .Opening { since } } => match status {
             .Ready => { r = .Ready; .Stay }
             .RouteChanged => r.settle(now)
-            .Unavailable => r.lose(how, now)
-            .Opening | .Denied => if now > since + SWITCHING_MS { r.lose(how, now) } else { .Stay }
+            .Unavailable => r.lose(.NoDevice, how, now)
+            .Combined => r.lose(.CombinedDevice, how, now)
+            .Opening | .Denied => if now > since + SWITCHING_MS { r.lose(.NoDevice, how, now) } else { .Stay }
         }
-        .Gone { since, attempt } => {
+        .Gone { since, why, attempt } => {
             if status is .Ready { r = .Ready; return .Stay }
-            if now > since + GONE_MS { return .Fail(.NoDevice) }
+            if now > since + GONE_MS { return .Fail(why.clone()) }
             match attempt {
                 .Resting { until } => if now < until { .Stay } else {
-                    r = .Gone { since, attempt: .Opening { since: now } }
+                    r = .Gone { since, why: why.clone(), attempt: .Opening { since: now } }
                     .Reopen
                 }
                 .Opening { since: tried } => {
                     if status is .RouteChanged { return .Reopen }
                     if status is .Opening && now <= tried + SWITCHING_MS { return .Stay }
-                    r = .Gone { since, attempt: .Resting { until: now + REST_MS } }
+                    let why: client.voice.Failure = if status is .Combined { .CombinedDevice } else { .NoDevice }
+                    r = .Gone { since, why, attempt: .Resting { until: now + REST_MS } }
                     .Close
                 }
             }
@@ -73,9 +76,9 @@ priv fn Route.settle(mut r: Route, now: u64) -> RouteStep {
     .Close
 }
 /// A preview without speakers has nothing to wait for.
-priv fn Route.lose(mut r: Route, how: Use, now: u64) -> RouteStep {
-    if how is .Preview { return .Fail(.NoDevice) }
-    r = .Gone { since: now, attempt: .Resting { until: now + REST_MS } }
+priv fn Route.lose(mut r: Route, move why: client.voice.Failure, how: Use, now: u64) -> RouteStep {
+    if how is .Preview { return .Fail(why) }
+    r = .Gone { since: now, why, attempt: .Resting { until: now + REST_MS } }
     .Close
 }
 /// What the person sees of it.

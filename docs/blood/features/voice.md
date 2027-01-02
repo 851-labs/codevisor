@@ -14,7 +14,8 @@ Voice choice and credential state come from `voice` sync. Swift uses `voice.call
 
 ## Left
 
-- [ ] (M) Switch default CoreAudio input and output during an active call and again while muted. Check both audio directions, mute and elapsed time. The virtual Mac reported no devices even with the virtual drivers installed.
+- [ ] (M) Change and lose a device during a whole call on a Mac, also while muted, and check mute and elapsed time. The states and the device were each tried alone, the device with virtual cables.
+- [ ] (L) Call with a combined sound device on a Mac, such as a multi-output device as the speaker. It needs an echo canceller of our own, which today's app has. The Mac's refuses such a device, and the real one inside it too.
 - [ ] (M) Plug a headset in and out during a call on Windows. The shared part handles it and the Windows part reports it, but nobody has tried: none of the machines has one.
 - [ ] (M) Show the desktop around the call panel on Windows. Its margin is an opaque rectangle today, so captions stay off in the floating panel there.
 - [ ] (M) Drag the call panel on Windows, and fit it when the scale of its display changes.
@@ -112,6 +113,10 @@ When the system changes the default device, reopen the local audio stream and ec
 After a change the app waits a quarter of a second before it opens the new devices. An echo canceller that takes speakers while they wake up hears nothing for as long as it is open.
 
 On Linux the stream for the speakers must not ask the sound server to adapt its latency. With two devices that run on clocks of their own, as a headset’s microphone and a screen’s speakers do, the server’s echo canceller then dropped three quarters of what somebody said. `device/linux/test.sh` counts the frames while something talks. A whole call was tried with a local WebRTC peer that measured each second: another microphone, other speakers, both while muted, and the sound server gone and back, with 50 frames a second all the way.
+
+On a Mac the system tells when it chose another microphone or speaker, and the app hears of it at once. The echo canceller doesn't count as a new device. A device that says nothing for two seconds counts as broken, because one that is pulled out need not give an error. A preview follows another speaker by itself. `voice/device/mac/test.sh` changes the devices under an open call, on a Mac with two virtual cables. Speech came in again after each change, 1.3 to 1.9 s after it on a virtual Mac with macOS 26.6. With both cables pulled out the device said at once that there is none, and a call that opened after they were back heard speech.
+
+While a combined device is the default, macOS makes its echo canceller useless from the start, and it refuses the real device as well. The call says so and names what to change. Previews play on such a device. To make the real device the default for a moment works, but it changes the sound of the whole Mac for up to two seconds, so the app doesn't do it.
 
 On Linux our own echo canceller can become the default microphone. The app remembers the defaults from before it and ignores its own, or it would start over forever. Previews only open output. On Linux the synthetic tone moved from the first virtual speaker to the second during one call. The local provider exercised expiry, refusal and disconnect in both appearances. A window test covers retry while offline.
 

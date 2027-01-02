@@ -19,12 +19,13 @@ pub enum Reply {
     Preview(Result<api.VoicePreview, api.Failure>)
 }
 @derive(Eq, Show) pub enum Failure {
-    MicrophoneDenied, NoDevice, Offline, Timeout, Disconnected, Provider(str), Unavailable, Preview
+    MicrophoneDenied, NoDevice, CombinedDevice, Offline, Timeout, Disconnected, Provider(str), Unavailable, Preview
 }
 pub fn Failure.message(f: Failure) -> str {
     match f {
         .MicrophoneDenied => "Allow Codevisor to use the microphone in privacy settings."
         .NoDevice => "Check your microphone and speakers, then try again."
+        .CombinedDevice => "Calls don’t work with a combined sound device yet. Choose a single speaker and microphone in the sound settings."
         .Offline => "Bring this bot’s machine online, then try again."
         .Timeout => "The call timed out. Check your connection and retry."
         .Disconnected => "Connection lost. Check your network and retry."

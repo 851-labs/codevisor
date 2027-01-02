@@ -8,8 +8,10 @@ app=$(mktemp -d)/VoiceDeviceTest.app
 mkdir -p "$app/Contents/MacOS"
 xcrun clang -fobjc-arc -Wall -Werror -Wno-unused-parameter "$here/device.m" "$here/test.m" -o "$app/Contents/MacOS/VoiceDeviceTest" \
     -framework AppKit -framework AVFoundation -framework AudioToolbox -framework CoreAudio
-say -o "$app/../speech.wav" --data-format=LEI16@48000 \
+say -o "$app/../speech.aiff" \
     "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen"
+# The echo canceller listens to the first channel, and a player puts a single one in the middle of a device with many.
+afconvert -f WAVE -d LEI16@48000 -c 2 "$app/../speech.aiff" "$app/../speech.wav"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>

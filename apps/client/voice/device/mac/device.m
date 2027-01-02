@@ -33,7 +33,6 @@ typedef struct {
     AudioUnit unit;
     AudioDeviceID inputDevice, outputDevice;
     uint32_t seenChanges;
-    NSTimeInterval lookAt;
     /// How often the system asked for sound or brought some, and when that was last seen to go on.
     _Atomic uint32_t turns;
     uint32_t seenTurns;
@@ -78,8 +77,6 @@ static AudioDeviceID defaultDevice(AudioObjectPropertySelector selector) {
 
 /// How often the system chose another microphone or speaker since the app began. Counted once for every handle.
 static _Atomic uint32_t routeChanges;
-/// A headset brings a speaker and a microphone, one after the other.
-static const NSTimeInterval SETTLING = 0.2;
 /// A device can go without an error, and then nothing comes any more. A wireless one takes a second to begin.
 static const NSTimeInterval SILENT = 2;
 
@@ -109,12 +106,8 @@ static uint64_t route(Device *d) {
         d->turnedAt = now;
     }
     bool failed = atomic_load(&d->error) || now > d->turnedAt + SILENT;
-    if (changes != d->seenChanges) {
-        d->seenChanges = changes;
-        d->lookAt = now + SETTLING;
-    }
-    if (!failed && (d->lookAt == 0 || now < d->lookAt)) return 1;
-    d->lookAt = 0;
+    if (!failed && changes == d->seenChanges) return 1;
+    d->seenChanges = changes;
     AudioDeviceID output = defaultDevice(kAudioHardwarePropertyDefaultOutputDevice);
     AudioDeviceID input = d->duplex ? defaultDevice(kAudioHardwarePropertyDefaultInputDevice) : d->inputDevice;
     if (output == kAudioObjectUnknown || (d->duplex && input == kAudioObjectUnknown)) d->phase = FAILED;
@@ -122,6 +115,17 @@ static uint64_t route(Device *d) {
     else if (d->duplex && (input != d->inputDevice || output != d->outputDevice)) d->phase = CHANGED;
     else if (failed) d->phase = FAILED;
     return d->phase == RUNNING ? 1 : d->phase == CHANGED ? 4 : 3;
+}
+
+/// Several devices that the system plays as one. While one of them is the default, the echo canceller takes none, not even
+/// the real device inside.
+static bool isCombined(AudioObjectPropertySelector selector) {
+    AudioObjectPropertyAddress property = {
+        kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain
+    };
+    UInt32 transport = 0, size = sizeof transport;
+    AudioObjectGetPropertyData(defaultDevice(selector), &property, 0, NULL, &size, &transport);
+    return transport == kAudioDeviceTransportTypeAggregate || transport == kAudioDeviceTransportTypeAutoAggregate;
 }
 
 static int start(Device *d, bool duplex) {
@@ -179,6 +183,8 @@ uint64_t cv_voice_status(uint64_t handle) {
         if (d->phase == CHANGED) return 4;
         if (d->phase == RUNNING) return route(d);
         if (d->duplex) {
+            if (isCombined(kAudioHardwarePropertyDefaultOutputDevice) ||
+                isCombined(kAudioHardwarePropertyDefaultInputDevice)) return 5;
             if (![AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeAudio]) return 3;
             AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
             if (status == AVAuthorizationStatusNotDetermined) {
