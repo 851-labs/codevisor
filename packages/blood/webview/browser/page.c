@@ -202,6 +202,7 @@ void drop_page(Page *page) {
     forget_place(page);
     clear_news(&page->news, true);
     drop_session(page->session);
+    drop_orders(page->kept);
     free(page->link);
     free(page);
 }

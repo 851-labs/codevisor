@@ -61,6 +61,18 @@ static void create_page(Page *page, cef_request_context_t *context) {
     else page->stage = OPEN;
     place_page(page);
 }
+static void obey(void *context);
+struct Order { Order *next; Head about; uint8_t *bytes; };
+// Everything that the page was told while it waited for its way comes after.
+static void begin_page(Page *page, cef_request_context_t *context) {
+    Order *order = page->kept;
+    page->kept = NULL;
+    create_page(page, context);
+    for (Order *next; order; order = next) {
+        next = order->next;
+        obey(order);
+    }
+}
 static Page *page_waiting_for(const Route *route) {
     Page *p = pages;
     while (p && p->route != route) p = p->next;
@@ -83,7 +95,7 @@ static void route_ready(void *context) {
         free(t.text);
         for (Page *page; (page = page_waiting_for(route));) {
             page->route = NULL;
-            if (route->is_ready) create_page(page, ready);
+            if (route->is_ready) begin_page(page, ready);
             else fail_page(page, NO_PROXY_ERROR);
         }
     }
@@ -147,11 +159,21 @@ static Route *begin_session(Page *page, const void *bytes, size_t size) {
 
 // ---- What the client wants
 
-typedef struct { Head about; uint8_t *bytes; } Order;
-
 static void drop_order(Order *order) {
     free(order->bytes);
     free(order);
+}
+void drop_orders(Order *first) {
+    for (Order *next; first; first = next) {
+        next = first->next;
+        drop_order(first);
+    }
+}
+static void keep_order(Page *page, Order *order) {
+    Order **at = &page->kept;
+    while (*at) at = &(*at)->next;
+    order->next = NULL;
+    *at = order;
 }
 static char *text_of(const void *bytes, size_t size) {
     char *text = calloc(1, size + 1);
@@ -252,6 +274,7 @@ static void give_focus(Page *page) {
 }
 static void resize_page(Page *page, const Place *place) {
     page->place = *place;
+    if (!page->browser) return;
     place_page(page);
     touch_page(page);
 }
@@ -330,6 +353,7 @@ static void obey(void *context) {
         if (page && page->browser) act(page, order);
         // Chromium hasn't begun with it. It ends as soon as it has.
         else if (page && order->about.kind == ACTION_CLOSE) page->route ? drop_page(page) : (void)(page->stage = CLOSED);
+        else if (page && page->route) { keep_order(page, order); return; }
     }
     drop_order(order);
 }
@@ -338,7 +362,7 @@ void client_gone(void) { later(end_alone, NULL); }
 void take_order(Head about, uint8_t *bytes) {
     Order *order = malloc(sizeof *order);
     if (!order) { free(bytes); return; }
-    *order = (Order){about, bytes};
+    *order = (Order){.about = about, .bytes = bytes};
     later(obey, order);
 }
 void drop_routes(void) {

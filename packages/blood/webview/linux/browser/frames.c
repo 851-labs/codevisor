@@ -304,8 +304,9 @@ static void picture_late(void *number) {
     }
 }
 void take_picture(Page *page) {
-    page->picture = next_number();
+    const int number = page->picture = next_number();
     set_seen(page, true);
+    // Chromium can draw at once, and then there is nothing to wait for any more.
     repaint(page);
-    later_by(LONGEST_PICTURE_MS, picture_late, (void *)(intptr_t)page->picture);
+    if (page->picture == number) later_by(LONGEST_PICTURE_MS, picture_late, (void *)(intptr_t)number);
 }

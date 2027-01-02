@@ -79,6 +79,7 @@ typedef struct { char *user, *password, *host; int port; } Session;
 
 // A way to a machine: see orders.c.
 typedef struct Route Route;
+typedef struct Order Order;
 typedef enum { OPENING, OPEN, CLOSING, CLOSED } Stage;
 typedef struct Page {
     struct Page *next;
@@ -104,6 +105,8 @@ typedef struct Page {
     Session *session;
     // What it waits for before Chromium may begin with it.
     const Route *route;
+    // What the client asked of it meanwhile, the first before the others.
+    Order *kept;
     // In milliseconds, and how often somebody did something to it.
     uint64_t next_refresh;
     uint32_t touches;
@@ -173,6 +176,7 @@ int CEF_CALLBACK is_alive(cef_base_ref_counted_t *self);
 
 // What the client wants. `bytes` are those after the head, and it frees them. On any thread.
 void take_order(Head about, uint8_t *bytes);
+void drop_orders(Order *first);
 // Nobody is at the other end any more. On any thread.
 void client_gone(void);
 // Ends the program if that was asked for and no page is left.

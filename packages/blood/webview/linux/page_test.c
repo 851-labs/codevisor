@@ -1,12 +1,15 @@
 // The browser on Linux as the client uses it: page.c with its real program beside it, and this test in place of a window.
 // Needs nothing from the network, and no display. test.sh builds and runs it.
 #define _GNU_SOURCE
+#include <arpa/inet.h>
 #include <assert.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -22,7 +25,7 @@ extern uint64_t web_take(uint32_t slot, uint8_t *out, size_t capacity);
 extern uint32_t web_live(uint32_t slot, uint32_t *width, uint32_t *height, double *scale, uint32_t *background);
 extern void web_stop(void);
 
-enum { PATIENCE_MS = 20000, WIDTH = 640, HEIGHT = 480, MOST = 4 };
+enum { PATIENCE_MS = 20000, WIDTH = 640, HEIGHT = 480, MOST = 5 };
 static uint64_t now_ms(void) {
     struct timespec at;
     clock_gettime(CLOCK_MONOTONIC, &at);
@@ -138,6 +141,44 @@ static void end_browser(void) {
     assert(f && fscanf(f, "%d", &child) == 1 && kill(child, SIGKILL) == 0);
     fclose(f);
 }
+
+// ---- A machine whose only page says which cookies came with the request, and makes two
+
+static void *serve(void *context) {
+    const int server = *(int *)context;
+    for (int client; (client = accept4(server, NULL, NULL, SOCK_CLOEXEC)) >= 0; close(client)) {
+        char asked[8192], page[1024], whole[2048];
+        const ssize_t size = recv(client, asked, sizeof asked - 1, 0);
+        asked[size > 0 ? size : 0] = 0;
+        const char *cookies = strcasestr(asked, "\r\ncookie: ");
+        cookies = cookies ? cookies + strlen("\r\ncookie: ") : "none\r";
+        const int length = snprintf(page, sizeof page, "<title>Came with: %.*s</title><body style='background:rgb(1,2,3)'>"
+                                    "<input autofocus oninput='document.title = this.value'>", (int)strcspn(cookies, "\r"), cookies);
+        const int all = snprintf(whole, sizeof whole,
+                                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n"
+                                 "Set-Cookie: lasting=1; Max-Age=100000\r\nSet-Cookie: session=2\r\n\r\n%s", length, page);
+        if (size > 0) assert(send(client, whole, (size_t)all, MSG_NOSIGNAL) == all);
+    }
+    return NULL;
+}
+static void visit_machine(uint32_t slot, int port, const char *title) {
+    static const char site[] = "http://page.test/";
+    char proxy[256];
+    snprintf(proxy, sizeof proxy, "{\"machine\":\"one\",\"endpoint\":\"http://127.0.0.1:%d\",\"username\":\"a\",\"password\":\"b\"}", port);
+    assert(web_open(slot, (const uint8_t *)site, strlen(site), (const uint8_t *)proxy, strlen(proxy)) && web_attach(1, slot, slot));
+    act(slot, ACTION_FOCUS, "");
+    assert(hears(slot, "\"finished\":true") && strstr(said, title));
+}
+static int begin_machine(void) {
+    struct sockaddr_in at = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t size = sizeof at;
+    static int server;
+    pthread_t machine;
+    server = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    assert(bind(server, (struct sockaddr *)&at, sizeof at) == 0 && listen(server, 8) == 0 && getsockname(server, (struct sockaddr *)&at, &size) == 0);
+    assert(pthread_create(&machine, NULL, serve, &server) == 0);
+    return ntohs(at.sin_port);
+}
 static int answer(char *out, size_t room, const char *format, int id, const char *with) { return snprintf(out, room, format, id, with); }
 
 int main(void) {
@@ -242,6 +283,15 @@ int main(void) {
     assert(hears(2, "\"title\":\"Child\"") && shows(2, 0x00ff00));
     act(2, ACTION_CLOSE, "");
     assert(hears(2, "\"closed\":true"));
+
+    // The first page of a machine waits until the way there is ready. What the window tells it meanwhile isn't lost.
+    const int port = begin_machine();
+    visit_machine(3, port, "Came with: none");
+    // As in the window, which gives a page no keys before it shows something.
+    assert(shows(3, 0x010203));
+    press(3, 38, 'a', 'a', 0);
+    assert(hears(3, "\"title\":\"a\""));
+    visit_machine(4, port, "Came with: lasting=1; session=2");
 
     // A page that crashes says so, and can be loaded again. So can all when the whole browser ends by itself.
     act(1, ACTION_VISIT, "chrome://crash");
