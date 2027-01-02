@@ -112,7 +112,7 @@ pub fn main() -> u8 {
                     std.tasks.PoolTasks, window_wake.Native, window_wake.WindowWake, api.live.HttpTransport
                     cloud.live.Account(account_line), cloud.live.Machines(account_line)
                     network.Native, SystemPath, local_network.Lan
-                    web_host.Live(workers.web)
+                    web_host.Live(workers.web), sites.live.Live(workers.sites)
                     connection.KnownAddresses, connection.LiveMachines(workers.machines, workers.fleet)
                     sidebar_server.Live(workers.filing)
                     launch.live.Live(workers.startup)
@@ -305,7 +305,7 @@ priv fn App.run_turn(
         playback.Native, control.native.Native, screen_media.decode.Native, ui.MacUnsafeHost, ui.MacPanelHost
         desktops.Desktops, mac_viewer.MacViewer, mac_host.Native
         errors.Reports, errors.live.Native, window.News, notifications.Desktop
-        webview.Pages, web.Routes, ui.WindowHost, ui.ProbeHost, ui.PrivateBoard
+        webview.Pages, web.Routes, sites.Sites, ui.WindowHost, ui.ProbeHost, ui.PrivateBoard
         dev_tools.film.Encoder, dev_tools.drive.Socket, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio
     } {
     if id is .Pane(key) { a.browser.remember(key, sh.host_handle()) }

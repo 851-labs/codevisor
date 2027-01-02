@@ -127,11 +127,31 @@ pub fn Connection.upload(
     let (status, body) = c.take_answer(timeout_ms)?
     Answer { status, body: std.bytes.to_str(body.view_of()) ?? fail HttpFailure.Malformed }
 }
+/// What the server says of a file before it sends it.
+@derive(Eq, Show) pub struct Coming {
+    pub bytes: Option<u64> = .None
+    /// Its entity tag, which is another one once the file has changed, or "".
+    pub version: str = ""
+}
+priv fn coming(head: Head) -> Coming fails { HttpFailure } {
+    let bytes: Option<u64> = if head.body_length()? is .Known(count) { .Some(count) } else { .None }
+    Coming { bytes, version: head.header("etag") ?? "" }
+}
+/// Asks about a file without getting it, with HEAD.
+pub fn Connection.look(mut c: Connection, q: Question, timeout_ms: u64) -> (u16, Coming) needs {
+    std.sys.Net, std.sys.Poll
+} fails { HttpFailure } {
+    c.send_head(q)?
+    c.limit(timeout_ms)
+    let head = c.read_head()?
+    c.is_last = true
+    (head.status, coming(head)?)
+}
 /// Hands over the body piece by piece as it comes, so that a large file is never in memory as a whole. `write`
-/// gets each piece with how many bytes come in all, if the server said so, and ends it with false. Only the answer
-/// of a refusal has the body itself. `timeout_ms` is how long the server may say nothing.
+/// gets each piece with what the server said of all of it, and ends it with false. Only the answer of a refusal has
+/// the body itself. `timeout_ms` is how long the server may say nothing.
 pub fn Connection.download(
-    mut c: Connection, q: Question, timeout_ms: u64, write: ([u8], Option<u64>) -> bool
+    mut c: Connection, q: Question, timeout_ms: u64, write: ([u8], Coming) -> bool
 ) -> Answer needs { std.sys.Net, std.sys.Poll } fails { HttpFailure } {
     c.send_head(q)?
     c.limit(timeout_ms)
@@ -146,7 +166,7 @@ pub fn Connection.download(
         }
         return Answer { status: head.status, body: std.bytes.to_str(body.view_of()) ?? "" }
     }
-    let total: Option<u64> = if length is .Known(count) { .Some(count) } else { .None }
+    let total = coming(head)?
     let taken: u64 = 0
     let piece = std.bytes.Bytes.new()
     loop {

@@ -1,5 +1,9 @@
 namespace webview
 
+/// Given to `Window.open` in place of a proxy, for a page that shows a file which the client serves itself. It
+/// remembers nothing and stays at its address: what somebody clicks comes as `Change.Link`.
+pub const DOCUMENT: str = "{\"document\":true}"
+
 /// A surface slot stays with the page, even when its pane moves. Never reuse a closed page's id.
 @derive(Copy, Eq, Show) pub struct Page { pub slot: u32 }
 @derive(Eq, Show) pub enum Navigation { Visit(str), Back, Forward, Reload, IgnoreCache, Stop }

@@ -37,7 +37,7 @@ pub enum Msg {
     Mounted(ui.Id), Open(Vec<client.media.Source>, i64, ui.Id), Close, Next, Previous, Retry
     CheckCopy(core.RequestId), Started(core.RequestId), Event(client.media.Event), Cancelled(u64)
     Opening(core.RequestId), Answer(client.links.Answer)
-    Page(u64), Source, Rendered(kit.markdown.Msg)
+    Page(u64), Source, Rendered(kit.markdown.Msg), Site(client.html.Msg)
     Video(kit.video.VideoMsg), CaptureTimeout(u64)
     Zoom(kit.viewer.ZoomMsg), Swipe(ui.ScrollPhase, f32, f32)
     Mark, Tool(kit.viewer.Tool), Ink(kit.viewer.Ink), Draw(ui.DragEvent), Undo, Redo, Cancel
@@ -224,15 +224,10 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>, host: Host = .Ma
         .Opening(id) => g.read(.Opening(id), mut c)
         .Answer(e) => g.read(.Answer(e), mut c)
         .Source => g.read(.Source, mut c)
+        .Site(msg) => g.on_page(move msg, mut c)
         .Rendered(msg) => {
             g.read(.Rendered(move msg), mut c)
-            if g.stage is .Reading(doc) && doc.link is .Visit(name) && sibling(g.items, g.at, name) is .Some(at) {
-                if doc.pending() is .Some(id) { s.cancel.push(id) }
-                s.cancel_panel()
-                g.at = at
-                g.stage = .Request
-                g.swipe = .Rest
-            }
+            s.visit(mut g)
         }
         .Tip(t) => g.tips.on(move t, mut c) { move tip => .Tip(move tip) }
         .Zoom(zoom) => g.picture(.Zoom(zoom), mut c)

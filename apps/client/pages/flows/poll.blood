@@ -94,3 +94,19 @@ pub fn State.thumbnails(s: State, machine: client.workspaces.MachineId) -> Vec<M
     }
     out
 }
+
+pub fn State.rest(mut s: State, power: client.workspaces.Power, now: u64) {
+    for tab in mut s.tabs { for leaf in mut tab.leaves { leaf.content.rest(power, now) } }
+}
+pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
+    for r in mut s.recent {
+        if !(r.descriptor is .Terminal) { continue }
+        if move std.mem.replace(mut r.kept, .Descriptor) is .Controller(part, resource) {
+            part.recover(why)
+            r.kept = .Controller(move part, move resource)
+        }
+    }
+    for tab in mut s.tabs {
+        for leaf in mut tab.leaves { leaf.content.recover(why) }
+    }
+}

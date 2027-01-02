@@ -1,19 +1,41 @@
 namespace client.window
 
 pub fn State.browser_turn(mut s: State, mut window: webview.Window, host: u64)
-    -> bool needs { webview.Pages, client.web.Routes } {
+    -> bool needs { webview.Pages, client.web.Routes, client.sites.Sites } {
     let selected: Option<u64> = if s.can_host_browser() && s.overlays.browser_consent is .Idle {
         s.page_index()
     } else { .None }
     let replies = client.web.Routes.take()
     window.begin(host)
     let changed = false
+    let news = client.sites.Sites.take_events()
     for i in 0..s.pages.len() {
+        if s.pages[i].documents_turn(mut window, selected == .Some(i), news) { changed = true }
         if s.pages[i].browser_turn(mut window, selected == .Some(i), replies, mut s.history.visits) { changed = true }
     }
+    if s.bots.documents_turn(mut window, s.side is .Bots, news) { changed = true }
+    if s.preview.page_turn(mut window, news) { changed = true }
+    s.keep_sites(selected)
     if s.sidebar_icons(mut window) { changed = true }
     window.finish()
     changed
+}
+
+/// A site ends once no page shows it any more.
+priv fn State.keep_sites(s: State, selected: Option<u64>) needs { client.sites.Sites } {
+    let (all, showing): (Vec<client.sites.Site>, Vec<client.sites.Site>) = ([], [])
+    for i in 0..s.pages.len() {
+        for (site, shows) in s.pages[i].sites(selected == .Some(i)) {
+            all.push(site)
+            if shows { showing.push(site) }
+        }
+    }
+    for (site, shows) in s.bots.sites(s.side is .Bots) {
+        all.push(site)
+        if shows { showing.push(site) }
+    }
+    if s.preview.site() is .Some(site) { all.push(site); showing.push(site) }
+    client.sites.Sites.keep(all, showing)
 }
 
 /// After a turn in which a page said something.

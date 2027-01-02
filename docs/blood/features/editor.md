@@ -2,9 +2,6 @@
 
 ## Left
 
-- [ ] (S) Hide tab actions in tabless bot workspaces.
-- [ ] (S) Tell why draft and sent attachments are read-only.
-- [ ] (M) Switch between source and rendered HTML with linked files from the workspace. waits for client-browser and client-reader
 - [ ] (M) Preview a 3D model from the file pane. waits for client-reader
 - [ ] (S) Share a file from File Actions using the system share sheet.
 
@@ -15,6 +12,8 @@
 - Schedule autosave on edit. Save against the loaded version. Reconcile edits typed during a save before clearing dirty state. Reload from Machine with care around unsaved work. Briefly tolerate disappearance during atomic replacement. Missing files offer Restore File where possible.
 - A competing version opens Review Changes with Your edits and On the machine. Use Machine Version adopts disk contents. Keep My Edits preserves local changes against the new version. Retry failed loads or saves. A recovery draft can outlive a closed window.
 - ⌘S Save, ⌘F Find in File, Show Replace, replace selection, close find, ⌃G Go to Line, standard Cut/Copy/Paste/Select All and Undo/Redo. File Actions also exposes reload, new tab and transfers. Scope menu actions to the focused editor.
+
+An HTML file shows as a page with the styles, scripts, pictures and films that it uses. The client serves them to that page alone, at an address on this computer that nobody can guess, from the folder of the file and the checkout. A path from the top of a site is looked for in both. The page remembers nothing, keeps its place when a file that it uses changes, and shows edits that aren't saved yet. A click opens files of the checkout in the app, pages as pages, and other addresses in a browser tab. Chromium here plays WebM and no H.264. A Markdown file finds its pictures and links in the same way, also above its folder but never outside the checkout.
 
 ## Relaunch and wire
 

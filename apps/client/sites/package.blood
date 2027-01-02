@@ -1,0 +1,6 @@
+/// Words: an HTML file of a checkout at an address of its own, where a page finds the files it links to.
+Package {
+    name: "client.sites"
+    caps: []
+    deps: [Dep { name: "core" }]
+}

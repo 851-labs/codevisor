@@ -47,7 +47,7 @@ test "a browser beside the focused pane stays live at its new width and yields t
     open_workspace(mut d, "Add skin tones to the picker")
     d.send_msg(.Run("tab.select-9"))
     let web = webview.Window.new()
-    provide { client.samples.Pages, Chromium(.Agrees) } {
+    provide { client.samples.Pages, client.samples.Sites, Chromium(.Agrees) } {
         for _ in 0..4 { if d.page.state.browser_turn(mut web, 1) { d.send_msg(.BrowserChanged) } }
         rest(mut d)
         assert d.scene.surfaces().len == 1
@@ -72,7 +72,7 @@ priv fn asked_at_quit(kind: Kind, asks: bool) -> str {
     open_workspace(mut d, "Add skin tones to the picker")
     d.send_msg(.Run("tab.select-9"))
     let web = webview.Window.new()
-    provide { client.samples.Pages, Chromium(kind) } {
+    provide { client.samples.Pages, client.samples.Sites, Chromium(kind) } {
         for _ in 0..4 { if d.page.state.browser_turn(mut web, 1) { d.send_msg(.BrowserChanged) } }
         d.send_msg(.Run("quit"))
         assert d.alert() is .None && !d.scene.is_quitting()
@@ -113,7 +113,7 @@ test "without a window on Linux, unsaved work brings it back for the question" {
     open_workspace(mut d, "Add skin tones to the picker")
     d.send_msg(.Run("tab.select-9"))
     let web = webview.Window.new()
-    provide { client.samples.Pages, Chromium(.Objects) } {
+    provide { client.samples.Pages, client.samples.Sites, Chromium(.Objects) } {
         for _ in 0..4 { if d.page.state.browser_turn(mut web, 1) { d.send_msg(.BrowserChanged) } }
         d.send_msg(.Run("window.close"))
         assert !d.page.state.is_open()
@@ -142,7 +142,7 @@ test "a page in a window of its own has the keyboard there, and the question bef
     let i = d.page.state.page_index() ?? return assert false
     let id = d.page.state.pages[i].id().to_owned()
     let tab = d.page.state.pages[i].selected_id().to_owned()
-    provide { client.samples.Pages, Chromium(.Objects) } {
+    provide { client.samples.Pages, client.samples.Sites, Chromium(.Objects) } {
         for _ in 0..4 { if d.page.state.browser_turn(mut web, 1) { d.send_msg(.BrowserChanged) } }
         d.send_msg(.Page(id.clone(), .Card(tab, kit.dock.PaneId { n: 1 }, .Window)))
         rest(mut d)

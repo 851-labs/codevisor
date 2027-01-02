@@ -3,7 +3,8 @@ Package {
     name: "client.editor"
     caps: []
     deps: [
-        Dep { name: "client.links" }, Dep { name: "core" }, Dep { name: "api" }
+        Dep { name: "client.html", allow_ffi: true }, Dep { name: "client.sites" }, Dep { name: "client.web" }
+        Dep { name: "webview", allow_ffi: true }, Dep { name: "client.links" }, Dep { name: "core" }, Dep { name: "api" }
         Dep { name: "client.icons", allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
         Dep { name: "client.media" }, Dep { name: "text" }, Dep { name: "client.workspaces" }

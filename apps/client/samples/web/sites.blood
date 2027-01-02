@@ -1,0 +1,19 @@
+namespace client.samples
+
+priv struct SiteQueue { serial: u64 = 0, pending: Vec<client.sites.Event> = [] }
+/// Nothing is served. The page that it opens is the one that samples have for every address.
+pub layer Sites: client.sites.Sites {
+    let queue: std.sync.Mutex<SiteQueue> = std.sync.Mutex.new(SiteQueue {})
+    fn open(file: client.sites.File) -> client.sites.Site {
+        queue.with { mut q =>
+            q.serial += 1
+            let site = client.sites.Site { number: q.serial }
+            let address = "http://sample.localhost${client.sites.address_path(file.path)}"
+            q.pending.push(client.sites.Event { site, news: .Opened(address) })
+            site
+        }
+    }
+    fn rewrite(site: client.sites.Site, text: Option<str>) {}
+    fn keep(all: Vec<client.sites.Site>, showing: Vec<client.sites.Site>) {}
+    fn take_events() -> Vec<client.sites.Event> { queue.with { mut q => std.mem.take(mut q.pending) } }
+}

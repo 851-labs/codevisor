@@ -83,7 +83,7 @@ priv fn State.draw_document(
             } else if s.sync is .Conflict(doc) | .Inspecting(doc, _) {
                 if size.w > 520.0 || size.w < 450.0 { v.text("state", s.status(), v.style(look)) }
                 if size.w < 450.0 {
-                    kit.button(mut v, "resolve", "Review…", button, p, .Actions)
+                    kit.button(mut v, "resolve", "Review…", button, p, .Actions(.Workspace))
                     return
                 }
                 let label = if s.sync is .Conflict(_) { "View Machine Version" } else { "View My Edits" }
@@ -113,6 +113,12 @@ priv fn State.draw_document(
     }
     if s.panel is .Preview(page) && !(s.sync is .Conflict(_)) {
         draw_preview(page, size.w, p, mut v)
+        return
+    }
+    if s.panel is .Page(page) && !s.is_contested() {
+        v.scope("site", { (move m: client.html.Msg) -> Msg => .Page(move m) }) { mut v =>
+            page.draw(ui.Size { w: size.w, h: std.num.max(1.0, height) }, p, mut v)
+        }
         return
     }
     if s.sync is .Inspecting(_, page) {

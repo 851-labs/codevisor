@@ -108,6 +108,29 @@ pub fn Pages.ask_docks(mut p: Pages, selected: Option<str>, known: client.worksp
     out
 }
 
+/// The HTML files that panes beside a conversation show, as `client.pages.State.documents_turn`.
+pub fn Pages.documents_turn(
+    mut p: Pages, mut window: webview.Window, selected: Option<str>, news: Vec<client.sites.Event>
+) -> bool needs { client.sites.Sites, client.web.Routes, webview.Pages } {
+    let changed = false
+    for item in mut p.pages {
+        let shows = selected is .Some(key) && item.key == key && item.state.home()
+        if !(item.state.deck is .Mounted(_, _)) { continue }
+        let .Mounted(w, page) = move std.mem.replace(mut item.state.deck, .Cached) else { continue }
+        if page.documents_turn(mut window, shows, news) { changed = true }
+        item.state.deck = .Mounted(move w, move page)
+    }
+    changed
+}
+pub fn Pages.sites(p: Pages, selected: Option<str>) -> Vec<(client.sites.Site, bool)> {
+    let out: Vec<(client.sites.Site, bool)> = []
+    for item in p.pages {
+        let shows = selected is .Some(key) && item.key == key && item.state.home()
+        if item.state.deck is .Mounted(_, page) { for one in move page.sites(shows) { out.push(one) } }
+    }
+    out
+}
+
 pub fn Pages.deliver_docks(p: Pages, mut events: Vec<client.contents.PaneEvent>) -> Vec<(str, Msg)> {
     let out: Vec<(str, Msg)> = []
     for item in p.pages {

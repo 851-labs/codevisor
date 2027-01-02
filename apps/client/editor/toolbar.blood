@@ -1,10 +1,10 @@
 namespace client.editor
 
-enum Link { Idle, Requested(str), Opening(core.RequestId), Failed }
+enum Link { Idle, Visit(str), Requested(str), Opening(core.RequestId), Failed }
 fn State.can_preview(s: State) -> bool {
     if s.sync is .Conflict(_) | .Inspecting(_, _) { return false }
     let path = std.text.lower(s.path)
-    path.ends_with(".md") || path.ends_with(".markdown")
+    s.is_page() || path.ends_with(".md") || path.ends_with(".markdown")
 }
 priv fn State.media_preview(s: State) -> bool {
     client.media.kind(s.path, "") is .Picture | .Pdf | .Audio | .Video
@@ -13,7 +13,7 @@ pub fn State.controls(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     let actions: Vec<kit.ToolbarAction> = []
     let media = s.media_preview()
     if media || s.can_preview() {
-        let preview = s.panel is .Preview(_)
+        let preview = s.panel is .Preview(_) | .Page(_)
         let icon = if preview { client.icons.Icon.ShowEditor } else { client.icons.Icon.ShowPreview }
         let label = if preview { "Show Editor" } else { "Show Preview" }
         actions.push(kit.ToolbarAction { label, symbol: icon.symbol() })
@@ -21,20 +21,21 @@ pub fn State.controls(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     actions.push(kit.ToolbarAction { label: "File Actions", symbol: client.icons.Icon.FileMenu.symbol() })
     let last = actions.len() - 1
     kit.toolbar_group(mut v, "tools", "File", actions, kit.ToolbarGroup {}, p) { i =>
-        if i == last { .Actions } else if media { .Offer(.Preview) } else { .TogglePreview }
+        if i == last { .Actions(.Workspace) } else if media { .Offer(.Preview) } else { .TogglePreview }
     }
 }
-fn State.menu(s: State, mut cmds: ui.Cmds<Msg>) {
+/// Beside the conversation of a bot there are no tabs to open.
+fn State.menu(s: State, mode: client.workspaces.TabMode, mut cmds: ui.Cmds<Msg>) {
     let menu = ui.Menu.new<Msg>()
-    menu.item("Open File", .OpenFile)
+    if mode is .Workspace { menu.item("Open File", .OpenFile) }
     if s.media_preview() { menu.item("Show Preview", .Offer(.Preview)) }
     else if s.can_preview() {
-        menu.item(if s.panel is .Preview(_) { "Show Editor" } else { "Show Preview" }, .TogglePreview)
+        menu.item(if s.panel is .Preview(_) | .Page(_) { "Show Editor" } else { "Show Preview" }, .TogglePreview)
     }
     menu.line()
     if s.sync is .Unavailable(_) | .Opening | .Reading(_) | .OpenOffline(_) {
         transfers(mut menu)
-        menu.item("New Tab", .NewTab)
+        if mode is .Workspace { menu.item("New Tab", .NewTab) }
         cmds.pop_up(move menu)
         return
     }
@@ -55,7 +56,7 @@ fn State.menu(s: State, mut cmds: ui.Cmds<Msg>) {
     }
     menu.line()
     transfers(mut menu)
-    menu.item("New Tab", .NewTab)
+    if mode is .Workspace { menu.item("New Tab", .NewTab) }
     cmds.pop_up(move menu)
 }
 pub fn State.link_request(s: State) -> Option<str> {
@@ -82,6 +83,7 @@ fn State.preview(mut s: State, move msg: kit.markdown.Msg, mut cmds: ui.Cmds<Msg
         page.on(move msg, mut c)
     }
     if out is .Some(.Open(url)) { s.link = .Requested(url.clone()) }
+    if out is .Some(.File(path)) { s.link = .Visit(path.clone()) }
     s.panel = .Preview(move page)
 }
 fn draw_preview(page: kit.markdown.State, width: f32, p: kit.Palette, mut v: ui.View<Msg>) {

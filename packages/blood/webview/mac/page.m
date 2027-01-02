@@ -206,6 +206,7 @@ static NSMutableDictionary<NSNumber *, NSNumber *> *slots;
 static NSMutableDictionary<NSNumber *, NSMutableDictionary *> *updates;
 
 // One request context per machine. Never navigate until both preferences succeed.
+// The one for documents has no server, and remembers nothing.
 @interface WebContext : NSObject
 @property(nonatomic) cef_request_context_t *context;
 @property(nonatomic, copy) NSString *server;
@@ -228,6 +229,7 @@ static typeof(cef_request_context_create_context) *makeContext;
 static typeof(cef_request_create) *newRequest;
 static typeof(cef_urlrequest_create) *sendRequest;
 static typeof(cef_parse_json) *parseJSON;
+static typeof(cef_string_userfree_utf16_free) *freeText;
 
 static int authenticate(cef_request_handler_t *self, cef_browser_t *b, const cef_string_t *origin,
                         int proxy, const cef_string_t *host, int port, const cef_string_t *realm,
@@ -268,8 +270,30 @@ static int openTab(cef_request_handler_t *self, cef_browser_t *b, cef_frame_t *f
     RELEASE(b);
     return opens;
 }
+// The address of each document. It stays there, apart from the places within it, and the client opens what a person clicks.
+static NSMutableDictionary<NSNumber *, NSString *> *documents;
+static NSString *documentOf(cef_browser_t *b) {
+    NSNumber *slot = slots[@(b->get_identifier(b))];
+    return slot ? documents[slot] : nil;
+}
+static int beforeBrowse(cef_request_handler_t *self, cef_browser_t *b, cef_frame_t *frame, cef_request_t *request,
+                        int gesture, int redirect) {
+    NSString *home = documentOf(b);
+    BOOL stops = NO;
+    if (home && frame->is_main(frame)) {
+        cef_string_userfree_t given = request->get_url(request);
+        NSString *address = text(given);
+        stops = ![[address componentsSeparatedByString:@"#"].firstObject isEqual:[home componentsSeparatedByString:@"#"].firstObject];
+        if (stops && gesture) openLink(b, given, CEF_WOD_CURRENT_TAB);
+        freeText(given);
+    }
+    RELEASE(request);
+    RELEASE(frame);
+    RELEASE(b);
+    return stops;
+}
 static cef_request_handler_t auth = {.base = BASE(cef_request_handler_t), .get_auth_credentials = authenticate,
-    .on_open_urlfrom_tab = openTab};
+    .on_open_urlfrom_tab = openTab, .on_before_browse = beforeBrowse};
 static cef_request_handler_t *get_request(cef_client_t *self) { return &auth; }
 
 static BOOL preference(cef_request_context_t *context, NSString *key, NSString *json) {
@@ -326,6 +350,7 @@ int32_t web_start(void) {
     typeof(cef_api_hash) *hash = dlsym(lib, "cef_api_hash");
     typeof(cef_initialize) *initialize = dlsym(lib, "cef_initialize");
     create = dlsym(lib, "cef_browser_host_create_browser_sync");
+    freeText = dlsym(lib, "cef_string_userfree_utf16_free");
     shutdownCEF = dlsym(lib, "cef_shutdown");
     listSize = dlsym(lib, "cef_string_list_size");
     listValue = dlsym(lib, "cef_string_list_value");
@@ -1041,6 +1066,7 @@ static void closed(cef_life_span_handler_t *self, cef_browser_t *b) {
         [icons removeObjectForKey:slot];
         [sizes removeObjectForKey:slot];
         [sessions removeObjectForKey:slot];
+        [documents removeObjectForKey:slot];
         [slots removeObjectForKey:key];
         cef_browser_t *owned = browsers[slot].pointerValue;
         [browsers removeObjectForKey:slot];
@@ -1058,7 +1084,8 @@ static int popup(cef_life_span_handler_t *self, cef_browser_t *b, cef_frame_t *f
     NSNumber *source = slots[@(b->get_identifier(b))];
     NSNumber *slot = source ? offers[source] : nil;
     int cancel = 1;
-    if (gesture && slot && !parents[slot] && ![discarding containsObject:source]) {
+    if (gesture && documentOf(b)) openLink(b, url, disposition);
+    else if (gesture && slot && !parents[slot] && ![discarding containsObject:source]) {
         WebContainer *view = [[WebContainer alloc] initWithFrame:NSMakeRect(0, 0, 960, 600)];
         view.slot = slot.unsignedIntValue;
         view.alphaValue = 0;
@@ -1154,8 +1181,8 @@ static void initialized(cef_request_context_handler_t *self, cef_request_context
             NSDictionary *proxy = @{@"mode":@"fixed_servers", @"server":route.server, @"bypass_list":@"<-loopback>"};
             NSData *data = [NSJSONSerialization dataWithJSONObject:proxy options:0 error:NULL];
             NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-            BOOL ok = preference(context, @"proxy", json) &&
-                preference(context, @"webrtc.ip_handling_policy", @"\"disable_non_proxied_udp\"");
+            BOOL ok = !route.server.length || (preference(context, @"proxy", json) &&
+                preference(context, @"webrtc.ip_handling_policy", @"\"disable_non_proxied_udp\""));
             if (!ok) [contexts removeObjectForKey:machine];
             for (NSNumber *slot in route.pending) {
                 WebContainer *view = route.pending[slot];
@@ -1175,10 +1202,31 @@ static cef_request_context_handler_t contextHandler = {
     .base = BASE(cef_request_context_handler_t), .on_request_context_initialized = initialized
 };
 
+static BOOL startDocument(WebContainer *view, NSString *value) {
+    if (!documents) documents = [NSMutableDictionary new];
+    NSNumber *slot = @(view.slot);
+    documents[slot] = value;
+    WebContext *route = contexts[@""];
+    if (!route) {
+        route = [WebContext new];
+        route.server = @"";
+        route.pending = [NSMutableDictionary new];
+        cef_request_context_settings_t settings = {.size = sizeof(settings)};
+        route.context = makeContext(&settings, &contextHandler);
+        if (!route.context) return NO;
+        contexts[@""] = route;
+    }
+    if (!route.pending) return createPage(view, value, route.context);
+    view.initial = value;
+    route.pending[slot] = view;
+    schedule(&process, 0);
+    return YES;
+}
 static BOOL startPage(WebContainer *view, NSString *value, const uint8_t *bytes, size_t size) {
     if (!size) return createPage(view, value, NULL);
     NSData *data = [NSData dataWithBytes:bytes length:size];
     NSDictionary *session = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    if ([session[@"document"] boolValue]) return startDocument(view, value);
     NSString *machine = session[@"machine"];
     NSURL *url = [NSURL URLWithString:session[@"endpoint"]];
     if (!machine.length || !url.host.length || !([url.scheme isEqual:@"http"] || [url.scheme isEqual:@"https"])) return NO;
@@ -1260,6 +1308,7 @@ void web_action(uint32_t slot, int32_t action, const uint8_t *url, size_t length
         [offers removeObjectForKey:@(slot)];
         for (WebContext *route in contexts.allValues) [route.pending removeObjectForKey:@(slot)];
         [sessions removeObjectForKey:@(slot)];
+        [documents removeObjectForKey:@(slot)];
         [updates removeObjectForKey:@(slot)];
     }
     if (!b) return;

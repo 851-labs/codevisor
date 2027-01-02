@@ -1,0 +1,103 @@
+namespace client.html
+
+enum Stage {
+    Wanted, Opening(client.sites.Site), Failed(str)
+    Shown(client.sites.Site, client.browser.State)
+}
+/// The checkout that a file is in.
+@derive(Eq) pub struct Checkout { pub machine: client.workspaces.MachineId, pub root: str }
+pub struct State {
+    /// Below the checkout, or whole.
+    priv path: str
+    /// What the page is instead of its file, such as edits that aren't saved yet.
+    priv text: Option<str>
+    priv stage: Stage = .Wanted
+    priv targets: Vec<client.sites.Target> = []
+}
+pub enum Msg { Page(client.browser.Msg), Retry }
+
+pub fn State.new(move path: str, move text: Option<str>) -> State { State { path: move path, text: move text } }
+pub fn State.site(s: State) -> Option<client.sites.Site> {
+    match s.stage { .Opening(site) | .Shown(site, _) => .Some(site), .Wanted | .Failed(_) => .None }
+}
+/// What the page is instead of its file from now on. It stays where it is scrolled to.
+pub fn State.rewrite(mut s: State, text: Option<str>) needs { client.sites.Sites } {
+    if s.text == text { return }
+    s.text = text.clone()
+    if s.site() is .Some(site) { client.sites.Sites.rewrite(site, text) }
+}
+/// Goes on with it, and says whether it looks different. `news` is what the sites have said since the last turn.
+pub fn State.turn(
+    mut s: State, mut window: webview.Window, visible: bool, of: Checkout, news: Vec<client.sites.Event>
+    outside: Option<ui.Id>
+) -> bool needs { client.sites.Sites, client.web.Routes, webview.Pages } {
+    let changed = false
+    if s.stage is .Wanted {
+        if !visible { return false }
+        let root = of.root.replace("\\", "/")
+        let path = s.path.replace("\\", "/")
+        let is_whole = path.starts_with("/") || path.len() > 2 && path.byte(1) == ':'
+        let folder = if root.ends_with("/") { root.clone() } else { "$root/" }
+        if !is_whole { path = "$folder$path" }
+        let file = client.sites.File {
+            machine: of.machine.text.clone(), path: move path, root: move root, text: s.text.clone()
+        }
+        s.stage = .Opening(client.sites.Sites.open(file))
+        // The browser begins meanwhile.
+        window.prepare()
+    }
+    for e in news { if s.site() == .Some(e.site) { s.hear(e.news); changed = true } }
+    if !(s.stage is .Shown(_, _)) { return changed }
+    let .Shown(site, page) = std.mem.replace(mut s.stage, .Wanted) else { return changed }
+    // No machine is asked: the page comes from this computer.
+    if page.turn(mut window, visible, of.machine, [], outside) { changed = true }
+    for link in move page.take_links() { s.targets.push(client.sites.target(link.url, page.address)) }
+    s.stage = .Shown(site, move page)
+    changed
+}
+priv fn State.hear(mut s: State, news: client.sites.News) {
+    match news {
+        .Opened(address) => if s.stage is .Opening(site) {
+            s.stage = .Shown(site, client.browser.State.document(address))
+        }
+        .Failed(reason) => s.stage = .Failed(reason.clone())
+        // Chromium scrolls back to where it was.
+        .Changed => if s.stage is .Shown(_, _) {
+            let .Shown(site, page) = std.mem.replace(mut s.stage, .Wanted) else { return }
+            page.enqueue(.Reload)
+            s.stage = .Shown(site, move page)
+        }
+    }
+}
+/// What somebody clicked in the page since the last time.
+pub fn State.take_targets(mut s: State) -> Vec<client.sites.Target> { std.mem.take(mut s.targets) }
+
+pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move m {
+        .Retry => s.stage = .Wanted
+        .Page(m) => {
+            if !(s.stage is .Shown(_, _)) { return }
+            let .Shown(site, page) = std.mem.replace(mut s.stage, .Wanted) else { return }
+            let action = cmds.scope({ (move m: client.browser.Msg) -> Msg => .Page(move m) }) { mut c =>
+                page.on(move m, mut c)
+            }
+            if move action is .Some(request) { page.enqueue(move request) }
+            s.stage = .Shown(site, move page)
+        }
+    }
+}
+/// The command that looks for words in the page.
+pub fn Msg.find() -> Msg { .Page(client.browser.Msg.to_do(.Find)) }
+
+pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, active: bool = true) {
+    match s.stage {
+        .Shown(_, page) => v.scope("page", { (move m: client.browser.Msg) -> Msg => .Page(move m) }) { mut v =>
+            page.draw(size, p, mut v, false, active)
+        }
+        .Failed(reason) => kit.empty_state(
+            mut v, "failed", kit.EmptyState { title: reason.clone(), action: "Try Again" }, p, .Some(.Retry), .None
+        )
+        // It takes a moment, and a browser shows nothing then either.
+        .Wanted | .Opening(_) => v.rect("blank", ui.Box { w: .Fill, h: .Fill })
+    }
+}

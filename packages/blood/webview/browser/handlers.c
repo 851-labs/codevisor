@@ -159,6 +159,27 @@ static int CEF_CALLBACK opened_from_tab(cef_request_handler_t *self, cef_browser
     RELEASE(browser);
     return is_tab;
 }
+// A document stays where it is, apart from the places within it. What a person clicks opens in the client.
+static bool is_home(const char *home, const char *address) {
+    const size_t size = strcspn(home, "#");
+    return strcspn(address, "#") == size && !strncmp(home, address, size);
+}
+static int CEF_CALLBACK before_browse(cef_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, cef_request_t *request, int by_person, int is_redirect) {
+    Page *page = page_of(browser);
+    bool stops = false;
+    if (page && page->home && frame->is_main(frame)) {
+        cef_string_userfree_t given = request->get_url(request);
+        char *address = utf8_of(given);
+        stops = !is_home(page->home, address);
+        if (stops && by_person) add_row(&news_of(page)->links, 0, link_json(given, false, 0));
+        free(address);
+        cef_string_userfree_free(given);
+    }
+    RELEASE(request);
+    RELEASE(frame);
+    RELEASE(browser);
+    return stops;
+}
 // The page is gone, but not its tab. Loading it again starts a new program for it.
 static void CEF_CALLBACK renderer_ended(cef_request_handler_t *self, cef_browser_t *browser, cef_termination_status_t how, int code, const cef_string_t *reason) {
     Page *page = page_of(browser);
@@ -169,7 +190,7 @@ static void CEF_CALLBACK renderer_ended(cef_request_handler_t *self, cef_browser
     }
     RELEASE(browser);
 }
-static cef_request_handler_t requests = {.base = BASE(cef_request_handler_t), .get_auth_credentials = asked_for_password, .on_open_urlfrom_tab = opened_from_tab,
+static cef_request_handler_t requests = {.base = BASE(cef_request_handler_t), .get_auth_credentials = asked_for_password, .on_open_urlfrom_tab = opened_from_tab, .on_before_browse = before_browse,
                                          .on_render_process_terminated = renderer_ended};
 
 // ---- Questions
@@ -276,7 +297,8 @@ static int CEF_CALLBACK before_popup(cef_life_span_handler_t *self, cef_browser_
                                      const cef_string_t *name, cef_window_open_disposition_t where, int by_person, const cef_popup_features_t *features,
                                      cef_window_info_t *info, cef_client_t **its_client, cef_browser_settings_t *settings, cef_dictionary_value_t **extra, int *no_script) {
     Page *opener = page_of(browser), *page = NULL;
-    if (by_person && opener && opener->offer && opener->stage == OPEN && !page_in(opener->offer)) page = add_page(opener->offer, &(Place){0});
+    if (by_person && opener && opener->home) add_row(&news_of(opener)->links, 0, link_json(address, where == CEF_WOD_NEW_BACKGROUND_TAB, 0));
+    else if (by_person && opener && opener->offer && opener->stage == OPEN && !page_in(opener->offer)) page = add_page(opener->offer, &(Place){0});
     if (page) {
         page->opener = opener->slot;
         page->opener_id = opener->id;

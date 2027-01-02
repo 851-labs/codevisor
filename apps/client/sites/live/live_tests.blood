@@ -1,0 +1,68 @@
+namespace client.sites.live
+
+priv layer OneMachine(url: str): client.calls.Addresses {
+    fn address(machine: client.workspaces.MachineId) -> Result<api.Address, api.Failure> {
+        .Ok(api.Address { url: url.clone() })
+    }
+}
+priv fn wait_for_news(line: worker.ClientEnd<Job, client.sites.Event>) -> Option<client.sites.News> needs {
+    std.sys.Clock
+} {
+    for _ in 0..500 {
+        for e in move line.take_events() { return .Some(move e.news) }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    .None
+}
+priv fn get(url: str, host: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+    let c = http_client.Connection.open("http://127.0.0.1:${host.split(":")[1]}", 5000) ?? return "nobody"
+    defer c.close()
+    let q = http_client.Question { method: "GET", path: url.clone(), headers: [("Host", host.clone())] }
+    let got = std.bytes.Bytes.new()
+    let answer = c.download(q, 5000, { piece, _ => got.push_bytes(piece); true }) ?? return "ended"
+    "${answer.status} ${std.bytes.to_str(got.view_of()) ?? ""}"
+}
+
+@tag("live") test "a page and its files come from the machine, and nobody else gets them" {
+    provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent } {
+        let listener = http_client.testing.listen()?
+        let script = std.sync.Mutex.new(http_client.testing.Script.new([
+            ("/v1/fs/file", .Json("body { color: red }")), ("/v1/fs/file", .Refusal(404, "{}"))
+            ("/v1/fs/file", .Json("from the checkout"))
+        ]))
+        let (line, end) = worker.open<Job, client.sites.Event>()
+        provide { OneMachine(http_client.testing.url(listener)), Live(line) } {
+            scope {
+                let serving = fork { http_client.testing.serve(listener, script) }
+                let work = fork { run(end) }
+                let site = client.sites.Sites.open(client.sites.File {
+                    machine: "laptop", path: "/work/site/a b.html", root: "/work", text: .Some("<h1>Hello</h1>")
+                })
+                let opened = wait_for_news(line)
+                let url = if opened is .Some(.Opened(address)) { address.clone() } else { "http://x:1/" }
+                let host = url.split("/")[2]
+                let page = get("/work/site/a%20b.html", host)
+                let style = get("/work/site/a.css", host)
+                let logo = get("/logo.png", host)
+                let stranger = get("/work/site/a.css", "x.localhost:${host.split(":")[1]}")
+                client.sites.Sites.keep([site], [site])
+                client.sites.Sites.keep([], [])
+                let gone = "200"
+                for _ in 0..300 {
+                    gone = get("/work/site/a%20b.html", host)
+                    if gone == "nobody" { break }
+                    std.sys.Clock.sleep(std.time.millis(10))
+                }
+                std.tasks.Task.cancel(move work)
+                std.tasks.Task.cancel(move serving)
+                assert url.ends_with("/work/site/a%20b.html") && page == "200 <h1>Hello</h1>"
+                assert style == "200 body { color: red }" && logo == "200 from the checkout"
+                assert stranger == "403 " && gone == "nobody"
+            }
+        }
+        line.close(move end)
+        std.sys.Net.close_quiet(move listener)
+        let asked = std.sync.Mutex.into_inner(move script).asked
+        assert asked.len() == 3 && asked[1].contains("site%2Flogo.png") && asked[2].contains("%2Fwork%2Flogo.png")
+    }
+}

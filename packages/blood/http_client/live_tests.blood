@@ -235,7 +235,7 @@ priv fn downloaded(port: u16) -> str needs { std.sys.Net, std.sys.Poll } {
     let (got, of): (std.bytes.Bytes, u64) = (std.bytes.Bytes.new(), 0)
     match try c.download(Question { method: "GET", path: "/file" }, 5000, { piece, total =>
         got.push_bytes(piece)
-        of = total ?? 0
+        of = total.bytes ?? 0
         true
     }) {
         .Ok(a) if a.status == 200 => "200 ${std.bytes.to_str(got.view_of()) ?? ""} of $of"

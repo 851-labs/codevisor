@@ -11,6 +11,7 @@ pub extern service Native {
     fn start() -> i32 = "web_start"
     /// Whether pages that can be either are dark. Not yet on a Mac.
     fn dark(is: i32) = "web_dark"
+    /// `proxy` is the way to a machine as JSON, nothing for none, or `{"document":true}` for a page that shows a file.
     fn open(slot: u32, address: [u8], proxy: [u8]) -> u64 = "web_open"
     fn release(handle: u64) = "web_release"
     fn action(slot: u32, action: i32, url: [u8]) = "web_action"

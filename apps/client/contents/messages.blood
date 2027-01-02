@@ -1,0 +1,27 @@
+/// What menus, shortcuts and other parts send to the pane in front.
+namespace client.contents
+
+pub fn Msg.save() -> Msg { .Editor(.Save) }
+pub fn State.showfind(s: State) -> Msg {
+    if s is .Shell(_) { .Shell(.Find) } else if s is .Browser(_) { .web(.Find) } else { .Editor(.ShowFind) }
+}
+pub fn Msg.jump() -> Msg { .Editor(.Jump) }
+pub fn Msg.undo() -> Msg { .Editor(.Undo) }
+pub fn Msg.redo() -> Msg { .Editor(.Redo) }
+pub fn Msg.scope() -> Msg { .Review(.Scope) }
+pub fn Msg.files() -> Msg { .Review(.Files) }
+pub fn Msg.switch() -> Msg { .Review(.Switch) }
+pub fn Msg.previous() -> Msg { .Review(.Previous) }
+pub fn Msg.next() -> Msg { .Review(.Next) }
+pub fn Msg.viewed() -> Msg { .Review(.Viewed) }
+pub fn Msg.comment() -> Msg { .Review(.Comment) }
+pub fn Msg.web(o: client.browser.Order) -> Msg { .Browser(client.browser.Msg.to_do(o)) }
+pub fn Msg.find_chat() -> Msg { .Chat(.ShowFind) }
+pub fn State.find_step(s: State, back: bool) -> Msg {
+    if s is .Browser(_) { return .web(if back { .FindPrevious } else { .FindNext }) }
+    .Chat(.Find(if back { .Previous } else { .Next }))
+}
+pub fn State.can_quote(s: State) -> bool { s is .Chat(part) && part.can_quote() }
+pub fn Msg.attach_side(move file: ui.Parcel) -> Msg { .Side(.Compose(.File(.Dropped([move file])))) }
+pub fn Msg.attach(move file: ui.Parcel) -> Msg { .Chat(.Composer(.File(.Dropped([move file])))) }
+pub fn Msg.add_quote() -> Msg { .Chat(.AddToChat) }

@@ -245,6 +245,7 @@ fn store(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } 
 
 priv fn ready(path: str, kind: client.media.Kind, size: client.media.Size, folder: Option<str>)
     -> client.media.State needs { client.saving.Image, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    if size is .Full && kind is .Other && is_text(path) { return .Ready(document(path, kind, size, folder)) }
     if !(size is .Small) && kind is .Markdown | .Html | .Pdf {
         return .Ready(document(path, kind, size, folder))
     }

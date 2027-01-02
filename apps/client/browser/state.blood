@@ -18,7 +18,11 @@ fn Load.page(l: Load) -> Option<webview.Page> {
 enum Surface { Undrawn, Drawn(ui.Id), Typed(ui.Id) }
 fn Surface.id(s: Surface) -> ui.Id { match s { .Undrawn => ui.Id.none(), .Drawn(id) | .Typed(id) => id } }
 enum Field { Current, Editing(str), Invalid(str, str) }
+/// A document is a file that the client serves to this page alone. It has no bar, goes through no machine, and whoever
+/// shows it opens its links.
+@derive(Copy) enum Role { Browser, Document }
 pub struct State {
+    priv role: Role = .Browser
     priv exit: Exit = .Idle
     priv driver: Driver = .Person
     pub address: str
@@ -84,6 +88,11 @@ pub fn State.new(saved: str) -> State {
     State { address, display }
 }
 
+/// A page for a file at an address of the client's own.
+pub fn State.document(address: str) -> State {
+    State { address: address.clone(), display: address.clone(), role: .Document }
+}
+
 pub fn State.take_links(mut s: State) -> Vec<webview.Link> { std.mem.take(mut s.links) }
 
 pub fn State.enqueue(mut s: State, move action: webview.Navigation) {
@@ -135,12 +144,17 @@ pub fn State.turn(
             let .Address(url) = location(s.address) else { s.load = .Unavailable(-300); return true }
             s.address = url.clone()
         }
+        if s.role is .Document {
+            s.load = if window.open(s.address, webview.DOCUMENT) is .Some(page) { .Starting(page) } else { .Sample }
+            if s.load is .Starting(_) && s.surface is .Typed(_) { s.commands.push(.Keyboard(true)) }
+            return true
+        }
         s.load = .Connecting(client.web.Routes.connect(machine))
         window.prepare()
         return true
     }
     let .Some(page) = s.load.page() else { return changed }
-    if s.driver is .Person { window.offer(page) }
+    if s.driver is .Person && s.role is .Browser { window.offer(page) }
     if window.place(page, outside) {
         s.snapshot = .Waiting
         if s.load is .Ready(_) | .Hidden(_, _) { webview.Pages.capture(page) }

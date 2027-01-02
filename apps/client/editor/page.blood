@@ -1,0 +1,40 @@
+namespace client.editor
+
+/// Two versions of the file are there, and the person has to choose first.
+fn State.is_contested(s: State) -> bool { s.sync is .Conflict(_) | .Inspecting(_, _) }
+/// An HTML file shows as the page that it is, with what it uses from the checkout.
+fn State.is_page(s: State) -> bool {
+    !s.is_contested() && client.media.kind(s.path, "") is .Html
+}
+/// A page without edits comes from the file itself, so that it is new as soon as that is.
+fn State.unsaved_text(s: State) -> Option<str> {
+    if s.history.is_changed() { .Some(s.buffer.file_text()) } else { .None }
+}
+fn State.on_page(mut s: State, move m: client.html.Msg, mut cmds: ui.Cmds<Msg>) {
+    if !(s.panel is .Page(_)) { return }
+    let .Page(page) = std.mem.replace(mut s.panel, .Closed) else { return }
+    cmds.scope({ (move m: client.html.Msg) -> Msg => .Page(move m) }) { mut c => page.on(move m, mut c) }
+    s.panel = .Page(move page)
+}
+/// Shows an HTML or Markdown file as it reads at once, also one that is still on its way.
+pub fn State.show_page(mut s: State) {
+    if !(s.panel is .Closed) || !s.can_preview() { return }
+    if !s.is_page() { s.show_article(); return }
+    s.panel = .Page(client.html.State.new(s.path.clone(), s.unsaved_text()))
+}
+/// Whether it shows a page, which the window goes on with at each of its turns.
+pub fn State.has_page(s: State) -> bool { s.panel is .Page(_) }
+pub fn State.site(s: State) -> Option<client.sites.Site> {
+    if s.panel is .Page(page) { page.site() } else { .None }
+}
+pub fn State.page_turn(
+    mut s: State, mut window: webview.Window, visible: bool, of: client.html.Checkout, news: Vec<client.sites.Event>
+    outside: Option<ui.Id>
+) -> (bool, Vec<client.sites.Target>) needs { client.sites.Sites, client.web.Routes, webview.Pages } {
+    if !(s.panel is .Page(_)) { return (false, []) }
+    let .Page(page) = std.mem.replace(mut s.panel, .Closed) else { return (false, []) }
+    let changed = page.turn(mut window, visible, of, news, outside)
+    let targets = page.take_targets()
+    s.panel = .Page(move page)
+    (changed, move targets)
+}

@@ -1,0 +1,24 @@
+/// For a little server of the client's own, which only programs on this computer reach: a player, or a page that
+/// shows a file.
+namespace http_client
+
+/// What may come before the body.
+priv const MAX_ASKED_BYTES: u64 = 8192
+/// What somebody asks who has just connected, up to the empty line, or nothing if it doesn't come in a moment.
+pub fn read_asked(peer: std.os.Fd) -> Option<str> needs { std.sys.Net, std.sys.Poll } {
+    let slot = std.sync.IoSlot.new()
+    // There are no remaining watches after the request headers.
+    defer { let _ = try std.sync.IoSlot.close(move slot) }
+    let input = slot.io(peer.borrow(), std.sys.Interest.of(.Readable)) ?? return .None
+    let end = std.sync.wait_clock_ns() + 1500000000
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() < MAX_ASKED_BYTES {
+        if (std.sync.wait_any(mut slot, [input], .Some(end)) ?? return .None) is .None { break }
+        let left = MAX_ASKED_BYTES - bytes.len()
+        let .Ok(n) = try std.sys.Net.recv_upto(peer, mut bytes, left) else { return .None }
+        if n == 0 { break }
+        let text = std.bytes.to_str(bytes.view_of()) ?? return .None
+        if text.ends_with("\r\n\r\n") { return .Some(text) }
+    }
+    .None
+}

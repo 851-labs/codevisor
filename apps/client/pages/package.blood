@@ -5,7 +5,7 @@ Package {
     deps: [
         Dep { name: "client.rentals" }
         Dep { name: "client.live_view", allow_ffi: true }
-        Dep { name: "client.web" }
+        Dep { name: "client.web" }, Dep { name: "client.sites" }, Dep { name: "client.html", allow_ffi: true }
         Dep { name: "webview", allow_ffi: true }, Dep { name: "client.browser", allow_ffi: true }
         Dep { name: "client.new_chat", allow_ffi: true }
         Dep { name: "client.composer", allow_ffi: true }

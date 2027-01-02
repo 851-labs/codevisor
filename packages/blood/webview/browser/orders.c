@@ -80,13 +80,15 @@ static void route_ready(void *context) {
         ready->base.base.add_ref(&ready->base.base);
         if (route->context->is_same(route->context, ready)) break;
     }
+    // That of the documents goes to this computer by itself.
+    const bool is_direct = route && !*route->server;
     if (route) {
         Text t = {0};
         put(&t, "{\"mode\":\"fixed_servers\",\"bypass_list\":\"<-loopback>\",\"server\":");
         put_quoted(&t, route->server);
         put(&t, "}");
         // Nothing is opened before both are in place: a page must never go around the proxy of its machine.
-        route->is_ready = prefer(ready, "proxy", t.text) && prefer(ready, "webrtc.ip_handling_policy", "\"disable_non_proxied_udp\"");
+        route->is_ready = is_direct || (prefer(ready, "proxy", t.text) && prefer(ready, "webrtc.ip_handling_policy", "\"disable_non_proxied_udp\""));
         free(t.text);
         for (Page *page; (page = page_waiting_for(route));) {
             page->route = NULL;
@@ -117,11 +119,12 @@ static bool folder_of(const char *machine, char out[static PATH_ROOM]) {
     const int size = snprintf(out, PATH_ROOM, "%s%c%.*s", cache, path_separator, FOLDER_LETTERS, digest);
     return size > 0 && size < PATH_ROOM && make_folder(out);
 }
+// Without a machine it is for documents, and remembers nothing.
 static Route *route_to(const char *machine, const char *server) {
     Route *route = routes;
     while (route && (strcmp(route->machine, machine) || strcmp(route->server, server))) route = route->next;
-    char folder[PATH_ROOM];
-    if (route || !folder_of(machine, folder) || !(route = calloc(1, sizeof *route))) return route;
+    char folder[PATH_ROOM] = "";
+    if (route || (*machine && !folder_of(machine, folder)) || !(route = calloc(1, sizeof *route))) return route;
     cef_request_context_settings_t settings = {.size = sizeof settings, .persist_session_cookies = 1, .cache_path = string_of(folder, strlen(folder))};
     *route = (Route){.next = routes, .machine = copy_of(machine), .server = copy_of(server)};
     routes = route;
@@ -129,10 +132,15 @@ static Route *route_to(const char *machine, const char *server) {
     cef_string_clear(&settings.cache_path);
     return route->context ? route : NULL;
 }
-// `{"machine","endpoint","username","password"}`
+// `{"machine","endpoint","username","password"}`, or `{"document":true}`
 static Route *begin_session(Page *page, const void *bytes, size_t size) {
     Json *json = json_of(bytes, size);
     if (!json) return NULL;
+    if (json_flag(json, "document")) {
+        RELEASE(json);
+        page->home = copy_of(page->link);
+        return route_to("", "");
+    }
     Route *route = NULL;
     char *machine = json_text(json, "machine"), *endpoint = json_text(json, "endpoint");
     cef_string_t address = string_of(endpoint, strlen(endpoint));

@@ -189,8 +189,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, recent: Vec<s
         (.Editor(part), .Editor(.NewTab)) => { s = .Editor(move part); .Some(.NewTab) }
         (.Editor(part), .Editor(m)) => {
             cmds.scope({ (move m: client.editor.Msg) -> Msg => .Editor(move m) }) { mut c => part.on(move m, mut c) }
+            let visit = part.take_visit()
             s = .Editor(move part)
-            .None
+            if move visit is .Some(path) { .Some(.OpenFile(move path)) } else { .None }
         }
         (.Review(part), .Review(m)) => {
             cmds.scope({ (move m: client.review.Msg) -> Msg => .Review(move m) }) { mut c => part.on(move m, mut c) }
@@ -211,7 +212,7 @@ pub fn State.accepts(s: State, event: PaneEvent) -> bool {
         .Files(e) => s is .Picker(part) && part.accepts(e.id())
         .Found(e) => s is .Chat(part) && part.awaits_find(e)
         .Browser(e) => s is .Chat(part) && part.awaits_browser(e) || s is .Editor(ed) && ed.opening(e.id())
-        .Image(e) => s is .Chat(part) && part.expects_image(e.id)
+        .Image(e) => s is .Chat(part) && part.expects_image(e.id) || s is .Editor(ed) && ed.expects_picture(e.id)
         .Body(e) => s is .Chat(part) && part.accepts_body(e.id)
             || s is .Run(.Reading(reader, _)) && reader.accepts_body(e.id)
         .Upload(e) => s is .Chat(part) && part.accepts_upload(e)
@@ -239,6 +240,14 @@ pub fn Msg.event(move event: PaneEvent) -> Msg {
     }
 }
 
+/// An HTML file that somebody came to from a page.
+pub fn State.show_page(mut s: State) {
+    if !(s is .Editor(_)) { return }
+    if move std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) is .Editor(part) {
+        part.show_page()
+        s = .Editor(move part)
+    }
+}
 pub fn State.file(s: State) -> Option<str> {
     if s is .Editor(e) { .Some(e.path().to_owned()) } else { .None }
 }
@@ -316,22 +325,6 @@ pub fn State.close_file(mut s: State) {
 }
 pub fn State.has_edits(s: State) -> bool { if s is .Editor(e) { e.has_edits() } else { false } }
 
-pub fn Msg.save() -> Msg { .Editor(.Save) }
-pub fn State.showfind(s: State) -> Msg {
-    if s is .Shell(_) { .Shell(.Find) } else if s is .Browser(_) { .web(.Find) } else { .Editor(.ShowFind) }
-}
-pub fn Msg.jump() -> Msg { .Editor(.Jump) }
-pub fn Msg.undo() -> Msg { .Editor(.Undo) }
-pub fn Msg.redo() -> Msg { .Editor(.Redo) }
-pub fn Msg.scope() -> Msg { .Review(.Scope) }
-pub fn Msg.files() -> Msg { .Review(.Files) }
-pub fn Msg.switch() -> Msg { .Review(.Switch) }
-pub fn Msg.previous() -> Msg { .Review(.Previous) }
-pub fn Msg.next() -> Msg { .Review(.Next) }
-pub fn Msg.viewed() -> Msg { .Review(.Viewed) }
-pub fn Msg.comment() -> Msg { .Review(.Comment) }
-pub fn Msg.web(o: client.browser.Order) -> Msg { .Browser(client.browser.Msg.to_do(o)) }
-
 pub fn State.rest(mut s: State, power: client.workspaces.Power, now: u64) {
     if !(s is .Chat(_)) { return }
     let .Chat(part) = move std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
@@ -350,16 +343,6 @@ pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
         .NewTab(part) => .NewTab(move part), .Placeholder(content) => .Placeholder(move content)
     }
 }
-pub fn Msg.find_chat() -> Msg { .Chat(.ShowFind) }
-pub fn State.find_step(s: State, back: bool) -> Msg {
-    if s is .Browser(_) { return .web(if back { .FindPrevious } else { .FindNext }) }
-    .Chat(.Find(if back { .Previous } else { .Next }))
-}
-pub fn State.can_quote(s: State) -> bool { s is .Chat(part) && part.can_quote() }
-pub fn Msg.attach_side(move file: ui.Parcel) -> Msg { .Side(.Compose(.File(.Dropped([move file])))) }
-pub fn Msg.attach(move file: ui.Parcel) -> Msg { .Chat(.Composer(.File(.Dropped([move file])))) }
-pub fn Msg.add_quote() -> Msg { .Chat(.AddToChat) }
-
 pub fn State.restore_review(mut s: State, saved: client.workspaces.ReviewSettings) {
     if s is .Review(_) { s = .Review(client.review.State.restored(saved)) }
 }

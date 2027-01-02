@@ -1,7 +1,8 @@
 namespace client.editor
 
 enum Panel {
-    Closed, Preview(kit.markdown.State), Find(Vec<text.Match>), Line(str), Reference(kit.markdown.SourceLines)
+    Closed, Page(client.html.State), Preview(kit.markdown.State), Find(Vec<text.Match>), Line(str)
+    Reference(kit.markdown.SourceLines)
 }
 @derive(Copy) enum Check { StaleSave, Missed, Reload, Follow, Verify, Resume }
 enum Sync {
@@ -26,6 +27,8 @@ pub struct State {
     priv left: f32 = 0.0
     priv find: kit.FindState = kit.FindState.new()
     priv link: Link = .Idle
+    /// Of the article that shows, if it is one.
+    priv pictures: Vec<Picture> = []
     priv panel: Panel = .Closed
     priv line_field: ui.Id = ui.Id.none()
     priv source: ui.Id = ui.Id.none()
@@ -37,8 +40,10 @@ pub enum Msg {
     ConfirmRemoval, Restore, Poll(u32)
     Started(core.RequestId), Slow(core.RequestId), Event(client.workspaces.DocumentEvent)
     Offer(client.workspaces.FileAction)
-    OpenFile, NewTab, TogglePreview, Rendered(kit.markdown.Msg), Opening(core.RequestId), Browser(client.links.Answer)
-    Inspect, Retry, Save, Keep, Adopt, Reload, Actions
+    OpenFile, NewTab, TogglePreview, Page(client.html.Msg)
+    Illustrating(core.RequestId), Illustrated(client.media.Event)
+    Rendered(kit.markdown.Msg), Opening(core.RequestId), Browser(client.links.Answer)
+    Inspect, Retry, Save, Keep, Adopt, Reload, Actions(client.workspaces.TabMode)
     Press(u64, u32, ui.Mods), Drag(u64), Release, Step(ui.CaretUnit, bool, bool), Erase(ui.CaretUnit, bool)
     Insert(str), Undo, Redo, SelectAll, Copy, Cut, AutoSave(u32), ShowFind, ShowReplace, Find(kit.FindMsg)
     Mounted(ui.Id, ui.Id, ui.Id), CancelJump, Jump, Number(str), Go
@@ -65,8 +70,9 @@ pub fn State.accepts(s: State, id: core.RequestId) -> bool {
     false
 }
 pub fn State.ask(s: State, space: client.workspaces.Workspace, shows: bool = true) -> Option<Msg> needs {
-    client.workspaces.Documents
+    client.workspaces.Documents, client.media.Library
 } {
+    if shows && move s.ask_picture(space) is .Some(m) { return .Some(move m) }
     if s.backup is .Due { return .Some(s.checkpoint(space)) }
     if s.sync is .Opening && s.backup is .Fresh
         && client.workspaces.Documents.recover(space.machine, space.root, s.path) is .Some(id) {
@@ -103,7 +109,12 @@ fn State.adopt(mut s: State, doc: client.workspaces.Document) {
     let panel = std.mem.replace(mut s.panel, .Closed)
     s.epoch += 1
     s.scroll.jump_to(0.0)
-    if panel is .Reference(lines) { s.show_lines(lines) }
+    match move panel {
+        .Reference(lines) => s.show_lines(lines)
+        .Page(page) => s.panel = .Page(move page)
+        .Preview(_) => s.show_article()
+        .Closed | .Find(_) | .Line(_) => {}
+    }
 }
 priv fn State.save(mut s: State) {
     if s.sync is .Offline { s.sync = .CheckDisk(.Resume) }
@@ -142,10 +153,10 @@ priv fn State.written(
 }
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     if s.sync is .Opening | .Reading(_) | .OpenOffline(_) | .Unavailable(_) {
-        if m is .Started(_) | .Slow(_) | .Event(_) | .Retry | .Actions {} else { return }
+        if m is .Started(_) | .Slow(_) | .Event(_) | .Retry | .Actions(_) {} else { return }
     }
     if s.sync is .Inspecting(_, _) {
-        if m is .Inspect | .Keep | .Adopt | .Rendered(_) | .Actions | .Browser(_) | .Opening(_) {} else { return }
+        if m is .Inspect | .Keep | .Adopt | .Rendered(_) | .Actions(_) | .Browser(_) | .Opening(_) {} else { return }
     }
     if s.sync is .ReadOnly {
         if m is .Insert(_) | .Erase(_, _) | .Cut | .Undo | .Redo | .Find(.Replace) | .Find(.ReplaceAll) { return }
@@ -153,7 +164,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let replacing = m is .ShowReplace
     let cut = m is .Cut
     match move m {
-        .Actions => s.menu(mut cmds)
+        .Actions(mode) => s.menu(mode, mut cmds)
         .Inspect => if s.sync is .Conflict(_) | .Inspecting(_, _) {
             s.panel = .Closed
             if s.sync is .Conflict(_) {
@@ -168,10 +179,14 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             return
         }
         .Offer(_) | .OpenFile | .NewTab => {}
-        .TogglePreview => if s.panel is .Preview(_) {
+        .Illustrating(id) => { s.illustrating(id); return }
+        .Illustrated(e) => { s.illustrate(move e); return }
+        .Page(action) => { s.on_page(move action, mut cmds); return }
+        .TogglePreview => if s.panel is .Preview(_) | .Page(_) {
             s.panel = .Closed
             cmds.focus(s.source)
-        } else if s.can_preview() { s.panel = .Preview(kit.markdown.State.new(s.buffer.to_str())) }
+        } else if s.is_page() { s.panel = .Page(client.html.State.new(s.path.clone(), s.unsaved_text())) }
+        else if s.can_preview() { s.show_article() }
         .Rendered(action) => { s.preview(move action, mut cmds); return }
         .Opening(id) => s.link = .Opening(id)
         .Browser(answer) => if s.opening(answer.id()) {
@@ -345,6 +360,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.move_carets(key, mods)
             cmds.select_text { => s.selected_text() }
         }
+        .ShowFind if s.panel is .Page(_) => { s.on_page(client.html.Msg.find(), mut cmds); return }
         .ShowFind | .ShowReplace => {
             let c = s.carets[0]
             let selected = if c.hi() - c.lo() <= 512 { s.selected_text() } else { "" }
