@@ -55,7 +55,11 @@ fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection)
     let reachable = Set.new<str>()
     if mode == .Machine {
         for m in known.machines {
-            blocks.push(.Group(machine_row(m, s.folded.contains(.Machine(m.id.clone())))))
+            let group = Group.of_machine(m)
+            let key = group.id()
+            if blocks.any({ b => b is .Group(row) && row.id == key }) { continue }
+            blocks.push(.Group(if m.profile() is .Some(p) { profile_row(p, known, s.folded.contains(group)) }
+                else { machine_row(m, s.folded.contains(group)) }))
         }
     }
     let order = [i for i in 0..known.workspaces.len()]
@@ -70,7 +74,7 @@ fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection)
             continue
         }
         if mode == .Machine {
-            children.push_entry(Group.Machine(w.machine.clone()).id(), i)
+            children.push_entry(machine_group(w, known).id(), i)
         } else if mode == .Project && !w.project.is_empty() {
             let group = Group.project(w)
             let key = group.id()
@@ -157,6 +161,8 @@ fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection)
 }
 @derive(Eq) enum Group {
     Section(str), Workspaces, Machines, Projects, Machine(client.workspaces.MachineId), Repository(str)
+    /// All machines that were rented with this profile.
+    Profile(str)
     Project(client.workspaces.MachineId, str)
 }
 fn Grouping.heading(mode: Grouping) -> Group {
@@ -167,19 +173,55 @@ fn Group.project(w: client.workspaces.Workspace) -> Group {
     let id = if w.project_id.is_empty() { w.project.clone() } else { w.project_id.clone() }
     .Project(w.machine.clone(), id)
 }
+fn Group.of_machine(m: client.workspaces.Machine) -> Group {
+    if m.profile() is .Some(p) { .Profile(p.id.clone()) } else { .Machine(m.id.clone()) }
+}
+fn machine_group(w: client.workspaces.Workspace, known: client.workspaces.Snapshot) -> Group {
+    if known.machine(w.machine) is .Some(m) { Group.of_machine(m) } else { .Machine(w.machine.clone()) }
+}
 fn Group.id(g: Group) -> str {
     match g {
         .Section(id) => "section:$id"
         .Workspaces => "Workspaces", .Machines => "Machines", .Projects => "Projects"
         .Machine(m) => "machine:${m.text}", .Repository(repo) => "repository:$repo"
+        .Profile(id) => "$PROFILE_PREFIX$id"
         .Project(m, project) => "project:${m.text}:$project"
     }
 }
 fn group_for(id: str, known: client.workspaces.Snapshot, groups: client.filing.Groups) -> Option<Group> {
     for (_, key, _) in groups.names { if id == "section:$key" { return .Some(.Section(key.clone())) } }
     for g in [Group.Workspaces, .Machines, .Projects] { if g.id() == id { return .Some(g.clone()) } }
-    for m in known.machines { if Group.Machine(m.id.clone()).id() == id { return .Some(.Machine(m.id.clone())) } }
+    for m in known.machines { if Group.of_machine(m).id() == id { return .Some(Group.of_machine(m)) } }
     for w in known.workspaces { if Group.project(w).id() == id { return .Some(Group.project(w)) } }
+    .None
+}
+/// As the Swift app keeps the folded ones and their order.
+const PROFILE_PREFIX: str = "machine:sandbox-profile:"
+/// Each of its machines says for itself when it is away.
+priv fn profile_row(
+    p: client.workspaces.SandboxProfile, known: client.workspaces.Snapshot, is_folded: bool
+) -> kit.navigation.Item {
+    let row = kit.navigation.Item.new(Group.Profile(p.id.clone()).id(), p.name, client.icons.for_sandbox(p.vendor))
+    row.role = .Group
+    row.can_move = true
+    row.drop_policy = .None
+    row.is_expanded = .Some(!is_folded)
+    if profile_host(p.id, known).is_some() { add_chat(mut row) }
+    row
+}
+/// Where a machine with this profile can be rented: on the one that made the others, or anywhere for the Cloud's.
+fn profile_host(id: str, known: client.workspaces.Snapshot) -> Option<client.workspaces.MachineId> {
+    let owner: Option<str> = .None
+    for m in known.machines {
+        if m.profile() is .Some(p) && p.id == id && m.sandbox is .Some(box) { owner = .Some(box.owner.clone()); break }
+    }
+    let owner = owner?
+    let of_account = known.machines.find({ m => m.id.text == "cloud:$owner" })
+    for m in known.machines {
+        if m.kind is .Sandbox || !(m.reach is .Online(_)) { continue }
+        if of_account is .Some(one) && one.id != m.id { continue }
+        return .Some(m.id.clone())
+    }
     .None
 }
 priv fn machine_row(m: client.workspaces.Machine, is_folded: bool) -> kit.navigation.Item {
@@ -263,6 +305,7 @@ fn State.seed(
     s: State,
     key: str, known: client.workspaces.Snapshot, selection: Selection
 ) -> Option<(client.workspaces.MachineId, Option<str>)> {
+    if key.starts_with(PROFILE_PREFIX) { return .None }
     let preferred = if selection is .Workspace(id) && known.workspace(id) is .Some(w) {
         w.machine.text.clone()
     } else { "" }

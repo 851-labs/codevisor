@@ -26,8 +26,8 @@ fn State.decorate(
         row.tooltip = "#${pr.number} · ${pr.title} (${pr.standing()})"
         row.accessibility_hint = "pull request ${pr.number}, ${pr.standing()}"
     }
-    if mode != .Machine && known.machine(w.machine) is .Some(m) {
-        if !m.is_away() && s.details.contains(.Machine) {
+    if known.machine(w.machine) is .Some(m) && (mode != .Machine || m.profile().is_some()) {
+        if mode != .Machine && !m.is_away() && s.details.contains(.Machine) {
             row.trailing_symbol = client.icons.for_machine(m.kind).symbol()
             row.tooltip = if row.tooltip.is_empty() { m.name.clone() } else { "${m.name} · ${row.tooltip}" }
         }

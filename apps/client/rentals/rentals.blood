@@ -105,6 +105,15 @@ pub fn State.power(s: State, machine: client.workspaces.MachineId) -> client.wor
     }
 }
 
+/// What it was rented with. One without a profile stands for itself.
+pub fn State.profile(s: State, machine: client.workspaces.MachineId) -> Option<client.workspaces.SandboxProfile> {
+    let box = s.box(machine.text)?
+    let id = box.profile_id.clone()?
+    let name = box.profile_name.clone()?
+    if id.is_empty() || name.is_empty() { return .None }
+    .Some(client.workspaces.SandboxProfile { id, name, vendor: box.provider.text() })
+}
+
 /// Asks for one thing that is to be asked, and gives the message that says so.
 pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Option<Msg> needs { Rentals } {
     let home = known.machines.find({ m => m.reach is .Online(_) && !(m.kind is .Sandbox) })?

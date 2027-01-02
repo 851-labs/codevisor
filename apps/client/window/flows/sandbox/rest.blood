@@ -6,7 +6,8 @@ fn State.follow_rentals(mut s: State, now: u64) {
     for m in mut s.known.machines {
         let .Some(box) = m.sandbox else { continue }
         m.sandbox = .Some(client.workspaces.SandboxOrigin {
-            power: s.chosen.rentals.power(m.id), account: s.chosen.account_of(m.id), ..box.clone()
+            power: s.chosen.rentals.power(m.id), account: s.chosen.account_of(m.id)
+            profile: s.chosen.rentals.profile(m.id), ..box.clone()
         })
     }
     for page in mut s.pages {

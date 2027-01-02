@@ -378,6 +378,11 @@ fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<
         .Disclosures => s.remember_groups()
         .Updates => s.open_settings(.Some(client.settings.places.Link { place: .Updates }), now)
         .NewChatIn { machine, project } => s.handle(.Target(move machine, move project), mut cmds)
+        .NewChatOn { host, profile } => {
+            s.draft.target_sandbox(move host, move profile)
+            s.chosen.records.disk.changed()
+            s.run(.NewChat, mut cmds)
+        }
         .Tab(tab, action) => s.edit_tab(tab, move action, mut cmds)
     }
 }
