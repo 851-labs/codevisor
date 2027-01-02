@@ -1,7 +1,9 @@
-// Only for host integration tests. One uniform clear, with no scene rendering.
+// Only for host integration tests. One uniform clear, with no scene rendering. In a window that can be clear, a green spot
+// in its corner says that the frame is there.
 #define COBJMACROS
 #include <windows.h>
-#include <d3d11.h>
+#include <d3d11_1.h>
+#include <dxgi1_2.h>
 #include "../ui_renderer.h"
 
 struct UiRenderer {
@@ -27,6 +29,34 @@ void ui_renderer_destroy(UiRenderer *r) {
     DROP(r->context);
     DROP(r->device);
     free(r);
+}
+// What wgpu does with a panel of WinUI.
+typedef struct SwapChainPanel SwapChainPanel;
+struct SwapChainPanel {
+    const struct {
+        void *query;
+        ULONG(STDMETHODCALLTYPE *AddRef)(SwapChainPanel *);
+        ULONG(STDMETHODCALLTYPE *Release)(SwapChainPanel *);
+        HRESULT(STDMETHODCALLTYPE *SetSwapChain)(SwapChainPanel *, IDXGISwapChain *);
+    } *lpVtbl;
+};
+static HRESULT open_panel(UiRenderer *r, SwapChainPanel *panel, UiExtent size) {
+    DXGI_SWAP_CHAIN_DESC1 desc = {.Width = size.width_px,
+                                  .Height = size.height_px,
+                                  .Format = DXGI_FORMAT_B8G8R8A8_UNORM,
+                                  .SampleDesc.Count = 1,
+                                  .BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                                  .BufferCount = 2,
+                                  .SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                                  .AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED};
+    IDXGIFactory2 *factory = NULL;
+    IDXGISwapChain1 *chain = NULL;
+    HRESULT hr = CreateDXGIFactory1(&IID_IDXGIFactory2, (void **)&factory);
+    if (SUCCEEDED(hr))
+        hr = IDXGIFactory2_CreateSwapChainForComposition(factory, (IUnknown *)r->device, &desc, NULL, &chain);
+    r->chain = (IDXGISwapChain *)chain;
+    DROP(factory);
+    return FAILED(hr) ? hr : panel->lpVtbl->SetSwapChain(panel, r->chain);
 }
 bool ui_renderer_resize(UiRenderer *r, UiExtent size) {
     if (!size.width_px || !size.height_px)
@@ -62,11 +92,14 @@ UiRenderer *ui_renderer_create(const UiSurface *s, UiExtent size) {
                                  .SampleDesc.Count = 1,
                                  .Windowed = TRUE,
                                  .SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD};
-    if (s->kind == UI_WIN32)
+    SwapChainPanel *panel = s->kind == UI_WIN32 ? s->win32.panel : NULL;
+    if (s->kind == UI_WIN32 && !panel)
         desc.OutputWindow = s->win32.hwnd;
     HRESULT hr = D3D11CreateDeviceAndSwapChain(NULL, D3D_DRIVER_TYPE_WARP, NULL, 0, NULL, 0, D3D11_SDK_VERSION,
                                                desc.OutputWindow ? &desc : NULL, desc.OutputWindow ? &r->chain : NULL,
                                                &r->device, NULL, &r->context);
+    if (SUCCEEDED(hr) && panel)
+        hr = open_panel(r, panel, size);
     if (FAILED(hr) || !ui_renderer_resize(r, size)) {
         ui_renderer_destroy(r);
         return NULL;
@@ -80,6 +113,14 @@ uint64_t ui_renderer_draw(UiRenderer *r, const UiFrame *frame, const UiGlyphSour
     for (int i = 0; i < 4; i++)
         clear[i] = ((frame->clear_rgba >> (24 - 8 * i)) & 255) / 255.f;
     ID3D11DeviceContext_ClearRenderTargetView(r->context, r->target, clear);
+    ID3D11DeviceContext1 *context = NULL;
+    if (!(frame->clear_rgba & 255) &&
+        SUCCEEDED(ID3D11DeviceContext_QueryInterface(r->context, &IID_ID3D11DeviceContext1, (void **)&context))) {
+        const float green[4] = {0, 1, 0, 1};
+        const D3D11_RECT spot = {0, 0, 8, 8};
+        ID3D11DeviceContext1_ClearView(context, (ID3D11View *)r->target, green, &spot, 1);
+        DROP(context);
+    }
     if (r->chain && !(frame->flags & UI_PRESENT_OFFSCREEN))
         return SUCCEEDED(IDXGISwapChain_Present(r->chain, 1, 0));
     return 1;

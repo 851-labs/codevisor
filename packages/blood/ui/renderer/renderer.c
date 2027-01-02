@@ -230,13 +230,20 @@ static const char *backend_name(WGPUBackendType type) {
     }
 }
 
-static WGPUSurface make_surface(WGPUInstance instance, const UiSurface *surface) {
+static WGPUSurface make_surface(const Gpu *g, const UiSurface *surface) {
     WGPUSurfaceDescriptor desc = WGPU_SURFACE_DESCRIPTOR_INIT;
     WGPUSurfaceSourceWindowsHWND win = WGPU_SURFACE_SOURCE_WINDOWS_HWND_INIT;
+    WGPUSurfaceSourceSwapChainPanel panel = { .chain = { .sType = (WGPUSType)WGPUSType_SurfaceSourceSwapChainPanel } };
     WGPUSurfaceSourceWaylandSurface wayland = WGPU_SURFACE_SOURCE_WAYLAND_SURFACE_INIT;
     WGPUSurfaceSourceXlibWindow x11 = WGPU_SURFACE_SOURCE_XLIB_WINDOW_INIT;
     switch (surface->kind) {
     case UI_WIN32:
+        if (surface->win32.panel) {
+            if (g->backend != WGPUInstanceBackend_DX12) return NULL;
+            panel.panelNative = surface->win32.panel;
+            desc.nextInChain = &panel.chain;
+            break;
+        }
         win.hinstance = surface->win32.instance;
         win.hwnd = surface->win32.hwnd;
         desc.nextInChain = &win.chain;
@@ -253,7 +260,7 @@ static WGPUSurface make_surface(WGPUInstance instance, const UiSurface *surface)
         break;
     default: return NULL;
     }
-    return wgpuInstanceCreateSurface(instance, &desc);
+    return wgpuInstanceCreateSurface(g->instance, &desc);
 }
 
 static bool can_show(WGPUAdapter adapter, WGPUSurface surface) {
@@ -299,7 +306,7 @@ static bool find_adapter(Gpu *g, WGPUInstanceBackend backend, int worst, const c
     WGPUInstanceEnumerateAdapterOptions which = { .backends = backend };
     size_t n = wgpuInstanceEnumerateAdapters(instance, &which, found);
     // Without a driver there is nothing to make a surface with, and wgpu ends the program when it is asked for one.
-    if (n && window) *surface = make_surface(instance, window);
+    if (n && window) *surface = make_surface(g, window);
     int best = worst + 1;
     for (size_t i = 0; i < n; i++) {
         WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
@@ -469,7 +476,7 @@ static Gpu *find_gpu(const UiSurface *window, WGPUSurface *surface) {
 static Gpu *open_gpu(const UiSurface *window, WGPUSurface *surface) {
     if (window && window->kind == UI_HEADLESS) window = NULL;
     if (the_gpu && !the_gpu->lost) {
-        if (window && !(*surface = make_surface(the_gpu->instance, window))) return NULL;
+        if (window && !(*surface = make_surface(the_gpu, window))) return NULL;
         the_gpu->users++;
         return the_gpu;
     }

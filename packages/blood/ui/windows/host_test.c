@@ -3,11 +3,13 @@
 #include <objbase.h>
 #include <commctrl.h>
 #include <shlobj.h>
+#include <dwmapi.h>
 #include <stdio.h>
 #include <assert.h>
 #include "ui_win.h"
 extern uint64_t blood_ui_private_board(const uint8_t *, uint64_t, const uint8_t *, uint64_t, uint64_t);
 extern void blood_windows_wake(void);
+extern uint64_t blood_ui_content_size(uint64_t host);
 extern uint64_t blood_win_surface_view(uint64_t host, uint64_t slot, uint64_t window);
 
 #include "files_win.h"
@@ -441,6 +443,90 @@ static void test_panel_parts(void) {
     blood_ui_close(host);
 }
 
+// A press on a panel moves it, wherever it is, and it follows the pointer.
+static void test_panel_drag(void) {
+    const uint64_t host = blood_ui_open(200, 80, (void *)"Drag", 4, UI_WINDOW_FLOATING_PANEL | UI_WINDOW_IN_PARTS);
+    const HWND hwnd = ui_win_hwnd_for_host(host);
+    BYTE before[256], held[256];
+    MSG m;
+    GetKeyboardState(before);
+    memcpy(held, before, sizeof held);
+    held[VK_LBUTTON] = 0;
+    SetKeyboardState(held);
+    assert(!blood_ui_move_window(host) && !PeekMessageW(&m, hwnd, WM_NCLBUTTONDOWN, WM_NCLBUTTONDOWN, PM_REMOVE));
+    held[VK_LBUTTON] = 0x80;
+    SetKeyboardState(held);
+    assert(blood_ui_move_window(host));
+    SetKeyboardState(before);
+    assert(PeekMessageW(&m, hwnd, WM_NCLBUTTONDOWN, WM_NCLBUTTONDOWN, PM_REMOVE) && m.wParam == HTCAPTION);
+    RECT to = {140, 160, 340, 240}, r;
+    SendMessageW(hwnd, WM_MOVING, 0, (LPARAM)&to);
+    GetWindowRect(hwnd, &r);
+    assert(r.left == 140 && r.top == 160);
+    blood_ui_close(host);
+}
+
+// What is behind a panel shows through where it draws nothing, in both themes, also after it got larger.
+static COLORREF shown_at(HWND hwnd, int x, int y) {
+    POINT p = {x, y};
+    ClientToScreen(hwnd, &p);
+    const HDC screen = GetDC(NULL);
+    const COLORREF color = GetPixel(screen, p.x, p.y);
+    ReleaseDC(NULL, screen);
+    return color;
+}
+static void test_clear_panel(void) {
+    const HWND behind = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"Static", L"", WS_POPUP, 50, 50, 600, 500, NULL, NULL, NULL, NULL);
+    ShowWindow(behind, SW_SHOWNA);
+    const HDC dc = GetDC(behind);
+    const HBRUSH red = CreateSolidBrush(RGB(255, 0, 0));
+    for (int light = 0; light < 2; light++) {
+        const uint64_t host = blood_ui_open(200, 150, (void *)"Clear", 5, UI_WINDOW_START_HIDDEN | UI_WINDOW_FLOATING_PANEL | UI_WINDOW_IN_PARTS | (light ? UI_WINDOW_LIGHT : 0));
+        const HWND hwnd = ui_win_hwnd_for_host(host);
+        SetWindowPos(hwnd, HWND_TOPMOST, 100, 100, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        ShowWindow(hwnd, SW_SHOWNA);
+        blood_ui_set_theme(host, light);
+        for (int larger = 0; larger < 2; larger++) {
+            RECT r;
+            GetClientRect(hwnd, &r);
+            if (larger) SetWindowPos(hwnd, NULL, 0, 0, r.right + 100, r.bottom + 50, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            GetClientRect(hwnd, &r);
+            COLORREF corner = 0, middle = 0, edge = 0;
+            for (int wait = 0; wait < 100 && (corner != RGB(0, 255, 0) || middle != RGB(255, 0, 0) || edge != RGB(255, 0, 0)); wait++) {
+                FillRect(dc, &(RECT){0, 0, 600, 500}, red);
+                GdiFlush();
+                assert(blood_ui_present_frame(host, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, 0));
+                MSG m;
+                while (PeekMessageW(&m, hwnd, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+                DwmFlush();
+                corner = shown_at(hwnd, 4, 4), middle = shown_at(hwnd, r.right / 2, r.bottom / 2), edge = shown_at(hwnd, r.right - 1, r.bottom / 2);
+            }
+            printf("clear panel: corner %06lx, middle %06lx, edge %06lx\n", corner, middle, edge);
+            assert(corner == RGB(0, 255, 0) && middle == RGB(255, 0, 0) && edge == RGB(255, 0, 0));
+        }
+        blood_ui_close(host);
+    }
+    DeleteObject(red);
+    ReleaseDC(behind, dc);
+    DestroyWindow(behind);
+}
+
+// On a display with another scale a panel has other pixels and the same points, whatever Windows suggests.
+static void test_panel_scale(void) {
+    const uint64_t host = blood_ui_open(200, 150, (void *)"Scale", 5, UI_WINDOW_FLOATING_PANEL | UI_WINDOW_IN_PARTS);
+    const HWND hwnd = ui_win_hwnd_for_host(host);
+    RECT at, r;
+    GetWindowRect(hwnd, &at);
+    static const int dpis[] = {192, 144, 96};
+    for (int i = 0; i < 3; i++) {
+        SendMessageW(hwnd, WM_DPICHANGED, MAKEWPARAM(dpis[i], dpis[i]), (LPARAM)&at);
+        GetClientRect(hwnd, &r);
+        assert(r.right == MulDiv(200, dpis[i], 96) && r.bottom == MulDiv(150, dpis[i], 96));
+        assert(blood_ui_content_size(host) == (200ull << 32 | 150));
+    }
+    blood_ui_close(host);
+}
+
 // The app opens each window hidden and shows it with its first frame, which has to have the theme of Windows.
 static void test_first_theme(void) {
     static const uint64_t kinds[2] = {UI_WINDOW_STANDARD | UI_WINDOW_START_HIDDEN, UI_WINDOW_STANDARD | UI_WINDOW_START_HIDDEN | UI_WINDOW_LIGHT};
@@ -797,6 +883,9 @@ int main(int count, char **words) {
     test_alert(host, hwnd);
     test_places();
     test_panel_parts();
+    test_panel_drag();
+    test_clear_panel();
+    test_panel_scale();
     test_surfaces();
     test_ticks(host);
     test_menu_places();

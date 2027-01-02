@@ -17,8 +17,6 @@ Voice choice and credential state come from `voice` sync. Swift uses `voice.call
 - [ ] (M) Change and lose a device during a whole call on a Mac, also while muted, and check mute and elapsed time. The states and the device were each tried alone, the device with virtual cables.
 - [ ] (L) Call with a combined sound device on a Mac, such as a multi-output device as the speaker. It needs an echo canceller of our own, which today's app has. The Mac's refuses such a device, and the real one inside it too.
 - [ ] (M) Plug a headset in and out during a call on Windows. The shared part handles it and the Windows part reports it, but nobody has tried: none of the machines has one.
-- [ ] (M) Show the desktop around the call panel on Windows. Its margin is an opaque rectangle today, so captions stay off in the floating panel there.
-- [ ] (M) Drag the call panel on Windows, and fit it when the scale of its display changes.
 - [ ] (S) Look at the floating panel with a caption on a Mac in dark. In light on macOS 26 it looks right.
 
 ## Parity check
@@ -84,7 +82,7 @@ The call stays with its bot session and host when the window changes pages. Open
 
 A desktop call gets a single floating capsule, as in Swift. Drag the name to move it or click to return to the bot. The main window keeps retry and dismissal after failure. Headless previews show the pill in the main window so it is still visible in a single screenshot. Their relative anchor is independent of the desktop position.
 
-On X11 the panel starts near the bottom of the display under the pointer. The next call reuses its position, constrained to an available work area. Wayland placement and stacking belong to the compositor. Mac uses the kit’s native panel placement. Windows remembers only the corner under the current user’s panel settings and fits it to the nearest work area.
+On X11 the panel starts near the bottom of the display under the pointer. The next call reuses its position, constrained to an available work area. Wayland placement and stacking belong to the compositor. Mac uses the kit’s native panel placement. On Windows all of the panel that takes no press itself moves it, its margin shows the desktop, and it keeps its size in points when the scale changes. Windows remembers only the corner under the current user’s panel settings and fits it to the nearest work area.
 
 The peer’s close reason decides whether to show a failure. A normal close can also mean another device took over. The existing API does not identify that device.
 
@@ -100,7 +98,7 @@ The speaker monitor received decoded audio. With synthetic input connected to th
 
 The summary takes a click back to the original machine and bot. As in the Swift handle, a movement of up to three points still counts as a click. Dragging farther only moves the controls, even if the pointer returns to the start. Keyboard activation opens the bot directly. A call stays muted and keeps its start time through these moves.
 
-Captions float above the controls in the same glass. They show the newest two lines, and go five seconds after the last word. The window keeps room for them during the whole call, so the controls don't move when somebody speaks. Only the capsule and the caption take the pointer, and a press beside them goes to the window below. On the Mac a press on the panel leaves the keyboard with the window that has it, as in the Swift app, so Tab no longer reaches the panel there. On Windows the floating panel has no captions yet, see Left. It lets everything through from the moment that the pointer is beside its parts until it isn't any more. A region would do the same and cut off the soft shadows. A finger beside the parts is still taken there.
+Captions float above the controls in the same glass. They show the newest two lines, and go five seconds after the last word. The window keeps room for them during the whole call, so the controls don't move when somebody speaks. Only the capsule and the caption take the pointer, and a press beside them goes to the window below. On the Mac a press on the panel leaves the keyboard with the window that has it, as in the Swift app, so Tab no longer reaches the panel there. On Windows the panel lets everything through from the moment that the pointer is beside its parts until it isn't any more. A region would do the same and cut off the soft shadows. A finger beside the parts is still taken there.
 
 The Linux checks use an isolated server, two scratch profiles, a local WebRTC peer and virtual sound devices. They cover a delayed answer after cancellation, switching bots and a second client calling the same bot. The first client releases its input when the server closes its line. A peer lost without a normal close can only be described as a lost connection. No account or provider credential is needed.
 

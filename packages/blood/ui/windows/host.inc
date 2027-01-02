@@ -19,9 +19,11 @@ uint64_t blood_ui_move_window(uint64_t host) {
     BORROW_SHELL(s, host);
     if (!s || !s->hwnd)
         return 0;
+    if (s->fullscreen || !(GetKeyState(VK_LBUTTON) & 0x8000)) return 0;
+    // A floating panel has no title bar. All of it that takes no press itself moves it.
     POINT at;
-    if (!s->unified_toolbar || s->fullscreen || !(GetKeyState(VK_LBUTTON) & 0x8000) || !GetCursorPos(&at) ||
-        !ScreenToClient(s->hwnd, &at) || at.y < 0 || at.y >= s->titlebar_h_pt * effective_scale(s))
+    if (!is_floating(s) && (!s->unified_toolbar || !GetCursorPos(&at) || !ScreenToClient(s->hwnd, &at) || at.y < 0 ||
+                            at.y >= s->titlebar_h_pt * effective_scale(s)))
         return 0;
     ReleaseCapture();
     return PostMessageW(s->hwnd, WM_NCLBUTTONDOWN, HTCAPTION, GetMessagePos());

@@ -36,7 +36,7 @@ Package {
             c_sources: ["linux/wayland_stubs.c", "windows/shell_win.c", "windows/uia_win.c", "windows/text_win.c", "windows/surface.c", "renderer/renderer.c"]
             include_dirs: ["windows"]
             c_flags: ["-std=c23"]
-            libs: ["runtimeobject", "winmm", "d3d11", "dxgi", "dxguid", "dwrite", "dwmapi", "imm32", "ole32", "oleaut32", "gdi32", "user32", "shell32", "uuid", "advapi32", "windowscodecs", "wgpu_native", "userenv", "ws2_32", "ntdll"]
+            libs: ["runtimeobject", "winmm", "d3d11", "dxgi", "dxguid", "dwrite", "dcomp", "dwmapi", "imm32", "ole32", "oleaut32", "gdi32", "user32", "shell32", "uuid", "advapi32", "windowscodecs", "wgpu_native", "userenv", "ws2_32", "ntdll"]
         }
         macos: Link {
             c_sources: ["linux/wayland_stubs.c", "mac/shell_mac.m", "mac/stacks_mac.c", "mac/metal_mac.m", "mac/a11y_mac.m", "mac/probe_mac.m"]
