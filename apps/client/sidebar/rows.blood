@@ -10,6 +10,8 @@ const LIST_TOP: f32 = kit.TOOLBAR_HEIGHT + 8.0
 const NESTING: f32 = 8.0
 /// The size of the symbol whose dot is ten points wide.
 const UNREAD_DOT: f32 = 25.3
+/// The one of a chat that failed is a little smaller.
+const FAILED_DOT: f32 = UNREAD_DOT * 0.8
 
 fn Selection.row_id(s: Selection) -> str {
     match s {

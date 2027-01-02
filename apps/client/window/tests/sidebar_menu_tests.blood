@@ -74,6 +74,27 @@ test "a chat is marked as read from its row, and as unread again" {
     }
 }
 
+test "the tab of a chat is marked as read too, and the one of a terminal only closes" {
+    provide { client.samples.Everything } {
+        let d = open_list()
+        let known = d.page.state.known.workspaces.clone()
+        let at = known.find_index({ w => w.id.text == client.samples.WITH_TABS }) ?? return assert false
+        d.page.state.known.workspaces[at].tabs.push(client.workspaces.Tab {
+            id: client.workspaces.TabId { text: "side" }, title: "Review", is_unread: true
+            content: .Chat { id: client.workspaces.ChatId { text: "review" }, attention: .Unread }
+        })
+        d.send_msg(.Sidebar(.Group(.Project)))
+        rest(mut d)
+        assert menu_of(mut d, "Review, nested tab, unread")? == ["Mark as Read", "—", "Close Tab, keys"]
+        let w = d.page.state.known.workspaces[at]
+        let chat = client.workspaces.ChatId { text: "review" }
+        d.send_msg(.Sidebar(.Edit(client.sidebar.edit(w, .MarkRead(chat, 0)))))
+        rest(mut d)
+        assert menu_of(mut d, "Review, nested tab")?[0] == "Mark as Unread"
+        assert menu_of(mut d, "Terminal, nested tab")? == ["Close Tab, keys"]
+    }
+}
+
 test "a group folds from its menu and starts a chat, and a section moves and goes" {
     provide { client.samples.Everything } {
         let d = open_list()

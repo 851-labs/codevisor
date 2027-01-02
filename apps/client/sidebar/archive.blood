@@ -2,9 +2,6 @@ namespace client.sidebar
 
 enum Archive { Closed, Open(u64) }
 
-/// Its dot is a little smaller than the one of an unread chat.
-priv const FAILED_DOT: f32 = UNREAD_DOT * 0.8
-
 priv fn listed(w: client.workspaces.Workspace) -> bool {
     !w.tabs.any({ t => t.parent is .Created { .. } })
 }
@@ -34,7 +31,7 @@ fn State.append_archive(
         row.id = Selection.Archived(w.id.clone()).row_id()
         row.is_fixed = true
         row.is_dimmed = true
-        match w.attention() {
+        match row_attention(w) {
             .Unread => {}
             .Failed { .. } | .LimitReached => {
                 row.symbol = client.icons.Icon.Unread.symbol()

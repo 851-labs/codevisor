@@ -2,7 +2,6 @@ namespace client.sidebar
 
 /// Indexed by snapshot position. A quiet child contributes activity even when omitted.
 struct Family {
-    working: Set<str> = Set.new<str>()
     timed: Map<client.workspaces.WorkspaceId, u64> = Map.new<client.workspaces.WorkspaceId, u64>()
     revealed: Option<client.workspaces.WorkspaceId> = .None
     links: Vec<Link> = []
@@ -59,30 +58,29 @@ fn family(known: client.workspaces.Snapshot, groups: client.filing.Groups, shown
     }
     for i in 0..known.workspaces.len() {
         let w = known.workspaces[i]
-        if w.attention() is .Working {
-            let _ = f.working.insert(Selection.Workspace(w.id.clone()).row_id())
-            if w.tabs.any({ t => t.working_since_ms.is_some() && t.content is .Chat { attention: .Working, .. } }) {
-                let _ = f.timed.insert(w.id.clone(), i)
-            }
+        if speaker(w) is .Some(at) && w.tabs[at].content is .Chat { attention: .Working, .. }
+            && w.tabs[at].working_since_ms.is_some() {
+            let _ = f.timed.insert(w.id.clone(), i)
         }
         let link = Link.Root
         let date = ""
         for t in w.tabs {
             let .Fork { chat, machine } | .Created { chat, machine } = t.parent else { continue }
+            let key = Creator { machine: machine.clone(), chat: chat.clone() }
+            if t.parent is .Created { .. } && t.content is .Chat { attention: .Working, .. }
+                && chats.lookup(key) is .Some(creator) && is_main(known.workspaces[creator], chat) {
+                let _ = f.waiting.insert(known.workspaces[creator].id.clone())
+            }
             // A child sharing the checkout must not turn its parent's workspace into a quiet child.
             if w.main_chat is .Some(main) && !(t.content is .Chat { id, .. } && id == main) { continue }
             let quiet = t.parent is .Created { .. }
             if quiet { let _ = f.quiet.insert(w.id.clone()) }
             if link != .Root && t.created >= date { continue }
-            let key = Creator { machine: machine.clone(), chat: chat.clone() }
             let .Some(parent) = chats.lookup(key) else {
                 if quiet && hidden.contains(key) { link = .Hidden; date = t.created.clone() }
                 continue
             }
             if parent == i { continue }
-            if quiet && t.content is .Chat { attention: .Working, .. } {
-                let _ = f.waiting.insert(known.workspaces[parent].id.clone())
-            }
             if !quiet && pinned(groups, w) && !pinned(groups, known.workspaces[parent]) { continue }
             link = if quiet { .Created(parent) } else { .Fork(parent) }
             date = t.created.clone()

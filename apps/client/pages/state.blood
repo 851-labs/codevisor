@@ -87,7 +87,7 @@ pub struct State {
     priv cards: Vec<Card> = []
     priv selected: u64 = 0
     /// The tabs as the sidebar shows them, made again when one changes.
-    priv strip: Vec<kit.tab_bar.Tab> = []
+    priv strip: Vec<client.side_tabs.SideTab> = []
     // Rebuilt with the rows so a browser turn skips all the unrelated tabs.
     priv browser_tabs: Vec<u64> = []
     priv leaving: Vec<ClosingPage> = []
@@ -167,16 +167,16 @@ fn State.refresh_strip(mut s: State) {
     s.strip = [{
         let leaf = t.leaves[t.focused_leaf()]
         let can_close = s.tabs.len() > 1 && !t.leaves.any({ l => l.is_main(s.main_chat) })
-        kit.tab_bar.Tab {
+        client.side_tabs.SideTab {
             id: t.id.text.clone(), title: leaf.tab_title(t.name), symbol: leaf.content.symbol(), can_close
-            is_preview: t.lifetime is .Preview
+            is_preview: t.lifetime is .Preview, pane: leaf.origin.key()
         }
     } for t in s.tabs]
 }
 pub fn State.selected_id(s: State) -> view str { s.tabs[s.selected].id.text }
-pub fn State.strip(s: State) -> view Vec<kit.tab_bar.Tab> { s.strip }
+pub fn State.strip(s: State) -> view Vec<client.side_tabs.SideTab> { s.strip }
 /// For the tests of the window: the tabs as they show.
-pub fn State.strip_for_tests(s: State) -> view Vec<kit.tab_bar.Tab> { s.strip }
+pub fn State.strip_for_tests(s: State) -> view Vec<client.side_tabs.SideTab> { s.strip }
 /// What the page is called: the title of the pane with the keyboard.
 pub fn State.title(s: State) -> view str { s.strip[s.selected].title }
 priv fn Leaf.tab_title(l: Leaf, name: Option<str>) -> str {

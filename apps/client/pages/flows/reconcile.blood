@@ -100,6 +100,15 @@ fn Origin.matches(o: Origin, key: str) -> bool {
         .Local => false
     }
 }
+/// What the machine calls it.
+fn Origin.key(o: Origin) -> Option<client.workspaces.TabId> {
+    match o {
+        .Shared(id) | .Publishing(id, _) | .Failed { id, .. } | .Retry(id) => {
+            .Some(client.workspaces.TabId { text: id.clone() })
+        }
+        .Local => .None
+    }
+}
 fn State.locate(s: State, key: str) -> Option<(u64, u64)> {
     for i in 0..s.tabs.len() {
         if s.tabs[i].leaves.find_index({ l => l.origin.matches(key) }) is .Some(j) { return .Some((i, j)) }
