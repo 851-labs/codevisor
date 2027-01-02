@@ -1217,7 +1217,7 @@ static void tellOfFile(NSNumber *slot, WebTransfer *transfer, cef_download_item_
         transfer.guid = NSUUID.UUID.UUIDString.lowercaseString;
         sayEvent(slot, @"Browser.downloadWillBegin", @{@"frameId":@"", @"guid":transfer.guid, @"url":text(url) ?: @"",
             @"suggestedFilename":transfer.path.lastPathComponent});
-        if (url) cef_string_userfree_utf16_free(url);
+        if (url) freeString(url);
     }
     NSFileHandle *file = state == 1 ? [NSFileHandle fileHandleForReadingAtPath:transfer.path] : nil;
     if (file) handOn(slot, transfer.guid, file, received);
