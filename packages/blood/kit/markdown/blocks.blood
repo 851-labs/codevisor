@@ -5,7 +5,7 @@ namespace kit.markdown
 pub struct TextColumn {
     pub doc: view Doc, pub x: f32 = 0.0, pub w: f32, pub visible_bytes: u32 = TEXT_END, pub theme: TextTheme
     /// How large each thing is that the app draws in the text itself.
-    pub slots: Vec<ui.Size> = []
+    pub slots: Vec<SlotRoom> = []
 }
 
 @derive(Copy) enum LineWeight { Plain, Heading }
@@ -128,7 +128,7 @@ pub fn layout_blocks<Msg>(
                 at += size.h
             }
             .Slot(slot) => if slot < c.slots.len() {
-                let size = c.slots[slot]
+                let size = c.slots[slot].size
                 layout.slots.push(SlotFrame { slot, rect: ui.Rect.new(c.x + b.indent, at, size.w, size.h) })
                 at += size.h
             }

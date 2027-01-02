@@ -6,6 +6,8 @@ namespace transcript
 @derive(Eq) pub enum AttachmentFace {
     File, OnDemand, Loading, Picture(kit.images.Image), Unavailable(str)
 }
+/// Where a file is in its row. What is said about it stands under it, but not in a table.
+@derive(Copy) struct GivenPlace { at: ui.Rect, standing: kit.markdown.Standing = .Line }
 /// What a preview is of.
 @derive(Copy, Eq) pub enum Still { Picture, Film, Page }
 /// Whether an answer says under it what it is. A picture speaks for itself.
@@ -41,6 +43,8 @@ priv const CHIP_HEIGHT: f32 = 28.0
 priv const MAX_CHIP_WIDTH: f32 = 240.0
 const ATTACHMENT_GAP: f32 = 8.0
 priv const CAPTION_GAP: f32 = 4.0
+/// Of a picture in a table before anybody knows its size.
+priv const UNKNOWN_CELL_WIDTH: f32 = 160.0
 /// Before the name in a chip, and after it.
 priv const CHIP_TEXT_LEFT: f32 = 28.0
 priv const CHIP_RIGHT_PADDING: f32 = 10.0
@@ -59,19 +63,19 @@ priv fn RowAttachment.size<Msg>(one: RowAttachment, mut v: ui.View<Msg>, w: f32,
 /// Puts them into lines that end at the right of `w`, or begin at the left. Gives how tall that is, with the space to
 /// the bubble.
 fn layout_attachments<Msg>(
-    mut v: ui.View<Msg>, all: [RowAttachment], w: f32, m: kit.Metrics, mut out: Vec<ui.Rect>, from_left: bool = false,
+    mut v: ui.View<Msg>, all: [RowAttachment], w: f32, m: kit.Metrics, mut out: Vec<GivenPlace>, from_left: bool = false,
     in_text: [u64] = []
 ) -> f32 {
     let (y, number): (f32, u64) = (0.0, 0)
     for one in all {
         if one.place is .InText(_) {
             number += 1
-            // What is only named in a table or a heading has no room there, and stands with the others.
-            if in_text.any({ slot => slot + 1 == number }) { out.push(ui.Rect.zero()); continue }
+            // What is only named in a heading has no room there, and stands with the others.
+            if in_text.any({ slot => slot + 1 == number }) { out.push(GivenPlace { at: ui.Rect.zero() }); continue }
         }
         let size = one.size(mut v, w, m)
         let x = if from_left { 0.0 } else { w - size.w }
-        out.push(ui.Rect.new(x, y, size.w, size.h))
+        out.push(GivenPlace { at: ui.Rect.new(x, y, size.w, size.h) })
         y += size.h + ATTACHMENT_GAP
     }
     y
@@ -87,6 +91,12 @@ fn estimate_attachments_height(all: [RowAttachment]) -> f32 {
     total
 }
 
+/// What the owner calls this file of a row.
+pub fn State.attachment_path(s: State, row: RowId, index: u64) -> Option<str> {
+    let i = s.row_index(row)?
+    if index < s.rows[i].attachments.len() { .Some(s.rows[i].attachments[index].path.clone()) } else { .None }
+}
+
 /// What an answer calls the files that stand in its words.
 fn sources_in_text(all: [RowAttachment]) -> Vec<str> {
     let out: Vec<str> = []
@@ -94,25 +104,43 @@ fn sources_in_text(all: [RowAttachment]) -> Vec<str> {
     out
 }
 /// The room for each of them, in the same order.
-fn sizes_in_text<Msg>(mut v: ui.View<Msg>, all: [RowAttachment], w: f32, m: kit.Metrics) -> Vec<ui.Size> {
-    let out: Vec<ui.Size> = []
-    for one in all { if one.place is .InText(_) { out.push(one.size(mut v, w, m)) } }
+fn rooms_in_text<Msg>(
+    mut v: ui.View<Msg>, all: [RowAttachment], w: f32, m: kit.Metrics
+) -> Vec<kit.markdown.SlotRoom> {
+    let out: Vec<kit.markdown.SlotRoom> = []
+    for one in all {
+        if !(one.place is .InText(_)) { continue }
+        let size = one.size(mut v, w, m)
+        out.push(kit.markdown.SlotRoom { size, picture: if one.face is .File { size } else { one.picture_size() } })
+    }
     out
 }
 /// Gives each of them the place that the words left for it.
-fn place_in_text(all: [RowAttachment], slots: [kit.markdown.SlotFrame], mut given: Vec<ui.Rect>) {
+fn place_in_text(all: [RowAttachment], slots: [kit.markdown.SlotFrame], mut given: Vec<GivenPlace>) {
     let number: u64 = 0
     for i in 0..all.len() {
         if !(all[i].place is .InText(_)) { continue }
-        if slots.find_index({ s => s.slot == number }) is .Some(k) { given[i] = slots[k].rect }
+        if slots.find_index({ s => s.slot == number }) is .Some(k) {
+            given[i] = GivenPlace { at: slots[k].rect, standing: slots[k].standing }
+        }
         number += 1
     }
 }
 
 priv fn RowAttachment.preview_size(one: RowAttachment, column: f32) -> ui.Size {
-    let (width, height): (u64, u64) = if one.pixels is .Some(known) { known }
-        else if one.face is .Picture(image) { (image.width, image.height) } else { (0, 0) }
+    let (width, height) = one.known_pixels()
     fitted(width, height, column, one.still)
+}
+/// Zero as long as nobody knows them.
+priv fn RowAttachment.known_pixels(one: RowAttachment) -> (u64, u64) {
+    if one.pixels is .Some(known) { return known }
+    if one.face is .Picture(image) { (image.width, image.height) } else { (0, 0) }
+}
+/// How large a cell of a table would show it, if it had the room.
+priv fn RowAttachment.picture_size(one: RowAttachment) -> ui.Size {
+    let (width, height) = one.known_pixels()
+    if width > 0 && height > 0 { return ui.Size { w: width.to_f32(), h: height.to_f32() } }
+    ui.Size { w: UNKNOWN_CELL_WIDTH, h: std.f32.round(UNKNOWN_CELL_WIDTH / one.still.usual_ratio()) }
 }
 
 priv fn fitted(width: u64, height: u64, column: f32, still: Still = .Picture) -> ui.Size {
@@ -127,7 +155,7 @@ fn draw_attachments(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
     let number: u64 = 0
     for i in 0..r.shown.given.len() {
         let is_named = r.row.attachments[i].place is .InText(_)
-        if !(is_named && r.shown.text_layout.slots.any({ s => s.slot == number })) { draw_attachment(mut v, g, r, i) }
+        if !(is_named && r.shown.text_layout.slots.any({ s => s.slot == number })) { draw_in_place(mut v, g, r, i) }
         if is_named { number += 1 }
     }
 }
@@ -136,46 +164,69 @@ fn draw_slot(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, slot: u64) {
     let number: u64 = 0
     for i in 0..r.shown.given.len() {
         if !(r.row.attachments[i].place is .InText(_)) { continue }
-        if number == slot { draw_attachment(mut v, g, r, i); return }
+        if number == slot { draw_in_place(mut v, g, r, i); return }
         number += 1
     }
 }
-priv fn draw_attachment(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, i: u64) {
-    let at = r.shown.given[i]
-    let one: view RowAttachment = r.row.attachments[i]
+/// Draws file `i` of a row as far as it can be seen.
+priv fn draw_in_place(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, i: u64) {
+    let GivenPlace { at, standing } = r.shown.given[i]
     if at.w <= 0.0 || !r.is_visible(r.y + at.y, at.h) { return }
-    if one.face is .OnDemand { v.tell(.LoadAttachment(one.path.clone())) }
-    kit.place_at(mut v, "given$i", r.x + at.x, r.y + at.y) { mut v =>
-        let me = kit.hit_id(v.scope_id().child("file"))
-        let open = Msg.OpenAttachment { row: r.row.id, index: i, me }
-        let below = if one.caption.is_empty() { 0.0 } else { CAPTION_GAP + g.p.line_height(.Caption) }
-        let size = ui.Size { w: at.w, h: at.h - below }
-        match one.face {
-            .Picture(image) => {
-                kit.images.thumbnail(mut v, "file", image, size, g.p, move open, .Inline)
-                one.opens_menu(mut v, r.row.id, i)
-                one.still.draw_marks(mut v, size, g.p)
-            }
-            .File => {
-                draw_chip(mut v, g, one, at.w, me, move open)
-                one.opens_menu(mut v, r.row.id, i)
-            }
-            .OnDemand | .Loading | .Unavailable(_) => {
-                preview_notice(mut v, g.p, one, size, me, move open)
-                one.opens_menu(mut v, r.row.id, i)
-            }
-        }
-        if below > 0.0 {
-            let room = std.num.max(1.0, g.plan.page_size.column - at.x)
-            let line = ui.Rect.new(0.0, size.h + CAPTION_GAP, room, g.p.line_height(.Caption))
-            kit.place(mut v, "caption", line) { mut v =>
-                let font = g.p.font(.Caption)
-                let words = kit.truncate(mut v, one.caption, font, room, .Tail)
-                v.text("words", words, v.style(ui.Style { color: .Some(g.p.secondary), font }))
-            }
-        }
-        kit.tooltip_for(mut v, me, g.s.tips, one.name) { move m => .Tip(move m) }
+    let (left, right) = match standing {
+        .Line => (at.x, at.right())
+        .Cell { left, right } => (std.num.max(at.x, left), std.num.min(at.right(), right))
     }
+    if right <= left { return }
+    let one: view RowAttachment = r.row.attachments[i]
+    if one.face is .OnDemand { v.tell(.LoadAttachment(one.path.clone())) }
+    kit.place_at(mut v, "given$i", r.x + left, r.y + at.y) { mut v =>
+        if standing is .Line { draw_attachment(mut v, g, r, i, at); return }
+        // A table that moved sideways cuts off what is beyond its edges.
+        let clip = v.style(ui.Style { clip_children: true })
+        let box = ui.Box {
+            w: .Fixed(right - left), h: .Fixed(at.h), style: clip, justify: if left > at.x { .End } else { .Start }
+        }
+        v.row("cell", box) { mut v =>
+            v.stack("picture", ui.Box { w: .Fixed(at.w), h: .Fixed(at.h) }) { mut v =>
+                draw_attachment(mut v, g, r, i, at, false)
+            }
+        }
+    }
+}
+/// Draws file `i` of a row into the open container, with what an answer says about it if it `has_caption`.
+priv fn draw_attachment(
+    mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, i: u64, at: ui.Rect, has_caption: bool = true
+) {
+    let one: view RowAttachment = r.row.attachments[i]
+    let me = kit.hit_id(v.scope_id().child("file"))
+    let open = Msg.OpenAttachment { row: r.row.id, index: i, me }
+    let below = if !has_caption || one.caption.is_empty() { 0.0 } else { CAPTION_GAP + g.p.line_height(.Caption) }
+    let size = ui.Size { w: at.w, h: at.h - below }
+    match one.face {
+        .Picture(image) => {
+            kit.images.thumbnail(mut v, "file", image, size, g.p, move open, .Inline)
+            one.opens_menu(mut v, r.row.id, i)
+            one.still.draw_marks(mut v, size, g.p)
+        }
+        .File => {
+            draw_chip(mut v, g, one, at.w, me, move open)
+            one.opens_menu(mut v, r.row.id, i)
+        }
+        .OnDemand | .Loading | .Unavailable(_) => {
+            preview_notice(mut v, g.p, one, size, me, move open)
+            one.opens_menu(mut v, r.row.id, i)
+        }
+    }
+    if below > 0.0 {
+        let room = std.num.max(1.0, g.plan.page_size.column - at.x)
+        let line = ui.Rect.new(0.0, size.h + CAPTION_GAP, room, g.p.line_height(.Caption))
+        kit.place(mut v, "caption", line) { mut v =>
+            let font = g.p.font(.Caption)
+            let words = kit.truncate(mut v, one.caption, font, room, .Tail)
+            v.text("words", words, v.style(ui.Style { color: .Some(g.p.secondary), font }))
+        }
+    }
+    kit.tooltip_for(mut v, me, g.s.tips, one.name) { move m => .Tip(move m) }
 }
 /// For what was drawn last. A file that only its name is known of can't be opened or saved.
 priv fn RowAttachment.opens_menu(one: RowAttachment, mut v: ui.View<Msg>, row: RowId, index: u64) {

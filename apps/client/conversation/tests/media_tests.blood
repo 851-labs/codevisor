@@ -150,14 +150,23 @@ test "a picture has its place while the answer is still written" {
     }
 }
 
-test "a picture that is only named in a table stands under the words" {
+test "the pictures of a table stand in its cells, also those on the web, and the others under the words" {
     provide { client.samples.Chats, client.samples.Media } {
         let d = open_chat("chart-token-spend-per-model-chat")
-        let words = "| Page |\n|---|\n| ![The page](${KEPT_FILE}page) |\n\nThe last words."
-        say(mut d, .Whole(answer_with(words, [kept_picture("page", "Page.png")], .Ended { seconds: 1 })))
-        d.advance_ms(2000)
-        let words_end = d.rect_of("The last words.")
-        assert d.rect_of("Open Page.png").y >= words_end.y + words_end.h
+        let rows = "| Before | After |\n|---|---|\n| ![Old](https://a.test/old.png) | ![New](${KEPT_FILE}page) |"
+        let words = "$rows\n\n# ![Plan](${KEPT_FILE}plan)\n\nThe last words."
+        let files: Vec<client.chats.Attachment> = [kept_picture("page", "Page.png"), kept_picture("plan", "Plan.png")]
+        for file in mut files { file.width = .Some(640); file.height = .Some(400) }
+        say(mut d, .Whole(answer_with(words, move files, .Ended { seconds: 1 })))
+        d.advance_ms(3000)
+        let (old, new, last) = (d.rect_of("Open Old"), d.rect_of("Open Page.png"), d.rect_of("The last words."))
+        assert old.y == new.y && old.x < new.x && old.w == 160.0 && old.h == 90.0
+        assert new.w == 320.0 && new.h == 200.0 && last.y > new.y + new.h
+        assert d.rect_of("Open Plan.png").y >= last.y + last.h
+        d.press_with_keyboard("Open Old")
+        assert d.page.out is .None && d.page.state.browser is .Requested(url) && url == "https://a.test/old.png"
+        d.press_with_keyboard("Open Plan.png")
+        assert d.page.out is .Some(.Preview(all, 1, _)) && all.len() == 2
     }
 }
 

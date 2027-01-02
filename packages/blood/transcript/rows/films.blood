@@ -22,7 +22,7 @@ fn layout_files_under<Msg>(
 ) -> f32 {
     let h = layout_media(mut v, row, w, m, mut shown, doc.slots_with_room())
     for rect in mut shown.films { rect = rect.offset(0.0, y + ATTACHMENT_GAP) }
-    for rect in mut shown.given { rect = rect.offset(0.0, y + ATTACHMENT_GAP) }
+    for place in mut shown.given { place.at = place.at.offset(0.0, y + ATTACHMENT_GAP) }
     place_in_text(row.attachments, shown.text_layout.slots, mut shown.given)
     h
 }
@@ -42,7 +42,7 @@ fn layout_media<Msg>(
     if row.attachments.is_empty() { return y }
     let first = shown.given.len()
     let h = layout_attachments(mut v, row.attachments, w, m, mut shown.given, true, in_text)
-    for i in first..shown.given.len() { shown.given[i] = shown.given[i].offset(0.0, y) }
+    for i in first..shown.given.len() { shown.given[i].at = shown.given[i].at.offset(0.0, y) }
     y + h
 }
 /// The same, before there is anything to measure with.

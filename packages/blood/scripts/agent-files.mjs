@@ -21,6 +21,8 @@ trailer<</Root 1 0 R>>
 export const layOutFiles = ({ project, home }) => {
   copyFileSync(art("pricing-a.png"), join(project, "page.png"))
   copyFileSync(art("Northern.mp4"), join(project, "motion.mp4"))
+  copyFileSync(art("pricing-b.png"), join(project, "before.png"))
+  copyFileSync(art("tones.png"), join(project, "after.png"))
   writeFileSync(join(project, "plan.pdf"), onePage)
   writeFileSync(join(project, "prices.csv"), "plan,price\nfree,0\nteam,20\n")
   mkdirSync(join(home, "Desktop"), { recursive: true })
@@ -38,6 +40,12 @@ It moves like this, and the prices are in [a table](prices.csv):
 export const answerWithMoreFiles = (home) => `The plan on one page:
 
 ![The plan](plan.pdf)
+
+Both versions beside each other:
+
+| Before | After |
+| --- | --- |
+| ![Two plans](before.png) | ![Three plans](after.png) |
 
 This one is outside of the project:
 

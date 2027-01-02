@@ -34,7 +34,7 @@ struct RowLayout {
     text_layout: kit.markdown.DocLayout = kit.markdown.DocLayout {}
     lines: Vec<LineLayout> = []
     /// The files over the bubble, or over the words of a reply.
-    given: Vec<ui.Rect> = []
+    given: Vec<GivenPlace> = []
     /// The films over the words of a reply.
     films: Vec<ui.Rect> = []
     /// What shows of the bubble, and all of it.
@@ -107,7 +107,7 @@ fn layout_row<Msg>(mut v: ui.View<Msg>, s: State, f: PageSize, index: u64) -> Ro
                     let c = kit.markdown.TextColumn {
                         doc, x: inset, w: std.num.max(1.0, w - inset * 2.0)
                         visible_bytes: visible_text_end(row, v.now_ns, v.springs.pref), theme: print
-                        slots: sizes_in_text(mut v, row.attachments, w, f.m)
+                        slots: rooms_in_text(mut v, row.attachments, w, f.m)
                     }
                     let set = s.text_options(row, v.now_ns)
                     let end = kit.markdown.layout_blocks(
@@ -197,7 +197,7 @@ priv fn layout_prompt<Msg>(
     let stamp = s.rows[shown.row].stamp_height()
     let media = layout_attachments(mut v, s.rows[shown.row].attachments, w, print.metrics, mut shown.given)
     let top = stamp + media
-    for rect in mut shown.given { rect = rect.offset(0.0, stamp) }
+    for place in mut shown.given { place.at = place.at.offset(0.0, stamp) }
     // Files can go without a word.
     if media > 0.0 && s.rows[shown.row].text.trim().is_empty() { return top - ATTACHMENT_GAP }
     // TranscriptBubbleMetrics leaves the same space opposite a prompt in a split and in a full window.
