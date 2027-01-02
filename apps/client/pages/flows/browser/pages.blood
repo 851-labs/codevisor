@@ -75,7 +75,8 @@ pub fn State.browser_turn(
             let child = window.adopt(slot) ?? continue
             let part = client.browser.State.popup(child, link.url)
             s.hand_down(i, mut part)
-            s.insert_browser(i, link.url, link.background, move part)
+            // A page that a chat drives behind the tab in front stays there, with what it opens.
+            s.insert_browser(i, link.url, link.background || s.selected != i, move part)
         } else { let _ = s.browser_link(source, link.url, link.background) }
     }
     !(turned is .Nothing)
