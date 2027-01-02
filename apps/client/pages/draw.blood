@@ -86,7 +86,7 @@ fn Tab.draw_header(
 ) {
     let pane = one.pane
     kit.dock.header(mut v, p) { mut v =>
-        let icon = leaf.header_icon(s.remote, p)
+        let icon = leaf.header_icon(s.remote, s.host_harness, p)
         let head = v.scope_id().child("activate")
         v.row("activate", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 7.0 }) { mut v =>
             v.stack("icon", ui.Box { w: .Fixed(18.0), h: .Fill }) { mut v =>
