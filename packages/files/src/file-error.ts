@@ -1,6 +1,7 @@
 export type FileErrorCode =
   | "binary_file"
   | "file_conflict"
+  | "file_in_use"
   | "file_too_large"
   | "name_taken"
   | "not_a_file"

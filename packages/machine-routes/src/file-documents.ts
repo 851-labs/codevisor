@@ -148,6 +148,8 @@ function documentFailure(error: unknown): unknown {
       "You don’t have permission to access this file.",
       "permission_denied"
     )
+  if (code === "EBUSY")
+    return new HttpFailure(423, "Another program is using this file.", "file_in_use")
   if (code === "EEXIST")
     return new HttpFailure(409, "A file already exists at this path.", "file_conflict")
   if (code === "ENOTDIR")

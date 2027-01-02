@@ -28,6 +28,7 @@ export const expandFsPath = async (
 const fileErrorStatus: Readonly<Record<FileErrorCode, number>> = {
   binary_file: 415,
   file_conflict: 409,
+  file_in_use: 423,
   file_too_large: 413,
   name_taken: 409,
   not_a_file: 400,

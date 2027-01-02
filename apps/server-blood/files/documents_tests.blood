@@ -1,0 +1,40 @@
+namespace server.files
+
+test "the UTF-16 that PowerShell writes is text, and stays as it was" {
+    let little = [0xffu8, 0xfe, 'G', 0, 0xfc, 0, 0x3c, 0xd8, 0x89, 0xdf]
+    let big = [0xfeu8, 0xff, 0, 'G', 0, 0xfc, 0xd8, 0x3c, 0xdf, 0x89]
+    for bytes in [little, big] {
+        let text = text_content(bytes) ?? ""
+        assert text == "\u{feff}Gü🎉"
+        let encoding = encoding_by_its_mark(bytes)
+        assert encoded(text, encoding).view_of().to_vec() == bytes
+        assert encoded("Gü🎉", encoding).view_of().to_vec() == bytes
+    }
+}
+
+test "other bytes behind such a mark are no text" {
+    let odd: Vec<Vec<u8>> = [[0xff, 0xfe, 'a'], [0xff, 0xfe, 0, 0xd8], [0xff, 0xfe, 0, 0, 'a', 0], [0xff], [0, 0xff, 1]]
+    for bytes in odd { assert text_content(bytes) is .None }
+}
+
+@tag("live") test "a file that another program of Windows keeps says so, and can be saved once that one is gone" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, Access } {
+        let folder = make_temporary_folder("held-")?
+        defer remove_tree_quietly(folder)
+        let (path, sign) = (join(folder, "notes.txt"), join(folder, "sign"))
+        let first = create_document(path, "before")?
+        let other = std.sys.command("powershell.exe")
+        let keep = "$$file = [IO.File]::Open('$path', 'Open', 'Read', 'Read'); Set-Content '$sign' 1; Start-Sleep 60"
+        other.args = ["-NoProfile", "-Command", keep]
+        let keeper = std.sys.spawn_io(other, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+        for _ in 0..600 { if exists(sign) { break }; std.sys.Clock.sleep(std.time.millis(50)) }
+        let refused = try save_document(path, "after", first.version)
+        let kept: Option<str> = try text_of(path)
+        keeper.abort()
+        assert refused is .Err(why) && why.is_code("file_in_use")
+        assert kept == .Some("before")
+        assert save_document(path, "after", first.version)?.content.text() == .Some("after")
+        assert entries_of(folder)?.len() == 2
+    }
+}

@@ -41,6 +41,7 @@ The rehearsal machine runs Windows Server 2025 x64 with the Microsoft Basic Disp
 - [x] Web pages of the other machine open in a tab, with a WebSocket and a download of 200 MB beside it. After a cut in the line an open page comes back by itself, still signed in.
 - [x] Three downloads of 100 MB each over the relay keep a WebSocket beside them waiting for 0.1 s at most, and leave no closed sockets behind for Windows to remember.
 - [x] The client signs in and reaches its relay through the proxy of Windows: fixed, by kind, with exceptions or from a script. A proxy that wants a password doesn't work yet.
+- [x] Edit files as Windows has them: CRLF, a byte order mark and the UTF-16 of PowerShell stay as they were, a read-only file says so, and so does one that another program holds open, which can be saved once that one lets go. Text in an old code page still counts as a binary file.
 
 ## Left
 

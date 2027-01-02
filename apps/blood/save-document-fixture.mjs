@@ -147,7 +147,7 @@ function canWrite(path, file) {
 function save(path, content, version) {
   const bytes = Buffer.from(content, "utf8")
   const editable = bytes.length <= textLimit && !bytes.includes(0)
-  if (!editable) return failure(413, "file_too_large", "Save a UTF-8 text file smaller than 4 MB.")
+  if (!editable) return failure(413, "file_too_large", "Save a text file smaller than 4 MB.")
 
   const refused = saveFailure(path, version, changedBeforeSave)
   if (refused) return refused
