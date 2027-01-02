@@ -1,0 +1,96 @@
+/// What stands above the terminal: how its connection is, and what it asks. Each has a row of its own.
+namespace client.shell
+
+enum Notice {
+    Busy(str)
+    Words(str)
+    /// Something that is over or went wrong, and what helps.
+    Offer { text: str, action: str, msg: Msg }
+}
+
+fn State.notices(s: State) -> Vec<Notice> {
+    let all: Vec<Notice> = match s.connection {
+        .Attaching(.Visible(_), _) | .Restoring(.Visible(_), _) => [.Busy("Connecting to terminal")]
+        .Opening(_) | .Attaching(.Quiet(_), _) | .Restoring(.Quiet(_), _) | .Resuming(_) | .Live(_) => []
+        .Disconnected(_) | .Offline(_) => [.Offer { text: "Offline", action: "Reconnect", msg: .Retry }]
+        .Failed(reason) => [.Offer { text: reason.clone(), action: "Try Again", msg: .Retry }]
+        .Ended(_, .Gone) => [.Offer { text: "This terminal is no longer available.", action: "Restart", msg: .Restart }]
+        .Ended(_, .Exited(code)) => [.Offer { text: "Exited with $code", action: "Restart", msg: .Restart }]
+        .Archived => [.Words("Terminal Ended")]
+    }
+    if s.launch is .Waiting(_) && s.connection is .Live(_) { all.push(.Words("Waiting for the shell…")) }
+    if s.access is .ReadOnly { all.push(.Offer { text: "Read-only", action: "Enable Input", msg: .ReadOnly }) }
+    all
+}
+priv fn notice_height(p: kit.Palette) -> f32 { p.height(.Small) + 2.0 * kit.SPACE_XS }
+/// The room that all of them take from the terminal.
+fn State.height_above(s: State, p: kit.Palette) -> f32 {
+    let rows = s.notices().len() + if s.prompt is .None { 0 } else { 1 }
+    let search = if s.search is .Open(_, _, _) { p.height(.Large) + kit.SPACE_S * 2.0 } else { 0.0 }
+    search + rows.to_f32() * notice_height(p)
+}
+
+priv const BUTTON: kit.Button = kit.Button { size: .Small }
+priv fn notice_row(p: kit.Palette) -> ui.Box {
+    let pad = ui.Insets { left: kit.SPACE_M, right: kit.SPACE_M }
+    ui.Box { h: .Fixed(notice_height(p)), gap: kit.SPACE_S, align: .Center, pad }
+}
+/// As much as has room beside the buttons. What they can do matters more than the end of the words.
+priv fn words(text: str, buttons: [str], w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let font = p.font(.Body)
+    let room = w - 2.0 * kit.SPACE_M
+    for title in buttons { room -= v.measure_text(title, font) + 2.0 * kit.SPACE_M + kit.SPACE_S }
+    let style = v.style(ui.Style { font, color: .Some(p.secondary) })
+    v.text("words", kit.truncate(mut v, text, font, std.num.max(room, 24.0), .Middle), style)
+}
+fn Notice.draw(n: Notice, key: str, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.row(key, notice_row(p)) { mut v =>
+        match n {
+            .Busy(text) => kit.spinner(mut v, "progress", text, 16.0, p)
+            .Words(text) => words(text, [], w, p, mut v)
+            .Offer { text, action, msg } => {
+                words(text, [action.clone()], w, p, mut v)
+                kit.button(mut v, "act", action, BUTTON, p, msg.clone())
+                v.describe_help(action, text)
+            }
+        }
+    }
+}
+
+/// What the terminal wants to know before something happens.
+struct Question { text: str, action: str }
+fn Prompt.question(q: Prompt) -> Question {
+    match q {
+        .Run(command) => Question { text: command.clone(), action: "Run Command" }
+        .Paste(text) => {
+            let lines = std.text.split(std.text.trim_end(text).replace("\r\n", "\n").replace("\r", "\n"), "\n").len()
+            let text = if lines > 1 { "The shell may run these $lines lines at once." }
+                else { "The shell may run this text at once." }
+            Question { text, action: "Paste" }
+        }
+        .Clipboard(_) => Question { text: "A program wants to change the clipboard.", action: "Allow" }
+        .Link(address) => Question { text: address.clone(), action: "Copy Link" }
+        .Error(reason) => Question { text: reason.clone(), action: "" }
+        .None => Question { text: "", action: "" }
+    }
+}
+fn State.draw_question(s: State, id: ui.Id, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let Question { text, action } = s.prompt.question()
+    let cancel = if s.prompt is .Error(_) { "Dismiss" } else { "Cancel" }
+    v.row("prompt", notice_row(p)) { mut v =>
+        v.focus_region(id)
+        let buttons: Vec<str> = [cancel.clone()]
+        if !action.is_empty() { buttons.push(action.clone()) }
+        words(text, buttons, w, p, mut v)
+        // Space or Return may be meant for the program when it asks by itself.
+        let is_asked_for = s.prompt is .Run(_) | .Paste(_) | .Link(_)
+        if !action.is_empty() {
+            kit.button(mut v, "accept", action, BUTTON, p, .Allow)
+            v.describe_help(action, text)
+            if is_asked_for { v.main_stop() }
+        }
+        kit.button(mut v, "dismiss", cancel, BUTTON, p, .Cancel)
+        if !is_asked_for { v.main_stop() }
+        v.key_first(.Escape, ui.Mods {}, .Cancel)
+    }
+}

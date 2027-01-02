@@ -9,12 +9,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
         let width = std.num.max(1.0, FACE.char_width(mut v))
         let h = ROW
         let cols = (std.num.max(2.0, size.w / width)).to_u64()
-        let room = size.h
-        if s.search is .Open(_, _, _) { room -= p.height(.Large) + kit.SPACE_S * 2.0 }
-        if s.launch is .Waiting(_) && s.connection is .Live(_) { room -= p.height(.Small) }
-        if s.access is .ReadOnly { room -= p.height(.Small) }
-        if !(s.prompt is .None) { room -= p.height(.Small) }
-        if s.connection is .Disconnected(_) | .Offline(_) | .Ended(_, _) { room -= p.height(.Small) }
+        let room = size.h - s.height_above(p)
         let rows = std.num.max(1.0, room / h).to_u64()
         let grid = client.workspaces.Grid { cols, rows }
         let surface = v.scope_id().child("surface")
@@ -29,26 +24,8 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
         if v.is_focused(surface) && !(s.prompt is .None) { v.tell_first(.Question(question)) }
         let style = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
         let small = kit.Button { size: .Small }
-        match s.connection {
-            .Attaching(.Visible(_), _) | .Restoring(.Visible(_), _) => {
-                kit.spinner(mut v, "progress", "Connecting to terminal", 16.0, p)
-            }
-            .Opening(_) | .Attaching(.Quiet(_), _) | .Restoring(.Quiet(_), _) | .Resuming(_) | .Live(_) => {}
-            .Disconnected(_) | .Offline(_) => {
-                kit.button(mut v, "resume", "Offline · Reconnect", small, p, .Retry)
-            }
-            .Failed(reason) => {
-                v.text("error", reason, style)
-                kit.button(mut v, "retry", "Try Again", small, p, .Retry)
-            }
-            .Ended(_, .Gone) => kit.button(mut v, "restart", "Terminal no longer available · Restart", small, p, .Restart)
-            .Ended(_, .Exited(code)) => kit.button(mut v, "restart", "Exited $code · Restart", small, p, .Restart)
-            .Archived => v.text("archive", "Terminal Ended", style)
-        }
-        if s.launch is .Waiting(_) && s.connection is .Live(_) {
-            v.text("waiting", "Waiting for the shell…", style)
-        }
-        if s.access is .ReadOnly { kit.button(mut v, "access", "Read-only · Enable Input", small, p, .ReadOnly) }
+        let notices = s.notices()
+        for i in 0..notices.len() { notices[i].draw("notice $i", size.w, p, mut v) }
         if s.search is .Open(query, hits, index) {
             let pad = ui.Insets { top: kit.SPACE_S, left: kit.SPACE_M, bottom: kit.SPACE_S, right: kit.SPACE_M }
             v.row("find", ui.Box { gap: kit.SPACE_S, align: .Center, pad }) { mut v =>
@@ -64,26 +41,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
                 v.key_first(.Escape, ui.Mods {}, .Done)
             }
         }
-        if !(s.prompt is .None) {
-            v.row("prompt", ui.Box { gap: kit.SPACE_S, align: .Center }) { mut v =>
-                v.focus_region(question)
-                let action = match s.prompt {
-                    .Run(_) => "Run Command", .Paste(_) => "Paste multiple lines", .Clipboard(_) => "Allow Clipboard Write"
-                    .Link(_) => "Copy Link", .Error(_) | .None => ""
-                }
-                if s.prompt is .Run(command) { v.text("command", command, style) }
-                if s.prompt is .Error(reason) { v.text("message", reason, style) }
-                // Space or Return may be meant for the program when it asks by itself.
-                let is_asked_for = s.prompt is .Run(_) | .Paste(_) | .Link(_)
-                if !action.is_empty() {
-                    kit.button(mut v, "accept", action, small, p, .Allow)
-                    if is_asked_for { v.main_stop() }
-                }
-                kit.button(mut v, "dismiss", "Dismiss", small, p, .Cancel)
-                if !is_asked_for { v.main_stop() }
-                v.key_first(.Escape, ui.Mods {}, .Cancel)
-            }
-        }
+        if !(s.prompt is .None) { s.draw_question(question, size.w, p, mut v) }
         let clip = v.style(ui.Style { clip_children: true })
         let group = v.open_stack("surface", ui.Box { w: .Fill, h: .Fill, style: clip })
         let first = s.first()
@@ -182,14 +140,14 @@ test "a question of the terminal takes the keyboard, and the answer gives it bac
     assert d.focused_name().starts_with("Terminal")
     d.send_msg(.Paste("pwd\ndate"))
     d.redraw()
-    assert d.focused_name().starts_with("Paste multiple lines")
+    assert d.shows("The shell may run these 2 lines at once.") && d.focused_name().starts_with("Paste")
     d.key(.Enter)
     d.redraw()
     assert d.focused_name().starts_with("Terminal") && d.page.shell.prompt is .None
     assert d.page.shell.connection is .Live(v) && v.pending.len() == 2
     d.page.shell.prompt = .Clipboard("words")
     d.redraw()
-    assert d.focused_name().starts_with("Dismiss")
+    assert d.shows("A program wants to change the clipboard.") && d.focused_name().starts_with("Cancel")
     d.key(.Escape)
     d.redraw()
     assert d.focused_name().starts_with("Terminal") && d.page.shell.prompt is .None
@@ -201,7 +159,7 @@ test "after the shell has ended, Tab finds what can be done and Return starts an
     let d = kit.testing.TestWindow.open(600.0, 300.0, Alone { shell: move shell })
     assert d.focused_name().starts_with("Terminal")
     d.key(.Tab)
-    assert d.focused_name().starts_with("Exited 0")
+    assert d.shows("Exited with 0") && d.focused_name().starts_with("Restart")
     d.key(.Tab, ui.Mods { shift: true })
     assert d.focused_name().starts_with("Terminal")
     d.key(.Enter)
