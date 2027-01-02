@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { MOST_OPEN = 32, MOST_IN_FOLDER = 50000, MOST_IN_HINT = 600 };
+enum { MOST_OPEN = 32, MOST_IN_FOLDER = 50000, MOST_IN_HINT = 600, SMALL_MENU_BELOW = 6 };
 
 // What the page says about the place under the pointer, or nothing. The client waits a moment and shows it there.
 static void hint(Page *page, const char *text) {
@@ -37,18 +37,23 @@ typedef struct Asked {
     struct Asked *next;
     const Page *page;
     int id;
-    // One of the two.
+    // One of the three.
     cef_run_context_menu_callback_t *menu;
+    cef_run_quick_menu_callback_t *small_menu; // For what somebody selected with a finger.
     bool has_keyboard; // The menu does.
     cef_file_dialog_callback_t *files;
     cef_file_dialog_mode_t mode;
 } Asked;
 static Asked *asked;
+static bool is_menu(const Asked *a) { return a->menu || a->small_menu; }
 
-static int remember(const Page *page, cef_run_context_menu_callback_t *menu, cef_file_dialog_callback_t *files, cef_file_dialog_mode_t mode) {
+static int remember(const Page *page, Asked what) {
     Asked *a = calloc(1, sizeof *a);
     if (!a) return 0;
-    *a = (Asked){.next = asked, .page = page, .id = next_number(), .menu = menu, .files = files, .mode = mode};
+    *a = what;
+    a->next = asked;
+    a->page = page;
+    a->id = next_number();
     asked = a;
     return a->id;
 }
@@ -65,6 +70,10 @@ static void let_go(Asked *a) {
     if (a->menu) {
         a->menu->cancel(a->menu);
         RELEASE(a->menu);
+    }
+    if (a->small_menu) {
+        a->small_menu->cancel(a->small_menu);
+        RELEASE(a->small_menu);
     }
     if (a->files) {
         a->files->cancel(a->files);
@@ -160,21 +169,25 @@ static void CEF_CALLBACK menu_made(cef_context_menu_handler_t *self, cef_browser
     RELEASE(frame);
     RELEASE(browser);
 }
+static Text menu_at(const Page *page, int id, int x, int y) {
+    const Corner corner = corner_of(page);
+    Text t = {0};
+    put(&t, "{\"id\":");
+    put_number(&t, id);
+    put(&t, ",\"x\":");
+    put_number(&t, (int64_t)lround(x * scale_of(page)) + corner.x);
+    put(&t, ",\"y\":");
+    put_number(&t, (int64_t)lround(y * scale_of(page)) + corner.y);
+    put(&t, ",\"items\":");
+    return t;
+}
 static int CEF_CALLBACK menu_opens(cef_context_menu_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, cef_context_menu_params_t *about, cef_menu_model_t *model,
                                    cef_run_context_menu_callback_t *callback) {
     (void)self;
     Page *page = page_of(browser);
-    const int id = page && model->get_count(model) ? remember(page, callback, NULL, 0) : 0;
+    const int id = page && model->get_count(model) ? remember(page, (Asked){.menu = callback}) : 0;
     if (id) {
-        Text t = {0};
-        put(&t, "{\"id\":");
-        put_number(&t, id);
-        const Corner corner = corner_of(page);
-        put(&t, ",\"x\":");
-        put_number(&t, (int64_t)lround(about->get_xcoord(about) * scale_of(page)) + corner.x);
-        put(&t, ",\"y\":");
-        put_number(&t, (int64_t)lround(about->get_ycoord(about) * scale_of(page)) + corner.y);
-        put(&t, ",\"items\":");
+        Text t = menu_at(page, id, about->get_xcoord(about), about->get_ycoord(about));
         put_items(&t, model, false);
         put(&t, "}");
         set_json(&news_of(page)->menu, t.text);
@@ -187,6 +200,36 @@ static int CEF_CALLBACK menu_opens(cef_context_menu_handler_t *self, cef_browser
     RELEASE(frame);
     RELEASE(browser);
     return 1;
+}
+// Under the text that somebody selected with a finger, or where they hold it in a field.
+static int CEF_CALLBACK small_menu_opens(cef_context_menu_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, const cef_point_t *at, const cef_size_t *size,
+                                         cef_quick_menu_edit_state_flags_t can, cef_run_quick_menu_callback_t *callback) {
+    (void)self;
+    static const struct { uint32_t flag; int command; const char *label; } all[] = {
+        {QM_EDITFLAG_CAN_CUT, MENU_ID_CUT, "Cut"}, {QM_EDITFLAG_CAN_COPY, MENU_ID_COPY, "Copy"}, {QM_EDITFLAG_CAN_PASTE, MENU_ID_PASTE, "Paste"},
+    };
+    Page *page = page_of(browser);
+    const bool has_any = can & (QM_EDITFLAG_CAN_CUT | QM_EDITFLAG_CAN_COPY | QM_EDITFLAG_CAN_PASTE);
+    const int id = page && has_any ? remember(page, (Asked){.small_menu = callback}) : 0;
+    if (id) {
+        Text t = menu_at(page, id, at->x, at->y + size->height + SMALL_MENU_BELOW);
+        const char *before = "[";
+        for (size_t i = 0; i < COUNT_OF(all); i++) {
+            if (!(can & all[i].flag)) continue;
+            put(&t, before);
+            put(&t, "{\"id\":");
+            put_number(&t, all[i].command);
+            put(&t, ",\"kind\":\"Plain\",\"enabled\":true,\"label\":");
+            put_quoted(&t, all[i].label);
+            put(&t, "}");
+            before = ",";
+        }
+        put(&t, "]}");
+        set_json(&news_of(page)->menu, t.text);
+    } else RELEASE(callback);
+    RELEASE(frame);
+    RELEASE(browser);
+    return id != 0;
 }
 // Both the system and the pages get it.
 static void copy_text(const cef_string_t *given) {
@@ -217,23 +260,32 @@ static int CEF_CALLBACK menu_chosen(cef_context_menu_handler_t *self, cef_browse
     return is_link || command == INSPECT;
 }
 cef_context_menu_handler_t menus = {
-    .base = BASE(cef_context_menu_handler_t), .on_before_context_menu = menu_made, .run_context_menu = menu_opens, .on_context_menu_command = menu_chosen,
+    .base = BASE(cef_context_menu_handler_t), .on_before_context_menu = menu_made, .run_context_menu = menu_opens, .run_quick_menu = small_menu_opens, .on_context_menu_command = menu_chosen,
 };
 bool menu_takes_keyboard(const Page *page) {
     Asked *a = asked;
-    while (a && !(a->page == page && a->menu)) a = a->next;
+    while (a && !(a->page == page && is_menu(a))) a = a->next;
     return a && !a->has_keyboard && (a->has_keyboard = true);
 }
 // The client doesn't say that its menu is gone, and it is once somebody does something in the page.
 void drop_menus(const Page *page) {
     for (Asked **at = &asked; *at;) {
         Asked *one = *at;
-        if (one->page != page || !one->menu) { at = &one->next; continue; }
+        if (one->page != page || !is_menu(one)) { at = &one->next; continue; }
         *at = one->next;
         let_go(one);
     }
 }
 
+// Chromium leaves the commands of the small menu to us.
+static void edit(const Page *page, int command) {
+    cef_frame_t *frame = page->browser->get_focused_frame(page->browser);
+    if (!frame) return;
+    if (command == MENU_ID_CUT) frame->cut(frame);
+    else if (command == MENU_ID_COPY) frame->copy(frame);
+    else if (command == MENU_ID_PASTE) frame->paste(frame);
+    RELEASE(frame);
+}
 // `{"id","command"}`
 void choose(Page *page, const void *bytes, size_t size) {
     Json *json = json_of(bytes, size);
@@ -251,6 +303,10 @@ void choose(Page *page, const void *bytes, size_t size) {
         a->menu = NULL;
         touch_page(page);
     }
+    if (a->small_menu) {
+        edit(page, command);
+        touch_page(page);
+    }
     let_go(a);
 }
 
@@ -264,7 +320,7 @@ static int CEF_CALLBACK wants_files(cef_dialog_handler_t *self, cef_browser_t *b
     (void)endings;
     (void)names;
     Page *page = page_of(browser);
-    const int id = page && !is_guest(browser) ? remember(page, NULL, callback, mode) : 0;
+    const int id = page && !is_guest(browser) ? remember(page, (Asked){.files = callback, .mode = mode}) : 0;
     if (id) {
         char *name = path ? utf8_of(path) : NULL;
         Text t = {0};

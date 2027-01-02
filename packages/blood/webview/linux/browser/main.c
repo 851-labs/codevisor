@@ -92,6 +92,7 @@ static void *hear(void *unused) {
 
 void obey_here(Page *page, int32_t kind, const uint8_t *bytes, size_t size) {
     GuestPointer to;
+    GuestFinger finger;
     GuestKey key;
     // What is pasted has to be there first.
     if (kind >= ASK_POINTER && kind <= ASK_KEYBOARD && wait_for_clipboard(page->slot, kind, bytes, size)) return;
@@ -102,6 +103,9 @@ void obey_here(Page *page, int32_t kind, const uint8_t *bytes, size_t size) {
     case ACTION_GIVE_FILES: choose_files(page, bytes, size); break;
     case ASK_POINTER:
         if (size == sizeof to) point(page, memcpy(&to, bytes, sizeof to));
+        break;
+    case ASK_TOUCH:
+        if (size == sizeof finger) touch(page, memcpy(&finger, bytes, sizeof finger));
         break;
     case ASK_KEY:
         if (size == sizeof key) press(page, memcpy(&key, bytes, sizeof key));

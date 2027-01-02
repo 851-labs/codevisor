@@ -147,6 +147,7 @@ static bool now_draws(void *guest, bool anew, GuestPicture *out) {
     return true;
 }
 static void now_points(void *guest, const GuestPointer *what) { tell(((Slot *)guest)->slot, ASK_POINTER, what, sizeof *what, NULL, 0); }
+static void now_touches(void *guest, const GuestFinger *what) { tell(((Slot *)guest)->slot, ASK_TOUCH, what, sizeof *what, NULL, 0); }
 static void now_presses(void *guest, const GuestKey *key) { tell(((Slot *)guest)->slot, ASK_KEY, key, sizeof *key, NULL, 0); }
 static void now_types(void *guest, const char *text, size_t size) { tell(((Slot *)guest)->slot, ASK_TYPE, NULL, 0, text, size); }
 static void now_marks(void *guest, const char *text, size_t size, int32_t from, int32_t to) {
@@ -180,7 +181,7 @@ static void now_lent(void *guest, uint32_t way, float x, float y) {
     tell(((Slot *)guest)->slot, ASK_LENT, &end, sizeof end, NULL, 0);
 }
 static const GuestCalls calls = {
-    .lies = now_lies, .shows = now_shows, .draws = now_draws, .points = now_points, .presses = now_presses, .types = now_types, .marks = now_marks,
+    .lies = now_lies, .shows = now_shows, .draws = now_draws, .points = now_points, .touches = now_touches, .presses = now_presses, .types = now_types, .marks = now_marks,
     .has_keyboard = now_has_keyboard, .finds = now_finds, .pastes = now_pastes, .drags = now_drags, .lent = now_lent,
 };
 
@@ -403,6 +404,10 @@ static bool launch(int theirs) {
     // A page that hears only once it is there what the app looks like is as the desktop for a moment when another one takes
     // its place, which flashes. So Chromium starts with it if somebody chose something else in the app.
     if (is_dark != guests_have_dark_desktop()) words[count++] = is_dark ? "--force-dark-mode" : "--force-light-mode";
+    // Many pages look for this before they listen to fingers.
+    if (guests_feel_fingers()) words[count++] = "--touch-events=enabled";
+    // A finger that rests on a link or a picture opens its menu. As a drag it could go nowhere, and then no menu came.
+    words[count++] = "--disable-features=TouchDragAndDrop";
     if (*kept) words[count++] = kept;
     if (*kept_cache) words[count++] = kept_cache;
     posix_spawn_file_actions_t files;

@@ -15,7 +15,7 @@ extern uint64_t blood_win_surface_view(uint64_t host, uint64_t slot, uint64_t wi
 #include "files_win.h"
 #include "caret_win.h"
 
-#include "touch_win.h"
+#include "../touch.h"
 // What ui.KeyLayout hears of a German keyboard, in this thread alone.
 static void test_key_layout(uint64_t host) {
     HKL before = GetKeyboardLayout(0), german = LoadKeyboardLayoutW(L"00000407", KLF_NOTELLSHELL);
@@ -64,25 +64,7 @@ static void test_layout_text(uint64_t host, HWND hwnd) {
     assert(typed == 2 && released == 2);
 }
 
-static void test_touch(void) {
-    WinTouch t = {0};
-    Contact at = {1, 16, 32}, moved = {1, 16, 192};
-    move_touch(&t, WM_POINTERDOWN, at, 0, 1);
-    TouchEvents tap = move_touch(&t, WM_POINTERUP, at, 0, 2);
-    assert(tap.count == 2 && tap.events[0].kind == UI_INBOX_EV_DOWN && tap.events[1].kind == UI_INBOX_EV_UP);
-    move_touch(&t, WM_POINTERDOWN, at, 0, 1);
-    TouchEvents pan = move_touch(&t, WM_POINTERUPDATE, moved, 0, 2);
-    assert(pan.count == 1 && pan.events[0].kind == UI_INBOX_EV_SCROLL && pan.events[0].b == 160);
-    move_touch(&t, WM_POINTERDOWN, (Contact){2, 16, 352}, 0, 3);
-    TouchEvents zoom = move_touch(&t, WM_POINTERUPDATE, (Contact){2, 16, 432}, 0, 4);
-    assert(zoom.count == 2 && zoom.events[1].kind == UI_EV_PINCH && zoom.events[1].a == 32768);
-    move_touch(&t, WM_POINTERUP, moved, 0, 5);
-    assert(!move_touch(&t, WM_POINTERUP, (Contact){2}, 0, 6).count && t.kind == NO_TOUCH);
-    move_touch(&t, WM_POINTERDOWN, at, 0, 1);
-    assert(move_touch(&t, WM_TIMER, at, 0, 2).events[0].kind == UI_INBOX_EV_DOWN);
-    assert(move_touch(&t, WM_POINTERUPDATE, moved, 0, 3).events[0].kind == UI_INBOX_EV_MOVE);
-    assert(move_touch(&t, WM_POINTERCAPTURECHANGED, moved, 0, 4).events[0].kind == UI_INBOX_EV_UP);
-    assert(t.kind == NO_TOUCH);
+static void test_characters(void) {
     assert(!ui_win_mapvk_char_to_scalar(0x80000000u | '~'));
     assert(ui_win_should_accept_char(UI_MOD_CMD | UI_MOD_OPT, true));
     assert(!ui_win_should_accept_char(UI_MOD_CMD | UI_MOD_OPT, false));
@@ -194,6 +176,7 @@ static void test_file_drop(uint64_t host) {
 }
 
 #include "given_test.inc"
+#include "../touch_test.inc"
 
 #define __UIA_OtherConstants_MODULE_DEFINED__
 #include <uiautomationcore.h>
@@ -771,7 +754,8 @@ static void test_copies(uint64_t host) {
 int main(int count, char **words) {
     if (count == 4 && !strcmp(words[1], "COPY")) return (int)claim(words[2], words[3], 200);
     test_caret();
-    test_touch();
+    test_gestures();
+    test_characters();
     test_first_theme();
     uint64_t host = blood_ui_open(640, 400, (void *)"Window", 6, UI_WINDOW_HEADLESS_DAEMON | UI_WINDOW_SCALE_1X);
     assert(host);

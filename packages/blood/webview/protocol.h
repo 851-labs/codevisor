@@ -33,6 +33,8 @@ enum {
     // ---- Only on Linux, as ../ui/linux/guests.h says them
     // `GuestPointer`
     ASK_POINTER = 200,
+    // `GuestFinger`
+    ASK_TOUCH,
     // `GuestKey`
     ASK_KEY,
     // `Marked`, then text that an input method hasn't decided yet.

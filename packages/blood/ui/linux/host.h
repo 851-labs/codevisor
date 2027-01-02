@@ -4,6 +4,7 @@
 #include "../ui_ime.h"
 #include "../ui_inbox.h"
 #include "../ui_host_table.h"
+#include "../touch.h"
 #include "canvas.h"
 #include <pthread.h>
 
@@ -119,6 +120,7 @@ typedef struct Window {
     WindowTicks ticks;
     WindowPress press;
     WindowGlide glide;
+    struct { Touch now; uint32_t fingers; uint64_t since; } touch; // How many are down in it, and when the first came.
     uint32_t held;    // Buttons of the pointer that are down, a bit for each.
     int hover;        // The FramePart under the pointer.
     float at_x, at_y; // The pointer.
