@@ -14,6 +14,9 @@ fn Load.page(l: Load) -> Option<webview.Page> {
         | .Hidden(p, _) | .Checking(p, _, _) | .Frozen(p) | .Diagnosing(p, _, _) => .Some(p)
     }
 }
+/// The page as a control of the window, which the keyboard goes to like to a field.
+enum Surface { Undrawn, Drawn(ui.Id), Typed(ui.Id) }
+fn Surface.id(s: Surface) -> ui.Id { match s { .Undrawn => ui.Id.none(), .Drawn(id) | .Typed(id) => id } }
 enum Field { Current, Editing(str), Invalid(str, str) }
 pub struct State {
     priv exit: Exit = .Idle
@@ -34,9 +37,7 @@ pub struct State {
     /// The field of the address and the one for finding, once they were drawn.
     priv anchor: ui.Id = ui.Id.none()
     priv find_field: ui.Id = ui.Id.none()
-    /// The page itself, which is a control too.
-    priv surface: ui.Id = ui.Id.none()
-    priv has_keyboard: bool = false
+    priv surface: Surface = .Undrawn
     priv downloads: Vec<Transfer> = []
     priv question: Option<Question> = .None
     priv links: Vec<webview.Link> = []
@@ -116,7 +117,7 @@ pub fn State.turn(
             return true
         }
         s.load = .Starting(page)
-        if s.has_keyboard { s.commands.push(.Keyboard(true)) }
+        if s.surface is .Typed(_) { s.commands.push(.Keyboard(true)) }
         changed = true
     }
     if s.load.page().is_none() && (visible || !(s.driver is .Person)) {
@@ -221,9 +222,10 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<web
         .Answer(id, text) => if s.question is .Some(q) && q.request.id == id {
             s.question = .Some(Question { answer: text.clone(), ..q.clone() })
         }
-        .PageAt(id) => s.surface = id
+        .PageAt(id) => s.surface = if s.surface is .Typed(_) { .Typed(id) } else { .Drawn(id) }
         .Keyboard(has) => {
-            s.has_keyboard = has
+            let id = s.surface.id()
+            s.surface = if has { .Typed(id) } else { .Drawn(id) }
             if s.load.page().is_some() { s.commands.push(.Keyboard(has)) }
         }
         .FindAt(id) => s.find_field = id
@@ -241,7 +243,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<web
             s.take_over()
             s.suggestions = .Hidden
             s.field = .Current
-            cmds.focus(s.surface)
+            cmds.focus(s.surface.id())
             return .Some(.Visit(url.clone()))
         }
         .Edit(text) => {
@@ -250,7 +252,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<web
             s.field = .Editing(text.clone())
             s.suggestions = .Requested
         }
-        .Cancel => { s.suggestions = .Hidden; s.field = .Current; cmds.focus(s.surface) }
+        .Cancel => { s.suggestions = .Hidden; s.field = .Current; cmds.focus(s.surface.id()) }
         .Submit => {
             let address = s.suggested() ?? s.text().to_owned()
             s.suggestions = .Hidden
@@ -258,7 +260,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<web
                 .Err(reason) => s.field = .Invalid(s.text().to_owned(), reason.message())
                 .Ok(url) => {
                     s.field = .Current
-                    cmds.focus(s.surface)
+                    cmds.focus(s.surface.id())
                     return .Some(.Visit(move url))
                 }
             }

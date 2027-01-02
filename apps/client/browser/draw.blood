@@ -26,7 +26,7 @@ pub fn State.draw(
             .Unopened | .Restoring(_) | .Connecting(_) | .Starting(_) | .Loading(_) | .WaitingForPaint(_)
             | .Painting(_) | .Ready(_) | .Hidden(_, _) | .Checking(_, _, _) | .Frozen(_) => {
                 let id = v.scope_id().child("page")
-                if id != s.surface { v.tell_first(.PageAt(id)) }
+                if id != s.surface.id() { v.tell_first(.PageAt(id)) }
                 let slot = s.load.page().map({ move page => page.slot })
                 kit.web.surface(mut v, "page", s.title, slot, s.snapshot, p.content_background) { has =>
                     .Keyboard(has)
@@ -76,14 +76,18 @@ pub fn State.toolbar(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>, 
     }
 }
 
+/// From the edge of its capsule to the address.
+priv const LEAD: f32 = 14.0
 priv fn State.editor(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>, active: bool = true) {
     let id = kit.field_id(v.scope_id().child("input").child("address"))
     if id != s.anchor { v.tell_first(.Anchor(id)) }
     let error = if s.field is .Invalid(_, reason) { reason.clone() } else { "" }
-    let field = kit.TextField { w: width, is_plain: true, prompt: "Search Google or enter an address", error }
+    let prompt = "Search Google or enter an address"
+    let field = kit.TextField { w: width - LEAD, is_plain: true, plain_alignment: .Left, prompt, error }
     let focused = v.is_focused(id)
     // The editor always owns the full URL so a focus request selects all of it on the first frame.
-    v.stack("input", ui.Box { w: .Fixed(width), h: .Fixed(28.0) }) { mut v =>
+    let lead = ui.Insets { left: LEAD }
+    v.stack("input", ui.Box { w: .Fixed(width), h: .Fixed(28.0), pad: lead }) { mut v =>
         let compact = !focused && s.field is .Current
         let ink = p.clone()
         if compact { ink.label = ui.Color.clear() }
