@@ -1,0 +1,45 @@
+namespace client.samples
+
+/// An answer on its way, and how much of it was said.
+struct Answer {
+    chat: client.workspaces.ChatId, turn: str, reply: Reply = .Advice, said: u64 = 0, is_stopped: bool = false
+}
+@derive(Copy) enum Reply {
+    Advice
+    /// With the app of `packages/blood/scripts/trial-apps`, which the client shows where it has Chromium.
+    Board
+}
+fn Reply.text(r: Reply) -> str { match r { .Advice => ANSWER.clone(), .Board => "Here is the board." } }
+priv fn Reply.apps(r: Reply) -> Vec<client.chats.PluginApp> {
+    match r {
+        .Advice => []
+        .Board => [client.chats.PluginApp {
+            view: "board", plugin: "notes", name: "Notebook", tool: "show_board", page: "ui://trial/board"
+        }]
+    }
+}
+/// About what a quick agent writes between two frames.
+const BYTES_A_TURN: u64 = 4
+
+fn Answer.words(a: Answer) -> client.chats.Turn {
+    let whole = a.reply.text()
+    let text = whole[..a.said].clone()
+    client.chats.Turn {
+        id: a.turn.clone(), apps: a.reply.apps()
+        parts: if text.is_empty() { [] } else { [.Said(client.chats.Message { id: "text", text: move text })] }
+        progress: if a.is_stopped { .Stopped }
+            else if a.said == 0 { .Running(.Thinking) }
+            else if a.said < whole.len() { .Running(.Writing) }
+            else { .Ended { seconds: 4 } }
+    }
+}
+
+priv const ANSWER: str = """
+Good idea. I looked at what is there, and this is the shortest way:
+
+1. **Keep the choice** beside the other settings, so that it is there after a restart.
+2. **Show it** where people already look, in the menu of the emoji.
+3. **Test it** with a name that has a tone and one that has none.
+
+Nothing else has to change. The tests pass, and it is in one commit.
+"""

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Trial board</title>
+    <style>
+      :root { color-scheme: light dark; font: 13px var(--font-sans, system-ui, sans-serif); }
+      body { margin: 0; padding: 12px; color: var(--color-text-primary, CanvasText); }
+      h1 { font-size: 14px; margin: 0 0 8px; }
+      ul { list-style: none; margin: 0 0 10px; padding: 0; height: 96px; overflow: auto; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 6px; }
+      li { padding: 6px 10px; border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
+      form, p { display: flex; gap: 8px; margin: 0 0 8px; align-items: center; }
+      input { flex: 1; font: inherit; padding: 4px 8px; }
+      button { font: inherit; padding: 4px 10px; }
+      #log { opacity: 0.7; margin: 0; }
+    </style>
+  </head>
+  <body>
+    <h1>Trial board</h1>
+    <ul id="rows" tabindex="0" aria-label="Rows"></ul>
+    <form id="form">
+      <input id="text" placeholder="Another row" aria-label="Another row" autocomplete="off" />
+      <button>Add</button>
+    </form>
+    <p>
+      <button id="tell" type="button">Tell the agent</button>
+      <button id="link" type="button">Open a page</button>
+      <button id="grow" type="button">Grow</button>
+      <button id="close" type="button">Close</button>
+    </p>
+    <p id="log">Connecting…</p>
+    <script>
+      const byId = (id) => document.getElementById(id)
+      const pending = new Map()
+      let nextId = 1
+      const post = (message) => window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*")
+      const ask = (method, params) =>
+        new Promise((resolve, reject) => {
+          const id = nextId++
+          pending.set(id, { resolve, reject })
+          post({ id, method, params })
+        })
+      const log = (text) => { byId("log").textContent = text }
+      const show = (rows) => {
+        byId("rows").replaceChildren(
+          ...rows.map((text) => Object.assign(document.createElement("li"), { textContent: text }))
+        )
+      }
+      const rowsOf = (result) => result?.structuredContent?.rows ?? []
+      const tried = (name, asked) => asked.then(() => log(name), (error) => log(name + " refused: " + error.message))
+      window.addEventListener("message", ({ data }) => {
+        const waits = pending.get(data?.id)
+        if (!waits) return
+        pending.delete(data.id)
+        if (data.error) waits.reject(new Error(data.error.message))
+        else waits.resolve(data.result)
+      })
+      byId("form").addEventListener("submit", async (event) => {
+        event.preventDefault()
+        const text = byId("text").value.trim()
+        if (text === "") return
+        show(rowsOf(await ask("tools/call", { name: "add_row", arguments: { text } })))
+        byId("text").value = ""
+        byId("rows").scrollTop = byId("rows").scrollHeight
+        log("Added " + text)
+      })
+      byId("tell").addEventListener("click", () =>
+        tried("Told the agent", ask("ui/message", { role: "user", content: { type: "text", text: "The board has changed. Look at it again." } })))
+      byId("link").addEventListener("click", () => tried("Opened a page", ask("ui/open-link", { url: "https://example.org/" })))
+      byId("grow").addEventListener("click", () =>
+        setTimeout(() => byId("log").insertAdjacentHTML("beforebegin", "<p>One more line, a second later.</p>"), 1000))
+      byId("close").addEventListener("click", () => post({ method: "ui/notifications/request-teardown", params: {} }))
+      ask("ui/initialize", { appInfo: { name: "trial-board", version: "1" }, appCapabilities: {}, protocolVersion: "2026-01-26" })
+        .then(async () => {
+          post({ method: "ui/notifications/initialized", params: {} })
+          show(rowsOf(await ask("tools/call", { name: "list_rows", arguments: {} })))
+          log("Ready")
+        })
+        .catch((error) => log(error.message))
+    </script>
+  </body>
+</html>
