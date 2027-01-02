@@ -28,8 +28,9 @@ priv fn from_library(all: api.SkillsList) -> api.ComposerSkills {
 /// Why there is nothing to choose from a harness that a chat has.
 priv fn absence_of(harness: str, all: Vec<api.Harness>) -> str {
     let .Some(h) = all.find({ h => h.id == harness }) else { return "This machine doesn’t know the agent of this chat" }
-    if !h.enabled { return "${h.name} is turned off in Settings" }
+    // One that is missing counts as turned off too.
     if !(h.readiness.state is .Ready) { return "${h.name} isn’t installed on this machine" }
+    if !h.enabled { return "${h.name} is turned off in Settings" }
     if h.auth is .Some(auth) && auth.state is .Unauthenticated | .Expired { return "Sign in to ${h.name} in Settings" }
     "${h.name} doesn’t say which models it has"
 }
@@ -245,7 +246,7 @@ test "a harness that offers nothing says why" {
     let q = Question { action: .Absence("codex") }
     for (facts, expected) in [
         (r#""enabled":false,"readiness":{"state":"ready"}"#, "Codex is turned off in Settings")
-        (r#""enabled":true,"readiness":{"state":"unavailable"}"#, "Codex isn’t installed on this machine")
+        (r#""enabled":false,"readiness":{"state":"unavailable"}"#, "Codex isn’t installed on this machine")
         (
             r#""enabled":true,"readiness":{"state":"ready"},"auth":{"state":"expired","accounts":[],"loginMethods":[],"supportsMultipleAccounts":false}"#,
             "Sign in to Codex in Settings"

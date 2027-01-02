@@ -58,15 +58,15 @@ pub fn find(files: Vec<File>) -> Vec<Find> {
 
 /// What is wrong with the finds, when `known` are the ones that wait for their turn: each new one, and each line of
 /// the list that has nothing left to stand for. So the list only ever gets shorter. In the folders that are `clean`, a
-/// suspicion is wrong as well, and never waits. `open` are those inside of them that aren't yet.
-pub fn check(finds: Vec<Find>, known: str, list: str, clean: [str] = [], open: [str] = []) -> Vec<str> {
+/// suspicion is wrong as well, and never waits.
+pub fn check(finds: Vec<Find>, known: str, list: str, clean: [str] = []) -> Vec<str> {
     let waiting: Vec<str> = []
     for line in known.lines() { if !line.is_empty() && !line.starts_with("#") { waiting.push(line.clone()) } }
     let seen = Set.new<str>()
     let out: Vec<str> = []
     for f in finds {
         if f.sign.weight() == .Suspect {
-            if is_below(f.path, clean) && !is_below(f.path, open) { out.push(f.message()) }
+            if is_below(f.path, clean) { out.push(f.message()) }
             continue
         }
         let key = f.key()

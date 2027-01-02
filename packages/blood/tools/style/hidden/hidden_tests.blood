@@ -66,5 +66,4 @@ test "a suspicion is only wrong in a folder that is clean" {
     let finds = find([File { path: "apps/server-blood/link/link.blood", source: LINK.clone(), code: LINK.clone() }])
     assert check(finds, "", "known.txt", ["apps/client"]) == []
     assert check(finds, "", "known.txt", ["apps/server-blood"]).len() == 1
-    assert check(finds, "", "known.txt", ["apps/server-blood"], ["apps/server-blood/link"]) == []
 }

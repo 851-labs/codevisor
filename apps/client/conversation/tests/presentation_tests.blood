@@ -66,13 +66,14 @@ test "releasing an idle transcript keeps the draft for the next visit" {
 }
 
 test "an answered question stands under what the agent said before it, live and after reopening" {
-    let question = client.chats.Question { id: "q", title: "Which tone?", kind: .Text, options: [] }
+    let question = client.chats.Question { id: "q", title: "Which tone?", options: [] }
     let asked = client.chats.Part.Asked(client.chats.Interaction {
         request: client.chats.Questionnaire { id: "ask", questions: [question] }, outcome: .Answered([])
     })
     let said = client.chats.Part.Said(client.chats.Message { id: "m", text: "First I look." })
     // Live they come as it happened, and a server names the questions of a turn apart from its words.
-    for parts in [[said.clone(), asked.clone()], [asked.clone(), said.clone()]] {
+    let orders: Vec<Vec<client.chats.Part>> = [[said.clone(), asked.clone()], [asked.clone(), said.clone()]]
+    for parts in orders {
         for progress in [client.chats.Progress.Ended { seconds: 2 }, .Running(.Thinking)] {
             let chat = client.chats.Chat { items: [
                 .Turn(client.chats.Turn { id: "t", progress: progress.clone(), parts: parts.clone() })

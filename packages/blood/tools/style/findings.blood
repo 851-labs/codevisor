@@ -22,7 +22,7 @@ fn Repo.findings(r: Repo) -> Vec<(str, tools.common.Violation)> {
     // Of a struct with several bools in the client `states` says it already.
     let finds = tools.style.hidden.find(r.stateful)
     finds.retain { one => !(one.sign is .Flags && one.path.starts_with("$CLIENT/")) }
-    f.add("hidden", "", tools.style.hidden.check(finds, r.known_states, KNOWN_STATES, CLEAN, OPEN))
+    f.add("hidden", "", tools.style.hidden.check(finds, r.known_states, KNOWN_STATES, CLEAN))
     f.add_all("platform", check_platform_code(r.others))
     let all = [one.code.clone() for one in r.stateful]
     all.append_move(r.followed.values())
