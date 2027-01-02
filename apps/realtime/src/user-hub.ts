@@ -317,7 +317,7 @@ export class UserHub extends DurableObject<RealtimeBindings> {
     if (this.#revocations.refusesSocket(attachment)) return socket.close(CLOSE_REVOKED, "revoked")
     if (this.#rejectsProtocol(socket, frame.protocol, MACHINE_UPDATE_HINT)) return
     const deviceId = attachment.deviceId!
-    const { token, resumed } = await this.#adoptSession(attachment, "machine", frame)
+    const { token, resumed, hadGrace } = await this.#adoptSession(attachment, "machine", frame)
     if (this.#accountDeleted) return
 
     const scope = this.#registerMachineConnection(attachment, deviceId, frame)
@@ -340,6 +340,7 @@ export class UserHub extends DurableObject<RealtimeBindings> {
     hubTunnel.sendPeerDevices(this.ctx.storage.sql, this.#net, socket)
     if (resumed) this.#replayBuffers(socket, attachment.connectionId)
     else this.#announceFreshMachine(deviceId, attachment)
+    if (!resumed || !hadGrace) this.#announcePresent(deviceId)
     this.#inbox.flush(socket, deviceId)
   }
 
@@ -382,6 +383,9 @@ export class UserHub extends DurableObject<RealtimeBindings> {
       this.#net.broadcastToPeerMachines({ t: "peer-gone", peerId: connectionId })
     }
     this.#net.broadcastMachineNotice({ t: "machine-reset", machineId: deviceId })
+  }
+
+  #announcePresent(deviceId: string): void {
     const row = machineRow(this.ctx.storage.sql, deviceId)
     if (row !== undefined)
       this.#net.broadcastMachineNotice({ t: "presence", machine: machinePresence(row, true) })
@@ -391,7 +395,7 @@ export class UserHub extends DurableObject<RealtimeBindings> {
     attachment: SocketAttachment,
     kind: SocketAttachment["kind"],
     frame: { device: { deviceId: string; publicKey: string }; resume?: string | undefined }
-  ): Promise<{ token: string; resumed: boolean }> {
+  ): Promise<{ token: string; resumed: boolean; hadGrace?: boolean }> {
     const adopted = await this.#resume.adoptOrRegister(
       attachment.connectionId,
       kind,

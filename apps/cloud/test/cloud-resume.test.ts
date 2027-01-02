@@ -93,6 +93,30 @@ describe("session resume", () => {
     expect((await app.reader.next()).t).toBe("pong")
   })
 
+  it("a machine that comes back after the relay restarted is told to apps that came first", async () => {
+    const token = await devLogin()
+    const machine = await connectMachine(token, "restart-machine")
+    await disconnect(token, machine.socket, "relay deploy")
+    await runInDurableObject(await hubStub(token), (_hub, state) => {
+      state.storage.sql.exec("UPDATE sessions SET expires_at = NULL")
+    })
+    const app = await connectApp(token)
+    const told = app.welcome.machines.find(({ deviceId }) => deviceId === machine.deviceId)
+    expect(told?.online).toBe(false)
+
+    const revived = await connectMachine(token, "restart-machine", machine.deviceId, {
+      apiKey: machine.apiKey,
+      keys: machine.keys,
+      resume: machine.welcome.resume!
+    })
+
+    expect(revived.welcome.resumed).toBe(true)
+    expect(await app.reader.next()).toMatchObject({
+      t: "presence",
+      machine: { deviceId: machine.deviceId, online: true }
+    })
+  })
+
   it("a wrong token falls back to a fresh identity (machine-reset fires)", async () => {
     const token = await devLogin()
     const machine = await connectMachine(token, "fresh-vps")
