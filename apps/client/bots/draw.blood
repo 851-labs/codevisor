@@ -57,6 +57,20 @@ pub fn State.page(
     kit.empty_state(mut v, "bot", empty, p, .Some(.Editor(.Begin(.New))), .None)
 }
 
+/// For a window that shows nothing else.
+pub fn State.draw_transcript(s: State, key: str, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s.find(key) is .Some(_) && s.pages.current(key) is .Some(page) {
+        v.scope("topics", { (move m: client.bot_pages.Msg) -> Msg => .Talk(key.clone(), move m) }) { mut v =>
+            page.draw_transcript(size, p, mut v)
+        }
+        return
+    }
+    let gone = kit.EmptyState {
+        symbol: client.icons.Icon.Chat.symbol(), title: "Transcript Unavailable"
+        text: "This bot’s chat is no longer available."
+    }
+    kit.empty_state(mut v, "gone", gone, p, .None, .None)
+}
 priv fn State.portrait(s: State, id: str) -> Option<api.BotMascot> {
     for d in s.directories {
         for b in d.records { if b.id == id { return .Some(b.mascot.clone()) } }

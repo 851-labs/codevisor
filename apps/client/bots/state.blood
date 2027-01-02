@@ -9,6 +9,8 @@ struct Directory {
 pub enum Msg {
     Host(HostChange)
     Sheet(kit.DialogMsg), Call, More, Manage(str)
+    /// The window shows it in one of its own.
+    Transcript(str)
     Talk(str, client.bot_pages.Msg)
     Project(client.bot_projects.Msg)
     Ordered(core.RequestId)
@@ -58,17 +60,8 @@ pub fn State.new(development: Option<str> = .None) -> State {
     s
 }
 
-/// The row of the feed, or none. True when it is another one than before, which `show` has to draw.
-pub fn State.set_feed(mut s: State, new_posts: Option<u64>) -> bool {
-    std.mem.replace(mut s.new_posts, new_posts) != new_posts
-}
-/// Whether the page belongs to the feed. What somebody is doing to a bot comes first.
-pub fn State.shows_feed(s: State) -> bool {
-    s.selected == .Some(client.filing.FEED_ROW.clone()) && s.editor is .Closed && s.projects is .Closed
-}
-fn State.is_feed(s: State, id: str) -> bool { s.new_posts.is_some() && id == client.filing.FEED_ROW }
-
-pub fn State.ask(s: State, known: client.workspaces.Snapshot, shows: bool) -> Vec<Msg>
+/// `read` are the bots whose transcript is open, whichever is selected.
+pub fn State.ask(s: State, known: client.workspaces.Snapshot, shows: bool, read: [str] = []) -> Vec<Msg>
     needs { client.workspaces.Bots, client.chats.Chats, client.local_time.LocalTime } {
     let out: Vec<Msg> = []
     if s.editor is .Target {
@@ -79,6 +72,10 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, shows: bool) -> Ve
     s.ask_editor(known, mut out)
     s.ask_archiving(mut out)
     if shows && s.selected is .Some(key) {
+        for m in move s.pages.ask(key) { out.push(.Talk(key.clone(), move m)) }
+    }
+    for key in read {
+        if shows && s.selected == .Some(key.clone()) { continue }
         for m in move s.pages.ask(key) { out.push(.Talk(key.clone(), move m)) }
     }
     if s.placement.ask() is .Some(id) { out.push(.Ordered(id)) }
@@ -146,13 +143,12 @@ pub fn State.on(
             s.begin(.Edit)
             return false
         }
-        .Call | .Mark(_) => return false
+        .Call | .Mark(_) | .Transcript(_) => return false
         .More => { s.more_menu(mut cmds); return false }
         .Ordered(id) => { s.placement.sent(id); return false }
         .Archive(key, on) => { s.archive(key, on, known, cmds.now()); return false }
         .ArchiveSent(key, id) => { s.archive_sent(key, id); return false }
         .Talk(key, m) => {
-            if m is .Full && s.selected != .Some(key.clone()) { s.reopen(key, known, cmds.now()) }
             let published = m is .Published(_)
             cmds.scope({ (move sub: client.bot_pages.Msg) -> Msg => .Talk(key.clone(), move sub) }) { mut c =>
                 s.pages.on(key, move m, mut c)
@@ -376,19 +372,6 @@ pub fn State.ensure_directory(mut s: State, machine: client.workspaces.MachineId
 }
 pub fn State.loading_directory(s: State, machine: client.workspaces.MachineId) -> bool {
     s.directories.any { d => d.machine == machine && (d.load is .Needed | .Waiting(_)) }
-}
-
-pub fn State.open_feed(mut s: State, now: u64) {
-    if s.new_posts is .None { return }
-    s.projects = .Closed
-    s.groups.prompt = .Closed
-    match s.editor {
-        .Queued(_) | .Saving(_, _) | .Copying(_, _) => {}
-        .Closed | .Target | .Loading(_) | .Editing(_) | .Confirm(_) | .Failed(_, _) => s.editor = .Closed
-    }
-    s.selected = .Some(client.filing.FEED_ROW.clone())
-    s.list.select(client.filing.FEED_ROW, now)
-    s.changed()
 }
 
 /// Every bot of every machine.

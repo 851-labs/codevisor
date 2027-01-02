@@ -218,10 +218,14 @@ pub fn State.restore(mut s: State, move lists: client.workspaces.BotLists, known
 }
 
 fn State.open_page(mut s: State, now: u64) {
-    let key = s.selected.clone() ?? return
-    let (i, j) = s.index.lookup(key) ?? return
+    if s.selected is .Some(key) { let _ = s.prepare(key.clone(), now) }
+}
+/// Makes the page of a bot, and says whether there is such a bot.
+pub fn State.prepare(mut s: State, key: str, now: u64) -> bool {
+    let (i, j) = s.index.lookup(key) ?? return false
     s.pages.show(key, s.directories[i].machine, s.directories[i].records[j])
     if s.homes.lookup(key) is .Some(x) { s.pages.observe(key, x, now) }
+    true
 }
 /// A bot, as a search shows it.
 pub struct Found { pub key: str, pub name: str, pub face: api.BotMascot, pub machine: client.workspaces.MachineId }

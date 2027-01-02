@@ -44,7 +44,7 @@ priv fn Page.rows(page: Page, pending: Option<Task>, w: f32, p: kit.Palette, mut
     }
     kit.form_group(mut v, "card", "Projects", "", w, p) { mut v =>
         if rows.is_empty() {
-            let empty = if pending is .Some(.List) { "Checking repositories…" } else { "No projects attached" }
+            let empty = if pending is .Some(.List) { "Checking repositories…" } else { "No projects yet." }
             kit.form_value(mut v, "empty", kit.FormRow { title: empty, w, is_first: true }, "", p)
         }
         for i in 0..rows.len() {

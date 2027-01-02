@@ -1,7 +1,7 @@
 /// The window: what is known, what shows, and the parts around it.
 namespace client.window
 
-@derive(Copy, Eq) pub enum WindowId { Main, Settings, Call, Viewer(u64), Pane(ui.Id) }
+@derive(Copy, Eq) pub enum WindowId { Main, Settings, Call, Viewer(u64), Transcript(u64), Pane(ui.Id) }
 
 @derive(Copy, Eq) enum Side { Code, Bots }
 pub enum Desktop {
@@ -20,6 +20,7 @@ pub enum Desktop {
 struct Windows {
     main: MainWindow = .Front(0)
     viewers: Vec<ViewerWindow> = []
+    transcripts: Vec<TranscriptWindow> = []
     between: Between = Between {}
     reading: Reading = Reading {}
 }
@@ -45,7 +46,7 @@ pub enum Msg {
     ArrangeBot(client.control.Ticket, client.workspaces.WorkspaceId, client.pages.LayoutAction, bool)
     Destination(client.workspaces.WorkspaceId, api.ClientNavigationRequestDestination)
     Target(client.workspaces.MachineId, Option<str>)
-    Viewer(u64, ViewerAction)
+    Viewer(u64, ViewerAction), CloseTranscript(u64)
     Simulator(client.simulator.Msg)
     Setup(client.desktop_setup.pane.Msg), SetupChanged, PollSetup
     Computer(client.live_view.Msg)

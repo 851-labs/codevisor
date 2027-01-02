@@ -1,0 +1,67 @@
+/// All that a bot and its harness said, also what stays out of their conversation. It has a window of its own, so that
+/// somebody can read it beside that.
+namespace client.window
+
+/// Each bot has at most one.
+struct TranscriptWindow { id: u64, bot: str, raised: u64 = 0 }
+
+fn State.open_transcript(mut s: State, bot: str, now: u64) {
+    for w in mut s.windows.transcripts { if w.bot == bot { w.raised += 1; return } }
+    if !s.bots.prepare(bot, now) { return }
+    s.windows.transcripts.push(TranscriptWindow { id: std.sync.next_unique_id(), bot: bot.clone() })
+}
+fn State.close_transcript(mut s: State, id: u64) { s.windows.transcripts.retain { w => w.id != id } }
+/// The bots whose transcript somebody reads, wherever the main window is.
+fn State.read_transcripts(s: State) -> Vec<str> { [w.bot.clone() for w in s.windows.transcripts] }
+
+fn State.transcript_windows(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
+    for w in s.windows.transcripts {
+        let spec = dev_tools.window.spec("Transcript", ui.Size { w: 760.0, h: 820.0 }, s.appearance)
+        spec.least = ui.Size { w: 320.0, h: 332.0 }
+        spec.faces = kit.theme_fonts()
+        for chord in s.closing_keys() { spec.own_keys.push(chord.to_menu_keys()) }
+        sh.window(.Transcript(w.id), s.transcript_title(w), move spec, .CloseTranscript(w.id))
+        sh.on_key(.Keyed(.Transcript(w.id)))
+        sh.raised(w.raised)
+    }
+}
+priv fn State.transcript_title(s: State, w: TranscriptWindow) -> str {
+    let name = if s.bots.find(w.bot) is .Some(b) { b.name.clone() } else { "Bot" }
+    "$name – Full Transcript"
+}
+priv fn State.closing_keys(s: State) -> Vec<kit.Chord> {
+    let out: Vec<kit.Chord> = []
+    for command in [Command.Close, .CloseWindow] {
+        if s.commands.keymap.keys_in(command.id(), []) is .Some(keys) && keys.chords().len() == 1 {
+            out.push(keys.chords()[0])
+        }
+    }
+    out
+}
+fn State.draw_transcript_window(s: State, id: u64, mut v: ui.View<Msg>) {
+    let w = s.windows.transcripts.find({ w => w.id == id }) ?? return
+    let p = s.tools.palette(v.look())
+    let size = ui.Size { w: v.width(), h: std.num.max(1.0, v.height() - kit.TOOLBAR_HEIGHT) }
+    let style = v.style(ui.Style { bg: .Some(p.content_background) })
+    v.stack("window", ui.Box { w: .Fill, h: .Fill, style }) { mut v =>
+        for chord in s.closing_keys() { v.key_first(chord.key, chord.mods, .CloseTranscript(id)) }
+        v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.row("bar", ui.Box { w: .Fill, h: .Fixed(kit.TOOLBAR_HEIGHT), align: .Center }) { mut v =>
+                let (left, right) = v.look().caption_insets()
+                let start = std.num.max(kit.SPACE_L, left)
+                v.rect("controls", ui.Box { w: .Fixed(start) })
+                let font = p.font_with_face(.Title3, ui.FACE_SEMIBOLD)
+                let room = std.num.max(0.0, size.w - start - right - kit.SPACE_L)
+                let title = kit.truncate(mut v, s.transcript_title(w), font, room, .Tail)
+                let ink = if p.dark || !p.is_active || p.has_increased_contrast { p.label } else { p.ink(0.70) }
+                v.text("title", title, v.style(ui.Style { font, color: .Some(ink) }))
+                v.describe_heading(1)
+            }
+            v.scope("bots", { (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut v =>
+                s.bots.draw_transcript(w.bot, size, p, mut v)
+            }
+        }
+        s.bind_everywhere([.Quit, .Settings], mut v)
+        s.draw_natives(.Transcript(id), p, mut v)
+    }
+}

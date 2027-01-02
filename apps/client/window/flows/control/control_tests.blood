@@ -258,7 +258,7 @@ test "the socket edits only the mounted bot dock and rejects a stale resize acro
     edit.action = .Split(api.ClientLayoutActionSplit { leaf_id: second, edge: .Bottom })
     let queued = asked("laptop", .Layout(edit.clone()))
     let .Ok(changes) = move (try d.page.state.direct(queued)) else { return assert false }
-    d.send_msg(.Bots(.Talk("bot:laptop:Pixel", .Full)))
+    d.send_msg(.Bots(.Talk("bot:laptop:Pixel", .Open("layout"))))
     for change in move changes { d.send_msg(change) }
     assert d.page.state.reached(queued, true) is .Err(_)
     assert !d.page.state.context(m, true).workspaces.any({ one => one.id == w.id })

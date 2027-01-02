@@ -149,8 +149,18 @@ fn State.draw_chat(
                     }
                     else { kit.avatar(mut v, "author", kit.Person { name: author.name.clone() }, kit.Avatar { side }, p) }
                 }
-            } else if pane.page is .Full { pane.chat.read_only(size, p, mut v) }
-            else { pane.chat.draw(size, p, mut v, header, live) }
+            } else { pane.chat.draw(size, p, mut v, header, live) }
+            pane.chat.draw_tips(p, mut v)
+        }
+        return
+    }
+}
+
+pub fn State.draw_transcript(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    for pane in s.panes {
+        if !(pane.page is .Full) { continue }
+        v.scope("transcript", { (move m: client.conversation.Msg) -> Msg => .Chat(.Full, move m) }) { mut v =>
+            pane.chat.read_only(size, p, mut v)
             pane.chat.draw_tips(p, mut v)
         }
         return

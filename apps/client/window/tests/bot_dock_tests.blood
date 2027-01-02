@@ -1,6 +1,6 @@
 namespace client.window
 
-test "bot control edits the visible dock and Full covers it without replacing the draft or focus" {
+test "bot control edits the visible dock and another bot in between leaves the draft and the focus" {
     provide { client.samples.Everything } {
         let d = open_window(1540.0, client.samples.snapshot())
         press(mut d, .Bots)
@@ -28,13 +28,6 @@ test "bot control edits the visible dock and Full covers it without replacing th
         let size = client.pages.LayoutAction.Resize(moved.tab_id.clone(), [], [0.55, 0.45], branch.children.clone())
         assert d.page.state.bots.apply_layout(m, w, move size, false, mut c) is .Ok(_)
         assert d.page.state.bots.apply_layout(m, w, .Detach(second.clone()), true, mut c) is .Err(_)
-        d.send_msg(.Bots(.Talk("bot:laptop:Scout", .Full)))
-        settle_bot_dock(mut d)
-        assert !d.shows("Terminal") && !d.shows("Message")
-        assert d.page.state.bots.layout_snapshot(m, w) is .None
-        d.click("Back to Conversation")
-        settle_bot_dock(mut d)
-        assert d.shows("Send") && d.shows("Terminal")
         press(mut d, .PreviousTab)
         assert d.page.state.bots.layout_snapshot(m, w) is .None
         press(mut d, .NextTab)

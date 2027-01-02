@@ -16,7 +16,7 @@ pub fn State.jump(s: State) -> Option<(str, Msg)> {
 pub fn State.controls(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     if !s.home() { v.key(.Escape, ui.Mods {}, .Conversation) }
     match s.page {
-        .Full => note(mut v, "full", "Full Transcript", p)
+        .Full => {}
         .Agent(id) => for a in s.agents {
             if a.session != id { continue }
             note(mut v, "agent", a.title, p)

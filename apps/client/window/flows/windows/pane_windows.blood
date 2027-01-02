@@ -29,6 +29,7 @@ pub fn State.listens(s: State, id: WindowId) -> bool {
     if s.is_open() { return false }
     if !s.windows.viewers.is_empty() { return id == .Viewer(s.windows.viewers[0].id) }
     for page in s.pages { for pane in page.windows() { return id == .Pane(pane.key) } }
+    if !s.windows.transcripts.is_empty() { return id == .Transcript(s.windows.transcripts[0].id) }
     if s.settings is .Some(_) { return id is .Settings }
     id is .Call
 }
