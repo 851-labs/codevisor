@@ -8,6 +8,8 @@ const built = (path) => import(new URL(path, repo).href)
 const ofServer = (name) => built(`apps/server/dist/${name}.js`)
 const ofPackage = (name, file = "index") => built(`packages/${name}/dist/${file}.js`)
 
+const { parseLinuxMounts, systemDiskHost } = await ofPackage("worktrees")
+
 const settings = JSON.parse(
   readFileSync(process.argv[process.argv.indexOf("--config") + 1], "utf8")
 )
@@ -15,6 +17,11 @@ const { dataDirectory: data, homeDirectory: home } = settings
 if (settings.updater?.appHosted) {
   process.env.CODEVISOR_APP_HOSTED = "1"
   process.env.CODEVISOR_APP_UPDATE_REQUEST_PATH = settings.updater.requestPath
+}
+
+if (settings.mountTable !== undefined) {
+  systemDiskHost.platform = "linux"
+  systemDiskHost.mounts = async () => parseLinuxMounts(readFileSync(settings.mountTable, "utf8"))
 }
 
 const { connectRunner } = await ofPackage("runner")

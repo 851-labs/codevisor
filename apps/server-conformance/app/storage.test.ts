@@ -3,6 +3,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   renameSync,
@@ -17,6 +18,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import { shaped } from "./reading.js"
 import { setForTest, temporaryHome } from "./stand-in-server.js"
+import { canMountTinyDisk, mountTinyDisk } from "./tiny-disk.js"
 
 const SOON = { timeout: 15_000, interval: 50 }
 const LONG_ENOUGH_TO_TIDY_MS = 2_000
@@ -42,7 +44,7 @@ const newMachine = () => {
   writeFileSync(mountTable, `/dev/disk9 ${usb} ext4 rw,relatime 0 0\n`)
   setForTest("CODEVISOR_WORKTREES_ROOT", root)
   setForTest("BLOOD_SERVER_MOUNT_TABLE", mountTable)
-  return { home, root, usb, files: join(usb, "codevisor") }
+  return { home, root, usb, mountTable, files: join(usb, "codevisor") }
 }
 
 type Machine = ReturnType<typeof newMachine>
@@ -66,6 +68,15 @@ const startOn = async ({ home }: Machine, prepare?: (services: Services) => Prom
     return storage()
   }
   return { send, storage, settled, services, storageMovePath }
+}
+
+const TINY = "tiny"
+const TINY_FILES = 3_000
+
+const addTinyFiles = ({ root }: Machine) => {
+  mkdirSync(join(root, TINY))
+  for (let index = 0; index < TINY_FILES; index += 1)
+    writeFileSync(join(root, TINY, String(index)), "x")
 }
 
 const unplug = (machine: Machine) => {
@@ -165,6 +176,46 @@ describe("where a machine keeps its files", () => {
     await sleep(LONG_ENOUGH_TO_TIDY_MS)
 
     expect(await workspaces()).toEqual(["waffles"])
+  })
+
+  it.skipIf(!canMountTinyDisk())(
+    "says in plain words that the disk filled up while copying",
+    async () => {
+      const machine = newMachine()
+      addTinyFiles(machine)
+      mountTinyDisk(machine.usb)
+      const { send, storage } = await startOn(machine)
+
+      await send("PUT", "/v1/storage", { diskId: machine.usb })
+
+      await vi.waitFor(
+        async () => expect((await storage()).failure).toBe("“USB” ran out of space."),
+        SOON
+      )
+      expect(await storage()).toMatchObject({ diskId: "home", connected: true })
+      expect(existsSync(`${machine.files}.moving`)).toBe(false)
+    }
+  )
+
+  it("says that the disk was pulled while copying", async () => {
+    const machine = newMachine()
+    addTinyFiles(machine)
+    const { send, storage } = await startOn(machine)
+
+    await send("PUT", "/v1/storage", { diskId: machine.usb })
+    while (!existsSync(join(`${machine.files}.moving`, TINY))) await sleep(1)
+    writeFileSync(machine.mountTable, "")
+    renameSync(machine.usb, `${machine.usb}-away`)
+    mkdirSync(machine.usb)
+
+    await vi.waitFor(
+      async () => expect((await storage()).failure).toBe("“USB” was disconnected."),
+      SOON
+    )
+    expect(await storage()).toMatchObject({ diskId: "home", connected: true })
+    expect(lstatSync(machine.root).isDirectory()).toBe(true)
+    expect(readdirSync(machine.usb)).toEqual([])
+    expect(readFileSync(join(machine.root, "repos/readme"), "utf8")).toBe("first")
   })
 
   it("finishes a move the last run started", async () => {

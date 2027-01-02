@@ -264,6 +264,27 @@ describe("moving storage", () => {
     expect((await unplugged.mover.state()).failure).toBe("“USB” was disconnected.")
   })
 
+  it("never switches to the folder a pulled disk leaves behind", async () => {
+    let isPlugged = true
+    const { disks } = makeMachine()
+    const machine = makeMachine({
+      disks: () => Promise.resolve(disks.filter(({ id }) => isPlugged || id === "home")),
+      untilQuiet: () => {
+        isPlugged = false
+        return Promise.resolve()
+      }
+    })
+
+    await machine.mover.move("usb")
+    await machine.failed
+    await machine.mover.close()
+
+    expect((await machine.mover.state()).failure).toBe("“USB” was disconnected.")
+    expect(storagePlace(machine.root)).toMatchObject({ linked: false })
+    expect(contents(join(machine.root, "repos/readme"))).toBe("first")
+    expect(existsSync(incomingFolder(machine.usb))).toBe(false)
+  })
+
   it("won't take over a folder it didn't make", async () => {
     const machine = makeMachine()
     mkdirSync(machine.usb)

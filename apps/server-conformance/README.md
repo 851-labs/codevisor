@@ -38,6 +38,9 @@ On Windows, the `database` kit uses a worker to drain the Blood desk's standard 
 API is synchronous, so the worker keeps reading while the caller waits, including during migration
 progress callbacks.
 
+`app/storage` runs on both servers, with `--on-node` for the Node one. Its test of a full disk mounts a
+disk of 4 MB, on Linux with `sudo`, and is skipped where that asks for a password.
+
 The `server` kit leaves out `plugins/accounts/plugin-account-routes`, which would reach real sign-in
 services, and `routes/harness-updates`, which would run real installers. The other tests get a shell
 that refuses installers.

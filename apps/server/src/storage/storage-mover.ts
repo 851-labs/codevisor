@@ -115,9 +115,15 @@ export const makeStorageMover = (deps: StorageMoverDeps): StorageMover => {
 
   const reasonFor = async (record: StorageMoveRecord, cause: unknown): Promise<string> => {
     log(`Moving files to ${record.destination} failed: ${failureMessage(cause)}`)
-    const disks = await deps.disks()
-    if (!disks.some((disk) => disk.id === record.diskId)) return disconnected(record)
+    if (!(await isPlugged(record))) return disconnected(record)
     return outOfSpace(cause, record.diskName) ?? failureMessage(cause)
+  }
+
+  const isPlugged = async (record: StorageMoveRecord): Promise<boolean> =>
+    (await deps.disks()).some((disk) => disk.id === record.diskId)
+
+  const assertPlugged = async (record: StorageMoveRecord): Promise<void> => {
+    if (!(await isPlugged(record))) throw new Error(disconnected(record))
   }
 
   const copyAhead = async (record: StorageMoveRecord, signal: AbortSignal): Promise<number> => {
@@ -132,10 +138,12 @@ export const makeStorageMover = (deps: StorageMoverDeps): StorageMover => {
       signal,
       onBytes: progressed
     })
+    await assertPlugged(record)
 
     const secondMark = await files.mark()
     journal.write({ ...record, trustBefore: firstMark })
     await files.copy({ destination: record.destination, trustBefore: firstMark, signal })
+    await assertPlugged(record)
     return secondMark
   }
 
@@ -179,7 +187,9 @@ export const makeStorageMover = (deps: StorageMoverDeps): StorageMover => {
     try {
       const paused = await restart.begin()
       if (paused.state !== "drained") throw new Error("Your chats couldn’t be paused. Try again.")
-      await deps.whileRunnerStopped(() => files.switchTo(record.destination, trustBefore))
+      await deps.whileRunnerStopped(() =>
+        files.switchTo(record.destination, trustBefore, () => assertPlugged(record))
+      )
     } finally {
       clearInterval(grace)
       const to = record.destination
