@@ -49,7 +49,7 @@ priv fn standing_of(account: Option<server.values.Value>, outcome: Result<server
     }
 }
 
-fn complaint_of(refusal: server.vault.Refusal) -> str { if refusal.is_outage { UNREACHABLE.clone() } else { refusal.message.clone() } }
+fn complaint_of(refusal: server.vault.Refusal) -> str { if refusal is .Outage { .. } { UNREACHABLE.clone() } else { refusal.message() } }
 
 priv fn Standing.view(standing: Standing, move row: server.values.Value) -> server.values.Value {
     let base = row.with_flag("canLogin", true).with_flag("canLogout", standing is .Authenticated { .. })

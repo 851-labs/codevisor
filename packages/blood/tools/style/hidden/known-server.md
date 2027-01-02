@@ -10,7 +10,6 @@ Paths are relative to `apps/server-blood`.
 |---|---|---|
 | updates/checking.blood | Remembered | Publish failure and release the update slot together so a retry cannot inherit an old error. |
 | upstream/site.blood | Hearing | Keep redirect bodies out of the next JSON reply. Distinguish notifications from a request with ID zero. |
-| vault/credentials.blood | Refusal | Separate provider rejection, unavailable service, outage and local refusal. Preserve existing retry decisions and diagnostics. |
 | vnc/entries.blood | rank_of | Preserve unknown display entries ahead of desktop and screen. |
 | vnc/seats.blood | Seat | Keep legacy input, viewer and controller distinct. Test transfer of control and release of held input. |
 | webp/prefix_codes.blood | LEAF | Distinguish leaves from branches. Preserve one-bit codes for a lone symbol and tie ordering. |

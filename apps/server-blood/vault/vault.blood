@@ -61,7 +61,7 @@ pub fn token_for(app: server.app.App, pointer: server.values.Value, rejected: Op
 pub fn renew_for_errand(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
     let .Some(reference) = reference_in(about) else { return }
     let outcome = try app.in_lane("credential:${reference.id}", { => read(app, reference, .None)? })
-    if outcome is .Err(refusal) { if refusal.reason == .SignInAgain || refusal.reason == .Revoked { app.vault.forget(reference.id) } }
+    if outcome is .Err(refusal) { if refusal.is_signed_out() { app.vault.forget(reference.id) } }
 }
 
 pub fn revoke(app: server.app.App, pointer: server.values.Value) needs { server.app.AppHost } fails { Refusal } {
@@ -110,7 +110,7 @@ priv fn read(app: server.app.App, reference: Reference, rejected: Option<str>) -
     let state = match found {
         .Ok(known) => known.clone(),
         .Err(refusal) => {
-            if !refusal.is_outage { fail refusal.clone() }
+            if !(refusal is .Outage { .. }) { fail refusal.clone() }
             return offline_copy(app, reference, rejected)?
         },
     }
@@ -167,7 +167,7 @@ priv fn exchanged(app: server.app.App, reference: Reference, operation: str, bun
     match outcome {
         .Ok(renewed) => renewed.clone(),
         .Err(refusal) => {
-            if refusal.reason == .Offline { let _: Option<server.values.Value> = try publish(app, reference, operation, bundle) }
+            if refusal.reason() == .Offline { let _: Option<server.values.Value> = try publish(app, reference, operation, bundle) }
             fail refusal.clone()
         },
     }

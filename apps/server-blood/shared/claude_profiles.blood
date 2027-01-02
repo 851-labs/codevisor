@@ -7,7 +7,7 @@ fn clear_profile(app: server.app.App, folder: str) needs { server.app.AppHost } 
     match try forget_profile_sign_in(app, folder) {
         .Ok(true) => std.sys.Stdio.eprintln("Removed a duplicate Claude sign-in from $folder"),
         .Ok(false) => {},
-        .Err(refusal) => std.sys.Stdio.eprintln("Could not remove the Claude sign-in in $folder: ${refusal.message}"),
+        .Err(refusal) => std.sys.Stdio.eprintln("Could not remove the Claude sign-in in $folder: ${refusal.message()}"),
     }
 }
 

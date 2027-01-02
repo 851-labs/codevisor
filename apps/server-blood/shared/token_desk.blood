@@ -27,7 +27,7 @@ priv fn token_reply(app: server.app.App, request: server.http.Request, mut conne
     match try grant.fresh_token(app, asked) {
         .Ok(bundle) => server.http.ok(token_shown(bundle, grant.capability)).with_header("Cache-Control", "no-store"),
         .Err(refusal) => {
-            let status: u16 = if !refusal.is_outage && refusal.reason == .Revoked { 401 } else { 503 }
+            let status: u16 = if refusal.reason() == .Revoked { 401 } else { 503 }
             server.http.json(status, server.values.object().with_text("error", RECONNECT_FIRST)).with_header("Cache-Control", "no-store")
         },
     }

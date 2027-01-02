@@ -77,7 +77,7 @@ priv fn answer_problem(app: server.app.App, flow: server.values.Value, code: str
         discard(app, flow.said("placeholder"), flow.said("profileAccount"))
         return refused
     }
-    if (try link_signed_in_claude(app, flow)) is .Err(refusal) { .Some(refusal.message.clone()) } else { .None }
+    if (try link_signed_in_claude(app, flow)) is .Err(refusal) { .Some(refusal.message()) } else { .None }
 }
 
 priv fn link_signed_in_claude(app: server.app.App, flow: server.values.Value) needs { server.app.AppHost } fails { server.vault.Refusal } {

@@ -79,7 +79,7 @@ priv fn replaces_dead_grant(app: server.app.App, bundle: server.values.Value, ac
     let credential = account.record("credential")
     if server.vault.is_from_cloud(credential) { return false }
     let .Err(refusal) = try server.vault.token_for(app, credential, .None) else { return false }
-    !refusal.is_outage && refusal.reason == .SignInAgain
+    refusal.reason() == .SignInAgain
 }
 
 priv fn is_storable(bundle: server.values.Value) -> bool { bundle.has("refreshToken") || bundle.is_text("harnessId", "muse-code") || bundle.is_text("harnessId", "antigravity") }
