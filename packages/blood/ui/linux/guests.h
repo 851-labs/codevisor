@@ -53,6 +53,15 @@ typedef struct {
 // What was copied, in each form that there is.
 typedef struct { const uint8_t *text, *html, *png; size_t text_size, html_size, png_size; } GuestCopy;
 
+// A sheet in millimeters, as it is when it stands upright, and then whether the page lies across it.
+typedef struct { float width, height, top, right, bottom, left; uint32_t is_across; } GuestPaper;
+// What of it goes to paper: everything, what somebody selected in it, a few of the pages, or nothing after all.
+typedef enum { GUEST_PRINTS_ALL, GUEST_PRINTS_SELECTED, GUEST_PRINTS_PAGES, GUEST_PRINTS_NOTHING } GuestPrinting;
+// From the first to the last of them, both counted from 0.
+typedef struct { uint32_t first, last; } GuestPages;
+enum { MOST_GUEST_PAGES = 64 };
+typedef struct { uint32_t what; GuestPaper paper; uint32_t page_count; GuestPages pages[MOST_GUEST_PAGES]; } GuestPrint;
+
 typedef struct {
     // Its place has this size in pixels now, with so many pixels to a point, on a screen that shows something new so often
     // in a second.
@@ -77,6 +86,8 @@ typedef struct {
     void (*drags)(void *guest, const GuestDrag *over, const GuestLoad *load);
     // What it lent landed somewhere in one of these ways, or nowhere with 0.
     void (*lent)(void *guest, uint32_t way, float x, float y);
+    // How the person wants what guest_prints() asked for.
+    void (*prints)(void *guest, uint32_t number, const GuestPrint *how);
 } GuestCalls;
 
 // It is in the place of surface `slot` of the window from now on, also when it was in another one. Each slot is its own,
@@ -105,6 +116,13 @@ void guest_selects(uint32_t slot, const char *text, size_t size);
 void guest_takes(uint32_t slot, uint32_t way);
 // Somebody drags this out of it with the press that it has. False if that is over already, and then `lent` doesn't come.
 bool guest_lends(uint32_t slot, const GuestLoan *loan);
+// It wants to print something called `title`. The desktop asks the person how, beginning with `usual`, and `prints` comes
+// once. Then the guest lays it out and gives it as a PDF with guest_printed(). `number` is its own for it.
+void guest_prints(uint32_t slot, uint32_t number, const char *title, const GuestPaper *usual, bool has_selected);
+// Takes the file. The guest may be gone by then.
+void guest_printed(uint32_t number, const char *title, int file);
+// It can't print any more what the person is still being asked about.
+void guest_stops_printing(uint32_t slot);
 // Calls `ready` whenever there is something to read from `file`. -1 for none.
 void guests_listen(int file, void (*ready)(void));
 // The app looks for news, as after an event.

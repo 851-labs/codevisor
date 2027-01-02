@@ -13,6 +13,8 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -27,8 +29,9 @@ static struct {
     pthread_cond_t ready;
     DBusConnection *bus;
     bool up;
-    enum { CHOOSES_TWO, CHOOSES_NOTHING, REFUSES } person;
+    enum { CHOOSES_TWO, CHOOSES_NOTHING, REFUSES, FAILS_LATER } person;
     char heard[4096]; // The last call, as text.
+    char paper[64]; // What it got to print.
     uint32_t items; // How often the tray heard of one.
 } desk = { .mu = PTHREAD_MUTEX_INITIALIZER, .ready = PTHREAD_COND_INITIALIZER };
 
@@ -90,7 +93,55 @@ static void send_change(void) {
     (void)dbus_connection_send(desk.bus, signal, NULL);
     dbus_message_unref(signal);
 }
-static void send_choice(DBusMessage *call, dbus_uint32_t how) {
+static void put_uris(DBusMessageIter *all) {
+    const char *key = "uris", *uris[] = { "file:///tmp/a%20b/%C3%BC.png", "https://example.com/no", "file://here/c%25" };
+    DBusMessageIter pair, box, list;
+    (void)dbus_message_iter_open_container(all, DBUS_TYPE_DICT_ENTRY, NULL, &pair);
+    (void)dbus_message_iter_append_basic(&pair, DBUS_TYPE_STRING, &key);
+    (void)dbus_message_iter_open_container(&pair, DBUS_TYPE_VARIANT, "as", &box);
+    (void)dbus_message_iter_open_container(&box, DBUS_TYPE_ARRAY, "s", &list);
+    for (uint32_t i = 0; i < 3u; i++) (void)dbus_message_iter_append_basic(&list, DBUS_TYPE_STRING, &uris[i]);
+    (void)dbus_message_iter_close_container(&box, &list);
+    (void)dbus_message_iter_close_container(&pair, &box);
+    (void)dbus_message_iter_close_container(all, &pair);
+}
+static void put_group(DBusMessageIter *all, const char *name, void (*put)(DBusMessageIter *group)) {
+    DBusMessageIter pair, box, group;
+    (void)dbus_message_iter_open_container(all, DBUS_TYPE_DICT_ENTRY, NULL, &pair);
+    (void)dbus_message_iter_append_basic(&pair, DBUS_TYPE_STRING, &name);
+    (void)dbus_message_iter_open_container(&pair, DBUS_TYPE_VARIANT, "a{sv}", &box);
+    (void)dbus_message_iter_open_container(&box, DBUS_TYPE_ARRAY, "{sv}", &group);
+    put(&group);
+    (void)dbus_message_iter_close_container(&box, &group);
+    (void)dbus_message_iter_close_container(&pair, &box);
+    (void)dbus_message_iter_close_container(all, &pair);
+}
+static void put_print_settings(DBusMessageIter *group) {
+    static const char *const all[][2] = { { "printer", "Kitchen" }, { "print-pages", "ranges" }, { "page-ranges", "0-2,4,6-5" }, { "duplex", "vertical" } };
+    for (uint32_t i = 0; i < 4u; i++) bus_option(group, all[i][0], DBUS_TYPE_STRING, &all[i][1]);
+}
+static void put_sheet(DBusMessageIter *group) {
+    static const struct { const char *name; double is; } all[] = { { "Width", 148.0 }, { "Height", 210.0 }, { "MarginTop", 20.0 }, { "MarginLeft", 15.0 } };
+    for (uint32_t i = 0; i < 4u; i++) bus_option(group, all[i].name, DBUS_TYPE_DOUBLE, &all[i].is);
+    bus_option(group, "Orientation", DBUS_TYPE_STRING, &(const char *){ "reverse_landscape" });
+}
+static void put_paper(DBusMessageIter *all) {
+    put_group(all, "settings", put_print_settings);
+    put_group(all, "page-setup", put_sheet);
+    bus_option(all, "token", DBUS_TYPE_UINT32, &(dbus_uint32_t){ 77 });
+}
+static void put_nothing(DBusMessageIter *all) { (void)all; }
+static void take_paper(DBusMessage *call) {
+    DBusMessageIter at;
+    int file = -1;
+    (void)dbus_message_iter_init(call, &at);
+    while (dbus_message_iter_get_arg_type(&at) != DBUS_TYPE_UNIX_FD) assert(dbus_message_iter_next(&at));
+    dbus_message_iter_get_basic(&at, &file);
+    const ssize_t size = read(file, desk.paper, sizeof desk.paper - 1u);
+    desk.paper[size > 0 ? size : 0] = 0;
+    close(file);
+}
+static void send_choice(DBusMessage *call, dbus_uint32_t how, void (*put)(DBusMessageIter *all)) {
     // As the portal names it: from the caller and its token.
     const char *token = strstr(desk.heard, "handle_token|");
     char name[64] = "", sender[64], path[256];
@@ -98,20 +149,13 @@ static void send_choice(DBusMessage *call, dbus_uint32_t how) {
     (void)snprintf(sender, sizeof sender, "%s", dbus_message_get_sender(call) + 1);
     for (char *c = sender; *c; c++) if (*c == '.') *c = '_';
     (void)snprintf(path, sizeof path, PORTAL_PATH "/request/%s/%s", sender, name);
-    const char *handle = path, *key = "uris", *uris[] = { "file:///tmp/a%20b/%C3%BC.png", "https://example.com/no", "file://here/c%25" };
+    const char *handle = path;
     DBusMessage *signal = dbus_message_new_signal(path, "org.freedesktop.portal.Request", "Response"), *answer = dbus_message_new_method_return(call);
-    DBusMessageIter at, all, pair, box, list;
+    DBusMessageIter at, all;
     dbus_message_iter_init_append(signal, &at);
     (void)dbus_message_iter_append_basic(&at, DBUS_TYPE_UINT32, &how);
     (void)dbus_message_iter_open_container(&at, DBUS_TYPE_ARRAY, "{sv}", &all);
-    (void)dbus_message_iter_open_container(&all, DBUS_TYPE_DICT_ENTRY, NULL, &pair);
-    (void)dbus_message_iter_append_basic(&pair, DBUS_TYPE_STRING, &key);
-    (void)dbus_message_iter_open_container(&pair, DBUS_TYPE_VARIANT, "as", &box);
-    (void)dbus_message_iter_open_container(&box, DBUS_TYPE_ARRAY, "s", &list);
-    for (uint32_t i = 0; i < 3u; i++) (void)dbus_message_iter_append_basic(&list, DBUS_TYPE_STRING, &uris[i]);
-    (void)dbus_message_iter_close_container(&box, &list);
-    (void)dbus_message_iter_close_container(&pair, &box);
-    (void)dbus_message_iter_close_container(&all, &pair);
+    put(&all);
     (void)dbus_message_iter_close_container(&at, &all);
     (void)dbus_message_append_args(answer, DBUS_TYPE_OBJECT_PATH, &handle, DBUS_TYPE_INVALID);
     // Before the answer, which the portal doesn't promise not to do.
@@ -158,7 +202,10 @@ static DBusHandlerResult serve(DBusConnection *bus, DBusMessage *call, void *con
         DBusMessage *no = dbus_message_new_error(call, DBUS_ERROR_UNKNOWN_INTERFACE, "No such interface");
         (void)dbus_connection_send(bus, no, NULL);
         dbus_message_unref(no);
-    } else send_choice(call, desk.person == CHOOSES_NOTHING);
+    } else if (!strcmp(member, "Print")) {
+        take_paper(call);
+        send_choice(call, desk.person == FAILS_LATER ? 2u : 0u, put_nothing);
+    } else send_choice(call, desk.person == CHOOSES_NOTHING, strcmp(member, "PreparePrint") ? put_uris : put_paper);
     pthread_mutex_unlock(&desk.mu);
     return DBUS_HANDLER_RESULT_HANDLED;
 }
@@ -229,6 +276,12 @@ static void put(uint8_t *out, size_t *at, const char *text) {
     memcpy(out + *at, text, n);
     *at += n;
 }
+static void be(typeof(desk.person) person) {
+    pthread_mutex_lock(&desk.mu);
+    desk.person = person;
+    desk.paper[0] = 0;
+    pthread_mutex_unlock(&desk.mu);
+}
 // Asks for files and gives what the app hears.
 static HostEvent ask(uint64_t host, uint8_t how, uint32_t token, typeof(desk.person) person) {
     uint8_t wire[256] = { how };
@@ -238,9 +291,7 @@ static HostEvent ask(uint64_t host, uint8_t how, uint32_t token, typeof(desk.per
     put(wire, &n, "/tmp/a b");
     put(wire, &n, "new.png");
     put(wire, &n, "png");
-    pthread_mutex_lock(&desk.mu);
-    desk.person = person;
-    pthread_mutex_unlock(&desk.mu);
+    be(person);
     assert(blood_ui_ask(host, 3u, token, wire, n));
     waiting_host = host;
     bus_wait(bus_session(), dialog_answered, blood_ui_probe_clock() + WAIT_NS);
@@ -581,9 +632,81 @@ static void test_fingers_in_page(uint64_t host, uint32_t slot) {
     assert(page.touches == 9u && felt_click(host, UI_BUTTON_LEFT));
     w->focus = WINDOW_BLURRED;
 }
-static void test_page(uint64_t host) {
+// ---- Paper
+
+static struct { uint32_t number, times; GuestPrint how; } print;
+static void page_prints(void *guest, uint32_t number, const GuestPrint *how) { (void)guest; print = (typeof(print)){ number, print.times + 1u, *how }; }
+static bool print_answered(void) { return print.times != 0u; }
+static bool got_paper(void) {
+    pthread_mutex_lock(&desk.mu);
+    const bool got = desk.paper[0];
+    pthread_mutex_unlock(&desk.mu);
+    return got;
+}
+static void ask_print(uint32_t slot, uint32_t number, const char *title, typeof(desk.person) person) {
+    be(person);
+    print.times = 0u;
+    guest_prints(slot, number, title, &(GuestPaper){ .width = 210.0f, .height = 297.0f, .top = 10.0f, .right = 10.0f, .bottom = 10.0f, .left = 10.0f }, true);
+    bus_wait(bus_session(), print_answered, blood_ui_probe_clock() + WAIT_NS);
+    assert(print.times == 1u && print.number == number);
+}
+static int pages(const char *text) {
+    const int file = memfd_create("pages", MFD_CLOEXEC);
+    assert(file >= 0 && write(file, text, strlen(text)) == (ssize_t)strlen(text) && lseek(file, 0, SEEK_SET) == 0);
+    return file;
+}
+// A program in place of the one that opens files, which writes down what it got.
+static char shown[256];
+static bool is_shown(void) {
+    FILE *f = fopen(shown, "re");
+    if (!f) return false;
+    const bool has = fgetc(f) != EOF;
+    fclose(f);
+    return has;
+}
+static void test_print(uint32_t slot, const char *folder) {
+    ask_print(slot, 1u, "A page", CHOOSES_TWO);
+    assert(heard("PreparePrint|x11:2a|A page|orientation|portrait|PPDName|A4|") && heard("supported_output_file_formats|pdf|has_selected_pages|1|"));
+    const GuestPrint *how = &print.how;
+    assert(how->what == GUEST_PRINTS_PAGES && how->page_count == 2u && how->pages[0].first == 0u && how->pages[0].last == 2u && how->pages[1].first == 4u && how->pages[1].last == 4u);
+    assert(how->paper.width == 148.0f && how->paper.height == 210.0f && how->paper.top == 20.0f && how->paper.left == 15.0f && how->paper.right == 10.0f && how->paper.is_across);
+    guest_printed(1u, "A page", pages("the pages"));
+    bus_wait(bus_session(), got_paper, blood_ui_probe_clock() + WAIT_NS);
+    assert(heard("Print||A page|") && heard("token|77|") && !strcmp(desk.paper, "the pages"));
+    // Nobody has to choose the same printer and paper again, but all pages are asked for anew.
+    ask_print(slot, 2u, "\xff", CHOOSES_NOTHING);
+    assert(heard("PreparePrint|x11:2a|Web Page|orientation|landscape|printer|Kitchen|duplex|vertical|PPDName|A5|") && print.how.what == GUEST_PRINTS_NOTHING);
+    be(CHOOSES_TWO);
+    guest_printed(2u, "Nobody wants it", pages("no"));
+    guest_stops_printing(slot);
+    bus_wait(bus_session(), got_paper, blood_ui_probe_clock() + 50000000uLL);
+    assert(!got_paper());
+
+    // Where no portal prints, or it fails, an app for PDF files gets the pages.
+    char opener[256], line[512], path[4096];
+    (void)snprintf(shown, sizeof shown, "%s/shown", folder);
+    (void)snprintf(opener, sizeof opener, "%s/xdg-open", folder);
+    FILE *f = fopen(opener, "we");
+    assert(f && fprintf(f, "#!/bin/sh\ncat \"$1\" > '%s.new'; echo \" $1\" >> '%s.new'; mv '%s.new' '%s'\n", shown, shown, shown, shown) > 0 && !fclose(f) && !chmod(opener, 0700));
+    const char *before = getenv("PATH");
+    (void)snprintf(path, sizeof path, "%s:%s", folder, before);
+    char *const old = strdup(before);
+    assert(old && !setenv("PATH", path, 1));
+    for (uint32_t i = 0; i < 2u; i++) {
+        ask_print(slot, 3u + i, "To/day", i ? FAILS_LATER : REFUSES);
+        assert(print.how.what == (i ? GUEST_PRINTS_PAGES : GUEST_PRINTS_ALL) && (i || print.how.paper.width == 210.0f));
+        guest_printed(3u + i, "To/day", pages("%PDF"));
+        bus_wait(bus_session(), is_shown, blood_ui_probe_clock() + WAIT_NS);
+        for (uint32_t ms = 0; !is_shown() && ms < 5000u; ms += 10u) usleep(10000);
+        assert((f = fopen(shown, "re")) && fgets(line, sizeof line, f) && !fclose(f));
+        assert(!strncmp(line, "%PDF /", 6u) && strstr(line, "/To-day.pdf\n") && !remove(shown));
+    }
+    assert(!setenv("PATH", old, 1) && !remove(opener));
+    free(old);
+}
+static void test_page(uint64_t host, const char *folder) {
     enum { PAGE = 5 };
-    static const GuestCalls calls = { .lies = page_lies, .shows = page_has, .has_keyboard = page_keyed, .points = page_points, .touches = page_touched, .finds = page_finds, .pastes = page_pastes, .drags = page_hears, .lent = page_lent };
+    static const GuestCalls calls = { .lies = page_lies, .shows = page_has, .has_keyboard = page_keyed, .points = page_points, .touches = page_touched, .finds = page_finds, .pastes = page_pastes, .drags = page_hears, .lent = page_lent, .prints = page_prints };
     const float at[37] = { 150.0f, 0.0f, 150.0f, 200.0f, 150.0f, 0.0f, 150.0f, 200.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f };
     BORROW(w, host);
     assert(blood_ui_place_surfaces(host, &(uint32_t){ PAGE }, 1u, at, 37u) && guest_arrives(host, PAGE, &calls, &page));
@@ -620,6 +743,7 @@ static void test_page(uint64_t host) {
     assert(page.lent_as == WAY_COPY && !board_cargo(BOARD_DRAG));
     test_selected_in_page(host, PAGE);
     test_fingers_in_page(host, PAGE);
+    test_print(PAGE, folder);
     guest_leaves(PAGE);
     assert(!drag_over(w, 160.0f, 20.0f, WAY_COPY, ASKS_NOTHING) && (drop_seen(host) & 7u) == UI_DROP_OVER);
     drag_leaves(w);
@@ -893,7 +1017,7 @@ int main(int count, char **words) {
     test_fingers(host);
     test_drops(host);
     test_lending(host);
-    test_page(host);
+    test_page(host, getenv("HOME"));
     test_tray(host);
     test_copies(host);
     {

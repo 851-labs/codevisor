@@ -25,6 +25,7 @@ fn Command.mac_keys(c: Command) -> (str, str) {
         .MuteCall => "shift+cmd+m", .Files => "shift+cmd+f", .Switch => "shift+cmd+u"
         .Previous => "ctrl+up", .Next => "ctrl+down", .Viewed => "shift+cmd+v", .Comment => "shift+cmd+l"
         .OpenLocation => "cmd+l", .DevTools => "opt+cmd+i", .Reload => "cmd+r", .LoadAnew => "shift+cmd+r"
+        .Print => "cmd+p"
         .ZoomIn => "cmd+=", .ZoomOut => "cmd+-", .ResetZoom => "cmd+0"
         // Nobody should end a call by accident.
         .EndCall | .Scope | .SplitLeft | .SplitUp | .ShowWindow | .Updates | .Shortcuts => ""
@@ -70,6 +71,7 @@ fn Command.pc_keys(c: Command) -> (str, str) {
         .Comment => ("shift+cmd+l", "")
         .OpenLocation => ("cmd+l", ""), .DevTools => ("shift+cmd+i or f12", "")
         .Reload => ("cmd+r or f5", ""), .LoadAnew => ("cmd+f5 or shift+f5", "")
+        .Print => ("cmd+p", "")
         .ZoomIn => ("cmd+=", ""), .ZoomOut => ("cmd+-", ""), .ResetZoom => ("cmd+0", "")
         .EndCall | .Scope | .SplitLeft | .SplitUp | .ShowWindow | .Updates | .Shortcuts => ("", "")
         .Settings => ("cmd+,", "cmd+,"), .Quit => ("cmd+q", "shift+cmd+q")
@@ -81,7 +83,7 @@ fn Command.place(c: Command) -> str {
         .AddToChat | .FindChat | .FindNext | .FindPrevious => "chat", .SearchSettings => "settings"
         .Save | .ShowFind | .Jump | .Undo | .Redo => "editor"
         .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => "review"
-        .OpenLocation | .DevTools | .Reload | .LoadAnew | .ZoomIn | .ZoomOut | .ResetZoom => "browser"
+        .OpenLocation | .DevTools | .Reload | .LoadAnew | .Print | .ZoomIn | .ZoomOut | .ResetZoom => "browser"
         .Tab1 | .Tab2 | .Tab3 | .Tab4 | .Tab5 | .Tab6 | .Tab7 | .Tab8 | .Tab9 => "workspace"
         .Back | .Forward => "navigation"
         .ArchiveBot => "bots", .ArchiveWorkspace | .PinWorkspace | .RenameWorkspace => "workspace"

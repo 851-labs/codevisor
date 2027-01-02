@@ -69,7 +69,7 @@ pub struct State {
     priv tools_room: ToolsRoom = ToolsRoom {}
 }
 pub enum Msg {
-    TakeOver, Devices, Size(SizeMsg), DevTools, Downloads, File(u64, webview.FileAction)
+    TakeOver, Devices, Size(SizeMsg), DevTools, Print, Downloads, File(u64, webview.FileAction)
     Answer(u64, str), Reply(u64, kit.DialogMsg)
     PageAt(ui.Id), Keyboard(bool), PutAsks, Chose(webview.Choice), Gave(u64), Tip(kit.TooltipMsg), Tools(ToolsMsg)
     FindAt(ui.Id), ShowFind, Find(kit.FindMsg), Zoom(webview.Zoom)
@@ -243,6 +243,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<web
         }
         .Size(size) => if move s.device.change(size, mut cmds) is .Some(command) { s.commands.push(move command) }
         .DevTools => s.commands.push(.DevTools)
+        .Print => s.commands.push(.Print)
         .Tools(m) => s.tools_on(m, mut cmds)
         .Downloads => s.download_menu(mut cmds)
         .File(id, action) => s.file(id, action)

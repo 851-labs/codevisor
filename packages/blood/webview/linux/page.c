@@ -49,6 +49,9 @@ typedef struct Slot {
     // The session of its proxy, to open it again.
     uint8_t *session;
     size_t session_size;
+    // Of a popup that prints before the client has taken it: what SAY_PRINTS had.
+    uint8_t *print;
+    size_t print_size;
 } Slot;
 static Slot *slots;
 static struct {
@@ -182,9 +185,13 @@ static void now_lent(void *guest, uint32_t way, float x, float y) {
     const LentEnd end = {way, x, y};
     tell(((Slot *)guest)->slot, ASK_LENT, &end, sizeof end, NULL, 0);
 }
+static void now_prints(void *guest, uint32_t number, const GuestPrint *how) {
+    const PrintAnswer answer = {number, *how};
+    tell(((Slot *)guest)->slot, ASK_PRINT, &answer, sizeof answer, NULL, 0);
+}
 static const GuestCalls calls = {
     .lies = now_lies, .shows = now_shows, .draws = now_draws, .points = now_points, .touches = now_touches, .presses = now_presses, .types = now_types, .marks = now_marks,
-    .has_keyboard = now_has_keyboard, .finds = now_finds, .pastes = now_pastes, .drags = now_drags, .lent = now_lent,
+    .has_keyboard = now_has_keyboard, .finds = now_finds, .pastes = now_pastes, .drags = now_drags, .lent = now_lent, .prints = now_prints,
 };
 
 // ---- What the browser says
@@ -200,6 +207,7 @@ static void drop_gone(void) {
         free(s->update);
         forget_said(&s->heard);
         free(s->session);
+        free(s->print);
         free(s);
     }
 }
@@ -253,21 +261,51 @@ static void open_outside(const uint8_t *path, size_t size, bool shows) {
     if (pthread_create(&thread, NULL, go_outside, o) == 0) pthread_detach(thread);
     else free(o);
 }
+// The caller frees it.
+static char *title_in(const uint8_t *bytes, size_t size) {
+    char *title = malloc(size + 1);
+    if (!title) return NULL;
+    memcpy(title, bytes, size);
+    title[size] = 0;
+    return title;
+}
+static void prints(const Slot *s, const uint8_t *bytes, size_t size) {
+    PrintQuestion q;
+    if (size < sizeof q) return;
+    memcpy(&q, bytes, sizeof q);
+    char *title = title_in(bytes + sizeof q, size - sizeof q);
+    if (title) guest_prints(s->slot, q.number, title, &q.usual, q.has_selected);
+    free(title);
+}
+static void keep_print(Slot *s, const uint8_t *bytes, size_t size) {
+    free(s->print);
+    s->print = malloc(size ? size : 1);
+    s->print_size = s->print ? size : 0;
+    if (s->print) memcpy(s->print, bytes, size);
+}
+static void printed(const uint8_t *bytes, size_t size, int file) {
+    uint32_t number;
+    char *title = size >= sizeof number ? title_in(bytes + sizeof number, size - sizeof number) : NULL;
+    if (title) guest_printed(*(uint32_t *)memcpy(&number, bytes, sizeof number), title, file);
+    else close(file);
+    free(title);
+}
 static void take_message(Head about, const uint8_t *bytes) {
-    if (about.kind == SAY_CLIPBOARD) { copied(bytes, about.size); return; }
-    if (about.kind == SAY_OPEN_FILE || about.kind == SAY_SHOW_FILE) { open_outside(bytes, about.size, about.kind == SAY_SHOW_FILE); return; }
-    Slot *s = about.kind == SAY_GONE ? find(about.slot) : find_or_add(about.slot);
     int file = -1;
-    if (about.kind == SAY_SHEET && browser.file_count) {
+    if ((about.kind == SAY_SHEET || about.kind == SAY_PRINTED) && browser.file_count) {
         file = browser.files[0];
         memmove(browser.files, browser.files + 1, --browser.file_count * sizeof *browser.files);
     }
+    if (about.kind == SAY_PRINTED) { if (file >= 0) printed(bytes, about.size, file); return; }
+    if (about.kind == SAY_CLIPBOARD) { copied(bytes, about.size); return; }
+    if (about.kind == SAY_OPEN_FILE || about.kind == SAY_SHOW_FILE) { open_outside(bytes, about.size, about.kind == SAY_SHOW_FILE); return; }
+    Slot *s = about.kind == SAY_GONE ? find(about.slot) : find_or_add(about.slot);
     GuestKey key;
     GuestCaret caret;
     int32_t cursor;
     uint32_t way;
     Sheet sheet;
-    if (!s) return;
+    if (!s) { if (file >= 0) close(file); return; }
     switch (about.kind) {
     case SAY_UPDATE: keep_update(s, bytes, about.size); break;
     case SAY_GONE: s->life = GONE; break;
@@ -278,6 +316,7 @@ static void take_message(Head about, const uint8_t *bytes) {
     case SAY_CURSOR: if (about.size == sizeof cursor) guest_points_as(s->slot, (GuestCursor)*(int32_t *)memcpy(&cursor, bytes, sizeof cursor)); break;
     case SAY_TAKES: if (about.size == sizeof way) guest_takes(s->slot, *(uint32_t *)memcpy(&way, bytes, sizeof way)); break;
     case SAY_LENDS: lends(s, bytes, about.size); break;
+    case SAY_PRINTS: if (s->is_taken) prints(s, bytes, about.size); else keep_print(s, bytes, about.size); break;
     case SAY_SELECTED: guest_selects(s->slot, (const char *)bytes, about.size); break;
     case SAY_CARET: if (about.size == sizeof caret) guest_writes_at(s->slot, memcpy(&caret, bytes, sizeof caret)); break;
     default: break;
@@ -288,6 +327,7 @@ static void lose(Slot *s) {
     char told[64];
     const int size = snprintf(told, sizeof told, "{\"error\":%d,\"back\":0,\"forward\":0}", browser.end == EXIT_NO_SANDBOX ? NO_SANDBOX_ERROR : CRASHED_ERROR);
     keep_update(s, (const uint8_t *)told, (uint32_t)size);
+    guest_stops_printing(s->slot);
     s->life = LOST;
 }
 static int wait_for(pid_t process) {
@@ -410,8 +450,9 @@ static bool launch(int theirs) {
     if (is_dark != guests_have_dark_desktop()) words[count++] = is_dark ? "--force-dark-mode" : "--force-light-mode";
     // Many pages look for this before they listen to fingers.
     if (guests_feel_fingers()) words[count++] = "--touch-events=enabled";
-    // A finger that rests on a link or a picture opens its menu. As a drag it could go nowhere, and then no menu came.
-    words[count++] = "--disable-features=TouchDragAndDrop";
+    // A finger that rests on a link or a picture opens its menu. As a drag it could go nowhere, and then no menu came. And
+    // a print service of its own never gives us the pages.
+    words[count++] = "--disable-features=TouchDragAndDrop,EnableOopPrintDrivers";
     if (*kept) words[count++] = kept;
     if (*kept_cache) words[count++] = kept_cache;
     posix_spawn_file_actions_t files;
@@ -495,7 +536,13 @@ int32_t web_attach(uint64_t host, uint32_t slot, uint64_t view) {
         if (s) s->is_taken = false;
         return 0;
     }
-    return s && guest_arrives(host, slot, &calls, s);
+    if (!s || !guest_arrives(host, slot, &calls, s)) return 0;
+    if (s->print) {
+        prints(s, s->print, s->print_size);
+        free(s->print);
+        s->print = NULL;
+    }
+    return 1;
 }
 int32_t web_transfer(uint32_t slot, uint64_t from, uint64_t to) {
     (void)from;

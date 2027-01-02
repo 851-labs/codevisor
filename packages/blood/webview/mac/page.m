@@ -1721,11 +1721,12 @@ void web_action(uint32_t slot, int32_t action, const uint8_t *url, size_t length
         case 4: b->reload_ignore_cache(b); break;
         case 5: b->stop_load(b); break;
         case 8: capture(b, @(slot)); break;
-        case 6: case 7: case 9: case 28: {
+        case 6: case 7: case 9: case 28: case 38: {
             cef_browser_host_t *host = b->get_host(b);
             if (action == 7) [discarding addObject:@(slot)];
             if (action == 6) host->set_focus(host, 1);
             else if (action == 7 || action == 28) host->close_browser(host, action == 7);
+            else if (action == 38) host->print(host);
             else {
                 NSView *child = (__bridge NSView *)host->get_window_handle(host);
                 child.superview.alphaValue = 1;

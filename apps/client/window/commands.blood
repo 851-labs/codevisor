@@ -26,7 +26,7 @@ fn Commands.new() -> Commands {
     FindChat, FindNext, FindPrevious, AddToChat
     NextRegion, PreviousRegion, FocusLeft, FocusRight, FocusUp, FocusDown
     Save, ShowFind, Jump, Undo, Redo, Scope, Files, Switch, Previous, Next, Viewed, Comment
-    OpenLocation, DevTools, Reload, LoadAnew, ZoomIn, ZoomOut, ResetZoom
+    OpenLocation, DevTools, Reload, LoadAnew, Print, ZoomIn, ZoomOut, ResetZoom
     MuteCall, EndCall
     ShowWindow, Settings, SearchSettings, Updates, Shortcuts, Quit
 }
@@ -75,6 +75,7 @@ fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command 
         .Comment => ("review.comment", "Line Comment")
         .OpenLocation => ("browser.location", "Open Location"), .DevTools => ("browser.tools", "Developer Tools")
         .Reload => ("browser.reload", "Reload Page"), .LoadAnew => ("browser.load-anew", "Reload Page Ignoring Cache")
+        .Print => ("browser.print", "Print…")
         .ZoomIn => ("browser.zoom-in", "Zoom In"), .ZoomOut => ("browser.zoom-out", "Zoom Out")
         .ResetZoom => ("browser.reset-zoom", "Reset Zoom")
         .ShowWindow => ("window.show", "Open Codevisor"), .Shortcuts => ("shortcuts", "Keyboard Shortcuts")
@@ -108,7 +109,7 @@ priv fn Command.page_action(c: Command) -> Option<client.pages.Action> {
         .Viewed => .Some(.Viewed)
         .Comment => .Some(.Comment)
         .OpenLocation => .Some(.Web(.OpenLocation)), .DevTools => .Some(.Web(.DevTools))
-        .Reload => .Some(.Web(.Reload)), .LoadAnew => .Some(.Web(.LoadAnew))
+        .Reload => .Some(.Web(.Reload)), .LoadAnew => .Some(.Web(.LoadAnew)), .Print => .Some(.Web(.Print))
         .ZoomIn => .Some(.Web(.ZoomIn)), .ZoomOut => .Some(.Web(.ZoomOut)), .ResetZoom => .Some(.Web(.ResetZoom))
         .Tab1 | .Tab2 | .Tab3 | .Tab4 | .Tab5 | .Tab6 | .Tab7 | .Tab8 | .Tab9 => .None
         .CloseTab => .Some(.CloseTab), .Reopen => .Some(.Reopen)
@@ -360,7 +361,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         .Shortcuts => s.open_settings(.Some(client.settings.places.Link.to(.Shortcuts, "")), now)
         .AddToChat | .FindChat | .FindNext | .FindPrevious | .Save | .ShowFind | .Jump | .Undo | .Redo
         | .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => {}
-        .OpenLocation | .DevTools | .Reload | .LoadAnew | .ZoomIn | .ZoomOut | .ResetZoom => {}
+        .OpenLocation | .DevTools | .Reload | .LoadAnew | .Print | .ZoomIn | .ZoomOut | .ResetZoom => {}
         .NewTab | .SplitLeft | .SplitRight | .SplitUp | .SplitDown | .NextPane | .PreviousPane => {}
         .Tab1 | .Tab2 | .Tab3 | .Tab4 | .Tab5 | .Tab6 | .Tab7 | .Tab8 | .Tab9
         | .CloseTab | .Reopen => {}

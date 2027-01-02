@@ -3,6 +3,7 @@
 // (input.c), and the clipboard (clipboard.c), and what Chromium would open a window for goes to the client (asks.c).
 #pragma once
 #include "../../browser/system.h"
+#include "include/capi/cef_print_handler_capi.h"
 
 // Where the package of the client puts the helper of Chromium's sandbox.
 #define PACKAGE_HELPER "/usr/lib/codevisor/browser/chrome-sandbox"
@@ -84,7 +85,7 @@ void choose_in_tools(const Page *own, int number);
 // The page is going, or the tools are.
 void drop_tools(const Page *page);
 
-// ---- asks.c
+// ---- asks/
 
 extern cef_context_menu_handler_t menus;
 extern cef_dialog_handler_t choosers;
@@ -97,3 +98,7 @@ void drop_asks(const Page *page);
 void drop_menus(const Page *page);
 // Whether it is a menu of the page that has the keyboard from now on, and not the page.
 bool menu_takes_keyboard(const Page *page);
+extern cef_print_handler_t printing;
+// Whether the person is being asked how to print the page.
+bool asks_print(const Page *page);
+void print_as(const Page *page, const void *bytes, size_t size);

@@ -17,7 +17,7 @@ const viewer = join(root, "packages/model-viewer/src")
 export async function buildBrowser({ system, archive, tools, prepare = () => {}, isPart, compile, finish = () => {} }) {
   const chromium = await fetchChromium(archive, tools, prepare)
   const folders = [join(webview, "browser"), join(webview, system, "browser")]
-  const sources = folders.flatMap((folder) => readdirSync(folder).map((name) => join(folder, name)))
+  const sources = folders.flatMap(filesIn)
   const script = join(import.meta.dirname, `${system}.mjs`)
   const models = ["viewer.ts", "load.ts", "model.ts", "scene.ts"].map((name) => join(viewer, name))
   const key = keyOf([import.meta.filename, script, join(webview, "protocol.h"), join(webview, "heard.h"), ...sources, ...models], chromium)
@@ -34,6 +34,11 @@ export async function buildBrowser({ system, archive, tools, prepare = () => {},
   layModelViewer(output)
   finish({ chromium, output })
   writeFileSync(stamp, key)
+}
+
+function filesIn(folder) {
+  const all = readdirSync(folder, { recursive: true, withFileTypes: true })
+  return all.filter((one) => one.isFile()).map((one) => join(one.parentPath, one.name)).toSorted()
 }
 
 async function fetchChromium({ platform, sha1 }, { curl, tar }, prepare) {

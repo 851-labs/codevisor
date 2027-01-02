@@ -16,7 +16,7 @@ enum {
     ACTION_ZOOM_OUT, ACTION_ZOOM_RESET, ACTION_ANSWER, ACTION_CANCEL_FILE, ACTION_OPEN_FILE, ACTION_REVEAL_FILE,
     ACTION_CLEAR_FILE, ACTION_TOOLS, ACTION_CHECK, ACTION_FREEZE, ACTION_THAW, ACTION_DEVICE, ACTION_FETCH,
     ACTION_ASK_CLOSE, ACTION_OFFER, ACTION_SPEAK, ACTION_POINT, ACTION_CHOOSE = 33, ACTION_GIVE_FILES,
-    ACTION_LEAVE, ACTION_RUN, ACTION_EVALUATE,
+    ACTION_LEAVE, ACTION_RUN, ACTION_EVALUATE, ACTION_PRINT,
     // `Opening`, then the address, then the session of a proxy as JSON.
     ASK_OPEN = 100,
     // `Place`: the client has taken the page that a popup already has.
@@ -52,6 +52,8 @@ enum {
     ASK_LENT,
     // The same as ASK_CLIPBOARD, but of what somebody selected last in any program. The middle button goes down next.
     ASK_PASTE,
+    // `PrintAnswer`: how the person wants what SAY_PRINTS asked for.
+    ASK_PRINT,
 };
 // From the browser.
 enum {
@@ -85,6 +87,11 @@ enum {
     SAY_LENDS,
     // Text that somebody selected in the page.
     SAY_SELECTED,
+    // `PrintQuestion`, then the title. ASK_PRINT answers it.
+    SAY_PRINTS,
+    // For all pages, in slot 0, since that one can be gone: a uint32_t, the number of the question, then the title, and with
+    // it a file that has the pages as a PDF.
+    SAY_PRINTED,
 };
 // `window` only on Windows. Pixels for each point, and how often in a second the screen shows something new, only on Linux.
 typedef struct { uint64_t window; int32_t width, height; float scale, each_second; } Place;
@@ -140,4 +147,6 @@ typedef struct { GuestDrag drag; Load load; } Dragged;
 typedef struct { uint32_t way; float x, y; } LentEnd;
 // After the load the name of a file, its bytes, and the picture, BGRA. Its corner lies so many pixels from the pointer.
 typedef struct { uint32_t ways; Load load; uint32_t name, bytes, width, height; int32_t x, y; } Lending;
+typedef struct { uint32_t number, has_selected; GuestPaper usual; } PrintQuestion;
+typedef struct { uint32_t number; GuestPrint how; } PrintAnswer;
 #endif

@@ -103,6 +103,8 @@ fn State.menu_bar(s: State) -> ui.Menu<Msg> {
             s.add_items(mut b, [Command.OpenLocation, .DevTools, .Reload, .LoadAnew])
             b.line()
             s.add_items(mut b, [Command.ZoomIn, .ZoomOut, .ResetZoom])
+            b.line()
+            s.add_items(mut b, [Command.Print])
         }
     }
     if s.can_run(.EndCall) { m.menu("Call") { mut c => s.add_items(mut c, [Command.MuteCall, .EndCall]) } }
