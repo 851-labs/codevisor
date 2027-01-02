@@ -27,7 +27,7 @@ pub fn State.draw_goal(who: State, w: f32, a: Availability, p: kit.Palette, mut 
     v.glass_box("goal", p.glass(p.clamped_radius(25.0)), ui.Box { w: .Fixed(w), h: .Fixed(56.0) }) { mut v =>
         v.stack("inside", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             kit.place(mut v, "target", ui.Rect.new(8.0, 12.0, 14.0, 18.0)) { mut v =>
-                kit.draw_symbol(mut v, "mark", client.icons.Icon.Goal.symbol(), 14.0, 11.0, 0, p.secondary)
+                kit.draw_symbol(mut v, "mark", client.icons.Icon.Goal.symbol(), 14.0, 10.0, 0, p.secondary)
             }
             kit.place(mut v, "title", ui.Rect.new(34.0, 10.0, words, 18.0)) { mut v =>
                 let font = p.font_with_face(.Body, ui.FACE_MEDIUM)

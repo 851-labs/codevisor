@@ -87,7 +87,10 @@ priv fn button(
     label: str, icon: kit.Symbol, enabled: bool, move action: QueueAction, p: kit.Palette, mut v: ui.View<Msg>
 ) {
     let b = kit.IconButton {
-        role: .Ghost, side: 26.0, symbol_size: 12.0, state: kit.ControlState { is_enabled: enabled }
+        role: .Ghost, side: 26.0, symbol_size: 12.0, symbol_weight: ui.SYMBOL_SEMIBOLD
+        state: kit.ControlState { is_enabled: enabled }
     }
-    kit.icon_button(mut v, label, label, icon, b, p, .Queue(move action))
+    // Quiet until the pointer comes, so that the message stays what is read.
+    let ink = kit.Palette { secondary: p.tertiary, ..p }
+    kit.icon_button(mut v, label, label, icon, b, ink, .Queue(move action))
 }

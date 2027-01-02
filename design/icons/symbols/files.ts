@@ -221,12 +221,21 @@ const pencil = rotated(
 )
 const collar = rotated([at(6.4, 3.1), at(9.6, 3.1)], 45)
 
+const SLIM = 0.85
+const shaft = [
+  at(8 - SLIM, 0.9, 0.45),
+  at(8 + SLIM, 0.9, 0.45),
+  at(8 + SLIM, 10.9, 0.15),
+  at(8 - SLIM, 10.9, 0.15)
+]
+const lead = [at(8 - SLIM, 12, 0.15), at(8 + SLIM, 12, 0.15), at(8, 15.2, 0.25)]
+
 const edit: Icon = {
   name: "edit",
   title: "Edit",
   outlined: (pen) => [
-    primary("pencil", pen.ring(pencil)),
-    secondary("collar", pen.line(collar, { width: DETAIL }))
+    primary("shaft", pen.mass(rotated(shaft, 45))),
+    secondary("lead", pen.mass(rotated(lead, 45)))
   ],
   filled: (pen) => [primary("pencil", pen.solid(pencil), cut(pen.line(collar, { width: DETAIL })))]
 }

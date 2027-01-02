@@ -24,17 +24,18 @@ pub enum Icon {
     Repository, Attach, Copy, Paste, Cut, Edit, Image, Images
     ImageAlert, Video, VideoOff, Camera, Screenshot, RecordScreen, Model3d, Preview
     PreviewOff, Book, Skills, TextLarger, TextSmaller, Paint, Color, Rectangle
-    Ellipse, Move3d, SelectText, Replace, Branch, PullRequest, Changes, Unified
-    Code, Function, Add, Close, Remove, Done, More, Options
-    Send, Delete, Archive, Unarchive, Pin, PinOff, Notifications, NotificationsUnread
-    NotificationsOff, Microphone, MicrophoneOff, Terminal, Laptop, Cloud, Server, Plugin
-    Desktop, DesktopAlert, DesktopOff, MiniComputer, AllInOne, StudioComputer, Workstation, Tower
-    Phone, PhoneOff, Tablet, Watch, Tv, Headset, Devices, Processor
-    Memory, Disk, DiskExternal, DiskNetwork, Keyboard, KeyboardHide, Power, RotateLeft
-    RotateRight, Lab, Sandbox, Play, Pause, Stop, PlayPause, FramePrevious
-    FrameNext, Call, HangUp, Voice, VolumeLow, VolumeHigh, VolumeOff, KeyCommand
-    KeyControl, KeyOption, KeyShift, KeyEscape, KeyTab, Pointer, PointerOff, Click
-    ComputerUse, Tap, TwoFingerTap, TouchAndHold, Drag, TwoFingerScroll, Bot, Reasoning
+    Ellipse, Move3d, SelectText, Replace, Branch, PullRequest, PullRequestDraft, PullRequestRunning
+    PullRequestPassed, PullRequestFailed, PullRequestMerged, PullRequestClosed, Changes, Unified, Code, Function
+    Add, Close, Remove, Done, More, Options, Send, Delete
+    Archive, Unarchive, Pin, PinOff, Notifications, NotificationsUnread, NotificationsOff, Microphone
+    MicrophoneOff, Terminal, Laptop, Cloud, Server, Plugin, Desktop, DesktopAlert
+    DesktopOff, MiniComputer, AllInOne, StudioComputer, Workstation, Tower, Phone, PhoneOff
+    Tablet, Watch, Tv, Headset, Devices, Processor, Memory, Disk
+    DiskExternal, DiskNetwork, Keyboard, KeyboardHide, Power, RotateLeft, RotateRight, Lab
+    Sandbox, Play, PlaySound, Pause, Stop, PlayPause, FramePrevious, FrameNext
+    Call, HangUp, Voice, VolumeLow, VolumeHigh, VolumeOff, KeyCommand, KeyControl
+    KeyOption, KeyShift, KeyEscape, KeyTab, Pointer, PointerOff, Click, ComputerUse
+    Tap, TwoFingerTap, TouchAndHold, Drag, TwoFingerScroll, Bot, BotNew, Reasoning
     Subagents, Ai, Wand, Tools, Build, Bug, Ant, Chart
     Flame, Leaf, PaperPlane, Goal, Workflow, Harness, Headwear, Eyewear
     Schedule, Location, Light, Dark, Appearance, Step1, Step2, Update
@@ -217,6 +218,12 @@ pub fn Icon.symbol_name(i: Icon) -> str {
         .Replace => "codevisor.replace"
         .Branch => "codevisor.branch"
         .PullRequest => "codevisor.pull-request"
+        .PullRequestDraft => "codevisor.pull-request-draft"
+        .PullRequestRunning => "codevisor.pull-request-running"
+        .PullRequestPassed => "codevisor.pull-request-passed"
+        .PullRequestFailed => "codevisor.pull-request-failed"
+        .PullRequestMerged => "codevisor.pull-request-merged"
+        .PullRequestClosed => "codevisor.pull-request-closed"
         .Changes => "codevisor.changes"
         .Unified => "codevisor.unified"
         .Code => "codevisor.code"
@@ -271,6 +278,7 @@ pub fn Icon.symbol_name(i: Icon) -> str {
         .Lab => "codevisor.lab"
         .Sandbox => "codevisor.sandbox"
         .Play => "codevisor.play"
+        .PlaySound => "codevisor.play-sound"
         .Pause => "codevisor.pause"
         .Stop => "codevisor.stop"
         .PlayPause => "codevisor.play-pause"
@@ -298,6 +306,7 @@ pub fn Icon.symbol_name(i: Icon) -> str {
         .Drag => "codevisor.drag"
         .TwoFingerScroll => "codevisor.two-finger-scroll"
         .Bot => "codevisor.bot"
+        .BotNew => "codevisor.bot-new"
         .Reasoning => "codevisor.reasoning"
         .Subagents => "codevisor.subagents"
         .Ai => "codevisor.ai"

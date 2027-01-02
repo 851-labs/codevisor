@@ -23,7 +23,15 @@ const frontPicture = body({ left: 1.4, top: 5.1, right: 11.6, bottom: 13.8 }, 1.
 const pictureBehind = [at(5.2, 2.1), at(14.6, 2.1, 2.15, EASE), at(14.6, 10.4)]
 const smallScene = (pen: Pen): Shape[] => [
   ...pen.bead(8.7, 8.1, 1.15),
-  ...pen.line([at(1.5, 11.6), at(4.7, 9, 0.5), at(9.7, 13.7)])
+  ...pen.mass([
+    at(1.5, 11.5, 0.2),
+    at(4.5, 8.9, 0.6),
+    at(7.1, 11.3, 0.3),
+    at(8.3, 10.5, 0.5),
+    at(11.5, 12.6, 0.2),
+    at(11.5, 13.7, 1.3),
+    at(1.5, 13.7, 1.3)
+  ])
 ]
 const images: Icon = {
   name: "images",

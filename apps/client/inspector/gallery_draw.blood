@@ -174,6 +174,23 @@ priv fn Gallery.tile(
         }
     }
 }
+/// As in the Swift app, an open one shows how its checks are.
+priv fn pull_icon(pr: api.GitPullRequest) -> client.icons.Icon {
+    if pr.state is .Merged { return .MergedPullRequest }
+    if pr.state is .Closed { return .ClosedPullRequest }
+    if pr.is_draft { return .DraftPullRequest }
+    if pr.checks is .Failing { .ChecksFailed } else if pr.checks is .Passing { .ChecksPassed }
+        else if pr.checks is .Pending { .ChecksRunning } else { .PullRequest }
+}
+/// Those that people know from GitHub, as in the Swift app.
+priv fn pull_color(icon: client.icons.Icon, p: kit.Palette) -> ui.Color {
+    let (light, dark): (u32, u32) = match icon {
+        .MergedPullRequest => (0x82_50DF, 0xA3_71F7), .DraftPullRequest => (0x59_636E, 0x8B_949E)
+        .ClosedPullRequest | .ChecksFailed => (0xCF_222E, 0xF8_5149), .ChecksRunning => (0x9A_6700, 0xD2_9922)
+        _ => (0x1A_7F37, 0x3F_B950)
+    }
+    ui.Color.from_rgb(if p.dark { dark } else { light }, 1.0)
+}
 fn Gallery.open_pull(g: Gallery, pr: api.GitPullRequest, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let url = pr.url
     let enabled = (url.starts_with("https://") || url.starts_with("http://")) && g.browser is .Idle | .Failed(_)
@@ -183,10 +200,8 @@ fn Gallery.open_pull(g: Gallery, pr: api.GitPullRequest, w: f32, p: kit.Palette,
         else if pr.state is .Closed { "Closed" } else if pr.checks is .Failing { "Checks failed" }
         else if pr.checks is .Passing { "Checks passed" } else if pr.checks is .Pending { "Checks pending" }
         else { "Open" }
-    let icon: kit.Symbol = if retry { .ArrowClockwise } else if pr.checks is .Failing { .ExclamationmarkBubble }
-        else { .ArrowTriangleBranch }
-    let color = if pr.state is .Merged { p.accent } else if pr.state is .Closed || pr.checks is .Failing { p.red }
-        else if pr.is_draft || retry { p.secondary } else { p.green }
+    let icon: kit.Symbol = if retry { .ArrowClockwise } else { pull_icon(pr).symbol() }
+    let color = if retry { p.secondary } else { pull_color(pull_icon(pr), p) }
     let row = kit.GhostLabel {
         metrics: p.metrics, icon_width: 20.0, leading: 10.0, trailing: 10.0, tint: .Some(.Color { color })
     }

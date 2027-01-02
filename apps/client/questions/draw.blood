@@ -213,7 +213,9 @@ priv fn Page.draw_row(page: Page, row: u64, p: kit.Palette, mut v: ui.View<Msg>,
                 v.system_symbol("check", icon.name(), 14.0, 14.0, ui.SYMBOL_BOLD, .Color { color: ring })
             } else {
                 let mark = v.style(ui.Style { corners: .Circle, border: .Some(ring), border_w: 1.0 })
-                v.rect("mark", ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), style: mark })
+                v.stack("indicator", ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), pad: ui.Insets.all(2.0) }) { mut v =>
+                    v.rect("mark", ui.Box { w: .Fill, h: .Fill, style: mark })
+                }
             }
             v.text_box("option", title, .Fill, .Hug, v.style(ui.Style { color: .Some(ink), font }))
             v.decorative()

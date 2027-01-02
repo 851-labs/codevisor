@@ -60,7 +60,7 @@ const inProgress: Icon = {
   title: "In progress",
   outlined: (pen) => [
     primary("frame", pen.ring(disc)),
-    secondary("part", pen.plain([...arc(8, 8, 3.5, -90, 30), at(8, 8)]))
+    secondary("part", pen.plain(arc(8, 8, 6, 90, 270)))
   ]
 }
 

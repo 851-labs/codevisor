@@ -97,14 +97,19 @@ const controls: Icon = {
   ]
 }
 
-const DONE = [at(1.6, 4.7), at(3.2, 6.3), at(6, 3)]
+const POINT = 2
+const pointAt = (pen: Pen, y: number): Shape[] => pen.ring(circle(3.6, y, POINT), { width: 0.85 })
 
 const tasks: Icon = {
   name: "tasks",
   title: "Tasks",
   outlined: (pen) => [
-    primary("lines", pen.line(row(8.5, 14.5, 4.5)), pen.line(row(8.5, 14.5, 11.5))),
-    secondary("checks", pen.line(DONE), pen.ring(circle(3.8, 11.5, 1.9)))
+    primary(
+      "lines",
+      pen.line(row(8.3, 14.6, 4.3), { width: 0.9 }),
+      pen.line(row(8.3, 14.6, 11.7), { width: 0.9 })
+    ),
+    secondary("points", pointAt(pen, 4.3), pointAt(pen, 11.7))
   ]
 }
 

@@ -118,6 +118,18 @@ export const CHECKED = badge(LOW, { left: 9.5, top: 9.9 }, (pen) =>
   pen.line([at(9.9, 12.6), at(11.8, 14.5), at(15.2, 10.3)])
 )
 
+export const FAILED = badge(LOW, { left: 9.7, top: 9.9 }, (pen) =>
+  [1, -1].flatMap((way) =>
+    pen.line([at(LOW.x - 2, LOW.y + 0.3 - 2 * way), at(LOW.x + 2, LOW.y + 0.3 + 2 * way)])
+  )
+)
+export const RUNNING = badge(
+  LOW,
+  { left: 10.3, top: 10.1 },
+  (pen) => pen.dot(LOW.x, LOW.y, 2.2),
+  2.2
+)
+
 const DENIED = { x: 13.1, y: 13.1, reach: 2.1 }
 export const REFUSED: Mark = {
   name: "badge",
@@ -145,6 +157,12 @@ export const SEARCHED = badge(LENS, { left: 8.65, top: 8.45 }, (pen) => [
 ])
 
 const HIGH = { x: 12.7, y: 3.3 }
+
+const SHOULDER = { x: 12.7, y: 3.4 }
+
+export const ADDED_ABOVE = badge(SHOULDER, { left: 10, bottom: 6.1 }, (pen) =>
+  crossed(pen, SHOULDER.x, SHOULDER.y, 2.8, 1.1)
+)
 
 export const UNREAD = badge(
   HIGH,

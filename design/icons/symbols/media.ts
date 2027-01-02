@@ -4,8 +4,8 @@ import { primary, secondary } from "../source/pen.ts"
 import type { Layer, Pen, Shape } from "../source/pen.ts"
 import { at } from "../source/polygon.ts"
 import type { Corner } from "../source/polygon.ts"
-import { arc, body, mirrored, moved, rotated } from "../source/shapes.ts"
-import { shape } from "./shared.ts"
+import { arc, body, circle, mirrored, moved, rotated } from "../source/shapes.ts"
+import { holding, shape } from "./shared.ts"
 
 const triangle = [at(4.2, 1.8, 1.2), at(14, 8, 1.05), at(9.1, 11.1, 0), at(4.2, 14.2, 1.2)]
 const play = shape("play", "Play", triangle)
@@ -15,23 +15,31 @@ const stop: Icon = {
 }
 
 const bar = (left: number): Corner[] =>
-  body({ left, top: 2.7, right: left + 3, bottom: 13.3 }, 1, 1)
+  body({ left, top: 3.2, right: left + 2.5, bottom: 12.8 }, 0.8, 0.8)
 const second = (shapes: Shape[]): Layer => primary("second", shapes)
 const gathered = (layer: Layer): Layer => ({
   ...layer,
   finish: (commands) => commands.map((c) => ({ ...c, points: c.points.map(() => at(9, 8)) }))
 })
 const playInTwo: Drawings = {
-  outlined: (pen) => [primary("shape", pen.ring(triangle)), gathered(second(pen.ring(bar(9.6))))],
-  filled: (pen) => [primary("shape", pen.solid(triangle)), gathered(second(pen.solid(bar(9.6))))]
+  outlined: (pen) => [primary("shape", pen.ring(triangle)), gathered(second(pen.ring(bar(9.7))))],
+  filled: (pen) => [primary("shape", pen.solid(triangle)), gathered(second(pen.solid(bar(9.7))))]
 }
 const pause: Icon = {
   name: "pause",
   title: "Pause",
-  outlined: (pen) => [primary("shape", pen.ring(bar(3.4))), second(pen.ring(bar(9.6)))],
-  filled: (pen) => [primary("shape", pen.solid(bar(3.4))), second(pen.solid(bar(9.6)))],
+  outlined: (pen) => [primary("shape", pen.ring(bar(3.8))), second(pen.ring(bar(9.7)))],
+  filled: (pen) => [primary("shape", pen.solid(bar(3.8))), second(pen.solid(bar(9.7)))],
   turnsFrom: { name: "play", ...playInTwo }
 }
+
+const hear = holding(
+  "play-sound",
+  "Play the sound",
+  circle(8, 8, 7),
+  (pen) => pen.mass([at(5.9, 4.3, 0.6), at(11.9, 8, 0.6), at(5.9, 11.7, 0.6)]),
+  { width: 0.7 }
+)
 
 const smallPlay = [at(1.6, 3.3, 0.9), at(8.6, 8, 0.8), at(1.6, 12.7, 0.9)]
 const PAUSE = [11, 14.2]
@@ -123,6 +131,7 @@ const volumeOff: Icon = {
 
 export const media: ReadonlyArray<Icon> = [
   play,
+  hear,
   pause,
   stop,
   playPause,
