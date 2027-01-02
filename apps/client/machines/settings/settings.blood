@@ -50,10 +50,7 @@ pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>
     .None
 }
 priv fn ask(title: str, text: str, button: str, move target: client.machines.Target, mut cmds: ui.Cmds<Msg>) {
-    let alert = ui.Alert.new<Msg>(title, text)
-    alert.button(button, .Destructive, .Act(.Begin(move target)))
-    alert.cancel("Cancel")
-    cmds.alert(move alert)
+    cmds.confirm(title, text, button, .Act(.Begin(move target)))
 }
 priv fn show_menu(m: About, mut cmds: ui.Cmds<Msg>) {
     let menu = ui.Menu.new<Msg>()

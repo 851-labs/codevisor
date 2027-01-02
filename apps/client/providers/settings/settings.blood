@@ -22,23 +22,19 @@ pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>
             [.Act(.Write(move spot, move key, move text))]
         }
         .OpenProfile(id) => [.OpenProfile(move id)]
-        .AskRemove(loss) => { cmds.alert(ask(loss)); [] }
+        .AskRemove(loss) => {
+            cmds.confirm(
+                loss.question(), loss.words(), "Delete Provider", .Act(.RemoveAccount(loss.account.clone()))
+            )
+            []
+        }
         // The settings open it over whatever is there.
         .ShowImageGuide => []
         .AskRemoveProfile { id, name } => {
-            let alert = ui.Alert.new<Msg>("Delete “$name”?", "")
-            alert.button("Delete", .Destructive, .Act(.RemoveProfile(move id)))
-            alert.cancel("Cancel")
-            cmds.alert(move alert)
+            cmds.confirm("Delete “$name”?", "", "Delete", .Act(.RemoveProfile(move id)))
             []
         }
     }
-}
-priv fn ask(loss: client.providers.Loss) -> ui.Alert<Msg> {
-    let alert = ui.Alert.new<Msg>(loss.question(), loss.words())
-    alert.button("Delete Provider", .Destructive, .Act(.RemoveAccount(loss.account.clone())))
-    alert.cancel("Cancel")
-    alert
 }
 
 pub fn page(s: client.providers.State) -> client.settings.rows.Page<Msg> {

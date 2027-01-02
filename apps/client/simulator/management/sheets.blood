@@ -48,10 +48,10 @@ fn State.admin(mut s: State, move msg: Admin, mut c: ui.Cmds<Msg>) {
             s.show_sheet(.Rename { udid, name, from })
         }
         .Delete(udid) => if name_of(list, udid) is .Some(name) {
-            let alert = ui.Alert.new<Msg>("Delete $name?", "Its apps and data are removed from the Mac.")
-            alert.button("Delete Simulator", .Destructive, .Admin(.ConfirmDelete(move udid)))
-            alert.cancel("Cancel")
-            c.alert(move alert)
+            c.confirm(
+                "Delete $name?", "Its apps and data are removed from the Mac.",
+                "Delete Simulator", .Admin(.ConfirmDelete(move udid))
+            )
         }
         .ConfirmDelete(udid) => s.pending.push(.Delete(move udid))
         .Name(text) => s.sheet = match move s.sheet.clone() {

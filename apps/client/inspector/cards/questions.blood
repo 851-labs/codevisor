@@ -43,10 +43,7 @@ priv fn Activity.child_name(a: Activity, id: str) -> str {
 
 fn Activity.confirm(a: Activity, action: client.inspections.Action, mut cmds: ui.Cmds<Msg>) {
     let words = a.question(action)
-    let alert = ui.Alert.new<Msg>(words.title, words.text)
-    alert.button(words.button, .Destructive, .Work(.Accept(action.clone())))
-    alert.cancel("Cancel")
-    cmds.alert(move alert)
+    cmds.confirm(words.title, words.text, words.button, .Work(.Accept(action.clone())))
 }
 /// After an answer: what a machine refused shows again, and a dialog says why.
 fn Activity.report_refusal(mut a: Activity, mut cmds: ui.Cmds<Msg>) {

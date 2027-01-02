@@ -232,10 +232,7 @@ priv fn State.ask_to_delete(s: State, key: u64, mut cmds: ui.Cmds<Msg>) {
     let text = if replies > 0 { "Its replies are deleted too, on all your machines." } else {
         "It’s removed from all your machines."
     }
-    let a = ui.Alert.new<Msg>("Delete this post?", text)
-    a.button("Delete Post", .Destructive, .Delete(post.id.clone()))
-    a.cancel("Cancel")
-    cmds.alert(move a)
+    cmds.confirm("Delete this post?", text, "Delete Post", .Delete(post.id.clone()))
 }
 /// Everything that can be done to a post, with the keys for it.
 priv fn State.menu(s: State, key: u64, link: Option<u32>) -> Option<ui.Menu<Msg>> {
