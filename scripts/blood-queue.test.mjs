@@ -6,6 +6,7 @@ import { test } from "node:test"
 import {
   dueAfterMerges,
   dueDaily,
+  dueOnMain,
   nextRuns,
   pathsOf,
   queue,
@@ -93,6 +94,20 @@ test("merges count since the last run that wasn't cancelled", () => {
   })
   assert.deepEqual(found, [due("small", 2)])
   assert.deepEqual(asked, [["b", [":(glob)tools/**", ":(exclude,glob)**/*.md"]]])
+})
+
+test("a nightly run answers the merges before it, and they don't get one of their own", () => {
+  const night = { ...smallRun("n", "success", 5), scope: "daily" }
+  const small = { ...settings, checks: { small: settings.checks.small } }
+  const input = { settings: small, runs: [night, smallRun("m", "success", 2)] }
+  assert.deepEqual(dueAfterMerges({ ...input, changedSince: (sha) => sha !== "n" }), [])
+  assert.deepEqual(dueAfterMerges({ ...input, changedSince: () => true }), [due("small", 5)])
+  const both = dueOnMain({
+    daily: [due("large", 1, "daily")],
+    merges: [due("large", 2), due("small", 3)]
+  })
+  assert.deepEqual(both, [due("large", 1, "daily"), due("small", 3)])
+  assert.deepEqual(names({ due: [due("small", 1)], active: [running("small", "daily")] }), [])
 })
 
 test("documents and approved pictures start nothing", () => {

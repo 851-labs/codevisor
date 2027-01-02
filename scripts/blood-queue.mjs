@@ -17,6 +17,7 @@ const HOUR_MS = 3_600_000
 const DAY_MS = 24 * HOUR_MS
 const REMEMBERED_MS = 12 * HOUR_MS
 const DAILY_HOURS = { from: 7, until: 14 }
+const COVERS_MERGES = new Set(["merges", "daily"])
 const RUNS_PER_PAGE = 100
 const SETTLED_AFTER_MS = 10 * 60_000
 
@@ -66,7 +67,7 @@ export function nextRuns({ isReleaseWaiting, wishes = [], ...input }) {
 }
 
 const isSame = (one, other) =>
-  other.isOnMain && one.check === other.check && one.scope === other.scope
+  other.isOnMain && one.check === other.check && COVERS_MERGES.has(other.scope)
 
 export function pathsOf(settings, check) {
   const { paths, except = [] } = settings.checks[check]
@@ -80,7 +81,7 @@ export function dueAfterMerges({ settings, runs, changedSince }) {
   )
   return checks.flatMap((check) => {
     const last = runs.find(
-      (run) => run.check === check && run.scope === "merges" && run.conclusion !== "cancelled"
+      (run) => run.check === check && COVERS_MERGES.has(run.scope) && run.conclusion !== "cancelled"
     )
     if (last && !changedSince(last.sha, pathsOf(settings, check))) return []
     return [{ check, scope: "merges", since: last?.started ?? 0 }]
@@ -105,6 +106,11 @@ export function dueDaily({ settings, now, runs }) {
     .filter((check) => settings.checks[check].daily && !wasStarted(check))
     .map((check) => ({ check, scope: "daily", since: tonight - DAY_MS }))
 }
+
+export const dueOnMain = ({ daily, merges }) => [
+  ...daily,
+  ...merges.filter(({ check }) => daily.every((run) => run.check !== check))
+]
 
 export function runFrom(run) {
   const title = /^[^:]*(?:: (.+))? \((\w+)\)$/.exec(run.display_title)
@@ -153,7 +159,8 @@ function recentRuns(now) {
 
 function withLastMerges(recent) {
   const isKnown = (check) =>
-    recent.some((run) => run.isOnMain && run.check === check && run.scope === "merges")
+    queue.checks[check].paths.length === 0 ||
+    recent.some((run) => run.isOnMain && run.check === check && COVERS_MERGES.has(run.scope))
   if (Object.keys(queue.checks).every(isKnown)) return recent
   return [...recent, ...runsWith("branch=main&event=workflow_dispatch")]
 }
@@ -218,10 +225,10 @@ function main() {
   if (isReleaseWaiting) console.log("Build or a release waits for a machine, so nothing starts.")
   const recent = recentRuns(now)
   const merges = withLastMerges(recent).filter(({ isOnMain }) => isOnMain)
-  const due = [
-    ...dueAfterMerges({ settings: queue, runs: merges, changedSince: hasChanges }),
-    ...dueDaily({ settings: queue, now, runs: recent })
-  ]
+  const due = dueOnMain({
+    daily: dueDaily({ settings: queue, now, runs: recent }),
+    merges: dueAfterMerges({ settings: queue, runs: merges, changedSince: hasChanges })
+  })
   const asked = wishesIn({ settings: queue, runs: recent })
   const branches = asked.length === 0 ? new Set() : branchesOnGitHub()
   const wishes = asked.filter(({ branch }) => branches.has(branch))
