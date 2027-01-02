@@ -28,13 +28,37 @@ Related Swift tests include [PluginAppDisplayMode](../../../packages/swift/Codev
 
 [All areas](README.md)
 
+## How a plugin's page is kept apart
+
+A page comes from the machine of its workspace. The client asks for its address each time that it opens (`POST /v1/plugins/{plugin}/panes/{pane}/token`), because one works for only ten minutes. The server puts the plugin's own page into a sandboxed frame in a page of ours, which speaks the MCP Apps protocol with it. The client adds the look of the app, and that the page has the whole place, to the address.
+
+The client uses the Chromium of the browser for it (`packages/blood/webview`, `Home.Plugin`), with narrower rules than a tab of the browser has. They are the same on all three systems: `mac/page.m`, and `browser/homes.c` for Linux and Windows. An HTML file that the client shows as a page stays at its address in the same way.
+
+|                                                                         | A tab of the browser             | The page of a plugin                                                                                                 |
+| ----------------------------------------------------------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| What it keeps                                                           | A store for each machine         | A store for each plugin, on all machines the same. Cookies without an end go with the app.                           |
+| The way to it                                                           | Through the proxy of the machine | Straight to the server of the machine                                                                                |
+| Another address                                                         | Opens in it                      | Only within its own origin. Web and mail that somebody clicks open outside of the app, everything else doesn't open. |
+| New windows                                                             | A tab beside it                  | The same as another address, and only after a click or a key                                                         |
+| Downloads, choosing files, `alert` and `confirm`, camera and microphone | Ask the person                   | Never                                                                                                                |
+| Its menu                                                                | All of it                        | Without Back, Reload, Print and View Source                                                                          |
+
+An answer of 400 or more is a failure and not a page, because nobody sees an address there. A page that was closed or failed starts anew with a new address.
+
+New Tab asks for what the plugins offer when it shows, and again after one of them changed (`mcp.updated`). A tab keeps the plugin and its page as the Swift app does, `plugin:{id}` and the type of the pane, so both apps open the same tabs.
+
+What pages of plugins stored in the Swift app stays in its WebKit folder. Chromium can't read it, so a page starts there as on its first day. Only plugins that somebody made themselves have pages.
+
 ## Left
 
-- [ ] (L) Choose a plugin in New Tab and open its page on the right machine, including after restarting the app. waits for client-files
-- [ ] (L) Use an app returned by a tool inside chat and see it update while the agent works. waits for client-files and client-transcript
-- [ ] (M) Move the same app beside chat, into a tab or picture in picture and bring it back with Show Here without losing its state. waits for client-files
-- [ ] (M) Follow links inside the page and open outside web or mail links in the right app, with unsupported destinations blocked. waits for client-files
-- [ ] (L) Watch live computer or browser activity, refresh it and keep a still picture when the machine goes offline.
+- [x] (L) Choose a plugin in New Tab and open its page on the right machine, including after restarting the app.
+- [ ] (S) See the plugin's own icon in New Tab and on its tab, as in the Swift app. Now both show a puzzle piece.
+- [ ] (S) See a plugin's page in the look of a dark app on a Mac. Now it keeps black words on the dark background.
+- [ ] (S) Open the page of a plugin in the tabs beside a bot. Browser tabs don't open there either.
+- [ ] (L) Use an app returned by a tool inside chat and see it update while the agent works.
+- [ ] (M) Move the same app beside chat, into a tab or picture in picture and bring it back with Show Here without losing its state.
+- [x] (M) Follow links inside the page and open outside web or mail links in the right app, with unsupported destinations blocked.
+- [ ] (L) Watch live browser activity, refresh it and keep a still picture when the machine goes offline. Apps that an agent uses show already: see [computer use](computer-use.md).
 - [ ] (M) Drag, resize, pin or reset a preview, move it between chat, a tab and full screen, and close it without losing typing focus.
 - [ ] (M) See whether an app moved, was hidden or closed, expired or was uninstalled and reopen it only when available.
-- [ ] (M) Retry failed loads and recover from missing plugin details or invalid addresses without old updates replacing the current view.
+- [x] (M) Retry failed loads and recover from missing plugin details or invalid addresses without old updates replacing the current view.

@@ -1,0 +1,10 @@
+/// Part: the page of a plugin, which looks like a part of the app.
+Package {
+    name: "client.plugin_page"
+    caps: []
+    deps: [
+        Dep { name: "client.web" }, Dep { name: "client.workspaces" }, Dep { name: "client.icons", allow_ffi: true }
+        Dep { name: "webview", allow_ffi: true }, Dep { name: "core" }
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
+    ]
+}

@@ -8,7 +8,7 @@
 - [x] (L) Return to the same address after quitting with a live Chromium page open. On Linux with a page of another machine: after quitting, after a kill, right after a click, and with the machine away at the start.
 - [ ] (L) Resize and drag at 120 Hz while a chat streams and a terminal prints. Follow the pointer without dropped frames and let hidden panes sleep. waits for client-files
 - [ ] (M) Open Desktop and Simulator in splits, switch away and back and reopen the same display or device. A Linux desktop does, beside a chat and beside a bot. The Simulator and a Mac with two displays wait for client-mac
-- [ ] (M) Find installed plugin panes as they load, open them and reopen them with their settings. waits for client-plugins
+- [x] (M) Find installed plugin panes as they load, open them and reopen them. They are in New Tab, and stay after a restart. See [plugin panes](plugin-panes.md).
 
 ## To try on a Mac
 

@@ -16,7 +16,7 @@ pub fn Window.adopt(mut w: Window, slot: u32) -> Option<Page> needs { Pages } {
     if !w.current.contains(opener) { return .None }
     let _ = w.offers.try_remove(i)
     // An empty destination tells the adapter to attach the child already created in this slot.
-    let attached = Pages.open(w.host, child, "", "")
+    let attached = Pages.open(w.host, child, "", .Trial)
     w.offer(opener)
     if !attached { return .None }
     w.parents.push((child, w.host))

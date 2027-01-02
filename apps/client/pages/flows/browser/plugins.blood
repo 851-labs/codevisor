@@ -1,0 +1,64 @@
+/// The pages of plugins: what New Tab offers, and those that are open.
+namespace client.pages
+
+/// What the plugins of this machine offer for a tab. Nobody asks before New Tab shows, and what is known stays there
+/// while a newer answer is on its way.
+enum Offers {
+    Due(Vec<client.workspaces.PluginPage>), Asking(core.RequestId, Vec<client.workspaces.PluginPage>)
+    Settled(Vec<client.workspaces.PluginPage>)
+}
+fn Offers.pages(o: Offers) -> view Vec<client.workspaces.PluginPage> from { o } {
+    match o { .Due(pages) | .Asking(_, pages) | .Settled(pages) => pages }
+}
+
+/// Something about the plugins of its machine changed.
+pub fn State.plugins_changed(mut s: State) {
+    let pages = s.offers.pages().to_owned()
+    s.offers = .Due(move pages)
+}
+
+fn State.plugin_turn(mut s: State, mut window: webview.Window, shown: bool, replies: Vec<client.web.Reply>) -> bool
+    needs { webview.Pages, client.web.Routes, client.links.Browser } {
+    let changed = s.offer_pages(shown, replies)
+    let machine = s.machine.clone()
+    for i in s.browser_tabs {
+        let tab = s.tabs[i].id.text
+        for leaf in mut s.tabs[i].leaves {
+            if !(leaf.content is .Plugin(_)) { continue }
+            let .Plugin(part) = std.mem.replace(mut leaf.content, .Placeholder(.Empty)) else { continue }
+            let outside: Option<ui.Id> = .None
+            for card in s.cards {
+                if card.tab == tab && card.pane == leaf.pane && card.frame is .Window(key, _) { outside = .Some(key) }
+            }
+            let visible = outside.is_some() || shown && s.selected == i
+            if part.turn(mut window, visible, machine, replies, outside) { changed = true }
+            // It opens in the browser or the mail app of the person. There is nothing more to say if it doesn't.
+            for url in move part.take_links() { let _ = client.links.Browser.open(url) }
+            leaf.content = .Plugin(move part)
+        }
+    }
+    changed
+}
+
+priv fn State.offer_pages(mut s: State, shown: bool, replies: Vec<client.web.Reply>) -> bool
+    needs { client.web.Routes } {
+    for reply in replies {
+        let .Asking(id, known) = s.offers else { break }
+        if reply.id != id { continue }
+        let pages = if reply.route is .Offers(.Some(answered)) { answered.clone() } else { known.clone() }
+        s.offers = .Settled(move pages)
+    }
+    if !shown { return false }
+    let changed = false
+    for leaf in mut s.tabs[s.selected].leaves {
+        if !(leaf.content is .NewTab(_)) { continue }
+        if s.offers is .Due(known) {
+            let pages = known.clone()
+            s.offers = .Asking(client.web.Routes.offers(s.machine), move pages)
+        }
+        let .NewTab(part) = std.mem.replace(mut leaf.content, .Placeholder(.Empty)) else { continue }
+        if part.offer(s.offers.pages()) { changed = true }
+        leaf.content = .NewTab(move part)
+    }
+    changed
+}

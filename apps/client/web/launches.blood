@@ -1,0 +1,55 @@
+/// The pages of plugins. They come from the machine itself, and look like a part of the app.
+namespace client.web
+
+@derive(Eq, Show) pub enum Launch {
+    /// What a plugin offers for a tab.
+    Pane { plugin: str, pane: str }
+}
+pub fn Launch.plugin(l: Launch) -> view str from { l } { match l { .Pane { plugin, .. } => plugin } }
+
+/// Why there is no page to open.
+@derive(Eq, Show) pub enum NoPage {
+    /// The machine doesn't answer.
+    Offline
+    /// The machine has no such plugin, or the plugin has no such page any more.
+    Gone
+    /// The machine said no, and why.
+    Refused(str)
+    /// What it gave isn't an address.
+    Unusable
+}
+
+/// The page looks as the app does, and takes the whole place that it has.
+pub fn shown_as(address: str, is_dark: bool) -> Option<str> {
+    let url = navigation(address) ?? return .None
+    let start = if url.query is .None { "?" } else { "&" }
+    let theme = if is_dark { "dark" } else { "light" }
+    .Some("${url.text}${start}theme=$theme&platform=desktop&displayMode=fullscreen")
+}
+
+/// Where a page may lead: the web and mail, which both open outside of the app. Nothing else of this computer.
+pub fn outside(address: str) -> Option<str> {
+    let text = std.text.trim(address)
+    let scheme = std.text.lower(text)
+    if scheme.starts_with("https://") || scheme.starts_with("http://") || scheme.starts_with("mailto:") {
+        return .Some(text.clone())
+    }
+    .None
+}
+
+test "a page is told how the app looks" {
+    assert shown_as("http://127.0.0.1:4000/v1/plugins/panes/a.b/", true)
+        == .Some("http://127.0.0.1:4000/v1/plugins/panes/a.b/?theme=dark&platform=desktop&displayMode=fullscreen")
+    assert shown_as("http://127.0.0.1:4000/app?token=a.b", false)
+        == .Some("http://127.0.0.1:4000/app?token=a.b&theme=light&platform=desktop&displayMode=fullscreen")
+    assert shown_as("file:///etc/hosts", false) == .None
+}
+
+test "a page leads only to the web and to mail" {
+    for url in ["https://example.org/a", "http://example.org", "mailto:somebody@example.org", "HTTPS://example.org"] {
+        assert outside(url) == .Some(url.clone())
+    }
+    for url in ["file:///etc/hosts", "data:text/html,a", "codevisor://settings", "javascript:alert(1)", "about:blank"] {
+        assert outside(url) == .None
+    }
+}

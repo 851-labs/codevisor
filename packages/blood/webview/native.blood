@@ -11,8 +11,8 @@ pub extern service Native {
     fn start() -> i32 = "web_start"
     /// Whether pages that can be either are dark. Not yet on a Mac.
     fn dark(is: i32) = "web_dark"
-    /// `proxy` is the way to a machine as JSON, nothing for none, or `{"document":true}` for a page that shows a file.
-    fn open(slot: u32, address: [u8], proxy: [u8]) -> u64 = "web_open"
+    /// `home` is `Home` in the words of the native side.
+    fn open(slot: u32, address: [u8], home: [u8]) -> u64 = "web_open"
     fn release(handle: u64) = "web_release"
     fn action(slot: u32, action: i32, url: [u8]) = "web_action"
     fn take(slot: u32, mut out: [u8]) -> u64 = "web_take"
@@ -71,8 +71,8 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
     fn start() -> bool { Native.start() == 1 }
     fn stop() { Native.stop() }
     fn dark(is: bool) { Native.dark(if is { 1 } else { 0 }) }
-    fn open(host: u64, page: Page, address: str, proxy: str) -> bool {
-        let view = Native.open(page.slot, address, proxy)
+    fn open(host: u64, page: Page, address: str, home: Home) -> bool {
+        let view = Native.open(page.slot, address, home.text())
         if view == 0 { return false }
         let attached = Native.attach(host, page.slot, view) == 1
         Native.release(view)
@@ -125,6 +125,8 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
             .Mouse(params) => Native.action(page.slot, 30, params)
             .Insert(text) => Native.action(page.slot, 31, text)
             .Enable(domain) => Native.action(page.slot, 32, domain)
+            .Run(script) => Native.action(page.slot, 36, script)
+            .Paper(color) => Native.action(page.slot, 37, std.json.encode(Paper { color }))
             .Choose(choice) => Native.action(page.slot, 33, std.json.encode(choice))
             .GiveFiles(files) => Native.action(page.slot, 34, std.json.encode(files))
             .Offer(child) => Native.action(page.slot, 29, "${child.slot}")

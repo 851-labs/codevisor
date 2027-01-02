@@ -28,6 +28,22 @@ pub layer Pages: client.web.Routes {
             id
         }
     }
+    fn launch(machine: client.workspaces.MachineId, page: client.web.Launch) -> core.RequestId {
+        queue.with { mut s =>
+            s.count += 1
+            let id = core.RequestId.new(s.count)
+            s.pending.push(client.web.Reply { id, route: .Launched(.Ok("http://127.0.0.1:4000/v1/plugins/panes/sample/")) })
+            id
+        }
+    }
+    fn offers(machine: client.workspaces.MachineId) -> core.RequestId {
+        queue.with { mut s =>
+            s.count += 1
+            let id = core.RequestId.new(s.count)
+            s.pending.push(client.web.Reply { id, route: .Offers(.Some([])) })
+            id
+        }
+    }
     fn publish(machine: client.workspaces.MachineId, pane: str, navigation: client.web.Navigation) {}
     fn take() -> Vec<client.web.Reply> { queue.with { mut s => std.mem.take(mut s.pending) } }
 }

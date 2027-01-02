@@ -34,6 +34,7 @@ pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
         .Review(part) => { part.recover(why); .Review(move part) }
         .Run(part) => .Run(move part), .Side(part) => .Side(move part)
         .Browser(part) => { part.recover(); .Browser(move part) }
+        .Plugin(part) => { part.recover(); .Plugin(move part) }
         .Simulator(part) => .Simulator(move part), .Desktop(part) => .Desktop(move part)
         .NewTab(part) => .NewTab(move part), .Placeholder(content) => .Placeholder(move content)
     }

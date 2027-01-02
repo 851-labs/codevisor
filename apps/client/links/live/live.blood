@@ -36,5 +36,5 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, Event>>) needs { worker.W
 }
 priv fn open_browser(url: str) -> bool needs { opener.Opener } {
     let low = std.text.lower(url)
-    (low.starts_with("https://") || low.starts_with("http://")) && opener.Opener.open(url)
+    (low.starts_with("https://") || low.starts_with("http://") || low.starts_with("mailto:")) && opener.Opener.open(url)
 }

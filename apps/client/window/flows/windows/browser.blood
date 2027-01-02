@@ -1,7 +1,7 @@
 namespace client.window
 
 pub fn State.browser_turn(mut s: State, mut window: webview.Window, host: u64)
-    -> bool needs { webview.Pages, client.web.Routes, client.sites.Sites } {
+    -> bool needs { webview.Pages, client.web.Routes, client.sites.Sites, client.links.Browser } {
     let hosts = s.can_host_browser() && s.overlays.browser_consent is .Idle
     let selected: Option<u64> = if hosts { s.page_index() } else { .None }
     let replies = client.web.Routes.take()

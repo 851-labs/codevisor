@@ -86,7 +86,17 @@ static void CEF_CALLBACK page_changed(cef_load_handler_t *self, cef_browser_t *b
     RELEASE(frame);
     RELEASE(browser);
 }
-static cef_load_handler_t load = {.base = BASE(cef_load_handler_t), .on_loading_state_change = loading_changed, .on_load_start = page_changed,
+// Nobody sees the address of a plugin's page, so what the server says instead of it must not look like one.
+static void CEF_CALLBACK loading_ended(cef_load_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, int status) {
+    if (status >= 400 && frame->is_main(frame) && is_guest(browser)) {
+        News *news = news_of(page_of(browser));
+        news->has_error = true;
+        news->error = status;
+    }
+    RELEASE(frame);
+    RELEASE(browser);
+}
+static cef_load_handler_t load = {.base = BASE(cef_load_handler_t), .on_loading_state_change = loading_changed, .on_load_start = page_changed, .on_load_end = loading_ended,
                                   .on_load_error = loading_failed};
 
 static void CEF_CALLBACK found(cef_find_handler_t *self, cef_browser_t *browser, int number, int count, const cef_rect_t *place, int index, int is_last) {
@@ -159,27 +169,6 @@ static int CEF_CALLBACK opened_from_tab(cef_request_handler_t *self, cef_browser
     RELEASE(browser);
     return is_tab;
 }
-// A document stays where it is, apart from the places within it. What a person clicks opens in the client.
-static bool is_home(const char *home, const char *address) {
-    const size_t size = strcspn(home, "#");
-    return strcspn(address, "#") == size && !strncmp(home, address, size);
-}
-static int CEF_CALLBACK before_browse(cef_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, cef_request_t *request, int by_person, int is_redirect) {
-    Page *page = page_of(browser);
-    bool stops = false;
-    if (page && page->home && frame->is_main(frame)) {
-        cef_string_userfree_t given = request->get_url(request);
-        char *address = utf8_of(given);
-        stops = !is_home(page->home, address);
-        if (stops && by_person) add_row(&news_of(page)->links, 0, link_json(given, false, 0));
-        free(address);
-        cef_string_userfree_free(given);
-    }
-    RELEASE(request);
-    RELEASE(frame);
-    RELEASE(browser);
-    return stops;
-}
 // The page is gone, but not its tab. Loading it again starts a new program for it.
 static void CEF_CALLBACK renderer_ended(cef_request_handler_t *self, cef_browser_t *browser, cef_termination_status_t how, int code, const cef_string_t *reason) {
     Page *page = page_of(browser);
@@ -190,8 +179,8 @@ static void CEF_CALLBACK renderer_ended(cef_request_handler_t *self, cef_browser
     }
     RELEASE(browser);
 }
-static cef_request_handler_t requests = {.base = BASE(cef_request_handler_t), .get_auth_credentials = asked_for_password, .on_open_urlfrom_tab = opened_from_tab, .on_before_browse = before_browse,
-                                         .on_render_process_terminated = renderer_ended};
+static cef_request_handler_t requests = {.base = BASE(cef_request_handler_t), .get_auth_credentials = asked_for_password, .on_open_urlfrom_tab = opened_from_tab,
+                                         .on_before_browse = before_visit, .on_render_process_terminated = renderer_ended};
 
 // ---- Questions
 
@@ -226,13 +215,19 @@ static int ask(cef_browser_t *browser, int kind, const cef_string_t *origin, con
 }
 static int CEF_CALLBACK page_asks(cef_jsdialog_handler_t *self, cef_browser_t *browser, const cef_string_t *origin, cef_jsdialog_type_t kind, const cef_string_t *message,
                                   const cef_string_t *answer, cef_jsdialog_callback_t *callback, int *is_hidden) {
+    if (is_guest(browser)) {
+        *is_hidden = 1;
+        RELEASE(callback);
+        RELEASE(browser);
+        return 0;
+    }
     return ask(browser, kind, origin, message, answer, callback);
 }
 static int CEF_CALLBACK page_keeps_hold(cef_jsdialog_handler_t *self, cef_browser_t *browser, const cef_string_t *message, int is_reload,
                                         cef_jsdialog_callback_t *callback) {
     enum { LEAVE = 3, RELOAD = 4 };
     Page *page = page_of(browser);
-    if (!page || page->stage != CLOSING) return ask(browser, is_reload ? RELOAD : LEAVE, NULL, message, NULL, callback);
+    if (!page || (page->stage != CLOSING && !is_guest(browser))) return ask(browser, is_reload ? RELOAD : LEAVE, NULL, message, NULL, callback);
     cef_string_t empty = {0};
     callback->cont(callback, 1, &empty);
     RELEASE(callback);
@@ -381,7 +376,10 @@ static cef_jsdialog_handler_t *CEF_CALLBACK get_dialogs(cef_client_t *self) { re
 static cef_focus_handler_t *CEF_CALLBACK get_focus(cef_client_t *self) { return &focus; }
 static cef_keyboard_handler_t *CEF_CALLBACK get_keyboard(cef_client_t *self) { return &keyboard; }
 static cef_life_span_handler_t *CEF_CALLBACK get_life(cef_client_t *self) { return &life; }
+static cef_context_menu_handler_t *CEF_CALLBACK get_menus(cef_client_t *self) { return &plain_menus; }
+static cef_dialog_handler_t *CEF_CALLBACK get_files(cef_client_t *self) { return &plain_files; }
 static cef_download_handler_t *CEF_CALLBACK get_downloads(cef_client_t *self) { return &downloads; }
 cef_client_t client = {.base = BASE(cef_client_t), .get_display_handler = get_display, .get_load_handler = get_load, .get_find_handler = get_find,
                        .get_request_handler = get_request, .get_jsdialog_handler = get_dialogs, .get_focus_handler = get_focus,
-                       .get_keyboard_handler = get_keyboard, .get_life_span_handler = get_life, .get_download_handler = get_downloads};
+                       .get_keyboard_handler = get_keyboard, .get_life_span_handler = get_life, .get_download_handler = get_downloads,
+                       .get_context_menu_handler = get_menus, .get_dialog_handler = get_files};

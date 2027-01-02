@@ -81,6 +81,8 @@ typedef struct { char *user, *password, *host; int port; } Session;
 typedef struct Route Route;
 typedef struct Order Order;
 typedef enum { OPENING, OPEN, CLOSING, CLOSED } Stage;
+// A document stays at its address, and the page of a plugin at its origin.
+typedef enum { AT_ADDRESS, AT_ORIGIN } HomeKind;
 typedef struct Page {
     struct Page *next;
     uint32_t slot;
@@ -122,8 +124,9 @@ typedef struct Page {
     uint32_t tools;
     // What the client hears of the popup once it is there. For any other page the address, until Chromium begins with it.
     char *link;
-    // Only of a document: its address. It shows nothing else, and the client opens what somebody clicks.
+    // Where a page has to stay that has no address bar, or nothing. The client opens what somebody clicks in it.
     char *home;
+    HomeKind home_kind;
 } Page;
 
 extern Page *pages;
@@ -185,6 +188,19 @@ void CEF_CALLBACK stay(cef_base_ref_counted_t *self);
 int CEF_CALLBACK keep(cef_base_ref_counted_t *self);
 int CEF_CALLBACK is_alive(cef_base_ref_counted_t *self);
 #define BASE(T) {sizeof(T), stay, keep, keep, is_alive}
+
+// ---- homes.c
+
+// Scheme, host and port, or nothing for an address without a host. The caller frees it.
+char *origin_of(const cef_string_t *address);
+int CEF_CALLBACK before_visit(cef_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, cef_request_t *request, int by_person, int is_redirect);
+// Of a plugin.
+bool is_guest(cef_browser_t *browser);
+// Only for the page of a plugin.
+void trim_menu(cef_browser_t *browser, cef_menu_model_t *model);
+// Where Chromium shows both itself.
+extern cef_context_menu_handler_t plain_menus;
+extern cef_dialog_handler_t plain_files;
 
 // ---- orders.c
 

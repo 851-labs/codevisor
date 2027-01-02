@@ -134,23 +134,24 @@ static void add_item(cef_menu_model_t *model, size_t at, int command, const char
     model->insert_item_at(model, at, command, &text);
     cef_string_clear(&text);
 }
-static void add_link(cef_menu_model_t *model, cef_context_menu_params_t *about) {
+static void add_link(cef_menu_model_t *model, cef_context_menu_params_t *about, bool is_guest) {
     cef_string_userfree_t link = about->get_link_url(about);
     size_t at = 0;
-    if (is_web(link)) add_item(model, at++, OPEN_LINK, "Open Link in New Tab");
+    if (is_web(link)) add_item(model, at++, OPEN_LINK, is_guest ? "Open Link" : "Open Link in New Tab");
     if (link && link->length) add_item(model, at++, COPY_LINK, "Copy Link Address");
     if (at && model->get_count(model) > at) model->insert_separator_at(model, at);
     if (link) cef_string_userfree_free(link);
 }
 static void CEF_CALLBACK menu_made(cef_context_menu_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, cef_context_menu_params_t *about, cef_menu_model_t *model) {
     (void)self;
+    trim_menu(browser, model);
     // Neither works without a window.
     model->remove(model, MENU_ID_PRINT);
     model->remove(model, MENU_ID_VIEW_SOURCE);
     while (model->get_count(model) && model->get_type_at(model, model->get_count(model) - 1) == MENUITEMTYPE_SEPARATOR) model->remove_at(model, model->get_count(model) - 1);
-    add_link(model, about);
+    add_link(model, about, is_guest(browser));
     const Page *page = page_of(browser);
-    if (page && !page->is_tools) {
+    if (page && !page->is_tools && !is_guest(browser)) {
         if (model->get_count(model)) model->add_separator(model);
         add_item(model, model->get_count(model), INSPECT, "Inspect");
     }
@@ -263,7 +264,7 @@ static int CEF_CALLBACK wants_files(cef_dialog_handler_t *self, cef_browser_t *b
     (void)endings;
     (void)names;
     Page *page = page_of(browser);
-    const int id = page ? remember(page, NULL, callback, mode) : 0;
+    const int id = page && !is_guest(browser) ? remember(page, NULL, callback, mode) : 0;
     if (id) {
         char *name = path ? utf8_of(path) : NULL;
         Text t = {0};

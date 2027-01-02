@@ -7,7 +7,7 @@ pub enum State {
     Run(client.conversation.Run)
     Side(client.new_chat.Side)
     Picker(client.files.Picker)
-    Browser(client.browser.State)
+    Browser(client.browser.State), Plugin(client.plugin_page.State)
     Simulator(client.simulator.State)
     Desktop(client.desktop.Pane)
     Chat(client.conversation.State), Shell(client.shell.State)
@@ -18,7 +18,7 @@ pub enum State {
 pub enum Msg {
     Side(client.new_chat.SideMsg)
     Picker(client.files.Pick)
-    Browser(client.browser.Msg)
+    Browser(client.browser.Msg), Plugin(client.plugin_page.Msg)
     Simulator(client.simulator.Msg)
     Desktop(client.desktop.PaneMsg)
     Chat(client.conversation.Msg), Shell(client.shell.Msg), Editor(client.editor.Msg), Review(client.review.Msg)
@@ -64,6 +64,9 @@ pub fn State.new(content: client.workspaces.TabContent) -> State {
         .NewChat => .Side(client.new_chat.Side.new())
         .Browser { address } => .Browser(client.browser.State.new(address))
         .Simulator { .. } => .Placeholder(content.clone())
+        .Plugin { plugin, pane } => {
+            .Plugin(client.plugin_page.State.new(.Pane { plugin: plugin.clone(), pane: pane.clone() }))
+        }
     }
 }
 pub fn State.symbol(s: State) -> kit.Symbol {
@@ -72,7 +75,7 @@ pub fn State.symbol(s: State) -> kit.Symbol {
         .Placeholder(content) => return client.icons.for_tab(content)
         .Desktop(_) => client.icons.Icon.Desktop
         .Browser(part) if !part.icon.is_none() => return .Image(part.icon)
-        .Browser(_) => client.icons.Icon.Browser
+        .Browser(_) => client.icons.Icon.Browser, .Plugin(_) => client.icons.Icon.Plugins
         .Simulator(_) => client.icons.Icon.Simulator
         .Side(_) | .Chat(_) | .Run(_) => client.icons.Icon.Chat, .Shell(_) => client.icons.Icon.Terminal
         .Picker(_) => client.icons.Icon.File
@@ -171,6 +174,13 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, recent: Vec<s
             }
             if move action is .Some(request) { part.enqueue(move request) }
             s = .Browser(move part)
+            .None
+        }
+        (.Plugin(part), .Plugin(m)) => {
+            cmds.scope({ (move m: client.plugin_page.Msg) -> Msg => .Plugin(move m) }) { mut c =>
+                part.on(move m, mut c)
+            }
+            s = .Plugin(move part)
             .None
         }
         (.Simulator(part), .Simulator(m)) => {
@@ -331,6 +341,9 @@ pub fn State.close_file(mut s: State) {
 }
 pub fn State.has_edits(s: State) -> bool { if s is .Editor(e) { e.has_edits() } else { false } }
 
+/// It lies over the window, so nothing may be drawn over it while it is used.
+pub fn State.has_web_page(s: State) -> bool { s is .Browser(_) | .Plugin(_) || s is .Editor(e) && e.has_page() }
+
 pub fn State.restore_review(mut s: State, saved: client.workspaces.ReviewSettings) {
     if s is .Review(_) { s = .Review(client.review.State.restored(saved)) }
 }
@@ -344,25 +357,6 @@ pub fn State.show_lines(mut s: State, lines: kit.markdown.SourceLines) {
     if s is .Editor(_) {
         let .Editor(e) = std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
         e.show_lines(lines)
-        s = .Editor(move e)
-    }
-}
-
-pub fn State.terminal_bookmark(s: State) -> Option<client.workspaces.TerminalBookmark> {
-    if s is .Shell(part) { return part.bookmark() }
-    .None
-}
-pub fn State.restore_terminal(mut s: State, saved: client.workspaces.TerminalBookmark) {
-    if !(s is .Shell(_)) { return }
-    let .Shell(part) = move std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
-    part.restore(saved)
-    s = .Shell(move part)
-}
-
-pub fn State.relocated(mut s: State, path: str) {
-    if s is .Editor(_) {
-        let .Editor(e) = std.mem.replace(mut s, .Placeholder(.Empty)) else { return }
-        e.relocated(path)
         s = .Editor(move e)
     }
 }

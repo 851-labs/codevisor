@@ -1,0 +1,43 @@
+namespace client.web_host
+
+priv fn launch(endpoint: str, answer: str) -> Answer {
+    let machine = client.workspaces.MachineId { text: "demo" }
+    let q = Open { machine, endpoint: endpoint.clone(), operation: .Launch(.Pane { plugin: "a b", pane: "events" }) }
+    assert q.request().method is .Post && q.request().path == "/v1/plugins/a%20b/panes/events/token"
+    q.event(core.RequestId.new(1), .Answered(api.Json { text: answer.clone() }))
+}
+test "the address of a plugin's page is on the machine that was asked" {
+    let root = "http://127.0.0.1:4000"
+    for (given, whole) in [
+        (r#"{"url":"/v1/plugins/panes/a.b/","expiresAt":""}"#, Option<str>.Some("$root/v1/plugins/panes/a.b/"))
+        (r#"{"url":"https://example.org/p/","expiresAt":""}"#, Option<str>.Some("https://example.org/p/"))
+        (r#"{"url":"file:///etc/hosts","expiresAt":""}"#, Option<str>.None)
+    ] {
+        let .Launched(result) = launch("$root/", given).response else { return assert false }
+        let found = launched(result, "$root/")
+        if whole is .Some(url) { assert found == .Ok(url.clone()) } else { assert found == .Err(.Unusable) }
+    }
+}
+test "why there is no page is said in words of the app" {
+    for (failure, why) in [
+        (api.Failure.Refused { status: 404, message: "No events pane for this plugin" }, client.web.NoPage.Gone)
+        (api.Failure.Refused { status: 502, message: "The plugin ended" }, client.web.NoPage.Refused("The plugin ended"))
+        (api.Failure.Unreachable { reason: "offline" }, client.web.NoPage.Offline)
+        (api.Failure.Unreadable { reason: "no url" }, client.web.NoPage.Unusable)
+    ] { assert launched(.Err(failure.clone()), "http://127.0.0.1:4000") == .Err(why.clone()) }
+}
+priv const PANE: str = r#""capabilities":{"tools":[],"events":[],"skills":[],"ingress":[],"panes":[{"type":"events","title":"Test events","resourceUri":"ui://e"}]}"#
+priv fn server(id: str, enabled: bool, has: str) -> str {
+    let start = "{\"id\":\"$id\",\"enabled\":$enabled,"
+    let rest = r#""transport":"of another version""#
+    if has.is_empty() { "$start$rest}" } else { "$start$rest,$has}" }
+}
+test "only a plugin that is switched on offers its pages" {
+    let machine = client.workspaces.MachineId { text: "demo" }
+    let q = Open { machine, endpoint: "", operation: .Offers }
+    let text = "[${server("on", true, PANE)},${server("off", false, PANE)},${server("bare", true, "")}]"
+    let reply = q.event(core.RequestId.new(1), .Answered(api.Json { text }))
+    let .Offers(.Some(pages)) = reply.response else { return assert false }
+    assert pages == [client.workspaces.PluginPage { plugin: "on", pane: "events", title: "Test events" }]
+    assert q.event(core.RequestId.new(2), .Answered(api.Json { text: "{" })).response is .Offers(.None)
+}

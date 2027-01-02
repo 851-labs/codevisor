@@ -6,7 +6,7 @@ Package {
         Dep { name: "client.sites" }, Dep { name: "client.web" }, Dep { name: "webview", allow_ffi: true }
         Dep { name: "client.live_view", allow_ffi: true }
         Dep { name: "client.models" }
-        Dep { name: "client.pane_sync" }
+        Dep { name: "client.pane_sync" }, Dep { name: "client.links" }
         Dep { name: "client.pages", allow_ffi: true }
         Dep { name: "client.contents", allow_ffi: true }
         Dep { name: "client.sandboxes" }

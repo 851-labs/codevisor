@@ -91,7 +91,9 @@ pub struct State {
     /// The tabs as the sidebar shows them, made again when one changes.
     priv strip: Vec<client.side_tabs.SideTab> = []
     // Rebuilt with the rows so a browser turn skips all the unrelated tabs.
+    /// Those with a web page, which is one of the browser or of a plugin.
     priv browser_tabs: Vec<u64> = []
+    priv offers: Offers = .Due([])
     priv leaving: Vec<ClosingPage> = []
     priv accepted: Vec<Confirmation> = []
     priv grants: Vec<client.web.Channel> = []
@@ -139,6 +141,7 @@ pub fn State.new(w: client.workspaces.Workspace) -> State {
     s
 }
 pub fn State.id(s: State) -> view client.workspaces.WorkspaceId { s.id }
+pub fn State.machine(s: State) -> view client.workspaces.MachineId { s.machine }
 priv const NEW_TAB_TITLE: str = "New Tab"
 /// Opens one at the end, where the machine puts it too, and selects it.
 fn State.open_tab(mut s: State) {
@@ -166,7 +169,7 @@ fn State.refresh_strip(mut s: State) {
     s.next_write = s.next_change()
     s.browser_tabs.clear()
     for i in 0..s.tabs.len() {
-        if s.tabs[i].leaves.any({ l => l.content is .Browser(_) }) { s.browser_tabs.push(i) }
+        if s.tabs[i].leaves.any({ l => l.content.has_web_page() }) { s.browser_tabs.push(i) }
     }
     s.strip = [{
         let leaf = t.leaves[t.focused_leaf()]
@@ -205,7 +208,7 @@ pub fn State.place(s: State) -> Place {
         .Shell(_) => .Shell, .Editor(_) => .Editor, .Review(_) => .Review
         .Run(_) => .Other
         .Chat(_) => .Chat, .Browser(_) => .Browser
-        .Side(_) | .Picker(_) | .NewTab(_) | .Placeholder(_) | .Desktop(_) | .Simulator(_) => .Other
+        .Side(_) | .Picker(_) | .NewTab(_) | .Placeholder(_) | .Desktop(_) | .Simulator(_) | .Plugin(_) => .Other
     }
 }
 /// The chats that a person can read in the workspace now, one in each pane at most.

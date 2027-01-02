@@ -87,7 +87,8 @@ priv fn content(w: client.workspaces.Workspace, tab: u64) -> Content {
         .NewChat => .Empty("No Chat History")
         .Chat { id, .. } => .Chat(client.conversation.State.new(id, .ReadOnly))
         .Terminal => .Empty("Terminal Ended")
-        .Run { .. } | .Desktop { .. } | .Browser { .. } | .File { .. } | .Changes | .Simulator { .. } =>
+        .Run { .. } | .Desktop { .. } | .Browser { .. } | .File { .. } | .Changes | .Simulator { .. }
+        | .Plugin { .. } =>
             .Empty("Restore this workspace to use this tab")
     }
 }
