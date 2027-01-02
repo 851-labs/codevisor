@@ -1,20 +1,20 @@
-/// The face of a bot, wherever it shows.
+/// The face of a bot, wherever it shows: the shapes of packages/bot-mascot in the colors of this bot.
 namespace client.mascot
 
-/// Positions in a 100 point square, scaled before the engine tessellates the strokes.
-@derive(Copy) priv struct Pose { x: f32, y: f32, scale: f32, rise: f32, glance: f32 }
-priv fn Pose.at(a: Pose, x: f32, y: f32) -> ui.canvas.Pt {
-    ui.canvas.Pt.new(a.x + x * a.scale, a.y + (y - a.rise) * a.scale)
-}
-priv fn Pose.line(a: Pose, mut c: ui.canvas.Ctx, x: f32, y: f32, ex: f32, ey: f32, width: f32, ink: ui.Color) {
-    c.line(a.at(x, y), a.at(ex, ey), ui.canvas.StrokeStyle { width: width * a.scale, ink, caps: ui.CAP_ROUND })
-}
-@derive(Copy) pub enum Activity {
+@derive(Copy, Eq) pub enum Activity {
     Idle, Asleep
-    /// It looks around.
+    /// It reads from its clipboard.
     Working
     /// The same, for somebody who wants nothing to move.
     StillWorking
+}
+@derive(Copy, Eq) pub enum Framing {
+    /// It stands on the lower edge, and every bot has the same size, with a hat or without.
+    Figure
+    /// As large as the square allows. A hat needs more room, so the bot under it is a little smaller.
+    Portrait
+    /// The same for a circle, which cuts off the feet.
+    Avatar
 }
 /// The same circular backdrop in light and dark, clipping the feet of the portrait.
 pub fn portrait_style(side: f32) -> ui.Style {
@@ -24,312 +24,167 @@ pub fn portrait_style(side: f32) -> ui.Style {
     ui.Style { radius: side / 2.0, gradient: .Some(gradient), clip_children: true }
 }
 
-@derive(Copy) pub enum Framing { Body, Portrait }
 /// In a square of `side`.
-pub fn draw<Msg>(
-    mut v: ui.View<Msg>, b: api.BotMascot, side: f32, activity: Activity = .Idle, framing: Framing = .Body
-) {
-    let moving = activity is .Working
-    let asleep = activity is .Asleep
-    if moving { v.keep_moving() }
-    v.canvas("mascot", ui.Size { w: side, h: side }) { mut c, t =>
-        let wave = if moving { std.f32.sin(t.cycle_ms(1600) * 6.283185) } else { 0.0 }
-        // BotMascotAvatar centers a 1.32x drawing and drops it by 12% of the viewport.
-        let (x, y, size) = match framing {
-            .Body => (0.0f32, 0.0f32, side)
-            .Portrait => (-side * 0.16, -side * 0.04, side * 1.32)
+pub fn draw<Msg>(mut v: ui.View<Msg>, b: api.BotMascot, side: f32, activity: Activity, framing: Framing) {
+    if activity is .Working { v.keep_moving() }
+    let hat = HATS.find_index({ x => x.id == b.hat })
+    let eyewear = EYEWEAR.find_index({ x => x.id == b.eyewear })
+    let pose = match activity { .Idle => IDLE, .Asleep => ASLEEP, .Working | .StillWorking => WORKING }
+    let body = BODIES.find_index({ id => id == b.color }) ?? BODIES.find_index({ id => id == "sunny" }) ?? 0
+    let plain = Colors { body, chosen: .None }
+    let box = ui.Box { w: .Fixed(side), h: .Fixed(side) }
+    v.col("mascot", box) { mut v =>
+        let rest = framing.place(side, hat is .Some(_))
+        let pen = Pen { place: rest, fine: side > FINE_FROM }
+        pen.lay(mut v, pose.shadow, plain)
+        if activity is .Working {
+            let wave = std.f32.sin(ui.Time.from_ns(v.now_ns).cycle_ms(1600) * 6.283185)
+            pen.place = rest.after(breathing(wave))
         }
-        let a = Pose { x, y, scale: size / 100.0, rise: wave * 2.0, glance: wave * 3.0 }
-        let (color, border) = palette(b.color)
-        let ink = ui.Color.from_rgb(border, 1.0)
-        let base = ui.Color.from_rgb(bottom(b.color), 1.0)
-        a.body(mut c, ui.Color.from_rgb(color, 1.0), base, ink)
-        a.hat(mut c, b, ink)
-        a.face(mut c, b, ink, asleep)
-        if activity is .Working | .StillWorking {
-            for sign in [-1.0f32, 1.0] {
-                let x = 50.0 + sign * 17.0
-                let y = 73.0 + wave * sign * 3.5
-                a.line(mut c, x, y, x - sign * 4.0, y + 4.0, 12.0, ink)
-                a.line(mut c, x, y, x - sign * 4.0, y + 4.0, 8.0, base)
+        pen.lay(mut v, pose.body, plain)
+        if eyewear is .Some(i) {
+            let item = EYEWEAR[i]
+            let part = match activity {
+                .Idle => item.idle, .Asleep => item.asleep, .Working | .StillWorking => item.working
             }
-        } else if asleep {
-            let sleep = ui.Color.mix_srgb(base, ink, 0.26)
-            for (x, y, w) in [(80.0f32, 22.0f32, 6.0f32), (84.0, 7.0, 9.0)] {
-                a.line(mut c, x, y, x + w, y, 3.1, sleep)
-                a.line(mut c, x + w, y, x, y + w, 3.1, sleep)
-                a.line(mut c, x, y + w, x + w, y + w, 3.1, sleep)
-            }
+            pen.lay(mut v, part, Colors { body, chosen: item.chosen(b.eyewear_color ?? "") })
         }
+        if hat is .Some(i) {
+            let item = HATS[i]
+            let on_head = Pen { place: pen.place.after(pose.hat), ..pen }
+            on_head.lay(mut v, item.idle, Colors { body, chosen: item.chosen(b.hat_color ?? "") })
+        }
+        pen.lay(mut v, pose.over, plain)
     }
     v.decorative()
 }
-/// Opaque, overlapping round strokes. No shared antialiased edges inside the silhouette.
-priv fn Pose.body(a: Pose, mut c: ui.canvas.Ctx, top: ui.Color, base: ui.Color, ink: ui.Color) {
-    let shade = ui.Color.mix_srgb(base, ink, 0.14)
-    a.line(mut c, 42.0, 50.0, 58.0, 50.0, 34.4, ink)
-    a.line(mut c, 34.0, 50.0, 34.0, 87.0, 18.4, ink)
-    a.line(mut c, 66.0, 50.0, 66.0, 87.0, 18.4, ink)
-    a.line(mut c, 36.0, 68.0, 64.0, 68.0, 22.4, ink)
-    for x in [34.0f32, 66.0] {
-        a.line(mut c, x - 3.0, 90.0, x + 3.0, 90.0, 12.4, ink)
-        a.line(mut c, x - 3.0, 90.0, x + 3.0, 90.0, 8.4, shade)
-        a.line(mut c, x, 50.0, x, 87.0, 14.0, shade)
+/// Larger than this, the corners of the plain shapes would show.
+priv const FINE_FROM: f32 = 120.0
+
+/// The artwork is 500 points wide. These are the boxes that the Swift app cuts out of it.
+priv fn Framing.place(f: Framing, side: f32, has_hat: bool) -> Place {
+    let (x, y, width) = match f {
+        .Figure => (51.0f32, 30.0f32, 398.0f32)
+        .Portrait | .Avatar => if has_hat { (31.745f32, 1.49f32, 436.51f32) } else { (49.745f32, 39.49f32, 400.51f32) }
     }
-    // The inside of the outline meets both legs on a single semicircle.
-    let arch = a.at(50.0, 86.0)
-    let warm = ui.Color.mix_srgb(top, base, 0.70)
-    let fill = ui.canvas.StrokeStyle { ink: warm, width: 6.0 * a.scale }
-    c.arc(arch, 11.8 * a.scale, 3.141593, 6.283185, fill)
-    let rim = ui.canvas.StrokeStyle { ink, width: 2.4 * a.scale }
-    c.arc(arch, 8.0 * a.scale, 3.141593, 6.283185, rim)
-    a.line(mut c, 42.0, 50.0, 58.0, 50.0, 30.0, top)
-    // Follow the shoulder curve, then paint straight across to the sides.
-    let steps: u64 = if a.scale < 0.8 { 20 } else { 52 }
-    for i in 0..steps {
-        let t = i.to_f32() / (steps - 1).to_f32()
-        let y = 38.0 + 35.0 * t
-        let dy = std.num.max(0.0, 50.0 - y)
-        let half = 8.0 + std.f32.sqrt(144.0 - dy * dy)
-        let color = ui.Color.mix_srgb(top, base, 0.70 * t)
-        a.line(mut c, 50.0 - half, y, 50.0 + half, y, 6.0, color)
+    let (left, top, size) = match f {
+        .Figure | .Portrait => (0.0f32, 0.0f32, side)
+        .Avatar => (-0.16 * side, -0.04 * side, 1.32 * side)
     }
-    let sole = ui.Color.mix_srgb(base, shade, 0.45)
-    for x in [34.0f32, 66.0] { a.line(mut c, x - 3.0, 89.0, x + 3.0, 89.0, 7.5, sole) }
-    for i in 0..12 {
-        let t = i.to_f32() / 11.0
-        let y = 73.0 + 13.0 * t
-        let color = ui.Color.mix_srgb(top, base, 0.70 + 0.30 * t)
-        for x in [34.0f32, 66.0] { a.line(mut c, x, y, x, y + 0.2, 13.9, color) }
+    let scale = size / width
+    Place { a: scale, d: scale, x: left - x * scale, y: top - y * scale }
+}
+/// Up and down a little, with its feet on the ground.
+priv fn breathing(wave: f32) -> Place {
+    let tall = 1.0 + 0.012 * wave
+    let wide = 2.0 - tall
+    Place { a: wide, d: tall, x: 250.0 * (1.0 - wide), y: 412.0 * (1.0 - tall) }
+}
+
+/// From the points of the artwork to those of the view.
+@derive(Copy) struct Place { a: f32 = 1.0, b: f32 = 0.0, c: f32 = 0.0, d: f32 = 1.0, x: f32 = 0.0, y: f32 = 0.0 }
+priv fn Place.at(p: Place, x: f32, y: f32) -> (f32, f32) { (p.a * x + p.c * y + p.x, p.b * x + p.d * y + p.y) }
+priv fn Place.after(p: Place, inner: Place) -> Place {
+    let (x, y) = p.at(inner.x, inner.y)
+    Place {
+        a: p.a * inner.a + p.c * inner.b, b: p.b * inner.a + p.d * inner.b
+        c: p.a * inner.c + p.c * inner.d, d: p.b * inner.c + p.d * inner.d, x, y
     }
 }
 
-priv fn Pose.face(a: Pose, mut c: ui.canvas.Ctx, b: api.BotMascot, ink: ui.Color, asleep: bool) {
-    let x = 50.0 + a.glance
-    let glint = ui.Color.from_rgb(0xffffff, 1.0)
-    if asleep {
-        a.line(mut c, 45.0, 55.0, 55.0, 56.0, 2.6, ink)
-    } else {
-        a.line(mut c, x, 55.0, x, 57.0, 15.0, ink)
-        a.line(mut c, x + 3.0, 53.0, x + 3.2, 53.0, 3.7, glint)
-        if a.scale > 0.6 { a.line(mut c, x - 3.0, 59.0, x - 2.8, 59.0, 1.8, glint) }
+/// Layers from `first` up to `end`.
+@derive(Copy) struct Run { first: u64, end: u64 }
+/// The same twice: with few triangles, and for a large picture.
+@derive(Copy) struct Part { small: Run, large: Run }
+@derive(Copy) struct Pose { shadow: Part, body: Part, over: Part, hat: Place }
+/// Something to wear. A hat is the same in every pose and only moves.
+struct Item { id: str, swatches: str, idle: Part, working: Part, asleep: Part }
+/// Which of its own colors somebody chose. Without one, the color goes with the body.
+fn Item.chosen(i: Item, color: str) -> Option<u64> {
+    let at = 0u64
+    for one in i.swatches.split(" ") {
+        if one == color { return .Some(at) }
+        at += 1
     }
-    let rim = swatch(b.eyewear_color ?? "", ink)
-    match b.eyewear {
-        "specs" | "monocle" => {
-            if b.eyewear == "specs" {
-                a.line(mut c, 26.0, 54.0, 38.0, 54.0, 2.5, rim)
-                a.line(mut c, 62.0, 54.0, 74.0, 54.0, 2.5, rim)
-            }
-            let stroke = ui.canvas.StrokeStyle { width: 2.0 * a.scale, ink: rim }
-            c.arc(a.at(50.0, 56.0), 12.0 * a.scale, 0.0, 6.283185, stroke)
-        }
-        "shades" | "goggles" | "nightVision" | "safety" | "welder" | "anaglyph" => {
-            let lens = swatch(b.eyewear_color ?? "", ui.Color.from_rgb(0x305797, 1.0))
-            a.line(mut c, 26.0, 53.0, 74.0, 53.0, 5.0, rim)
-            for i in [40.0f32, 60.0] {
-                let color = if b.eyewear == "anaglyph" && i < 50.0 { ui.Color.from_rgb(0xff5555, 1.0) } else { lens }
-                a.line(mut c, i - 2.0, 56.0, i + 2.0, 56.0, 16.0, color)
-                a.line(mut c, i - 3.0, 56.0, i, 53.0, 2.0, glint.scale_alpha(0.7))
-            }
-        }
-        _ => {}
-    }
-}
-priv fn Pose.hat(a: Pose, mut c: ui.canvas.Ctx, b: api.BotMascot, ink: ui.Color) {
-    let auto = swatch(b.color, ui.Color.from_rgb(0x4A6FA8, 1.0))
-    let fabric = swatch(b.hat_color ?? "", auto)
-    let gold = ui.Color.from_rgb(0xffbd28, 1.0)
-    let red = ui.Color.from_rgb(0xf34a58, 1.0)
-    match b.hat {
-        "antennae" => {
-            let (color, _) = palette(b.color)
-            let tip = ui.Color.from_rgb(color, 1.0)
-            a.line(mut c, 50.0, 34.0, 50.0, 21.0, 5.0, ink)
-            a.line(mut c, 50.0, 34.0, 50.0, 21.0, 2.0, tip)
-            a.line(mut c, 50.0, 20.0, 50.2, 20.0, 10.0, ink)
-            a.line(mut c, 50.0, 20.0, 50.2, 20.0, 6.0, tip)
-        }
-        "crown" => {
-            for x in [32.0f32, 50.0, 68.0] {
-                a.line(mut c, x, 18.0, x, 30.0, 9.0, gold)
-            }
-            a.line(mut c, 32.0, 28.0, 68.0, 28.0, 13.0, gold)
-            a.line(mut c, 50.0, 27.0, 51.0, 27.0, 7.0, red)
-        }
-        "party" | "wizard" | "conical" => {
-            let shade = if b.hat == "conical" { gold } else { fabric }
-            let edge: f32 = if b.hat == "conical" { 9.0 } else { 27.0 }
-            for i in 0..12 {
-                let x = (50.0 - edge) * i.to_f32() / 12.0
-                let y = 9.0 + i.to_f32() * 2.0
-                a.line(mut c, 50.0 - x, y, 50.5 + x, y, 6.0, shade)
-            }
-            if b.hat == "party" { a.line(mut c, 39.0, 24.0, 56.0, 18.0, 4.0, red) }
-            if b.hat == "wizard" { a.line(mut c, 16.0, 33.0, 84.0, 33.0, 7.0, fabric) }
-            if b.hat != "conical" { a.line(mut c, 50.0, 9.0, 51.0, 9.0, 10.0, gold) }
-        }
-        "duck" => {
-            a.line(mut c, 39.0, 26.0, 62.0, 26.0, 20.0, gold)
-            a.line(mut c, 60.0, 15.0, 61.0, 15.0, 22.0, gold)
-            a.line(mut c, 68.0, 17.0, 76.0, 17.0, 6.0, red)
-            a.line(mut c, 61.0, 13.0, 62.0, 13.0, 4.0, ink)
-        }
-        "tophat" | "bucket" | "cowboy" | "straw" | "floppy" => {
-            let color = match b.hat {
-                "cowboy" => ui.Color.from_rgb(0x995233, 1.0), "straw" => gold, _ => fabric
-            }
-            let y: f32 = if b.hat == "tophat" { 10.0 } else { 20.0 }
-            for x in [37.0f32, 50.0, 63.0] { a.line(mut c, x, y, x, 31.0, 15.0, color) }
-            a.line(mut c, 33.0, 26.0, 67.0, 26.0, 7.0, ink)
-            let edge: f32 = if b.hat == "floppy" { 10.0 } else if b.hat == "bucket" { 25.0 } else { 18.0 }
-            a.line(mut c, edge, 34.0, 100.0 - edge, 34.0, 9.0, color)
-            if b.hat == "cowboy" {
-                a.line(mut c, 16.0, 24.0, 23.0, 34.0, 9.0, color)
-                a.line(mut c, 84.0, 24.0, 77.0, 34.0, 9.0, color)
-            }
-        }
-        "beanie" => a.beanie(mut c, fabric, ink)
-        "hardhat" | "propeller" | "beret" | "chef" | "sailor" | "pumpkin" => {
-            let color = match b.hat {
-                "hardhat" => gold, "chef" | "sailor" => ui.Color.from_rgb(0xffffff, 1.0)
-                "pumpkin" => ui.Color.from_rgb(0xff8125, 1.0), _ => fabric
-            }
-            a.line(mut c, 40.0, 24.0, 60.0, 24.0, 28.0, color)
-            a.line(mut c, 24.0, 34.0, 76.0, 34.0, 10.0, ui.Color.mix_srgb(color, ink, 0.3))
-            match b.hat {
-                "propeller" => a.line(mut c, 32.0, 7.0, 68.0, 7.0, 5.0, red)
-                "hardhat" => a.line(mut c, 50.0, 12.0, 50.0, 27.0, 8.0, ui.Color.from_rgb(0xffdf86, 1.0))
-                "beret" => a.line(mut c, 24.0, 22.0, 60.0, 16.0, 21.0, fabric)
-                "chef" => for x in [31.0f32, 50.0, 69.0] { a.line(mut c, x, 16.0, x, 19.0, 23.0, color) }
-                "sailor" => a.line(mut c, 24.0, 33.0, 76.0, 33.0, 6.0, ui.Color.from_rgb(0x2b3a67, 1.0))
-                "pumpkin" => {
-                    a.line(mut c, 50.0, 12.0, 55.0, 6.0, 6.0, ui.Color.from_rgb(0x2d5e45, 1.0))
-                    for x in [41.0f32, 59.0] { a.line(mut c, x, 21.0, x, 22.0, 6.0, ink) }
-                }
-                _ => {}
-            }
-        }
-        _ => {}
-    }
+    .None
 }
 
-priv fn Pose.beanie(a: Pose, mut c: ui.canvas.Ctx, fabric: ui.Color, ink: ui.Color) {
-    let white = ui.Color.from_rgb(0xffffff, 1.0)
-    let light = ui.Color.mix_srgb(fabric, white, 0.40)
-    let dark = ui.Color.mix_srgb(fabric, ink, 0.24)
-    a.line(mut c, 50.0, 10.0, 50.2, 10.0, 12.8, ink)
-    a.line(mut c, 50.0, 10.0, 50.2, 10.0, 8.5, light)
-    for pass in 0..2 {
-        let outline = pass == 0
-        let width: f32 = if outline { 8.0 } else { 4.0 }
-        let count: u64 = if a.scale < 0.8 { 11 } else { 22 }
-        for i in 0..count {
-            let angle = 1.570796 * i.to_f32() / (count - 1).to_f32()
-            let t = 1.0 - std.f32.cos(angle)
-            let x = 20.0 * std.f32.sin(angle)
-            let y = 15.0 + 13.0 * t
-            let color = if outline { ink } else { ui.Color.mix_srgb(light, fabric, t) }
-            a.line(mut c, 49.9 - x, y, 50.1 + x, y, width, color)
-        }
+/// The tables are text: the language copies a table of numbers as a whole for each one that is read from it. Every
+/// number has as many signs as its column, of ninety that need nothing before them in a text.
+priv fn number(table: [u8], at: u64, signs: u64) -> u64 {
+    let out = 0u64
+    for i in at..at + signs {
+        let sign = table[i].to_u64()
+        out = out * 90 + sign - 35 - (if sign > 36 { 1 } else { 0 }) - (if sign > 92 { 1 } else { 0 })
     }
-    for y in [31.0f32, 33.0, 35.0] { a.line(mut c, 26.5, y, 73.5, y, 8.0, ink) }
-    for y in [31.0f32, 33.0, 35.0] { a.line(mut c, 26.5, y, 73.5, y, 4.0, fabric) }
-    if a.scale >= 0.6 {
-        for i in 0..14 {
-            let x = 27.25 + i.to_f32() * 3.5
-            a.line(mut c, x, 30.8, x, 35.2, 1.0, dark)
-        }
+    out
+}
+/// Triangles between `first` and `end` that fade from one tone to the other.
+@derive(Copy) struct Layer { corner: u64, first: u64, end: u64, from: Tone, to: Tone }
+fn Layer.read(n: u64) -> Layer {
+    let (all, at) = (std.bytes.of_str(LAYERS), n * 15)
+    Layer {
+        corner: number(all, at, 3), first: number(all, at + 3, 3), end: number(all, at + 6, 3)
+        from: Tone.read(all, at + 9), to: Tone.read(all, at + 12)
     }
+}
+/// Where a color is in `INKS`.
+@derive(Copy) enum Tone {
+    Same(u64)
+    /// One for each body.
+    OfBody(u64)
+    /// One for each body, and then one for each color that can be chosen.
+    OfItem(u64)
+    /// One for each body, and then for each color that can be chosen again one for each body.
+    OfBoth(u64)
+}
+priv fn Tone.read(table: [u8], at: u64) -> Tone {
+    let place = number(table, at + 1, 2)
+    match number(table, at, 1) { 0 => .Same(place), 1 => .OfBody(place), 2 => .OfItem(place), _ => .OfBoth(place) }
+}
+@derive(Copy) struct Colors { body: u64, chosen: Option<u64> }
+fn Colors.ink(c: Colors, t: Tone) -> ui.Color {
+    let at = match t {
+        .Same(at) => at, .OfBody(at) => at + c.body
+        .OfItem(at) => at + if c.chosen is .Some(i) { BODIES.len() + i } else { c.body }
+        .OfBoth(at) => at + c.body + if c.chosen is .Some(i) { (i + 1) * BODIES.len() } else { 0 }
+    }
+    let ink = number(std.bytes.of_str(INKS), at * 5, 5).to_u32()
+    ui.Color.from_rgb(ink >> 8, (ink & 255).to_f32() / 255.0)
 }
 
-/// Body and outline from packages/bot-mascot/src/data/bot-mascot-data.json.
-pub fn palette(id: str) -> (u32, u32) {
-    match id {
-        "classic" => (0xFFFFFF, 0x16161A)
-        "mint" => (0xC9F7E6, 0x16161A)
-        "lilac" => (0xDCCFFF, 0x2A1B57)
-        "bubblegum" => (0xFFD1E6, 0x16161A)
-        "sky" => (0xD3EEFF, 0x0F2A44)
-        "tomato" => (0xFFA48C, 0x3D0F0A)
-        "electric" => (0x7A8CFF, 0x16161A)
-        "dream" => (0xCDB8FF, 0x2A1B57)
-        "ruby" => (0xF7909F, 0x3A0711)
-        "tangerine" => (0xFFCB8F, 0x3D1D06)
-        "lime" => (0xEEF9A8, 0x1F2A06)
-        "clover" => (0xC4F2B4, 0x0E2E15)
-        "aqua" => (0xBDF4F7, 0x08303A)
-        "grape" => (0xE8CCFF, 0x2C0B4A)
-        "orchid" => (0xFFC8F2, 0x3A0A33)
-        "cocoa" => (0xE3BB98, 0x2A1406)
-        "slate" => (0xE1E6EE, 0x1A2233)
-        _ => (0xFFE27A, 0x3B2410)
-    }
-}
-/// The color of a hat or glasses, or `fallback` for one that this version doesn't know.
-pub fn swatch(id: str, fallback: ui.Color) -> ui.Color {
-    let rgb: u32 = match id {
-        "red" => 0xE5484D
-        "orange" => 0xFF8A3D
-        "yellow" => 0xFFC93C
-        "green" => 0x3FBF7F
-        "teal" => 0x2FB5B0
-        "blue" => 0x4F7BFF
-        "purple" => 0x8B5CF6
-        "pink" => 0xFF6FA5
-        "peach" => 0xFFAA80
-        "cream" => 0xF4EEE2
-        "charcoal" => 0x3A3F4B
-        "navy" => 0x2B3A67
-        "black" => 0x1D1E24
-        "burgundy" => 0x6E2234
-        "forest" => 0x2D5E45
-        "olive" => 0x6B7449
-        "tan" => 0xB89263
-        "grey" => 0x9198A6
-        "sunny" => 0x4F73EB
-        "mint" => 0x4A6FA8
-        "lilac" => 0x4A6FA8
-        "bubblegum" => 0x4A6FA8
-        "sky" => 0x3D4152
-        "tomato" => 0x3F5E92
-        "electric" => 0x3D4152
-        "dream" => 0x4A6FA8
-        "ruby" => 0x4A6FA8
-        "tangerine" => 0x4A6FA8
-        "lime" => 0x4A6FA8
-        "clover" => 0x4A6FA8
-        "aqua" => 0x3D4152
-        "grape" => 0x4A6FA8
-        "orchid" => 0x4A6FA8
-        "cocoa" => 0x4A6FA8
-        "slate" => 0x3D4152
-        "classic" => 0x4A6FA8
-        _ => return fallback
-    }
-    ui.Color.from_rgb(rgb, 1.0)
-}
-
-/// Lower gradient stops from packages/bot-mascot/src/data/bot-mascot-data.json.
-pub fn bottom(id: str) -> u32 {
-    match id {
-        "classic" => 0xE0E1E7
-        "mint" => 0x6FD6B8
-        "lilac" => 0xA68CF5
-        "bubblegum" => 0xFF8DBF
-        "sky" => 0x7DC2F5
-        "tomato" => 0xF2553F
-        "electric" => 0x4A4DF0
-        "dream" => 0xFFC4A3
-        "ruby" => 0xD42A4F
-        "tangerine" => 0xFF8F33
-        "lime" => 0xB4DC3C
-        "clover" => 0x5DC46A
-        "aqua" => 0x2EC4D4
-        "grape" => 0xB054E8
-        "orchid" => 0xE059D0
-        "cocoa" => 0xA0663F
-        "slate" => 0x8E9AAF
-        _ => 0xFFB938
+@derive(Copy) struct Pen { place: Place, fine: bool }
+/// No layer has more corners, as the numbers of its triangles say.
+priv const MOST_CORNERS: u64 = 256
+priv fn Pen.lay<Msg>(p: Pen, mut v: ui.View<Msg>, part: Part, colors: Colors) {
+    let run = if p.fine { part.large } else { part.small }
+    let sides = std.bytes.of_str(TRIANGLES)
+    let all = std.bytes.of_str(CORNERS)
+    let points: [(f32, f32); 256] = [(0.0f32, 0.0f32); 256]
+    let inks: [ui.Color; 256] = [ui.Color.clear(); 256]
+    for n in run.first..run.end {
+        let layer = Layer.read(n)
+        let (from, to) = (colors.ink(layer.from), colors.ink(layer.to))
+        let last = if (n + 1) * 15 < LAYERS.len() { Layer.read(n + 1).corner } else { all.len() / 2 }
+        // A corner is in several triangles, and only worked out once. They are in tenths of a point, from 150 points
+        // to the left of the artwork and above it.
+        for i in 0..std.num.min((last - layer.corner) / 3, MOST_CORNERS) {
+            let at = (layer.corner + i * 3) * 2
+            points[i] = p.place.at(
+                number(all, at, 2).to_f32() / 10.0 - 150.0, number(all, at + 2, 2).to_f32() / 10.0 - 150.0
+            )
+            let share = number(all, at + 4, 2)
+            inks[i] = if share == 0 { from } else { ui.Color.mix_srgb(from, to, share.to_f32() / 255.0) }
+        }
+        for triangle in layer.first / 4..layer.end / 4 {
+            let at = triangle * 8
+            let (a, b, c) = (number(sides, at, 2), number(sides, at + 2, 2), number(sides, at + 4, 2))
+            // Its sides inside of a shape have no soft edge, or they would show.
+            let inner = number(sides, at + 6, 2).to_u32() * ui.engine.TRI_SHARP_AB
+            v.tri(ui.engine.tri_inst(
+                points[a].0, points[a].1, points[b].0, points[b].1, points[c].0, points[c].1
+                inks[a], inks[b], inks[c], 1.0, ui.engine.NO_CLIP, inner
+            ))
+        }
     }
 }

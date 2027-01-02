@@ -56,7 +56,7 @@ fn Form.customize(f: Form, category: Category, w: f32, p: kit.Palette, mut v: ui
             }
         }
         v.col("preview", ui.Box { w: .Fixed(room), h: .Hug, align: .Center, gap: 20.0 }) { mut v =>
-            client.mascot.draw(mut v, f.look, 180.0)
+            client.mascot.draw(mut v, f.look, 180.0, .Idle, .Portrait)
             kit.divider(mut v, "line", p)
             match category {
                 .Color => {
@@ -123,7 +123,7 @@ priv fn Form.parts(
                 kit.choice_tile(mut v, id, title, id == worn, look, p, move pick) { mut v, size =>
                     let preview = f.look.clone()
                     if field is .Hat { preview.hat = id.clone() } else { preview.eyewear = id.clone() }
-                    client.mascot.draw(mut v, preview, size)
+                    client.mascot.draw(mut v, preview, size, .Idle, .Portrait)
                 }
             }
         }

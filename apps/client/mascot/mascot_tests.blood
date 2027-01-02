@@ -1,0 +1,50 @@
+namespace client.mascot
+
+/// One bot in a picture of 48 points.
+struct Shown { look: api.BotMascot, activity: Activity = .Idle, framing: Framing = .Figure }
+impl ui.App<u64> for Shown {
+    fn draw(s: Shown, mut v: ui.View<u64>) { draw(mut v, s.look, 48.0, s.activity, s.framing) }
+    fn on(mut _s: Shown, _m: u64, mut _c: ui.Cmds<u64>) {}
+}
+priv fn look(color: str, hat: str = "none", eyewear: str = "none") -> api.BotMascot {
+    api.BotMascot { color: color.clone(), hat: hat.clone(), eyewear: eyewear.clone() }
+}
+/// The triangles of a bot, which are its shapes and its colors.
+priv fn triangles(s: Shown) -> Vec<ui.engine.TriInst> {
+    let w = ui.Scene.new<u64>(48.0, 48.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step(s, mut sh, ui.OutlineText {})
+    w.slab.shown.tris.clone()
+}
+
+test "every hat and every pair of glasses is drawn in every pose, and takes few triangles" {
+    for activity in [Activity.Idle, .StillWorking, .Asleep] {
+        let plain = triangles(Shown { look: look("mint"), activity }).len()
+        assert plain > 100
+        for item in HATS { assert triangles(Shown { look: look("mint", item.id), activity }).len() > plain }
+        for item in EYEWEAR { assert triangles(Shown { look: look("mint", "none", item.id), activity }).len() > plain }
+    }
+    // A list and a feed show a dozen of them.
+    let most = Shown { look: look("mint", "wizard", "welder"), activity: .Working }
+    assert triangles(most).len() < 1500
+}
+test "what only a newer version knows is left out, and a new color looks like the first" {
+    let known = triangles(Shown { look: look("sunny") })
+    let newer = triangles(Shown { look: look("future", "halo", "contacts") })
+    assert newer.len() == known.len()
+    for i in 0..known.len() {
+        let (a, b) = (std.simd.f16x4.to_array(newer[i].ink_a), std.simd.f16x4.to_array(known[i].ink_a))
+        for c in 0..4 { assert a[c].to_f32() == b[c].to_f32() }
+    }
+}
+test "a hat has the color that was chosen, or else one that goes with the body" {
+    let beanie = HATS[HATS.find_index({ x => x.id == "beanie" }) ?? 0]
+    assert beanie.chosen("red") == .Some(0) && beanie.chosen("auto") is .None && beanie.chosen("plaid") is .None
+    let red = Colors { body: 0, chosen: beanie.chosen("red") }
+    let plain = Colors { body: 0, chosen: .None }
+    let changed: u64 = 0
+    for n in beanie.idle.small.first..beanie.idle.small.end {
+        if red.ink(Layer.read(n).from) != plain.ink(Layer.read(n).from) { changed += 1 }
+    }
+    assert changed > 0
+}

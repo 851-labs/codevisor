@@ -144,7 +144,7 @@ fn State.draw_chat(
                     if portrait(author.id) is .Some(b) {
                         let at = ui.Rect.new(0.0, 0.0, side, side)
                         kit.place_styled(mut v, "face", at, client.mascot.portrait_style(side)) { mut v =>
-                            client.mascot.draw(mut v, b, side, .Idle, .Portrait)
+                            client.mascot.draw(mut v, b, side, .Idle, .Avatar)
                         }
                     }
                     else { kit.avatar(mut v, "author", kit.Person { name: author.name.clone() }, kit.Avatar { side }, p) }
