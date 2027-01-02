@@ -192,11 +192,13 @@ static uint64_t glass_key(UiMetal *m, const GlassPass *p, GlassUnder n, simd_flo
 }
 
 // 10 bits a color keep wide blurs smooth, and unlike floats can't hold a value that isn't a number, which the
-// levels would spread over all glass.
+// levels would spread over all glass. But they have two bits for the alpha, and what glass sees is divided by that, so
+// it got bright spots at its corners where a window is clear. Such a window takes the floats.
 static bool glass_texture(UiMetal *m, GlassCut *cut) {
+    MTLPixelFormat format = is_clear(m) ? MTLPixelFormatRGBA16Float : MTLPixelFormatRGB10A2Unorm;
     NSUInteger w = MAX((NSUInteger)m->width_pt / 2u, 1u), h = MAX((NSUInteger)m->height_pt / 2u, 1u);
-    if (cut->tex && cut->tex.width == w && cut->tex.height == h) return true;
-    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGB10A2Unorm width:w height:h mipmapped:YES];
+    if (cut->tex && cut->tex.width == w && cut->tex.height == h && cut->tex.pixelFormat == format) return true;
+    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:w height:h mipmapped:YES];
     td.mipmapLevelCount = MIN(td.mipmapLevelCount, GLASS_LEVELS);
     td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
     td.storageMode = MTLStorageModePrivate;
@@ -303,7 +305,7 @@ static bool glass_near(UiMetal *m, const GlassPass *p, const GlassCut *cut) {
     id<MTLRenderCommandEncoder> e = [p->cb renderCommandEncoderWithDescriptor:d];
     if (!e) return false;
     float half_pt[2] = { 0.25f / (float)m->width_pt, 0.25f / (float)m->height_pt };
-    [e setRenderPipelineState:p->psos->state[PIPE_BLUR_FIRST]];
+    [e setRenderPipelineState:p->psos->state[is_clear(m) ? PIPE_FINE_BLUR_FIRST : PIPE_BLUR_FIRST]];
     [e setFragmentTexture:p->target atIndex:0];
     [e setFragmentBytes:half_pt length:sizeof(half_pt) atIndex:0];
     [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3]; ui_probe_draw();
@@ -354,13 +356,13 @@ static bool glass_blur(UiMetal *m, const GlassPass *p, const GlassCut *cut, cons
         bp.colorAttachments[0].storeAction = MTLStoreActionStore;
         id<MTLRenderCommandEncoder> be = [p->cb renderCommandEncoderWithDescriptor:bp];
         if (!be) return false;
-        [be setRenderPipelineState:p->psos->state[PIPE_BLUR]];
+        [be setRenderPipelineState:p->psos->state[is_clear(m) ? PIPE_FINE_BLUR : PIPE_BLUR]];
         [be setFragmentTexture:i ? cut->level[i - 1u] : cut->near atIndex:0];
         [be drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3]; ui_probe_draw();
         // One pixel in the pass of the last level looks at the ones before it.
         if (w->n && *seen && i > 0u && i + 1u == levels) {
             float size[2] = { (float)m->width_pt, (float)m->height_pt };
-            [be setRenderPipelineState:p->psos->state[PIPE_LOOK]];
+            [be setRenderPipelineState:p->psos->state[is_clear(m) ? PIPE_FINE_LOOK : PIPE_LOOK]];
             [be setScissorRect:(MTLScissorRect){ 0u, 0u, 1u, 1u }];
             [be setFragmentTexture:cut->level[MIN(i - 1u, 2u)] atIndex:0];
             [be setFragmentBytes:w->box length:w->n * sizeof(w->box[0]) atIndex:0];

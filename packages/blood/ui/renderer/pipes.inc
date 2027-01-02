@@ -18,6 +18,8 @@ static WGPURenderPipeline make_pipe(Gpu *g, Pipe which) {
         [PIPE_IMAGE]       = { "image_vs", "image_fs", 1, false },
         [PIPE_BLUR_FIRST]  = { "vs_fullscreen", "fs_blur_first", 2, false },
         [PIPE_BLUR]        = { "vs_fullscreen", "fs_blur", 2, false },
+        [PIPE_FINE_BLUR_FIRST] = { "vs_fullscreen", "fs_blur_first", 2, false },
+        [PIPE_FINE_BLUR]   = { "vs_fullscreen", "fs_blur", 2, false },
         [PIPE_LOOK]        = { "vs_fullscreen", "fs_look", 2, false },
         [PIPE_GLASS_SINGLE] = { "vs_glass", "fs_glass_single", 2, true },
         [PIPE_GLASS]       = { "vs_glass", "fs_glass", 2, true },
@@ -36,6 +38,7 @@ static WGPURenderPipeline make_pipe(Gpu *g, Pipe which) {
     switch (which) {
     case PIPE_BLUR_FIRST: case PIPE_BLUR: target.format = WGPUTextureFormat_RGB10A2Unorm; break;
     case PIPE_LOOK: target.format = WGPUTextureFormat_RGBA8Unorm; break;
+    case PIPE_FINE_BLUR_FIRST: case PIPE_FINE_BLUR:
     case PIPE_FILM_FIRST: case PIPE_FILM: case PIPE_FILM_WIDE: target.format = WGPUTextureFormat_RGBA16Float; break;
     case PIPE_SHOW: target.format = g->show_format; break;
     case PIPE_PLAIN: break;

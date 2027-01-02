@@ -140,9 +140,10 @@ static bool make_levels(const Texture *t, WGPUTextureView level[GLASS_LEVELS], u
 }
 
 // 10 bits a color keep wide blurs smooth, and unlike floats can't hold a value that isn't a number, which the
-// levels would spread over all glass.
+// levels would spread over all glass. But they have two bits for the alpha, and what glass sees is divided by that, so
+// it got bright spots at its corners where a window is clear. Such a window takes the floats.
 static bool blur_textures(UiRenderer *r, GlassCut *cut) {
-    const WGPUTextureFormat format = WGPUTextureFormat_RGB10A2Unorm;
+    const WGPUTextureFormat format = r->is_clear ? WGPUTextureFormat_RGBA16Float : WGPUTextureFormat_RGB10A2Unorm;
     const WGPUTextureUsage usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
     const uint32_t w = max_u32((uint32_t)r->width / 2u, 1u), h = max_u32((uint32_t)r->height / 2u, 1u);
     if (!cut->seen) {
@@ -150,7 +151,7 @@ static bool blur_textures(UiRenderer *r, GlassCut *cut) {
         cut->fitting = 0u;
     }
     if (!cut->seen) return false;
-    if (cut->blur.tex && cut->blur.w == w && cut->blur.h == h) return true;
+    if (cut->blur.tex && cut->blur.w == w && cut->blur.h == h && cut->blur.format == format) return true;
     memset(cut->seen, 0, r->tiles.n * sizeof(Sums));
     cut->fitting = 0u;
     drop_levels(cut->level);
@@ -287,16 +288,18 @@ static void glass_blur(Frame *f, const GlassCut *cut, const Area *fresh, uint32_
     const UiRenderer *r = f->r;
     const DrawData first = { .look = { 0.25f / r->width, 0.25f / r->height } };
     const float w = (float)r->target.w, h = (float)r->target.h;
+    const bool is_fine = cut->blur.format == WGPUTextureFormat_RGBA16Float;
+    const Pipe to_near = is_fine ? PIPE_FINE_BLUR_FIRST : PIPE_BLUR_FIRST, to_level = is_fine ? PIPE_FINE_BLUR : PIPE_BLUR;
     Shares places = { .n = fresh->n };
     for (uint32_t i = 0; i < fresh->n; i++) {
         const Pixels p = fresh->at[i];
         places.at[i] = (Box){ (float)p.x / w, (float)p.y / h, (float)(p.x + p.w) / w, (float)(p.y + p.h) / h };
     }
-    if (places.n) blur_pass(f, cut->near.view, PIPE_BLUR_FIRST, source, &first, &places, 1.0f / (float)cut->near.w, 1.0f / (float)cut->near.h, cut->near.w, cut->near.h);
+    if (places.n) blur_pass(f, cut->near.view, to_near, source, &first, &places, 1.0f / (float)cut->near.w, 1.0f / (float)cut->near.h, cut->near.w, cut->near.h);
     for (uint32_t i = 0; i < levels; i++) {
         const float from_w = (float)(i ? level_w(cut, i - 1u) : cut->near.w), from_h = (float)(i ? level_h(cut, i - 1u) : cut->near.h);
         if (i == behind) places = (Shares){ 1u, { { 0.0f, 0.0f, 1.0f, 1.0f } } };
-        if (places.n) blur_pass(f, cut->level[i], PIPE_BLUR, i ? cut->level[i - 1u] : cut->near.view, NULL, &places, BLUR_REACH / from_w, BLUR_REACH / from_h, level_w(cut, i), level_h(cut, i));
+        if (places.n) blur_pass(f, cut->level[i], to_level, i ? cut->level[i - 1u] : cut->near.view, NULL, &places, BLUR_REACH / from_w, BLUR_REACH / from_h, level_w(cut, i), level_h(cut, i));
     }
 }
 

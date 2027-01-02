@@ -5,6 +5,7 @@
 #define _CRT_SECURE_NO_WARNINGS // Microsoft's names for getenv and fopen exist nowhere else.
 #include "../ui_renderer.h"
 #include "../ui_clips.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -562,6 +563,51 @@ static void test_glass_in_a_clear_window(UiRenderer *r) {
     CHECK(at(39.5f, 70).a < 110, "the line around the glass hides what is behind the window: %d", at(39.5f, 70).a);
 }
 
+// Two parts of a panel, each on its own color with a soft shadow. Shadows aren't black things for the glass to show, or
+// its straight edges get dark and its corners stay bright. So it looks as on a page of that color.
+static uint32_t panel_parts(QuadInst *out, float ink) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < 2u; i++) {
+        const float y = 50.0f + 60.0f * (float)i;
+        out[n] = quad(20, y, 280, 52, ink, ink, ink, 0);
+        out[n].radii = half(i ? 26 : 16, i ? 26 : 16, i ? 26 : 16, i ? 26 : 16);
+        out[n].fill[3] = (_Float16)0.96f;
+        out[n++].shadow = half(12, 5, 0, 0.22f);
+        out[n] = glass(20, y, 280, 52, 1);
+        out[n].border = half(0.85f, 0, 0, 1);
+        out[n].second_ink = half(0, 0, 0, ink < 0.5f ? 1 : 0);
+        out[n].radii = out[n - 1u].radii;
+        n++;
+    }
+    return n;
+}
+static void test_even_glass_in_a_clear_window(UiRenderer *r) {
+    static const float inks[2] = { 0.95f, 0.014f };
+    for (uint32_t k = 0; k < 2u; k++) {
+        QuadInst quads[5] = { quad(0, 0, W, H, inks[k], inks[k], inks[k], 0) };
+        draw_quads(r, quads, 1u + panel_parts(quads + 1, inks[k]));
+        memcpy(other, pixels, sizeof(pixels));
+        UiFrame clear = { .quads = quads, .quad_count = panel_parts(quads, inks[k]), .clear_rgba = 0x01010100u };
+        draw(r, &clear, NULL);
+        for (uint32_t part = 0; part < 2u; part++) {
+            int off = 0, darkest = 255, brightest = 0;
+            for (float y = 54.0f; y < 99.0f; y += 1.0f) {
+                for (float x = 30.0f; x < 290.0f; x += 1.0f) {
+                    const float py = y + 60.0f * (float)part;
+                    const float in = part ? 26.0f : 16.0f, dx = fmaxf(fmaxf(20.0f + in - x, x - 300.0f + in), 0.0f);
+                    const float dy = fmaxf(fmaxf(50.0f + in - y, y - 102.0f + in), 0.0f);
+                    if (dx * dx + dy * dy > (in - 3.0f) * (in - 3.0f)) continue;
+                    const int c = at(x, py).g, page = other[((uint32_t)(py * SCALE) * PX_W + (uint32_t)(x * SCALE)) * 4u + 1u];
+                    if (abs(c - page) > off) off = abs(c - page);
+                    if (c < darkest) darkest = c;
+                    if (c > brightest) brightest = c;
+                }
+            }
+            CHECK(off <= 3, "%s glass %u in a clear window is off by %d, from %d to %d", k ? "dark" : "light", part, off, darkest, brightest);
+        }
+    }
+}
+
 // Glass over glass in one band has to see the piece under it.
 static void test_glass_over_glass(UiRenderer *r) {
     QuadInst quads[4] = { quad(0, 0, W, H, 0.2f, 0.4f, 0.6f, 0), glass(40, 40, 160, 100, 1), glass(80, 60, 60, 40, 1) };
@@ -737,7 +783,7 @@ int main(int count, char **args) {
     } else {
         void (*const tests[])(UiRenderer *) = {
             test_quads, test_clips, test_plain_areas, test_shapes, test_images, test_glyphs, test_glass,
-            test_glass_in_a_clear_window, test_glass_over_glass, test_overlay, test_watched, test_too_much_glass,
+            test_glass_in_a_clear_window, test_even_glass_in_a_clear_window, test_glass_over_glass, test_overlay, test_watched, test_too_much_glass,
             test_changes, test_window, test_cost, test_two_windows,
         };
         for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) tests[i](r);
