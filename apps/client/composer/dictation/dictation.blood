@@ -159,7 +159,8 @@ priv fn Take.write(mut t: Take, mut editor: ui.TextArea, settled: str, unsure: s
     let text = std.text.trim("$settled$unsure")
     if text.is_empty() { return }
     let lead = if t.at == 0 || is_space(editor.text, t.at - 1) { "" } else { " " }
-    let now = "$lead$text"
+    let before = std.text.from_utf8_lossy(std.bytes.of_str(editor.text)[..t.at])
+    let now = "$lead${fit_case(before, text)}"
     let end = t.at + t.len
     t.unsure = std.num.min(std.text.trim(unsure).len, now.len)
     if t.len == 0 && end < editor.text.len && !is_space(editor.text, end) {

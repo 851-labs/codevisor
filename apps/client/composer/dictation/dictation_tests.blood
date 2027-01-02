@@ -97,3 +97,13 @@ test "one that was cancelled before the microphone answered is still switched of
     s.tell(.Told(core.RequestId.new(7)))
     assert s.dictation is .Ready
 }
+
+test "the first word keeps its small letter while the words around it change" {
+    let s = speaking("Please", 6, 6)
+    s.says("", "Make")
+    assert s.text() == "Please make"
+    s.says("Make the sidebar", " wider")
+    assert s.text() == "Please make the sidebar wider"
+    s.picks_up(.Done)
+    assert s.text() == "Please make the sidebar wider"
+}

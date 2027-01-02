@@ -1,0 +1,53 @@
+/// A recogniser writes its first word with a capital, as if a sentence began there. In the middle of one it is wrong.
+namespace client.composer
+
+/// Only these words lose their capital. A name or a German noun looks no different from them to us, so any word that
+/// isn't here keeps what the recogniser wrote. Left out is what is a name too, such as Will, Mark and May, and "Sie".
+priv const NEVER_NAMES: str = " a about add after again all also although always an and another any are as ask at be because before being both build but by call can change check close come continue copy could create delete did do does doesn don done each either else even every everything explain find first fix for from get give go had has have he help her here his how if in instead into is isn it its just keep last later leave let like list look make maybe merge more most move my never next no not nothing now of off on once one only open or other our out over perhaps please put read remember remove rename replace rest restart reply run same save search see send set she should show since so some something start still stop such take tell test than that the their them then there these they this those though to too try turn under undo until up update use very was we well were what when where whether which while who whose why with without would write yes yet you your aber alle alles als also am an andere auch auf aus baue bei beide bis bitte da dabei damit dann das dass dein deine dem den denn der des deshalb die dies diese dieser dieses doch dort du durch ein eine einem einen einer eines er erst es etwas fast für ganz gib hier ich im immer in ist ja jede jeder jedes jetzt kann kein keine können lass lösche mach mache man mehr mein meine mit nach nicht nichts noch nun nur ob oder ohne prüfe schau schon schreib sehr sein seine seit sind so sondern starte über um und uns unser unter vom von vor wann warum was weg weil weiter welche wenn wer werden wie wieder wir wird wo zeig zeige zu zuerst zum zur zwischen "
+
+/// `said` as it goes on after `before`.
+fn fit_case(before: str, said: str) -> str {
+    if before.is_empty() || begins_sentence(before) { return said.clone() }
+    let bytes = std.bytes.of_str(said)
+    let end: u64 = 0
+    while end < bytes.len() && !ends_word(bytes[end]) { end += 1 }
+    let word = std.text.from_utf8_lossy(bytes[..end])
+    // "Don’t" counts as "Don".
+    let stem = word.split("’")[0].clone()
+    let low = std.text.lower(stem)
+    if low == stem || !NEVER_NAMES.contains(" $low ") { return said.clone() }
+    // A word with more capitals, such as SO or IT, isn't one of these.
+    let rest = std.text.from_utf8_lossy(std.bytes.of_str(stem)[1..])
+    if std.text.lower(rest) != rest { return said.clone() }
+    let tail = std.text.from_utf8_lossy(bytes[1..])
+    "${std.text.lower(std.text.from_utf8_lossy(bytes[..1]))}$tail"
+}
+priv fn ends_word(b: u8) -> bool {
+    b == ' ' || b == ',' || b == '.' || b == '!' || b == '?' || b == ':' || b == ';' || b == '-' || b == 39 || b == '\n'
+}
+/// Whether a new sentence, line or quotation starts after `before`.
+priv fn begins_sentence(before: str) -> bool {
+    let bytes = std.bytes.of_str(before)
+    let end = bytes.len()
+    while end > 0 && bytes[end - 1] == ' ' { end -= 1 }
+    if end == 0 || bytes[end - 1] == '\n' { return true }
+    let text = std.text.from_utf8_lossy(bytes[..end])
+    for closing in ["\"", "”", "’", ")", "]"] {
+        text = match move (try text.strip_suffix(closing)) { .Ok(inner) => inner.clone(), .Err(_) => move text }
+    }
+    for mark in [".", "!", "?", "…", ":", "“", "„", "\""] { if text.ends_with(mark) { return true } }
+    false
+}
+
+test "a first word goes on in small letters, except after a sentence, for names and for I" {
+    let fixed: Vec<(str, str, str)> = [
+        ("Please", "Make the sidebar", "make the sidebar"), ("Please", "Check it", "check it")
+        ("Please ", "Don’t stop", "don’t stop"), ("Please", "Don't stop", "don't stop")
+        ("and", "I think so", "I think so"), ("and", "I’m sure", "I’m sure"), ("Ask", "Anna about it", "Anna about it")
+        ("Fix it.", "The next one", "The next one"), ("Really?", "The next", "The next"), ("He said (no.)", "The", "The")
+        ("First\n", "The second", "The second"), ("", "The start", "The start"), ("   ", "The start", "The start")
+        ("use", "IT again", "IT again"), ("use", "iOS", "iOS"), ("Kannst du", "Bitte prüfen", "bitte prüfen")
+        ("Nimm", "Haus und Hof", "Haus und Hof"), ("danke an", "Sie alle", "Sie alle")
+    ]
+    for (before, said, want) in fixed { assert fit_case(before, said) == want }
+}
