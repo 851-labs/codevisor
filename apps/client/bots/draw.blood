@@ -108,18 +108,38 @@ priv fn shows_header(page: client.bot_pages.State, docked: bool) -> bool {
     page.thread() is .Some(_) || (!docked && page.home() && !page.split_open())
 }
 
-pub fn State.inspector(s: State, bar: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let key = s.selected.clone() ?? return
-    let bot = s.find(key) ?? return
-    let page = s.pages.current(key) ?? return
-    v.col("details", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_M, align: .Center }) { mut v =>
-        v.rect("bar", ui.Box { h: .Fixed(bar) })
-        v.text("name", bot.name, v.style(ui.Style { font: p.font(.Headline), color: .Some(p.label) }))
-        if page.home() && page.jump() is .Some((label, jump)) {
-            kit.button(mut v, "topics", label, kit.Button {}, p, .Talk(key.clone(), jump.clone()))
-        }
-        kit.button(mut v, "more", "More", kit.Button {}, p, .More)
-    }
+/// What leads to the threads of the bot on screen and to the agents that it started, in words.
+pub fn State.jump_label(s: State) -> Option<str> {
+    let page = s.pages.current(s.selected?)?
+    if !page.home() { return .None }
+    let (label, _) = page.jump()?
+    .Some(label)
+}
+/// The workspace that a bot has on its machine. It isn't among those of the sidebar.
+pub fn State.workspace(s: State) -> Option<client.workspaces.Workspace> {
+    let key = s.selected?
+    let (i, j) = s.index.lookup(key)?
+    let bot = s.directories[i].records[j]
+    if bot.workspace_id.is_empty() { return .None }
+    let chat = client.workspaces.ChatId { text: bot.session_id.clone() }
+    let machine = s.directories[i].machine.clone()
+    let attention: client.workspaces.Attention = .None
+    if s.homes.lookup(key) is .Some(home) { attention = home.attention.clone() }
+    .Some(client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: bot.workspace_id.clone() }, title: bot.name.clone(), machine
+        root: .Some(bot.root_path.clone()), project: bot.name.clone(), project_id: bot.project_id.clone()
+        harness: bot.harness_id.clone(), main_chat: .Some(chat.clone())
+        tabs: [client.workspaces.Tab {
+            id: client.workspaces.TabId { text: bot.session_id.clone() }, title: bot.name.clone()
+            harness: bot.harness_id.clone(), content: .Chat { id: chat, attention }
+        }]
+    })
+}
+/// The chat on screen: that of the bot, or of an agent on the same machine that somebody looks into.
+pub fn State.inspected_chat(s: State) -> Option<client.workspaces.ChatId> {
+    let space = s.workspace()?
+    if s.visible_chat() is .Some((machine, chat)) && machine == space.machine { return .Some(chat) }
+    space.main_chat.clone()
 }
 
 pub fn State.shows_back(s: State) -> bool {

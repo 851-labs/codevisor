@@ -206,15 +206,7 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
         let shows = selected == .Some(i)
         if !shows && !s.pages[i].pending_content() { continue }
         let space = s.known.workspace(s.pages[i].id()) ?? continue
-        if shows && !s.inspector.reading() && !(s.panes.placement(.Inspector) is .Hidden)
-            && s.known.machine(space.machine) is .Some(host) && host.reach is .Online(_) {
-            if s.desktop is .None && s.inspector.poll_desktop(host) {
-                out.push(.Inspector(.Desktop(.Changed)))
-            }
-            for m in move s.inspector.thumbnails(space) { out.push(.Inspector(move m)) }
-            s.inspector.poll_activity(space, now_ms)
-            for m in move s.inspector.measure(space) { out.push(.Inspector(move m)) }
-        }
+        if shows { s.ask_inspector(space.to_owned(), now_ms, mut out) }
         if shows {
             s.chosen.installations(s.pages[i], space, s.known.machines, mut out)
             for m in move s.pages[i].thumbnails(space.machine) { out.push(.Page(space.id.clone(), move m)) }
@@ -224,6 +216,7 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
         let support = s.known.tab_options(space.machine, .Workspace)
         for m in move s.pages[i].ask(space, shows, support) { out.push(.Page(space.id.clone(), move m)) }
     }
+    s.ask_bot_inspector(now_ms, mut out)
     client.chats.Chats.finish_poll()
     if s.preview.pane() is .Some(key) && !s.pages.any({ page => page.owns_window(key) }) {
         out.push(.Preview(.Close))

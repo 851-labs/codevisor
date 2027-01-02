@@ -9,6 +9,8 @@ struct Directory {
 pub enum Msg {
     Host(HostChange)
     Sheet(kit.DialogMsg), Call, More, Manage(str)
+    /// The threads and agents of the bot on screen: a menu, or the only one at once.
+    Pick
     /// The window shows it in one of its own.
     Transcript(str)
     Talk(str, client.bot_pages.Msg)
@@ -145,6 +147,12 @@ pub fn State.on(
         }
         .Call | .Mark(_) | .Transcript(_) => return false
         .More => { s.more_menu(mut cmds); return false }
+        .Pick => {
+            let key = s.selected.clone() ?? return false
+            let page = s.pages.current(key) ?? return false
+            if page.home() && page.jump() is .Some((_, jump)) { cmds.send(.Talk(key, jump.clone())) }
+            return false
+        }
         .Ordered(id) => { s.placement.sent(id); return false }
         .Archive(key, on) => { s.archive(key, on, known, cmds.now()); return false }
         .ArchiveSent(key, id) => { s.archive_sent(key, id); return false }

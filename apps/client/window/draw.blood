@@ -263,9 +263,15 @@ fn State.draw_sidebar(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Ms
 }
 /// The bar of the window covers the first `bar` points of it.
 fn State.draw_inspector(s: State, size: ui.Size, bar: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    if s.side is .Bots {
-        v.scope("bot inspector", { (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut v =>
-            s.bots.inspector(bar, p, mut v)
+    if s.bot_space() is .Some(space) {
+        v.stack("content", ui.Box { w: .Fixed(size.w), h: .Fill }) { mut v =>
+            v.scope("sections", { (move m: client.inspector.Msg) -> Msg => .Inspector(m) }) { mut v =>
+                let of = client.inspector.Subject {
+                    workspace: space, machine: s.known.machine(space.machine), known: .Some(s.known), bar
+                    bot: .Some(s.bot_card())
+                }
+                s.inspector.draw(of, size, p, mut v)
+            }
         }
         return
     }

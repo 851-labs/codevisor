@@ -29,6 +29,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     s.settle_feed(cmds.now())
     s.settle_cards(mut cmds)
     s.draft.workspace_draft(s.known, mut s.history.kept.unsent)
+    s.follow_bot(cmds.now())
     if s.page_index() is .Some(i) {
         s.pages[i].chat_drafts(mut s.history.kept.unsent, s.chosen.preferences)
         let page = s.pages[i]
@@ -258,6 +259,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             let out = cmds.scope({ (move m: client.inspector.Msg) -> Msg => .Inspector(move m) }) { mut c =>
                 s.inspector.on(move m, mut c)
             }
+            if out is .Some(asked) && s.on_bot_inspector(asked, mut cmds) { return }
             if out is .Some(.Terminal(command)) && s.page_index() is .Some(i) {
                 s.pages[i].setup_terminal(command.clone())
             }
