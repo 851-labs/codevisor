@@ -134,13 +134,11 @@ pub fn State.new(w: client.workspaces.Workspace) -> State {
 }
 pub fn State.id(s: State) -> view client.workspaces.WorkspaceId { s.id }
 priv const NEW_TAB_TITLE: str = "New Tab"
-/// Opens one after the selected tab and selects it.
+/// Opens one at the end, where the machine puts it too, and selects it.
 fn State.open_tab(mut s: State) {
     s.opened += 1
-    let tab = Tab.new(client.workspaces.TabId { text: "new-${s.opened}" }, NEW_TAB_TITLE, .Empty)
-    let at = if s.tabs.is_empty() { 0 } else { s.selected + 1 }
-    kit.reorder.insert_item(mut s.tabs, at, tab)
-    s.selected = at
+    s.selected = s.tabs.len()
+    s.tabs.push(Tab.new(client.workspaces.TabId { text: "new-${s.opened}" }, NEW_TAB_TITLE, .Empty))
 }
 fn Tab.focused_leaf(t: Tab) -> u64 {
     let own = t.panes.focused()

@@ -34,13 +34,6 @@ priv fn State.find_leaf(s: State, key: str) -> Option<(u64, u64)> {
     .None
 }
 
-priv fn State.append_blank(mut s: State) {
-    s.opened += 1
-    let id = client.workspaces.TabId { text: "new-${s.opened}" }
-    s.selected = s.tabs.len()
-    s.tabs.push(Tab.new(id, NEW_TAB_TITLE, .Empty))
-}
-
 fn State.split_at(
     mut s: State, i: u64, j: u64, side: kit.dock.Side, now: u64
 ) -> Option<kit.dock.PaneId> {
@@ -87,7 +80,7 @@ priv fn State.reorder_all(mut s: State, ids: Vec<str>) -> bool {
 
 priv fn State.change_layout(mut s: State, a: LayoutAction, now: u64) -> Result<(), LayoutError> {
     match a {
-        .NewTab => s.append_blank()
+        .NewTab => s.open_tab()
         .Split(id, side) => {
             let (i, j) = s.find_leaf(id) ?? return .Err(.MissingLeaf)
             let pane = s.split_at(i, j, side, now) ?? return .Err(.CannotSplit)
@@ -100,7 +93,7 @@ priv fn State.change_layout(mut s: State, a: LayoutAction, now: u64) -> Result<(
         .Detach(id) => {
             let (i, j) = s.find_leaf(id) ?? return .Err(.MissingLeaf)
             if s.tabs[i].leaves.len() == 1 { s.selected = i; return .Ok(()) }
-            s.append_blank()
+            s.open_tab()
             let to = s.selected
             let pane = s.tabs[to].panes.focused()
             s.tabs[to].leaves.clear()
