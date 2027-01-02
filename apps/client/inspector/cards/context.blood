@@ -24,6 +24,8 @@ fn breakdown(context: api.SessionContext) -> Vec<api.SessionContextCategory> {
     })
     move rows
 }
+/// What macOS calls gray, in light and dark.
+priv const SYSTEM_GRAY: u32 = 0x8E8E93
 priv fn tint(c: api.SessionContextCategory, p: kit.Palette) -> ui.Color {
     if allocation(c) is .Reserved | .Deferred { return p.secondary.scale_alpha(0.35) }
     if allocation(c) is .Free { return p.secondary.scale_alpha(0.15) }
@@ -36,7 +38,7 @@ priv fn tint(c: api.SessionContextCategory, p: kit.Palette) -> ui.Color {
         "System prompt" => p.yellow
         _ => match c.color ?? "" {
             "claude" => p.orange, "warning" => p.yellow, "success" => p.green
-            "permission" | "suggestion" => p.blue, _ => p.secondary
+            "permission" | "suggestion" => p.blue, _ => p.vibrant_on_pane(ui.Color.from_rgb(SYSTEM_GRAY, 1.0))
         }
     }
 }
@@ -62,17 +64,17 @@ fn draw_context(mut v: ui.View<Msg>, context: api.SessionContext, w: f32, p: kit
             "${n / 10}.${n % 10}%"
         } else { "—" }
         kit.divider(mut v, "line-$i", p)
-        let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(0.0, 10.0), align: .Center, gap: kit.SPACE_S }
+        let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(0.0, 10.0), align: .Start, gap: kit.SPACE_S }
         v.row("category-$i", b) { mut v =>
             v.describe_role(.ListItem)
             let share = if deferred { "deferred" } else { percent.clone() }
             v.describe_name("${c.name}: $value tokens, $share")
-            v.stack("color", ui.Box { w: .Fixed(10.0), h: .Fixed(10.0) }) { mut v =>
-                kit.fill_rounded(mut v, ui.Rect.new(0.0, 0.0, 10.0, 10.0), 2.0, tint(c, p))
+            // A long name takes two lines, and the rest stands beside the first.
+            v.stack("color", ui.Box { w: .Fixed(10.0), h: .Fixed(14.0) }) { mut v =>
+                kit.fill_rounded(mut v, ui.Rect.new(0.0, 4.0, 10.0, 10.0), 2.0, tint(c, p))
             }
             let ink = if deferred { p.secondary } else { p.label }
-            let title = p.font_with_face(.Body, ui.FACE_MEDIUM)
-            let font = ui.Font.aligned(p.size(.Body), ui.FACE_REGULAR, .Right)
+            let (title, font) = (p.font(.Body), number_font(p))
             v.text_box("name", c.name, .Fill, .Hug, v.style(ui.Style { font: title, color: .Some(ink) }))
             v.text_box("value", value, .Hug, .Hug, v.style(ui.Style { font, color: .Some(p.secondary) }))
             v.text_box("percent", percent, .Fixed(44.0), .Hug, v.style(ui.Style { font, color: .Some(ink) }))
