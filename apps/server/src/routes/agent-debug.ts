@@ -2,7 +2,7 @@ import type { AgentItem, AgentItemKind, AgentSearchHit, AgentSearchResult } from
 import type { CodevisorDatabaseService } from "@codevisor/db"
 import { Schema } from "effect"
 
-import { HttpFailure } from "../server-context.js"
+import { HttpFailure, run } from "../server-context.js"
 import { stringField } from "../unknown-values.js"
 import {
   olderPagePosition,
@@ -143,16 +143,13 @@ const findRecord = async (
   agentId: string,
   itemId: string
 ): Promise<TranscriptRecord> => {
-  let before: number | undefined
-  do {
-    const page = await readTranscriptPage(db, agentId, before)
-    const items = page.items.filter(({ id }) => id === itemId || itemId.startsWith(`${id}:`))
-    const records = await pageRecordsNewestFirst(db, agentId, { ...page, items })
+  const position = await run(db.getTranscriptRecordPosition(agentId, itemId))
+  if (position !== undefined) {
+    const page = await run(db.getTranscriptPage(agentId, position + 1, 1))
+    const records = await pageRecordsNewestFirst(db, agentId, page)
     const found = records.find((record) => record.itemId === itemId)
     if (found !== undefined) return found
-    if (items.length > 0) break
-    before = olderPagePosition(page)
-  } while (before !== undefined)
+  }
   throw new HttpFailure(404, `Item not found: ${itemId}`)
 }
 
