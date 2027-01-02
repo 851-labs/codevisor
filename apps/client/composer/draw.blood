@@ -47,7 +47,7 @@ pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Lay
     let c = Layout {
         w: width, surface: s.surface, menu, controls, reserve, speaking, extra, look: move look, flow: move flow
     }
-    if s.model_notice() is .Some(_) { c.reserve_notice() }
+    if s.dictation_refusal() is .Some(_) || s.model_notice() is .Some(_) { c.reserve_notice() }
     c
 }
 pub fn Layout.reserve_notice(mut c: Layout) { c.notice += 34.0; c.extra += 34.0 }
@@ -112,7 +112,12 @@ priv fn State.card(
     if v.drop_over(v.scope_id().child("glass")) { glass.tint = .Some(p.accent.scale_alpha(0.16)) }
     v.glass_box("glass", glass, ui.Box { w: .Fixed(c.w), h: .Fixed(h) }) { mut v =>
         v.stack("inside", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            if s.model_notice() is .Some(model) {
+            if s.dictation_refusal() is .Some(why) {
+                let w = c.w - PAD * 2.0
+                kit.place(mut v, "dictation notice", ui.Rect.new(PAD, PAD + c.notice - 34.0, w, 26.0)) { mut v =>
+                    draw_refusal(why, w, p, mut v)
+                }
+            } else if s.model_notice() is .Some(model) {
                 let w = c.w - PAD * 2.0
                 kit.place(mut v, "model notice", ui.Rect.new(PAD, PAD + c.notice - 34.0, w, 26.0)) { mut v =>
                     draw_missing_model(model, w, p, mut v)

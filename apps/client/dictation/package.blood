@@ -2,5 +2,5 @@
 Package {
     name: "client.dictation"
     caps: []
-    deps: [Dep { name: "core" }]
+    deps: [Dep { name: "core" }, Dep { name: "client.workspaces" }]
 }

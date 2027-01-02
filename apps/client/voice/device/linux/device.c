@@ -30,6 +30,9 @@ typedef void (*Done)(void *, int, void *);
  F(void *,context_subscribe,(void *,int,Done,void *)) \
  F(int, context_errno,(void *))
 
+// What cv_voice_open is asked for. A microphone alone needs no echo canceller.
+enum { PREVIEW, DUPLEX, MICROPHONE };
+
 typedef struct {
     void *lib, *loop, *context, *input, *output;
     enum { OPENING, LOADING, STREAMS, REROUTE, FAILED, DENIED, CLOSING, CLOSED } state;
@@ -64,12 +67,14 @@ static void streams(Device *d) {
     const Sample mono = {3, 48000, 1};
     const Buffer attr = { 9600, 3840, 1920, 960, 960 };
     d->state = FAILED;
-    d->output = d->stream_new(d->context, "Voice", &mono, NULL);
-    if (!d->output || d->stream_connect_playback(d->output, d->mode ? d->speaker : NULL,
-        &attr, 0x2000, NULL, NULL) < 0) return;
+    if (d->mode != MICROPHONE) {
+        d->output = d->stream_new(d->context, "Voice", &mono, NULL);
+        if (!d->output || d->stream_connect_playback(d->output, d->mode ? d->speaker : NULL,
+            &attr, 0x2000, NULL, NULL) < 0) return;
+    }
     if (d->mode) {
         d->input = d->stream_new(d->context, "Voice", &mono, NULL);
-        if (!d->input || d->stream_connect_record(d->input, d->mic, &attr, 0x2000) < 0) return;
+        if (!d->input || d->stream_connect_record(d->input, d->mode == MICROPHONE ? NULL : d->mic, &attr, 0x2000) < 0) return;
     }
     if (d->mode) {
         d->context_set_subscribe_callback(d->context, changed, d);
@@ -143,7 +148,7 @@ uint64_t cv_voice_status(uint64_t handle) {
     int state = d->context_get_state(d->context);
     if (state>4) return d->context_errno(d->context)==1 ? 2 : 3;
     if (state==4 && d->state==OPENING) {
-        if (!d->mode) streams(d);
+        if (d->mode != DUPLEX) streams(d);
         else {
             snprintf(d->mic,sizeof d->mic,"codevisor_mic_%d",getpid());
             snprintf(d->speaker,sizeof d->speaker,"codevisor_speaker_%d",getpid());
@@ -159,7 +164,7 @@ uint64_t cv_voice_status(uint64_t handle) {
     if (d->state==FAILED) return 3;
     if (d->state==DENIED) return 2;
     if (d->state!=STREAMS) return 0;
-    int output = d->stream_get_state(d->output);
+    int output = d->output ? d->stream_get_state(d->output) : 2;
     int input = d->input ? d->stream_get_state(d->input) : 2;
     if (output>2 || input>2) return d->context_errno(d->context)==1 ? 2 : 3;
     return output==2 && input==2;

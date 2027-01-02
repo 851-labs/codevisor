@@ -7,6 +7,7 @@ priv const STILL_UNSURE: str = " after a restart"
 priv struct Speaker { serial: u64 = 0, events: Vec<client.dictation.Event> = [] }
 pub layer Dictation: client.dictation.Dictation {
     let speaker: std.sync.Mutex<Speaker> = std.sync.Mutex.new(Speaker {})
+    fn offer(_host: Option<client.workspaces.MachineId>) {}
     fn is_offered() -> bool { true }
     fn start() -> core.RequestId {
         speaker.with { mut d =>

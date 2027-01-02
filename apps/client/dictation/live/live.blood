@@ -1,0 +1,37 @@
+namespace client.dictation.live
+
+pub enum Job {
+    Start(core.RequestId, client.workspaces.MachineId), Finish(core.RequestId), Cancel(core.RequestId), ShowPermissions
+}
+/// The machine of this computer, whose server has the key of the person, while dictation is switched on.
+priv struct Desk {
+    serial: u64 = 0
+    host: Option<client.workspaces.MachineId> = .None
+    running: Option<core.RequestId> = .None
+}
+
+pub layer Live(line: view worker.ClientEnd<Job, client.dictation.Event>): client.dictation.Dictation {
+    let desk: std.sync.Mutex<Desk> = std.sync.Mutex.new(Desk {})
+    fn offer(host: Option<client.workspaces.MachineId>) {
+        let stops: Option<core.RequestId> = desk.with { mut d =>
+            d.host = host.clone()
+            if d.host.is_none() { d.running.take() } else { .None }
+        }
+        if stops is .Some(id) { line.send_latest(.Cancel(id), { _ => false }) }
+    }
+    fn is_offered() -> bool { desk.with { mut d => d.host.is_some() } }
+    fn start() -> core.RequestId {
+        let (id, host): (core.RequestId, Option<client.workspaces.MachineId>) = desk.with { mut d =>
+            d.serial += 1
+            let id = core.RequestId.new(d.serial)
+            d.running = .Some(id)
+            (id, d.host.clone())
+        }
+        if host is .Some(at) { line.send_latest(.Start(id, at.clone()), { _ => false }) }
+        id
+    }
+    fn finish(id: core.RequestId) { line.send_latest(.Finish(id), { _ => false }) }
+    fn cancel(id: core.RequestId) { line.send_latest(.Cancel(id), { _ => false }) }
+    fn show_permissions() { line.send_latest(.ShowPermissions, { _ => false }) }
+    fn take_events() -> Vec<client.dictation.Event> { line.take_events() }
+}

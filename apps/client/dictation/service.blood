@@ -27,6 +27,8 @@ pub struct Event { pub id: core.RequestId, pub heard: Heard }
 
 /// One dictation at a time: another one that starts cancels it.
 pub service Dictation {
+    /// Switched on, with the machine whose server may be asked, or off.
+    fn offer(host: Option<client.workspaces.MachineId>)
     /// Whether somebody switched it on. Once it is off, so is the microphone.
     fn is_offered() -> bool
     /// The first time the system asks for the microphone.
@@ -42,6 +44,7 @@ pub service Dictation {
 
 /// Where nothing can listen, there is no microphone to press.
 pub layer Nothing: Dictation {
+    fn offer(_host: Option<client.workspaces.MachineId>) {}
     fn is_offered() -> bool { false }
     fn start() -> core.RequestId { core.RequestId.new(0) }
     fn finish(_id: core.RequestId) {}

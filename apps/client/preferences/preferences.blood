@@ -106,6 +106,9 @@ pub fn Preferences.local_updates(p: Preferences, server: Option<Setting>) -> Vec
     out
 }
 
+/// Whether the settings have a page about speaking and listening.
+pub fn Preferences.has_voice_page(p: Preferences) -> bool { p.is_on(.Voice) || p.is_on(.Dictation) }
+
 /// What the person is choosing now counts more than what comes in.
 priv fn Preferences.receive(mut p: Preferences, setting: Setting, move value: Value) {
     if p.save_of(setting) is .Saving { .. } { return }

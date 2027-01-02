@@ -85,7 +85,7 @@ priv fn page_at(place: client.settings.places.Place, known: Known) -> client.set
         .Machines => client.machines.settings.page(known.for_machines()).map({ move m => Msg.Machines(move m) })
         .General => general(known), .Updates => updates(known)
         .Appearance => appearance(known), .Notifications => notifications(known)
-        .Voice => if known.preferences.is_on(.Voice) { voice(known) } else { page_of([]) }
+        .Voice => if known.preferences.has_voice_page() { voice(known) } else { page_of([]) }
         .Projects => projects(known, .List)
         .Project(group) => if known.projects.showing(group) { projects(known, known.projects.screen) }
             else { projects(known, .Detail(group.clone(), .Initial)) }
@@ -139,7 +139,7 @@ pub fn all(known: Known) -> Vec<client.settings.places.Place> {
     let out: Vec<client.settings.places.Place> = []
     for group in client.settings.places.groups() {
         for place in group {
-            if place is .Voice && !known.preferences.is_on(.Voice) { continue }
+            if place is .Voice && !known.preferences.has_voice_page() { continue }
             out.push(place.clone())
             if place is .Account && known.account.person() is .Some(_) {
                 out.push(.LinkedAccounts)

@@ -53,6 +53,8 @@ struct Workers {
     phone: std.sync.Mutex<calls.Line<voice.live.Question, voice.Event>>
     priv phone_end: std.sync.Channel<worker.WorkerEnd<calls.Job<voice.live.Question>, voice.Event>>
     sound: worker.ClientEnd<voice.Job, voice.Event>
+    dictation: worker.ClientEnd<dictation.live.Job, dictation.Event>
+    priv dictation_end: std.sync.Channel<worker.WorkerEnd<dictation.live.Job, dictation.Event>>
     priv sound_end: std.sync.Channel<worker.WorkerEnd<voice.Job, voice.Event>>
     inspections: std.sync.Mutex<calls.Line<inspections.live.Question, inspections.Event>>
     skills: std.sync.Mutex<calls.Line<library.Question, workspaces.SkillEvent>>
@@ -133,6 +135,7 @@ fn Workers.open() -> Workers {
     let (models, models_end) = calls.Line.open<models.live.Question, models.Event>()
     let (phone, phone_end) = calls.Line.open<voice.live.Question, voice.Event>()
     let (sound, sound_end) = worker.open<voice.Job, voice.Event>()
+    let (dictation, dictation_end) = worker.open<dictation.live.Job, dictation.Event>()
     let (inspections, inspections_end) = calls.Line.open<inspections.live.Question, inspections.Event>()
     let (skills, skills_end) = calls.Line.open<library.Question, workspaces.SkillEvent>()
     let (devices, devices_end) = calls.Line.open<simulators.live.Question, simulators.Event>()
@@ -170,7 +173,7 @@ fn Workers.open() -> Workers {
         agents: std.sync.Mutex.new(move agents), agents_end: move agents_end
         models: std.sync.Mutex.new(move models), models_end: move models_end
         phone: std.sync.Mutex.new(move phone), phone_end: move phone_end
-        sound: move sound, sound_end: move sound_end
+        sound: move sound, sound_end: move sound_end, dictation: move dictation, dictation_end: move dictation_end
         inspections: std.sync.Mutex.new(move inspections), inspections_end: move inspections_end
         skills: std.sync.Mutex.new(move skills), skills_end: move skills_end
         video_starts: std.sync.Channel.new<simulators.media.Start>(simulators.VIEWERS)

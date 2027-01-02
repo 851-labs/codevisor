@@ -215,9 +215,15 @@ priv fn levels(call: client.voice.line.Call, p: kit.Palette, mut v: ui.View<Msg>
     }
 }
 
-fn State.phone_news(mut s: State, mut out: Vec<Msg>) needs { client.voice.Voice } {
+/// The machine of this computer, whose server has the key, if somebody switched dictation on.
+priv fn State.dictation_host(s: State) -> Option<client.workspaces.MachineId> {
+    if !s.chosen.preferences.is_on(.Dictation) || s.known.machines.is_empty() { return .None }
+    .Some(s.known.machines[0].id.clone())
+}
+fn State.phone_news(mut s: State, mut out: Vec<Msg>) needs { client.voice.Voice, client.dictation.Dictation } {
     s.sync_voice_flag()
-    let show = s.settings is .Some(panel) && panel.is_at(.Voice) && s.chosen.preferences.is_on(.Voice)
+    client.dictation.Dictation.offer(s.dictation_host())
+    let show = s.settings is .Some(panel) && panel.is_at(.Voice) && s.chosen.preferences.has_voice_page()
     if show && s.chosen.voice.options.settings is .Unknown { s.voice_choice(.Reload) }
     if !show { s.chosen.voice.options.stop() }
     let effects = s.chosen.voice.options.take()

@@ -26,8 +26,7 @@ fn voice(k: Known) -> client.settings.rows.Page<Msg> {
     key.submit = .Below
     controls.push(move key)
     let group = section("OpenAI", move controls)
-    let billing = "Calls use OpenAI's voice model and are billed to this key by the minute. "
-    group.note = "${billing}The key is shared with your other machines."
+    group.note = "${billing(k.preferences)} The key is shared with your other machines."
     let choices = [client.settings.rows.Choice.new(v.id, "${v.title} (${v.detail})") for v in value.voices]
     let picker = row("voice-choice", "Voice", .Choice {
         options: move choices, selected: value.voice.clone(), msg: .Voice(.Select("")), more: []
@@ -50,5 +49,23 @@ fn voice(k: Known) -> client.settings.rows.Page<Msg> {
     if options.settings is .Refused(_, why) {
         group.rows.push(row("problem", "Couldn’t save", .Buttons { status: .Warning(why.clone()), buttons: [] }))
     }
-    page_of([move group, move calls])
+    let sections: Vec<client.settings.rows.Section<Msg>> = []
+    if k.preferences.is_on(.Dictation) { sections.push(dictation(value.has_api_key)) }
+    sections.push(move group)
+    if k.preferences.is_on(.Voice) { sections.push(move calls) }
+    page_of(move sections)
+}
+/// Who makes words of what somebody dictates here, and where the sound goes for it.
+priv fn dictation(has_key: bool) -> client.settings.rows.Section<Msg> {
+    let who = client.settings.rows.Row<Msg>.value("dictation", "Written down by", "OpenAI")
+    who.detail = if has_key { "What you say goes from this computer to OpenAI, with your own key." } else {
+        "Add your OpenAI key below to dictate. What you say then goes from this computer to OpenAI."
+    }
+    section("Dictation", [move who])
+}
+priv fn billing(p: client.preferences.Preferences) -> str {
+    let calls = "Calls use OpenAI's voice model and are billed to this key by the minute."
+    let words = "Dictation is billed to this key while the microphone is on."
+    if !p.is_on(.Dictation) { return calls }
+    if p.is_on(.Voice) { "$calls $words" } else { words }
 }

@@ -1,0 +1,12 @@
+/// Adapter: the microphone, and whoever makes words of what it hears. Each recogniser has a file of its own.
+Package {
+    name: "client.dictation.live"
+    caps: [.Clock, .Net, .Random, .Scheduler]
+    deps: [
+        Dep { name: "client.dictation" }, Dep { name: "core" }, Dep { name: "client.workspaces" }, Dep { name: "api" }
+        Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "worker", caps: [.Clock] }
+        Dep { name: "client.voice.device", allow_ffi: true }
+        Dep { name: "http_client", caps: [.Net, .Random, .Scheduler] }
+    ]
+}

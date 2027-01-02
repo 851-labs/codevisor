@@ -1,0 +1,31 @@
+/// Starts a dictation and chooses who makes words of it. Nothing outside of here asks which one runs.
+namespace client.dictation.live
+
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.dictation.Event>>) needs {
+    client.voice.device.Native, client.calls.Addresses, worker.Wake
+    std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random
+} {
+    let line = end.recv() ?? return
+    defer worker.WorkerEnd.release(move line)
+    let job = line.next()
+    while move job is .Some(one) {
+        job = match move one {
+            .Start(id, host) => {
+                // The microphone first: what is said while the recogniser opens waits in the device.
+                let mic = Microphone.open(id)
+                let after = match recogniser() { .Provider => run_provider(mut mic, line, host) }
+                mic.close()
+                match move after { .Closed => .None, .TimedOut => line.next(), .Job(next) => .Some(move next) }
+            }
+            .ShowPermissions => { client.voice.device.Native.permissions(); line.next() }
+            .Finish(_) | .Cancel(_) => line.next()
+        }
+    }
+}
+/// Who makes words of what is said. Each has a file here with one function, which takes the turns of the microphone and
+/// tells what it heard.
+priv enum Recogniser {
+    /// The provider whose key the person gave, through the server of this computer.
+    Provider
+}
+priv fn recogniser() -> Recogniser { .Provider }

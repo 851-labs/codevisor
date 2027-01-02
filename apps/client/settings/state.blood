@@ -93,7 +93,7 @@ pub fn State.open(
 }
 /// Call it after everything that changes what is known.
 pub fn State.refresh(mut s: State, known: pages.Known, now: u64) {
-    if s.place is .Voice && !known.preferences.is_on(.Voice) { s.place = .General }
+    if s.place is .Voice && !known.preferences.has_voice_page() { s.place = .General }
     s.keys = Keys {
         back: known.keymap.label("history.back"), forward: known.keymap.label("history.forward")
         search: known.keymap.label("settings.search")
@@ -152,7 +152,7 @@ fn State.apply_list(mut s: State, known: pages.Known, now: u64) {
             for group in places.groups() {
                 if !rows.is_empty() { rows.push(.gap("before ${group[0].id()}", GROUP_GAP)) }
                 for place in group {
-                    if place is .Voice && !known.preferences.is_on(.Voice) { continue }
+                    if place is .Voice && !known.preferences.has_voice_page() { continue }
                     let row = page_item(place.id(), place.title(), place)
                     if place is .Updates && s.update_count > 0 { row.indicator = .Count(s.update_count) }
                     rows.push(move row)

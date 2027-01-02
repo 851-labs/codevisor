@@ -28,11 +28,13 @@ enum Dictation {
     Ready, On(Take), Refused(client.dictation.Failure)
     /// Nobody wants this one any more, and the service has to hear that.
     Stopping(core.RequestId)
+    /// The person wants the settings of the system where the microphone is allowed.
+    Allowing
 }
 pub enum DictationMsg {
     /// The button and the shortcut: starts it, or keeps what was said.
     Toggle
-    Keep, Cancel, CloseRefusal, ShowPermissions
+    Keep, Cancel, CloseRefusal, ShowPermissions, Allowed
     Offered(bool), Started(core.RequestId), Told(core.RequestId)
     Heard(client.dictation.Event)
 }
@@ -60,6 +62,10 @@ pub fn State.ask_dictation(s: State) -> Option<Msg> needs { client.dictation.Dic
     if s.dictation is .Stopping(id) {
         client.dictation.Dictation.cancel(id)
         return .Some(.Dictate(.Told(id)))
+    }
+    if s.dictation is .Allowing {
+        client.dictation.Dictation.show_permissions()
+        return .Some(.Dictate(.Allowed))
     }
     let offered = client.dictation.Dictation.is_offered()
     if offered == (s.dictation is .Hidden) { return .Some(.Dictate(.Offered(offered))) }
@@ -100,8 +106,8 @@ fn State.dictate(mut s: State, move m: DictationMsg, mut cmds: ui.Cmds<Msg>) {
         .Keep => s.keep_dictation()
         .Cancel => s.cancel_dictation()
         .CloseRefusal => if s.dictation is .Refused(_) { s.dictation = .Ready }
-        // For whoever draws the message: the service is the owner's.
-        .ShowPermissions => {}
+        .ShowPermissions => if s.dictation is .Refused(.MicrophoneDenied) { s.dictation = .Allowing }
+        .Allowed => if s.dictation is .Allowing { s.dictation = .Ready }
         .Heard(e) => if s.accepts_dictation(e) { s.hear_words(move e.heard, cmds.now()) }
     }
 }

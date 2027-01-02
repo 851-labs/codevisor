@@ -107,3 +107,15 @@ test "the first word keeps its small letter while the words around it change" {
     s.picks_up(.Done)
     assert s.text() == "Please make the sidebar wider"
 }
+
+test "a refused microphone leads to its settings once, and another try starts anew" {
+    let s = speaking("", 0, 0)
+    s.picks_up(.Failed(.MicrophoneDenied))
+    assert s.dictation_refusal() is .Some(.MicrophoneDenied)
+    s.tell(.ShowPermissions)
+    assert s.dictation is .Allowing && s.dictation_refusal() is .None
+    s.tell(.Allowed)
+    assert s.dictation is .Ready
+    s.tell(.Toggle)
+    assert s.is_dictating()
+}

@@ -77,3 +77,25 @@ priv fn draw_waveform(levels: Vec<f32>, w: f32, p: kit.Palette, mut v: ui.View<M
         kit.fill_rounded(mut v, ui.Rect.new(i.to_f32() * PITCH, (SIDE - h) / 2.0, BAR, h), BAR / 2.0, ink)
     }
 }
+
+fn State.dictation_refusal(s: State) -> Option<view client.dictation.Failure> {
+    if s.dictation is .Refused(why) { .Some(why) } else { .None }
+}
+/// Why nothing was written down, over the message. A refused microphone has a way to its settings.
+fn draw_refusal(why: client.dictation.Failure, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let message = why.message()
+    // Linux has no such page.
+    let allows = why is .MicrophoneDenied && !(ui.key_style() is .Linux)
+    v.row("refusal", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 4.0 }) { mut v =>
+        let font = p.font(.Callout)
+        let room = std.num.max(0.0, w - 30.0 - if allows { 84.0 } else { 0.0 })
+        let short = kit.truncate(mut v, message, font, room, .Tail)
+        v.text_box("reason", short, .Fill, .Hug, v.style(ui.Style { color: .Some(p.secondary), font }))
+        v.describe_help(message, message)
+        if allows {
+            kit.button(mut v, "allow", "Settings", kit.Button { size: .Small }, p, .Dictate(.ShowPermissions))
+        }
+        let button = kit.IconButton { side: 26.0, symbol_size: 11.0 }
+        kit.icon_button(mut v, "close", "Dismiss", .Xmark, button, p, .Dictate(.CloseRefusal))
+    }
+}

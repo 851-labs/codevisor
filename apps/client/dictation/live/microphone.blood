@@ -1,0 +1,120 @@
+/// The microphone of this computer, turn by turn. It is on until somebody finishes or cancels the dictation.
+namespace client.dictation.live
+
+/// 20 ms, as the device gives it at 48 kHz.
+priv const FRAME_BYTES: u64 = 1920
+/// So long the system may ask the person for the microphone.
+priv const ASKING_MS: u64 = 120_000
+priv const LEVEL_MS: u64 = 50
+/// Opens the microphone alone. A call opens it with the speakers, and takes its own voice out.
+priv const MICROPHONE_ONLY: u64 = 2
+
+enum Turn {
+    /// Mono, 16 bits, 24000 samples a second.
+    Said(Vec<u8>)
+    /// The same, and nothing comes after it. The last words are still wanted.
+    Finished(Vec<u8>)
+    Quiet
+    /// Cancelled, failed or replaced by another job. Nothing more is wanted.
+    Over(worker.NextJob<Job>)
+}
+priv enum Step { Opening { since: u64 }, Listening, Finished }
+struct Microphone {
+    priv id: core.RequestId, priv device: u64, priv step: Step, priv frame: Vec<u8>
+    priv loudest: f32 = 0.0, priv level_at: u64 = 0
+}
+
+fn Microphone.open(id: core.RequestId) -> Microphone needs { client.voice.device.Native, std.sys.Clock } {
+    let frame: Vec<u8> = []
+    frame.resize_u8(FRAME_BYTES, 0)
+    let device = client.voice.device.Native.open(MICROPHONE_ONLY)
+    Microphone { id, device, step: .Opening { since: worker.now_ms() }, frame: move frame }
+}
+fn Microphone.close(mut m: Microphone) needs { client.voice.device.Native } {
+    if m.device != 0 { client.voice.device.Native.close(m.device) }
+    m.device = 0
+}
+fn Microphone.tell(
+    m: Microphone, line: worker.WorkerEnd<Job, client.dictation.Event>, move heard: client.dictation.Heard
+) needs { worker.Wake } { line.post(client.dictation.Event { id: m.id, heard: move heard }) }
+fn Microphone.fails(
+    m: Microphone, line: worker.WorkerEnd<Job, client.dictation.Event>, move why: client.dictation.Failure
+) -> worker.NextJob<Job> needs { worker.Wake } {
+    m.tell(line, .Failed(move why))
+    .TimedOut
+}
+
+/// What happened in the next few milliseconds.
+fn Microphone.turn(mut m: Microphone, line: worker.WorkerEnd<Job, client.dictation.Event>) -> Turn needs {
+    client.voice.device.Native, worker.Wake, std.sys.Clock
+} {
+    match move line.next_within(4) {
+        .Closed => return .Over(.Closed)
+        .Job(.Cancel(id)) => if id == m.id { return .Over(.TimedOut) }
+        .Job(.Finish(id)) => if id == m.id && !(m.step is .Finished) {
+            // What the device still has was said before.
+            let last = m.take_sound()
+            m.close()
+            m.step = .Finished
+            return .Finished(move last)
+        }
+        .Job(.ShowPermissions) => client.voice.device.Native.permissions()
+        .Job(next) => return .Over(.Job(move next))
+        .TimedOut => {}
+    }
+    if m.step is .Finished { return .Quiet }
+    let now = worker.now_ms()
+    match client.voice.device.status(m.device) {
+        .Denied => return .Over(m.fails(line, .MicrophoneDenied))
+        .Unavailable => return .Over(m.fails(line, .NoDevice))
+        .RouteChanged => {
+            m.close()
+            m.device = client.voice.device.Native.open(MICROPHONE_ONLY)
+            return .Quiet
+        }
+        .Opening => {
+            if m.step is .Opening { since } && now > since + ASKING_MS { return .Over(m.fails(line, .NoDevice)) }
+            return .Quiet
+        }
+        .Ready => if m.step is .Opening { .. } { m.step = .Listening; m.tell(line, .Listening) }
+    }
+    let pcm = m.take_sound()
+    if now >= m.level_at {
+        m.level_at = now + LEVEL_MS
+        m.tell(line, .Level(m.loudest))
+        m.loudest = 0.0
+    }
+    if pcm.is_empty() { .Quiet } else { .Said(move pcm) }
+}
+priv fn Microphone.take_sound(mut m: Microphone) -> Vec<u8> needs { client.voice.device.Native } {
+    let all: Vec<u8> = []
+    while m.device != 0 && client.voice.device.Native.read(m.device, mut m.frame) == FRAME_BYTES {
+        let (pcm, loud) = halved(m.frame)
+        if loud > m.loudest { m.loudest = loud }
+        all.push_bytes(pcm.view_of())
+    }
+    move all
+}
+priv fn sample(pcm: [u8], i: u64) -> i64 {
+    let v = pcm[i * 2].to_i64() + pcm[i * 2 + 1].to_i64() * 256
+    if v >= 32768 { v - 65536 } else { v }
+}
+/// At half the samples, each the mean of two, and how loud it is.
+priv fn halved(pcm: [u8]) -> (Vec<u8>, f32) {
+    let out: Vec<u8> = Vec.with_capacity<u8>(pcm.len() / 2)
+    let peak: i64 = 0
+    for i in 0..pcm.len() / 4 {
+        let mean = (sample(pcm, i * 2) + sample(pcm, i * 2 + 1)) / 2
+        peak = std.num.max(peak, std.num.max(mean, 0 - mean))
+        let bits = if mean < 0 { mean + 65536 } else { mean }
+        out.push((bits % 256).to_u8())
+        out.push((bits / 256).to_u8())
+    }
+    (move out, peak.to_f32() / 32768.0)
+}
+
+test "two samples become their mean, also below zero, and the loudest counts" {
+    let (pcm, loud) = halved([0, 0, 2, 0, 254, 255, 252, 255, 0, 128, 0, 128])
+    assert pcm.len() == 6 && pcm[0] == 1 && pcm[1] == 0 && pcm[2] == 253 && pcm[3] == 255
+    assert pcm[4] == 0 && pcm[5] == 128 && loud == 1.0
+}
