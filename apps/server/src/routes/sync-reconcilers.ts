@@ -206,7 +206,8 @@ const syncHarnessFor = async (
     authenticated: isAuthenticated(services, decorated, harness),
     canUninstall: await canUninstall(services, harness),
     phase: lifecycle?.phase,
-    failedPhase: lifecycle?.failedPhase
+    failedPhase: lifecycle?.failedPhase,
+    waitsToInstall: (await services.lifecycle?.waitsToInstall(harness.id)) === true
   }
 }
 

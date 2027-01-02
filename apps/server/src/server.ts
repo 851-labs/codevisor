@@ -227,6 +227,9 @@ export const makeCodevisorServerApp = (
     )
     authSyncRefresh.request()
   })
+  const unsubscribeInstallDue = services.lifecycle?.onInstallDue(() => {
+    void runBackgroundSyncReconcile(services, config, fanout, "harnesses")
+  })
   const unsubscribeGate = services.lifecycle?.onGateReleased((harnessId) => {
     const catalogName = services.agents.catalog.find(
       (definition) => definition.id === harnessId
@@ -326,6 +329,7 @@ export const makeCodevisorServerApp = (
       authSyncRefresh.close()
       unsubscribeLifecycle?.()
       unsubscribeGate?.()
+      unsubscribeInstallDue?.()
       unsubscribeRotations?.()
       unsubscribeMcpChanges?.()
       webSocketServer.close()

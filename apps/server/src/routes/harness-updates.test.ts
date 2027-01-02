@@ -43,6 +43,8 @@ describe("harness update checks", () => {
       isGated: () => false,
       notifyTurnEnded: () => {},
       notifyTurnStarted: () => {},
+      onInstallDue: () => () => {},
+      waitsToInstall: async () => false,
       onGateReleased: () => () => {},
       finishPendingSetup: async () => {},
       startPeriodicChecks: () => () => {},
@@ -109,6 +111,8 @@ describe("harness update checks", () => {
       isGated: () => false,
       notifyTurnEnded: () => {},
       notifyTurnStarted: () => {},
+      onInstallDue: () => () => {},
+      waitsToInstall: async () => false,
       onGateReleased: () => () => {},
       finishPendingSetup: async () => {},
       startPeriodicChecks: () => () => {},
@@ -281,6 +285,8 @@ describe("harness update checks", () => {
       isGated: (harnessId: string) => gated.has(harnessId),
       notifyTurnEnded: (harnessId: string) => turns.push(`end ${harnessId}`),
       notifyTurnStarted: (harnessId: string) => turns.push(`start ${harnessId}`),
+      onInstallDue: () => () => {},
+      waitsToInstall: async () => false,
       onGateReleased: (listener: (harnessId: string) => void) => {
         releaseListener = listener
         return () => {}

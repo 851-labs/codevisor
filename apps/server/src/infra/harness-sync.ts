@@ -20,6 +20,7 @@ export interface LocalHarnessState {
   readonly canUninstall: boolean
   readonly phase?: string | undefined
   readonly failedPhase?: HarnessOperationPhase | undefined
+  readonly waitsToInstall?: boolean
   readonly name?: string | undefined
   readonly symbolName?: string | undefined
 }
@@ -153,9 +154,10 @@ const harnessTransition = (
   wanted: HarnessPreference
 ): HarnessTransition => {
   if (isBusy(local)) return "busy"
-  if (wanted.installed === true && !local.installed) return "install"
+  if (wanted.installed === true && !local.installed)
+    return local.waitsToInstall === true ? "none" : "install"
   if (wanted.installed === false && local.installed)
-    return local.canUninstall ? "uninstall" : "none"
+    return local.canUninstall && local.failedPhase !== "uninstalling" ? "uninstall" : "none"
   if (wanted.enabled && local.installed && !local.authenticated) return "signIn"
   return "none"
 }

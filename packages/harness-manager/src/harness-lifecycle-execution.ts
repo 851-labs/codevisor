@@ -57,7 +57,12 @@ export const makeHarnessOperationRunner = (
     setOperation,
     spawnShell
   } = core
-  const { checkForUpdatesFresh, recordVerifiedInstalledVersion, waitForInstalledTarget } = detection
+  const {
+    checkForUpdatesFresh,
+    noticeNewestVersion,
+    recordVerifiedInstalledVersion,
+    waitForInstalledTarget
+  } = detection
 
   const resolveInstallMethods = async (
     definition: HarnessDefinition
@@ -264,14 +269,20 @@ export const makeHarnessOperationRunner = (
   }
 
   const succeedOperation = (options: RunOperationOptions): void => {
+    if (options.phase === "installing") core.failedInstalls.forget(options.harnessId)
     setOperation(options.harnessId, undefined)
     options.onSettled?.(true)
   }
 
   const failOperation = (operation: OperationRun, reason: string): void => {
     const { handle, options, outputTail } = operation
+    const error = `${reason}\n${stripVTControlCharacters(outputTail()).trim()}`.trim()
+    if (options.phase === "installing") {
+      core.failedInstalls.record(options.harnessId, error)
+      void noticeNewestVersion(options.harnessId)
+    }
     setOperation(options.harnessId, {
-      error: `${reason}\n${stripVTControlCharacters(outputTail()).trim()}`.trim(),
+      error,
       phase: "failed",
       failedPhase: options.phase,
       terminalId: handle.terminalId,

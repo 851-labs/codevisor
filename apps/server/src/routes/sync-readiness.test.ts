@@ -165,6 +165,8 @@ describe("/v1/sync/harness-readiness", () => {
       let started = false
       const lifecycle = fakeHarnessLifecycle({
         subscribe: () => () => {},
+        onInstallDue: () => () => {},
+        waitsToInstall: async () => false,
         onGateReleased: () => () => {},
         decorateHarnesses: async (list) => list,
         canUninstall: async () => true,
@@ -183,6 +185,8 @@ describe("/v1/sync/harness-readiness", () => {
     const { services } = await makeServices("operation-report")
     const lifecycle = fakeHarnessLifecycle({
       subscribe: () => () => {},
+      onInstallDue: () => () => {},
+      waitsToInstall: async () => false,
       onGateReleased: () => () => {},
       canUninstall: async (harness) => harness.id === "failed",
       decorateHarnesses: async (list) =>

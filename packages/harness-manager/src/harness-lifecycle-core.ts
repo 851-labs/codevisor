@@ -1,6 +1,8 @@
 import type { HarnessDefinition } from "@codevisor/agent-runtime"
 import type { HarnessLifecycleState, HarnessUpdateInfo } from "@codevisor/api"
+import { isNewerVersion } from "@codevisor/updater"
 
+import { makeFailedInstalls } from "./harness-failed-installs.js"
 import {
   defaultReadBundleShortVersion,
   defaultSpawnShell,
@@ -49,6 +51,13 @@ export const makeHarnessLifecycleCore = (config: HarnessLifecycleManagerConfig) 
   }
 
   const operations = new Map<string, HarnessLifecycleState>()
+  const failedInstalls = makeFailedInstalls({ db: config.db, isNewer: isNewerVersion, now })
+  const shownFailures = failedInstalls.loaded.then((failures) => {
+    for (const [harnessId, { error }] of failures) {
+      if (operations.has(harnessId)) continue
+      operations.set(harnessId, { error, failedPhase: "installing", phase: "failed" })
+    }
+  })
   const busyCounts = new Map<string, number>()
   const uninstallRequests = new Set<string>()
   const gateListeners = new Set<(harnessId: string) => void>()
@@ -74,6 +83,14 @@ export const makeHarnessLifecycleCore = (config: HarnessLifecycleManagerConfig) 
       subjectId: harnessId
     })
     if (endsInstall) releaseGate(harnessId)
+  }
+
+  const showsFailedInstall = (harnessId: string): boolean =>
+    operations.get(harnessId)?.failedPhase === "installing"
+
+  const allowInstall = (harnessId: string): void => {
+    if (showsFailedInstall(harnessId)) setOperation(harnessId, undefined)
+    failedInstalls.release(harnessId)
   }
 
   const definitionOrThrow = (harnessId: string): HarnessDefinition => {
@@ -113,7 +130,11 @@ export const makeHarnessLifecycleCore = (config: HarnessLifecycleManagerConfig) 
   }
 
   return {
+    allowInstall,
     busyCounts,
+    failedInstalls,
+    showsFailedInstall,
+    shownFailures,
     finishSetup,
     settingUp,
     uninstallRequests,

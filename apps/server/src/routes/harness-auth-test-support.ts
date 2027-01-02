@@ -65,6 +65,8 @@ export const fakeHarnessLifecycle = (
   beginBundledAppUpdate: unused,
   finishPendingSetup: unused,
   onGateReleased: unused,
+  onInstallDue: unused,
+  waitsToInstall: unused,
   subscribe: unused,
   ...overrides
 })

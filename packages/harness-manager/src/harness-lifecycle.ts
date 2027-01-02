@@ -34,6 +34,7 @@ export const makeHarnessLifecycleManager = (
     harnesses: ReadonlyArray<Harness>
   ): Promise<ReadonlyArray<Harness>> => {
     const current = await loadStates()
+    await core.shownFailures
     return Promise.all(
       harnesses.map(async (harness) => {
         const info = current.get(harness.id)
@@ -110,12 +111,15 @@ export const makeHarnessLifecycleManager = (
     ...makeHarnessUninstall(core, runner),
     beginInstall: runner.beginInstall,
     clearFailure: (harnessId) => {
+      if (core.showsFailedInstall(harnessId)) core.failedInstalls.forget(harnessId)
       if (operations.get(harnessId)?.phase === "failed") core.setOperation(harnessId, undefined)
     },
+    waitsToInstall: core.failedInstalls.waits,
+    onInstallDue: core.failedInstalls.onDue,
     checkForUpdates: async (force = false, harnessIds) => {
       if (force) {
         for (const [id, operation] of operations) {
-          if (operation.phase !== "failed") continue
+          if (operation.phase !== "failed" || core.showsFailedInstall(id)) continue
           if (harnessIds !== undefined && !harnessIds.includes(id)) continue
           core.setOperation(id, undefined)
         }

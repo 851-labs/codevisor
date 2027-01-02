@@ -314,6 +314,47 @@ describe("harness sync", () => {
     expect(world.calls.uninstalls).toEqual([])
   })
 
+  it("leaves an agent alone that could not be installed or removed here", async () => {
+    const world = await makeWorld("failed")
+    world.state.harnesses = [
+      {
+        id: "kiro",
+        enabled: true,
+        installed: false,
+        authenticated: true,
+        phase: "failed",
+        failedPhase: "installing",
+        waitsToInstall: true
+      },
+      {
+        id: "amp",
+        enabled: false,
+        installed: true,
+        authenticated: true,
+        phase: "failed",
+        failedPhase: "uninstalling"
+      }
+    ]
+    await run(
+      world.deps.db.mergeSyncEntries(HARNESSES_SYNC_NAMESPACE, [
+        { key: "kiro", value: { enabled: true, installed: true }, timestamp: at(10) },
+        {
+          key: "amp",
+          value: { enabled: false, installed: false, uninstall: true },
+          timestamp: at(10)
+        }
+      ])
+    )
+    await reconcileHarnesses(world.deps)
+    expect(world.calls.installs).toEqual([])
+    expect(world.calls.uninstalls).toEqual([])
+    expect(world.calls.clearedFailures).toEqual([])
+
+    world.state.harnesses = [{ ...world.state.harnesses[0]!, waitsToInstall: false }]
+    await reconcileHarnesses(world.deps)
+    expect(world.calls.installs).toEqual(["kiro"])
+  })
+
   it("never treats legacy absence as permission to uninstall", async () => {
     const world = await makeWorld("legacy")
     world.state.harnesses = [{ id: "claude", enabled: true, installed: true, authenticated: true }]

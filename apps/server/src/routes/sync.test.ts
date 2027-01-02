@@ -297,6 +297,8 @@ describe("/v1/sync", () => {
     const installs: Array<string> = []
     const lifecycle = fakeHarnessLifecycle({
       subscribe: () => () => {},
+      onInstallDue: () => () => {},
+      waitsToInstall: async () => false,
       onGateReleased: () => () => {},
       decorateHarnesses: async (items) => items,
       beginInstall: (harnessId) => {

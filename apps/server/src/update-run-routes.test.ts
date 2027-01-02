@@ -38,6 +38,8 @@ const harnessUpdates = (steps: Array<string>, release: Promise<void> = Promise.r
     isGated: () => false,
     notifyTurnEnded: () => {},
     notifyTurnStarted: () => {},
+    onInstallDue: () => () => {},
+    waitsToInstall: async () => false,
     onGateReleased: () => () => {},
     subscribe: () => () => {}
   })
