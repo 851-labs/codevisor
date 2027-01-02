@@ -58,6 +58,15 @@ describe("choosing a browser", () => {
     )
   })
 
+  it("says that the person declined, and doesn't suggest another browser", async () => {
+    const { server, tools } = await openMachine()
+    const declines = "Browser access was declined for this chat"
+    await openBrowserPane(server.url, undefined, { declines })
+    const answer = textOf(await tools.execute(`${BUILTIN} return use("tabs", { action: "list" })`))
+    expect(answer).toContain(declines)
+    expect(answer).not.toContain("pick another browser")
+  })
+
   it("refuses arguments a browser tool doesn't have", async () => {
     const { tools } = await openMachine()
     expect(textOf(await tools.execute(`return use("tabs", { colour: "red" })`))).toContain(

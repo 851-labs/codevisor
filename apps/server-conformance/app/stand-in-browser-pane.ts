@@ -10,6 +10,7 @@ export interface PaneOptions {
   readonly name?: string
   readonly reply?: Json
   readonly idleMs?: number
+  readonly declines?: string
 }
 
 const SHOWING = { available: true, showing: true, focused: true }
@@ -17,7 +18,7 @@ const SHOWING = { available: true, showing: true, focused: true }
 export const openBrowserPane = async (
   serverUrl: string,
   chrome: string | undefined,
-  { id = "mac-1", name = "Ada's Mac", reply = SHOWING, idleMs = 0 }: PaneOptions = {}
+  { id = "mac-1", name = "Ada's Mac", reply = SHOWING, idleMs = 0, declines }: PaneOptions = {}
 ) => {
   const socket = new WebSocket(`${serverUrl.replace("http:", "ws:")}/v1/browser-use/host/socket`)
   const channels = new Map<string, WebSocket | undefined>()
@@ -45,6 +46,11 @@ export const openBrowserPane = async (
   const passOn = (channel: string, body: string): void => {
     const call = parsed<{ id: number; method: string }>(body)
     if (call.method.startsWith("Codevisor.")) return answerHere(channel, call.id, call.method)
+    if (declines !== undefined)
+      return data(
+        channel,
+        JSON.stringify({ id: call.id, error: { code: -32000, message: declines } })
+      )
     const browser = channels.get(channel)
     if (browser === undefined)
       return data(channel, JSON.stringify({ id: call.id, result: { targetInfos: [] } }))
