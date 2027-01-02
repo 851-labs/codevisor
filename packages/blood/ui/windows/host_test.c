@@ -191,6 +191,8 @@ static void test_file_drop(uint64_t host) {
     IDropTarget_Release(target);
 }
 
+#include "given_test.inc"
+
 #define __UIA_OtherConstants_MODULE_DEFINED__
 #include <uiautomationcore.h>
 #include "uia_ids.h"
@@ -578,7 +580,7 @@ int main(int count, char **words) {
     assert(!blood_ui_ask(host, 7, 0, (void *)"Window", 6));
     assert(!blood_ui_ask(host, 8, 0, (void *)"Test", 4));
     assert(blood_ui_read_pixels(host, NULL, 0) == ((640ull << 32) | 400));
-    assert(blood_ui_private_board((const uint8_t *)"text", 4, NULL, 0, 0));
+    assert(blood_ui_private_board((const uint8_t *)"public.utf8-plain-text", 22, NULL, 0, 0));
     const uint8_t sample[] = "a\xc3\xa9\xf0\x9f\x98\x80";
     assert(blood_ui_clipboard_write(host, sample, sizeof(sample) - 1));
     uint8_t copy[sizeof(sample)];
@@ -612,6 +614,7 @@ int main(int count, char **words) {
     test_panels();
     test_drop(host);
     test_file_drop(host);
+    test_given(host);
     RECT rc;
     GetClientRect(hwnd, &rc);
     float scale = GetDpiForWindow(hwnd) / 96.f;

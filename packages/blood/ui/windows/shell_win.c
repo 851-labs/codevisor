@@ -553,6 +553,9 @@ typedef struct WinShell {
     FilePaths         selection, clipboard_items, hover_items, dropped_items;
     uint64_t          lend_sequence, lend_result;
     enum { ASK_DROP, ACCEPT_DROP, REJECT_DROP } drop_reply;
+    HostEvent         last_drop; // Where it was last.
+    uint64_t          drop_takes; // How the app takes it: `ui.engine.TAKES_*`.
+    bool              is_lending; // What is dragged came from this very window.
     TextSpot *spots;
     size_t spot_count;
     SRWLOCK           mu;
@@ -1182,7 +1185,7 @@ static bool win_open_clipboard(HWND hwnd) {
 
 bool ui_win_clipboard_set_utf8(uint64_t host, const uint8_t *utf8, uint64_t len) {
     BORROW_SHELL(s, host);
-    if (s && private_text) return set_private_text(utf8,len);
+    if (s && private_board) { clear_private_board(); return set_private_text(utf8, len); }
     if (!s || s->headless || !s->hwnd) return false;
     if (!utf8 && len > 0uLL) return false;
     if (len > (uint64_t)INT32_MAX) return false;
@@ -1226,7 +1229,7 @@ bool ui_win_clipboard_set_utf8(uint64_t host, const uint8_t *utf8, uint64_t len)
 
 uint64_t ui_win_clipboard_get_utf8(uint64_t host, uint8_t *out, uint64_t out_cap) {
     BORROW_SHELL(s, host);
-    if (s && private_text) {
+    if (s && private_board) {
         if (out && out_cap) { if(out_cap<private_len)return 0; memcpy(out,private_text,private_len); }
         return private_len;
     }
@@ -2000,6 +2003,7 @@ static void send_touch(WinShell *s, UINT message, Contact contact) {
 #include "menu.inc"
 #include "drop.inc"
 #include "outgoing.inc"
+#include "private_board.inc"
 #include "places.inc"
 #include "surface_views.inc"
 static inline LRESULT def_window_proc_unborrowed(
@@ -6242,7 +6246,7 @@ uint64_t blood_ui_field_offsets(uint64_t host, const uint8_t *text, uint64_t len
 
 uint64_t blood_ui_clipboard_shareable(uint64_t host) {
     BORROW_SHELL(s, host);
-    if (!s || s->headless || !s->hwnd || private_text || !IsClipboardFormatAvailable(CF_UNICODETEXT)
+    if (!s || s->headless || !s->hwnd || private_board || !IsClipboardFormatAvailable(CF_UNICODETEXT)
         || IsClipboardFormatAvailable(CF_HDROP)) return 0;
     static const wchar_t *const exclude[] = {
         L"ExcludeClipboardContentFromMonitorProcessing", L"CanIncludeInClipboardHistory", L"CanUploadToCloudClipboard",
@@ -6258,7 +6262,7 @@ uint64_t blood_ui_clipboard_shareable(uint64_t host) {
 
 uint64_t blood_ui_clipboard_revision(uint64_t host) {
     BORROW_SHELL(s, host);
-    if (!s || s->headless || !s->hwnd || private_text) return 0;
+    if (!s || s->headless || !s->hwnd || private_board) return 0;
     return GetClipboardSequenceNumber();
 }
 
@@ -6276,6 +6280,4 @@ uint64_t blood_ui_selected_write(uint64_t host, const uint8_t *text, uint64_t le
 #include "app.inc"
 uint64_t blood_ui_set_own_keys(uint64_t host, const uint32_t *keys_ptr, uint64_t keys_len) { return 0; }
 uint64_t blood_ui_pick_menu_item(uint64_t host, uint64_t id) { return 0; }
-uint64_t blood_ui_save_parcel(uint64_t id, const uint8_t *path_ptr, uint64_t path_len) { return 0; }
-uint64_t blood_ui_release_parcel(uint64_t id) { return 0; }
 uint64_t blood_ui_refuse_quit(void) { return 0; }
