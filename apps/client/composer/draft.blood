@@ -33,12 +33,12 @@ fn State.refresh_draft(mut s: State) {
 }
 
 pub fn State.ask_draft(
-    s: State, machine: client.workspaces.MachineId, cwd: Option<str>
+    s: State, machine: client.workspaces.MachineId, cwd: Option<str>, project: Option<str> = .None
 ) -> Option<Msg> needs { client.models.Models } {
     let target = Target { machine: machine.clone(), cwd: cwd.clone() }
     if s.picker is .Draft(d) && d.target == target && !(d.catalog is .Recheck(_)) {
-        if s.skills.is_wanted() && s.suggestions is .Open(_, _, _) {
-            return .Some(.AskedSkills(client.models.Models.ask(machine, .Skills(.None))))
+        if s.suggestions is .Open(_, _, _) && s.skills.request(project, .None) is .Some(request) {
+            return .Some(.AskedSkills(client.models.Models.ask(machine, request)))
         }
         return s.ask_again(machine, .None, cwd)
     }

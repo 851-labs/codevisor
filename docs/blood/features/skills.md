@@ -45,12 +45,14 @@ When a sync arrives during a list read, the client discards that reply and reads
 
 The list in a chat asks for the shared skills each time it opens, as in Swift, and shows those from before until the answer is there. What the agent itself announces during a chat takes the place of what its harness had when the chat was opened.
 
+Skills of every source stand in one order by name. The agent says what stands before a name, and until it does that's `/`. The shared skills are asked for with the project and the chat, so that a plugin that is off for a project offers nothing there. An older server that can't answer that lends its whole library, without files that can't be read and without its own guides. One that has neither is asked once each time the list opens.
+
 Linux checks used a 36-skill scratch library, an additional HTTP client adding and removing skills, a malformed file and a server restart. The editor stayed open across an external removal and retry reopened the requested file after reconnection.
 
 ## Left
 
 - [x] See the closed book and circled action icons from Swift in the library.
-- [ ] (M) Pick skills with the right invocation prefix in drafts and live chats, combining built-in, project, personal, plugin and shared skills without invalid entries or duplicate names. waits for client-composer
+- [x] Pick skills with the right invocation prefix in drafts and live chats, combining built-in, project, personal, plugin and shared skills without invalid entries or duplicate names.
 - [x] See the library and chat picker refresh after changes to an agent or after adding or removing a skill on another machine.
 - [x] See a removal arrive on a second machine.
-- [ ] (M) Keep the current chat’s skill choices on an older server or in a placeholder project. waits for client-composer
+- [x] Keep the current chat’s skill choices on an older server or in a placeholder project.

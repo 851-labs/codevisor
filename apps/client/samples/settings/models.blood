@@ -14,7 +14,7 @@ pub layer Models: client.models.Models needs { Catalog } {
                 .Fork(machine, chat) => .Forked(machine.clone(), chat.clone(),
                     .Err(.Refused { status: 409, message: "Sample chats can’t be forked" }))
                 .Goal(_, _) => .Goal(.Ok(()))
-                .Skills(_) => .Skills(.Ok(api.ComposerSkills { skills: [
+                .Skills(_) | .Library => .Skills(.Ok(api.ComposerSkills { skills: [
                     api.ComposerSkill { name: "review", description: .Some("Review the current changes"), builtin: false }
                     api.ComposerSkill { name: "test", description: .Some("Check the tests"), builtin: false }
                 ] }))

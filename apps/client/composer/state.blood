@@ -110,7 +110,7 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
         .Goal(msg) => s.goal_msg(msg, availability, mut cmds)
         .AskedGoal(id) => if s.goal is .Pending(change) { s.goal = .Saving(id, change.clone()) }
         .Suggest(action) => return s.suggest(move action, availability, mut cmds)
-        .AskedSkills(id) => s.skills = .Fetching(id, s.skills.known())
+        .AskedSkills(id) => s.skills.asked(id)
         .DraftStarted(target, id) => {
             s.search = .Closed
             s.start_draft(move target, id)

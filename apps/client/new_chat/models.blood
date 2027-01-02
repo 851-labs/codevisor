@@ -9,7 +9,7 @@ pub fn State.models(s: State, known: client.workspaces.Snapshot, visible: bool) 
         if !(host.reach is .Online(_)) { return .None }
         let cwd: Option<str> = .None
         if s.project() is .Some(p) && !p.locations.is_empty() { cwd = .Some(p.locations[0].folder_path.clone()) }
-        return .Some(.FollowUp(page.editor.ask_draft(host.id, cwd)?))
+        return .Some(.FollowUp(page.editor.ask_draft(host.id, cwd, s.project_id())?))
     }
     let active = s.progress is .Preparing(_) || visible && s.progress is .Editing
     if !active || !(s.catalog is .Ready(_)) { return .None }
@@ -17,9 +17,10 @@ pub fn State.models(s: State, known: client.workspaces.Snapshot, visible: bool) 
     if !(host.reach is .Online(_)) { return .None }
     let cwd: Option<str> = .None
     if s.project() is .Some(p) && !p.locations.is_empty() { cwd = .Some(p.locations[0].folder_path.clone()) }
-    let msg = s.composer.ask_draft(host.id, cwd)?
+    let msg = s.composer.ask_draft(host.id, cwd, s.project_id())?
     .Some(.Compose(move msg))
 }
+priv fn State.project_id(s: State) -> Option<str> { .Some(s.project()?.id.clone()) }
 pub fn State.accepts(s: State, event: client.models.Event) -> bool {
     if s.first is .Some(page) { return page.editor.accepts(event) }
     s.composer.accepts(event)

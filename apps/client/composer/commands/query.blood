@@ -44,19 +44,45 @@ enum Fork { Idle, Pending, Waiting(core.RequestId), Failed(str) }
 }
 struct Suggestion { title: str, detail: str, action: Action, source: Option<api.SessionSkillSource> = .None }
 enum Suggestions { Closed, Dismissed(Token), Open(Token, Vec<Suggestion>, u64) }
+/// What the machine was asked for: what is for this chat, or its whole library.
+@derive(Copy, Eq) enum Origin { Chat, Library }
 enum Skills {
     Unknown
     /// Those from before show until the answer is there.
-    Fetching(core.RequestId, Vec<api.ComposerSkill>)
+    Fetching(core.RequestId, Vec<api.ComposerSkill>, Origin)
     Loaded(Vec<api.ComposerSkill>)
     /// The list opened again, and somebody may have added one since.
     Outdated(Vec<api.ComposerSkill>)
     Failed(str)
+    /// The server is older and can't say what is for this chat. Its whole library stands in.
+    Older(Vec<api.ComposerSkill>)
 }
 fn Skills.known(s: Skills) -> Vec<api.ComposerSkill> {
-    match s { .Fetching(_, all) | .Loaded(all) | .Outdated(all) => all.clone(), .Unknown | .Failed(_) => [] }
+    match s {
+        .Fetching(_, all, _) | .Loaded(all) | .Outdated(all) | .Older(all) => all.clone()
+        .Unknown | .Failed(_) => []
+    }
 }
-fn Skills.is_wanted(s: Skills) -> bool { s is .Unknown | .Outdated(_) }
+/// What to ask for, if anything.
+fn Skills.request(s: Skills, project: Option<str>, chat: Option<str>) -> Option<client.models.Request> {
+    match s {
+        .Unknown | .Outdated(_) => {
+            .Some(.Skills(client.models.SkillScope { project: project.clone(), chat: chat.clone() }))
+        }
+        .Older(_) => .Some(.Library), .Fetching(_, _, _) | .Loaded(_) | .Failed(_) => .None
+    }
+}
+fn Skills.asked(mut s: Skills, id: core.RequestId) {
+    s = .Fetching(id, s.known(), if s is .Older(_) { .Library } else { .Chat })
+}
+fn Skills.receive(mut s: Skills, result: Result<api.ComposerSkills, api.Failure>) {
+    let .Fetching(_, before, shelf) = move std.mem.replace(mut s, .Unknown) else { return }
+    s = match result {
+        .Ok(catalog) => .Loaded(catalog.skills.clone())
+        .Err(.Refused { status: 404, .. }) if shelf is .Chat => .Older(move before)
+        .Err(why) => if before.is_empty() { .Failed(why.message()) } else { .Loaded(move before) }
+    }
+}
 /// The agent says what it has in this chat.
 pub fn State.observe_skills(mut s: State, now: client.chats.AgentSkills) {
     s.announced = .Some(api.SessionSkills {
@@ -102,34 +128,45 @@ fn Token.matches(
     let names = Set.new<str>()
     let prefixes: Vec<Suggestion> = []
     let rest: Vec<Suggestion> = []
-    let prefix = if t.trigger is .Dollar { "$" } else { "/" }
+    // Until the agent says what stands before the name of a skill.
+    let prefix = "/"
+    let offered: Vec<Offer> = []
     if own is .Some(native) {
         prefix = native.invocation_prefix.clone()
         for skill in native.skills {
             let name = std.text.lower(skill.name)
             let _ = names.insert(name.clone())
-            t.add_skill(name, skill.invocation, skill.description, skill.source, mut found, mut prefixes, mut rest)
+            offered.push(Offer {
+                name: move name, title: skill.invocation.clone(), source: skill.source.clone()
+                detail: (skill.description ?? "").clone()
+            })
         }
     }
     for skill in skills.known() {
         let name = std.text.lower(skill.name)
         if names.contains(name) { continue }
-        t.add_skill(name, "$prefix${skill.name}", skill.description, .Some(.Codevisor),
-            mut found, mut prefixes, mut rest)
+        offered.push(Offer {
+            name: move name, title: "$prefix${skill.name}", source: .Some(.Codevisor)
+            detail: (skill.description ?? "").clone()
+        })
     }
+    offered.sort_by({ a, b => a.name.cmp(b.name).then(a.title.cmp(b.title)) })
+    for one in move offered { t.add_skill(move one, mut found, mut prefixes, mut rest) }
     found.append_move(move prefixes)
     found.append_move(move rest)
     move found
 }
+/// A skill from wherever it is. `name` is in small letters, to find and to sort it.
+priv struct Offer { name: str, title: str, detail: str, source: Option<api.SessionSkillSource> }
 priv fn Token.add_skill(
-    t: Token, name: str, title: str, description: Option<str>, source: Option<api.SessionSkillSource>
-    mut exact: Vec<Suggestion>, mut prefixes: Vec<Suggestion>, mut rest: Vec<Suggestion>
+    t: Token, move one: Offer, mut exact: Vec<Suggestion>, mut prefixes: Vec<Suggestion>, mut rest: Vec<Suggestion>
 ) {
-    if !name.contains(t.query) { return }
+    if !one.name.contains(t.query) { return }
     let row = Suggestion {
-        title: title.clone(), detail: (description ?? "").clone(), source: source.clone(), action: .Insert("$title ")
+        title: one.title.clone(), detail: one.detail.clone(), source: one.source.clone()
+        action: .Insert("${one.title} ")
     }
-    if name == t.query { exact.push(move row) }
-    else if name.starts_with(t.query) { prefixes.push(move row) }
+    if one.name == t.query { exact.push(move row) }
+    else if one.name.starts_with(t.query) { prefixes.push(move row) }
     else { rest.push(move row) }
 }

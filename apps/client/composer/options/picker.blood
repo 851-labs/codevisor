@@ -26,7 +26,7 @@ pub fn State.can_steer(s: State) -> bool {
 }
 
 pub fn State.ask(s: State, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId,
-    main: Option<client.workspaces.ChatId>, a: Availability
+    main: Option<client.workspaces.ChatId>, a: Availability, project: Option<str> = .None
 ) -> Option<Msg> needs {
     client.models.Models
 } {
@@ -52,8 +52,8 @@ pub fn State.ask(s: State, machine: client.workspaces.MachineId, chat: client.wo
         let request = client.models.Request.Goal(chat.text.clone(), change.action.clone())
         return .Some(.AskedGoal(client.models.Models.ask(machine, request)))
     }
-    if s.skills.is_wanted() && s.suggestions is .Open(_, _, _) {
-        return .Some(.AskedSkills(client.models.Models.ask(machine, .Skills(.Some(chat.text.clone())))))
+    if s.suggestions is .Open(_, _, _) && s.skills.request(project, .Some(chat.text.clone())) is .Some(request) {
+        return .Some(.AskedSkills(client.models.Models.ask(machine, request)))
     }
     let request: client.models.Request = match s.picker {
         .Initial => .Session(chat.text.clone())
@@ -76,7 +76,7 @@ pub fn State.accepts(s: State, e: client.models.Event) -> bool {
     if s.recheck is .Asking(id) && e.id == id { return true }
     if s.fork is .Waiting(id) && id == e.id { return true }
     if s.goal is .Saving(id, _) && e.id == id { return true }
-    if s.skills is .Fetching(id, _) && e.id == id { return true }
+    if s.skills is .Fetching(id, _, _) && e.id == id { return true }
     match s.picker {
         .Draft(d) => d.catalog is .Loading(id, _) && id == e.id
         .Reading(id) | .Loading(id, _) | .Saving(id, _, _) => id == e.id
@@ -107,13 +107,8 @@ fn State.hear(mut s: State, move e: client.models.Event) {
         return
     }
     if e.answer is .Goal(result) { s.goal_result(e.id, result); return }
-    if s.skills is .Fetching(id, before) && e.id == id {
-        if move e.answer is .Skills(result) {
-            s.skills = match move result {
-                .Ok(catalog) => .Loaded(move catalog.skills)
-                .Err(why) => if before.is_empty() { .Failed(why.message()) } else { .Loaded(before.clone()) }
-            }
-        }
+    if s.skills is .Fetching(id, _, _) && e.id == id {
+        if move e.answer is .Skills(result) { s.skills.receive(result) }
         return
     }
     if s.picker is .Draft(_) {

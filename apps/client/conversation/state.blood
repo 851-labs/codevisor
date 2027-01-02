@@ -199,7 +199,9 @@ pub fn State.ask_models(s: State, space: client.workspaces.Workspace, shows: boo
     client.models.Models
 } {
     if !shows || !(s.stage is .Open) { return .None }
-    let m = s.composer.ask(space.machine, s.chat, space.main_chat, s.agent_availability()) ?? return .None
+    let m = s.composer.ask(
+        space.machine, s.chat, space.main_chat, s.agent_availability(), .Some(space.project_id.clone())
+    ) ?? return .None
     .Some(.Composer(move m))
 }
 pub fn State.accepts_model(s: State, e: client.models.Event) -> bool { s.composer.accepts(e) }

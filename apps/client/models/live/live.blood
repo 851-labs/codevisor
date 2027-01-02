@@ -6,6 +6,25 @@ pub struct Question { priv action: client.models.Request }
     state_updates: Vec<api.Json> = []
 }
 @derive(std.Json) struct Created { id: str }
+/// As the API has it, but an older server may leave out more.
+@derive(std.Json) priv struct Offered { skills: Vec<OfferedSkill> }
+@derive(std.Json) priv struct OfferedSkill {
+    name: str, description: Option<str> = .None, builtin: Option<bool> = .None
+}
+priv fn OfferedSkill.known(s: OfferedSkill) -> api.ComposerSkill {
+    api.ComposerSkill { name: s.name.clone(), description: s.description.clone(), builtin: s.builtin ?? false }
+}
+/// Folders that older servers had for their own guides. They aren't for a person to pick.
+priv const RESERVED: str =
+    "execute browser-use computer-use codevisor codevisor-agents codevisor-machines codevisor-clients attaching-files create-codevisor-plugin"
+/// A skill is called by the name of its folder. One whose file can't be read does nothing.
+priv fn from_library(all: api.SkillsList) -> api.ComposerSkills {
+    let reserved = RESERVED.split(" ")
+    api.ComposerSkills { skills: [
+        api.ComposerSkill { name: s.directory_name.clone(), description: s.description.clone(), builtin: false }
+        for s in all.skills if s.invalid != .Some(true) && !reserved.contains(s.directory_name)
+    ] }
+}
 impl client.calls.Question<client.models.Event> for Question {
     fn request(q: Self) -> api.Request {
         match q.action {
@@ -17,11 +36,13 @@ impl client.calls.Question<client.models.Event> for Question {
             .Goal(chat, .Status(status)) => api.post_session_goal(chat, api.SetGoalRequest {
                 status: .Some(status.clone())
             })
-            .Skills(chat) => {
+            .Skills(scope) => {
                 let request = api.Request.new(.Get, "/v1/composer-skills")
-                if chat is .Some(id) { request.add_query("sessionId", id) }
+                if scope.project is .Some(id) && !id.is_empty() { request.add_query("projectId", id) }
+                if scope.chat is .Some(id) { request.add_query("sessionId", id) }
                 move request
             }
+            .Library => api.get_skills()
             .Session(chat) => api.get_session(chat)
             .Catalog { harness, cwd, check } => api.get_capabilities(api.GetCapabilitiesQuery {
                 harness_id: harness.clone(), cwd: cwd.clone(), check: .Some(check.word())
@@ -41,7 +62,13 @@ impl client.calls.Question<client.models.Event> for Question {
                 .Err(why) => .Err(move why)
             })
             .Goal(_, _) => .Goal(reply.done())
-            .Skills(_) => .Skills(reply.read<api.ComposerSkills>())
+            .Skills(_) => .Skills(match move reply.read<Offered>() {
+                .Ok(all) => .Ok(api.ComposerSkills { skills: [s.known() for s in all.skills] })
+                .Err(why) => .Err(move why)
+            })
+            .Library => .Skills(match move reply.read<api.SkillsList>() {
+                .Ok(all) => .Ok(from_library(all)), .Err(why) => .Err(move why)
+            })
             .Session(_) => .Session(match move reply.read<Detail>() {
                 .Ok(detail) => .Ok(session_from(move detail)), .Err(why) => .Err(move why)
             })
@@ -178,4 +205,25 @@ test "a chat is in the mode that somebody chose for it, also before its agent ha
     let running = std.json.decode<Detail>(r#"{"session":{"harnessId":"test","configSelections":{"mode":"read-only"}},
         "stateUpdates":[{"sessionUpdate":"current_mode_update","currentModeId":"full"}]}"#)?
     assert session_from(move running).current_mode_id == .Some("read-only")
+}
+
+priv fn skills_for(project: Option<str>, chat: Option<str>) -> Question {
+    Question { action: .Skills(client.models.SkillScope { project: project.clone(), chat: chat.clone() }) }
+}
+test "skills are asked for with the project and the chat, and without what there isn't" {
+    assert skills_for(.Some("p"), .Some("c")).request().path == "/v1/composer-skills?projectId=p&sessionId=c"
+    assert skills_for(.None, .Some("c")).request().path == "/v1/composer-skills?sessionId=c"
+    assert skills_for(.Some(""), .None).request().path == "/v1/composer-skills"
+    let id = core.RequestId.new(1)
+    let old = skills_for(.None, .None).event(id, .Answered(api.Json { text: r#"{"skills":[{"name":"deploy"}]}"# }))
+    assert old.answer is .Skills(.Ok(all)) && all.skills.len() == 1 && !all.skills[0].builtin
+}
+test "of a library only what works and is there for a person counts, by the name of its folder" {
+    let q = Question { action: .Library }
+    let text = r#"{"dir":"","skills":[{"name":"Deploy it","directoryName":"deploy","path":"/a"},
+        {"name":"Broken","directoryName":"broken","path":"/b","invalid":true},
+        {"name":"Browser","directoryName":"browser-use","path":"/c"}]}"#
+    let e = q.event(core.RequestId.new(1), .Answered(api.Json { text }))
+    assert q.request().path == "/v1/skills" && e.answer is .Skills(.Ok(all))
+        && [s.name.clone() for s in all.skills] == ["deploy"]
 }
