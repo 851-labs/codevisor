@@ -524,6 +524,18 @@ static void test_panel_scale(void) {
         assert(r.right == MulDiv(200, dpis[i], 96) && r.bottom == MulDiv(150, dpis[i], 96));
         assert(blood_ui_content_size(host) == (200ull << 32 | 150));
     }
+    // It has the scale of another display, and nobody tells it. The next frame is right again.
+    const int real = (int)GetDpiForWindow(hwnd);
+    for (int i = 0; i < 2; i++) {
+        const int wrong = i ? real * 2 : real * 3 / 2;
+        SendMessageW(hwnd, WM_DPICHANGED, MAKEWPARAM(wrong, wrong), (LPARAM)&at);
+        GetClientRect(hwnd, &r);
+        assert(r.right == MulDiv(200, wrong, 96));
+        assert(blood_ui_present_frame(host, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, 0));
+        GetClientRect(hwnd, &r);
+        assert(r.right == MulDiv(200, real, 96) && r.bottom == MulDiv(150, real, 96));
+        assert(blood_ui_content_size(host) == (200ull << 32 | 150));
+    }
     blood_ui_close(host);
 }
 

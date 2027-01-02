@@ -5347,6 +5347,8 @@ uint64_t blood_ui_present_frame(
         bool active = (flags & 1uLL) != 0uLL;
         if (active && !s->animating) s->next_tick_ns = real_ns() + TICK_NS;
         s->animating = active;
+        fit_panel_to_display(s);
+        if (!win_shell_alive(s)) return 0uLL;
     }
     uint32_t qn = (uint32_t)(quad_count < UINT32_MAX ? quad_count : UINT32_MAX);
     uint32_t tn = (uint32_t)(tri_count < UINT32_MAX ? tri_count : UINT32_MAX);
