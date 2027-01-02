@@ -36,7 +36,7 @@ priv fn binding_matching(start: server.values.Value, known: Option<server.values
 }
 
 pub fn loaded_agent(app: server.app.App, chat: str, selected: Option<server.values.Value> = .None, loading: Loading = Loading {}) -> str needs { server.app.AppHost } fails { Trouble } {
-    let current = selected ?? app.managed.records.binding(chat) ?? fail trouble(0, "This runner hasn't started chat $chat")
+    let current = selected ?? app.managed.records.binding(chat) ?? fail broken("This runner hasn't started chat $chat")
     if current.filled("agentSessionId") is .Some(agent) && server.sessions.is_loaded(app, .Some(agent.clone())) { return agent }
     let binding = if selected is .Some(chosen) { chosen.clone() } else { assignment_for(app, chat, loading.resumes)? }
     if current.filled("assignmentId") is .Some(assignment) && !binding.is_text("assignmentId", assignment) { fail trouble(409, OTHER_RUNNER) }

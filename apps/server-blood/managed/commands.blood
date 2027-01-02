@@ -63,7 +63,7 @@ priv fn ready_for(app: server.app.App, chat: str, prompt: server.values.Value) -
 
 priv fn report_unopened(app: server.app.App, chat: str, problem: Trouble) needs { server.app.AppHost } {
     log("Opening chat $chat failed: ${problem.message}")
-    let message = if problem.status > 0 { problem.message.clone() } else if problem.refused_mode() { "${problem.message} $CHOOSE_MODE" } else { NOT_OPENED.clone() }
+    let message = if problem.status() is .Some(_) { problem.message.clone() } else if problem.refused_mode() { "${problem.message} $CHOOSE_MODE" } else { NOT_OPENED.clone() }
     if (try record_event(app, chat, "session.error", chat, server.values.object().with_text("message", message))) is .Err(failure) { log("Chat $chat's problem couldn't be recorded: ${failure.message}") }
 }
 
@@ -91,8 +91,8 @@ priv fn recovered_chat(app: server.app.App, chat: str, prompt: str) -> Option<se
     let key = chat_key(app, chat)?
     let heard = reach(app, Call { path: "/api/machine/chats/${server.text.uri_component(chat)}/recovery/${server.text.uri_component(prompt)}", chat_key: .Some(key.clone()) })?
     if heard.status == 404 || heard.status == 409 { return .None }
-    if !heard.is_good() { fail trouble(0, "Cloud couldn't restore the chat (${heard.status})") }
+    if !heard.is_good() { fail broken("Cloud couldn't restore the chat (${heard.status})") }
     let recovery = open(key, "$chat/recovery/$prompt", heard.body.said("sealed"))?
-    if !server.shapes.matches("RunnerChatRecovery", recovery) { fail trouble(0, "Cloud sent an invalid chat recovery") }
+    if !server.shapes.matches("RunnerChatRecovery", recovery) { fail broken("Cloud sent an invalid chat recovery") }
     .Some(recovery)
 }

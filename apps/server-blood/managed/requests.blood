@@ -47,7 +47,7 @@ pub fn ask_cloud(app: server.app.App, method: str, path: str, body: Option<serve
     let heard = reach_unless(app, Call { method: method.clone(), path: path.clone(), body: body.clone(), timeout_ms: MACHINE_MS }, is_stopped)?
     if heard.is_good() { return heard.body }
     let details = if heard.body.object_of("details") is .Some(_) { Option<server.values.Value>.Some(heard.body.record("details")) } else { Option<server.values.Value>.None }
-    fail Trouble { status: heard.status.to_u16(), message: heard.body.owned("error") ?? "Cloud request failed", code: heard.body.owned("code"), details }
+    fail Trouble { message: heard.body.owned("error") ?? "Cloud request failed", cause: .Refused { status: heard.status.to_u16(), code: heard.body.owned("code"), details } }
 }
 
 pub fn reach(app: server.app.App, call: Call) -> Heard needs { server.app.AppHost } fails { Trouble } { reach_unless(app, call, { => false })? }

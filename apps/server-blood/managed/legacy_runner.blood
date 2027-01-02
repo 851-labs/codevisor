@@ -10,9 +10,9 @@ priv const LOCK_FILE_AT: u64 = 5
 fn stop_idle_legacy_runner(data: str) -> bool needs { server.app.AppHost } fails { Trouble } {
     let lock = server.files.canonical_or_same(server.files.join(data, "runner.lock"))
     let holders = [pid for pid in lock_owners(checked(try server.files.text_of(LOCKS))?, server.files.inode_of(lock)) if is_legacy_runner(pid) && has_open(pid, lock)]
-    if holders.len() != 1 { fail trouble(0, "Cannot identify the old runner") }
+    if holders.len() != 1 { fail broken("Cannot identify the old runner") }
     if has_running_chat(data) { return false }
-    if (try std.sys.Process.kill(holders[0], std.os.SIGTERM)) is .Err(errno) { fail trouble(0, "The old runner can't be stopped: ${errno.message()}") }
+    if (try std.sys.Process.kill(holders[0], std.os.SIGTERM)) is .Err(errno) { fail broken("The old runner can't be stopped: ${errno.message()}") }
     true
 }
 

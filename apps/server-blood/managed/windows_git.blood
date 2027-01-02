@@ -6,13 +6,13 @@ priv const WAIT_NS: u64 = 50_000_000
 priv fn pipe_path(id: str) -> str { "\\\\.\\pipe\\codevisor-git-$id" }
 
 fn windows_helper(folder: str, url: str, repository: str) -> GitHelper needs { server.app.AppHost } fails { Trouble } {
-    let program = std.sys.Process.self_path() ?? fail trouble(0, "Git sign-in needs the server program")
+    let program = std.sys.Process.self_path() ?? fail broken("Git sign-in needs the server program")
     let id = server.db.new_id()
     let path = std.text.replace(program, "\\", "/")
     let quoted = std.text.replace(path, "'", "'\\''")
     let command = "!f() { if test \"$$1\" = get; then '$quoted' $GIT_COMMAND $id || echo quit=true; fi; }; f"
     let pipe = server.wire.SocketControl.open_pipe(std.sys.to_win32_wide_path(pipe_path(id)))
-    if pipe == 0 { fail trouble(0, "The Git sign-in helper couldn't listen") }
+    if pipe == 0 { fail broken("The Git sign-in helper couldn't listen") }
     errdefer server.wire.SocketControl.close_pipe(pipe)
     let config = write_config(folder, url, command)?
     GitHelper { listener: .Windows { pipe }, repository: repository.clone(), config }

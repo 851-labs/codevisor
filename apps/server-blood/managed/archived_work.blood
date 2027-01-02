@@ -4,17 +4,17 @@ priv const CLAIM_MS: u64 = 120000
 priv const FORMAT: f64 = 1.0
 
 pub fn restore_archived_work(data: str, input: str) needs { server.app.AppHost } fails { Trouble } {
-    let stored = stored_assignment(data) ?? fail trouble(0, "This folder has no sandbox assignment: $data")
-    let assignment = assignment_in(stored) ?? fail trouble(0, "The sandbox assignment in $data can't be read")
+    let stored = stored_assignment(data) ?? fail broken("This folder has no sandbox assignment: $data")
+    let assignment = assignment_in(stored) ?? fail broken("The sandbox assignment in $data can't be read")
     let wanted = server.values.parse_json_text(input) ?? server.values.missing()
-    let archive = wanted.filled("archivedId") ?? fail trouble(0, "Restoring saved work needs archivedId")
-    if !wanted.is_text("sandboxId", assignment.project.sandbox) { fail trouble(0, "Not this runner's sandbox") }
+    let archive = wanted.filled("archivedId") ?? fail broken("Restoring saved work needs archivedId")
+    if !wanted.is_text("sandboxId", assignment.project.sandbox) { fail broken("Not this runner's sandbox") }
 
     let saved = claimed_work(data, assignment, archive)?
     let is_other_workspace = wanted.has("workspaceId") && saved.has("workspaceId") && !saved.is_text("workspaceId", wanted.said("workspaceId"))
-    if is_other_workspace { fail trouble(0, "Wrong workspace") }
+    if is_other_workspace { fail broken("Wrong workspace") }
     if saved.object_of("work") is .None { return }
-    let work = server.shapes.trimmed("SavedProjectWork", saved.record("work")) ?? fail trouble(0, "The saved work can't be read")
+    let work = server.shapes.trimmed("SavedProjectWork", saved.record("work")) ?? fail broken("The saved work can't be read")
     let place = own_place(assignment.project.folder)
     with_own_git({ git =>
         if work.has("bundle") { return checked(try server.checkouts.restore_saved_work(git, saved_work_in(work), place))? }
@@ -24,14 +24,14 @@ pub fn restore_archived_work(data: str, input: str) needs { server.app.AppHost }
 
 priv fn claimed_work(data: str, assignment: Assignment, archive: str) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
     server.cloud.refresh_endpoints(data, assignment.address)
-    let identity = server.cloud.stored_identity(data) ?? fail trouble(0, "The sandbox assignment in $data can't be read")
+    let identity = server.cloud.stored_identity(data) ?? fail broken("The sandbox assignment in $data can't be read")
     let answer = asked_cloud(data, identity, "/api/machine/sandbox-archives/${server.text.uri_component(archive)}/claim", CLAIM_MS)?
-    if !answer.is_ok() { fail trouble(0, "Could not retrieve saved work") }
-    let sealed = (server.values.parse_json(answer.body) ?? server.values.missing()).owned("sealed") ?? fail trouble(0, "Could not retrieve saved work")
-    let plain = opened_work(assignment, sealed) catch { broken => fail trouble(0, broken.message) }
-    let saved = server.values.parse_json(plain) ?? fail trouble(0, "The saved work can't be read")
-    if (saved.number_of("format") ?? 0.0) != FORMAT { fail trouble(0, "The saved work can't be read") }
-    if !saved.is_text("sandboxId", archive) { fail trouble(0, "Wrong archive for this project") }
+    if !answer.is_ok() { fail broken("Could not retrieve saved work") }
+    let sealed = (server.values.parse_json(answer.body) ?? server.values.missing()).owned("sealed") ?? fail broken("Could not retrieve saved work")
+    let plain = opened_work(assignment, sealed) catch { damaged => fail broken(damaged.message) }
+    let saved = server.values.parse_json(plain) ?? fail broken("The saved work can't be read")
+    if (saved.number_of("format") ?? 0.0) != FORMAT { fail broken("The saved work can't be read") }
+    if !saved.is_text("sandboxId", archive) { fail broken("Wrong archive for this project") }
     saved
 }
 

@@ -66,7 +66,7 @@ priv fn store_part(app: server.app.App, key: Vec<u8>, id: str, index: u64, bytes
 priv fn file_key(app: server.app.App, purpose: str) -> Vec<u8> needs { server.crypto.Locks } fails { Trouble } {
     let key: Vec<u8> = Vec.filled(FILE_KEY_BYTES, 0)
     let nothing: Vec<u8> = []
-    if server.crypto.Locks.derive(key_bytes(assignment_of(app).chat_key)?, nothing, std.bytes.of_str("$FILE_KEYS$purpose"), mut key) != relay_channel.DONE { fail trouble(0, WRONG_KEY) }
+    if server.crypto.Locks.derive(key_bytes(assignment_of(app).chat_key)?, nothing, std.bytes.of_str("$FILE_KEYS$purpose"), mut key) != relay_channel.DONE { fail broken(WRONG_KEY) }
     key
 }
 

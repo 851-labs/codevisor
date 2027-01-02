@@ -38,7 +38,7 @@ pub fn agent_tool_fault(name: str, args: server.values.Value) -> Option<str> {
 pub fn agent_tool_answer(app: server.app.App, chat: str, name: str, args: server.values.Value, is_there: () -> bool) -> server.values.Value needs { server.app.AppHost } {
     match try answer_for(app, chat, name, args, is_there) {
         .Ok(answer) => server.gateway.told([server.gateway.text_block(answer.to_json())]),
-        .Err(trouble) => server.gateway.refused_with(if trouble.is_unreachable { OUT_OF_REACH.clone() } else { trouble.refusal().message }),
+        .Err(trouble) => server.gateway.refused_with(if trouble.cause is .Unreachable { OUT_OF_REACH.clone() } else { trouble.refusal().message }),
     }
 }
 

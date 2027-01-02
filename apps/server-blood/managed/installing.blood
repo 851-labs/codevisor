@@ -26,7 +26,7 @@ priv fn prepare_harness(app: server.app.App, harness: str) needs { server.app.Ap
     let method = server.installs.method_of(definition, "curl") ?? fail trouble(422, "Harness isn't available on this runner.")
     run_installer(app, method.said("command"))?
     let _ = ask_runner(app, server.link.Request { method: "refreshEnvironment", params: server.values.object() })?
-    if !is_ready(app, harness)? { fail trouble(0, "Harness isn't on PATH") }
+    if !is_ready(app, harness)? { fail broken("Harness isn't on PATH") }
 }
 
 priv fn is_ready(app: server.app.App, harness: str) -> bool needs { server.app.AppHost } fails { Trouble } {
@@ -43,5 +43,5 @@ priv fn run_installer(app: server.app.App, command: str) needs { server.app.AppH
         timeout_ns: PATIENCE_NS,
     }
     let output = launch.output() catch { thrown => fail machine_trouble(thrown) }
-    if output.status != .Code(0) { fail trouble(0, launch.complaint(output)) }
+    if output.status != .Code(0) { fail broken(launch.complaint(output)) }
 }

@@ -11,16 +11,16 @@ priv const NO_RANDOM: str = "This machine could not make a random number"
 pub fn seal(key: str, address: str, text: str) -> str needs { Sealer } fails { Trouble } { relay_channel.encoded(sealed_with(key_bytes(key)?, address, std.bytes.of_str(text))?) }
 
 pub fn open(key: str, address: str, sealed: str) -> server.values.Value needs { server.secrets.Sealing } fails { Trouble } {
-    let whole = relay_channel.decoded(sealed) catch { _ => fail trouble(0, WRONG_KEY) }
-    let text = opened_with(key_bytes(key)?, address, whole) ?? fail trouble(0, WRONG_KEY)
-    server.values.parse_json(text) ?? fail trouble(0, "The sealed text isn't JSON")
+    let whole = relay_channel.decoded(sealed) catch { _ => fail broken(WRONG_KEY) }
+    let text = opened_with(key_bytes(key)?, address, whole) ?? fail broken(WRONG_KEY)
+    server.values.parse_json(text) ?? fail broken("The sealed text isn't JSON")
 }
 
 pub fn sealed_with(key: Vec<u8>, address: str, bytes: [u8]) -> Vec<u8> needs { Sealer } fails { Trouble } {
-    let .Ok(nonce) = try std.sys.Random.bytes(NONCE_BYTES) else { fail trouble(0, NO_RANDOM) }
+    let .Ok(nonce) = try std.sys.Random.bytes(NONCE_BYTES) else { fail broken(NO_RANDOM) }
     let hidden: Vec<u8> = Vec.filled(bytes.len, 0)
     let tag: Vec<u8> = Vec.filled(TAG_BYTES, 0)
-    if server.secrets.encrypt_into(key, nonce, std.bytes.of_str(address), bytes, mut hidden, mut tag) == 0 { fail trouble(0, "This text could not be sealed") }
+    if server.secrets.encrypt_into(key, nonce, std.bytes.of_str(address), bytes, mut hidden, mut tag) == 0 { fail broken("This text could not be sealed") }
     let whole: Vec<u8> = nonce.clone()
     whole.append_copy(hidden)
     whole.append_copy(tag)
@@ -37,7 +37,7 @@ pub fn opened_with(key: Vec<u8>, address: str, whole: Vec<u8>) -> Option<Vec<u8>
 }
 
 pub fn key_bytes(key: str) -> Vec<u8> fails { Trouble } {
-    let bytes = relay_channel.decoded(key) catch { _ => fail trouble(0, WRONG_KEY) }
-    if bytes.len() != KEY_BYTES { fail trouble(0, WRONG_KEY) }
+    let bytes = relay_channel.decoded(key) catch { _ => fail broken(WRONG_KEY) }
+    if bytes.len() != KEY_BYTES { fail broken(WRONG_KEY) }
     bytes
 }

@@ -14,7 +14,7 @@ priv fn receive_upload(app: server.app.App, request: server.http.Request, mut co
     if size > server.delivery.MOST_UPLOAD_BYTES.to_f64() { fail too_large().refusal() }
     let mime = safe_type((request.header("content-type") ?? "").split(";")[0])
     let kept = try { save_body(app, mut connection, request.asked("name") ?? "attachment", mime)? } catch {
-        Trouble { message, status, code, details, is_unreachable, agent } => fail Trouble { message, status, code, details, is_unreachable, agent }.refusal(),
+        Trouble { message, cause } => fail Trouble { message, cause }.refusal(),
         server.http.Gone {} => fail server.http.Gone {},
     }
     server.http.created(kept.file)

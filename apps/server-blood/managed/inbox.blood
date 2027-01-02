@@ -41,7 +41,7 @@ pub fn drain_commands(app: server.app.App) needs { server.app.AppHost } fails { 
 }
 
 priv fn command_in(app: server.app.App, item: server.values.Value) -> Command needs { server.app.AppHost } fails { Trouble } {
-    let envelope = server.cloud.opened_item(assignment_of(app).secret_key, item) catch { broken => fail trouble(0, broken.message) }
+    let envelope = server.cloud.opened_item(assignment_of(app).secret_key, item) catch { damaged => fail broken(damaged.message) }
     opened_command(app, envelope)?
 }
 
