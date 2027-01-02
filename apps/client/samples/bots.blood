@@ -258,12 +258,18 @@ priv fn topics(id: str) -> Vec<api.Thread> {
     [api.Thread { thread_id: "layout", participants: [speaker(id), speaker("Orbit")], last_message: .Some(reply()) }]
 }
 
+priv fn sign() -> api.AttachmentRef {
+    api.AttachmentRef {
+        file_id: "icon", name: "Sign.png", mime_type: "image/png", size_bytes: 4096, kind: .Image
+        width: .Some(256), height: .Some(256)
+    }
+}
 priv fn conversation(id: str) -> Vec<api.BotMessage> {
     let answer = match id {
         "Pixel" => "The small portraits are in place. I’m checking the light and dark versions now."
         "Orbit" => "Should I keep the original shortcuts?"
         "Scout" => "All checks passed."
-        "Bramble" => "The new icons are ready."
+        "Bramble" => "The new icons are ready.\n\n![The sign](https://attachments.codevisor.invalid/icon)\n\nIt is the same one on all three systems."
         "Echo" => "The build stopped while compiling the preview."
         _ => return []
     }
@@ -275,7 +281,7 @@ priv fn conversation(id: str) -> Vec<api.BotMessage> {
         api.BotMessage {
             id: "reply", session_id: id.clone(), sequence: 2
             sender: if id == "Echo" { .Notice } else { .Bot }, text: answer
-            created_at: "2026-06-11T02:30:05Z"
+            created_at: "2026-06-11T02:30:05Z", attachments: if id == "Bramble" { .Some([sign()]) } else { .None }
         }
     ]
 }

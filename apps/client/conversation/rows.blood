@@ -238,7 +238,7 @@ priv fn turn_rows(
             let row = transcript.Row.reply(text).with_id(message_row_id(t.id, last.id))
             row.style = message_style(last.style)
             attach(mut row, answer_files(t), tiles)
-            attach_uncopied(mut row, tiles, t.progress)
+            attach_uncopied(mut row, tiles, t.progress, speaker_of(last.style))
             out.push(move row)
             if !(last.style is .Chat) { return out }
             let actions = transcript.Row.actions(text)

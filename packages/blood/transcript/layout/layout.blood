@@ -40,6 +40,8 @@ struct RowLayout {
     /// What shows of the bubble, and all of it.
     bubble: ui.Rect = ui.Rect.zero()
     full_bubble: ui.Rect = ui.Rect.zero()
+    /// Of somebody else's message: the bubbles that its files cut it into.
+    parts: Vec<ui.Rect> = []
     /// The document, when the row had none ready.
     temporary_doc: Option<kit.markdown.Doc> = .None
     /// Rows that went and still show in this one, and how much of its own shows meanwhile.
@@ -171,6 +173,7 @@ fn RowLayout.clip_at(mut shown: RowLayout, room: f32) {
     }
     let b = shown.bubble
     if b.y + b.h > room { shown.bubble.h = std.num.max(0.0, room - b.y) }
+    for part in mut shown.parts { if part.y + part.h > room { part.h = std.num.max(0.0, room - part.y) } }
 }
 
 /// Whether a reply is being written, or was until a moment ago and still settles.

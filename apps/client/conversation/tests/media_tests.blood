@@ -238,3 +238,22 @@ priv fn file_menu(mut d: kit.testing.TestWindow<Page, Msg>, name: str) -> Vec<st
     }
     out
 }
+
+test "the files of a bot cut its message into bubbles, and a picture on the web shows when it stands alone" {
+    provide { client.samples.Chats, client.samples.Media } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let words = "First.\n\n![Page](${KEPT_FILE}page)\n\nThen ![this](https://a.test/b.png).\n\n![Sky](https://a.test/c.png)"
+        let files: Vec<client.chats.Attachment> = [kept_picture("page", "Page.png"), kept_picture("plan", "Plan.png")]
+        for file in mut files { file.width = .Some(640); file.height = .Some(200) }
+        let chat = answer_with(words, move files, .Ended { seconds: 1 })
+        if chat.items[0] is .Turn(t) && t.parts[0] is .Said(m) {
+            let said = client.chats.Message { style: .Direct(.None), ..m.clone() }
+            chat.items[0] = .Turn(client.chats.Turn { parts: [.Said(move said)], ..t.clone() })
+        }
+        say(mut d, .Whole(move chat))
+        d.advance_ms(3000)
+        let (page, sky, plan) = (d.rect_of("Open Page.png"), d.rect_of("Open Sky"), d.rect_of("Open Plan.png"))
+        assert page.y + page.h < sky.y && sky.y + sky.h < plan.y
+        assert !d.shows("Open b.png") && !d.shows("Open this")
+    }
+}

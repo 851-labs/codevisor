@@ -295,22 +295,30 @@ priv fn draw_entry(
 priv fn draw_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
     let shown = r.shown
     if r.row.reply_style is .Proposal { draw_proposal(mut v, g, r) }
-    if (r.row.shape is .Prompt || !(r.row.style is .Chat)) && shown.bubble.h > 0.0 {
-        let b = shown.bubble
-        let round = g.p.clamped_radius(std.num.min(BUBBLE_RADIUS, b.h / 2.0))
-        let fill = if r.row.outgoing() { g.p.accent } else { g.p.ink(kit.markdown.FILL_ALPHA) }
-        kit.fill_rect(mut v, ui.Rect.new(r.x + b.x, r.y + b.y, b.w, b.h), fill, round)
-    }
+    if r.row.shape is .Prompt { draw_bubble(mut v, g, r, shown.bubble) }
+    for part in shown.parts { draw_bubble(mut v, g, r, part) }
     if g.s.highlight is .Match(h) && (try h.all.get(r.row.id)) is .Ok(ranges) {
         paint_message(mut v, g, r, ranges.view_of())
     } else { paint_message(mut v, g, r, []) }
+}
+priv fn draw_bubble(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, b: ui.Rect) {
+    if b.h <= 0.0 { return }
+    let round = g.p.clamped_radius(std.num.min(BUBBLE_RADIUS, b.h / 2.0))
+    let fill = if r.row.outgoing() { g.p.accent } else { g.p.ink(kit.markdown.FILL_ALPHA) }
+    kit.fill_rect(mut v, ui.Rect.new(r.x + b.x, r.y + b.y, b.w, b.h), fill, round)
+}
+/// For words in a bubble of the accent color.
+fn on_accent(mut p: kit.Palette) {
+    p.foreground = p.on_accent
+    p.label = p.on_accent
+    p.link = p.on_accent
 }
 priv fn Row.outgoing(row: Row) -> bool { row.shape is .Prompt && row.style is .Direct(_) }
 
 priv fn paint_message(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, matches: [(u32, u32)]) {
     let shown = r.shown
     let a = g.text_drawing(r, matches)
-    if r.row.outgoing() { a.p.foreground = g.p.on_accent }
+    if r.row.outgoing() { on_accent(mut a.p) }
     a.paint(mut v)
     if r.row.reply_style is .Proposal { proposal_icon(mut v, g, r) }
     draw_quotes(mut v, g, r)

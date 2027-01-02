@@ -102,7 +102,8 @@ priv fn Gallery.draw_links(g: Gallery, w: f32, p: kit.Palette, mut v: ui.View<Ms
                 if safe { v.on_menu(.Gallery(.Menu(item.url.clone()))) }
                 if safe && card is .Some(c) && c.stage is .Ready(_, .Ready(image)) {
                     let size = ui.Size { w: 56.0, h: 56.0 }
-                    kit.images.thumbnail(mut v, "preview", image, size, p, .Gallery(.Visit(item.url.clone())), .Inline)
+                    let visit = Msg.Gallery(.Visit(item.url.clone()))
+                    kit.images.thumbnail(mut v, "preview", image, size, p, visit, .Inline(kit.images.INLINE_RADIUS))
                     v.on_menu(.Gallery(.Menu(item.url.clone())))
                 }
                 // Keep the action in the accessibility tree even before its glyph appears.
