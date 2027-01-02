@@ -1,5 +1,5 @@
-/// A native web page in a surface of the window. On the Mac Chromium runs in the client. On Windows it is a program
-/// of its own, because nothing else can start it with its sandbox there: see windows/protocol.h.
+/// A native web page in a surface of the window. On the Mac Chromium runs in the client. Elsewhere it is a program of
+/// its own (browser/, with a folder for each system): see protocol.h.
 Package {
     name: "webview"
     caps: []

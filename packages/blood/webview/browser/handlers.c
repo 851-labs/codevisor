@@ -1,6 +1,7 @@
 // What Chromium tells about its pages.
-#include "page.h"
+#include "system.h"
 
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -79,12 +80,16 @@ static cef_find_handler_t finding = {.base = BASE(cef_find_handler_t), .on_find_
 
 // A proxy asks on a thread of its own, and the pages belong to that of the windows.
 typedef struct { int id, port; char *host; cef_auth_callback_t *callback; } Knock;
+static bool is_same_host(const char *a, const char *b) {
+    for (; *a && tolower((unsigned char)*a) == tolower((unsigned char)*b); a++, b++) {}
+    return !*a && !*b;
+}
 static void answer_proxy(void *context) {
     Knock *k = context;
     Page *page = pages;
     while (page && page->id != k->id) page = page->next;
     Session *s = page ? page->session : NULL;
-    if (s && !_stricmp(s->host, k->host) && s->port == k->port) {
+    if (s && is_same_host(s->host, k->host) && s->port == k->port) {
         // Each page gets one answer. A wrong one would otherwise be asked for again and again.
         page->session = NULL;
         cef_string_t user = string_of(s->user, strlen(s->user)), password = string_of(s->password, strlen(s->password));
@@ -166,7 +171,7 @@ static int ask(cef_browser_t *browser, int kind, const cef_string_t *origin, con
         put_number(&t, page->question);
         put(&t, ",\"kind\":");
         put_number(&t, kind);
-        for (size_t i = 0; i < ARRAYSIZE(texts); i++) {
+        for (size_t i = 0; i < COUNT_OF(texts); i++) {
             put(&t, names[i]);
             put(&t, texts[i]);
             free(texts[i]);
@@ -213,7 +218,8 @@ static int CEF_CALLBACK wants_focus(cef_focus_handler_t *self, cef_browser_t *br
 }
 static cef_focus_handler_t focus = {.base = BASE(cef_focus_handler_t), .on_set_focus = wants_focus};
 
-enum { CHORD = EVENTFLAG_CONTROL_DOWN | EVENTFLAG_ALT_DOWN };
+// As Chromium counts keys on every system.
+enum { KEY_F1 = 0x70, KEY_F12 = 0x7B, CHORD = EVENTFLAG_CONTROL_DOWN | EVENTFLAG_ALT_DOWN };
 // The app has these even if the page would take them, as in every browser: nobody must be caught in a page.
 static bool is_reserved(const cef_key_event_t *key) {
     return (key->modifiers & CHORD) == EVENTFLAG_CONTROL_DOWN && key->windows_key_code && strchr("\tTWN", key->windows_key_code);
@@ -221,30 +227,22 @@ static bool is_reserved(const cef_key_event_t *key) {
 // What a page leaves over can be a shortcut of the app. Chromium itself has those for text.
 static bool is_shortcut(const cef_key_event_t *key) {
     const int code = key->windows_key_code;
-    if (code >= VK_F1 && code <= VK_F12) return true;
+    if (code >= KEY_F1 && code <= KEY_F12) return true;
     // AltGr is both, and makes a letter.
     if (!(key->modifiers & CHORD) || (key->modifiers & EVENTFLAG_ALTGR_DOWN)) return false;
     return (key->modifiers & (CHORD | EVENTFLAG_SHIFT_DOWN)) != EVENTFLAG_CONTROL_DOWN || !code || !strchr("ACVXYZ", code);
 }
-// Together with its modifiers: a page can take its time, and nobody may hold them down any more then.
-static void hand_over(cef_browser_t *browser, const cef_key_event_t *key, const MSG *message) {
-    static UINT kind;
-    if (!kind) kind = RegisterWindowMessageW(KEY_MESSAGE);
-    Page *page = page_of(browser);
-    if (!page || !message) return;
-    const uint64_t modifiers = (key->modifiers & EVENTFLAG_SHIFT_DOWN ? KEY_SHIFT : 0) | (key->modifiers & EVENTFLAG_CONTROL_DOWN ? KEY_CONTROL : 0) |
-                               (key->modifiers & EVENTFLAG_ALT_DOWN ? KEY_ALT : 0);
-    PostMessageW(GetAncestor(page->parent, GA_ROOT), kind, (message->wParam & 0xFFFF) | (uint64_t)message->message << 16 | modifiers << 32, message->lParam);
-}
-static int CEF_CALLBACK key_before_page(cef_keyboard_handler_t *self, cef_browser_t *browser, const cef_key_event_t *key, MSG *message, int *is_shortcut_of_ours) {
+static int CEF_CALLBACK key_before_page(cef_keyboard_handler_t *self, cef_browser_t *browser, const cef_key_event_t *key, cef_event_handle_t event, int *is_shortcut_of_ours) {
     const bool is_taken = is_reserved(key) && key->type != KEYEVENT_CHAR;
-    if (is_taken) hand_over(browser, key, message);
+    Page *page = is_taken ? page_of(browser) : NULL;
+    if (page) hand_over(page, key, event);
     RELEASE(browser);
     return is_taken;
 }
-static int CEF_CALLBACK key_after_page(cef_keyboard_handler_t *self, cef_browser_t *browser, const cef_key_event_t *key, MSG *message) {
+static int CEF_CALLBACK key_after_page(cef_keyboard_handler_t *self, cef_browser_t *browser, const cef_key_event_t *key, cef_event_handle_t event) {
     const bool is_taken = is_shortcut(key) && key->type != KEYEVENT_CHAR;
-    if (is_taken) hand_over(browser, key, message);
+    Page *page = is_taken ? page_of(browser) : NULL;
+    if (page) hand_over(page, key, event);
     RELEASE(browser);
     return is_taken;
 }
@@ -256,22 +254,21 @@ static cef_keyboard_handler_t keyboard = {.base = BASE(cef_keyboard_handler_t), 
 static int CEF_CALLBACK before_popup(cef_life_span_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, int number, const cef_string_t *address,
                                      const cef_string_t *name, cef_window_open_disposition_t where, int by_person, const cef_popup_features_t *features,
                                      cef_window_info_t *info, cef_client_t **its_client, cef_browser_settings_t *settings, cef_dictionary_value_t **extra, int *no_script) {
-    enum { WIDTH = 960, HEIGHT = 600 };
     Page *opener = page_of(browser), *page = NULL;
-    if (by_person && opener && opener->offer && opener->stage == OPEN && !page_in(opener->offer)) {
-        const HWND parent = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"Static", L"", WS_POPUP | WS_CLIPCHILDREN, -32000, -32000, WIDTH, HEIGHT,
-                                            NULL, NULL, GetModuleHandleW(NULL), NULL);
-        page = parent ? add_page(opener->offer, parent, WIDTH, HEIGHT) : NULL;
-    }
+    if (by_person && opener && opener->offer && opener->stage == OPEN && !page_in(opener->offer)) page = add_page(opener->offer, &(Place){0});
     if (page) {
-        page->is_parked = true;
         page->opener = opener->slot;
+        page->opener_id = opener->id;
         page->popup_id = number;
         page->link = link_json(address, where == CEF_WOD_NEW_BACKGROUND_TAB, page->slot);
-        info->style = WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS | WS_TABSTOP;
-        info->parent_window = page->parent;
-        info->bounds = (cef_rect_t){0, 0, WIDTH, HEIGHT};
-        info->runtime_style = CEF_RUNTIME_STYLE_ALLOY;
+        if (!park_page(page)) {
+            drop_page(page);
+            page = NULL;
+        }
+    }
+    if (page) {
+        *info = window_info_of(page);
+        adapt(settings);
     }
     RELEASE(frame);
     RELEASE(browser);
@@ -287,9 +284,13 @@ static void CEF_CALLBACK popup_aborted(cef_life_span_handler_t *self, cef_browse
 static void CEF_CALLBACK after_created(cef_life_span_handler_t *self, cef_browser_t *browser) {
     if (!browser->is_popup(browser)) { RELEASE(browser); return; }
     cef_browser_host_t *host = browser->get_host(browser);
-    const HWND parent = GetParent(host->get_window_handle(host));
-    Page *page = pages;
-    while (page && (page->parent != parent || !page->opener)) page = page->next;
+    cef_client_t *its_client = host->get_client(host);
+    // The tools for developers are a popup too, in a window of their own.
+    const bool is_page = its_client == &client;
+    if (its_client) RELEASE(its_client);
+    const int from = host->get_opener_identifier(host);
+    Page *page = is_page ? pages : NULL;
+    while (page && !(page->opener && page->opener_id == from && !page->browser)) page = page->next;
     Page *opener = page ? page_in(page->opener) : NULL;
     if (page && opener && opener->stage == OPEN && opener->offer == page->slot) {
         page->browser = browser;
@@ -299,8 +300,7 @@ static void CEF_CALLBACK after_created(cef_life_span_handler_t *self, cef_browse
         news_of(page)->started = true;
         add_row(&news_of(opener)->links, 0, page->link);
         page->link = NULL;
-    } else if (host->has_dev_tools(host) || !page) {
-        // The tools for developers are a popup too, in a window of their own.
+    } else if (!page) {
         RELEASE(browser);
     } else {
         drop_page(page);
@@ -309,11 +309,9 @@ static void CEF_CALLBACK after_created(cef_life_span_handler_t *self, cef_browse
     }
     RELEASE(host);
 }
-static void remove_window(void *window) { DestroyWindow(window); }
-// Otherwise Chromium asks the window around the page to close, which is the app.
 static int CEF_CALLBACK closing(cef_life_span_handler_t *self, cef_browser_t *browser) {
     Page *page = page_of(browser);
-    if (page) later(remove_window, window_of(page));
+    if (page) clear_place(page);
     RELEASE(browser);
     return page != NULL;
 }

@@ -1,0 +1,335 @@
+// What the client wants, and the way of each page to its machine.
+#include "system.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { PATH_ROOM = 4096, LONGEST_END_MS = 9000, NO_PROXY_ERROR = -111, NOT_OPENED_ERROR = -2 };
+
+char cache[PATH_ROOM];
+static bool is_ending;
+
+// ---- One context of Chromium for each machine, whose pages go through its proxy
+
+struct Route {
+    struct Route *next;
+    char *machine, *server;
+    cef_request_context_t *context;
+    bool is_ready;
+};
+static Route *routes;
+
+static bool prefer(cef_request_context_t *context, const char *name, const char *json) {
+    cef_string_t key = string_of(name, strlen(name)), text = string_of(json, strlen(json)), error = {0};
+    cef_value_t *value = cef_parse_json(&text, JSON_PARSER_RFC);
+    const bool is_set = value && context->base.set_preference(&context->base, &key, value, &error);
+    cef_string_clear(&error);
+    cef_string_clear(&text);
+    cef_string_clear(&key);
+    return is_set;
+}
+static void fail_page(Page *page, int error) {
+    News *news = news_of(page);
+    news->has_error = true;
+    news->error = error;
+    send_news();
+    drop_page(page);
+}
+static void create_page(Page *page, cef_request_context_t *context) {
+    const cef_window_info_t info = window_info_of(page);
+    cef_browser_settings_t settings = {.size = sizeof settings};
+    adapt(&settings);
+    cef_string_t address = string_of(page->link, strlen(page->link));
+    if (context) context->base.base.add_ref(&context->base.base);
+    cef_browser_t *browser = cef_browser_host_create_browser_sync(&info, &client, &address, &settings, NULL, context);
+    cef_string_clear(&address);
+    free(page->link);
+    page->link = NULL;
+    if (!browser) {
+        fail_page(page, NOT_OPENED_ERROR);
+        return;
+    }
+    page->browser = browser;
+    page->id = browser->get_identifier(browser);
+    cef_browser_host_t *host = browser->get_host(browser);
+    page->observer = host->add_dev_tools_message_observer(host, &observer);
+    RELEASE(host);
+    news_of(page)->started = true;
+    // The client closed it while Chromium began with it.
+    if (page->stage == CLOSED) close_page(page, true);
+    else page->stage = OPEN;
+    place_page(page);
+}
+static Page *page_waiting_for(const Route *route) {
+    Page *p = pages;
+    while (p && p->route != route) p = p->next;
+    return p;
+}
+static void route_ready(void *context) {
+    cef_request_context_t *ready = context;
+    Route *route = routes;
+    for (; route; route = route->next) {
+        ready->base.base.add_ref(&ready->base.base);
+        if (route->context->is_same(route->context, ready)) break;
+    }
+    if (route) {
+        Text t = {0};
+        put(&t, "{\"mode\":\"fixed_servers\",\"bypass_list\":\"<-loopback>\",\"server\":");
+        put_quoted(&t, route->server);
+        put(&t, "}");
+        // Nothing is opened before both are in place: a page must never go around the proxy of its machine.
+        route->is_ready = prefer(ready, "proxy", t.text) && prefer(ready, "webrtc.ip_handling_policy", "\"disable_non_proxied_udp\"");
+        free(t.text);
+        for (Page *page; (page = page_waiting_for(route));) {
+            page->route = NULL;
+            if (route->is_ready) create_page(page, ready);
+            else fail_page(page, NO_PROXY_ERROR);
+        }
+    }
+    ready->base.base.release(&ready->base.base);
+}
+static void CEF_CALLBACK context_ready(cef_request_context_handler_t *self, cef_request_context_t *context) {
+    (void)self;
+    // This can come before the function that makes the context is back.
+    later(route_ready, context);
+}
+static cef_request_context_handler_t context_handler = {.base = BASE(cef_request_context_handler_t), .on_request_context_initialized = context_ready};
+
+// The name of a machine never becomes a part of a path.
+static bool folder_of(const char *machine, char out[static PATH_ROOM]) {
+    char digest[DIGEST_LETTERS];
+    digest_of(machine, strlen(machine), digest);
+    const int size = snprintf(out, PATH_ROOM, "%s%c%s", cache, path_separator, digest);
+    return size > 0 && size < PATH_ROOM && make_folder(out);
+}
+static Route *route_to(const char *machine, const char *server) {
+    Route *route = routes;
+    while (route && (strcmp(route->machine, machine) || strcmp(route->server, server))) route = route->next;
+    char folder[PATH_ROOM];
+    if (route || !folder_of(machine, folder) || !(route = calloc(1, sizeof *route))) return route;
+    cef_request_context_settings_t settings = {.size = sizeof settings, .persist_session_cookies = 1, .cache_path = string_of(folder, strlen(folder))};
+    *route = (Route){.next = routes, .machine = copy_of(machine), .server = copy_of(server)};
+    routes = route;
+    route->context = cef_request_context_create_context(&settings, &context_handler);
+    cef_string_clear(&settings.cache_path);
+    return route->context ? route : NULL;
+}
+// `{"machine","endpoint","username","password"}`
+static Route *begin_session(Page *page, const void *bytes, size_t size) {
+    Json *json = json_of(bytes, size);
+    if (!json) return NULL;
+    Route *route = NULL;
+    char *machine = json_text(json, "machine"), *endpoint = json_text(json, "endpoint");
+    cef_string_t address = string_of(endpoint, strlen(endpoint));
+    cef_urlparts_t parts = {.size = sizeof parts};
+    if (*machine && cef_parse_url(&address, &parts)) {
+        char *scheme = utf8_of(&parts.scheme), *host = utf8_of(&parts.host), *port = utf8_of(&parts.port), server[512];
+        const bool is_secure = !strcmp(scheme, "https");
+        const int number = *port ? atoi(port) : is_secure ? 443 : 80;
+        if (*host && (is_secure || !strcmp(scheme, "http")) && snprintf(server, sizeof server, "%s://%s:%d", scheme, host, number) < (int)sizeof server &&
+            (page->session = calloc(1, sizeof *page->session))) {
+            *page->session = (Session){.user = json_text(json, "username"), .password = json_text(json, "password"), .host = copy_of(host), .port = number};
+            route = route_to(machine, server);
+        }
+        free(port);
+        free(host);
+        free(scheme);
+    }
+    cef_string_t *const all[] = {&parts.spec, &parts.scheme, &parts.username, &parts.password, &parts.host, &parts.port, &parts.origin, &parts.path, &parts.query, &parts.fragment};
+    for (size_t i = 0; i < COUNT_OF(all); i++) cef_string_clear(all[i]);
+    cef_string_clear(&address);
+    free(endpoint);
+    free(machine);
+    RELEASE(json);
+    return route;
+}
+
+// ---- What the client wants
+
+typedef struct { Head about; uint8_t *bytes; } Order;
+
+static void drop_order(Order *order) {
+    free(order->bytes);
+    free(order);
+}
+static char *text_of(const void *bytes, size_t size) {
+    char *text = calloc(1, size + 1);
+    if (text && size) memcpy(text, bytes, size);
+    return text;
+}
+static void open_page(const Order *order) {
+    Opening opening;
+    if (order->about.size < sizeof opening) return;
+    memcpy(&opening, order->bytes, sizeof opening);
+    const size_t rest = order->about.size - sizeof opening;
+    if (opening.address_size > rest) return;
+    const uint8_t *address = order->bytes + sizeof opening;
+    Page *page = add_page(order->about.slot, &opening.place);
+    if (!page) return;
+    page->link = text_of(address, opening.address_size);
+    if (rest == opening.address_size) { create_page(page, NULL); return; }
+    Route *route = begin_session(page, address + opening.address_size, rest - opening.address_size);
+    if (!route) fail_page(page, NO_PROXY_ERROR);
+    else if (route->is_ready) create_page(page, route->context);
+    else page->route = route;
+}
+static void adopt_page(uint32_t slot, const Place *place) {
+    Page *page = page_in(slot);
+    if (!page || !page->opener || !page->browser) {
+        static const char gone[] = "{\"closed\":true}";
+        say(slot, SAY_UPDATE, NULL, 0, gone, sizeof gone - 1);
+        say(slot, SAY_GONE, NULL, 0, NULL, 0);
+        return;
+    }
+    Page *opener = page_in(page->opener);
+    if (opener && opener->offer == slot) opener->offer = 0;
+    page->opener = 0;
+    move_page(page, place);
+    page->is_parked = false;
+    place_page(page);
+}
+static void visit(Page *page, const Order *order) {
+    cef_frame_t *frame = page->browser->get_main_frame(page->browser);
+    if (!frame) return;
+    cef_string_t address = string_of((const char *)order->bytes, order->about.size);
+    frame->load_url(frame, &address);
+    cef_string_clear(&address);
+    RELEASE(frame);
+}
+static void search(Page *page, const Order *order) {
+    cef_browser_host_t *host = page->browser->get_host(page->browser);
+    const int action = order->about.kind;
+    if (action == ACTION_END_FIND) host->stop_finding(host, 1);
+    else {
+        cef_string_t text = string_of((const char *)order->bytes, order->about.size);
+        host->find(host, &text, action != ACTION_FIND_BEFORE, 0, action != ACTION_FIND);
+        cef_string_clear(&text);
+    }
+    RELEASE(host);
+}
+static void zoom(Page *page, int action) {
+    cef_browser_host_t *host = page->browser->get_host(page->browser);
+    host->zoom(host, action == ACTION_ZOOM_IN ? CEF_ZOOM_COMMAND_IN : action == ACTION_ZOOM_OUT ? CEF_ZOOM_COMMAND_OUT : CEF_ZOOM_COMMAND_RESET);
+    RELEASE(host);
+    // All pages of a site have the same.
+    for (Page *p = pages; p; p = p->next) if (p->browser) publish_zoom(p);
+}
+static void open_tools(Page *page) {
+    cef_browser_host_t *host = page->browser->get_host(page->browser);
+    static cef_client_t tools = {.base = BASE(cef_client_t)};
+    cef_window_info_t info = tools_info();
+    const cef_browser_settings_t settings = {.size = sizeof settings};
+    host->show_dev_tools(host, &info, &tools, &settings, NULL);
+    cef_string_clear(&info.window_name);
+    RELEASE(host);
+}
+static void set_state(Page *page, bool is_frozen) {
+    cef_browser_host_t *host = page->browser->get_host(page->browser);
+    send_method(host, next_number(), "Page.setWebLifecycleState", is_frozen ? "{\"state\":\"frozen\"}" : "{\"state\":\"active\"}");
+    RELEASE(host);
+}
+static void give_focus(Page *page) {
+    cef_browser_host_t *host = page->browser->get_host(page->browser);
+    host->set_focus(host, 1);
+    RELEASE(host);
+}
+static void resize_page(Page *page, const Place *place) {
+    page->place = *place;
+    place_page(page);
+    touch_page(page);
+}
+
+static void give_up(void *unused) { (void)unused; _Exit(1); }
+static void end_all(void) {
+    if (is_ending) return;
+    is_ending = true;
+    for (Page *p = pages, *next; p; p = next) {
+        next = p->next;
+        if (p->browser) close_page(p, true);
+        else if (!p->opener) drop_page(p);
+    }
+    // A page that doesn't let go must not keep the client waiting.
+    later_by(LONGEST_END_MS, give_up, NULL);
+    end_if_done();
+}
+void end_if_done(void) {
+    const Page *p = pages;
+    while (p && !p->browser) p = p->next;
+    if (is_ending && !p) cef_quit_message_loop();
+}
+
+static void act(Page *page, const Order *order) {
+    cef_browser_t *b = page->browser;
+    const void *bytes = order->bytes;
+    const size_t size = order->about.size;
+    switch (order->about.kind) {
+    case ACTION_VISIT: visit(page, order); break;
+    case ACTION_BACK: b->go_back(b); break;
+    case ACTION_FORWARD: b->go_forward(b); break;
+    case ACTION_RELOAD: b->reload(b); break;
+    case ACTION_LOAD_ANEW: b->reload_ignore_cache(b); break;
+    case ACTION_STOP: b->stop_load(b); break;
+    case ACTION_FOCUS: give_focus(page); break;
+    case ACTION_CLOSE: close_page(page, true); break;
+    case ACTION_ASK_CLOSE: close_page(page, false); break;
+    case ACTION_END_FIND: case ACTION_FIND: case ACTION_FIND_NEXT: case ACTION_FIND_BEFORE: search(page, order); break;
+    case ACTION_ZOOM_IN: case ACTION_ZOOM_OUT: case ACTION_ZOOM_RESET: zoom(page, order->about.kind); break;
+    case ACTION_ANSWER: answer_dialog(page, bytes, size); break;
+    case ACTION_CANCEL_FILE: case ACTION_OPEN_FILE: case ACTION_REVEAL_FILE: case ACTION_CLEAR_FILE: act_on_file(page, order->about.kind, bytes, size); break;
+    case ACTION_TOOLS: open_tools(page); break;
+    case ACTION_CHECK: check_page(page, bytes, size); break;
+    case ACTION_FREEZE: case ACTION_THAW: set_state(page, order->about.kind == ACTION_FREEZE); break;
+    case ACTION_DEVICE: set_device(page, bytes, size); break;
+    case ACTION_FETCH: fetch_page(page, bytes, size); break;
+    case ASK_TOUCHED: touch_page(page); break;
+    default: obey_here(page, order->about.kind, order->bytes, size); break;
+    }
+}
+static void obey(void *context) {
+    Order *order = context;
+    const uint32_t slot = order->about.slot;
+    Page *page = page_in(slot);
+    Place place = {0};
+    if (order->about.size >= sizeof place) memcpy(&place, order->bytes, sizeof place);
+    if (is_ending && order->about.kind != ASK_MORE) { drop_order(order); return; }
+    switch (order->about.kind) {
+    case ASK_OPEN: open_page(order); break;
+    case ASK_ADOPT: adopt_page(slot, &place); break;
+    case ASK_END: end_all(); break;
+    case ASK_SIZE: if (page) resize_page(page, &place); break;
+    case ASK_MORE:
+        if (page) page->is_waiting = false;
+        send_news();
+        break;
+    case ACTION_OFFER:
+        if (page) {
+            char *number = text_of(order->bytes, order->about.size);
+            page->offer = (uint32_t)strtoul(number, NULL, 10);
+            free(number);
+        }
+        break;
+    default:
+        if (page && page->browser) act(page, order);
+        // Chromium hasn't begun with it. It ends as soon as it has.
+        else if (page && order->about.kind == ACTION_CLOSE) page->route ? drop_page(page) : (void)(page->stage = CLOSED);
+    }
+    drop_order(order);
+}
+static void end_alone(void *unused) { (void)unused; end_all(); }
+void client_gone(void) { later(end_alone, NULL); }
+void take_order(Head about, uint8_t *bytes) {
+    Order *order = malloc(sizeof *order);
+    if (!order) { free(bytes); return; }
+    *order = (Order){about, bytes};
+    later(obey, order);
+}
+void drop_routes(void) {
+    for (Route *route; (route = routes);) {
+        routes = route->next;
+        if (route->context) route->context->base.base.release(&route->context->base.base);
+        free(route->machine);
+        free(route->server);
+        free(route);
+    }
+}

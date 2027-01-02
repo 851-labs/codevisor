@@ -1,7 +1,8 @@
 #define COBJMACROS
-#include "page.h"
+#include "picture.h"
 
 #include <stdlib.h>
+#include <windows.h>
 #include <wincodec.h>
 
 enum { LONGEST_SIDE = 8192, MOST_PIXELS = 16777216 };
