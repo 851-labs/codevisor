@@ -324,6 +324,7 @@ test "the settings open beside the cover of the start, and wait for the data of 
     assert d.page.state.launch.covered() && !d.page.state.can_run(.NewChat)
     assert d.shows("General") && !d.shows("Starting Codevisor")
     // Search opens on demand, even while the main window is covered.
+    assert d.page.state.can_run(.SearchSettings)
     d.key(.Char('f'), ui.Mods { cmd: true })
     d.advance_ms(200)
     assert d.shows("Search settings") && d.focused_name().starts_with("Search settings")

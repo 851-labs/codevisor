@@ -141,8 +141,9 @@ fn State.can_run(s: State, c: Command) -> bool {
     if c is .ShowWindow | .Quit { return true }
     if c is .Settings | .Updates | .Shortcuts { return s.controls_workspace() }
     if s.front() is .Settings && c is .Close | .CloseWindow { return true }
-    if s.setup_blocks_commands() { return c is .CloseWindow && s.is_open() }
+    // What covers the main window isn't over the settings.
     if s.settings is .Some(page) && s.for_settings(c) is .Some(m) { return !(m is .GoInHistory(by)) || page.can_go(by) }
+    if s.setup_blocks_commands() { return c is .CloseWindow && s.is_open() }
     if !(s.windows.main is .Front(_)) { return c.shows_in_main() && (!(c is .Feed) || s.has_feed()) }
     if c is .ShowCommands && s.simulator_commands() is .Some(items) && items.keyboard { return false }
     if s.preview.shows_in(.Main) { return c is .Close | .CloseWindow | .Undo | .Redo }
