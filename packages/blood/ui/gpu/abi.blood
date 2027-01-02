@@ -972,17 +972,28 @@ pub fn image_inst(rect: ui.Rect, clip: ui.Rect, image: ui.ImageId, flags: u32, a
 /// are never the bits of a float that is no number, which a GPU may change.
 pub const CORNER_STEPS: u32 = 32512u32
 
-/// Lays the image between four corners of its rect instead of over all of it. The first two numbers of `tint` are how
-/// round it is then, as an image has no color of its own there but the opacity, which stays in the last.
+/// Lays the image between four corners of its rect instead of over all of it. An image has no color of its own there but
+/// the opacity, which stays in the last number of `tint`. The first two are how round it is, and the third is the part
+/// of it that is kept, see `keep_code`.
 @budget(max_heap_allocs: 0)
 pub fn ImageInst.with_corners(im: ui.engine.ImageInst, c: ui.Corners) -> ui.engine.ImageInst {
     let alpha = std.simd.f16x4.to_array(im.tint)[3].to_f32()
     ui.engine.ImageInst {
-        tint: half4(std.num.clamp<f32>(c.round.x, 0.0, 0.5), std.num.clamp<f32>(c.round.y, 0.0, 0.5), 0.0, alpha)
+        tint: half4(std.num.clamp<f32>(c.round.x, 0.0, 0.5), std.num.clamp<f32>(c.round.y, 0.0, 0.5), keep_code(c.keep), alpha)
         flags: im.flags | ui.engine.IMAGE_CORNERS
         uv: std.simd.f32x4.from_array([
             corner_bits(c.top_left), corner_bits(c.top_right), corner_bits(c.bottom_right), corner_bits(c.bottom_left)
         ]), ..im
+    }
+}
+/// 0 for all of it. From 1 to 2 the line is upright and from 3 to 4 it lies, and what comes after it is left out. Below
+/// zero what comes before it is.
+@budget(max_heap_allocs: 0)
+priv fn keep_code(k: ui.Keep) -> f32 {
+    match k {
+        .All => 0.0
+        .LeftOf(at) => 1.0 + ui.clamp01(at), .RightOf(at) => -1.0 - ui.clamp01(at)
+        .Above(at) => 3.0 + ui.clamp01(at), .Below(at) => -3.0 - ui.clamp01(at)
     }
 }
 @budget(max_heap_allocs: 0)

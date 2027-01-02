@@ -978,6 +978,15 @@ static inline float2 corner_of_bits(float bits) {
     return float2(float(n >> 16u), float(n & 0xFFFFu)) / 32512.0f;
 }
 
+// How much of a pixel is in the part of a laid image that is kept (`keep_code` in gpu/abi.blood).
+static inline float kept_cov(float code, float2 uv, float2 width) {
+    float a = abs(code);
+    if (a < 0.5f) return 1.0f;
+    bool lies = a > 2.5f;
+    float beyond = (lies ? uv.y - (a - 3.0f) : uv.x - (a - 1.0f)) / max(lies ? width.y : width.x, 1e-6f);
+    return saturate(0.5f - (code > 0.0f ? beyond : -beyond));
+}
+
 // One image instance is its rect as two triangles, its texture coordinates spread across it. Bit 6 of the flags lays
 // it between four corners of that rect.
 vertex ImageVOut image_vs(
@@ -1026,7 +1035,11 @@ fragment float4 image_fs(
     float2 beyond = max(abs(in.uv - 0.5f) - (0.5f - round), 0.0f) / max(round, 1e-4f);
     float rim = length(beyond) - 1.0f;
     float rim_cov = round.x > 0.0f && round.y > 0.0f ? saturate(0.5f - rim / max(fwidth(rim), 1e-5f)) : 1.0f;
-    if ((m.flags & 64u) != 0u) tint = float4(tint.a);
+    float2 uv_width = fwidth(in.uv);
+    if ((m.flags & 64u) != 0u) {
+        rim_cov *= kept_cov(tint.z, in.uv, uv_width);
+        tint = float4(tint.a);
+    }
     float clip_cov = 1.0f;
     float2 pt = frag_pt(in.pos, u.viewport_pt, target_px, u.scale);
     if ((m.flags & 32u) != 0u) {

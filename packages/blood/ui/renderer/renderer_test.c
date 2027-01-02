@@ -252,6 +252,15 @@ static void test_images(UiRenderer *r) {
     draw(r, &frame, NULL);
     EXPECT(22, 60, 200, 40, 10, 1);
     EXPECT(22, 22, 255, 255, 255, 0);
+    // Only what is left of a quarter of it, and then what is under its middle (`keep_code` in gpu/abi.blood).
+    images[0].tint = half(0, 0, 1.25f, 1);
+    draw(r, &frame, NULL);
+    EXPECT(30, 60, 200, 40, 10, 1);
+    EXPECT(50, 60, 255, 255, 255, 0);
+    images[0].tint = half(0, 0, -3.5f, 1);
+    draw(r, &frame, NULL);
+    EXPECT(30, 30, 255, 255, 255, 0);
+    EXPECT(30, 90, 200, 40, 10, 1);
 }
 
 // A text engine whose letters are boxes: 'a' is one of 8 by 8 pixels, and 'c' has colors of its own.
