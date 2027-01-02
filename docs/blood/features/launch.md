@@ -83,8 +83,6 @@ A successful recent-project scan with no results shows a checkmark and “None f
 
 ## Left
 
-- [ ] (M) Wait for a macOS folder prompt and retry after macOS denies access. The development server already had access. (waits for client-mac)
-- [ ] (S) Press Report Issue… again after the browser didn’t open. So far only with made-up data.
 - [ ] (M) Complete a real Claude Code transfer or sign in from the harness page without being asked twice. (waits for client-settings)
 - [ ] (M) Install Apple developer tools on Mac, see installer failure or waiting and continue when Git becomes available. (waits for client-mac)
 - [ ] (S) Connect Chrome without the store: open Extensions, drag or load the extension, and replace an old copy. The way through the store works.
@@ -117,6 +115,12 @@ The main window draws only the startup screen until the local profile and server
 The installed Mac server uses the Swift application support folder. An explicit `--client-data` folder takes precedence. With a development server and no explicit profile, it uses an isolated folder under the server data directory. The client keeps these values in `client.sqlite`. When there is no such file, it makes one with the tables of the Swift app and the same entry in its migration ledger, so either app can open what the other made. The profile worker changes only the requested fields of the settings object. It never replaces an unreadable database with an empty one.
 
 Show Data Folder opens the active client profile. Report Issue opens an editable draft with what happened and the versions of Codevisor and the system. The Swift report includes the error description. Blood leaves that text for the person to review and enter because it can contain file paths or private server details. Neither action posts an issue. An unsuccessful handoff stays on the failure screen and allows another attempt.
+
+The questions about folders were tried on macOS 26 with the app in Applications and made-up projects on the Desktop and in Documents. After Allow, macOS asks in the name of Codevisor. Nobody answered for more than four minutes, and the sheet went on waiting. Yes added the projects, and No went on to the next folder without them. In Files & Folders of System Settings the person can change their mind, and the server reads the folder at once, although macOS says that the app has to quit first.
+
+Before it asks, the app looks whether macOS has decided already, as after installing it again or with Full Disk Access. Then nobody is asked: what is allowed is added, and what is denied is left out. Dots between the buttons say which question of how many it is, as in Swift.
+
+Report Issue… can be pressed again after the browser didn’t open. That was tried with a browser that stayed blocked.
 
 The Full Disk Access sheet waits for the Mac to report a grant. Its floating icon can be dragged into System Settings. The sheet also describes how to add the application with the keyboard. Blood uses the same system preflight as Swift. To avoid opening private files as a test, it offers a restart when the grant changed during this process. Development executables outside an application bundle and non-Mac hosts omit the permission.
 

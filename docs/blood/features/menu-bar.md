@@ -16,6 +16,7 @@
 - [x] Restart with the button in Settings after Screen Recording was allowed. It ended without a question and was open again at once, with the message in the composer. The permission was pretended.
 - [x] Turn “Open at login” on and off in the packaged app. macOS said the same each time.
 - [x] Log out with ⇧⌘Q and log in again with “Open at login” on and the Mac's own “Reopen windows when logging in” off, in the signed app. It ended without a question. Three seconds after the Finder it was open again, with its window in the same place and the same chat, and its server was back without help. As with any login item, the Finder keeps the keyboard.
+- [x] The same with menu bar mode on, after a restart of the Mac. The app was there two seconds after the Finder, with its icon in the menu bar, no window and nothing in the Dock, and its server ran. Open Codevisor in the menu of the icon opened the window with the cursor in the message. The login item starts the app without words of its own, so the setting alone decides. On Linux the saved mode opened no window either, and the icon came into an Xfce panel that started later. A click on it opened the window.
 - [x] Find the Browser menu while a page on the web has the keyboard, and only then.
 
 ![Commands available with no window open](screens/menu-bar.png)
@@ -28,7 +29,7 @@ The same mode is called "Notification area mode" there. The icon stays when the 
 
 ## Left
 
-- [ ] (S) Log in with "Open at login" and menu bar mode both turned on, and find the icon without a window. So far only tried with a window. The login item starts the app without words of its own, so the setting alone decides. On Linux the saved mode opened no window, and the icon came into an Xfce panel that started later. A click on it opened the window.
+Nothing that is known.
 
 ## State and wire
 

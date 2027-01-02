@@ -5,6 +5,8 @@ pub struct Progress {
     pub harnesses: Step = .Pending
     pub projects: Step = .Pending
     pub models: Step = .Pending
+    /// How many folders are left to ask about.
+    pub folders: u64 = 0
 }
 @derive(Eq) pub enum Profile { Fresh, Returning }
 /// For the server of this computer. It may need some seconds, above all right after logging in, so it counts as gone
@@ -48,19 +50,24 @@ pub enum Failure {
 }
 pub enum Prompt {
     None
+    /// Before somebody is asked, the system is, in case it has decided about the folder already.
+    Found(api.FirstRunFolder), LookingUp(api.FirstRunFolder)
     Folders(api.FirstRunFolder)
     Login(api.FirstRunClaudeCodeLogin)
     Sending(Choice)
     Waiting(core.RequestId, Choice)
     Refused(Choice, str)
 }
+@derive(Copy, Eq) pub enum Decision { Undecided, Allowed, Denied }
 pub enum Choice {
     Folder(api.FirstRunFolder, api.FirstRunFolderAnswerAccess)
+    /// The system had decided before, so nobody is asked.
+    Decided(api.FirstRunFolder, api.FirstRunFolderAnswerAccess)
     Login(api.FirstRunClaudeCodeLogin, api.FirstRunClaudeCodeLoginAnswerChoice)
 }
 pub fn Choice.request(c: Choice) -> Question {
     match c {
-        .Folder(folder, access) => .Folder(folder.id.clone(), access.clone())
+        .Folder(folder, access) | .Decided(folder, access) => .Folder(folder.id.clone(), access.clone())
         .Login(_, choice) => .Login(choice.clone())
     }
 }
@@ -86,6 +93,7 @@ pub enum Msg {
     Answer(Answer)
     Updated(api.FirstRunStatus)
     Catalog(Step)
+    LookedUp { folder: str, decision: Decision }
     Allow(api.FirstRunFolderAnswerAccess)
     Login(api.FirstRunClaudeCodeLoginAnswerChoice)
     Help(Target)

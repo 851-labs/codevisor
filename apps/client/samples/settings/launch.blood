@@ -27,6 +27,11 @@ pub layer Local: client.launch.Local {
     let events: std.sync.Mutex<Vec<client.launch.Change>> = std.sync.Mutex.new([])
     fn send(action: client.launch.Action) {
         if action is .Finish { events.with { mut queue => queue.push(.Launch(.Saved)) } }
+        if action is .LookUp { folder } {
+            events.with { mut queue =>
+                queue.push(.Launch(.LookedUp { folder: folder.clone(), decision: .Undecided }))
+            }
+        }
     }
     fn take_events() -> Vec<client.launch.Change> {
         events.with { mut queue => std.mem.take(mut queue) }

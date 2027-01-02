@@ -280,7 +280,7 @@ priv fn question(ask: client.launch.Prompt, finished: bool, p: kit.Palette, mut 
             v.key(.Enter, ui.Mods {}, .Start)
             kit.button(mut v, "start", "Get Started", primary, p, .Start)
         }
-        .Folders(_) | .Login(_) | .Sending(_) | .Waiting(_, _) | .Refused(_, _) => {}
+        .Found(_) | .LookingUp(_) | .Folders(_) | .Login(_) | .Sending(_) | .Waiting(_, _) | .Refused(_, _) => {}
     }
 }
 

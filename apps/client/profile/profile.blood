@@ -45,10 +45,10 @@ priv fn purge_reports(folder: str) needs { std.sys.Fs } {
 /// Opens the file for the first job that needs it. If that fails, the next one tries again.
 pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, folder: str, version: str)
     needs { sqlite.Native, Defaults, worker.Wake, opener.Opener, std.sys.Fs, std.sys.Process } {
-    provide { LiveDefaults } { work(end, folder, version) }
+    provide { LiveDefaults, LiveFolders } { work(end, folder, version) }
 }
 priv fn work(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, folder: str, version: str)
-    needs { sqlite.Native, SystemDefaults, worker.Wake, opener.Opener, std.sys.Fs, std.sys.Process } {
+    needs { sqlite.Native, SystemDefaults, Folders, worker.Wake, opener.Opener, std.sys.Fs, std.sys.Process } {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
     let file: Option<client.storage.Database> = .None
@@ -84,6 +84,10 @@ priv fn work(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>,
                 }
             }
             .Local(.Install) => line.post(.Launch(.Installer(install())))
+            .Local(.LookUp { folder }) => {
+                let decision = Folders.decision(folder)
+                line.post(.Launch(.LookedUp { folder: move folder, decision }))
+            }
             .Local(.ShowData) => line.post(.Launch(.HelpResult(.Data, open(folder))))
             .Local(.Report { title }) => {
                 line.post(.Launch(.HelpResult(.Report, open(issue(title, version, system())))))

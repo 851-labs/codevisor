@@ -110,12 +110,19 @@ pub struct Dialog {
     pub is_destructive: bool = false
     /// Whether it can be confirmed now, for a form that isn't complete.
     pub can_confirm: bool = true
+    /// The same for the other buttons. In a setup they stay in their places while an answer is on its way.
+    pub can_cancel: bool = true, pub can_alternate: bool = true
+    /// Dots between the buttons of a setup that asks one question after the other.
+    pub steps: DialogSteps = DialogSteps {}
     pub position: DialogPosition = .Center
     pub w: f32 = 420.0
     /// What takes the keyboard first: a path of keys in the body, such as `["name", "field"]`. Without one it
     /// is the safest button.
     pub focus: Vec<str> = []
 }
+
+/// The question `at`, from 0 on, of `count`. A single one shows nothing.
+@derive(Copy, Eq, Show) pub struct DialogSteps { pub at: u64 = 0, pub count: u64 = 0 }
 
 /// The room a dialog keeps to the edges of its window.
 priv const DIALOG_MARGIN: f32 = SPACE_XL
