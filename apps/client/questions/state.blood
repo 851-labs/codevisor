@@ -1,6 +1,7 @@
 /// Keep the submitted form until its request settles so a refusal can restore every answer.
 namespace client.questions
 
+// Independent: `keeping` is what the store still has to hear, which can be about a form that is gone.
 pub struct State {
     priv state: Stage = .Idle
     /// Invalidates queued input when the visible form, page or submission changes.

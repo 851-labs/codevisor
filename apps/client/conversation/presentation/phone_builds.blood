@@ -77,6 +77,7 @@ fn open_builds(c: client.chats.Chat) -> Vec<client.chats.PhoneBuild> {
     out
 }
 /// Marks those that have expired by now, and adds their turns to `changed`. Returns when the next one does.
+// Independent: a build can expire in one turn while another turn has the next one.
 fn expire_builds(mut c: client.chats.Chat, now_ms: i64, mut changed: Set<str>) -> Option<i64> {
     let next: Option<i64> = .None
     for i in 0..c.items.len() {

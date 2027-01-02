@@ -14,6 +14,8 @@ struct Hub {
     seen: Vec<SeenMachine>
 }
 /// One machine. It has records once its server has answered.
+// Independent: what a machine is called, what it has and whether it restarts come in answers of their own. It stays
+// known while it is away.
 struct Known {
     machine: client.workspaces.Machine
     route: client.workspaces.Route = .ThisComputer

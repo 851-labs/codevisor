@@ -2,6 +2,7 @@ namespace client.cloud.live
 
 priv const ACCESS: str = "localNetwork.access"
 priv const REQUESTED: str = "localNetwork.requested"
+// Not a state: what a server says, read once and then turned into what it means.
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct LocalStatus {
     connected: bool
     device_id: Option<str> = .None

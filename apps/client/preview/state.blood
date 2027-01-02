@@ -12,6 +12,7 @@ pub struct State {
 }
 @derive(Eq) pub enum Recipient { Side, Chat(str) }
 @derive(Copy, Eq) pub enum Host { Main, Pane(ui.Id) }
+// Independent: a swipe goes on from one item to the next, whatever has become of either.
 struct Gallery {
     host: Host = .Main
     receiver: Option<Receiver> = .None

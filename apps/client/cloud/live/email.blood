@@ -86,17 +86,14 @@ fn State.launch(
     mut s: State, id: core.RequestId, provider: client.account.Provider, linking: bool
 ) -> Result<str, api.Failure> needs { Web, std.sys.Random, client.cloud.vault.Items } {
     s.pending = .None
-    let ticket: Option<str> = .None
-    let link: Option<str> = .None
-    if linking {
+    let (link, ticket): (Option<str>, Option<str>) = if linking {
         let .SignedIn(who) = s.account.session else { return .Err(denied(401)) }
-        link = .Some(who.id.clone())
         let .Ok(session) = s.token() else { return .Err(locked()) }
         let r = Web.get("/api/auth/one-time-token/generate", session) catch { why => return .Err(unreached(why)) }
         if r.status != 200 { return .Err(denied(r.status)) }
         let data = std.json.decode<AuthReply>(r.body) ?? return .Err(invalid())
-        ticket = data.token
-    }
+        (.Some(who.id.clone()), data.token)
+    } else { (.None, .None) }
     let a = client.cloud.browser.begin(id, s.scheme, link) ?? return .Err(invalid())
     let url = a.page(s.origin, provider, ticket) ?? return .Err(invalid())
     s.pending = .Some(a)

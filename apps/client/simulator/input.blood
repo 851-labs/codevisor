@@ -28,6 +28,7 @@ priv fn usage(key: ui.KeyIn) -> Option<u8> {
 }
 
 enum Gesture { Idle, Drag(Vec<client.simulators.Touch>) }
+// Independent: a button of the device and one of the bar can be down together, like two fingers.
 struct Contacts {
     keys: Vec<u8> = []
     /// Those of them that typed text. On another layout their release can have the name of another key.

@@ -1,3 +1,1 @@
 # The finds from before the rule `hidden`, as: sign, file, name. Take out the line of what you correct.
-switches packages/blood/tools/regex/parse.blood CharSet
-switches packages/blood/tools/regex/parse.blood Parser

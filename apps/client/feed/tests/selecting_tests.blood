@@ -1,0 +1,62 @@
+/// Words of a post under the pointer and the keyboard.
+namespace client.feed
+
+priv fn press(mut d: kit.testing.TestWindow<Reader, Msg>, byte: Option<u32>, clicks: u32 = 1, extends: bool = false) {
+    d.send_msg(.Pointer(.Press { key: post_key("one"), byte, clicks, extends, x: 100.0, y: 100.0 }))
+}
+priv fn release(mut d: kit.testing.TestWindow<Reader, Msg>) { d.send_msg(.Pointer(.Release { link: .None })) }
+priv fn words(d: kit.testing.TestWindow<Reader, Msg>) -> str { d.page.state.selected_words() }
+
+test "words are selected by clicks and by dragging, and the next press only takes them away" {
+    provide { Samples } {
+        let d = open_feed()
+        post(mut d, "one", "alpha beta gamma delta", 5)
+        press(mut d, .Some(7), 2)
+        assert words(d) == "beta"
+        d.send_msg(.Pointer(.Drag { byte: 13, x: 160.0, y: 100.0 }))
+        assert words(d) == "beta gamma"
+        release(mut d)
+        assert words(d) == "beta gamma"
+        // Nothing is held any more.
+        d.send_msg(.Pointer(.Drag { byte: 20, x: 200.0, y: 100.0 }))
+        assert words(d) == "beta gamma"
+        d.send_msg(.SelectAll)
+        assert words(d) == "alpha beta gamma delta"
+
+        press(mut d, .Some(2))
+        release(mut d)
+        d.advance_ms(400)
+        assert words(d) == "" && !d.page.state.shows_thread()
+
+        press(mut d, .Some(0))
+        d.send_msg(.Pointer(.Drag { byte: 1, x: 101.0, y: 100.0 }))
+        assert words(d) == ""
+        d.send_msg(.Pointer(.Drag { byte: 5, x: 140.0, y: 100.0 }))
+        assert words(d) == "alpha"
+        d.send_msg(.Pointer(.Cancel))
+        assert words(d) == "alpha"
+        press(mut d, .Some(22), 1, true)
+        assert words(d) == "alpha beta gamma delta"
+        release(mut d)
+        plain(mut d, .Escape)
+        assert words(d) == "" && !d.page.state.shows_thread()
+    }
+}
+test "one click opens the thread after a moment, unless another one selects a word" {
+    provide { Samples } {
+        let d = open_feed()
+        post(mut d, "one", "alpha beta gamma delta", 5)
+        press(mut d, .Some(7))
+        release(mut d)
+        press(mut d, .Some(7), 2)
+        release(mut d)
+        d.advance_ms(400)
+        assert words(d) == "beta" && !d.page.state.shows_thread()
+        press(mut d, .None)
+        release(mut d)
+        press(mut d, .Some(7))
+        release(mut d)
+        d.advance_ms(400)
+        assert d.page.state.shows_thread() && words(d) == ""
+    }
+}

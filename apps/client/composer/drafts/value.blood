@@ -1,6 +1,7 @@
 /// Values for the shared draft service. No view ids, pending jobs or clipboard handles survive a restart.
 namespace client.composer
 
+// Independent: a draft can have a goal that is being edited, a model and a project, each or none.
 @derive(std.Json) @std.Json(rename_all: "camelCase") pub struct SavedDraft {
     pub text: str
     pub editing_goal: Option<SavedGoal> = .None

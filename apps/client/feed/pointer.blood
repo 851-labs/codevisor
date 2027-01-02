@@ -11,13 +11,29 @@ pub enum Pointer {
 }
 /// The words that are selected in the post of a row.
 @derive(Copy) struct Chosen { key: u64, selection: kit.markdown.Selection }
-@derive(Copy) enum Press {
+/// What the pointer does with the posts, or did last. Words stay selected until the next press.
+@derive(Copy) enum Touch {
     None
     Down { key: u64, place: PressPlace, x: f32, y: f32 }
-    /// Words are being selected.
-    Selecting(u64)
+    Selecting(Chosen)
+    Selected(Chosen)
     /// It was let go on some words. It opens the thread unless another press follows, which selects a word.
     Opening { key: u64, serial: u64 }
+}
+fn Touch.chosen(t: Touch) -> Option<Chosen> {
+    match t { .Selecting(c) | .Selected(c) => .Some(c), .None | .Down { .. } | .Opening { .. } => .None }
+}
+/// Nothing is held any more.
+fn Touch.let_go(t: Touch) -> Touch {
+    match t { .Selecting(c) | .Selected(c) => .Selected(c), .None | .Down { .. } | .Opening { .. } => .None }
+}
+/// The post that a press is on, as long as it can still become something else.
+fn Touch.held_key(t: Touch) -> Option<u64> {
+    match t {
+        .Down { key, .. } => .Some(key)
+        .Selecting(c) => .Some(c.key)
+        .None | .Selected(_) | .Opening { .. } => .None
+    }
 }
 @derive(Copy, Eq) enum PressPlace {
     Words(u32)
@@ -32,37 +48,34 @@ fn State.on_pointer(mut s: State, m: Pointer, mut cmds: ui.Cmds<Msg>) -> Option<
     match m {
         .Press { key, byte, clicks, extends, x, y } => {
             cmds.focus(s.focus_id())
-            let had_selection = s.chosen is .Some(c) && !c.selection.is_empty()
+            let chosen = s.touch.chosen()
+            let had_selection = chosen is .Some(c) && !c.selection.is_empty()
             // A click takes the ring of the keyboard away.
             s.set_current(.None)
             let .Some(byte) = byte else {
-                s.chosen = .None
-                s.press = .Down { key, place: if had_selection { .Selection } else { .Beside }, x, y }
+                s.touch = .Down { key, place: if had_selection { .Selection } else { .Beside }, x, y }
                 return .None
             }
             let at = kit.markdown.Pos { text_index: 0, byte }
             let text = s.text_of(key) ?? return .None
-            if extends && s.chosen is .Some(c) && c.key == key {
-                s.chosen = .Some(Chosen { key, selection: c.selection.extended_to(text.all_words(), at) })
-                s.press = .Selecting(key)
+            if extends && chosen is .Some(c) && c.key == key {
+                s.touch = .Selecting(Chosen { key, selection: c.selection.extended_to(text.all_words(), at) })
             } else if clicks > 1 {
-                s.chosen = .Some(Chosen {
+                s.touch = .Selecting(Chosen {
                     key, selection: kit.markdown.Selection.from_click(text.all_words(), at, clicks)
                 })
-                s.press = .Selecting(key)
             } else {
-                s.chosen = .None
-                s.press = .Down { key, place: if had_selection { .Selection } else { .Words(byte) }, x, y }
+                s.touch = .Down { key, place: if had_selection { .Selection } else { .Words(byte) }, x, y }
             }
         }
         .Drag { byte, x, y } => s.drag(byte, x, y)
         .Release { link } => {
-            let .Down { key, place, .. } = s.press else {
-                s.press = .None
+            let .Down { key, place, .. } = s.touch else {
+                s.touch = s.touch.let_go()
                 cmds.select_text { => s.selected_words() }
                 return .None
             }
-            s.press = .None
+            s.touch = .None
             if link is .Some(i) {
                 let target = (s.text_of(key) ?? return .None).target(i)
                 return s.follow(target)
@@ -72,19 +85,20 @@ fn State.on_pointer(mut s: State, m: Pointer, mut cmds: ui.Cmds<Msg>) -> Option<
                 .Beside => s.open_thread(key, .Pointer, mut cmds)
                 .Words(_) => if !s.shows_thread() {
                     s.serial += 1
-                    s.press = .Opening { key, serial: s.serial }
+                    s.touch = .Opening { key, serial: s.serial }
                     cmds.after(std.time.millis(SECOND_CLICK_MS), .OpenPressed(s.serial))
                 }
             }
         }
-        .Cancel => s.press = .None
+        .Cancel => s.touch = s.touch.let_go()
         .Hover(link) => s.hovered_link = link
     }
     .None
 }
+fn State.deselect(mut s: State) { if s.touch.chosen() is .Some(_) { s.touch = .None } }
 priv fn State.drag(mut s: State, byte: u32, x: f32, y: f32) {
     let at = kit.markdown.Pos { text_index: 0, byte }
-    match s.press {
+    match s.touch {
         .Down { key, place: .Words(from), x: from_x, y: from_y } => {
             let slop = kit.markdown.SELECTION_SLOP
             if (x - from_x).abs() < slop && (y - from_y).abs() < slop { return }
@@ -92,15 +106,13 @@ priv fn State.drag(mut s: State, byte: u32, x: f32, y: f32) {
             let start = kit.markdown.Selection.from_click(
                 text.all_words(), kit.markdown.Pos { text_index: 0, byte: from }, 1
             )
-            s.chosen = .Some(Chosen { key, selection: start.extended_to(text.all_words(), at) })
-            s.press = .Selecting(key)
+            s.touch = .Selecting(Chosen { key, selection: start.extended_to(text.all_words(), at) })
         }
-        .Selecting(key) => {
-            let .Some(c) = s.chosen else { return }
-            let text = s.text_of(key) ?? return
-            s.chosen = .Some(Chosen { key, selection: c.selection.extended_to(text.all_words(), at) })
+        .Selecting(c) => {
+            let text = s.text_of(c.key) ?? return
+            s.touch = .Selecting(Chosen { key: c.key, selection: c.selection.extended_to(text.all_words(), at) })
         }
-        .Down { .. } | .Opening { .. } | .None => {}
+        .Down { .. } | .Selected(_) | .Opening { .. } | .None => {}
     }
 }
 fn State.follow(mut s: State, move target: Option<posts.LinkTarget>) -> Option<Out> {
@@ -120,7 +132,7 @@ fn chat_of(who: posts.Person) -> Option<Out> {
     }
 }
 fn State.selected_words(s: State) -> str {
-    let .Some(c) = s.chosen else { return "" }
+    let .Some(c) = s.touch.chosen() else { return "" }
     let (from, to) = c.selection.bytes(0) ?? return ""
     let text = s.text_of(c.key) ?? return ""
     text.words(from, to)

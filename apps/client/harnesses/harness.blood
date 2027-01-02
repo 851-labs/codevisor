@@ -2,6 +2,7 @@
 /// is signed in and whether the person wants it are three things, and each has its own answer here.
 namespace client.harnesses
 
+// Independent: what the accounts count for is how it is, and the other what the person wants next.
 @derive(Eq) pub struct Harness {
     pub id: str
     pub name: str

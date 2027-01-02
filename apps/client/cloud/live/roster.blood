@@ -1,6 +1,7 @@
 namespace client.cloud.live
 
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Origin { provider: str, owner_device_id: str }
+// Not a state: what a server says, read once and then turned into what it means.
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Entry {
     device_id: str
     name: str

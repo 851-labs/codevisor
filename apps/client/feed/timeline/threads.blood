@@ -29,16 +29,21 @@ pub fn Thread.count_until(t: Thread, since: Option<i64>) -> u64 {
 /// Where it stood when it had only its first `count` posts, and the news in them.
 pub fn Thread.standing(t: Thread, count: u64) -> (i64, Option<i64>) {
     let began = t.entries[0].post
-    let asked: Option<i64> = .None
-    let answered: Option<i64> = .None
-    for i in 0..count {
-        let p = t.entries[i].post
-        if p.author.is_you() { if asked is .None { asked = .Some(p.at_ms) } }
-        else if p.is_reply() && asked is .Some(ms) && p.at_ms > ms { answered = .Some(p.at_ms) }
-    }
+    let answered = t.answered_ms(count)
     let first: Option<i64> = if began.author.is_you() { .None } else { .Some(began.at_ms) }
     let news = if answered is .Some(_) { answered } else { first }
     (answered ?? began.at_ms, news)
+}
+/// When somebody last answered what the person wrote among the first `count` posts.
+priv fn Thread.answered_ms(t: Thread, count: u64) -> Option<i64> {
+    let asked_ms: Option<i64> = .None
+    for i in 0..count { if t.entries[i].post.author.is_you() { asked_ms = .Some(t.entries[i].post.at_ms); break } }
+    let since = asked_ms ?? return .None
+    for i in 0..count {
+        let p = t.entries[count - 1 - i].post
+        if p.is_reply() && !p.author.is_you() && p.at_ms > since { return .Some(p.at_ms) }
+    }
+    .None
 }
 fn Thread.add(mut t: Thread, post: client.feed.posts.Post, from: client.workspaces.MachineId) {
     let holders: Vec<client.workspaces.MachineId> = [from.clone()]
@@ -72,6 +77,7 @@ fn Thread.refresh(mut t: Thread) {
     t.news_ms = news
 }
 
+// Independent: what was deleted stays so when its thread is gone, and a machine can say so of a post that never came.
 pub struct Timeline {
     /// The newest first. Those that wait for their first post are among them.
     priv threads: Vec<Thread> = []
@@ -259,7 +265,7 @@ pub fn Timeline.listed(t: Timeline, since: Option<i64>) -> Vec<Listed> {
         let count = one.count_until(since)
         if count == 0 { continue }
         let (bumped, news) = if count == one.entries.len() { (one.bumped_ms, one.news_ms) } else { one.standing(count) }
-        let is_new = t.seen.divider_ms is .Some(ms) && news is .Some(at) && at > ms
+        let is_new = t.seen.divider_ms() is .Some(ms) && news is .Some(at) && at > ms
         out.push((bumped, Listed { thread: i, count, is_new }))
     }
     // Without `since` they are in order already.

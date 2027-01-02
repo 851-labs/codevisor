@@ -3,6 +3,7 @@ namespace client
 
 struct ArgumentError { reason: str }
 
+// Independent: what opens at the start and on which display are two options of the command line.
 fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { ArgumentError } {
     let second = value_after(args, "--also-server")
     if args.any({ a => a == "--also-server" }) {

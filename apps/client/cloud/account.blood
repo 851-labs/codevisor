@@ -13,6 +13,7 @@ pub enum Session {
     Expired(Option<User>)
     Locked
 }
+// Independent: these are what a machine says of itself, and an older one says less.
 pub struct Machine {
     pub device: str
     pub name: str

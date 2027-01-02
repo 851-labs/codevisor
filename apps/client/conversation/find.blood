@@ -1,6 +1,7 @@
 namespace client.conversation
 
 enum Search { Closed, Open(Results) }
+// Independent: what was found stays in sight while the rest is searched again.
 struct Results {
     history: History = .Unknown
     phase: Phase = .Queued(0)

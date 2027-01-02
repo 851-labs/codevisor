@@ -39,6 +39,7 @@ fn block(at: api.Address, path: str, wanted: Span) -> Option<(u64, std.bytes.Byt
     .Some((total, move bytes))
 }
 enum Read { Reject, Outside, Get(Span), Head(Span), Whole, Size }
+// Independent: the host and the range are two lines of a request, which can have either.
 fn parse_request(request: str, host: str, path: str, total: u64) -> Read {
     let lines = request.split("\r\n")
     if lines.is_empty() { return .Reject }

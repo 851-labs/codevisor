@@ -12,6 +12,7 @@ priv const SENT: u64 = 15
 @derive(Eq) enum Purpose { Chat(client.notifications.Target), Test }
 /// `host` showed the banner, and only it hears what becomes of it. It may be a window that is closed by now.
 struct Ticket { id: u64, host: u64, purpose: Purpose }
+// Independent: the sound is a setting, and a test can be made with any.
 pub struct Desk {
     priv host: u64 = 0
     priv test_sound: Option<str> = .None

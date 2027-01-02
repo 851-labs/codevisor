@@ -5,26 +5,29 @@ fn file_contents(output: str) -> str {
     let source = output.strip_suffix("\n") ?? output.clone()
     let lines = source.split("\n")
     for separator in ["\t", "→", ": "] {
-        let found = true
-        let previous: Option<u64> = .None
-        let text: Vec<str> = []
-        for line in lines {
-            if line.is_empty() { text.push(""); continue }
-            let at: u64 = 0
-            if separator != ": " {
-                while at < line.len() && (line.byte(at) == ' ' || line.byte(at) == '\t') { at += 1 }
-            }
-            let first = at
-            while at < line.len() && line.byte(at) >= '0' && line.byte(at) <= '9' { at += 1 }
-            if first == at || !line[at..].starts_with(separator) { found = false; break }
-            let number = std.num.parse_u64(line[first..at]) ?? return source.clone()
-            if previous is .Some(n) && (number <= n || number - n != 1) { found = false; break }
-            previous = .Some(number)
-            text.push(line[at + separator.len()..].clone())
-        }
-        if found { return std.text.join(text, "\n") }
+        if without_numbers(lines, separator) is .Some(text) { return std.text.join(text, "\n") }
     }
     source.clone()
+}
+/// Nothing when a line has no number, or not the next one.
+priv fn without_numbers(lines: Vec<str>, separator: str) -> Option<Vec<str>> {
+    let previous: Option<u64> = .None
+    let text: Vec<str> = []
+    for line in lines {
+        if line.is_empty() { text.push(""); continue }
+        let at: u64 = 0
+        if separator != ": " {
+            while at < line.len() && (line.byte(at) == ' ' || line.byte(at) == '\t') { at += 1 }
+        }
+        let first = at
+        while at < line.len() && line.byte(at) >= '0' && line.byte(at) <= '9' { at += 1 }
+        if first == at || !line[at..].starts_with(separator) { return .None }
+        let number = std.num.parse_u64(line[first..at]) ?? return .None
+        if previous is .Some(n) && (number <= n || number - n != 1) { return .None }
+        previous = .Some(number)
+        text.push(line[at + separator.len()..].clone())
+    }
+    .Some(move text)
 }
 
 test "read output loses only consistent line numbers" {

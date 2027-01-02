@@ -11,6 +11,8 @@ enum Artwork {
     Missing(str)
 }
 /// A screen of the device in its frame. Only a folding device has two: the cover, and the one inside.
+// Independent: what was asked for, what came and what the screen showed last are three things. The old frame stays
+// until the new one is there.
 struct Face {
     display: Option<api.SimulatorDisplay> = .None
     artwork: Artwork = .Default

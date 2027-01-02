@@ -1,6 +1,7 @@
 namespace client.composer
 
 /// Keep the native editor, including undo and the direction of the selection.
+// Not a state: `id` is that of the message.
 struct Parked {
     id: str, editor: ui.TextArea, quotes: Quotes, recall: Recall, files: Vec<File>
 }

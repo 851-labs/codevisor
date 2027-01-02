@@ -4,6 +4,7 @@ priv const QUEUE: str = "machines.pendingCloudAdoption"
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Pair {
     id: str, name: str, @std.Json(rename: "baseURL") address: str, legacy_token: Option<str> = .None
 }
+// Not a state: what a server says, read once and then turned into what it means.
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Registration {
     connected: bool, device_id: Option<str> = .None, server_url: Option<str> = .None
 }

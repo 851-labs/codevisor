@@ -110,6 +110,7 @@ priv fn request_for(path: str) -> api.Request {
 
 // One question of the page
 
+// Not a state: `path` is the path of a file.
 struct Asked { path: str, range: Option<(u64, Option<u64>)>, wants: Wants }
 /// `Gives` has how many bytes the page sends.
 @derive(Copy, Eq) enum Wants { Bytes, News, Gives(u64) }

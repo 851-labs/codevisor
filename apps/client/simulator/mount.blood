@@ -1,6 +1,7 @@
 namespace client.simulator
 
 pub enum Location { Window, Pane(client.workspaces.WorkspaceId, str, kit.dock.PaneId) }
+// Independent: a pane that nobody sees keeps its state, and only lets go of its screen.
 pub struct Mount { pub location: Location, pub visible: bool, pub state: State }
 
 pub fn State.workspace(machine: client.workspaces.MachineId, udid: Option<str>) -> State {

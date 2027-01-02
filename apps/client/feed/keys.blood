@@ -15,7 +15,7 @@ fn State.reply_to_key(s: State, e: ui.InputEvent) -> ui.Reply<Msg> {
         .Key { key, .. } => {
             if key is .Char { ch } && e.mods == (ui.Mods { cmd: true }) {
                 if ch == 'c' && (has_post || has_words) { return .Send(.CopySelection) }
-                if ch == 'a' && s.chosen is .Some(_) { return .Send(.SelectAll) }
+                if ch == 'a' && s.touch.chosen() is .Some(_) { return .Send(.SelectAll) }
                 return .Pass
             }
             if e.mods != (ui.Mods {}) { return .Pass }
@@ -42,7 +42,7 @@ fn State.on_key(mut s: State, key: ui.KeyIn, mut cmds: ui.Cmds<Msg>) -> Option<O
             return s.on_post(key, .OpenMedia(0), mut cmds)
         }
         .Escape => {
-            if !s.selected_words().is_empty() { s.chosen = .None } else if s.shows_thread() { s.go_back() } else {
+            if !s.selected_words().is_empty() { s.deselect() } else if s.shows_thread() { s.go_back() } else {
                 s.set_current(.None)
             }
         }
@@ -75,7 +75,7 @@ priv fn State.can_be_current(s: State, i: u64) -> bool {
 }
 /// To the next row that something can be done with. One that is taller than the page is gone through first.
 priv fn State.step(mut s: State, back: bool, now: u64) {
-    s.chosen = .None
+    s.deselect()
     let count = s.list().rows.len()
     if s.list().index() is .Some(i) {
         let top = s.top()
