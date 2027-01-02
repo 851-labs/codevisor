@@ -5,7 +5,7 @@ priv struct UploadDesk { serial: u64 = 0, events: Vec<client.uploads.Event> = []
 pub service SampleUploads { fn take_stopped() -> Vec<core.RequestId> }
 pub layer Uploads: client.uploads.Uploads, SampleUploads {
     let desk: std.sync.Mutex<UploadDesk> = std.sync.Mutex.new(UploadDesk {})
-    fn paste_path() -> Option<str> { .None }
+    fn paste_path(_name: str) -> Option<str> { .None }
     fn start(_machine: client.workspaces.MachineId, _path: str, name: str) -> core.RequestId {
         desk.with { mut d =>
             d.serial += 1

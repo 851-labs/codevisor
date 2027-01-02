@@ -324,7 +324,15 @@ uint64_t blood_ui_look_at(const uint8_t *paths, uint64_t len, uint8_t *out, uint
     return looked.len;
 }
 uint64_t blood_ui_release_parcel(uint64_t id) { return picture_release(id); }
-// Writes a picture that has no file as a PNG, in a folder that only this person can open.
+static uint8_t *read_all(int file, size_t *count) {
+    struct stat info;
+    const size_t size = fstat(file, &info) == 0 ? (size_t)info.st_size : 0u;
+    uint8_t *bytes = size ? malloc(size) : NULL;
+    if (bytes && pread(file, bytes, size, 0) == (ssize_t)size) { *count = size; return bytes; }
+    free(bytes);
+    return NULL;
+}
+// Writes what is held to a file, in a folder that only this person can open: as it came, or as a PNG if `path` ends so.
 uint64_t blood_ui_save_parcel(uint64_t id, const uint8_t *path, uint64_t len) {
     char source[32], from[32], next[4200];
     char *to = path ? words_copy((Words){ (const char *)path, len }) : NULL;
@@ -332,20 +340,22 @@ uint64_t blood_ui_save_parcel(uint64_t id, const uint8_t *path, uint64_t len) {
     const int file = to && *to == '/' && strlen(to) < 4096u ? picture_held(source) : -1;
     size_t n = 0u;
     (void)snprintf(from, sizeof from, "/proc/self/fd/%d", file);
-    uint8_t *png = file >= 0 ? picture_png(from, IMAGE_SIDE, &n) : NULL;
+    const char *ending = to ? strrchr(to, '.') : NULL;
+    const bool turns = ending && strcmp(ending, ".png") == 0;
+    uint8_t *bytes = file < 0 ? NULL : turns ? picture_png(from, IMAGE_SIDE, &n) : read_all(file, &n);
     if (file >= 0) (void)close(file);
-    for (char *at = png ? to + 1 : ""; *at; at++) {
+    for (char *at = bytes ? to + 1 : ""; *at; at++) {
         if (*at != '/') continue;
         *at = 0;
         (void)mkdir(to, 0700);
         *at = '/';
     }
     (void)snprintf(next, sizeof next, "%s.%d.part", to ? to : "", (int)getpid());
-    FILE *f = png ? fopen(next, "we") : NULL;
-    bool good = f && fwrite(png, 1u, n, f) == n;
+    FILE *f = bytes ? fopen(next, "we") : NULL;
+    bool good = f && fwrite(bytes, 1u, n, f) == n;
     if (f) good = fclose(f) == 0 && good && rename(next, to) == 0;
     if (f && !good) (void)unlink(next);
-    free(png);
+    free(bytes);
     free(to);
     return good;
 }

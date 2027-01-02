@@ -2,9 +2,7 @@
 
 ## Left
 
-Reading, posting, replying and mentioning work with real servers. A line goes when it does too, and matches its picture of the Swift app.
-
-- [ ] (S) Drop a photo straight from the Photos app. Now it says to save it as a file first.
+Nothing that is known. Reading, posting, replying and mentioning work with real servers.
 
 ## Read and respond
 
@@ -19,7 +17,7 @@ Reading, posting, replying and mentioning work with real servers. A line goes wh
 - The sheet is made from the shared sheet parts. Mac: `SetupSheetLayout` with a centered `SetupSheetHeader`, the composer in a `PermissionCard`, and Cancel, a round Add Photo or Video button and `SheetPrimaryButton`. iPhone: a round close button, `SheetConfirmToolbarItem`, and a round glass Add Photo or Video button above the keyboard.
 - Type @ for people suggestions, prefix matches first. ↑/↓ wrap, Tab or Return accepts, Esc hides suggestions until the text changes. No global posting chord. Preserve selected identities, pending upload target and retry identity. Explain when no machine can post. Keep failed content editable. Show newest after success.
 - On purpose different in the new client: the sheet looks like X’s compose window, as #2752 draws it for the Swift app. What is posted shows at once and the sheet closes. If a machine refuses it, or none is there, the post says so and can be tried again, edited or deleted. It waits for a machine even over a restart. What is written in a sheet that closes stays, one draft for new posts and one for each reply, with the cursor. R answers the post that the keyboard is on, and N starts a new one.
-- Also on purpose: photos and videos go up while somebody still writes, and Post doesn’t wait for them. The post shows at once with its pictures and goes out when all of them are on the machine that gets it. They can be dropped anywhere on the sheet, and on the timeline, which opens New Post with them, or a reply in a thread. They belong to the draft, so they are there again after a restart. A pasted picture is kept with the app’s data until no draft needs it. A file that couldn’t go up says why under the pictures, and has a button to try again. A large one shows a ring that fills as it goes up, and a post that waits for it says how much of all its files has left, such as “Sending… 42%”. One that is taken out on its way stops, and the next one starts at once. A post whose files are still going up can be edited or deleted.
+- Also on purpose: photos and videos go up while somebody still writes, and Post doesn’t wait for them. The post shows at once with its pictures and goes out when all of them are on the machine that gets it. They can be dropped anywhere on the sheet, and on the timeline, which opens New Post with them, or a reply in a thread. They belong to the draft, so they are there again after a restart. Photos and films can come straight from the Photos app, and keep their names and formats. What was pasted or came that way is kept with the app’s data until no draft needs it. A file that couldn’t go up says why under the pictures, and has a button to try again. A large one shows a ring that fills as it goes up, and a post that waits for it says how much of all its files has left, such as “Sending… 42%”. One that is taken out on its way stops, and the next one starts at once. A post whose files are still going up can be edited or deleted.
 
 ## State and wire
 

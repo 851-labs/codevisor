@@ -8,8 +8,9 @@ pub enum News {
     Done(Result<client.chats.Attachment, api.Failure>)
 }
 pub service Uploads {
-    /// Where a pasted picture can be saved. It stays there for as long as a draft names it.
-    fn paste_path() -> Option<str>
+    /// Where a pasted picture, or a photo or film with this name from another app, can be saved. It stays there for as
+    /// long as a draft names it. The path has the ending of the name, or that of a PNG if there is none.
+    fn paste_path(name: str) -> Option<str>
     fn start(machine: client.workspaces.MachineId, path: str, name: str) -> core.RequestId
     /// Nobody wants it there any more. Those behind it go on, and nothing more is heard of it.
     fn stop(id: core.RequestId)

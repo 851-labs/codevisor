@@ -22,7 +22,10 @@ priv fn names(d: kit.testing.TestWindow<Reader, Msg>) -> Vec<str> {
 /// Keeps what is pasted, and takes files without ever saying so.
 priv layer Busy: client.uploads.Uploads {
     let count: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
-    fn paste_path() -> Option<str> { .Some("/pasted/${count.with { mut n => n += 1; n }}.png") }
+    fn paste_path(name: str) -> Option<str> {
+        let ending = name[(std.text.rfind(name, ".") ?? return .Some("/pasted/plain.png"))..]
+        .Some("/pasted/${count.with { mut n => n += 1; n }}$ending")
+    }
     fn start(_machine: client.workspaces.MachineId, _path: str, _name: str) -> core.RequestId {
         core.RequestId.new(count.with { mut n => n += 1; n })
     }
@@ -166,6 +169,20 @@ test "a file that is taken out on its way doesn't hold up the others" {
         d.click("Delete")
         hear(mut d)
         assert client.samples.SampleUploads.take_stopped().len() == 1 && d.page.state.outbox.all().is_empty()
+    }
+}
+test "a photo and a film dropped from Photos keep their names, and the post says what they are" {
+    provide { Busy, client.samples.Feed, client.samples.SampleTime, client.samples.Browser } {
+        let d = open_feed()
+        begin(mut d)
+        let photo = ui.Parcel { source: "held:7", name: "IMG_0042.HEIC", ..WIDE }
+        let film = ui.Parcel { kind: .Other, source: "held:8", name: "Waves.mov", bytes: 9_000_000 }
+        drop(mut d, [move photo, move film])
+        hear(mut d)
+        assert names(d) == ["IMG_0042.HEIC", "Waves.mov"]
+        let files = d.page.state.compose.files()
+        assert files[0].kind is .Picture && files[0].path.ends_with(".HEIC")
+        assert files[1].kind is .Video && files[1].path.ends_with(".mov")
     }
 }
 test "pictures are still there after the next start, in a draft and in a post that no machine has" {

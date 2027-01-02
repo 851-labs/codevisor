@@ -304,6 +304,16 @@ priv fn copy(d: Desk, p: ui.Parcel) -> bool needs { ui.WindowHost } {
         assert ui.WindowHost.save_parcel(id, std.bytes.of_str(path)) == 1
         let bytes = std.sys.Fs.read_regular_bounded(path, 100_000)?
         assert bytes.view_of()[1..4] == std.bytes.of_str("PNG")
+        if promises() {
+            let photo = "${dir.path()}/new/a.jpg"
+            assert ui.WindowHost.save_parcel(id, std.bytes.of_str(photo)) == 1
+            assert std.sys.Fs.read_regular_bounded(photo, 100_000)?.view_of()[0..2] == [255u8, 216u8]
+        } else {
+            // It stays as it came, whatever that was.
+            let photo = "${dir.path()}/new/a.webp"
+            assert ui.WindowHost.save_parcel(id, std.bytes.of_str(photo)) == 1
+            assert std.sys.Fs.read_regular_bounded(photo, 100_000)?.len() == PNG.len()
+        }
         assert ui.WindowHost.release_parcel(id) == 1
         assert ui.WindowHost.save_parcel(id, std.bytes.of_str(path)) == 0
     }
@@ -421,6 +431,38 @@ priv fn lent(p: ui.Parcel) -> Vec<str> needs { ui.WindowHost, ui.AppHost, ui.Pro
         assert ui.PrivateBoard.arrive(10_000) == 1
         d.turn()
         assert d.s.log == ["picture ready 'Sky.png' 2x1"]
+    }
+}
+
+@tag("live") test "a film that another app promises arrives whole, and is a file until it is released" {
+    if !promises() { return }
+    provide { std.sys.Host, ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
+        defer put_away()
+        put(TEXT_TYPE, "words", false)
+        let d = Desk.open()
+        defer d.windows.close()
+        let dir = std.r#test.TempDir.with_prefix("blood-ui")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bytes: Vec<u8> = Vec.filled(3000, 7)
+        std.sys.Fs.write("${dir.path()}/Waves.mov", bytes)?
+        let film = ui.Parcel { kind: .Other, source: "file:${dir.path()}/Waves.mov", name: "Waves.mov" }
+        let wire = ui.engine.parcel_wire(film)
+        assert ui.PrivateBoard.promise(wire.view_of()) == 1
+        let _ = d.drag(ui.engine.DROP_OVER, 20.0)
+        assert d.windows.scene(ONLY) is .Some(w) && told(w.drops.items.view_of()) == "other listed '' 0x0"
+        assert d.drag(ui.engine.DROP_LAND, 20.0)
+        assert ui.PrivateBoard.arrive(10_000) == 1
+        d.turn()
+        assert d.s.log == ["other ready 'Waves.mov' 0x0"]
+        let id = match d.windows.scene(ONLY) {
+            .Some(w) => ui.engine.held_id(w.drops.items[0].source) ?? 0, .None => 0
+        }
+        let kept = "${dir.path()}/kept/1.mov"
+        assert ui.WindowHost.save_parcel(id, std.bytes.of_str("${dir.path()}/kept/1.png")) == 0
+        assert ui.WindowHost.save_parcel(id, std.bytes.of_str(kept)) == 1
+        assert std.sys.Fs.read_regular_bounded(kept, 100_000)?.len() == 3000
+        assert ui.WindowHost.release_parcel(id) == 1 && ui.WindowHost.release_parcel(id) == 0
+        assert ui.WindowHost.save_parcel(id, std.bytes.of_str("${dir.path()}/kept/2.mov")) == 0
     }
 }
 

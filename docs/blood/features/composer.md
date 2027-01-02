@@ -72,7 +72,7 @@ When an uploaded file has no local copy, changing machines keeps its original re
 
 They stand in a row over the words, as in the Swift app: pictures, videos and PDFs as squares of 96 points, and everything else as a chip with its name. The row scrolls sideways, and a new file comes into sight. A press opens the file. The cross at its corner takes it out, and so does Delete while it has the keyboard. A right click shows the rest.
 
-A file goes up as soon as it is there, with a ring that fills. Taking it out stops that, and the next file starts at once. When one fails, a line under the row says why, which the Swift app only does in a tip, and a press on the file tries again. A video shows its first picture, which this computer makes, or else the machine as soon as it has the file. A PDF shows its first page once the machine has it.
+Photos and films can be dropped straight from the Photos app, and keep their names and formats. A file goes up as soon as it is there, with a ring that fills. Taking it out stops that, and the next file starts at once. When one fails, a line under the row says why, which the Swift app only does in a tip, and a press on the file tries again. A video shows its first picture, which this computer makes, or else the machine as soon as it has the file. A PDF shows its first page once the machine has it.
 
 ## Left
 

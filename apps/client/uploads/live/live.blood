@@ -12,10 +12,10 @@ pub layer Live(line: view worker.ClientEnd<Job, client.uploads.Event>, profile: 
     std.sys.Random
 } {
     let serial: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
-    fn paste_path() -> Option<str> {
+    fn paste_path(name: str) -> Option<str> {
         if profile.is_empty() { return .None }
         let id = std.Uuid.v4() ?? return .None
-        .Some("${pasted_folder(profile)}/${std.Uuid.text(id)}.png")
+        .Some("${pasted_folder(profile)}/${std.Uuid.text(id)}.${ending_of(name)}")
     }
     fn start(machine: client.workspaces.MachineId, path: str, name: str) -> core.RequestId {
         let id = serial.with { mut n => n += 1; core.RequestId.new(n) }
@@ -24,6 +24,12 @@ pub layer Live(line: view worker.ClientEnd<Job, client.uploads.Event>, profile: 
     }
     fn stop(id: core.RequestId) { line.send(.Stop(id), too_many) }
     fn take_events() -> Vec<client.uploads.Event> { line.take_events() }
+}
+
+priv fn is_shown(name: str) -> bool { client.media.kind(name, "") is .Picture | .Video }
+priv fn ending_of(name: str) -> str {
+    let dot = std.text.rfind(name, ".") ?? return "png"
+    if is_shown(name) { std.text.lower(name[dot + 1..]) } else { "png" }
 }
 
 priv fn too_many(job: Job) -> client.uploads.Event {
@@ -75,7 +81,7 @@ priv fn tidy(folder: str, drafts: Vec<client.drafts.Draft>, now_ns: i64) needs {
     // Nobody has pasted anything yet.
     let all = std.sys.Fs.list(folder) ?? return
     for one in all {
-        if !(one.kind is .File) || !one.name.ends_with(".png") { continue }
+        if !(one.kind is .File) || !is_shown(one.name) { continue }
         if drafts.any({ d => d.extra.contains(one.name) || d.files.any { f => f.ends_with(one.name) } }) { continue }
         // It went in this moment, and nothing is left to do.
         let info = std.sys.Fs.stat("$folder/${one.name}") ?? continue
@@ -139,16 +145,20 @@ test "a file that nobody wants any more leaves the line, whether it waits or goe
     assert [one.name.clone() for one in waiting] == ["1.mov", "3.mov"]
     assert take(mut waiting, .Stop(core.RequestId.new(9)), .Some(core.RequestId.new(9))) && waiting.len() == 2
 }
+test "a photo or a film keeps its ending, and anything else becomes a PNG" {
+    assert ending_of("IMG_0042.HEIC") == "heic" && ending_of("Waves at night.mov") == "mov"
+    assert ending_of("") == "png" && ending_of("Sky") == "png" && ending_of("v1.2") == "png"
+}
 test "a pasted picture stays as long as a draft names it, and a week after that" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/me/pasted")?
-        for name in ["a.png", "b.png", "c.png", "notes.txt"] {
+        for name in ["a.png", "b.mov", "c.png", "notes.txt"] {
             std.sys.Fs.write("/me/pasted/$name", std.bytes.of_str("x"))?
         }
         let place = client.drafts.DraftPlace { text: "feed" }
         let drafts: Vec<client.drafts.Draft> = [
             client.drafts.Draft { place: place.clone(), files: ["/me/pasted/a.png"] }
-            client.drafts.Draft { place, extra: r#"{"files":[{"source":"file:/me/pasted/b.png"}]}"# }
+            client.drafts.Draft { place, extra: r#"{"files":[{"source":"file:/me/pasted/b.mov"}]}"# }
         ]
         tidy("/me/pasted", drafts, KEPT_NS / 2)
         assert names("/me/pasted").len() == 4
