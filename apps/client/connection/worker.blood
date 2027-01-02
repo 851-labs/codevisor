@@ -177,7 +177,7 @@ priv fn follow(
     let origin_of_rest: client.workspaces.SessionOrigin = if known is .Some(_) { .CaughtUp } else { .Baseline }
     let cursor = match known {
         .Some(cursor) => {
-            refresh_features(at, i, server, state)
+            refresh_features(at, i, server, state) catch { why => return .Failed(why) }
             cursor
         }
         .None => match move load(at) {
@@ -211,19 +211,17 @@ priv fn follow(
     }
 }
 /// A cached cursor and a features event both need fresh server info. Never hold the hub lock over HTTP.
+/// Without an answer the machine keeps what it could do, as it is still there.
 priv fn refresh_features(
     at: api.Address, i: u64, server: Server
     state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>
-) needs { api.Transport, worker.Wake } {
-    let info = api.Transport.send(at, api.get_info()).read<api.ServerInfo>()
+) -> Result<(), api.Failure> needs { api.Transport, worker.Wake } {
+    let fresh = api.Transport.send(at, api.get_info()).read<api.ServerInfo>()?
     worker.shared_lock(state).with { mut l =>
-        if info is .Ok(fresh) { apply_features(mut l.state.machines[i].machine, fresh, server) }
-        else {
-            l.state.machines[i].machine.desktop = .Missing
-            l.state.machines[i].machine.simulators = .Unavailable
-        }
+        apply_features(mut l.state.machines[i].machine, fresh, server)
         post_machines(l)
     }
+    .Ok(())
 }
 
 priv fn apply_features(mut host: client.workspaces.Machine, info: api.ServerInfo, server: Server) {
@@ -270,7 +268,7 @@ priv fn hear(
             .Ok(.CaughtUp) => catch_up(i, origin, state)
             .Ok(.Event(event)) => {
                 if event.kind is .ServerFeaturesUpdated {
-                    refresh_features(at, i, server, state)
+                    let _ = refresh_features(at, i, server, state)
                 }
                 // A bot transfer publishes the new creator as a session update before any navigation change.
                 if event.kind is .SessionUpdated && (try event.payload.read<api.SessionSummary>()) is .Ok(chat) {
