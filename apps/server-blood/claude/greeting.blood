@@ -49,12 +49,17 @@ priv fn Greeter.introduce(greeter: Greeter, answer: server.values.Value) needs {
     greeter.adopt_models(answer.items_of("models").to_vec())
     greeter.listed.open()
     for waiting in answer.items_of("pending_permission_requests") { greeter.session.serve_waiting(waiting) }
+    greeter.replace_start_model()
 }
 
 priv fn Greeter.adopt_models(greeter: Greeter, listed: Vec<server.values.Value>) needs { server.harness.HarnessHost } {
     let models = picker_models(greeter.online.recv() ?? [], listed)
     remember_models(greeter.session.host.memory, models)
     greeter.session.tell { mut state => state.adopt_models(models) }
+}
+
+/// Claude may answer this only after the turn that it goes on with, so nothing waits for it.
+priv fn Greeter.replace_start_model(greeter: Greeter) {
     let replacement = greeter.session.change { mut state => state.replaced_start_model(greeter.start_model) }
     if replacement is .Some(model) { let _ = try greeter.session.request("set_model", server.values.object().with_text("model", model)) }
 }

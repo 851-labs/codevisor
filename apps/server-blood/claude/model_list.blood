@@ -26,7 +26,9 @@ pub fn picker_models(latest: Vec<OnlineModel>, listed: Vec<server.values.Value>)
 priv fn online_models(env: server.environment.Environment, move headers: Vec<server.https.Header>) -> Vec<OnlineModel> needs { server.https.Https } {
     headers.push(server.https.Header { name: "accept", value: "application/json" })
     headers.push(server.https.Header { name: "anthropic-version", value: API_VERSION })
-    let request = server.https.Request { url: models_address(env), headers, timeout_ms: MODELS_PATIENCE_MS }
+    let url = models_address(env)
+    // A signed-in Claude asks through its own server, which listens on this machine without a certificate.
+    let request = server.https.Request { url, headers, timeout_ms: MODELS_PATIENCE_MS, is_local: url.starts_with("http://") }
     let .Ok(answer) = try request.send() else { return [] }
     if !answer.is_ok() { return [] }
     let body = server.values.parse_json(answer.body) ?? server.values.object()

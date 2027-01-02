@@ -12,7 +12,12 @@ linear enum Phase {
     Retired,
 }
 
-enum Runtime { Idle, Busy }
+enum Runtime {
+    Idle,
+    Busy,
+    /// Claude was told to go on with an interrupted turn and doesn't run yet.
+    Resuming,
+}
 
 linear enum Origin {
     Prompt { answer: std.sync.Sink<Answer> },

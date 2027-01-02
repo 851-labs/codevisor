@@ -19,6 +19,7 @@ pub fn open(host: server.harness.Host, emitter: server.harness.Emitter, opening:
     let key = opening.resume.clone() ?? server.harness.new_id()
     let gateway: Option<str> = if opening.gateway is .Some(known) { .Some(gateway_file(host, known, key)?) } else { .None }
     let recipe = Recipe { program: program.clone(), folder: opening.folder.clone(), key: key.clone(), env: env.clone(), is_bot: opening.options.is_bot, gateway_file: gateway, resumes_turns: can_resume_turns }
+    let resumes_turn = interrupted is .Some(_)
     let boot = Boot { begins: begins(opening), choices: start.clone(), mode: choices.mode.id(), interrupted }
     let (client, incoming) = server.harness.connect(host, recipe.launch(boot), dialect())?
     let session = Session.begin(host, recipe, Beginning {
@@ -27,6 +28,7 @@ pub fn open(host: server.harness.Host, emitter: server.harness.Emitter, opening:
         profile: profile_folder(env, host.home),
         program,
         choices,
+        resumes_turn,
         client: move client,
         emitter: emitter.share(),
         memory: host.memory.share(),
