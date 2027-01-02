@@ -57,7 +57,7 @@ pub fn input_items(prompt: server.harness.Prompt, skills: Vec<Skill>) -> server.
     for image in prompt.attachments {
         if image.is_image { items.push(server.values.object().with_text("path", image.path).with_text("type", "localImage")) }
     }
-    for skill in mentioned_skills(prompt.text, skills) {
+    for skill in if prompt.is_of_app { [] } else { mentioned_skills(prompt.text, skills) } {
         items.push(server.values.object().with_text("name", skill.name).with_text("path", skill.path).with_text("type", "skill"))
     }
     server.values.list(items)

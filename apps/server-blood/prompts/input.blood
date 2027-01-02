@@ -9,6 +9,7 @@ fn prompt_input(app: server.app.App, chat: str, item: server.values.Value) -> In
 
 fn input_with(app: server.app.App, text: str, item: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     let input = server.values.object().with_text("text", text)
+    if is_of_app(item) { input.put("isOfApp", server.values.flag(true)) }
     let files = item.items_of("attachments").to_vec()
     if files.len() == 0 { return input }
     input.with("attachments", resolved_files(app, files)?)
@@ -18,6 +19,7 @@ fn is_compact(text: str) -> bool { server.harness.compact_request(text) is .Some
 
 priv fn typed_text(app: server.app.App, chat: str, item: server.values.Value) -> Typed needs { server.app.AppHost } fails { server.db.Failure } {
     let text = item.said("text")
+    if is_of_app(item) { return with_app_contexts(app, chat, server.sessions.with_recap(app, chat, app_message(item)))? }
     if is_compact(text) { return Typed { text } }
     let recalled = server.sessions.with_recap(app, chat, text)
     if item.is_text("origin", "system") { return Typed { text: recalled } }

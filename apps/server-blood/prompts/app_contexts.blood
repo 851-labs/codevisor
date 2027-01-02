@@ -33,4 +33,4 @@ priv fn context_body(record: server.values.Value) -> str {
     "${server.text.first_units(body, LONGEST_CONTEXT - 1)}…"
 }
 
-priv fn escaped(value: str) -> str { value.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;") }
+fn escaped(value: str) -> str { value.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;") }

@@ -47,7 +47,7 @@ that refuses installers.
 
 ### Tests that work only inside Node
 
-The `server` kit passes on Blood, so a failure there is new. It skips 248 of Node's 2,849 tests, listed
+The `server` kit passes on Blood, so a failure there is new. It skips 249 of Node's 2,849 tests, listed
 by name in `app/inside-node.json`. They replace a service, a function or the clock inside the Node
 process, or look at its memory, and none of that reaches another process. The `app` kit covers the same
 areas from outside:
@@ -60,6 +60,7 @@ areas from outside:
 | Projects and workspaces                |       6 | Wait for a job inside the process, move its clock, or break a step in the middle         | `branch-pull-requests`, `remote-work`                                                                      |
 | Sign-ins and accounts                  |      24 | Hand the server a fake account service                                                   | `account-sign-ins`, `provider-sign-ins`, `shared-accounts`, `git-hosts`, `first-run`                       |
 | Plugins, tool servers and skills       |      24 | Hand the server a fake plugin, tool server or skill manager                              | `plugin-accounts`, `plugin-discovery`, `plugin-events`, `managed-plugins`, `mcps`, `native-mcps`, `skills` |
+| Messages of an app                     |       1 | Expect what the Blood server does differently on purpose: it says who wrote them         | `app-messages`                                                                                             |
 | Settings that sync                     |       8 | Seed or watch the tool server manager and the harness installer inside the process       | `old-identity`, `mcps`, `harness-installs`                                                                 |
 | Sandboxes                              |      39 | Hand the server a fake sandbox service                                                   | `sandboxes`, `cloud-sandboxes`, `managed-plugins`                                                          |
 | Codevisor Cloud and direct connections |       9 | Hand the server a fake cloud connection                                                  | `cloud`                                                                                                    |

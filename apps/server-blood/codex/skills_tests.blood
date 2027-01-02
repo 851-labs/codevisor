@@ -13,3 +13,11 @@ test "lists the skills a chat can use" {
     assert described_skills(skills).items_of("skills")[1].is_text("invocation", "$$deploy")
     assert skills[1].source == .Some("plugin")
 }
+
+test "only the person calls a skill by its name, and not an app" {
+    let skills = skills_from(listed())
+    let prompt = server.harness.Prompt { text: "Look with $$review" }
+    assert input_items(prompt, skills).items().len() == 2
+    prompt.is_of_app = true
+    assert input_items(prompt, skills).items().len() == 1
+}
