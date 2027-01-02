@@ -188,6 +188,7 @@ check)
     ;;
 test)
     shift
+    case " $* " in *" apps/server-blood"*) exec sh "$scripts/test-server.sh" "$@" ;; esac
     exec sh "$scripts/test.sh" "$blood" "$@"
     ;;
 *) exec "$blood" "$@" ;;
