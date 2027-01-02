@@ -5,10 +5,8 @@
 - [ ] (M) Reopen separate windows at the same screen coordinates. Linux remembers their sizes and leaves placement to the window manager. waits for client-look
 - [ ] (M) Switch from Swift without losing my layout, floating pane positions or local drafts. Going back to Swift must leave its tabs untouched. waits for client-mac
 - [ ] (S) See Desktop and Simulator appear and disappear as a remote machine changes what it supports. waits for client-mac
-- [ ] (M) Retry a promotion or mode change the server refuses without starting another chat.
 - [ ] (L) Return to the same address after quitting with a live Chromium page open. Linux samples cover reopening. waits for client-mac
 - [ ] (L) Resize and drag at 120 Hz while a chat streams and a terminal prints. Follow the pointer without dropped frames and let hidden panes sleep. waits for client-files
-- [ ] (M) Return to a bot’s split from a real Thread or Agent without losing the draft, focus or sizes. The scratch bots had neither.
 - [ ] (M) Open Desktop and Simulator in splits, switch away and back and reopen the same display or device. waits for client-desktops and client-simulators
 - [ ] (M) Find installed plugin panes as they load, open them and reopen them with their settings. waits for client-plugins
 
@@ -18,11 +16,13 @@ A completed browser visit updates the pane title and address. The navigation jou
 
 **Busy splits.** Run the command at the top of `apps/client/speed/split.txt`. It starts a reply, prints 10,000 terminal lines, drags the divider in both directions and drops the terminal below the chat. Keep captures separate from timings. Across three Linux headless runs the 95th percentile of CPU time was 1.17–1.41 ms for resize and 1.93–2.93 ms for moving. The 120 Hz timer counted one to four missed refreshes per run. It cannot verify delivery to a physical display. A separate Linux scratch run streamed continuous terminal output during the drag.
 
-Bots use one split tree around their existing conversation. Shared panes from the machine join it without taking focus. The device saves the tree under the bot workspace and reattaches the existing conversation when it opens. The palette omits tab and reopen actions. On Linux, two scratch profiles shared Changes. Full Transcript and switching bots preserved the draft and focus, and quitting and reopening restored a 770-point first pane and focus on Changes.
+Bots use one split tree around their existing conversation. Shared panes from the machine join it without taking focus. The device saves the tree under the bot workspace and reattaches the existing conversation when it opens. The palette omits tab and reopen actions. On Linux, two scratch profiles shared Changes. Full Transcript and switching bots preserved the draft and focus, and quitting and reopening restored a 770-point first pane and focus on Changes. A split with a chat and a terminal also kept its draft, focus, divider and terminal through a visit to a real thread and a real agent of a bot.
 
 Close, rename and reorder work while a machine is away. The navigation journal remembers the previous title or position alongside each change. When reconnecting, keep a newer value from another device for that field and replay the rest. On Linux, verified a rename, move and close through an offline restart against a scratch server, then a conflicting rename from a second profile.
 
 If the machine refuses a change, an alert says what didn’t work and gives the reason. A tab that couldn’t move goes back. A pane that couldn’t close returns to its split with its size, its contents and the keyboard. A closed split tab comes back as a whole, after an answer for each of its panes. If somebody arranged the split anew in the meantime, the pane gets a tab of its own. The client ends a shell only after the machine has let its pane go, so a program in a terminal runs on. On Linux, a proxy in front of a scratch server refused opening, moving and closing while a terminal counted. Side tabs have no rename yet.
+
+A new tab opens at the end. A page from a link opens beside its source and stays there on the other devices too. If the machine refuses to start a side chat or to change its mode, the draft stays in its pane with an alert, and Try Again makes one chat. The same proxy refused all three.
 
 File pickers are local until a file is chosen. Sharing the root directory as a file made every picker claim the same resource and could close a different split. When reopening a picker shared by an older client, choosing a file updates that pane in place. The device keeps the chosen path until navigation confirms it.
 

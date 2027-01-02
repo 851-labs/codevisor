@@ -3,7 +3,7 @@
 ## Choose where work happens
 
 - File → New Project opens Add Project. Choose the machine first. Show recent folders with finding, empty, error and Try Again states. Choose Folder browses that host, including parents, hidden folders, direct path, home shortcut and New Folder. Report unreadable paths, files masquerading as folders, invalid relative paths, no subfolders and permission failures. Choose then Add or Cancel.
-- Clone Repository accepts a repository URL and optional name. Check access, launch Git sign-in when needed, show code/copy and waiting state. Handle incomplete sign-in, invalid or inaccessible repository, duplicate target and disk full. Offer adding an existing folder. Keep progress while cloning in background.
+- Clone Repository accepts a repository URL and optional name. Check access, launch Git sign-in when needed, show code/copy and waiting state. Handle incomplete sign-in, invalid or inaccessible repository, duplicate target and disk full. Offer adding an existing folder. Keep progress while cloning in background. A clone that a full disk stopped leaves nothing behind and works again once there is space.
 - ⌘N or New Chat from a heading seeds the machine/project. Search machines, sandbox profiles, projects and run locations. Distinguish loading from no matches, no project (scratch), project directory and a fresh worktree. Manage links open the corresponding settings. Preserve target through setup, first send and replacement of the draft pane.
 - A project missing on this machine can require setup. Allow a ready CLI to bypass redundant confirmation. Support publishing before clone, retrying after Git sign-in and explaining unsupported hosts or a missing remote. Show source, remote and sign-in steps, empty-repository and paste-link paths, optional copying of environment files and progress. Keep credentials out of displayed logs. Surface failure before allowing a send to the wrong checkout.
 - Settings → Projects groups related copies, shows repository and locations, offline/unavailable machines and a removed-project fallback. Search remote base branches, show Default, loading, unavailable, empty and Reload Branches. New worktrees use latest base commit. Remember the default run location. Distinguish Delete Project from Delete Project and Files and confirm destructive scope. No project-specific default chord.
@@ -103,10 +103,8 @@ On Linux, two disposable servers showed both machine names and the source sign-i
 
 - [ ] (S) Match the folder and branch icons in the three menus to Swift. waits for client-look
 - [ ] (S) Compare the disconnected and removed states in both appearances. waits for Pictures of the Swift app to compare with
-- [ ] (L) Start a side chat in the selected pane and keep the draft there if sending fails. waits for client-layout
 - [ ] (M) Check that a prepared sandbox opens my chat once with the right project after a failed start or reconnect. waits for client-sandboxes
 - [ ] (M) Check a private clone through Git sign-in, copying the code, waiting, expiry and retry on the chosen machine. waits for a Git test account
-- [ ] (S) Check that I can retry a clone after freeing disk space.
 - [ ] (M) Set up from another machine with Git already signed in and after a sign-in retry. waits for a Git test account
 - [ ] (L) Publish and clone with separate Git sign-ins on the two machines. waits for a Git test account
 - [ ] (S) Compare the linked folder list and both deletion choices in light and dark. waits for Pictures of the Swift app to compare with

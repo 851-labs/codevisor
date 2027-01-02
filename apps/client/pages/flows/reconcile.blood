@@ -50,6 +50,7 @@ pub fn State.reconcile(mut s: State, w: client.workspaces.Workspace, now: u64) {
         }
     }
     s.removals.retain { r => !(r.progress is .Accepted) || w.tabs.any({ t => t.id.text == r.id }) }
+    let placed: Vec<str> = []
     for item in w.tabs {
         let naming = s.edits.name(item.id.text)
         s.edits.observe(item.id.text, item.stored_title, item.position)
@@ -62,6 +63,9 @@ pub fn State.reconcile(mut s: State, w: client.workspaces.Workspace, now: u64) {
                 && leaf.descriptor is .Browser { address } && address != first {
                 s.edits.queue(item.id.text, .Browser(leaf.title.clone(), address.clone()))
             }
+            if !s.tabs[i].is_shared() && s.tabs[i + 1..].any({ t => t.is_shared() }) {
+                placed.push(s.tabs[i].id.text.clone())
+            }
             s.tabs[i].leaves[j].origin = .Shared(item.id.text.clone())
             continue
         }
@@ -73,6 +77,8 @@ pub fn State.reconcile(mut s: State, w: client.workspaces.Workspace, now: u64) {
     if s.tabs.is_empty() { s.placeholder() }
     s.remote = w.tabs.clone()
     s.upgrade_files()
+    // The machine put it at the end, but a page from a link stands beside its source.
+    for id in placed { if s.index_of(id) is .Some(i) { s.publish_move(i) } }
     s.sort_shared()
     s.selected = s.index_of(old) ?? std.num.min(s.selected, s.tabs.len() - 1)
     s.refresh_strip()
@@ -114,6 +120,8 @@ fn Origin.key(o: Origin) -> Option<client.workspaces.TabId> {
         .Local => .None
     }
 }
+priv fn Tab.is_shared(t: Tab) -> bool { t.leaves.any({ l => l.origin is .Shared(_) }) }
+
 fn State.locate(s: State, key: str) -> Option<(u64, u64)> {
     for i in 0..s.tabs.len() {
         if s.tabs[i].leaves.find_index({ l => l.origin.matches(key) }) is .Some(j) { return .Some((i, j)) }

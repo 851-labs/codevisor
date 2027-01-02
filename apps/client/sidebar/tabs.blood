@@ -13,6 +13,8 @@ fn Tab.key(t: Tab) -> str { "tab:${t.workspace.text.len()}:${t.workspace.text}:$
 struct Strip {
     items: Vec<client.side_tabs.SideTab>
     active: str
+    /// It comes from the page. Before somebody opens the workspace, it comes from the saved layout.
+    is_open: bool = true
 }
 
 fn main_index(w: client.workspaces.Workspace) -> u64 {
@@ -44,13 +46,16 @@ fn State.append_workspace(
         for i in 0..data.items.len() {
             if i == main { continue }
             let t = data.items[i]
-            let side = nested(w.id, t.id, t.title, t.symbol, owner, indentation, t.can_close)
+            let at = shown_in(w, t)
+            let symbol = t.symbol.clone()
+            if !data.is_open && at is .Some(k) { s.add_browser_icon(w, w.tabs[k], mut symbol) }
+            let side = nested(w.id, t.id, t.title, symbol, owner, indentation, t.can_close)
             if t.is_preview {
                 side.is_preview = true
                 side.accessibility_hint = "preview"
             }
             if t.is_split { side.trailing_symbol = client.icons.Icon.SplitTab.symbol() }
-            if shown_in(w, t) is .Some(at) { show_state(mut side, w.tabs[at]) }
+            if at is .Some(k) { show_state(mut side, w.tabs[k]) }
             rows.push(move side)
         }
     } else {
@@ -59,15 +64,21 @@ fn State.append_workspace(
             if i == main { continue }
             let t = w.tabs[i]
             let symbol = client.icons.for_tab(t.content, t.harness)
-            if t.content is .Browser { address } {
-                for (machine, url, icon) in s.browser_icons {
-                    if machine == w.machine.text && url == address { symbol = .Image(icon); break }
-                }
-            }
+            s.add_browser_icon(w, t, mut symbol)
             let side = nested(w.id, t.id.text, t.title, symbol, owner, indentation, true)
             show_state(mut side, t)
             rows.push(move side)
         }
+    }
+}
+
+/// A page that isn't open yet doesn't know its icon.
+priv fn State.add_browser_icon(
+    s: State, w: client.workspaces.Workspace, t: client.workspaces.Tab, mut symbol: kit.Symbol
+) {
+    let .Browser { address } = t.content else { return }
+    for (machine, url, icon) in s.browser_icons {
+        if machine == w.machine.text && url == address { symbol = .Image(icon); return }
     }
 }
 
@@ -108,12 +119,19 @@ fn State.tab_under(s: State, id: str, archived: bool) -> Option<Tab> {
 pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg {
     .Reveal(id.clone())
 }
+/// The tabs of a workspace that nobody opened yet.
+pub fn State.outline(
+    mut s: State, id: client.workspaces.WorkspaceId, move items: Vec<client.side_tabs.SideTab>, move active: str
+) {
+    if (try s.strips.get(id)) is .Ok(strip) && strip.is_open { return }
+    let _ = s.strips.insert(id.clone(), Strip { items, active, is_open: false })
+}
 pub fn State.follow(
     mut s: State, known: client.workspaces.Snapshot, selection: Selection, id: client.workspaces.WorkspaceId,
     items: Vec<client.side_tabs.SideTab>, active: str, now: u64
 ) {
     let changed = (try s.strips.get(id)) is .Ok(old) && old.items != items
-    let first = !s.strips.contains(id)
+    let first = !((try s.strips.get(id)) is .Ok(known_before) && known_before.is_open)
     if first || changed {
         let _ = s.strips.insert(id.clone(), Strip { items: items.clone(), active: active.clone() })
         if changed || items.len() > 1 || (known.workspace(id) is .Some(w) && w.tabs.len() > 1) {

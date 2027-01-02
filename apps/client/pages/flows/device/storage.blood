@@ -13,6 +13,8 @@ pub struct Layouts {
     priv revision: u64 = 0
     priv rows: LayoutRows
     priv legacy: Map<str, api.Json>
+    /// The workspaces whose tabs `outline` gave, as they were then.
+    priv outlined: Map<str, client.workspaces.Workspace> = Map.new<str, client.workspaces.Workspace>()
 }
 
 pub fn Layouts.read(rows: Vec<(str, str)>, swift: Option<str>) -> Layouts {
@@ -45,6 +47,21 @@ pub fn Layouts.open(values: Layouts, w: client.workspaces.Workspace) -> State {
     let s = State.new(w)
     s.device = .Ready(.New)
     move s
+}
+
+/// The tabs of a workspace that nobody opened yet, as its page will have them, and which one is in front. Nothing
+/// without a saved layout, and as long as the workspace stays as it was the last time.
+pub fn Layouts.outline(
+    mut values: Layouts, w: client.workspaces.Workspace
+) -> Option<(Vec<client.side_tabs.SideTab>, str)> {
+    let .Loaded(rows) = values.rows else { return .None }
+    if rows.lookup(layout_key(w.id)).is_none() && values.legacy.lookup(std.text.lower(w.id.text)).is_none() {
+        return .None
+    }
+    if values.outlined.lookup(w.id.text) is .Some(last) && last == w { return .None }
+    let _ = values.outlined.insert(w.id.text.clone(), w.clone())
+    let page = values.open(w)
+    .Some((page.strip.clone(), page.selected_id().to_owned()))
 }
 
 pub struct LayoutWrite { pub key: str, pub json: str }
