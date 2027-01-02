@@ -68,6 +68,10 @@ priv fn State.new_target(mut s: State, channel: client.web.Channel) -> client.we
     s.browser_serial += 1
     client.web.Target { owner: channel.clone(), id: "target-${s.browser_serial}" }
 }
+/// Whether a chat is at work in the page just now.
+fn State.is_attached(s: State, tab: u64, pane: kit.dock.PaneId) -> bool {
+    s.tabs[tab].leaves.any({ l => l.pane == pane && l.content is .Browser(page) && page.is_attached() })
+}
 fn State.is_driven(s: State, tab: u64, pane: kit.dock.PaneId) -> bool {
     s.tabs[tab].leaves.any({ l => l.pane == pane && l.content is .Browser(page) && page.owner().is_some() })
 }

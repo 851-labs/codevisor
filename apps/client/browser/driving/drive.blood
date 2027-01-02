@@ -110,6 +110,8 @@ pub fn State.belongs(mut s: State, move target: client.web.Target, opener: str) 
 pub fn State.disconnect(mut s: State, channel: client.web.Channel) {
     if s.target(channel).is_some() { s.take_over() }
 }
+/// Whether a chat is at work in it just now. Between its turns it only has the page.
+pub fn State.is_attached(s: State) -> bool { s.driver is .Attached(_) }
 pub fn State.attached(s: State, channel: client.web.Channel, session: str) -> bool {
     let .Attached(d) = s.driver else { return false }
     if d.target.owner != channel || s.load is .Closed { return false }
