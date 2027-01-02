@@ -135,8 +135,8 @@ test "the first snapshot and first open see the same saved split and stale save 
     let (b, next) = d.page.state.pending_layouts()
     assert next.len() == 1 && next[0].json != writes[0].json
     assert d.page.state.finish_layout(a, .Err(.Write("old"))).is_none()
-    assert d.page.state.finish_layout(b, .Err(.Write("full"))) is .Some(.LayoutFailed(_))
-    d.send_msg(.RetryLayouts)
+    assert d.page.state.finish_layout(b, .Err(.Write("full"))) is .Some(.LayoutsKept(false))
+    d.page.state.retry_layouts()
     let (id, retry) = d.page.state.pending_layouts()
     assert retry.len() == 1 && retry[0].json == next[0].json
     assert d.page.state.finish_layout(id, .Ok(())).is_none()

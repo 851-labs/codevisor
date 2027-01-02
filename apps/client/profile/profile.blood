@@ -5,7 +5,7 @@ pub enum Job {
     Viewer
     Local(client.launch.Action)
     Choose(core.RequestId, client.preferences.Setting, client.preferences.Value)
-    Draft(client.drafts.Draft)
+    Draft(client.drafts.Draft), KeepDrafts
     Flush(u64)
 }
 pub layer Local(line: view worker.ClientEnd<Job, client.launch.Change>): client.launch.Local {
@@ -58,13 +58,19 @@ priv fn work(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>,
         match move job {
             .Viewer => line.post(.Preference(.Changed(.DesktopChoices, viewer_choices(mut file, folder))))
             .Flush(id) => {
-                let waiting = std.mem.take(mut unsaved)
-                for draft in move waiting { if !keep_draft(mut file, folder, draft) { unsaved.push(move draft) } }
+                keep_drafts(mut file, folder, mut unsaved)
                 line.mark_flushed(id)
             }
+            .KeepDrafts => {
+                keep_drafts(mut file, folder, mut unsaved)
+                line.post(.Drafts(if unsaved.is_empty() { .Kept } else { .Lost }))
+            }
             .Draft(draft) => {
+                let had_all = unsaved.is_empty()
                 unsaved.retain { old => old.place != draft.place }
-                if !keep_draft(mut file, folder, draft) { unsaved.push(move draft) }
+                if keep_draft(mut file, folder, draft) { keep_drafts(mut file, folder, mut unsaved) }
+                else { unsaved.push(move draft) }
+                if had_all != unsaved.is_empty() { line.post(.Drafts(if had_all { .Lost } else { .Kept })) }
             }
             .Local(.Open) => match try load(mut file, folder) {
                 .Err(why) => line.post(.Launch(.Problem(.LocalData(why.reason.clone()))))

@@ -99,3 +99,48 @@ test "what went wrong while the window was closed is there when it opens" {
     rest(mut d)
     assert cards(d).shown.is_visible("sample-takeover")
 }
+/// Gives the names of what the window wants to write to the disk, which takes it or not.
+priv fn write_layouts(
+    mut d: kit.testing.TestWindow<Page, Msg>, outcome: Result<(), client.pages.LayoutFailure>
+) -> Vec<str> {
+    let (batch, writes) = d.page.state.pending_layouts()
+    if d.page.state.finish_layout(batch, outcome) is .Some(m) { d.send_msg(m.clone()) }
+    rest(mut d)
+    [w.key.clone() for w in writes]
+}
+test "a full disk never covers the app with a question, and what fits again is saved by itself" {
+    let d = open_cards()
+    d.send_msg(.Run("sidebar"))
+    d.send_msg(.Run("pane.split-right"))
+    rest(mut d)
+    let lost = write_layouts(mut d, .Err(.Write("The disk is full.")))
+    d.send_msg(.DraftsKept(.Lost))
+    rest(mut d)
+    assert lost.any({ key => key.starts_with("workspace-layout.") }) && d.shows(UNSAVED_CARD)
+    assert cards(d).unsaved == [.Layouts, .Drafts]
+    // Nothing new is written while nobody changes anything.
+    assert write_layouts(mut d, .Ok(())).is_empty()
+    d.send_msg(.DraftsKept(.Kept))
+    assert cards(d).unsaved == [.Layouts]
+    assert write_layouts(mut d, .Ok(())).any({ key => key.starts_with("workspace-layout.") })
+    assert !d.shows(UNSAVED_CARD) && cards(d).unsaved.is_empty()
+}
+test "what the machines haven't heard yet is written again too" {
+    let d = open_cards()
+    let _ = write_layouts(mut d, .Ok(()))
+    d.page.state.history.kept.account.saved(.ShareCrashReports, .On(false))
+    d.page.state.history.kept.account.revision += 1
+    assert write_layouts(mut d, .Err(.Write("The disk is full."))).contains(NAVIGATION_KEY)
+    d.click("Try Again")
+    rest(mut d)
+    assert write_layouts(mut d, .Ok(())).contains(NAVIGATION_KEY)
+    assert !d.shows(UNSAVED_CARD)
+}
+test "somebody whose words the disk didn't take is asked before the app ends" {
+    let d = open_cards()
+    d.send_msg(.Learned(.Preference(.Changed(.AskBeforeQuitting, .On(false)))))
+    d.send_msg(.DraftsKept(.Lost))
+    d.send_msg(.Run(Command.Quit.id()))
+    let .Some(.Alert { text, .. }) = d.alert() else { return assert false }
+    assert text == "What you wrote and haven’t sent couldn’t be saved. Check that your disk isn’t full."
+}

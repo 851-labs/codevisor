@@ -3,7 +3,7 @@ Package {
     name: "client.launch"
     caps: []
     deps: [
-        Dep { name: "client.preferences" }
+        Dep { name: "client.preferences" }, Dep { name: "client.drafts" }
         Dep { name: "api" }, Dep { name: "core" }, Dep { name: "client.workspaces" }
     ]
 }

@@ -4,6 +4,8 @@ namespace client.window
 struct Kept {
     account: client.account_sync.Book = client.account_sync.Book.new()
     choices: client.composer.ChoiceWrites = client.composer.ChoiceWrites.new()
+    /// Somebody asked to write the drafts again that the disk didn't take.
+    writes_again: bool = false
     unsent: client.composer.DraftBook = client.composer.DraftBook.new([])
     layouts: client.pages.Layouts = client.pages.Layouts.read([], .None)
 }
@@ -17,6 +19,7 @@ pub fn State.record_drafts(mut s: State, closing: bool = false) needs { client.d
     if closing { s.history.kept.unsent.finish() }
     s.history.kept.unsent.flush()
     s.feed.keep_drafts()
+    if std.mem.replace(mut s.history.kept.writes_again, false) { client.drafts.Drafts.save_again() }
 }
 
 pub fn State.restore_choices(mut s: State, move json: Option<str>) {
@@ -26,6 +29,6 @@ pub fn State.save_choices(mut s: State) -> Option<(core.RequestId, str)> {
     s.history.kept.choices.take()
 }
 pub fn State.finish_choices(mut s: State, id: core.RequestId, move result: client.composer.ChoiceSave) -> Option<Msg> {
-    let why = s.history.kept.choices.finish(id, move result) ?? return .None
-    .Some(.ChoicesFailed(move why))
+    if s.history.kept.choices.finish(id, move result) is .Some(_) { return .Some(.ChoicesKept(false)) }
+    if s.misses(.NewChat) && s.history.kept.choices.current is .Saved(_) { .Some(.ChoicesKept(true)) } else { .None }
 }

@@ -64,8 +64,9 @@ priv fn State.ask(mut s: State, mut cmds: ui.Cmds<Msg>) {
     for page in mut s.pages {
         for site in move page.take_objections() { if !sites.contains(site) { sites.push(move site) } }
     }
+    let loses_words = s.misses(.Drafts)
     let asks = s.chosen.preferences.is_on(.AskBeforeQuitting) && s.can_ask()
-    if sites.is_empty() && !asks { return s.quit(mut cmds) }
+    if sites.is_empty() && !loses_words && !asks { return s.quit(mut cmds) }
     if !s.can_ask() {
         // Something would be lost, so the window comes back for the question.
         s.show_window()
@@ -74,14 +75,21 @@ priv fn State.ask(mut s: State, mut cmds: ui.Cmds<Msg>) {
     }
     // Elsewhere than on a Mac a window draws the question, and the main one may be behind another app's.
     if !(s.chosen.device.facts.system is .Mac) && s.is_open() && s.asks_in() is .Main { s.show_window() }
-    let alert = ui.Alert.new<Msg>("Are you sure you want to quit?", what_is_lost(sites))
-    alert.button("Quit", if sites.is_empty() { .Normal } else { .Destructive }, .Quitting(.Begin))
+    let alert = ui.Alert.new<Msg>("Are you sure you want to quit?", what_is_lost(sites, loses_words))
+    let is_free = sites.is_empty() && !loses_words
+    alert.button("Quit", if is_free { .Normal } else { .Destructive }, .Quitting(.Begin))
     alert.cancel("Cancel")
     // Ticked or not, something that would be lost is always asked about.
-    if sites.is_empty() { alert.box("Do not ask me again", .Quitting(.StopAsking)) }
+    if is_free { alert.box("Do not ask me again", .Quitting(.StopAsking)) }
     cmds.alert(move alert)
 }
-priv fn what_is_lost(sites: [str]) -> str {
+priv fn what_is_lost(sites: [str], loses_words: bool) -> str {
+    let pages = lost_on(sites)
+    if !loses_words { return pages }
+    let words = "What you wrote and haven’t sent couldn’t be saved. Check that your disk isn’t full."
+    if pages.is_empty() { words } else { "$words $pages" }
+}
+priv fn lost_on(sites: [str]) -> str {
     match sites.len() {
         0 => ""
         1 => "Changes you made on ${sites[0]} may not be saved."

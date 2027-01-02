@@ -11,6 +11,7 @@ pub layer LiveDrafts(line: view worker.ClientEnd<Job, client.launch.Change>): cl
     fn save(draft: client.drafts.Draft) {
         line.send_latest(.Draft(draft.clone()), { job => job is .Draft(old) && old.place == draft.place })
     }
+    fn save_again() { line.send_latest(.KeepDrafts, { job => job is .KeepDrafts }) }
 }
 
 /// Everything that was written and not sent, the oldest first. Damaged ones are left out.
@@ -100,6 +101,13 @@ fn keep_draft(
         .Put { table: .Values, key, json: std.json.encode(draft) }
     }
     (try save(mut file, folder, [change])) is .Ok(_)
+}
+
+/// What still doesn't go stays in the list.
+fn keep_drafts(
+    mut file: Option<client.storage.Database>, folder: str, mut unsaved: Vec<client.drafts.Draft>
+) needs { sqlite.Native, std.sys.Fs } {
+    for draft in move std.mem.take(mut unsaved) { if !keep_draft(mut file, folder, draft) { unsaved.push(move draft) } }
 }
 
 fn read_value(

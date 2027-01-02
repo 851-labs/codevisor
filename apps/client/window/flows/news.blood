@@ -53,6 +53,7 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
         match move change {
             .Launch(m) => out.push(.Launch(move m))
             .Preference(u) => out.push(.Learned(.Preference(move u)))
+            .Drafts(is_kept) => out.push(.DraftsKept(is_kept))
         }
     }
     for answer in move client.launch.Setup.take_events() {

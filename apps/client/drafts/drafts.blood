@@ -22,9 +22,16 @@ pub service Drafts {
     /// Keeps it instead of the one from the same place. An empty one leaves nothing there. It never waits, so it can be
     /// called with every key. What was kept before is there before the first frame.
     fn save(draft: Draft)
+    /// Tries again what the disk didn't take. Nothing happens if it has everything.
+    fn save_again()
 }
+/// Whether the disk has every draft.
+@derive(Copy, Eq, Show) pub enum Keeping { Kept, Lost }
 /// Keeps nothing, for made-up screens.
-pub layer Nowhere: Drafts { fn save(draft: Draft) { let _ = draft } }
+pub layer Nowhere: Drafts {
+    fn save(draft: Draft) { let _ = draft }
+    fn save_again() {}
+}
 
 /// The draft of a place, out of all that were kept.
 pub fn find(all: Vec<Draft>, place: DraftPlace) -> Option<Draft> {

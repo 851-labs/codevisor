@@ -175,7 +175,7 @@ test "the system quits without asking the pages" {
     assert d.scene.is_quitting()
 }
 test "the question names two sites and counts the rest" {
-    assert what_is_lost(["a.org", "b.org"]) == "Changes you made on a.org and b.org may not be saved."
+    assert lost_on(["a.org", "b.org"]) == "Changes you made on a.org and b.org may not be saved."
     let four = "Changes you made on a.org, b.org and 2 more may not be saved."
-    assert what_is_lost(["a.org", "b.org", "c.org", "d.org"]) == four
+    assert lost_on(["a.org", "b.org", "c.org", "d.org"]) == four
 }

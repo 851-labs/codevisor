@@ -34,19 +34,23 @@ pub fn State.pending_layouts(mut s: State) -> (core.RequestId, Vec<client.pages.
 pub fn State.finish_layout(
     mut s: State, batch: core.RequestId, outcome: Result<(), client.pages.LayoutFailure>
 ) -> Option<Msg> {
-    let report: Option<Msg> = .None
-    if s.history.kept.layouts.navigation_saved(batch, outcome) && outcome is .Err(.Write(why)) {
-        report = .Some(.LayoutFailed(why.clone()))
-    }
-    for page in mut s.pages {
-        if page.layout_saved(batch, outcome) && outcome is .Err(.Write(reason)) {
-            report = .Some(.LayoutFailed(reason.clone()))
-        }
-    }
+    let is_lost = s.history.kept.layouts.navigation_saved(batch, outcome) && outcome is .Err(.Write(_))
+    for page in mut s.pages { if page.layout_saved(batch, outcome) && outcome is .Err(.Write(_)) { is_lost = true } }
     s.bots.docks { _, mut page =>
-        if page.layout_saved(batch, outcome) && outcome is .Err(.Write(reason)) {
-            report = .Some(.LayoutFailed(reason.clone()))
-        }
+        if page.layout_saved(batch, outcome) && outcome is .Err(.Write(_)) { is_lost = true }
     }
-    move report
+    if is_lost { return .Some(.LayoutsKept(false)) }
+    if s.misses(.Layouts) && outcome is .Ok(_) && !s.has_lost_layouts() { .Some(.LayoutsKept(true)) } else { .None }
+}
+priv fn State.has_lost_layouts(mut s: State) -> bool {
+    let is_lost = s.history.kept.layouts.navigation_failed()
+    for page in s.pages { if page.layout_failure().is_some() { is_lost = true } }
+    s.bots.docks { _, mut page => if page.layout_failure().is_some() { is_lost = true } }
+    is_lost
+}
+/// Also what the sidebar has to tell the machines yet, which is in the same batch.
+fn State.retry_layouts(mut s: State) {
+    s.history.kept.layouts.retry_navigation()
+    for page in mut s.pages { page.retry_layout() }
+    s.bots.docks { _, mut page => page.retry_layout() }
 }

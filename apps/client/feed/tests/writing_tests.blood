@@ -4,6 +4,7 @@ namespace client.feed
 /// Keeps drafts as the disk does.
 layer Kept(all: view std.sync.Mutex<Vec<client.drafts.Draft>>): client.drafts.Drafts {
     fn save(draft: client.drafts.Draft) { all.with { mut all => client.drafts.put(mut all, draft) } }
+    fn save_again() {}
 }
 fn written(d: kit.testing.TestWindow<Reader, Msg>) -> str { d.page.state.compose.text() }
 fn rest(mut d: kit.testing.TestWindow<Reader, Msg>) needs { News } {

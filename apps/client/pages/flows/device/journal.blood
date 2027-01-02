@@ -36,4 +36,8 @@ pub fn Layouts.navigation_saved(mut l: Layouts, batch: core.RequestId, outcome: 
     false
 }
 
+pub fn Layouts.navigation_failed(l: Layouts) -> bool { l.navigation.disk is .Failed(_) }
+/// The same once more, although nothing in it has changed.
+pub fn Layouts.retry_navigation(mut l: Layouts) { if l.navigation_failed() { l.navigation.revision += 1 } }
+
 pub fn Layouts.unreadable(mut l: Layouts) { l.navigation.disk = .Unreadable }

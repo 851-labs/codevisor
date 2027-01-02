@@ -7,7 +7,7 @@ struct Cards {
     /// What couldn't be saved since it last could.
     unsaved: Vec<Unsaved> = []
 }
-@derive(Copy, Eq) enum Unsaved { Projects, Setting(client.preferences.Setting) }
+@derive(Copy, Eq) enum Unsaved { Projects, Layouts, NewChat, Drafts, Setting(client.preferences.Setting) }
 
 /// The name of the card about everything that couldn't be saved.
 priv const UNSAVED: str = "unsaved"
@@ -17,7 +17,9 @@ fn State.tell(mut s: State, move card: kit.Toast, mut cmds: ui.Cmds<Msg>) {
 }
 fn State.on_card(mut s: State, m: kit.ToastMsg, mut cmds: ui.Cmds<Msg>) {
     let pressed = s.overlays.cards.shown.on(m, mut cmds) { m => .Card(m) }
-    if pressed == .Some(UNSAVED.clone()) { s.save_again() }
+    if pressed == .Some(UNSAVED.clone()) {
+        for one in move std.mem.take(mut s.overlays.cards.unsaved) { s.save_again(one) }
+    }
 }
 /// Under the toolbar, over the page and its drawers.
 fn State.draw_cards(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
@@ -33,28 +35,38 @@ fn State.draw_cards(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>
 
 /// Once, until it can be saved again: with a full disk every click would bring it back.
 fn State.tell_unsaved(mut s: State, what: Unsaved, mut cmds: ui.Cmds<Msg>) {
-    if s.overlays.cards.unsaved.contains(what) { return }
+    if s.misses(what) { return }
     s.overlays.cards.unsaved.push(what)
     s.tell(kit.Toast {
         id: UNSAVED, kind: .Error, is_persistent: true, text: "Couldn’t Save Your Data", action: "Try Again"
         detail: "Recent changes may be lost. Check that your disk isn’t full."
     }, mut cmds)
 }
+/// The disk took this, so it may take the rest too.
 fn State.tell_saved(mut s: State, what: Unsaved, mut cmds: ui.Cmds<Msg>) {
-    if !s.overlays.cards.unsaved.contains(what) { return }
+    if !s.misses(what) { return }
     s.overlays.cards.unsaved.retain { one => one != what }
     if s.overlays.cards.unsaved.is_empty() {
         s.overlays.cards.shown.dismiss(UNSAVED, mut cmds) { m => .Card(m) }
+        return
     }
+    // A setting has gone back to what it was, and only the person knows whether they still want the other.
+    for one in s.overlays.cards.unsaved.clone() { if !(one is .Setting(_)) { s.save_again(one) } }
 }
-priv fn State.save_again(mut s: State) {
-    for what in move std.mem.take(mut s.overlays.cards.unsaved) {
-        match what {
-            .Projects => s.chosen.records.disk.changed()
-            .Setting(one) => {
-                s.chosen.preferences.retry(one)
-                s.apply_preference(one)
-            }
+fn State.follow_disk(mut s: State, what: Unsaved, is_kept: bool, mut cmds: ui.Cmds<Msg>) {
+    if is_kept { s.tell_saved(what, mut cmds) } else { s.tell_unsaved(what, mut cmds) }
+}
+/// Whether the disk doesn't have this yet.
+fn State.misses(s: State, what: Unsaved) -> bool { s.overlays.cards.unsaved.contains(what) }
+priv fn State.save_again(mut s: State, what: Unsaved) {
+    match what {
+        .Projects => s.chosen.records.disk.changed()
+        .Layouts => s.retry_layouts()
+        .NewChat => s.history.kept.choices.current.retry()
+        .Drafts => s.history.kept.writes_again = true
+        .Setting(one) => {
+            s.chosen.preferences.retry(one)
+            s.apply_preference(one)
         }
     }
 }

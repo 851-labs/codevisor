@@ -36,7 +36,9 @@ struct Between {
 pub enum Msg {
     ArchiveChild(client.conversation.Child)
     SaveDrafts(u64)
-    LayoutReadFailed(str), LayoutFailed(str), RetryLayouts, ChoicesFailed(str), RetryChoices
+    LayoutReadFailed(str)
+    /// What the disk has taken, or not.
+    LayoutsKept(bool), ChoicesKept(bool), DraftsKept(client.drafts.Keeping)
     Recorded(client.projects.Receipt)
     Launch(client.launch.Msg)
     LaunchSheet(kit.DialogMsg)
