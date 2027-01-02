@@ -36,7 +36,10 @@ fn rows_of(
     let retry = retry_prompt(c, around.access)
     let progress = has_tasks(c)
     let limited = limited_turn(c)
-    for item in c.items {
+    if c.items.is_empty() || !(c.items[0] is .Prompt(_)) { opening_setups(mut out, c, bodies) }
+    for i in 0..c.items.len() {
+        let item = c.items[i]
+        if i > 0 { setups_after(mut out, c, i - 1, bodies) }
         if item is .Turn(t) && split_at_plan(t) is .Some(cut) {
             let fresh = match changed { .All => true, .Items(ids) => ids.contains(t.id) }
             split_rows(mut out, t, cut, fresh, bodies, around.art)
@@ -67,6 +70,7 @@ fn rows_of(
             }
         }
     }
+    if !c.items.is_empty() { setups_after(mut out, c, c.items.len() - 1, bodies) }
     if activity_row(c) is .Some(row) { out.push(.Changed(move row)) }
     // A bot can publish the user's message before the session takes it from the queue.
     for w in c.waiting {
