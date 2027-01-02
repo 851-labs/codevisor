@@ -15,6 +15,8 @@ namespace client.samples
     /// A desktop on machines that can't show one: this Mac, one offline, an old one, one that is gone, and a Linux
     /// machine whose desktop doesn't run with `--host unreachable`.
     Desktops
+    /// The chat on the Linux machine has its desktop in a tab beside it, and nothing else is different.
+    Linux
     /// A chat that built an iPhone app, which shows with iOS Distribution turned on.
     Phone
 }
@@ -22,6 +24,7 @@ pub fn World.named(name: str) -> Option<World> {
     match name {
         "ordinary" => .Some(.Ordinary), "offline" => .Some(.Offline), "family" => .Some(.Family)
         "panes" => .Some(.Panes), "answer" => .Some(.Answer), "desktops" => .Some(.Desktops), "phone" => .Some(.Phone)
+        "linux" => .Some(.Linux)
         _ => .None
     }
 }
@@ -42,6 +45,7 @@ pub fn World.snapshot(world: World) -> client.workspaces.Snapshot {
                 })
             }
         }
+        if world == .Linux && w.id.text == "add-rate-limiting-to-the-api" { w.tabs.push(desktop_tab()) }
         if world == .Answer && w.id.text == "redesign-the-pricing-page" {
             w.tabs = [chat(ANSWER_WITH_FILES, w.title, .None)]
         }
@@ -87,10 +91,13 @@ priv fn add_desktops(mut known: client.workspaces.Snapshot) {
     known.machines.push(machine("linux", "Linux Box", .Server, .Online(.Relay)))
     for id in ["laptop", "vps", "old", "gone", "linux"] {
         let w = workspace(id, "emojis", "Desktop of $id", .None)
-        w.tabs = [client.workspaces.Tab {
-            id: client.workspaces.TabId { text: "desktop" }, title: "Desktop", content: .Desktop { display: .None }
-        }]
+        w.tabs = [desktop_tab()]
         known.workspaces.push(move w)
+    }
+}
+priv fn desktop_tab() -> client.workspaces.Tab {
+    client.workspaces.Tab {
+        id: client.workspaces.TabId { text: "desktop" }, title: "Desktop", content: .Desktop { display: .None }
     }
 }
 

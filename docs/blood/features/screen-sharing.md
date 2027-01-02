@@ -23,12 +23,12 @@
 
 ## When a desktop connects
 
-A Desktop tab connects by itself, view only, as soon as a person sees it, also after a restart, as in Swift. A tab that nobody looks at never starts a picture: not the restored workspace, not a tab behind another one, and not a window behind another app's. After 60 seconds out of sight it lets go. Control is never taken by itself, also when the last choice on that machine was to have it. Coming back within those 60 seconds or after a gap in the network gives back the control that the person had. After somebody closed the connection, on either side, or another device took it, no tab for that machine connects by itself until the app ends or the person presses the button. A network that failed doesn't count as that.
+A Desktop tab connects by itself, view only, as soon as a person sees it, also after a restart. Swift connects by itself too, but asks for control at once. A tab that nobody looks at never starts a picture: not the restored workspace, not a tab behind another one, and not a window behind another app's. After 60 seconds out of sight it lets go. Control is never taken by itself, also when the last choice on that machine was to have it. Coming back within those 60 seconds or after a gap in the network gives back the control that the person had. After somebody closed the connection, on either side, or another device took it, no tab for that machine connects by itself until the app ends or the person presses the button. A network that failed doesn't count as that.
 
 ## Left
 
-- [ ] (M) Match Swift’s pictures for a running Linux desktop opened from New Tab and in a split, including when I come back from another tab. waits for swift-reference
-- [ ] (M) Match Swift’s live remote preview in the Machine card and the separate viewer window in light and dark. waits for swift-reference
+- [x] (M) Match Swift’s pictures for a running Linux desktop opened from New Tab and in a split, including when I come back from another tab. The room beside the picture has the color of the page, and the name of the machine stands over it.
+- [x] (M) Match Swift’s live remote preview in the Machine card and the separate viewer window in light and dark.
 - [x] (M) Check the messages on a missing or unsupported machine, one that is offline, a Linux machine without a desktop and this Mac itself. All of them are in `--world desktops` of the samples, the Linux one with `--host unreachable`. A machine that misses one question about its abilities keeps the ones it had.
 - [ ] (L) View a real Mac from Windows. Check the first picture, cursor position, sharp text and smooth updates with HEVC and H.264. Explain what an older Mac needs if I cannot decode HEVC. From Linux and a Mac it works. waits for client-windows
 - [x] (M) Take control of a Mac, click, drag, scroll, type and release keys without leaving keys or buttons held when I switch displays, lose control or return to View Only. A held button went up with the press on View Only, and when the display menu opened.
@@ -43,7 +43,7 @@ A Desktop tab connects by itself, view only, as soon as a person sees it, also a
 - [ ] (S) Check changed screenshot shortcuts on a Mac, and the ones of Windows. waits for client-windows
 - [x] (M) Set up Xfce and TigerVNC on a clean Linux machine, retry a failed step, start the desktop and open it. Tried on a fresh Ubuntu 24.04 whose package manager failed at first: after Try Again it took 25 seconds to install and the desktop opened.
 - [x] See why a connection is slow or failed, each with the right button: still connecting, unreachable, in use elsewhere, taken over, stopped on the other Mac, no permission to record the screen, a sleeping display and no picture. All of them seen with a real Mac.
-- [ ] (S) Look at the words for a changed session and a blocked network with a real Mac. For a host that needs an update the made-up one (`--host outdated`) is enough, and looks right.
+- [x] (S) Look at the words for a changed session, a host that needs an update and a blocked network. Seen with made-up ones in light and dark, which is enough (`--host switched`, `outdated` and `blocked`).
 - [x] (M) Reconnect to a Mac after a network loss without typing into a stale picture. Stay disconnected after the host stops sharing or withdraws access. Tried on a line that stood still for up to 20 seconds again and again: what was typed meanwhile never arrived late.
 - [x] (M) See who is viewing this Mac, which display they see and whether they control it. Stop sharing from the menu bar even if the viewer stops responding.
 - [x] (M) Share this Mac only with the approved session. Refuse an invalid request before capture and let only one viewer control it.

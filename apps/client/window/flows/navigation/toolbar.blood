@@ -87,12 +87,13 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
     let page = s.pages[i]
     let placement = page.pane_bar(w - f.left - f.right)
     let title = if placement is .Window(limit) { std.num.min(limit, room - 100.0) } else { room }
-    if title > 0.0 { kit.toolbar_title(mut v, "title", page.title().to_owned(), x, title, p, .Some(move menu)) }
+    if title > 0.0 { kit.toolbar_title(mut v, "title", page.bar_title(), x, title, p, .Some(move menu)) }
     if placement is .Window(_) {
         let bounds = ui.Rect.new(x + title, y, room - title, side)
         kit.place(mut v, "comparison", bounds) { mut v =>
             v.scope("tools", { (move m: client.pages.Msg) -> Msg => .Page(page.id().to_owned(), move m) }) { mut v =>
-                page.pane_controls(s.commands.keymap, ui.Size { w: bounds.w, h: side }, p, mut v)
+                let middle = f.left + (w - f.left - f.right) / 2.0 - bounds.x
+                page.pane_controls(s.commands.keymap, ui.Size { w: bounds.w, h: side }, middle, p, mut v)
             }
         }
     }

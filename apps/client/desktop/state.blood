@@ -87,6 +87,8 @@ priv fn State.connect(mut s: State) {
     s.sizing = .Possible
     s.requests.push(.Open(s.machine.clone()))
 }
+/// What a window of its own is called.
+pub fn window_title(machine: str) -> str { "$machine – Desktop" }
 fn State.name(s: State) -> str { if s.around.machine.is_empty() { "this machine" } else { s.around.machine.clone() } }
 pub fn State.take_requests(mut s: State) -> Vec<client.desktops.Request> { std.mem.take(mut s.requests) }
 

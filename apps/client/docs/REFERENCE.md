@@ -96,6 +96,8 @@ On Windows and Linux, use the same Swift pictures to check layout, sizes and ord
 | Menu bar mode     | The switch counts at once, without a question about restarting.                                           | The app doesn’t have to start anew for it.                         |
 | Quit              | The question names websites where changes may be lost, also when it is switched off.                      | The Swift app closes such pages without a word.                    |
 | Screen sharing    | The details hang from their button. The keys of the other Mac are there.                                  | Swift's sample has no connection and hangs them from the picture.  |
+| Desktop split     | Its controls are in the pane, also while the other side has the keyboard.                                 | Swift has them in the toolbar, and only with the keyboard there.   |
+| Desktop           | It only looks until somebody presses Control, or had it there before.                                     | Swift asks for control by itself, unless it was given up there.    |
 | Full Disk Access  | The small window goes once its piece is in the list.                                                      | On a small screen it would lie over the password question.         |
 | Place of a model  | “Checking sign-in…” while the machine finds out who is signed in, then the model or the sign-in.          | The Swift app says “Select a model” with nothing to select.        |
 | Plugin page       | A page that fails says “Couldn’t load this plugin’s page” with Try Again, and has the keyboard.           | The words and the button are those of web pages.                   |

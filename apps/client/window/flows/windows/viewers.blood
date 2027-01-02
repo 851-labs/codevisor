@@ -25,7 +25,7 @@ fn State.open_viewer(
 /// What an agent does there is part of a whole desktop, which opens in a window of its own.
 pub fn State.open_machine_desktop(mut s: State, id: client.workspaces.MachineId) {
     let machine = s.known.machine(id) ?? return
-    let title = machine.name.clone()
+    let title = client.desktop.window_title(machine.name)
     let target: client.desktop.Transport = if machine.desktop is .Vnc { .Vnc } else { .Native("") }
     s.open_viewer(id, title, move target)
 }
