@@ -4,20 +4,31 @@ namespace client.updates.live
 struct Host {
     machine: client.workspaces.Machine
     look: Looking = .Rest
-    info: Option<api.UpdateInfo> = .None
-    /// Why its version couldn't be read when that was asked for last, or empty.
-    trouble: str = ""
+    version: Version = .Unasked
     server: Server = .Rest
     /// The app on this computer, which its server belongs to.
     own: Own = .Elsewhere
     harnesses: Vec<api.Harness> = []
-    run: Option<api.UpdateRunState> = .None
-    pause: Pause = .OfAll
+    run: Option<Run> = .None
     /// The harnesses that somebody began to update here, until the machine reports it.
     begun: Vec<(str, Begun)> = []
     /// Failures from before the person looked again.
     dismissed: Vec<(str, api.HarnessLifecycleState)> = []
 }
+/// What the machine says of its version and of a newer one.
+enum Version {
+    Unasked, Read(api.UpdateInfo)
+    /// It gave no answer that counts when it was asked last. Before that it may have.
+    Unread(Option<api.UpdateInfo>)
+}
+fn Version.info(v: Version) -> Option<api.UpdateInfo> {
+    match v {
+        .Read(info) | .Unread(.Some(info)) => .Some(info.clone())
+        .Unasked | .Unread(.None) => .None
+    }
+}
+/// An update of several harnesses, one after another.
+struct Run { state: api.UpdateRunState, pause: Pause }
 /// Whether somebody is asking the machine right now.
 enum Looking {
     Rest, Running
@@ -27,7 +38,7 @@ enum Looking {
 @derive(Eq) enum Server { Rest, Updating(client.updates.Work), Failed(str) }
 enum Begun { Waiting, Refused(str) }
 /// Chats that wait only for a harness can go on with the version that they have.
-enum Pause { OfAll, OfHarnesses }
+@derive(Copy) enum Pause { OfAll, OfHarnesses }
 
 fn Host.is_online(h: Host) -> bool { h.machine.reach is .Online(_) | .CatchingUp }
 priv fn Host.begun_with(h: Host, harness: str) -> Option<view Begun> {
@@ -58,19 +69,20 @@ fn Host.overview(h: Host, channel: str) -> client.updates.OnMachine {
 }
 priv fn Host.codevisor(h: Host, channel: str) -> Option<client.updates.Component> {
     let state: client.updates.State = if h.own.is_here() { h.own.state(channel) } else { h.server_state() }
-    if h.info is .None && state is .Current { return .None }
-    let installed = if h.info is .Some(info) { installed_version(info) } else { "" }
+    if h.version.info() is .None && state is .Current { return .None }
+    let installed = if h.version.info() is .Some(info) { installed_version(info) } else { "" }
     .Some(client.updates.Component { subject: .Codevisor, name: "Codevisor", installed, state })
 }
 priv fn Host.server_state(h: Host) -> client.updates.State {
     match h.server {
         .Updating(work) => .Working(work.clone())
         .Failed(reason) => .Failed { reason: reason.clone() }
-        .Rest => if !h.trouble.is_empty() { .Unchecked { reason: h.trouble.clone() } }
-            else if h.info is .Some(info) && info.update_available {
-                .Available { version: info.latest_version.clone() }
-            }
-            else { .Current }
+        .Rest => match h.version {
+            .Unread(_) => .Unchecked { reason: "Couldn’t check for updates." }
+            .Read(info) => if info.update_available { .Available { version: info.latest_version.clone() } }
+                else { .Current }
+            .Unasked => .Current
+        }
     }
 }
 /// Nothing for one that is current, as there are many.
@@ -100,10 +112,10 @@ priv fn Host.failure_of(h: Host, one: api.Harness) -> Option<str> {
 /// What the machine does with it now. An update of several goes through them one after another.
 priv fn Host.work_on(h: Host, one: api.Harness) -> Option<client.updates.Work> {
     let is_changing = one.lifecycle is .Some(l) && l.phase is .Installing | .Updating
-    if h.run is .Some(run) && run.harness_ids.any({ id => id == one.id }) {
+    if h.run is .Some(Run { state: run, pause }) && run.harness_ids.any({ id => id == one.id }) {
         match run.state {
             .Pausing => return .Some(client.updates.Work {
-                can_cancel: h.pause is .OfHarnesses, ..work(pausing_words(run.pausing))
+                can_cancel: pause is .OfHarnesses, ..work(pausing_words(run.pausing))
             })
             .Updating => if is_changing && run.current_harness_id != .Some(one.id.clone()) {
                 return .Some(work("Waiting to update…"))
@@ -121,7 +133,7 @@ priv fn pausing_words(chats: i64) -> str {
 }
 fn Host.is_running(h: Host) -> bool {
     let run = h.run ?? return false
-    match run.state {
+    match run.state.state {
         .Idle | .Holding | .Unrecognized(_) => false
         .Pausing | .Updating | .Restarting | .Continuing => true
     }

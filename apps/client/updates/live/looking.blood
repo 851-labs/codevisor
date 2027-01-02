@@ -72,19 +72,18 @@ priv fn ask_about_server(
         l.state.change(machine) { mut h =>
             if h.server is .Updating(_) { return }
             if h.own.is_here() {
-                if answer is .Ok(info) { h.info = .Some(info.clone()) }
+                if answer is .Ok(info) { h.version = .Read(info.clone()) }
                 return
             }
             match answer {
                 .Ok(info) => {
-                    h.trouble = ""
                     take_report(mut h, info)
                     under_way = active_goal(info)
-                    h.info = .Some(info.clone())
+                    h.version = .Read(info.clone())
                 }
                 // One that can't be reached keeps what it had, and its row in the sidebar says that it is away.
-                .Err(.Refused { .. } | .Unreadable { .. }) => if is_new || h.info is .None {
-                    h.trouble = "Couldn’t check for updates."
+                .Err(.Refused { .. } | .Unreadable { .. }) => if is_new || h.version.info() is .None {
+                    h.version = .Unread(h.version.info())
                 }
                 .Err(.Unreachable { .. } | .Interrupted { .. }) => {}
             }
@@ -101,7 +100,7 @@ priv fn take_report(mut h: Host, info: api.UpdateInfo) {
     let .Some(report) = info.last_apply else { return }
     if !(report.state is .Failed) { return }
     if (report.target_version ?? info.latest_version.clone()) != info.latest_version { return }
-    let is_known = h.info is .Some(old) && old.last_apply is .Some(r) && r == report
+    let is_known = h.version.info() is .Some(old) && old.last_apply is .Some(r) && r == report
     if !is_known { h.server = .Failed(reason_of(report)) }
 }
 fn update_request(is_new: bool, channel: str) -> api.Request {
@@ -125,8 +124,8 @@ priv fn ask_about_harnesses(
     worker.shared_lock(state).with { mut l =>
         l.state.change(machine) { mut h =>
             if harnesses is .Ok(all) { h.harnesses = all.clone() }
-            if run is .Ok(r) { h.run = .Some(r.clone()) }
-            h.pause = pause.clone()
+            if run is .Ok(r) { h.run = .Some(Run { state: r.clone(), pause }) }
+            else if h.run is .Some(known) { h.run = .Some(Run { pause, ..known.clone() }) }
         }
         publish(mut l)
     }

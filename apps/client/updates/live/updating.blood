@@ -19,7 +19,7 @@ fn update_server(
 ) needs { api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock } {
     let (info, channel) = worker.shared_lock(state).with { mut l =>
         let known: Option<api.UpdateInfo> = .None
-        if l.state.index(machine) is .Some(i) { known = l.state.hosts[i].info.clone() }
+        if l.state.index(machine) is .Some(i) { known = l.state.hosts[i].version.info() }
         (known, l.state.channel.clone())
     }
     let at = match move client.calls.Addresses.address(machine) {
@@ -228,7 +228,10 @@ priv fn update_harnesses(
     }
     match move begun {
         .Ok(started) => worker.shared_lock(state).with { mut l =>
-            l.state.change(machine) { mut h => h.run = .Some(started.run.clone()) }
+            l.state.change(machine) { mut h =>
+                let pause: Pause = if h.run is .Some(known) { known.pause } else { .OfAll }
+                h.run = .Some(Run { state: started.run.clone(), pause })
+            }
             publish(mut l)
         }
         .Err(.Refused { status: 404, .. }) => {
