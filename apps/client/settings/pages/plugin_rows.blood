@@ -152,6 +152,8 @@ fn server_page(
 
     let local = k.machines[0].id
     let access = computer_access(k.device)
+    // One that isn't built in says it at Connection.
+    if s.enabled && !(s.kind is .Managed) && blocker(s) is .Some(reason) { enabled.detail = move reason }
     if m.id == local && s.kind is .ComputerUse { gate(access, mut enabled) }
     if s.kind is .Codevisor { enabled = client.settings.rows.Row.value("enabled", m.name, "Always on") }
     let available = section("Machines", [enabled])

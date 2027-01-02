@@ -113,3 +113,15 @@ test "a refresh after removal cannot swallow the first click on another plugin" 
     p.on(.Home)
     assert p.task is .Queued(.Enable(_, false))
 }
+
+test "a built-in tool says what it lacks, and an error of another server isn't repeated" {
+    let s = custom_server()
+    assert blocker(s) is .None
+    s.connection_state = .Unavailable
+    s.detail = .Some("Install python3-gi.")
+    assert blocker(s) == .Some("Unavailable")
+    s.kind = .ComputerUse
+    assert blocker(s) == .Some("Install python3-gi.")
+    s.detail = .None
+    assert blocker(s) == .Some("Unavailable")
+}
