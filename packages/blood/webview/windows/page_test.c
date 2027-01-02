@@ -16,7 +16,7 @@ extern uint64_t web_pixels(uint32_t slot, uint8_t *out, size_t capacity, uint32_
 extern int32_t web_attach(uint64_t host, uint32_t slot, uint64_t view);
 extern void web_stop(void);
 
-#include "protocol.h"
+#include "../protocol.h"
 
 enum { PATIENCE_MS = 20000, WIDTH = 640, HEIGHT = 480 };
 static HWND client;
@@ -88,7 +88,7 @@ static void end_browser(void) {
     PROCESSENTRY32W entry = {.dwSize = sizeof entry};
     const HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     for (BOOL more = Process32FirstW(all, &entry); more; more = Process32NextW(all, &entry)) {
-        if (entry.th32ParentProcessID != GetCurrentProcessId() || _wcsicmp(entry.szExeFile, BROWSER_PROGRAM)) continue;
+        if (entry.th32ParentProcessID != GetCurrentProcessId() || _wcsicmp(entry.szExeFile, L"" BROWSER_PROGRAM ".exe")) continue;
         const HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, entry.th32ProcessID);
         assert(process && TerminateProcess(process, 1));
         CloseHandle(process);

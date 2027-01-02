@@ -436,13 +436,13 @@ static void test_surfaces(void) {
     const HWND window = ui_win_hwnd_for_host(host);
     const HWND page = CreateWindowExW(0, L"Static", L"", WS_CHILD | WS_VISIBLE, 0, 0, 5, 5, window, NULL, NULL, NULL);
     const float scale = GetDpiForWindow(window) / 96.f;
-    float place[13] = {10, 20, 200, 100, 10, 20, 200, 60, 0, 0, 0, 0, 1};
+    float place[37] = {10, 20, 200, 100, 10, 20, 200, 60, 0, 0, 0, 0, 1};
     const uint32_t slot = 7;
     assert(window && page && !blood_win_surface_view(host, 0, (uintptr_t)page));
     ShowWindow(window, SW_SHOWNA);
     assert(blood_win_surface_view(host, slot, (uintptr_t)page) && !IsWindowVisible(page));
-    assert(!blood_ui_place_surfaces(host, &slot, 1, place, 12));
-    assert(blood_ui_place_surfaces(host, &slot, 1, place, 13) && IsWindowVisible(page));
+    assert(!blood_ui_place_surfaces(host, &slot, 1, place, 36));
+    assert(blood_ui_place_surfaces(host, &slot, 1, place, 37) && IsWindowVisible(page));
     RECT r, box;
     GetClientRect(page, &r);
     GetWindowRect(GetParent(page), &box);
@@ -451,14 +451,14 @@ static void test_surfaces(void) {
     assert(box.left == lroundf(10 * scale) && box.top == lroundf(20 * scale) && box.bottom == lroundf(80 * scale));
     // Something of the app is over it, or its surface isn't in the frame any more.
     place[12] = 0;
-    assert(blood_ui_place_surfaces(host, &slot, 1, place, 13) && !IsWindowVisible(page));
+    assert(blood_ui_place_surfaces(host, &slot, 1, place, 37) && !IsWindowVisible(page));
     place[12] = 1;
-    assert(blood_ui_place_surfaces(host, &slot, 1, place, 13) && IsWindowVisible(page));
+    assert(blood_ui_place_surfaces(host, &slot, 1, place, 37) && IsWindowVisible(page));
     assert(blood_ui_place_surfaces(host, NULL, 0, NULL, 0) && !IsWindowVisible(page));
     // Whoever gave it still needs it afterwards.
     assert(blood_win_surface_view(host, slot, 0) && IsWindow(page));
     // A page that comes from another window after the frame that has its surface.
-    assert(blood_ui_place_surfaces(host, &slot, 1, place, 13) && blood_win_surface_view(host, slot, (uintptr_t)page) && IsWindowVisible(page));
+    assert(blood_ui_place_surfaces(host, &slot, 1, place, 37) && blood_win_surface_view(host, slot, (uintptr_t)page) && IsWindowVisible(page));
     // A key of its page comes with the modifiers that it had, also when nobody holds them down any more.
     HostEvent events[32];
     (void)blood_ui_drain(host, events, ARRAYSIZE(events));

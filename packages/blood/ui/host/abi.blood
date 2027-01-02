@@ -640,7 +640,8 @@ pub extern service WindowHost {
     // --- Native views in the places of surfaces (macOS; returns 0 when unsupported) ---
     /// Puts the views of `MacViewHost` where the frame about to be presented has their surfaces, in its transaction.
     /// `geometry` has `SURFACE_GEOMETRY_LEN` numbers for each of `slots`: the whole rect, the part on screen, the
-    /// radii of the corners and 1 if it shows, in points. A slot left out hides its view.
+    /// radii of the corners, 1 if nothing lies over it, and the parts in which the pointer is the app's, in points. A slot
+    /// left out hides its view.
     fn place_surfaces(host: u64, slots: [u32], geometry: [f32]) -> u64 = "blood_ui_place_surfaces"
 }
 

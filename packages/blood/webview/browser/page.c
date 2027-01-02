@@ -1,16 +1,14 @@
-#include "page.h"
+#include "system.h"
 
 #include <math.h>
-#include <shellapi.h>
-#include <shlobj.h>
-#include <shlwapi.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <wchar.h>
 
-enum { MOST_NEWS = 16384, MOST_FETCHED = 4096, ICON_SIDE = 32, PATH_ROOM = 2048 };
+#include "include/capi/cef_trace_capi.h"
+
+enum { MOST_NEWS = 16384, MOST_FETCHED = 4096, ICON_SIDE = 32, SETTLED_MS = 90, REFRESH_MS = 250 };
 
 Page *pages;
 static int last_number;
@@ -27,11 +25,10 @@ Page *page_of(cef_browser_t *browser) {
     while (p && p->id != id) p = p->next;
     return p;
 }
-Page *add_page(uint32_t slot, HWND parent, int width, int height) {
+Page *add_page(uint32_t slot, const Place *place) {
     Page *p = calloc(1, sizeof *p);
     if (!p) return NULL;
-    *p = (Page){.next = pages, .slot = slot, .parent = parent, .width = width, .height = height,
-                .news = {.matches = -1, .match_index = -1, .zoom = -1}};
+    *p = (Page){.next = pages, .slot = slot, .place = *place, .news = {.matches = -1, .match_index = -1, .zoom = -1}};
     return pages = p;
 }
 
@@ -45,8 +42,8 @@ static void drop_rows(Row **rows) {
     }
 }
 static void clear_news(News *n, bool also_rows) {
-    char *const texts[] = {n->title, n->address, n->icon, n->dialog, n->activity, n->resize, n->response};
-    for (size_t i = 0; i < ARRAYSIZE(texts); i++) free(texts[i]);
+    char *const texts[] = {n->title, n->address, n->icon, n->dialog, n->activity, n->resize, n->response, n->menu, n->files};
+    for (size_t i = 0; i < COUNT_OF(texts); i++) free(texts[i]);
     if (also_rows) {
         drop_rows(&n->links);
         drop_rows(&n->downloads);
@@ -151,6 +148,8 @@ static Text written(const News *n) {
     put_json(&t, "activity", n->activity);
     put_json(&t, "resize", n->resize);
     put_json(&t, "response", n->response);
+    put_json(&t, "menu", n->menu);
+    put_json(&t, "files", n->files);
     put_rows(&t, "links", n->links);
     put_rows(&t, "downloads", n->downloads);
     if (t.size) put(&t, "}");
@@ -197,45 +196,24 @@ void drop_page(Page *page) {
     free(t.text);
     say(page->slot, SAY_GONE, NULL, 0, NULL, 0);
     clear_dialog(page);
-    for (Transfer *one; (one = page->transfers);) {
-        page->transfers = one->next;
-        if (one->callback) RELEASE(one->callback);
-        free(one->path);
-        free(one);
-    }
+    drop_transfers(page);
     if (page->observer) RELEASE(page->observer);
     if (page->browser) RELEASE(page->browser);
-    if (page->is_parked && page->parent) DestroyWindow(page->parent);
+    forget_place(page);
     clear_news(&page->news, true);
     drop_session(page->session);
+    drop_orders(page->kept);
     free(page->link);
     free(page);
 }
-HWND window_of(Page *page) {
-    if (!page->browser) return NULL;
-    cef_browser_host_t *host = page->browser->get_host(page->browser);
-    const HWND window = host->get_window_handle(host);
-    RELEASE(host);
-    return window;
-}
-static double scale_of(Page *page) { return GetDpiForWindow(page->parent) / 96.0; }
-
-// How much smaller a made-up device is drawn, so that all of it is in the pane.
-static double device_scale(Page *page) {
+Fit fit_of(const Page *page) {
+    const Fit whole = {page->place.width, page->place.height, 1};
     const double scale = scale_of(page);
-    const double wide = page->width / scale / page->device.width, high = page->height / scale / page->device.height;
-    return fmin(1, fmin(wide, high));
-}
-void place_page(Page *page) {
-    const HWND window = window_of(page);
-    if (!window) return;
-    int width = page->width, height = page->height;
-    if (page->has_device) {
-        const double scale = device_scale(page) * scale_of(page);
-        width = (int)lround(page->device.width * scale);
-        height = (int)lround(page->device.height * scale);
-    }
-    SetWindowPos(window, NULL, (page->width - width) / 2, (page->height - height) / 2, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (!page->has_device) return whole;
+    // All of it is in the pane, and never larger than in real life.
+    const double wide = whole.width / scale / page->device.width, high = whole.height / scale / page->device.height;
+    const double device = fmin(1, fmin(wide, high));
+    return (Fit){(int)lround(page->device.width * device * scale), (int)lround(page->device.height * device * scale), device};
 }
 void close_page(Page *page, bool at_once) {
     if (at_once) page->stage = page->browser ? CLOSING : CLOSED;
@@ -260,49 +238,6 @@ bool send_method(cef_browser_host_t *host, int number, const char *method, const
     free(t.text);
     return is_sent;
 }
-void take_picture(Page *page) {
-    cef_browser_host_t *host = page->browser->get_host(page->browser);
-    page->picture = next_number();
-    if (!page->observer || !send_method(host, page->picture, "Page.captureScreenshot", "{\"format\":\"png\",\"optimizeForSpeed\":true}")) {
-        page->picture = 0;
-        news_of(page)->picture = PICTURE_FAILED;
-    }
-    RELEASE(host);
-}
-
-typedef struct { uint32_t slot; int number; void *png; size_t size; uint8_t *pixels; Picture about; } Developing;
-static void picture_ready(void *context) {
-    Developing *d = context;
-    Page *page = page_in(d->slot);
-    if (page && page->picture == d->number) {
-        page->picture = 0;
-        if (d->pixels) say(d->slot, SAY_PICTURE, &d->about, sizeof d->about, d->pixels, (size_t)d->about.width * d->about.height * 4);
-        news_of(page)->picture = d->pixels ? PICTURE_TAKEN : PICTURE_FAILED;
-    }
-    free(d->pixels);
-    free(d->png);
-    free(d);
-}
-static DWORD WINAPI develop(void *context) {
-    Developing *d = context;
-    if (d->png) d->pixels = read_png(d->png, d->size, &d->about.width, &d->about.height);
-    later(picture_ready, d);
-    return 0;
-}
-static void picture_came(Page *page, const char *json, size_t size) {
-    static const char name[] = "\"data\":\"";
-    Developing *d = calloc(1, sizeof *d);
-    if (!d) return;
-    *d = (Developing){.slot = page->slot, .number = page->picture};
-    for (size_t i = 0; json && i + sizeof name <= size; i++) {
-        if (memcmp(json + i, name, sizeof name - 1)) continue;
-        const char *data = json + i + sizeof name - 1, *end = memchr(data, '"', size - (size_t)(data - json));
-        if (end) d->png = bytes_of(data, (size_t)(end - data), &d->size);
-        break;
-    }
-    if (!QueueUserWorkItem(develop, d, WT_EXECUTELONGFUNCTION)) picture_ready(d);
-}
-
 static void device_set(Page *page, bool is_done) {
     Text t = {0};
     put(&t, "{\"id\":");
@@ -317,7 +252,7 @@ static bool send_device(Page *page, int first, int last) {
     const Device *d = &page->device;
     cef_browser_host_t *host = page->browser->get_host(page->browser);
     snprintf(size, sizeof size, "{\"width\":%u,\"height\":%u,\"scale\":%f,\"dontSetVisibleSize\":true,\"deviceScaleFactor\":%f,\"mobile\":%s}", d->width,
-             d->height, page->has_device ? device_scale(page) : 1, d->ratio, d->is_mobile ? "true" : "false");
+             d->height, fit_of(page).device_scale, d->ratio, d->is_mobile ? "true" : "false");
     const bool is_sent = page->observer &&
         (page->has_device ? send_method(host, first, "Emulation.setDeviceMetricsOverride", size) : send_method(host, first, "Emulation.clearDeviceMetricsOverride", "{}")) &&
         send_method(host, last, "Emulation.setTouchEmulationEnabled", d->has_touch ? "{\"enabled\":true}" : "{\"enabled\":false}");
@@ -336,9 +271,28 @@ void set_device(Page *page, const void *bytes, size_t size) {
     else device_set(page, false);
 }
 
-void refresh_device(Page *page) {
-    send_device(page, next_number(), next_number());
-    place_page(page);
+
+// ---- After somebody did something
+
+static void settled(void *context) {
+    const uint64_t which = (uintptr_t)context;
+    Page *page = page_in((uint32_t)which);
+    if (!page || !page->browser || (page->touches & 0xFFFFu) != which >> 32) return;
+    if (page->has_device) {
+        // The pane may have another size now.
+        send_device(page, next_number(), next_number());
+        place_page(page);
+    }
+    news_of(page)->changed = true;
+}
+void touch_page(Page *page) {
+    const uint64_t now = (uint64_t)cef_now_from_system_trace_time() / 1000;
+    if (now >= page->next_refresh && !page->picture) {
+        page->next_refresh = now + REFRESH_MS;
+        news_of(page)->changed = true;
+    }
+    page->touches++;
+    later_by(SETTLED_MS, settled, (void *)(uintptr_t)((uint64_t)(page->touches & 0xFFFFu) << 32 | page->slot));
 }
 
 // Without a value the page could not be asked.
@@ -384,7 +338,7 @@ static void CEF_CALLBACK answered(cef_dev_tools_message_observer_t *self, cef_br
     Page *page = page_of(browser);
     RELEASE(browser);
     if (!page || !number) return;
-    if (number == page->picture) picture_came(page, is_good ? bytes : NULL, size);
+    hear_here(page, number, is_good ? bytes : NULL, size);
     if (number == page->check.first) check_answered(page, is_good ? bytes : NULL, size);
     if (number == page->resize.first && !is_good) device_set(page, false);
     if (number == page->resize.last) device_set(page, is_good);
@@ -544,133 +498,4 @@ void fetch_icon(Page *page, cef_string_list_t urls) {
         RELEASE(host);
     }
     cef_string_clear(&url);
-}
-
-// ---- Downloads
-
-static bool is_promised(const WCHAR *path) {
-    for (const Page *p = pages; p; p = p->next)
-        for (const Transfer *one = p->transfers; one; one = one->next)
-            if (one->callback && !_wcsicmp(one->path, path)) return true;
-    return false;
-}
-// Chromium suggests a name without a folder. Two downloads at once must not get the same one.
-static WCHAR *destination(const cef_string_t *suggestion) {
-    WCHAR name[MAX_PATH / 2] = L"", folder[PATH_ROOM], *known = NULL;
-    if (suggestion && suggestion->length) wcsncpy_s(name, ARRAYSIZE(name), (const WCHAR *)suggestion->str, _TRUNCATE);
-    PathCleanupSpec(NULL, name);
-    if (!*name || *name == L'.') {
-        WCHAR rest[ARRAYSIZE(name)];
-        wcscpy_s(rest, ARRAYSIZE(rest), name);
-        swprintf_s(name, ARRAYSIZE(name), L"download%.*ls", (int)ARRAYSIZE(name) - 10, rest);
-    }
-    if (is_trial) wcscpy_s(folder, PATH_ROOM, profile);
-    else if (SUCCEEDED(SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_CREATE, NULL, &known))) wcscpy_s(folder, PATH_ROOM, known);
-    else return NULL;
-    CoTaskMemFree(known);
-    const WCHAR *ending = PathFindExtensionW(name);
-    WCHAR *path = calloc(PATH_ROOM, sizeof *path);
-    for (int n = 0; path && n < 10000; n++) {
-        if (n) swprintf_s(path, PATH_ROOM, L"%ls\\%.*ls (%d)%ls", folder, (int)(ending - name), name, n, ending);
-        else swprintf_s(path, PATH_ROOM, L"%ls\\%ls", folder, name);
-        if (!is_promised(path) && GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return path;
-    }
-    free(path);
-    return NULL;
-}
-static Transfer *transfer_in(Page *page, uint32_t id) {
-    Transfer *one = page ? page->transfers : NULL;
-    while (one && one->id != id) one = one->next;
-    return one;
-}
-static int CEF_CALLBACK may_download(cef_download_handler_t *self, cef_browser_t *browser, const cef_string_t *url, const cef_string_t *method) {
-    (void)self;
-    (void)url;
-    (void)method;
-    const bool is_ours = page_of(browser) != NULL;
-    RELEASE(browser);
-    return is_ours;
-}
-static int CEF_CALLBACK begin_download(cef_download_handler_t *self, cef_browser_t *browser, cef_download_item_t *item, const cef_string_t *name,
-                                       cef_before_download_callback_t *callback) {
-    (void)self;
-    Page *page = page_of(browser);
-    Transfer *one = page ? calloc(1, sizeof *one) : NULL;
-    if (one && (one->path = destination(name))) {
-        one->id = item->get_id(item);
-        one->next = page->transfers;
-        page->transfers = one;
-        cef_string_t path = {0};
-        cef_string_from_wide(one->path, wcslen(one->path), &path);
-        callback->cont(callback, &path, 0);
-        cef_string_clear(&path);
-    } else free(one);
-    RELEASE(callback);
-    RELEASE(item);
-    RELEASE(browser);
-    return 1;
-}
-static void CEF_CALLBACK download_moved(cef_download_handler_t *self, cef_browser_t *browser, cef_download_item_t *item, cef_download_item_callback_t *callback) {
-    (void)self;
-    enum { RUNS, COMPLETE, CANCELED, INTERRUPTED };
-    Page *page = page_of(browser);
-    Transfer *one = transfer_in(page, item->get_id(item));
-    if (one) {
-        const int state = item->is_complete(item) ? COMPLETE : item->is_canceled(item) ? CANCELED : item->is_interrupted(item) ? INTERRUPTED : RUNS;
-        cef_download_item_callback_t *before = one->callback;
-        one->callback = state == RUNS ? callback : NULL;
-        if (state == RUNS) callback = NULL;
-        if (before) RELEASE(before);
-        cef_string_t leaf = {0};
-        const WCHAR *name = PathFindFileNameW(one->path);
-        cef_string_from_wide(name, wcslen(name), &leaf);
-        char *utf8 = utf8_of(&leaf);
-        Text t = {0};
-        put(&t, "{\"id\":");
-        put_number(&t, one->id);
-        put(&t, ",\"name\":");
-        put_quoted(&t, utf8);
-        put(&t, ",\"state\":");
-        put_number(&t, state);
-        put(&t, ",\"received\":");
-        put_number(&t, max(0, item->get_received_bytes(item)));
-        put(&t, ",\"total\":");
-        put_number(&t, max(0, item->get_total_bytes(item)));
-        put(&t, "}");
-        add_row(&news_of(page)->downloads, one->id, t.text);
-        free(utf8);
-        cef_string_clear(&leaf);
-    }
-    if (callback) RELEASE(callback);
-    RELEASE(item);
-    RELEASE(browser);
-}
-cef_download_handler_t downloads = {.base = BASE(cef_download_handler_t), .can_download = may_download, .on_before_download = begin_download,
-                                    .on_download_updated = download_moved};
-
-static void reveal(const WCHAR *path) {
-    PIDLIST_ABSOLUTE item = NULL;
-    if (FAILED(SHParseDisplayName(path, NULL, &item, 0, NULL))) return;
-    SHOpenFolderAndSelectItems(item, 0, NULL, 0);
-    CoTaskMemFree((void *)item);
-}
-void act_on_file(Page *page, int action, const void *text, size_t size) {
-    char number[24] = "";
-    memcpy(number, text, min(size, sizeof number - 1));
-    Transfer *one = transfer_in(page, (uint32_t)strtoul(number, NULL, 10));
-    if (!one) return;
-    if (one->callback) {
-        if (action == ACTION_CANCEL_FILE) one->callback->cancel(one->callback);
-        return;
-    }
-    if (action == ACTION_OPEN_FILE) ShellExecuteW(NULL, NULL, one->path, NULL, NULL, SW_SHOWNORMAL);
-    if (action == ACTION_REVEAL_FILE) reveal(one->path);
-    if (action != ACTION_CLEAR_FILE) return;
-    for (Transfer **at = &page->transfers; *at; at = &(*at)->next) {
-        if (*at != one) continue;
-        *at = one->next;
-        free(one->path);
-        free(one);
-        return;
-    }
 }

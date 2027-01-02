@@ -1,7 +1,58 @@
 /// Whether something that the window draws lies over a native surface (`View.surface`). A native view lies over the
 /// Metal layer, so it would hide that: the shell hides it instead while it is covered, and what the app drew in its
-/// place under it shows, such as a picture of it.
+/// place under it shows, such as a picture of it. A window that draws the pixels of the surface itself, as on Linux,
+/// has no need to hide it, and asks for the parts of it in which the app has the pointer.
 namespace ui.engine
+
+/// How many parts of a surface the app can have to itself. More of them share the last.
+pub const SURFACE_PARTS: u64 = 6
+
+/// The parts of a surface in which the pointer is the app's, as something of it lies there. The rest are empty.
+@derive(Eq, Copy) pub struct SurfaceParts { rects: [ui.Rect; 6] = [ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }; 6] }
+
+/// Where the app has the pointer over the surface of node `i`, whose part on screen is `area`: wherever something
+/// shows or waits for a press that comes after it or is in the overlay layer. What fades out has gone already.
+@budget(max_heap_allocs: 0)
+fn surface_parts(decl: ui.engine.Decl, shown: ui.engine.Shown, i: u64, area: ui.Rect) -> ui.engine.SurfaceParts {
+    let parts = SurfaceParts {}
+    if !(area.w > 0.0 && area.h > 0.0) { return parts }
+    let live = std.num.min(shown.live_row_len(), std.num.min(decl.len(), shown.presented.len()))
+    let own_end = end_of(decl, i)
+    let in_overlay = is_in_overlay(decl, shown, i)
+    let count: u64 = 0
+    let overlay_end: u64 = 0
+    for j in 0..live {
+        if j >= i && j < own_end { continue }
+        if shown.style[j].overlay { overlay_end = std.num.max(overlay_end, end_of(decl, j)) }
+        if j < i && (end_of(decl, j) > i || in_overlay || j >= overlay_end) { continue }
+        if !(takes_pointer(decl, j) || row_paints(decl, shown, j, live)) || !reaches(shown, j, area) { continue }
+        let part = ui.engine.clip_to(area, ui.engine.clip_to(shown.clip[j], shown.presented[j]))
+        let is_known = for k in 0..count { if holds(parts.rects[k], part) { break true } } else { false }
+        if is_known { continue }
+        if count < SURFACE_PARTS {
+            parts.rects[count] = part
+            count += 1
+        } else {
+            parts.rects[count - 1] = around(parts.rects[count - 1], part)
+        }
+    }
+    parts
+}
+@budget(max_heap_allocs: 0)
+priv fn takes_pointer(decl: ui.engine.Decl, j: u64) -> bool {
+    let kind = decl.kind[j]
+    kind is .Scroll || is_clickable(decl, j, kind) || is_modal_backdrop(decl, j)
+}
+priv fn holds(a: ui.Rect, b: ui.Rect) -> bool {
+    a.x <= b.x && a.y <= b.y && a.x + a.w >= b.x + b.w && a.y + a.h >= b.y + b.h
+}
+priv fn around(a: ui.Rect, b: ui.Rect) -> ui.Rect {
+    let x = std.num.min(a.x, b.x)
+    let y = std.num.min(a.y, b.y)
+    let right = std.num.max(a.x + a.w, b.x + b.w)
+    let bottom = std.num.max(a.y + a.h, b.y + b.h)
+    ui.Rect { x, y, w: right - x, h: bottom - y }
+}
 
 /// Whether a row that paints after the surface of node `i`, or one of the overlay layer outside it, reaches into
 /// `area`, the part of the surface on screen. Rows that only lay out others paint nothing and don't count.

@@ -413,10 +413,11 @@ static bool x11_display(Window *w, bool at_pointer, DisplayMetrics *out) {
 static void x11_caret(Window *w, CaretNews news) {
     if (x11.keyed != w) return;
     const Native *n = native_of(w);
+    const UiImeCursor at = window_caret(w);
     const float px = window_zoom(w) * w->scale, margin = frame_margin(w) * w->scale;
     ibus_follows(w, news, (const int32_t[]){
-        n->x + (int32_t)lroundf(w->caret.x * px + margin), n->y + (int32_t)lroundf(w->caret.y * px + margin),
-        (int32_t)fmaxf(1.0f, w->caret.w * px), (int32_t)fmaxf(1.0f, w->caret.h * px),
+        n->x + (int32_t)lroundf(at.x * px + margin), n->y + (int32_t)lroundf(at.y * px + margin),
+        (int32_t)fmaxf(1.0f, at.w * px), (int32_t)fmaxf(1.0f, at.h * px),
     });
 }
 
@@ -534,6 +535,7 @@ static void pressed(Window *w, const xcb_input_button_press_event_t *e, bool dow
         x11.root_y = (int16_t)(e->root_y >> 16);
     }
     if (e->detail >= 1u && e->detail <= 3u) { input_button(w, buttons[e->detail], down); return; }
+    if (down && (e->detail == 8u || e->detail == 9u)) guests_turn(w, e->detail == 9u);
     // A wheel without an axis, as in a virtual machine or over the network, is a button. One with an axis says both.
     if (!down || e->flags & XCB_INPUT_POINTER_EVENT_FLAGS_POINTER_EMULATED || e->detail < 4u || e->detail > 7u) return;
     const float by = (e->detail % 2u ? -NOTCH : NOTCH) / window_zoom(w);

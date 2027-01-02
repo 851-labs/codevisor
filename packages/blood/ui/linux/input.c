@@ -18,6 +18,8 @@ static void show_cursor(Window *w, uint32_t cursor) {
 }
 void input_cursor(Window *w) {
     if (w->at_x < 0.0f || w->at_y < 0.0f) return;
+    const uint32_t of_guest = guests_cursor(w);
+    if (of_guest != GUESTS_HAVE_NO_CURSOR) { show_cursor(w, of_guest); return; }
     const FrameSpot spot = frame_at(w, w->at_x, w->at_y);
     if (w->held || spot.part == PART_APP) show_cursor(w, w->cursor);
 }
@@ -48,6 +50,11 @@ void input_move(Window *w, float x, float y) {
     }
     // What the app holds stays with it, wherever the pointer goes.
     if (w->held) { tell(w, UI_INBOX_EV_MOVE, keys_mods(), x, y); return; }
+    if (guests_move(w, spot.part == PART_APP)) {
+        hover(w, PART_APP);
+        input_cursor(w);
+        return;
+    }
     hover(w, spot.part == PART_EDGE ? PART_APP : spot.part);
     show_cursor(w, spot.part == PART_EDGE ? frame_cursor(spot.edge) : spot.part == PART_APP ? w->cursor : UI_CURSOR_DEFAULT);
     const bool app = spot.part == PART_APP;
@@ -56,6 +63,7 @@ void input_move(Window *w, float x, float y) {
 void input_leave(Window *w) {
     w->shape = UINT32_MAX;
     hover(w, PART_APP);
+    guests_leave(w);
     if (w->held) return;
     w->press.state = PRESS_NONE;
     w->at_x = w->at_y = -1.0f;
@@ -65,6 +73,7 @@ void input_leave(Window *w) {
 void input_button(Window *w, uint32_t button, bool down) {
     const uint32_t bit = 1u << button, mods = keys_mods() | button << UI_BUTTON_SHIFT;
     w->glide.state = GLIDE_NONE;
+    if (guests_hold(w) && guests_button(w, button, down)) return;
     if (!down) {
         const WindowPress press = w->press;
         w->held &= ~bit;
@@ -90,6 +99,7 @@ void input_button(Window *w, uint32_t button, bool down) {
         window_repaint(w);
         return;
     }
+    if (!w->held && guests_button(w, button, true)) return;
     w->held |= bit;
     if (button == UI_BUTTON_LEFT) {
         // A second press on the toolbar, soon and close to the first, fills the screen with the window.
@@ -137,6 +147,7 @@ uint64_t blood_ui_move_window(uint64_t host) {
 // ---- Scrolling
 
 static void scroll(Window *w, uint32_t flags, float dx, float dy) {
+    if (guests_scroll(w, flags & UI_WHEEL_PRECISE, dx, dy)) return;
     WindowGlide *g = &w->glide;
     const float x = dx * 16.0f + g->rest_x, y = dy * 16.0f + g->rest_y;
     g->rest_x = x - roundf(x);
@@ -200,12 +211,14 @@ static bool glide_runs(void *window, void *now) {
 }
 uint64_t input_due(void) {
     uint64_t due = keys_due() < ibus_due() ? keys_due() : ibus_due();
+    if (behind_due() < due) due = behind_due();
     (void)ui_host_table_for_each(&g_windows, glide_due, &due);
     return due;
 }
 void input_run(uint64_t now) {
     keys_run(now);
     ibus_run(now);
+    behind_run(now);
     (void)ui_host_table_for_each(&g_windows, glide_runs, &now);
 }
 void input_forget(Window *w) {

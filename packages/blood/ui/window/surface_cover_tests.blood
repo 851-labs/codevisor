@@ -11,6 +11,8 @@ namespace ui.surface_cover_tests
     panel_first: bool = false
     /// It has a fill. Without one it only lays out what it holds.
     panel_fill: bool = true
+    /// Waits for a press anywhere, as what lies under an open menu.
+    waits: bool = false
     /// A row of words under the page, declared after it.
     words_below: bool = false
 }
@@ -25,21 +27,28 @@ priv fn draw(s: Page, mut v: ui.View<Msg>) {
             }
         }
         if !s.panel_first && s.panel_bottom > 0.0 { draw_panel(s, false, mut v) }
+        if s.waits {
+            v.stack("waits", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
+                let _ = v
+            }
+        }
     }
 }
 priv fn draw_panel(s: Page, overlay: bool, mut v: ui.View<Msg>) {
     let bg: Option<ui.Color> = if s.panel_fill { .Some(ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }) } else { .None }
-    let style = v.style(ui.Style { bg, overlay })
+    let style = v.style(ui.Style { bg, overlay, fade_exit: true })
     v.rect("panel", ui.Box { w: .Fixed(300.0), h: .Fixed(s.panel_bottom), style })
 }
-priv fn covered(s: Page) -> bool {
+priv fn placed(s: Page) -> Option<ui.engine.SurfacePlacement> {
     let w = ui.Scene.open<Msg>(64, 300.0, 300.0)
     w.prefer(.Instant)
     let sh = ui.Window.headless(.Dark)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-    let .Some(p) = w.surface(3) else { return false }
-    p.covered
+    w.surface(3)
 }
+priv fn covered(s: Page) -> bool { placed(s) is .Some(p) && p.covered }
+priv fn parts(s: Page) -> Vec<ui.Rect> { if placed(s) is .Some(p) { parts_of(p) } else { [] } }
+priv fn parts_of(p: ui.engine.SurfacePlacement) -> Vec<ui.Rect> { [r for r in p.parts.rects if r.w > 0.0] }
 
 test "a panel over a page covers it, and one that ends above it or paints nothing doesn't" {
     assert !covered(Page {})
@@ -50,4 +59,19 @@ test "a panel over a page covers it, and one that ends above it or paints nothin
 test "what comes before a page lies under it, unless it is in the overlay layer" {
     assert covered(Page { panel_bottom: 60.0, panel_first: true })
     assert !covered(Page { words_below: true })
+}
+test "the pointer is the app's only where something of it lies over the page or waits for a press" {
+    assert parts(Page {}).is_empty() && parts(Page { words_below: true }).is_empty()
+    assert parts(Page { panel_bottom: 60.0 }) == [ui.Rect { x: 10.0, y: 50.0, w: 200.0, h: 10.0 }]
+    assert parts(Page { panel_bottom: 60.0, panel_fill: false }).is_empty()
+    let open = Page { waits: true }
+    assert !covered(open) && parts(open) == [ui.Rect { x: 10.0, y: 50.0, w: 200.0, h: 100.0 }]
+}
+test "a panel that fades out covers the page until it is gone, and gives the pointer back at once" {
+    let w = ui.Scene.open<Msg>(64, 300.0, 300.0)
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(Page { panel_bottom: 60.0 }, mut sh, ui.OutlineText {}, draw)
+    w.invalidate()
+    let _ = w.step_with(Page {}, mut sh, ui.OutlineText {}, draw)
+    assert w.surface(3) is .Some(p) && p.covered && parts_of(p).is_empty()
 }

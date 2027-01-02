@@ -1,5 +1,6 @@
 // Drags on X11 from an app that has a file which is nowhere yet: this program is that app too, on a thread and a connection
-// of its own. Run it with test.sh, which starts a screen without a monitor for it.
+// of its own. And who gets what somebody types behind a shortcut while a guest has the keyboard. Run it with test.sh, which
+// starts a screen without a monitor for it.
 #define _GNU_SOURCE
 #include "x11.h"
 #include "parcels.h"
@@ -125,11 +126,87 @@ static void test_file_from(Habit habit, uint64_t host) {
     assert(atomic_load(&app.finished) && pthread_join(thread, NULL) == 0 && landed == 1u);
 }
 
+// A guest that writes down what it gets, with ^ before a letter that Ctrl was held for.
+typedef struct { char typed[32]; GuestKey last; } Page;
+static void page_hears(void *self, const GuestKey *key) {
+    Page *const page = self;
+    if (!key->down) return;
+    if (key->held & HELD_CONTROL) strcat(page->typed, "^");
+    strncat(page->typed, &(char){ (char)key->plain }, 1u);
+    page->last = *key;
+}
+static void page_lies(void *self, uint32_t width, uint32_t height, float scale, float each_second) { (void)self; (void)width; (void)height; (void)scale; (void)each_second; }
+static void page_shows(void *self, bool shows) { (void)self; (void)shows; }
+static void page_has_keyboard(void *self, bool has) { (void)self; (void)has; }
+
+enum { PAGE = 7, CODE_A = 38, CODE_B = 56, CODE_L = 46 };
+static void press(uint64_t host, uint32_t code, uint32_t mods) {
+    BORROW(w, host);
+    keys_set_mods(w, mods, 0u, 0u, 0u);
+    keys_press(w, code, false);
+    keys_release(w, code);
+    keys_set_mods(w, 0u, 0u, 0u, 0u);
+}
+// What the app hears within a moment, written down in the same way.
+static void app_hears(uint64_t host, char *typed) {
+    for (const uint64_t until = blood_ui_probe_clock() + 60000000uLL; blood_ui_probe_clock() < until;) {
+        HostEvent all[64];
+        const uint64_t n = blood_ui_poll(host, 5u, all, 64u);
+        for (uint64_t i = 0; i < n; i++) {
+            if (all[i].kind == UI_INBOX_EV_KEY && all[i].mods & UI_MOD_CMD) strcat(typed, "^");
+            if (all[i].kind == UI_INBOX_EV_KEY) strncat(typed, &(char){ (char)all[i].a }, 1u);
+            if (all[i].kind == UI_INBOX_EV_TEXT) strncat(typed, &(char){ (char)all[i].b }, 1u);
+        }
+    }
+}
+static void type_address(uint64_t host) {
+    press(host, CODE_L, 4u);
+    press(host, CODE_A, 0u);
+    press(host, CODE_B, 0u);
+}
+static void test_keys_behind_a_shortcut(uint64_t host) {
+    static const GuestCalls calls = { .lies = page_lies, .shows = page_shows, .presses = page_hears, .has_keyboard = page_has_keyboard };
+    Page page = { 0 };
+    char app[32] = "";
+    assert(guest_arrives(host, PAGE, &calls, &page));
+    guest_has_keyboard(PAGE, true);
+    // There is nothing of the page yet.
+    type_address(host);
+    app_hears(host, app);
+    assert(!strcmp(app, "^lab") && !*page.typed);
+    // The app gives the keyboard to something else for the shortcut.
+    guest_appears(PAGE);
+    *app = 0;
+    type_address(host);
+    assert(!strcmp(page.typed, "^l"));
+    guest_returns_key(PAGE, &page.last);
+    guest_has_keyboard(PAGE, false);
+    app_hears(host, app);
+    assert(!strcmp(page.typed, "^l") && !strcmp(app, "^lab"));
+    // It does something else for it, and the page goes on.
+    *app = 0;
+    page.typed[0] = 0;
+    guest_has_keyboard(PAGE, true);
+    type_address(host);
+    guest_returns_key(PAGE, &page.last);
+    app_hears(host, app);
+    assert(!strcmp(page.typed, "^lab") && !strcmp(app, "^l"));
+    // The page keeps the shortcut.
+    *app = 0;
+    page.typed[0] = 0;
+    type_address(host);
+    assert(!strcmp(page.typed, "^l"));
+    for (int i = 0; i < 4; i++) app_hears(host, app);
+    assert(!strcmp(page.typed, "^lab") && !*app);
+    guest_leaves(PAGE);
+}
+
 int main(void) {
     const uint64_t host = blood_ui_open(300u, 200u, (const uint8_t *)"Test", 4u, 0u);
     assert(host);
     test_file_from(HAS_THE_BYTES, host);
     test_file_from(WRITES_THE_FILE, host);
+    test_keys_behind_a_shortcut(host);
     (void)blood_ui_close(host);
     (void)puts("x11: ok");
     return 0;

@@ -4,8 +4,8 @@
 /// (`SurfacePlacement.covered`) its view is hidden, and what the app drew in its place under the surface shows.
 namespace ui
 
-/// How many numbers `WindowHost.place_surfaces` has for each surface.
-pub const SURFACE_GEOMETRY_LEN: u64 = 13
+/// How many numbers `WindowHost.place_surfaces` has for each surface: 13 and 4 for each of its `SurfaceParts`.
+pub const SURFACE_GEOMETRY_LEN: u64 = 37
 
 /// What the shell does with the views. It takes raw `NSView *`, so only the loop of a window and packages that wrap a
 /// part of macOS need it. All of it runs on the main thread. A slot is a `slot_id` of `View.surface`, from 1 on.
@@ -64,6 +64,10 @@ fn Window.place_surfaces<Msg>(sh: ui.Window, w: ui.Scene<Msg>) needs { ui.Window
         slots.push(p.slot_id)
         for n in [p.rect.x, p.rect.y, p.rect.w, p.rect.h, part.x, part.y, part.w, part.h] { geometry.push(n) }
         for n in [p.radii.tl, p.radii.tr, p.radii.br, p.radii.bl, if shows { 1.0f32 } else { 0.0 }] { geometry.push(n) }
+        for i in 0..ui.engine.SURFACE_PARTS {
+            let r = p.parts.rects[i]
+            for n in [r.x, r.y, r.w, r.h] { geometry.push(n) }
+        }
     }
     let _ = ui.WindowHost.place_surfaces(host, slots, geometry)
 }

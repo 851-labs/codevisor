@@ -16,6 +16,8 @@ fn failure(code: i32) -> str {
         -111 | -338 | -127 => "Proxy Connection Failed"
         -379 | -324 => "Page Isn’t Working"
         -300 => "Invalid Web Address"
+        // On Linux, without the helper of our package and without namespaces.
+        -1001 => "Can’t Run Web Pages Safely Here"
         _ => "Can’t Open Page"
     }
 }

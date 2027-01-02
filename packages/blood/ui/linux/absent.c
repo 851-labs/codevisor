@@ -38,10 +38,6 @@ uint64_t blood_mac_set_external_texture(uint64_t host, uint64_t slot, uint64_t k
     return 0;
 }
 uint64_t blood_mac_set_post_pass(uint64_t host, void *pass, void *context) { (void)host; (void)pass; (void)context; return 0; }
-uint64_t blood_ui_place_surfaces(uint64_t host, const uint32_t *slots, uint64_t slot_count, const float *geometry, uint64_t len) {
-    (void)host; (void)slots; (void)slot_count; (void)geometry; (void)len;
-    return 0;
-}
 
 // A trackpad that taps back, a Dock icon, and an app that had the keyboard before.
 uint64_t blood_ui_haptic(uint64_t host, uint64_t kind) { (void)host; (void)kind; return 0; }

@@ -9,24 +9,41 @@ pub fn State.draw(
                 kit.Button { size: .Small }, p, .TakeOver)
         }
         s.dimensions(size.w, p, mut v)
-        if controls { s.toolbar(size.w, p, mut v, active) }
+        if controls {
+            let pad = ui.Insets { left: kit.SPACE_S, right: kit.SPACE_S }
+            v.row("bar", ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center, pad }) { mut v =>
+                s.toolbar(size.w - pad.left - pad.right, p, mut v, active)
+            }
+        }
         s.find_bar(size.w, active, p, mut v)
         if s.field is .Invalid(_, reason) { kit.field_error(mut v, "problem", reason, size.w, p) }
+        let id = v.scope_id().child("page")
+        if id != s.surface.id() { v.tell_first(.PageAt(id)) }
         match s.load {
             .Unavailable(code) | .Failed(_, code) | .Diagnosing(_, code, _) => {
                 let empty = kit.EmptyState {
                     symbol: client.icons.Icon.Failed.symbol(), title: failure(code), text: s.address.clone()
                     action: "Try Again", secondary_action: if s.back() { "Back" } else { "" }
                 }
+                let again = Msg.Navigate(.Visit(s.address.clone()))
                 let back: Option<Msg> = if s.back() { .Some(.Navigate(.Back)) } else { .None }
-                kit.empty_state(mut v, "failure", empty, p, .Some(.Navigate(.Visit(s.address.clone()))), move back)
+                v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    if v.is_focused(id) { v.key(.Enter, ui.Mods {}, again.clone()) }
+                    kit.empty_state(mut v, "failure", empty, p, .Some(move again), move back)
+                }
+                kit.web.page_place(mut v, failure(code)) { has => .Keyboard(has) }
+                v.main_stop()
             }
             .Closed => kit.empty_state(mut v, "closed", kit.EmptyState { title: "Page Closed" }, p, .None, .None)
-            .Unopened | .Restoring(_) | .Connecting(_) => {}
             .Sample => s.sample(size, p, mut v)
-            .Starting(page) | .Loading(page) | .WaitingForPaint(page) | .Painting(page) | .Ready(page)
-            | .Hidden(page, _) | .Checking(page, _, _) | .Frozen(page) => {
-                kit.web.surface(mut v, "page", page.slot, s.snapshot, p.content_background)
+            .Unopened | .Restoring(_) | .Connecting(_) | .Starting(_) | .Loading(_) | .WaitingForPaint(_)
+            | .Painting(_) | .Ready(_) | .Hidden(_, _) | .Checking(_, _, _) | .Frozen(_) => {
+                if !s.asks.is_empty() { v.tell(.PutAsks) }
+                let slot = s.load.page().map({ move page => page.slot })
+                kit.web.surface(mut v, "page", s.title, slot, s.snapshot, p.content_background) { has =>
+                    .Keyboard(has)
+                }
+                v.main_stop()
             }
         }
     }
@@ -72,14 +89,19 @@ pub fn State.toolbar(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>, 
     }
 }
 
+/// From the edge of its capsule to the address.
+priv const LEAD: f32 = 14.0
 priv fn State.editor(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>, active: bool = true) {
     let id = kit.field_id(v.scope_id().child("input").child("address"))
     if id != s.anchor { v.tell_first(.Anchor(id)) }
     let error = if s.field is .Invalid(_, reason) { reason.clone() } else { "" }
-    let field = kit.TextField { w: width, is_plain: true, prompt: "Search Google or enter an address", error }
+    let prompt = "Search Google or enter an address"
+    let field = kit.TextField { w: width - LEAD, is_plain: true, plain_alignment: .Left, prompt, error }
     let focused = v.is_focused(id)
     // The editor always owns the full URL so a focus request selects all of it on the first frame.
-    v.stack("input", ui.Box { w: .Fixed(width), h: .Fixed(28.0) }) { mut v =>
+    // The field is as tall as the theme's other ones, and stands in the middle of the capsule as the words do.
+    let pad = ui.Insets { left: LEAD, top: 2.0, bottom: 2.0 }
+    v.stack("input", ui.Box { w: .Fixed(width), h: .Fixed(28.0), pad }) { mut v =>
         let compact = !focused && s.field is .Current
         let ink = p.clone()
         if compact { ink.label = ui.Color.clear() }

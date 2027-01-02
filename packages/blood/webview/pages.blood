@@ -6,8 +6,11 @@ namespace webview
 @derive(Copy, Eq, Show) pub enum Zoom { In, Out, Reset }
 @derive(Copy, Eq, Show) pub enum Step { Start, Forward, Backward }
 @derive(Eq, Show) pub enum Command {
+    /// Whether the page has the keyboard of its window.
+    Keyboard(bool)
     Mouse(str), Insert(str), Enable(str)
     Offer(Page), RequestClose, Fetch(Fetch), DevTools, Resize(Metrics), Check(Check), Freeze, Thaw
+    Choose(Choice), GiveFiles(Files)
     Find(str, Step), EndFind, Zoom(Zoom), Answer(Reply), File(u64, FileAction)
 }
 /// `inspected`: also while its Developer Tools are open.
@@ -20,6 +23,18 @@ namespace webview
 @derive(std.Json) pub struct ResizeResult { pub id: u64, pub ok: bool }
 /// What a check said. A page that couldn't be asked isn't `known`.
 @derive(std.Json) pub struct Activity { pub id: u64, pub safe: bool, pub known: bool = true }
+/// The menu of a place in the page, for where the client draws the page itself. `Command.Choose` answers it, if the
+/// person takes something. `x` and `y` are points of the page from its corner.
+@derive(std.Json) pub struct Menu { pub id: u64, pub x: f32, pub y: f32, pub items: Vec<MenuItem> }
+@derive(std.Json) pub struct MenuItem { pub id: i64, pub kind: ItemKind, pub enabled: bool, pub label: str }
+@derive(Copy, Eq, Show, std.Json) pub enum ItemKind { Plain, Checked, Line }
+@derive(Copy, Eq, Show, std.Json) pub struct Choice { pub id: u64, pub command: i64 }
+/// The page wants files of the person, or a place to save one. `Command.GiveFiles` always answers it, without any path
+/// if the person wants none.
+@derive(std.Json) pub struct FileQuestion {
+    pub id: u64, pub many: bool, pub folder: bool, pub save: bool, pub name: str
+}
+@derive(Eq, Show, std.Json) pub struct Files { pub id: u64, pub paths: Vec<str> }
 @derive(Copy, Eq, Show) pub enum FileAction { Cancel, Open, Reveal, Clear }
 @derive(std.Json) pub struct Download {
     pub id: u64, pub name: str, pub state: u64, pub received: u64, pub total: u64
@@ -37,7 +52,8 @@ namespace webview
 pub struct Event { pub page: Page, pub generation: u64, pub change: Change }
 pub enum Change {
     Started(str), Address(str), Title(str), Icon(Icon), History(History)
-    Download(Download), Question(Question), Dismissed(u64), Link(Link), Matches(u64), Index(u64), Percent(u64)
+    Download(Download), Question(Question), Dismissed(u64), Link(Link), Menu(Menu), Files(FileQuestion)
+    Matches(u64), Index(u64), Percent(u64)
     Fetched(Response), Resized(ResizeResult), Pressure, Activity(Activity)
     Changed, Painted, CaptureFailed, Finished, Failed(i32), Closed
 }
@@ -53,7 +69,6 @@ pub service Pages {
     fn picture(host: u64, page: Page, old: ui.ImageId) -> Option<Picture>
     fn icon(host: u64, icon: Icon, old: ui.ImageId) -> ui.ImageId
     fn release(host: u64, image: ui.ImageId)
-    fn focus(page: Page)
     fn transfer(page: Page, from: u64, to: u64) -> bool
     fn close(host: u64, page: Page)
     fn take(page: Page, generation: u64, address: str) -> Vec<Event>

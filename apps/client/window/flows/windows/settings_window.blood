@@ -66,6 +66,7 @@ fn State.for_settings(s: State, c: Command) -> Option<client.settings.Msg> {
     if c is .SearchSettings { .Some(.FocusSearch) } else { .None }
 }
 fn Windows.give_keys(mut w: Windows, id: WindowId) {
+    w.between.used = id
     if w.main is .Front(raised) && id is .Settings { w.main = .Behind(raised) }
     else if w.main is .Behind(raised) && !(id is .Settings) { w.main = .Front(raised) }
 }

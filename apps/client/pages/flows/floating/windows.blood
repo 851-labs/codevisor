@@ -6,6 +6,9 @@ pub struct PaneWindow {
 
 fn Tab.hosted(t: Tab) -> bool { t.leaves.any({ l => l.content is .Placeholder(.Chat { .. }) }) }
 
+/// What the window of a pane shows under its title. Each window has one.
+fn window_region() -> ui.Id { ui.key("pane-window") }
+
 fn State.window_key(s: State, i: u64, pane: kit.dock.PaneId) -> Option<ui.Id> {
     let tab = s.tabs[i]
     let j = tab.leaves.find_index({ leaf => leaf.pane == pane }) ?? return .None
@@ -88,6 +91,7 @@ pub fn State.draw_window(
         }
         let room = ui.Size { w: size.w, h: std.num.max(1.0, size.h - h) }
         v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.focus_region(window_region())
             v.scope("part", { (move m: client.contents.Msg) -> Msg => .Content {
                 tab: c.tab.clone(), pane: c.pane, msg: move m
             } }) { mut v =>

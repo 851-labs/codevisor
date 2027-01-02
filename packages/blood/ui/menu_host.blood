@@ -102,9 +102,10 @@ pub struct PhotoPanel {
 }
 
 /// One request from `on`: what the host needs, and what each answer sends.
-/// `from` is the node a menu opens at, when it isn't the control that asked.
+/// `from` is the node a menu opens at, when it isn't the control that asked, and `spot` a point from its corner.
 struct HostAsk {
     kind: ui.AskKind, wire: std.bytes.Bytes, choices: ui.engine.Choices, from: Option<ui.Id> = .None
+    spot: Option<(f32, f32)> = .None
     /// The submenu that `nodes` go into.
     key: str = "", nodes: Vec<ui.MenuNode> = []
 }
@@ -141,6 +142,14 @@ pub fn Cmds.context_menu_at<Msg>(mut c: ui.Cmds<Msg>, at: ui.Id, move menu: ui.M
     let n = c.asks.len()
     c.context_menu(move menu)
     if c.asks.len() > n { c.asks[n].from = .Some(at) }
+}
+
+/// The same at a point of the node `at`, from its corner: for what the window doesn't know itself, such as a word in a
+/// web page.
+pub fn Cmds.context_menu_inside<Msg>(mut c: ui.Cmds<Msg>, at: ui.Id, x: f32, y: f32, move menu: ui.Menu<Msg>) {
+    let n = c.asks.len()
+    c.context_menu_at(at, move menu)
+    if c.asks.len() > n { c.asks[n].spot = .Some((x, y)) }
 }
 
 /// Opens `menu` under the control that sent this message.
@@ -567,7 +576,7 @@ fn take_asks<Msg>(mut w: ui.Scene<Msg>, mut sink: ui.Cmds<Msg>) {
     for ask in move asks {
         w.menus.token += 1
         let token = w.menus.token
-        let ui.HostAsk { kind, wire, choices, from, key, nodes } = ask
+        let ui.HostAsk { kind, wire, choices, from, spot, key, nodes } = ask
         if kind is .Popup(_) | .Bar { wire = ui.menu_on(wire, w.slab.v.look.keys) }
         let offer = Offer.take(move choices, mut msgs)
         match kind {
@@ -578,7 +587,9 @@ fn take_asks<Msg>(mut w: ui.Scene<Msg>, mut sink: ui.Cmds<Msg>) {
                 w.menus.owner = owner
                 w.menus.popup_token = token
                 w.menus.popup = .Some(move offer)
-                w.menus.errands.push(.Popup { token, owner, style, pointer: w.menus.pressed_at, wire: move wire })
+                let pointer = w.menus.pressed_at
+                if spot is .Some((x, y)) && w.rect_of(owner) is .Some(r) { pointer = .Some((r.x + x, r.y + y)) }
+                w.menus.errands.push(.Popup { token, owner, style, pointer, wire: move wire })
                 w.menus.trigger = .None
                 w.menus.pressed_at = .None
                 // The menu swallows the release, so the press ends here.

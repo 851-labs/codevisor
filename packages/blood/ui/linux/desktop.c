@@ -141,6 +141,7 @@ void window_focus(Window *w, WindowFocus focus) {
     if (w->focus == focus) return;
     w->focus = focus;
     if (focus == WINDOW_FOCUSED) used_last = w->handle;
+    guests_focus(w);
     window_push(w, (HostEvent){ .kind = focus == WINDOW_FOCUSED ? UI_EV_FOCUS : UI_EV_BLUR, .t_ns = host_now() });
     window_push(w, (HostEvent){ .kind = UI_EV_LOOK, .t_ns = host_now() });
     a11y_focus(w);
@@ -156,7 +157,7 @@ void window_seen(Window *w) {
 // ---- Input methods
 
 void window_types(Window *w, const uint8_t *text, size_t len) {
-    if (!len || ui_utf8_clamp(text, len, len) != len) return;
+    if (!len || ui_utf8_clamp(text, len, len) != len || guests_type(w, text, len)) return;
     pthread_mutex_lock(&w->mu);
     const bool marked = w->preedit.len > 0u;
     ui_ime_buf_clear(&w->preedit);
@@ -166,6 +167,7 @@ void window_types(Window *w, const uint8_t *text, size_t len) {
     if (queued) window_push(w, (HostEvent){ .kind = UI_EV_COMMIT, .mods = marked ? UI_COMMIT_COMPOSED : 0u, .a = (int32_t)queued, .b = (int32_t)ui_utf8_first_scalar(text, len), .t_ns = host_now() });
 }
 void window_marks(Window *w, const uint8_t *text, size_t len, int32_t begin, int32_t end) {
+    if (guests_mark(w, text, len, begin, end)) return;
     pthread_mutex_lock(&w->mu);
     const bool had = w->preedit.len > 0u;
     if (len) (void)ui_ime_buf_set(&w->preedit, text, len); else ui_ime_buf_clear(&w->preedit);
@@ -219,12 +221,13 @@ bool desktop_withholds(const Window *w) { return w->desktop && w->pace.state == 
 void desktop_sleep(uint64_t ms) {
     const uint64_t end = blood_ui_probe_clock() + ms * 1000000uLL;
     a11y_settle();
-    for (;;) {
+    for (bool app_was_first = true;; app_was_first = false) {
         bus_handle();
         outside_serve();
         if (atomic_exchange(&told_to_end, false)) (void)ui_host_table_for_each(&g_windows, quits, NULL);
         const bool glass = windows_take_glass();
         input_run(blood_ui_probe_clock());
+        guests_run(app_was_first);
         Round r = { .now = blood_ui_probe_clock(), .due = end };
         (void)ui_host_table_for_each(&g_windows, look_around, &r);
         const uint64_t timer = input_due();
@@ -233,19 +236,20 @@ void desktop_sleep(uint64_t ms) {
         // What a worker has is for every window, and one that waits for its frame couldn't show it.
         const bool ends = r.news || (!r.waits && atomic_exchange(&nudged, false)) || r.now >= end;
         const uint64_t left = ends || r.due <= r.now ? 0u : r.due - r.now;
-        struct pollfd on[2 + BUS_COUNT] = { { .fd = shared_wake, .events = POLLIN }, { .fd = -1 } };
-        bus_sleeps(on + 2);
+        struct pollfd on[3 + BUS_COUNT] = { { .fd = shared_wake, .events = POLLIN }, { .fd = -1 }, { .fd = guests_file(), .events = POLLIN } };
+        bus_sleeps(on + 3);
         if (shared && connection == CONNECTION_GOOD) on[1] = shared->sleeps();
         // Reading may have told a window something already, and that wrote to `shared_wake`.
         const struct timespec nap = { (time_t)(left / 1000000000uLL), (long)(left % 1000000000uLL) };
-        const int n = ppoll(on, 2u + BUS_COUNT, &nap, NULL);
+        const int n = ppoll(on, 3u + BUS_COUNT, &nap, NULL);
         if (on[1].fd >= 0) shared->slept(n > 0 ? on[1].revents : 0);
         bool said = false;
-        for (uint32_t i = 2u; n > 0 && i < 2u + BUS_COUNT; i++) said = said || on[i].revents;
+        for (uint32_t i = 3u; n > 0 && i < 3u + BUS_COUNT; i++) said = said || on[i].revents;
         if (said) bus_read();
+        if (n > 0 && on[2].revents) guests_ready();
         eventfd_t seen;
         if (n > 0 && on[0].revents) (void)eventfd_read(shared_wake, &seen);
-        if (ends) return;
+        if (ends) { behind_turn(); return; }
     }
 }
 void desktop_nudge(void) {

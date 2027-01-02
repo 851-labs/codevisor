@@ -23,7 +23,6 @@ priv layer Chromium(kind: Kind): webview.Pages {
     fn picture(_host: u64, _page: webview.Page, _old: ui.ImageId) -> Option<webview.Picture> { .None }
     fn icon(_host: u64, _icon: webview.Icon, _old: ui.ImageId) -> ui.ImageId { ui.ImageId.none() }
     fn release(_host: u64, _image: ui.ImageId) {}
-    fn focus(_page: webview.Page) {}
     fn transfer(_page: webview.Page, _from: u64, _to: u64) -> bool { true }
     fn close(_host: u64, _page: webview.Page) {}
     fn take(page: webview.Page, generation: u64, address: str) -> Vec<webview.Event> {
@@ -132,6 +131,38 @@ test "on Windows the main window comes forward with the question, as another one
     assert d.page.state.windows.main == .Front(0)
     d.send_msg(.Run("quit"))
     assert d.alert().is_some() && d.page.state.windows.main == .Front(1)
+}
+test "a page in a window of its own has the keyboard there, and the question before quitting comes there" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.page.state.chosen.device.facts.system = .Linux
+    open_workspace(mut d, "Add skin tones to the picker")
+    d.send_msg(.Run("tab.select-9"))
+    let web = webview.Window.new()
+    let i = d.page.state.page_index() ?? return assert false
+    let id = d.page.state.pages[i].id().to_owned()
+    let tab = d.page.state.pages[i].selected_id().to_owned()
+    provide { client.samples.Pages, Chromium(.Objects) } {
+        for _ in 0..4 { if d.page.state.browser_turn(mut web, 1) { d.send_msg(.BrowserChanged) } }
+        d.send_msg(.Page(id.clone(), .Card(tab, kit.dock.PaneId { n: 1 }, .Window)))
+        rest(mut d)
+        let key = d.page.state.pages[i].windows()[0].key
+        let other = kit.testing.TestWindow.open(820.0, 680.0, OutsidePage { state: move d.page.state, key })
+        other.send_msg(.Page(id, .WindowOpened))
+        other.send_msg(.Keyed(.Pane(key)))
+        other.advance_ms(400)
+        assert other.focused_name().starts_with("Browser")
+        other.send_msg(.Run("quit"))
+        assert other.alert() is .None
+        for _ in 0..2 { if other.page.state.browser_turn(mut web, 1) { other.send_msg(.BrowserChanged) } }
+        assert other.alert() is .Some(.Alert { text, .. }) && text.contains("localhost:3000")
+        assert other.page.state.windows.main == .Front(0)
+        // Closed again, it is asked in the main window.
+        other.answer_alert("Cancel")
+        other.click("Return to Workspace")
+        other.send_msg(.Run("quit"))
+        for _ in 0..2 { if other.page.state.browser_turn(mut web, 1) { other.send_msg(.BrowserChanged) } }
+        assert other.page.state.windows.main == .Front(1)
+    }
 }
 test "the system quits without asking the pages" {
     let d = open_window(1280.0, client.samples.snapshot())

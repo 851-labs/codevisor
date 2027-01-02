@@ -10,6 +10,7 @@ pub extern service Native {
     fn action(slot: u32, action: i32, url: [u8]) = "web_action"
     fn take(slot: u32, mut out: [u8]) -> u64 = "web_take"
     fn pixels(slot: u32, mut out: [u8], mut width: u32, mut height: u32, mut scale: f64) -> u64 = "web_pixels"
+    fn live(slot: u32, mut width: u32, mut height: u32, mut scale: f64, mut background: u32) -> u32 = "web_live"
     fn stop() = "web_stop"
 }
 
@@ -22,6 +23,8 @@ pub extern service Native {
     dialog: Option<Question> = .None
     dismissed: Option<u64> = .None
     links: Option<Vec<Link>> = .None
+    menu: Option<Menu> = .None
+    files: Option<FileQuestion> = .None
     matches: Option<u64> = .None
     matchIndex: Option<u64> = .None
     zoom: Option<u64> = .None
@@ -38,9 +41,19 @@ pub extern service Native {
     error: Option<i32> = .None
 }
 
+priv fn rgb(c: u32) -> ui.Color {
+    ui.Color.srgb((c >> 16 & 255).to_u8(), (c >> 8 & 255).to_u8(), (c & 255).to_u8(), 1.0)
+}
+
 priv fn history(back: i32, forward: i32) -> History {
     if back != 0 { return if forward != 0 { .Both } else { .Back } }
     if forward != 0 { .Forward } else { .Neither }
+}
+
+priv fn live_scale(page: Page) -> f32 needs { Native } {
+    let (w, h, scale, color) = (0u32, 0u32, 1.0f64, 0u32)
+    let _ = Native.live(page.slot, mut w, mut h, mut scale, mut color)
+    scale.to_f32()
 }
 
 pub bundle Platform = { Native, Live }
@@ -75,6 +88,15 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
         let w = 0u32
         let h = 0u32
         let scale = 1.0f64
+        let color = 0u32
+        // Where the window draws the page itself, its image always shows the page as it is.
+        let live = Native.live(page.slot, mut w, mut h, mut scale, mut color)
+        if live != 0 {
+            let image = ui.ImageId { raw: live | ui.IMAGE_EXTERNAL }
+            if image.raw != old.raw { Native.action(page.slot, 9, "") }
+            let size = ui.Size { w: w.to_f32() / scale.to_f32(), h: h.to_f32() / scale.to_f32() }
+            return .Some(Picture { image, size, background: rgb(color) })
+        }
         let n = Native.pixels(page.slot, mut bytes, mut w, mut h, mut scale)
         if n < 4 || n > 67108864 { return .None }
         bytes = Vec.filled(n, 0u8)
@@ -89,9 +111,12 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
     }
     fn command(page: Page, command: Command) {
         match command {
+            .Keyboard(has) => Native.action(page.slot, if has { 6 } else { 35 }, "")
             .Mouse(params) => Native.action(page.slot, 30, params)
             .Insert(text) => Native.action(page.slot, 31, text)
             .Enable(domain) => Native.action(page.slot, 32, domain)
+            .Choose(choice) => Native.action(page.slot, 33, std.json.encode(choice))
+            .GiveFiles(files) => Native.action(page.slot, 34, std.json.encode(files))
             .Offer(child) => Native.action(page.slot, 29, "${child.slot}")
             .RequestClose => Native.action(page.slot, 28, "")
             .Fetch(request) => Native.action(page.slot, 27, std.json.encode(request))
@@ -116,7 +141,6 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
             }
         }
     }
-    fn focus(page: Page) { Native.action(page.slot, 6, "") }
     fn navigate(page: Page, action: Navigation) {
         match action {
             .Visit(url) => Native.action(page.slot, 0, url)
@@ -172,6 +196,15 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
         if update.dismissed is .Some(id) { events.push(Event { page, generation: current, change: .Dismissed(id) }) }
         if update.links is .Some(links) {
             for link in links { events.push(Event { page, generation: current, change: .Link(link.clone()) }) }
+        }
+        if update.menu is .Some(menu) {
+            // It comes in pixels of the window.
+            let scale = live_scale(page)
+            let at = Menu { x: menu.x / scale, y: menu.y / scale, ..menu.clone() }
+            events.push(Event { page, generation: current, change: .Menu(move at) })
+        }
+        if update.files is .Some(files) {
+            events.push(Event { page, generation: current, change: .Files(files.clone()) })
         }
         if update.matches is .Some(n) { events.push(Event { page, generation: current, change: .Matches(n) }) }
         if update.matchIndex is .Some(n) { events.push(Event { page, generation: current, change: .Index(n) }) }

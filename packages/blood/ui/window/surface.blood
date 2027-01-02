@@ -21,6 +21,8 @@ pub struct SurfacePlacement {
     overlay: bool
     /// Something that the window draws lies over it. The shell hides the native view meanwhile.
     covered: bool = false
+    /// Where the pointer is the app's, though the surface is there.
+    parts: ui.engine.SurfaceParts = ui.engine.SurfaceParts {}
 }
 
 /// One local-space `TriInst` attached to `node` in `Decl.tris`, with an optional local `clip`
@@ -51,6 +53,7 @@ priv fn same_placement(a: ui.engine.SurfacePlacement, b: ui.engine.SurfacePlacem
         && a.visible == b.visible
         && a.overlay == b.overlay
         && a.covered == b.covered
+        && a.parts == b.parts
         && rect_close(a.rect, b.rect)
         && radii_close(a.radii, b.radii)
         && rect_close(a.clip, b.clip)
@@ -108,6 +111,7 @@ pub fn collect_surfaces(decl: ui.engine.Decl, mut shown: ui.engine.Shown) {
             visible
             overlay: st.overlay
             covered: visible && ui.engine.surface_is_covered(decl, shown, i, clipped)
+            parts: if visible { ui.engine.surface_parts(decl, shown, i, clipped) } else { ui.engine.SurfaceParts {} }
         })
     }
 }

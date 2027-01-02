@@ -10,7 +10,7 @@
 #include <string.h>
 #include <windows.h>
 
-#include "protocol.h"
+#include "../protocol.h"
 
 extern void blood_windows_wake(void);
 extern uint64_t blood_win_surface_view(uint64_t host, uint64_t slot, uint64_t window);
@@ -133,7 +133,7 @@ static bool launch(HANDLE theirs[static 2]) {
     WCHAR *end = length && length < PATH_ROOM ? wcsrchr(folder, L'\\') : NULL;
     if (!end) return false;
     *end = 0;
-    if (swprintf_s(program, PATH_ROOM, L"%ls\\" BROWSER_FOLDER L"\\" BROWSER_PROGRAM, folder) < 0) return false;
+    if (swprintf_s(program, PATH_ROOM, L"%ls\\" BROWSER_FOLDER "\\" BROWSER_PROGRAM ".exe", folder) < 0) return false;
     const WCHAR *trial = wcsstr(GetCommandLineW(), L"--headless") ? L" " TRIAL_SWITCH : L"";
     // The switches of mac/page.m. Chromium would also stop drawing a page that it takes for covered, and then no
     // picture of it could be made.
@@ -348,6 +348,11 @@ uint64_t web_pixels(uint32_t slot, uint8_t *out, size_t capacity, uint32_t *widt
     }
     ReleaseSRWLockExclusive(&guard);
     return size;
+}
+// The page is a window of its own, which the client can't draw.
+uint32_t web_live(uint32_t slot, uint32_t *width, uint32_t *height, double *scale, uint32_t *background) {
+    (void)slot; (void)width; (void)height; (void)scale; (void)background;
+    return 0;
 }
 static bool has_live_page(void) {
     AcquireSRWLockShared(&guard);

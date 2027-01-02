@@ -1,0 +1,47 @@
+// What differs between the systems. windows/browser and linux/browser each have all of it, and the rest of the program is
+// here. Everything runs on the thread of Chromium's windows, unless it says so.
+#pragma once
+#include "page.h"
+
+// To the client. On any thread.
+void say(uint32_t slot, int32_t kind, const void *head, size_t head_size, const void *bytes, size_t size);
+extern bool is_trial;
+extern char profile[]; // A folder that goes with the program.
+// An order that only this system has. The page has a browser.
+void obey_here(Page *page, int32_t kind, const uint8_t *bytes, size_t size);
+// What Chromium's tools for developers say to a request of this system's. `json` is NULL if it failed.
+void hear_here(Page *page, int number, const char *json, size_t size);
+
+// ---- Where a page shows. It may have no browser yet, or none any more.
+
+// How Chromium makes the browser of the page.
+cef_window_info_t window_info_of(const Page *page);
+void adapt(const Page *page, cef_browser_settings_t *settings);
+// A place out of sight for a popup that the client hasn't taken yet.
+bool park_page(Page *page);
+// The client has taken it, and it goes to `place`.
+void move_page(Page *page, const Place *place);
+// `place`, or how large the device is that it plays, changed.
+void place_page(Page *page);
+void forget_place(Page *page);
+// Chromium is about to close it. True if it has to wait until the system took its window away.
+bool clear_place(Page *page);
+double scale_of(const Page *page);
+cef_window_info_t tools_info(void);
+// The client is done. False if something of the system's own still has to end, which then calls end_if_done().
+bool end_here(void);
+
+// ---- The keyboard
+
+// The client gets a key that the page doesn't have, or has no use for.
+void hand_over(Page *page, const cef_key_event_t *key, cef_event_handle_t event);
+
+// ---- Files. All paths are UTF-8.
+
+extern const char path_separator;
+bool make_folder(const char *path);
+bool is_there(const char *path);
+// "" without one. The caller frees it.
+char *downloads_folder(void);
+void open_file(const char *path);
+void show_file(const char *path);
