@@ -1,17 +1,26 @@
 namespace client.mac_viewer.live
 
+priv const CUT_SHORT: str = "The connection dropped before the clipboard got across. Try again."
+
 enum Exit { Retry, Leave(Option<Job>) }
 struct Viewing {
     display: str, volume: u8 = 100
     connection: client.desktops.Connection = .Off
+    /// What the person still has to hear. Without a picture nobody would see it.
+    unsaid: Option<str> = .None
 }
 
-fn Viewing.end(mut v: Viewing, reason: client.desktops.Failure, now: u64) {
+/// `copying` when somebody waits for a clipboard that was on its way.
+fn Viewing.end(mut v: Viewing, reason: client.desktops.Failure, now: u64, copying: bool = false) {
     if reason is .NetworkBlocked | .CantReach | .NoVideo {
         let _ = v.connection.on(.Dropped(reason.clone()), now)
     } else {
         let _ = v.connection.on(.Refused(reason.clone()), now)
     }
+    if copying && v.connection is .Reconnecting { .. } { v.unsaid = .Some(CUT_SHORT.clone()) }
+}
+fn Viewing.news(mut v: Viewing) -> Option<str> {
+    if v.connection is .Live { .. } { v.unsaid.take() } else { .None }
 }
 
 fn Viewing.watch(
@@ -40,7 +49,7 @@ priv fn Viewing.follow(
         while move stream.event() is .Some(next) {
             let .Desktop(event) = move next else { continue }
             if event is .Connection(.Failed(why)) {
-                v.end(why, worker.now_ms())
+                v.end(why, worker.now_ms(), stream.has_asked_copy())
                 line.post(.Desktop(.Connection(v.connection.clone())))
                 if v.connection is .Reconnecting { .. } { return .Retry }
                 return .Leave(.Some(.Send(.Close)))
@@ -49,6 +58,7 @@ priv fn Viewing.follow(
             if event is .Picture { .. } {
                 line.post_latest(.Desktop(move event), { e => e is .Desktop(.Picture { .. }) })
             } else { line.post(.Desktop(move event)) }
+            if move v.news() is .Some(text) { line.post(.Desktop(.Notice(move text))) }
         }
         let item: Option<Arrival> = .None
         match move t.wait(jobs, stream.due()) {

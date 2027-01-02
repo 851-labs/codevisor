@@ -29,7 +29,7 @@ fn Media.subscribe(mut m: Media, enabled: bool) needs { screen_media.channel.Nat
     if !enabled {
         m.receiving = .Manual
         if m.clipboard is .Receiving { .. } {
-            let action = m.clipboard.stop("Clipboard transfer was cancelled.")
+            let action = m.clipboard.stop(CANCELED)
             m.clip(move action)
         }
     }

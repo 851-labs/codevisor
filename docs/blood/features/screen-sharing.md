@@ -38,7 +38,7 @@ A Desktop tab connects by itself, view only, as soon as a person sees it, also a
 - [x] (S) Check remembered display and volume choices after reopening a real Mac session.
 - [ ] (S) From Mac and Windows, check that only new public text reaches a focused Linux desktop and that sharing stops when I release control. waits for client-mac and client-windows
 - [x] Send and get text by hand between separate machines. Tried between Linux and a Mac in both directions, also with 900 KB.
-- [ ] (S) Send and get text by hand with an older host limited to 64 KiB. Look at the words for denied, unavailable, oversized, interrupted or canceled transfers.
+- [ ] (S) Look at the words for a clipboard that is denied or unavailable. Seen with a real Mac: canceled, timed out while the other Mac stood still, and more than 32 MB. Who asked for one always hears how it ended, also when the connection drops meanwhile. Copies of a shared clipboard say nothing, as nobody waits for them. A Mac that only takes 64 KiB of text can’t be met: every released one with the video connection that this viewer needs takes the large clipboard too.
 - [ ] (S) Look at the words for a Mac that refuses a size, in its settings and as a notice. waits for client-mac
 - [ ] (S) Check changed screenshot shortcuts on a Mac, and the ones of Windows. waits for client-windows
 - [x] (M) Set up Xfce and TigerVNC on a clean Linux machine, retry a failed step, start the desktop and open it. Tried on a fresh Ubuntu 24.04 whose package manager failed at first: after Try Again it took 25 seconds to install and the desktop opened.
