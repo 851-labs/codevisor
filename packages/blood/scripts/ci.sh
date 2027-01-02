@@ -78,6 +78,8 @@ case "${1:-} ${2:-}" in
 "run test-"* | "run client-"*)
     # Blood's own place for it goes by the folder of the checkout, which is a new one in each run.
     export BLOOD_DB="$HOME/.codevisor-development/artifacts/blood/ci-store"
+    # It names every file that a change reaches, and some have no test of the kind that runs here.
+    export BLOOD_TEST_MAY_RUN_NONE=1
     result=0
     files=$(tests "$2")
     # Those of the engine that use a real system are for the Mac's, except in these folders.
