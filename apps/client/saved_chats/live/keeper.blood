@@ -1,0 +1,187 @@
+/// Asks the cloud for what is saved, opens it with the key of this device, and hands that key on to a machine that
+/// restores one. All of it can be done again at any time, so a restart or a lost answer only means another look.
+namespace client.saved_chats.live
+
+/// Large chats are in parts beside the package, so what comes here is small. This is for the older ones.
+priv const MOST_BYTES: u64 = 64 * 1024 * 1024
+priv const TIMEOUT_MS: u64 = 60_000
+
+/// What doesn't change while the app runs.
+priv struct Memory {
+    is_registered: Registered = .No
+    titles: Map<str, str> = Map.new<str, str>()
+    /// A package and a device that has its key, as "box device".
+    shared: Vec<str> = []
+}
+@derive(Copy, Eq) priv enum Registered { No, Yes }
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") priv struct Peer {
+    device_id: str, public_key: str, ephemeral: Option<Rented> = .None
+}
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") priv struct Rented { owner_device_id: str }
+@derive(std.Json) priv struct Peers { machines: Vec<Peer> }
+@derive(std.Json) priv struct Devices { devices: Vec<Peer> }
+@derive(std.Json) priv struct Archive { sealed: str }
+@derive(std.Json) priv struct Recipients { recipients: Vec<Recipient> }
+priv struct Key { device: str, secret: str, public: str }
+
+pub layer Keeper(scope: client.cloud.vault.Scope): api.Transport needs {
+    https.Client, client.cloud.vault.Items, relay_channel.Locks, std.sys.Random
+} {
+    let memory: std.sync.Mutex<Memory> = std.sync.Mutex.new(Memory {})
+    fn send(to: api.Address, request: api.Request) -> api.Reply {
+        if request.path == LOOK { return memory.with { mut m => look(mut m, scope, to) } }
+        let box = (try request.path.strip_prefix(RESTORE)).ok() ?? return .Failed(.Unreadable { reason: "" })
+        restore(to, box)
+    }
+}
+priv fn call(to: api.Address, method: str, path: str, body: str = "") -> api.Reply needs { https.Client } {
+    let answer = https.Client.send(https.Request {
+        url: "${to.url}$path", method: method.clone(), body: body.clone(), timeout_ms: TIMEOUT_MS, limit: MOST_BYTES
+        headers: ["Authorization: Bearer ${to.token.clone() ?? ""}", "Content-Type: application/json"]
+    }) catch { _ => return .Failed(.Interrupted { reason: "Codevisor Cloud doesn’t answer." }) }
+    if answer.status >= 200 && answer.status < 300 {
+        return .Answered(api.Json { text: if answer.body.is_empty() { "null" } else { answer.body } })
+    }
+    // A proxy answers with a page of its own, and then the status is all there is to say.
+    let said = std.json.Cursor.new(answer.body).str_or("error", "") ?? ""
+    let message = if said.is_empty() { "The server said ${answer.status}." } else { said }
+    .Failed(.Refused { status: answer.status.to_u16(), message })
+}
+
+priv fn restore(to: api.Address, box: str) -> api.Reply needs { https.Client } {
+    let all = match move call(to, "GET", "/api/sandboxes").read<Vec<api.Sandbox>>() {
+        .Ok(all) => move all, .Err(why) => return .Failed(move why)
+    }
+    // An answer can have been lost, and a second machine would cost money.
+    if all.find({ m => m.restore_from == .Some(box.clone()) }) is .Some(m) {
+        if m.state is .Failed { return call(to, "POST", "/api/sandboxes/${api.segment(m.id)}/retry") }
+        return .Answered(api.Json.of(m.clone()))
+    }
+    let .Some(old) = all.find({ m => m.id == box }) else {
+        return .Failed(.Refused { status: 404, message: "This chat isn’t saved any more." })
+    }
+    let .Some(profile) = old.profile_id else {
+        return .Failed(.Refused { status: 409, message: "Its sandbox has no profile to start from." })
+    }
+    let wanted = api.CreateSandboxRequest {
+        profile_id: profile.clone(), project_id: old.project_id.clone(), restore_from: .Some(box.clone())
+    }
+    call(to, "POST", "/api/sandboxes", std.json.encode(wanted))
+}
+
+priv fn look(mut m: Memory, scope: client.cloud.vault.Scope, to: api.Address) -> api.Reply needs {
+    https.Client, client.cloud.vault.Items, relay_channel.Crypto
+} {
+    let key = own_key(scope)
+    if m.is_registered is .No && key is .Some(k) {
+        let body = std.json.encode(api.SandboxDeviceRequest { public_key: k.public.clone() })
+        // Before somebody agreed to sandboxes the cloud takes no device. The next look tries again.
+        if call(to, "PUT", "/api/sandbox-devices/${api.segment(k.device)}", body).done() is .Ok(_) { m.is_registered = .Yes }
+    }
+    let all = match move call(to, "GET", "/api/sandboxes").read<Vec<api.Sandbox>>() {
+        .Ok(all) => move all, .Err(why) => return .Failed(move why)
+    }
+    let shelf = client.saved_chats.Shelf {}
+    for b in all {
+        if b.state is .Archived && b.kept_in_cloud == .Some(true) && b.workspace_id is .Some(space) {
+            let lock: client.saved_chats.Lock = .Open
+            if b.cloud_recovery != .Some(true) && !(key is .Some(k) && learn(mut m, to, b.id, k)) { lock = .Sealed }
+            shelf.saved.push(client.saved_chats.Saved {
+                box: b.id.clone(), workspace: space.clone(), project: b.project_id.clone(), lock
+                title: m.titles.lookup(b.id) ?? b.workspace_name.clone() ?? b.name.clone()
+                archived_at: b.archived_at.clone()
+            })
+        }
+        let .Some(from) = b.restore_from else { continue }
+        if b.state is .Creating | .Bootstrapping | .Syncing | .Cloning | .Failed {
+            shelf.arrivals.push(client.saved_chats.Arrival {
+                from: from.clone(), box: b.id.clone()
+                failure: if b.state is .Failed { .Some(b.error.clone() ?? "The new sandbox couldn’t start.") } else { .None }
+            })
+        }
+    }
+    if key is .Some(k) { hand_on(mut m, scope, to, all, k) }
+    .Answered(api.Json.of(shelf))
+}
+priv fn own_key(scope: client.cloud.vault.Scope) -> Option<Key> needs {
+    client.cloud.vault.Items, relay_channel.Locks
+} {
+    // Without a key that can be read nothing opens, and the list still shows.
+    let found = (try scope.identity()).ok()?
+    let me = found?
+    let secret = relay_channel.encoded(me.secret)
+    let public = (try relay_channel.public_key_for(secret)).ok()?
+    .Some(Key { device: me.id.clone(), secret, public })
+}
+/// Reads the title once. Says whether this device can open it.
+priv fn learn(mut m: Memory, to: api.Address, box: str, k: Key) -> bool needs {
+    https.Client, relay_channel.Locks
+} {
+    if m.titles.lookup(box) is .Some(_) { return true }
+    let .Some(p) = package(to, box) else { return false }
+    let text = p.open(k.secret, k.device) ?? return false
+    let title = std.json.Cursor.new(text).str_or("workspaceName", "") ?? ""
+    if !title.is_empty() { m.titles.insert(box.clone(), title) }
+    true
+}
+priv fn package(to: api.Address, box: str) -> Option<Package> needs { https.Client } {
+    let a = call(to, "GET", "/api/sandbox-archives/${api.segment(box)}").read<Archive>().ok()?
+    (try std.json.decode<Package>(a.sealed)).ok()
+}
+
+/// A machine that restores one waits for its key, and another device of the person may not have it yet.
+priv fn hand_on(mut m: Memory, scope: client.cloud.vault.Scope, to: api.Address, all: Vec<api.Sandbox>, k: Key) needs {
+    https.Client, client.cloud.vault.Items, relay_channel.Crypto
+} {
+    let wanted: Vec<(str, Vec<str>)> = []
+    let known: Option<Vec<Device>> = .None
+    for b in all {
+        let arrives = b.state is .Bootstrapping | .Syncing | .Cloning
+        let is_saved = b.state is .Archived && b.kept_in_cloud == .Some(true)
+        if b.cloud_recovery == .Some(true) || !(arrives || is_saved) { continue }
+        if arrives {
+            let .Some(device) = b.device_id else { continue }
+            let from = b.restore_from.clone() ?? if b.kept_in_cloud == .Some(true) { b.id.clone() } else { continue }
+            wanted.push((from, [device.clone()]))
+        } else { wanted.push((b.id.clone(), [])) }
+    }
+    if wanted.is_empty() { return }
+    // The cloud is asked for the keys of devices only if one of them may be new.
+    let .Some((rented, own)) = peers(scope, to) else { return }
+    for (box, arriving) in wanted {
+        let devices: Vec<Device> = []
+        for p in if arriving.is_empty() { own } else { rented } {
+            let is_meant = arriving.is_empty() || arriving.contains(p.device_id)
+            if is_meant && !m.shared.contains("$box ${p.device_id}") {
+                devices.push(Device { id: p.device_id.clone(), public_key: p.public_key.clone() })
+            }
+        }
+        if devices.is_empty() { continue }
+        let .Some(p) = package(to, box) else { continue }
+        if !p.is_for(k.device) { continue }
+        // One that fails is tried again with the next look.
+        let more = p.share(k.secret, k.device, devices) ?? continue
+        let sent = more.is_empty() || call(
+            to, "POST", "/api/sandbox-archives/${api.segment(box)}/recipients", std.json.encode(Recipients { recipients: more })
+        ).done() is .Ok(_)
+        if sent { for d in devices { m.shared.push("$box ${d.id}") } }
+    }
+}
+/// The rented machines, and the devices of the person. One whose key isn't the one that was pinned gets nothing.
+priv fn peers(scope: client.cloud.vault.Scope, to: api.Address) -> Option<(Vec<Peer>, Vec<Peer>)> needs {
+    https.Client, client.cloud.vault.Items
+} {
+    let pins = (try scope.pins()).ok()?
+    let all = call(to, "GET", "/api/machines").read<Peers>().ok()?
+    let apps = call(to, "GET", "/api/sandbox-devices").read<Devices>().ok()?
+    let (rented, own): (Vec<Peer>, Vec<Peer>) = ([], [])
+    for p in all.machines {
+        if pins.lookup(p.device_id) is .Some(key) && key != p.public_key { continue }
+        if p.ephemeral is .Some(r) {
+            if r.owner_device_id == "codevisor-cloud" { rented.push(p.clone()) }
+        } else { own.push(p.clone()) }
+    }
+    own.append_move(move apps.devices)
+    .Some((rented, own))
+}

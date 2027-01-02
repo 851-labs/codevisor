@@ -46,7 +46,7 @@ pub enum Msg {
     Recorded(client.projects.Receipt)
     Launch(client.launch.Msg)
     LaunchSheet(kit.DialogMsg)
-    SandboxArchive(kit.DialogMsg)
+    SandboxArchive(kit.DialogMsg), Saved(client.saved_chats.Msg)
     Disk(client.welcome.DiskMsg)
     Arrange(str, client.workspaces.WorkspaceId, client.pages.LayoutAction, bool)
     ArrangeBot(client.control.Ticket, client.workspaces.WorkspaceId, client.pages.LayoutAction, bool)

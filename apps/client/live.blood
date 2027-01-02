@@ -64,6 +64,9 @@ struct Workers {
     providers: std.sync.Mutex<calls.Line<providers.live.Question, providers.Event>>
     /// Its worker needs the sign-in, so it runs beside that of the account.
     providers_end: std.sync.Channel<worker.WorkerEnd<calls.Job<providers.live.Question>, providers.Event>>
+    saved_chats: std.sync.Mutex<calls.Line<saved_chats.live.Question, saved_chats.Event>>
+    /// The same.
+    saved_end: std.sync.Channel<worker.WorkerEnd<calls.Job<saved_chats.live.Question>, saved_chats.Event>>
     rentals: std.sync.Mutex<calls.Line<rentals.live.Question, rentals.Event>>
     priv rentals_end: std.sync.Channel<worker.WorkerEnd<calls.Job<rentals.live.Question>, rentals.Event>>
     priv plugins_end: std.sync.Channel<worker.WorkerEnd<calls.Job<library.PluginQuestion>, workspaces.PluginEvent>>
@@ -145,6 +148,7 @@ fn Workers.open() -> Workers {
     let (feed, feed_end) = calls.Line.open<feed.live.Question, feed.posts.FeedEvent>()
     let (starts, starts_end) = calls.Line.open<projects.live.Question, projects.Event>()
     let (providers, providers_end) = calls.Line.open<providers.live.Question, providers.Event>()
+    let (saved_chats, saved_end) = calls.Line.open<saved_chats.live.Question, saved_chats.Event>()
     let (rentals, rentals_end) = calls.Line.open<rentals.live.Question, rentals.Event>()
     let (review, review_end) = calls.Line.open<checkout.ReviewQuestion, workspaces.ReviewEvent>()
     let documents = checkout.DocumentLines.open()
@@ -185,6 +189,7 @@ fn Workers.open() -> Workers {
         devices: std.sync.Mutex.new(move devices), devices_end: move devices_end
         starts: std.sync.Mutex.new(move starts), starts_end: move starts_end
         providers: std.sync.Mutex.new(move providers), providers_end: move providers_end
+        saved_chats: std.sync.Mutex.new(move saved_chats), saved_end: move saved_end
         rentals: std.sync.Mutex.new(move rentals), rentals_end: move rentals_end
         feed: std.sync.Mutex.new(move feed), feed_end: move feed_end
         review: std.sync.Mutex.new(move review), review_end: move review_end

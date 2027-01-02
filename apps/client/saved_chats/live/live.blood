@@ -1,0 +1,37 @@
+namespace client.saved_chats.live
+
+pub struct Question { priv task: Task }
+enum Task { Look, Restore(str) }
+impl client.calls.Question<client.saved_chats.Event> for Question {
+    // `Keeper` makes several calls of each.
+    fn request(q: Self) -> api.Request {
+        match q.task { .Look => .new(.Get, LOOK), .Restore(box) => .new(.Post, "$RESTORE${api.segment(box)}") }
+    }
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.saved_chats.Event {
+        client.saved_chats.Event { id, answer: match q.task {
+            .Look => .Shelf(reply.read()), .Restore(_) => .Started(reply.read())
+        } }
+    }
+}
+const LOOK: str = "/saved-chats"
+const RESTORE: str = "/saved-chats/"
+
+pub layer Live(line: view Mutex<client.calls.Line<Question, client.saved_chats.Event>>): client.saved_chats.SavedChats {
+    fn look() -> core.RequestId { line.with { mut l => l.ask(client.cloud.live.cloud(), Question { task: .Look }) } }
+    fn restore(box: str) -> core.RequestId {
+        line.with { mut l => l.ask(client.cloud.live.cloud(), Question { task: .Restore(box.clone()) }) }
+    }
+    fn take_events() -> Vec<client.saved_chats.Event> { line.with { mut l => l.take_events() } }
+}
+pub fn run(
+    end: std.sync.Channel<worker.WorkerEnd<client.calls.Job<Question>, client.saved_chats.Event>>
+    mode: client.cloud.live.Mode
+) needs {
+    client.cloud.vault.Items, client.calls.Addresses, https.Client, worker.Wake, std.tasks.Tasks, std.sys.Clock
+    std.sys.Random
+} {
+    let (scope, _) = mode.home()
+    provide { client.cloud.live.Places(mode), relay_channel.Standard, Keeper(scope) } {
+        client.calls.run_worker<Question, client.saved_chats.Event>(end)
+    }
+}

@@ -8,6 +8,7 @@ struct Chosen {
     projects: client.settings.pages.Projects = client.settings.pages.Projects.new()
     archive: SandboxArchive = .Idle
     rentals: client.rentals.State = client.rentals.State.new()
+    saved: client.saved_chats.State = client.saved_chats.State.new()
     providers: client.providers.State = client.providers.State.new()
     plugins: client.settings.pages.Plugins = client.settings.pages.Plugins.new()
     skills: client.settings.pages.Skills = client.settings.pages.Skills.new()
@@ -232,7 +233,10 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
         .Account(u) => {
             let before = s.chosen.cloud.account.person()
             if s.chosen.cloud.account.on(move u) is .Some(url) { s.chosen.device.begin(.OpenWebPage(url)) }
-            if s.chosen.cloud.account.person() != before { s.look_at_providers() }
+            if s.chosen.cloud.account.person() != before {
+                s.look_at_providers()
+                s.follow_account(cmds.now())
+            }
         }
         .Roster(u) => {
             if u is .Event(.Loaded(_, _)) && !s.chosen.cloud.refresh_pending

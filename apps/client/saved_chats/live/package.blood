@@ -1,0 +1,14 @@
+/// Adapter: chats in the cloud, opened and handed on with the key of this device.
+Package {
+    name: "client.saved_chats.live"
+    caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "api" }, Dep { name: "core" }, Dep { name: "client.workspaces" }, Dep { name: "client.saved_chats" }
+        Dep { name: "relay_channel", caps: [.Random] }, Dep { name: "https", allow_ffi: true }
+        Dep { name: "client.cloud.vault", caps: [.Fs, .Random], allow_ffi: true }
+        Dep {
+            name: "client.cloud.live", caps: [.Clock, .Fs, .Random, .Scheduler, .Net, .Stdio], allow_ffi: true
+        }
+        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "worker", caps: [.Clock] }
+    ]
+}

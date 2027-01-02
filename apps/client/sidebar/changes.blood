@@ -128,6 +128,11 @@ fn State.begin(mut s: State, known: client.workspaces.Snapshot, move change: cli
         if change.edit is .Archive { s.forgotten.push(move change); s.revision += 1 }
         return
     }
+    // Its machine is gone, so somebody has to rent another one.
+    if change.machine == client.workspaces.saved_chats() {
+        if change.edit is .Restore { s.comebacks.push(move change.workspace) }
+        return
+    }
     if known.machine(change.machine).is_none() || s.reads_already(change) { return }
     s.saving.retain { one =>
         let old = one.change()
@@ -350,6 +355,8 @@ pub fn State.take_sandbox_archive(mut s: State, known: client.workspaces.Snapsho
     .None
 }
 
+/// Chats that somebody wants back whose machine is gone.
+pub fn State.take_comebacks(mut s: State) -> Vec<client.workspaces.WorkspaceId> { std.mem.take(mut s.comebacks) }
 /// Machines that still have to hear that a chat of theirs is archived.
 pub fn State.archives_on(s: State) -> Vec<client.workspaces.MachineId> {
     [one.change().machine.clone() for one in s.saving if !(one is .Refused(_, _)) && one.change().edit is .Archive]

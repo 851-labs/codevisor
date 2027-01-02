@@ -1,0 +1,26 @@
+namespace client.saved_chats
+
+/// `box` is the sandbox that it was archived with.
+@derive(Eq, std.Json) pub struct Saved {
+    pub box: str
+    pub workspace: str
+    pub project: str
+    pub title: str
+    pub archived_at: Option<str> = .None
+    pub lock: Lock = .Open
+}
+/// Whether this device has the key. Those that were signed in when it was archived have one.
+@derive(Copy, Eq, std.Json) pub enum Lock { Open, Sealed }
+/// A machine on which one is being restored.
+@derive(Eq, std.Json) pub struct Arrival { pub from: str, pub box: str, pub failure: Option<str> = .None }
+@derive(Eq, std.Json) pub struct Shelf { pub saved: Vec<Saved> = [], pub arrivals: Vec<Arrival> = [] }
+
+pub struct Event { pub id: core.RequestId, pub answer: Answer }
+pub enum Answer { Shelf(Result<Shelf, api.Failure>), Started(Result<api.Sandbox, api.Failure>) }
+pub service SavedChats {
+    /// Lists them. While one is restored it also hands the key on to the new machine, so it is asked again and again.
+    fn look() -> core.RequestId
+    /// Rents a machine like the old one, which then asks for the key.
+    fn restore(box: str) -> core.RequestId
+    fn take_events() -> Vec<Event>
+}
