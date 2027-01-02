@@ -1,29 +1,26 @@
 namespace server.restarts
 
-priv const STAGGER_MS: f64 = 3000.0
 priv const NATIVE_START_NS: u64 = 20000000000
+priv const LONGEST_WAKE_NS: u64 = 3000000000
 priv const PAUSED: str = "You were paused while Codevisor updated."
 priv const NOT_MOVED: str = "You were paused while Codevisor tried to move its workspaces and cloned projects to another disk. The move didn't finish, so every file is still where it was."
 priv const MOVED: str = "You were paused while Codevisor moved its workspaces and cloned projects to another disk."
 priv const CARRY_ON: str = "Nothing you were doing was rejected — continue your work from where you left off. Any background processes you had running have probably stopped; restart any you still need."
 
 pub fn resume_paused(app: server.app.App) needs { server.app.AppHost } {
-    let now = server.text.now_ms()
     let count = app.restarts.with({ mut state =>
-        let slot: u64 = 0
-        for pause in mut state.paused {
-            if pause.schedule(now + slot.to_f64() * STAGGER_MS) { slot += 1 }
-        }
-        slot
+        let count: u64 = 0
+        for pause in mut state.paused { if pause.line_up() { count += 1 } }
+        count
     })
     if count == 0 { return }
     log("Continuing $count chat(s) paused for the update")
-    tick(app)
+    wake_next(app)
 }
 
 pub fn tick(app: server.app.App) needs { server.app.AppHost } {
     if app.storage.holds_chats() { extend_patience(app) }
-    for turn in take_due(app) { app.later(.ContinueAfterUpdate, turn) }
+    wake_next(app)
     if app.restarts.has_given_up(std.sys.Clock.now()) { app.later(.GiveUpRestart, server.values.object()) }
 }
 
@@ -42,45 +39,53 @@ pub fn drop_continuation(app: server.app.App, chat: str) needs { server.app.AppH
 
 pub fn continue_chat(app: server.app.App, job: server.values.Value) needs { server.app.AppHost } {
     let chat = job.said("sessionId")
-    let ticket = job.said("ticket")
-    let turn = app.restarts.with({ mut state => state.claim(chat, ticket) }) ?? return
-    let problem = try { continue_turn(app, chat, turn)?
-        Option<str>.None
-    } catch {
-        server.http.Refused { message, .. } => .Some(message),
-        server.http.Gone {} => .Some("The connection closed"),
-        server.db.Failure { message, .. } => .Some(message),
-        server.link.Failure { message, .. } => .Some(message),
-    }
-    if problem is .Some(reason) { log("Could not continue $chat after the update: $reason") }
+    let following = app.feed.follow(["session.updated"])
+    let is_woken = is_continued(app, chat, job.said("ticket"))
+    if is_woken { let _ = turn_starts(following, chat, LONGEST_WAKE_NS) }
+    server.app.Following.end(move following)
     if app.is_closing() { return }
+    app.restarts.with({ mut state => state.end_wake(chat) })
+    wake_next(app)
+}
+
+/// Says whether the chat's agent goes on.
+priv fn is_continued(app: server.app.App, chat: str, ticket: str) -> bool needs { server.app.AppHost } {
+    let turn = app.restarts.with({ mut state => state.claim(chat, ticket) }) ?? return false
+    let outcome = try { continue_turn(app, chat, turn)? } catch {
+        server.http.Refused { message, .. } => not_continued(chat, message),
+        server.http.Gone {} => not_continued(chat, "The connection closed"),
+        server.db.Failure { message, .. } => not_continued(chat, message),
+        server.link.Failure { message, .. } => not_continued(chat, message),
+    }
+    if app.is_closing() { return false }
     let finished = app.restarts.with({ mut state => state.finish(chat, ticket) })
-    if !finished { return }
+    if !finished { return false }
     persist_pauses(app)
     tell_change(app)
     server.prompts.drain_later(app, chat)
+    outcome
 }
 
-priv fn take_due(app: server.app.App) -> Vec<server.values.Value> needs { std.sys.Clock, std.sys.Random } {
-    let now = server.text.now_ms()
-    app.restarts.with({ mut state =>
-        let due: Vec<server.values.Value> = []
-        for pause in mut state.paused {
-            if pause.dispatch(now) is .Some(job) { due.push(job.clone()) }
-        }
-        due
-    })
+priv fn not_continued(chat: str, reason: str) -> bool needs { std.sys.Stdio } {
+    log("Could not continue $chat after the update: $reason")
+    false
 }
 
-priv fn continue_turn(app: server.app.App, chat: str, turn: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+priv fn wake_next(app: server.app.App) needs { server.app.AppHost } {
+    let jobs = app.restarts.with({ mut state => state.next_to_wake(server.text.now_ms()) })
+    for job in jobs { app.later(.ContinueAfterUpdate, job) }
+}
+
+priv fn continue_turn(app: server.app.App, chat: str, turn: server.values.Value) -> bool needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     let _ = app.pausing.drop(chat)
     let session = server.sessions.summary_of(app, chat)?
-    if server.sessions.has_live_turn(app, chat)? || server.sessions.is_archived(app, session)? { return }
+    if server.sessions.has_live_turn(app, chat)? || server.sessions.is_archived(app, session)? { return false }
     let stopped = turn.texts_of("stoppedTasks")
-    if stopped.len() == 0 && server.prompts.parked_question(app, chat)? is .Some(_) { return }
+    if stopped.len() == 0 && server.prompts.parked_question(app, chat)? is .Some(_) { return false }
     let notice = notice_for(app, turn)
     note_told(app, chat)
     if !has_resumed_itself(app, session, turn, notice) { server.prompts.queue_restart_notice(app, chat, notice)? }
+    true
 }
 
 priv fn has_resumed_itself(app: server.app.App, session: server.values.Value, turn: server.values.Value, notice: str) -> bool needs { server.app.AppHost } {
@@ -100,7 +105,7 @@ priv fn has_resumed_itself(app: server.app.App, session: server.values.Value, tu
         server.link.Failure { .. } => {},
     }
     let opened = agent_of(app, chat) ?? agent
-    let has_started = server.sessions.is_loaded(app, .Some(opened.clone())) && turn_starts(following, chat)
+    let has_started = server.sessions.is_loaded(app, .Some(opened.clone())) && turn_starts(following, chat, NATIVE_START_NS)
     server.app.Following.end(move following)
     if !has_started {
         // One that is only slow would otherwise hear of the same update twice.
@@ -117,8 +122,8 @@ priv fn agent_of(app: server.app.App, chat: str) -> Option<str> needs { server.a
     session?.owned("agentSessionId")
 }
 
-priv fn turn_starts(following: server.app.Following, chat: str) -> bool needs { std.sys.Clock } {
-    let until = std.sys.Clock.now() + NATIVE_START_NS
+priv fn turn_starts(following: server.app.Following, chat: str, patience_ns: u64) -> bool needs { std.sys.Clock } {
+    let until = std.sys.Clock.now() + patience_ns
     loop {
         let now = std.sys.Clock.now()
         if now >= until { return false }

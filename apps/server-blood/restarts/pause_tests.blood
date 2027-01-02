@@ -21,10 +21,10 @@ test "cancel before worker claim removes the dispatch and protects a new pause" 
 test "a rejected dispatch can be retried and an old worker cannot finish a replacement" {
     let turn = server.values.object().with_text("sessionId", "chat")
     let pause = Pause.Dispatched { turn: turn.clone(), ticket: "first" }
-    pause.retry("other", 20.0)
+    pause.retry("other")
     assert pause is .Dispatched { .. }
-    pause.retry("first", 21.0)
-    assert pause is .Scheduled { .. }
+    pause.retry("first")
+    assert pause is .Waiting { .. }
     assert pause.claim("first") is .None
     let running = Pause.Running { turn: turn.clone(), ticket: "old" }
     assert !running.updated(turn).owns("old")
