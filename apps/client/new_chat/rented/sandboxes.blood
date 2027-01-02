@@ -75,11 +75,16 @@ priv fn State.agent(s: State, text: str) -> Option<api.SandboxAgentStart> {
     if !model.is_empty() { agent.model = .Some(model.clone()) }
     .Some(move agent)
 }
-fn State.rental(s: State, profile: str, text: str) -> Option<api.CreateSandboxRequest>
+fn State.rental(s: State, profile: str) -> Option<api.CreateSandboxRequest>
     needs { client.projects.Projects } {
     let request = api.CreateSandboxRequest {
         id: .Some(client.projects.Projects.identity()?), profile_id: profile.clone(), project_id: ""
-        agent: .Some(s.agent(text)?)
+        // Its own workspace would be in the way of ours.
+        defers_workspace: .Some(true)
+    }
+    if s.composer.selection() is .Some(choice) { request.harness_id = .Some(choice.harness_id.clone()) }
+    if s.project().is_none() && s.makes_own_folder() {
+        request.project_id = client.projects.Projects.identity()?
     }
     if s.project() is .Some(p) {
         request.project_id = p.id.clone()
@@ -96,6 +101,7 @@ fn received(text: Prompt, box: api.Sandbox) -> Progress {
                 return .Remote(text.clone(), client.workspaces.WorkspaceId { text: space.clone() },
                     client.workspaces.ChatId { text: chat.clone() })
             }
+            if box.agent is .None && handover(box) is .Some(h) { return .Reaching(text.clone(), move h) }
             .Failed(text.clone(), .Wait(box.id.clone()), "The sandbox hasn’t reported its chat yet.")
         }
         .Failed => .Failed(text.clone(), .Retry(box.id.clone()), box.error.clone() ?? "The sandbox couldn’t start.")

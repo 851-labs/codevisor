@@ -14,8 +14,9 @@ fn State.plan(s: State, prompt: Prompt, host: client.workspaces.Machine) -> Opti
     let .Start(session) = move step else { return .None }
     let rental: Option<api.CreateSandboxRequest> = .None
     if s.place is .Sandbox(profile) {
-        rental = .Some(s.rental(profile, prompt.text) ?? return .Some(.Failed("Couldn’t create a sandbox ID.")))
+        rental = .Some(s.take_rental(profile) ?? return .Some(.Failed("Couldn’t create a sandbox ID.")))
     }
+    if rental is .Some(r) { session.body.project_id = r.project_id.clone() }
     .Some(.Plan(client.projects.FirstMessage {
         target: move target, body: move session.body, mode: move session.mode, checkout: move tree
         text: prompt.text.clone(), attachments: prompt.attachments.clone(), rental: move rental
@@ -38,6 +39,8 @@ fn State.use_chat_column(mut s: State) {
     s.landing.bottom_margin = 0.0
 }
 fn State.resume_first(mut s: State, move saved: client.projects.FirstMessage) {
+    // From now on it belongs to the message.
+    if s.prepared().is_some() && saved.rental is .Some(r) && r.id == s.prepared() { s.ahead = .None }
     let .Some(chat) = saved.body.id else { return }
     let .Some(space) = saved.body.workspace_id else { return }
     s.use_chat_column()

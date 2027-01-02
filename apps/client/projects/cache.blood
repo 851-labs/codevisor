@@ -35,6 +35,8 @@ pub struct DefaultChange {
     pub sending: Option<Vec<FirstMessage>> = .None
     /// Rented machines that nobody wants and that no server has taken back yet.
     pub returns: Option<Vec<str>> = .None
+    /// The one that is prepared for a message that isn’t sent. Nobody waits for it after a restart.
+    pub prepared: Option<str> = .None
 }
 
 /// A local send intent. Retrying uses the same checkout, session and message identities.

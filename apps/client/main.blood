@@ -249,6 +249,7 @@ pub fn main() -> u8 {
                             record_choices(mut a.window, choices)
                             a.window.record_drafts(true)
                             a.window.record_projects()
+                            a.window.return_prepared()
                         }
                     }
                 }

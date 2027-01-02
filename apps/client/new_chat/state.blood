@@ -30,6 +30,10 @@ pub enum Step {
     Scratch, Worktree(str, str), CheckTree(str, str), Start(client.projects.Start), Mode(client.projects.Start, str)
     /// Look comes before Rent: the machine can be there from an answer that got lost, or from before a restart.
     Look(Rental), Rent(Rental), Wait(str), Retry(str)
+    /// Both after the machine is set up: the workspace is its own, and then its agent has to be ready.
+    Claim(Handover), Agent(Handover)
+    /// It was prepared for another agent than the one that is chosen now.
+    Choose(Handover)
 }
 struct Rental {
     request: api.CreateSandboxRequest
@@ -50,6 +54,10 @@ enum Progress {
     Building(Prompt, str, str)
     /// The rented machine is being set up, until it is time to look again.
     SettingUp(Prompt, str)
+    /// It is set up, and this computer isn’t connected to it yet.
+    Reaching(Prompt, Handover)
+    AgentWaits(Prompt, Handover, str)
+    HandingOver(Prompt, Handover)
     Disconnected(Prompt, Step, core.RequestId)
     Checkout(Prompt, str, Option<str>), Next(Prompt, Step)
     Waiting(Prompt, Step, core.RequestId)
@@ -75,6 +83,7 @@ pub struct State {
     priv setup: client.sandbox_setup.State = client.sandbox_setup.State.new()
     priv lines: kit.terminal.LogState = kit.terminal.LogState.new()
     priv line_count: u64 = 0
+    priv ahead: Option<Ahead> = .None
     priv timing: SetupClock = .Stopped
     priv disclosure: Disclosure = .Closed
     priv profiles: Profiles = .Initial
@@ -108,12 +117,13 @@ pub enum Msg {
     Machine(kit.ComboMsg), Project(kit.ComboMsg), Location(kit.ComboMsg)
     Loading(client.workspaces.MachineId, core.RequestId), Event(client.projects.Event)
     FollowUp(client.composer.Msg), CheckoutDetails
-    ReadingLog(core.RequestId), LookAgain(str), HostAway
+    ReadingLog(core.RequestId), LookAgain(str), HostAway, Reached, Ahead(AheadMsg)
     Plan(client.projects.FirstMessage)
     Asked(Step, core.RequestId), Sent(client.workspaces.WorkspaceId, client.workspaces.ChatId)
     SentToMachine, CheckTree(str), Resume(core.RequestId), Folder, Retry, Edit, Reload, Failed(str)
 }
 fn State.host(s: State, known: client.workspaces.Snapshot) -> Option<view client.workspaces.Machine> {
+    if s.first is .Some(page) && page.there is .Some(id) { return known.machine(id) }
     if s.machine is .Some(id) { return known.machine(id) }
     for m in known.machines { if m.reach is .Online(_) { return .Some(m) } }
     .None
@@ -184,6 +194,10 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool, sto
         let current = destination(known, space, chat)?
         return .Some(.Sent(move current, chat.clone()))
     }
+    if s.progress is .Reaching(_, h) {
+        return if known.machine(h.machine) is .Some(m) && m.reach is .Online(_) { .Some(.Reached) } else { .None }
+    }
+    if s.progress is .HandingOver(_, h) { return .Some(.Plan(s.hand_over(h)?)) }
     let host = s.host(known)?
     if s.first.is_none() && s.catalog is .Initial | .Stale(_) && host.reach is .Online(_)
         && (visible || s.progress is .Preparing(_)) {
@@ -194,6 +208,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool, sto
     }
     if s.first is .Some(_) && !stored { return .None }
     if move s.ask_log(host.id) is .Some(m) { return .Some(move m) }
+    if host.reach is .Online(_) && move s.ask_ahead(host.id, visible, stored) is .Some(m) { return .Some(move m) }
     let step: Step = match s.progress {
         .Preparing(text) => {
             if !(s.catalog is .Ready(_)) || s.lookup is .Pending { return .None }
@@ -231,12 +246,18 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool, sto
             client.chats.Chats.open(host.id, session.chat)
             return .Some(.Sent(session.workspace.clone(), session.chat.clone()))
         }
-        .Editing | .Installing(_, _) | .Building(_, _, _) | .SettingUp(_, _) | .Sandbox(_, _) | .NeedsHost(_)
+        .Editing | .Installing(_, _) | .Building(_, _, _) | .SettingUp(_, _) | .Reaching(_, _)
+        | .AgentWaits(_, _, _) | .HandingOver(_, _) | .Sandbox(_, _) | .NeedsHost(_)
         | .Waiting(_, _, _) | .Disconnected(_, _, _) | .Failed(_, _, _) => return .None
     }
     let request: client.projects.Request = match step {
         .Mode(session, mode) => .Mode(session.chat.text.clone(), mode.clone())
         .Look(r) => .Look(r.request.id.clone() ?? ""), .Rent(r) => .Sandbox(r.request.clone())
+        .Claim(h) => .Claim(h.box.clone(), client.workspaces.WorkspaceId {
+            text: s.first?.intent.body.workspace_id.clone()?
+        })
+        .Choose(h) => .Choose(h.box.clone(), s.first?.intent.body.harness_id.clone())
+        .Agent(_) => .Agent(s.first?.intent.body.harness_id.clone())
         .Wait(id) => .Look(id.clone()), .Retry(id) => .Retry(id.clone())
         .Scratch => .Scratch, .Worktree(p, id) => .Worktree(p.clone(), id.clone())
         .CheckTree(p, id) => .CheckTree(p.clone(), id.clone())

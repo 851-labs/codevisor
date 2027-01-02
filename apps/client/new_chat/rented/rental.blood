@@ -5,7 +5,7 @@ namespace client.new_chat
 priv const MOST_TRIES: u64 = 5
 enum SetupLog { Resting, Wanted, Reading(core.RequestId) }
 
-priv fn looks_again(why: api.Failure) -> bool { why.is_for_later() || why is .Unreadable { .. } }
+fn looks_again(why: api.Failure) -> bool { why.is_for_later() || why is .Unreadable { .. } }
 
 fn State.rented(s: State, text: Prompt, step: Step, asked: core.RequestId, result: Result<api.Sandbox, api.Failure>)
     -> Progress {
@@ -37,13 +37,16 @@ fn State.rented(s: State, text: Prompt, step: Step, asked: core.RequestId, resul
                 return .Failed(text.clone(), again, "The sandbox was removed before it was ready.")
             }
         }
-        .Scratch | .Worktree(_, _) | .CheckTree(_, _) | .Start(_) | .Mode(_, _) => {}
+        .Claim(_) => if why.is_for_later() { return .Disconnected(text.clone(), step.clone(), asked) }
+        .Scratch | .Worktree(_, _) | .CheckTree(_, _) | .Start(_) | .Mode(_, _) | .Agent(_) | .Choose(_) => {}
     }
     .Failed(text.clone(), step.clone(), why.message())
 }
 
 fn State.rental_id(s: State) -> Option<str> {
-    if s.first is .Some(page) && page.intent.rental is .Some(r) { r.id.clone() } else { .None }
+    let page = s.first?
+    if page.intent.rental is .Some(r) { return r.id.clone() }
+    if page.there is .Some(_) && page.box is .Some(box) { .Some(box.id.clone()) } else { .None }
 }
 fn State.want_log(mut s: State) {
     if s.first is .Some(page) && page.log is .Resting && page.box is .Some(_) { s.set_log(.Wanted) }
@@ -100,9 +103,10 @@ fn State.draw_setup_line(s: State, title: str, p: kit.Palette, mut v: ui.View<Ms
 fn State.draw_rental(s: State, size: ui.Size, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let failed = s.progress is .Failed(_, _, _) | .Halted(_, _, _)
     s.draw_setup_line(if failed { "Sandbox failed" } else { "Starting sandbox…" }, p, mut v, .CheckoutDetails)
+    if s.progress is .AgentWaits(_, _, why) { note(mut v, why, p) }
     if !(s.disclosure is .Open) { return }
     s.draw_log(w, size.h, p, mut v)
-    if s.progress is .Next(_, _) | .Waiting(_, _, _) | .SettingUp(_, _) {
+    if s.progress is .Next(_, _) | .Waiting(_, _, _) | .SettingUp(_, _) | .Reaching(_, _) | .AgentWaits(_, _, _) {
         kit.button(mut v, "edit", "Edit Message", kit.Button {}, p, .Edit)
     }
 }

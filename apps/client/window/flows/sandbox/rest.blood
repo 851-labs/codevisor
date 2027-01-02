@@ -17,6 +17,13 @@ fn State.give_back(mut s: State, move box: str) {
     s.chosen.rentals.release(move box)
     s.chosen.records.disk.changed()
 }
+/// The app ends, and nobody would use the machine that is prepared. Should the server not hear it, the next start
+/// says it again.
+pub fn State.return_prepared(s: State) needs { client.rentals.Rentals } {
+    let box = s.draft.prepared() ?? return
+    let home = s.known.machines.find({ m => m.reach is .Online(_) && !(m.kind is .Sandbox) }) ?? return
+    let _ = client.rentals.Rentals.ask(home.id, .Remove(box))
+}
 fn State.on_rentals(mut s: State, move m: client.rentals.Msg, mut cmds: ui.Cmds<Msg>) {
     if m is .Event(e) && e.answer is .Removed(_) { s.chosen.records.disk.changed() }
     cmds.scope({ (move m: client.rentals.Msg) -> Msg => .Rentals(move m) }) { mut c =>

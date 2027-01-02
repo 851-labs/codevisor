@@ -134,3 +134,140 @@ test "a server that is away is said at once, and the setup goes on when it is ba
         assert s.progress is .Next(_, .Look(r)) && r.request.id == .Some("box")
     }
 }
+
+priv fn ready_box() -> api.Sandbox {
+    let it = box(.Ready)
+    it.device_id = .Some("one")
+    it.remote_project_id = .Some("there")
+    it.harness_id = .Some("codex")
+    it
+}
+priv fn agent_says(mut s: State, move said: client.projects.AgentAnswer) {
+    let .Next(text, step) = s.progress else { return assert false }
+    let id = core.RequestId.new(8)
+    s.progress = .Waiting(text.clone(), step.clone(), id)
+    s.hear(client.projects.Event { id, answer: .Agent(move said) })
+}
+
+test "a machine that is set up gets the chat with everything that was chosen, and is no rental any more" {
+    let known = client.samples.snapshot()
+    let wanted = message()
+    let chosen = Map.new<str, str>()
+    let _ = chosen.insert("effort", "high")
+    wanted.body.config_selections = .Some(move chosen)
+    wanted.body.harness_account_id = .Some("mine")
+    wanted.mode = .Some("plan")
+    let s = State.new()
+    s.restore_first(move wanted)
+    let c = ui.Cmds.new<Msg>()
+    answer(mut s, .Ok(ready_box()))
+    provide { client.samples.Everything } {
+        assert s.progress is .Reaching(_, h) && h.machine.text == "cloud:one" && s.ask(known, true).is_none()
+        let peer = known.machines[0].clone()
+        peer.id.text = "cloud:one"
+        known.machines.push(move peer)
+        assert s.ask(known, true) is .Some(.Reached)
+        let _ = s.on(.Reached, known, [], mut c)
+        assert s.progress is .Next(_, .Claim(_)) && s.host(known) is .Some(m) && m.id.text == "laptop"
+        answer(mut s, .Ok(ready_box()))
+        assert s.progress is .Next(_, .Agent(_)) && s.host(known) is .Some(m) && m.id.text == "cloud:one"
+        agent_says(mut s, .Waiting("Waiting for Codex to be installed"))
+        assert s.progress is .AgentWaits(_, _, why) && why.contains("installed")
+        let _ = s.on(.LookAgain("box"), known, [], mut c)
+        agent_says(mut s, .Ready)
+        let .Some(.Plan(next)) = s.ask(known, true) else { return assert false }
+        assert next.rental.is_none() && next.target.machine == "cloud:one" && next.body.project_id == "there"
+        assert next.body.id == .Some("chat") && next.mode == .Some("plan") && next.body.harness_account_id.is_none()
+        assert next.body.config_selections is .Some(all) && all.lookup("effort") == .Some("high")
+        let _ = s.on(.Plan(next.clone()), known, [], mut c)
+        assert s.progress is .Next(_, .Start(start)) && start.workspace.text == "space"
+        // Taking the message back still gives the machine back.
+        assert s.rental_id() == .Some("box")
+    }
+}
+
+priv fn writing(words: str) -> State {
+    let s = State.new()
+    s.machine = .Some(client.workspaces.MachineId { text: "laptop" })
+    s.place = .Sandbox("small")
+    s.target = .Scratch
+    s.catalog = .Ready([])
+    s.profiles = .Ready([
+        ProfileChoice { id: "small", name: "Small", provider: "daytona", capacity: .Server }
+        ProfileChoice { id: "gpu", name: "GPU", provider: "runpod", capacity: .Server }
+    ])
+    let draft = client.composer.SavedDraft { text: words.clone() }
+    draft.selection = .Some(client.composer.SavedSelection {
+        machine: "laptop", choice: client.models.Selection {
+            harness_id: "codex", harness_account_id: .None, config_selections: Map.new(), mode_id: .None
+        }
+    })
+    s.composer = client.composer.State.from_draft(move draft)
+    s
+}
+/// Does what is due until nothing is, and gives back what nobody wants.
+priv fn prepare(mut s: State, mut c: ui.Cmds<Msg>, visible: bool = true) -> Vec<str>
+    needs { client.projects.Projects } {
+    let returned: Vec<str> = []
+    let home = client.workspaces.MachineId { text: "laptop" }
+    for _ in 0..4 {
+        let m = s.ask_ahead(home, visible, true) ?? break
+        let out = s.on(move m, client.workspaces.Snapshot {}, [], mut c)
+        if move out is .Some(.Release(box)) { returned.push(move box) }
+    }
+    returned
+}
+
+test "a machine is prepared once somebody writes, and sending takes that one" {
+    provide { client.samples.Everything } {
+        let c = ui.Cmds.new<Msg>()
+        let s = writing("")
+        assert prepare(mut s, mut c).is_empty() && s.prepared().is_none()
+        s = writing("Sort the fruit")
+        assert prepare(mut s, mut c, false).is_empty() && s.prepared().is_none()
+        let _ = prepare(mut s, mut c)
+        let .Some(box) = s.prepared() else { return assert false }
+        assert s.ahead is .Some(a) && a.phase is .Asked(_)
+        let wanted = s.take_rental("small") ?? return assert false
+        assert wanted.id == .Some(box.clone())
+        // An answer that got lost changes nothing: sending looks for it.
+        let .Some(a) = s.ahead else { return assert false }
+        let .Asked(id) = a.phase else { return assert false }
+        assert s.take_ahead(id, .Err(.Interrupted { reason: "Away" }))
+        assert s.take_rental("small") is .Some(r) && r.id == .Some(box)
+    }
+}
+
+test "choosing something else or leaving it for long gives the prepared machine back" {
+    provide { client.samples.Everything } {
+        let c = ui.Cmds.new<Msg>()
+        let s = writing("Sort the fruit")
+        let _ = prepare(mut s, mut c)
+        let .Some(box) = s.prepared() else { return assert false }
+        s.place = .Sandbox("gpu")
+        assert prepare(mut s, mut c) == [box]
+        // That one costs by the minute, so it waits for the message.
+        assert s.prepared().is_none()
+        s = writing("Sort the fruit")
+        let _ = prepare(mut s, mut c)
+        let known = client.workspaces.Snapshot {}
+        let .Some(next) = s.prepared() else { return assert false }
+        assert s.on(.Ahead(.Expire(next.clone())), known, [], mut c).is_none()
+        s.composer = client.composer.State.new()
+        assert s.on(.Ahead(.Expire(next.clone())), known, [], mut c) is .Some(.Release(back)) && back == next
+    }
+}
+
+test "a refused preparation isn't asked for again, and sending starts afresh to say why" {
+    provide { client.samples.Everything } {
+        let c = ui.Cmds.new<Msg>()
+        let s = writing("Sort the fruit")
+        let _ = prepare(mut s, mut c)
+        let .Some(a) = s.ahead else { return assert false }
+        let .Asked(id) = a.phase else { return assert false }
+        let old = s.prepared()
+        assert s.take_ahead(id, refused(400, "This profile is full."))
+        assert prepare(mut s, mut c).is_empty() && s.prepared() == old
+        assert s.take_rental("small") is .Some(r) && r.id != old
+    }
+}

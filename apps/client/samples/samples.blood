@@ -174,7 +174,8 @@ pub layer Projects: client.projects.Projects needs { SampleWorld, Catalog } {
                     state: .Creating, created_at: ""
                 }))
                 .Log(_) => .Log(.Ok([]))
-                .Look(id) | .Retry(id) => .Sandbox(.Ok(api.Sandbox {
+                .Agent(_) => .Agent(.Ready)
+                .Look(id) | .Retry(id) | .Claim(id, _) | .Choose(id, _) => .Sandbox(.Ok(api.Sandbox {
                     id: id.clone(), name: "Linux", provider: .AppleContainer, project_id: "ledger"
                     state: .Failed, created_at: "", error: .Some("No room on the sample machine.")
                 }))
