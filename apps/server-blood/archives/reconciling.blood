@@ -33,13 +33,27 @@ pub fn reconcile(app: server.app.App) needs { server.app.AppHost } {
     log_trouble("tidy up archived worktrees", problem)
 }
 
+pub fn finish_archives(app: server.app.App) needs { server.app.AppHost } {
+    if !server.storage.is_connected(app) { return }
+    let problem = try {
+        let env = server.projects.git_environment(app)?
+        for project in app.reading({ mut db => server.workspaces.projects(mut db)? })? { finish_pending(app, project, env)? }
+        Option<str>.None
+    } catch {
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    }
+    log_trouble("finish archiving worktrees", problem)
+}
+
 priv fn finish_pending(app: server.app.App, project: server.values.Value, env: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
     let .Some(location) = server.projects.local_location(app, project) else { return }
     let folder = location.said("folderPath")
-    for archived in app.with_store({ mut store => server.workspaces.archived_worktrees(mut store.db, project.said("id"))? })? {
-        if !archived.is_text("state", "pending") || archived.said("serverId") != app.settings.id { continue }
+    for archived in pending_archives(app, project.said("id"))? {
+        if archived.said("serverId") != app.settings.id { continue }
+        let place = if worktree_of(app, archived)? is .Some(worktree) { worktree.said("path") } else { archived.said("id") }
         let problem = try {
-            finish_archive(app, folder, archived, env)?
+            app.in_lane(place, { => finish_archive(app, folder, archived, env)? })?
         Option<str>.None
     } catch {
         server.http.Refused { message, .. } => .Some(message),
@@ -51,10 +65,15 @@ priv fn finish_pending(app: server.app.App, project: server.values.Value, env: s
     }
 }
 
+priv fn pending_archives(app: server.app.App, project: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let all = app.with_store({ mut store => server.workspaces.archived_worktrees(mut store.db, project)? })?
+    [archived.clone() for archived in all if archived.is_text("state", "pending")]
+}
+
 priv fn finish_archive(app: server.app.App, folder: str, archived: server.values.Value, env: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
-    let id = std.text.lower(archived.said("id"))
-    let worktree: Option<server.values.Value> = .None
-    for candidate in app.with_store({ mut store => server.workspaces.worktrees(mut store.db, archived.said("projectId"))? })? { if std.text.lower(candidate.said("id")) == id { worktree = .Some(candidate.clone()) } }
+    let id = archived.said("id")
+    if !pending_archives(app, archived.said("projectId"))?.any({ known => known.said("id") == id }) { return }
+    let worktree = worktree_of(app, archived)?
     match worktree {
         .Some(known) => trash_worktree(app, folder, known.clone().with_copy("branch", archived), env)?,
         .None => {

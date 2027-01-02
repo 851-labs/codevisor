@@ -27,6 +27,10 @@ pub struct Restored { pub has_files: bool, pub renamed: Option<str> }
 pub fn restore_archived(app: server.app.App, checkout: server.values.Value) -> Restored needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     let .Some(name) = checkout.owned("worktreeName") else { return Restored { has_files: true, renamed: .None } }
     let .Some(archived) = archived_of(app, checkout)? else { return Restored { has_files: has_worktree(app, checkout)?, renamed: .None } }
+    if never_left_its_place(app, archived)? {
+        app.with_store({ mut store => server.workspaces.delete_archived_worktree(mut store.db, archived.said("id"))? })?
+        return Restored { has_files: true, renamed: .None }
+    }
 
     let project = checkout.said("projectId")
     let folder = project_folder(app, project)?
@@ -53,6 +57,21 @@ pub fn restore_archived(app: server.app.App, checkout: server.values.Value) -> R
 
     move_chats(app, checkout.said("id"), renamed)?
     Restored { has_files, renamed: .Some(renamed) }
+}
+
+priv fn never_left_its_place(app: server.app.App, archived: server.values.Value) -> bool needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
+    let .Some(worktree) = worktree_of(app, archived)? else { return false }
+    if !app.runner.checkouts("existingPaths", [server.values.texts([worktree.said("path")])])?.texts().is_empty() { return true }
+    app.with_store({ mut store => server.workspaces.delete_worktree(mut store.db, worktree.said("id"))? })?
+    false
+}
+
+fn worktree_of(app: server.app.App, archived: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let id = std.text.lower(archived.said("id"))
+    for worktree in app.with_store({ mut store => server.workspaces.worktrees(mut store.db, archived.said("projectId"))? })? {
+        if std.text.lower(worktree.said("id")) == id { return .Some(worktree.clone()) }
+    }
+    .None
 }
 
 pub fn archived_of(app: server.app.App, checkout: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
