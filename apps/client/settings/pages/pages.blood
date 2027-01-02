@@ -203,6 +203,7 @@ pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>
             if action is .Disk(machine, .Pick) && given is .Choice(id) {
                 return [.Project(.Disk(machine.clone(), .Choose(id.clone())))]
             }
+            if action is .Offer(plan) { plan.ask(mut cmds); return [] }
             if action is .PickBranch && given is .Choice(id) { return [.Project(.Picked(id.clone()))] }
             return [.Project(move action)]
         }
