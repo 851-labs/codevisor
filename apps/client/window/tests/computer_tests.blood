@@ -1,0 +1,34 @@
+/// The live view in the window, with the app and the pointer that the samples bring.
+namespace client.window
+
+priv fn slot(layer: client.live_view.Layer) -> ui.ImageId {
+    ui.ImageId.external(ui.ExternalSlot { raw: match layer { .App => 1, .Pointer => 2 } })
+}
+/// What the app does in its turn, with pictures that are only numbers here.
+priv fn bring_previews(mut d: kit.testing.TestWindow<Page, Msg>) needs { client.computer.Preview } {
+    for request in move d.page.state.computer.take_requests() { client.computer.Preview.send(move request) }
+    for event in move client.computer.Preview.take_events() {
+        let m = d.page.state.computer.understand(move event.update) { pixels, layer =>
+            .Some(kit.video.Surface {
+                image: slot(layer), width: pixels.width.to_u64(), height: pixels.height.to_u64()
+            })
+        }
+        if move m is .Some(m) { d.send_msg(.Computer(move m)) }
+    }
+}
+
+test "the agent's pointer lies over its app in the live view, in the size of a pointer" {
+    provide { client.samples.Everything } {
+        let known = client.samples.snapshot()
+        known.workspaces.push(client.samples.preview_workspace())
+        let d = open_window(1280.0, known)
+        open_workspace(mut d, "Check the palette")
+        bring_previews(mut d)
+        rest(mut d)
+        let app = d.picture_rect(slot(.App)) ?? return assert false
+        let pointer = d.picture_rect(slot(.Pointer)) ?? return assert false
+        let (x, y) = ((pointer.x - app.x) / app.w, (pointer.y - app.y) / app.h)
+        assert x > 0.5 && x < 0.6 && y > 0.3 && y < 0.35
+        assert pointer.h >= 16.0 && pointer.h <= 24.0 && pointer.w < pointer.h
+    }
+}

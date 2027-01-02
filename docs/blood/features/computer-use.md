@@ -48,7 +48,7 @@ The native permission worker reads the operating system again after each action 
 
 A request from another machine tells the person where to enable access. Opening local System Settings there would grant access on the wrong computer. On an unsupported local system the sheet explains why Continue is unavailable and leaves Not Now available.
 
-macOS asks for more than a click. System Settings wants the password of an administrator, or Touch ID, before it lets an app into Accessibility, and again for Screen Recording. That question comes from System Settings and not from Codevisor. Neither app prepares people for it on this sheet; the Swift app says it only for Full Disk Access. Screen Recording counts after a restart of the app, and later macOS asks once more whether the app may "bypass the system private window picker". Questions of macOS wait behind each other, so a second Allow while one is open brings that one to the front.
+macOS asks for more than a click. System Settings wants the password of an administrator, or Touch ID, before it lets an app into Accessibility, and again for Screen Recording. That question comes from System Settings and not from Codevisor. Our sheet says so as long as one of the two is still to be switched on. The Swift app says it only for Full Disk Access. Screen Recording counts after a restart of the app, and later macOS asks once more whether the app may "bypass the system private window picker". Questions of macOS wait behind each other, so a second Allow while one is open brings that one to the front.
 
 Allow leaves macOS's own question alone. System Settings opens only when macOS has nothing to ask, which is so after somebody has answered once. The Swift app opens it two seconds after the question, over it.
 
@@ -139,6 +139,7 @@ The local preview samples a 64-pixel crop of that same pointer with its tip at t
 - [x] An agent that wants the foreground is refused as soon as somebody types, and nothing is sent. An app that doesn't answer any more gives a clear message after eight seconds, and the others go on meanwhile.
 - [x] With a split beside the chat, the live view stays while the keyboard is in the other one.
 - [x] Record a window with 10 frames a second and at most 640 points, and a display with its own time limit. Both files have that size and length. Two targets, none, a missing one and a second recording at once are refused. When the window disappears or the chat is archived, no file stays behind. Stop Recording in the menu bar ends only the recording.
+- [x] The sheet says that System Settings asks for an administrator’s password or Touch ID, until both permissions are there.
 
 ## Left
 
@@ -147,4 +148,3 @@ The local preview samples a 64-pixel crop of that same pointer with its tip at t
 - [ ] (S) Keep an app behind every window of mine while an agent clicks in it by position. Now only the window I work in comes back on top, in both apps.
 - [ ] (S) Show an agent a window on another Space, or behind a full-screen app. macOS refuses the single picture of it that `get_app_state` asks for, in both apps, but a recording of it works.
 - [ ] (S) Open a recording from the chat where the agent put it, with a real agent. The practice agent can't write its own answers.
-- [ ] (S) Say on the sheet that macOS asks for an administrator's password or Touch ID. Neither app does.

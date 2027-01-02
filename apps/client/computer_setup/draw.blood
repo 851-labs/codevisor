@@ -21,6 +21,8 @@ pub fn State.draw(s: State, target: Option<client.computer.Target>, device: clie
             o.cancel_title = ""
             o.confirm_title = "Not Now"
             o.can_confirm = true
+        } else if asks_for_password(device) {
+            o.text = "System Settings asks for an administrator’s password or Touch ID."
         }
         let id = x.id.clone()
         kit.dialog(mut v, id, dialog, o, p, { m => .Act(id.clone(), sheet_action(available, m)) }) { mut v, w =>
