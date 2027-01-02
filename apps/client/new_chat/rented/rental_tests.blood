@@ -186,6 +186,11 @@ test "a machine that is set up gets the chat with everything that was chosen, an
     }
 }
 
+/// As the person types it, after the draft that was there.
+priv fn type_in(mut s: State, words: str, mut c: ui.Cmds<Msg>) {
+    let m = ui.AreaMsg { act: .Insert { text: words.clone() } }
+    let _ = s.on(.Compose(.Edit(m)), client.workspaces.Snapshot {}, [], mut c)
+}
 priv fn writing(words: str) -> State {
     let s = State.new()
     s.machine = .Some(client.workspaces.MachineId { text: "laptop" })
@@ -223,7 +228,10 @@ test "a machine is prepared once somebody writes, and sending takes that one" {
         let c = ui.Cmds.new<Msg>()
         let s = writing("")
         assert prepare(mut s, mut c).is_empty() && s.prepared().is_none()
-        s = writing("Sort the fruit")
+        // A draft from last time rents nothing until somebody goes on with it.
+        s = writing("Sort the")
+        assert prepare(mut s, mut c).is_empty() && s.prepared().is_none()
+        type_in(mut s, " fruit", mut c)
         assert prepare(mut s, mut c, false).is_empty() && s.prepared().is_none()
         let _ = prepare(mut s, mut c)
         let .Some(box) = s.prepared() else { return assert false }
@@ -241,27 +249,35 @@ test "a machine is prepared once somebody writes, and sending takes that one" {
 test "choosing something else or leaving it for long gives the prepared machine back" {
     provide { client.samples.Everything } {
         let c = ui.Cmds.new<Msg>()
-        let s = writing("Sort the fruit")
+        let s = writing("Sort the")
+        type_in(mut s, " fruit", mut c)
         let _ = prepare(mut s, mut c)
         let .Some(box) = s.prepared() else { return assert false }
         s.place = .Sandbox("gpu")
         assert prepare(mut s, mut c) == [box]
         // That one costs by the minute, so it waits for the message.
         assert s.prepared().is_none()
-        s = writing("Sort the fruit")
+        s = writing("Sort the")
+        type_in(mut s, " fruit", mut c)
         let _ = prepare(mut s, mut c)
         let known = client.workspaces.Snapshot {}
         let .Some(next) = s.prepared() else { return assert false }
+        type_in(mut s, " by size", mut c)
         assert s.on(.Ahead(.Expire(next.clone())), known, [], mut c).is_none()
-        s.composer = client.composer.State.new()
+        // Nobody wrote since, and the draft that still lies there takes no other one.
         assert s.on(.Ahead(.Expire(next.clone())), known, [], mut c) is .Some(.Release(back)) && back == next
+        assert prepare(mut s, mut c).is_empty() && s.prepared().is_none()
+        type_in(mut s, " please", mut c)
+        let _ = prepare(mut s, mut c)
+        assert s.prepared().is_some()
     }
 }
 
 test "a refused preparation isn't asked for again, and sending starts afresh to say why" {
     provide { client.samples.Everything } {
         let c = ui.Cmds.new<Msg>()
-        let s = writing("Sort the fruit")
+        let s = writing("Sort the")
+        type_in(mut s, " fruit", mut c)
         let _ = prepare(mut s, mut c)
         let .Some(a) = s.ahead else { return assert false }
         let .Asked(id) = a.phase else { return assert false }

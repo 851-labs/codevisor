@@ -11,6 +11,13 @@ enum AheadPhase {
     /// Sending says why. Until something else is chosen nobody asks again.
     Refused
 }
+/// Whether somebody writes. A draft from last time alone is no reason to rent, nor one that lies there unsent.
+@derive(Copy, Eq) enum Activity {
+    Untouched
+    /// Since the last look at the clock.
+    Active
+    Rested
+}
 pub enum AheadMsg { Plan(api.CreateSandboxRequest), Asked(core.RequestId), Drop, Expire(str) }
 /// Longer than somebody writes, and much shorter than it takes to forget about it.
 priv const KEEP_MS: i64 = 10 * 60 * 1000
@@ -36,7 +43,7 @@ fn State.ask_ahead(s: State, host: client.workspaces.MachineId, visible: bool, s
         if !(a.phase is .Planned) || !stored { return .None }
         return .Some(.Ahead(.Asked(client.projects.Projects.ask(host, .Sandbox(a.request.clone())))))
     }
-    if !visible || !(s.progress is .Editing) { return .None }
+    if !visible || s.activity is .Untouched || !(s.progress is .Editing) { return .None }
     let .Sandbox(profile) = s.place else { return .None }
     if !(s.capacity() is .Server) || waits_for_send(s) is .UntilSent { return .None }
     if s.project().is_none() && !(s.target is .Scratch && s.makes_own_folder()) { return .None }
@@ -54,16 +61,19 @@ fn State.on_ahead(mut s: State, move m: AheadMsg, mut c: ui.Cmds<Msg>) -> Option
         .Plan(request) => {
             c.after(std.time.millis(KEEP_MS), .Ahead(.Expire(request.id.clone() ?? "")))
             s.ahead = .Some(Ahead { request: move request, phase: .Planned })
+            s.activity = .Rested
             .None
         }
         .Asked(id) => { s.ahead_is(.Asked(id)); .None }
         .Drop => s.give_back_ahead()
         .Expire(box) => {
             if !(s.ahead is .Some(a) && a.request.id == .Some(box.clone())) { return .None }
-            if s.progress is .Editing && !s.composer.text().is_empty() {
+            if s.progress is .Editing && s.activity is .Active && !s.composer.text().is_empty() {
+                s.activity = .Rested
                 c.after(std.time.millis(KEEP_MS), .Ahead(.Expire(move box)))
                 return .None
             }
+            s.activity = .Untouched
             s.give_back_ahead()
         }
     }
