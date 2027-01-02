@@ -515,7 +515,7 @@ priv fn collect_modal_backdrops(d: Decl, s: Shown, mut out: Vec<u32>) -> Option<
 
 @budget(max_heap_allocs: 0)
 priv fn is_occlusion_target(d: Decl, i: u64, focus: ui.Id) -> bool {
-    d.kind[i] is .Button || d.msg[i] is .Some(_) || is_draggable_node(d, i) || is_input_handler_node(d, i) || is_right_click_node(d, i) || (!focus.is_none() && d.id[i] == focus)
+    d.kind[i] is .Button || d.msg[i] is .Some(_) || is_draggable_node(d, i) || is_input_handler_node(d, i) || is_right_click_node(d, i) || takes_drops(d, i) || (!focus.is_none() && d.id[i] == focus)
 }
 
 @budget(max_heap_allocs: 0)

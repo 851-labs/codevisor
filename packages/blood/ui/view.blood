@@ -2219,6 +2219,7 @@ pub struct InputRequest {
 priv enum MarkKind {
     Draggable
     InputHandler
+    Drop
     Flag(u8)
 }
 
@@ -2245,6 +2246,7 @@ priv fn has_node_mark(d: ui.engine.Decl, node: u64, kind: MarkKind) -> bool {
         let matched = match kind {
             .Draggable => d.marks[i].draggable
             .InputHandler => d.marks[i].input_mask != 0u16
+            .Drop => d.marks[i].takes_drop
             .Flag(mask) => (d.marks[i].flags & mask) != 0u8
         }
         if matched { return true }
@@ -2257,6 +2259,10 @@ priv fn has_node_mark(d: ui.engine.Decl, node: u64, kind: MarkKind) -> bool {
 fn is_draggable_node(d: ui.engine.Decl, node: u64) -> bool {
     has_node_mark(d, node, .Draggable)
 }
+
+/// Whether `View.on_drop` stands at `node`.
+@budget(max_heap_allocs: 0)
+fn takes_drops(d: ui.engine.Decl, node: u64) -> bool { has_node_mark(d, node, .Drop) }
 
 /// Returns `true` if `d.marks` marks `node` as an input handler (O(log M) over preorder `d.marks`).
 @budget(max_heap_allocs: 0)
