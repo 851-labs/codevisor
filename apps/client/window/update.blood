@@ -233,9 +233,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .MoveCall(e, rect, size) => s.move_call(e, rect, size, mut cmds)
         .Voice(m) => s.voice_update(move m, cmds.now())
-        .Bots(.Talk(_, .Preview(machine, files, at, focus))) => s.preview_files(machine, files, at, focus, mut cmds)
-        .Bots(.Talk(_, .UseFile(machine, file, action))) => s.offer(preview_source(file, machine), action, mut cmds)
-        .Bots(.Talk(_, .AgentSettings(obstacle))) => s.open_agent(obstacle, now)
+        .Bots(.Talk(_, .Errand(machine, errand))) => s.run_errand(machine, move errand, mut cmds)
         .Bots(.Talk(_, .WentIn)) => s.go_to(.Page, mut cmds)
         .Bots(.Call) => s.dial(cmds.now())
         .Bots(.Transcript(bot)) => s.open_transcript(bot, cmds.now()), .CloseTranscript(id) => s.close_transcript(id)
@@ -249,7 +247,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             let goes_in = cmds.scope({ (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut c =>
                 s.bots.on(move m, s.known, mut c, projects)
             }
-            s.follow_bots(rented)
+            s.follow_bots(rented, now)
             if setup is .Some(one) { s.set_up_for_bot(one, mut cmds) }
             s.record(old)
             if goes_in { s.go_in(mut cmds) }
@@ -265,6 +263,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.inspector.on(move m, mut c)
             }
             if out is .Some(asked) && s.on_bot_inspector(asked, mut cmds) { return }
+            if out is .Some(.Errand(machine, errand)) { s.run_errand(machine, errand.clone(), mut cmds) }
             if out is .Some(.Terminal(command)) && s.page_index() is .Some(i) {
                 s.pages[i].setup_terminal(command.clone())
             }
@@ -330,11 +329,6 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Panes(m) => s.panes.on(m, now)
         .Page(id, m) => if s.pages.find_index({ page => page.id() == id }) is .Some(i) {
             let count = s.pages[i].strip().len()
-            let child = child_target(m)
-            if m is .Content { msg: .Chat(.ArchiveChild(agent)), .. } {
-                s.confirm_archive(agent, mut cmds)
-            }
-            if m is .Content { msg: .Chat(.RemoveArrival(one)), .. } { s.chosen.rentals.arrivals.remove(one) }
             let host: client.preview.Host = if m is .Content { tab, pane, .. }
                 && s.pages[i].window_of(tab, pane) is .Some(key) { .Pane(key) } else { .Main }
             if m is .Content { msg: .Chat(.InstallPressed(chat, previous)), .. } {
@@ -354,7 +348,6 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.sidebar.follow(s.known, s.shown, page.id(), page.strip(), page.selected_id().to_owned(), now)
             }
             s.on_page_out(i, move out, mut cmds, host)
-            if child is .Some(target) && s.page_index() == .Some(i) { s.visit_child(target, mut cmds) }
         } else if s.bots.dock_owner(id) is .Some(key) {
             // A desktop or a simulator beside a bot knows only the workspace that it is in.
             s.handle(.Bots(.Talk(key, .Dock(move m))), mut cmds)

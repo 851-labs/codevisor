@@ -122,7 +122,7 @@ priv fn State.linked_file(s: State, link: str) -> Option<Out> {
         for part in t.parts {
             let .Said(m) = part else { continue }
             if m.attachments.find_index({ f => f.file_id == id }) is .Some(i) {
-                return .Some(.Preview([.Stored(m.attachments[i].clone())], 0, ui.Id.none()))
+                return .Some(.Errand(.Preview([.Stored(m.attachments[i].clone())], 0, ui.Id.none())))
             }
         }
     }
@@ -160,7 +160,7 @@ fn State.preview(s: State, row: transcript.RowId, index: u64, me: ui.Id) -> Opti
         match item {
             .Prompt(p) => if index < p.attachments.len()
                 && (row_id(p.id, "prompt") == row || row_id(p.id, "notice files") == row) {
-                return .Some(.Preview(stored(p.attachments), index.to_i64(), me))
+                return .Some(.Errand(.Preview(stored(p.attachments), index.to_i64(), me)))
             }
             .Turn(t) => {
                 let n = t.parts.len()
@@ -177,13 +177,13 @@ fn State.preview(s: State, row: transcript.RowId, index: u64, me: ui.Id) -> Opti
                         count += 1
                     }
                 }
-                if index < count && at < files.len() { return .Some(.Preview(move files, at.to_i64(), me)) }
+                if index < count && at < files.len() { return .Some(.Errand(.Preview(move files, at.to_i64(), me))) }
             }
         }
     }
     for w in s.known.waiting {
         if row_id(w.prompt.id, "prompt") == row && index < w.prompt.attachments.len() {
-            return .Some(.Preview(stored(w.prompt.attachments), index.to_i64(), me))
+            return .Some(.Errand(.Preview(stored(w.prompt.attachments), index.to_i64(), me)))
         }
     }
     .None
@@ -192,7 +192,7 @@ fn State.preview(s: State, row: transcript.RowId, index: u64, me: ui.Id) -> Opti
 /// What a person can do with a file of the chat, as in the other places that show files.
 fn State.show_file_menu(s: State, row: transcript.RowId, index: u64, mut cmds: ui.Cmds<Msg>) {
     if s.transcript.attachment_path(row, index) is .Some(path) && is_on_web(path) { return }
-    let .Some(.Preview(files, at, _)) = s.preview(row, index, ui.Id.none()) else { return }
+    let .Some(.Errand(.Preview(files, at, _))) = s.preview(row, index, ui.Id.none()) else { return }
     let file = files[at.to_u64()]
     let menu = ui.Menu.new<Msg>()
     menu.item("Preview", .Transcript(.OpenAttachment { row, index, me: ui.Id.none() }))

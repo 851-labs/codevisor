@@ -13,9 +13,9 @@ test "a visible thumbnail loads once and either attachment opens the gallery by 
         d.advance_ms(500)
         assert d.page.state.thumbnail(machine) is .None
         d.press_with_keyboard("Icon.png")
-        assert d.page.out is .Some(.Preview(files, 0, _)) && files.len() == 2
+        assert d.page.out is .Some(.Errand(.Preview(files, 0, _))) && files.len() == 2
         d.press_with_keyboard("Open Northern.mp4")
-        assert d.page.out is .Some(.Preview(files, 1, _)) && files[1] is .Stored(f) && f.file_id == "film"
+        assert d.page.out is .Some(.Errand(.Preview(files, 1, _))) && files[1] is .Stored(f) && f.file_id == "film"
     }
 }
 
@@ -39,7 +39,7 @@ test "the original picture in an answer can open even after the thumbnail failed
         }
         d.advance_ms(500)
         d.press_with_keyboard("Open Result.png, preview unavailable. Offline")
-        assert d.page.out is .Some(.Preview(files, 0, _)) && files[0] is .Stored(f) && f.file_id == "result"
+        assert d.page.out is .Some(.Errand(.Preview(files, 0, _))) && files[0] is .Stored(f) && f.file_id == "result"
         assert d.page.state.thumbnail(machine) is .None
         let chat = d.page.state.chat.clone()
         for connection in [client.chats.Connection.Offline, .Current] {
@@ -132,7 +132,7 @@ test "a picture stands between the words that name it, and nothing moves when it
         // The end of the chat stays in place, so more or less room would move it.
         assert d.rect_of("Page.png") == before
         d.press_with_keyboard("Page.png")
-        assert d.page.out is .Some(.Preview(files, 0, _)) && files.len() == 1
+        assert d.page.out is .Some(.Errand(.Preview(files, 0, _))) && files.len() == 1
     }
 }
 
@@ -166,7 +166,7 @@ test "the pictures of a table stand in its cells, also those on the web, and the
         d.press_with_keyboard("Open Old")
         assert d.page.out is .None && d.page.state.browser is .Requested(url) && url == "https://a.test/old.png"
         d.press_with_keyboard("Open Plan.png")
-        assert d.page.out is .Some(.Preview(all, 1, _)) && all.len() == 2
+        assert d.page.out is .Some(.Errand(.Preview(all, 1, _))) && all.len() == 2
     }
 }
 
@@ -184,7 +184,7 @@ test "a picture without a copy on the server comes from the machine, or says wit
         d.advance_ms(2000)
         assert d.shows("Open missing.png, preview unavailable. The file was removed") && !d.says("c.png")
         d.press_with_keyboard("a b.png")
-        let .Some(.Preview(files, 0, _)) = d.page.out else { assert false; return }
+        let .Some(.Errand(.Preview(files, 0, _))) = d.page.out else { assert false; return }
         assert files.len() == 2
         let .OnMachine { chat, path } = files[0] else { assert false; return }
         assert path == "/Users/me/a b.png" && chat == "chart-token-spend-per-model-chat"
@@ -224,7 +224,7 @@ test "a right click on a picture offers what today's app does, and nothing befor
         let all = file_menu(mut d, "Open Page.png")
         assert all[..4].to_vec() == ["Preview", "Download", "Save As…", "Copy"]
         d.send_msg(.UseFile(.Stored(page.clone()), .SaveAs))
-        assert d.page.out is .Some(.UseFile(.Stored(file), .SaveAs)) && file == page
+        assert d.page.out is .Some(.Errand(.UseFile(.Stored(file), .SaveAs))) && file == page
     }
 }
 priv fn file_menu(mut d: kit.testing.TestWindow<Page, Msg>, name: str) -> Vec<str> {

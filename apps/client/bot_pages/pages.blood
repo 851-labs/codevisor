@@ -38,6 +38,33 @@ pub fn Pages.current(p: Pages, key: str) -> Option<view State> {
     .None
 }
 
+/// Whether their rented machines rest, for the conversations and for what stands beside them.
+pub fn Pages.rest(mut p: Pages, known: client.workspaces.Snapshot, now: u64) {
+    for item in mut p.pages {
+        for pane in mut item.state.panes {
+            if pane.page is .Thread(_) { continue }
+            if known.machine(pane.machine) is .Some(m) { pane.chat.rest(m.power(), now) }
+        }
+        if !(item.state.deck is .Mounted(_, _)) { continue }
+        let .Mounted(w, page) = move std.mem.replace(mut item.state.deck, .Cached) else { continue }
+        if known.machine(w.machine) is .Some(m) { page.rest(m.power(), now) }
+        item.state.deck = .Mounted(move w, move page)
+    }
+}
+/// The machine of a chat that is here, of a bot or beside one.
+pub fn Pages.machine_of(p: Pages, chat: client.workspaces.ChatId) -> Option<client.workspaces.MachineId> {
+    for item in p.pages {
+        for pane in item.state.panes {
+            let id = match pane.page {
+                .Conversation | .Full => item.state.session, .Agent(id) => id, .Thread(_) => continue
+            }
+            if std.text.lower(id) == std.text.lower(chat.text) { return .Some(pane.machine.clone()) }
+        }
+        if item.state.deck is .Mounted(w, page) && page.locate_chat(chat).is_some() { return .Some(w.machine.clone()) }
+    }
+    .None
+}
+
 /// Keep a bounded tail in the same local cache as the list. Reopen by requesting the latest page.
 pub fn Pages.cache(p: Pages, machine: client.workspaces.MachineId) -> Vec<client.workspaces.BotHistory> {
     let out: Vec<client.workspaces.BotHistory> = []

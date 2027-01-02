@@ -24,7 +24,7 @@ test "a usage limit says when the chat goes on, and the person can say no" {
         d.advance_ms(61_000)
         assert d.page.state.ask_clock() is .Some(_)
         d.press_with_keyboard("Switch Account")
-        assert d.page.out == .Some(.AccountSettings(d.page.state.chat.clone(), .UsageLimit))
+        assert d.page.out == .Some(.Errand(.AccountSettings(d.page.state.chat.clone(), .UsageLimit)))
         // What speaks the name of the control knows only ASCII.
         d.press_with_keyboard("Don")
         d.send_msg(.Transcript(.CancelResume(row_id("t", "end"))))

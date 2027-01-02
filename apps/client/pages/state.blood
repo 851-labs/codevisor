@@ -43,14 +43,9 @@ pub enum Msg {
     ClosedLast
     Working(Confirmation), Attention(client.workspaces.WorkspaceChange)
     FileOffer(str, client.workspaces.FileAction)
-    Preview(Vec<client.chats.PreviewFile>, i64, ui.Id)
-    UseFile(client.chats.PreviewFile, client.workspaces.FileAction)
+    Errand(client.conversation.Errand)
     /// The person went into what the page shows now, and the keyboard goes along.
     WentIn
-    TurnSetup(client.chats.SetupChoice), Wake
-    PluginSettings(client.workspaces.PluginLink)
-    AccountSettings(client.workspaces.ChatId, client.chats.AccountIssue)
-    AgentSettings(client.models.Obstacle)
     Progress(client.workspaces.ChatId, client.conversation.ProgressPanel)
 }
 

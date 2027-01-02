@@ -33,6 +33,9 @@ Related Swift tests include [BotEditorModel](../../../packages/swift/CodevisorCo
 - [x] Fork across machines and find or clone missing repositories on the destination.
 - [x] (L) Start a bot in a sandbox, verify its destination and retry a failed workspace link without making a second bot.
 - [x] Let a bot blink and look at the pointer, and show that it talks to another agent or waits for one.
+- [x] See in the conversation with a bot what it needs of you, and go there: sign in, switch the account, connect a plugin, allow Computer Use or Chrome, and wake its sandbox. The same in a chat beside a bot, and for the files and pictures in the archive and in the readers.
+
+What only the window can do for a chat is one type, `client.conversation.Errand`. Every page that shows a chat hands it on with the machine of the chat, and `State.run_errand` of the window does it. A page with a new kind of chat doesn't build until it says what becomes of each answer of the conversation. The conversation with a bot has only what was said, so it takes the last turn's need from the session (`State.open_need`).
 
 On Linux a scratch server exercised creating a bot without projects, saving model options, renaming it and changing its hat, forking with a different model, archiving and restoring it, reopening the last bot, switching with the keyboard and returning to an open thread. The same run covered pinning, grouping, reordering, sending, stopping and reading. A reply sent through the server’s session messages route appeared as unread and cleared on opening. The preview prefers the most recent bot reply, even after a newer outgoing message. Before the first reply, a saved public question or attachment name takes the place of “No messages yet”. On Linux the same single question appeared in the sidebar and conversation after restarting at 900 points wide.
 

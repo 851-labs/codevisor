@@ -43,12 +43,7 @@ pub enum Out {
     Becomes { title: str, content: client.workspaces.TabContent }
     /// A file of the workspace, in a tab of its own.
     OpenFile(str), OpenBrowser(str), NewTab
-    Preview(Vec<client.chats.PreviewFile>, i64, ui.Id)
-    UseFile(client.chats.PreviewFile, client.workspaces.FileAction)
-    TurnSetup(client.chats.SetupChoice), Wake
-    PluginSettings(client.workspaces.PluginLink)
-    AccountSettings(client.workspaces.ChatId, client.chats.AccountIssue)
-    AgentSettings(client.models.Obstacle)
+    Errand(client.conversation.Errand)
     Progress(client.workspaces.ChatId, client.conversation.ProgressPanel)
 }
 
@@ -109,7 +104,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, recent: Vec<s
                 return .Some(.Becomes { title: title.clone(), content })
             }
             s = .Side(move part)
-            if out is .Some(.Preview(g)) { return .Some(.Preview(g.files.clone(), g.index, g.focus)) }
+            if out is .Some(.Preview(g)) { return .Some(.Errand(.Preview(g.files.clone(), g.index, g.focus))) }
             if out is .Some(.Reserve(key)) { return .Some(.Reserve(key.clone())) }
             .None
         }
@@ -149,11 +144,15 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, recent: Vec<s
             .None
         }
         (.Run(.Reading(read, thread)), .Chat(m)) => {
-            cmds.scope({ (move m: client.conversation.Msg) -> Msg => .Chat(move m) }) { mut c =>
-                let _ = read.on(move m, mut c)
+            let out = cmds.scope({ (move m: client.conversation.Msg) -> Msg => .Chat(move m) }) { mut c =>
+                read.on(move m, mut c)
             }
             s = .Run(.Reading(move read, move thread))
-            .None
+            match move out {
+                .Some(.Errand(errand)) => .Some(.Errand(move errand)), .Some(.OpenFile(path)) => .Some(.OpenFile(path))
+                // It has no tab of its own to reset, and no panel.
+                .Some(.ResetTab | .Progress(_, _)) | .None => .None
+            }
         }
         (.Chat(part), .Chat(m)) => {
             let out = cmds.scope({ (move m: client.conversation.Msg) -> Msg => .Chat(move m) }) { mut c =>
@@ -164,13 +163,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, recent: Vec<s
             if move link is .Some(url) { return .Some(.OpenBrowser(move url)) }
             match out {
                 .Some(.Progress(chat, panel)) => .Some(.Progress(move chat, panel))
-                .Some(.TurnSetup(choice)) => .Some(.TurnSetup(move choice))
-                .Some(.Wake) => .Some(.Wake)
-                .Some(.PluginSettings(link)) => .Some(.PluginSettings(move link))
-                .Some(.AccountSettings(chat, issue)) => .Some(.AccountSettings(move chat, issue))
-                .Some(.AgentSettings(obstacle)) => .Some(.AgentSettings(move obstacle))
-                .Some(.Preview(files, at, me)) => .Some(.Preview(move files, at, me))
-                .Some(.UseFile(file, action)) => .Some(.UseFile(move file, action))
+                .Some(.Errand(errand)) => .Some(.Errand(move errand))
                 .Some(.ResetTab) => {
                     s = State.new(.Empty)
                     .Some(.Becomes { title: "New Tab", content: .Empty })

@@ -203,3 +203,40 @@ test "the conversation hears that its machine is away, and what it couldn't read
     pages.is_back(client.workspaces.MachineId { text: "machine" })
     assert pages.pages[0].state.list is .Needed && pages.pages[0].state.history.request() is .Some(.Latest)
 }
+
+/// What was sent for the window.
+priv fn errands(mut c: ui.Cmds<Msg>) -> Vec<(client.workspaces.MachineId, client.conversation.Errand)> {
+    let out: Vec<(client.workspaces.MachineId, client.conversation.Errand)> = []
+    c.drain { move e => if move e is .Send(.Errand(machine, errand)) { out.push((move machine, move errand)) } }
+    move out
+}
+test "a chat beside a bot, the bot and an agent of it all reach the window, each with its machine" {
+    let machine = client.workspaces.MachineId { text: "local" }
+    let s = State { machine: machine.clone(), bot: "helper", session: "main" }
+    s.start()
+    let side = client.workspaces.ChatId { text: "side" }
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "bot" }, title: "Scratch", machine: machine.clone()
+        main_chat: .Some(client.workspaces.ChatId { text: "main" })
+    }
+    let page = client.pages.State.hosted(w, "Scratch", client.workspaces.ChatId { text: "main" })
+    w.tabs = [client.workspaces.Tab {
+        id: client.workspaces.TabId { text: "side" }, title: "Side", content: .Chat { id: side.clone(), attention: .None }
+    }]
+    page.reconcile_hosted(w, 0)
+    let wish = client.conversation.Msg.UseFile(.Local { path: "/a.png", name: "a.png" }, .Download)
+    let beside = page.chat_message(side, .Chat(wish.clone())) ?? return assert false
+    s.deck = .Mounted(move w, move page)
+    let c = ui.Cmds.new<Msg>()
+    s.on(.Dock(move beside), mut c)
+    s.on(.Chat(.Conversation, wish.clone()), mut c)
+    s.agents = [client.workspaces.BotAgent {
+        session: "agent", title: "Agent", project: .None, harness: "codex", attention: .None
+        host: .Remote(client.workspaces.MachineId { text: "other" })
+    }]
+    s.on(.Agent("agent"), mut c)
+    s.on(.Chat(.Agent("agent"), wish), mut c)
+    let sent = errands(mut c)
+    assert sent.len() == 3 && !sent.any({ one => !(one.1 is .UseFile(.Local { .. }, .Download)) })
+    assert sent[0].0 == machine && sent[1].0 == machine && sent[2].0.text == "other"
+}

@@ -2,7 +2,7 @@ namespace client.window
 
 fn State.computer_target(s: State) -> Option<client.computer.Target> {
     if s.launch.covered() || !s.controls_workspace() { return .None }
-    if s.side is .Bots && !s.bots.sheet_open() && s.bots.visible_chat() is .Some((machine, chat)) {
+    if s.side is .Bots && !s.bots.sheet_open() && s.bots.focused_chat() is .Some((machine, chat)) {
         return .Some(client.computer.Target { machine: machine.clone(), chat: chat.clone() })
     }
     if s.side is .Code && s.visible_chat() is .Some(t) {
@@ -14,7 +14,10 @@ fn State.computer_target(s: State) -> Option<client.computer.Target> {
 /// Every chat that can be seen has its live view, whichever of them has the keyboard.
 priv fn State.watched_computers(s: State, focused: Option<client.computer.Target>) -> Vec<client.computer.Target> {
     if s.launch.covered() || !s.is_open() || !s.controls_workspace() { return [] }
-    if s.side is .Bots { return if focused is .Some(t) { [t.clone()] } else { [] } }
+    if s.side is .Bots {
+        let (machine, chat) = s.bots.visible_chat() ?? return []
+        return if s.bots.sheet_open() { [] } else { [client.computer.Target { machine, chat }] }
+    }
     let page = s.pages[s.page_index() ?? return []]
     let all = [client.computer.Target { machine, chat } for (machine, chat) in move page.shown_chats()]
     // It is the last that goes without one when there are too many.

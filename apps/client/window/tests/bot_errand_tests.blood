@@ -1,0 +1,80 @@
+/// What a chat asks of the window when it is the one of a bot, or stands beside one.
+namespace client.window
+
+priv fn open_bot(mut d: kit.testing.TestWindow<Page, Msg>) needs { News } {
+    press(mut d, .Bots)
+    settle_bot_dock(mut d)
+    d.click("Echo, Unread Something went wrong")
+    settle_bot_dock(mut d)
+}
+/// The session of the bot has this turn at its end.
+priv fn ends_with(mut d: kit.testing.TestWindow<Page, Msg>, move t: client.chats.Turn) needs { News } {
+    let (key, place) = (d.page.state.bots.destination(), d.page.state.visible_chat())
+    let (.Some(key), .Some(place)) = (move key, move place) else { return assert false }
+    let event = client.chats.ChatEvent { chat: place.chat, changes: [.Item(.Turn(move t))] }
+    d.send_msg(.Bots(.Talk(key, .Chat(.Full, .Event(move event)))))
+    settle_bot_dock(mut d)
+}
+priv fn asks(id: str, kind: client.chats.QuestionKind) -> client.chats.Turn {
+    let q = client.chats.Question { id: id.clone(), title: "Library", options: [], kind: kind.clone() }
+    let request = client.chats.Questionnaire { id: id.clone(), questions: [q], message: "To read the notes" }
+    client.chats.Turn {
+        id: "needs-$id", parts: [.Asked(client.chats.Interaction { request, outcome: .Waiting })]
+        progress: .Running(.WaitingForAnswer)
+    }
+}
+
+test "a bot that needs an account leads to the page of its agent in Settings" {
+    provide { client.samples.Everything } {
+        for (issue, title, button) in [
+            (client.chats.AccountIssue.SignIn, "Sign in to continue", "Sign In")
+            (.UsageLimit, "Usage limit reached", "Switch Account")
+        ] {
+            let d = open_window(1280.0, client.samples.snapshot())
+            open_bot(mut d)
+            ends_with(mut d, client.chats.Turn { id: "refused", progress: .Account(issue, "The account has ended.") })
+            assert d.says(title)
+            d.click(button)
+            assert d.page.state.settings is .Some(page) && page.place() is .Harness(_)
+        }
+    }
+}
+test "a bot that needs a plugin or Computer Use leads to where one allows it" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        open_bot(mut d)
+        ends_with(mut d, asks("library", .Plugin(.Installed("library"))))
+        d.click("Connect")
+        assert d.page.state.settings is .Some(page) && page.place() is .Plugins
+        let d = open_window(1280.0, client.samples.snapshot())
+        open_bot(mut d)
+        let turn = asks("computer_use_permissions", .Setup(.ComputerUsePermissions))
+        let target = d.page.state.computer_target() ?? return assert false
+        let .Asked(asked) = turn.parts[0].clone() else { return assert false }
+        let event = client.chats.ChatEvent { chat: target.chat, changes: [
+            .Item(.Turn(turn.clone())), .Request(.Some(.Question(asked.request)))
+        ] }
+        ends_with(mut d, move turn)
+        d.page.state.computer_setup.receive(mut event)
+        assert d.says("Allow Computer Use")
+        assert !d.page.state.computer_setup.showing(d.page.state.computer_target())
+        d.click("Set Up")
+        assert d.page.state.computer_setup.showing(d.page.state.computer_target())
+    }
+}
+test "a bot on a paused sandbox offers Wake" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        open_bot(mut d)
+        let place = d.page.state.visible_chat() ?? return assert false
+        for m in mut d.page.state.known.machines {
+            if m.id != place.machine { continue }
+            m.sandbox = .Some(client.workspaces.SandboxOrigin {
+                provider: "daytona", owner: "", power: .Paused("")
+            })
+        }
+        d.page.state.bots.rest(d.page.state.known, 0)
+        settle_bot_dock(mut d)
+        assert d.says("Sandbox paused") && d.shows("Wake")
+    }
+}

@@ -34,7 +34,7 @@ test "a paused chat offers Wake, says why it failed and then only that it wakes"
     s.known.items = [.Prompt(prompt)]
     s.rest(.Paused(""), 0)
     assert power_row(s.power, .Interactive).is_some()
-    assert s.on_transcript(.Some(.RetryAnswer(power_row_id())), 0) is .Some(.Wake)
+    assert s.on_transcript(.Some(.RetryAnswer(power_row_id())), 0) is .Some(.Errand(.Wake))
     assert s.on_transcript(.Some(.RetryAnswer(row_id("first", "end"))), 0).is_none()
     s.connection = .Offline
     assert s.connection_title().is_none()
