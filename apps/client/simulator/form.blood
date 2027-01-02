@@ -8,6 +8,8 @@ priv const SIZES: [str; 12] = [
 ]
 priv const LAST_SIZE: f32 = 11.0
 
+/// For the longest title of a choice, "Color Filter", and what is around both.
+priv const TITLE_ROOM: f32 = 104.0
 /// Around the groups, and between two of them.
 priv const EDGE: f32 = 10.0
 priv const HEADING_HEIGHT: f32 = 30.0
@@ -77,6 +79,11 @@ priv fn Line.least_height(l: Line, is_first: bool) -> f32 {
     if is_first { h - 1.0 } else { h }
 }
 
+/// What a choice says is read in full, as on the Mac: a filter has a longer name than the other lines have room for.
+priv fn Line.widest(l: Line, w: f32) -> f32 {
+    if l is .Choice(_) { w - TITLE_ROOM } else { kit.max_form_control_width(w) }
+}
+
 /// A device says only what its system can change, and the rest has no line.
 priv fn display_lines(value: api.SimulatorSettings) -> Vec<Line> {
     let out: Vec<Line> = []
@@ -105,12 +112,16 @@ priv fn sound_lines(value: api.SimulatorSettings) -> Vec<Line> {
     out
 }
 
+/// What has the keyboard while Device Settings are open, so that no key reaches the device under them.
+fn settings_region() -> ui.Id { ui.key("device settings") }
+
 fn State.form(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let id = s.manager.preferences.udid ?? return
     let w = std.num.max(1.0, size.w - EDGE * 2.0)
     v.key(.Escape, ui.Mods {}, .Done)
     v.scroll("settings", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
         v.describe_name("Device Settings")
+        v.focus_region(settings_region())
         v.col("rows", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(EDGE) }) { mut v =>
             s.settings_note(w, p, mut v)
             let value = s.settings.shown() ?? return
@@ -158,7 +169,8 @@ priv fn group(
         for i in 0..lines.len() {
             let line = lines[i]
             let row = kit.FormRow {
-                title: line.title(), is_read_by_control: true, is_first: i == 0, min_h: line.least_height(i == 0), w
+                title: line.title(), is_read_by_control: true, is_first: i == 0, min_h: line.least_height(i == 0)
+                max_control_w: line.widest(w), w
             }
             kit.form_row(mut v, line.title(), row, p) { mut v => line.draw(value, id, w, p, mut v) }
         }
@@ -177,7 +189,7 @@ priv fn Line.draw(l: Line, value: api.SimulatorSettings, id: str, w: f32, p: kit
             }
         }
         .Slider(level, now) => level.draw(now, id, kit.max_form_control_width(w), p, mut v)
-        .Choice(picker) => picker.draw(value, kit.max_form_control_width(w), p, mut v)
+        .Choice(picker) => picker.draw(value, l.widest(w), p, mut v)
         .Switch(toggle, is_on) => kit.switch(mut v, "toggle", toggle.title(), is_on, kit.Switch { size: .Mini }, p) {
             next => .Change(toggle.change(id, next))
         }

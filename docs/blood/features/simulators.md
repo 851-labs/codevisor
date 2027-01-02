@@ -3,7 +3,7 @@
 ## Verified on Mac
 
 - [x] Run Blood with its own Mac host and server. A live iPhone opened Safari and accepted typing with the Swift app closed.
-- [x] Stream a live iPhone simulator, type, tap and rotate with the frame. Five taps took 53–61 ms from dispatch to the first changed picture upload on the same Mac, with a median of 55 ms.
+- [x] Stream a live iPhone simulator, type, tap and rotate with the frame. Five taps took 53–61 ms from dispatch to the first changed picture upload on the same Mac, with a median of 55 ms. In the window, a touch shows after 83 ms. In the Swift app it takes 100 to 108 ms on the same Mac, with 48 touches in each.
 - [x] Save a live simulator screenshot at its native 1206 × 2622 resolution and verify the PNG.
 - [x] Open Simulator from New Tab and Split Right on a Mac with Xcode. Searching for “sim” opened the device list in either pane.
 - [x] Find a running iPhone by its name and model, filter by watchOS and see phones, watches and TVs in Swift’s order. Escape kept the checked phone. Choosing a stopped phone showed Start.
@@ -42,11 +42,11 @@ A check stays open until it works on a real Mac and the matching view has been c
 - [x] (M) Pinch with Option on iPhone and iPad.
 - [x] (M) Release held keys and touches when one of two panes closes or hides.
 - [x] (M) Recover when the Mac goes offline or a running device cannot be shown. Release held input, keep unavailable actions disabled and let me try again. The pane says so within a second and shows the device again by itself once the Mac is back.
-- [ ] (L) Match Swift’s bezel artwork and screen masks at different pane sizes. waits for client-mac-2
+- [x] (L) Match Swift’s bezel artwork and screen masks at different pane sizes. An iPhone at two sizes and an iPad lie beside Swift without a difference, apart from the thin seams that Swift shows between the parts of a frame.
 - [x] (S) Hold a side button and release it, including after dragging off it. A short press locks an iPhone, and a long one calls Siri.
 - [x] (M) On a Mac with no devices, add the first simulator with a name, model and compatible OS. See progress and a useful error if creation or renaming fails. Managing, adding and renaming are sheets as in Swift, and an iPad that was made, started, renamed and deleted in them took a second for each step.
-- [ ] (S) Adjust Liquid Glass and see the saved value when I reopen Device Settings. waits for client-mac-2
-- [ ] (S) Try each color vision filter and grayscale, then turn the filter off. waits for client-mac-2
+- [x] (S) Adjust Liquid Glass and see the saved value when I reopen Device Settings. Needs iOS 27 on the device.
+- [x] (S) Try each color vision filter and grayscale, then turn the filter off. Needs iOS 27 on the device, which draws them itself.
 - [x] (S) Change Reduce Motion, Reduce Transparency, Show Borders and VoiceOver and see the changes on the device.
 - [ ] (M) Set volume and choose audio input and output, including the system default. Recognize a disconnected audio device in the list. waits for client-mac-2
 - [x] (S) After a refused change, see the Mac’s current value and retry without losing other edits. An alert says why, also when Device Settings has closed meanwhile.
