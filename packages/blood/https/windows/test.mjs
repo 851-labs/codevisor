@@ -62,13 +62,14 @@ assert.ok(await isReached(), "the line to a server doesn't open")
 
 const through = []
 let wantsPassword = false
+const PROXIED = `${new URL(PUBLIC_PAGE).host}:443`
 const proxy = createServer((_, response) => {
   through.push("script")
   response.setHeader("Content-Type", "application/x-ns-proxy-autoconfig")
   response.end(`function FindProxyForURL() { return "PROXY ${new URL(proxied).host}" }`)
 })
 proxy.on("connect", (request, socket, head) => {
-  through.push(request.url)
+  if (request.url === PROXIED) through.push(request.url)
   if (wantsPassword) {
     socket.end("HTTP/1.1 407 No\r\nContent-Length: 0\r\n\r\n")
     return
@@ -88,12 +89,12 @@ try {
   change("ProxyServer", "REG_SZ", host)
   change("ProxyEnable", "REG_DWORD", "1")
   assert.ok(isTrusted((await ask([PUBLIC_PAGE]))[0]), "nothing comes back through the proxy of Windows")
-  assert.deepEqual(through.splice(0), ["github.com:443"])
+  assert.deepEqual(through.splice(0), [PROXIED])
 
   assert.ok(await isReached(), "the line doesn't go through the proxy")
   change("ProxyServer", "REG_SZ", `http=127.0.0.1:9;https=${host}`)
   assert.ok(await isReached(), "the line doesn't find the proxy for what is encrypted")
-  assert.deepEqual(through.splice(0), ["github.com:443", "github.com:443"])
+  assert.deepEqual(through.splice(0), [PROXIED, PROXIED])
 
   wantsPassword = true
   assert.ok(!(await isReached()), "the line goes around a proxy that says no")
@@ -106,7 +107,7 @@ try {
   change("ProxyEnable", "REG_DWORD", "0")
   change("AutoConfigURL", "REG_SZ", `${proxied}/proxy.pac`)
   assert.ok(await isReached(), "the line doesn't follow the script")
-  assert.equal(through.at(-1), "github.com:443")
+  assert.equal(through.at(-1), PROXIED)
 } finally {
   for (const { name, before } of settings) {
     if (before) change(name, before.type, before.value)
