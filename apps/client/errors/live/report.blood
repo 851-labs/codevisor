@@ -69,7 +69,7 @@ priv fn step_name(code: u8) -> Option<str> {
 priv fn fault_name(code: u8) -> Option<str> {
     match code {
         1 => .Some("RestoreFailed"), 2 => .Some("RenderFailed"), 3 => .Some("BloodTrap")
-        10 => .Some("TerminalOpenFailed")
+        10 => .Some("TerminalOpenFailed"), 11 => .Some("DamagedData")
         7 => .Some("ServerStartFailed"), 8 => .Some("UpgradeFailed"), 9 => .Some("SetupFailed")
         4 => .Some("NativeCrash"), 5 => .Some("WindowHang"), 6 => .Some("PersistenceWriteFailed")
         _ => .None

@@ -1,7 +1,7 @@
 /// What went wrong is on a card at the top right, once, and what was there stays known.
 namespace client.window
 
-priv fn cards(d: kit.testing.TestWindow<Page, Msg>) -> view Cards { d.page.state.overlays.cards }
+fn cards(d: kit.testing.TestWindow<Page, Msg>) -> view Cards { d.page.state.overlays.cards }
 /// With a workspace, because New Chat has no inspector.
 priv fn open_cards() -> kit.testing.TestWindow<Page, Msg> {
     let d = open_window(1280.0, client.samples.snapshot())

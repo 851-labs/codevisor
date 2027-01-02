@@ -279,6 +279,7 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
                 s.chosen.plugins.check_permissions(s.chosen.device, new, s.known.machines)
             }
             s.chosen.device.on(move u)
+            s.say_if_not_fresh(mut cmds)
         }
         .Harness(u) => {
             if s.chosen.harnesses.on(move u) is .Some(turn) {

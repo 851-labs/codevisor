@@ -138,3 +138,45 @@ const OLD_TIME: str = "2001-01-01T00:00:00Z"
         near.close(move far)
     }
 }
+priv fn trouble_of(folder: str) -> Option<Trouble> needs { sqlite.Native, std.sys.Fs } {
+    let d = Database.open(folder) catch { Problem { kind, .. } => return .Some(kind) }
+    Database.close(move d)
+    .None
+}
+@tag("live") test "damage is told apart from a disk that is away, and a fresh file leaves the damaged one beside it" {
+    provide { std.sys.Host, sqlite.Native } {
+        let folder = std.test.TempDir.with_prefix("storage")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let place = folder.path()
+        assert start_fresh_if_asked(place) is .None
+        std.sys.Fs.write("$place/client.sqlite", std.bytes.of_str("This was a database once."))?
+        assert trouble_of(place) == .Some(.Damaged)
+        assert trouble_of("$place/client.sqlite/not-a-folder") == .Some(.Other)
+        ask_for_fresh_file(place)?
+        let .Some(name) = start_fresh_if_asked(place) else { return assert false }
+        assert std.sys.Fs.read_text("$place/$name")? == "This was a database once."
+        let d = Database.open(place)?
+        defer Database.close(move d)
+        d.check()?
+        // Only once.
+        assert start_fresh_if_asked(place) is .None
+    }
+}
+@tag("live") test "a value that nobody can read is set aside, and a new one can take its place" {
+    provide { std.sys.Host, sqlite.Native } {
+        let folder = std.test.TempDir.with_prefix("storage")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let d = Database.open(folder.path())?
+        defer Database.close(move d)
+        d.apply([
+            .Put { table: .Values, key: "good", json: "{}" }, .Put { table: .Values, key: "bad", json: "{\"half\":" }
+        ])?
+        let is_damaged = false
+        assert d.readable_value(.Values, "good", mut is_damaged)? == .Some("{}") && !is_damaged
+        assert d.readable_value(.Values, "bad", mut is_damaged)? is .None && is_damaged
+        assert d.value(.Values, "bad")? is .None
+        assert d.file.read("SELECT original_key, CAST(value AS TEXT) FROM client_quarantine", [])? == [[
+            sqlite.Value.Text("bad"), .Text("{\"half\":")
+        ]]
+    }
+}

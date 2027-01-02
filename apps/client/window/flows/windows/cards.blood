@@ -6,6 +6,8 @@ struct Cards {
     shown: kit.ToastState = kit.ToastState.new()
     /// What couldn't be saved since it last could.
     unsaved: Vec<Unsaved> = []
+    /// Whether something damaged was set aside in this run.
+    has_set_aside: bool = false
 }
 @derive(Copy, Eq) enum Unsaved { Projects, Layouts, NewChat, Drafts, Setting(client.preferences.Setting) }
 
@@ -53,6 +55,15 @@ fn State.tell_saved(mut s: State, what: Unsaved, mut cmds: ui.Cmds<Msg>) {
     // A setting has gone back to what it was, and only the person knows whether they still want the other.
     for one in s.overlays.cards.unsaved.clone() { if !(one is .Setting(_)) { s.save_again(one) } }
 }
+fn State.tell_set_aside(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.overlays.cards.has_set_aside = true
+    s.tell(kit.Toast {
+        id: "set-aside", kind: .Error, is_persistent: true, text: "Some Saved Data Was Damaged"
+        detail: "Codevisor went on without it. Check your settings. Your chats aren’t affected."
+    }, mut cmds)
+}
+/// For the error reports, which say no more than that.
+pub fn State.has_set_aside(s: State) -> bool { s.overlays.cards.has_set_aside }
 fn State.follow_disk(mut s: State, what: Unsaved, is_kept: bool, mut cmds: ui.Cmds<Msg>) {
     if is_kept { s.tell_saved(what, mut cmds) } else { s.tell_unsaved(what, mut cmds) }
 }

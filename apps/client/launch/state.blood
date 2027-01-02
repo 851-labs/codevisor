@@ -32,7 +32,12 @@ pub enum Gate {
     Saving, Writing
     Problem(Failure)
 }
-pub enum Failure { LocalData(str), Upgrade(str), Server(str), FirstRun(str), Save(str) }
+pub enum Failure {
+    LocalData(str)
+    /// The file with the settings and drafts can't be read any more, however often somebody tries.
+    DamagedData
+    Upgrade(str), Server(str), FirstRun(str), Save(str)
+}
 pub enum Prompt {
     None
     Folders(api.FirstRunFolder)
@@ -78,6 +83,7 @@ pub enum Msg {
     HelpResult(Target, OpenResult)
     Retry
     Continue
+    StartFresh
     Start
     Saved
 }

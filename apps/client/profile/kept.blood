@@ -35,22 +35,41 @@ fn field_of_settings(field: str, json: str) -> client.storage.Change {
     .PutField { table: .Values, key: SETTINGS, field: field.clone(), json: json.clone() }
 }
 
+/// Instead of settings that nobody can read any more. Whoever had some has seen the welcome, and may have said no to
+/// both kinds of sharing.
+priv fn after_damage() -> Vec<client.storage.Change> {
+    [
+        field_of_settings("hasCompletedOnboarding", "true"), field_of_settings("shareAnalytics", "false")
+        field_of_settings("shareCrashReports", "false")
+    ]
+}
+/// The same for a whole new file in the place of a damaged one.
+pub fn begin_again(folder: str) needs { sqlite.Native, std.sys.Fs } {
+    let file: Option<client.storage.Database> = .None
+    // If this fails too, the page of the start says so.
+    let _ = try save(mut file, folder, after_damage().view_of())
+    if move file is .Some(open) { client.storage.Database.close(move open) }
+}
+
 /// What the file says at the start.
+/// What this computer knows of the person.
+@derive(Copy, Eq) enum Before { NoWelcome, Welcomed, Damaged }
 struct Kept {
-    has_finished_welcome: bool = false
+    before: Before = .NoWelcome
     settings: Vec<(client.preferences.Setting, client.preferences.Value)> = []
 }
 /// One that can't be read counts as never chosen, and stays as it is until the person chooses again.
 fn kept(
     database: client.storage.Database
-) -> Kept needs { sqlite.Native, SystemDefaults } fails { client.storage.Problem } {
+) -> Kept needs { sqlite.Native, SystemDefaults, std.sys.Fs } fails { client.storage.Problem } {
     let fields: std.json.Value = .Null
-    if database.value(.Values, SETTINGS)? is .Some(json) {
-        fields = std.json.Value.parse(json) catch { _ =>
-            fail client.storage.Problem { reason: "The settings in the file can’t be read." }
-        }
+    let is_damaged = false
+    if database.readable_value(.Values, SETTINGS, mut is_damaged)? is .Some(json) {
+        fields = std.json.Value.parse(json) ?? .Null
     }
-    let out = Kept { has_finished_welcome: (fields.get("hasCompletedOnboarding") ?? .Null) is .Bool { value: true } }
+    // Whoever had settings has seen the welcome.
+    let is_welcomed = (fields.get("hasCompletedOnboarding") ?? .Null) is .Bool { value: true }
+    let out = Kept { before: if is_damaged { .Damaged } else if is_welcomed { .Welcomed } else { .NoWelcome } }
     for setting in client.preferences.Setting.values() {
         for place in setting.places() {
             let found: Option<client.preferences.Value> = match place {
@@ -77,6 +96,10 @@ fn kept(
     }
     // Nobody allowed it as long as nothing says so, whatever a switch shows at first.
     if !out.settings.any({ one => one.0 == .ShareCrashReports }) { out.settings.push((.ShareCrashReports, .On(false))) }
+    if is_damaged {
+        out.settings.push((.ShareAnalytics, .On(false)))
+        database.apply(after_damage().view_of())?
+    }
     out
 }
 /// Nothing if it isn't of the kind that the setting has.

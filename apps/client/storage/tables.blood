@@ -12,7 +12,7 @@ fn prepare(file: sqlite.Database) needs { sqlite.Native } fails { Problem } {
         .Ok(newest) => if newest > 1 { fail Problem { reason: "A newer version of Codevisor has changed the file." } }
         .Err(why) => {
             file.roll_back()
-            fail Problem { reason: why.message() }
+            fail problem(why)
         }
     }
 }

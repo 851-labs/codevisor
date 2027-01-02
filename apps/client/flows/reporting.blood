@@ -146,9 +146,10 @@ fn App.reporting(mut a: App, line: worker.ClientEnd<ReportJob, Replay>, folder: 
             .Problem(.FirstRun(_)) => .Some(.Setup)
             .Ready | .Opening | .Reading | .Server(_, .Starting | .Slow | .Late)
             | .Health(_, _, _) | .Checking | .Asking(_) | .Setup(_, _) | .Saving | .Writing
-            | .Problem(.LocalData(_) | .Save(_)) => .None
+            | .Problem(.LocalData(_) | .DamagedData | .Save(_)) => .None
         }
         if failed is .Some(kind) { h.record(kind) }
+        if a.window.has_set_aside() { h.record(.DamagedData) }
         if move h.next(!line.take_events().is_empty()) is .Some(issue) {
             line.send_latest(.Failed(move issue), { _ => false })
         }
@@ -241,5 +242,5 @@ fn note_action(m: window.Msg) needs { errors.Reports } {
     if m is .Sidebar(.Reveal(_)) | .Destination(_, _) { errors.Reports.note(.OpenWorkspace) }
     if m is .OpenAlert(_) { errors.Reports.note(.OpenChat) }
     if m is .Draft(.Compose(.SendPressed)) { errors.Reports.note(.SendPrompt) }
-    if m is .Launch(.Problem(.LocalData(_))) { errors.Reports.report(.RestoreFailed) }
+    if m is .Launch(.Problem(.LocalData(_) | .DamagedData)) { errors.Reports.report(.RestoreFailed) }
 }

@@ -71,6 +71,8 @@ pub fn Facts.new() -> Facts { Facts {} }
     /// Done once the app starts again as soon as it has ended. Whoever asked for it ends it then.
     Restart
     DeleteAppData
+    /// Takes the damaged file with the settings out of the way, and starts again.
+    StartFresh
 }
 @derive(Eq, Show) pub enum Answer { Pending, Done, Imported(str), Failed(str) }
 pub service Host {
@@ -174,10 +176,13 @@ test "only success on the current removal retires a sound" {
     assert d.removed_sound(.Answer(core.RequestId.new(2), .Done)) == .Some("Bell.caf")
 }
 
+/// The answer was shown, and the same can be asked for again.
+pub fn Device.forget(mut d: Device, task: Task) { d.runs.retain { run => run.task != task } }
+
 /// Whether the app starts again as soon as it has ended, so that it can end now.
 pub fn Device.starts_again(d: Device, u: Update) -> bool {
     let .Answer(id, .Done) = u else { return false }
-    d.runs.any({ run => run.id == id && (run.task is .Restart | .DeleteAppData) })
+    d.runs.any({ run => run.id == id && (run.task is .Restart | .DeleteAppData | .StartFresh) })
 }
 
 @derive(Copy, Eq) pub struct TestReceipt { priv id: core.RequestId }

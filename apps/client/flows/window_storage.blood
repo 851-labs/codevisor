@@ -1,20 +1,23 @@
 namespace client
 
-fn restore_layouts(mut state: window.State, folder: str)
+/// Gives whether a part of it was damaged, and is set aside now.
+fn restore_layouts(mut state: window.State, folder: str) -> bool
     needs { sqlite.Native, std.sys.Fs } fails { storage.Problem } {
     let existing = storage.Database.open_existing(folder)?
-    let .Some(db) = move existing else { state.restore_choices(.None); return }
+    let .Some(db) = move existing else { state.restore_choices(.None); return false }
     defer storage.Database.close(move db)
-    state.restore_choices(db.value(.Values, "composer-defaults")?)
+    let is_damaged = false
+    state.restore_choices(db.readable_value(.Values, "composer-defaults", mut is_damaged)?)
     let rows = db.values_from(.Values, pages.LAYOUT_PREFIX)?
     let swift = db.value(.Values, pages.SWIFT_LAYOUT_KEY) ?? .None
     if swift is .Some(now) { give_way(db, mut rows, now) }
     state.restore_visits(db.values_from(.Values, web.HISTORY_PREFIX) ?? [])
     state.restore_layouts(move rows, move swift)
-    state.restore_navigation(take_over_changes(db, db.value(.Values, window.NAVIGATION_KEY)?))
+    state.restore_navigation(take_over_changes(db, db.readable_value(.Values, window.NAVIGATION_KEY, mut is_damaged)?))
     for list in ["settings", "feature-flags"] {
         if db.value(.Values, "${account_sync.SWIFT_COPY}$list")? is .Some(json) { state.take_over_settings(list, json) }
     }
+    is_damaged
 }
 
 fn record_layouts(mut state: window.State, line: storage.Line) {

@@ -22,7 +22,7 @@ pub fn perform(task: client.device.Task) -> Option<client.device.Answer> needs {
         .OpenNetworkSettings => Privacy.access(3, 2)
         .Restart => Privacy.access(0, 3)
         .CheckDisk | .CloseDiskGuide => return .None
-        .Ask(_) | .OpenSystemSettings(_) | .OpenAtLogin(_) | .DeleteAppData
+        .Ask(_) | .OpenSystemSettings(_) | .OpenAtLogin(_) | .DeleteAppData | .StartFresh
         | .OpenWebPage(_) | .PlaySound(_) | .AddSound(_) | .RemoveSound(_)
         | .SendTestNotification => return .None
     }

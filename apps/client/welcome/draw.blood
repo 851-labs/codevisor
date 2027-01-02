@@ -14,7 +14,7 @@ fn title(gate: client.launch.Gate) -> str {
         .Checking | .Asking(_) => "Getting things set up"
         .Setup(progress, _) => if progress.finished() { "You're all set" } else { "Getting things set up" }
         .Saving | .Writing => "Saving your settings"
-        .Problem(.LocalData(_)) => "Codevisor Couldn’t Open Its Data"
+        .Problem(.LocalData(_) | .DamagedData) => "Codevisor Couldn’t Open Its Data"
         .Problem(.Upgrade(_)) => "Codevisor Couldn’t Update Your Data"
         .Problem(.FirstRun(_)) => "Setup Couldn’t Finish"
         .Problem(.Save(_)) => "Codevisor Couldn’t Save Your Settings"
@@ -79,7 +79,7 @@ priv fn State.draw_message(s: State, p: kit.Palette, mut v: ui.View<client.launc
             kit.scroll.area(mut v, "error", p, room, kit.scroll.ScrollAreaStyle {}) { mut v =>
                 note(s.what_went_wrong(), p, mut v)
             }
-            recovery(s.help, s.can_continue(), p, mut v)
+            recovery(s, p, mut v)
         }
     }
 }
@@ -240,12 +240,16 @@ priv fn question(ask: client.launch.Prompt, finished: bool, p: kit.Palette, mut 
     }
 }
 
-priv fn recovery(help: client.launch.Help, remote: bool, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+priv fn recovery(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    let help = s.help
     let state = kit.ControlState { is_enabled: help is .Idle | .Failed(_) }
     v.col("actions", ui.Box { h: .Hug, gap: 14.0, align: .Center }) { mut v =>
         v.row("buttons", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            if s.can_start_fresh() {
+                kit.button(mut v, "fresh", "Start Fresh", kit.Button { size: .Large, role: .Primary }, p, .StartFresh)
+            }
             retry(p, mut v)
-            if remote {
+            if s.can_continue() {
                 let b = kit.Button { size: .Large, help: WITHOUT_SERVER }
                 kit.button(mut v, "remote", "Continue Anyway", b, p, .Continue)
             } else {

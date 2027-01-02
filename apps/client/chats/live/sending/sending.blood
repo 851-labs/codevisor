@@ -58,7 +58,11 @@ fn deliver(
         let has_answer = match client.calls.Addresses.address(machine) {
             .Ok(at) => match next {
                 .Change(change) => settle_change(number, state, at, chat, change)
-                .Prompt(prompt) => send_prompt(number, state, at, chat, prompt)
+                .Prompt(prompt) => scope {
+                    let watching = fork { tell_silence(number, state) }
+                    defer std.tasks.Task.cancel(move watching)
+                    send_prompt(number, state, at, chat, prompt)
+                }
             }
             .Err(why) => !why.is_for_later()
         }
@@ -93,6 +97,14 @@ priv fn send_prompt(
 }
 /// A server that restarts is back before anyone has to hear of it.
 priv const MISSES_BEFORE_DELAY: u64 = 3
+/// A machine that fell asleep, or a network that is gone, doesn't end the connection. Nobody would know for a minute.
+priv const LONGEST_SILENCE_MS: i64 = 8000
+priv fn tell_silence(
+    number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>
+) needs { worker.Wake, std.tasks.Tasks } {
+    std.tasks.sleep(std.time.millis(LONGEST_SILENCE_MS)) ?? return
+    tell_delay(number, state)
+}
 priv fn tell_delay(
     number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>
 ) needs { worker.Wake } {

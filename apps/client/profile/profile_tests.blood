@@ -33,7 +33,7 @@ priv fn load_once(folder: str) -> Kept needs { sqlite.Native, Defaults, std.sys.
         defer std.test.TempDir.close_quiet(move folder)
         let d = client.storage.Database.open(folder.path())?
         defer client.storage.Database.close(move d)
-        assert !kept(d)?.has_finished_welcome
+        assert kept(d)?.before == .NoWelcome
         d.apply(swift_settings(
             r#"{"hasCompletedOnboarding":true,"confirmBeforeQuitting":false,"other":1,"notificationSoundsEnabled":false,"chatFinishedSoundPath":"a.caf"}"#
         ))?
@@ -48,7 +48,7 @@ priv fn load_once(folder: str) -> Kept needs { sqlite.Native, Defaults, std.sys.
         ])?
         let all = kept(d)?
         let now = preferences(all)
-        assert all.has_finished_welcome
+        assert all.before == .Welcomed
         assert now.is_on(.Notifications) && now.is_on(.Banners) && !now.is_on(.Sounds)
         assert !now.is_on(.AskBeforeQuitting) && now.is_on(.AskBeforeClosing)
         assert now.text(.FinishedSound) == "a.caf"
@@ -113,6 +113,23 @@ priv fn load_once(folder: str) -> Kept needs { sqlite.Native, Defaults, std.sys.
         }
     }
 }
+@tag("live") test "settings that can't be read are set aside once, and share nothing" {
+    provide { std.sys.Host, sqlite.Native, Defaults, LiveDefaults } {
+        let folder = std.test.TempDir.with_prefix("profile")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let d = client.storage.Database.open(folder.path())?
+        let written = try d.apply(swift_settings("{\"hasCompletedOnboarding\":tr"))
+        client.storage.Database.close(move d)
+        written?
+        let first = load_once(folder.path())?
+        assert first.before == .Damaged
+        assert !preferences(first).is_on(.ShareAnalytics) && !preferences(first).may_report()
+        // The next start knows the same, without the damage.
+        let second = load_once(folder.path())?
+        assert second.before == .Welcomed
+        assert !preferences(second).is_on(.ShareAnalytics) && !preferences(second).may_report()
+    }
+}
 @tag("live") test "an interrupted opt-out wins over a stale on value until a new explicit opt-in" {
     provide { std.sys.Host, sqlite.Native, Defaults } {
         let temporary = std.test.TempDir.with_prefix("profile")?
@@ -139,7 +156,7 @@ priv fn load_once(folder: str) -> Kept needs { sqlite.Native, Defaults, std.sys.
         let d = client.storage.Database.open(folder.path())?
         defer client.storage.Database.close(move d)
         let all = kept(d)?
-        assert all.has_finished_welcome
+        assert all.before == .Welcomed
         let now = preferences(all)
         for (setting, value) in chosen { assert (setting, now.value(setting)) == (setting, value.clone()) }
         assert (d.value(.Values, "settings")? ?? "").starts_with(r#"{"later":{"size":1.50},"#)
