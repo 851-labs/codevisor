@@ -36,6 +36,7 @@ export interface CloudSandboxes extends Pick<CloudSandboxClient, "exchange"> {
 
 export interface SandboxesService {
   readonly checkpoint?: () => void
+  readonly workspaceDeleted?: (workspaceId: string) => Promise<void>
   readonly wakeMachine?: (machineId: string) => Promise<void>
   readonly sandboxes: Sandboxes
   readonly storeArchive?: (

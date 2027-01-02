@@ -125,6 +125,17 @@ describe("bot chats", () => {
     expect(child.createdByAgentMachineId).toBe(child.serverId)
   })
 
+  it("says which workspace is gone when a bot is deleted, for the sandbox that was its machine", async () => {
+    const running = await setUp()
+    const workspaceDeleted = vi.fn(async () => undefined)
+    Object.assign(running.services, { sandboxes: { workspaceDeleted } })
+    const bot = decodeBot((await createBot(running, { projectIds: [] })).body)
+
+    await jsonRequest(running.server, `/v1/bots/${bot.id}`, { method: "DELETE" })
+
+    expect(workspaceDeleted.mock.calls).toEqual([[bot.workspaceId]])
+  })
+
   it("takes new panes in a bot's own workspace and in its sub-agents' workspaces", async () => {
     const running = await setUp()
     await running.addProject("api-project", "api")

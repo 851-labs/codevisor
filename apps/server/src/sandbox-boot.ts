@@ -45,7 +45,7 @@ import { FIRST_AGENT_WAIT, pushRemainingAgents } from "./infra/sandbox-agents.js
 import { importSandboxArchives } from "./infra/sandbox-archive-import.js"
 import { storeSandboxArchive } from "./infra/sandbox-archive.js"
 import type { SandboxCatalogDeps } from "./infra/sandbox-catalog.js"
-import { scheduleCheckpoints } from "./infra/sandbox-checkpoint.js"
+import { scheduleCheckpoints, workspaceDeletedTeller } from "./infra/sandbox-checkpoint.js"
 import { restoreFromCloud } from "./infra/sandbox-cloud-restore.js"
 import {
   hostsLocally,
@@ -237,7 +237,12 @@ export const startSandboxes = (
   return {
     sandboxes: machines,
     releaseChannel,
-    ...(cloudGuest ? { checkpoint: scheduleCheckpoints(cloudSandboxes) } : {}),
+    ...(cloudGuest
+      ? {
+          checkpoint: scheduleCheckpoints(cloudSandboxes),
+          workspaceDeleted: workspaceDeletedTeller(cloudSandboxes, delay)
+        }
+      : {}),
     wakeMachine: (machineId) => wakeSandboxPeer(options, cloudSandboxes, machines, machineId),
     storeArchive: (request, local) =>
       storeSandboxArchive(

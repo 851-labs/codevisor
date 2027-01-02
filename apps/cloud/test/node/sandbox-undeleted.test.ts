@@ -300,6 +300,23 @@ describe("a sandbox whose chats the person has deleted too", () => {
     expect(await world.deps.services.store.archive(world.deps.userId, id)).toBeUndefined()
   })
 
+  it("is deleted when the sandbox says so itself, but only for its own workspace", async () => {
+    const { world, id, allow } = await refusingWorld()
+    await withBackup(world)
+    allow()
+    const { deviceId = "" } = await world.deps.records.existing(id)
+
+    await world.manager.workspaceDeleted(deviceId, "ws-other")
+    await world.manager.workspaceDeleted("another-device", "ws-1")
+    await world.settled()
+    expect((await world.deps.records.existing(id)).state).toBe("ready")
+
+    await world.manager.workspaceDeleted(deviceId, "WS-1")
+    await world.manager.destroy(id, { discardsChats: true }).catch(() => undefined)
+    await world.settled()
+    expect(await world.deps.records.get(id)).toBeUndefined()
+  })
+
   it("is paused when the provider refuses, and goes within the hour", async () => {
     const { world, id, attempts, allow } = await refusingWorld()
     const before = await withBackup(world)
