@@ -20,6 +20,8 @@ pub struct LaidText {
     pub opacity: f32 = 1.0
     pub line_height: f32
     pub baseline: f32
+    /// How much closer together its lines are than `line_height`.
+    slack: f32 = 0.0
     /// The lines TextKit makes `extra_height` taller, a bit for each of the first 64.
     pub tall_lines: u64 = 0
     pub extra_height: f32 = 0.0

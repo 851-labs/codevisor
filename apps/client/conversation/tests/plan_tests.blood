@@ -27,8 +27,8 @@ test "Progress opens with the keyboard, updates in place and leaves with the las
         assert d.page.state.progress_panel is .Collapsed
         say(mut d, .Todo([client.chats.Task { text: "Measure", stage: .Done }]))
         assert !has_tasks(d.page.state.known)
-        assert d.page.state.transcript.row_texts().len() == 2
+        assert d.page.state.transcript.row_texts().len() == 3
         say(mut d, .Todo([]))
-        assert d.page.state.transcript.row_texts().len() == 2
+        assert d.page.state.transcript.row_texts().len() == 3
     }
 }

@@ -1,12 +1,17 @@
 /// The code and table frames used by conversation Markdown.
 namespace kit.markdown
 
+/// How much closer Swift has the lines of one paragraph than lines that stand alone.
+const CHAT_LINE_SLACK: f32 = 0.7
 /// Shared with the estimate for an answer that hasn't been measured yet.
 pub const CHAT_CODE_LINE: f32 = 15.0
 const CHAT_HEADER: f32 = 27.0
-pub const CHAT_CODE_FRAME: f32 = CHAT_HEADER + 10.0 + 11.0
+/// Where the code begins: below the header, the line under it, and some room.
+const CHAT_CODE_TOP: f32 = CHAT_HEADER + 11.0
+pub const CHAT_CODE_FRAME: f32 = CHAT_CODE_TOP + 10.0
 pub const CHAT_FRAME_BEFORE: f32 = 15.0
-pub const CHAT_CODE_AFTER: f32 = 13.0
+pub const CHAT_TABLE_BEFORE: f32 = 14.5
+pub const CHAT_CODE_AFTER: f32 = 15.0
 
 /// The GitHub themes bundled with CodevisorTheming. Resolve roles at paint time so a theme
 /// change also recolors code that was parsed before the switch.

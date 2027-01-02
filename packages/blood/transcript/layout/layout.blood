@@ -70,8 +70,7 @@ priv fn gap_above_row<Msg>(mut v: ui.View<Msg>, s: State, index: u64, m: kit.Met
     if s.rows[index - 1].shape is .Prompt && s.rows[index].card is .Some(c) && c.style is .Failure(_) | .SignIn {
         return 20.0
     }
-    if s.rows[index - 1].shape is .Prompt && !s.rows[index].lines.is_empty()
-        && s.rows[index].lines[0].placement is .Header { gap - 2.0 } else { gap }
+    gap
 }
 fn gap_below_row<Msg>(mut v: ui.View<Msg>, above: Row, shape: RowKind, m: kit.Metrics) -> f32 {
     let gap = gap_between(above.shape, shape)
@@ -117,7 +116,7 @@ fn layout_row<Msg>(mut v: ui.View<Msg>, s: State, f: PageSize, index: u64) -> Ro
             .Work => if row.style is .Marker(_) { 18.0 } else { layout_lines(
                 mut v, s, mut shown, kit.markdown.TextColumn { doc, w, theme: print }, 0, row.lines.len(), 0.0
             ) }
-            .Actions => 26.0
+            .Actions => row.actions_height()
             .Generation(_) => IMAGE_RESULT_HEIGHT
             .History(_) => HISTORY_HEIGHT
             .Status => 28.0 + print.size_offset()
@@ -197,14 +196,14 @@ priv fn layout_prompt<Msg>(
     let most = std.num.max(1.0, w - BUBBLE_OPPOSITE_GAP - BUBBLE_SIDE_PADDING * 2.0)
     let (k, t) = kit.markdown.wrap_piece(mut v, doc, s.rows[shown.row].id.raw, 0, most, print)
     let lines = t.lines.len()
-    // TextKit counts the space at which a line wraps, and the bubble has a point to spare.
+    // TextKit counts the space at which a line wraps.
     let words: [u8] = doc.piece_text(doc.pieces[0])
     let reach: f32 = 0.0
     for line in t.lines {
         let wraps = line.end.to_u64() < words.len() && words[line.end.to_u64()] == ' '
         reach = std.num.max(reach, line.w + if wraps { v.measure_text(" ", print.metrics.font(.Body)) } else { 0.0 })
     }
-    let wide = std.num.min(most, std.f32.ceil(reach) + 1.0)
+    let wide = std.num.min(most, std.f32.ceil(reach))
     let more = bubble_extra_padding(lines)
     let body = kit.markdown.LaidText {
         block: 0, piece: 0, key: k, x: w - wide - BUBBLE_SIDE_PADDING, y: top + BUBBLE_TOP_PADDING + more, w: wide + 1.0

@@ -172,7 +172,8 @@ priv fn history(chip: Chip) -> Vec<api.MachineLoadSample> {
 priv fn sample_checkout(space: str) -> bool {
     match space {
         "add-skin-tones-to-the-picker" | "chart-token-spend-per-model" | "cache-prompt-prefixes-between-runs"
-        | "show-fan-speed-in-the-menu-bar" | "redesign-the-pricing-page" | "fix-search-for-flag-emoji" => true
+        | "show-fan-speed-in-the-menu-bar" | "redesign-the-pricing-page" | "fix-search-for-flag-emoji"
+        | "rotate-the-tls-certificates" => true
         _ => false
     }
 }

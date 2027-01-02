@@ -80,9 +80,10 @@ fn estimate_reply_height(source: str) -> f32 {
 priv fn gap_between_blocks(above: BlockKind, part: BlockKind) -> f32 {
     if above is .Nothing { return 0.0 }
     if part is .Table && above is .Table { return 0.0 }
-    if part is .Code | .Table { return kit.markdown.CHAT_FRAME_BEFORE }
+    if part is .Table { return kit.markdown.CHAT_TABLE_BEFORE }
+    if part is .Code { return kit.markdown.CHAT_FRAME_BEFORE }
     if above is .Code { return kit.markdown.CHAT_CODE_AFTER }
-    if part is .Item { return if above is .Item { 1.25 } else { 2.0 } }
+    if part is .Item { return if above is .Item { 1.25 } else { 2.7 } }
     if part is .Heading { return kit.SPACE_L }
     if above is .Heading { kit.SPACE_XS } else { kit.markdown.BLOCK_GAP }
 }
