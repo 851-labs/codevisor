@@ -25,7 +25,10 @@ pub fn last_seen(folder: str, servers: Vec<Server>) -> client.workspaces.Snapsho
             machine.name = seen.machines[i].name.clone()
             machine.kind = client.workspaces.reported_kind(seen.machines[i].icon)
             out.sessions.append_move(bot_sessions(seen.machines[i].records, server.id))
-            out.workspaces.append_move(workspaces_of(seen.machines[i].records, server.id))
+            let workspaces = workspaces_of(seen.machines[i].records, server.id)
+            let archived: Vec<client.workspaces.Workspace> = []
+            out.tell_apart(server.id, mut workspaces, mut archived)
+            out.workspaces.append_move(move workspaces)
         }
         out.machines.push(move machine)
     }

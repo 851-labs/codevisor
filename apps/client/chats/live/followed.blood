@@ -101,7 +101,7 @@ fn Hub.open(
         return .Some(h.last_number)
     }
     h.last_number += 1
-    let outgoing = [u.outgoing() for u in h.saved if u.chat == chat.text]
+    let outgoing = [u.outgoing() for u in h.saved if u.chat == chat.key()]
     h.followed.push(Followed { number: h.last_number, machine: machine.clone(), chat: chat.clone(), outgoing })
     .Some(h.last_number)
 }

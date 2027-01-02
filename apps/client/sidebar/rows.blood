@@ -16,8 +16,8 @@ const FAILED_DOT: f32 = UNREAD_DOT * 0.8
 fn Selection.row_id(s: Selection) -> str {
     match s {
         .NewChat => NEW_CHAT_ROW.clone(), .Feed => client.filing.FEED_ROW.clone()
-        .Workspace(id) => "$WORKSPACE_PREFIX${id.text}"
-        .Archived(id) => "archived:${id.text}"
+        .Workspace(id) => "$WORKSPACE_PREFIX${id.key()}"
+        .Archived(id) => "archived:${id.key()}"
     }
 }
 /// What the row opens, or nothing for the row of a machine.
@@ -25,10 +25,10 @@ fn Selection.of_row(id: str) -> Option<Selection> {
     if id == NEW_CHAT_ROW || id == SETUP_ROW { return .Some(.NewChat) }
     if id == client.filing.FEED_ROW { return .Some(.Feed) }
     if id.starts_with("archived:") {
-        return .Some(.Archived(client.workspaces.WorkspaceId { text: id[9..].clone() }))
+        return .Some(.Archived(client.workspaces.WorkspaceId.of_key(id[9..])))
     }
     if !id.starts_with(WORKSPACE_PREFIX) { return .None }
-    .Some(.Workspace(client.workspaces.WorkspaceId { text: id[WORKSPACE_PREFIX.len()..].clone() }))
+    .Some(.Workspace(client.workspaces.WorkspaceId.of_key(id[WORKSPACE_PREFIX.len()..])))
 }
 
 /// The row of the feed, or none. True when it is another one than before, which `show` has to draw.

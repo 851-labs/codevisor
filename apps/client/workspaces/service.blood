@@ -94,6 +94,7 @@ pub fn Snapshot.apply(mut s: Snapshot, move update: MachineUpdate) -> Option<Mac
             s.sessions.append_move(move sessions)
         }
         .Workspaces { machine, workspaces, archived } => {
+            s.tell_apart(machine, mut workspaces, mut archived)
             s.archived.retain { w => w.machine != machine }
             s.archived.append_move(move archived)
             s.archived.sort_by({ a, b => latest_first(a.archived_at, b.archived_at) })

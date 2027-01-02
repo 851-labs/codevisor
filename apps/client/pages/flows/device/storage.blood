@@ -35,7 +35,7 @@ pub fn Layouts.read(rows: Vec<(str, str)>, swift: Option<str>, swift_cards: Opti
 /// Keep the session usable without overwriting records we could not read.
 pub fn Layouts.unavailable() -> Layouts { Layouts { rows: .Unavailable, legacy: Map.new() } }
 
-fn layout_key(id: client.workspaces.WorkspaceId) -> str { "$LAYOUT_PREFIX${id.text}" }
+fn layout_key(id: client.workspaces.WorkspaceId) -> str { "$LAYOUT_PREFIX${id.key()}" }
 
 pub fn Layouts.open(values: Layouts, w: client.workspaces.Workspace) -> State {
     let .Loaded(rows) = values.rows else { return State.new(w) }
