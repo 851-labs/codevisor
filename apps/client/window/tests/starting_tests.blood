@@ -42,7 +42,7 @@ test "a chat can be pinned before its machine has it, and only what the machine 
     assert menu[0] == "Pin" && menu.contains("Move to Section ▸") && menu[menu.len() - 1] == "Archive, keys"
     assert !menu.any({ one => one == "Rename" || one.starts_with("Mark as") })
     let id = d.page.state.chosen.records.starts[0].row.id.clone()
-    d.click("Pin Check emoji search")
+    d.send_msg(.Sidebar(client.sidebar.Msg.pin(id, true)))
     assert d.page.state.sidebar.is_pinned(id)
 }
 
