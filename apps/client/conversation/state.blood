@@ -6,6 +6,9 @@ enum DraftFocus { Idle, AwaitingField }
 
 @derive(Copy, Eq) pub enum Access { Interactive, ReadOnly }
 
+// Independent: whether the chat is open, whether its connection holds and whether somebody may write in it. A chat that
+// is open stays so while the machine is away, and an archived one is read over the same connection. What the agent asks
+// and what is typed meanwhile are the agent's and the person's.
 pub struct State {
     priv progress_panel: ProgressPanel = .Collapsed
     priv access: Access = .Interactive

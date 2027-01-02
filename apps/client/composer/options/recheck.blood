@@ -24,6 +24,7 @@ pub fn State.harnesses_changed(mut s: State, machine: client.workspaces.MachineI
         .Failed(_) => s.picker = .Initial
         .Loading(_, session) => s.picker = .NeedCatalog(session.clone())
         .Draft(_) | .Initial | .Reading(_) | .NeedCatalog(_) => {}
+        .Absent(session) => s.picker = .NeedCatalog(session.clone())
     }
 }
 

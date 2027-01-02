@@ -25,6 +25,14 @@ priv fn from_library(all: api.SkillsList) -> api.ComposerSkills {
         for s in all.skills if s.invalid != .Some(true) && !reserved.contains(s.directory_name)
     ] }
 }
+/// Why there is nothing to choose from a harness that a chat has.
+priv fn absence_of(harness: str, all: Vec<api.Harness>) -> str {
+    let .Some(h) = all.find({ h => h.id == harness }) else { return "This machine doesn’t know the agent of this chat" }
+    if !h.enabled { return "${h.name} is turned off in Settings" }
+    if !(h.readiness.state is .Ready) { return "${h.name} isn’t installed on this machine" }
+    if h.auth is .Some(auth) && auth.state is .Unauthenticated | .Expired { return "Sign in to ${h.name} in Settings" }
+    "${h.name} doesn’t say which models it has"
+}
 impl client.calls.Question<client.models.Event> for Question {
     fn request(q: Self) -> api.Request {
         match q.action {
@@ -44,6 +52,7 @@ impl client.calls.Question<client.models.Event> for Question {
             }
             .Library => api.get_skills()
             .Session(chat) => api.get_session(chat)
+            .Absence(_) => api.get_harnesses()
             .Catalog { harness, cwd, check } => api.get_capabilities(api.GetCapabilitiesQuery {
                 harness_id: harness.clone(), cwd: cwd.clone(), check: .Some(check.word())
             })
@@ -68,6 +77,9 @@ impl client.calls.Question<client.models.Event> for Question {
             })
             .Library => .Skills(match move reply.read<api.SkillsList>() {
                 .Ok(all) => .Ok(from_library(all)), .Err(why) => .Err(move why)
+            })
+            .Absence(harness) => .Absence(match move reply.read<Vec<api.Harness>>() {
+                .Ok(all) => .Ok(absence_of(harness, all)), .Err(why) => .Err(move why)
             })
             .Session(_) => .Session(match move reply.read<Detail>() {
                 .Ok(detail) => .Ok(session_from(move detail)), .Err(why) => .Err(move why)
@@ -226,4 +238,23 @@ test "of a library only what works and is there for a person counts, by the name
     let e = q.event(core.RequestId.new(1), .Answered(api.Json { text }))
     assert q.request().path == "/v1/skills" && e.answer is .Skills(.Ok(all))
         && [s.name.clone() for s in all.skills] == ["deploy"]
+}
+
+test "a harness that offers nothing says why" {
+    let shared = r#""symbolName":"","source":"","launchKind":"cli""#
+    let q = Question { action: .Absence("codex") }
+    for (facts, expected) in [
+        (r#""enabled":false,"readiness":{"state":"ready"}"#, "Codex is turned off in Settings")
+        (r#""enabled":true,"readiness":{"state":"unavailable"}"#, "Codex isn’t installed on this machine")
+        (
+            r#""enabled":true,"readiness":{"state":"ready"},"auth":{"state":"expired","accounts":[],"loginMethods":[],"supportsMultipleAccounts":false}"#,
+            "Sign in to Codex in Settings"
+        )
+    ] {
+        let text = "[{\"id\":\"codex\",\"name\":\"Codex\",$shared,$facts}]"
+        let e = q.event(core.RequestId.new(1), .Answered(api.Json { text }))
+        assert e.answer is .Absence(.Ok(why)) && why == expected
+    }
+    let e = q.event(core.RequestId.new(1), .Answered(api.Json { text: "[]" }))
+    assert e.answer is .Absence(.Ok(why)) && why == "This machine doesn’t know the agent of this chat"
 }

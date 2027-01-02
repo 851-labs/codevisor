@@ -17,8 +17,9 @@ fn setups_of(page: api.TranscriptPage) -> Vec<client.chats.Setup> {
         // One that can't be read is of a newer server.
         let a = json.read<SetupActivity>() ?? continue
         out.push(client.chats.Setup {
-            id: a.id.clone(), after: a.after_item_id.clone(), more: remaining_text("", a.resource)
-            log: std.text.join(a.lines.clone() ?? [], "\n")
+            id: a.id.clone(), after: a.after_item_id.clone()
+            log: if remaining_text("", a.resource) is .Some(body) { .OnMachine(body) }
+                else { .Here(std.text.join(a.lines.clone() ?? [], "\n")) }
             kind: match a.kind { "project.setup" => .Project, "sandbox.restore" => .Sandbox, _ => .Worktree }
             stage: match a.state {
                 "completed" => .Done { ms: if a.duration_ms is .Some(n) && n > 0.0 { .Some(n.to_u64()) } else { .None } }
@@ -39,7 +40,7 @@ test "the setups of a chat keep their order, their place and where their log is"
         ]
     }
     let all = setups_of(page)
-    assert all.len() == 3 && all[0].stage == (.Done { ms: .Some(4200) }) && all[0].more is .Some(b) && b.item == "setup:a"
-    assert all[1].after == .Some("m") && all[1].log == "one\ntwo" && all[1].kind is .Sandbox
+    assert all.len() == 3 && all[0].stage == (.Done { ms: .Some(4200) }) && all[0].log is .OnMachine(b) && b.item == "setup:a"
+    assert all[1].after == .Some("m") && all[1].log == (.Here("one\ntwo")) && all[1].kind is .Sandbox
     assert all[2].stage == (.Failed { why: "exit 1" })
 }

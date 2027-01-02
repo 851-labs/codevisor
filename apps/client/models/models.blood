@@ -16,6 +16,8 @@ pub enum Request {
     Library
     Session(str)
     Catalog { harness: Option<str>, cwd: Option<str>, check: Check }
+    /// Why a catalog doesn't have this harness.
+    Absence(str)
     Choose { chat: str, option: OptionId, value: str }
 }
 /// A project can have a plugin switched off, and a chat can have skills of its own. `chat` is empty for a draft, and
@@ -28,6 +30,8 @@ pub enum Answer {
     Skills(Result<api.ComposerSkills, api.Failure>)
     Session(Result<Session, api.Failure>)
     Catalog(Result<Vec<Harness>, api.Failure>)
+    /// In the words of a person, such as “Codex is turned off in Settings”.
+    Absence(Result<str, api.Failure>)
     Chosen(Result<Confirmation, api.Failure>)
 }
 pub enum Confirmation { Accepted, Mode(str), Options(Vec<Parameter>) }
