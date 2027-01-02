@@ -265,7 +265,7 @@ priv fn draw_entry(
             }
             .Status => if alpha > 0.0 { draw_status(mut v, g, r) }
             .Delivery => draw_delivery(mut v, g, r)
-            .Card => if row.card is .Some(card) { draw_card(mut v, g, r, card) }
+            .Card => if row.card is .Some(card) { draw_card(mut v, g, r, card.get()) }
             .App => if row.app is .Some(app) { draw_app(mut v, g, r, app) }
         }
     }
@@ -331,11 +331,12 @@ fn Row.accessibility_name(r: Row) -> str {
     if r.reply_style is .Proposal { return "Proposed Plan" }
     // It says itself what it is, such as "Worked for 9s".
     if r.shape is .Note && !r.text.is_empty() { return accessibility_excerpt(r.text).to_owned() }
-    if r.card is .Some(c) && c.style is .Inline(action) {
+    if r.card is .Some(boxed) && boxed.get().style is .Inline(action) {
+        let c = boxed.get()
         if action is .SetUp | .Declined || !c.decline_title.is_empty() { return c.title.clone() }
         return "Plugin"
     }
-    if r.card is .Some(c) && !c.has_actions() { return "Notice" }
+    if r.card is .Some(c) && !c.get().has_actions() { return "Notice" }
     match r.shape {
         .Prompt => "You", .Reply => "Answer", .Work => "Work", .Actions => "Answer actions", .Status => "Status"
         .History(_) => "History"

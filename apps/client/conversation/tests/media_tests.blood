@@ -58,7 +58,7 @@ test "opening work keeps the generated picture once, even when it is the entire 
     }
     let step = client.chats.Step {
         kind: .ImageGeneration, id: "g", title: "Generated image"
-        stage: .Generated(picture.clone())
+        stage: .Generated(std.Box.new(picture.clone()))
     }
     let t = client.chats.Turn { id: "t", parts: [.Did(step.clone())], progress: .Ended { seconds: 2 } }
     assert separate_files(t) && file_row(t, []).attachments.len() == 1

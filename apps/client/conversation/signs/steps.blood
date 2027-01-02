@@ -9,7 +9,7 @@ fn gateway_step(
     let icon: client.icons.Icon = match step.gateway {
         .Discovery => .Search, .Skill { .. } => .SkillBook, .Plain | .Workflow(_) => sign_icon(sign)
     }
-    let failure: Option<str> = if step.gateway is .Workflow(w) { w.failure(step.stage) } else { .None }
+    let failure: Option<str> = if step.gateway is .Workflow(w) { w.get().failure(step.stage) } else { .None }
     let out = transcript.WorkStep {
         id: .Some(row_id(turn, "tool ${step.id}")), title: step.title.clone(), symbol: icon.symbol()
         picture: step_picture(sign, art), images: shots(step, art)
@@ -25,13 +25,13 @@ test "a failed workflow says why under its title, and a good one what came out" 
     let w = client.chats.Workflow { description: "Open the preview", end: .Failed("No such tab\n    at run (a.js:1)") }
     let step = client.chats.Step {
         id: "w", title: "Open the preview — failed: No such tab", kind: .Other("other")
-        stage: .Failed { reason: "", exit: .None }, output: "{}", gateway: .Workflow(w.clone())
+        stage: .Failed { reason: "", exit: .None }, output: "{}", gateway: .Workflow(std.Box.new(w.clone()))
     }
     let made = tool_step("t", step, [])
     assert made.title == step.title && made.detail == "No such tab" && made.children.is_empty()
     w.end = .Finished
     w.sign = .Some(.Site("https://example.org"))
-    step.gateway = .Workflow(move w)
+    step.gateway = .Workflow(std.Box.new(move w))
     step.stage = .Done { exit: .None }
     step.output = "done"
     let image = kit.images.Image { name: "Icon", source: "file:/a.png", width: 32, height: 32 }

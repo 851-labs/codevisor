@@ -42,7 +42,8 @@ pub struct Row {
     pub text: str = ""
     /// The name of a file, or why a message wasn't delivered.
     priv title: str = ""
-    priv card: Option<Card> = .None
+    /// Behind a pointer: it is large, and nearly no row has one.
+    priv card: Option<std.Box<Card>> = .None
     priv app: Option<AppCard> = .None
     /// What its page is for the window, once it was drawn.
     priv app_id: ui.Id = ui.Id.none()
@@ -132,7 +133,7 @@ pub fn Row.code(file: str, source: str) -> Row {
 }
 /// For something that the person has to decide.
 pub fn Row.card(card: Card) -> Row {
-    Row { shape: .Card, text: card.title.clone(), card: .Some(card.clone()) }
+    Row { shape: .Card, text: card.title.clone(), card: .Some(std.Box.new(card.clone())) }
 }
 /// The row's document. A row that was not prepared makes one on the spot.
 fn Row.parse_doc(row: Row, assets: kit.markdown.Assets) -> kit.markdown.Doc {

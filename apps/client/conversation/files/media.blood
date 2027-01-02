@@ -92,9 +92,10 @@ fn answer_files(t: client.chats.Turn) -> Vec<client.chats.Attachment> {
         }
     }
     for part in t.parts {
-        if part is .Did(step) && step.stage is .Generated(file) && !files.any({ f => f.file_id == file.file_id }) {
-            files.push(file.clone())
-        }
+        let .Did(step) = part else { continue }
+        let .Generated(boxed) = step.stage else { continue }
+        let file = boxed.get()
+        if !files.any({ f => f.file_id == file.file_id }) { files.push(file.clone()) }
     }
     files
 }
@@ -181,9 +182,9 @@ priv fn State.files_with(s: State, id: str, mut changed: Set<str>) -> Option<Til
         }
         if item is .Turn(t) {
             for part in t.parts {
-                if part is .Did(step) && step.stage is .Generated(file) && file.file_id == id {
+                if part is .Did(step) && step.stage is .Generated(file) && file.get().file_id == id {
                     let _ = changed.insert(t.id.clone())
-                    found = .Some(.Kept(file.clone()))
+                    found = .Some(.Kept(file.get().clone()))
                 }
                 if part is .Said(m) {
                     if names_uncopied(message_text(m.text, m.more, s.bodies), id) {
