@@ -7,7 +7,7 @@ fn listen_at(path: str) -> std.os.Fd needs { std.sys.Fs, std.os.Libc } fails { T
     server.files.remove_quietly(path)
     match move try std.os.unix_listen_with_mode(path, WAITING_CALLERS, OWNER_ONLY) {
         .Ok(listener) => move listener,
-        .Err(errno) => fail trouble(0, "Couldn't listen on $path: ${errno.message()}"),
+        .Err(errno) => fail broken("Couldn't listen on $path: ${errno.message()}"),
     }
 }
 

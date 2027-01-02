@@ -54,10 +54,10 @@ priv fn saved_picture(app: server.app.App, picture: server.values.Value) -> Kept
     if picture.filled("result") is .Some(data) {
         return save_bytes(app, std.enc.base64_decode_vec_with(std.bytes.of_str(data), .Standard, .Lenient) ?? [], "Generated image.png", "image/png", false)?
     }
-    let saved = picture.owned("savedPath") ?? fail trouble(0, "Missing generated image")
-    let root = real_folder(server.files.join(app.settings.data, "codex/generated_images")) ?? fail trouble(0, "Missing generated image")
-    let path = real_folder(saved) ?? fail trouble(0, "Missing generated image")
-    if !path.starts_with("$root/") { fail trouble(0, "Missing generated image") }
+    let saved = picture.owned("savedPath") ?? fail broken("Missing generated image")
+    let root = real_folder(server.files.join(app.settings.data, "codex/generated_images")) ?? fail broken("Missing generated image")
+    let path = real_folder(saved) ?? fail broken("Missing generated image")
+    if !path.starts_with("$root/") { fail broken("Missing generated image") }
     save_path(app, path, "Generated image.png", "image/png")?
 }
 

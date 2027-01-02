@@ -69,7 +69,7 @@ priv fn controlled<T: ?Discard>(move outcome: Result<T, Trouble>) -> T fails { s
     match move outcome {
         .Ok(value) => move value,
         .Err(problem) => {
-            if problem.agent is .Some(_) { fail server.http.refused(422, problem.message) }
+            if problem.cause is .Agent { .. } { fail server.http.refused(422, problem.message) }
             fail problem.refusal()
         },
     }

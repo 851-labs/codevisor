@@ -39,7 +39,7 @@ pub fn open_git_helper(data: str, url: str) -> GitHelper needs { server.app.AppH
     if std.os.target() == .Windows { return windows_helper(folder, url, repository)? }
     let path = private_socket(folder)?
     let config = write_config(folder, url, helper_command(path))?
-    let .Ok(listener) = move try std.os.unix_listen_with_mode(path, BACKLOG, SOCKET_MODE) else { fail trouble(0, "The Git sign-in helper couldn't listen") }
+    let .Ok(listener) = move try std.os.unix_listen_with_mode(path, BACKLOG, SOCKET_MODE) else { fail broken("The Git sign-in helper couldn't listen") }
     GitHelper { listener: .Unix { fd: move listener }, repository, config }
 }
 
@@ -72,12 +72,12 @@ priv fn serve_git_socket(listener: std.os.Fd, repository: str, keeps_on: () -> b
 pub fn repository_config(folder: str) -> str needs { server.files.Access, server.environment.Account } fails { Trouble } {
     let own = server.environment.account_id()
     for path in [folder.clone(), server.files.join(folder, ".git")] {
-        let .Owned { by } = server.files.owner_of(path) else { fail trouble(0, "The checkout must belong to the runner") }
-        if !(by.kind is .Folder) || by.uid != own { fail trouble(0, "The checkout must belong to the runner") }
+        let .Owned { by } = server.files.owner_of(path) else { fail broken("The checkout must belong to the runner") }
+        if !(by.kind is .Folder) || by.uid != own { fail broken("The checkout must belong to the runner") }
     }
     let local = server.files.join(folder, ".git/config")
-    let .Owned { by } = server.files.owner_of(local) else { fail trouble(0, "Git configuration must belong to the runner") }
-    if !(by.kind is .File) || by.uid != own { fail trouble(0, "Git configuration must belong to the runner") }
+    let .Owned { by } = server.files.owner_of(local) else { fail broken("Git configuration must belong to the runner") }
+    if !(by.kind is .File) || by.uid != own { fail broken("Git configuration must belong to the runner") }
     local
 }
 
@@ -113,9 +113,9 @@ priv fn cloud_token(app: server.app.App) -> Option<str> needs { server.app.AppHo
 }
 
 priv fn github_path(url: str) -> str fails { Trouble } {
-    let found = server.text.first_match(url, REPOSITORY) ?? fail trouble(0, "Invalid runner repository")
+    let found = server.text.first_match(url, REPOSITORY) ?? fail broken("Invalid runner repository")
     let path = std.text.lower(found.said(1))
-    for part in path.split("/") { if part == "." || part == ".." { fail trouble(0, "Invalid runner repository") } }
+    for part in path.split("/") { if part == "." || part == ".." { fail broken("Invalid runner repository") } }
     path
 }
 
@@ -131,12 +131,12 @@ priv fn private_folder(data: str) -> str needs { server.app.AppHost } fails { Tr
 priv fn private_socket(folder: str) -> str needs { server.app.AppHost } fails { Trouble } {
     let path = server.files.join(folder, "auth.sock")
     let longest = if std.os.target() == .MacOs { LONGEST_SOCKET_ON_MAC } else { LONGEST_SOCKET }
-    if path.len() > longest { fail trouble(0, "Git socket path is too long") }
+    if path.len() > longest { fail broken("Git socket path is too long") }
     if server.files.owner_of(path) is .Owned { by } && by.kind is .Socket { server.files.remove_quietly(path) }
     path
 }
 
-priv fn unsafe_folder() -> Trouble { trouble(0, "Git credentials need a private directory owned by the runner") }
+priv fn unsafe_folder() -> Trouble { broken("Git credentials need a private directory owned by the runner") }
 
 fn write_config(folder: str, url: str, command: str) -> str needs { server.app.AppHost } fails { Trouble } {
     let address = server.values.text(url.strip_suffix("/") ?? url).to_json()

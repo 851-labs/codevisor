@@ -44,7 +44,7 @@ pub fn claude_token(app: server.app.App, caller: str, rejected: Option<str>) -> 
     match asked {
         .Ok(token) => token.clone(),
         .Err(problem) => {
-            if [401u16, 403u16, 409u16].to_vec().contains(problem.status) { fail server.vault.refused(.SignInAgain) }
+            if [401u16, 403u16, 409u16].any({ status => problem.status() == .Some(status) }) { fail server.vault.refused(.SignInAgain) }
             fail server.vault.outage(problem.message)
         },
     }
@@ -80,6 +80,6 @@ priv fn is_candidate(chat: server.values.Value, folder: str, session: Option<str
 }
 
 priv fn new_bearer() -> str needs { std.sys.Random } fails { Trouble } {
-    let .Ok(bytes) = try std.sys.Random.bytes(BEARER_BYTES) else { fail trouble(0, "This machine could not make a random number") }
+    let .Ok(bytes) = try std.sys.Random.bytes(BEARER_BYTES) else { fail broken("This machine could not make a random number") }
     std.enc.base64_str(bytes, .UrlNoPad)
 }

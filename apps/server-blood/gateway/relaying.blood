@@ -24,7 +24,7 @@ pub fn answer_call(app: server.app.App, caller: Option<server.relay.Peer>, given
     let .Some(claimed) = origin_in(body.record("origin")) else { return shown_problem(400, problem(EXPECTED)) }
     if path == "" { return shown_problem(400, problem(EXPECTED)) }
     if server.managed.is_managed(app) {
-        if server.managed.caller_problem(app, caller, claimed) is .Some(trouble) { return shown_problem(trouble.status, problem(trouble.message)) }
+        if server.managed.caller_problem(app, caller, claimed) is .Some(trouble) { return shown_problem(trouble.refusal().status, problem(trouble.message)) }
         server.managed.prepare_for_call(app, path)
     }
     let call = server.fleet.fleet_call(app, caller, claimed)

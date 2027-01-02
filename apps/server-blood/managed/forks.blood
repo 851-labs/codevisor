@@ -50,7 +50,7 @@ priv fn forked_thread(app: server.app.App, chat: str, binding: server.values.Val
     let account = account_for(app, chat, binding)?
     let answer = ask_runner(app, server.link.Request { method: "createAgentSession", params, account: .Some(account) })?
     let agent = (answer.as_text() ?? "").to_owned()
-    if agent == "" || agent == thread { fail trouble(0, "Codex didn't fork the thread") }
+    if agent == "" || agent == thread { fail broken("Codex didn't fork the thread") }
     if (try restore_settings(app, binding, agent, false)) is .Err(problem) {
         close_quietly(app, agent)
         fail problem
