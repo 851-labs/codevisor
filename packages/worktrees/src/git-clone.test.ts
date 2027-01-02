@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process"
+import { existsSync, writeFileSync } from "node:fs"
 import { createServer, type Server, type Socket } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -15,7 +16,13 @@ import {
   type RemoteProbeResult
 } from "./git-clone.js"
 import { expectInstanceOf, makeGitRepo, testTempDir } from "./git-test-support.js"
-import { CloneError, cloneRepository, gitRemoteUrl } from "./git.js"
+import {
+  CloneError,
+  cloneRepository,
+  gitCurrentBranch,
+  gitRemoteUrl,
+  isGitWorkTree
+} from "./git.js"
 
 const silentGitDaemon = async (): Promise<string> => {
   const sockets: Array<Socket> = []
@@ -192,5 +199,45 @@ describe("repository identity", () => {
     git("config", "url.http://10.0.0.5:8080/.insteadOf", "https://github.com/")
 
     expect(await gitRemoteUrl(repo)).toBe("https://github.com/acme/widget.git")
+  })
+})
+
+describe("the branch that a clone opens", () => {
+  it.each([
+    { published: ["topic", "main"], opened: "main" },
+    { published: ["older", "newer"], opened: "newer" }
+  ])(
+    "opens $opened when the remote's default branch doesn't exist",
+    async ({ published, opened }) => {
+      const { repo } = makeGitRepo()
+      const remote = testTempDir(join(tmpdir(), "codevisor-clone-remote-"))
+      execFileSync("git", ["init", "-q", "--bare", "--initial-branch", "trunk", remote])
+      for (const [day, branch] of published.entries()) {
+        const date = `2026-01-0${String(day + 1)}T12:00:00Z`
+        execFileSync("git", ["checkout", "-q", "-B", branch], { cwd: repo })
+        writeFileSync(join(repo, `${branch}.txt`), branch)
+        execFileSync("git", ["add", "-A"], { cwd: repo })
+        const identity = ["-c", "user.email=t@t", "-c", "user.name=t"]
+        execFileSync("git", [...identity, "commit", "-q", "-m", branch], {
+          cwd: repo,
+          env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }
+        })
+        execFileSync("git", ["push", "-q", remote, branch], { cwd: repo })
+      }
+      const destination = join(testTempDir(join(tmpdir(), "codevisor-clone-")), "checkout")
+      await cloneRepository(`file://${remote}`, destination)
+      expect(await gitCurrentBranch(destination, process.env)).toBe(opened)
+      expect(existsSync(join(destination, `${opened}.txt`))).toBe(true)
+    }
+  )
+
+  it("leaves a clone without branches as it is", async () => {
+    const { repo } = makeGitRepo()
+    const remote = testTempDir(join(tmpdir(), "codevisor-clone-empty-"))
+    execFileSync("git", ["init", "-q", "--bare", remote])
+    execFileSync("git", ["push", "-q", remote, "HEAD:refs/tags/v1"], { cwd: repo })
+    const destination = join(testTempDir(join(tmpdir(), "codevisor-clone-")), "checkout")
+    await cloneRepository(`file://${remote}`, destination)
+    expect(await isGitWorkTree(destination)).toBe(true)
   })
 })
