@@ -138,7 +138,13 @@ test "nobody works on a machine that is paused" {
     }]
     let s = State.new()
     s.show(known, .NewChat, 0)
-    assert s.marks.is_empty() && s.list.item("workspace:w") is .Some(row) && row.symbol == client.icons.for_harness("claude-code")
+    let cmds = ui.Cmds.new<Msg>()
+    for _ in 0..2 {
+        assert s.marks.is_empty() && s.list.item("workspace:w") is .Some(row) && !row.subtitle.contains("Working")
+            && row.symbol == client.icons.for_harness("claude-code")
+        // The news of its branch draws the rows once more.
+        let _ = s.on(.RepaintGit, known, .NewChat, mut cmds)
+    }
     known.machines[0].sandbox = .Some(client.workspaces.SandboxOrigin { provider: "e2b", owner: "o" })
     s.show(known, .NewChat, 1)
     assert s.mark("workspace:w") == .Some(.Working)
