@@ -172,6 +172,7 @@ priv fn follow(
     }
     AddressBook.set(server.id, .Ok(at.clone()))
     let known = worker.shared_lock(state).with { mut l => l.state.machines[i].cursor() }
+    let origin_of_rest: client.workspaces.SessionOrigin = if known is .Some(_) { .CaughtUp } else { .Baseline }
     let cursor = match known {
         .Some(cursor) => {
             refresh_features(at, i, server, state)
@@ -200,7 +201,7 @@ priv fn follow(
         why => return .Failed(why)
     }
     worker.shared_lock(state).with { mut l => set_reach(mut l, i, .CatchingUp) }
-    let end = hear(mut stream, i, at, server, state, changed)
+    let end = hear(mut stream, i, at, server, origin_of_rest, state, changed)
     stream.close()
     match move end {
         .Missed => .Missed
@@ -256,6 +257,7 @@ priv fn load(at: api.Address) -> Result<(api.ServerInfo, api.NavigationSnapshot)
 /// Takes in each event until there are no more, and gives why.
 priv fn hear(
     mut stream: api.live.EventStream, i: u64, at: api.Address, server: Server
+    origin: client.workspaces.SessionOrigin
     state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>, changed: std.sync.Channel<()>
 ) -> api.live.StreamEnd needs {
     api.Transport, worker.Wake, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random
@@ -263,7 +265,7 @@ priv fn hear(
     loop {
         match move (try stream.next()) {
             .Err(end) => return end
-            .Ok(.CaughtUp) => catch_up(i, state)
+            .Ok(.CaughtUp) => catch_up(i, origin, state)
             .Ok(.Event(event)) => {
                 if event.kind is .ServerFeaturesUpdated {
                     refresh_features(at, i, server, state)
@@ -305,14 +307,15 @@ priv fn hear(
 
 /// Shows all that came while it caught up. The server says it again every now and then.
 priv fn catch_up(
-    i: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>
+    i: u64, origin: client.workspaces.SessionOrigin
+    state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>
 ) needs { worker.Wake } {
     worker.shared_lock(state).with { mut l =>
         if !(l.state.machines[i].machine.reach is .Online(_)) {
-            // The socket has replayed everything missed. Use the resulting sessions only as a baseline.
+            // All of it at once. So a chat that finished twice meanwhile is told once.
             if l.state.machines[i].records is .Some(all) {
                 l.post(.Sessions {
-                    machine: l.state.machines[i].machine.id.clone(), origin: .Baseline, sessions: all.sessions.clone()
+                    machine: l.state.machines[i].machine.id.clone(), origin, sessions: all.sessions.clone()
                 })
             }
             post_workspaces(l, i)

@@ -31,7 +31,13 @@ pub fn Snapshot.unseen(s: Snapshot, at: ChatPlace) -> Option<Unseen> {
 }
 /// A recovered connection can retry interrupted reads. A gap also invalidates successful reads.
 @derive(Copy) pub enum Recovery { Reconnected, Missed }
-@derive(Copy, Eq) pub enum SessionOrigin { Baseline, Live }
+@derive(Copy, Eq) pub enum SessionOrigin {
+    /// How everything is, for somebody who knew nothing of it.
+    Baseline
+    /// The same after the connection was lost: what differs happened meanwhile.
+    CaughtUp
+    Live
+}
 pub enum MachineUpdate {
     Sessions { machine: MachineId, origin: SessionOrigin, sessions: Vec<api.SessionSummary> }
     /// All machines, in the order in which they show.
