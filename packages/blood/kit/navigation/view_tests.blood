@@ -97,6 +97,30 @@ fn folders(open: bool) -> Vec<Item> {
     out
 }
 
+/// How long the thumb of a scroller that always shows is, if one is drawn. Its place counts from its own strip.
+priv fn bar_length(mut d: kit.testing.TestWindow<Model, Msg>) -> Option<f32> {
+    for it in d.scene.slab.v.decl.paints {
+        if it.mark.at.w == ui.engine.BAR_WIDE && it.mark.fill == kit.scroll.thumb_color(kit.standard_palette(true)) {
+            return .Some(it.mark.at.h)
+        }
+    }
+    .None
+}
+test "a list has a scroller only once its rows don't fit below the toolbar, where the Mac always shows them" {
+    let d = desk(State.new("Workspaces", Options { top: 52.0 }))
+    d.scene.prefer_scrollers(true, false)
+    let close = false
+    for n in 1..14 {
+        give(mut d, [Item.new("row-$i", "Row $i", .None) for i in 0..n], "row-0")
+        d.advance_ms(1000)
+        d.draw_frames(2)
+        let free = H - d.page.list.content_height_now(d.scene.now_ns)
+        // Less room is left than the toolbar takes, which doesn't count as content out of sight.
+        if free >= 0.0 && free < 52.0 { close = true }
+        assert bar_length(mut d).is_some() == (free < 0.0)
+    }
+    assert close && bar_length(mut d).is_some()
+}
 test "gutters scroll with the rows and paging accounts for the toolbar" {
     let s = State { name: "Entries", top: 60.0 }
     s.apply(rows_of(100, 30.0), .Some("0"), .None, 0)

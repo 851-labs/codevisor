@@ -90,8 +90,9 @@ pub fn State.draw_with(
         v.keep_focus()
         v.decorative()
     }
+    // The rows begin below the bar, and so does what shows of them.
     if s.scroll.vertical_scroller(
-        ui.Rect.new(0.0, s.top, w, h - s.top), s.content_height_now(now), at, now, v.scrollers_take_room
+        ui.Rect.new(0.0, s.top, w, h - s.top), s.content_height_now(now) - s.top, at, now, v.scrollers_take_room
     ) is .Some(k) {
         s.scroll.draw_scroller(mut v, k, p, { (m: kit.scroll.ScrollMsg) -> Msg => .Scroll(m) })
     }

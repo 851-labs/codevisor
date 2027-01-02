@@ -45,7 +45,7 @@ pub fn State.draw_scroller(s: State, thumb: Option<Thumb>, p: kit.Palette, mut v
     let .Some(t) = thumb else { return }
     let now = v.now_ns
     // It waits, fades and widens by itself. Under the pointer it rests.
-    if !v.scrollers_take_room && s.scrollbar is .Some(b) && (
+    if s.scrollbar is .Some(b) && (
         b.leave_ns != 0 || b.busy(now) || s.height_change.is_active(now)
     ) {
         v.keep_moving()

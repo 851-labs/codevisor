@@ -263,9 +263,23 @@ pub fn State.draw(s: State, of: Subject, size: ui.Size, page: kit.Palette, mut v
         let keys = [one.title() for one in sections]
         pager.draw(mut v, "pages", keys, selected, pages, { m => .Pages(m) }) { mut v, i =>
             let section = sections[i]
-            let gap = if section is .Files { kit.SPACE_S } else { 17.0 }
+            if s.scrolls(section) {
+                // It goes on under the tabs, and its scroller stands at the edge of the window.
+                let gap = if section is .Media | .Links { kit.SPACE_M } else { 6.0 }
+                let spec = kit.scroll.ScrollAreaStyle { gap, pad: ui.Insets { top: PAGE_TOP, ..sides } }
+                kit.scroll.area_if_needed(mut v, section.title(), p, pages, spec) { mut v, w =>
+                    if section is .Media | .Links { s.readings.gallery.draw(section, of, w, p, mut v) }
+                    else { s.draw_details(section, of, w, p, mut v) }
+                }
+                return
+            }
+            let gap = if section is .Files { kit.SPACE_S } else { PAGE_TOP }
             v.col("page", ui.Box { h: .Fill, gap, pad: ui.Insets { top: gap, ..sides } }) { mut v =>
-                s.draw_page(section, of, ui.Size { w: room, h: pages.h - gap }, p, mut v)
+                if section is .Files {
+                    v.scope("files", { (move m: client.files.Msg) -> Msg => .Files(move m) }) { mut v =>
+                        s.files.draw(room, pages.h - gap - kit.SPACE_L, p, mut v)
+                    }
+                } else { s.readings.gallery.draw(section, of, room, p, mut v) }
             }
         }
     }
@@ -274,17 +288,13 @@ pub fn State.draw(s: State, of: Subject, size: ui.Size, page: kit.Palette, mut v
     }
 }
 priv const SIDE_MARGIN: f32 = 10.0
-priv fn State.draw_page(s: State, section: Section, of: Subject, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+/// Between the tabs and the first words of a page.
+priv const PAGE_TOP: f32 = 17.0
+/// The list of files scrolls by itself, and where there is nothing yet, its note is in the middle of the page.
+priv fn State.scrolls(s: State, section: Section) -> bool {
     match section {
-        .Info | .Machine | .Harness => v.scroll(section.title(), ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.col("groups", ui.Box { gap: 6.0 }) { mut v =>
-                s.draw_details(section, of, size.w, p, mut v)
-            }
-        }
-        .Media | .Links => s.readings.gallery.draw(section, of, size.w, p, mut v)
-        .Files => v.scope("files", { (move m: client.files.Msg) -> Msg => .Files(move m) }) { mut v =>
-            s.files.draw(size.w, size.h - kit.SPACE_L, p, mut v)
-        }
+        .Info | .Machine | .Harness => true, .Files => false, .Media => s.readings.gallery.media.has_rows()
+        .Links => s.readings.gallery.links.has_rows()
     }
 }
 fn reach_text(r: client.workspaces.Reach) -> str {

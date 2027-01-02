@@ -81,7 +81,8 @@ priv fn State.paint(
         draw_scroll_to_end(mut v, g)
         if tools is .Quote { draw_quote(mut v, g) }
     }
-    let thumb = plan.thumb(s, v.now_ns, v.scrollers_take_room)
+    // Its bar is always the thin one that fades, also where the Mac keeps the others in sight, as in the Swift app.
+    let thumb = plan.thumb(s, v.now_ns, false)
     let (hit, place, keys) = (
         plan.hit_for_input(mut v, s, clear), plan.scroll_position(), plan.selection_key_message(mut v, s)
     )
