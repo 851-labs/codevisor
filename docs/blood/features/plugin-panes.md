@@ -49,6 +49,18 @@ An answer of 400 or more is a failure and not a page, because nobody sees an add
 
 New Tab asks for what the plugins offer when it shows, and again after one of them changed (`mcp.updated`). A tab keeps the plugin and its page as the Swift app does, `plugin:{id}` and the type of the pane, so both apps open the same tabs.
 
+## How an app shows in a chat
+
+A tool of a plugin can return an app. The server notes it with the call (`_meta.codevisorExecution.apps`) and keeps it with the turn (`apps`), so it is there again after a restart. It stands under the work and over the words of the answer, as in the Swift app.
+
+`apps/client/chat_apps` runs the pages. One opens once its row is in sight (`POST /v1/plugins/apps/{view}/token`) and goes on while somebody reads elsewhere in the chat. At most six run at once. The one that was out of sight for longest goes first: its app gets a moment to save what it has, its place keeps its height, and it opens anew when somebody comes back to it.
+
+An app is 240 points tall until it says more, and then between 80 and 720. Where the title bar or the composer covers it, its picture shows, and the page itself only in the part that is clear, because nothing can be drawn over a native view. On a Mac, scrolling up and down over an app scrolls the chat, and sideways the app.
+
+**What an app can say to the client.** The app is in a sandboxed frame in a page of our server, which speaks the MCP Apps protocol with it and passes on what only the client can do: its size, links, messages for the chat, how it wants to show, whether it wants a frame, and that it is done. That page looks for the handler that the Swift app puts there (`window.webkit.messageHandlers.codevisorApp`). Ours puts one there too, in the page and not in its frames (`plugin_page/inbox.blood`), and asks it again and again for what came in (`webview`, `Command.Evaluate`). So an app can reach neither. Chromium has such a script only in time for the second page that it shows, so an app begins with an empty one, of which the client hears nothing.
+
+All apps share one store, which is gone when Codevisor quits. Otherwise their pages are kept apart as the table says.
+
 What pages of plugins stored in the Swift app stays in its WebKit folder. Chromium can't read it, so a page starts there as on its first day. Only plugins that somebody made themselves have pages.
 
 ## Left
@@ -59,7 +71,9 @@ What pages of plugins stored in the Swift app stays in its WebKit folder. Chromi
 - [x] (S) See a plugin's page light or dark as the app is, also when that changes while it is open.
 - [x] (S) Open the page of a plugin beside a bot, also after a restart.
 - [x] (S) Open the tab of an app that the Swift app opened from a chat, beside a chat or a bot. It comes from the machine of the tab, or from the one that the tab names.
-- [ ] (L) Use an app returned by a tool inside chat and see it update while the agent works.
+- [x] (L) Use an app returned by a tool inside chat and see it update while the agent works.
+- [ ] (S) Let an app write into the chat in its own name. What it writes is dropped for now.
+- [ ] (S) Use an app in the conversation with a bot, where it stands like one of its messages.
 - [ ] (M) Move the same app beside chat, into a tab or picture in picture and bring it back with Show Here without losing its state.
 - [x] (M) Follow links inside the page and open outside web or mail links in the right app, with unsupported destinations blocked.
 - [ ] (L) Watch live browser activity, refresh it and keep a still picture when the machine goes offline. Apps that an agent uses show already: see [computer use](computer-use.md).

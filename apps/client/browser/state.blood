@@ -344,6 +344,8 @@ fn State.receive(mut s: State, move e: webview.Event) {
         .Menu(menu) => s.asks.push(.Menu(move menu))
         .Files(question) => s.asks.push(.Files(move question))
         .Hint(hint) => s.hint = move hint
+        // A tab never asks for it.
+        .Evaluated(_) => {}
         .Tools(slot) => s.tools = .Coming(slot)
         .Download(row) => s.progress(move row)
         .Question(q) => {

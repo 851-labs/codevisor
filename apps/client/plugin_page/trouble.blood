@@ -7,6 +7,8 @@ namespace client.plugin_page
     NoPage(client.web.NoPage)
     /// Chromium's number for it, or that of the server, which is 400 or more.
     Unloaded(i32)
+    /// Our server's page is there, and the app in it isn't.
+    Empty
 }
 fn Trouble.text(t: Trouble, launch: client.web.Launch) -> str {
     match t {
@@ -16,6 +18,7 @@ fn Trouble.text(t: Trouble, launch: client.web.Launch) -> str {
         .NoPage(.Gone) => "This plugin is no longer installed, or it no longer has this page."
         .NoPage(.Refused(why)) => if why.is_empty() { "The machine couldn’t open it." } else { why.clone() }
         .NoPage(.Unusable) => "The server returned an unusable address."
+        .Empty => "The app couldn’t load."
         .Unloaded(401) => "The link to this page has expired."
         .Unloaded(-1000) => "The page stopped unexpectedly."
         .Unloaded(-1001) => "Web pages can’t run safely on this computer."

@@ -6,6 +6,7 @@ struct SignPicture { sign: client.chats.Sign, stage: Thumbnail, ink: client.medi
 struct Art {
     dark: bool = false, signs: Vec<SignPicture> = [], shots: Vec<Tile> = []
     builds: BuildCards = .Hidden, build_icons: Vec<BuildIcon> = []
+    hosts_apps: HostsApps = .No
 }
 /// What iPhone apps an answer built shows only to those who turned iOS Distribution on.
 @derive(Copy, Eq) pub enum BuildCards { Hidden, Shown }

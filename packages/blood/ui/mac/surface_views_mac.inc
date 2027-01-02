@@ -31,6 +31,22 @@ static UiSurfaceBox *surface_box_of(uint64_t host, uint32_t slot) {
     return nil;
 }
 
+@protocol UiScrollsWithWindow
+- (BOOL)leavesScrollingToWindow;
+@end
+// Who a wheel over `sibling` is for. A page that is as tall as it needs leaves up and down to the window, and keeps
+// sideways. The first step of a gesture says which of the two it is, and the whole gesture stays with that one.
+static WheelOwner wheel_owner(NSView *sibling, NSEvent *e) {
+    static WheelOwner owner;
+    NSView *content = [sibling isKindOfClass:UiSurfaceBox.class] ? ((UiSurfaceBox *)sibling)->content : nil;
+    if (![content respondsToSelector:@selector(leavesScrollingToWindow)] || ![(id<UiScrollsWithWindow>)content leavesScrollingToWindow]) return WHEEL_OF_SURFACE;
+    const bool is_notch = e.phase == NSEventPhaseNone && e.momentumPhase == NSEventPhaseNone;
+    if (is_notch || (e.phase & (NSEventPhaseBegan | NSEventPhaseMayBegin))) owner = WHEEL_UNKNOWN;
+    const CGFloat dx = fabs(e.scrollingDeltaX), dy = fabs(e.scrollingDeltaY);
+    if (owner == WHEEL_UNKNOWN && (dx > 0 || dy > 0)) owner = (e.modifierFlags & NSEventModifierFlagShift) || dx > dy ? WHEEL_OF_SURFACE : WHEEL_OF_WINDOW;
+    return owner;
+}
+
 static bool responder_is_in(NSWindow *win, NSView *view) {
     NSResponder *r = win.firstResponder;
     return view && [r isKindOfClass:NSView.class] && ((NSView *)r == view || [(NSView *)r isDescendantOf:view]);

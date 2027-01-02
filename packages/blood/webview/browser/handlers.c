@@ -21,18 +21,18 @@ static char *quoted(const cef_string_t *s) {
 // ---- What a page shows
 
 static void CEF_CALLBACK title_changed(cef_display_handler_t *self, cef_browser_t *browser, const cef_string_t *title) {
-    Page *page = page_of(browser);
+    Page *page = begun_page(browser);
     if (page) set_json(&news_of(page)->title, quoted(title));
     RELEASE(browser);
 }
 static void CEF_CALLBACK address_changed(cef_display_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, const cef_string_t *address) {
-    Page *page = page_of(browser);
+    Page *page = begun_page(browser);
     if (page && frame->is_main(frame)) set_json(&news_of(page)->address, quoted(address));
     RELEASE(frame);
     RELEASE(browser);
 }
 static void CEF_CALLBACK icon_changed(cef_display_handler_t *self, cef_browser_t *browser, cef_string_list_t urls) {
-    Page *page = page_of(browser);
+    Page *page = begun_page(browser);
     if (page) fetch_icon(page, urls);
     RELEASE(browser);
 }
@@ -53,7 +53,7 @@ static void write_cookies(cef_browser_t *browser) {
     RELEASE(host);
 }
 static void CEF_CALLBACK loading_changed(cef_load_handler_t *self, cef_browser_t *browser, int is_loading, int can_go_back, int can_go_forward) {
-    Page *page = page_of(browser);
+    Page *page = begun_page(browser);
     if (page) {
         if (is_loading) begin_news(page);
         else {
@@ -68,9 +68,22 @@ static void CEF_CALLBACK loading_changed(cef_load_handler_t *self, cef_browser_t
     }
     RELEASE(browser);
 }
+// It is where it was to go, or couldn't get there.
+static void leave_empty(Page *page, const cef_string_t *now) {
+    char *address = now ? utf8_of(now) : NULL;
+    if (address && strcmp(address, "about:blank")) {
+        free(page->goes_to);
+        page->goes_to = NULL;
+    }
+    free(address);
+}
 static void CEF_CALLBACK loading_failed(cef_load_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, cef_errorcode_t code, const cef_string_t *reason,
                                         const cef_string_t *address) {
     Page *page = page_of(browser);
+    if (page && frame->is_main(frame) && code != ERR_ABORTED) {
+        leave_empty(page, address);
+        if (page->goes_to) page = NULL;
+    }
     if (page && frame->is_main(frame) && code != ERR_ABORTED) {
         News *news = news_of(page);
         news->has_error = true;
@@ -93,6 +106,9 @@ static void end_search(Page *page, cef_browser_t *browser) {
 static void CEF_CALLBACK page_changed(cef_load_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, cef_transition_type_t how) {
     Page *page = page_of(browser);
     if (page && frame->is_main(frame)) {
+        cef_string_userfree_t now = frame->get_url(frame);
+        leave_empty(page, now);
+        if (now) cef_string_userfree_free(now);
         drop_icon(page);
         end_search(page, browser);
     }

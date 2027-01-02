@@ -41,7 +41,9 @@ void create_page(Page *page, cef_request_context_t *context) {
     const cef_window_info_t info = window_info_of(page);
     cef_browser_settings_t settings = {.size = sizeof settings};
     adapt(page, &settings);
-    cef_string_t address = string_of(page->link, strlen(page->link));
+    static const char empty[] = "about:blank";
+    if (page->script) page->goes_to = copy_of(page->link);
+    cef_string_t address = page->script ? string_of(empty, sizeof empty - 1) : string_of(page->link, strlen(page->link));
     if (context) context->base.base.add_ref(&context->base.base);
     cef_browser_t *browser = cef_browser_host_create_browser_sync(&info, &client, &address, &settings, NULL, context);
     cef_string_clear(&address);
@@ -125,7 +127,7 @@ static bool folder_of(const char *name, char out[static PATH_ROOM]) {
 static bool leads_to(const Route *route, const char *name, const char *server) {
     return !strcmp(route->name, name) && !route->server == !server && (!server || !strcmp(route->server, server));
 }
-// Without a name it is for documents, and remembers nothing.
+// Without a name it is for documents and apps, and remembers nothing.
 static Route *route_to(const char *name, const char *server) {
     Route *route = routes;
     while (route && !leads_to(route, name, server)) route = route->next;
@@ -138,7 +140,7 @@ static Route *route_to(const char *name, const char *server) {
     cef_string_clear(&settings.cache_path);
     return route->context ? route : NULL;
 }
-// `{"document":true}`, `{"guest"}` for a plugin, or `{"machine","endpoint","username","password"}` for a tab of the browser.
+// `{"document":true}`, `{"guest"}` for a plugin, `{"app":true,"script"}` for what a tool showed, or `{"machine","endpoint","username","password"}` for a tab of the browser.
 static Route *begin_session(Page *page, const void *bytes, size_t size) {
     Json *json = json_of(bytes, size);
     if (!json) return NULL;
@@ -148,13 +150,15 @@ static Route *begin_session(Page *page, const void *bytes, size_t size) {
         return route_to("", NULL);
     }
     Route *route = NULL;
+    const bool is_app = json_flag(json, "app");
     char *guest = json_text(json, "guest");
-    if (guest && *guest) {
+    if (is_app || (guest && *guest)) {
         cef_string_t address = string_of(page->link, strlen(page->link));
         page->home = origin_of(&address);
         page->home_kind = AT_ORIGIN;
         cef_string_clear(&address);
-        if (page->home) route = route_to(guest, NULL);
+        if (is_app) page->script = json_text(json, "script");
+        if (page->home) route = route_to(is_app ? "" : guest, NULL);
         free(guest);
         RELEASE(json);
         return route;
@@ -255,6 +259,11 @@ static void run_script(Page *page, const Order *order) {
     cef_string_clear(&script);
     RELEASE(frame);
 }
+static void evaluate_script(Page *page, const Order *order) {
+    char *script = text_of(order->bytes, order->about.size);
+    evaluate(page, script);
+    free(script);
+}
 static void search(Page *page, const Order *order) {
     cef_browser_host_t *host = page->browser->get_host(page->browser);
     const int action = order->about.kind;
@@ -333,6 +342,7 @@ static void act(Page *page, const Order *order) {
     switch (order->about.kind) {
     case ACTION_VISIT: visit(page, order); break;
     case ACTION_RUN: run_script(page, order); break;
+    case ACTION_EVALUATE: evaluate_script(page, order); break;
     case ACTION_BACK: b->go_back(b); break;
     case ACTION_FORWARD: b->go_forward(b); break;
     case ACTION_RELOAD: b->reload(b); break;

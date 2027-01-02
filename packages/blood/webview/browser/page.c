@@ -42,7 +42,7 @@ static void drop_rows(Row **rows) {
     }
 }
 static void clear_news(News *n, bool also_rows) {
-    char *const texts[] = {n->title, n->address, n->icon, n->dialog, n->activity, n->resize, n->response, n->menu, n->files, n->hint};
+    char *const texts[] = {n->title, n->address, n->icon, n->dialog, n->activity, n->resize, n->response, n->menu, n->files, n->hint, n->evaluated};
     for (size_t i = 0; i < COUNT_OF(texts); i++) free(texts[i]);
     if (also_rows) {
         drop_rows(&n->links);
@@ -155,6 +155,7 @@ static Text written(const News *n) {
     put_json(&t, "menu", n->menu);
     put_json(&t, "files", n->files);
     put_json(&t, "hint", n->hint);
+    put_json(&t, "evaluated", n->evaluated);
     put_rows(&t, "links", n->links);
     put_rows(&t, "downloads", n->downloads);
     if (t.size) put(&t, "}");
@@ -212,6 +213,8 @@ void drop_page(Page *page) {
     free(page->icon_link);
     free(page->link);
     free(page->home);
+    free(page->script);
+    free(page->goes_to);
     free(page);
 }
 Fit fit_of(const Page *page) {
@@ -261,11 +264,27 @@ void dress_pages(bool dark) {
         touch_page(p);
     }
 }
+Page *begun_page(cef_browser_t *browser) {
+    Page *page = page_of(browser);
+    return page && !page->goes_to ? page : NULL;
+}
+// Chromium keeps both for every page that comes.
+static void begin_with_script(Page *page, cef_browser_host_t *host) {
+    Text t = {0};
+    put(&t, "{\"source\":");
+    put_quoted(&t, page->script);
+    put(&t, "}");
+    page->install = next_number();
+    send_method(host, next_number(), "Page.enable", "{}");
+    send_method(host, page->install, "Page.addScriptToEvaluateOnNewDocument", t.text);
+    free(t.text);
+}
 void join_page(Page *page, cef_browser_t *browser) {
     cef_browser_host_t *host = browser->get_host(browser);
     page->browser = browser;
     page->id = browser->get_identifier(browser);
     page->observer = host->add_dev_tools_message_observer(host, &observer);
+    if (page->script) begin_with_script(page, host);
     RELEASE(host);
     dress(page);
     news_of(page)->started = true;
@@ -367,12 +386,60 @@ static void check_answered(Page *page, const void *bytes, size_t size) {
     cef_string_clear(&result);
     cef_string_clear(&value);
 }
+static void evaluated(Page *page, const void *bytes, size_t size) {
+    Json *json = bytes ? json_of(bytes, size) : NULL;
+    cef_string_t result = string_of("result", 6), value = string_of("value", 5);
+    Json *said = json ? json->get_dictionary(json, &result) : NULL;
+    Text t = {0};
+    put(&t, "{");
+    if (said && said->get_type(said, &value) == VTYPE_STRING) {
+        cef_string_userfree_t text = said->get_string(said, &value);
+        char *whole = utf8_of(text);
+        put(&t, "\"text\":");
+        put_quoted(&t, whole);
+        free(whole);
+        if (text) cef_string_userfree_free(text);
+    }
+    put(&t, "}");
+    page->evaluation = 0;
+    set_json(&news_of(page)->evaluated, t.text);
+    if (said) RELEASE(said);
+    if (json) RELEASE(json);
+    cef_string_clear(&result);
+    cef_string_clear(&value);
+}
+void evaluate(Page *page, const char *script) {
+    Text t = {0};
+    put(&t, "{\"expression\":");
+    put_quoted(&t, script);
+    put(&t, ",\"awaitPromise\":true,\"returnByValue\":true}");
+    cef_browser_host_t *host = page->browser->get_host(page->browser);
+    page->evaluation = next_number();
+    if (!page->observer || !send_method(host, page->evaluation, "Runtime.evaluate", t.text)) evaluated(page, NULL, 0);
+    RELEASE(host);
+    free(t.text);
+}
+static void go_on(void *slot) {
+    Page *page = page_in((uint32_t)(uintptr_t)slot);
+    cef_frame_t *frame = page && page->browser && page->goes_to ? page->browser->get_main_frame(page->browser) : NULL;
+    if (!frame) return;
+    cef_string_t address = string_of(page->goes_to, strlen(page->goes_to));
+    frame->load_url(frame, &address);
+    cef_string_clear(&address);
+    RELEASE(frame);
+}
 static void CEF_CALLBACK answered(cef_dev_tools_message_observer_t *self, cef_browser_t *browser, int number, int is_good, const void *bytes, size_t size) {
     (void)self;
     Page *page = page_of(browser);
     RELEASE(browser);
     if (!page || !number) return;
     hear_here(page, number, is_good ? bytes : NULL, size);
+    if (number == page->install) {
+        // Chromium allows no other page while it tells of this one.
+        page->install = 0;
+        later(go_on, (void *)(uintptr_t)page->slot);
+    }
+    if (number == page->evaluation) evaluated(page, is_good ? bytes : NULL, size);
     if (number == page->check.first) check_answered(page, is_good ? bytes : NULL, size);
     if (number == page->resize.first && !is_good) device_set(page, false);
     if (number == page->resize.last) device_set(page, is_good);

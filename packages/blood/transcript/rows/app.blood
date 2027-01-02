@@ -1,0 +1,115 @@
+/// An app that a tool showed in the conversation. Its owner has the page; the row only gives it a place.
+namespace transcript
+
+pub struct AppCard {
+    /// For a screen reader, such as "Test Events".
+    pub name: str
+    /// Of the page.
+    pub height: f32
+    pub content: AppContent
+    /// An app can ask to stand on the page of the conversation, without a fill and an edge.
+    pub has_frame: bool = true
+}
+pub enum AppContent {
+    /// Without a slot the page is still to come, and a spinner turns until there is a picture of it.
+    Page { slot: Option<u32>, snapshot: kit.web.Snapshot }
+    /// In place of the page: where it is, or why there is none, and what can be done about it.
+    Note { symbol: kit.Symbol, text: str, action: str }
+}
+/// What happens to the app of a row.
+@derive(Copy, Eq, Show) pub enum AppMsg {
+    /// The button of its note.
+    Act
+    /// Whether the page has the keyboard of the window.
+    Keyboard(bool)
+    /// The control that its page is.
+    At(ui.Id)
+}
+
+priv const APP_RADIUS: f32 = 8.0
+/// What an app has behind it, for a page without a color of its own.
+pub fn app_fill(p: kit.Palette) -> ui.Color { p.mixed_ink(0.031) }
+
+pub fn Row.app(move card: AppCard) -> Row { Row { shape: .App, text: card.name.clone(), app: .Some(move card) } }
+
+priv const NOTE_PAD_X: f32 = 12.0
+priv const NOTE_PAD_Y: f32 = 10.0
+priv const NOTE_SYMBOL: f32 = 24.0
+priv const NOTE_LINE: f32 = 16.0
+priv fn action_width<Msg>(mut v: ui.View<Msg>, action: str, m: kit.Metrics) -> f32 {
+    if action.is_empty() { 0.0 } else { kit.button_width(mut v, action, kit.Button { size: .Small }, m) + NOTE_PAD_X }
+}
+priv fn note_width<Msg>(mut v: ui.View<Msg>, action: str, w: f32, m: kit.Metrics) -> f32 {
+    std.num.max(1.0, w - NOTE_PAD_X * 2.0 - NOTE_SYMBOL - action_width(mut v, action, m))
+}
+priv fn note_lines<Msg>(mut v: ui.View<Msg>, text: str, w: f32, font: ui.Font) -> ui.RichText {
+    v.wrap_rich(text, [ui.RichSpan { end: text.len().to_u32(), font }], w)
+}
+fn AppCard.measure<Msg>(card: AppCard, mut v: ui.View<Msg>, w: f32, m: kit.Metrics) -> f32 {
+    let .Note { text, action, .. } = card.content else { return card.height + kit.web.page_room() * 2.0 }
+    let room = note_width(mut v, action, w, m)
+    let lines = note_lines(mut v, text, room, m.font(.Callout)).lines.len()
+    NOTE_PAD_Y * 2.0 + std.num.max(1, lines).to_f32() * NOTE_LINE
+}
+
+fn draw_app(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, card: AppCard) {
+    let size = ui.Rect.new(r.x, r.y, g.plan.page_size.column, r.shown.h - r.shown.gap_above)
+    let (fill, border): (Option<ui.Color>, Option<ui.Color>) = if card.has_frame || card.content is .Note { .. } {
+        (.Some(app_fill(g.p)), .Some(g.p.ink(0.12)))
+    } else { (.None, .None) }
+    let look = ui.Style { bg: fill, radius: APP_RADIUS, border, border_w: 1.0, clip_children: true }
+    let style = v.style(look)
+    let id = r.row.id
+    kit.place(mut v, "app", size) { mut v =>
+        v.stack("card", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style }) { mut v =>
+            match card.content {
+                .Page { slot, snapshot } => {
+                    let me = v.scope_id().child("page")
+                    if me != r.row.app_id { v.tell(.App(id, .At(me))) }
+                    let y = r.shown.y + r.y
+                    let clear = kit.web.Clear { top: g.clear_top - y, bottom: g.clear_bottom - y, h: size.h }
+                    kit.web.surface_under_bars(mut v, "page", card.name, slot, snapshot, clear, g.p) { has =>
+                        .App(id, .Keyboard(has))
+                    }
+                }
+                .Note { symbol, text, action } => draw_note(mut v, g, id, symbol, text, action, size.w)
+            }
+        }
+    }
+}
+priv fn draw_note(
+    mut v: ui.View<Msg>, g: DrawContext, id: RowId, symbol: kit.Symbol, text: str, action: str, w: f32
+) {
+    let font = g.p.font(.Callout)
+    let room = note_width(mut v, action, w, g.p.metrics)
+    let flow = note_lines(mut v, text, room, font)
+    for i in 0..flow.lines.len() {
+        let line = flow.lines[i]
+        let y = NOTE_PAD_Y + NOTE_LINE - 4.0 + i.to_f32() * NOTE_LINE
+        let words = text[line.start.to_u64()..line.end.to_u64()]
+        kit.paint_text(mut v, words, NOTE_PAD_X + NOTE_SYMBOL, y, room, font, g.p.secondary)
+    }
+    v.describe(ui.READ_ONLY, text)
+    kit.Glyph { symbol, color: g.p.secondary, side: NOTE_LINE }.draw(mut v, "symbol", NOTE_PAD_X, NOTE_PAD_Y)
+    if action.is_empty() { return }
+    let all = ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center, pad: ui.Insets { right: NOTE_PAD_X } }
+    v.row("act", all) { mut v => kit.button(mut v, "action", action, kit.Button { size: .Small }, g.p, .App(id, .Act)) }
+}
+
+/// The app looks different now.
+pub fn State.show_app(mut s: State, row: RowId, move card: AppCard) {
+    let i = s.row_index(row) ?? return
+    if !(s.rows[i].shape is .App) { return }
+    s.rows[i].app = .Some(move card)
+    s.update_row_offsets()
+}
+
+/// The apps that a frame has in the window, in their order. Those beside it don't count, though they are drawn.
+fn FrameLayout.apps_in_sight(plan: FrameLayout, s: State, h: f32) -> Vec<RowId> {
+    let out: Vec<RowId> = []
+    for shown in plan.rows {
+        let row: view Row = s.rows[shown.row]
+        if row.shape is .App && shown.y + shown.h > 0.0 && shown.y < h { out.push(row.id) }
+    }
+    out
+}

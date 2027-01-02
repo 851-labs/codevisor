@@ -88,6 +88,7 @@ pub enum Msg {
     FootnoteLocated(Option<ScrollTarget>)
     /// The answer being read aloud has left the page.
     SpeechLeft
+    App(RowId, AppMsg), AppsInSight(Vec<RowId>)
     /// The buttons of the card.
     RetryAnswer(RowId), CancelResume(RowId)
     AccountSettings(RowId)
@@ -144,6 +145,8 @@ pub enum Msg {
     StopSpeaking
     /// One of the `extra_actions` of a row was chosen.
     RunRowAction { row: RowId, key: str }
+    /// The app of a row, which the owner has. `AppsInSight` has all that the window shows now.
+    App(RowId, AppMsg), AppsInSight(Vec<RowId>)
     RetryAnswer(RowId), CancelResume(RowId)
     AccountSettings(RowId)
     Accept

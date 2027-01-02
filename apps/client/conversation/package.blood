@@ -4,6 +4,8 @@ Package {
     caps: []
     deps: [
         Dep { name: "client.rentals" }
+        Dep { name: "client.chat_apps", allow_ffi: true }, Dep { name: "client.web" }
+        Dep { name: "webview", allow_ffi: true }
         Dep { name: "client.media" }, Dep { name: "client.live_view", allow_ffi: true }
         Dep { name: "client.find", allow_ffi: true }
         Dep { name: "client.links" }, Dep { name: "core" }

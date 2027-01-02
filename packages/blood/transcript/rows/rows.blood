@@ -22,6 +22,8 @@ namespace transcript
     Code
     /// Something to decide: an approval, a question or a failed turn.
     Card
+    /// What a tool showed.
+    App
 }
 
 /// A participant in a group conversation. The host supplies the portrait.
@@ -41,6 +43,9 @@ pub struct Row {
     /// The name of a file, or why a message wasn't delivered.
     priv title: str = ""
     priv card: Option<Card> = .None
+    priv app: Option<AppCard> = .None
+    /// What its page is for the window, once it was drawn.
+    priv app_id: ui.Id = ui.Id.none()
     /// Before the words about a delivery.
     priv symbol: kit.Symbol = .None
     /// What goes with a prompt, or what an agent sent with a reply.
@@ -141,7 +146,7 @@ fn Row.parse_doc(row: Row, assets: kit.markdown.Assets) -> kit.markdown.Doc {
         .Note => kit.markdown.Doc.status_note(row.text)
         .Code => kit.markdown.Doc.code_file(row.title, row.text)
         // Work brings the document it was made with.
-        .History(_) | .Work | .Actions | .Status | .Generation(_) | .Delivery | .Card => kit.markdown.Doc {}
+        .History(_) | .Work | .Actions | .Status | .Generation(_) | .Delivery | .Card | .App => kit.markdown.Doc {}
     }
 }
 /// Whether a selection takes the row's words, and Copy puts them on the clipboard.
@@ -173,5 +178,6 @@ fn Row.estimate_height(row: Row) -> f32 {
         .Delivery => 21.0
         .Code => 77.0 + std.text.count(row.text, "\n").to_f32() * kit.markdown.CODE_LINE_HEIGHT
         .Card => 133.0
+        .App => (if row.app is .Some(a) { a.height } else { 0.0 }) + 15.0
     }
 }

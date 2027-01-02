@@ -53,7 +53,7 @@ fn gap_between(above: RowKind, row: RowKind) -> f32 {
         .Delivery => 5.0
         .Reply if above is .Work | .Note => 6.0
         .Work if above is .Work => 6.0
-        .Reply | .Work | .Status | .Generation(_) | .Note | .Code | .Card =>
+        .Reply | .Work | .Status | .Generation(_) | .Note | .Code | .Card | .App =>
             if above is .Prompt | .Delivery { PROMPT_GAP } else { 15.0 }
     }
 }
