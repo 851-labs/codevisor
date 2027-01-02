@@ -203,6 +203,14 @@ test "a pop-up button opens on the press, over itself" {
     assert style is .PopUp
 }
 
+test "a menu opens at a point of a control that only the app knows" {
+    let d = Desk.open()
+    let c = ui.Cmds.new<Msg>()
+    c.context_menu_inside(row_id(1), 5.0, 7.0, thread_menu(1))
+    ui.engine.take_asks(mut d.w, mut c)
+    assert d.w.menus.errands[0] is .Popup { pointer, .. } && pointer == .Some((5.0, 47.0))
+}
+
 test "the keyboard opens a menu under the control it focuses" {
     for way in 0..3u64 {
         let d = Desk.open()

@@ -10,6 +10,18 @@ impl ui.App<Msg> for Pane {
     }
 }
 
+/// The pane in the region of a window.
+priv struct Region { pane: Pane }
+impl ui.App<Msg> for Region {
+    fn draw(a: Region, mut v: ui.View<Msg>) {
+        v.col("region", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.focus_region(ui.key("region"))
+            a.pane.draw(mut v)
+        }
+    }
+    fn on(mut a: Region, m: Msg, mut cmds: ui.Cmds<Msg>) { a.pane.on(m, mut cmds) }
+}
+
 priv fn event(generation: u64, move change: webview.Change) -> webview.Event {
     webview.Event { page: webview.Page { slot: 42 }, generation, change }
 }
@@ -90,6 +102,57 @@ test "a failed first capture ends loading and a later missed refresh preserves a
     assert loaded.load is .Ready(_)
 }
 
+test "the address and the page hand each other the keyboard" {
+    let d = kit.testing.TestWindow.open(620.0, 400.0, Pane { state: opened() })
+    d.key(.Char('l'), ui.Mods { cmd: true })
+    d.type_text("example.org")
+    d.key(.Escape)
+    d.key(.Char('l'), ui.Mods { cmd: true })
+    d.type_text("example.org")
+    d.key(.Enter)
+    assert d.page.sent == [.Visit("https://example.org/")]
+    assert d.page.state.commands == [.Keyboard(true), .Keyboard(false), .Keyboard(true)]
+}
+
+test "what shows instead of a page keeps its keyboard, and Return tries again" {
+    let d = kit.testing.TestWindow.open(620.0, 400.0, Region { pane: Pane { state: opened() } })
+    d.key(.Char('l'), ui.Mods { cmd: true })
+    d.key(.Escape)
+    d.send_msg(.Update(event(1, .History(.Back))))
+    d.send_msg(.Update(event(1, .Failed(-102))))
+    d.draw_frames(2)
+    assert d.page.pane.state.surface is .Typed(_)
+    d.key(.Enter)
+    assert d.page.pane.sent == [.Visit(HOME.clone())]
+    d.key(.Tab)
+    d.key(.Enter)
+    assert d.page.pane.sent == [.Visit(HOME.clone()), .Back] && d.page.pane.state.surface is .Drawn(_)
+}
+
+test "a page has the keyboard from its first moment when it was asked for before" {
+    let d = kit.testing.TestWindow.open(620.0, 400.0, Pane { state: State.new("https://example.org/") })
+    d.click("Browser")
+    assert d.page.state.surface is .Typed(_) && d.page.state.commands.is_empty()
+}
+
+test "the page asks for a menu and for files, and always hears an answer" {
+    let d = kit.testing.TestWindow.open(620.0, 400.0, Pane { state: opened() })
+    let items: Vec<webview.MenuItem> = [
+        webview.MenuItem { id: 7, kind: .Plain, enabled: true, label: "Copy" }
+        webview.MenuItem { id: 0, kind: .Line, enabled: false, label: "" }
+        webview.MenuItem { id: 9, kind: .Checked, enabled: false, label: "Check Spelling" }
+    ]
+    d.send_msg(.Update(event(1, .Menu(webview.Menu { id: 3, x: 20.0, y: 30.0, items: move items }))))
+    d.send_msg(.Update(event(1, .Files(webview.FileQuestion { id: 4, many: true, folder: false, save: false, name: "" }))))
+    d.draw_frames(2)
+    assert d.page.state.asks.is_empty()
+    d.send_msg(.Chose(webview.Choice { id: 3, command: 7 }))
+    d.send_msg(.Gave(4))
+    assert d.page.state.commands == [
+        .Choose(webview.Choice { id: 3, command: 7 }), .GiveFiles(webview.Files { id: 4, paths: [] })
+    ]
+}
+
 test "a rejected address stays editable and Escape restores the current location" {
     let s = State.new("localhost:3000")
     let c = ui.Cmds.new<Msg>()
@@ -118,7 +181,7 @@ test "find and zoom stay on the focused browser" {
     d.key(.Char('-'), ui.Mods { cmd: true })
     d.key(.Char('0'), ui.Mods { cmd: true })
     assert d.page.state.commands == [
-        .Find("x", .Start), .Find("x", .Forward), .Find("x", .Backward), .EndFind
+        .Find("x", .Start), .Find("x", .Forward), .Find("x", .Backward), .EndFind, .Keyboard(true)
         .Zoom(.In), .Zoom(.Out), .Zoom(.Reset)
     ]
 }

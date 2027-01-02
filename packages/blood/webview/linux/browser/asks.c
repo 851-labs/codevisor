@@ -1,9 +1,12 @@
 // What Chromium would open a window for. The client asks the person instead, and its answer comes back with a number.
 #include "linux.h"
 
+#include <ftw.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+
+enum { MOST_OPEN = 32, MOST_IN_FOLDER = 50000 };
 
 typedef struct Asked {
     struct Asked *next;
@@ -13,13 +16,14 @@ typedef struct Asked {
     cef_run_context_menu_callback_t *menu;
     bool has_keyboard; // The menu does.
     cef_file_dialog_callback_t *files;
+    cef_file_dialog_mode_t mode;
 } Asked;
 static Asked *asked;
 
-static int remember(const Page *page, cef_run_context_menu_callback_t *menu, cef_file_dialog_callback_t *files) {
+static int remember(const Page *page, cef_run_context_menu_callback_t *menu, cef_file_dialog_callback_t *files, cef_file_dialog_mode_t mode) {
     Asked *a = calloc(1, sizeof *a);
     if (!a) return 0;
-    *a = (Asked){.next = asked, .page = page, .id = next_number(), .menu = menu, .files = files};
+    *a = (Asked){.next = asked, .page = page, .id = next_number(), .menu = menu, .files = files, .mode = mode};
     asked = a;
     return a->id;
 }
@@ -111,7 +115,7 @@ static int CEF_CALLBACK menu_opens(cef_context_menu_handler_t *self, cef_browser
     (void)self;
     Page *page = page_of(browser);
     const size_t count = model->get_count(model);
-    const int id = page && count ? remember(page, callback, NULL) : 0;
+    const int id = page && count ? remember(page, callback, NULL, 0) : 0;
     if (id) {
         Text t = {0};
         put(&t, "{\"id\":");
@@ -213,7 +217,7 @@ static int CEF_CALLBACK wants_files(cef_dialog_handler_t *self, cef_browser_t *b
     (void)endings;
     (void)names;
     Page *page = page_of(browser);
-    const int id = page ? remember(page, NULL, callback) : 0;
+    const int id = page ? remember(page, NULL, callback, mode) : 0;
     if (id) {
         char *name = path ? utf8_of(path) : NULL;
         Text t = {0};
@@ -235,6 +239,27 @@ static int CEF_CALLBACK wants_files(cef_dialog_handler_t *self, cef_browser_t *b
 }
 cef_dialog_handler_t choosers = {.base = BASE(cef_dialog_handler_t), .on_file_dialog = wants_files};
 
+// For a whole folder Chromium would open a window of its own, which asks whether it may have so many files, and it ends where
+// there can be none. It takes the files in the folder as well, but the page doesn't hear then how the folders are called.
+static cef_string_list_t in_folder;
+static int add_file(const char *path, const struct stat *is, int kind, struct FTW *where) {
+    (void)where;
+    if (kind != FTW_F || !S_ISREG(is->st_mode)) return 0;
+    cef_string_t one = string_of(path, strlen(path));
+    cef_string_list_append(in_folder, &one);
+    cef_string_clear(&one);
+    return cef_string_list_size(in_folder) >= MOST_IN_FOLDER;
+}
+static cef_string_list_t files_in(const cef_string_t *folder) {
+    char *path = utf8_of(folder);
+    in_folder = cef_string_list_alloc();
+    if (path) (void)nftw(path, add_file, MOST_OPEN, FTW_PHYS);
+    free(path);
+    // It takes a single one for the folder itself.
+    if (cef_string_list_size(in_folder) == 1) cef_string_list_clear(in_folder);
+    return in_folder;
+}
+
 // `{"id","paths"}`, with no path if the person wants none.
 void choose_files(Page *page, const void *bytes, size_t size) {
     (void)page;
@@ -245,12 +270,14 @@ void choose_files(Page *page, const void *bytes, size_t size) {
     cef_list_value_t *paths = json->get_list(json, &name);
     const size_t count = paths ? paths->get_size(paths) : 0;
     if (a && a->files && count) {
-        cef_string_list_t all = cef_string_list_alloc();
+        cef_string_list_t all = a->mode == FILE_DIALOG_OPEN_FOLDER ? NULL : cef_string_list_alloc();
         for (size_t i = 0; i < count; i++) {
             cef_string_userfree_t one = paths->get_string(paths, i);
-            if (one) cef_string_list_append(all, one);
+            if (one && all) cef_string_list_append(all, one);
+            if (one && !all) all = files_in(one);
             if (one) cef_string_userfree_free(one);
         }
+        if (!all) all = cef_string_list_alloc();
         a->files->cont(a->files, all);
         cef_string_list_free(all);
         RELEASE(a->files);
