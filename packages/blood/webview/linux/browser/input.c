@@ -163,7 +163,6 @@ static void CEF_CALLBACK main_frame_changed(cef_frame_handler_t *self, cef_brows
     RELEASE(browser);
 }
 cef_frame_handler_t frames = {.base = BASE(cef_frame_handler_t), .on_main_frame_changed = main_frame_changed};
-// Tab went past the last thing in the page, or before the first. It goes on in the app.
 void CEF_CALLBACK keyboard_left(cef_focus_handler_t *self, cef_browser_t *browser, int next) {
     (void)self;
     const Page *page = page_of(browser);

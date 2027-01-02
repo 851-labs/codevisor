@@ -118,6 +118,11 @@ static bool hands_over(WPARAM what) {
     if (handed_over != what) fprintf(stderr, "the page gave the key %llx\n", handed_over);
     return handed_over == what;
 }
+static bool page_gets_keyboard(bool is_page) {
+    for (const ULONGLONG until = GetTickCount64() + PATIENCE_MS; IsChild(client, GetFocus()) != is_page && GetTickCount64() < until; Sleep(10))
+        for (MSG m; PeekMessageW(&m, NULL, 0, 0, PM_REMOVE);) DispatchMessageW(&m);
+    return GetFocus() && IsChild(client, GetFocus()) == is_page;
+}
 
 int main(void) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -167,6 +172,20 @@ int main(void) {
     Sleep(300);
     press_control('K');
     assert(hands_over('K' | WM_KEYDOWN << 16 | (WPARAM)KEY_CONTROL << 32));
+
+    // Tab goes on in the app behind the last thing in the page, and when that has the keyboard, the page gets no keys.
+    visit(1, "<title>One link</title><a href='about:blank' onfocus='document.title = %22On it%22'>Link</a>");
+    assert(hears(1, "One link"));
+    act(1, ACTION_FOCUS, "");
+    Sleep(300);
+    PostMessageW(innermost(WIDTH / 2, HEIGHT / 2), WM_KEYDOWN, VK_TAB, 1);
+    assert(hears(1, "On it"));
+    PostMessageW(innermost(WIDTH / 2, HEIGHT / 2), WM_KEYDOWN, VK_TAB, 1);
+    assert(hands_over(VK_TAB | WM_KEYDOWN << 16));
+    act(1, ACTION_FOCUS, "");
+    assert(page_gets_keyboard(true));
+    act(1, ACTION_LEAVE, "");
+    assert(page_gets_keyboard(false));
 
     // A popup keeps its opener, and waits for the client in the slot that it was offered.
     act(1, ACTION_OFFER, "2");
