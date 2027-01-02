@@ -17,9 +17,7 @@ pub linear struct State {
     pub agent_runs: std.Map<str, str>,
     pub agent_run_turns: std.Map<str, str>,
     pub commands: Vec<TurnCommand>,
-    pub goal: Option<server.values.Value>,
-    pub goal_sent_at: u64,
-    pub waiting_goal: Option<server.values.Value>,
+    pub goal: Goal,
     pub questions: Vec<HeldQuestion>,
     pub later_question: Option<LaterQuestion>,
     pub context: Option<server.values.Value>,
@@ -48,9 +46,7 @@ pub fn State.new(folder: str, client: server.harness.Client, emitter: server.har
         agent_runs: std.Map.new<str, str>(),
         agent_run_turns: std.Map.new<str, str>(),
         commands: [],
-        goal: .None,
-        goal_sent_at: 0,
-        waiting_goal: .None,
+        goal: .Unset,
         questions: [],
         later_question: .None,
         context: .None,
@@ -63,8 +59,8 @@ pub fn State.new(folder: str, client: server.harness.Client, emitter: server.har
 pub fn State.release(move state: State) {
     let State {
         attachment, folder, client, emitter, choices, skills, turn, prompt, summaries,
-        last_title, streamed_edits, message_phases, item_titles, agent_runs, agent_run_turns, commands, goal, goal_sent_at,
-        waiting_goal, questions, later_question, context, limits, titling, token,
+        last_title, streamed_edits, message_phases, item_titles, agent_runs, agent_run_turns, commands, goal,
+        questions, later_question, context, limits, titling, token,
     } = move state
     server.harness.Client.release(move client)
     server.harness.Emitter.release(move emitter)

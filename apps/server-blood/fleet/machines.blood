@@ -98,10 +98,12 @@ priv fn Peer.answer_in(peer: Peer, exchange: server.relay.Exchange) -> server.va
 
 priv fn Peer.failure_of(peer: Peer, failure: server.relay.ChannelFailure) -> CallTrouble needs { std.sys.Clock } {
     let seen = peer.presence.owned("lastSeenAt")
-    if failure.is_stopped { return .Stopped }
-    if failure.is_sent { return unavailable(peer.id, peer.name, .InFlight, "Lost connection to ${peer.name} mid-call; the tool may or may not have completed", seen) }
-    if failure.close_reason == .Some("unsupported") { return unavailable(peer.id, peer.name, .BeforeSend, "${peer.name} runs a Codevisor version that can't take calls from other machines; update it", seen) }
-    unavailable(peer.id, peer.name, .BeforeSend, "${peer.name} is offline (last seen ${relative_age(seen ?? "")})", seen)
+    match failure {
+        .Stopped => .Stopped,
+        .InFlight { .. } | .Malformed => unavailable(peer.id, peer.name, .InFlight, "Lost connection to ${peer.name} mid-call; the tool may or may not have completed", seen),
+        .Unsupported => unavailable(peer.id, peer.name, .BeforeSend, "${peer.name} runs a Codevisor version that can't take calls from other machines; update it", seen),
+        .NotSent { .. } => unavailable(peer.id, peer.name, .BeforeSend, "${peer.name} is offline (last seen ${relative_age(seen ?? "")})", seen),
+    }
 }
 
 pub fn relative_age(moment: str) -> str needs { std.sys.Clock } {
