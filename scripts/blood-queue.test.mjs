@@ -140,3 +140,13 @@ test("no other workflow takes one of GitHub's Macs by itself", () => {
     .filter((name) => !(queue.checks[name]?.macs > 0))
   assert.deepEqual(unknown, ["build", "nightly", ...byHand])
 })
+
+test("the signed app is built again when a package of its Mac library changes", () => {
+  const swift = "packages/swift/CodevisorMacHost"
+  const manifest = readFileSync(join(import.meta.dirname, "..", swift, "Package.swift"), "utf8")
+  const used = [...manifest.matchAll(/\.package\(path: "\.\.\/([\w-]+)"/g)].map((match) => match[1])
+  assert.ok(used.length > 0)
+  const { paths } = queue.checks["build-client-blood"]
+  for (const name of ["CodevisorMacHost", ...used])
+    assert.ok(paths.includes(`packages/swift/${name}/**`), name)
+})
