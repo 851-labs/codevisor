@@ -3,7 +3,7 @@
 ## Left
 
 - [ ] (M) Match Open File in light and dark while browsing a folder and searching. waits for a picture of it from the Swift app on a Mac. The steps to it are in reference.json.
-- [ ] (S) Check on Mac and Windows that several files can be copied and dragged into other apps.
+- [ ] (S) Check on Windows that several files can be copied and dragged into other apps. On a Mac both work, also from another machine.
 
 ## Browse and move
 

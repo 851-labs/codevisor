@@ -17,7 +17,7 @@ Voice choice and credential state come from `voice` sync. Swift uses `voice.call
 - [ ] (M) Change and lose a device during a whole call on a Mac, also while muted, and check mute and elapsed time. The states and the device were each tried alone, the device with virtual cables.
 - [ ] (L) Call with a combined sound device on a Mac, such as a multi-output device as the speaker. It needs an echo canceller of our own, which today's app has. The Mac's refuses such a device, and the real one inside it too.
 - [ ] (M) Plug a headset in and out during a call on Windows. The shared part handles it and the Windows part reports it, but nobody has tried: none of the machines has one.
-- [ ] (S) Look at the floating panel with a caption on a Mac in dark. In light on macOS 26 it looks right.
+- [x] (S) Look at the floating panel with a caption on a Mac in dark. In light on macOS 26 it looks right.
 
 ## Parity check
 
