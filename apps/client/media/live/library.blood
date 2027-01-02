@@ -143,6 +143,7 @@ priv fn download(
         if job.size is .Small && source.kind is .Video { return first_frame(path, folder) }
         return ready(path, source.kind, job.size, folder)
     }
+    if source.origin is .BuildIcon { build, png } { return build_icon(build, png, folder) }
     let (machines, file, query) = match source.origin {
         .Post { machines, file } | .Attachment { machines, file } => {
             (machines.clone(), file.clone(), request(file, job.size))
@@ -180,7 +181,7 @@ priv fn download(
             let hosts: Vec<str> = [machine.clone()]
             (move hosts, "link-preview:$url", move r)
         }
-        .Local(_) => return .Failed("The local file is missing.")
+        .Local(_) | .BuildIcon { .. } => return .Failed("The local file is missing.")
     }
     let .Some(dir) = folder else { return .Failed("No room for a local copy.") }
     let problem: client.media.State = .Failed("The file has no source machine.")
@@ -250,7 +251,7 @@ fn store(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } 
     std.sys.Fs.write_all(f, bytes)?
 }
 
-priv fn ready(path: str, kind: client.media.Kind, size: client.media.Size, folder: Option<str>)
+fn ready(path: str, kind: client.media.Kind, size: client.media.Size, folder: Option<str>)
     -> client.media.State needs { client.saving.Image, std.sys.Fs, std.sys.Process, std.sys.Random } {
     if size is .Full && kind is .Other && is_text(path) { return .Ready(document(path, kind, size, folder)) }
     if !(size is .Small) && kind is .Markdown | .Html | .Pdf {

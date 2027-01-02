@@ -1,0 +1,136 @@
+/// What happened beside the conversation: other agents, jobs, plugins, threads and the server itself.
+namespace client.conversation
+
+priv const OPEN_EVENT: str = "<codevisor-event "
+priv const END_EVENT: str = "</codevisor-event>"
+
+/// Who did what. The name stands in front of the words, unless the words lead to it.
+@derive(Eq) struct Happening { name: str = "", words: str, has_name_last: bool = false, symbol: kit.Symbol }
+fn Happening.title(h: Happening) -> str {
+    if h.name.is_empty() { h.words.clone() } else if h.has_name_last { "${h.words} ${h.name}" }
+    else { "${h.name} ${h.words}" }
+}
+fn Happening.step(h: Happening, more: u64 = 0) -> transcript.WorkStep {
+    let words = if more == 0 { h.words.clone() } else { "${h.words} and $more more" }
+    let title = if more == 0 { h.title() } else { "${h.title()} and $more more" }
+    transcript.WorkStep {
+        title, symbol: h.symbol.clone()
+        divider: .Some(transcript.Divider { name: h.name.clone(), words, has_name_last: h.has_name_last })
+    }
+}
+
+/// A single wake can report several independent tasks. Each detail has a stable disclosure.
+fn event_step(text: str, owner: str, senders: Vec<Child>) -> transcript.WorkStep {
+    let all: Vec<(Happening, str)> = []
+    let total: u64 = 0
+    let pos: u64 = 0
+    while pos < text.len() {
+        let start = text[pos..].find(OPEN_EVENT) ?? break
+        pos += start + OPEN_EVENT.len()
+        let stop = text[pos..].find(">") ?? break
+        let header = text[pos..pos + stop]
+        let body = pos + stop + 1
+        let end = text[body..].find(END_EVENT) ?? break
+        // A digest stands for many.
+        total += std.num.max(1, std.text.parse_u64(attribute(header, "count")) ?? 1)
+        let words = text[body..body + end].clone()
+        all.push((happening(header, senders), words.replace("<\\/", "</").trim().clone()))
+        pos = body + end + END_EVENT.len()
+    }
+    if all.is_empty() {
+        let step = unknown().step()
+        step.detail = text.clone()
+        return step
+    }
+    // What a person would want to know names the line.
+    let named = all.find_index({ one => one.0 != unknown() }) ?? 0
+    let step = all[named].0.step(total - 1)
+    if all.len() == 1 { step.detail = all[0].1.clone(); return step }
+    for i in 0..all.len() {
+        step.children.push(transcript.WorkStep {
+            id: .Some(row_id(owner, "event $i")), title: all[i].0.title(), symbol: all[i].0.symbol.clone()
+            detail: all[i].1.clone()
+        })
+    }
+    step
+}
+
+priv fn attribute(header: str, key: str) -> str {
+    let start: u64 = 0
+    while start < header.len() {
+        let eq = header[start..].find("=\"") ?? break
+        let name = header[start..start + eq].trim()
+        let body = start + eq + 2
+        let n = header[body..].find("\"") ?? break
+        if name == key {
+            let raw = header[body..body + n].clone()
+            return raw.replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+        }
+        start = body + n + 1
+    }
+    ""
+}
+
+priv fn unknown() -> Happening { Happening { words: "Codevisor event", symbol: client.icons.Icon.Chat.symbol() } }
+priv fn plain(words: str, icon: client.icons.Icon) -> Happening {
+    Happening { words: words.clone(), symbol: icon.symbol() }
+}
+fn by_agent(chat: str, machine: Option<str>, fallback: str, senders: Vec<Child>, words: str) -> Happening {
+    let known = sender(senders, chat, machine)
+    let symbol = if known is .Some(one) && !one.harness.is_empty() { client.icons.for_harness(one.harness) }
+        else { client.icons.Icon.Bot.symbol() }
+    let name = if known is .Some(one) && !one.title.is_empty() { one.title.clone() }
+        else if fallback.is_empty() { "Agent" } else { fallback.clone() }
+    Happening { name, words: words.clone(), symbol }
+}
+priv fn by_party(header: str, senders: Vec<Child>, words: str) -> Happening {
+    let name = attribute(header, "name")
+    let one = by_agent(attribute(header, "agentId"), .None, name, senders, words)
+    if !name.is_empty() { one.name = name }
+    one
+}
+
+priv fn agent_event(header: str, senders: Vec<Child>, words: str) -> Happening {
+    let from = attribute(header, "from")
+    if from.is_empty() { from = attribute(header, "agentId") }
+    if from.is_empty() { from = attribute(header, "fromAgentId") }
+    by_agent(from, .None, attribute(header, "title"), senders, words)
+}
+
+priv fn happening(header: str, senders: Vec<Child>) -> Happening {
+    let kind = attribute(header, "type")
+    let failed = attribute(header, "status") == "failed" || attribute(header, "state") == "failed"
+    match kind {
+        "execution.job_finished" => plain(if failed { "Job failed" } else { "Job finished" }, .Terminal)
+        "exec.task_finished" | "harness.task_finished" => {
+            plain(if failed { "Background task failed" } else { "Background task finished" }, .Terminal)
+        }
+        "session.message" => agent_event(header, senders, "sent a message")
+        "session.turn_ended" => {
+            let paused = attribute(header, "stopKind") == "usageLimit"
+            agent_event(header, senders, if paused { "paused at its usage limit" } else { "finished" })
+        }
+        "session.errored" => agent_event(header, senders, "hit an error")
+        "session.waiting_for_user" => {
+            let plans = attribute(header, "kind") == "planApproval"
+            agent_event(header, senders, if plans { "proposed a plan" } else { "asked a question" })
+        }
+        "session.restarted" => plain("Codevisor restarted", .Again)
+        "session.usage_limit_reset" => plain("Usage limit reset", .Waiting)
+        "question.answered" => plain("Answer delivered", .NeedsAnswer)
+        "bot.created" => plain("Bot created", .Chat)
+        "thread.message" => {
+            if attribute(header, "to").is_empty() { return by_party(header, senders, "sent a message") }
+            Happening { has_name_last: true, ..by_party(header, senders, "Sent a message to") }
+        }
+        "feed.post" => if attribute(header, "from") == "user" {
+            Happening { name: "You", ..plain("posted in the feed", .Feed) }
+        } else { by_party(header, senders, "posted in the feed") }
+        "plugin.event" => {
+            let label = attribute(header, "label")
+            let title = if label.is_empty() { attribute(header, "eventTitle") } else { label }
+            plain(if title.is_empty() { "Plugin event" } else { title }, .Plugins)
+        }
+        _ => unknown()
+    }
+}

@@ -13,13 +13,18 @@ pub fn Interaction.plugin(a: Interaction) -> Option<view client.workspaces.Plugi
 }
 
 /// An iPhone app that an agent built. People download it on the phone, until it expires.
-@derive(Eq, Show) pub struct PhoneBuild { pub id: str, pub expires_ms: i64 }
+@derive(Eq, Show) pub struct PhoneBuild {
+    pub id: str, pub app: str, pub expires_ms: i64
+    /// Its picture as the server sends it, a PNG in base64. Empty without one.
+    pub icon: str = ""
+}
 
 /// It stays in the answer that made it. Nobody is asked anything, so it is answered from the start, and dismissed once
 /// it has expired.
-pub fn build_card(id: str, title: str, expires_ms: i64) -> Interaction {
+pub fn build_card(title: str, build: PhoneBuild) -> Interaction {
+    let id = build.id
     let q = Question {
-        id: id.clone(), title: title.clone(), options: [], kind: .Build(PhoneBuild { id: id.clone(), expires_ms })
+        id: id.clone(), title: title.clone(), options: [], kind: .Build(build.clone())
     }
     Interaction { request: Questionnaire { id: "ios_build:$id", questions: [q] }, outcome: .Answered([]) }
 }

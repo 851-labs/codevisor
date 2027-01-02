@@ -40,14 +40,14 @@ fn rows_of(
         if item is .Turn(t) && split_at_plan(t) is .Some(cut) {
             let fresh = match changed { .All => true, .Items(ids) => ids.contains(t.id) }
             split_rows(mut out, t, cut, fresh, bodies, around.art)
-            if !fresh { keep_rows(mut out, item); continue }
+            if !fresh { keep_rows(mut out, item, around.art); continue }
         } else if progress && item is .Turn(t) && t.progress is .Running(.Writing | .Thinking)
             && timeline_end(t) == 0 && c.items[c.items.len() - 1].id() == t.id {
             out.push(.Changed(working_row(t, 0, bodies, 0, around.art)))
         }
         let is_new = match changed { .All => true, .Items(ids) => ids.contains(item.id()) }
         if !is_new {
-            keep_rows(mut out, item)
+            keep_rows(mut out, item, around.art)
             continue
         }
         match item {
@@ -77,7 +77,7 @@ fn rows_of(
     out
 }
 /// Keep the ids alone. In particular, never parse the notes of old turns for a new token.
-priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
+priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item, art: Art) {
     if item is .Prompt(p) {
         if p.more is .Some(source) { out.push(.Unchanged(body_id(source))) }
         out.push(.Unchanged(row_id(p.id, "prompt")))
@@ -95,7 +95,7 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
             if part is .Did(step) && generation(step, t.progress) is .Some(_) {
                 out.push(.Unchanged(row_id(t.id, "tool ${step.id}")))
             }
-            if part is .Asked(a) { out.push(.Unchanged(row_id(t.id, "question ${a.request.id}"))) }
+            if part is .Asked(a) && !art.hides(a) { out.push(.Unchanged(row_id(t.id, "question ${a.request.id}"))) }
         }
         if separate_files(t) { out.push(.Unchanged(row_id(t.id, "attachments"))) }
         let n = t.parts.len()
@@ -115,7 +115,7 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
     if shows_compaction(t) { out.push(.Unchanged(row_id(t.id, "compaction"))) }
     for i in 0..t.parts.len() {
         let part = t.parts[i]
-        if pending_answer(t, part) { continue }
+        if pending_answer(t, part) || part is .Asked(a) && art.hides(a) { continue }
         if i < end && !(part is .Asked(_)) && !(part is .Did(step) && step.kind is .ImageGeneration) { continue }
         let id = match part {
             .Said(m) => {
@@ -178,7 +178,7 @@ priv fn turn_rows(
         }
         if shows_compaction(t) { out.push(compaction_row(t)) }
         for part in t.parts {
-            if part is .Asked(a) { out.push(question_row(t.id, a)) }
+            if part is .Asked(a) && !art.hides(a) { out.push(question_row(t.id, a, art)) }
             if part is .Did(step) && generation(step, t.progress) is .Some(state) {
                 out.push(transcript.Row.generation(state).with_id(row_id(t.id, "tool ${step.id}")))
             }
@@ -218,7 +218,10 @@ priv fn turn_rows(
     if shows_compaction(t) { out.push(compaction_row(t)) }
     for i in 0..n {
         if pending_answer(t, t.parts[i]) { continue }
-        if t.parts[i] is .Asked(a) { out.push(question_row(t.id, a)); continue }
+        if t.parts[i] is .Asked(a) {
+            if !art.hides(a) { out.push(question_row(t.id, a, art)) }
+            continue
+        }
         if i < end && !(t.parts[i] is .Did(step) && step.kind is .ImageGeneration) { continue }
         if t.parts[i] is .Did(step) {
             if step.stage is .Generated(_) { continue }

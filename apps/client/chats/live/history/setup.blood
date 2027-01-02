@@ -86,7 +86,9 @@ priv fn build_of(b: api.TranscriptIOSBuild) -> client.chats.Interaction {
         .Some(name) if !name.is_empty() => "$name (${b.version})"
         _ => "Build ${b.version}"
     }
-    client.chats.build_card(b.build_id, "${b.title} $number", b.expires_at)
+    client.chats.build_card("${b.title} $number", client.chats.PhoneBuild {
+        id: b.build_id.clone(), app: b.title.clone(), expires_ms: b.expires_at, icon: b.icon_png_base64.clone() ?? ""
+    })
 }
 fn build_history(item: api.TranscriptItem, mut parts: Vec<client.chats.Part>) {
     for b in item.ios_builds ?? [] { parts.push(.Asked(build_of(b))) }

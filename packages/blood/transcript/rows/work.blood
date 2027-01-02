@@ -69,6 +69,8 @@ fn draw_lines(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, from: u64, to:
             draw_strip(mut v, g, r, spot.line, top)
         } else if line.placement is .Thinking {
             draw_thinking(mut v, g, r.x + 26.0, top, spot.h)
+        } else if line.divider is .Some(words) {
+            draw_divider(mut v, g, r, line, words, spot, top)
         } else if line.has_leading_arrow {
             draw_line_with_leading_arrow(mut v, g, r, line, spot, top)
         } else {
@@ -270,7 +272,7 @@ fn file_name(path: str) -> view str {
 }
 
 /// Makes the head just drawn a button, if the line has something to open.
-priv fn add_toggle(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout) {
+fn add_toggle(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout) {
     if !line.opens_message && line.children_end <= spot.line + 1 {
         // The row says it already.
         if line.title == r.row.text { v.decorative() } else { v.describe(0, line.title) }

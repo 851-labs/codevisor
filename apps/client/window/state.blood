@@ -200,6 +200,7 @@ pub fn State.open(mut s: State, id: client.workspaces.WorkspaceId, now: u64) {
 pub fn State.workspace_page(s: State, w: client.workspaces.Workspace) -> client.pages.State {
     let page = s.history.kept.layouts.open(w)
     if s.known.machine(w.machine) is .Some(m) { page.rest(m.power(), 0) }
+    page.show_builds(s.chosen.build_cards(), 0)
     page
 }
 

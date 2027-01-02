@@ -29,11 +29,13 @@ pub fn State.apply_layout(
     }
 }
 
-pub fn State.ask_docks(mut s: State, shows: bool, known: client.workspaces.Snapshot)
+pub fn State.ask_docks(
+    mut s: State, shows: bool, known: client.workspaces.Snapshot, builds: client.conversation.BuildCards
+)
     -> Vec<Msg> needs { client.pages.Services, client.pane_sync.Panes } {
     let selected: Option<str> = if shows { s.selected.clone() } else { .None }
     let out: Vec<Msg> = []
-    for (key, m) in move s.pages.ask_docks(selected, known) { out.push(.Talk(key, move m)) }
+    for (key, m) in move s.pages.ask_docks(selected, known, builds) { out.push(.Talk(key, move m)) }
     out
 }
 pub fn State.documents_turn(

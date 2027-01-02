@@ -3,14 +3,15 @@ namespace client.conversation
 
 /// The line under a message that is on its way, which can have a menu.
 fn stage_row_id(prompt: str) -> transcript.RowId { row_id(prompt, "stage") }
+priv const WAITS_ON_TOOL: str = "Waiting on tool"
 const SEND_NOW: str = "send-now"
 const SEND_AGAIN: str = "send-again"
 const DELETE: str = "delete"
 /// A bubble for what a person wrote, and a line with its sender for anything else.
 fn sent_rows(
-    p: client.chats.Prompt, bodies: Vec<Reading>, tiles: Vec<Tile>, senders: Vec<Child>
+    p: client.chats.Prompt, bodies: Vec<Reading>, tiles: Vec<Tile>, senders: Vec<Child>, waits: str = ""
 ) -> Vec<transcript.Row> {
-    let .Some(row) = notice_row(p, message_text(p.text, p.more, bodies), senders) else {
+    let .Some(row) = notice_row(p, message_text(p.text, p.more, bodies), senders, waits) else {
         return [prompt_row(p, bodies, tiles)]
     }
     let out = [move row]
@@ -27,7 +28,8 @@ fn waiting_rows(
     w: client.chats.WaitingPrompt, shown: bool, tiles: Vec<Tile>, now: u64, senders: Vec<Child>
 ) -> Vec<transcript.Row> {
     if is_notice(w.prompt) {
-        return if shown || w.stage is .Queued { [] } else { sent_rows(w.prompt, [], tiles, senders) }
+        let waits = if w.stage is .AwaitingStep { WAITS_ON_TOOL } else { "" }
+        return if shown || w.stage is .Queued { [] } else { sent_rows(w.prompt, [], tiles, senders, waits) }
     }
     let out: Vec<transcript.Row> = []
     if !shown && !(w.stage is .Queued) {
@@ -41,7 +43,7 @@ fn waiting_rows(
         .Waiting => transcript.Row.delivery("Waiting to send", waits)
         .Queued => return out
         .AwaitingStep => {
-            let row = transcript.Row.delivery("Waiting on tool", waits)
+            let row = transcript.Row.delivery(WAITS_ON_TOOL, waits)
             row.extra_actions = [row_action(SEND_NOW, "Send Now", .Send), row_action(DELETE, "Delete", .Remove)]
             row
         }

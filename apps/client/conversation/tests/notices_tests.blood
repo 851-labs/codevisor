@@ -33,7 +33,7 @@ test "event labels stay distinct and a malformed envelope keeps its contents" {
     let a = r#"<codevisor-event type="plugin.event" label="Plan &amp; build">deployed</codevisor-event>"#
     assert event_step(a, "a", []).title == "Plan & build"
     let pairs = [
-        ("question.answered", "Answer delivered"), ("thread.message", "Thread reply"), ("bot.created", "Bot created")
+        ("question.answered", "Answer delivered"), ("thread.message", "Agent sent a message"), ("bot.created", "Bot created")
     ]
     for pair in pairs {
         let (kind, title) = pair
@@ -42,6 +42,35 @@ test "event labels stay distinct and a malformed envelope keeps its contents" {
     }
     let partial = "<codevisor-event type="
     assert event_step(partial, "c", []).detail == partial
+}
+
+priv fn event(header: str) -> str { "<codevisor-event $header>Body</codevisor-event>" }
+test "a line says who did what, and how many more there were" {
+    let child = Child {
+        machine: client.workspaces.MachineId { text: "m" }, chat: client.workspaces.ChatId { text: "atlas" }
+        title: "Atlas", harness: "codex", attention: .None
+    }
+    let end = event(r#"type="session.turn_ended" agentId="atlas" title="Old name""#)
+    let step = event_step(end, "a", [child.clone()])
+    assert step.title == "Atlas finished" && step.symbol == client.icons.for_harness("codex") && step.detail == "Body"
+    assert event_step(end, "a", []).title == "Old name finished"
+    let paused = event(r#"type="session.turn_ended" stopKind="usageLimit" title="Atlas""#)
+    assert event_step(paused, "a", []).title == "Atlas paused at its usage limit"
+    let to = event(r#"type="thread.message" to="bot" name="Pixel""#)
+    assert event_step(to, "a", []).title == "Sent a message to Pixel"
+    assert event_step(event(r#"type="feed.post" from="user""#), "a", []).title == "You posted in the feed"
+    let many = event_step("${event(r#"type="session.digest" count="4""#)}$end", "a", [child])
+    assert many.title == "Atlas finished and 4 more" && many.children.len() == 2
+}
+
+test "a message of another agent shows what it quotes as a quotation, and what it waits for" {
+    let tag = "<codevisor-quote role=\"user\" message=\"a\">two\nlines</codevisor-quote>"
+    assert with_quotes("See $tag please") == "See \n\n> two\n> lines\n\nplease"
+    assert with_quotes("a <codevisor-quote b") == "a <codevisor-quote b"
+    let p = client.chats.Prompt { id: "p", text: tag, source: .Agent { chat: "x", machine: .None } }
+    let w = client.chats.WaitingPrompt { prompt: p, stage: .AwaitingStep }
+    let rows = waiting_rows(w, false, [], 0, [])
+    assert rows.len() == 1 && rows[0].text == "Agent sent a message"
 }
 
 test "only a session greeting marks the bot's birth and the instructions stay private" {

@@ -28,8 +28,17 @@ pub struct WorkStep {
     pub opens_message: bool = false
     /// Its arrow comes first and its title is as strong as a label.
     pub has_leading_arrow: bool = false
+    /// It happened between the messages: its words stand in the middle, between two rules.
+    pub divider: Option<Divider> = .None
     pub open: bool = false
     pub children: Vec<WorkStep> = []
+}
+
+/// What a divider says. The name of whoever did it is stronger than the rest. `title` has the same for a screen reader.
+@derive(Eq) pub struct Divider {
+    pub name: str = "", pub words: str, pub has_name_last: bool = false
+    /// What it still waits for.
+    pub aside: str = ""
 }
 
 /// The icon of an app has its own shape and some room around it. That of a site is a small tile.
@@ -85,6 +94,7 @@ struct Line {
     images: Vec<kit.images.Image> = []
     opens_message: bool = false
     has_leading_arrow: bool = false
+    divider: Option<Divider> = .None
     /// Its title on the way from another one.
     text_change: Option<kit.TextTransition> = .None
     /// When it came to a section that was there already.
@@ -110,7 +120,7 @@ fn Line.has_same_content(a: Line, b: Line) -> bool {
     a.output_style == b.output_style && a.edits == b.edits
         && a.caption == b.caption
         && a.placement == b.placement && a.id == b.id && a.title == b.title && a.symbol == b.symbol && a.file == b.file
-        && a.picture == b.picture
+        && a.picture == b.picture && a.divider == b.divider
         && a.subagent == b.subagent && a.children_end == b.children_end
         && a.is_in_group == b.is_in_group && a.first_block == b.first_block && a.blocks_end == b.blocks_end
         && a.opens_message == b.opens_message
@@ -144,7 +154,7 @@ priv fn add_step(
             placement, opens_message: step.opens_message
             caption: step.caption.clone()
             id: step.id, has_leading_arrow: step.has_leading_arrow, title: step.title.clone()
-            symbol: step.symbol.clone(), picture: step.picture.clone()
+            symbol: step.symbol.clone(), picture: step.picture.clone(), divider: step.divider.clone()
             file: step.file.clone(), subagent: step.subagent.clone(), open: step.open, is_in_group: child
         })
     }

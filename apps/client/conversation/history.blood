@@ -28,3 +28,7 @@ fn State.request_earlier(mut s: State) {
         s.asks.push(.LoadEarlier)
     }
 }
+/// The page that was asked for got lost with the connection, and its line can still be in sight.
+fn State.retry_earlier(mut s: State) {
+    if s.earlier is .Asked { .. } && !s.asks.any({ a => a is .LoadEarlier }) { s.asks.push(.LoadEarlier) }
+}

@@ -203,7 +203,7 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
     if move s.bots.ask_composer() is .Some(m) { out.push(.Bots(move m)) }
     if move s.bots.ask_model() is .Some(m) { out.push(.Bots(move m)) }
     for m in move s.bots.ask(s.known, s.side is .Bots, s.read_transcripts()) { out.push(.Bots(move m)) }
-    for m in move s.bots.ask_docks(s.side is .Bots, s.known) { out.push(.Bots(move m)) }
+    for m in move s.bots.ask_docks(s.side is .Bots, s.known, s.chosen.build_cards()) { out.push(.Bots(move m)) }
     if s.has_feed() { for m in move s.feed.ask() { out.push(.Feed(move m)) } }
     s.deliver(mut events, mut out)
     for page in s.pages { if page.stop_closed() { out.push(.Page(page.id().to_owned(), .Stopped)) } }
