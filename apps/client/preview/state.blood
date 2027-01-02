@@ -30,7 +30,7 @@ enum Stage {
     Sheet(str, u64), Reading(Reading), Unreadable(str, str)
     Failed(str), Unsupported(str)
 }
-enum Original { Picture, Pdf(str, u64, u64), Frame(Recording, kit.video.Player) }
+enum Original { Picture, Pdf(str, u64, u64), Frame(Recording, kit.video.Player), Model(Reading) }
 enum Mode { Inspect, Mark(kit.viewer.Markup, kit.viewer.Tool, kit.viewer.Ink) }
 enum Swipe { Rest, Tracking(f32, f32) }
 pub enum Msg {
@@ -38,7 +38,7 @@ pub enum Msg {
     CheckCopy(core.RequestId), Started(core.RequestId), Event(client.media.Event), Cancelled(u64)
     Opening(core.RequestId), Answer(client.links.Answer)
     Page(u64), Source, Rendered(kit.markdown.Msg), Site(client.html.Msg)
-    Video(kit.video.VideoMsg), CaptureTimeout(u64)
+    Video(kit.video.VideoMsg), CaptureTimeout(u64), ModelTimeout
     Zoom(kit.viewer.ZoomMsg), Swipe(ui.ScrollPhase, f32, f32)
     Mark, Tool(kit.viewer.Tool), Ink(kit.viewer.Ink), Draw(ui.DragEvent), Undo, Redo, Cancel
     Attach, Panel(client.media.Panel), Download, Reveal, CopyPath, RetrySave, SaveAs, Chosen
@@ -105,6 +105,8 @@ priv fn Gallery.accept(mut g: Gallery, move e: client.media.Event) {
                     source: "file:$image", name: "Page $index.png", width: copy.width, height: copy.height
                 }
                 .Image(move page, kit.viewer.ZoomState.new(.ToFit), .Inspect, .Pdf(move copy.path, index, total))
+            } else if item.kind is .Model {
+                .Reading(Reading.open(copy.path, "", g.items, g.at))
             } else if copy.document is .Text(text) {
                 .Reading(Reading.open(copy.path, text, g.items, g.at))
             } else if copy.document is .Unavailable(why) {
@@ -237,7 +239,9 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>, host: Host = .Ma
                 g.stage = .Movie(move video, move player, .Idle)
             }
         }
-        .Mark => if g.stage is .Movie(_, _, _) { g.capture(mut c) } else { g.picture(.Mark, mut c) }
+        .ModelTimeout => g.end_photograph(true)
+        .Mark => if g.stage is .Reading(_) { g.photograph(mut c) }
+            else if g.stage is .Movie(_, _, _) { g.capture(mut c) } else { g.picture(.Mark, mut c) }
         .CaptureTimeout(at) => if g.stage is .Movie(_, _, .Requested(start)) && start == at {
             let old = std.mem.replace(mut g.stage, .Request)
             if move old is .Movie(video, player, _) {
@@ -249,7 +253,9 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>, host: Host = .Ma
         .Draw(e) => g.picture(.Draw(e), mut c)
         .Undo => g.picture(.Undo, mut c)
         .Redo => g.picture(.Redo, mut c)
-        .Cancel => if g.stage is .Image(_, _, _, .Frame(_, _)) || g.stage is .Movie(_, _, _) {
+        .Cancel => if g.stage is .Reading(_) { g.end_photograph(false) }
+            else if g.stage is .Image(_, _, _, .Model(_)) { g.back_to_model() }
+            else if g.stage is .Image(_, _, _, .Frame(_, _)) || g.stage is .Movie(_, _, _) {
             g.resume()
         } else { g.picture(.Cancel, mut c) }
         .More => {

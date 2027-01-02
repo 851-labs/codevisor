@@ -5,7 +5,8 @@ namespace http_client
 /// What may come before the body.
 priv const MAX_ASKED_BYTES: u64 = 8192
 /// What somebody asks who has just connected, up to the empty line, or nothing if it doesn't come in a moment.
-pub fn read_asked(peer: std.os.Fd) -> Option<str> needs { std.sys.Net, std.sys.Poll } {
+/// `rest` gets what came after that already.
+pub fn read_asked(peer: std.os.Fd, mut rest: std.bytes.Bytes) -> Option<str> needs { std.sys.Net, std.sys.Poll } {
     let slot = std.sync.IoSlot.new()
     // There are no remaining watches after the request headers.
     defer { let _ = try std.sync.IoSlot.close(move slot) }
@@ -17,8 +18,22 @@ pub fn read_asked(peer: std.os.Fd) -> Option<str> needs { std.sys.Net, std.sys.P
         let left = MAX_ASKED_BYTES - bytes.len()
         let .Ok(n) = try std.sys.Net.recv_upto(peer, mut bytes, left) else { return .None }
         if n == 0 { break }
-        let text = std.bytes.to_str(bytes.view_of()) ?? return .None
-        if text.ends_with("\r\n\r\n") { return .Some(text) }
+        let mark = std.bytes.of_str("\r\n\r\n")
+        let at = std.bytes.find(bytes.view_of(), 0, bytes.len(), mark)
+        if at == bytes.len() { continue }
+        rest.push_bytes(bytes.view_range(at + mark.len(), bytes.len()))
+        return .Some(std.bytes.to_str(bytes.view_range(0, at + mark.len())) ?? return .None)
     }
     .None
+}
+
+/// The rest of a body of `count` bytes. False if it doesn't come.
+pub fn read_body(peer: std.os.Fd, count: u64, mut body: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+    while body.len() < count {
+        // Whoever asked hears that it didn't come.
+        if (std.sys.Net.recv_upto(peer, mut body, std.num.min(count - body.len(), 262_144)) ?? return false) == 0 {
+            return false
+        }
+    }
+    true
 }

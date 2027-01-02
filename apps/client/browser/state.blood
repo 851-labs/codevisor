@@ -93,6 +93,13 @@ pub fn State.document(address: str) -> State {
     State { address: address.clone(), display: address.clone(), role: .Document }
 }
 
+/// Runs a few words of our own in a document that is there for them.
+pub fn State.run(mut s: State, expression: str) {
+    if s.role is .Document && s.load.page().is_some() {
+        s.commands.push(.Check(webview.Check { id: 0, expression: expression.clone() }))
+    }
+}
+
 pub fn State.take_links(mut s: State) -> Vec<webview.Link> { std.mem.take(mut s.links) }
 
 pub fn State.enqueue(mut s: State, move action: webview.Navigation) {

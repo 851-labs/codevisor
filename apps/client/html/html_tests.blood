@@ -1,0 +1,20 @@
+namespace client.html
+
+test "only a model that stands gives a picture, and a late one is nobody's" {
+    let s = State.model("/cube.stl", "stl", .None, .None)
+    assert s.camera() is .None
+    s.photograph()
+    assert s.camera() is .None
+    s.hear(.Ready)
+    assert s.camera() is .Ready
+    s.view = .Taking
+    s.end_photograph(true)
+    assert s.camera() is .Failed
+    s.hear(.Picture { path: "late.png", width: 4, height: 3 })
+    assert s.camera() is .Failed && s.take_snapshot() is .None
+    s.view = .Taking
+    s.hear(.Picture { path: "a.png", width: 4, height: 3 })
+    assert s.take_snapshot() is .Some(one) && one.path == "a.png" && s.camera() is .Ready
+    s.hear(.Gone)
+    assert s.camera() is .None
+}

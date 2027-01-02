@@ -34,7 +34,7 @@ priv fn get(url: str, host: str) -> str needs { std.sys.Net, std.sys.Poll, std.s
         provide { OneMachine(http_client.testing.url(listener)), Live(line) } {
             scope {
                 let serving = fork { http_client.testing.serve(listener, script) }
-                let work = fork { run(end) }
+                let work = fork { run(end, "") }
                 let site = client.sites.Sites.open(client.sites.File {
                     machine: "laptop", path: "/work/site/a b.html", root: "/work", text: .Some("<h1>Hello</h1>")
                 })

@@ -72,6 +72,8 @@ pub fn mime_type(name: str) -> str {
         "usdz" => "model/vnd.usdz+zip"
         "obj" => "model/obj"
         "stl" => "model/stl"
+        "ply" | "fbx" | "3mf" => "model/$ending"
+        "usd" | "usda" | "usdc" => "model/vnd.usd"
         "pdf" => "application/pdf"
         "md" | "markdown" => "text/markdown"
         "htm" | "html" => "text/html"

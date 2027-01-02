@@ -1,0 +1,75 @@
+/// A 3D model that somebody turns and then marks up. The model stays as it is turned under its picture.
+namespace client.preview
+
+/// The site of the page that shows, or that a picture was taken of.
+fn Stage.site(stage: Stage) -> Option<client.sites.Site> {
+    if stage is .Reading(doc) | .Image(_, _, _, .Model(doc)) && doc.format is .Page(page) { return page.site() }
+    .None
+}
+fn Stage.has_page(stage: Stage) -> bool {
+    stage is .Reading(doc) | .Image(_, _, _, .Model(doc)) && doc.format is .Page(_)
+}
+fn Stage.with_reading(mut stage: Stage, change: (mut Reading) -> ()) {
+    let is_picture = stage is .Image(_, _, _, .Model(_))
+    if !is_picture && !(stage is .Reading(_)) { return }
+    let old = std.mem.replace(mut stage, .Request)
+    if is_picture {
+        if move old is .Image(i, z, mode, .Model(doc)) {
+            change(mut doc)
+            stage = .Image(move i, z, move mode, .Model(move doc))
+        }
+    } else if move old is .Reading(doc) {
+        change(mut doc)
+        stage = .Reading(move doc)
+    }
+}
+fn Gallery.photograph(mut g: Gallery, mut c: ui.Cmds<Msg>) {
+    if !(g.stage is .Reading(_)) { return }
+    g.stage.with_reading { mut doc => doc.with_page { mut page => page.photograph() } }
+    c.after(std.time.millis(10000), .ModelTimeout)
+}
+fn Gallery.end_photograph(mut g: Gallery, failed: bool) {
+    if !(g.stage is .Reading(_)) { return }
+    g.stage.with_reading { mut doc => doc.with_page { mut page => page.end_photograph(failed) } }
+}
+priv fn Reading.with_page(mut doc: Reading, change: (mut client.html.State) -> ()) {
+    if !(doc.format is .Page(_)) { return }
+    let .Page(page) = std.mem.replace(mut doc.format, .Markdown) else { return }
+    change(mut page)
+    doc.format = .Page(move page)
+}
+/// Goes on with the drawing tools once the picture is here.
+fn Gallery.take_model_picture(mut g: Gallery) -> bool {
+    if !(g.stage is .Reading(_)) { return false }
+    let taken: Option<client.html.Snapshot> = .None
+    g.stage.with_reading { mut doc => doc.with_page { mut page => taken = page.take_snapshot() } }
+    let .Some(one) = move taken else { return false }
+    let .Reading(doc) = std.mem.replace(mut g.stage, .Request) else { return false }
+    let image = kit.images.Image {
+        name: "Model.png", source: "file:${one.path}", width: one.width, height: one.height
+    }
+    let marks = Mode.Mark(kit.viewer.Markup.new(), .Pen, .Red)
+    g.stage = .Image(move image, kit.viewer.ZoomState.new(.ToFit), move marks, .Model(move doc))
+    true
+}
+fn Gallery.back_to_model(mut g: Gallery) {
+    if !(g.stage is .Image(_, _, _, .Model(_))) { return }
+    let old = std.mem.replace(mut g.stage, .Request)
+    if move old is .Image(_, _, _, .Model(doc)) { g.stage = .Reading(move doc) }
+}
+fn Gallery.camera_tools(g: Gallery, doc: Reading, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Page(page) = doc.format else { return }
+    let small = kit.Button { role: .Ghost, size: .Small }
+    match page.camera() {
+        .None => {}
+        .Ready => {
+            g.button("mark", "Mark Up View", .Markup, "⌘⇧M", .Mark, p, mut v)
+            v.key_first(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true }, .Mark)
+        }
+        .Waits => {
+            kit.progress(mut v, "progress", "Capturing view", .None, kit.Progress { w: 80.0 }, p)
+            kit.button(mut v, "stop", "Cancel", small, p, .Cancel)
+        }
+        .Failed => kit.button(mut v, "retry", "Retry Capture", small, p, .Mark)
+    }
+}

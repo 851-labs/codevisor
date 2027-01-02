@@ -2,7 +2,6 @@
 
 ## Left
 
-- [ ] (M) Preview a 3D model from the file pane. waits for client-reader
 - [ ] (S) Share a file from File Actions using the system share sheet.
 
 ## Open and edit

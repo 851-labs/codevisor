@@ -58,7 +58,7 @@ fn Workers.run_while(
         let loading_pages = fork { calls.run_worker<web_host.Open, web_host.Answer>(k.web_end) }
         defer std.tasks.Task.cancel(move listing)
         defer std.tasks.Task.cancel(move loading_pages)
-        let serving_sites = fork { sites.live.run(k.sites_end) }
+        let serving_sites = fork { sites.live.run(k.sites_end, folders.cache) }
         defer std.tasks.Task.cancel(move serving_sites)
         let downloading = fork { answers.live.run(k.archives_end, folders.cache) }
         defer std.tasks.Task.cancel(move downloading)
