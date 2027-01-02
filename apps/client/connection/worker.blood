@@ -3,6 +3,7 @@ namespace client.connection
 
 /// Changes come in groups, and one write is enough for all that come within this time.
 priv const SAVE_DELAY_MS: i64 = 1000
+priv const LONGEST_LOCAL_DELAY_MS: u64 = 1000
 priv const EVENTS_PATH: str = "/v1/events/socket"
 
 /// What the tasks know together.
@@ -142,7 +143,10 @@ fn stay_connected(
             }
         }
         let delay = retry.next_delay_ms()
-        if !wait_for_path(again, start, if updates { std.num.min(delay, 1000) } else { delay }) { return }
+        // Asking this computer costs nothing, and its server is back in a moment after an update.
+        let soon = updates || server.place is .Folder(_)
+        let longest = if soon { LONGEST_LOCAL_DELAY_MS } else { delay }
+        if !wait_for_path(again, start, std.num.min(delay, longest)) { return }
     }
 }
 priv enum End { Missed, Failed(api.Failure) }

@@ -7,6 +7,14 @@ priv layer OneMachine(url: str): client.calls.Addresses {
         .Ok(api.Address { url: url.clone() })
     }
 }
+/// Away for the first ten times that somebody asks, as while its server starts anew.
+priv layer ComesBack(url: str, asked: std.sync.Shared<std.sync.Mutex<u64>>): client.calls.Addresses {
+    fn address(_machine: client.workspaces.MachineId) -> Result<api.Address, api.Failure> {
+        let count = asked.with_mutex({ mut n => n += 1; n })
+        if count <= 10 { return .Err(.Unreachable { reason: "It starts" }) }
+        .Ok(api.Address { url: url.clone() })
+    }
+}
 priv fn event(id: i64, kind: str, payload: str) -> str {
     "{\"id\":$id,\"serverId\":\"s\",\"kind\":\"$kind\",\"subjectId\":\"c\",\"createdAt\":\"2026-01-01T00:00:09.000Z\",\"payload\":$payload}"
 }
@@ -129,5 +137,35 @@ priv fn read_until(
         }
         client_end.close(move worker_end)
         let _ = std.sync.Mutex.into_inner(move script)
+    }
+}
+
+@tag("live") test "a chat is there again as soon as its machine is" {
+    provide { std.sys.Host, sqlite.Native, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport } {
+        let listener = http_client.testing.listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let ended = answer("t", "Hel", r#","isGenerating":false,"stopKind":"interrupted","stopReason":"end_turn""#)
+        let script = std.sync.Mutex.new(http_client.testing.Script.new([
+            ("/v1/sessions/c/transcript", .Json(page(4, [user("a", "One"), ended], "")))
+        ]))
+        let asked = std.sync.Shared.new_mutex(0u64)
+        let (client_end, worker_end) = open()
+        let (shown, failed) = (client.chats.Chat {}, "")
+        provide { LiveChats(client_end), ComesBack(http_client.testing.url(listener), asked) } {
+            scope {
+                let serving = fork { http_client.testing.serve(listener, script) }
+                let work = fork { run_worker(worker_end, "", "") }
+                client.chats.Chats.open(
+                    client.workspaces.MachineId { text: "m" }, client.workspaces.ChatId { text: "c" }
+                )
+                let seen = read_until(mut shown, mut failed, "nothing")
+                std.tasks.Task.cancel(move work)
+                std.tasks.Task.cancel(move serving)
+                assert seen.starts_with("One? | t: Hel")
+            }
+        }
+        client_end.close(move worker_end)
+        let _ = std.sync.Mutex.into_inner(move script)
+        std.sync.Shared.release_mutex(move asked)
     }
 }
