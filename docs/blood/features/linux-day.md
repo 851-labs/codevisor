@@ -17,7 +17,7 @@ The trials ran on Ubuntu 24.04 in a container with an NVIDIA GPU and without a s
 - [x] Hebrew and Arabic, alone and in one line with English: names, buttons, fields, the caret and the selection.
 - [x] Pictures, links and words from Chrome and Firefox, dragged or copied into a message, and words from a field into a page. Files to and from file managers.
 - [x] Links, folders and saved files open in the apps of the system, which come to the front, also when the browser was open already. On small desktops such as sway, where a link's program is the browser itself, a second link opens too.
-- [x] Web pages in a pane, on Wayland and X11, at 100, 150 and 200 %: links, new tabs, pop-ups, forms, menus, the questions of a page, downloads, files for a page, full screen, copy and paste with other programs, and Chinese with an input method. The app's shortcuts work in a page, and Tab goes into it and out again. The package brings Chromium with its sandbox. Pages that can be dark are so while the app is. `browser.md` says how it works.
+- [x] Web pages in a pane, on Wayland and X11, at 100, 150 and 200 %: links, new tabs, pop-ups, forms, menus, the questions of a page, downloads, files for a page, full screen, copy and paste with other programs, files, words and pictures dragged into a page and out of it, and Chinese with an input method. The app's shortcuts work in a page, and Tab goes into it and out again. The package brings Chromium with its sandbox. Pages that can be dark are so while the app is. `browser.md` says how it works.
 - [x] Who signs in on a web page stays signed in after a restart of the app, a logout and a crash, separately for each machine. Settings → Delete app data removes it too. Only the installed app keeps anything, and a trial begins empty each time.
 - [x] Sign in to the Codevisor account in the browser of the system, which opens the app again with the answer. The sign-in stays after a restart, in files that only this person can read, and signing out takes it away. Tried with a made-up cloud.
 - [x] Emoji in color, from a font of pictures as in Ubuntu and from one of shapes as in Fedora.
@@ -31,7 +31,6 @@ The trials ran on Ubuntu 24.04 in a container with an NVIDIA GPU and without a s
 What people see every day comes first.
 
 - [ ] (M) Web pages with a screen reader. It reads the buttons around a page, and nothing in it.
-- [ ] (S) Drag files and words into a web page, and out of it.
 - [ ] (S) What a page shows beside itself: tooltips, and the suggestions of a field (`<datalist>`). Chromium gives us neither without a window.
 - [ ] (S) Upload a whole folder to a page. The page gets its files without the folder's names, and a folder with a single file gives it nothing. Chromium asks in a window of its own first, and ends when it can't open one.
 - [ ] (S) The tools for developers, printing, touch, and pasting with the middle button in web pages.
