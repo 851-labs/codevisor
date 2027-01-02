@@ -65,10 +65,8 @@ test("reports a failed turn without private details, and counts sub-agents, once
       harness_id: "codex",
       update_channel: "stable"
     },
-    fingerprint: ["turn", "The agent crashed at <path> after # tries"],
-    exception: {
-      values: [{ type: "HarnessTurnError", value: "The agent crashed at <path> after 12 tries" }]
-    }
+    fingerprint: ["turn", "other"],
+    exception: { values: [{ type: "HarnessTurnError", value: "other" }] }
   })
 })
 

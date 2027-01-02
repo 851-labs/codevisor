@@ -12,7 +12,7 @@ fn is_shared(app: server.app.App, choice: str) -> bool needs { server.app.AppHos
 
 fn circumstances_of(app: server.app.App) -> Circumstances needs { server.app.AppHost } {
     let flags: Option<Vec<str>> = try app.with_store({ mut store => server.settings.flags_on(mut store.db)? })
-    let sorted = flags ?? []
+    let sorted = known_flags(flags ?? [])
     sorted.sort()
     Circumstances { channel: app.settings.reporting.stage.channel(), flags: sorted }
 }

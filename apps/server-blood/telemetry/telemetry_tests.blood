@@ -1,32 +1,42 @@
 namespace server.telemetry
 
-test "hides paths, addresses, keys and names in what is reported" {
-    provide { std.sys.Host, server.environment.Account } {
-        assert scrubbed("Couldn't read /Users/dana/secret/file.txt or ~/notes/a.md") == "Couldn't read <path> or <path>"
-        assert scrubbed("mail dana@example.com with ghp_abcdefghijklmnopqrstu") == "mail <email> with <redacted>"
-        assert scrubbed("see https://example.com/a/b") == "see https://example.com/a/b"
-        assert scrubbed(std.text.repeat("a", 2000)).len() == 1000
+test "of a free text only words from our own lists get out" {
+    for (said, sent) in [
+        ("invalid_request_error: messages.3.content: Tell nobody that we sell in March", "invalid_request_error")
+        ("connect ECONNREFUSED 192.168.7.42:8443 (marens-laptop.local)", "ECONNREFUSED")
+        ("API Error: 529 overloaded for maren@example.com", "overloaded, HTTP 529"), ("Process exited with code 137 in /home/maren", "process exited, exit 137")
+        ("Maren Lindqvist, Merger with Norrland Bank, hunter2", "other"), ("", "other")
+    ] { assert (said.clone(), known_words(said)) == (said.clone(), sent.clone()) }
+}
+
+test "a tag holds what we wrote, and never what somebody called a thing" {
+    provide { std.sys.Host } {
+        let given = server.values.object()
+            .with_text("harness_id", "marens-own-agent").with_text("os_version", "6.8.0-marens-laptop").with_text("feature_flags", "voice,norrlandMerger")
+            .with_text("origin", "Maren Lindqvist").with_text("sqlite_code", "Norrland").with_text("project", "Merger with Norrland Bank")
+            .with_text("server_version", "1.2.3").with_text("stop_kind", "harnessFailed")
+        let safe = known_tags(given)
+        assert safe.to_json() == r#"{"server_version":"1.2.3","os_version":"6.8.0","feature_flags":"voice","stop_kind":"harnessFailed","harness_id":"custom","origin":"other","sqlite_code":"other","flag_voice":"true"}"#
+        assert known_tags(server.values.object().with_text("harness_id", "codex")).is_text("harness_id", "codex")
     }
 }
 
-test "hides a path to its end, also with spaces in its names" {
-    provide { std.sys.Host, server.environment.Account } {
-        for (said, sent) in [
-            ("Couldn't read /Users/dana/My Project/secret plan.txt", "Couldn't read <path>")
-            ("ENOENT: no such file, open '/home/dana/Work Stuff/a secret.md'", "ENOENT: no such file, open <path>")
-            ("open \"~/My Notes/plan\": denied", "open <path>: denied")
-            ("C:\\Users\\Dana Sample\\My Plan.docx is open", "<path> is open")
-            ("see file:///home/dana/Big Plan/index.html now", "see <path> now")
-            ("/srv/one/a.txt and /srv/two words/b.txt differ", "<path> and <path> differ")
-            ("cd /srv/app failed", "cd <path> failed"), ("either/or and 1/2 stay", "either/or and 1/2 stay")
-            ("GET https://example.com/a b/c", "GET https://example.com/a b/c")
-        ] { assert (said.clone(), scrubbed(said)) == (said.clone(), sent.clone()) }
-    }
+test "a crash names our own code and nothing else" {
+    let frames = [
+        server.values.object().with_text("function", "server.http.head").with_text("filename", "http/head.blood").with_number("lineno", 12),
+        server.values.object().with_text("function", "merger.of_norrland"), server.values.object().with_text("function", "std.Vec.get").with_text("filename", "/home/maren/a.blood"),
+    ]
+    let kept = known_frames(frames.to_vec())
+    assert [frame.said("function") for frame in kept] == ["server.http.head", "std.Vec.get"]
+    assert kept[0].said("filename") == "http/head.blood" && !kept[1].has("filename")
+    assert known_trap("bounds_check: index 6 out of bounds for len 2") == "bounds_check: index 6 out of bounds for len 2"
+    assert known_trap("assert: Maren Lindqvist") == "assert"
 }
 
 test "names a route without the ids in it" {
     assert route_tag("GET", "/v1/sessions/0B7C0E0A-1111-4222-8333-444455556666/transcript") == "GET /v1/sessions/:id/transcript"
-    assert route_tag("POST", "/v1/bots/Release Helper/a/b/c") == "POST /v1/bots/:id/a/b"
+    assert route_tag("POST", "/v1/bots/Release Helper/a/b/c") == "POST /v1/bots/:id/:id/:id"
+    assert route_tag("GET", "/v1/skills/norrland/files") == "GET /v1/skills/:id/files"
 }
 
 test "finds the last crash and its place in the log" {

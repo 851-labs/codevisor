@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { createServer } from "node:http"
+import { createServer } from "node:net"
 import { hostname, tmpdir, userInfo } from "node:os"
 import { join, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -14,7 +14,7 @@ const program = resolve(positionals[0])
 const PRODUCT = "codevisor"
 const PATIENCE_MS = 60_000
 const QUIET_MS = 8_000
-const PRIVATE = ["Dana Sample", "orchard secrets", "my private draft", "sk-made-up-key-0123456789"]
+const PRIVATE = ["Maren Lindqvist", "Merger with Norrland Bank", "Tell nobody that we sell in March", "sk-ant-made-up-0123456789abcdef"]
 const NUMBERS = /^\d+(\.\d+){0,2}$/
 const FUNCTION = /^(main|unknown|(client|ui|kit|std)\.[\w.]+|(blood_|cv_)\w+)$/
 const SHAPE = {
@@ -73,7 +73,7 @@ async function tells(name, fault, keep) {
     assert.equal(receiver.asked[0].body.split("\n").length, 3)
     await until(`${name} is gone from the disk`, () => person.waiting().length === 0)
     await person.close(next)
-    if (keep !== undefined) writeFileSync(keep, receiver.asked[1].body)
+    if (keep !== undefined) writeFileSync(keep, receiver.asked[1].raw)
     const frames = event.exception.values[0].stacktrace.frames.map((frame) => frame.function)
     console.log(`${name}: ${event.release} ${JSON.stringify(event.contexts)}\n  ${frames.slice(-6).join(" > ")}`)
   } finally {
@@ -211,17 +211,32 @@ function hasTables(path) {
 
 function listen(answers) {
   const asked = []
-  const server = createServer((request, response) => {
-    const parts = []
-    request.on("data", (part) => parts.push(part))
-    request.on("end", () => {
-      asked.push({ method: request.method, url: request.url, headers: request.headers, body: Buffer.concat(parts).toString("utf8") })
-      response.writeHead(answers[asked.length - 1] ?? 200).end("{}")
+  const server = createServer((socket) => {
+    let raw = Buffer.alloc(0)
+    socket.on("error", () => socket.destroy())
+    socket.on("data", (part) => {
+      raw = Buffer.concat([raw, part])
+      const request = readRequest(raw)
+      if (request === undefined) return
+      asked.push(request)
+      raw = Buffer.alloc(0)
+      socket.end(`HTTP/1.1 ${answers[asked.length - 1] ?? 200} Answer\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}`)
     })
   })
   return new Promise((ready) => {
     server.listen(0, "127.0.0.1", () => ready({ asked, port: server.address().port, close: () => server.close() }))
   })
+}
+
+function readRequest(raw) {
+  const end = raw.indexOf("\r\n\r\n")
+  if (end < 0) return undefined
+  const [first, ...lines] = raw.subarray(0, end).toString("latin1").split("\r\n")
+  const headers = Object.fromEntries(lines.map((line) => [line.slice(0, line.indexOf(":")).toLowerCase(), line.slice(line.indexOf(":") + 1).trim()]))
+  const body = raw.subarray(end + 4)
+  if (body.length < Number(headers["content-length"] ?? 0)) return undefined
+  const [method, url] = first.split(" ")
+  return { method, url, headers, body: body.toString("utf8"), raw }
 }
 
 async function until(what, holds) {

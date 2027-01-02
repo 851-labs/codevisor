@@ -201,7 +201,7 @@ priv fn App.has_skipped(app: App, arrived: server.link.Arrived, tries: u64) -> b
     app.with_store({ mut store => server.chats.record_receipt(mut store.db, arrived.journal, arrived.route, arrived.seq.to_i64())? })?
     std.sys.Stdio.eprintln("[runner] Skipped an event of chat ${arrived.route}, which no longer exists")
     let held = if waited >= RUNNER_WINDOW { "every-chat" } else if waited > 0 { "the-start" } else { "nothing" }
-    server.telemetry.report(app, server.telemetry.Fault { component: "runner-events", kind: "Error", message: "Skipped an event of a chat that no longer exists", group: held, tags: server.values.object().with_text("held_up", held) })
+    server.telemetry.report(app, server.telemetry.Fault { component: "runner-events", kind: "Error", sentence: "Skipped an event of a chat that no longer exists", tags: server.values.object().with_text("held_up", held) })
     true
 }
 
