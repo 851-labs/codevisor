@@ -33,6 +33,7 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<client.voice.Job, client.voice
                 }
             }
             .Permissions => { client.voice.device.Native.permissions(); job = line.next() }
+            .SoundSettings => { client.voice.device.Native.sound_settings(); job = line.next() }
             .Accept(_) | .Mute(_) | .Stop => job = line.next()
         }
     }
@@ -79,7 +80,7 @@ priv fn Stream.listen(mut s: Stream, line: worker.WorkerEnd<client.voice.Job, cl
                         s.phase = .Connecting
                     }
                     .Mute(value) => s.muted = value
-                    .Start | .Play(_) | .Permissions => {}
+                    .Start | .Play(_) | .Permissions | .SoundSettings => {}
                 }
             }
             .TimedOut => {}

@@ -7,10 +7,19 @@ pub shareable extern service Native {
     fn status(handle: u64) -> u64 = "cv_voice_status"
     fn read(handle: u64, mut pcm: [u8]) -> u64 = "cv_voice_read"
     fn write(handle: u64, pcm: [u8]) -> u64 = "cv_voice_write"
+    /// Opens the settings of the system where an app may use the microphone.
     fn permissions() = "cv_voice_permissions"
+    /// And those where somebody chooses the speaker and the microphone.
+    fn sound_settings() = "cv_voice_sound_settings"
     fn close(handle: u64) = "cv_voice_close"
 }
-@derive(Copy, Eq) pub enum Status { Opening, Ready, Denied, RouteChanged, Unavailable }
+@derive(Copy, Eq) pub enum Status {
+    Opening, Ready, Denied, RouteChanged, Unavailable
+    /// The speaker or the microphone is several devices that a Mac plays as one. Its echo canceller refuses those.
+    Combined
+}
 pub fn status(handle: u64) -> Status needs { Native } {
-    match Native.status(handle) { 0 => .Opening, 1 => .Ready, 2 => .Denied, 4 => .RouteChanged, _ => .Unavailable }
+    match Native.status(handle) {
+        0 => .Opening, 1 => .Ready, 2 => .Denied, 4 => .RouteChanged, 5 => .Combined, _ => .Unavailable
+    }
 }

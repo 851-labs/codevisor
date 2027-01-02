@@ -2,7 +2,7 @@ namespace client.voice.live
 
 /// A computer whose devices change while a call runs. Opening one takes `OPENS_MS`.
 struct Computer { devices: Vec<(u64, Plug)>, open: Option<(u64, Plug)> = .None }
-@derive(Copy, Eq) enum Plug { Speaker, Headset, Nothing, Refused }
+@derive(Copy, Eq) enum Plug { Speaker, Headset, Combined, Nothing, Refused }
 priv const OPENS_MS: u64 = 200
 
 fn Computer.plug(c: Computer, now: u64) -> Plug {
@@ -16,6 +16,7 @@ fn Computer.status(c: Computer, now: u64) -> client.voice.device.Status {
     if plug is .Nothing { return .Unavailable }
     if c.plug(now) is .Nothing { return .Unavailable }
     if c.plug(now) != plug { return .RouteChanged }
+    if plug is .Combined { return .Combined }
     if now < since + OPENS_MS { .Opening } else { .Ready }
 }
 /// Runs until `end` and tells each time what the person sees, in tenths of a second.
@@ -59,6 +60,15 @@ test "a call that begins without a device says so, and a microphone that is refu
     assert c.run(.Call, 5_000) == "0 ends: Failure.NoDevice"
     let c = Computer { devices: [(0, .Speaker), (3000, .Refused)] }
     assert c.run(.Call, 5_000) == "2 Route.Ready, 30 ends: Failure.MicrophoneDenied"
+}
+
+test "a call says that it can't use a combined device, and goes on once there is another one" {
+    let c = Computer { devices: [(0, .Combined)] }
+    assert c.run(.Call, 5_000) == "0 ends: Failure.CombinedDevice"
+    let c = Computer { devices: [(0, .Speaker), (2000, .Combined), (7500, .Headset)] }
+    assert c.run(.Call, 20_000) == "2 Route.Ready, 20 Route.Switching, 22 Route.Gone, 84 Route.Ready"
+    let c = Computer { devices: [(0, .Speaker), (2000, .Combined)] }
+    assert c.run(.Call, 90_000) == "2 Route.Ready, 20 Route.Switching, 22 Route.Gone, 622 ends: Failure.CombinedDevice"
 }
 
 test "an echo canceller that never opens counts as gone and is tried again" {
