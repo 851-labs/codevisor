@@ -99,6 +99,10 @@ The package asks one thing of its app, `ComputerUseWatcher`: may this chat still
 
 Stop, the end of the chat and a permission that was taken away count at once, also in the middle of a long text or a drag. Keys and buttons that are down are let go.
 
+A mouse down lifts the window of its app over all others, whoever sent the click, and nothing in the event prevents it. So the hands put the others back: first the front window of the active app, and then the rest from the back to the front, each once macOS has placed the one before. A raised window of an app in the background goes right below the front window of the active one.
+
+macOS refuses the single picture of a full-screen window whose Space doesn't show. The first frame of a stream works, so the hands take that one then.
+
 An agent's app believes that it is in front while a turn lasts, so menus and shortcuts work in the background. It is told otherwise when the turn or the connection ends. Nothing of this changes what the person has in front.
 
 ### The live view
@@ -144,11 +148,12 @@ The local preview samples a 64-pixel crop of that same pointer with its tip at t
 - [x] With a split beside the chat, the live view stays while the keyboard is in the other one.
 - [x] Record a window with 10 frames a second and at most 640 points, and a display with its own time limit. Both files have that size and length. Two targets, none, a missing one and a second recording at once are refused. When the window disappears or the chat is archived, no file stays behind. Stop Recording in the menu bar ends only the recording.
 - [x] The sheet says that System Settings asks for an administrator’s password or Touch ID, until both permissions are there.
+- [x] Click by position in an app behind four other windows of three apps, in full and partly covered: every window is back in its place afterwards, with the client, another app and an app beside it as the active one.
+- [x] See a full-screen window from another Space, and a window behind a full-screen app.
 
 ## Left
 
 - [ ] (M) Watch an agent that uses an app on another computer, with its pointer, and open that desktop from the live view. Simulated answers work.
 - [ ] (M) Two chats side by side each show the app of their agent. Now only the one that had the keyboard last does.
-- [ ] (S) Keep an app behind every window of mine while an agent clicks in it by position. Now only the window I work in comes back on top, in both apps.
-- [ ] (S) Show an agent a window on another Space, or behind a full-screen app. macOS refuses the single picture of it that `get_app_state` asks for, in both apps, but a recording of it works.
+- [ ] (S) Keep the order of the windows after a click by position when the active app has no window at all, such as the Finder after a click on the desktop. macOS then puts the others below the clicked one, in both apps.
 - [ ] (S) Open a recording from the chat where the agent put it, with a real agent. The practice agent can't write its own answers.

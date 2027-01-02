@@ -53,6 +53,32 @@ struct ComputerUseWindowVisibilityTests {
     #expect(!computerUseIsCovered(9, by: 8, frontToBack: [1, 8, 7]))
   }
 
+  @Test("Puts back every window of other apps that stood over the clicked one, the lowest first")
+  func windowsToKeepAbove() {
+    let clicked = stacked(1, pid: 1, x: 0)
+    let covering = stacked(2, pid: 2, x: 50)
+    let beside = stacked(3, pid: 3, x: 500)
+    let overCovering = stacked(4, pid: 3, x: 140)
+    let sibling = stacked(5, pid: 1, x: 0)
+    let below = stacked(6, pid: 4, x: 0)
+    let frontToBack = [overCovering, beside, sibling, covering, clicked, below]
+
+    #expect(computerUseWindowsToKeepAbove(1, active: 2, frontToBack: frontToBack) == [covering, overCovering])
+    #expect(computerUseWindowsToKeepAbove(4, active: 2, frontToBack: frontToBack).isEmpty)
+    #expect(computerUseWindowsToKeepAbove(9, active: 2, frontToBack: frontToBack).isEmpty)
+  }
+
+  @Test("Puts the front window of the active app back too, because macOS places the others below it")
+  func frontOfActiveApp() {
+    let clicked = stacked(1, pid: 1, x: 0)
+    let covering = stacked(2, pid: 2, x: 50)
+    let front = stacked(3, pid: 3, x: 500)
+    let second = stacked(4, pid: 3, x: 700)
+
+    #expect(
+      computerUseWindowsToKeepAbove(1, active: 3, frontToBack: [front, second, covering, clicked]) == [covering, front])
+  }
+
   @Test("Finds a window among those of the Space that shows")
   func visibleSpace() {
     let windows = [[kCGWindowNumber as String: 7]]
@@ -60,6 +86,10 @@ struct ComputerUseWindowVisibilityTests {
     #expect(computerUseWindowIsOnVisibleSpace(7, windowInfo: windows))
     #expect(!computerUseWindowIsOnVisibleSpace(8, windowInfo: windows))
   }
+}
+
+private func stacked(_ id: CGWindowID, pid: pid_t, x: CGFloat) -> ComputerUseStackedWindow {
+  ComputerUseStackedWindow(id: id, pid: pid, frame: CGRect(x: x, y: 0, width: 100, height: 100))
 }
 
 struct WindowFacts: Sendable, CustomTestStringConvertible {
