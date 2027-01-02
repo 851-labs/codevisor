@@ -85,7 +85,25 @@ static uint32_t turns_of(IMFSourceReader *reader) {
     IMFMediaType_Release(native);
     return degrees / 90 % 4;
 }
-static uint64_t picture_in(IMFMediaBuffer *buffer, Frame frame, uint32_t side) {
+static RECT shown_part(IMFMediaType *shape, const Frame *frame) {
+    const RECT whole = {0, 0, (LONG)frame->w, (LONG)frame->h};
+    MFVideoArea area = {0};
+    UINT32 length = 0;
+    HRESULT hr = IMFMediaType_GetBlob(shape, &MF_MT_MINIMUM_DISPLAY_APERTURE, (UINT8 *)&area, sizeof area, &length);
+    if (FAILED(hr) || length != sizeof area) return whole;
+    const LONG left = area.OffsetX.value, top = area.OffsetY.value;
+    const RECT part = {left, top, left + area.Area.cx, top + area.Area.cy};
+    const bool fits = left >= 0 && top >= 0 && left < part.right && top < part.bottom
+        && part.right <= whole.right && part.bottom <= whole.bottom;
+    return fits ? part : whole;
+}
+static uint64_t fitted_part(Frame frame, RECT part, uint32_t side) {
+    frame.top += frame.pitch * part.top + (int64_t)part.left * 4;
+    frame.w = (uint32_t)(part.right - part.left);
+    frame.h = (uint32_t)(part.bottom - part.top);
+    return fitted(&frame, side);
+}
+static uint64_t picture_in(IMFMediaBuffer *buffer, Frame frame, RECT part, uint32_t side) {
     IMF2DBuffer *flat = NULL;
     BYTE *top = NULL;
     LONG pitch = 0;
@@ -94,7 +112,7 @@ static uint64_t picture_in(IMFMediaBuffer *buffer, Frame frame, uint32_t side) {
         if (SUCCEEDED(IMF2DBuffer_Lock2D(flat, &top, &pitch))) {
             frame.top = top;
             frame.pitch = pitch;
-            handle = fitted(&frame, side);
+            handle = fitted_part(frame, part, side);
             IMF2DBuffer_Unlock2D(flat);
         }
         IMF2DBuffer_Release(flat);
@@ -105,7 +123,7 @@ static uint64_t picture_in(IMFMediaBuffer *buffer, Frame frame, uint32_t side) {
     int64_t row = frame.pitch < 0 ? -frame.pitch : frame.pitch;
     if (row >= (int64_t)frame.w * 4 && (uint64_t)row * frame.h <= length) {
         frame.top = frame.pitch < 0 ? top + row * (frame.h - 1) : top;
-        handle = fitted(&frame, side);
+        handle = fitted_part(frame, part, side);
     }
     IMFMediaBuffer_Unlock(buffer);
     return handle;
@@ -123,7 +141,7 @@ static uint64_t picture_of(IMFSourceReader *reader, IMFSample *sample, uint32_t 
     if (SUCCEEDED(hr) && frame.w && frame.h && frame.w <= 16384 && frame.h <= 16384) {
         bool says = SUCCEEDED(IMFMediaType_GetUINT32(shape, &MF_MT_DEFAULT_STRIDE, &stride));
         frame.pitch = says ? (int32_t)stride : (int64_t)frame.w * 4;
-        handle = picture_in(buffer, frame, side);
+        handle = picture_in(buffer, frame, shown_part(shape, &frame), side);
     }
     if (buffer) IMFMediaBuffer_Release(buffer);
     if (shape) IMFMediaType_Release(shape);
