@@ -46,6 +46,7 @@ pub fn run(
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         while move jobs.next() is .Some(job) {
+            tasks = client.calls.without_finished(move tasks)
             match move job {
                 .Watch(machine) => {
                     let slot: Option<u64> = worker.shared_lock(state).with { mut l =>
