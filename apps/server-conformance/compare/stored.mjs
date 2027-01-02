@@ -26,7 +26,7 @@ export const untilErased = async (database) => {
   db.close()
 }
 
-export const differingRows = (one, other, twins) => {
+export function* differingRows(one, other, twins) {
   const db = new DatabaseSync(":memory:")
   db.prepare(sql.attachOne).run(one.database)
   db.prepare(sql.attachOther).run(other.database)
@@ -36,18 +36,16 @@ export const differingRows = (one, other, twins) => {
     .map(({ name }) => name)
     .filter((name) => tablesLeftOut[name] === undefined)
     .toSorted((a, b) => Number(b === firstTable) - Number(a === firstTable))
-  const found = tables.flatMap((table) => {
+  for (const table of tables) {
     const only = (here, there, { names }) =>
       db
         .prepare(sql.only(table, here, there))
         .all()
         .map((row) => named(names, readable(row)))
     const rows = [only("one", "other", one), only("other", "one", other)]
-    const pairs = paired(...rows, keysOf(db, table), twins)
-    return pairs.map((pair) => ({ table, ...pair }))
-  })
+    for (const pair of paired(...rows, keysOf(db, table), twins)) yield { table, ...pair }
+  }
   db.close()
-  return found
 }
 
 export const chatEvents = ({ database, names }, chats) => {

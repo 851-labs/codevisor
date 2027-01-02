@@ -10,8 +10,10 @@ export const differencesIn = (one, other, rules, path = "") => {
 
 const isList = Array.isArray
 const isRecord = (value) => typeof value === "object" && value !== null && !isList(value)
-const areTwins = (one, other, { twins }) =>
-  typeof one === "string" && typeof other === "string" && twins.areSame(one, other)
+const areTwins = (one, other, { twins, arePlaces }) =>
+  typeof one === "string" &&
+  typeof other === "string" &&
+  (arePlaces(one, other) || twins.areSame(one, other))
 
 const listDifferences = (one, other, rules, path) => {
   const [left, right] = rules.inAnyOrder(path) ? inStep(one, other, rules) : [one, other]

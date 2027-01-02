@@ -80,7 +80,12 @@ const changedBy = async (server, steps, wrong, { home, answers, reading, say }) 
     const from = `${home.changedDatabase}${end}`
     if (existsSync(from)) copyFileSync(from, `${database}${end}`, constants.COPYFILE_FICLONE)
   }
-  return { database, names, ...named(names, seen), after: inOrder(named(names, after)) }
+  return {
+    database,
+    names,
+    ...named(names, seen),
+    after: inOrder(after.map((one) => named(names, one)))
+  }
 }
 
 const chatsIn = (names) => [made.chat, made.second, names.get("nameless"), names.get("forked")]

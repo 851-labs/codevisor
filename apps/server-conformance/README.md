@@ -141,6 +141,9 @@ other (`compare/twins.mjs`).
 up, words drawn at random. Add a field only when you know why it differs. Otherwise it's a gap: repair
 it, and write a test that runs against both servers.
 
+Run it on a quiet computer. On a busy one, questions take longer than their 60 seconds, and what a change
+sets off is heard only during the next one. Both then show up as differences.
+
 The folder is put back at the end. Give it where it was made, because the projects in it know their
 place, and keep four times its size free on the disk. Build both servers first. The command refuses your
 own home folder, but a server finds the agents that are installed on the computer, so use one without

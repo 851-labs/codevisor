@@ -6,11 +6,15 @@ fn check_workspace(app: server.app.App, id: str, wants_pull_request: bool) needs
     let .Some(workspace) = app.with_store({ mut store => server.workspaces.workspace(mut store.db, id)? })? else { return }
     if is_settled(workspace, wants_pull_request) { return }
 
-    let .Some(place) = server.spaces.checkout_of(app, workspace)? else {
-        if workspace.is_on("isArchived") && workspace.has("git") { return }
-        return record_workspace(app, workspace.said("id"), nothing_seen())?
-    }
-    record_workspace(app, workspace.said("id"), look(app, place, workspace.record("git"), wants_pull_request)?)?
+    let seen = if server.spaces.checkout_of(app, workspace)? is .Some(place) { look(app, place, workspace.record("git"), wants_pull_request)? } else { nothing_seen() }
+    if seen.head.owned("branch") is .None && is_known_and_archived(app, id)? { return }
+    record_workspace(app, workspace.said("id"), seen)?
+}
+
+/// Archiving removes the folder, also while it is looked at. The workspace then keeps the branch that it had.
+priv fn is_known_and_archived(app: server.app.App, id: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    let found = app.with_store({ mut store => server.workspaces.workspace(mut store.db, id)? })?
+    if found is .Some(workspace) { workspace.is_on("isArchived") && workspace.has("git") } else { false }
 }
 
 fn check_chat(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {

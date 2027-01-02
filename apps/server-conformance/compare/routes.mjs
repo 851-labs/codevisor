@@ -7,7 +7,7 @@ export const readingRoutes = (endpoints, source) => {
   const documented = endpoints.filter((line) => line.startsWith("GET /v1")).map(pathIn)
   const shapes = new Set(endpoints.map(pathIn).map(shapeOf))
   const unwritten = pathsInSource(source).filter((path) => !shapes.has(shapeOf(path)))
-  return [...new Set([...documented, ...unwritten])].toSorted()
+  return [...new Set([...documented, ...unwritten])].toSorted((a, b) => a.localeCompare(b))
 }
 
 export const writingRoutes = (endpoints) =>

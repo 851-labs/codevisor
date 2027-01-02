@@ -32,7 +32,10 @@ const inTurn = async (mistakes) => {
 export const named = (names, value) =>
   JSON.parse(
     [...names].reduce(
-      (text, [name, given]) => text.replaceAll(new RegExp(RegExp.escape(given), "gi"), `<${name}>`),
+      (text, [name, given]) =>
+        name === "drawn" && !text.includes("<scratch>")
+          ? text
+          : text.replaceAll(new RegExp(RegExp.escape(given), "gi"), `<${name}>`),
       JSON.stringify(value).replaceAll(MADE_BY_CODEX, "$1-$2")
     )
   )

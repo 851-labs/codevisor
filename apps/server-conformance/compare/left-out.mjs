@@ -61,7 +61,7 @@ const afterChanges = {
     "_at",
     ".ts_wall"
   ]),
-  ...named(PLACE, [".sidebarPosition", ".sidebar_position", ".position"]),
+  ...named(PLACE, [".sidebarPosition", ".sidebar_position", ".sidebarOrder.position"]),
   ...named(DRAWN, [".handle"]),
   ...named(COUNTED, [
     ".cursor",
@@ -97,6 +97,7 @@ const inMistakes = {
 }
 
 const tableRows = {
+  transcript_entries: { ".position": COUNTED },
   setup_state: {
     ".text_length": "counts git's own progress too, which comes only when it is slow"
   },
@@ -111,6 +112,10 @@ const inAnyOrder = named("what several things did at once, whose order nobody pr
   ".payload.sessions",
   ".payload.workspaces"
 ])
+const PLACE_OF_A_PANE = /^[0-9a-f]{46}$/
+
+const arePlaces = (one, other) => [one, other].every((value) => PLACE_OF_A_PANE.test(value))
+
 const EVENTS_OF_A_KIND = /^\.events\.[^[\]]+$/
 
 const onlyKinds = {
@@ -151,6 +156,7 @@ export const kindsOf = (value) => {
 function rules(twins, names = {}) {
   return {
     twins,
+    arePlaces,
     leftOut: (path) => among(names, path),
     inAnyOrder: (path) => EVENTS_OF_A_KIND.test(path) || among(inAnyOrder, path)
   }
