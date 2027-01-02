@@ -111,3 +111,14 @@ pub fn kind(name: str, declared: str) -> Kind {
         _ => .Other
     }
 }
+/// Whether opening the file by its name could start a program: a runnable file, or a document whose ending says it
+/// carries macros. Such a file is never handed to the system to open, only shown in its folder.
+pub fn starts_program(name: str) -> bool {
+    let dot = std.text.rfind(name, ".") ?? return false
+    match std.text.lower(name[dot + 1..]) {
+        "app" | "exe" | "command" | "desktop" | "lnk" | "sh" | "bat" | "cmd" | "com" | "scr" | "msi" => true
+        "ps1" | "vbs" | "vbe" | "js" | "jar" | "pkg" | "dmg" | "run" | "bin" | "appimage" | "deb" => true
+        "docm" | "dotm" | "xlsm" | "xltm" | "xlam" | "pptm" | "potm" | "ppam" | "ppsm" | "sldm" => true
+        _ => false
+    }
+}

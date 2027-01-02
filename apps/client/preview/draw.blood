@@ -188,6 +188,11 @@ priv fn Gallery.content(g: Gallery, room: ui.Size, save: Save, p: kit.Palette, m
             .Image(_, _, _, _) | .Movie(_, _, _) | .Reading(_) => return
         }
         v.text("label", label, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
+        if g.stage is .Unsupported(_) | .Unreadable(_, _) {
+            // The real ending is what matters before a file from an agent or a repository is opened.
+            let name = kit.cells.shown_name(g.items[g.at].name)
+            v.text("name", name, v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) }))
+        }
         if g.stage is .Waiting(id) {
             kit.button(mut v, "check", "Check Again", kit.Button {}, p, .CheckCopy(id))
         }
@@ -196,9 +201,13 @@ priv fn Gallery.content(g: Gallery, room: ui.Size, save: Save, p: kit.Palette, m
         }
         if g.stage is .Unsupported(_) | .Unreadable(_, _) {
             let button = kit.Button { state: kit.ControlState { is_enabled: !save.busy() } }
-            if std.os.target_os() == 1 {
-                kit.button(mut v, "look", "Open in Quick Look", button, p, .Panel(.QuickLook))
+            // A file that can start a program is never handed to the system to open, only shown in its folder.
+            if !client.media.starts_program(g.items[g.at].name) {
+                if std.os.target_os() == 1 {
+                    kit.button(mut v, "look", "Open in Quick Look", button, p, .Panel(.QuickLook))
+                } else { kit.button(mut v, "open", "Open", button, p, .OpenOutside) }
             }
+            kit.button(mut v, "reveal", client.device.this_system().show_in_folder(), button, p, .Reveal)
             kit.button(mut v, "saveAs", "Save As…", button, p, .SaveAs)
         }
         if g.stage is .Failed(_) | .Unreadable(_, _) {

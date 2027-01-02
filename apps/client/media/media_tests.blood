@@ -7,6 +7,14 @@ test "declared media types identify extensionless and misnamed files" {
     assert kind("report", "application/pdf") == .Pdf
     assert kind("plain.png", "text/plain") == .Other
 }
+test "a file whose ending can start a program is never handed to the system to open" {
+    for name in ["setup.exe", "Mail.app", "run.command", "link.desktop", "x.lnk", "build.sh", "macro.docm", "sheet.xlsm"] {
+        assert starts_program(name)
+    }
+    for name in ["report.docx", "slides.pptx", "notes.pages", "book.epub", "plan.pdf", "photo.png", "README"] {
+        assert !starts_program(name)
+    }
+}
 test "only the last extension determines a fallback" {
     assert kind("poster.HEIC", "application/octet-stream") == .Picture
     assert kind("track.wav", "") == .Audio

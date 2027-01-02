@@ -42,7 +42,7 @@ pub enum Msg {
     Video(kit.video.VideoMsg), CaptureTimeout(u64), ModelTimeout
     Zoom(kit.viewer.ZoomMsg), Swipe(ui.ScrollPhase, f32, f32)
     Mark, Tool(kit.viewer.Tool), Ink(kit.viewer.Ink), Draw(ui.DragEvent), Undo, Redo, Cancel
-    Attach, Panel(client.media.Panel), Download, Reveal, CopyPath, RetrySave, SaveAs, Chosen
+    Attach, Panel(client.media.Panel), Download, Reveal, OpenOutside, CopyPath, RetrySave, SaveAs, Chosen
     Writing(core.RequestId), Saved(client.media.Saved), Dismiss
     More, CopyName, Copy, Tip(kit.TooltipMsg)
 }
@@ -157,7 +157,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>, host: Host = .Ma
     if m is .Event(e) && s.save is .Fetching(id, _, _) && e.id == id { s.original(e); return }
     if m is .SaveAs { s.save_as(mut c); return }
     if m is .Chosen { s.chosen(c.paths()); return }
-    if m is .Attach | .Panel(_) | .Download | .Reveal | .CopyPath | .RetrySave {
+    if m is .Attach | .Panel(_) | .Download | .Reveal | .OpenOutside | .CopyPath | .RetrySave {
         s.export_action(move m, mut c)
         return
     }
@@ -198,7 +198,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>, host: Host = .Ma
     let .Some(g) = std.mem.take(mut s.shown) else { return }
     let before = g.at
     match move m {
-        .Attach | .Panel(_) | .Download | .Reveal | .CopyPath | .RetrySave | .SaveAs | .Chosen => {}
+        .Attach | .Panel(_) | .Download | .Reveal | .OpenOutside | .CopyPath | .RetrySave | .SaveAs | .Chosen => {}
         .Writing(_) | .Dismiss => {}
         .Saved(result) => g.captured(move result)
         .Open(_, _, _) | .Close | .Cancelled(_) => {}
