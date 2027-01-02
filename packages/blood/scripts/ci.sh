@@ -63,6 +63,7 @@ case "${1:-} ${2:-}" in
     timed sh packages/blood/scripts/linux/starter-test.sh || failed="$failed starter"
     timed sh packages/blood/login_item/linux/test.sh || failed="$failed login"
     timed sh packages/blood/trash/linux/test.sh || failed="$failed trash"
+    timed sh apps/client/saving/linux/test.sh || failed="$failed pdf"
     if [ -n "$failed" ]; then echo "Failed:$failed" >&2; exit 1; fi
     ;;
 "run linux-package")

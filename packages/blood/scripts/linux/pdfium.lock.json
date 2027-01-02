@@ -1,0 +1,11 @@
+{
+  "version": "chromium/8244",
+  "x64": {
+    "place": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8244/pdfium-linux-x64.tgz",
+    "sha256": "ad5d71bf468039425f6022ddcb1e4e30059dba4f5b72c65a22cd1f9b4d9aff44"
+  },
+  "arm64": {
+    "place": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8244/pdfium-linux-arm64.tgz",
+    "sha256": "b9337879acbcac2d0369d7ff4b8d55a8bb6a32bfa1a77736743bcb5c2c64bfda"
+  }
+}

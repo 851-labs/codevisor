@@ -52,6 +52,7 @@ build_app() (
     esac
     if [ "$profile" != pictures ]; then
         queue node "$scripts/screen-channel.mjs" "$arch" "$profile" >&2
+        case "$platform" in linux-*) node "$scripts/linux/pdfium.mjs" "$arch" >&2 ;; esac
     fi
     case "$platform" in
     win32-*)
