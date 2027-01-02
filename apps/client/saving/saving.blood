@@ -26,6 +26,8 @@ pub shareable extern service Image {
     fn open_video(path: [u8], side: u64) -> u64 = "cv_markup_open_video"
     fn width(handle: u64) -> u64 = "cv_markup_width"
     fn height(handle: u64) -> u64 = "cv_markup_height"
+    /// Its color as 0xAARRGGBB, without the transparency in the colors.
+    fn pixel(handle: u64, x: u64, y: u64) -> u32 = "cv_markup_pixel"
     fn draw(handle: u64, rgb: u32, width: f32, points: [f32]) = "cv_markup_draw"
     fn save(handle: u64, path: [u8]) -> u64 = "cv_markup_save"
     fn close(handle: u64) = "cv_markup_close"
