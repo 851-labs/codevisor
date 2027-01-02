@@ -107,6 +107,15 @@ pub fn Cmds.drag_out<Msg>(mut c: ui.Cmds<Msg>, p: ui.Parcel, at: ui.Id, radius: 
     c.send_parcel(p, .DragOut { at, radius })
 }
 
+/// The node drawn last is there to be dragged into another app. On macOS a press on it leaves the window behind the
+/// others where it is, as in the Finder, so that it doesn't cover the place where the drag is to end.
+pub fn View.leads_out<Msg>(mut v: ui.View<Msg>) {
+    let .Some(node) = ui.last_scoped_node(v) else { return }
+    let mark = ui.engine.Mark { node, leads_out: true, flags: 0, value_at: 0, value_len: 0 }
+    ui.insert_mark_sorted(mut v.decl, mark)
+    v.memo_edit(node.to_u64())
+}
+
 /// Drags `text` out of the window, for a press on a selection. `lines` are what it covers of the node `at`.
 /// Dropped back on that node it moves there (`DropEvent.moves`).
 pub fn Cmds.drag_text<Msg>(mut c: ui.Cmds<Msg>, text: str, at: ui.Id, lines: [ui.Rect]) {
@@ -373,6 +382,31 @@ struct DropDesk {
 /// A node that the drag is offered to. Those above it passed.
 @derive(Copy, Eq)
 struct DropOffer { id: ui.Id, node: u32, x: f32, y: f32 }
+
+/// The Mac keeps so many of them.
+priv const MOST_GRIPS: u64 = 64
+/// Where the nodes of `View.leads_out` are now, four numbers each.
+fn grips_of<Msg>(w: ui.Scene<Msg>) -> Vec<f32> {
+    let now: Vec<f32> = []
+    for m in w.slab.v.decl.marks {
+        if !m.leads_out || now.len() == MOST_GRIPS * 4 { continue }
+        let u = m.node.to_u64()
+        let id = w.slab.v.decl.id[u]
+        let .Some(r) = w.rect_of(id) else { continue }
+        let seen = clip_to(w.slab.shown.clip[u], r)
+        if seen.w <= 0.0 || seen.h <= 0.0 { continue }
+        for n in [seen.x, seen.y, seen.w, seen.h] { now.push(n) }
+    }
+    now
+}
+/// Tells the window about them, if they have moved.
+fn sync_grips<Msg>(mut w: ui.Scene<Msg>, host: u64) needs { ui.WindowHost } {
+    if host == 0 { return }
+    let now = grips_of(w)
+    if now == w.grips { return }
+    let _ = ui.WindowHost.set_grips(host, now.view_of())
+    w.grips = move now
+}
 
 fn mark_drop_last<Msg>(mut v: ui.View<Msg>) -> bool {
     if v.last_closed == ui.NO_NODE { return false }

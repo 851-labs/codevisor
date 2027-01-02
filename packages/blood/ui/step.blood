@@ -221,6 +221,8 @@ pub struct Scene<Msg> {
     read: str = ""
     host_clip: HostClip = .Local
     last_selected: ui.engine.LastSelected = .Unasked
+    /// The places of `View.leads_out` that the window knows.
+    grips: Vec<f32> = []
     /// True iff the most recent painted step changed any `View.surface` placement; cleared on `Idle`.
     surfaces_dirty: bool = false
     /// Set when wheel or pan changed a scroll offset so the next paint re-picks hover against post-scroll hits.

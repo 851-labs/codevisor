@@ -55,6 +55,7 @@
 #define BENCH_MAX 512
 #define HOTKEYS_INIT_CAP 32u
 #define OWN_KEYS_MAX 16
+#define GRIPS_MAX 64u
 // A panel has at most so many parts, and each is x, y, width, height and the radius of its corners.
 enum { PANEL_PARTS_MAX = 4, PART_NUMBERS = 5 };
 // Max lead accepted from CADisplayLink.targetTimestamp ahead of mach_absolute_time (covers 24-120 Hz
@@ -112,6 +113,8 @@ typedef struct MacShell {
     // Cmd chords that go to the app and not to the menu bar: a key in the low 24 bits, its modifiers above.
     uint32_t           own_keys[OWN_KEYS_MAX];
     uint32_t           own_key_n;
+    float              grips[GRIPS_MAX * 4u];
+    uint32_t           grip_n;
     bool               holds_keys;       // The app waits for the next key of a sequence.
     bool               raw_keys;         // And none of them becomes text: it passes them on to another computer.
     bool               shots_stay;       // But not the shortcuts for screenshots.
@@ -1418,6 +1421,18 @@ static bool is_title_press(NSEvent *e) {
     [super interpretKeyEvents:eventArray];
 }
 #endif
+
+- (BOOL)shouldDelayWindowOrderingForEvent:(NSEvent *)e {
+    BORROW_SHELL(s, self.shellHandle);
+    if (!s) return NO;
+    NSPoint at = [self convertPoint:e.locationInWindow fromView:nil];
+    CGFloat zoom = s->ui_scale > 0.0f ? (CGFloat)s->ui_scale : 1.0;
+    for (uint32_t i = 0; i < s->grip_n; i++) {
+        const float *r = s->grips + i * 4u;
+        if (NSPointInRect(at, NSMakeRect(r[0] * zoom, r[1] * zoom, r[2] * zoom, r[3] * zoom))) return YES;
+    }
+    return NO;
+}
 
 - (void)mouseDown:(NSEvent *)e {
     bool first = g_first_press;
@@ -3869,6 +3884,14 @@ uint64_t blood_ui_set_own_keys(uint64_t host, const uint32_t *keys, uint64_t n) 
     if (n > 0uLL) memcpy(s->own_keys, keys, (size_t)n * sizeof *keys);
     s->own_key_n = (uint32_t)n;
     if (s->in_pane) (void)guest_say((PaneSays){ .kind = PANE_OWN_KEYS }, keys, (size_t)n * sizeof *keys);
+    return 1uLL;
+}
+
+uint64_t blood_ui_set_grips(uint64_t host, const float *rects, uint64_t n) {
+    BORROW_SHELL(s, host);
+    if (!s || n % 4u || n > GRIPS_MAX * 4u || (n > 0uLL && !rects)) return 0uLL;
+    if (n > 0uLL) memcpy(s->grips, rects, (size_t)n * sizeof *rects);
+    s->grip_n = (uint32_t)(n / 4u);
     return 1uLL;
 }
 

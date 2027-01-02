@@ -6151,5 +6151,6 @@ uint64_t blood_ui_selected_write(uint64_t host, const uint8_t *text, uint64_t le
 #include "host.inc"
 #include "app.inc"
 uint64_t blood_ui_set_own_keys(uint64_t host, const uint32_t *keys_ptr, uint64_t keys_len) { return 0; }
+uint64_t blood_ui_set_grips(uint64_t host, const float *rects_ptr, uint64_t rects_len) { return 0; }
 uint64_t blood_ui_pick_menu_item(uint64_t host, uint64_t id) { return 0; }
 uint64_t blood_ui_refuse_quit(void) { return 0; }

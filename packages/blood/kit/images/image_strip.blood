@@ -106,6 +106,7 @@ priv fn tile<Msg>(mut v: ui.View<Msg>, here: ui.Id, images: [Image], i: u64, p: 
                 .None => .None
             }
         })
+        v.leads_out()
     }
 }
 

@@ -126,6 +126,7 @@ priv fn run_present<Msg>(mut sh: ui.Window, mut w: ui.Scene<Msg>, kind: FrameKin
         let _ = ui.present_with_anim(mut sh, mut w, kind, active, w.wants_frame_now(), cause)
     }
     sync_selected_out(mut w, sh.host_handle())
+    sync_grips(mut w, sh.host_handle())
 }
 
 priv fn RunDriver.settle_middle<Msg>(mut d: RunDriver, sh: ui.Window, mut w: ui.Scene<Msg>) needs { ui.WindowHost } {

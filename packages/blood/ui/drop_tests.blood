@@ -274,3 +274,19 @@ test "the innermost node comes first, and what it passes goes to the one around 
     d.drag(ui.engine.DROP_OVER, 20, 20)
     assert d.w.drops.over == zone()
 }
+
+priv fn draw_grips(s: State, mut v: ui.View<Msg>) {
+    v.stack("page", PAGE) { mut v =>
+        v.col("out", ui.Box { w: .Fixed(40.0), h: .Fixed(30.0) }) { mut v => () }
+        v.on_drag({ (_: ui.DragEvent) -> Option<Msg> => .None })
+        if s.images_only { v.leads_out() }
+    }
+}
+test "the window knows the places that lead out of it" {
+    for leads in [true, false] {
+        let w = ui.Scene.open<Msg>(64, 400.0, 300.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(State { images_only: leads }, mut sh, ui.OutlineText {}, draw_grips)
+        assert ui.engine.grips_of(w) == (if leads { [0.0f32, 0.0, 40.0, 30.0] } else { [] })
+    }
+}

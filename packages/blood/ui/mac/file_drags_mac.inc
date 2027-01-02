@@ -218,6 +218,7 @@ uint64_t blood_ui_lend_files(uint64_t host, uint64_t movable, const uint8_t *byt
         } else {
             NSEvent *press = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged location:s->window.mouseLocationOutsideOfEventStream modifierFlags:NSEvent.modifierFlags
                 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:s->window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1.0];
+            [NSApp preventWindowOrdering];
             NSDraggingSession *session = [s->metal_view beginDraggingSessionWithItems:items event:press source:source];
             if (!session) { source.files = nil; return 0; }
             session.animatesToStartingPositionsOnCancelOrFail = YES;

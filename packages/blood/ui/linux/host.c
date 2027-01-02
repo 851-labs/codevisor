@@ -480,6 +480,11 @@ uint64_t blood_ui_set_own_keys(uint64_t host, const uint32_t *keys, uint64_t cou
     BORROW(w, host);
     return w && (keys || !count);
 }
+
+uint64_t blood_ui_set_grips(uint64_t host, const float *rects, uint64_t count) {
+    BORROW(w, host);
+    return w && count % 4u == 0u && (rects || !count);
+}
 uint64_t blood_ui_register_hotkey(uint64_t host, uint64_t id, uint64_t key, uint64_t mods) {
     BORROW(w, host);
     (void)mods;

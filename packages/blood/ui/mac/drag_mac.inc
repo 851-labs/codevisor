@@ -1030,6 +1030,7 @@ static bool drag_carried(uint64_t host, UiCarried *what, NSRect at, CGFloat radi
     source.host = host;
     source.carried = what;
     source.files = nil;
+    [NSApp preventWindowOrdering];
     NSDraggingSession *session = [view beginDraggingSessionWithItems:@[ item ] event:press source:source];
     session.animatesToStartingPositionsOnCancelOrFail = YES;
     return session != nil;

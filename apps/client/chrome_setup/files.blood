@@ -46,6 +46,7 @@ fn File.draw(file: File, id: str, p: kit.Palette, mut v: ui.View<Msg>) {
                     .None => .None
                 }
             })
+            v.leads_out()
         }
         if file is .Downloading(_) { kit.spinner(mut v, "wait", "Downloading extension", 16.0, p) }
         kit.button(mut v, "folder", "Show Folder", kit.Button {}, p, .Act(id.clone(), .Open(.Folder)))

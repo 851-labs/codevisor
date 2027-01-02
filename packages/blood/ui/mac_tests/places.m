@@ -64,6 +64,15 @@ int main(void) {
         CHECK(remember(second, ""));
         CHECK(NSEqualRects(window_of(second).frame, apart), "restored to %s", NSStringFromRect(window_of(second).frame).UTF8String);
         blood_ui_close(second);
+        const float grip[] = { 100.0f, 50.0f, 30.0f, 20.0f };
+        CHECK(blood_ui_set_grips(first, grip, 4u) && !blood_ui_set_grips(first, grip, 3u));
+        NSView *view = (NSView *)window_of(first).firstResponder;
+        for (int inside = 0; inside < 2; inside++) {
+            NSPoint at = [view convertPoint:NSMakePoint(inside ? 110 : 90, 60) toView:nil];
+            NSEvent *press = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:at modifierFlags:0 timestamp:0
+                windowNumber:window_of(first).windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+            CHECK([view shouldDelayWindowOrderingForEvent:press] == (inside == 1));
+        }
         blood_ui_close(first);
         [preferences removePersistentDomainForName:NSProcessInfo.processInfo.processName];
         [NSFileManager.defaultManager removeItemAtPath:@(home) error:NULL];

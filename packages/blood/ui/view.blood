@@ -3531,6 +3531,8 @@ pub struct Mark {
     takes_drop: bool = false
     /// From `View.on_reader`.
     follows_reader: bool = false
+    /// From `View.leads_out`.
+    leads_out: bool = false
     role: Option<ui.engine.Role> = Option.None
     /// Where in `Decl.bytes` the name from `View.describe_name` is.
     name: Option<(u32, u32)> = Option.None
