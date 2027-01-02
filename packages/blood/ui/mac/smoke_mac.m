@@ -3779,7 +3779,8 @@ static bool verify_a11y_headless(void) {
         ok = ok && ui_mac_a11y_update(ax, NULL, 0u, &rem_focus, 1u, NULL, 0u, 0uLL, false);
         ok = ok && ui_mac_a11y_focused_element(ax) == NULL;
 
-        // 6. List row count skips leading Heading (set_size == 0).
+        // 6. A list counts the rows that are drawn, as VoiceOver takes an index as a place among those. A heading without
+        // a place is no row. A row of a list with more rows than are drawn says its place by itself.
         UiA11yNode list_nodes[3] = {
             make_ax_node(0xA000uLL, 0uLL, UI_A11Y_ROLE_LIST, 0u, 0u, 0u, 0u, 0u, 0u, 0u),
             make_ax_node(0xA001uLL, 0xA000uLL, UI_A11Y_ROLE_HEADING, 0u, 9u, 5u, 0u, 0u, 0u, 0u),
@@ -3787,7 +3788,11 @@ static bool verify_a11y_headless(void) {
         };
         ok = ok && ui_mac_a11y_update(ax, list_nodes, 3u, NULL, 0u, tb, tl, 0uLL, false);
         roots = (__bridge NSArray *)ui_mac_a11y_root_children(ax);
-        ok = ok && roots.count > 0 && [roots.lastObject accessibilityRowCount] == 19;
+        NSArray *rows = [roots.lastObject accessibilityRows];
+        ok = ok && rows.count == 1 && [roots.lastObject accessibilityRowCount] == 1 && [rows[0] accessibilityIndex] == 0;
+        id cell = [[rows.lastObject accessibilityChildren] firstObject];
+        id words = [[cell accessibilityChildren] firstObject];
+        ok = ok && [[words accessibilityValue] isEqual:@"Row, 3 of 19"];
 
         ui_mac_a11y_destroy(ax);
 
