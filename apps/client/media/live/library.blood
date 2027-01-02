@@ -55,7 +55,7 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.media.Event>>, cac
         while true {
             let next = jobs.next_within(rest)
             if next is .Closed { break }
-            tasks = without_finished(move tasks)
+            tasks = client.calls.without_finished(move tasks)
             let count = worker.shared_lock(state).with { mut l =>
                 let now = worker.now_ms()
                 match move next {
@@ -73,13 +73,6 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.media.Event>>, cac
     std.sync.Sink.release(move own_jobs)
     worker.release_state(move state)
     worker.JobReceiver.release(move jobs)
-}
-priv fn without_finished(
-    move all: Vec<std.tasks.Task<(), std.tasks.NoError>>
-) -> Vec<std.tasks.Task<(), std.tasks.NoError>> needs { std.tasks.Tasks } {
-    let out: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
-    for one in move all { if one.is_finished() { std.tasks.Task.join_ok(move one) } else { out.push(move one) } }
-    out
 }
 priv fn fetch_started(
     state: std.sync.Mutex<worker.SharedState<Downloads, client.media.Event>>, own_jobs: std.sync.Sink<Job>

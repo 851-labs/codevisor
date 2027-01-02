@@ -23,7 +23,7 @@ pub fn run_worker(
             fork { remind(own_jobs) }, fork { watch_requests(own_jobs) }, fork { watch_kept(own_jobs) }
         ]
         while jobs.next() is .Some(job) {
-            tasks = without_finished(move tasks)
+            tasks = client.calls.without_finished(move tasks)
             if job is .Follow { channel, .. } && channel != followed {
                 followed = channel.clone()
                 client.updates.OwnUpdates.follow(followed)
@@ -63,13 +63,6 @@ priv fn carry_out(
         .Return => go_back(state)
         .All(plans) => update_all(state, own_jobs, plans)
     }
-}
-priv fn without_finished(
-    move all: Vec<std.tasks.Task<(), std.tasks.NoError>>
-) -> Vec<std.tasks.Task<(), std.tasks.NoError>> needs { std.tasks.Tasks } {
-    let out: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
-    for one in move all { if one.is_finished() { std.tasks.Task.join_ok(move one) } else { out.push(move one) } }
-    out
 }
 priv fn remind(own_jobs: std.sync.Sink<Job>) needs { std.tasks.Tasks } {
     loop {
