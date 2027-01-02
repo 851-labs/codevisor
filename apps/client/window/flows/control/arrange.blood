@@ -6,7 +6,8 @@ enum Receipt { None, Answer(str, Result<(), client.control.Refusal>) }
 fn State.arrangement(s: State, ticket: client.control.Ticket, layout: api.ClientLayoutRequest,
     direction: Option<str>) -> Msg
     fails { client.control.Refusal } {
-    let id = client.workspaces.WorkspaceId { text: std.text.lower(layout.workspace_id) }
+    let named = client.workspaces.WorkspaceId { text: std.text.lower(layout.workspace_id) }
+    let id = s.known.workspace_on(ticket.machine, named)
     if s.known.archived.any({ w => w.id == id && w.machine == ticket.machine }) {
         fail refused("Archived workspaces are read-only")
     }

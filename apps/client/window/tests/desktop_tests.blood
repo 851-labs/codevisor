@@ -7,12 +7,12 @@ test "a desktop link waits for the first workspace list and opens only once" {
     for m in mut s.known.machines { m.reach = .Connecting }
     provide { client.samples.Desktop } {
         s.request_workspace(id.clone())
-        assert s.desktop_link() is .None
+        assert s.desktop_link(1) is .None
         s.known.workspaces = move workspaces
-        assert s.desktop_link() is .Some(_)
-        assert s.desktop_link() is .None
+        assert s.desktop_link(1) is .Some(_)
+        assert s.desktop_link(1) is .None
         s.request_workspace(id.clone())
         s.show(.NewChat, 0)
-        assert s.desktop_link() is .None
+        assert s.desktop_link(1) is .None
     }
 }

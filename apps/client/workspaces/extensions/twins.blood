@@ -78,6 +78,36 @@ priv fn ChatId.named(id: ChatId, machine: MachineId, taken: Set<str>) -> ChatId 
     if taken.contains(id.text) { ChatId { text: id.text.clone(), twin: .Some(machine.clone()) } } else { id.clone() }
 }
 
+/// Whether anything here is on two machines. Almost always not, and then an ID is the same as its text.
+pub fn Snapshot.has_twins(s: Snapshot) -> bool {
+    s.workspaces.any({ w => w.id.twin.is_some() }) || s.archived.any({ w => w.id.twin.is_some() })
+}
+/// The ID that the workspace of this machine goes by here. For what only says the machine and the text: a server, a
+/// saved place, the feed.
+pub fn Snapshot.workspace_on(s: Snapshot, machine: MachineId, id: WorkspaceId) -> WorkspaceId {
+    for w in s.workspaces { if w.machine == machine && w.id.text == id.text { return w.id.clone() } }
+    for w in s.archived { if w.machine == machine && w.id.text == id.text { return w.id.clone() } }
+    id.clone()
+}
+/// The same for a chat.
+pub fn Snapshot.chat_on(s: Snapshot, machine: MachineId, id: ChatId) -> ChatId {
+    if !s.has_twins() { return id.clone() }
+    for w in s.workspaces { if w.machine == machine && w.chat_named(id.text) is .Some(own) { return own.to_owned() } }
+    for w in s.archived { if w.machine == machine && w.chat_named(id.text) is .Some(own) { return own.to_owned() } }
+    id.clone()
+}
+priv fn Workspace.chat_named(w: Workspace, text: str) -> Option<view ChatId> {
+    for t in w.tabs {
+        if t.content is .Chat { id, .. } && id.text == text { return .Some(id) }
+        for c in t.children { if c.id.text == text { return .Some(c.id) } }
+    }
+    .None
+}
+/// Each open workspace that an ID without a machine can mean, such as the one of a link.
+pub fn Snapshot.meant_by(s: Snapshot, id: WorkspaceId) -> Vec<WorkspaceId> {
+    [w.id.clone() for w in s.workspaces if w.id == id || id.twin.is_none() && w.id.text == id.text]
+}
+
 priv fn copied(machine: str) -> Workspace {
     let chat = ChatId { text: "chat" }
     Workspace {

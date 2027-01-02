@@ -36,11 +36,13 @@ pub fn Coordinator.batch(
 ) -> Vec<Decision> {
     let pending: Vec<Change> = []
     let slots = Map.new<Target, u64>()
+    let has_twins = known.has_twins()
     for i in 0..updates.len() {
         let .Sessions { machine, origin, sessions } = updates[i] else { continue }
         for j in 0..sessions.len() {
             let item = sessions[j]
             let chat = client.workspaces.ChatId { text: std.text.lower(item.id) }
+            if has_twins { chat = known.chat_on(machine, chat) }
             let target = Target { machine: machine.clone(), chat }
             let sequence = item.latest_attention_sequence ?? 0
             if slots.lookup(target) is .Some(at) {

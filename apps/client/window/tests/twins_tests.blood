@@ -1,0 +1,83 @@
+namespace client.window
+
+priv const SPACE: str = "space"
+priv fn host(id: str, kind: client.workspaces.MachineKind) -> client.workspaces.Machine {
+    client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: id.clone() }, name: id.clone(), kind, reach: .Online(.Relay)
+    }
+}
+priv fn space_on(machine: str, name: str) -> client.workspaces.MachineUpdate {
+    let home = client.workspaces.MachineId { text: machine.clone() }
+    let chat = client.workspaces.TabContent.Chat {
+        id: client.workspaces.ChatId { text: "$name-chat" }, attention: .None
+    }
+    let id = client.workspaces.TabId { text: name.clone() }
+    let tab = client.workspaces.Tab { id, title: name.clone(), content: chat }
+    .Workspaces { machine: home.clone(), archived: [], workspaces: [client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: name.clone() }, title: name.clone(), machine: home, tabs: [tab]
+    }] }
+}
+priv fn place(s: State, machine: str, name: str) -> Option<client.workspaces.WorkspaceId> {
+    for w in s.known.workspaces { if w.machine.text == machine && w.id.text == name { return .Some(w.id.clone()) } }
+    .None
+}
+
+test "a chat that moved stays one, while a copied one beside it is two" {
+    let d = open_window(1280.0, client.workspaces.Snapshot {})
+    provide { client.samples.Everything } {
+        let (old, new) = (host("old", .Laptop), host("new", .Laptop))
+        let (box, next) = (host("cloud:box", .Sandbox), host("cloud:next", .Sandbox))
+        d.page.state.hear_machines([
+            .Machines([old.clone(), box.clone()]), space_on("old", SPACE), space_on("cloud:box", "moving")
+        ], 1)
+        let moving = place(d.page.state, "cloud:box", "moving")
+        // In one breath a new Mac has the copy, and the sandbox goes on with another machine.
+        d.page.state.hear_machines([
+            .Machines([old, new, next]), space_on("new", SPACE), space_on("cloud:next", "moving")
+        ], 2)
+        assert moving is .Some(_) && place(d.page.state, "cloud:next", "moving") == moving
+        let (first, second) = (place(d.page.state, "old", SPACE), place(d.page.state, "new", SPACE))
+        assert first is .Some(a) && a.twin is .None
+        assert second is .Some(b) && b.twin is .Some(home) && home.text == "new"
+        assert d.page.state.known.workspaces.len() == 3
+        d.send_msg(.AskWhich(d.page.state.known.meant_by(client.workspaces.WorkspaceId { text: SPACE })))
+        d.answer_alert("new")
+        assert second is .Some(b) && d.page.state.shown == .Workspace(b)
+    }
+}
+
+test "what names a machine finds the copy there, and a link without one asks" {
+    let s = State.new(client.workspaces.Snapshot {})
+    provide { client.samples.Everything, client.samples.Desktop } {
+        let (old, new) = (host("old", .Laptop), host("new", .Laptop))
+        s.hear_machines([.Machines([old.clone(), new.clone()]), space_on("old", SPACE)], 1)
+        let link = client.workspaces.WorkspaceId { text: SPACE }
+        s.request_workspace(link.clone())
+        // The other one may have it too, as long as it hasn't said anything.
+        let quiet = new.clone()
+        quiet.reach = .Connecting
+        s.hear_machines([.Machines([old.clone(), quiet])], 1)
+        assert s.desktop_link(9) is .None
+        s.hear_machines([.Machines([old.clone(), new.clone()])], 1)
+        assert s.desktop_link(9) is .Some(only) && !(only is .AskWhich(_))
+        s.hear_machines([space_on("new", SPACE)], 2)
+        s.request_workspace(link.clone())
+        assert s.desktop_link(9) is .Some(.AskWhich(all)) && all.len() == 2
+        assert s.desktop_link(9) is .None
+        let there = s.known.workspace_on(new.id, link)
+        assert s.known.workspace(there) is .Some(w) && w.machine == new.id
+        let chat = s.known.chat_on(new.id, client.workspaces.ChatId { text: "$SPACE-chat" })
+        assert chat.twin == .Some(new.id.clone())
+        assert s.known.workspace_on(old.id, link) == link
+        // While a link waits, the page from last time doesn't come back in its place.
+        s.request_workspace(client.workspaces.WorkspaceId { text: "elsewhere" })
+        s.restore_sidebar("{\"code\":{\"selection\":{\"workspace\":{\"serverId\":\"new\",\"id\":\"$SPACE\"}}}}")
+        assert s.shown is .NewChat && s.desktop_link(9) is .None && s.shown is .NewChat
+        // A link that leads nowhere gives up, and then it does.
+        assert s.desktop_link(20_000) is .None && s.shown == .Workspace(there.clone())
+        s.show(.NewChat, 0)
+        // The page that was open when the app ended comes back on its own computer.
+        s.restore_sidebar("{\"code\":{\"selection\":{\"workspace\":{\"serverId\":\"new\",\"id\":\"$SPACE\"}}}}")
+        assert s.shown == .Workspace(there)
+    }
+}

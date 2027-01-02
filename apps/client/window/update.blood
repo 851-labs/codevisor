@@ -386,5 +386,6 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .SkipWorkingWarning => s.choose(.AskBeforeClosing, .On(false))
         .Quitting(m) => s.on_quitting(m, mut cmds)
+        .AskWhich(all) => s.ask_which(all, mut cmds)
     }
 }

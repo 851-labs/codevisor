@@ -375,7 +375,7 @@ priv fn App.run_turn(
             a.send(id, mut w, move m)
         }
     }
-    let open = provide { LiveDesktop(sh.host_handle()) } { a.window.desktop_link() }
+    let open = provide { LiveDesktop(sh.host_handle()) } { a.window.desktop_link(now_ms) }
     if move open is .Some(m) { a.send(id, mut w, move m) }
     for m in move a.window.look(id, w.slab.v.look.key) { a.send(id, mut w, move m) }
     if a.window.tools.pictures.is_on { let _ = a.window.browser_access(mut a.browser_host.router, now_ms) }
