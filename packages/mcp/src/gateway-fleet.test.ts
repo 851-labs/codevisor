@@ -81,6 +81,14 @@ describe("the account's machines", () => {
 })
 
 describe("calls to a machine", () => {
+  it("are reached by the entry that is online when a machine has signed in twice", () => {
+    const entries = [presence(), presence({ deviceId: "device-before", online: false })]
+    for (const machines of [entries, entries.toReversed()]) {
+      const { fleet } = fleetWith(undefined, machines)
+      expect(fleet.peers().map((peer) => peer.presence.deviceId)).toEqual(["device-laptop"])
+    }
+  })
+
   it("send the call with its origin to the machine's device", async () => {
     const { fleet, laptop, sent } = fleetWith()
     expect(await fleet.invoke(laptop, "xcode.build", { scheme: "App" }, origin)).toBe("done")
