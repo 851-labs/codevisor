@@ -7,6 +7,7 @@ import { queue, runFrom } from "./blood-queue.mjs"
 
 const EVERY_MS = 30_000
 const FOLDERS = "test-blood-folders"
+const NOTICES = new Set(["Failed tests", "Tests left out"])
 const USAGE = `usage: node scripts/blood-check.mjs <linux|mac|windows> <folder or file with tests>...
        node scripts/blood-check.mjs <check> [linux|mac|windows]
 
@@ -66,6 +67,33 @@ async function endOf(id) {
   }
 }
 
+export const toldBy = (annotations) =>
+  annotations
+    .filter(({ title }) => NOTICES.has(title))
+    .map(({ title, message }) => `${title}:\n  ${message.replaceAll("\n", "\n  ")}`)
+
+export const annotationsOnGitHub = ({ databaseId }) =>
+  JSON.parse(output("gh", "api", `repos/{owner}/{repo}/check-runs/${databaseId}/annotations`))
+
+export function reportOf({ conclusion, jobs }, annotationsOf) {
+  const noticesOf = (job) => {
+    try {
+      return toldBy(annotationsOf(job))
+    } catch {
+      return [`The notices of ${job.name} couldn't be read.`]
+    }
+  }
+  const ran = jobs.filter((job) => job.conclusion !== "skipped")
+  const failed = jobs.filter((job) => job.conclusion === "failure")
+  return [
+    ...ran.flatMap(noticesOf),
+    ...failed.map(
+      (job) => `Failed: ${job.name}\n  gh run view --log-failed --job ${job.databaseId}`
+    ),
+    `Ended: ${conclusion}`
+  ]
+}
+
 async function main(words) {
   const request = requestFrom(words)
   if (request === undefined) {
@@ -87,11 +115,9 @@ async function main(words) {
   console.log(
     `Started: ${output("gh", "run", "view", String(id), "--json", "url", "--jq", ".url")}`
   )
-  const { conclusion, jobs } = await endOf(id)
-  for (const job of jobs.filter((each) => each.conclusion === "failure"))
-    console.log(`Failed: ${job.name}\n  gh run view --log-failed --job ${job.databaseId}`)
-  console.log(`Ended: ${conclusion}`)
-  if (conclusion !== "success") process.exitCode = 1
+  const run = await endOf(id)
+  for (const line of reportOf(run, annotationsOnGitHub)) console.log(line)
+  if (run.conclusion !== "success") process.exitCode = 1
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
