@@ -135,6 +135,14 @@ static bool is_running(void) {
 // The switches for the folders of web_keep, or nothing.
 static WCHAR kept[2 * PATH_ROOM + 64];
 
+static uint8_t is_dark;
+static bool is_windows_dark(void) {
+    DWORD is_light = 1, size = sizeof is_light;
+    // Without the value Windows is light.
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme",
+                 RRF_RT_REG_DWORD, NULL, &is_light, &size);
+    return !is_light;
+}
 static bool launch(HANDLE theirs[static 2]) {
     WCHAR folder[PATH_ROOM], program[PATH_ROOM], command[PATH_ROOM + 512 + ARRAYSIZE(kept)];
     const DWORD length = GetModuleFileNameW(NULL, folder, PATH_ROOM);
@@ -143,12 +151,15 @@ static bool launch(HANDLE theirs[static 2]) {
     *end = 0;
     if (swprintf_s(program, PATH_ROOM, L"%ls\\" BROWSER_FOLDER "\\" BROWSER_PROGRAM ".exe", folder) < 0) return false;
     const WCHAR *trial = wcsstr(GetCommandLineW(), L"--headless") ? L" " TRIAL_SWITCH : L"";
+    // A page hears only once it is there what the app looks like. Before that, and with the tools for developers, it is as
+    // Chromium itself. So that one starts with the look of the app if somebody chose something else there.
+    const WCHAR *look = is_dark == is_windows_dark() ? L"" : is_dark ? L" --force-dark-mode" : L" --force-light-mode";
     // The switches of mac/page.m. Chromium would also stop drawing a page that it takes for covered, and then no
     // picture of it could be made.
     swprintf_s(command, ARRAYSIZE(command),
-               L"\"%ls\" " PIPES_SWITCH L"%llu,%llu%ls%ls --disable-background-networking --disable-component-update --no-first-run "
+               L"\"%ls\" " PIPES_SWITCH L"%llu,%llu%ls%ls%ls --disable-background-networking --disable-component-update --no-first-run "
                L"--disable-auto-reload --disable-chrome-login-prompt --disable-quic --disable-features=CalculateNativeWinOcclusion",
-               program, (unsigned long long)(uintptr_t)theirs[0], (unsigned long long)(uintptr_t)theirs[1], trial, kept);
+               program, (unsigned long long)(uintptr_t)theirs[0], (unsigned long long)(uintptr_t)theirs[1], trial, look, kept);
     SIZE_T size = 0;
     InitializeProcThreadAttributeList(NULL, 1, 0, &size);
     STARTUPINFOEXW how = {.StartupInfo = {.cb = sizeof how}, .lpAttributeList = calloc(1, size)};
@@ -174,7 +185,6 @@ static void forget_browser(void) {
     browser.process = browser.to = browser.from = browser.listener = NULL;
     browser.has_ended = false;
 }
-static uint8_t is_dark;
 static bool start_browser(void) {
     SECURITY_ATTRIBUTES inherited = {.nLength = sizeof inherited, .bInheritHandle = TRUE};
     HANDLE theirs[2] = {0}, from = NULL;
