@@ -12,6 +12,8 @@ struct Hub {
     removed: Vec<client.workspaces.MachineId> = []
     /// What the file has. A machine that doesn't answer stays in it as it was.
     seen: Vec<SeenMachine>
+    /// Chats that are gone, until what is kept of them is gone too.
+    deleted: Vec<str> = []
 }
 /// One machine. It has records once its server has answered.
 // Independent: what a machine is called, what it has and whether it restarts come in answers of their own. It stays
@@ -188,6 +190,7 @@ priv fn follow(
                     apply_features(mut l.state.machines[i].machine, info, server)
                     l.state.machines[i].machine.kind = client.workspaces.reported_kind(info.icon)
                     l.state.machines[i].icon = info.icon.clone()
+                    l.state.note_deleted(i, l.state.missing(i, all))
                     l.state.machines[i].records = .Some(move all)
                     post_workspaces(l, i)
                 }
@@ -296,6 +299,7 @@ priv fn hear(
                             sessions: delta.sessions.clone()
                         })
                     }
+                    l.state.note_deleted(i, deleted_chats(delta))
                     l.state.machines[i].take_in(move delta)
                     // While it catches up nothing shows that is older than what the next event says.
                     if l.state.machines[i].machine.reach is .Online(_) { post_workspaces(l, i) }
@@ -372,6 +376,7 @@ priv fn save(
     state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>, folder: str
 ) needs { worker.Wake, std.sys.Fs } {
     if folder.is_empty() { return }
+    forget_deleted(state, folder)
     write_seen(folder, worker.shared_lock(state).with { mut l =>
         l.state.note_seen()
         l.state.seen.clone()

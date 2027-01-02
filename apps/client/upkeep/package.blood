@@ -1,0 +1,7 @@
+/// Adapter: the one rule for the folders in which the client keeps what it can get again.
+Package {
+    name: "client.upkeep"
+    caps: [.Clock, .Fs]
+    test_caps: [.Env, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [Dep { name: "client.drafts" }, Dep { name: "api" }]
+}

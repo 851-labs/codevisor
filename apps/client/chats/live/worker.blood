@@ -22,7 +22,6 @@ pub fn run_worker(
 } {
     let folders = Folders { profile: profile.clone(), cache: cache.clone() }
     let (jobs, state) = worker.WorkerEnd.split(worker_end.recv() ?? return, Hub.read(profile))
-    prune_seen(folders.cache)
     scope {
         let following: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         let asking: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
@@ -235,7 +234,7 @@ priv fn follow_once(
                         if l.state.index_of(number) is .Some(i) { l.state.followed[i].outgoing.clear() }
                     }
                     save_unsent(state, folders.profile)
-                    forget_seen(folders.cache, chat)
+                    client.upkeep.forget_chat(folders.cache, chat.key())
                 }
                 // Opening it again asks again, so it isn't followed any more.
                 worker.shared_lock(state).with { mut l =>

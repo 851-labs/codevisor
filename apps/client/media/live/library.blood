@@ -196,7 +196,10 @@ priv fn download(
         if (try std.sys.Fs.stat(path)) is .Ok(info) && (job.size is .Small || source.bytes <= 0
             || info.len == source.bytes.to_u64()) {
             let existing = ready(path, source.kind, job.size, folder)
-            if existing is .Ready(_) { return move existing }
+            if existing is .Ready(_) {
+                client.upkeep.touch(path)
+                return move existing
+            }
         }
     }
     for machine in machines {
@@ -294,14 +297,17 @@ fn ready(path: str, kind: client.media.Kind, size: client.media.Size, folder: Op
 priv const FRAME_SIDE: u64 = 1280
 /// A picture of a video on this computer. It is made once for each version of the file.
 priv fn first_frame(path: str, folder: Option<str>) -> client.media.State needs {
-    client.saving.Image, std.sys.Fs, std.sys.Process, std.sys.Random
+    client.saving.Image, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random
 } {
     let none = "There is no preview of this video."
     let .Some(dir) = folder else { return .Failed("No room for a local copy.") }
     let info = std.sys.Fs.stat(path) ?? return .Failed("The local file is missing or unreadable.")
     let key = "${info.modified.ns}:${info.len}:$path"
     let made = "$dir/${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(key)))}.frame.png"
-    if (try std.sys.Fs.stat(made)) is .Ok(_) { return ready(made, .Picture, .Small, folder) }
+    if (try std.sys.Fs.stat(made)) is .Ok(_) {
+        client.upkeep.touch(made)
+        return ready(made, .Picture, .Small, folder)
+    }
     let handle = client.saving.Image.open_video(std.bytes.of_str(path), FRAME_SIDE)
     if handle == 0 { return .Failed(none) }
     defer client.saving.Image.close(handle)

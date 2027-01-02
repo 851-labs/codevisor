@@ -1,0 +1,75 @@
+namespace client.upkeep
+
+priv const NOW: i64 = 1_800_000_000_000_000_000
+/// A file of so many kilobytes, used so many days ago.
+priv fn put(path: str, kilobytes: u64, days: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes: Vec<u8> = Vec.filled(kilobytes * 1024, 7)
+    std.sys.Fs.write(path, bytes)?
+    let at = std.sys.Fs.stat(path)?.modified
+    at.ns = NOW - days * DAY_NS
+    std.sys.Fs.set_times(path, .At(at), .At(at))?
+}
+priv fn names(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out = [one.name.clone() for one in std.sys.Fs.list(folder) ?? []]
+    out.sort()
+    out
+}
+
+@tag("live") test "what nobody used for long goes, then the oldest until the rest fits, and what belongs together goes together" {
+    provide { std.sys.Host } {
+        let place = std.test.TempDir.with_prefix("upkeep")?
+        defer std.test.TempDir.close_quiet(move place)
+        let folder = place.path()
+        let shelf = Shelf { name: "attachments", days: 30, megabytes: .Some(1) }
+        put("$folder/old.png", 1, 31)?
+        put("$folder/film.png", 1, 40)?
+        put("$folder/film.original.mov", 1, 2)?
+        put("$folder/new.png", 600, 0)?
+        put("$folder/large.png", 600, 3)?
+        put("$folder/small.png", 10, 4)?
+        put("$folder/draft.png", 1, 90)?
+        put("$folder/.DS_Store", 1, 90)?
+        let place = client.drafts.DraftPlace { text: "feed" }
+        let drafts: Vec<client.drafts.Draft> = [client.drafts.Draft { place, files: ["$folder/draft.png"] }]
+        tidy(folder, shelf, drafts, NOW)
+        assert names(folder) == [".DS_Store", "draft.png", "film.original.mov", "film.png", "new.png", "small.png"]
+        // What is used in this run stays, however much it is.
+        put("$folder/huge.mov", 3000, 0)?
+        tidy(folder, shelf, drafts, NOW)
+        assert names(folder).contains("huge.mov") && names(folder).contains("new.png")
+        tidy("$folder/none", shelf, drafts, NOW)
+    }
+}
+@tag("live") test "the messages and steps of a chat count as one, and a deleted one leaves nothing" {
+    provide { std.sys.Host } {
+        let place = std.test.TempDir.with_prefix("upkeep")?
+        defer std.test.TempDir.close_quiet(move place)
+        let cache = place.path()
+        for (chat, days) in [("a", 40i64), ("b", 40), ("c", 1)] {
+            std.sys.Fs.make_dir_all(chat_steps(cache, chat))?
+            put(chat_file(cache, chat), 1, days)?
+            put("${chat_steps(cache, chat)}/one.json", 1, if chat == "b" { 3 } else { days })?
+            let at = std.sys.Fs.stat(chat_file(cache, chat))?.modified
+            std.sys.Fs.set_times(chat_steps(cache, chat), .At(at), .At(at))?
+        }
+        tidy("$cache/chats", Shelf { name: "chats", days: 30, megabytes: .Some(64) }, [], NOW)
+        assert names("$cache/chats") == ["b.json", "b.steps", "c.json", "c.steps"]
+        forget_chat(cache, "b")
+        forget_chat(cache, "")
+        assert names("$cache/chats") == ["c.json", "c.steps"]
+    }
+}
+@tag("live") test "a copy that somebody opens counts as new" {
+    provide { std.sys.Host } {
+        let place = std.test.TempDir.with_prefix("upkeep")?
+        defer std.test.TempDir.close_quiet(move place)
+        let path = "${place.path()}/a.png"
+        put(path, 1, 0)?
+        let old = std.sys.Clock.wall()
+        old.ns -= 29 * DAY_NS
+        std.sys.Fs.set_times(path, .At(old), .At(old))?
+        touch(path)
+        assert std.sys.Clock.wall().ns - std.sys.Fs.stat(path)?.modified.ns < DAY_NS
+        touch("${place.path()}/none")
+    }
+}

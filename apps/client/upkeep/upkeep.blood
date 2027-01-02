@@ -1,0 +1,124 @@
+/// The folders in which the client keeps what it can get again. Each loses what nobody used for so many days, and then
+/// what was used longest ago, until the rest fits. What was used in this run stays, since it can be open or on its way,
+/// and so does what a draft names. A new folder of this kind goes into `SHELVES` and into the list in
+/// docs/blood/features/sync.md.
+namespace client.upkeep
+
+@derive(Copy) priv enum Root { Cache, Profile }
+/// What has one name up to the first dot belongs together and goes together, such as the two sizes of a picture.
+priv struct Shelf { root: Root = .Cache, name: str, days: i64, megabytes: Option<u64> }
+priv const SHELVES: [Shelf; 6] = [
+    Shelf { name: "attachments", days: 30, megabytes: .Some(200) }
+    Shelf { name: "frames", days: 30, megabytes: .Some(200) }
+    Shelf { name: "chats", days: 30, megabytes: .Some(64) }
+    Shelf { name: "offers", days: 1, megabytes: .Some(200) }
+    Shelf { name: "extensions", days: 1, megabytes: .Some(200) }
+    Shelf { root: .Profile, name: "pasted", days: 7, megabytes: .None }
+]
+priv const DAY_NS: i64 = 86_400_000_000_000
+/// Others start at the same time as this and use something before it looks.
+priv const HEAD_START_NS: i64 = 600_000_000_000
+
+/// Once for each start. Either folder can be empty, and then nothing is kept there. `drafts` are all that there were at
+/// the start of the app, or nothing if they couldn't be read.
+pub fn run(cache: str, profile: str, drafts: Vec<client.drafts.Draft>) needs { std.sys.Clock, std.sys.Fs } {
+    let now = std.sys.Clock.wall().ns
+    for shelf in SHELVES {
+        let root = match shelf.root { .Cache => cache, .Profile => profile }
+        if !root.is_empty() { tidy("$root/${shelf.name}", shelf, drafts, now) }
+    }
+}
+
+// Independent: how large it is, and when it was used.
+priv struct Item { key: str, names: Vec<str>, bytes: u64, used_ns: i64 }
+
+priv fn tidy(folder: str, shelf: Shelf, drafts: Vec<client.drafts.Draft>, now_ns: i64) needs { std.sys.Fs } {
+    let all = items_of(folder)
+    all.sort_by { a, b => b.used_ns.cmp(a.used_ns) }
+    let room = if shelf.megabytes is .Some(n) { n * 1024 * 1024 } else { u64.MAX }
+    let kept: u64 = 0
+    for item in all {
+        let is_safe = now_ns - item.used_ns < HEAD_START_NS || item.names.any({ name => is_drafted(name, drafts) })
+        let is_old = now_ns - item.used_ns > shelf.days * DAY_NS
+        if is_safe || !is_old && kept + item.bytes <= room {
+            kept = kept.saturating_add(item.bytes)
+            continue
+        }
+        // Somebody opened it in this moment.
+        if used_at(folder, item.names) > item.used_ns { continue }
+        for name in item.names {
+            // One that stays is tried again after the next start.
+            let _ = try std.sys.Fs.remove_tree("$folder/$name")
+        }
+    }
+}
+priv fn is_drafted(name: str, drafts: Vec<client.drafts.Draft>) -> bool {
+    drafts.any({ d => d.extra.contains(name) || d.files.any { f => f.ends_with(name) } })
+}
+priv fn items_of(folder: str) -> Vec<Item> needs { std.sys.Fs } {
+    let out: Vec<Item> = []
+    let places = Map.new<str, u64>()
+    // There is no folder before the first of its kind.
+    let all = std.sys.Fs.list(folder) ?? return out
+    for one in all {
+        let key = one.name[..std.text.find(one.name, ".") ?? one.name.len()].clone()
+        // What the system keeps there is its own.
+        if key.is_empty() { continue }
+        let (bytes, used_ns) = weight("$folder/${one.name}")
+        if places.lookup(key) is .Some(i) {
+            out[i].bytes += bytes
+            out[i].used_ns = std.num.max(out[i].used_ns, used_ns)
+            out[i].names.push(one.name.clone())
+        } else {
+            let _ = places.insert(key.clone(), out.len())
+            out.push(Item { key, names: [one.name.clone()], bytes, used_ns })
+        }
+    }
+    out
+}
+priv fn used_at(folder: str, names: Vec<str>) -> i64 needs { std.sys.Fs } {
+    let last: i64 = 0
+    for name in names {
+        let (_, used) = weight("$folder/$name")
+        last = std.num.max(last, used)
+    }
+    last
+}
+/// The size of a file or of everything in a folder, and when the last of it changed.
+priv fn weight(path: str) -> (u64, i64) needs { std.sys.Fs } {
+    // It went in this moment, and weighs nothing any more.
+    let info = std.sys.Fs.lstat(path) ?? return (0, 0)
+    let (bytes, used) = (info.len, info.modified.ns)
+    if info.kind is .Dir {
+        bytes = 0
+        // What can't be read weighs nothing here.
+        let parts: Vec<std.sys.DirEntry> = std.sys.Fs.list(path) ?? []
+        for one in parts {
+            let (more, later) = weight("$path/${one.name}")
+            bytes += more
+            used = std.num.max(used, later)
+        }
+    }
+    (bytes, used)
+}
+
+/// Somebody uses a copy, so it counts as new.
+pub fn touch(path: str) needs { std.sys.Clock, std.sys.Fs } {
+    let now = std.sys.Clock.wall()
+    // There is nothing to keep any more.
+    let info = std.sys.Fs.stat(path) ?? return
+    if now.ns - info.modified.ns < HEAD_START_NS { return }
+    // Without it the copy only goes earlier, and comes again from its machine.
+    let _ = try std.sys.Fs.set_times(path, .At(now), .At(now))
+}
+
+/// Where the messages of a chat are kept: its newest ones, and the steps that somebody opened.
+pub fn chat_file(cache: str, chat: str) -> str { "$cache/chats/${api.segment(chat)}.json" }
+pub fn chat_steps(cache: str, chat: str) -> str { "$cache/chats/${api.segment(chat)}.steps" }
+/// The chat was deleted, here or on another device, so nothing that was said in it stays here.
+pub fn forget_chat(cache: str, chat: str) needs { std.sys.Fs } {
+    if cache.is_empty() || chat.is_empty() { return }
+    // There may be none, and one that stays goes with the oldest.
+    let _ = try std.sys.Fs.remove(chat_file(cache, chat))
+    let _ = try std.sys.Fs.remove_tree(chat_steps(cache, chat))
+}
