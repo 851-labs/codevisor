@@ -8,7 +8,10 @@ struct SiteState { next: u64 = 0, session: Option<str> = .None, protocol: Option
 
 struct Exchange { method: str, params: server.values.Value, timeout_ns: u64 = REQUEST_NS }
 
-priv struct Hearing { id: u64, reply: Option<server.harness.Reply> = .None, whole: Vec<u8> = [], is_events: bool = false, asked: Vec<server.values.Value> = [] }
+/// What came back for one message. `awaits` is the request that it belongs to, and a notice has none.
+priv struct Hearing { awaits: Option<u64>, reply: Option<server.harness.Reply> = .None, body: Body = .Whole([]), asked: Vec<server.values.Value> = [] }
+
+priv enum Body { Whole(Vec<u8>), Events }
 
 pub const REQUEST_NS: u64 = 60000000000
 priv const ASIDE_NS: u64 = 5000000000
@@ -52,7 +55,7 @@ fn Site.follow(site: Site, app: server.app.App, hub: Hub, exchange: Exchange, no
 priv fn Site.request_as(site: Site, app: server.app.App, hub: Hub, id: u64, exchange: Exchange, is_stopped: () -> bool) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
     let deadline = std.sys.Clock.now().saturating_add(exchange.timeout_ns)
     let message = request_message(id, exchange.method, exchange.params)
-    let hearing = site.post_signed(app, hub, message, Hearing { id }, { => is_stopped() || hub.is_closed() || std.sys.Clock.now() >= deadline })?
+    let hearing = site.post_signed(app, hub, message, Hearing { awaits: .Some(id) }, { => is_stopped() || hub.is_closed() || std.sys.Clock.now() >= deadline })?
     match hearing.reply {
         .Some(.Given { value }) => value.clone(),
         .Some(.Refused { refusal }) => fail told_problem(refusal),
@@ -70,7 +73,7 @@ fn Site.tell(site: Site, app: server.app.App, message: server.values.Value) need
     let deadline = std.sys.Clock.now().saturating_add(ASIDE_NS)
     let hub = Hub.new()
     defer Hub.release(move hub)
-    let _ = site.post_signed(app, hub, message, Hearing { id: 0 }, { => std.sys.Clock.now() >= deadline })?
+    let _ = site.post_signed(app, hub, message, Hearing { awaits: .None }, { => std.sys.Clock.now() >= deadline })?
 }
 
 priv struct Refusal { problem: Problem, status: u64 = 0 }
@@ -102,7 +105,8 @@ priv fn Site.post(site: Site, app: server.app.App, hub: Hub, message: server.val
             .Err(thrown) => fail Refusal { problem: problem(thrown.message) },
         }
         defer server.https.Stream.release(move stream)
-        hearing = site.hear_out(app, hub, stream, hearing.clone(), is_over)
+        // What a redirect says isn't part of the answer.
+        hearing = site.hear_out(app, hub, stream, Hearing { awaits: hearing.awaits }, is_over)
         let status = stream.status()
         if status == 0 {
             if is_over() { return hearing }
@@ -130,19 +134,22 @@ priv fn Site.hear_out(site: Site, app: server.app.App, hub: Hub, stream: server.
 }
 
 priv fn Hearing.take_bytes(mut hearing: Hearing, hub: Hub, status: u64, are_events: bool, bytes: [u8], mut events: server.https.EventText) -> Vec<server.values.Value> {
-    hearing.is_events = are_events
     if !are_events {
-        if status < FIRST_REDIRECT || hearing.whole.len() < LONGEST_REFUSAL { hearing.whole.append_copy(bytes.to_vec()) }
+        let .Whole(whole) = move std.mem.replace(mut hearing.body, .Events) else { return [] }
+        if status < FIRST_REDIRECT || whole.len() < LONGEST_REFUSAL { whole.append_copy(bytes.to_vec()) }
+        hearing.body = .Whole(move whole)
         return []
     }
+    hearing.body = .Events
     for said in events.take(bytes) { hearing.take_text(hub, said) }
     std.mem.replace(mut hearing.asked, [])
 }
 
 priv fn Site.finished(site: Site, hub: Hub, stream: server.https.Stream, hearing: Hearing) -> Hearing needs { server.https.Https } {
     let heard = hearing.clone()
-    if heard.is_events || !(stream.header("content-type") ?? "").contains(JSON) { return heard }
-    let .Some(answer) = server.values.parse_json(heard.whole) else { return heard }
+    let .Whole(whole) = hearing.body else { return heard }
+    if !(stream.header("content-type") ?? "").contains(JSON) { return heard }
+    let .Some(answer) = server.values.parse_json(whole) else { return heard }
     if !answer.is_list() {
         heard.take(hub, answer)
         return heard
@@ -155,7 +162,7 @@ priv fn Hearing.take_text(mut hearing: Hearing, hub: Hub, text: str) { if server
 
 priv fn Hearing.take(mut hearing: Hearing, hub: Hub, message: server.values.Value) {
     match server.harness.Speech.JsonRpc.hear(message, "MCP error") {
-        .Answered { id, reply } => if id == hearing.id { hearing.reply = .Some(reply.clone()) },
+        .Answered { id, reply } => if hearing.awaits == .Some(id) { hearing.reply = .Some(reply.clone()) },
         .Said { event } => match event {
             .Notice { method, params } => hub.hear(method, params),
             .Asked { .. } => hearing.asked.push(message.clone()),
@@ -185,7 +192,7 @@ priv fn Site.withdraw(site: Site, app: server.app.App, id: u64) needs { server.a
 }
 
 priv fn Site.refusal(site: Site, status: u64, hearing: Hearing) -> Refusal {
-    let said = std.text.from_utf8_lossy(hearing.whole).clone()
+    let said = if hearing.body is .Whole(whole) { std.text.from_utf8_lossy(whole).clone() } else { "" }
     if status == UNAUTHORIZED && !(site.proof is .Open) { return Refusal { status, problem: problem("Streamable HTTP error 401: $said") } }
     let has_lost_session = status == NOT_FOUND_STATUS && site.state.with_mutex({ mut state => state.session is .Some(_) })
     Refusal { status, problem: Problem { message: "Error POSTing to endpoint: $said", has_lost_session } }

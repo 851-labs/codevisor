@@ -7,7 +7,14 @@ pub linear struct Seats {
 
 priv linear struct Table { capture: Option<Capture>, seated: Vec<Seat>, last_id: u64 }
 
-priv linear struct Seat { audio: Audio, id: u64, socket: str, outbox: server.http.Outbox, hands: Hands, is_arbitrated: bool, is_controller: bool }
+priv linear struct Seat { audio: Audio, id: u64, socket: str, outbox: server.http.Outbox, hands: Hands, role: Role }
+
+@derive(Copy, Eq) priv enum Role {
+    /// It never said anything about control, as older viewers, so it may do everything.
+    Unasked,
+    Watches,
+    Controls,
+}
 
 priv const LONGEST_NAME: u64 = 100
 priv const SOMEONE: str = "Another viewer"
@@ -38,7 +45,7 @@ fn Seats.log_when_new(seats: Seats, topic: str, notice: str) needs { std.sys.Std
 fn Seats.join(seats: Seats, socket: str, outbox: server.http.Outbox, hands: Hands) -> u64 {
     seats.table.with_mutex({ mut table =>
         table.last_id += 1
-        table.seated.push_linear(Seat { audio: .Silent, id: table.last_id, socket: socket.clone(), outbox: outbox.share(), hands: hands.share(), is_arbitrated: false, is_controller: false })
+        table.seated.push_linear(Seat { audio: .Silent, id: table.last_id, socket: socket.clone(), outbox: outbox.share(), hands: hands.share(), role: .Unasked })
         table.last_id
     })
 }
@@ -68,19 +75,19 @@ fn Seats.receive(seats: Seats, id: u64, text: str) needs { std.sys.Poll, std.os.
 fn Seats.may_control(seats: Seats, id: u64) -> bool {
     seats.table.with_mutex({ mut table =>
         let at = table.seated.find_index({ seat => seat.id == id }) ?? return false
-        !table.seated[at].is_arbitrated || table.seated[at].is_controller
+        table.seated[at].role != .Watches
     })
 }
 
 fn Seats.may_resize(seats: Seats, id: u64) -> bool {
     seats.table.with_mutex({ mut table =>
         let at = table.seated.find_index({ seat => seat.id == id }) ?? return false
-        if !table.seated[at].is_arbitrated { return true }
+        if table.seated[at].role == .Unasked { return true }
         let socket = table.seated[at].socket.clone()
         let decides = id
         for seat in table.seated {
             if seat.socket != socket { continue }
-            if seat.is_controller { return seat.id == id }
+            if seat.role == .Controls { return seat.id == id }
             decides = std.num.max(decides, seat.id)
         }
         decides == id
@@ -90,7 +97,7 @@ fn Seats.may_resize(seats: Seats, id: u64) -> bool {
 priv fn Seats.arbitrate(seats: Seats, id: u64) {
     seats.table.with_mutex({ mut table =>
         let at = table.seated.find_index({ seat => seat.id == id }) ?? return ()
-        table.seated[at].is_arbitrated = true
+        if table.seated[at].role == .Unasked { table.seated[at].role = .Watches }
     })
 }
 
@@ -106,10 +113,10 @@ priv fn Seats.unseat_others(seats: Seats, id: u64) -> Option<u64> {
     seats.table.with_mutex({ mut table =>
         let at = table.seated.find_index({ seat => seat.id == id }) ?? return Option<u64>.None
         let socket = table.seated[at].socket.clone()
-        let previous = table.seated.find_index({ seat => seat.is_controller && seat.socket == socket && seat.id != id })
-        table.seated[at].is_controller = true
+        let previous = table.seated.find_index({ seat => seat.role == .Controls && seat.socket == socket && seat.id != id })
+        table.seated[at].role = .Controls
         let there = previous ?? return Option<u64>.None
-        table.seated[there].is_controller = false
+        table.seated[there].role = .Watches
         Option<u64>.Some(table.seated[there].id)
     })
 }
@@ -117,7 +124,9 @@ priv fn Seats.unseat_others(seats: Seats, id: u64) -> Option<u64> {
 priv fn Seats.take_control_back(seats: Seats, id: u64) needs { std.sys.Poll, std.os.Libc, std.sys.Net } {
     let was_controller = seats.table.with_mutex({ mut table =>
         let at = table.seated.find_index({ seat => seat.id == id }) ?? return false
-        std.mem.replace(mut table.seated[at].is_controller, false)
+        if table.seated[at].role != .Controls { return false }
+        table.seated[at].role = .Watches
+        true
     })
     if was_controller { seats.let_go(id) }
 }
@@ -141,7 +150,7 @@ priv fn Seats.tell(seats: Seats, id: u64, message: server.values.Value) {
 }
 
 priv fn Seat.end(move seat: Seat) needs { std.os.Libc } {
-    let Seat { audio, id, socket, outbox, hands, is_arbitrated, is_controller } = move seat
+    let Seat { audio, id, socket, outbox, hands, role } = move seat
     server.http.Outbox.release(move outbox)
     Hands.release(move hands)
 }

@@ -1,8 +1,3 @@
 # The finds from before the rule `hidden`, as: sign, file, name. Take out the line of what you correct.
-minus apps/server-blood/vnc/entries.blood rank_of
-minus apps/server-blood/webp/prefix_codes.blood LEAF
-minus apps/server-blood/webpages/icon_choice.blood largest_side
-switches apps/server-blood/upstream/site.blood Hearing
-switches apps/server-blood/vnc/seats.blood Seat
 switches packages/blood/tools/regex/parse.blood CharSet
 switches packages/blood/tools/regex/parse.blood Parser
