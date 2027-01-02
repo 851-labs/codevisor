@@ -9,10 +9,12 @@ struct TranscriptEventSummary {
   let icon: TranscriptEventIconKind?
   var namesPartyLast = false
   var others = 0
+  var waiting: String?
 
   var sentence: String {
     let words = namesPartyLast ? [title, agentName] : [agentName, title]
-    return (words + [andMore]).compactMap(\.self).joined(separator: " ")
+    let sentence = (words + [andMore]).compactMap(\.self).joined(separator: " ")
+    return [sentence, waiting].compactMap(\.self).joined(separator: ", ")
   }
 
   var andMore: String? {
@@ -39,6 +41,7 @@ struct TranscriptEventSummary {
     }
     self.init(event: named, agents: agents)
     others = marker.eventCount - 1
+    if marker.awaitsStep { waiting = TranscriptDeliveryRow.awaitingStepTitle }
   }
 
   @MainActor

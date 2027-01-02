@@ -4,7 +4,7 @@ import Foundation
 extension SessionModel {
   private var awaitingStepItems: [ServerPromptQueueItem] {
     guard !presentsBotConversation else { return [] }
-    return promptQueue.items.filter { $0.isNextStep && !$0.isSystem }
+    return promptQueue.items.filter { $0.isNextStep }
   }
 
   var awaitingStepMessageIDs: Set<UUID> {
@@ -52,7 +52,7 @@ extension SessionModel {
     transcriptProjectionRevision &+= 1
     guard !presentsBotConversation else { return }
     let remaining = Set(promptQueue.items.map(\.id))
-    for item in previous where item.isNextStep && !item.isSystem && !remaining.contains(item.id) {
+    for item in previous where item.isNextStep && !remaining.contains(item.id) {
       guard withdrawnSteerIDs.remove(item.id) == nil else { continue }
       guard let steer = steerBubble(item), settledIndexById[steer.message.id] == nil,
         !absorbedSteerMessages.contains(where: { $0.message.id == steer.message.id })
@@ -80,7 +80,9 @@ extension SessionModel {
   private func steerBubble(_ item: ServerPromptQueueItem) -> PendingTranscriptMessage? {
     guard let id = UUID(uuidString: item.id) else { return nil }
     if let remembered = steerBubbleMessages[id] { return remembered }
-    let message = UserMessage(id: id, text: item.text, attachments: (item.attachments ?? []).map(\.attachment))
+    let message = UserMessage(
+      id: id, text: item.text, attachments: (item.attachments ?? []).map(\.attachment), isEvent: item.isSystem,
+      attribution: item.attribution, sentByAgentId: item.sentByAgentId, sentByAgentMachineId: item.sentByAgentMachineId)
     return PendingTranscriptMessage(message: message, sentAt: Self.sentAt(item.createdAt) ?? .distantPast)
   }
 }

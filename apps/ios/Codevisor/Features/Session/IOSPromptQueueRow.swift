@@ -23,6 +23,7 @@ struct IOSPromptQueueRow: View {
         .foregroundStyle(.secondary)
         .accessibilityHidden(true)
       message
+      PromptQueueSenderText(item)
       MessageAttributionText(item.attribution)
         .fixedSize()
       if !attachments.isEmpty {
