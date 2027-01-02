@@ -17,7 +17,8 @@ pub struct Progress {
 /// For the server of this computer. It may need some seconds, above all right after logging in, so it counts as gone
 /// only once it is `Late`.
 pub enum Wait { Starting, Slow, Late, Offline(str) }
-pub enum Installation { Missing, Requested, Opening, Waiting, Failed(str) }
+/// `Command` carries the line the person runs themselves, where Codevisor can't install Git for them.
+pub enum Installation { Missing, Requested, Opening, Waiting, Failed(str), Command(str) }
 pub enum Health {
     Starting, Git(Installation), Upgrade(Vec<Upgrade>)
 }
@@ -92,6 +93,8 @@ pub enum Msg {
     Reach(client.workspaces.Reach)
     Probe
     Install
+    /// The person chose to go on without Git for this start.
+    SkipGit
     Installer(Installation)
     Health(core.RequestId, Result<api.HealthResponse, api.Failure>)
     Sent(core.RequestId)

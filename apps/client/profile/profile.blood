@@ -191,13 +191,53 @@ priv fn viewer_choices(
     for (setting, value) in all.settings { if setting == .DesktopChoices { return value.clone() } }
     client.preferences.Setting.DesktopChoices.default_value()
 }
-priv fn install() -> client.launch.Installation needs { std.sys.Process } {
-    if std.os.target_os() != 1 { return .Failed("Install Git with your system’s package manager.") }
+priv const GIT_WIN_URL: str = "https://git-scm.com/download/win"
+priv const GIT_LINUX_URL: str = "https://git-scm.com/download/linux"
+/// The package managers we know, with the one line that installs Git on each. The first that is there wins.
+priv const LINUX_MANAGERS: [(str, str); 4] = [
+    ("apt-get", "sudo apt-get install -y git"),
+    ("dnf", "sudo dnf install -y git"),
+    ("zypper", "sudo zypper install -y git"),
+    ("pacman", "sudo pacman -S --noconfirm git"),
+]
+priv fn install() -> client.launch.Installation needs { std.sys.Process, opener.Opener } {
+    match std.os.target_os() {
+        1 => install_apple()
+        2 => install_windows()
+        _ => install_linux()
+    }
+}
+priv fn install_apple() -> client.launch.Installation needs { std.sys.Process } {
     let command = std.sys.command("/usr/bin/xcode-select")
     command.args.push("--install")
     let ran: Option<std.sys.Output> = try std.sys.Process.run_status(command)
     let .Some(out) = move ran else { return not_opened("") }
     if out.status is .Code(0) { .Waiting } else { not_opened(out.stderr) }
+}
+priv fn install_windows() -> client.launch.Installation needs { std.sys.Process, opener.Opener } {
+    if has_program("winget") {
+        // A new window shows winget with Windows’ own question; it returns at once, and the check goes on by itself.
+        let command = std.sys.command("cmd")
+        command.args = ["/c", "start", "", "winget", "install", "--id", "Git.Git", "-e", "--source", "winget",
+                        "--accept-package-agreements", "--accept-source-agreements"]
+        let ran: Option<std.sys.Output> = try std.sys.Process.run_status(command)
+        match move ran { .Some(out) => if out.status is .Code(0) { return .Waiting }, .None => {} }
+    }
+    if opener.Opener.open(GIT_WIN_URL) { .Waiting } else { .Failed("Couldn’t open Git’s download page. Try again.") }
+}
+priv fn install_linux() -> client.launch.Installation needs { std.sys.Process, opener.Opener } {
+    for (program, line) in LINUX_MANAGERS {
+        if has_program(program) { return .Command(line.clone()) }
+    }
+    if opener.Opener.open(GIT_LINUX_URL) { .Waiting } else { .Failed("Couldn’t open Git’s download page. Try again.") }
+}
+/// Whether a program answers `--version` here. The managers above and winget all do.
+priv fn has_program(name: str) -> bool needs { std.sys.Process } {
+    let command = std.sys.command(name)
+    command.args.push("--version")
+    let ran: Option<std.sys.Output> = try std.sys.Process.run_status(command)
+    let .Some(out) = move ran else { return false }
+    out.status is .Code(0)
 }
 /// Apple says itself why its installer doesn’t come, for example because the tools are there already.
 priv fn not_opened(reason: str) -> client.launch.Installation {
