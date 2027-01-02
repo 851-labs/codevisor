@@ -152,10 +152,11 @@ priv fn State.draw_bar(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     // The list is wide enough for the buttons of the window on the other side.
     let (_, buttons) = v.look().caption_insets()
     let end = std.num.max(PAGE_PADDING, buttons + kit.SPACE_S)
-    // Beside the floating sidebar the buttons stand a point further in.
-    let left = BAR_PADDING + if p.floats_sidebar() { 1.0 } else { 0.0 }
+    // Beside the floating sidebar the buttons stand a point further in, and the title stays where it is.
+    let further: f32 = if p.floats_sidebar() { 1.0 } else { 0.0 }
+    let left = BAR_PADDING + further
     let look = ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left, right: end } }
-    let line = ui.Box { h: .Fixed(kit.TOOLBAR_HEIGHT), align: .Center, gap: TITLE_GAP, style: v.style(look) }
+    let line = ui.Box { h: .Fixed(kit.TOOLBAR_HEIGHT), align: .Center, gap: TITLE_GAP - further, style: v.style(look) }
     v.row("bar", line) { mut v =>
         let h = p.metrics.toolbar_control_height
         v.stack("history", ui.Box { w: .Fixed(kit.HISTORY_WIDTH), h: .Fixed(h) }) { mut v =>
