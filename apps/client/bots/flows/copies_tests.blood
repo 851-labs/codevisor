@@ -20,13 +20,15 @@ test "a fork sets up what the other machine lacks, each once, and goes on when t
             for id in ["lamp", "shelf"]]
     }
     let known = client.workspaces.Snapshot {}
+    let waiting = Copies { ours: .Waiting(core.RequestId.new(1)), theirs: .Waiting(core.RequestId.new(2)) }
     let form = Form {
-        action: .Fork, machine: home.clone(), to: .Machine(away.clone()), id: "ink", look: bot.mascot.clone()
-        copies: Copies { ours: .Waiting(core.RequestId.new(1)), theirs: .Waiting(core.RequestId.new(2)) }
+        errand: .Fork(Forking { id: "ink", to: .Machine(away.clone(), waiting.clone()) })
+        machine: home.clone(), look: bot.mascot.clone()
     }
     assert form.missing(bot, known) is .None
-    form.copies.receive(projects(1, [repository("lamp", "git/lamp"), repository("shelf", "git/shelf")]))
-    form.copies.receive(projects(2, [repository("other id", "git/lamp")]))
+    waiting.receive(projects(1, [repository("lamp", "git/lamp"), repository("shelf", "git/shelf")]))
+    waiting.receive(projects(2, [repository("other id", "git/lamp")]))
+    form.set_copies(move waiting)
     let missing = form.missing(bot, known) ?? return assert false
     assert missing.project.id == "shelf" && missing.machine == home
 

@@ -25,6 +25,8 @@ pub enum Msg {
     Answers(Vec<client.workspaces.BotEvent>)
 }
 enum Cache { Clean, Selection, Records }
+// Independent: a project that is being attached goes on after the sheet of the bot is closed, so `projects` isn't a
+// part of `editor`. Each of the two is one lifecycle.
 pub struct State {
     priv categories: kit.navigation.State = kit.navigation.State.new("Categories", kit.navigation.Options { top: 10.0 })
     priv development: Option<str> = .None
@@ -168,7 +170,7 @@ pub fn State.on(
             if m is .Show(machine, bot) {
                 s.sheet.open()
                 s.editor = .Loading(Form {
-                    action: .Edit, machine: machine.clone(), id: bot.id.clone(), name: bot.name.clone()
+                    errand: .Edit(bot.id.clone()), machine: machine.clone(), name: bot.name.clone()
                     look: bot.mascot.clone()
                 })
             }

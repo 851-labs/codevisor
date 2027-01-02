@@ -6,13 +6,13 @@ test "a rejected sandbox reservation keeps the new bot editable and never change
         id: "full", name: "GPU", provider: .Unrecognized("Orchard"), values: Map.new(), created_at: ""
     }
     let draft = Form {
-        action: .New, machine: client.workspaces.MachineId { text: "host" }, name: "Reed"
+        errand: .New(.Machine(.Unnamed)), machine: client.workspaces.MachineId { text: "host" }, name: "Reed"
         look: api.BotMascot { color: "sunny", hat: "none", eyewear: "none" }
     }
     s.editor = .Editing(draft)
     s.host_changed(.Pick(profile))
     let .Editing(f) = s.editor else { return assert false }
-    assert f.host is .Sandbox(p) && p.id == "full"
+    assert f.errand is .New(.Sandbox(p)) && p.id == "full"
     s.editor = .Queued(f.clone())
     s.host_changed(.Reserved(.Refused(.Full)))
     assert s.editor is .Failed(saved, _) && saved.name == "Reed" && saved.machine.text == "host"

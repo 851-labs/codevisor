@@ -1,16 +1,16 @@
 namespace client.bots
 
-fn Form.value(f: Form, param: client.workspaces.BotParameter) -> str {
-    let selected = f.selections.lookup(param.id) ?? param.current
+fn Models.value(m: Models, param: client.workspaces.BotParameter) -> str {
+    let selected = m.selections.lookup(param.id) ?? param.current
     if param.choices.any({ c => c.value == selected }) { return selected.clone() }
     param.choices[0].value.clone()
 }
 fn Form.parameter_menu(f: Form, index: u64, mut cmds: ui.Cmds<Msg>) {
     let .Ready(models) = f.models else { return }
-    let model = models[f.model]
+    let model = models.now()
     if index >= model.parameters.len() { return }
     let param = model.parameters[index]
-    let selected = f.value(param)
+    let selected = models.value(param)
     let menu = ui.Menu.new<Msg>()
     for i in 0..param.choices.len() {
         menu.item(param.choices[i].name, .Editor(.SetParameter(index, i)))
@@ -20,9 +20,11 @@ fn Form.parameter_menu(f: Form, index: u64, mut cmds: ui.Cmds<Msg>) {
 }
 fn Form.select_parameter(mut f: Form, index: u64, choice: u64) {
     let .Ready(models) = f.models else { return }
-    let model = models[f.model]
+    let model = models.now()
     if index >= model.parameters.len() { return }
     let param = model.parameters[index]
     if choice >= param.choices.len() { return }
-    let _ = f.selections.insert(param.id.clone(), param.choices[choice].value.clone())
+    let next = models.clone()
+    let _ = next.selections.insert(param.id.clone(), param.choices[choice].value.clone())
+    f.models = .Ready(move next)
 }

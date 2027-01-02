@@ -1,16 +1,17 @@
 namespace client.bots
 
-enum BotHost { Machine, Sandbox(api.SandboxProfile) }
+/// Where a new bot is made. A sandbox becomes a machine before the bot gets its id.
+enum BotHost { Machine(Identity), Sandbox(api.SandboxProfile) }
 enum ProfileList { Needed, Ready(Vec<api.SandboxProfile>) }
 pub enum HostChange {
     Profiles(Vec<api.SandboxProfile>), Pick(api.SandboxProfile), Reserved(client.sandboxes.Reservation)
 }
 
 pub fn State.sandbox_news(s: State) -> Option<Msg> needs { client.sandboxes.BotHosts } {
-    if s.editor is .Loading(f) | .Editing(f) && f.action is .New && s.profiles is .Needed {
+    if s.editor is .Loading(f) | .Editing(f) && f.errand is .New(_) && s.profiles is .Needed {
         return .Some(.Host(.Profiles(client.sandboxes.BotHosts.choices())))
     }
-    if s.editor is .Queued(f) && f.host is .Sandbox(p) {
+    if s.editor is .Queued(f) && f.errand is .New(.Sandbox(p)) {
         return .Some(.Host(.Reserved(client.sandboxes.BotHosts.reserve(p.id, f.name))))
     }
     .None
@@ -21,10 +22,10 @@ fn State.machines_menu(s: State, known: client.workspaces.Snapshot, mut cmds: ui
         if !(m.reach is .Online(_)) { continue }
         menu.item(m.name, .Editor(.Target(m.id.clone())))
         if s.editor is .Loading(f) | .Editing(f) | .Failed(f, _) {
-            menu.checked(f.host is .Machine && f.target() == m.id)
+            menu.checked(!(f.errand is .New(.Sandbox(_))) && f.target() == m.id)
         }
     }
-    if s.editor is .Loading(f) | .Editing(f) | .Failed(f, _) && f.action is .New { s.add_profiles(mut menu) }
+    if s.editor is .Loading(f) | .Editing(f) | .Failed(f, _) && f.errand is .New(_) { s.add_profiles(mut menu) }
     cmds.pop_up(move menu)
 }
 priv fn State.add_profiles(s: State, mut menu: ui.Menu<Msg>) {
@@ -36,21 +37,21 @@ fn State.host_changed(mut s: State, move change: HostChange) {
     match move change {
         .Profiles(all) => s.profiles = .Ready(move all)
         .Pick(p) => {
-            if s.editor is .Editing(f) && f.action is .New {
+            if s.editor is .Editing(f) && f.errand is .New(_) {
                 let form = f.clone()
-                form.host = .Sandbox(move p)
+                form.errand = .New(.Sandbox(move p))
                 s.editor = .Editing(move form)
-            } else if s.editor is .Loading(f) && f.action is .New {
+            } else if s.editor is .Loading(f) && f.errand is .New(_) {
                 let form = f.clone()
-                form.host = .Sandbox(move p)
+                form.errand = .New(.Sandbox(move p))
                 s.editor = .Loading(move form)
             }
         }
-        .Reserved(result) => if s.editor is .Queued(f) && f.host is .Sandbox(_) {
+        .Reserved(result) => if s.editor is .Queued(f) && f.errand is .New(.Sandbox(_)) {
             let form = f.clone()
             match move result {
                 .Ready(machine) => {
-                    form.host = .Machine
+                    form.errand = .New(.Machine(.Unnamed))
                     form.machine = client.workspaces.MachineId { text: move machine }
                     s.editor = .Queued(move form)
                 }
