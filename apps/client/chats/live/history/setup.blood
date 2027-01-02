@@ -79,3 +79,35 @@ fn Record.receive_plugin(mut r: Record, payload: api.Json, said: Said, mut chang
     r.items[i] = .Turn(move next)
     changes.push(.Item(r.items[i].clone()))
 }
+
+@derive(std.Json) struct BuildUpdate { build: api.TranscriptIOSBuild }
+priv fn build_of(b: api.TranscriptIOSBuild) -> client.chats.Interaction {
+    let number = match b.marketing_version {
+        .Some(name) if !name.is_empty() => "$name (${b.version})"
+        _ => "Build ${b.version}"
+    }
+    client.chats.build_card(b.build_id, "${b.title} $number", b.expires_at)
+}
+fn build_history(item: api.TranscriptItem, mut parts: Vec<client.chats.Part>) {
+    for b in item.ios_builds ?? [] { parts.push(.Asked(build_of(b))) }
+}
+/// Sent again, it is the same build.
+fn Record.receive_build(mut r: Record, payload: api.Json, said: Said, mut changes: Vec<client.chats.Change>) {
+    let a = build_of((payload.read<BuildUpdate>() ?? return).build)
+    if r.question_owner(a.request.id) is .Some(_) { return }
+    let i = r.turn_index(said) ?? return
+    let .Turn(turn) = r.items[i] else { return }
+    let next = turn.clone()
+    next.parts.push(.Asked(move a))
+    r.items[i] = .Turn(move next)
+    changes.push(.Item(r.items[i].clone()))
+}
+
+test "a build is called by its version, or by its number alone" {
+    let b = api.TranscriptIOSBuild {
+        build_id: "one", title: "Lamp", version: "34", marketing_version: .Some("1.2"), expires_at: 5
+    }
+    let a = build_of(b)
+    assert a.request.questions[0].title == "Lamp 1.2 (34)" && a.build() is .Some(found) && found.expires_ms == 5
+    assert build_of(api.TranscriptIOSBuild { marketing_version: .None, ..b }).request.questions[0].title == "Lamp Build 34"
+}

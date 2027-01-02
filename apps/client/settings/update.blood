@@ -201,6 +201,8 @@ priv fn State.find(
 ) -> Vec<Out> {
     if std.text.trim(query).is_empty() {
         s.search = .Open
+        // The button that clears it can be pressed from anywhere. Who clears a search types the next one.
+        s.keyboard = .Search
         s.apply_list(known, cmds.now())
         return []
     }

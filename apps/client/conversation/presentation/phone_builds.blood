@@ -1,0 +1,69 @@
+/// The iPhone apps that an answer built. The Mac only says where to get them.
+namespace client.conversation
+
+fn build_row(id: transcript.RowId, a: client.chats.Interaction) -> transcript.Row {
+    transcript.Row.card(card_of(a)).with_id(id)
+}
+priv fn card_of(a: client.chats.Interaction) -> transcript.Card {
+    let is_expired = a.outcome is .Dismissed
+    transcript.Card {
+        style: .Inline(if is_expired { .Unavailable } else { .Elsewhere })
+        symbol: client.icons.Icon.Simulator.symbol(), end_symbol: client.icons.Icon.Simulator.symbol()
+        title: a.request.questions[0].title.clone()
+        detail: if is_expired { "Build expired. Ask for a new build." }
+            else { "Open Codevisor on your iPhone to download." }
+        accept_title: ""
+    }
+}
+
+/// Those that can still be downloaded, as far as is known here.
+fn open_builds(c: client.chats.Chat) -> Vec<client.chats.PhoneBuild> {
+    let out: Vec<client.chats.PhoneBuild> = []
+    for item in c.items {
+        let .Turn(t) = item else { continue }
+        for part in t.parts {
+            if part is .Asked(a) && a.outcome is .Answered(_) && a.build() is .Some(b) { out.push(b.to_owned()) }
+        }
+    }
+    out
+}
+/// Marks those that have expired by now, and adds their turns to `changed`. Returns when the next one does.
+fn expire_builds(mut c: client.chats.Chat, now_ms: i64, mut changed: Set<str>) -> Option<i64> {
+    let next: Option<i64> = .None
+    for i in 0..c.items.len() {
+        let .Turn(t) = c.items[i] else { continue }
+        let turn = t.clone()
+        let is_changed = false
+        for part in mut turn.parts {
+            let .Asked(a) = part else { continue }
+            let .Some(b) = a.build() else { continue }
+            if !(a.outcome is .Answered(_)) { continue }
+            if b.expires_ms > now_ms {
+                next = .Some(std.num.min(next ?? b.expires_ms, b.expires_ms))
+                continue
+            }
+            part = .Asked(client.chats.Interaction { outcome: .Dismissed, ..a.clone() })
+            is_changed = true
+        }
+        if is_changed {
+            let _ = changed.insert(turn.id.clone())
+            c.items[i] = .Turn(move turn)
+        }
+    }
+    next
+}
+
+test "a build is offered until it expires, and then says so" {
+    let at = 1_000_000i64
+    let a = client.chats.build_card("one", "Lamp 1.2 (34)", at)
+    let card = card_of(a)
+    let c = client.chats.Chat { items: [.Turn(client.chats.Turn {
+        id: "t", parts: [.Asked(a)], progress: .Ended { seconds: 1 }
+    })] }
+    let changed = Set.new<str>()
+    assert expire_builds(mut c, at - 1, mut changed) == .Some(at) && changed.is_empty() && open_builds(c).len() == 1
+    assert card.title == "Lamp 1.2 (34)" && card.detail == "Open Codevisor on your iPhone to download."
+    assert card.style is .Inline(.Elsewhere)
+    assert expire_builds(mut c, at, mut changed) is .None && changed.contains("t") && open_builds(c).is_empty()
+    assert c.items[0] is .Turn(t) && t.parts[0] is .Asked(old) && card_of(old).style is .Inline(.Unavailable)
+}

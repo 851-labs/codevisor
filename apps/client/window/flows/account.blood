@@ -21,3 +21,18 @@ fn State.account_news(mut s: State, mut out: Vec<Msg>) needs { client.workspaces
 }
 /// What the Swift app last knew of the settings that count on every machine.
 pub fn State.take_over_settings(mut s: State, list: str, json: str) { s.history.kept.account.take_over(list, json) }
+
+/// What the account shares goes along with a report about a crash or an error.
+pub fn State.may_report(s: State) -> bool { s.chosen.preferences.may_report() }
+
+/// Stable bit order in pending crash records. Never pass through a preference key.
+pub fn State.report_flags(s: State) -> u8 {
+    let choices: [client.preferences.Setting; 6] = [
+        .ConnectedAgents, .DeveloperMode, .Feed, .IosDistribution, .SentryEvents, .Voice
+    ]
+    let mask = 0u8
+    for i in 0..6 {
+        if s.chosen.preferences.is_on(choices[i]) { mask = mask | (1u8 << i.to_u8()) }
+    }
+    mask
+}

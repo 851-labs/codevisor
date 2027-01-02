@@ -4,12 +4,17 @@ namespace transcript
 /// What the button does. The quiet one beside `Account` tries again, and the one beside `Limit` keeps the agent from
 /// going on by itself.
 @derive(Copy, Eq) pub enum Recovery { Retry, Account, Limit }
-@derive(Copy, Eq) pub enum InlineAction { Connect, Connected, Unavailable, SetUp, Declined }
+@derive(Copy, Eq) pub enum InlineAction {
+    Connect, Connected, Unavailable, SetUp, Declined
+    /// It is done on another device, which `end_symbol` shows.
+    Elsewhere
+}
 @derive(Copy, Eq) pub enum CardStyle { Standard, Inline(InlineAction), SignIn, Failure(Recovery) }
 
 @derive(Eq) pub struct Card {
     pub style: CardStyle = .Standard
     pub symbol: kit.Symbol
+    pub end_symbol: kit.Symbol = .None
     pub title: str
     pub detail: str
     /// Where it would happen, in a line of its own.
@@ -321,6 +326,7 @@ priv fn draw_inline(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, c: Card,
                 }
                 kit.button(mut v, "accept", c.accept_title, b, g.p, .RunRowAction { row: r.row.id, key: "accept" })
             }
+            .Elsewhere => {}
             .Connected | .Unavailable | .SetUp | .Declined => {
                 let status = if action is .Connected { "✓ Connected" } else if action is .SetUp { "✓ Set up" }
                     else if action is .Declined { "Declined" } else { "Unavailable" }
@@ -331,5 +337,9 @@ priv fn draw_inline(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, c: Card,
     v.end(move all)
     let glyph = kit.Glyph { symbol: c.symbol, side: 40.0, size: 26.0, color: g.p.secondary }
     glyph.draw(mut v, "icon", 12.0, (h - 40.0) / 2.0)
+    if action is .Elsewhere {
+        let device = kit.Glyph { symbol: c.end_symbol, side: 24.0, size: 17.0, color: g.p.secondary }
+        device.draw(mut v, "device", w - 36.0, (h - 24.0) / 2.0)
+    }
     v.end(move at)
 }

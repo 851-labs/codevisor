@@ -70,6 +70,19 @@ test "what is typed shows its row, and Return gives that the keyboard" {
     answer(mut d)
     assert d.page.state.chosen.preferences.save_of(.AskBeforeQuitting) == .Saved
 }
+test "the button that clears the search gives it the keyboard, wherever that was" {
+    let d = open_settings()
+    d.type_text("quitting")
+    d.key(.Enter)
+    d.advance_ms(200)
+    assert !d.focused_name().starts_with("Search settings")
+    d.click("Clear")
+    d.advance_ms(200)
+    assert d.focused_name().starts_with("Search settings")
+    d.type_text("dark")
+    d.advance_ms(200)
+    assert title(d) == "Appearance"
+}
 test "the window opens so tall that General shows all permissions, and Notifications its trial" {
     let d = kit.testing.TestWindow.open(SETTINGS_SIZE.w, SETTINGS_SIZE.h, Page {
         state: State.new(client.samples.snapshot())
@@ -121,6 +134,28 @@ test "app data is deleted only after the question, and Cancel leaves everything"
     assert d.page.state.chosen.device.progress(.DeleteAppData) is .None
     d.answer_alert("Delete and Restart")
     assert d.page.state.chosen.device.progress(.DeleteAppData) == .Some(.Pending)
+}
+test "the search finds a plugin by its name, also before its page was open" {
+    let d = open_settings()
+    d.type_text("noteb")
+    // The list comes in only after the search asked for it.
+    provide { client.samples.Everything } {
+        for _ in 0..4 { for m in move d.page.state.learned() { d.send_msg(m) } }
+    }
+    d.advance_ms(100)
+    assert title(d) == "Plugins" && d.says("Notebook")
+}
+test "the key for the search is a shortcut like any other" {
+    let d = open_settings()
+    let keys = kit.Shortcut.parse("cmd+y") ?? return assert false
+    d.page.state.commands.keymap.set("settings.search", [keys])
+    d.advance_ms(100)
+    d.key(.Char('f'), CMD)
+    d.advance_ms(200)
+    assert !d.focused_name().starts_with("Search settings")
+    d.key(.Char('y'), CMD)
+    d.advance_ms(200)
+    assert d.focused_name().starts_with("Search settings")
 }
 test "the arrow keys go from the list to the page and back" {
     let d = open_settings()

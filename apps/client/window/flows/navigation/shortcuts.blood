@@ -22,7 +22,7 @@ fn command_groups() -> Vec<(str, Vec<Command>)> {
         ("Files", [Command.Save, .ShowFind, .Jump, .Undo, .Redo])
         ("Changes", [Command.Scope, .Files, .Switch, .Previous, .Next, .Viewed, .Comment])
         ("Browser", [Command.OpenLocation, .Reload, .LoadAnew, .ZoomIn, .ZoomOut, .ResetZoom, .DevTools])
-        ("Codevisor", [Command.Settings, .Updates, .Shortcuts, .ShowWindow, .CloseWindow, .Quit])
+        ("Codevisor", [Command.Settings, .SearchSettings, .Updates, .Shortcuts, .ShowWindow, .CloseWindow, .Quit])
     ]
 }
 /// Where a command counts, or what else it does, for those whose name doesn't say it all.

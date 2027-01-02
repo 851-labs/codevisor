@@ -29,7 +29,7 @@ fn Commands.new() -> Commands {
     NextRegion, PreviousRegion, FocusLeft, FocusRight, FocusUp, FocusDown
     Save, ShowFind, Jump, Undo, Redo, Scope, Files, Switch, Previous, Next, Viewed, Comment
     OpenLocation, DevTools, Reload, LoadAnew, ZoomIn, ZoomOut, ResetZoom
-    ShowWindow, Settings, Updates, Shortcuts, Quit
+    ShowWindow, Settings, SearchSettings, Updates, Shortcuts, Quit
 }
 fn Command.for_kit(c: Command) -> kit.commands.Command { c.for_kit_with(ui.key_style()) }
 fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command {
@@ -39,6 +39,7 @@ fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command 
         .ArchiveWorkspace => ("workspace.archive", "Archive Workspace")
         .PinWorkspace => ("workspace.pin", "Pin Workspace"), .RenameWorkspace => ("workspace.rename", "Rename Workspace…")
         .ToggleDebugOverlay => ("debug-overlay", "Toggle Debug Overlay")
+        .SearchSettings => ("settings.search", "Search Settings")
         .NewBot => ("bot.new", "New Bot…"), .ArchiveBot => ("bot.archive", "Archive Bot")
         .Bots => ("bots", "Switch to Bots"), .Code => ("code", "Switch to Code"), .Feed => ("feed", "Show Feed")
         .NewProject => ("project.new", "New Project…")
@@ -123,7 +124,7 @@ priv fn Command.page_action(c: Command) -> Option<client.pages.Action> {
         | .Bots | .Code | .Feed | .NewChat | .CloseWindow | .ShowCommands | .ToggleSidebar | .ToggleInspector
         | .NextWorkspace | .PreviousWorkspace | .NextRegion | .PreviousRegion | .FocusLeft | .FocusRight | .FocusUp
         | .FocusDown | .ShowWindow | .Settings | .Updates | .Shortcuts | .Quit
-        | .PinWorkspace | .RenameWorkspace | .ToggleDebugOverlay => .None
+        | .PinWorkspace | .RenameWorkspace | .ToggleDebugOverlay | .SearchSettings => .None
     }
 }
 /// Whether it works while the main window is closed or behind the settings. It brings that to the front then.
@@ -157,6 +158,8 @@ fn State.can_run(s: State, c: Command) -> bool {
         return if c is .PinWorkspace { s.sidebar.can_pin(id) } else { s.sidebar.can_rename(id) }
     }
     if c is .ToggleDebugOverlay { return s.chosen.preferences.is_on(.DeveloperMode) }
+    // `for_settings` has it while it can be done.
+    if c is .SearchSettings { return false }
     if c is .ArchiveBot { return s.side is .Bots && s.bots.can_archive() }
     if c is .Close { return true }
     if c.tab_slot() is .Some(slot) {
@@ -286,6 +289,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
             s.commands.named_from = .Some(from)
         }
         .ToggleDebugOverlay => s.tools.toggle_hud()
+        .SearchSettings => {}
         .ArchiveBot => s.bots.begin(.Archive)
         .NewBot | .Bots => {
             if c is .NewBot { s.bots.new_bot(s.known) }
@@ -354,7 +358,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
 
 /// Where the keyboard is, in the words of `Command.place`.
 fn State.places(s: State) -> Vec<str> {
-    if s.front() is .Settings { return ["navigation"] }
+    if s.front() is .Settings { return ["settings", "navigation"] }
     if s.inspector.reading() { return ["navigation"] }
     if s.side is .Bots { return ["navigation", "bots"] }
     let i = s.page_index() ?? return ["navigation"]

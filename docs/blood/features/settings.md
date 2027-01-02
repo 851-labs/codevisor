@@ -18,10 +18,8 @@ Open Settings with ⌘, and use ⌘[ / ⌘] for local Back/Forward. General is i
 
 ## Left
 
-- [ ] (M) Notice iOS Distribution and Sentry Integration Plugin once they are on. Both are kept and do nothing yet. The other experiments show their pages, commands and buttons at once.
 - [ ] (S) Check in the installed app that Full Disk Access on General changes after I allowed it in System Settings. So far only made-up answers did that here.
-- [ ] (S) Follow a link to a plugin or to a list in a plugin.
-- [ ] (S) Change ⌘F in Settings like every other shortcut. ⌘[ and ⌘] can be changed.
+- [ ] (S) See the picture of an iPhone app on the card of its build. Our phone stands there so far.
 
 ## Parity check
 

@@ -18,7 +18,7 @@ fn Command.mac_keys(c: Command) -> (str, str) {
         .NextPane => "opt+cmd+]", .PreviousPane => "opt+cmd+[", .NextTab => "ctrl+tab", .PreviousTab => "shift+ctrl+tab"
         .NextWorkspace => "opt+cmd+down", .PreviousWorkspace => "opt+cmd+up"
         .AddToChat => "cmd+l"
-        .FindChat => "cmd+f", .FindNext => "cmd+g", .FindPrevious => "shift+cmd+g"
+        .FindChat | .SearchSettings => "cmd+f", .FindNext => "cmd+g", .FindPrevious => "shift+cmd+g"
         .NextRegion => "f6", .PreviousRegion => "shift+f6", .FocusLeft => "ctrl+cmd+left"
         .FocusRight => "ctrl+cmd+right", .FocusUp => "ctrl+cmd+up", .FocusDown => "ctrl+cmd+down"
         .Save => "cmd+s", .ShowFind => "cmd+f", .Jump => "ctrl+g", .Undo => "cmd+z", .Redo => "shift+cmd+z"
@@ -58,7 +58,7 @@ fn Command.pc_keys(c: Command) -> (str, str) {
         .PreviousTab => ("shift+cmd+tab or cmd+pageup", "shift+cmd+tab or cmd+pageup")
         .NextWorkspace => ("opt+down", "shift+cmd+down"), .PreviousWorkspace => ("opt+up", "shift+cmd+up")
         .AddToChat => ("cmd+l", "")
-        .FindChat => ("cmd+f", ""), .FindNext => ("cmd+g", ""), .FindPrevious => ("shift+cmd+g", "")
+        .FindChat | .SearchSettings => ("cmd+f", ""), .FindNext => ("cmd+g", ""), .FindPrevious => ("shift+cmd+g", "")
         .NextRegion => ("f6", ""), .PreviousRegion => ("shift+f6", "")
         .FocusLeft => ("shift+opt+left", ""), .FocusRight => ("shift+opt+right", "")
         .FocusUp => ("shift+opt+up", ""), .FocusDown => ("shift+opt+down", "")
@@ -77,7 +77,7 @@ fn Command.pc_keys(c: Command) -> (str, str) {
 /// Where its usual keys count, or nothing for the whole window.
 fn Command.place(c: Command) -> str {
     match c {
-        .AddToChat | .FindChat | .FindNext | .FindPrevious => "chat"
+        .AddToChat | .FindChat | .FindNext | .FindPrevious => "chat", .SearchSettings => "settings"
         .Save | .ShowFind | .Jump | .Undo | .Redo => "editor"
         .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => "review"
         .OpenLocation | .DevTools | .Reload | .LoadAnew | .ZoomIn | .ZoomOut | .ResetZoom => "browser"

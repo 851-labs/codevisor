@@ -71,6 +71,10 @@ Connection Details keeps the Swift card order and 300-point panel. Use an opaque
 
 The list of pages in Settings has a magnifier at its top that opens a field, where the Swift app has none. Typing in the list does the same. There are more than a hundred rows, and people look for one by its name. The list has an Appearance page after Shortcuts, because the Swift app follows the system and has nowhere to choose. Once somebody moves in the list with the arrow keys, the page that shows is marked in the accent color, as in every list that has the keyboard. With the pointer it is gray, as in the Swift app.
 
+The card of an iPhone app that an agent built shows our phone, and not the icon of that app. It stays in a chat after somebody switches iOS Distribution off, where the Swift app hides it. Otherwise the answer would speak about a card that isn't there.
+
+The search of Settings finds plugins by their names, and its key can be changed under Shortcuts like any other.
+
 Sandbox settings lists workspaces using a provider or profile and offers Archive for each one.
 An explicit confirmation per workspace gives people a chance to push changes before losing the machine.
 

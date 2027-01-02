@@ -62,7 +62,6 @@ priv fn State.is_drawn(s: State, ids: Ids, mut v: ui.View<Msg>) -> bool {
 /// Back, Forward and Close are commands of the app, whose keys can be others.
 priv fn State.bind_keys(s: State, search: ui.Id, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, .Escape)
-    v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .FocusSearch)
     if v.is_focused(search) {
         v.key_first(.Down, ui.Mods {}, .StepMatch(1))
         v.key_first(.Up, ui.Mods {}, .StepMatch(-1))
@@ -99,7 +98,7 @@ priv fn State.draw_list(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View
         let top = (kit.TOOLBAR_HEIGHT - FIND_BUTTON) / 2.0
         let spot = ui.Rect.new(w - kit.SPACE_S - FIND_BUTTON, top, FIND_BUTTON, FIND_BUTTON)
         kit.place(mut v, "find", spot) { mut v =>
-            let name = kit.tooltip_text("Search Settings", kit.key_symbols("cmd+f", p.keys))
+            let name = kit.tooltip_text("Search Settings", s.keys.search)
             let look = kit.IconButton { role: .Ghost, side: FIND_BUTTON, symbol_size: kit.BODY_FONT_SIZE }
             kit.icon_button(mut v, "button", name, client.icons.Icon.Search.symbol(), look, p.on_pane(), .FocusSearch)
             kit.tooltip(mut v, "button", s.tooltips, name) { move m => .Tooltip(move m) }
@@ -147,8 +146,7 @@ priv fn State.draw_bar(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
             let can = kit.ToolbarHistory { can_go_back: s.can_go(-1), can_go_forward: s.can_go(1) }
             kit.toolbar_history(mut v, "buttons", "History", can, p) { step => .GoInHistory(step) }
             let tips = [
-                kit.tooltip_text("Back", kit.key_symbols("cmd+[", p.keys))
-                kit.tooltip_text("Forward", kit.key_symbols("cmd+]", p.keys))
+                kit.tooltip_text("Back", s.keys.back), kit.tooltip_text("Forward", s.keys.forward)
             ]
             kit.group_tooltips(mut v, "buttons", s.tooltips, tips) { move m => .Tooltip(move m) }
         }

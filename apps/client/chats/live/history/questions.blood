@@ -82,6 +82,7 @@ fn history_questions(
 ) {
     setup_history(i, pending, mut parts)
     plugin_history(i, mut parts)
+    build_history(i, mut parts)
     let .Some(all) = i.interactions else { return }
     for q in all {
         let request = question_request(q.id, q.payload.message, q.payload.questions)

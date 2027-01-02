@@ -308,6 +308,9 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
     if next is .Some(link) && s.settings is .Some(settings) && settings.is_at(link.place) {
         s.tell_settings(.Go(link.clone()))
     }
+    if s.settings is .Some(settings) && settings.late_match() is .Some(query) {
+        s.tell_settings(.Search(query.clone()))
+    }
 }
 /// The foot of the sidebar counts what the Updates page would offer.
 priv fn State.tell_sidebar(mut s: State, now: u64) {
@@ -344,7 +347,8 @@ fn State.learned(mut s: State) -> Vec<Msg> needs {
     let channel = s.chosen.preferences.text(.UpdateChannel)
     if s.chosen.updates.go_on(s.known.machines, channel) is .Some(news) { out.push(.Learned(.Updates(move news))) }
     s.ask_cloud(mut out)
-    let show = s.settings is .Some(page) && page.place() is .Plugins
+    // A search finds them by name, so it reads the list too.
+    let show = s.settings is .Some(page) && (page.place() is .Plugins || page.is_searching())
     let submission: Vec<(str, str)> = []
     if show && s.chosen.plugins.ready_to_send(s.known.machines) {
         if move s.settings.take() is .Some(settings) {
@@ -381,18 +385,5 @@ fn State.machines_to_ask_again(
     }
 }
 
-/// Stable bit order in pending crash records. Never pass through a preference key.
-pub fn State.report_flags(s: State) -> u8 {
-    let choices: [client.preferences.Setting; 6] = [
-        .ConnectedAgents, .DeveloperMode, .Feed, .IosDistribution, .SentryEvents, .Voice
-    ]
-    let mask = 0u8
-    for i in 0..6 {
-        if s.chosen.preferences.is_on(choices[i]) { mask = mask | (1u8 << i.to_u8()) }
-    }
-    mask
-}
-
 /// Whether the app ends because the person goes back to the Swift version.
 pub fn State.returns_to_swift(s: State) -> bool { s.chosen.updates.overview().returns_to_swift() }
-pub fn State.may_report(s: State) -> bool { s.chosen.preferences.may_report() }

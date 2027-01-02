@@ -13,8 +13,8 @@ test "every command is in the palette once, but for those that only a key or a m
     for (_, commands) in palette_commands() { for (c, _) in commands { all.push(c) } }
     for c in Command.values() {
         let elsewhere = c.tab_slot().is_some() || c is .ShowCommands | .Quit | .ShowWindow | .CloseWindow
-            // What is written has them for itself.
-            | .Undo | .Redo
+            // What is written has them for itself, and the palette finds the settings itself.
+            | .Undo | .Redo | .SearchSettings
         assert (c, all.count({ one => one == c })) == (c, if elsewhere { 0 } else { 1 })
     }
 }

@@ -289,13 +289,14 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
             .Todo(_) | .Waiting(_) | .Request(_) | .Gate(_) | .Stop(_) | .Problem(_) | .Resume(_) => {}
         }
     }
-    let (limited, planned) = (limited_turn(s.known), s.known.resume)
+    let (limited, planned, offered) = (limited_turn(s.known), s.known.resume, open_builds(s.known))
     let whole = event.changes.any({ c => c is .Whole(_) })
     mark_failure(s.known, mut ids)
     let paging = event.changes.any({ c => c is .Earlier { .. } })
     for change in move event.changes { s.known.apply(move change) }
     mark_failure(s.known, mut ids)
-    if limited_turn(s.known) != limited || s.known.resume != planned { s.note_resume() }
+    let has_news = limited_turn(s.known) != limited || s.known.resume != planned || open_builds(s.known) != offered
+    if has_news { s.note_resume() }
     let changed: Changed = if whole { .All } else { .Items(move ids) }
     if s.installation() is .None { s.install = .Unknown }
     s.questions.observe(s.known.request, if s.composer.can_show_plan() { .InPlace } else { .Above })
