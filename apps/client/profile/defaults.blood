@@ -7,6 +7,8 @@ pub shareable extern service Defaults {
     fn flag(name: [u8]) -> u64 = "cv_profile_flag"
     /// The same numbers, and 0 removes it. 1 when it is kept.
     fn set_flag(name: [u8], value: u64) -> u64 = "cv_profile_set_flag"
+    /// What macOS has decided about a folder: 1 to allow it, 2 to deny it. 0 when it would ask, and on other systems.
+    fn folder(id: [u8]) -> u64 = "cv_profile_folder"
 }
 @derive(Copy, Eq) enum Flag { Nowhere, Off, On }
 shareable service SystemDefaults {

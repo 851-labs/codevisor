@@ -66,7 +66,7 @@ priv fn complete(names: Vec<str>) -> client.launch.Step {
     if names.is_empty() { .Skipped } else { .Done(names.clone()) }
 }
 priv fn progress(status: api.FirstRunStatus, catalog: client.launch.Step) -> client.launch.Progress {
-    let p = client.launch.Progress {}
+    let p = client.launch.Progress { folders: if status.folders is .Some(all) { all.len() } else { 0 } }
     let final = status.state is .Done | .Failed
     p.harnesses = match status.harnesses {
         .Some(items) => complete([item.name.clone() for item in items])
@@ -83,12 +83,12 @@ priv fn progress(status: api.FirstRunStatus, catalog: client.launch.Step) -> cli
     p
 }
 priv fn prompt(status: api.FirstRunStatus) -> client.launch.Prompt {
-    if status.folders is .Some(folders) && !folders.is_empty() { return .Folders(folders[0].clone()) }
+    if status.folders is .Some(folders) && !folders.is_empty() { return .Found(folders[0].clone()) }
     if status.claude_code_login is .Some(login) { return .Login(login.clone()) }
     .None
 }
 priv fn same_question(next: client.launch.Prompt, q: client.launch.Choice) -> bool {
-    (next is .Folders(folder) && q is .Folder(old, _) && folder.id == old.id)
+    (next is .Found(folder) && q is .Folder(old, _) | .Decided(old, _) && folder.id == old.id)
         || (next is .Login(login) && q is .Login(old, _) && login == old)
 }
 priv fn State.status(mut s: State, status: api.FirstRunStatus) -> Out {
@@ -112,6 +112,10 @@ priv fn State.status(mut s: State, status: api.FirstRunStatus) -> Out {
                 return .None
             }
             if current is .Waiting(_, _) { s.answered.push(q.clone()) }
+        }
+        if current is .LookingUp(old) | .Folders(old) && next is .Found(folder) && folder.id == old.id {
+            s.gate = .Setup(progress(status, step), current.clone())
+            return .None
         }
     }
     s.gate = .Setup(progress(status, step), move next)
@@ -225,7 +229,17 @@ priv fn State.advance(mut s: State, move m: client.launch.Msg) -> Out {
                 s.gate = .Setup(move update, ask.clone())
             }
         }
-        .Allow(access) => if s.gate is .Setup(p, .Folders(folder) | .Refused(.Folder(folder, _), _)) {
+        .LookedUp { folder: id, decision } => if s.gate is .Setup(p, .Found(folder) | .LookingUp(folder))
+            && folder.id == id {
+            let ask: client.launch.Prompt = match decision {
+                .Undecided => .Folders(folder.clone())
+                .Allowed => .Sending(.Decided(folder.clone(), .Allow))
+                .Denied => .Sending(.Decided(folder.clone(), .Decline))
+            }
+            s.gate = .Setup(p.clone(), move ask)
+        }
+        .Allow(access) => if s.gate is .Setup(p, .Folders(folder)
+            | .Refused(.Folder(folder, _) | .Decided(folder, _), _)) {
             s.gate = .Setup(p.clone(), .Sending(.Folder(folder.clone(), move access)))
         }
         .Login(choice) => if s.gate is .Setup(p, .Login(login) | .Refused(.Login(login, _), _)) {
@@ -282,10 +296,16 @@ pub fn State.poll(mut s: State) needs { client.launch.Local, client.launch.Setup
         .Health(_, _, _) => {}
         .Opening => { s.gate = .Reading; client.launch.Local.send(.Open) }
         .Saving => { s.gate = .Writing; client.launch.Local.send(.Finish) }
-        .Setup(p, _) => if p.models is .Running(_) && s.catalog is .Idle {
-            let machine = client.workspaces.MachineId { text: "local" }
-            let id = client.models.Models.ask(machine, .Catalog { harness: .None, cwd: .None, check: .Recent })
-            s.catalog = .Waiting(id)
+        .Setup(p, ask) => {
+            if p.models is .Running(_) && s.catalog is .Idle {
+                let machine = client.workspaces.MachineId { text: "local" }
+                let id = client.models.Models.ask(machine, .Catalog { harness: .None, cwd: .None, check: .Recent })
+                s.catalog = .Waiting(id)
+            }
+            if ask is .Found(folder) {
+                client.launch.Local.send(.LookUp { folder: folder.id.clone() })
+                s.gate = .Setup(p.clone(), .LookingUp(folder.clone()))
+            }
         }
         .Ready | .Reading | .Server(_, _) | .Checking | .Asking(_) | .Writing | .Problem(_) => {}
     }

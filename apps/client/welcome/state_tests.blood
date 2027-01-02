@@ -170,6 +170,9 @@ test "a pending folder answer stays visible until accepted and supports retry" {
     let status = complete_setup()
     status.folders = .Some([api.FirstRunFolder { id: "d", name: "Documents", path: "Documents", projects: ["Paper"] }])
     let _ = s.on(.Updated(move status))
+    assert !s.prompting()
+    let _ = s.on(.LookedUp { folder: "d", decision: .Undecided })
+    assert s.prompting()
     let _ = s.on(.Allow(.Decline))
     assert s.question() is .Some(.Folder("d", .Decline))
     let id = core.RequestId.new(2)
@@ -211,6 +214,9 @@ test "repeated status during a permission request cannot send a second answer" {
     let status = complete_setup()
     status.folders = .Some([api.FirstRunFolder { id: "d", name: "Documents", path: "Documents", projects: ["Paper"] }])
     let _ = s.on(.Updated(status.clone()))
+    let _ = s.on(.LookedUp { folder: "d", decision: .Undecided })
+    let _ = s.on(.Updated(status.clone()))
+    assert s.prompting()
     let _ = s.on(.Allow(.Allow))
     let _ = s.on(.Updated(status.clone()))
     assert s.question() is .Some(.Folder("d", .Allow))
@@ -256,13 +262,54 @@ test "long lists in first launch keep the names that fit and count the rest" {
 
 test "the folder question uses the folder path and counts projects after the first two" {
     let folder = api.FirstRunFolder { id: "documents", name: "Documents", path: "Documents", projects: ["A"] }
-    assert folder_question(folder).starts_with("“A” is located in Documents.")
+    assert folder_question(folder).starts_with("“A” is located in ~/Documents.")
     folder.projects.push("B")
-    assert folder_question(folder).starts_with("“A” and “B” are located in Documents.")
+    assert folder_question(folder).starts_with("“A” and “B” are located in ~/Documents.")
     folder.projects.push("C")
     assert folder_question(folder).starts_with("“A”, “B”, and 1 more project are")
     folder.projects.push("D")
     assert folder_question(folder).starts_with("“A”, “B”, and 2 more projects are")
+}
+
+test "a folder that the system has decided about is settled without a question, and the next one is asked about" {
+    for decision in [client.launch.Decision.Allowed, .Denied] {
+        let sent: api.FirstRunFolderAnswerAccess = if decision is .Allowed { .Allow } else { .Decline }
+        let s = started(.Fresh)
+        let status = complete_setup()
+        let first = api.FirstRunFolder { id: "desktop", name: "Desktop", path: "/a/Desktop", projects: ["Paper"] }
+        let second = api.FirstRunFolder { id: "volume:Disk", name: "Disk", path: "/Volumes/Disk", projects: ["Ink"] }
+        status.folders = .Some([first, second.clone()])
+        let _ = s.on(.Updated(status.clone()))
+        // An answer about another folder is late.
+        let _ = s.on(.LookedUp { folder: "documents", decision: .Undecided })
+        assert !s.prompting() && s.question() is .None
+        let _ = s.on(.LookedUp { folder: "desktop", decision })
+        assert !s.prompting() && s.question() is .Some(.Folder("desktop", access)) && access == sent
+        let _ = s.on(.Sent(core.RequestId.new(3)))
+        assert !s.prompting()
+        status.folders = .Some([second])
+        let _ = s.on(.Updated(move status))
+        let _ = s.on(.LookedUp { folder: "volume:Disk", decision: .Undecided })
+        // The one that nobody saw is no step.
+        assert s.prompting() && s.folder_steps() == (kit.DialogSteps { at: 0, count: 1 })
+    }
+}
+test "each folder that somebody is asked about is a step" {
+    let s = started(.Fresh)
+    let status = complete_setup()
+    let folders = [api.FirstRunFolder { id: name.clone(), name: name.clone(), path: name.clone(), projects: ["Paper"] }
+        for name in ["desktop", "documents"]]
+    status.folders = .Some(folders.clone())
+    let _ = s.on(.Updated(status.clone()))
+    let _ = s.on(.LookedUp { folder: "desktop", decision: .Undecided })
+    assert s.folder_steps() == (kit.DialogSteps { at: 0, count: 2 })
+    let _ = s.on(.Allow(.Allow))
+    let _ = s.on(.Sent(core.RequestId.new(3)))
+    assert s.folder_steps() == (kit.DialogSteps { at: 0, count: 2 })
+    status.folders = .Some([folders[1].clone()])
+    let _ = s.on(.Updated(move status))
+    let _ = s.on(.LookedUp { folder: "documents", decision: .Undecided })
+    assert s.folder_steps() == (kit.DialogSteps { at: 1, count: 2 })
 }
 
 test "three login choices send one distinct request each and keep the prompt through retries" {

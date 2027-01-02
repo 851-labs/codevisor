@@ -138,15 +138,29 @@ pub fn setup_card<Msg>(mut v: ui.View<Msg>, key: str, w: f32, p: Palette, body: 
 }
 
 /// Cancel and what removes something are at the front, and the way on is at the end. `says` as in `close_dialog`.
+priv fn step_dots<Msg>(mut v: ui.View<Msg>, steps: DialogSteps, p: Palette) {
+    v.row("steps", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+        v.describe_name("Step ${steps.at + 1} of ${steps.count}")
+        for i in 0..steps.count {
+            let bg = p.label.scale_alpha(if i == steps.at { 0.6 } else { 0.18 })
+            v.rect("dot-$i", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: v.style(ui.Style { bg: .Some(bg), radius: 3.0 }) })
+        }
+    }
+}
 fn setup_buttons<Msg: std.Clone>(mut v: ui.View<Msg>, o: Dialog, p: Palette, says: [Msg]) {
     let b = Button { size: .Large }
     let pad = ui.Insets { top: SETUP_GAP - SETUP_BODY_INSET, left: SETUP_PADDING, right: SETUP_PADDING, bottom: SETUP_PADDING }
     v.row("buttons", ui.Box { h: .Fixed(setup_footer_height(p)), align: .Center, gap: SPACE_S, pad }) { mut v =>
-        if !o.cancel_title.is_empty() { button(mut v, "cancel", o.cancel_title, b, p, says[2].clone()) }
+        if !o.cancel_title.is_empty() {
+            let state = ControlState { is_enabled: o.can_cancel }
+            button(mut v, "cancel", o.cancel_title, Button { state, ..b.clone() }, p, says[2].clone())
+        }
         if !o.alternate_title.is_empty() {
-            button(mut v, "other", o.alternate_title, Button { role: o.alternate_role, ..b.clone() }, p, says[1].clone())
+            let state = ControlState { is_enabled: o.can_alternate }
+            button(mut v, "other", o.alternate_title, Button { role: o.alternate_role, state, ..b.clone() }, p, says[1].clone())
         }
         v.space()
+        if o.steps.count > 1 { step_dots(mut v, o.steps, p); v.space() }
         if !o.status.is_empty() {
             spinner(mut v, "waiting", o.status, 16.0, p)
             let quiet = v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) })
