@@ -4,6 +4,10 @@ pub extern service Native {
     fn attach(host: u64, slot: u32, view: u64) -> i32 = "web_attach"
     fn transfer(slot: u32, from: u64, to: u64) -> i32 = "web_transfer"
     fn prepare() = "web_prepare"
+    /// Before the first page: what pages keep, such as sign-ins, stays in the first folder, and what they can load
+    /// again in the second one. Otherwise everything is gone at the end. Changes nothing on a Mac, where the signed
+    /// release always has the folder of the Swift app, and not yet on Windows.
+    fn keep(profile: [u8], cache: [u8]) = "web_keep"
     fn start() -> i32 = "web_start"
     fn open(slot: u32, address: [u8], proxy: [u8]) -> u64 = "web_open"
     fn release(handle: u64) = "web_release"

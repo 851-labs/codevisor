@@ -41,6 +41,8 @@ pub fn main() -> u8 {
                 return 0
             }
             args = ["--server-data", one.data(), "--cache", one.cache(), "--client-data", one.own()]
+            let (pages, cache) = one.pages()
+            webview.Native.keep(pages, cache)
         }
         webview.Native.prepare()
         let is_installed = app is .Some(_)

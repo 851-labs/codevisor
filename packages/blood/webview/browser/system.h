@@ -6,7 +6,7 @@
 // To the client. On any thread.
 void say(uint32_t slot, int32_t kind, const void *head, size_t head_size, const void *bytes, size_t size);
 extern bool is_trial;
-extern char profile[]; // A folder that goes with the program.
+extern char profile[]; // Its own folder.
 // An order that only this system has. The page has a browser.
 void obey_here(Page *page, int32_t kind, const uint8_t *bytes, size_t size);
 // What Chromium's tools for developers say to a request of this system's. `json` is NULL if it failed.
