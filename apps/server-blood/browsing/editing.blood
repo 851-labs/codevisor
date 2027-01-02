@@ -5,7 +5,7 @@ priv const DOCUMENT_PATHS: [str; 3] = ["/v1/fs/document", "/v1/fs/entries", "/v1
 fn document_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     if !DOCUMENT_PATHS.to_vec().contains(request.path) { return .None }
     let path = document_path(app, request)?
-    if request.is("GET", "/v1/fs/search") { return .Some(search(request, mut connection, path)?) }
+    if request.is("GET", "/v1/fs/search") { return .Some(search(app, request, mut connection, path)?) }
     if request.is("GET", "/v1/fs/entries") { return .Some(entries(request, path)?) }
     if request.is("GET", "/v1/fs/document") { return .Some(open_document(request, path)?) }
     if request.is("PUT", "/v1/fs/document") { return .Some(save_document(mut connection, path)?) }
@@ -19,8 +19,9 @@ priv fn document_path(app: server.app.App, request: server.http.Request) -> str 
     server.files.normalized(expanded)
 }
 
-priv fn search(request: server.http.Request, mut connection: server.http.Connection, path: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
-    let found = checked(try server.files.search_files(path, request.said("query"), server.files.SearchLimits {}, { => connection.is_gone() }), document_excuses())?
+priv fn search(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, path: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let ignored = server.checkouts.ignored_paths(app.git, path)
+    let found = checked(try server.files.search_files(path, request.said("query"), ignored, server.files.SearchLimits {}, { => connection.is_gone() }), document_excuses())?
     server.http.ok(
         server.values.object()
             .with_text("path", found.path)

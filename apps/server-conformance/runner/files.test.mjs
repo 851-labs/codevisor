@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { join } from "node:path"
 import { describe, it } from "node:test"
 
@@ -138,6 +139,33 @@ describe("search", () => {
       await same(tree, (files, root) => files.searchFiles(root, query))
     }
     await same(tree, (files, root) => files.searchFiles(join(root, "gone"), "x"))
+  })
+
+  it("leaves out Git's own folder and what it ignores", async () => {
+    const repository = all(
+      (root) => execFileSync("git", ["init", "-q"], { cwd: root }),
+      folder("output/deep"),
+      folder("inner"),
+      file(".git/hook-sample"),
+      file(".gitignore", "output/\n*.hook\n!keep.hook\n"),
+      file("output/deep/hook"),
+      file("tracked.hook"),
+      file("keep.hook"),
+      file("ignored.hook"),
+      file("inner/ignored.hook"),
+      file("inner/hook.txt"),
+      (root) => execFileSync("git", ["add", "-f", "tracked.hook"], { cwd: root })
+    )
+    const expected = { "": ["hook.txt", "keep.hook", "tracked.hook"], inner: ["hook.txt"] }
+    for (const [inside, found] of Object.entries(expected)) {
+      const { value } = await same(repository, (files, root) =>
+        files.searchFiles(join(root, inside), "hook")
+      )
+      assert.deepEqual(
+        value.entries.map(({ name }) => name),
+        found
+      )
+    }
   })
 
   it("stops at its limits and when it's cancelled", async () => {

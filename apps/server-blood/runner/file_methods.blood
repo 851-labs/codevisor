@@ -38,6 +38,7 @@ pub fn FileMethod.named(name: str) -> Option<FileMethod> {
 pub fn answer_file_method(
     method: FileMethod,
     request: Request,
+    git: server.git.Git,
     settings: Settings,
     previews: server.previews.Previews,
     is_cancelled: () -> bool,
@@ -73,7 +74,8 @@ pub fn answer_file_method(
             let limits = server.files.SearchLimits {}
             if request.number_field(2, "maxResults") is .Some(results) { limits.results = results }
             if request.number_field(2, "maxEntries") is .Some(entries) { limits.entries = entries }
-            let found = server.files.search_files(request.text(0)?, request.text(1)?, limits, is_cancelled)?
+            let ignored = server.checkouts.ignored_paths(git, request.text(0)?)
+            let found = server.files.search_files(request.text(0)?, request.text(1)?, ignored, limits, is_cancelled)?
             answer(id) { mut e => write_search(mut e, found) }
         },
     }

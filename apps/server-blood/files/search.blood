@@ -11,9 +11,11 @@ pub struct SearchResults {
 
 priv struct Pending { path: str, relative: str }
 
+/// Leaves out Git's own folder and the `ignored` paths.
 pub fn search_files(
     root: str,
     query: str,
+    ignored: std.Set<str>,
     limits: SearchLimits,
     is_cancelled: () -> bool,
 ) -> SearchResults needs { std.sys.Fs } fails { server.thrown.Thrown } {
@@ -35,12 +37,14 @@ pub fn search_files(
             },
         }
         for entry in entries {
+            let path = join(folder.path, entry.name)
+            if std.text.lower(entry.name) == ".git" || ignored.contains(path) { continue }
             visited += 1
             if visited > limits.entries {
                 found.truncated = true
                 break
             }
-            let item = Pending { path: join(folder.path, entry.name), relative: below(folder.relative, entry.name) }
+            let item = Pending { path, relative: below(folder.relative, entry.name) }
             if entry.kind == .Dir {
                 pending.push_back(item)
                 continue
