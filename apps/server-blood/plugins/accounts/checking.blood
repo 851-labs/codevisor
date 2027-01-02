@@ -22,9 +22,10 @@ pub fn checked_account(app: server.app.App, entry: server.values.Value, context:
 }
 
 priv fn unchecked(problem: server.upstream.Problem, name: str) -> server.values.Value fails { server.http.Refused } {
-    if problem.code == .Some(NO_SUCH_METHOD) { return server.values.object() }
-    if problem.code != .Some(BAD_PARAMS) { fail server.http.refused(502, "$name couldn't check this account: ${problem.message}") }
-    let field = (server.values.parse_json_text(problem.data) ?? server.values.missing()).owned("field") ?? fail server.http.bad_request(problem.message)
+    let (code, data): (Option<f64>, str) = if problem.cause is .Answered { code, data } { (code, data.clone()) } else { (.None, "") }
+    if code == .Some(NO_SUCH_METHOD) { return server.values.object() }
+    if code != .Some(BAD_PARAMS) { fail server.http.refused(502, "$name couldn't check this account: ${problem.message}") }
+    let field = (server.values.parse_json_text(data) ?? server.values.missing()).owned("field") ?? fail server.http.bad_request(problem.message)
     fail server.http.Refused { status: 400, message: problem.message.clone(), code: .Some(FIELD_REFUSED.clone()), details: .Some(server.values.object().with_text("key", field)) }
 }
 

@@ -139,8 +139,7 @@ fn Upstreams.due_retries(upstreams: Upstreams, now: f64) -> Vec<str> {
         let due: Vec<str> = []
         for id in table.sessions.keys_view() {
             let .Some(session) = table.sessions.lookup(id) else { continue }
-            let .Some(backoff) = session.backoff else { continue }
-            if now >= backoff.until && !backoff.is_running { due.push(id.clone()) }
+            if session.renewal is .Waits { until, .. } && now >= until { due.push(id.clone()) }
         }
         for id in due { table.mark_retrying(id) }
         due
@@ -176,8 +175,8 @@ fn Upstreams.end_session(upstreams: Upstreams, id: str) {
 priv fn Table.mark_retrying(mut table: Table, id: str) {
     let .Some(known) = table.sessions.lookup(id) else { return }
     let session = known.clone()
-    let .Some(backoff) = session.backoff else { return }
-    session.backoff = .Some(Backoff { until: backoff.until, attempt: backoff.attempt, is_running: true })
+    let .Waits { until, attempt } = session.renewal else { return }
+    session.renewal = .Retries { until, attempt }
     table.sessions.insert(id.clone(), session)
 }
 

@@ -126,7 +126,7 @@ priv fn Attempt.check_unchanged(attempt: Attempt, app: server.app.App) needs { s
     let name = latest.said("name")
     let is_off = (!latest.is_on("enabled") && !attempt.wish.allows_disabled) || app.suppressed.has(name)
     let is_same = std.text.split(CONNECTION_FIELDS, " ").all({ field => same_field(latest, attempt.entry, field) })
-    if is_off || !is_same || !has_same_connection(secrets_of(app, latest)?, attempt.secrets) { fail Problem { message: "$name changed while connecting", is_superseded: true } }
+    if is_off || !is_same || !has_same_connection(secrets_of(app, latest)?, attempt.secrets) { fail Problem { message: "$name changed while connecting", cause: .Superseded } }
 }
 
 priv fn same_field(one: server.values.Value, other: server.values.Value, field: str) -> bool {
@@ -136,17 +136,17 @@ priv fn same_field(one: server.values.Value, other: server.values.Value, field: 
 
 priv fn Attempt.note_failure(attempt: Attempt, app: server.app.App, failure: Failure) -> Problem needs { server.app.AppHost } fails { Problem } {
     let refused = failure.problem.clone()
-    if refused.is_superseded || !app.upstreams.is_current(attempt.turn) { return refused }
+    if refused.cause is .Superseded || !app.upstreams.is_current(attempt.turn) { return refused }
     std.sys.Stdio.eprintln("MCP connection failed for ${attempt.entry.said("name")} during ${failure.phase}: ${refused.message}")
     let latest = record_of(app, attempt.turn.id)?
     app.check_owner(attempt.turn)?
     let waits_for_sign_in = latest.is_text("authType", "oauth") && (latest.is_text("connectionState", "expired") || latest.is_text("connectionState", "needsAuthorization"))
     if waits_for_sign_in { return refused }
     let _ = save_record(app, attempt.turn.id, state_patch("error").with_text("detail", refused.message))?
-    if refused.reason == .Some(.Executable) && attempt.entry.is_text("command", PLUGIN_COMMAND) { return problem(refused.message) }
+    if refused.cause is .Setup { reason: .Executable } && attempt.entry.is_text("command", PLUGIN_COMMAND) { return problem(refused.message) }
     refused
 }
 
 priv fn server.app.App.check_owner(app: server.app.App, turn: Turn) fails { Problem } {
-    if !app.upstreams.is_current(turn) { fail Problem { message: "MCP connection ${turn.id} was superseded", is_superseded: true } }
+    if !app.upstreams.is_current(turn) { fail Problem { message: "MCP connection ${turn.id} was superseded", cause: .Superseded } }
 }
