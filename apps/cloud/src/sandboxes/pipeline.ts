@@ -236,7 +236,8 @@ const finishSetup = async (
       say,
       async () => {
         await record.update({ setupAction: "starting" })
-      }
+      },
+      () => requireWanted(deps, placed.id)
     )
     const { setupAction: _launch, ...withAgent } = record.current()
     await record.replace({ ...withAgent, ...started })
@@ -364,6 +365,10 @@ const installAndJoin = async (
   return joined
 }
 
+const requireWanted = async (deps: ManagerDeps, id: string): Promise<void> => {
+  if ((await deps.records.get(id))?.cancelled) throw new Error("Sandbox setup was cancelled")
+}
+
 const waitForJoined = async (
   deps: ManagerDeps,
   sandbox: Sandbox
@@ -371,6 +376,7 @@ const waitForJoined = async (
   const { clock } = deps.services.runtime
   const deadline = clock.now() + JOIN_TIMEOUT_MS
   while (clock.now() < deadline) {
+    await requireWanted(deps, sandbox.id)
     const joined = await joinedPresence(deps, sandbox)
     if (joined !== undefined) {
       return { deviceId: joined.deviceId, machineId: joined.serverId ?? `cloud:${joined.deviceId}` }

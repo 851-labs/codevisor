@@ -46,14 +46,15 @@ export const startRequestedAgent = async (
   placed: PlacedWorkspace,
   clock: SandboxClock,
   log: (line: string) => Promise<void>,
-  beforeLaunch: () => Promise<void>
+  beforeLaunch: () => Promise<void>,
+  requireWanted: () => Promise<void>
 ): Promise<StartedAgent> => {
   const { agent } = sandbox
   if (agent === undefined) return {}
 
   await log(`Waiting for ${agent.harness} to be installed and signed in on ${sandbox.name}`)
   const waitingAt = clock.now()
-  await waitForHarness(reach, agent.harness, clock)
+  await waitForHarness(reach, agent.harness, clock, requireWanted)
   const waited = `Waited ${clock.now() - waitingAt} ms for ${agent.harness}`
   if (agent.createdByAgentMachineId !== undefined) {
     await log(`${waited}. ${agent.title} starts from the machine of the agent that asked for it`)
@@ -87,9 +88,11 @@ export const startRequestedAgent = async (
 const waitForHarness = async (
   reach: SandboxReach,
   harnessId: string,
-  clock: SandboxClock
+  clock: SandboxClock,
+  requireWanted: () => Promise<void>
 ): Promise<void> => {
   for (let attempt = 1; attempt <= AGENT_WAIT.attempts; attempt += 1) {
+    await requireWanted()
     const harnesses = await reach.request("GET", "/v1/harnesses").catch(() => [])
     if (isReady(harnesses, harnessId)) return
     await clock.sleep(AGENT_WAIT.intervalMs)
