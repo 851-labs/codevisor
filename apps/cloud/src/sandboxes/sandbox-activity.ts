@@ -8,6 +8,20 @@ export interface SandboxActivity {
   readonly isSettled: boolean
 }
 
+export const runnerActivityOf = async (
+  reach: Pick<SandboxReach, "backgroundWork">,
+  asked: Promise<Pick<SandboxActivity, "lastActive" | "lastChat"> & { readonly live: boolean }>,
+  { now, isDue }: { readonly now: number; readonly isDue: (lastActive: number) => boolean }
+): Promise<Pick<SandboxActivity, "lastActive" | "lastChat">> => {
+  const chats = await asked
+  if (chats.live || !isDue(chats.lastActive)) return chats
+  const work = await reach.backgroundWork?.().catch(() => undefined)
+  return {
+    lastChat: chats.lastChat,
+    lastActive: Math.max(chats.lastActive, timeBefore(now, field(work, "lastWorkedAt")))
+  }
+}
+
 export const activityOf = async (reach: SandboxReach, now: number): Promise<SandboxActivity> => {
   const listed = await reach.invoke("codevisor.agents.list", {}).catch(() => undefined)
   const items = field(listed, "items")
@@ -30,12 +44,12 @@ export const activityOf = async (reach: SandboxReach, now: number): Promise<Sand
   return {
     lastChat,
     isSettled: Array.isArray(items) && typeof running === "number" && !isRunning,
-    lastActive: Math.max(
-      lastChat,
-      ...commandsAt.map((at) => timeOf(typeof at === "string" ? at : undefined))
-    )
+    lastActive: Math.max(lastChat, ...commandsAt.map((at) => timeBefore(now, at)))
   }
 }
+
+const timeBefore = (now: number, at: unknown): number =>
+  Math.min(now, timeOf(typeof at === "string" ? at : undefined))
 
 export const timeOf = (iso: string | undefined): number => {
   const time = iso === undefined ? Number.NaN : Date.parse(iso)

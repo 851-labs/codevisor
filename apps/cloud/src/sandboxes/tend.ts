@@ -11,7 +11,7 @@ import { startSandbox, stopSandbox } from "./power.js"
 import { isStanding, SandboxChanged, type StoredSandbox } from "./records.js"
 import { retryDeletion } from "./retry-deletion.js"
 import { ensureRunner } from "./runner-recovery.js"
-import { activityOf, timeOf } from "./sandbox-activity.js"
+import { activityOf, runnerActivityOf, timeOf } from "./sandbox-activity.js"
 import { sandboxReach, type SandboxReach } from "./sandbox-reach.js"
 import {
   checkpointSandbox,
@@ -127,15 +127,19 @@ const tendSandbox = async (
     return undefined
   }
   const now = deps.services.runtime.clock.now()
-  const activity = await (sandbox.runner && sandbox.deviceId
-    ? deps.services.store.runnerActivity(deps.userId, sandbox.deviceId)
-    : activityOf(reach, now))
-  const lastActive = Math.max(
-    activity.lastActive,
+  const since = Math.max(
     timeOf(sandbox.lastActiveAt),
     timeOf(sandbox.workspaceOpenedAt),
     timeOf(sandbox.createdAt)
   )
+  const isDue = (lastActive: number) => limit !== undefined && now - lastActive >= limit
+  const activity = await (sandbox.runner && sandbox.deviceId
+    ? runnerActivityOf(reach, deps.services.store.runnerActivity(deps.userId, sandbox.deviceId), {
+        now,
+        isDue: (lastChat) => isDue(Math.max(since, lastChat))
+      })
+    : activityOf(reach, now))
+  const lastActive = Math.max(activity.lastActive, since)
   let noted =
     lastActive > timeOf(sandbox.lastActiveAt)
       ? { ...sandbox, lastActiveAt: new Date(lastActive).toISOString() }
@@ -149,7 +153,7 @@ const tendSandbox = async (
       noted = await recordBackupFailure(deps, noted, cause)
     }
   }
-  if (limit !== undefined && now - lastActive >= limit) {
+  if (isDue(lastActive)) {
     await stopSandbox(deps, noted)
     return undefined
   }

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { hostname } from "node:os"
 import { join } from "node:path"
 
@@ -60,6 +61,7 @@ import { runnerPlugins, type LocalPluginSource } from "./runner-plugins.js"
 import { runnerShell } from "./runner-shell.js"
 import { runnerSkillRoutes } from "./runner-skill-routes.js"
 import { makeRunnerSkills } from "./runner-skills.js"
+import { runnerWork } from "./runner-work.js"
 import { sessionRoutes } from "./session-routes.js"
 import {
   discoverEndpoints,
@@ -182,8 +184,14 @@ export const startStandaloneRunner = async (
       .agentRequest(id, "prompt", "?event=1", { messageId, text, delivery: "queue" })
       .catch(() => log("Could not deliver task completion to " + id))
   }
+  const work = runnerWork({
+    dataDir: options.dataDir,
+    bindings,
+    commands: () => shell.commands()
+  })
   const shell = runnerShell({
     dataDir: options.dataDir,
+    lastWorkedAt: work.lastWorkedAt,
     onTask: async (id, event) => {
       if (id === machine.id) {
         if (event.task.state !== "running")
@@ -258,7 +266,8 @@ export const startStandaloneRunner = async (
     runtime: services.runtime,
     bindings,
     recover: chatRecoveryClient(cloud),
-    sink: delivery.sinkFor,
+    sink: (chatId) => work.sinkFor(chatId, delivery.sinkFor(chatId)),
+    withNote: work.withPauseNote,
     saved: () => journal.saved(),
     log
   })
@@ -401,11 +410,14 @@ export const startStandaloneRunner = async (
   connection.start()
   if (!options.waitForConnection) connected.resolve()
   await recovered
+  const stopWatching = work.watch()
+  for (const { chatId, text } of work.endedByPause()) onEvent(chatId, `pause-${randomUUID()}`, text)
 
   return {
     pauseForUpdate: () => inbox.drain(commands.pauseForUpdate),
     uploaded: uploads.uploaded,
     stop: async () => {
+      stopWatching()
       await shell.close()
       await git?.close()
       branches?.close()

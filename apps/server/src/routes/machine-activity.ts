@@ -1,6 +1,10 @@
 import type { BackgroundTask, TranscriptPage } from "@codevisor/api"
+import {
+  listedCommand,
+  programCommand,
+  type BackgroundCommand
+} from "@codevisor/processes/background-work"
 
-import type { BackgroundCommand } from "../infra/background-work.js"
 import type { RunningCommand } from "../infra/exec-tasks.js"
 import { run, type CodevisorServerServices } from "../server-context.js"
 
@@ -21,7 +25,8 @@ export const machineActivity = async (
     ...(await Promise.all(
       commands.filter(({ isAwaited }) => !isAwaited).map((command) => spawned(services, command))
     )),
-    ...(await listedByAgents(services))
+    ...(await listedByAgents(services)),
+    ...(await unlistedByCodex(services))
   ]
   const worked = await services.backgroundWork?.lastWorkedAt(background)
   return {
@@ -53,18 +58,21 @@ const listedByAgents = async (
   const chats = await run(services.db.listUnsettledSessions)
   const pages = await Promise.all(chats.map((chat) => latestPage(services, chat)))
   return pages.flatMap((page) =>
-    (page?.backgroundTasks ?? []).map((task) => listed(task, lastTurnIn(page)))
+    (page?.backgroundTasks ?? []).map((task: BackgroundTask) =>
+      listedCommand(task, lastTurnIn(page))
+    )
   )
 }
 
-const listed = (task: BackgroundTask, lastTurnAt: number): BackgroundCommand => {
-  const startedAt = task.startedAt === undefined ? lastTurnAt : Date.parse(task.startedAt)
-  return {
-    id: task.id,
-    startedAt,
-    lastTurnAt: Math.max(startedAt, lastTurnAt),
-    process: { kind: task.taskType === "subagent" ? "agent" : "listed" }
-  }
+const unlistedByCodex = async (
+  services: CodevisorServerServices
+): Promise<ReadonlyArray<BackgroundCommand>> => {
+  const chats = (await run(services.db.listSessions)).filter(
+    ({ harnessId }) => harnessId === "codex"
+  )
+  if (chats.length === 0) return []
+  const turns = chats.map(({ createdAt, updatedAt }) => Date.parse(updatedAt ?? createdAt))
+  return [programCommand("codex", Math.max(...turns))]
 }
 
 const latestPage = async (

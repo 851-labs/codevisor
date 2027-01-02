@@ -1,10 +1,10 @@
 import { join } from "node:path"
 
 import type { FileService, MirrorStore } from "@codevisor/files"
+import { makeBackgroundWork, type BackgroundWork } from "@codevisor/processes/background-work"
 import { commandShell } from "@codevisor/processes/commands"
 
 import type { LaunchEnvironment } from "../desktop/desktop-environment.js"
-import { makeBackgroundWork, type BackgroundWork } from "./background-work.js"
 import { makeExecTasks, type ExecTasks } from "./exec-tasks.js"
 import { fleetMirrorTransport, type MirrorTransportSelf } from "./fleet-mirror-transport.js"
 import type { MachineLink } from "./machine-link.js"

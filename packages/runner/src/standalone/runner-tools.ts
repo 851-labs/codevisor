@@ -16,6 +16,7 @@ import {
   DESCRIBE_SKILL_PATH,
   DESCRIBE_SKILLS_PATH,
   executeToolDescription,
+  SANDBOX_INSTRUCTION,
   FEED_CAPABILITY,
   feedEnabled,
   gatewayToolError,
@@ -85,7 +86,7 @@ export const runnerTools = (host: ToolHost, dataDir: string) => {
     const hasFeed = await feedEnabled(host.feed)
     const entries = await runnerGuides(hasFeed)
     return {
-      executeDescription: executeToolDescription(runnerInventory(hasFeed)),
+      executeDescription: `${executeToolDescription(runnerInventory(hasFeed))}\n\n${SANDBOX_INSTRUCTION}`,
       execute: execute({
         sessionId,
         stillRunning: (job) =>

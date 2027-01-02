@@ -7,9 +7,9 @@ import {
 } from "@codevisor/agent-runtime"
 import { type ConnectedClient, type EventEnvelope, type PromptQueueItem } from "@codevisor/api"
 import { queuedPrompt } from "@codevisor/chat-core"
+import { sandboxPauseNote } from "@codevisor/chat-core/sandbox-pause-words"
 import { Effect } from "effect"
 
-import { sandboxPauseNote } from "../restart-notice.js"
 import {
   appendAndPublish,
   failureMessage,

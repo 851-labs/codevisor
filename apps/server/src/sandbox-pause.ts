@@ -1,11 +1,7 @@
+import type { SandboxPause } from "@codevisor/chat-core/sandbox-pause-words"
 import { Option, Schema } from "effect"
 
 import { readJsonStateFile, removeJsonStateFile, writeJsonStateFile } from "./json-state-file.js"
-
-export interface SandboxPause {
-  readonly from: string
-  readonly to: string
-}
 
 export interface SandboxPauses {
   readonly begin: () => void

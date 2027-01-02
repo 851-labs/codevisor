@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest"
 
+import { runnerActivityOf } from "../../src/sandboxes/sandbox-activity.ts"
 import { fakeSandboxWorld, readySandbox } from "./sandbox-test-support.ts"
 
 const minute = 60 * 1000
+
+const leaving = (lastWorkedAt: unknown) => ({ backgroundWork: async () => ({ lastWorkedAt }) })
+const refusing = { backgroundWork: () => Promise.reject(new Error("no answer")) }
 
 const sandboxWithWork = async () => {
   const world = await fakeSandboxWorld()
@@ -51,4 +55,29 @@ describe("a sandbox with a background command", () => {
       expect(drains.map(({ body }) => body)).toEqual(told)
     }
   )
+})
+
+describe("a sandbox with a cloud runner", () => {
+  const now = Date.parse("2027-01-02T12:00:00.000Z")
+  const chats = { live: false, lastActive: now - 60 * minute, lastChat: now - 60 * minute }
+  const active = async (reach: Parameters<typeof runnerActivityOf>[0]) =>
+    (await runnerActivityOf(reach, Promise.resolve(chats), { now, isDue: () => true })).lastActive
+
+  it("counts from the work that the runner left on its disk", async () => {
+    expect(await active(leaving(new Date(now - minute).toISOString()))).toBe(now - minute)
+  })
+
+  it("counts from its chats with an older runner, or one that doesn't answer", async () => {
+    expect(await active({ backgroundWork: async () => undefined })).toBe(chats.lastActive)
+    expect(await active(refusing)).toBe(chats.lastActive)
+  })
+
+  it("isn't asked while it wouldn't pause anyway", async () => {
+    const context = { now, isDue: () => false }
+    expect(await runnerActivityOf(refusing, Promise.resolve(chats), context)).toBe(chats)
+  })
+
+  it("doesn't believe a time that is still to come", async () => {
+    expect(await active(leaving("2099-01-01T00:00:00.000Z"))).toBe(now)
+  })
 })

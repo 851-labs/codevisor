@@ -1,6 +1,8 @@
+import { commandLine } from "@codevisor/chat-core/sandbox-pause-words"
+
 import { scopeIncludes, type PauseScope } from "./pause-scope.js"
 import type { PausedTurn, PausedTurnStore } from "./paused-turns.js"
-import { commandLine, sessionTaskDescriptions } from "./restart-notice.js"
+import { sessionTaskDescriptions } from "./restart-notice.js"
 import type { RestartSnapshotStore } from "./restart-snapshot.js"
 import {
   appendAndPublish,
