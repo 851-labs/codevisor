@@ -6,7 +6,7 @@
 enum {
     LOOK_DARK = 1u, LOOK_CONTRAST = 2u, LOOK_REDUCE_MOTION = 4u, LOOK_REDUCE_TRANSPARENCY = 8u,
     LOOK_OVERLAY_SCROLLERS = 16u, LOOK_SCROLLER_JUMPS = 32u, LOOK_KEY = 64u, LOOK_ACTIVE = 128u,
-    LOOK_KEYBOARD_NAVIGATION = 256u, LOOK_DIFFERENTIATE = 512u, LOOK_NO_BUTTONS = 1024u,
+    LOOK_KEYBOARD_NAVIGATION = 256u, LOOK_DIFFERENTIATE = 512u, LOOK_NO_BUTTONS = 1024u, LOOK_MAC_26 = 2048u,
     LOOK_READ = 1u << 31,
 };
 enum { LOOK_COLORS = 32 };
@@ -105,7 +105,7 @@ static void *g_look_context = &g_look_context;
 static const char g_look_observer_key;
 
 // MISO_LOOK forces options for captures and tests, separated by commas: contrast, reduce-motion,
-// reduce-transparency, differentiate, legacy-scrollers, inactive, full-screen, and desktop-tint for a window that stays
+// reduce-transparency, differentiate, legacy-scrollers, inactive, full-screen, macos-26, and desktop-tint for a window that stays
 // behind others. System colors keep their real values.
 static bool look_forced(const char *word) {
     const char *all = getenv("MISO_LOOK");
@@ -201,6 +201,10 @@ uint64_t blood_ui_look(uint64_t host, float *out, uint64_t count) {
         if (front) flags |= LOOK_KEY | LOOK_ACTIVE;
 
         if ((win.styleMask & NSWindowStyleMaskFullScreen) || look_forced("full-screen")) flags |= LOOK_NO_BUTTONS;
+
+        // The only place that asks for the version. Without a screen it is macOS 27, on every Mac.
+        bool is_26 = !s->headless && NSProcessInfo.processInfo.operatingSystemVersion.majorVersion == 26;
+        if (is_26 || look_forced("macos-26")) flags |= LOOK_MAC_26;
 
         // Without a screen every Mac looks the same.
         NSWorkspace *ws = s->headless ? nil : NSWorkspace.sharedWorkspace;

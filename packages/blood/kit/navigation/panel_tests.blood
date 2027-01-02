@@ -1,0 +1,28 @@
+/// The sidebar that floats on macOS 26.
+namespace kit.panel_tests
+
+priv struct Page { system: ui.SystemStyle }
+impl ui.App<bool> for Page {
+    fn draw(s: Page, mut v: ui.View<bool>) {
+        let p = kit.palette_of(ui.Look { system: s.system, ..ui.Look.standard(false) })
+        // The outermost box is as large as the window.
+        v.stack("window", ui.Box { h: .Fill }) { mut v =>
+            v.stack("side", ui.Box { w: .Fixed(200.0 + p.sidebar_inset()), h: .Fill }) { mut v =>
+                if !p.floats_sidebar() { row(p, mut v); return }
+                kit.sidebar_panel(mut v, "float", 200.0, v.height(), p) { mut v, _tall => row(p, mut v) }
+            }
+        }
+    }
+    fn on(mut s: Page, _msg: bool, mut _cmds: ui.Cmds<bool>) {}
+}
+priv fn row(p: kit.Palette, mut v: ui.View<bool>) {
+    kit.place(mut v, "row", ui.Rect.new(10.0, 60.0, 80.0, 24.0)) { mut v =>
+        kit.button(mut v, "new", "New chat", kit.Button {}, p, true)
+    }
+}
+
+test "rows of a floating sidebar are as far down as in a flat one, and as far from its edge" {
+    let flat = kit.testing.TestWindow.open(400.0, 300.0, Page { system: .Mac27 }).rect_of("New chat")
+    let floating = kit.testing.TestWindow.open(400.0, 300.0, Page { system: .Mac26 }).rect_of("New chat")
+    assert floating.y == flat.y && floating.x == flat.x + 8.0 && floating.w == flat.w
+}

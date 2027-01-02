@@ -11,8 +11,11 @@ pub fn State.frame<Msg2>(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg2>)
         let resized = s.clone_for_width(w)
         resized.widths_beside()
     }
+    let sidebar = std.num.max(now.left, s.sidebar_width)
+    // A sidebar that floats has its distance from the edge in its room, and loses it on its way out.
+    let left = now.left + p.sidebar_inset() * if sidebar > 0.0 { now.left / sidebar } else { 0.0 }
     Frame {
-        left: now.left, right: now.right, sidebar: std.num.max(now.left, s.sidebar_width)
+        left, right: now.right, sidebar
         inspector: std.num.max(now.right, s.inspector_width)
     }
 }
@@ -34,7 +37,9 @@ pub fn State.is_window_width(s: State, w: f32) -> bool { s.window_width == w }
 pub fn State.draw_dividers(s: State, f: Frame, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     for pane in Pane.values() {
         let (x, w, k, divider, edge) = match pane {
-            .Sidebar => (f.left, f.left, SIDEBAR_WIDTHS, s.sidebar_divider, kit.panes.PaneEdge.Leading)
+            .Sidebar => (
+                f.left, f.left - p.sidebar_inset(), SIDEBAR_WIDTHS, s.sidebar_divider, kit.panes.PaneEdge.Leading
+            )
             .Inspector => (
                 size.w - f.right, f.right, INSPECTOR_WIDTHS, s.inspector_divider, kit.panes.PaneEdge.Trailing
             )

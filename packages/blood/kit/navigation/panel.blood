@@ -1,0 +1,55 @@
+/// The sidebar of macOS 26: a panel of glass with round corners that floats in the window, over the page's own ground.
+namespace kit
+
+/// Between the panel and the edges of the window, and how round the panel is.
+priv const PANEL_INSET: f32 = 8.0
+priv const PANEL_RADIUS: f32 = 18.0
+/// Its shadow is wide and weak. In dark mode none can be seen.
+priv const PANEL_SHADOW: f32 = 0.10
+priv const PANEL_SHADOW_BLUR: f32 = 36.0
+/// The line of light along its edge, only in a window that is in front.
+priv const PANEL_EDGE: u32 = 0xFFFFFF
+priv const PANEL_EDGE_DARK: f32 = 0.16
+
+/// The panel of the settings is grayer than the one of a window, and the same in front and behind.
+@derive(Copy, Eq, Show) pub enum PanelKind { Window, Settings }
+priv fn PanelKind.ground(k: PanelKind, p: Palette) -> ui.Color {
+    if k is .Window || p.is_opaque_on_materials() { return p.sidebar_background }
+    ui.Color.from_rgb(if p.dark { 0x2D2D2D } else { 0xEEEEEF }, 1.0)
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Palette.floats_sidebar(p: Palette) -> bool { p.system is .Mac26 }
+/// How much room the sidebar takes beside its own width, and over and under itself.
+@budget(max_heap_allocs: 0)
+pub fn Palette.sidebar_inset(p: Palette) -> f32 { if p.floats_sidebar() { PANEL_INSET } else { 0.0 } }
+
+/// What the content of the panel `key` is in, where `at` is the container around it.
+pub fn panel_content_id(at: ui.Id, key: str) -> ui.Id { at.child(key).child("panel").child("content") }
+
+/// The panel in a window `h` tall, at the end of the open container. It casts its shadow on what was drawn before.
+/// What is in it is drawn as if it began at the window's top edge, `w` by the height that `body` gets. So rows stand
+/// where they do beside a flat sidebar, and the panel cuts off what is over it.
+@inline
+pub fn sidebar_panel<Msg>(
+    mut v: ui.View<Msg>, key: str, w: f32, h: f32, p: Palette, body: (mut ui.View<Msg>, f32) -> ()
+    kind: PanelKind = .Window
+) {
+    let tall = std.num.max(h - PANEL_INSET * 2.0, 1.0)
+    let radius = p.clamped_radius(PANEL_RADIUS)
+    let look = ui.Style {
+        bg: .Some(kind.ground(p)), radius, clip_children: true, shadow_blur: PANEL_SHADOW_BLUR
+        shadow_alpha: p.shadow(if p.dark { 0.0 } else { PANEL_SHADOW })
+    }
+    if p.is_active {
+        look.border_w = 1.0
+        look.border = .Some(if p.dark { p.ink(PANEL_EDGE_DARK) } else { ui.Color.from_rgb(PANEL_EDGE, 1.0) })
+    }
+    let around = ui.Insets { top: PANEL_INSET, bottom: PANEL_INSET }
+    v.row(key, ui.Box { h: .Fill, justify: .End, pad: around }) { mut v =>
+        v.col("panel", ui.Box { w: .Fixed(w), h: .Fixed(tall), justify: .End, style: v.style(look) }) { mut v =>
+            let whole = tall + PANEL_INSET
+            v.stack("content", ui.Box { w: .Fixed(w), h: .Fixed(whole) }) { mut v => body(mut v, whole) }
+        }
+    }
+}
