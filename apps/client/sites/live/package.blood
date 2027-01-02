@@ -1,0 +1,13 @@
+/// Adapter: serves the HTML files that are open to the pages on this computer, from the machines that have them.
+Package {
+    name: "client.sites.live"
+    caps: [.Clock, .Net, .Random, .Scheduler]
+    test_caps: [.Env, .Fs, .Stdio]
+    deps: [
+        Dep { name: "client.sites" }, Dep { name: "client.media" }, Dep { name: "client.workspaces" }
+        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "worker", caps: [.Clock] }
+        Dep { name: "api" }, Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "http_client", caps: [.Net, .Random, .Scheduler] }
+    ]
+    test_deps: [Dep { name: "http_client.testing", caps: [.Net, .Scheduler] }]
+}

@@ -5,7 +5,8 @@ Package {
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
         Dep { name: "local_network", allow_ffi: true }
-        Dep { name: "client.web" }
+        Dep { name: "client.web" }, Dep { name: "client.sites" }
+        Dep { name: "client.sites.live", caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "webview", allow_ffi: true }
         Dep { name: "client.account" }, Dep { name: "client.machines" }
         Dep { name: "client.cloud.live", caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Stdio], allow_ffi: true }

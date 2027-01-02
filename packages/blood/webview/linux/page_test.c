@@ -198,6 +198,10 @@ static const char slow[] = "<title>Slow</title><body><script>add = (to, what) =>
                            "onload = () => { setTimeout(() => add(document.body, '<iframe src=/never>'), 100); setTimeout(() => add(document.head, `<link rel=icon "
                            "href='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='>`), 400) }</script>";
 
+// A whole link, which first leads to another place of the same page and then to another page.
+static const char document[] = "<body style='margin:0;background:rgb(1,1,1)'><a id=a style='display:block;height:100vh' href='#there'></a>"
+                               "<script>onhashchange = () => { document.title = 'moved'; a.href = '/next#part' }</script>";
+
 static void *attend(void *context) {
     const int client = (int)(intptr_t)context;
     char asked[8192], page[1024], whole[2048];
@@ -208,6 +212,7 @@ static void *attend(void *context) {
     int length = snprintf(page, sizeof page, "<title>Came with: %.*s</title><style>:root{color-scheme:light dark;background:light-dark(rgb(1,2,3),black)}</style>"
                           "<input autofocus oninput='document.title = this.value'>", (int)strcspn(cookies, "\r"), cookies);
     if (strstr(asked, "GET /slow")) length = snprintf(page, sizeof page, "%s", slow);
+    if (strstr(asked, "GET /document")) length = snprintf(page, sizeof page, "%s", document);
     if (strstr(asked, "GET /never")) sleep(60);
     if (strstr(asked, "GET /next")) {
         length = snprintf(page, sizeof page, "<title>Next</title>");
@@ -236,6 +241,20 @@ static void visit_machine(uint32_t slot, int port, const char *title) {
     assert(web_open(slot, (const uint8_t *)site, strlen(site), (const uint8_t *)proxy, strlen(proxy)) && web_attach(1, slot, slot));
     act(slot, ACTION_FOCUS, "");
     assert(hears(slot, "\"finished\":true") && strstr(said, title));
+}
+// A document moves within itself, and the client opens everything else that somebody clicks.
+static void open_document(uint32_t slot, int port) {
+    static const char way[] = "{\"document\":true}";
+    char address[64];
+    snprintf(address, sizeof address, "http://127.0.0.1:%d/document", port);
+    assert(web_open(slot, (const uint8_t *)address, strlen(address), (const uint8_t *)way, strlen(way)) && web_attach(1, slot, slot));
+    assert(hears(slot, "\"finished\":true") && shows(slot, 0x010101));
+    click(slot, GUEST_LEFT);
+    assert(hears(slot, "\"title\":\"moved\""));
+    click(slot, GUEST_LEFT);
+    assert(hears(slot, "\"links\":[") && strstr(said, "/next#part") && shows(slot, 0x010101));
+    act(slot, ACTION_CLOSE, "");
+    assert(hears(slot, "\"closed\":true"));
 }
 static int begin_machine(void) {
     struct sockaddr_in at = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
@@ -444,6 +463,7 @@ int main(void) {
 
     const int port = begin_machine();
     leave_loading(1, port);
+    open_document(5, port);
 
     // The first page of a machine waits until the way there is ready. What the window tells it meanwhile isn't lost.
     visit_machine(3, port, "Came with: none");

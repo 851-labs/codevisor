@@ -4,7 +4,8 @@ fn Stage.available(stage: Stage) -> bool {
     stage is .Image(_, _, _, _) | .Movie(_, _, _) | .Unsupported(_) | .Unreadable(_, _) | .Reading(_)
 }
 
-enum Format { Markdown, Source, Html }
+@derive(Copy, Eq) enum Written { Markdown, Html, Text }
+enum Format { Markdown, Page(client.html.State), Source(Written) }
 enum Link { Idle, Visit(str), Requested(str), Opening(core.RequestId), Failed }
 struct Reading {
     path: str, text: str, format: Format, page: kit.markdown.State, link: Link = .Idle
@@ -15,29 +16,44 @@ pub fn State.opening(s: State, id: core.RequestId) -> bool {
     s.shown is .Some(g) && g.stage is .Reading(doc) && doc.link is .Opening(sent) && sent == id
 }
 
-fn Reading.open(path: str, text: str, items: [client.media.Source], at: u64) -> Reading {
+fn Reading.open(path: str, words: str, items: [client.media.Source], at: u64) -> Reading {
     if items[at].kind is .Html {
         return Reading {
-            path: path.clone(), text: text.clone(), format: .Html, page: kit.markdown.State.code(text, "html")
+            path: path.clone(), text: words.clone(), page: kit.markdown.State.code(words, "html")
+            format: .Page(html_page(items[at].name, words))
         }
     }
-    let page = article(text, items, at)
+    if items[at].kind is .Other {
+        let language = text.Language.of_file(items[at].name).name()
+        return Reading {
+            path: path.clone(), text: words.clone(), format: .Source(.Text)
+            page: kit.markdown.State.code(words, language)
+        }
+    }
+    let page = article(words, items, at)
     let pictures: Vec<Illustration> = []
     for (link, name) in move page.sibling_images(12) {
         let i = sibling(items, at, name) ?? continue
         if items[i].kind is .Picture { pictures.push(Illustration { link, at: i }) }
     }
-    Reading { path: path.clone(), text: text.clone(), format: .Markdown, page, pictures }
+    Reading { path: path.clone(), text: words.clone(), format: .Markdown, page, pictures }
+}
+
+/// It came alone, so there is no checkout where it could find other files.
+priv fn html_page(name: str, text: str) -> client.html.State {
+    client.html.State.new("/${name.replace("/", "-")}", .Some(text.clone()))
 }
 
 fn Gallery.read(mut g: Gallery, move m: Msg, mut c: ui.Cmds<Msg>) {
     if !(g.stage is .Reading(_)) { return }
     let .Reading(doc) = std.mem.replace(mut g.stage, .Request) else { return }
     if m is .Source {
-        if doc.format is .Markdown {
-            doc.format = .Source
+        if doc.format is .Page(_) { doc.format = .Source(.Html) }
+        else if doc.format is .Source(.Html) { doc.format = .Page(html_page(g.items[g.at].name, doc.text)) }
+        else if doc.format is .Markdown {
+            doc.format = .Source(.Markdown)
             doc.page = kit.markdown.State.code(doc.text, "markdown")
-        } else if doc.format is .Source {
+        } else {
             doc.format = .Markdown
             doc.page = article(doc.text, g.items, g.at)
             for one in doc.pictures {
@@ -59,8 +75,8 @@ fn Gallery.read(mut g: Gallery, move m: Msg, mut c: ui.Cmds<Msg>) {
 
 fn Gallery.document_controls(g: Gallery, p: kit.Palette, mut v: ui.View<Msg>) {
     let small = kit.Button { role: .Ghost, size: .Small }
-    if g.stage is .Reading(doc) && !(doc.format is .Html) {
-        let title = if doc.format is .Source { "Show Preview" } else { "Show Source" }
+    if g.stage is .Reading(doc) && !(doc.format is .Source(.Text)) {
+        let title = if doc.format is .Source(_) { "Show Preview" } else { "Show Source" }
         kit.button(mut v, "source", title, small, p, .Source)
     }
     if g.stage is .Image(_, _, .Inspect, .Pdf(_, at, count)) {
@@ -70,14 +86,84 @@ fn Gallery.document_controls(g: Gallery, p: kit.Palette, mut v: ui.View<Msg>) {
     }
 }
 
-fn Reading.draw(doc: Reading, width: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+fn Gallery.on_page(mut g: Gallery, move m: client.html.Msg, mut c: ui.Cmds<Msg>) {
+    if !(g.stage is .Reading(doc) && doc.format is .Page(_)) { return }
+    let .Reading(doc) = std.mem.replace(mut g.stage, .Request) else { return }
+    if move std.mem.replace(mut doc.format, .Markdown) is .Page(site) {
+        c.scope({ (move next: client.html.Msg) -> Msg => .Site(move next) }) { mut c => site.on(move m, mut c) }
+        doc.format = .Page(move site)
+    }
+    g.stage = .Reading(move doc)
+}
+
+/// The page of an HTML file goes on at each turn of the window.
+pub fn State.page_turn(mut s: State, mut window: webview.Window, news: Vec<client.sites.Event>) -> bool needs {
+    client.sites.Sites, client.web.Routes, webview.Pages
+} {
+    if !(s.shown is .Some(g) && g.stage is .Reading(doc) && doc.format is .Page(_)) { return false }
+    let outside = s.pane()
+    let .Some(g) = std.mem.take(mut s.shown) else { return false }
+    let changed = false
+    if move std.mem.replace(mut g.stage, .Request) is .Reading(doc) {
+        if move std.mem.replace(mut doc.format, .Markdown) is .Page(site) {
+            let nowhere = client.html.Checkout { machine: client.workspaces.MachineId { text: "" }, root: "" }
+            changed = site.turn(mut window, true, nowhere, news, outside)
+            for target in move site.take_targets() {
+                match move target {
+                    .File { path, .. } => doc.link = .Visit(std.path.file_name(path) ?? "")
+                    .Web(url) | .Outside(url) => doc.link = .Requested(move url)
+                    .Nowhere => {}
+                }
+            }
+            doc.format = .Page(move site)
+        }
+        g.stage = .Reading(move doc)
+    }
+    s.visit(mut g)
+    s.shown = .Some(move g)
+    changed
+}
+/// A link to another file that came along shows that one.
+fn State.visit(mut s: State, mut g: Gallery) {
+    let .Reading(doc) = g.stage else { return }
+    let .Visit(name) = doc.link else { return }
+    let at = sibling(g.items, g.at, name) ?? return
+    if doc.pending() is .Some(id) { s.cancel.push(id) }
+    s.cancel_panel()
+    g.at = at
+    g.stage = .Request
+    g.swipe = .Rest
+}
+pub fn State.site(s: State) -> Option<client.sites.Site> {
+    if s.shown is .Some(g) && g.stage is .Reading(doc) && doc.format is .Page(site) { return site.site() }
+    .None
+}
+
+/// Somebody who reads the words of an attachment may want to change them.
+fn why_read_only(item: client.media.Source) -> view str {
+    match item.origin {
+        .Local(_) => "This file has not been sent yet and is read-only."
+        .Attachment { .. } | .Post { .. } => "This attachment is a saved copy and is read-only."
+        .Workspace { .. } | .LinkPreview { .. } | .PluginIcon { .. } | .SiteIcon { .. } => ""
+    }
+}
+fn Reading.draw(doc: Reading, reason: str, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     if doc.link is .Failed {
         v.text("failure", "Can’t open this link.", v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) }))
+    }
+    if doc.format is .Source(_) && !reason.is_empty() {
+        let style = v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) })
+        let pad = ui.Insets { left: kit.SPACE_L, right: kit.SPACE_L, top: kit.SPACE_S }
+        v.row("why", ui.Box { w: .Fill, pad }) { mut v => v.text("reason", reason, style) }
+    }
+    if doc.format is .Page(site) {
+        v.scope("site", { (move m: client.html.Msg) -> Msg => .Site(move m) }) { mut v => site.draw(size, p, mut v) }
+        return
     }
     let pad = ui.Insets.all(kit.SPACE_L)
     kit.scroll.area(mut v, "page", p, ui.Box { h: .Fill }, kit.scroll.ScrollAreaStyle { pad }) { mut v =>
         v.scope("markdown", { (move m: kit.markdown.Msg) -> Msg => .Rendered(move m) }) { mut v =>
-            let _ = doc.page.draw(p, mut v, "Preview", std.num.max(1.0, width - kit.SPACE_L * 2.0))
+            let _ = doc.page.draw(p, mut v, "Preview", std.num.max(1.0, size.w - kit.SPACE_L * 2.0))
         }
     }
 }

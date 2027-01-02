@@ -180,6 +180,7 @@ priv fn State.on_content(
     if m.changes_review() { s.device.changed() }
     if m is .Editor(.Event(.Read(id, .Ok(.Open(_))))) && s.tabs[i].leaves[j].content is .Editor(e)
         && e.initial_read(id) && s.recent_files.record(e.path().to_owned()) { s.device.changed() }
+    if m is .Editor(.Actions(_)) && s.tabs[i].hosted() { m = .Editor(.Actions(.Bot)) }
     let mark = s.tabs[i].leaves[j].content.terminal_bookmark()
     let before = s.tabs[i].leaves[j].content.has_edits()
     let out = cmds.scope({ (move msg: client.contents.Msg) -> Msg => .Content {
@@ -216,7 +217,13 @@ priv fn State.on_content(
             return .None
         }
         .Some(.OpenFile(path)) => {
+            let reads = s.tabs[i].leaves[j].content is .Editor(e) && e.reads()
             s.open_link(path)
+            // From an article one goes on to an article, unless the link names a line of it.
+            if reads && kit.markdown.source_lines(path) is .None {
+                let k = s.tabs[s.selected].focused_leaf()
+                s.tabs[s.selected].leaves[k].content.show_page()
+            }
             s.refresh_strip()
             return .Some(.WentIn)
         }
@@ -316,6 +323,9 @@ pub fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>) -> Ve
                 let event = events.remove(i) catch { std.NotFound => continue }
                 let msg: client.contents.Msg = if l.content is .Editor(_) && event is .Browser(answer) {
                     .Editor(.Browser(answer))
+                } else if l.content is .Editor(_) && event is .Image(_) {
+                    let .Image(e) = move event else { continue }
+                    .Editor(.Illustrated(move e))
                 } else if l.content is .Side(_) {
                     match move event {
                         .Upload(e) => .Side(.Compose(.Uploaded(move e)))
@@ -355,22 +365,6 @@ priv fn State.send(mut s: State, move msg: client.contents.Msg, mut cmds: ui.Cmd
 }
 
 /// What each chat here shows while its rented machine rests.
-pub fn State.rest(mut s: State, power: client.workspaces.Power, now: u64) {
-    for tab in mut s.tabs { for leaf in mut tab.leaves { leaf.content.rest(power, now) } }
-}
-pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
-    for r in mut s.recent {
-        if !(r.descriptor is .Terminal) { continue }
-        if move std.mem.replace(mut r.kept, .Descriptor) is .Controller(part, resource) {
-            part.recover(why)
-            r.kept = .Controller(move part, move resource)
-        }
-    }
-    for tab in mut s.tabs {
-        for leaf in mut tab.leaves { leaf.content.recover(why) }
-    }
-}
-
 /// Address a newly created chat by its server ID even if the person has already changed tabs.
 pub fn State.chat_message(s: State, chat: client.workspaces.ChatId, move msg: client.contents.Msg) -> Option<Msg> {
     for tab in s.tabs {

@@ -1,0 +1,10 @@
+/// Part: an HTML file as the page that it is, with the files of its checkout that it uses.
+Package {
+    name: "client.html"
+    caps: []
+    deps: [
+        Dep { name: "client.sites" }, Dep { name: "client.browser", allow_ffi: true }, Dep { name: "client.web" }
+        Dep { name: "client.workspaces" }, Dep { name: "webview", allow_ffi: true }
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
+    ]
+}

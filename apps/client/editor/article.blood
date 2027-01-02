@@ -1,0 +1,86 @@
+namespace client.editor
+
+/// A Markdown file as it reads, with the pictures and files of its checkout.
+struct Picture { link: str, path: str, stage: Stage = .Wanted }
+enum Stage { Wanted, Loading(core.RequestId), Done }
+/// More would take longer than somebody reads.
+priv const MAX_PICTURES: u64 = 40
+
+/// What is between two lines of dashes at the top is for programs.
+priv fn without_front_matter(source: str) -> str {
+    if !source.starts_with("---\n") { return source.clone() }
+    let end = source[4..].find("\n---\n") ?? return source.clone()
+    source[4 + end + 5..].clone()
+}
+fn State.show_article(mut s: State) {
+    let folder = std.path.parent(s.path) ?? ""
+    let assets = kit.markdown.Assets { document_folder: .Some(folder) }
+    let page = kit.markdown.State.with_assets(without_front_matter(s.buffer.to_str()), move assets)
+    s.pictures = []
+    for (link, path) in move page.document_images(MAX_PICTURES) {
+        if client.media.kind(path, "") is .Picture { s.pictures.push(Picture { link, path }) }
+    }
+    s.panel = .Preview(move page)
+}
+/// The next picture that it needs, one after another.
+fn State.ask_picture(s: State, space: client.workspaces.Workspace) -> Option<Msg> needs { client.media.Library } {
+    if !(s.panel is .Preview(_)) || s.pictures.any({ one => one.stage is .Loading(_) }) { return .None }
+    let root = space.root ?? return .None
+    let i = s.pictures.find_index({ one => one.stage is .Wanted })?
+    let path = s.pictures[i].path
+    let folder = if root.ends_with("/") || root.ends_with("\\") { root.clone() } else { "$root/" }
+    let item = client.media.Source {
+        origin: .Workspace { machine: space.machine.text.clone(), path: if path.starts_with("/") { path.clone() } else {
+            "$folder$path"
+        } }
+        name: std.path.file_name(path) ?? path.clone(), kind: .Picture
+    }
+    .Some(.Illustrating(client.media.Library.load(item, .Full)))
+}
+fn State.illustrating(mut s: State, id: core.RequestId) {
+    let i = s.pictures.find_index({ one => one.stage is .Wanted }) ?? return
+    s.pictures[i].stage = .Loading(id)
+}
+pub fn State.expects_picture(s: State, id: core.RequestId) -> bool {
+    s.pictures.any({ one => one.stage is .Loading(wanted) && wanted == id })
+}
+fn State.illustrate(mut s: State, move e: client.media.Event) {
+    if e.state is .Waiting | .Loading { .. } | .Stream(_) { return }
+    let i = s.pictures.find_index({ one => one.stage is .Loading(id) && id == e.id }) ?? return
+    s.pictures[i].stage = .Done
+    let .Ready(copy) = e.state else { return }
+    if copy.width == 0 || copy.height == 0 || !(s.panel is .Preview(_)) { return }
+    let image = kit.images.Image {
+        source: "file:${copy.path}", name: std.path.file_name(s.pictures[i].path) ?? ""
+        width: copy.width, height: copy.height
+    }
+    let .Preview(page) = std.mem.replace(mut s.panel, .Closed) else { return }
+    page.supply_picture(s.pictures[i].link, image)
+    s.panel = .Preview(move page)
+}
+/// Whether somebody reads it, as an article or a page.
+pub fn State.reads(s: State) -> bool { s.panel is .Preview(_) | .Page(_) }
+/// The file that somebody clicked, for whoever opens files.
+pub fn State.take_visit(mut s: State) -> Option<str> {
+    if !(s.link is .Visit(_)) { return .None }
+    if std.mem.replace(mut s.link, .Idle) is .Visit(path) { .Some(path.clone()) } else { .None }
+}
+
+test "what programs read at the top of a document isn't shown" {
+    assert without_front_matter("---\ntitle: A\n---\n# Hi") == "# Hi"
+    assert without_front_matter("---\n# Hi") == "---\n# Hi" && without_front_matter("a\n---\nb\n---\n") == "a\n---\nb\n---\n"
+}
+test "a document asks for its pictures one by one and opens the files that it links to" {
+    let s = State.new("docs/guide.md")
+    let c = ui.Cmds.new<Msg>()
+    s.on(.Started(core.RequestId.new(1)), mut c)
+    let words = "![a](a.png)\n\n![b](../b.png)\n\n![c](notes.txt)\n"
+    let doc = client.workspaces.Document { version: "1", content: words.clone(), language: "markdown" }
+    s.on(.Event(.Read(core.RequestId.new(1), .Ok(.Open(move doc)))), mut c)
+    s.on(.TogglePreview, mut c)
+    assert [one.path.clone() for one in s.pictures] == ["docs/a.png", "b.png"]
+    s.on(.Illustrating(core.RequestId.new(2)), mut c)
+    assert s.expects_picture(core.RequestId.new(2)) && !s.expects_picture(core.RequestId.new(3))
+    s.on(.Illustrated(client.media.Event { id: core.RequestId.new(2), state: .Failed("gone") }), mut c)
+    assert s.pictures[0].stage is .Done && s.pictures[1].stage is .Wanted
+}

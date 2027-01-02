@@ -205,6 +205,7 @@ void drop_page(Page *page) {
     drop_session(page->session);
     drop_orders(page->kept);
     free(page->link);
+    free(page->home);
     free(page);
 }
 Fit fit_of(const Page *page) {

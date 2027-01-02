@@ -58,6 +58,8 @@ fn Workers.run_while(
         let loading_pages = fork { calls.run_worker<web_host.Open, web_host.Answer>(k.web_end) }
         defer std.tasks.Task.cancel(move listing)
         defer std.tasks.Task.cancel(move loading_pages)
+        let serving_sites = fork { sites.live.run(k.sites_end) }
+        defer std.tasks.Task.cancel(move serving_sites)
         let downloading = fork { answers.live.run(k.archives_end, folders.cache) }
         defer std.tasks.Task.cancel(move downloading)
         let uploading = fork { uploads.live.run(k.uploads_end, folders.profile, profile.drafts(folders.profile)) }
@@ -171,7 +173,8 @@ fn Workers.close(move k: Workers) {
         setup_end, bodies, bodies_end, agents, agents_end, plugins, plugins_end, skills, skills_end, models,
         models_end, inspections, inspections_end, devices, devices_end, video_starts, video_link, shots, shots_end,
         frames, frames_end, answers, answers_end, starts, starts_end, rentals, rentals_end, archives, archives_end,
-        feed, feed_end, web, web_end, review, review_end, machines_end, fleet, fleet_end, files, files_end, uploads,
+        feed, feed_end, web, web_end, sites, sites_end,
+        review, review_end, machines_end, fleet, fleet_end, files, files_end, uploads,
         uploads_end, transfers, transfers_end }
         = move k
     calls.Line.close(std.sync.Mutex.into_inner(move filing), move filing_end)
@@ -217,6 +220,7 @@ fn Workers.close(move k: Workers) {
     transfers.close(move transfers_end)
     calls.Line.close(std.sync.Mutex.into_inner(move files), move files_end)
     calls.Line.close(std.sync.Mutex.into_inner(move web), move web_end)
+    sites.close(move sites_end)
     machines.close(move machines_end)
     chats.close(move chats_end)
     updates.close(move updates_end)

@@ -1,0 +1,79 @@
+namespace client.sites
+
+/// `path` is absolute on its machine. The page gets files of `root` and of its own folder, and no others.
+@derive(Eq) pub struct File {
+    pub machine: str, pub path: str, pub root: str
+    /// What the page is instead of the file, such as edits that aren't saved yet.
+    pub text: Option<str> = .None
+}
+/// A file that is open at an address.
+@derive(Copy, Eq) pub struct Site { pub number: u64 }
+pub enum News {
+    /// The address, which only works until the site is closed.
+    Opened(str)
+    Failed(str)
+    /// The page or something that it uses is another one on the machine now.
+    Changed
+}
+pub struct Event { pub site: Site, pub news: News }
+pub service Sites {
+    fn open(file: File) -> Site
+    fn rewrite(site: Site, text: Option<str>)
+    /// Sites that aren't among these end, and only the files of those that show are looked after.
+    fn keep(all: Vec<Site>, showing: Vec<Site>)
+    fn take_events() -> Vec<Event>
+}
+
+/// Where a link of the page leads.
+pub enum Target {
+    /// A file of the machine, with a place in it after a `#`, or nothing.
+    File { path: str, place: str }
+    Web(str)
+    /// For another app, such as a mail.
+    Outside(str)
+    Nowhere
+}
+pub fn target(link: str, address: str) -> Target {
+    let url = std.url.parse(link) ?? return .Nowhere
+    if url.scheme == "mailto" { return .Outside(link.clone()) }
+    let own = std.url.parse(address) ?? return .Nowhere
+    if url.host == own.host && url.port == own.port {
+        let path = file_path(url.path) ?? return .Nowhere
+        return .File { path, place: url.fragment ?? "" }
+    }
+    if url.scheme == "http" || url.scheme == "https" { .Web(link.clone()) } else { .Nowhere }
+}
+/// The path of a file in the path of an address, and nothing for one that could lead elsewhere. A file of Windows has a
+/// slash before its drive there.
+pub fn file_path(path: str) -> Option<str> {
+    let text = ""
+    if (try std.enc.push_percent_decode(mut text, path)) is .Err(_) { return .None }
+    if !text.starts_with("/") || text.contains("\0") || text.contains("\\") { return .None }
+    for part in text.split("/") { if part == "." || part == ".." { return .None } }
+    let has_drive = text.len() > 3 && text.byte(2) == ':' && text.byte(3) == '/'
+    .Some(if has_drive { text[1..].clone() } else { text })
+}
+/// The path in an address for a file.
+pub fn address_path(path: str) -> str {
+    let out = ""
+    for part in path.replace("\\", "/").split("/") {
+        if part.is_empty() { continue }
+        out.push("/")
+        std.url.encode_component(mut out, part)
+    }
+    out
+}
+
+test "a link of a page is a file of its machine, a web page or something for another app" {
+    let own = "http://a1.localhost:80/work/site/index.html"
+    assert target("http://a1.localhost:80/work/site/a%20b.html#top", own) is .File { path, place }
+        && path == "/work/site/a b.html" && place == "top"
+    assert target("http://a1.localhost:80/C%3A/work/a.html", own) is .File { path, .. } && path == "C:/work/a.html"
+    assert target("https://example.org/a?b#c", own) is .Web(url) && url == "https://example.org/a?b#c"
+    assert target("http://other.localhost:80/a", own) is .Web(_) && target("mailto:a@example.org", own) is .Outside(_)
+    for bad in ["http://a1.localhost:80/a/b%5Cc", "http://a1.localhost:80/a%00", "javascript:alert(1)"] {
+        assert target(bad, own) is .Nowhere
+    }
+    assert file_path(address_path("C:\\work\\ä #1.html")) == .Some("C:/work/ä #1.html")
+    assert address_path("/work/a b.html") == "/work/a%20b.html"
+}

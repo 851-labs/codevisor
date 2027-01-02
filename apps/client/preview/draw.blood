@@ -158,7 +158,12 @@ priv fn Gallery.bar(g: Gallery, w: f32, compact: bool, save: Save, p: kit.Palett
 }
 
 priv fn Gallery.content(g: Gallery, room: ui.Size, save: Save, p: kit.Palette, mut v: ui.View<Msg>) {
-    if g.stage is .Reading(doc) { doc.draw(room.w, p, mut v); return }
+    if g.stage is .Reading(doc) {
+        v.col("reading", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            doc.draw(why_read_only(g.items[g.at]), room, p, mut v)
+        }
+        return
+    }
     if g.stage is .Movie(video, player, _) {
         let look = kit.video.PlayerLook {
             size: room, can_resize: false, radius: 0.0, frame_controls: g.items[g.at].kind is .Video

@@ -118,6 +118,8 @@ typedef struct Page {
     int opener_id, popup_id;
     // What the client hears of the popup once it is there. For any other page the address, until Chromium begins with it.
     char *link;
+    // Only of a document: its address. It shows nothing else, and the client opens what somebody clicks.
+    char *home;
 } Page;
 
 extern Page *pages;

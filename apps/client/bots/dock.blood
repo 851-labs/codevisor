@@ -36,6 +36,15 @@ pub fn State.ask_docks(mut s: State, shows: bool, known: client.workspaces.Snaps
     for (key, m) in move s.pages.ask_docks(selected, known) { out.push(.Talk(key, move m)) }
     out
 }
+pub fn State.documents_turn(
+    mut s: State, mut window: webview.Window, shows: bool, news: Vec<client.sites.Event>
+) -> bool needs { client.sites.Sites, client.web.Routes, webview.Pages } {
+    let selected: Option<str> = if shows { s.selected.clone() } else { .None }
+    s.pages.documents_turn(mut window, selected, news)
+}
+pub fn State.sites(s: State, shows: bool) -> Vec<(client.sites.Site, bool)> {
+    s.pages.sites(if shows { s.selected.clone() } else { .None })
+}
 pub fn State.deliver_docks(s: State, mut events: Vec<client.contents.PaneEvent>) -> Vec<Msg> {
     let out: Vec<Msg> = []
     for (key, m) in move s.pages.deliver_docks(mut events) { out.push(.Talk(key, move m)) }

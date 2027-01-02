@@ -8,7 +8,9 @@ Package {
         Dep { name: "client.icons", allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
         Dep { name: "client.media" }
-        Dep { name: "client.links" }
+        Dep { name: "client.links" }, Dep { name: "text" }, Dep { name: "client.html", allow_ffi: true }
+        Dep { name: "client.sites" }, Dep { name: "client.web" }, Dep { name: "client.workspaces" }
+        Dep { name: "webview", allow_ffi: true }
         Dep { name: "client.device" }
     ]
 }

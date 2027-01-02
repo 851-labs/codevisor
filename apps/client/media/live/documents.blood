@@ -29,6 +29,22 @@ fn document(path: str, kind: client.media.Kind, size: client.media.Size, folder:
     move copy
 }
 
+/// Code and notes have hundreds of names, so the first bytes say whether somebody can read it.
+fn is_text(path: str) -> bool needs { std.sys.Fs } {
+    // One that can't be read is offered as a file.
+    let file = std.sys.Fs.open(path, .Read) ?? return false
+    defer std.sys.Fs.close_quiet(move file)
+    let bytes = std.bytes.Bytes.new()
+    if (try std.sys.Fs.read_at(file, 0, 4096, mut bytes)) is .Err(_) || bytes.is_empty() { return false }
+    for i in 0..bytes.len() { if bytes.view_of()[i] == 0 { return false } }
+    // The last letter can be cut in two.
+    let whole = std.num.max(bytes.len(), 3) - 3
+    for end in whole..bytes.len() + 1 {
+        if (try std.bytes.to_str(bytes.view_range(0, std.num.min(end, bytes.len())))) is .Ok(_) { return true }
+    }
+    false
+}
+
 priv fn pages(path: str) -> Option<u64> needs { std.sys.Process } {
     let cmd = std.sys.command("pdfinfo")
     cmd.timeout_ns = 10000000000

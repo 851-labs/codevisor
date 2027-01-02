@@ -1,0 +1,122 @@
+/// The sites that are open. Each has a task that waits for its page, and one more for each file that the page asks for.
+namespace client.sites.live
+
+pub enum Job {
+    Open(client.sites.Site, client.sites.File), Rewrite(client.sites.Site, Option<str>)
+    Keep(Vec<client.sites.Site>, Vec<client.sites.Site>)
+}
+@derive(Eq) priv struct Kept { all: Vec<client.sites.Site> = [], showing: Vec<client.sites.Site> = [] }
+pub layer Live(line: view worker.ClientEnd<Job, client.sites.Event>): client.sites.Sites {
+    let serial: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    let kept: std.sync.Mutex<Kept> = std.sync.Mutex.new(Kept {})
+    fn open(file: client.sites.File) -> client.sites.Site {
+        let site = client.sites.Site { number: serial.with { mut n => n += 1; n } }
+        line.send_latest(.Open(site, file.clone()), { _ => false })
+        site
+    }
+    fn rewrite(site: client.sites.Site, text: Option<str>) {
+        line.send_latest(.Rewrite(site, text.clone()), { old => old is .Rewrite(other, _) && other == site })
+    }
+    fn keep(all: Vec<client.sites.Site>, showing: Vec<client.sites.Site>) {
+        // It is said at every turn of the window, and mostly nothing is new.
+        let is_known = kept.with { mut last =>
+            let now = Kept { all: all.clone(), showing: showing.clone() }
+            let same = last == now
+            last = move now
+            same
+        }
+        if !is_known { line.send_latest(.Keep(all.clone(), showing.clone()), { old => old is .Keep(_, _) }) }
+    }
+    fn take_events() -> Vec<client.sites.Event> { line.take_events() }
+}
+
+struct Open {
+    site: client.sites.Site, file: client.sites.File, showing: bool = true
+    /// What the page has got so far, with the version of each file.
+    seen: Vec<(str, str)> = []
+}
+struct Served {
+    /// Those that a task is about to begin with.
+    started: Vec<client.sites.Site> = []
+    open: Vec<Open> = []
+}
+fn Served.find(s: Served, site: client.sites.Site) -> Option<u64> { s.open.find_index({ one => one.site == site }) }
+fn Served.file(s: Served, site: client.sites.Site) -> Option<client.sites.File> {
+    .Some(s.open[s.find(site)?].file.clone())
+}
+/// A page that begins anew has nothing yet.
+fn Served.begin_page(mut s: Served, site: client.sites.Site) {
+    let i = s.find(site) ?? return
+    s.open[i].seen = []
+}
+fn Served.saw(mut s: Served, site: client.sites.Site, path: str, version: str) {
+    let i = s.find(site) ?? return
+    s.open[i].seen.retain { one => one.0 != path }
+    s.open[i].seen.push((path.clone(), version.clone()))
+}
+fn Served.obey(mut s: Served, move job: Job) -> Option<client.sites.Event> {
+    match move job {
+        .Open(site, file) => {
+            s.open.push(Open { site, file })
+            s.started.push(site)
+        }
+        .Rewrite(site, text) => if s.find(site) is .Some(i) && s.open[i].file.text != text {
+            s.open[i].file.text = move text
+            return .Some(.{ site, news: .Changed })
+        }
+        .Keep(all, showing) => {
+            s.open.retain { one => all.contains(one.site) }
+            for one in mut s.open { one.showing = showing.contains(one.site) }
+        }
+    }
+    .None
+}
+
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.sites.Event>>) needs {
+    client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.tasks.Tasks
+} {
+    let (jobs, state) = worker.WorkerEnd.split(end.recv() ?? return, Served {})
+    scope {
+        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        while jobs.next() is .Some(job) {
+            tasks = without_finished(move tasks)
+            let begins = worker.shared_lock(state).with { mut l =>
+                if move l.state.obey(job.clone()) is .Some(event) { l.post(move event) }
+                !l.state.started.is_empty()
+            }
+            if begins { tasks.push(fork { serve_site(state) }) }
+        }
+        for one in move tasks { std.tasks.Task.cancel(move one) }
+    }
+    worker.release_state(move state)
+    worker.JobReceiver.release(move jobs)
+}
+fn without_finished(
+    move all: Vec<std.tasks.Task<(), std.tasks.NoError>>
+) -> Vec<std.tasks.Task<(), std.tasks.NoError>> needs { std.tasks.Tasks } {
+    let out: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+    for one in move all { if one.is_finished() { std.tasks.Task.join_ok(move one) } else { out.push(move one) } }
+    out
+}
+
+priv fn page(text: str) -> client.sites.File {
+    client.sites.File { machine: "laptop", path: "/work/index.html", root: "/work", text: .Some(text.clone()) }
+}
+test "edits make a page new, and what nobody keeps any more ends" {
+    let s = Served {}
+    let (one, two) = (client.sites.Site { number: 1 }, client.sites.Site { number: 2 })
+    assert s.obey(.Open(one, page("a"))) is .None && s.obey(.Open(two, page("b"))) is .None
+    assert s.obey(.Rewrite(one, .Some("a"))) is .None
+    assert s.obey(.Rewrite(one, .Some("c"))) is .Some(e) && e.site == one && e.news is .Changed
+    let _ = s.obey(.Keep([two], []))
+    assert s.file(one) is .None && s.file(two) is .Some(_) && !s.open[0].showing
+}
+test "a page that begins anew forgets what it had" {
+    let s = Served {}
+    let one = client.sites.Site { number: 1 }
+    let _ = s.obey(.Open(one, page("a")))
+    s.saw(one, "/work/a.css", "1")
+    s.begin_page(one)
+    s.saw(one, "/work/index.html", "2")
+    assert s.open[0].seen.len() == 1
+}

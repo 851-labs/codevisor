@@ -7,6 +7,9 @@ pub struct Assets {
     pub presentation: Presentation = .Document
     /// Pass paths to a workspace editor which checks access. Never open them on this computer.
     pub workspace_files: bool = false
+    /// For the text of a file: the folder that it is in, from the top of its workspace. Links start there, and the
+    /// pictures in them can be supplied.
+    pub document_folder: Option<str> = .None
     /// Exact names available in this gallery. A relative link never grants access to a file by itself.
     pub siblings: Set<str> = Set.new()
     /// The text of each granted file, by its path.
@@ -46,6 +49,7 @@ pub fn Assets.link_target(a: Assets, link: str) -> Option<Target> {
     if a.images.get_cloned(link) is .Some(image) { return .Some(.Image(image.source)) }
     if note_number(link) is .Some(n) { return .Some(.Note(n)) }
     if kit.is_web_url(link) { return .Some(.Web(link.clone())) }
+    if a.document_folder is .Some(folder) { return .Some(.File(document_path(link, folder)?)) }
     if a.workspace_files && workspace_path(link) is .Some(path) { return .Some(.File(path)) }
     let folder = a.video_folder ?? return .None
     if video_path(link, folder) is .Some(path) { .Some(.Video(path)) } else { .None }
@@ -66,6 +70,24 @@ priv fn workspace_path(link: str) -> Option<str> {
     if rest.is_empty() { return .None }
     for part in rest.split("/") { if part.is_empty() || part == ".." || part == "." { return .None } }
     .Some(move file)
+}
+
+/// The same for a link in a file of `folder`, where `..` is the folder above as long as that is in the workspace.
+priv fn document_path(link: str, folder: str) -> Option<str> {
+    if link.starts_with("/") || link.starts_with("file:") { return workspace_path(link) }
+    let end = link.find("#") ?? link.len()
+    let parts: Vec<str> = []
+    for part in folder.split("/") { if !part.is_empty() { parts.push(part.clone()) } }
+    let given = link[..end].clone().split("/")
+    for i in 0..given.len() {
+        if given[i] == "." || given[i].is_empty() && i > 0 { continue }
+        if given[i] == ".." {
+            let _ = parts.pop() catch { std.NotFound => return .None }
+            continue
+        }
+        parts.push(given[i].clone())
+    }
+    workspace_path("${std.text.join(parts, "/")}${link[end..]}")
 }
 
 /// The whole path of the video on this Mac that `link` names, which may be from `folder`.
@@ -255,10 +277,31 @@ pub fn State.sibling_images(s: State, limit: u64) -> Vec<(str, str)> {
     }
     move found
 }
+/// The pictures of a document by their links, with the path of each in the workspace.
+pub fn State.document_images(s: State, limit: u64) -> Vec<(str, str)> {
+    let found: Vec<(str, str)> = []
+    for block in s.doc.blocks {
+        if found.len() >= limit { break }
+        if block.image.is_empty() || found.any({ one => one.0 == block.image }) { continue }
+        if s.assets.link_target(block.image) is .Some(.File(path)) { found.push((block.image.clone(), path)) }
+    }
+    move found
+}
 /// Keep selection and code wrapping as the picture arrives.
 pub fn State.supply_picture(mut s: State, link: str, image: kit.images.Image) {
-    if !(s.assets.link_target(link) is .Some(.File(name)) && s.assets.siblings.contains(name)) { return }
+    let .Some(.File(name)) = s.assets.link_target(link) else { return }
+    if s.assets.document_folder is .None && !s.assets.siblings.contains(name) { return }
     for i in 0..s.doc.blocks.len() {
         if s.doc.blocks[i].image == link { s.doc.blocks[i].kind = .Image(image.clone()) }
     }
+}
+
+test "a link in a document starts in its folder and can't leave the workspace" {
+    let a = Assets { document_folder: .Some("docs/guide") }
+    for (link, path) in [
+        ("a.md", "docs/guide/a.md"), ("./img/b%20c.png", "docs/guide/img/b c.png"), ("../top.png", "docs/top.png")
+        ("../../src/a.ts#L3", "src/a.ts#L3"), ("/src/a.ts", "/src/a.ts")
+    ] { assert a.link_target(link) is .Some(.File(to)) && to == path }
+    assert a.link_target("../../../etc/passwd") is .None && a.link_target("//host/a") is .None
+    assert a.link_target("https://example.org/") is .Some(.Web(_)) && a.link_target("mailto:a@example.org") is .None
 }

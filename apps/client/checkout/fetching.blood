@@ -74,7 +74,7 @@ priv fn bring(at: api.Address, path: str, is_folder: bool, staging: str, told: (
     let result = api.live.download(at, request) { piece, total =>
         if (try std.sys.Fs.write_all(file, piece)) is .Err(_) { is_full = true; return false }
         got += piece.len()
-        told(got, total)
+        told(got, total.bytes)
         true
     }
     std.sys.Fs.close_quiet(move file)

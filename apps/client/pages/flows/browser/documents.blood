@@ -1,0 +1,61 @@
+/// The HTML files that editors show as pages.
+namespace client.pages
+
+pub fn State.documents_turn(
+    mut s: State, mut window: webview.Window, shown: bool, news: Vec<client.sites.Event>
+) -> bool needs { client.sites.Sites, client.web.Routes, webview.Pages } {
+    let root = s.recent_files.root.clone() ?? return false
+    let of = client.html.Checkout { machine: s.machine.clone(), root: move root }
+    let targets: Vec<(str, client.sites.Target)> = []
+    let changed = false
+    for i in 0..s.tabs.len() {
+        let tab = s.tabs[i].id.text.clone()
+        for leaf in mut s.tabs[i].leaves {
+            if !(leaf.content is .Editor(e) && e.has_page()) { continue }
+            let .Editor(part) = std.mem.replace(mut leaf.content, .Placeholder(.Empty)) else { continue }
+            let outside: Option<ui.Id> = .None
+            for card in s.cards {
+                if card.tab == tab && card.pane == leaf.pane && card.frame is .Window(key, _) { outside = .Some(key) }
+            }
+            let visible = outside.is_some() || shown && s.selected == i
+            let (is_new, all) = part.page_turn(mut window, visible, of, news, outside)
+            if is_new { changed = true }
+            for one in move all { targets.push((tab.clone(), move one)) }
+            leaf.content = .Editor(move part)
+        }
+    }
+    for (tab, target) in move targets { s.visit_target(tab, target, of.root) }
+    changed
+}
+/// The sites of all pages here, and whether each of them shows.
+pub fn State.sites(s: State, shown: bool) -> Vec<(client.sites.Site, bool)> {
+    let out: Vec<(client.sites.Site, bool)> = []
+    for i in 0..s.tabs.len() {
+        for leaf in s.tabs[i].leaves {
+            if leaf.content is .Editor(part) && part.site() is .Some(site) {
+                let is_beside = s.cards.any({ c =>
+                    c.tab == s.tabs[i].id.text && c.pane == leaf.pane && c.frame is .Window(_, _)
+                })
+                out.push((site, is_beside || shown && s.selected == i))
+            }
+        }
+    }
+    out
+}
+/// A click in a page opens files of the checkout beside it, and everything else in the browser.
+priv fn State.visit_target(mut s: State, tab: str, target: client.sites.Target, root: str) {
+    match target {
+        .File { path, place } => {
+            let clean = root.replace("\\", "/")
+            let folder = if clean.ends_with("/") { clean } else { "$clean/" }
+            let file = path.strip_prefix(folder) ?? return
+            let lines = "$file#$place"
+            s.open_link(if kit.markdown.source_lines(lines) is .Some(_) { lines } else { file.clone() })
+            // From a page one goes on to a page.
+            let i = s.tabs[s.selected].focused_leaf()
+            s.tabs[s.selected].leaves[i].content.show_page()
+        }
+        .Web(url) => { let _ = s.browser_link(tab, url, false) }
+        .Outside(_) | .Nowhere => {}
+    }
+}
