@@ -16,7 +16,7 @@
 - [x] (L) Cover a live or scrolling page with a sheet, palette or split drag without a flash or stale interactive picture. Freeze hidden pages, release memory and reload safely when needed.
 - [x] (M) Move a live page into a separate browser window and back to the workspace.
 - [x] (M) Open Developer Tools with ⌘⌥I and switch between responsive, phone (390 × 844), tablet (820 × 1180) and desktop (1440 × 900) views. Set width and height from 1 to 10,000, rotation, pixel ratio from 0.1 to 8, mobile and touch options, reset and see resize failures.
-- [ ] (L) Let a connected chat open, select, control and close only its own pages, with permission prompts, download progress and device emulation. Refuse missing or disconnected targets and requests to quit the app. waits for client-control to connect the chat to its pages through the existing browser host socket
+- [x] (L) Let a connected chat open, select, control and close only its own pages, with permission prompts, download progress and device emulation. Refuse missing or disconnected targets and requests to quit the app.
 
 ## Browse
 
@@ -173,3 +173,16 @@ A live Mac check with a test chat and the server’s tool gateway declined the f
 ### Restoring a browser tab
 
 The shared pane holds the last completed public address and title, just as Swift's browser navigation record does. The device history retains icons with the last 200 visits for each machine. A restored sidebar can show them before the workspace opens, without starting Chromium. An evicted icon reloads with its page. Dialogs, in-flight requests and chat control grants never go into the cache. The live Chromium back and forward stack lasts only for that page's lifetime.
+
+## How a chat drives its pages
+
+The server's browser tools speak Chromium's protocol for developers. The client has one socket to each machine for it, on every system, and says in it what this computer is called.
+
+- **Whose pages.** A chat has those that it opened and those that its own pages opened. It never sees the other tabs, which the Swift app shows it. A new page stays behind the tab that somebody looks at. That of a bot stands beside its conversation, also if nobody has opened the bot yet. The person is asked once for each connection, and the server waits for the answer. “Take over” beside the address ends it for that page: the chat hears of it, its pointer goes, and the page stays where it is.
+- **The session.** The client attaches to the page with a session of its own in that protocol, so it disturbs neither the client's own questions nor the developer tools. Questions, answers and events go through as they are (`browser/driving`), frames of other sites included. What would reach the whole browser or another page is refused, and so are files of this computer for a chat of another machine.
+- **Sizes.** Another device is the one of the page's own bar, so the person sees it and can change it. Places in the page are counted in points of that device, however small it shows.
+- **Downloads** go to the person's folder, and the machine gets a copy piece by piece.
+- **Permissions** such as location or camera are refused, as in the Swift app, and the chat hears which. On Linux Chromium refuses them itself without asking anybody, so there only the page hears it.
+- **Nobody looks.** Chromium lets such a page sleep, and then each move of the pointer takes five seconds. So the session keeps its page awake.
+
+On Linux the tools read, typed, clicked, took pictures, answered a dialog, followed a popup, downloaded a file and resized a page in a real window. A second chat saw none of it, and after “Take over” the first one lost its page. The nine steps of `packages/blood/scripts/browser/trial.mjs` are also right on Windows and on a Mac with macOS 27.

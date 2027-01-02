@@ -24,6 +24,11 @@ pub struct State {
     priv role: Role = .Browser
     priv exit: Exit = .Idle
     priv driver: Driver = .Person
+    /// How much was asked of Chromium for a chat, and what the chat hasn't heard yet.
+    priv spoken: u64 = 0
+    priv said: Vec<client.web.Heard> = []
+    /// The page of the chat that opened this one.
+    priv opener: Option<str> = .None
     pub address: str
     priv display: str
     /// What the page said that it is called.
@@ -72,20 +77,6 @@ pub enum Msg {
     Edit(str), Submit, Cancel, OpenLocation, Navigate(webview.Navigation), Update(webview.Event)
 }
 
-/// What the menu bar and the palette offer for a page.
-@derive(Copy, Eq, Show, std.Variants) pub enum Order {
-    OpenLocation, DevTools, Reload, LoadAnew, ZoomIn, ZoomOut, ResetZoom, Find, FindNext, FindPrevious
-}
-pub fn Msg.to_do(o: Order) -> Msg {
-    match o {
-        .OpenLocation => .OpenLocation, .DevTools => .DevTools
-        .Reload => .Navigate(.Reload), .LoadAnew => .Navigate(.IgnoreCache)
-        .ZoomIn => .Zoom(.In), .ZoomOut => .Zoom(.Out), .ResetZoom => .Zoom(.Reset)
-        .Find => .ShowFind, .FindNext => .Find(.Next), .FindPrevious => .Find(.Previous)
-    }
-}
-pub fn State.allows(s: State, o: Order) -> bool { !(o is .ResetZoom) || s.percent != 100 }
-
 pub fn State.new(saved: str) -> State {
     let address = if saved.trim().is_empty() { HOME.clone() } else { client.web.shared(saved) ?? saved.clone() }
     let display = display_address(address)
@@ -115,6 +106,7 @@ pub fn State.turn(
     machine: client.workspaces.MachineId, replies: Vec<client.web.Reply>, outside: Option<ui.Id>
 ) -> bool needs { webview.Pages, client.web.Routes } {
     let changed = false
+    s.drive_turn()
     if s.load is .Closed { return false }
     if s.load is .Sample && s.next.is_none() { return false }
     s.take_new_way(machine)
@@ -170,7 +162,7 @@ pub fn State.turn(
         return true
     }
     let .Some(page) = s.load.page() else { return changed }
-    if s.driver is .Person && s.role is .Browser { window.offer(page) }
+    if s.role is .Browser { window.offer(page) }
     if window.place(page, outside) {
         s.snapshot = .Waiting
         if s.load is .Ready(_) | .Hidden(_, _) { webview.Pages.capture(page) }
@@ -194,7 +186,6 @@ pub fn State.turn(
         s.history = .Neither
         return true
     }
-    s.send_page(page)
     if move std.mem.take(mut s.next) is .Some(action) {
         if s.load is .Failed(_, _) | .Diagnosing(_, _, _) { s.load = .Starting(page) }
         webview.Pages.navigate(page, action)
@@ -228,6 +219,7 @@ pub fn State.turn(
         }
         changed = true
     }
+    for message in move webview.Pages.heard(page) { s.hear(message) }
     if s.load.page().is_some() { window.keep(page) }
     if s.tools_turn(mut window, machine, replies, outside) { changed = true }
     changed
@@ -361,9 +353,15 @@ fn State.receive(mut s: State, move e: webview.Event) {
         .Index(n) => s.show_match(n)
         .Icon(_) | .Changed | .Pressure => {}
         .Fetched(r) => s.completed_search(r)
-        .Resized(r) => if !(s.device.status is .Normal) { s.device.answer(r) }
+        .Resized(r) => {
+            if !(s.device.status is .Normal) { s.device.answer(r) }
+            s.sized(r)
+        }
         .Activity(a) => s.checked(e.page, a)
-        .CaptureFailed => if s.load is .WaitingForPaint(_) { s.load = .Failed(e.page, -2) }
+        // The picture before is as good as a new one while nothing hides the page.
+        .CaptureFailed => if s.load is .WaitingForPaint(_) {
+            s.load = if s.snapshot is .Ready { .. } { .Ready(e.page) } else { .Failed(e.page, -2) }
+        }
         .History(history) => s.history = history
         .Painted => {
             if s.load is .Loading(_) { s.load = .Painting(e.page) }
@@ -376,7 +374,10 @@ fn State.receive(mut s: State, move e: webview.Event) {
             if s.load is .Loading(_) { s.load = .WaitingForPaint(e.page) }
             else if s.load is .Painting(_) { s.load = .Ready(e.page) }
         }
-        .Failed(code) => if code != -3 { s.load = .Failed(e.page, code) }
+        .Failed(code) => if code != -3 {
+            s.load = .Failed(e.page, code)
+            if code <= -1000 { s.lose_session("The page crashed") }
+        }
         .Closed => {
             if s.exit is .Releasing {
                 let restored = State.new(s.address)

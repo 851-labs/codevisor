@@ -25,6 +25,7 @@ extern uint64_t web_open(uint32_t slot, const uint8_t *url, size_t length, const
 extern int32_t web_attach(uint64_t host, uint32_t slot, uint64_t view);
 extern void web_action(uint32_t slot, int32_t action, const uint8_t *text, size_t length);
 extern uint64_t web_take(uint32_t slot, uint8_t *out, size_t capacity);
+extern uint64_t web_heard(uint32_t slot, uint8_t *out, size_t capacity);
 extern uint32_t web_live(uint32_t slot, uint32_t *width, uint32_t *height, double *scale, uint32_t *background);
 extern void web_stop(void);
 
@@ -539,6 +540,83 @@ static void hear_an_app(int port) {
     act(12, ACTION_CLOSE, "");
     assert(hears(12, "\"closed\":true"));
 }
+// A chat drives a page over Chromium's protocol for developers, in a session of its own.
+static char spoken[1 << 22];
+static void speak(uint32_t slot, int action, const char *message) { web_action(slot, action, (const uint8_t *)message, strlen(message)); }
+static const char *answers(uint32_t slot, const char *what) {
+    size_t size = 0;
+    for (const uint64_t until = now_ms() + PATIENCE_MS; now_ms() < until; listen_for(50)) {
+        for (uint64_t next; (next = web_heard(slot, (uint8_t *)spoken, 0)); size = 0) {
+            assert(size + next < sizeof spoken - 1 && web_heard(slot, (uint8_t *)spoken, sizeof spoken - 1) == next);
+            spoken[next] = 0;
+            if (strstr(spoken, what)) return spoken;
+        }
+    }
+    fprintf(stderr, "nobody said %s, but at last: %.600s\n", what, spoken);
+    assert(false);
+    return NULL;
+}
+static void part_of(const char *from, const char *name, char out[static 64]) {
+    const char *at = strstr(from, name);
+    assert(at && sscanf(at + strlen(name), "%63[^\"]", out) == 1);
+}
+static void in_session(uint32_t slot, int action, const char *session, const char *rest) {
+    char message[2048];
+    assert(snprintf(message, sizeof message, "{%s,\"sessionId\":\"%s\"}", rest, session) < (int)sizeof message);
+    speak(slot, action, message);
+}
+static void drive_a_page(void) {
+    char target[64], session[64], message[256], guid[64], file[256];
+    visit(1, "<body style='margin:0;height:100vh' onclick='document.title = [event.clientX, event.clientY, innerWidth].join()'>");
+    speak(1, ACTION_SPEAK, "{\"id\":1000000001,\"method\":\"Target.getTargetInfo\",\"params\":{}}");
+    part_of(answers(1, "\"id\":1000000001"), "\"targetId\":\"", target);
+    snprintf(message, sizeof message, "{\"id\":1000000002,\"method\":\"Target.attachToTarget\",\"params\":{\"targetId\":\"%s\",\"flatten\":true}}", target);
+    speak(1, ACTION_SPEAK, message);
+    part_of(answers(1, "\"id\":1000000002"), "\"sessionId\":\"", session);
+
+    // What it says is as large as it is, and the client's own questions go on beside it.
+    in_session(1, ACTION_SPEAK, session, "\"id\":1000000003,\"method\":\"Runtime.evaluate\",\"params\":{\"expression\":\"'x'.repeat(1000000)\"}");
+    assert(strlen(answers(1, "\"id\":1000000003")) > 1000000);
+    act(1, ACTION_CHECK, "{\"id\":5,\"expression\":\"true\"}");
+    assert(hears(1, "\"activity\":{\"id\":5,\"safe\":true"));
+    in_session(1, ACTION_SPEAK, session, "\"id\":1000000004,\"method\":\"Runtime.enable\",\"params\":{}");
+    in_session(1, ACTION_SPEAK, session, "\"id\":1000000005,\"method\":\"Runtime.evaluate\",\"params\":{\"expression\":\"console.log('to whoever listens')\"}");
+    answers(1, "to whoever listens");
+
+    // A device that is larger than its place shows smaller. Whoever drives it counts in points of the page.
+    act(1, ACTION_DEVICE, "{\"id\":6,\"width\":1280,\"height\":960,\"ratio\":1,\"mobile\":false,\"touch\":false}");
+    assert(hears(1, "\"resize\":{\"id\":6,\"ok\":true}"));
+    forget(1);
+    in_session(1, ACTION_POINT, session, "\"id\":1000000006,\"method\":\"Input.dispatchMouseEvent\",\"params\":{\"type\":\"mousePressed\",\"x\":1000,\"y\":700,\"button\":\"left\",\"clickCount\":1}");
+    in_session(1, ACTION_POINT, session, "\"id\":1000000007,\"method\":\"Input.dispatchMouseEvent\",\"params\":{\"type\":\"mouseReleased\",\"x\":1000,\"y\":700,\"button\":\"left\",\"clickCount\":1}");
+    answers(1, "\"id\":1000000007");
+    assert(hears(1, "\"title\":\"1000,700,1280\""));
+    in_session(1, ACTION_SPEAK, session, "\"id\":1000000008,\"method\":\"Page.captureScreenshot\",\"params\":{}");
+    answers(1, "\"id\":1000000008,\"result\":{\"data\":\"iVBOR");
+    act(1, ACTION_DEVICE, "{\"id\":7,\"width\":0,\"height\":0,\"ratio\":1,\"mobile\":false,\"touch\":false}");
+    assert(hears(1, "\"resize\":{\"id\":7,\"ok\":true}"));
+
+    // Chromium keeps a page awake that is driven, also when nobody sees it. Otherwise each move of the pointer takes 5 s.
+    in_session(1, ACTION_SPEAK, session, "\"id\":1000000011,\"method\":\"Emulation.setFocusEmulationEnabled\",\"params\":{\"enabled\":true}");
+    answers(1, "\"id\":1000000011");
+    guests[1].calls->shows(guests[1].self, false);
+    const uint64_t moved_at = now_ms();
+    in_session(1, ACTION_POINT, session, "\"id\":1000000012,\"method\":\"Input.dispatchMouseEvent\",\"params\":{\"type\":\"mouseMoved\",\"x\":90,\"y\":60}");
+    answers(1, "\"id\":1000000012");
+    assert(now_ms() - moved_at < 4000);
+    guests[1].calls->shows(guests[1].self, true);
+
+    // Its machine may be another one, so it gets what the page downloads.
+    in_session(1, ACTION_SPEAK, session, "\"id\":1000000009,\"method\":\"Runtime.evaluate\",\"params\":{\"expression\":\"Object.assign(document.createElement('a'), {download: 'said.txt', href: 'data:text/plain,hello'}).click()\"}");
+    part_of(answers(1, "Browser.downloadWillBegin"), "\"guid\":\"", guid);
+    assert(strstr(spoken, "\"suggestedFilename\":\"said.txt\""));
+    snprintf(file, sizeof file, "\"guid\":\"%s\",\"data\":\"aGVsbG8=\"", guid);
+    answers(1, file);
+    answers(1, "\"state\":\"completed\"");
+    snprintf(message, sizeof message, "{\"id\":1000000010,\"method\":\"Target.detachFromTarget\",\"params\":{\"sessionId\":\"%s\"}}", session);
+    speak(1, ACTION_SPEAK, message);
+    answers(1, "\"id\":1000000010");
+}
 static void drag_things(void) {
     visit(1, "<body ondragover='event.preventDefault()' ondrop='event.preventDefault(); const d = event.dataTransfer, n = d.files.length, f = d.files[0], all = [[...d.types].join(), "
              "d.getData(%22text/plain%22), d.getData(%22text/uri-list%22)]; if (!f) document.title = all.join(); "
@@ -807,6 +885,7 @@ int main(void) {
     assert(hears(5, "\"closed\":true"));
     visit_dark(1);
     web_dark(0);
+    drive_a_page();
 
     const int port = begin_machine();
     write_after_search(1, port);

@@ -10,6 +10,7 @@
 #include <string.h>
 #include <windows.h>
 
+#include "../heard.h"
 #include "../protocol.h"
 
 extern void blood_windows_wake(void);
@@ -28,6 +29,7 @@ typedef struct Slot {
     Life life;
     char *update;
     uint32_t update_size;
+    Heard heard;
     uint8_t *pixels;
     uint32_t pixels_size;
     Picture picture;
@@ -87,6 +89,7 @@ static void keep(Head about, uint8_t *bytes) {
         s->pixels_size = about.size - sizeof s->picture;
     } else {
         if (about.kind == SAY_GONE) s->life = GONE;
+        if (about.kind == SAY_HEARD) keep_said(&s->heard, bytes, about.size);
         free(bytes);
     }
 }
@@ -245,6 +248,7 @@ static void drop_gone(void) {
         *at = s->next;
         if (s->window) DestroyWindow(s->window);
         free(s->update);
+        forget_said(&s->heard);
         free(s->pixels);
         free(s->session);
         free(s);
@@ -369,6 +373,13 @@ uint64_t web_take(uint32_t slot, uint8_t *out, size_t capacity) {
     }
     ReleaseSRWLockExclusive(&guard);
     if (size) tell(slot, ASK_MORE, NULL, 0, NULL, 0);
+    return size;
+}
+uint64_t web_heard(uint32_t slot, uint8_t *out, size_t capacity) {
+    AcquireSRWLockExclusive(&guard);
+    Slot *s = find(slot);
+    const uint64_t size = s ? take_said(&s->heard, out, capacity) : 0;
+    ReleaseSRWLockExclusive(&guard);
     return size;
 }
 uint64_t web_pixels(uint32_t slot, uint8_t *out, size_t capacity, uint32_t *width, uint32_t *height, double *scale) {

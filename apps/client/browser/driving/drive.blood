@@ -1,0 +1,301 @@
+/// A chat that drives its page over a session of Chromium's protocol, which begins as soon as the page is there.
+namespace client.browser
+
+struct Sent { number: u64, ticket: u64 }
+struct Asked { session: str, question: client.web.Question }
+enum Reach {
+    /// Nothing was asked yet, as the page isn't there.
+    Waiting(Vec<Asked>)
+    /// Chromium is asked what it calls the page.
+    Naming(u64, Vec<Asked>)
+    Joining(u64, Vec<Asked>)
+    /// In Chromium's own session, with those of the frames that are pages of other sites.
+    Live(str, Vec<str>)
+}
+// Independent: a question for another size is answered by the client, whatever the session does.
+struct Drive {
+    target: client.web.Target
+    /// The session as the chat knows it.
+    key: str
+    reach: Reach = .Waiting([])
+    sent: Vec<Sent> = []
+    sizing: Option<Sent> = .None
+}
+
+/// Ownership lives on the controller, so a split or tab move carries it along. Restored tabs always start personal.
+enum Driver { Person, Owned(client.web.Target), Attached(Drive) }
+fn Driver.target(d: Driver) -> Option<view client.web.Target> {
+    match d { .Person => .None, .Owned(t) => .Some(t), .Attached(drive) => .Some(drive.target) }
+}
+
+priv const MOST_WAITING: u64 = 128
+
+fn State.say(mut s: State, move what: client.web.Said) {
+    let owner = s.driver.target() ?? return
+    s.said.push(client.web.Heard { owner: owner.owner.clone(), what: move what })
+}
+pub fn State.take_said(mut s: State) -> Vec<client.web.Heard> { std.mem.take(mut s.said) }
+
+priv fn State.number(mut s: State) -> u64 {
+    s.spoken += 1
+    webview.DRIVER_NUMBER + s.spoken
+}
+priv fn State.speak(mut s: State, method: str, move params: api.Json, move session_id: Option<str> = .None) -> u64 {
+    let id = s.number()
+    let message = Spoken { id, method: method.clone(), params: move params, session_id: move session_id }
+    s.commands.push(.Speak(std.json.encode(message)))
+    id
+}
+
+/// The chat lets go of the page, or has to. Its own target stays with it.
+priv fn State.let_go(mut s: State, why: str) {
+    let drive = match s.driver { .Attached(d) => d.clone(), .Person | .Owned(_) => return }
+    if drive.reach is .Live(session, _) && s.load.page().is_some() {
+        let _ = s.speak("Target.detachFromTarget", api.Json.of(Session { session_id: session.clone() }))
+    }
+    for one in drive.sent { s.say(.Refused(one.ticket, why.clone())) }
+    if drive.sizing is .Some(one) { s.say(.Refused(one.ticket, why.clone())) }
+    if drive.reach is .Waiting(all) | .Naming(_, all) | .Joining(_, all) {
+        for one in all { s.say(.Refused(one.question.ticket, why.clone())) }
+    }
+    s.driver = .Owned(drive.target.clone())
+}
+/// What draws the chat's pointer in the page, for the browser tools of a server.
+priv const REMOVE_POINTER: str = "document.getElementById('codevisor-pointer-layer')?.remove()"
+fn State.take_over(mut s: State) {
+    // It lies there for a minute after the chat is done, too.
+    if s.driver is .Person { return }
+    if s.load.page().is_some() { s.commands.push(.Run(REMOVE_POINTER)) }
+    s.let_go("The person took this page over")
+    s.driver = .Person
+}
+/// The program of the page is gone, and the session with it. The chat can attach again.
+fn State.lose_session(mut s: State, why: str) {
+    let .Attached(d) = s.driver else { return }
+    let params = api.Json.of(Session { session_id: d.key.clone() })
+    s.let_go(why)
+    s.say(.Event(api.Json.of(Event { method: "Target.detachedFromTarget", params })))
+}
+/// Begins the session, in the turn in which the page is there.
+fn State.drive_turn(mut s: State) {
+    if !(s.driver is .Attached(_)) { return }
+    if s.load is .Unavailable(_) | .Closed { s.lose_session("Page unavailable"); return }
+    if s.load.page().is_none() || s.load is .Starting(_) { return }
+    let .Attached(d) = s.driver else { return }
+    let .Waiting(all) = d.reach else { return }
+    let (drive, waiting) = (d.clone(), all.clone())
+    drive.reach = .Naming(s.speak("Target.getTargetInfo", nothing()), move waiting)
+    s.driver = .Attached(move drive)
+}
+
+pub fn State.info(s: State, move id: str) -> client.web.PageInfo {
+    client.web.PageInfo { id, title: s.name().to_owned(), url: s.address.clone(), opener: s.opener.clone() }
+}
+pub fn State.target(s: State, channel: client.web.Channel) -> Option<str> {
+    let target = s.driver.target() ?? return .None
+    if s.load is .Closed || target.owner != channel { return .None }
+    .Some(target.id.clone())
+}
+pub fn State.owner(s: State) -> Option<client.web.Target> {
+    if s.load is .Closed { return .None }
+    .Some(s.driver.target()?.to_owned())
+}
+pub fn State.owned(address: str, move target: client.web.Target) -> State {
+    let s = State.new(address)
+    s.driver = .Owned(move target)
+    s
+}
+/// What a page of a chat opened is the chat's too.
+pub fn State.belongs(mut s: State, move target: client.web.Target, opener: str) {
+    let id = target.id.clone()
+    s.driver = .Owned(move target)
+    s.opener = .Some(opener.clone())
+    s.say(.Opened(s.info(move id)))
+}
+pub fn State.disconnect(mut s: State, channel: client.web.Channel) {
+    if s.target(channel).is_some() { s.take_over() }
+}
+/// Whether a chat is at work in it just now. Between its turns it only has the page.
+pub fn State.is_attached(s: State) -> bool { s.driver is .Attached(_) }
+pub fn State.attached(s: State, channel: client.web.Channel, session: str) -> bool {
+    let .Attached(d) = s.driver else { return false }
+    if d.target.owner != channel || s.load is .Closed { return false }
+    d.key == session || d.reach is .Live(_, frames) && frames.contains(session)
+}
+
+pub fn State.control(mut s: State, channel: client.web.Channel, action: client.web.Action, serial: u64)
+    -> client.web.Answer {
+    let target = s.target(channel) ?? return .Refused("Browser tab closed")
+    match action {
+        .Attach(id) if id == target => {
+            s.let_go("The chat attached anew")
+            let key = "session-$serial"
+            let own = client.web.Target { owner: channel.clone(), id: move target }
+            s.driver = .Attached(Drive { target: move own, key: key.clone() })
+            .Attached(move key)
+        }
+        .Detach(key) if s.attached(channel, key) => { s.let_go("The chat let go of this page"); .Done }
+        .Ask(key, q) if s.attached(channel, key) => s.ask(key, q)
+        .Open(_) | .List | .Activate(_) | .Close(_) | .Attach(_) | .Detach(_) | .Ask(_, _) =>
+            .Refused("Unknown browser session")
+    }
+}
+
+priv fn State.ask(mut s: State, session: str, q: client.web.Question) -> client.web.Answer {
+    if s.load is .Unavailable(_) { return .Refused("Page unavailable") }
+    let .Attached(d) = s.driver else { return .Refused("Unknown browser session") }
+    if d.key == session {
+        if q.method == "Page.navigate" {
+            let .Ok(to) = move (try q.params.read<Address>()) else { return .Refused("Invalid address") }
+            if to.url != "about:blank" && !kit.is_web_url(to.url) {
+                return .Refused("Enter an HTTP or HTTPS address")
+            }
+        }
+        if s.sizes(q) { return s.size(q) }
+    }
+    match d.reach {
+        .Live(own, _) => s.pass(if d.key == session { own.clone() } else { session.clone() }, d.key != session, q)
+        .Waiting(all) | .Naming(_, all) | .Joining(_, all) => {
+            if all.len() >= MOST_WAITING { return .Refused("Page unavailable") }
+            let more = all.clone()
+            more.push(Asked { session: session.clone(), question: q.clone() })
+            let reach: Reach = match d.reach {
+                .Naming(id, _) => .Naming(id, move more), .Joining(id, _) => .Joining(id, move more)
+                .Waiting(_) | .Live(_, _) => .Waiting(move more)
+            }
+            s.driver = .Attached(Drive { reach: move reach, ..d.clone() })
+        }
+    }
+    .Later
+}
+priv fn State.pass(mut s: State, session: str, is_frame: bool, q: client.web.Question) {
+    let number = s.number()
+    let message = std.json.encode(Spoken {
+        id: number, method: q.method.clone(), params: q.params.clone(), session_id: .Some(session.clone())
+    })
+    s.commands.push(if names_place(q.method) && !is_frame { .Point(move message) } else { .Speak(move message) })
+    if s.driver is .Attached(d) {
+        let drive = d.clone()
+        drive.sent.push(Sent { number, ticket: q.ticket })
+        s.driver = .Attached(move drive)
+    }
+    // Until it goes on, a page that failed says only what its error page is.
+    if goes_elsewhere(q.method) && s.load is .Failed(page, _) | .Diagnosing(page, _, _) { s.load = .Loading(page) }
+}
+
+fn State.hear(mut s: State, text: str) {
+    // Chromium writes no other, and nobody could answer one that can't be read.
+    let m = std.json.decode<Message>(text) ?? return
+    if m.id is .Some(number) { s.hear_answer(number, m) } else if m.method is .Some(method) { s.hear_event(method, m) }
+}
+priv fn State.hear_answer(mut s: State, number: u64, m: Message) {
+    let .Attached(d) = s.driver else { return }
+    let result = m.result.clone() ?? nothing()
+    match d.reach {
+        .Naming(id, waiting) if id == number => {
+            let drive = d.clone()
+            let all = waiting.clone()
+            let .Ok(info) = move (try result.read<TargetInfo>()) else { s.let_go("Missing browser target"); return }
+            let flat = api.Json.of(Flat { target_id: info.target_info.target_id.clone() })
+            drive.reach = .Joining(s.speak("Target.attachToTarget", move flat), move all)
+            s.driver = .Attached(move drive)
+        }
+        .Joining(id, waiting) if id == number => {
+            let drive = d.clone()
+            let all = waiting.clone()
+            let .Ok(to) = move (try result.read<Session>()) else { s.let_go("Couldn’t attach browser"); return }
+            drive.reach = .Live(to.session_id.clone(), [])
+            s.driver = .Attached(move drive)
+            // Chromium lets a page sleep that nobody sees, and then each move of the pointer takes 5 seconds.
+            let awake = api.Json.of(Enabled { enabled: true })
+            let _ = s.speak("Emulation.setFocusEmulationEnabled", move awake, .Some(to.session_id.clone()))
+            for one in all { s.pass(to.session_id, false, one.question) }
+        }
+        .Waiting(_) | .Naming(_, _) | .Joining(_, _) | .Live(_, _) => {
+            let i = d.sent.find_index({ one => one.number == number }) ?? return
+            let drive = d.clone()
+            let ticket = d.sent[i].ticket
+            let _ = drive.sent.try_remove(i)
+            s.driver = .Attached(move drive)
+            if m.error is .Some(why) { s.say(.Refused(ticket, why.message.clone())) }
+            else { s.say(.Result(ticket, move result)) }
+        }
+    }
+}
+priv fn State.hear_event(mut s: State, method: str, m: Message) {
+    let .Attached(d) = s.driver else { return }
+    let .Live(own, frames) = d.reach else { return }
+    // What the client says itself, such as of a download, belongs to the page and names no session.
+    let session = m.session_id.clone() ?? own.clone()
+    if session != own && !frames.contains(session) { return }
+    let params = m.params.clone() ?? nothing()
+    let key: Option<str> = if session != own { .Some(session.clone()) } else if method.starts_with("Browser.")
+        || method == "Codevisor.downloadData" { .None } else { .Some(d.key.clone()) }
+    let about: Option<Session> = try params.read<Session>()
+    if about is .Some(frame) {
+        let all = frames.clone()
+        if method == "Target.attachedToTarget" { all.push(frame.session_id.clone()) }
+        if method == "Target.detachedFromTarget" { all.retain { f => f != frame.session_id } }
+        if all.len() != frames.len() {
+            s.driver = .Attached(Drive { reach: .Live(own.clone(), move all), ..d.clone() })
+        }
+    }
+    s.say(.Event(api.Json.of(Event { method: method.clone(), params, session_id: key })))
+}
+
+// ---- A made-up device. The person sees and can change it too, so it is the one of the page's own bar.
+
+priv fn State.sizes(s: State, q: client.web.Question) -> bool {
+    match q.method {
+        "Emulation.setDeviceMetricsOverride" | "Emulation.clearDeviceMetricsOverride" => true
+        "Emulation.setTouchEmulationEnabled" => !(s.device.status is .Normal)
+        _ => false
+    }
+}
+priv fn whole(n: f64) -> str { if n >= 0.0 && n <= 1e6 { "${n.round().to_i64()}" } else { "0" } }
+priv fn State.size(mut s: State, q: client.web.Question) -> client.web.Answer {
+    let device = s.device.clone()
+    let op: SizeMsg = match q.method {
+        "Emulation.setDeviceMetricsOverride" => {
+            let .Ok(size) = move (try q.params.read<Metrics>()) else { return .Refused("Invalid viewport") }
+            device.width = whole(size.width)
+            device.height = whole(size.height)
+            let ratio = size.device_scale_factor
+            device.ratio = if ratio == ratio.round() { whole(ratio) } else { "$ratio" }
+            device.input = if size.mobile { .MobileTouch } else { .Mouse }
+            .Apply
+        }
+        "Emulation.setTouchEmulationEnabled" => {
+            let wanted = move (try q.params.read<Enabled>()) is .Ok(touch) && touch.enabled
+            device.input = match device.input {
+                .Mouse | .Touch => if wanted { .Touch } else { .Mouse }
+                .MobileMouse | .MobileTouch => if wanted { .MobileTouch } else { .MobileMouse }
+            }
+            .Apply
+        }
+        _ => .Reset
+    }
+    if op is .Apply && device.metrics().is_none() {
+        return .Refused("Viewport must be 1–10000 pixels with a pixel ratio from 0.1 to 8")
+    }
+    let cmds = ui.Cmds.new<Msg>()
+    let .Some(command) = device.change(op, mut cmds) else { return .Refused("Invalid viewport") }
+    if s.driver is .Attached(d) {
+        if d.sizing is .Some(before) { s.say(.Refused(before.ticket, "Another size came after")) }
+    }
+    if s.driver is .Attached(d) {
+        s.driver = .Attached(Drive { sizing: .Some(Sent { number: device.id, ticket: q.ticket }), ..d.clone() })
+    }
+    if op is .Reset { device.status = .Normal }
+    s.device = move device
+    s.commands.push(move command)
+    .Later
+}
+fn State.sized(mut s: State, r: webview.ResizeResult) {
+    let .Attached(d) = s.driver else { return }
+    let .Some(one) = d.sizing else { return }
+    if one.number != r.id { return }
+    let ticket = one.ticket
+    s.driver = .Attached(Drive { sizing: .None, ..d.clone() })
+    s.say(if r.ok { .Result(ticket, nothing()) } else { .Refused(ticket, "Couldn’t resize the page") })
+}

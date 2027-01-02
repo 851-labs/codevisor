@@ -24,9 +24,10 @@ static HWND window_of(const Page *page) {
     RELEASE(host);
     return window;
 }
+// The app gives a page the keyboard. Otherwise each new one takes it, also from somebody who types while it opens behind.
 cef_window_info_t window_info_of(const Page *page) {
-    return (cef_window_info_t){.size = sizeof(cef_window_info_t), .style = PAGE_STYLE, .bounds = {0, 0, page->place.width, page->place.height},
-                               .parent_window = parent_of(page), .runtime_style = CEF_RUNTIME_STYLE_ALLOY};
+    return (cef_window_info_t){.size = sizeof(cef_window_info_t), .ex_style = WS_EX_NOACTIVATE, .style = PAGE_STYLE,
+                               .bounds = {0, 0, page->place.width, page->place.height}, .parent_window = parent_of(page), .runtime_style = CEF_RUNTIME_STYLE_ALLOY};
 }
 void adapt(const Page *page, cef_browser_settings_t *settings) {
     (void)page;
@@ -74,7 +75,8 @@ bool tools_choose_look(const Page *page) { (void)page; return false; }
 
 // ---- Pictures
 
-typedef struct { uint32_t slot; int number; void *png; size_t size; uint8_t *pixels; Picture about; } Developing;
+// What it is made of is either a PNG of Chromium or the window around the page.
+typedef struct { uint32_t slot; int number; void *png; size_t size; HWND window; uint8_t *pixels; Picture about; } Developing;
 static void picture_ready(void *context) {
     Developing *d = context;
     Page *page = page_in(d->slot);
@@ -90,6 +92,7 @@ static void picture_ready(void *context) {
 static DWORD WINAPI develop(void *context) {
     Developing *d = context;
     if (d->png) d->pixels = read_png(d->png, d->size, &d->about.width, &d->about.height);
+    else if (d->window) d->pixels = read_window(d->window, &d->about.width, &d->about.height);
     later(picture_ready, d);
     return 0;
 }
@@ -104,12 +107,34 @@ static void picture_came(Page *page, const char *json, size_t size) {
         if (end) d->png = bytes_of(data, (size_t)(end - data), &d->size);
         break;
     }
+    repeat_device(page);
     if (!QueueUserWorkItem(develop, d, WT_EXECUTELONGFUNCTION)) picture_ready(d);
 }
-
+// Of a window that isn't in sight, Windows gives whatever is on the screen in its place.
+static bool is_in_sight(HWND window) { return IsWindowVisible(window) && !IsIconic(GetAncestor(window, GA_ROOT)); }
+// Chromium takes each picture of a page that is shown smaller in full size, shows it so meanwhile, and sometimes leaves it so.
+// So this one is taken as it lies in sight, in the middle of its pane. While something of the app lies over it, the one before
+// is still good.
+static bool photograph(Page *page) {
+    const HWND pane = parent_of(page);
+    if (fit_of(page).device_scale >= 1) return false;
+    if (!is_in_sight(window_of(page))) {
+        if (!page->is_photographed) return false;
+        page->picture = 0;
+        news_of(page)->picture = PICTURE_TAKEN;
+        return true;
+    }
+    Developing *d = calloc(1, sizeof *d);
+    if (!d) return false;
+    *d = (Developing){.slot = page->slot, .number = page->picture, .window = pane};
+    if (QueueUserWorkItem(develop, d, WT_EXECUTELONGFUNCTION)) return page->is_photographed = true;
+    free(d);
+    return false;
+}
 static void take_picture(Page *page) {
-    cef_browser_host_t *host = page->browser->get_host(page->browser);
     page->picture = next_number();
+    if (photograph(page)) return;
+    cef_browser_host_t *host = page->browser->get_host(page->browser);
     if (!page->observer || !send_method(host, page->picture, "Page.captureScreenshot", "{\"format\":\"png\",\"optimizeForSpeed\":true}")) {
         page->picture = 0;
         news_of(page)->picture = PICTURE_FAILED;
@@ -169,6 +194,12 @@ bool is_there(const char *path) {
     const bool is = !wide || GetFileAttributesW(wide) != INVALID_FILE_ATTRIBUTES;
     free(wide);
     return is;
+}
+FILE *open_to_read(const char *path) {
+    WCHAR *wide = wide_of(path);
+    FILE *file = wide ? _wfopen(wide, L"rb") : NULL;
+    free(wide);
+    return file;
 }
 char *downloads_folder(void) {
     WCHAR *known = NULL;

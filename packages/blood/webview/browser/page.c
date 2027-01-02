@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../heard.h"
 #include "include/capi/cef_trace_capi.h"
 
 enum { MOST_NEWS = 16384, MOST_FETCHED = 4096, ICON_SIDE = 32, SETTLED_MS = 90, REFRESH_MS = 250 };
@@ -310,6 +311,7 @@ static bool send_device(Page *page, int first, int last) {
     RELEASE(host);
     return is_sent;
 }
+void repeat_device(Page *page) { if (page->has_device) send_device(page, next_number(), next_number()); }
 void set_device(Page *page, const void *bytes, size_t size) {
     Json *json = json_of(bytes, size);
     if (!json) return;
@@ -318,6 +320,7 @@ void set_device(Page *page, const void *bytes, size_t size) {
     page->resize = (Ask){(uint64_t)json_number(json, "id"), next_number(), next_number()};
     RELEASE(json);
     page->has_device = page->device.width && page->device.height;
+    page->is_photographed = false;
     if (send_device(page, page->resize.first, page->resize.last)) place_page(page);
     else device_set(page, false);
 }
@@ -444,7 +447,62 @@ static void CEF_CALLBACK answered(cef_dev_tools_message_observer_t *self, cef_br
     if (number == page->resize.first && !is_good) device_set(page, false);
     if (number == page->resize.last) device_set(page, is_good);
 }
-cef_dev_tools_message_observer_t observer = {.base = BASE(cef_dev_tools_message_observer_t), .on_dev_tools_method_result = answered};
+// It comes before the one above, which hears only what nobody takes here.
+static int CEF_CALLBACK spoke(cef_dev_tools_message_observer_t *self, cef_browser_t *browser, const void *message, size_t size) {
+    (void)self;
+    Page *page = page_of(browser);
+    RELEASE(browser);
+    const bool is_taken = page && page->is_driven && is_for_driver(message, size);
+    if (is_taken) say(page->slot, SAY_HEARD, NULL, 0, message, size);
+    return is_taken;
+}
+cef_dev_tools_message_observer_t observer = {.base = BASE(cef_dev_tools_message_observer_t), .on_dev_tools_message = spoke,
+                                             .on_dev_tools_method_result = answered};
+
+static void shrink(Json *place, double by) {
+    static const char *const names[] = {"x", "y"};
+    for (size_t i = 0; i < COUNT_OF(names); i++) {
+        cef_string_t key = string_of(names[i], 1);
+        if (place->has_key(place, &key)) place->set_double(place, &key, json_number(place, names[i]) * by);
+        cef_string_clear(&key);
+    }
+}
+// The same with each place where the smaller picture of the device has it. The caller frees it.
+static char *shrunk(const void *bytes, size_t size, double by) {
+    cef_string_t text = string_of(bytes, size), params_key = string_of("params", 6), points_key = string_of("touchPoints", 11);
+    cef_value_t *value = cef_parse_json(&text, JSON_PARSER_RFC);
+    Json *all = value ? value->get_dictionary(value) : NULL, *params = all ? all->get_dictionary(all, &params_key) : NULL;
+    cef_list_value_t *points = params ? params->get_list(params, &points_key) : NULL;
+    if (params) shrink(params, by);
+    for (size_t i = 0; points && i < points->get_size(points); i++) {
+        Json *point = points->get_dictionary(points, i);
+        if (!point) continue;
+        shrink(point, by);
+        RELEASE(point);
+    }
+    if (points) RELEASE(points);
+    if (params) RELEASE(params);
+    if (all) RELEASE(all);
+    char *written = NULL;
+    if (value) {
+        value->base.add_ref(&value->base);
+        written = take_utf8(cef_write_json(value, JSON_WRITER_DEFAULT));
+        RELEASE(value);
+    }
+    cef_string_clear(&points_key);
+    cef_string_clear(&params_key);
+    cef_string_clear(&text);
+    return written;
+}
+void speak_to(Page *page, const void *bytes, size_t size, bool is_point) {
+    const double scale = fit_of(page).device_scale;
+    char *other = is_point && scale > 0 && scale < 0.9999 ? shrunk(bytes, size, scale) : NULL;
+    cef_browser_host_t *host = page->browser->get_host(page->browser);
+    page->is_driven = true;
+    host->send_dev_tools_message(host, other ? other : bytes, other ? strlen(other) : size);
+    RELEASE(host);
+    free(other);
+}
 
 void publish_zoom(Page *page) {
     cef_browser_host_t *host = page->browser->get_host(page->browser);

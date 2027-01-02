@@ -9,6 +9,7 @@
 #include "include/capi/cef_client_capi.h"
 #include "include/capi/cef_devtools_message_observer_capi.h"
 #include "include/capi/cef_parser_capi.h"
+#include "include/capi/cef_permission_handler_capi.h"
 #include "include/capi/cef_request_context_handler_capi.h"
 #include "include/capi/cef_urlrequest_capi.h"
 
@@ -72,6 +73,7 @@ typedef struct Transfer {
     char *path;
     // While it runs.
     cef_download_item_callback_t *callback;
+    bool is_announced; // To whoever drives the page.
 } Transfer;
 typedef struct { uint32_t width, height; double ratio; bool is_mobile, has_touch; } Device;
 typedef struct { uint64_t id; int first, last; } Ask;
@@ -101,6 +103,7 @@ typedef struct Page {
     char *icon_link; // Where that icon is. Chromium says so several times while a page loads.
     Ask check, resize;
     bool has_device;
+    bool is_photographed; // The client has a picture of it with this device, as it lay in sight.
     Device device;
     cef_jsdialog_callback_t *dialog;
     uint32_t question;
@@ -123,6 +126,7 @@ typedef struct Page {
     // Where the client shows the tools for developers as a page: whether this is one, and the slot of those that it has.
     bool is_tools;
     uint32_t tools;
+    bool is_driven; // A chat has spoken to it over the protocol for developers, and hears what it does.
     // What the client hears of the popup once it is there. For any other page the address, until Chromium begins with it.
     char *link;
     // Where a page has to stay that has no address bar, or nothing. The client opens what somebody clicks in it.
@@ -164,12 +168,17 @@ void dress(const Page *page);
 void close_page(Page *page, bool at_once);
 bool send_method(cef_browser_host_t *host, int number, const char *method, const char *params);
 void set_device(Page *page, const void *json, size_t size);
+// Chromium can lose the size of a made-up device when it takes a picture.
+void repeat_device(Page *page);
 void check_page(Page *page, const void *json, size_t size);
 void evaluate(Page *page, const char *script);
 void fetch_page(Page *page, const void *json, size_t size);
 void fetch_icon(Page *page, cef_string_list_t urls);
 void drop_icon(Page *page);
 void publish_zoom(Page *page);
+// A message of Chromium's protocol for developers, as whoever drives the page wrote it. With `is_point` it names a place in
+// the page, which a made-up device shows smaller.
+void speak_to(Page *page, const void *json, size_t size, bool is_point);
 void answer_dialog(Page *page, const void *json, size_t size);
 void clear_dialog(Page *page);
 // Somebody scrolled or typed in it. It looks different then, and the client wants a new picture.
@@ -181,6 +190,9 @@ extern cef_dev_tools_message_observer_t observer;
 void act_on_file(Page *page, int action, const void *text, size_t size);
 void drop_transfers(Page *page);
 extern cef_download_handler_t downloads;
+
+// What an event of a download says to whoever drives the page. It hears of a file piece by piece, as it may be elsewhere.
+void tell_of_file(Page *page, Transfer *one, cef_download_item_t *item, int state);
 
 // ---- handlers.c
 

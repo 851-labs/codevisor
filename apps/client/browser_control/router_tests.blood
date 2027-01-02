@@ -46,26 +46,51 @@ priv fn ready(mut r: Router, link: Link) -> Option<Call> {
     .Some(move copy)
 }
 
-test "page input requires a session and only forwards supported mouse fields" {
+test "a chat asks its own page anything, and nothing for the whole browser or another page" {
     let r = Router {}
     let .Some(q) = move ready(mut r, server("one")) else { return assert false }
-    assert q.action() is .Some(.Input(_, .Enable(_)))
+    for method in ["Page.enable", "Runtime.evaluate", "Accessibility.getFullAXTree", "Target.setAutoAttach",
+        "Target.getTargetInfo", "Browser.grantPermissions"] {
+        q.method = method.clone()
+        assert q.action() is .Ok(.Ask("tab", asked)) && asked.method == method && asked.ticket == q.ticket
+    }
+    for method in ["Target.sendMessageToTarget", "Target.exposeDevToolsProtocol", "Target.getBrowserContexts",
+        "Browser.crash", "Browser.setWindowBounds", "Page.setDownloadBehavior", "SystemInfo.getInfo"] {
+        q.method = method.clone()
+        assert q.action() is .Err(_)
+    }
+    q.method = "Target.getTargetInfo"
+    q.params.text = r#"{"targetId":"another"}"#
+    assert q.action() is .Err(_)
     q.method = "Runtime.evaluate"
-    q.params.text = r#"{"expression":"({ url: location.href, title: document.title })"}"#
-    assert q.action() is .Some(.Info(_))
-    q.params.text = r#"{"expression":"document.body"}"#
-    assert q.action().is_none()
-    q.method = "Input.dispatchMouseEvent"
-    q.params.text = r#"{"type":"mousePressed","x":30,"y":40,"button":"left","clickCount":1,"extra":1}"#
-    let .Some(.Input(_, .Mouse(params))) = move q.action() else { return assert false }
-    assert params.contains("mousePressed") && params.contains("clickCount") && !params.contains("extra")
-    q.params.text = r#"{"type":"other","x":30,"y":40}"#
-    assert q.action().is_none()
-    q.method = "Input.insertText"
-    q.params.text = r#"{"text":"Garden"}"#
-    assert q.action() is .Some(.Input(_, .Insert(text))) && text == "Garden"
     q.session = .None
-    assert q.action().is_none()
+    assert q.action() is .Err(_)
+}
+
+test "a page gets no file of this computer without the window looking at whose machine it is" {
+    let r = Router {}
+    let .Some(q) = move ready(mut r, server("one")) else { return assert false }
+    assert !q.names_files()
+    q.method = "DOM.setFileInputFiles"
+    q.params.text = r#"{"files":["/secret"],"backendNodeId":1}"#
+    assert q.names_files()
+    q.params.text = r#"{"files":[]}"#
+    assert !q.names_files()
+    q.method = "Input.dispatchDragEvent"
+    assert !q.names_files()
+    q.params.text = r#"{"type":"drop","data":{"items":[],"files":["/secret"]}}"#
+    assert q.names_files()
+}
+
+test "the chat hears in Chromium's words what its pages open and close" {
+    let .Some(q) = move ready(mut Router {}, server("one")) else { return assert false }
+    let page = client.web.PageInfo { id: "b", title: "", url: "https://one.test/", opener: .Some("a") }
+    let opened = Reply.of(client.web.Heard { owner: q.scope.owner(), what: .Opened(move page) })
+    let .Event(scope, told) = move opened else { return assert false }
+    assert scope == q.scope && told.text.contains(r#""method":"Target.targetCreated""#)
+    assert told.text.contains(r#""targetId":"b""#) && told.text.contains(r#""openerId":"a""#)
+    let gone = Reply.of(client.web.Heard { owner: q.scope.owner(), what: .Gone("b") })
+    assert gone is .Event(_, e) && e.text == r#"{"method":"Target.targetDestroyed","params":{"targetId":"b"}}"#
 }
 
 test "a channel must connect its own chat, and cannot quit the app or switch chats" {

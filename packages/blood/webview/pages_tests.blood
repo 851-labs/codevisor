@@ -23,6 +23,7 @@ priv layer Mock: Pages, Recorder {
     fn release(host: u64, image: ui.ImageId) {}
     fn picture(host: u64, page: Page, old: ui.ImageId) -> Option<Picture> { .None }
     fn take(page: Page, generation: u64, address: str) -> Vec<Event> { [] }
+    fn heard(page: Page) -> Vec<str> { [] }
 }
 
 test "a window starts once, keeps moved pages and closes only removed pages" {

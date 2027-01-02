@@ -8,18 +8,31 @@ namespace client.web
     pub channel: str
 }
 @derive(Eq) pub struct Target { pub owner: Channel, pub id: str }
-pub struct PageInfo { pub id: str, pub title: str, pub url: str }
+@derive(Eq, Show) pub struct PageInfo {
+    pub id: str, pub title: str, pub url: str
+    /// The page that opened this one.
+    pub opener: Option<str> = .None
+}
 pub enum Action {
-    Open(str), List, Info(str), Activate(str), Close(str), Attach(str), Detach(str)
-    Navigate(str, str), Resize(str, Size), Reset(str), Input(str, PageInput), Downloads(str), Quit
+    Open(str), List, Activate(str), Close(str), Attach(str), Detach(str)
+    /// A question for the page that the chat is attached to by this session, or for a frame of it.
+    Ask(str, Question)
 }
-pub enum PageInput { Mouse(str), Insert(str), Enable(str) }
-// Independent: desktop and mobile layouts each support both touch and mouse input.
-pub struct Size {
-    pub width: u64, pub height: u64, pub ratio: f64, pub mobile: bool, pub touch: bool
-}
+/// What an agent asks Chromium, in the words of its protocol for developers. The ticket is the chat's number for it.
+@derive(Eq, Show) pub struct Question { pub ticket: u64, pub method: str, pub params: api.Json }
 pub enum Progress { Active(u64, u64), Complete, Canceled, Failed }
-pub struct Download { pub id: u64, pub name: str, pub progress: Progress }
 pub enum Answer {
-    Done, Refused(str), Created(str), Targets(Vec<PageInfo>), Info(PageInfo), Attached(str), Downloads(Vec<Download>)
+    Done, Refused(str), Created(str), Targets(Vec<PageInfo>), Attached(str)
+    /// It comes as `Said`.
+    Later
+}
+/// What a page says to the chat that drives it.
+pub struct Heard { pub owner: Channel, pub what: Said }
+@derive(Eq, Show) pub enum Said {
+    Result(u64, api.Json), Refused(u64, str)
+    /// The whole event, with the session that the chat knows.
+    Event(api.Json)
+    /// One of its pages opened another, which is the chat's too.
+    Opened(PageInfo)
+    Gone(str)
 }

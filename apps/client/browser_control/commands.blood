@@ -42,6 +42,11 @@ fn Channel.receive(
         scope: c.scope.clone(), ticket, method: q.method.clone(), params: q.params.clone()
         session: q.session_id.clone()
     }
+    // They go to the person's folder, and the chat hears of each file.
+    if q.method == "Browser.setDownloadBehavior" {
+        c.answer(mut out, q.id, api.Json { text: "{}" })
+        return
+    }
     c.enqueue(move call, q.id, mut out, mut commands)
 }
 

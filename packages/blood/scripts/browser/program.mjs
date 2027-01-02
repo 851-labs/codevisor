@@ -20,7 +20,7 @@ export async function buildBrowser({ system, archive, tools, prepare = () => {},
   const sources = folders.flatMap((folder) => readdirSync(folder).map((name) => join(folder, name)))
   const script = join(import.meta.dirname, `${system}.mjs`)
   const models = ["viewer.ts", "load.ts", "model.ts", "scene.ts"].map((name) => join(viewer, name))
-  const key = keyOf([import.meta.filename, script, join(webview, "protocol.h"), ...sources, ...models], chromium)
+  const key = keyOf([import.meta.filename, script, join(webview, "protocol.h"), join(webview, "heard.h"), ...sources, ...models], chromium)
   const stamp = join(output, "stamp")
   if (existsSync(stamp) && readFileSync(stamp, "utf8") === key) return
   clear(stamp)

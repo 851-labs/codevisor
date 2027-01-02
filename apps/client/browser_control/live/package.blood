@@ -6,6 +6,8 @@ Package {
         Dep { name: "api" }, Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "client.workspaces" }
         Dep { name: "worker", caps: [.Clock] }, Dep { name: "client.browser_control" }
+        Dep { name: "client.device" }
+        Dep { name: "lookout", caps: [.Scheduler] }
         Dep { name: "http_client", caps: [.Net, .Random, .Scheduler] }
     ]
     test_caps: [.Env]

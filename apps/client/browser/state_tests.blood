@@ -100,6 +100,11 @@ test "a failed first capture ends loading and a later missed refresh preserves a
     loaded.receive(event(1, .Painted))
     loaded.receive(event(1, .CaptureFailed))
     assert loaded.load is .Ready(_)
+    let again = opened()
+    again.snapshot = .Ready { image: ui.ImageId.none(), size: ui.Size { w: 1.0, h: 1.0 }, background: ui.Color.clear() }
+    again.receive(event(1, .Finished))
+    again.receive(event(1, .CaptureFailed))
+    assert again.load is .Ready(_)
 }
 
 test "the address and the page hand each other the keyboard" {
@@ -358,21 +363,125 @@ test "only the newest echoed query can append completions after local history" {
     assert s.suggested() == .Some("https://www.google.com/search?q=site.test")
 }
 
-test "taking over a chat page drops queued actions and ends access before typing" {
-    let channel = client.web.Channel {
+priv fn chat_channel() -> client.web.Channel {
+    client.web.Channel {
         machine: client.workspaces.MachineId { text: "one" }, chat: client.workspaces.ChatId { text: "chat" }
         channel: "channel", connection: 1
     }
+}
+priv fn driven() -> State {
     let s = opened()
-    s.driver = .Attached(client.web.Target { owner: channel.clone(), id: "target" }, "attachment", [])
-    assert s.control(channel, .Navigate("attachment", "https://example.org/"), 2) is .Done
-    assert s.control(channel, .Input("attachment", .Insert("Garden")), 2) is .Done
-    assert s.driver is .Attached(_, _, queue) && queue.len() == 2
+    s.driver = .Owned(client.web.Target { owner: chat_channel(), id: "target" })
+    assert s.control(chat_channel(), .Attach("target"), 1) is .Attached(key) && key == "session-1"
+    s
+}
+priv fn asks(ticket: u64, method: str, params: str = "{}", session: str = "session-1") -> client.web.Action {
+    let params = api.Json { text: params.clone() }
+    .Ask(session.clone(), client.web.Question { ticket, method: method.clone(), params })
+}
+/// What the page was told since the last time.
+priv fn told(mut s: State) -> Vec<Spoken> {
+    let all: Vec<Spoken> = []
+    for command in move std.mem.take(mut s.commands) {
+        if move command is .Speak(text) | .Point(text) { all.push(std.json.decode<Spoken>(text) ?? continue) }
+    }
+    all
+}
+priv fn answer(id: u64, rest: str) -> str { "{\"id\":$id,$rest" }
+/// Chromium names the page and gives a session, and the page has what was asked meanwhile.
+priv fn joined(mut s: State) {
+    s.drive_turn()
+    let name = told(mut s)
+    assert name.len() == 1 && name[0].method == "Target.getTargetInfo"
+    s.hear(answer(name[0].id, r#""result":{"targetInfo":{"targetId":"native","type":"page"}}}"#))
+    let join = told(mut s)
+    assert join.len() == 1 && join[0].params.text == r#"{"targetId":"native","flatten":true}"#
+    s.hear(answer(join[0].id, r#""result":{"sessionId":"own"}}"#))
+    s.drive_turn()
+}
+
+test "a chat asks its page in a session of its own, and hears answers and events under the name that it knows" {
+    let s = driven()
+    assert s.control(chat_channel(), asks(7, "Runtime.evaluate", r#"{"expression":"1"}"#), 2) is .Later
+    joined(mut s)
+    let sent = told(mut s)
+    // It stays awake also when nobody sees it.
+    assert sent.len() == 2 && sent.remove(0)?.method == "Emulation.setFocusEmulationEnabled"
+    assert sent[0].session_id == .Some("own") && sent[0].params.text == r#"{"expression":"1"}"#
+    s.hear(answer(sent[0].id, r#""result":{"result":{"value":1}},"sessionId":"own"}"#))
+    assert s.take_said()[0].what == .Result(7, api.Json { text: r#"{"result":{"value":1}}"# })
+
+    assert s.control(chat_channel(), asks(8, "DOM.nonsense"), 2) is .Later
+    let bad = told(mut s)
+    s.hear(answer(bad[0].id, r#""error":{"code":-32601,"message":"No such method"},"sessionId":"own"}"#))
+    assert s.take_said()[0].what == .Refused(8, "No such method")
+
+    s.hear(r#"{"method":"Page.loadEventFired","params":{"timestamp":1},"sessionId":"own"}"#)
+    assert s.take_said()[0].what is .Event(e)
+        && e.text == r#"{"method":"Page.loadEventFired","params":{"timestamp":1},"sessionId":"session-1"}"#
+    s.hear(r#"{"method":"Page.loadEventFired","params":{},"sessionId":"somebody else's"}"#)
+    assert s.take_said().is_empty()
+
+    // A frame of another site has a session of its own, until it is gone.
+    assert s.control(chat_channel(), asks(9, "DOM.enable", "{}", "frame"), 2) is .Refused(_)
+    s.hear(r#"{"method":"Target.attachedToTarget","params":{"sessionId":"frame"},"sessionId":"own"}"#)
+    assert s.control(chat_channel(), asks(9, "DOM.enable", "{}", "frame"), 2) is .Later
+    assert told(mut s)[0].session_id == .Some("frame")
+    s.hear(r#"{"method":"Target.detachedFromTarget","params":{"sessionId":"frame"},"sessionId":"own"}"#)
+    assert s.control(chat_channel(), asks(9, "DOM.enable", "{}", "frame"), 2) is .Refused(_)
+}
+
+test "a chat gives its page the size of another device, and hears when it has it" {
+    let s = driven()
+    joined(mut s)
+    let size = r#"{"width":390,"height":844,"deviceScaleFactor":2,"mobile":true}"#
+    assert s.control(chat_channel(), asks(3, "Emulation.setDeviceMetricsOverride", size), 2) is .Later
+    assert s.device.width == "390" && s.device.ratio == "2" && s.device.status is .Applying
+    s.commands.retain { c => c is .Resize(_) }
+    let .Ok(.Resize(metrics)) = move (try s.commands.pop()) else { return assert false }
+    assert metrics.ratio == 2.0 && metrics.mobile && metrics.touch
+    s.receive(event(1, .Resized(webview.ResizeResult { id: metrics.id, ok: true })))
+    assert s.take_said()[0].what is .Result(3, _) && s.device.status is .Applied
+    assert s.control(chat_channel(), asks(4, "Emulation.clearDeviceMetricsOverride"), 2) is .Later
+    let .Ok(.Resize(none)) = move (try s.commands.pop()) else { return assert false }
+    s.receive(event(1, .Resized(webview.ResizeResult { id: none.id, ok: false })))
+    assert none.width == 0 && s.device.status is .Normal && s.take_said()[0].what is .Refused(4, _)
+}
+
+test "a page that crashes ends the session, and the chat can attach again" {
+    let s = driven()
+    joined(mut s)
+    assert s.control(chat_channel(), asks(3, "Page.reload"), 2) is .Later
+    s.receive(event(1, .Failed(-1000)))
+    let said = s.take_said()
+    assert said.len() == 2 && said[0].what is .Refused(3, _)
+    assert said[1].what is .Event(e) && e.text.contains("detachedFromTarget") && e.text.contains("session-1")
+    assert s.control(chat_channel(), asks(4, "Page.reload"), 2) is .Refused(_)
+    assert s.control(chat_channel(), .Attach("target"), 2) is .Attached(key) && key == "session-2"
+}
+
+test "taking over a chat page answers what waited and ends access before typing" {
+    let s = driven()
+    assert s.control(chat_channel(), asks(5, "Input.insertText", r#"{"text":"Garden"}"#), 2) is .Later
     let d = kit.testing.TestWindow.open(720.0, 440.0, Pane { state: move s })
     assert d.shows("Chat controls this page · Take over")
     d.click("Chat controls this page · Take over")
-    assert d.page.state.driver is .Person
-    assert d.page.state.control(channel, .Downloads("attachment"), 3) is .Refused(_)
+    assert d.page.state.driver is .Person && d.page.state.take_said()[0].what is .Refused(5, _)
+    assert d.page.state.control(chat_channel(), asks(6, "Page.reload"), 3) is .Refused(_)
+}
+
+test "the pointer of the chat goes with it, and the page stays where it is" {
+    let s = driven()
+    joined(mut s)
+    let _ = told(mut s)
+    let d = kit.testing.TestWindow.open(900.0, 440.0, Pane { state: move s })
+    let top = d.rect_of(d.page.state.name())
+    d.click("Chat controls this page · Take over")
+    assert d.page.state.commands.any({ c => c is .Run(script) && script.contains("codevisor-pointer-layer") })
+    d.redraw()
+    assert !d.shows("Chat controls this page · Take over")
+    let after = d.rect_of(d.page.state.name())
+    assert after.y == top.y && after.h == top.h
 }
 
 test "Stay keeps the same child and Leave waits for Chromium to confirm the close" {

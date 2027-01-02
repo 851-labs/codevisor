@@ -30,6 +30,16 @@ pub fn Scope.workspace(s: Scope, known: client.workspaces.Snapshot) -> Option<vi
     .None
 }
 
+/// Whether the chat is there, in a workspace or as the conversation of a bot.
+pub fn Scope.exists(s: Scope, known: client.workspaces.Snapshot) -> bool {
+    if s.workspace(known).is_some() { return true }
+    let host = known.machine(s.machine) ?? return false
+    if !(host.reach is .Online(_)) || s.chat.text.is_empty() { return false }
+    known.sessions.any({ x =>
+        x.machine == s.machine && !x.workspace.is_empty() && std.text.lower(x.id) == s.chat.text
+    })
+}
+
 fn Router.drop(mut r: Router, index: u64, notify: bool) {
     let c = r.channels.remove(index) ?? return
     if notify { r.out.push(Outgoing { link: c.link.clone(), text: c.scope.header("close") }) }
@@ -79,7 +89,7 @@ pub fn Router.turn(
     while i > 0 {
         i -= 1
         let c = r.channels[i]
-        if !(c.stage is .Opening) && c.scope.workspace(known) is .None { r.drop(i, true) }
+        if !(c.stage is .Opening) && !c.scope.exists(known) { r.drop(i, true) }
     }
     for p in move packets { r.hear(move p, known, showing) }
     if decision is .Some(choice) { r.decide(choice) }
@@ -98,7 +108,7 @@ pub fn Router.stop(mut r: Router) -> Vec<Command> {
 }
 
 fn Scope.presence(s: Scope, known: client.workspaces.Snapshot, showing: Option<Showing>) -> Presence {
-    if s.workspace(known) is .None { return .Unavailable }
+    if !s.exists(known) { return .Unavailable }
     if showing is .Some(target) && target.machine == s.machine && std.text.lower(target.chat.text) == s.chat.text {
         if target.focused { return .Focused }
         return .Showing

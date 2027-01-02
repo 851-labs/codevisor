@@ -85,6 +85,10 @@ uint64_t web_take(uint32_t slot, uint8_t *out, size_t capacity) {
     typeof(web_take) *take = entry("web_take");
     @autoreleasepool { return take(slot, out, capacity); }
 }
+uint64_t web_heard(uint32_t slot, uint8_t *out, size_t capacity) {
+    typeof(web_heard) *hear = entry("web_heard");
+    @autoreleasepool { return hear ? hear(slot, out, capacity) : 0; }
+}
 uint64_t web_pixels(uint32_t slot, uint8_t *out, size_t capacity, uint32_t *width, uint32_t *height, double *scale) {
     typeof(web_pixels) *pixels = entry("web_pixels");
     @autoreleasepool { return pixels(slot, out, capacity, width, height, scale); }
@@ -104,11 +108,13 @@ void web_stop(void) {
 #import <Security/Security.h>
 #endif
 #include <stdatomic.h>
+#include "../heard.h"
 #import <CommonCrypto/CommonDigest.h>
 #include "include/capi/cef_devtools_message_observer_capi.h"
 #include "include/capi/cef_app_capi.h"
 #include "include/capi/cef_client_capi.h"
 #include "include/capi/cef_parser_capi.h"
+#include "include/capi/cef_permission_handler_capi.h"
 #include "include/capi/cef_urlrequest_capi.h"
 #include "include/capi/cef_request_context_handler_capi.h"
 #include "include/cef_application_mac.h"
@@ -127,6 +133,8 @@ void web_stop(void) {
 @property(nonatomic, copy) NSString *goesTo;
 @property(nonatomic) int install;
 @property(nonatomic, copy) NSDictionary *device;
+// The client has a picture of this page with this device in a pane of this size.
+@property(nonatomic) BOOL isPhotographed;
 @property(nonatomic) NSTimeInterval nextRefresh;
 @property(nonatomic) int reveal;
 - (void)changed;
@@ -497,6 +505,7 @@ static BOOL sendMethod(cef_browser_host_t *, int, NSString *, NSDictionary *);
 - (void)setFrameSize:(NSSize)size {
     [super setFrameSize:size];
     if (!self.slot) return;
+    self.isPhotographed = NO;
     // Let Chromium lay out the new viewport before asking it for a PNG. A capture on
     // the first tick of a split can leave the old full-width picture under the pane.
     schedule(NULL, 0);
@@ -634,6 +643,16 @@ static void resizeResult(NSNumber *slot, BOOL ok) {
     [resizes removeObjectForKey:slot];
 }
 
+// How much smaller a made-up device shows, so that all of it has room.
+static CGFloat shownScale(WebContainer *container, NSDictionary *device) {
+    CGFloat w = [device[@"width"] doubleValue], h = [device[@"height"] doubleValue];
+    return w > 0 && h > 0 ? MIN(1, MIN(NSWidth(container.bounds) / w, NSHeight(container.bounds) / h)) : 1;
+}
+static BOOL sendDevice(cef_browser_host_t *host, int number, WebContainer *container, NSDictionary *device) {
+    return sendMethod(host, number, @"Emulation.setDeviceMetricsOverride", @{
+        @"width":device[@"width"], @"height":device[@"height"], @"scale":@(shownScale(container, device)),
+        @"dontSetVisibleSize":@YES, @"deviceScaleFactor":device[@"ratio"], @"mobile":device[@"mobile"]});
+}
 static void resizePage(cef_browser_t *browser, NSNumber *slot, const uint8_t *bytes, size_t length) {
     NSData *data = [NSData dataWithBytes:bytes length:length];
     NSDictionary *size = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
@@ -644,13 +663,12 @@ static void resizePage(cef_browser_t *browser, NSNumber *slot, const uint8_t *by
     CGFloat w = [size[@"width"] doubleValue], h = [size[@"height"] doubleValue];
     NSRect bounds = container.bounds;
     BOOL reset = w == 0 && h == 0;
-    CGFloat scale = reset ? 1 : MIN(1, MIN(NSWidth(bounds) / w, NSHeight(bounds) / h));
-    NSString *method = reset ? @"Emulation.clearDeviceMetricsOverride" : @"Emulation.setDeviceMetricsOverride";
-    NSDictionary *params = reset ? @{} : @{@"width":@(w), @"height":@(h), @"scale":@(scale),
-        @"dontSetVisibleSize":@YES, @"deviceScaleFactor":size[@"ratio"], @"mobile":size[@"mobile"]};
+    CGFloat scale = shownScale(container, size);
     int first = ++sequence, second = ++sequence;
     resizes[slot] = @{@"id":size[@"id"], @"first":@(first), @"second":@(second)};
-    if (!registrations[slot] || !(scale > 0) || !sendMethod(host, first, method, params) ||
+    if (!registrations[slot] || !(scale > 0) ||
+        !(reset ? sendMethod(host, first, @"Emulation.clearDeviceMetricsOverride", @{})
+                : sendDevice(host, first, container, size)) ||
         !sendMethod(host, second, @"Emulation.setTouchEmulationEnabled", @{@"enabled":size[@"touch"]})) {
         resizeResult(slot, NO);
     } else {
@@ -660,6 +678,29 @@ static void resizePage(cef_browser_t *browser, NSNumber *slot, const uint8_t *by
                                                    w*scale, h*scale);
     }
     RELEASE(host);
+}
+
+// The picture of a made-up device as its pane shows it: smaller, in the middle, and the color of its corner around it.
+static NSMutableData *inPane(NSData *rgba, size_t w, size_t h, CGSize pane, CGRect place) {
+    size_t wide = (size_t)pane.width, high = (size_t)pane.height;
+    NSMutableData *out = [NSMutableData dataWithLength:wide * high * 4];
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    CGBitmapInfo info = (CGBitmapInfo)kCGImageAlphaPremultipliedLast;
+    CGDataProviderRef bytes = CGDataProviderCreateWithCFData((__bridge CFDataRef)rgba);
+    CGImageRef image = CGImageCreate(w, h, 8, 32, w * 4, rgb, info, bytes, NULL, true, kCGRenderingIntentDefault);
+    CGContextRef ctx = CGBitmapContextCreate(out.mutableBytes, wide, high, 8, wide * 4, rgb, info);
+    if (image && ctx) {
+        const uint8_t *corner = rgba.bytes;
+        CGContextSetRGBFillColor(ctx, corner[0] / 255.0, corner[1] / 255.0, corner[2] / 255.0, 1);
+        CGContextFillRect(ctx, CGRectMake(0, 0, wide, high));
+        CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+        CGContextDrawImage(ctx, place, image);
+    } else out = nil;
+    if (ctx) CGContextRelease(ctx);
+    if (image) CGImageRelease(image);
+    CGDataProviderRelease(bytes);
+    CGColorSpaceRelease(rgb);
+    return out;
 }
 
 static void result(cef_dev_tools_message_observer_t *self, cef_browser_t *b, int identifier, int success,
@@ -703,6 +744,21 @@ static void result(cef_dev_tools_message_observer_t *self, cef_browser_t *b, int
         return;
     }
     if (![requests[slot] isEqual:@(identifier)]) return;
+    // Chromium shows a page in full size while it takes a picture of it, and sometimes leaves it so.
+    CGSize pane = CGSizeZero;
+    CGRect place = CGRectZero;
+    cef_browser_t *photographed = view.device ? browsers[slot].pointerValue : NULL;
+    if (photographed) {
+        cef_browser_host_t *host = photographed->get_host(photographed);
+        sendDevice(host, ++sequence, view, view.device);
+        NSView *child = (__bridge NSView *)host->get_window_handle(host);
+        CGFloat dots = view.window.backingScaleFactor ?: 1;
+        pane = CGSizeMake(NSWidth(view.bounds) * dots, NSHeight(view.bounds) * dots);
+        place = CGRectMake(NSMinX(child.frame) * dots, NSMinY(child.frame) * dots,
+                           NSWidth(child.frame) * dots, NSHeight(child.frame) * dots);
+        RELEASE(host);
+        view.isPhotographed = success;
+    }
     NSData *reply = [NSData dataWithBytes:bytes length:size];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSDictionary *json = success ? [NSJSONSerialization JSONObjectWithData:reply options:0 error:NULL] : nil;
@@ -725,6 +781,11 @@ static void result(cef_dev_tools_message_observer_t *self, cef_browser_t *b, int
             } else rgba = nil;
         }
         if (image) CGImageRelease(image);
+        if (rgba && pane.width >= 1 && pane.height >= 1) {
+            rgba = inPane(rgba, w, h, pane, place);
+            w = (size_t)pane.width;
+            h = (size_t)pane.height;
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (![requests[slot] isEqual:@(identifier)]) return;
             [requests removeObjectForKey:slot];
@@ -738,15 +799,80 @@ static void result(cef_dev_tools_message_observer_t *self, cef_browser_t *b, int
         });
     });
 }
+// ---- Whoever drives a page over Chromium's protocol for developers, as ../browser/page.c says it
+
+// What those pages said that native.blood hasn't read yet.
+static NSMutableDictionary<NSNumber *, NSMutableArray<NSData *> *> *heard;
+static void sayToDriver(NSNumber *slot, NSData *message) {
+    if (!message || !heard[slot]) return;
+    [heard[slot] addObject:message];
+    updateSlot(slot);
+}
+static void sayEvent(NSNumber *slot, NSString *method, NSDictionary *params) {
+    sayToDriver(slot, [NSJSONSerialization dataWithJSONObject:@{@"method":method, @"params":params} options:0 error:NULL]);
+}
+// It comes before the one above, which hears only what nobody takes here.
+static int spoke(cef_dev_tools_message_observer_t *self, cef_browser_t *b, const void *message, size_t size) {
+    NSNumber *slot = slots[@(b->get_identifier(b))];
+    RELEASE(b);
+    if (!slot || !heard[slot] || !is_for_driver(message, size)) return 0;
+    sayToDriver(slot, [NSData dataWithBytes:message length:size]);
+    return 1;
+}
 static cef_dev_tools_message_observer_t observer = {
-    .base = BASE(cef_dev_tools_message_observer_t), .on_dev_tools_method_result = result
+    .base = BASE(cef_dev_tools_message_observer_t), .on_dev_tools_message = spoke, .on_dev_tools_method_result = result
 };
 static void observe(cef_browser_host_t *host, NSNumber *slot) {
     if (registrations[slot]) return;
     cef_registration_t *registration = host->add_dev_tools_message_observer(host, &observer);
     if (registration) registrations[slot] = [NSValue valueWithPointer:registration];
 }
+static NSMutableDictionary *shrunk(NSDictionary *place, CGFloat by) {
+    NSMutableDictionary *at = [place mutableCopy];
+    for (NSString *name in @[@"x", @"y"]) if (at[name]) at[name] = @([at[name] doubleValue] * by);
+    return at;
+}
+// A made-up device shows smaller, and with `isPoint` the message names a place in it.
+static void speak(cef_browser_t *b, NSNumber *slot, const uint8_t *bytes, size_t length, BOOL isPoint) {
+    if (!heard) heard = [NSMutableDictionary new];
+    if (!heard[slot]) heard[slot] = [NSMutableArray new];
+    cef_browser_host_t *host = b->get_host(b);
+    observe(host, slot);
+    NSData *message = [NSData dataWithBytes:bytes length:length];
+    WebContainer *container = (WebContainer *)((__bridge NSView *)host->get_window_handle(host)).superview;
+    CGFloat scale = shownScale(container, container.device);
+    NSMutableDictionary *json = isPoint && scale > 0 && scale < 0.9999
+        ? [NSJSONSerialization JSONObjectWithData:message options:NSJSONReadingMutableContainers error:NULL] : nil;
+    if (json[@"params"]) {
+        NSMutableDictionary *params = shrunk(json[@"params"], scale);
+        NSMutableArray *points = [NSMutableArray new];
+        for (NSDictionary *point in params[@"touchPoints"]) [points addObject:shrunk(point, scale)];
+        if (params[@"touchPoints"]) params[@"touchPoints"] = points;
+        json[@"params"] = params;
+        message = [NSJSONSerialization dataWithJSONObject:json options:0 error:NULL];
+    }
+    host->send_dev_tools_message(host, message.bytes, message.length);
+    RELEASE(host);
+}
+uint64_t web_heard(uint32_t slot, uint8_t *out, size_t capacity) {
+    NSMutableArray<NSData *> *all = heard[@(slot)];
+    NSData *message = all.firstObject;
+    if (!message) return 0;
+    if (message.length <= capacity) {
+        memcpy(out, message.bytes, message.length);
+        [all removeObjectAtIndex:0];
+    }
+    return message.length;
+}
 static void capture(cef_browser_t *b, NSNumber *slot) {
+    WebContainer *container = parents[slot];
+    // Each picture shows a smaller page in full size for a moment. In sight it isn't needed: a new one is taken as soon as
+    // something hides the page, and until then the one before stays.
+    if (container.isPhotographed && container.device && shownScale(container, container.device) < 0.9999
+        && !container.isHiddenOrHasHiddenAncestor) {
+        update(b)[@"picture"] = @NO;
+        return;
+    }
     cef_browser_host_t *host = b->get_host(b);
     observe(host, slot);
     requests[slot] = @(++sequence);
@@ -887,6 +1013,7 @@ static void committed(cef_load_handler_t *self, cef_browser_t *b, cef_frame_t *f
         cef_string_userfree_t now = frame->get_url(frame);
         leaveEmpty(b, text(now));
         if (now) freeString(now);
+        parents[slot].isPhotographed = NO;
         [icons removeObjectForKey:slot];
         update(b)[@"icon"] = @{@"w":@0, @"h":@0, @"rgba":@""};
     }
@@ -1082,6 +1209,7 @@ static cef_jsdialog_handler_t *get_dialog(cef_client_t *self) { return &dialogHa
 @interface WebTransfer : NSObject
 @property(nonatomic, copy) NSString *path;
 @property(nonatomic) cef_download_item_callback_t *callback;
+@property(nonatomic, copy) NSString *guid; // For whoever drives the page, once it has heard of it.
 @end
 @implementation WebTransfer
 - (void)dealloc { if (_callback) RELEASE(_callback); }
@@ -1132,6 +1260,32 @@ static int startDownload(cef_download_handler_t *self, cef_browser_t *b, cef_dow
     RELEASE(b);
     return 1;
 }
+static void sayProgress(NSNumber *slot, NSString *guid, long long received, long long total, NSString *state) {
+    sayEvent(slot, @"Browser.downloadProgress", @{@"guid":guid, @"receivedBytes":@(received), @"totalBytes":@(total), @"state":state});
+}
+// One piece at a time, so that the pages go on meanwhile.
+static void handOn(NSNumber *slot, NSString *guid, NSFileHandle *file, long long size) {
+    if (!heard[slot]) return;
+    NSError *error = nil;
+    NSData *piece = [file readDataUpToLength:512 * 1024 error:&error];
+    if (!piece.length) { sayProgress(slot, guid, size, size, error ? @"canceled" : @"completed"); return; }
+    sayEvent(slot, @"Codevisor.downloadData", @{@"guid":guid, @"data":[piece base64EncodedStringWithOptions:0]});
+    dispatch_async(dispatch_get_main_queue(), ^{ handOn(slot, guid, file, size); });
+}
+// The machine of the chat may be another one, so it gets the file itself.
+static void tellOfFile(NSNumber *slot, WebTransfer *transfer, cef_download_item_t *item, int state) {
+    long long received = MAX(0, item->get_received_bytes(item)), total = MAX(0, item->get_total_bytes(item));
+    if (!transfer.guid) {
+        cef_string_userfree_t url = item->get_url(item);
+        transfer.guid = NSUUID.UUID.UUIDString.lowercaseString;
+        sayEvent(slot, @"Browser.downloadWillBegin", @{@"frameId":@"", @"guid":transfer.guid, @"url":text(url) ?: @"",
+            @"suggestedFilename":transfer.path.lastPathComponent});
+        if (url) freeString(url);
+    }
+    NSFileHandle *file = state == 1 ? [NSFileHandle fileHandleForReadingAtPath:transfer.path] : nil;
+    if (file) handOn(slot, transfer.guid, file, received);
+    else sayProgress(slot, transfer.guid, received, total, state ? @"canceled" : @"inProgress");
+}
 static void progress(cef_download_handler_t *self, cef_browser_t *b, cef_download_item_t *item,
                      cef_download_item_callback_t *callback) {
     NSNumber *slot = slots[@(b->get_identifier(b))];
@@ -1153,6 +1307,7 @@ static void progress(cef_download_handler_t *self, cef_browser_t *b, cef_downloa
             if ([rows[i][@"id"] isEqual:key]) { [rows removeObjectAtIndex:i]; break; }
         }
         [rows addObject:row];
+        if (heard[slot]) tellOfFile(slot, transfer, item, state);
     }
     if (callback) RELEASE(callback);
     RELEASE(item);
@@ -1234,6 +1389,7 @@ static void closed(cef_life_span_handler_t *self, cef_browser_t *b) {
         cef_registration_t *r = registrations[slot].pointerValue;
         if (r) RELEASE(r);
         [registrations removeObjectForKey:slot];
+        [heard removeObjectForKey:slot];
         [requests removeObjectForKey:slot];
         [pictures removeObjectForKey:slot];
         [icons removeObjectForKey:slot];
@@ -1325,7 +1481,32 @@ static cef_life_span_handler_t life = {.base = BASE(cef_life_span_handler_t), .o
 static cef_display_handler_t *get_display(cef_client_t *self) { return &display; }
 static cef_load_handler_t *get_load(cef_client_t *self) { return &load; }
 static cef_life_span_handler_t *get_life(cef_client_t *self) { return &life; }
-static cef_client_t client = {.base = BASE(cef_client_t), .get_display_handler = get_display,
+// As ../browser/handlers.c: nobody is asked what a site may do, and whoever drives the page hears of it.
+static int wantsPermission(cef_permission_handler_t *self, cef_browser_t *b, uint64_t number, const cef_string_t *origin,
+                           uint32_t wanted, cef_permission_prompt_callback_t *callback) {
+    callback->cont(callback, CEF_PERMISSION_RESULT_DISMISS);
+    RELEASE(callback);
+    NSNumber *slot = slots[@(b->get_identifier(b))];
+    RELEASE(b);
+    if (!slot || !heard[slot]) return 1;
+    NSArray *known = @[@[@(CEF_PERMISSION_TYPE_GEOLOCATION), @"location"], @[@(CEF_PERMISSION_TYPE_NOTIFICATIONS), @"notifications"],
+        @[@(CEF_PERMISSION_TYPE_CAMERA_STREAM), @"camera"], @[@(CEF_PERMISSION_TYPE_MIC_STREAM), @"microphone"],
+        @[@(CEF_PERMISSION_TYPE_CLIPBOARD), @"clipboard"], @[@(CEF_PERMISSION_TYPE_MIDI_SYSEX), @"MIDI devices"]];
+    NSMutableArray *names = [NSMutableArray new];
+    for (NSArray *one in known) {
+        uint32_t kind = [one[0] unsignedIntValue];
+        if (wanted & kind) [names addObject:one[1]];
+        wanted &= ~kind;
+    }
+    if (wanted || !names.count) [names addObject:@"another permission"];
+    sayEvent(slot, @"Codevisor.permissionRequested", @{@"origin":text(origin) ?: @"", @"permissions":names});
+    return 1;
+}
+static cef_permission_handler_t permissions = {
+    .base = BASE(cef_permission_handler_t), .on_show_permission_prompt = wantsPermission
+};
+static cef_permission_handler_t *get_permissions(cef_client_t *self) { return &permissions; }
+static cef_client_t client = {.base = BASE(cef_client_t), .get_display_handler = get_display, .get_permission_handler = get_permissions,
     .get_download_handler = get_download, .get_context_menu_handler = get_menu, .get_dialog_handler = get_files,
     .get_jsdialog_handler = get_dialog, .get_find_handler = get_find, .get_request_handler = get_request, .get_load_handler = get_load, .get_life_span_handler = get_life};
 
@@ -1500,20 +1681,7 @@ void web_action(uint32_t slot, int32_t action, const uint8_t *url, size_t length
         [updates removeObjectForKey:@(slot)];
     }
     if (!b) return;
-    if (action >= 30 && action <= 32) {
-        NSData *data = [NSData dataWithBytes:url length:length];
-        cef_browser_host_t *host = b->get_host(b);
-        if (action == 30) {
-            NSDictionary *params = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-            if (params) sendMethod(host, ++sequence, @"Input.dispatchMouseEvent", params);
-        } else {
-            NSString *value = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-            if (action == 31) sendMethod(host, ++sequence, @"Input.insertText", @{@"text":value});
-            else sendMethod(host, ++sequence, [value stringByAppendingString:@".enable"], @{});
-        }
-        RELEASE(host);
-        return;
-    }
+    if (action == 30 || action == 31) { speak(b, @(slot), url, length, action == 31); return; }
     if (action == 37) {
         evaluate(b, @(slot), [[NSString alloc] initWithBytes:url length:length encoding:NSUTF8StringEncoding]);
         return;
@@ -1528,7 +1696,11 @@ void web_action(uint32_t slot, int32_t action, const uint8_t *url, size_t length
         return;
     }
     if (action == 27) { fetchPage(b, slot, url, length); return; }
-    if (action == 26) { resizePage(b, @(slot), url, length); return; }
+    if (action == 26) {
+        parents[@(slot)].isPhotographed = NO;
+        resizePage(b, @(slot), url, length);
+        return;
+    }
     if (action >= 22 && action <= 25) { inspect(b, @(slot), action, url, length); return; }
     if (action >= 18 && action <= 21) { downloadAction(@(slot), action, url, length); return; }
     if (action == 17) { answerDialog(@(slot), url, length); return; }

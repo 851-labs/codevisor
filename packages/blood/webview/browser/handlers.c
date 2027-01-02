@@ -276,6 +276,41 @@ static void CEF_CALLBACK questions_over(cef_jsdialog_handler_t *self, cef_browse
 static cef_jsdialog_handler_t dialogs = {.base = BASE(cef_jsdialog_handler_t), .on_jsdialog = page_asks, .on_before_unload_dialog = page_keeps_hold,
                                          .on_reset_dialog_state = questions_over};
 
+// Nobody is asked what a site may do, and it may nothing but what every page can. Whoever drives the page hears of it, and can
+// say so.
+static int CEF_CALLBACK wants_permission(cef_permission_handler_t *self, cef_browser_t *browser, uint64_t number, const cef_string_t *origin, uint32_t wanted,
+                                         cef_permission_prompt_callback_t *callback) {
+    static const struct { uint32_t kind; const char *name; } known[] = {
+        {CEF_PERMISSION_TYPE_GEOLOCATION, "location"}, {CEF_PERMISSION_TYPE_NOTIFICATIONS, "notifications"}, {CEF_PERMISSION_TYPE_CAMERA_STREAM, "camera"},
+        {CEF_PERMISSION_TYPE_MIC_STREAM, "microphone"}, {CEF_PERMISSION_TYPE_CLIPBOARD, "clipboard"}, {CEF_PERMISSION_TYPE_MIDI_SYSEX, "MIDI devices"},
+    };
+    callback->cont(callback, CEF_PERMISSION_RESULT_DISMISS);
+    RELEASE(callback);
+    const Page *page = page_of(browser);
+    RELEASE(browser);
+    if (!page || !page->is_driven) return 1;
+    char *site = quoted(origin);
+    Text t = {0};
+    put(&t, "{\"method\":\"Codevisor.permissionRequested\",\"params\":{\"origin\":");
+    put(&t, site);
+    put(&t, ",\"permissions\":[");
+    bool is_first = true;
+    for (size_t i = 0; i < COUNT_OF(known); i++) {
+        if (!(wanted & known[i].kind)) continue;
+        wanted &= ~known[i].kind;
+        if (!is_first) put(&t, ",");
+        put_quoted(&t, known[i].name);
+        is_first = false;
+    }
+    if (wanted || is_first) put(&t, is_first ? "\"another permission\"" : ",\"another permission\"");
+    put(&t, "]}}");
+    say(page->slot, SAY_HEARD, NULL, 0, t.text, t.size);
+    free(t.text);
+    free(site);
+    return 1;
+}
+static cef_permission_handler_t permissions = {.base = BASE(cef_permission_handler_t), .on_show_permission_prompt = wants_permission};
+
 // ---- The keyboard. A page would otherwise take it as soon as it is loaded, also from somebody who types an address.
 
 static int CEF_CALLBACK wants_focus(cef_focus_handler_t *self, cef_browser_t *browser, cef_focus_source_t source) {
@@ -402,6 +437,7 @@ static cef_load_handler_t *CEF_CALLBACK get_load(cef_client_t *self) { return &l
 static cef_find_handler_t *CEF_CALLBACK get_find(cef_client_t *self) { return &finding; }
 static cef_request_handler_t *CEF_CALLBACK get_request(cef_client_t *self) { return &requests; }
 static cef_jsdialog_handler_t *CEF_CALLBACK get_dialogs(cef_client_t *self) { return &dialogs; }
+static cef_permission_handler_t *CEF_CALLBACK get_permissions(cef_client_t *self) { return &permissions; }
 static cef_focus_handler_t *CEF_CALLBACK get_focus(cef_client_t *self) { return &focus; }
 static cef_keyboard_handler_t *CEF_CALLBACK get_keyboard(cef_client_t *self) { return &keyboard; }
 static cef_life_span_handler_t *CEF_CALLBACK get_life(cef_client_t *self) { return &life; }
@@ -409,6 +445,6 @@ static cef_context_menu_handler_t *CEF_CALLBACK get_menus(cef_client_t *self) { 
 static cef_dialog_handler_t *CEF_CALLBACK get_files(cef_client_t *self) { return &plain_files; }
 static cef_download_handler_t *CEF_CALLBACK get_downloads(cef_client_t *self) { return &downloads; }
 cef_client_t client = {.base = BASE(cef_client_t), .get_display_handler = get_display, .get_load_handler = get_load, .get_find_handler = get_find,
-                       .get_request_handler = get_request, .get_jsdialog_handler = get_dialogs, .get_focus_handler = get_focus,
+                       .get_request_handler = get_request, .get_jsdialog_handler = get_dialogs, .get_permission_handler = get_permissions, .get_focus_handler = get_focus,
                        .get_keyboard_handler = get_keyboard, .get_life_span_handler = get_life, .get_download_handler = get_downloads,
                        .get_context_menu_handler = get_menus, .get_dialog_handler = get_files};

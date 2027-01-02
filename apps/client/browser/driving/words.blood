@@ -1,0 +1,43 @@
+/// Chromium's protocol for developers, as far as the client reads it. Everything else goes through as it is.
+namespace client.browser
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Spoken {
+    id: u64, method: str, params: api.Json
+    @std.Json(omit_empty: true) session_id: Option<str> = .None
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Event {
+    method: str, params: api.Json
+    @std.Json(omit_empty: true) session_id: Option<str> = .None
+}
+@derive(std.Json) struct Trouble { message: str = "" }
+// Not a state: what Chromium says, read once. An answer has an `id`, and an event a `method`.
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Message {
+    id: Option<u64> = .None, method: Option<str> = .None, session_id: Option<str> = .None
+    params: Option<api.Json> = .None, result: Option<api.Json> = .None, error: Option<Trouble> = .None
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct TargetId { target_id: str }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct TargetInfo { target_info: TargetId }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Flat { target_id: str, flatten: bool = true }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Session { session_id: str }
+@derive(std.Json) struct Address { url: str = "" }
+@derive(std.Json) struct Enabled { enabled: bool = false }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Metrics {
+    width: f64 = 0.0, height: f64 = 0.0, device_scale_factor: f64 = 1.0, mobile: bool = false
+}
+
+fn nothing() -> api.Json { api.Json { text: "{}" } }
+
+/// What names a place in the page, which shows smaller when a made-up device is larger than its pane.
+fn names_place(method: str) -> bool {
+    match method {
+        "Input.dispatchMouseEvent" | "Input.dispatchDragEvent" | "Input.dispatchTouchEvent"
+        | "Input.emulateTouchFromMouseEvent" | "Input.synthesizeTapGesture" | "Input.synthesizeScrollGesture"
+        | "Input.synthesizePinchGesture" => true
+        _ => false
+    }
+}
+/// What leads a page that couldn't be reached somewhere else.
+fn goes_elsewhere(method: str) -> bool {
+    match method { "Page.navigate" | "Page.reload" | "Page.navigateToHistoryEntry" => true, _ => false }
+}

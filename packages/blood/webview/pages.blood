@@ -8,7 +8,11 @@ namespace webview
 @derive(Eq, Show) pub enum Command {
     /// Whether the page has the keyboard of its window.
     Keyboard(bool)
-    Mouse(str), Insert(str), Enable(str)
+    /// A message of Chromium's protocol for developers, as JSON, from whoever drives the page. Its number is at least
+    /// `DRIVER_NUMBER`, and `heard` has what the page says to it.
+    Speak(str)
+    /// The same for what names a place in the page, which a made-up device shows smaller.
+    Point(str)
     /// JavaScript for the page itself, and not for the frames in it. Nobody hears what comes of it.
     Run(str)
     /// The same, and the text that it gives comes as `Evaluated`, also later if it gives a promise. Only one waits.
@@ -17,6 +21,8 @@ namespace webview
     Choose(Choice), GiveFiles(Files)
     Find(str, Step), EndFind, Zoom(Zoom), Answer(Reply), File(u64, FileAction)
 }
+/// The client's own questions have the numbers below it.
+pub const DRIVER_NUMBER: u64 = 1000000000
 /// `inspected`: also while its Developer Tools are open.
 @derive(Eq, Show, std.Json) pub struct Check { pub id: u64, pub expression: str, pub inspected: bool = false }
 // Not a state: what Chromium is told, as it wants to hear it.
@@ -120,6 +126,8 @@ pub service Pages {
     fn transfer(page: Page, from: u64, to: u64) -> bool
     fn close(host: u64, page: Page)
     fn take(page: Page, generation: u64, address: str) -> Vec<Event>
+    /// What the page says to whoever drives it, as JSON: the answers, and the events of their sessions.
+    fn heard(page: Page) -> Vec<str>
 }
 
 enum Runtime { Cold, Running, Unavailable, Stopped }
