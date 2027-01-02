@@ -6,7 +6,9 @@ enum Recheck { Resting, Due(client.models.Check), Asking(core.RequestId) }
 
 fn State.recheck_models(mut s: State) {
     if s.recheck is .Asking(_) { return }
-    if s.picker is .Ready(_) || s.picker is .Draft(d) && d.catalog is .Ready { .. } { s.recheck = .Due(.Recent) }
+    if s.picker is .Ready(_) || s.picker is .Draft(d) && d.catalog is .Ready { .. } | .Checking { .. } {
+        s.recheck = .Due(.Recent)
+    }
 }
 /// An agent was installed or removed on this machine, or an account came or went. What shows stays until the answer
 /// is here, and so does what was chosen. An answer that is on its way can be from before, so it is asked for again.
@@ -14,9 +16,9 @@ pub fn State.harnesses_changed(mut s: State, machine: client.workspaces.MachineI
     if s.recheck is .Due(_) { return }
     match s.picker {
         // Asked as soon as no choice is on its way.
-        .Ready(_) | .Pending(_, _) | .Saving(_, _, _) | .Refused(_, _) => s.recheck = .Due(.Known)
+        .Ready(_) | .Pending(_, _) | .Saving(_, _, _) | .Refused(_, _) | .Checking(_) => s.recheck = .Due(.Known)
         .Draft(d) if d.target.machine == machine => {
-            if d.catalog is .Ready { .. } { s.recheck = .Due(.Known) } else { s.refresh_draft() }
+            if d.catalog is .Ready { .. } | .Checking { .. } { s.recheck = .Due(.Known) } else { s.refresh_draft() }
         }
         // A chat can open before the first check of its agent has ended.
         .Failed(_) => s.picker = .Initial
@@ -35,7 +37,8 @@ fn State.ask_again(
 
 fn State.rechecked(mut s: State, id: core.RequestId, move answer: client.models.Answer) {
     s.recheck = .Resting
-    let .Catalog(.Ok(all)) = move answer else { return }
+    let .Catalog(result) = move answer else { return }
+    let all = match move result { .Ok(found) => move found, .Err(why) => { s.stop_waiting(why.message()); return } }
     if s.picker is .Draft(_) {
         let chosen: Option<client.models.Selection> = if s.remembered_selection() is .Some(saved) {
             .Some(saved.choice.clone())
@@ -47,15 +50,29 @@ fn State.rechecked(mut s: State, id: core.RequestId, move answer: client.models.
         let .Ready(h) = std.mem.replace(mut s.picker, .Initial) else { return }
         h.update_models(all)
         s.picker = .Ready(move h)
+    } else if s.picker is .Checking(_) {
+        let .Checking(session) = std.mem.replace(mut s.picker, .Initial) else { return }
+        s.find_harness(move session, move all)
+    }
+}
+/// A list that shows stays when a newer one can't be read. Who waits for a check has none.
+priv fn State.stop_waiting(mut s: State, why: str) {
+    if s.picker is .Checking(_) { s.picker = .Failed(why.clone()) }
+    if s.picker is .Draft(draft) && draft.catalog is .Checking { .. } {
+        let .Draft(d) = std.mem.replace(mut s.picker, .Initial) else { return }
+        let .Checking { last, .. } = std.mem.replace(mut d.catalog, .Empty) else { return }
+        d.catalog = .Failed(why.clone(), move last)
+        s.picker = .Draft(move d)
     }
 }
 
 priv fn Draft.update(mut d: Draft, id: core.RequestId, move all: Vec<client.models.Harness>,
     move chosen: Option<client.models.Selection>
 ) {
-    let .Ready { all: earlier, .. } = d.catalog else { return }
-    for newer in mut all {
-        if earlier.find_index({ h => h.id == newer.id }) is .Some(at) { newer.keep_choices(earlier[at]) }
+    if d.catalog is .Ready { all: earlier, .. } {
+        for newer in mut all {
+            if earlier.find_index({ h => h.id == newer.id }) is .Some(at) { newer.keep_choices(earlier[at]) }
+        }
     }
     d.catalog = .Loading(id, move chosen)
     d.receive(move all)

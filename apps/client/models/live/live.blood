@@ -76,9 +76,9 @@ priv fn catalog(reply: api.Reply) -> Result<Vec<client.models.Harness>, api.Fail
         let h = cap.harness
         if !(h.readiness.state is .Ready) { continue }
         if !h.enabled {
-            out.push(client.models.Harness {
-                id: h.id.clone(), title: h.name.clone(), access: .SignIn, options: []
-            })
+            let access: client.models.Access = if h.auth is .Some(auth) && auth.state is .Checking { .Checking }
+                else { .SignIn }
+            out.push(client.models.Harness { id: h.id.clone(), title: h.name.clone(), access, options: [] })
             continue
         }
         let options = parameters(cap.config_options)

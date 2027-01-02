@@ -40,7 +40,8 @@ pub enum Confirmation { Accepted, Mode(str), Options(Vec<Parameter>) }
 @derive(Copy, Eq) pub enum GoalSupport { Unavailable, Supported }
 /// Whether the agent takes a message while it works. Without it a message waits for the end of the turn.
 @derive(Copy, Eq) pub enum SteeringSupport { Unavailable, Supported }
-pub enum Access { Available, SignIn }
+/// `Checking` until the machine knows whether somebody is signed in. It says so when it does.
+pub enum Access { Available, Checking, SignIn }
 pub struct Harness {
     pub access: Access = .Available
     pub goals: GoalSupport = .Unavailable

@@ -16,7 +16,8 @@ enum Editor {
     Copying(Form, str)
     Saving(core.RequestId, Form), Failed(Form, str)
 }
-enum Catalog<T> { Needed, Waiting(core.RequestId), Ready(T), Failed(str) }
+/// `Checking` until the machine knows who is signed in and says so.
+enum Catalog<T> { Needed, Waiting(core.RequestId), Checking, Ready(T), Failed(str) }
 @derive(Copy, Eq, std.Variants) pub enum Category { Color, Headwear, Eyewear }
 /// A new bot has its id before its machine hears of it, and keeps it through every try. The machine answers an id that
 /// it knows with the bot it made, so a lost answer never leaves two of them.

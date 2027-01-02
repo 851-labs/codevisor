@@ -223,13 +223,13 @@ test "the current model belongs to the selected machine's first available harnes
     let first = client.workspaces.BotModel { harness: "a", option: "model", value: "one", title: "One" }
     let current = client.workspaces.BotModel { value: "two", title: "Two", is_current: true, ..first.clone() }
     let other = client.workspaces.BotModel { harness: "b", ..current.clone() }
-    s.answer(client.workspaces.BotEvent { id, answer: .Models(.Ok([first, current, other])) })
+    s.answer(client.workspaces.BotEvent { id, answer: .Models(.Ok(.Listed([first, current, other]))) })
     assert s.editor is .Loading(f) && f.models is .Ready(Models { at: 1, .. }) && f.name == "Ink"
     s.edit(.Target(client.workspaces.MachineId { text: "two" }), mut cmds)
     s.sent(.Models, core.RequestId.new(5))
-    s.answer(client.workspaces.BotEvent { id, answer: .Models(.Ok([])) })
+    s.answer(client.workspaces.BotEvent { id, answer: .Models(.Ok(.Listed([]))) })
     assert s.editor is .Loading(g) && g.models is .Waiting(_)
-    s.answer(client.workspaces.BotEvent { id: core.RequestId.new(5), answer: .Models(.Ok([])) })
+    s.answer(client.workspaces.BotEvent { id: core.RequestId.new(5), answer: .Models(.Ok(.Listed([]))) })
     assert s.editor is .Loading(h) && h.models is .Failed(_) && h.name == "Ink"
     s.edit(.Retry, mut cmds)
     assert s.editor is .Loading(again) && again.models is .Needed && again.name == "Ink"
@@ -259,4 +259,20 @@ test "a fork to another machine is asked of its own one, and has the models of t
     s.editor = .Editing(form.clone())
     s.edit(.Target(home), mut cmds)
     assert s.editor is .Loading(back) && back.errand is .Fork(Forking { to: .Home, .. })
+}
+
+test "a new bot waits for the check of who is signed in, and asks again when the machine says it has ended" {
+    let id = core.RequestId.new(4)
+    let machine = client.workspaces.MachineId { text: "one" }
+    let s = State.new()
+    s.editor = .Loading(Form {
+        machine: machine.clone(), errand: .New(.Machine(.Unnamed)), models: .Waiting(id)
+        look: api.BotMascot { color: "sunny", hat: "none", eyewear: "none" }
+    })
+    s.answer(client.workspaces.BotEvent { id, answer: .Models(.Ok(.Checking)) })
+    assert s.editor is .Loading(f) && f.models is .Checking
+    s.harnesses_changed(client.workspaces.MachineId { text: "two" })
+    assert s.editor is .Loading(f) && f.models is .Checking
+    s.harnesses_changed(machine)
+    assert s.editor is .Loading(f) && f.models is .Needed
 }

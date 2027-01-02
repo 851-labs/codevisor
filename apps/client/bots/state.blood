@@ -111,6 +111,7 @@ pub fn State.hear(mut s: State,
             }
         }
     }
+    if update.changed_harnesses() is .Some(machine) { s.harnesses_changed(machine) }
     if update is .Missed { machine } { s.reload(machine); s.groups.refresh() }
     if update is .Event { event, .. } && event.kind is .SyncChanged { s.groups.refresh() }
     if update is .Event { machine, event } && event.kind is .BotUpdated { s.reload(machine) }

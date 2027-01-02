@@ -33,6 +33,14 @@ fn State.ask_editor_again(mut s: State, machine: client.workspaces.MachineId) {
     if form.options is .Failed(_) { form.options = .Needed }
     s.editor = .Loading(move form)
 }
+/// Somebody signed in there, or a check has ended. An answer that is on its way can be from before.
+fn State.harnesses_changed(mut s: State, machine: client.workspaces.MachineId) {
+    let .Loading(f) = s.editor else { return }
+    if f.target() != machine || f.models is .Needed | .Ready(_) { return }
+    let form = f.clone()
+    form.models = .Needed
+    s.editor = .Loading(move form)
+}
 /// The answer to a new bot is late or lost, and here the bot is.
 fn State.find_made(mut s: State, machine: client.workspaces.MachineId, records: Vec<api.Bot>) {
     let f = match s.editor {
@@ -129,7 +137,8 @@ priv fn Form.receive(mut f: Form, move event: client.workspaces.BotEvent) {
         }
         .Models(answer) => if f.models is .Waiting(id) && id == event.id {
             match move answer {
-                .Ok(models) => if models.is_empty() {
+                .Ok(.Checking) => f.models = .Checking
+                .Ok(.Listed(models)) => if models.is_empty() {
                     f.models = .Failed("No signed-in harnesses on this machine.")
                 } else {
                     let harness = models[0].harness
