@@ -3,6 +3,9 @@ namespace https
 
 pub shareable extern service Native {
     fn dial(origin: [u8], local: i32, timeout_ms: u64) -> i32 = "codevisor_dial_open"
+    /// Windows has no pair of sockets to give away. So `socket` is one end of a pair, and the other one has `port`.
+    @target(os: "windows")
+    fn bridge(socket: u64, port: u16, origin: [u8], local: i32, timeout_ms: u64) -> i32 = "codevisor_dial_bridge"
     fn open(limit: u64) -> u64 = "codevisor_https_open"
     fn header(handle: u64, line: [u8]) -> i32 = "codevisor_https_header"
     fn send(handle: u64, url: [u8], method: [u8], body: [u8], timeout_ms: u64) -> i32 = "codevisor_https_send"

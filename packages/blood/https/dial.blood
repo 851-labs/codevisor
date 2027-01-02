@@ -8,8 +8,30 @@ pub fn dial(origin: str, timeout_ms: u64) -> std.os.Fd needs { Native, std.os.Li
         || std.bytes.of_str(origin).any({ b => b <= 32 || b == 127 }) { fail Unavailable {} }
     let host = origin.strip_prefix(if local { "http://" } else { "https://" }) ?? fail Unavailable {}
     if host.is_empty() || host.contains("/") { fail Unavailable {} }
+    if std.os.target() == .Windows {
+        return bridged(origin, local, timeout_ms) catch { _ => fail Unavailable {} }
+    }
     let raw = Native.dial(std.bytes.of_str(origin), if local { 1 } else { 0 }, timeout_ms)
     if raw < 0 { fail Unavailable {} }
     std.os.from_raw(raw)
 }
 pub struct Unavailable {}
+
+/// One end of a pair over the loopback. A thread carries everything between the other end and the server.
+priv fn bridged(origin: str, local: bool, timeout_ms: u64) -> std.os.Fd needs {
+    Native, std.os.Libc
+} fails { std.os.Errno, Unavailable } {
+    let listener = std.os.tcp_listen(LOOPBACK, 0, 1)?
+    defer std.os.close_quiet(move listener)
+    let ours = std.os.tcp_connect(LOOPBACK, std.os.port_of(listener)?, .None)?
+    errdefer std.os.close_quiet(move ours)
+    let theirs = std.os.accept(listener)?
+    defer std.os.close_quiet(move theirs)
+    let port = std.os.port_of(ours)?
+    let started = std.os.with_win32_socket(theirs.borrow(), { socket =>
+        Native.bridge(socket, port, std.bytes.of_str(origin), if local { 1 } else { 0 }, timeout_ms)
+    })
+    if started != .Some(0) { fail Unavailable {} }
+    move ours
+}
+priv const LOOPBACK: u32 = 0x7f00_0001

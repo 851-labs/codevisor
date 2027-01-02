@@ -1,7 +1,6 @@
 namespace relay_link
 
 @tag("live") test "the relay drops the WebSocket after one POST and sends the response on a resumed socket" {
-    if std.os.target() is .Windows { return }
     provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, relay_channel.Standard, https.Native, https.Live } {
         let listener = http_client.testing.listen()?
         defer std.sys.Net.close_quiet(move listener)
@@ -114,7 +113,6 @@ priv fn masked(socket: std.os.Fd) -> Option<Vec<u8>> needs { std.sys.Net } {
 }
 
 @tag("live") test "a busy relay gets progressively fewer connection attempts until it rejects the session" {
-    if std.os.target() is .Windows { return }
     provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, relay_channel.Standard, https.Native, https.Live } {
         let listener = http_client.testing.listen()?
         defer std.sys.Net.close_quiet(move listener)
