@@ -181,7 +181,10 @@ test("runs a command in the background, lists it with its workspace, and reports
     callerAgentId: chat
   })
   const { taskId } = shaped<{ taskId: string }>(started.body)
-  expect(await get("/v1/exec/activity")).toMatchObject({ running: 1 })
+  expect(await get("/v1/exec/activity")).toMatchObject({
+    running: 1,
+    lastWorkedAt: expect.any(String)
+  })
   expect(await get(tasks)).toMatchObject({
     items: [{ taskId, sessionId: chat, machine: { machineId: "server-a" } }]
   })
@@ -194,7 +197,8 @@ test("runs a command in the background, lists it with its workspace, and reports
   expect(await taskOf(machine, taskId)).toMatchObject({ state: "stopped", exitCode: null })
   expect(await get("/v1/exec/activity")).toMatchObject({
     running: 0,
-    lastActiveAt: expect.any(String)
+    lastActiveAt: expect.any(String),
+    lastWorkedAt: null
   })
   await vi.waitFor(async () => {
     const said = (await items(chat)).filter(({ role }) => role === "user").map(({ text }) => text)

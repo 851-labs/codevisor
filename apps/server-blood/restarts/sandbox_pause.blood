@@ -1,0 +1,115 @@
+/// The cloud pauses the sandbox this server runs in, which ends every process but keeps the files.
+/// The server notes when it began, and after waking tells each chat once. The TypeScript server does the same in `sandbox-pause.ts`.
+namespace server.restarts
+
+enum SandboxPause { Unknown, Beginning { from: str }, Over { span: Span, told: Vec<str> } }
+
+@derive(Eq) struct Span { from: str, to: str }
+
+priv const MOST_OF_A_COMMAND: u64 = 300
+priv const CARRY_ON_AFTER: str = "Continue from where you left off."
+priv const ENDED: str = "The pause ended these background commands:"
+priv const START_AGAIN: str = "They won't report back. Start again what you still need, then continue."
+priv const DETACHED_TOO: str = "Anything you had started detached was ended too. Codevisor can't list that, so look for yourself if you left something running that way."
+
+fn note_pause_beginning(app: server.app.App) needs { server.app.AppHost } { keep_sandbox_pause(app, .Beginning { from: server.db.now() }) }
+
+fn call_pause_off(app: server.app.App) needs { server.app.AppHost } { if is_pausing_sandbox(app) { keep_sandbox_pause(app, .Unknown) } }
+
+fn is_pausing_sandbox(app: server.app.App) -> bool { app.restarts.with({ mut state => state.sandbox is .Beginning { .. } }) }
+
+fn recall_sandbox_pause(app: server.app.App) needs { server.app.AppHost } {
+    let .Some(path) = app.settings.sandbox_pause else { return }
+    let found = pause_in(saved_state(path)).woken(server.db.now())
+    if !(found is .Unknown) { keep_sandbox_pause(app, found) }
+}
+
+/// What a chat that was stopped for the pause hears, with the commands that ended.
+fn notice_after_pause(app: server.app.App, turn: server.values.Value) -> Option<str> {
+    let span = app.restarts.with({ mut state => state.sandbox.during(turn.said("pausedAt")) })?
+    .Some(span.notice(turn.texts_of("stoppedTasks")))
+}
+
+/// A chat that had nothing running hears of the pause with its next message, once.
+pub fn with_pause_note(app: server.app.App, chat: str, input: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let text = input.said("text")
+    if text.starts_with("/") || !app.restarts.with({ mut state => state.sandbox is .Over { .. } }) { return input.clone() }
+    let session = app.with_store({ mut store => server.workspaces.session_summary(mut store.db, chat)? })?
+    let .Some(span) = app.restarts.with({ mut state => state.sandbox.untold(chat, session.said("createdAt")) }) else { return input.clone() }
+    note_told(app, chat)
+    input.clone().with_text("text", "${span.note()}\n\n$text")
+}
+
+fn note_told(app: server.app.App, chat: str) needs { server.app.AppHost } {
+    let next = app.restarts.with({ mut state => state.sandbox.after_telling(chat) }) ?? return
+    keep_sandbox_pause(app, next)
+}
+
+pub fn command_line(description: str, command: Option<str>) -> str {
+    let said = server.text.collapsed(description)
+    let .Some(text) = command else { return said }
+    let typed = server.text.collapsed(text)
+    if typed == said { said } else { "$said: `${server.text.first_units(typed, MOST_OF_A_COMMAND)}`" }
+}
+
+fn SandboxPause.woken(pause: SandboxPause, now: str) -> SandboxPause {
+    let .Beginning { from } = pause else { return pause.clone() }
+    .Over { span: Span { from: from.clone(), to: now.clone() }, told: [] }
+}
+
+fn SandboxPause.during(pause: SandboxPause, paused_at: str) -> Option<Span> {
+    let .Over { span, .. } = pause else { return .None }
+    if paused_at < span.from || paused_at > span.to { .None } else { .Some(span.clone()) }
+}
+
+fn SandboxPause.untold(pause: SandboxPause, chat: str, created_at: str) -> Option<Span> {
+    let .Over { span, told } = pause else { return .None }
+    if created_at > span.from || told.contains(chat) { .None } else { .Some(span.clone()) }
+}
+
+fn SandboxPause.after_telling(pause: SandboxPause, chat: str) -> Option<SandboxPause> {
+    let .Over { span, told } = pause else { return .None }
+    if told.contains(chat) { return .None }
+    let all = told.clone()
+    all.push(chat.clone())
+    .Some(.Over { span: span.clone(), told: all })
+}
+
+fn SandboxPause.saved(pause: SandboxPause) -> Option<server.values.Value> {
+    match pause {
+        .Unknown => .None,
+        .Beginning { from } => .Some(server.values.object().with_text("kind", "beginning").with_text("from", from)),
+        .Over { span, told } => .Some(server.values.object().with_text("kind", "over").with_text("from", span.from).with_text("to", span.to).with("told", server.values.texts(told))),
+    }
+}
+
+fn pause_in(saved: server.values.Value) -> SandboxPause {
+    let .Some(from) = saved.filled("from") else { return .Unknown }
+    match saved.said("kind") {
+        "beginning" => .Beginning { from },
+        "over" => .Over { span: Span { from, to: saved.said("to") }, told: saved.texts_of("told") },
+        _ => .Unknown,
+    }
+}
+
+fn Span.notice(span: Span, stopped: Vec<str>) -> str {
+    let lines = [span.sentence()].to_vec()
+    if stopped.len() == 0 { lines.push(CARRY_ON_AFTER.clone()) } else {
+        lines.push(ENDED.clone())
+        for task in stopped { lines.push("- $task") }
+        lines.push(START_AGAIN.clone())
+    }
+    lines.push(DETACHED_TOO.clone())
+    server.prompts.restart_event(lines)
+}
+
+fn Span.note(span: Span) -> str { server.prompts.restart_event([span.sentence(), DETACHED_TOO.clone()]) }
+
+priv fn Span.sentence(span: Span) -> str { "This sandbox was paused from ${span.from} to ${span.to}. Its files are as they were." }
+
+priv fn keep_sandbox_pause(app: server.app.App, pause: SandboxPause) needs { server.app.AppHost } {
+    app.restarts.with({ mut state => { state.sandbox = pause.clone() } })
+    let .Some(path) = app.settings.sandbox_pause.clone() else { return }
+    let .Some(saved) = pause.saved() else { return server.files.remove_quietly(path) }
+    if (try save_state(path, saved)) is .Err(thrown) { log("Could not save the sandbox's pause: ${thrown.message}") }
+}

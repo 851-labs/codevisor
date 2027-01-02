@@ -5,6 +5,10 @@ pub struct Command {
     pub description: str,
     pub folder: str,
     pub owner: Option<str> = .None,
+    /// The chat here that started it.
+    pub chat: Option<str> = .None,
+    /// Somebody waits for its end.
+    pub is_awaited: bool = false,
 }
 
 pub struct Task {

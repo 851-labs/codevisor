@@ -47,7 +47,7 @@ priv fn send(app: server.app.App, chat: str, item: server.values.Value) needs { 
     let agent = server.sessions.agent_of(app, chat)?
     let input = prompt_input(app, chat, item)?
     app.with_store({ mut store => server.chats.record_prompt_contexts(mut store.db, chat, item.said("id"), server.values.list(input.delivered.clone()))? })?
-    let params = server.values.object().with_copy("sessionId", agent).with("input", input.input)
+    let params = server.values.object().with_copy("sessionId", agent).with("input", server.restarts.with_pause_note(app, chat, input.input)?)
     let _ = app.runner.ask(server.link.Request { method: "prompt", params, answer_key: .Some(server.db.new_id()) })?
 }
 

@@ -1,0 +1,35 @@
+namespace server.tasks
+
+priv const START: f64 = 1000000000.0
+
+priv fn build() -> Undertaking { Undertaking { id: "build", started_ms: START, turn_ms: START, source: .Writes { end: "/build.output" } } }
+
+/// What is left after this many looks, one every two minutes.
+priv fn after(looks: u64, computed_ms: u64, wrote: bool) -> f64 {
+    let (u, now, worked) = (build(), START, 0u64)
+    let seen: Option<Sighting> = .None
+    for _ in 0..looks {
+        now += 2.0 * MINUTE_MS
+        worked += computed_ms
+        seen = .Some(u.sighted(seen, .Some(Reading { worked_ms: worked, written_ms: if wrote { now } else { START } }), now))
+    }
+    let .Some(last) = seen else { return 0.0 }
+    u.last_work(last) - START
+}
+
+test "a command that computes or writes is at work, and one that only waits isn't" {
+    assert after(30, 30000, false) == 60.0 * MINUTE_MS
+    assert after(30, 0, true) == 60.0 * MINUTE_MS
+    assert after(30, 500, false) == 0.0
+}
+
+test "twelve hours after the last turn work no longer counts" {
+    assert after(400, 60000, true) == LONGEST_MS - PAUSE_MS
+}
+
+test "an agent's helper works while it is listed, and Codex only through what it started" {
+    let helper = Undertaking { source: .Helper, ..build() }
+    assert helper.sighted(.None, .None, START + MINUTE_MS).at_work_ms == START + MINUTE_MS
+    let codex = Undertaking { source: .StartedBy { program: "codex" }, ..build() }
+    assert codex.sighted(.None, .None, START + MINUTE_MS).at_work_ms == 0.0
+}

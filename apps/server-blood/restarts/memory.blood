@@ -10,6 +10,7 @@ pub fn open(app: server.app.App) needs { server.app.AppHost } {
         state.paused = [Pause.Saved { turn: turn.clone() } for turn in paused if turn.has("sessionId")]
         state.snapshot = snapshot.clone()
     })
+    recall_sandbox_pause(app)
 }
 
 fn paused_turns(app: server.app.App) -> Vec<server.values.Value> { app.restarts.with({ mut state => [turn.clone() for pause in state.paused if pause.saved() is .Some(turn)] }) }
@@ -70,12 +71,12 @@ priv fn keep_paused(app: server.app.App, turns: Vec<server.values.Value>) needs 
     if (try save_state(path, server.values.object().with("turns", server.values.list(turns.clone())))) is .Err(thrown) { log("Could not save which chats are paused: ${thrown.message}") }
 }
 
-priv fn saved_state(path: str) -> server.values.Value needs { std.sys.Fs } {
+fn saved_state(path: str) -> server.values.Value needs { std.sys.Fs } {
     let .Ok(text) = try server.files.text_of(path) else { return server.values.object() }
     server.values.parse_json_text(text) ?? server.values.object()
 }
 
-priv fn save_state(path: str, state: server.values.Value) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+fn save_state(path: str, state: server.values.Value) needs { server.app.AppHost } fails { server.thrown.Thrown } {
     server.files.create_folders(server.files.folder_of(path))?
     server.files.write_privately(path, "${state.to_json()}\n")?
 }

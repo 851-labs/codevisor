@@ -4,7 +4,7 @@ pub linear struct Board { priv held: std.sync.Shared<std.sync.Mutex<Tasks>> }
 
 pub struct Activity { pub running: u64, pub last_active_at: Option<str> }
 
-priv struct Tasks { all: Vec<Task>, last_active_at: Option<str> }
+priv struct Tasks { all: Vec<Task>, last_active_at: Option<str>, sightings: Vec<Sighting> = [] }
 
 priv const MOST_FINISHED: u64 = 1000
 
@@ -35,6 +35,10 @@ pub fn Board.stop(board: Board, id: str) {
         tasks.all[at].stop()
     })
 }
+
+/// What was seen of a background command when somebody last asked.
+fn Board.sighting(board: Board, id: str) -> Option<Sighting> { board.held.with_mutex({ mut tasks => tasks.sightings.find({ one => one.id == id }) }) }
+fn Board.remember(board: Board, sightings: Vec<Sighting>) { board.held.with_mutex({ mut tasks => tasks.sightings = sightings.clone() }) }
 
 fn Board.begin(board: Board, task: Task) { board.held.with_mutex({ mut tasks => tasks.all.push(task.clone()) }) }
 

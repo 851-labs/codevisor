@@ -40,7 +40,7 @@ pub fn queue_restart_notice(app: server.app.App, chat: str, text: str) needs { s
     queue_first(app, chat, text)?
 }
 
-pub fn task_names(tasks: [server.values.Value]) -> Vec<str> { [std.text.trim(server.text.collapsed(task.said("description"))).clone() for task in tasks] }
+pub fn task_names(tasks: [server.values.Value]) -> Vec<str> { [server.restarts.command_line(task.said("description"), task.owned("command")) for task in tasks] }
 
 priv fn settle_session(app: server.app.App, session: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
     let chat = session.said("id")

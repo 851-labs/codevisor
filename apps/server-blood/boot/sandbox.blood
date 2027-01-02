@@ -50,6 +50,7 @@ fn sandbox_configuration(data: str, assignment: server.values.Value, env: server
         .with_text("nodeProgram", runtime.node_program(env))
         .with_text("skillsFolder", server.files.join(data, "skills"))
         .with_text("sharedFilesFolder", server.files.join(data, "sync-blobs"))
+        .with_flag("isInSandbox", (env.get("CODEVISOR_SANDBOX") ?? "") == "1")
         .with_flag("signIns", false)
         .with_flag("installs", false)
         .with_flag("signInsFromCloud", true)
