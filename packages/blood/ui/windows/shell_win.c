@@ -932,22 +932,31 @@ static void fan_out_quit_app(void) {
     (void)ui_host_table_for_each(&g_shells, visit_fan_out_quit, &ctx);
 }
 
-typedef struct WinAnimSibCtx {
-    const WinShell *self;
-    DWORD           tid;
-    uint64_t        ids[UI_MAX_WINDOWS];
-    uint32_t        count;
-} WinAnimSibCtx;
+// The app rests in the poll of one window. Meanwhile each window of the thread that still moves needs its ticks.
+typedef struct WinBeat {
+    DWORD    tid;
+    uint64_t now;
+    uint64_t next;
+} WinBeat;
 
-static bool collect_anim_sibling_handles(void *ptr, void *ctx_ptr) {
-    const WinShell *cand = (const WinShell *)ptr;
-    WinAnimSibCtx *ctx = (WinAnimSibCtx *)ctx_ptr;
-    if (cand == ctx->self || cand->headless || cand->owner_tid != ctx->tid) return false;
-    if (cand->self_handle == 0uLL || cand->hidden || !cand->animating || !cand->gpu) return false;
-    if (ctx->count < UI_MAX_WINDOWS) {
-        ctx->ids[ctx->count++] = cand->self_handle;
+static bool visit_beat(void *ptr, void *ctx_ptr) {
+    WinShell *cand = (WinShell *)ptr;
+    WinBeat *beat = (WinBeat *)ctx_ptr;
+    if (cand->headless || cand->owner_tid != beat->tid) return false;
+    if (!cand->animating && !(cand->live_frame_limit > 0 && !cand->live_quit_sent)) return false;
+    if (beat->now >= cand->next_tick_ns) {
+        (void)push_event_shell(cand, (HostEvent){ .kind = EV_TICK, .t_ns = mono_ns() });
+        cand->next_tick_ns = beat->now + TICK_NS;
     }
+    if (cand->next_tick_ns < beat->next) beat->next = cand->next_tick_ns;
     return false;
+}
+
+// Sends the ticks that are due, and gives the time of the next one or UINT64_MAX.
+static uint64_t send_due_ticks(uint64_t now) {
+    WinBeat beat = { .tid = GetCurrentThreadId(), .now = now, .next = UINT64_MAX };
+    (void)ui_host_table_for_each(&g_shells, visit_beat, &beat);
+    return beat.next;
 }
 
 static void wake_shell_for_close(void *ptr) {
@@ -4440,6 +4449,7 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
     if (ui_shell_core_is_closing(&s->core)) return 0uLL;
 
     uint64_t now = real_ns();
+    const uint64_t next_tick = send_due_ticks(now);
     AcquireSRWLockExclusive(&s->mu);
     bool empty = (s->head == s->tail) && !s->quit_pending;
     bool explicit_wake = s->wake_signaled;
@@ -4447,18 +4457,12 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
     if (empty && !explicit_wake && s->wake_event) (void)ResetEvent(s->wake_event);
     ReleaseSRWLockExclusive(&s->mu);
 
-    bool drive_ticks = s->animating || (s->live_frame_limit > 0 && !s->live_quit_sent);
-    if (drive_ticks && s->next_tick_ns == 0uLL) {
-        s->next_tick_ns = now;
-    }
     bool sibling_pending = empty && !explicit_wake && any_live_inbox_pending();
     if (empty && !explicit_wake && !sibling_pending && !ui_shell_core_is_closing(&s->core)) {
         DWORD timeout = wait_ms > 2000uLL ? 2000u : (DWORD)wait_ms;
-        if (drive_ticks) {
-
-                DWORD t = ms_until(s->next_tick_ns, now);
-                if (t < timeout) timeout = t;
-
+        if (next_tick != UINT64_MAX) {
+            DWORD t = ms_until(next_tick, now);
+            if (t < timeout) timeout = t;
         }
         if (timeout > 0u) {
             // Slots: self wake + global wake + self frame + up to UI_MAX_WINDOWS-1 sibling frames + hires timer.
@@ -4507,11 +4511,7 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
         if (ui_shell_core_is_closing(&s->core)) return 0uLL;
     }
 
-    now = real_ns();
-    if (drive_ticks && (now >= s->next_tick_ns)) {
-        (void)push_event_shell(s, (HostEvent){ .kind = EV_TICK, .t_ns = mono_ns() });
-        s->next_tick_ns = now + TICK_NS;
-    }
+    (void)send_due_ticks(real_ns());
     // A zero-length poll pumps the thread's messages for Runner.rest. Leave
     // every window's events queued until its separate blood_ui_drain call.
     return ev_cap ? drain_inbox(s, ev_buf, ev_cap) : 0uLL;
