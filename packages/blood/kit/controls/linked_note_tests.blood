@@ -26,7 +26,7 @@ test "the link follows the words, and moves to the next line as a whole" {
     // One point less than what fits on one line.
     let narrow = desk(first.x + first.w - 1.0)
     let second = narrow.rect_of("Plugin terms")
-    assert second.x == 0.0 && second.y == kit.TextStyle.Caption.line_height() && second.w == first.w
+    assert second.x == 0.0 && second.y == 13.0 && second.w == first.w
 }
 test "only the link opens the page" {
     let d = desk(600.0)

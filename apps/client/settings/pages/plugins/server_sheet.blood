@@ -26,7 +26,9 @@ fn transport_row(d: client.workspaces.ServerDraft) -> client.settings.rows.Row<M
 }
 fn folded(id: str, title: str, group: ServerGroup, state: FoldState) -> client.settings.rows.Section<Msg> {
     let header = client.settings.rows.Row.open(id, title, .Quiet, Msg.Plugin(.Fold(group)))
-    section("", [header.with_fold(state is .Expanded)])
+    let fold = header.with_fold(state is .Expanded)
+    fold.height = .Some(40.0)
+    section("", [move fold])
 }
 fn consent(name: str) -> client.settings.rows.Section<Msg> {
     let subject = if name.is_empty() { "this plugin" } else { name.clone() }

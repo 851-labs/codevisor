@@ -8,7 +8,9 @@ pub fn linked_note_id(note: ui.Id) -> ui.Id { hit_id(note.child("link").child("a
 pub fn linked_note<Msg>(
     mut v: ui.View<Msg>, key: str, words: str, label: str, w: f32, u: ControlState, p: Palette, move msg: Msg
 ) {
-    let (font, line) = (p.font(.Caption), p.line_height(.Caption))
+    // A line of small words is 13 points tall in SwiftUI.
+    let line = p.line_height(.Caption) + 1.0
+    let font = ui.Font { line_height: line, trim_line_height: false, ..p.font(.Caption) }
     // A space that doesn't break keeps the words of the link together.
     let all = "$words ${std.text.replace(label, " ", "\u{00A0}")}."
     let start = words.len().to_u32() + 1

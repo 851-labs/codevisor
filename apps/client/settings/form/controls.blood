@@ -242,7 +242,7 @@ priv const STATUS_SIDE: f32 = 14.0
 priv const QUIET_SIGN: f32 = 13.0
 /// The same in green, for a row that is about one thing and has nothing else at its end then.
 priv fn draw_done<Msg>(words: str, p: kit.Palette, mut v: ui.View<Msg>) {
-    v.row("status", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: kit.SPACE_S }) { mut v =>
+    v.row("status", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: kit.SPACE_S, pad: ui.Insets { bottom: 1.0 } }) { mut v =>
         v.stack("icon", ui.Box { w: .Fixed(STATUS_SIDE), h: .Fixed(STATUS_SIDE) }) { mut v =>
             let symbol = client.icons.Icon.Done.symbol()
             kit.draw_symbol(mut v, "image", symbol, STATUS_SIDE / 2.0, STATUS_SIDE, 0, p.green)

@@ -119,6 +119,9 @@ pub struct FormRow {
     pub has_small_detail: bool = false
     /// All but the first draw a line above.
     pub is_first: bool = false
+    /// The last of its group. The line after a row belongs to it, and the last one has none, so with a detail it is a
+    /// point less tall.
+    pub is_last: bool = false
     /// The title is level with the first of several controls at the end, which are under each other.
     pub is_top_aligned: bool = false
     /// It has no words: what is otherwise at the end has the whole width.
@@ -187,7 +190,7 @@ pub fn form_row<Msg>(
         (around - ROUNDS_UP, around - ROUNDS_UP + std.num.max(r.min_h - p.metrics.form_row_height, 0.0))
     } else {
         let above = std.f32.floor(if around < 12.0 { std.num.min(around, ROOM_OVER_TWO_LINES) } else { around })
-        (above, around * 2.0 - above)
+        (above, around * 2.0 - above - if r.is_last { 1.0 } else { 0.0 })
     }
     if !r.detail.is_empty() { beside = std.f32.floor(beside) }
     let align: ui.Align = if r.is_top_aligned { .Start } else { .Center }

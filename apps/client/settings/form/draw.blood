@@ -122,7 +122,10 @@ priv fn State.draw_section<M: std.Clone + std.Storable>(
     } else if !section.rows.is_empty() {
         kit.form_group(mut v, "group", "", section.note, w, p) { mut v =>
             for i in 0..section.rows.len() {
-                let place = RowPlace { is_first: i == 0, is_enabled: !is_off && !section.rows[i].is_off(), w }
+                let place = RowPlace {
+                    is_first: i == 0, is_last: i + 1 == section.rows.len()
+                    is_enabled: !is_off && !section.rows[i].is_off(), w
+                }
                 if section.rows[i].height is .Some(height) {
                     let look = p.clone()
                     look.metrics.form_row_height = height
