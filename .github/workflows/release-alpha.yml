@@ -133,7 +133,9 @@ jobs:
 
   publish:
     needs: [resolve, notarize, linux-app]
-    if: ${{ !failure() && !cancelled() && needs.notarize.result == 'success' }}
+    if: >-
+      !failure() && !cancelled() && needs.notarize.result == 'success'
+      && (needs.linux-app.result == 'success' || needs.linux-app.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     concurrency:
@@ -232,7 +234,7 @@ jobs:
   testflight:
     needs: [resolve, publish]
     if: >-
-      !cancelled() && needs.resolve.outputs.publish_ios == 'true'
+      !failure() && !cancelled() && needs.resolve.outputs.publish_ios == 'true'
       && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
     runs-on: [self-hosted, macOS, ARM64, codevisor-macos-arm64]
     timeout-minutes: 90

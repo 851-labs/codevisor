@@ -44,3 +44,18 @@ test("the Mac app is uploaded once more when the first try fails", () => {
   assert.match(uploads[1], /steps\.upload\.outcome == 'failure'/)
   assert.match(uploads[1], /overwrite: true/)
 })
+
+const conditionOf = (name) =>
+  jobs
+    .find((job) => job.name === `release-alpha: ${name}`)
+    .settings.split(/\n {4}if: /)[1]
+    .split(/\n {4}\w/)[0]
+
+test("an Alpha stops as a whole when a part of it fails", () => {
+  const publish = conditionOf("publish")
+  assert.match(publish, /!failure\(\) && !cancelled\(\)/)
+  for (const part of ["notarize", "linux-app"])
+    assert.ok(publish.includes(`needs.${part}.result == 'success'`), part)
+  assert.ok(!publish.includes("needs.notarize.result == 'skipped'"))
+  assert.match(conditionOf("testflight"), /!failure\(\) && !cancelled\(\)/)
+})

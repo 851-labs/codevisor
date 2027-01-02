@@ -138,7 +138,7 @@ test("nothing of the Blood app reaches Apple or the public without the word that
 const inheritsAppleKey = (text) => sendsToApple(text.split("\njobs:\n")[0])
 const mentionsBlood = (job) => /blood/i.test(job)
 const buildsBlood = (job) => /\.\/b package|set-up-blood/.test(job)
-const runsOnMac = (job) => /(runs-on|runner): .*macos/.test(job)
+const runsOnMac = (job) => /(?:runs-on|runner): .*(?:macos|xcode-\d)/i.test(job)
 const waitsFor = (job) => /^ {4}needs: \[?([^\]\n]*)/m.exec(job)?.[1].split(/, */) ?? []
 
 test("no other workflow can bring a Blood app to Apple", () => {
