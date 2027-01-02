@@ -8,7 +8,7 @@ pub struct State {
     pub chrome: client.chrome_setup.State = client.chrome_setup.State.new()
     pub disk: Disk = Disk.new()
     pub help: client.launch.Help = .Idle
-    priv patience: client.launch.Patience = .Fresh
+    priv patience: client.launch.Patience = .Unseen
     /// Counts how often it was opened.
     pub tries: u64 = 0
     /// Since the last answer of the server, as far as it was asked.
@@ -28,9 +28,14 @@ pub fn State.pause_ms(s: State) -> i64 {
     if s.gate is .Health(_, .Git(_), _) { return 2000 }
     if s.gate is .Health(_, .Upgrade(_), _) { 500 } else { 100 }
 }
+/// Whether the page says that it takes a while: the server of this computer doesn't answer, or it says for a long
+/// time that it is busy, and not with what.
+fn State.is_slow(s: State) -> bool {
+    s.gate is .Server(_, .Slow | .Late) || s.gate is .Health(_, .Starting, _) && s.patience is .Slow
+}
 /// Whether the other machines can be used all the same.
 fn State.can_continue(s: State) -> bool {
-    s.gate is .Server(_, .Offline(_) | .Slow | .Late) | .Problem(.Server(_) | .Upgrade(_))
+    s.is_slow() || s.gate is .Server(_, .Offline(_)) | .Problem(.Server(_) | .Upgrade(_))
 }
 fn State.what_went_wrong(s: State) -> str {
     if s.gate is .Problem(.LocalData(why) | .Upgrade(why) | .Server(why) | .FirstRun(why) | .Save(why))
@@ -109,19 +114,21 @@ priv fn State.advance(mut s: State, move m: client.launch.Msg) -> Out {
             if !(s.gate is .Ready) { return .None }
             s.answered = []
             s.catalog = .Idle
-            s.patience = .Fresh
+            s.patience = .Unseen
             s.tries += 1
             s.gate = .Opening
             return .Open
         }
         .Opened(profile) => if s.gate is .Opening | .Reading { s.gate = .Server(profile, .Starting) }
-        .Waiting => s.patience = .Waiting
+        .Shown => if s.patience is .Unseen { s.patience = .Fresh }
+        .Waiting => if s.patience is .Fresh { s.patience = .Waiting }
         .Problem(reason) => if s.covered() { s.gate = .Problem(move reason) }
         .Timeout => if s.gate is .Setup(p, _) && p.models is .Running(_) {
             return s.on(.Catalog(.Failed("Timed out")))
         }
-        .Slow { try_number } => if try_number == s.tries && s.gate is .Server(profile, .Starting) {
-            s.gate = .Server(profile.clone(), .Slow)
+        .Slow { try_number } => if try_number == s.tries {
+            s.patience = .Slow
+            if s.gate is .Server(profile, .Starting) { s.gate = .Server(profile.clone(), .Slow) }
         }
         .Late { try_number } => if try_number == s.tries && s.gate is .Server(profile, .Starting | .Slow) {
             s.gate = .Server(profile.clone(), .Late)
@@ -224,6 +231,7 @@ priv fn State.advance(mut s: State, move m: client.launch.Msg) -> Out {
             if s.gate is .Problem(.Save(_)) { s.gate = .Saving; return .Save }
             if s.gate is .Problem(_) | .Server(_, .Offline(_)) {
                 s.tries += 1
+                s.patience = .Waiting
                 s.gate = .Opening
                 return .Open
             }

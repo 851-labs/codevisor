@@ -139,11 +139,31 @@ test "a server that is busy for a moment doesn't look like an update" {
     let _ = s.on(.Sent(core.RequestId.new(1)))
     let busy = api.HealthResponse { ok: false, version: "1", database: .Migrating }
     let _ = s.on(.Health(core.RequestId.new(1), .Ok(move busy)))
-    assert title(s.gate) == "Starting Codevisor" && s.pause_ms() == 100
+    assert title(s.gate) == "Starting Codevisor" && s.pause_ms() == 100 && !s.can_continue()
     let _ = s.on(.Probe)
     let _ = s.on(.Sent(core.RequestId.new(2)))
     let ready = api.HealthResponse { ok: true, version: "1", database: .Ready }
     assert s.on(.Health(core.RequestId.new(2), .Ok(move ready))) is .Reveal
+}
+test "a server that stays busy and doesn't say with what counts as slow" {
+    let s = State.new()
+    let _ = s.on(.Begin)
+    let _ = s.on(.Opened(.Returning))
+    let _ = s.on(.Reach(.Updating))
+    let busy = api.HealthResponse { ok: false, version: "1", database: .Migrating }
+    for n in 1..4u64 {
+        let _ = s.on(.Probe)
+        let _ = s.on(.Sent(core.RequestId.new(n)))
+        let _ = s.on(.Health(core.RequestId.new(n), .Ok(busy.clone())))
+        assert (n, s.is_slow()) == (n, n > 2)
+        if n == 2 { let _ = s.on(.Slow { try_number: 1 }) }
+    }
+    // Once it names a step, the page shows that.
+    busy.migration = .Some(api.HealthResponseMigration { id: "a", name: "Chats", completed: 0, total: 1 })
+    let _ = s.on(.Probe)
+    let _ = s.on(.Sent(core.RequestId.new(9)))
+    let _ = s.on(.Health(core.RequestId.new(9), .Ok(move busy)))
+    assert title(s.gate) == "Updating Codevisor" && !s.is_slow() && !s.can_continue()
 }
 test "a pending folder answer stays visible until accepted and supports retry" {
     let s = started(.Fresh)
