@@ -17,17 +17,22 @@ fn State.draw_queue(
 ) {
     if rows.is_empty() { return }
     let p = p.on_card()
+    // Without anything to scroll there is no bar. One that always shows stands beside the rows.
+    let scrolls = ROW_HEIGHT * rows.len().to_f32() > MOST_ROWS_H
     let room = w - INSET * 2.0
+    let wide = room - if scrolls && v.scrollers_take_room { ui.engine.BAR_ZONE } else { 0.0 }
     v.glass_box("queue", p.glass(p.clamped_radius(CARD_RADIUS)), ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
         v.stack("inside", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(INSET) }) { mut v =>
-            let look = kit.scroll.ScrollAreaStyle { clip_radius: p.clamped_radius(CARD_RADIUS) - INSET }
+            let look = kit.scroll.ScrollAreaStyle {
+                clip_radius: p.clamped_radius(CARD_RADIUS) - INSET, hides_scrollers: !scrolls
+            }
             kit.scroll.area(mut v, "rows", p, ui.Box { w: .Fixed(room), h: .Fill }, look) { mut v =>
-                v.stack("all", ui.Box { w: .Fixed(room), h: .Fixed(ROW_HEIGHT * rows.len().to_f32()) }) { mut v =>
+                v.stack("all", ui.Box { w: .Fixed(wide), h: .Fixed(ROW_HEIGHT * rows.len().to_f32()) }) { mut v =>
                     for i in 0..rows.len() {
                         let prompt = s.known.waiting[rows[i]].prompt
-                        let at = ui.Rect.new(0.0, i.to_f32() * ROW_HEIGHT, room, ROW_HEIGHT)
+                        let at = ui.Rect.new(0.0, i.to_f32() * ROW_HEIGHT, wide, ROW_HEIGHT)
                         kit.place(mut v, prompt.id, at) { mut v =>
-                            s.draw_queued(prompt, i, rows.len(), room, p, mut v)
+                            s.draw_queued(prompt, i, rows.len(), wide, p, mut v)
                         }
                     }
                 }

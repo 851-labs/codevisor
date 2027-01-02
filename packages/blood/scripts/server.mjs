@@ -17,8 +17,9 @@ import { fakeAgentEnvironment, makeChat } from "./fake-agent.mjs"
 
 const root = await realpath(fileURLToPath(new URL("../../..", import.meta.url)))
 sanitizeAmbientEnvironment(process.env)
+const fakeFolder = process.argv.includes("--beside") ? "fake-agent-beside" : "fake-agent"
 const fakeAgent = process.argv.includes("--fake-agent")
-  ? join(root, "tmp/.codevisor/fake-agent")
+  ? join(root, "tmp/.codevisor", fakeFolder)
   : undefined
 const cloudPort = process.argv[process.argv.indexOf("--dev-cloud-port") + 1]
 const environment = {

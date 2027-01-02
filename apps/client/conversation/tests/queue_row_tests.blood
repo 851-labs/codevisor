@@ -49,3 +49,17 @@ test "what another agent sent can be moved and removed while it waits, but not e
         assert d.page.state.asks[0] is .ChangeQueue(.Order(ids)) && ids == ["second", "first"]
     }
 }
+
+test "a row of the queue ends before a scroll bar that always shows, and has all of its room without one" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.scene.eph.legacy_bars = true
+        say(mut d, .Whole(queue_of(["first", "second", "third"])))
+        d.advance_ms(500)
+        let card = d.scene.rect_of(ui.key("chat").child("queued").child("at").child("queue")) ?? return assert false
+        assert d.rect_of("Remove").right() == card.right() - 6.0 - 3.0
+        say(mut d, .Whole(queue_of(["a", "b", "c", "d", "e", "f", "g", "h", "i"])))
+        d.advance_ms(500)
+        assert d.rect_of("Remove").right() == card.right() - 6.0 - 3.0 - ui.engine.BAR_ZONE
+    }
+}
