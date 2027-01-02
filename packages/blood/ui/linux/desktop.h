@@ -2,6 +2,7 @@
 // and input.c don't know which of them it is. Everything here runs on the thread that polls.
 #pragma once
 #include "cargo.h"
+#include "guests.h"
 #include "host.h"
 #include "keys.h"
 #include "settings.h"
@@ -173,6 +174,8 @@ void keys_release(Window *w, uint32_t code);
 Key keys_named(uint32_t sym, uint32_t mods); // A key that nobody pressed.
 // What a key does that no input method took.
 void keys_enter(Window *w, Key key);
+void keys_reach_app(Window *w, Key key); // Also one that a guest had first.
+bool keys_is_insert(uint32_t sym);
 void keys_drop(void); // The window lost the keyboard.
 uint64_t keys_due(void);
 void keys_run(uint64_t now);
@@ -184,3 +187,32 @@ typedef struct {
 } Marks;
 void marks_change(Marks *m, bool shows, bool commits, uint64_t now);
 bool marks_confirmed(Marks *m, uint32_t pressed_ms, uint64_t now); // Asked once for each key. `pressed_ms` is its time of the system.
+
+// ---- guests.c: what the rest of the window asks it. Each bool says whether a guest took what happened.
+
+// Where somebody can write now: the caret of the app, or that of the guest with the keyboard.
+UiImeCursor window_caret(const Window *w);
+void guests_caret_opens(Window *w); // The app has one that it didn't have before.
+void guests_focus(Window *w);       // `w->focus` changed.
+bool guests_press(Window *w, Key key);
+void guests_release(Window *w, Key key);
+bool guests_type(Window *w, const uint8_t *text, size_t len);
+bool guests_mark(Window *w, const uint8_t *text, size_t len, int32_t from, int32_t to);
+// The pointer is at `w->at_x`. Without `may` something of the window's frame is there.
+bool guests_move(Window *w, bool may);
+bool guests_hold(const Window *w);
+void guests_leave(Window *w);
+bool guests_button(Window *w, uint32_t button, bool down);
+void guests_turn(Window *w, bool forward); // The buttons at the side of a mouse.
+bool guests_scroll(Window *w, bool precise, float dx, float dy);
+#define GUESTS_HAVE_NO_CURSOR UINT32_MAX
+uint32_t guests_cursor(const Window *w);
+// Keeps a frame of the app, and puts the guests into one.
+void guests_keep(Window *w, const UiScene *scene, uint64_t flags);
+void guests_draw(Window *w, UiScene *scene);
+// Draws the windows again in which only a guest changed. `app_was_first`: the app just had its turn.
+void guests_run(bool app_was_first);
+void guests_forget(Window *w);
+// What guests_listen() gave.
+int guests_file(void);
+void guests_ready(void);

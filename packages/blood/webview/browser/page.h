@@ -62,7 +62,7 @@ typedef struct {
     int back, forward, error, matches, match_index, zoom;
     uint32_t dismissed;
     // Each is JSON, or NULL.
-    char *title, *address, *icon, *dialog, *activity, *resize, *response;
+    char *title, *address, *icon, *dialog, *activity, *resize, *response, *menu, *files;
     Row *links, *downloads;
 } News;
 
@@ -159,6 +159,7 @@ extern cef_download_handler_t downloads;
 
 // The client of every page. A system adds what only it has.
 extern cef_client_t client;
+extern cef_display_handler_t display;
 // Base of every handler that lives as long as the program.
 void CEF_CALLBACK stay(cef_base_ref_counted_t *self);
 int CEF_CALLBACK keep(cef_base_ref_counted_t *self);

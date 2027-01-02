@@ -113,9 +113,11 @@ static void sleep_until_news(Window *w, uint64_t ms) {
         const bool waits = windows_take_glass();
         const bool has = window_has_events(w);
         const uint64_t nap = has ? 0u : waits && left > gpu_nap ? gpu_nap : left;
-        struct pollfd wake = { .fd = w->wake, .events = POLLIN };
+        struct pollfd on[] = { { .fd = w->wake, .events = POLLIN }, { .fd = guests_file(), .events = POLLIN } };
         eventfd_t seen;
-        if (poll(&wake, 1u, (int)nap) > 0) (void)eventfd_read(w->wake, &seen);
+        const bool any = poll(on, 2u, (int)nap) > 0;
+        if (any && on[1].revents) guests_ready();
+        if (any && on[0].revents) (void)eventfd_read(w->wake, &seen);
         else if ((left -= nap) && !has) continue;
         return;
     }
@@ -211,6 +213,7 @@ static void picture_arrived(void *window) { window_repaint(window); }
 static void destroy(void *window) {
     Window *w = window;
     watches_forget(w->handle);
+    guests_forget(w);
     ui_canvas_destroy(w->canvas);
     if (w->desktop) desktop_close(w);
     if (w->wake >= 0 && w->sleeps == SLEEPS_ALONE) close(w->wake);
@@ -470,20 +473,12 @@ static uint32_t clear_color(const Window *w) {
 }
 static uint32_t count_of(uint64_t n) { return n < UINT32_MAX ? (uint32_t)n : UINT32_MAX; }
 
-uint64_t blood_ui_present_frame(uint64_t host, const QuadInst *quads, uint64_t quad_count, const TriInst *tris, uint64_t tri_count,
-                                const IconRun *icons, uint64_t icon_count, const TextRun *runs, uint64_t run_count, const uint8_t *text, uint64_t text_len,
-                                const StrokeInst *strokes, uint64_t stroke_count, const ImageInst *images, uint64_t image_count,
-                                const ClipRect *clips, uint64_t clip_count, uint64_t flags) {
-    BORROW(w, host);
-    if (!w) return 0;
+uint64_t window_present(Window *w, const UiScene *app, uint64_t flags) {
     const WindowTurn turn = w->desktop ? desktop_frame(w, flags) : TURN_SHOWN;
     if (turn == TURN_NONE) return 1;
     if (turn == TURN_OFFSCREEN) flags |= UI_PRESENT_OFFSCREEN;
-    UiScene scene = {
-        .quads = quads, .tris = tris, .images = images, .strokes = strokes, .icons = icons, .runs = runs, .clips = clips, .text = text,
-        .quad_count = count_of(quad_count), .tri_count = count_of(tri_count), .image_count = count_of(image_count), .stroke_count = count_of(stroke_count),
-        .icon_count = count_of(icon_count), .run_count = count_of(run_count), .clip_count = count_of(clip_count), .text_len = text_len,
-    };
+    UiScene scene = *app;
+    guests_draw(w, &scene);
     frame_draw(w, &scene);
     if (!(flags & UI_PRESENT_OFFSCREEN)) probe_frame_starts(ui_canvas_renderer(w->canvas));
     const bool floats = frame_floats(w);
@@ -493,6 +488,20 @@ uint64_t blood_ui_present_frame(uint64_t host, const QuadInst *quads, uint64_t q
     if (took && !(flags & UI_PRESENT_OFFSCREEN)) probe_frame(ui_canvas_renderer(w->canvas), turn == TURN_SHOWN && w->desktop);
     (void)take_glass(w);
     return took;
+}
+uint64_t blood_ui_present_frame(uint64_t host, const QuadInst *quads, uint64_t quad_count, const TriInst *tris, uint64_t tri_count,
+                                const IconRun *icons, uint64_t icon_count, const TextRun *runs, uint64_t run_count, const uint8_t *text, uint64_t text_len,
+                                const StrokeInst *strokes, uint64_t stroke_count, const ImageInst *images, uint64_t image_count,
+                                const ClipRect *clips, uint64_t clip_count, uint64_t flags) {
+    BORROW(w, host);
+    if (!w) return 0;
+    const UiScene scene = {
+        .quads = quads, .tris = tris, .images = images, .strokes = strokes, .icons = icons, .runs = runs, .clips = clips, .text = text,
+        .quad_count = count_of(quad_count), .tri_count = count_of(tri_count), .image_count = count_of(image_count), .stroke_count = count_of(stroke_count),
+        .icon_count = count_of(icon_count), .run_count = count_of(run_count), .clip_count = count_of(clip_count), .text_len = text_len,
+    };
+    guests_keep(w, &scene, flags);
+    return window_present(w, &scene, flags);
 }
 uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token) {
     BORROW(w, host);
@@ -584,6 +593,7 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const ImeCursor *cursor, uint64_
     const bool moved = memcmp(&w->caret, cursor, sizeof *cursor) != 0, opens = !w->caret.active;
     w->caret = *cursor;
     pthread_mutex_unlock(&w->mu);
+    if (opens && cursor->active) guests_caret_opens(w);
     if (moved && w->desktop) w->desktop->caret(w, taken || opens ? CARET_ANEW : CARET_MOVED);
     return 1;
 }

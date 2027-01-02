@@ -16,7 +16,7 @@ void hear_here(Page *page, int number, const char *json, size_t size);
 
 // How Chromium makes the browser of the page.
 cef_window_info_t window_info_of(const Page *page);
-void adapt(cef_browser_settings_t *settings);
+void adapt(const Page *page, cef_browser_settings_t *settings);
 // A place out of sight for a popup that the client hasn't taken yet.
 bool park_page(Page *page);
 // The client has taken it, and it goes to `place`.
@@ -24,10 +24,12 @@ void move_page(Page *page, const Place *place);
 // `place`, or how large the device is that it plays, changed.
 void place_page(Page *page);
 void forget_place(Page *page);
-// Chromium is about to close it.
-void clear_place(Page *page);
+// Chromium is about to close it. True if it has to wait until the system took its window away.
+bool clear_place(Page *page);
 double scale_of(const Page *page);
 cef_window_info_t tools_info(void);
+// The client is done. False if something of the system's own still has to end, which then calls end_if_done().
+bool end_here(void);
 
 // ---- The keyboard
 

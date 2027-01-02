@@ -1,0 +1,49 @@
+// What only the Linux part of the program has. Here Chromium draws each page into memory (frames.c), since no window of
+// another program can lie in one of the client's on Wayland. So the pointer and the keys come over the socket too
+// (input.c), and the clipboard (clipboard.c), and what Chromium would open a window for goes to the client (asks.c).
+#pragma once
+#include "../../browser/system.h"
+
+// Where the package of the client puts the helper of Chromium's sandbox.
+#define PACKAGE_HELPER "/usr/lib/codevisor/browser/chrome-sandbox"
+
+// ---- main.c
+
+// The same as say(), with an open file.
+void say_file(uint32_t slot, int32_t kind, const void *head, size_t size, int file);
+
+// ---- frames.c
+
+// Where the page lies in its place, in pixels. A made-up device is smaller than that, and in the middle.
+typedef struct { int x, y; } Corner;
+Corner corner_of(const Page *page);
+void see_page(Page *page, bool is_seen);
+// Says PICTURE_TAKEN once there is a frame that shows the page as it is now.
+void take_picture(Page *page);
+extern cef_render_handler_t rendering;
+
+// ---- input.c
+
+void point(Page *page, const GuestPointer *to);
+void press(Page *page, const GuestKey *key);
+void type_text(Page *page, const void *text, size_t size);
+void mark_text(Page *page, const void *bytes, size_t size);
+void CEF_CALLBACK composition_moved(cef_render_handler_t *self, cef_browser_t *browser, const cef_range_t *selected, size_t count, const cef_rect_t *places);
+void CEF_CALLBACK writing_changed(cef_render_handler_t *self, cef_browser_t *browser, cef_text_input_mode_t mode);
+int CEF_CALLBACK cursor_changed(cef_display_handler_t *self, cef_browser_t *browser, cef_cursor_handle_t handle, cef_cursor_type_t type, const cef_cursor_info_t *own);
+
+// ---- clipboard.c: Chromium has a clipboard of its own here, which a page that nobody sees reads and writes for us
+
+// Somebody does something in a page, so a page can copy from now on.
+void begin_clipboard(void);
+void give_clipboard(const void *bytes, size_t size);
+// True while Chromium doesn't have yet what was given. Then `bytes` are kept, and obey_here() hears them afterwards.
+bool wait_for_clipboard(uint32_t slot, int32_t kind, const uint8_t *bytes, size_t size);
+
+// ---- asks.c
+
+extern cef_context_menu_handler_t menus;
+extern cef_dialog_handler_t choosers;
+void choose(Page *page, const void *json, size_t size);
+void choose_files(Page *page, const void *json, size_t size);
+void drop_asks(const Page *page);

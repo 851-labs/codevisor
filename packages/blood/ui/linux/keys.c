@@ -185,9 +185,10 @@ bool keys_layout(uint32_t *out, size_t count) {
 }
 
 Letters keys_letters(const Window *w) {
-    const uint32_t a = w->caret.active;
+    const UiImeCursor caret = window_caret(w);
+    const uint32_t a = caret.active;
     if (!(a & CARET_IN_TEXT) || a & (CARET_READS | CARET_HOLDS_KEYS | CARET_TAKES_COMMANDS)) return LETTERS_ARE_KEYS;
-    return w->caret.pad == CARET_IS_SECRET ? LETTERS_ARE_SECRET : LETTERS_ARE_TEXT;
+    return caret.pad == CARET_IS_SECRET ? LETTERS_ARE_SECRET : LETTERS_ARE_TEXT;
 }
 
 // ---- Presses
@@ -206,6 +207,7 @@ static bool composed(Window *w, xkb_keysym_t sym, uint32_t mods, bool repeats) {
         char out[256];
         const int n = xkb_compose_state_get_utf8(keys.compose, out, sizeof out);
         const size_t len = ui_utf8_clamp((const uint8_t *)out, n > 0 ? strnlen(out, sizeof out) : 0u, sizeof out);
+        if (guests_type(w, (const uint8_t *)out, len)) { xkb_compose_state_reset(keys.compose); return keys.composes = true; }
         for (size_t i = 0; i < len; i++) if (((uint8_t)out[i] & 0xC0u) != 0x80u) type(w, ui_utf8_scalar_at((const uint8_t *)out, len, i), mods);
     }
     if (chord || status == XKB_COMPOSE_COMPOSED || status == XKB_COMPOSE_CANCELLED) xkb_compose_state_reset(keys.compose);
@@ -214,7 +216,7 @@ static bool composed(Window *w, xkb_keysym_t sym, uint32_t mods, bool repeats) {
 
 static Key key_of(uint32_t code, typeof(((Key *)0)->how) how) {
     const xkb_keysym_t sym = xkb_state_key_get_one_sym(keys.state, code);
-    return (Key){ .sym = sym, .chord = chord_sym(code, sym), .text = xkb_state_key_get_utf32(keys.state, code), .mods = keys_mods(), .how = how };
+    return (Key){ .sym = sym, .chord = chord_sym(code, sym), .text = xkb_state_key_get_utf32(keys.state, code), .mods = keys_mods(), .code = code, .how = how };
 }
 Key keys_named(uint32_t sym, uint32_t mods) {
     return (Key){ .sym = sym, .chord = xkb_keysym_to_lower(sym), .text = xkb_keysym_to_utf32(sym), .mods = mods, .how = KEY_PRESSED };
@@ -232,9 +234,12 @@ static void shortcut(Window *w, Key key, uint32_t mods) {
     }
     window_push(w, e);
 }
+bool keys_is_insert(uint32_t sym) { return named(sym) == UI_KEY_INSERT; }
 void keys_enter(Window *w, Key key) {
+    if (!composed(w, key.sym, key.mods, key.how == KEY_REPEATS) && !guests_press(w, key)) keys_reach_app(w, key);
+}
+void keys_reach_app(Window *w, Key key) {
     const bool repeats = key.how == KEY_REPEATS;
-    if (composed(w, key.sym, key.mods, repeats)) return;
     const xkb_keysym_t sym = key.mods & (UI_MOD_CMD | UI_MOD_CTRL) ? key.chord : key.sym;
     // The menu key asks for what ⇧F10 asks for.
     const bool menu = sym == XKB_KEY_Menu;
@@ -268,7 +273,9 @@ void keys_press(Window *w, uint32_t code, bool confirmed) {
 }
 void keys_release(Window *w, uint32_t code) {
     if (keys.repeat.code == code) keys.repeat.state = REPEAT_NONE;
-    if (keys.state) ibus_sees_release(w, code, held_mods(), xkb_state_key_get_one_sym(keys.state, code));
+    if (!keys.state) return;
+    ibus_sees_release(w, code, held_mods(), xkb_state_key_get_one_sym(keys.state, code));
+    guests_release(w, key_of(code, KEY_PRESSED));
 }
 void keys_drop(void) {
     keys.repeat.state = REPEAT_NONE;

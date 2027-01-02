@@ -687,7 +687,7 @@ static bool grow_slots(UiRenderer *r) {
     return true;
 }
 
-bool ui_renderer_upload(UiRenderer *r, UiTextureKey key, const uint8_t *pixels, uint32_t w, uint32_t h, uint32_t stride, uint32_t order) {
+bool ui_renderer_upload_part(UiRenderer *r, UiTextureKey key, const uint8_t *pixels, uint32_t w, uint32_t h, uint32_t stride, uint32_t order, UiTexturePart part) {
     if (!r || r->gpu->lost || !pixels || !w || !h || w > r->gpu->max_size || h > r->gpu->max_size || stride < w * 4u || order > PixelOrder_Bgra8) return false;
     r->gpu->failed = false;
     if (!grow_slots(r)) return false;
@@ -704,14 +704,21 @@ bool ui_renderer_upload(UiRenderer *r, UiTextureKey key, const uint8_t *pixels, 
         slot->key = image_key(key.kind, key.id);
         slot->texture = made;
         slot->group = group;
+        part = (UiTexturePart){ 0, 0, w, h };
     }
+    if (!part.width || !part.height || part.x > w || part.y > h || part.width > w - part.x || part.height > h - part.y) return true;
     slot->version = ++r->versions;
     WGPUTexelCopyTextureInfo to = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
     to.texture = slot->texture.tex;
-    WGPUTexelCopyBufferLayout layout = { .bytesPerRow = stride, .rowsPerImage = h };
-    WGPUExtent3D size = { w, h, 1 };
-    wgpuQueueWriteTexture(r->gpu->queue, &to, pixels, (size_t)stride * (h - 1u) + (size_t)w * 4u, &layout, &size);
+    to.origin = (WGPUOrigin3D){ part.x, part.y, 0 };
+    WGPUTexelCopyBufferLayout layout = { .bytesPerRow = stride, .rowsPerImage = part.height };
+    WGPUExtent3D size = { part.width, part.height, 1 };
+    const uint8_t *from = pixels + (size_t)part.y * stride + (size_t)part.x * 4u;
+    wgpuQueueWriteTexture(r->gpu->queue, &to, from, (size_t)stride * (part.height - 1u) + (size_t)part.width * 4u, &layout, &size);
     return !r->gpu->failed;
+}
+bool ui_renderer_upload(UiRenderer *r, UiTextureKey key, const uint8_t *pixels, uint32_t w, uint32_t h, uint32_t stride, uint32_t order) {
+    return ui_renderer_upload_part(r, key, pixels, w, h, stride, order, (UiTexturePart){ 0, 0, w, h });
 }
 
 void ui_renderer_release(UiRenderer *r, UiTextureKey key) {

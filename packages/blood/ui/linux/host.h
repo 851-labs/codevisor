@@ -69,6 +69,7 @@ typedef struct {
     uint64_t last, next;
 } WindowGlide;
 typedef struct Desktop Desktop;
+typedef struct WindowGuests WindowGuests;
 
 typedef struct Window {
     uint64_t handle;
@@ -116,6 +117,7 @@ typedef struct Window {
     int hover;        // The FramePart under the pointer.
     float at_x, at_y; // The pointer.
     uint32_t shape;   // The cursor that shows now.
+    WindowGuests *guests; // See guests.c. NULL until the app has a place for one.
 } Window;
 
 #define BORROW(var, host) UI_HOST_BORROW(Window, var, &g_windows, host)
@@ -125,6 +127,9 @@ extern UiHostTable g_windows;
 void app_reopens(const char *token);
 // Any thread. Adds an event and wakes whoever waits for one.
 void window_push(Window *w, HostEvent event);
+// Draws a frame: what the app made, and around and in it what is the window's own.
+uint64_t window_present(Window *w, const UiScene *app, uint64_t flags);
+void blood_linux_wake(void);
 // Asks the app to draw the window again.
 void window_repaint(Window *w);
 // Gives it another size, and the canvas with it. The app learns of it from an event, unless it asked for that size.

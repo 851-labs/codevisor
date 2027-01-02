@@ -94,6 +94,10 @@ void ui_renderer_wait(UiRenderer *renderer);
 bool ui_renderer_read(UiRenderer *renderer, uint8_t *bgra, uint64_t capacity);
 bool ui_renderer_upload(UiRenderer *renderer, UiTextureKey key, const uint8_t *pixels,
                         uint32_t width, uint32_t height, uint32_t stride, uint32_t order);
+// The same when only a part changed. All of them are there, and `part` says which are new.
+typedef struct { uint32_t x, y, width, height; } UiTexturePart;
+bool ui_renderer_upload_part(UiRenderer *renderer, UiTextureKey key, const uint8_t *pixels,
+                             uint32_t width, uint32_t height, uint32_t stride, uint32_t order, UiTexturePart part);
 void ui_renderer_release(UiRenderer *renderer, UiTextureKey key);
 // Takes what the last frames found out about their watched glass, without waiting. Returns how many it wrote.
 uint32_t ui_renderer_glass(UiRenderer *renderer, UiGlassTurn *turns, uint32_t capacity);

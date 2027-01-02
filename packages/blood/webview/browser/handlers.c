@@ -36,7 +36,7 @@ static void CEF_CALLBACK icon_changed(cef_display_handler_t *self, cef_browser_t
     if (page) fetch_icon(page, urls);
     RELEASE(browser);
 }
-static cef_display_handler_t display = {.base = BASE(cef_display_handler_t), .on_title_change = title_changed, .on_address_change = address_changed,
+cef_display_handler_t display = {.base = BASE(cef_display_handler_t), .on_title_change = title_changed, .on_address_change = address_changed,
                                         .on_favicon_urlchange = icon_changed};
 
 static void CEF_CALLBACK loading_changed(cef_load_handler_t *self, cef_browser_t *browser, int is_loading, int can_go_back, int can_go_forward) {
@@ -268,7 +268,7 @@ static int CEF_CALLBACK before_popup(cef_life_span_handler_t *self, cef_browser_
     }
     if (page) {
         *info = window_info_of(page);
-        adapt(settings);
+        adapt(page, settings);
     }
     RELEASE(frame);
     RELEASE(browser);
@@ -311,9 +311,9 @@ static void CEF_CALLBACK after_created(cef_life_span_handler_t *self, cef_browse
 }
 static int CEF_CALLBACK closing(cef_life_span_handler_t *self, cef_browser_t *browser) {
     Page *page = page_of(browser);
-    if (page) clear_place(page);
+    const bool waits = page && clear_place(page);
     RELEASE(browser);
-    return page != NULL;
+    return waits;
 }
 static void CEF_CALLBACK before_close(cef_life_span_handler_t *self, cef_browser_t *browser) {
     Page *page = page_of(browser);

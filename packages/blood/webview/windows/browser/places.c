@@ -28,7 +28,10 @@ cef_window_info_t window_info_of(const Page *page) {
     return (cef_window_info_t){.size = sizeof(cef_window_info_t), .style = PAGE_STYLE, .bounds = {0, 0, page->place.width, page->place.height},
                                .parent_window = parent_of(page), .runtime_style = CEF_RUNTIME_STYLE_ALLOY};
 }
-void adapt(cef_browser_settings_t *settings) { (void)settings; }
+void adapt(const Page *page, cef_browser_settings_t *settings) {
+    (void)page;
+    (void)settings;
+}
 bool park_page(Page *page) {
     const HWND parent = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"Static", L"", WS_POPUP | WS_CLIPCHILDREN, -32000, -32000, FIRST_WIDTH, FIRST_HEIGHT,
                                         NULL, NULL, GetModuleHandleW(NULL), NULL);
@@ -49,7 +52,11 @@ void place_page(Page *page) {
 void forget_place(Page *page) { if (page->is_parked && parent_of(page)) DestroyWindow(parent_of(page)); }
 static void remove_window(void *window) { DestroyWindow(window); }
 // Otherwise Chromium asks the window around the page to close, which is the app.
-void clear_place(Page *page) { later(remove_window, window_of(page)); }
+bool clear_place(Page *page) {
+    later(remove_window, window_of(page));
+    return true;
+}
+bool end_here(void) { return true; }
 double scale_of(const Page *page) { return GetDpiForWindow(parent_of(page)) / 96.0; }
 cef_window_info_t tools_info(void) {
     cef_window_info_t info = {.size = sizeof info, .style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VISIBLE, .runtime_style = CEF_RUNTIME_STYLE_ALLOY,

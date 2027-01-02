@@ -420,6 +420,7 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
     if (button == BTN_LEFT) input_button(wl.pointed, UI_BUTTON_LEFT, down);
     else if (button == BTN_RIGHT) input_button(wl.pointed, UI_BUTTON_RIGHT, down);
     else if (button == BTN_MIDDLE) input_button(wl.pointed, UI_BUTTON_MIDDLE, down);
+    else if (down && (button == BTN_SIDE || button == BTN_EXTRA)) guests_turn(wl.pointed, button == BTN_EXTRA);
 }
 // The Mac counts the way of the content, which goes up when the page goes down.
 static void add_axis(uint32_t axis, float by) {
@@ -563,9 +564,10 @@ static void wayland_caret(Window *w, CaretNews news) {
         zwp_text_input_v3_set_content_type(wl.text,
             secret ? ZWP_TEXT_INPUT_V3_CONTENT_HINT_HIDDEN_TEXT | ZWP_TEXT_INPUT_V3_CONTENT_HINT_SENSITIVE_DATA : ZWP_TEXT_INPUT_V3_CONTENT_HINT_NONE,
             secret ? ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_PASSWORD : ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_NORMAL);
+        const UiImeCursor at = window_caret(w);
         const float margin = frame_margin(w), zoom = window_zoom(w);
-        zwp_text_input_v3_set_cursor_rectangle(wl.text, (int32_t)(w->caret.x * zoom + margin), (int32_t)(w->caret.y * zoom + margin),
-            (int32_t)fmaxf(1.0f, w->caret.w * zoom), (int32_t)fmaxf(1.0f, w->caret.h * zoom));
+        zwp_text_input_v3_set_cursor_rectangle(wl.text, (int32_t)(at.x * zoom + margin), (int32_t)(at.y * zoom + margin),
+            (int32_t)fmaxf(1.0f, at.w * zoom), (int32_t)fmaxf(1.0f, at.h * zoom));
     }
     wl.texts_open = letters;
     zwp_text_input_v3_commit(wl.text);
