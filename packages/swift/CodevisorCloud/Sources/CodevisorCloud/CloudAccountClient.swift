@@ -33,6 +33,7 @@ public struct CloudMachine: Codable, Identifiable, Equatable, Sendable {
   public var os: String?
   public var appVersion: String?
   public var publicKey: String
+  public var serverId: String?
   public var tunnel: CloudTunnelInfo?
   public var ephemeral: CloudEphemeralOrigin?
   public var online: Bool
@@ -47,6 +48,7 @@ public struct CloudMachine: Codable, Identifiable, Equatable, Sendable {
     os: String? = nil,
     appVersion: String? = nil,
     publicKey: String,
+    serverId: String? = nil,
     tunnel: CloudTunnelInfo? = nil,
     ephemeral: CloudEphemeralOrigin? = nil,
     online: Bool,
@@ -58,6 +60,7 @@ public struct CloudMachine: Codable, Identifiable, Equatable, Sendable {
     self.os = os
     self.appVersion = appVersion
     self.publicKey = publicKey
+    self.serverId = serverId
     self.tunnel = tunnel
     self.ephemeral = ephemeral
     self.online = online

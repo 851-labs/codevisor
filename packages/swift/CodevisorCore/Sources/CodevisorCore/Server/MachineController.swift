@@ -160,6 +160,7 @@ public final class MachineController {
     guard let cloud = cloudMachine(forMachineId: id), let origin = cloud.ephemeral else { return nil }
     return sandboxMachineProfiles.profile(forDevice: cloud.deviceId, ownedBy: origin.ownerDeviceId)
   }
+  public func name(of cloud: CloudMachine) -> String { catalog.name(of: cloud) }
   public func icon(for cloud: CloudMachine) -> MachineIcon { catalog.icon(for: cloud) }
   public func canonicalComposerMachineId(for id: String) -> String? { catalog.canonicalComposerMachineId(for: id) }
   public func fleetMachineName(for serverId: String) -> String? { catalog.fleetMachineName(for: serverId) }
@@ -315,7 +316,7 @@ public final class MachineController {
       let presence = cloudMachine(forMachineId: id), !presence.online,
       sandboxPower(forMachineId: id) == nil, reach(for: id) == .quiet
     else { return nil }
-    return presence.name
+    return machine(for: id)?.name ?? presence.name
   }
 
   public var showsDeviceOffline: Bool { deviceOfflineNotice.isVisible }

@@ -22,15 +22,24 @@ final class MachineCatalog {
   }
 
   var allMachines: [CodevisorMachine] {
-    machines
-      + cloudOnlyMachines.map { cloud in
-        var machine = CodevisorMachine.cloud(from: cloud)
-        machine.icon = icon(chosen: cloud.icon, reportedBy: machine.id)
-        if let loopback = cloudProvider?.loopbackBaseURL(for: cloud) {
-          machine.baseURL = loopback
-        }
-        return machine
-      }
+    let cloud = cloudOnlyMachines
+    let computers = machines + cloud.filter { $0.ephemeral == nil }.map(listed)
+    let names = Dictionary(
+      MachineNames.toldApart(computers).map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+    return (machines + cloud.map(listed)).map { machine in
+      var machine = machine
+      machine.name = names[machine.id] ?? machine.name
+      return machine
+    }
+  }
+
+  private func listed(_ cloud: CloudMachine) -> CodevisorMachine {
+    var machine = CodevisorMachine.cloud(from: cloud)
+    machine.icon = icon(chosen: cloud.icon, reportedBy: machine.id)
+    if let loopback = cloudProvider?.loopbackBaseURL(for: cloud) {
+      machine.baseURL = loopback
+    }
+    return machine
   }
 
   var accountMachineCount: Int? {
@@ -43,14 +52,17 @@ final class MachineCatalog {
     let ownDeviceId = connections.statusById[CodevisorMachine.local.id]?.cloudDeviceId
     guard !includesLocalMachine || ownDeviceId != nil else { return nil }
 
-    let deviceIds = Set(cloudProvider.cloudMachines.filter { $0.ephemeral == nil }.map(\.deviceId))
+    let computers = cloudProvider.cloudMachines.filter { $0.ephemeral == nil && !isLeftover($0) }
+    let deviceIds = Set(computers.map(\.deviceId))
     return thisMac + deviceIds.count { $0 != ownDeviceId }
   }
 
   var cloudOnlyMachines: [CloudMachine] {
     guard let cloudProvider, cloudProvider.isCloudSignedIn else { return [] }
     let knownCloudIds = configuredCloudIds
-    return cloudProvider.cloudMachines.filter { !knownCloudIds.contains($0.deviceId) && !mayBeThisMac($0) }
+    return cloudProvider.cloudMachines.filter {
+      !knownCloudIds.contains($0.deviceId) && !mayBeThisMac($0) && !isLeftover($0)
+    }
   }
 
   private var configuredCloudIds: Set<String> {
@@ -64,9 +76,19 @@ final class MachineCatalog {
   }
 
   private func mayBeThisMac(_ machine: CloudMachine) -> Bool {
-    guard includesLocalMachine, machine.name == CodevisorMachine.local.name else { return false }
+    includesLocalMachine && !localDeviceIdIsKnown && machine.name == CodevisorMachine.local.name
+  }
 
-    return !localDeviceIdIsKnown || !machine.online
+  private func isLeftover(_ machine: CloudMachine) -> Bool {
+    guard !machine.online, let serverId = machine.stableServerId, let cloudProvider else { return false }
+
+    return cloudProvider.cloudMachines.contains { other in
+      other.deviceId != machine.deviceId && other.stableServerId == serverId && replaces(other, machine)
+    }
+  }
+
+  private func replaces(_ newer: CloudMachine, _ older: CloudMachine) -> Bool {
+    newer.online || newer.deviceId == localCloudMachine?.deviceId || newer.lastSeenAt > older.lastSeenAt
   }
 
   private var localDeviceIdIsKnown: Bool {
@@ -89,6 +111,10 @@ final class MachineCatalog {
       let cloudProvider, cloudProvider.isCloudSignedIn
     else { return nil }
     return cloudProvider.cloudMachines.first { $0.deviceId == deviceId }
+  }
+
+  func name(of cloud: CloudMachine) -> String {
+    machine(for: CodevisorMachine.cloudIdPrefix + cloud.deviceId)?.name ?? cloud.name
   }
 
   func icon(for cloud: CloudMachine) -> MachineIcon {
@@ -140,4 +166,10 @@ final class MachineCatalog {
   private func icon(chosen: String?, reportedBy machineId: String) -> MachineIcon {
     MachineIcon(known: chosen) ?? MachineIcon(resolving: connections.reportedIcon(for: machineId))
   }
+}
+
+extension CloudMachine {
+  private static let unidentifiedServerId = "local"
+
+  fileprivate var stableServerId: String? { serverId == Self.unidentifiedServerId ? nil : serverId }
 }

@@ -60,14 +60,14 @@ struct MachineControllerCloudTests {
     return (controller, projectList, provider, localTransport)
   }
 
-  @Test("Entries named like this Mac are hidden until its device ID is known, then only while offline")
+  @Test("Entries named like this Mac are hidden only until its device ID is known")
   func dedup() async throws {
     let deviceId = "dev-this-mac"
     let (controller, _, provider, _) = makeRegisteredLocal(deviceId: deviceId)
     provider.cloudMachines = [
       makeCloudMachine(deviceId: deviceId, name: "This Mac (Cloud)"),
       makeCloudMachine(deviceId: "dev-name-clash", name: CodevisorMachine.local.name),
-      makeCloudMachine(deviceId: "dev-old-install", name: CodevisorMachine.local.name, online: false),
+      makeCloudMachine(deviceId: "dev-name-clash-off", name: CodevisorMachine.local.name, online: false),
       makeCloudMachine(deviceId: "dev-only", name: "Only In Cloud"),
     ]
 
@@ -75,7 +75,10 @@ struct MachineControllerCloudTests {
 
     await controller.refreshStatus(for: "local")
     #expect(controller.statusByMachineId["local"]?.cloudDeviceId == deviceId)
-    #expect(controller.allMachines.map(\.id) == ["local", "cloud:dev-name-clash", "cloud:dev-only"])
+    #expect(
+      controller.allMachines.map(\.id) == [
+        "local", "cloud:dev-name-clash", "cloud:dev-name-clash-off", "cloud:dev-only",
+      ])
   }
 
   @Test("This Mac keeps its edited name and icon, even while its server is unreachable")
