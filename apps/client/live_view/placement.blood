@@ -1,18 +1,9 @@
 namespace client.live_view
 
-@derive(Copy, Eq) enum Corner { TopLeft, TopRight, BottomRight, BottomLeft }
-@derive(Copy) enum Placement { Card(Corner), Expanded(Corner), Moving(Corner, ui.Rect, ui.Rect) }
+@derive(Copy, Eq) pub enum Corner { TopLeft, TopRight, BottomRight, BottomLeft }
+@derive(Copy) enum Placement { Card(Corner), Moving(Corner, ui.Rect, ui.Rect) }
 
-fn Placement.toggle(mut p: Placement) {
-    p = match p { .Card(c) | .Moving(c, _, _) => .Expanded(c), .Expanded(c) => .Card(c) }
-}
-
-fn Placement.rotate(mut p: Placement) {
-    let c = match p { .Card(c) | .Expanded(c) | .Moving(c, _, _) => c }
-    p = .Card(match c {
-        .TopLeft => .TopRight, .TopRight => .BottomRight, .BottomRight => .BottomLeft, .BottomLeft => .TopLeft
-    })
-}
+fn Placement.corner(p: Placement) -> Corner { match p { .Card(c) | .Moving(c, _, _) => c } }
 
 fn Placement.drag(mut p: Placement, e: ui.DragEvent, rect: ui.Rect, room: ui.Size) {
     if e.kind is .Start && p is .Card(c) { p = .Moving(c, rect, rect); return }
@@ -27,15 +18,15 @@ fn Placement.drag(mut p: Placement, e: ui.DragEvent, rect: ui.Rect, room: ui.Siz
 }
 
 fn Placement.rect(p: Placement, room: ui.Size, aspect: f32, area: Area) -> ui.Rect {
-    if p is .Moving(_, _, current) { return current }
+    let c = match p { .Moving(_, _, current) => return current, .Card(corner) => corner }
     let width = std.num.max(1.0, room.w - 24.0)
     let height = std.num.max(1.0, room.h - 24.0)
-    let .Card(c) = p else { return ui.Rect.new(12.0, 12.0, width, height) }
     let limit = std.num.min(width * 0.6, height * aspect)
     let minimum = if aspect >= 1.0 { std.num.max(200.0, 120.0 * aspect) } else { std.num.max(120.0, 200.0 * aspect) }
     let desired = std.num.clamp(area.width(aspect), minimum, std.num.max(minimum, limit))
     let w = std.num.min(std.num.max(120.0, width * 0.6), desired).round()
-    let h = std.num.min(height, std.num.max(120.0, desired / aspect)).round()
+    // Of what is left in a narrow split. Otherwise bars would show above and under the picture.
+    let h = std.num.min(height, std.num.max(120.0, w / aspect)).round()
     let x = if c is .TopLeft | .BottomLeft { 12.0 } else { room.w - w - 12.0 }
     let y = if c is .TopLeft | .TopRight { 12.0 } else { room.h - h - 12.0 }
     ui.Rect.new(x, y, w, h)

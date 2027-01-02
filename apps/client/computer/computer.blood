@@ -4,7 +4,13 @@ namespace client.computer
     pub machine: client.workspaces.MachineId
     pub chat: client.workspaces.ChatId
 }
-pub enum Request { Follow(Target, u64), Retry(Target, u64), Leave }
+/// Whether the agent uses an app of the computer that this client runs on.
+pub fn Target.is_here(t: Target) -> bool { t.machine.text == "local" }
+pub enum Request {
+    Follow(Target, u64), Retry(Target, u64), Leave
+    /// Somebody closed the live view. It may come back once the agent has paused and then uses an app anew.
+    Rest(Target, u64)
+}
 pub enum Update {
     Waiting, Starting(str), Desktop(client.desktops.Event)
     Pointer { shape: rfb.Bitmap, x: u64, y: u64, hot: u64 }, HidePointer

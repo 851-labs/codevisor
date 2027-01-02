@@ -11,4 +11,5 @@ Package {
         Dep { name: "http_client", caps: [.Net, .Random, .Scheduler] }
         Dep { name: "screen_media.channel", allow_ffi: true }, Dep { name: "screen_media.decode", allow_ffi: true }
     ]
+    test_deps: [Dep { name: "api.testing" }, Dep { name: "client.workspaces" }]
 }

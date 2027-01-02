@@ -5,12 +5,17 @@ struct ControlCursor: Decodable {
     let x: Double
     let y: Double
   }
+  struct Bounds: Decodable {
+    let width: Double
+    let height: Double
+  }
   let session: String
   let pid: pid_t
   let window: CGWindowID
   let color: Int
   let at: Location
-  let bounds: ControlInput.Bounds
+  let bounds: Bounds
+  let clicks: Int
 
   private struct Bitmap {
     let code: UInt64
@@ -24,6 +29,7 @@ struct ControlCursor: Decodable {
   }
   private static let frames = Frames()
   @MainActor private static var panels: [String: ComputerUseCursorPanel] = [:]
+  @MainActor private static var clicks: [String: Int] = [:]
 
   static func sample(_ key: Data, _ out: UnsafeMutablePointer<UInt8>?, _ capacity: UInt64) -> UInt64 {
     guard let session = String(data: key, encoding: .utf8), let frame = frames.lookup(session.lowercased()),
@@ -70,18 +76,31 @@ struct ControlCursor: Decodable {
     }
     for key in Array(panels.keys) where next[key] == nil {
       panels.removeValue(forKey: key)?.orderOut(nil)
+      clicks.removeValue(forKey: key)
     }
     frames.publish(next)
     tracking?.cancel()
     tracking = nil
     guard !items.isEmpty else { return }
     position(items)
+    for item in items { pulse(item) }
     tracking = Task {
       while !Task.isCancelled {
         do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
         position(items)
       }
     }
+  }
+
+  @MainActor private static func pulse(_ item: ControlCursor) {
+    let key = item.session.lowercased()
+    let previous = clicks.updateValue(item.clicks, forKey: key) ?? 0
+    guard item.clicks > previous, let panel = panels[key], panel.isVisible else { return }
+    let pulse = CABasicAnimation(keyPath: "opacity")
+    pulse.fromValue = 0.45
+    pulse.toValue = 1
+    pulse.duration = 0.18
+    panel.contentView?.layer?.add(pulse, forKey: "computer-use-click")
   }
 
   @MainActor private static func makePanel() -> ComputerUseCursorPanel {
@@ -96,7 +115,9 @@ struct ControlCursor: Decodable {
     panel.level = .normal
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
     panel.animationBehavior = .none
-    panel.contentView = ComputerUseCursorView(frame: rect)
+    let view = ComputerUseCursorView(frame: rect)
+    view.wantsLayer = true
+    panel.contentView = view
     return panel
   }
 

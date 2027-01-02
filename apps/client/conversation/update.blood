@@ -26,7 +26,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .ChildFrame => if s.children.dots is .Scheduled(i) { s.children.dots = .Idle((i + 1) % 10) }
         .Children(event) => s.children.panel.on(event, mut cmds)
         .VisitChild(_, _) => s.children.panel = .Closed
-        .InstallPressed(_, _) => {}
+        .InstallPressed(_, _) | .Live(_) => {}
         .ShowTool(id) => s.show_tool(id)
         .AddToChat => s.add_quote(mut cmds)
         .Locating(id) => if s.original is .Requested(q, _) { s.original = .Looking(id, q.clone()) }

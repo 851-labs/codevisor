@@ -288,7 +288,7 @@ fn Workers.run_while(
         defer std.tasks.Task.cancel(move review)
         let documents = fork { k.documents.run(folders.profile) }
         defer std.tasks.Task.cancel(move documents)
-        let watching = fork { computer.live.run(k.preview_end) }
+        let watching = fork { provide { mac_host.ThisMac } { computer.live.run(k.preview_end) } }
         defer std.tasks.Task.cancel(move watching)
         let directing = fork {
             if controls_workspace { control.live.run(k.control_end, [s.id.clone() for s in servers]) }

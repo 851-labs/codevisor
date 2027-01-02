@@ -1,10 +1,12 @@
 namespace client.computer.host
 
 enum Await {
-    Targets, Start, Stop(u64), Apps, ChangeCandidates(str, ChangeRequest), Change(str, u64)
-    Candidates(Inspection), Installed(Inspection), Launching(Inspection, Bundle), Window(Inspection, App), Input(Input)
+    Targets, Start, Stop(u64)
+    /// An agent reads or uses an app in this chat. The Mac says when it has answered.
+    App(str)
 }
-struct Pending { peer: u64, ticket: u64, until: u64, reply: Await }
+/// `until` is missing where the Mac itself knows how long the agent waits.
+struct Pending { peer: u64, ticket: u64, until: Option<u64>, reply: Await }
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Message {
     type: str
     session_id: str = ""
@@ -20,7 +22,7 @@ fn Host.handle(mut h: Host, event: client.mac_host.Event) {
         while i < h.pending.len() {
             if h.pending[i].peer != peer { i += 1; continue }
             let p = h.pending.remove(i) catch { std.NotFound => break }
-            if p.reply is .Input(_) { h.effects.push(.Device(113, p.ticket, "")) }
+            if p.reply is .App(_) { h.effects.push(.Device(116, p.ticket, "")) }
             if p.reply is .Targets { h.effects.push(.Device(105, p.ticket, "")) }
         }
         h.end_controls(.Peer(peer))
@@ -39,25 +41,24 @@ fn Host.handle(mut h: Host, event: client.mac_host.Event) {
             }
             h.text(ticket, "closed")
         }
-        "finishTurn" => { h.hide_pointer(m.session_id); h.text(ticket, "turn finished") }
+        "finishTurn" => {
+            h.hide_pointer(m.session_id)
+            h.effects.push(.Device(111, 0, m.session_id.clone()))
+            h.text(ticket, "turn finished")
+        }
+        // A new sandbox image asks this once, so that macOS shows its question about the local network then.
+        "primeLocalNetwork" => h.effects.push(.Device(117, ticket, ""))
         "tool" => {
-            if (try h.request(peer, ticket, m)) is .Err(e) { h.reject(ticket, e.message) }
+            if (try h.request(peer, ticket, m, json)) is .Err(e) { h.reject(ticket, e.message) }
         }
         _ => h.reject(ticket, "Unsupported helper request")
     }
 }
 
-priv fn Host.request(mut h: Host, peer: u64, ticket: u64, m: Message) fails { client.computer.Refusal } {
+priv fn Host.request(mut h: Host, peer: u64, ticket: u64, m: Message, json: str)
+    fails { client.computer.Refusal } {
     let session = m.session_id
     match m.tool {
-        "list_apps" => {
-            h.wait(peer, ticket, .Apps)
-            h.effects.push(.Device(109, ticket, ""))
-        }
-        "get_app_state" | "find" => h.inspect(peer, ticket, session, m.agent_label, m.tool, m.arguments)?
-        "await_change" => h.watch(peer, ticket, session, m.arguments)?
-        "set_value" | "set_expanded" | "select_text" | "paste_text" | "press_key" | "type_text" | "click"
-        | "drag" | "scroll" => h.input(peer, ticket, session, m.tool, m.arguments)?
         "list_recording_targets" => {
             h.wait(peer, ticket, .Targets)
             h.effects.push(.Device(101, ticket, ""))
@@ -94,10 +95,10 @@ priv fn Host.request(mut h: Host, peer: u64, ticket: u64, m: Message) fails { cl
                 h.text(ticket, "{\"recordings\":${std.json.encode(list)}}")
             } else { h.reject(ticket, "recording_id is required") }
         }
-        _ => h.reject(ticket, "Unsupported helper request")
+        _ => h.use_app(peer, ticket, session, json)
     }
 }
 
 fn Host.wait(mut h: Host, peer: u64, ticket: u64, move reply: Await) {
-    h.pending.push(Pending { peer, ticket, until: h.now + 10000, reply: move reply })
+    h.pending.push(Pending { peer, ticket, until: .Some(h.now + 10000), reply: move reply })
 }

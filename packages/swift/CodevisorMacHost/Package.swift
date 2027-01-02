@@ -13,7 +13,7 @@ let package = Package(
   products: [
     .library(name: "CodevisorMacHost", type: .dynamic, targets: ["CodevisorMacHost"])
   ],
-  dependencies: [.package(path: "../ScreenSharing")],
+  dependencies: [.package(path: "../ComputerUse"), .package(path: "../ScreenSharing")],
   targets: [
     .target(name: "CodevisorClient"),
     .target(
@@ -21,7 +21,8 @@ let package = Package(
     .target(
       name: "CodevisorMacHost",
       dependencies: [
-        "CodevisorClient", "CGVirtualDisplayPrivate", .product(name: "ScreenSharingHost", package: "ScreenSharing"),
+        "CodevisorClient", "CGVirtualDisplayPrivate", .product(name: "ComputerUse", package: "ComputerUse"),
+        .product(name: "ScreenSharingHost", package: "ScreenSharing"),
       ],
       swiftSettings: features),
     .testTarget(name: "CodevisorMacHostTests", dependencies: ["CodevisorMacHost", "CodevisorClient"]),

@@ -14,9 +14,10 @@ export async function stageHost({ source, output, arch, profile, toolchain, comp
   if (!["arm64", "x64"].includes(arch) || !["debug", "release"].includes(profile)) throw new Error("Unknown Mac host target")
   const hash = createHash("sha256").update(toolchain).update("\0").update(await readFile(fileURLToPath(import.meta.url)))
   const sharing = join(source, "../ScreenSharing")
-  const inputs = [join(source, "Package.swift"), join(sharing, "Package.swift")]
+  const control = join(source, "../ComputerUse")
+  const inputs = [source, sharing, control].map((folder) => join(folder, "Package.swift"))
   const folders = [
-    join(source, "Sources"), join(sharing, "CZlib"),
+    join(source, "Sources"), join(control, "Sources"), join(sharing, "CZlib"),
     join(sharing, "Sources/ScreenSharing"), join(sharing, "Sources/ScreenSharingV2")
   ]
   for (const folder of folders) {

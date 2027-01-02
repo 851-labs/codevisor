@@ -24,7 +24,7 @@ Related Swift tests include [ComputerUseLivePreviewHost](../../../packages/swift
 
 - `apps/macos/Codevisor/Features/Setup` — [ComputerUseSetupSheet.swift](../../../apps/macos/Codevisor/Features/Setup/ComputerUseSetupSheet.swift)
 - `packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Permissions` — [ComputerUsePermissionsModel.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Permissions/ComputerUsePermissionsModel.swift)
-- `packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server` — [ComputerUseControlStatusItem.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseControlStatusItem.swift), [ComputerUseBridge.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseBridge.swift), [ComputerUseBridge+Observation.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseBridge+Observation.swift), [ComputerUseBridge+Windows.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseBridge+Windows.swift), [ComputerUsePresentationState.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUsePresentationState.swift), [ComputerUseNativeSharing.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseNativeSharing.swift), [ComputerUseRecordings.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseRecordings.swift), [ComputerUseRecordingOptions.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseRecordingOptions.swift), [LivePreviewConnection.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/LivePreviewConnection.swift)
+- `packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server` — [ComputerUseControlStatusItem.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseControlStatusItem.swift), [ComputerUseBridge.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseBridge.swift), [ComputerUseHands+Observation.swift](../../../packages/swift/ComputerUse/Sources/ComputerUse/ComputerUseHands+Observation.swift), [ComputerUseHands+Windows.swift](../../../packages/swift/ComputerUse/Sources/ComputerUse/ComputerUseHands+Windows.swift), [ComputerUsePresentationState.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUsePresentationState.swift), [ComputerUseNativeSharing.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseNativeSharing.swift), [ComputerUseRecordings.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseRecordings.swift), [ComputerUseRecordingOptions.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseRecordingOptions.swift), [LivePreviewConnection.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/LivePreviewConnection.swift)
 - `packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/ScreenSharing` — [ComputerUseRemotePreview.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/ScreenSharing/ComputerUseRemotePreview.swift)
 - `apps/macos/Codevisor/Features/Session/ComputerUse` — [ComputerUsePiPOverlay.swift](../../../apps/macos/Codevisor/Features/Session/ComputerUse/ComputerUsePiPOverlay.swift)
 
@@ -36,7 +36,7 @@ The server routes tool calls, tracks session lifetime and publishes completed re
 
 The live-preview socket announces which tool a chat uses. Its JPEG frames are browser frames. To see the controlled application, request the screen-sharing target `computer-use:<lowercase chat UUID>`. Require that exact target in capabilities. Never fall back to a desktop. The preview has no input or clipboard operations. Dismissal releases only the viewer. Changing chats or closing the viewer drops the old textures and invalidates queued pictures.
 
-The live view follows Swift’s six-point edges and fourteen-point corner handles. A corner uses the larger of the horizontal and aspect-adjusted vertical changes. The card keeps its chosen area when the next frame changes shape. Retry reconnects to the exact app target that failed so a person need not wait for another tool announcement. The Blood card also exposes placement, sizing and expansion to the keyboard when the card has focus, so those actions do not require a pointer. The surface and cursor share the desktop viewer’s source-pixel coordinates. The frame fits a 320 × 260 box by default and the card uses a 12-point inset.
+The live view follows Swift’s six-point edges and fourteen-point corner handles. A corner uses the larger of the horizontal and aspect-adjusted vertical changes. The card keeps its chosen area when the next frame changes shape. The surface and cursor share the desktop viewer’s source-pixel coordinates. The frame fits a 320 × 260 box by default and the card uses a 12-point inset.
 
 ### Permission requests
 
@@ -47,6 +47,12 @@ The typed Computer Use question opens a sheet only for the selected interactive 
 The native permission worker reads the operating system again after each action and when the window becomes active. While the sheet is open it also refreshes once a second. Continue requires Accessibility on the Mac running the chat. A remote request can be declined here, but the permissions on this computer cannot approve it. The sheet and retries stay with the machine and chat where the sheet opened. A person on another computer sees only Not Now because changing this computer’s permissions would not help the agent. A Screen Recording grant that first appeared during this run shows a restart action.
 
 A request from another machine tells the person where to enable access. Opening local System Settings there would grant access on the wrong computer. On an unsupported local system the sheet explains why Continue is unavailable and leaves Not Now available.
+
+macOS asks for more than a click. System Settings wants the password of an administrator, or Touch ID, before it lets an app into Accessibility, and again for Screen Recording. That question comes from System Settings and not from Codevisor. Neither app prepares people for it on this sheet; the Swift app says it only for Full Disk Access. Screen Recording counts after a restart of the app, and later macOS asks once more whether the app may "bypass the system private window picker". Questions of macOS wait behind each other, so a second Allow while one is open brings that one to the front.
+
+Allow leaves macOS's own question alone. System Settings opens only when macOS has nothing to ask, which is so after somebody has answered once. The Swift app opens it two seconds after the question, over it.
+
+When an agent waits for the permission longer than its call may last (two minutes by default), the question ends as "Computer Use not allowed", and the next use asks again. That is the server's doing and the same in both apps.
 
 Use `./b client --samples --open review-the-palette` to try the sheet without requesting any system access. Tab from Not Now to Allow Accessibility and press Space. The sample updates the badge and enables Continue.
 
@@ -79,29 +85,31 @@ On macOS, `./b client` and `./b package` stage the same in-process CodevisorMacH
 
 The local package uses an ad hoc signature and a development bundle identifier. On a release Mac with `APPLE_CODESIGN_IDENTITY` set to the authorized Developer ID certificate, `./b package --sign` signs both native libraries and the app. It verifies the package against the Swift app's designated requirement before archiving. A signed update from the last Swift version preserved both Accessibility and Screen Recording access without another prompt.
 
-### App inspection
+### One set of hands for both apps
 
-An app query first selects a single running process. Exact names, bundle IDs and paths take precedence over partial names. A fresh request for the same chat retires the previous read. The worker checks the process and window again before publishing the response, including after a screenshot. Closing a session or stopping the app while a read is pending discards late results.
+`packages/swift/ComputerUse` reads other apps and operates them: the Accessibility tree, screenshots, clicks, keys, menus, windows, and the lock that keeps an agent off the keyboard while a person types. The Swift app uses it as a target of its own package, and our client through `CodevisorMacHost`. An agent gets the same answer from both, letter by letter, and a repair counts for both. When the Swift app goes, nothing here has to move.
 
-The shared preview service gets the exact window ID, process ID and dimensions. Replacing the controlled app replaces that chat's preview. A recording alone never selects a preview. Disconnecting, stopping or leaving the app idle for a minute removes the control entry.
+The package asks one thing of its app, `ComputerUseWatcher`: may this chat still use this app, and here is the window and the place of the pointer. Everything that a person sees and decides is outside of it.
 
-### Waiting for changes
+`apps/client/computer/host` is our side. It passes a request on as it came, and the Mac answers the agent by itself. Blood keeps who uses which window, the menu bar item, what a person took away, the recordings, and when an app that nobody uses or watches leaves the menu. The calls of one chat run one after the other, those of several chats at the same time.
 
-`await_change` listens for the first Accessibility change from the chosen application. The default wait is half a second and the maximum is five seconds. An unsupported observer reports `supported: false`. A timeout on a supported observer reports `changed: false` with `supported: true`. A wait never changes the preview target.
+Stop, the end of the chat and a permission that was taken away count at once, also in the middle of a long text or a drag. Keys and buttons that are down are let go.
 
-### Input after observation
+An agent's app believes that it is in front while a turn lasts, so menus and shortcuts work in the background. It is told otherwise when the turn or the connection ends. Nothing of this changes what the person has in front.
 
-Input belongs to the connection, session, process, window and most recent observation. When present, both spellings of a window or snapshot ID must match. A stale operation fails without retrying. Pointer coordinates require a screenshot. Delivery checks window bounds, focus and sheets again. An input acknowledgement means the event was sent. Read the resulting state before inferring an effect.
+### The live view
 
-Stop cancels outstanding input. If a button or key is already down the host still releases it. Foreground requests require an explanation and the target to be frontmost. This keeps focus with the person when they have moved to another app.
+The client publishes the window of each chat, `AppPreviews` in the Mac library films it once somebody watches, and not before. Another window takes the place of the old one in the same stream. Up to four viewers can watch. Somebody who watches keeps the app in the menu.
 
-The agent can select a UTF-16 range, a whole field or a unique occurrence of text. A prefix and suffix can distinguish repeated words. A selection that would split a character is refused. When an element is specified for typing or pasting, the Mac first checks that the chosen control has focus. Changes to values, selection and expanded state report confirmation only after reading the same state back from Accessibility.
+It belongs to its chat and stands at the top right of it, above the composer and inside the split. It shows while there is a picture and goes with the app, with a window that is minimized, hidden or on another Space, and at once when somebody presses Stop. A click brings the app to the front on this computer. For an agent on another one it opens that machine's desktop.
 
-Pasting requires foreground delivery and plain text, with optional HTML. The Mac preserves each clipboard representation locally and restores the original contents only while it still owns the change. To check this with a disposable editor, paste over selected text and check the resulting field. Copy something else during a second paste and confirm that the newer copy survives.
+Close hides it in that chat, also after a look into another one. It comes back when the agent has let go of the app and uses one anew, as in the Swift app. The agent goes on meanwhile: only Stop in the menu bar ends that. The menu has what the Swift app's has. With the keyboard, + and − change the size.
+
+When the picture breaks off, the card stays for somebody who was watching, says why and offers Retry. It tries again by itself: after three seconds, and less and less often up to fifteen. Nobody sees a card about an app that they never saw.
 
 ### The agent pointer
 
-Pointer positions come from matching native input events. The worker stores a position relative to the selected window and removes it when a turn ends, the session ends or the target changes. The Mac panel follows the original window across moves. It ignores mouse events and hides if the window disappears from the visible desktop.
+The worker stores the pointer by its place in the window, so that it follows when the window moves. It goes when the turn ends, the chat ends or the agent turns to another window. The Mac panel ignores the mouse and hides with its window. Accessibility actions don't move it, as in the Swift app.
 
 The local preview samples a 64-pixel crop of that same pointer with its tip at the center. It maps the position into the latest decoded frame before the shared video surface fits the frame into the pane. Remote viewers never look up a cursor from the local Mac.
 
@@ -117,25 +125,22 @@ The local preview samples a 64-pixel crop of that same pointer with its tip at t
 - [x] Read a disposable app’s controls and 540 × 342 window screenshot. Type into its draft while another app stays in front.
 - [x] See two labeled activities in the menu bar. Stop one, check that input to its old window is refused and keep typing in the other after reading its state.
 - [x] Record a window at 540 × 342 and a display at 640 × 400 with the cursor disabled. Stop both through the provider and decode the MP4 files.
-
-### Opening and searching an application
-
-When the requested app is absent, the Mac supplies the installed apps from its application folders. Blood selects one match and checks its path and identifier again after launch. A named window must still exist. A missing window never starts another copy. Waiting for changes also leaves closed apps alone.
-
-A window search accepts text, role or both and returns up to 200 matches. It reports when the time or element budget ran out. The numbers beside controls belong to that read. A press or value change uses the original Accessibility object and checks its window, identity, position and enabled state again. An accepted action still needs a fresh read to confirm the effect.
-
-For a Mac check, quit a disposable sample app, ask for its state by bundle ID and confirm that it opens in the background. Search its window by a button label and by AXButton. Press the button by its index. Change a field by its index, then check its value with a fresh read. Retry the previous index and check that the app stays unchanged. Close the window and repeat with its old window ID. The app should stay closed. Use only a scratch profile and sample content.
+- [x] The whole path beside the Swift app, with a throwaway app: grant both permissions, read with a picture, press, type, see it in the live view and the menu bar. Both apps gave the agent the same answers.
+- [x] Choose between two windows, minimize, restore and close one, read long text and a list of 500 rows, answer a dialog, use a pop-up menu and the menu bar. A disabled control and an old window number are refused, a control that moved is found.
+- [x] Type into the second window of an app without raising it, while another app stays in front.
+- [x] Click once and twice, use the right button, drag and scroll by position, each at the right place. Somebody typed 65 letters in another app meanwhile. All of them arrived, and that window stayed on top, in both apps.
+- [x] Two agents with an app each: two colors and both chats' names in the menu bar. Stop one, and only that agent is refused. Quit the other app, and the item goes.
+- [x] End an agent's long text in the middle, in both apps: Stop in the menu bar, archiving the chat, switching Accessibility off, quitting the app, and a cancelled call. The last letter came in the same second each time, and the agent heard why.
+- [x] Take the permission away and give it back: the chat asks again on the running turn, also after a restart of the app.
+- [x] Move, resize and close the live view. It goes with the app, a minimized window and Stop, and comes back with the next one.
+- [x] An agent that wants the foreground is refused as soon as somebody types, and nothing is sent. An app that doesn't answer any more gives a clear message after eight seconds, and the others go on meanwhile.
+- [x] With a split beside the chat, the live view stays while the keyboard is in the other one.
+- [x] Record a window with 10 frames a second and at most 640 points, and a display with its own time limit. Both files have that size and length. Two targets, none, a missing one and a second recording at once are refused. When the window disappears or the chat is archived, no file stays behind. Stop Recording in the menu bar ends only the recording.
 
 ## Left
 
-- [ ] (M) Grant or decline access on the Mac being controlled, see when a restart is needed and continue after restarting. Show Set Up, Not Now and the outcome on the requesting turn. The live transcript still shows a generic question. The inline card waits for client-transcript.
-- [ ] (M) Choose between several app windows and read long content and dialogs. Opening a closed app and reading a normal window passed on Mac.
-- [ ] (M) Find and operate menu and dialog controls. Check disabled controls and controls that moved. Button search, presses, field values and old selections passed on Mac.
-- [ ] (L) Select text, type, paste, use shortcuts, click, drag and scroll in the intended window without interrupting my work in another app. A background click can report delivery without pressing the button. The coordinate check waits for client-mac.
-- [ ] (M) See who controls each app in the Mac menu bar and stop just one activity. Stopping one of two activities works. Check icons, labels and colors, then quit one app and end the other chat.
-- [ ] (L) Watch the selected app and its agent cursor locally and remotely without sending input. Drop the old picture as soon as the target changes or stops. This waits for client-screen-host.
-- [ ] (M) Move, resize, expand and dismiss the live view while control continues. Check the placement above a growing composer and in splits. Pane bounds wait for client-layout. Linux samples cover all four corners, resizing and expansion.
-- [ ] (M) See why a preview is unavailable when no app is active, the host is old, all viewer slots are taken or the connection drops. Retry works with simulated host replies. Recovery against a real host waits for client-screen-host.
-- [ ] (S) Check an app that cannot report changes and compare it with a quiet window.
-- [ ] (M) Record a window or display with my chosen cursor, frame rate, duration and size. Both window and display recordings produced playable MP4 files. Check custom settings and open the completed video from the right chat.
-- [ ] (M) Refuse an ambiguous or missing recording target, cancel before capture or on chat closure, and discard unfinished video if the target disappears. Check the time and file size limits.
+- [ ] (M) Watch an agent that uses an app on another computer, with its pointer, and open that desktop from the live view. Simulated answers work.
+- [ ] (M) Two chats side by side each show the app of their agent. Now only the one that had the keyboard last does.
+- [ ] (S) Keep an app behind every window of mine while an agent clicks in it by position. Now only the window I work in comes back on top, in both apps.
+- [ ] (S) Open a recording from the chat where the agent put it, with a real agent. The practice agent can't write its own answers.
+- [ ] (S) Say on the sheet that macOS asks for an administrator's password or Touch ID. Neither app does.

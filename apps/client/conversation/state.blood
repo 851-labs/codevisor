@@ -73,6 +73,8 @@ pub enum Msg {
     AnimateChildren, ChildFrame
     ArchiveChild(Child)
     Children(kit.PopoverMsg), VisitChild(client.workspaces.MachineId, client.workspaces.ChatId)
+    /// For the live view, which is the window's.
+    Live(client.live_view.Msg)
     Installation(client.chats.Installation), InstallPressed(client.workspaces.ChatId, client.chats.Installation)
     ShowTool(str), RevealConnection(u64), ResetTab
     Questions(client.questions.Msg), CardInput(u64, client.questions.Msg)

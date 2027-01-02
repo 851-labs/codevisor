@@ -1,0 +1,123 @@
+namespace client.computer.host
+
+/// Who has used other apps over which connection. Apps that pretend to be in front for them are let go when it ends.
+struct Caller { peer: u64, session: str }
+
+@derive(std.Json) struct Bounds { x: f64, y: f64, width: f64, height: f64 }
+/// The window an agent uses, and where its pointer is in there.
+struct View {
+    window: u64, bounds: Bounds, pointer: Option<Position> = .None, clicks: u64 = 0
+    last: u64
+    /// So many people watch it in a live view. It stays as long as they do.
+    viewers: u64 = 0
+}
+
+/// Hands the request to the Mac as it came. It reads and uses the app, and answers by itself.
+fn Host.use_app(mut h: Host, peer: u64, ticket: u64, session: str, json: str) {
+    if !h.callers.any({ c => c.peer == peer && c.session == session }) {
+        h.callers.push(Caller { peer, session: session.clone() })
+    }
+    h.pending.push(Pending { peer, ticket, until: .None, reply: .App(session.clone()) })
+    h.effects.push(.Device(110, ticket, json.clone()))
+}
+fn Host.answered(mut h: Host, ticket: u64) {
+    h.pending.retain { p => p.ticket != ticket || !(p.reply is .App(_)) }
+}
+
+@derive(std.Json) priv struct Controlled { session: str, agent: str, app: str, pid: u64, window: u64, bounds: Bounds }
+/// An agent turned to a window, or used the one it had.
+fn Host.controlled(mut h: Host, c: Callback) {
+    let .Ok(now) = try c.value.read<Controlled>() else { return }
+    let peer = h.peer_using(now.session) ?? return
+    if !h.allowed(now.session, now.pid) { return }
+    for a in mut h.active {
+        let .Control(view) = a.use else { continue }
+        if a.session != now.session || a.pid != now.pid || view.window != now.window { continue }
+        let is_moved = view.bounds.width != now.bounds.width || view.bounds.height != now.bounds.height
+        a.use = .Control(View { bounds: now.bounds.clone(), last: h.now, ..view.clone() })
+        if is_moved { h.publish() }
+        return
+    }
+    let color = h.color(now.session)
+    let viewers = h.viewers(now.session)
+    h.active.retain { a => !(a.use is .Control(_)) || a.session != now.session }
+    h.controls += 1
+    h.active.push(Activity {
+        peer, session: now.session.clone(), agent: now.agent.clone(), ticket: FIRST_CONTROL + h.controls
+        pid: now.pid, name: now.app.clone(), color
+        use: .Control(View { window: now.window, bounds: now.bounds.clone(), last: h.now, viewers })
+    })
+    h.menu()
+    h.publish()
+}
+/// Recordings are named by the ticket of their request. These never meet.
+priv const FIRST_CONTROL: u64 = 1099511627776
+
+priv fn Host.peer_using(h: Host, session: str) -> Option<u64> {
+    for p in h.pending {
+        if p.reply is .App(id) && id == session { return .Some(p.peer) }
+    }
+    .None
+}
+
+priv fn Host.viewers(h: Host, session: str) -> u64 {
+    for a in h.active { if a.session == session && a.use is .Control(view) { return view.viewers } }
+    0
+}
+@derive(std.Json) priv struct Watched { session: str, viewers: u64 }
+fn Host.watched(mut h: Host, c: Callback) {
+    let now = c.value.read<Watched>() ?? return
+    for a in mut h.active {
+        if a.session != now.session || !(a.use is .Control(_)) { continue }
+        let .Control(view) = a.use else { continue }
+        // Who stops watching leaves the app in the menu for a while yet.
+        a.use = .Control(View { viewers: now.viewers, last: h.now, ..view.clone() })
+    }
+}
+
+@derive(std.Json) priv struct LiveWindow { session: str, pid: u64, window: u64, app: str, width: f64, height: f64 }
+/// What a live view of each chat shows.
+fn Host.publish(mut h: Host) {
+    let windows: Vec<LiveWindow> = []
+    for a in h.active {
+        let .Control(view) = a.use else { continue }
+        windows.push(LiveWindow {
+            session: a.session.clone(), pid: a.pid, window: view.window, app: a.name.clone()
+            width: view.bounds.width, height: view.bounds.height
+        })
+    }
+    h.effects.push(.Device(118, 0, std.json.encode(windows)))
+    h.pointers()
+}
+
+enum End { Peer(u64), Session(str), Idle }
+
+fn Host.end_controls(mut h: Host, end: End) {
+    let count = h.active.len()
+    let now = h.now
+    h.active.retain { a =>
+        let .Control(view) = a.use else { return true }
+        match end {
+            .Peer(id) => a.peer != id
+            .Session(session) => a.session != session
+            .Idle => view.viewers > 0 || view.last + 60000 > now
+        }
+    }
+    if h.active.len() != count { h.menu(); h.publish() }
+    match end {
+        .Idle => {}
+        .Peer(id) => {
+            for c in h.callers { if c.peer == id { h.effects.push(.Device(111, 0, c.session.clone())) } }
+            h.callers.retain { c => c.peer != id }
+        }
+        .Session(session) => {
+            h.effects.push(.Device(112, 0, session.clone()))
+            h.callers.retain { c => c.session != session }
+            let known = h.stopped.len()
+            h.stopped.retain { a => a.session != session }
+            if h.stopped.len() != known { h.tell_stopped() }
+        }
+    }
+}
+/// The Mac asks before every use, so it has to know which apps a person took away from whom.
+fn Host.tell_stopped(mut h: Host) { h.effects.push(.Device(113, 0, std.json.encode(h.stopped))) }

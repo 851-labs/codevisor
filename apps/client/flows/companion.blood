@@ -1,11 +1,9 @@
 namespace client
 
 fn run_companion(folder: str) needs { mac_host.Native, std.tasks.Tasks, std.sys.Clock } {
-    provide { mac_host.ActiveWindows } {
-        scope {
-            let screens = fork { screen_host.run() }
-            defer std.tasks.Task.cancel(move screens)
-            computer.host.run(folder)
-        }
+    scope {
+        let screens = fork { screen_host.run() }
+        defer std.tasks.Task.cancel(move screens)
+        computer.host.run(folder)
     }
 }

@@ -19,6 +19,34 @@ static bool openPane(Permission permission) {
     return [[NSWorkspace sharedWorkspace] openURL:url];
 }
 
+static pid_t askingProcess(void) {
+    CGWindowListOption shown = kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements;
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(shown, kCGNullWindowID));
+    for (NSDictionary *window in windows) {
+        if (![window[(id)kCGWindowOwnerName] isEqual:@"universalAccessAuthWarn"]) continue;
+        return [window[(id)kCGWindowOwnerPID] intValue];
+    }
+    return 0;
+}
+
+static void ask(Permission permission) {
+    NSRunningApplication *question = [NSRunningApplication runningApplicationWithProcessIdentifier:askingProcess()];
+    if (question) {
+        [NSApp yieldActivationToApplication:question];
+        [question activateWithOptions:0];
+        return;
+    }
+    if (permission == Accessibility) {
+        NSDictionary *options = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES};
+        AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+    } else {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ CGRequestScreenCaptureAccess(); });
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (!allowed(permission) && !askingProcess()) openPane(permission);
+    });
+}
+
 static bool startAgain(void) {
     NSProcessInfo *info = NSProcessInfo.processInfo;
     NSBundle *bundle = NSBundle.mainBundle;
@@ -72,22 +100,12 @@ uint64_t cv_computer_permission(uint64_t permission, uint64_t action) {
                 decisions[permission] = prior == Unknown || prior == NotAsked ? NotAsked : Denied;
             }
             if (action == Read) return decisions[permission];
-            if (action == Settings || (!granted && prior == Denied)) {
-                return openPane(permission) ? Requested : Unavailable;
-            }
+            if (action == Settings) return openPane(permission) ? Requested : Unavailable;
             if (action != Request) return Unavailable;
             if (granted) return Requested;
             decisions[permission] = Denied;
         }
-        if (permission == Accessibility) {
-            NSDictionary *options = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES};
-            AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
-        } else {
-            CGRequestScreenCaptureAccess();
-        }
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            if (!allowed(permission)) openPane(permission);
-        });
+        dispatch_async(dispatch_get_main_queue(), ^{ ask(permission); });
         return Requested;
     }
 }

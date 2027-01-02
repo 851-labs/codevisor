@@ -115,6 +115,12 @@ test "a plugin action stays beside the summary and disappears when connected" {
     let done = one_row(Row.card(card))
     assert done.shows("✓ Connected") && !done.shows("Connect")
 }
+test "an answered setup takes one slim line that says how it ended" {
+    for (style, outcome) in [(CardStyle.Inline(.SetUp), "Set up"), (CardStyle.Inline(.Declined), "Declined")] {
+        let d = one_row(Row.card(Card { style, symbol: .Book, title: "Computer Use", detail: "", accept_title: "" }))
+        assert tall(mut d) == 35.0 && d.shows("Computer Use") && d.says(outcome)
+    }
+}
 
 test "authored replies reserve the portrait beside wrapped words and group by speaker and timestamp" {
     let a = Author { id: "a", name: "Orbit" }

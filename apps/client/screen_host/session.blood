@@ -70,8 +70,9 @@ fn Host.end(mut h: Host) {
     h.session = .Idle
 }
 
-fn simulator(display: Option<str>) -> bool {
-    display is .Some(id) && id.starts_with("simulator:")
+/// A simulator, or the app that an agent uses. The Mac serves those itself, several at once and beside the desktop.
+fn is_own_stream(display: Option<str>) -> bool {
+    display is .Some(id) && (id.starts_with("simulator:") || id.starts_with("computer-use:"))
 }
 
 fn Host.request(mut h: Host, peer: u64, ticket: u64, json: str) {
@@ -84,12 +85,8 @@ fn Host.request(mut h: Host, peer: u64, ticket: u64, json: str) {
         h.answer(ticket, Reply { status: "unavailable", reason: .Some("update-needed") })
         return
     }
-    if simulator(q.display_id) {
+    if is_own_stream(q.display_id) {
         h.effects.push(.Native(211, ticket, json.clone()))
-        return
-    }
-    if q.display_id is .Some(target) && target.starts_with("computer-use:") {
-        h.answer(ticket, Reply { status: "unavailable", reason: .Some("nothing-to-view") })
         return
     }
     match q.operation {

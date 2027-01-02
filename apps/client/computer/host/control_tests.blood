@@ -1,0 +1,120 @@
+namespace client.computer.host
+
+priv fn asks(tool: str, session: str) -> str {
+    "{\"type\":\"tool\",\"sessionId\":\"$session\",\"agentLabel\":\"Sketch\",\"tool\":\"$tool\",\"arguments\":{\"app\":\"Paint\"}}"
+}
+priv fn event(kind: str, text: str) -> Callback {
+    Callback { ticket: 0, kind: kind.clone(), value: api.Json { text: text.clone() } }
+}
+priv fn window(session: str, pid: u64, window: u64) -> Callback {
+    let bounds = "{\"x\":100,\"y\":50,\"width\":400,\"height\":200}"
+    event("control", "{\"session\":\"$session\",\"agent\":\"Sketch\",\"app\":\"Paint\",\"pid\":$pid,\"window\":$window,\"bounds\":$bounds}")
+}
+/// An agent in "chat" has read window 2 of process 13.
+priv fn controlling() -> Host {
+    let h = Host { folder: "demo", now: 1 }
+    h.handle(.Request { peer: 3, ticket: 8, json: asks("get_app_state", "chat") })
+    h.update(window("chat", 13, 2))
+    h.answered(8)
+    h.effects = []
+    move h
+}
+
+test "a request goes to the Mac as it came, and the Mac answers by itself" {
+    let h = Host { folder: "demo", now: 1 }
+    let json = asks("window_action", "chat")
+    h.handle(.Request { peer: 3, ticket: 8, json: json.clone() })
+    assert h.effects.len() == 1 && h.effects[0] is .Device(110, 8, body) && body == json
+    h.now = 600000
+    h.tick()
+    assert h.pending.len() == 1
+    h.update(Callback { ticket: 8, kind: "answered", value: api.Json { text: "{}" } })
+    assert h.pending.is_empty() && h.effects.len() == 1
+}
+test "the app an agent turned to is in the menu and in the preview, and another takes its place" {
+    let h = Host { folder: "demo", now: 1 }
+    h.handle(.Request { peer: 3, ticket: 8, json: asks("get_app_state", "chat") })
+    h.effects = []
+    h.update(window("chat", 13, 2))
+    assert h.active.len() == 1 && h.active[0].agent == "Sketch" && h.active[0].name == "Paint"
+    assert h.effects[0] is .Device(108, 0, menu) && menu.contains("Paint")
+    assert h.effects[1] is .Device(118, 0, live) && live.contains("\"window\":2") && live.contains("\"pid\":13")
+    h.update(window("chat", 13, 5))
+    assert h.active.len() == 1 && h.active[0].use is .Control(view) && view.window == 5
+}
+test "what comes after the chat closed shows nothing again" {
+    let h = controlling()
+    h.handle(.Request { peer: 3, ticket: 9, json: r#"{"type":"closeSession","sessionId":"chat"}"# })
+    assert h.active.is_empty() && h.effects.any({ e => e is .Device(112, 0, id) && id == "chat" })
+    h.effects = []
+    h.update(window("chat", 13, 2))
+    assert h.active.is_empty() && h.effects.is_empty()
+}
+test "a connection that ends gives its apps back, and nobody else's" {
+    let h = controlling()
+    h.handle(.Request { peer: 4, ticket: 9, json: asks("click", "other") })
+    h.update(window("other", 14, 6))
+    h.handle(.Request { peer: 3, ticket: 10, json: asks("click", "chat") })
+    h.effects = []
+    h.handle(.Disconnected(3))
+    assert h.active.len() == 1 && h.active[0].session == "other" && h.pending.len() == 1
+    assert h.effects[0] is .Device(116, 10, _)
+    assert h.effects.any({ e => e is .Device(111, 0, id) && id == "chat" })
+    assert !h.effects.any({ e => e is .Device(111, 0, id) && id == "other" })
+}
+test "Stop takes one app away from one chat until that chat ends" {
+    let h = controlling()
+    h.control_ended(h.active[0].ticket, false)
+    assert h.active.is_empty() && !h.allowed("chat", 13) && h.allowed("chat", 15) && h.allowed("other", 13)
+    assert h.effects.any({ e => e is .Device(118, 0, "[]") })
+    assert h.effects.any({ e => e is .Device(113, 0, list) && list.contains("13") })
+    h.handle(.Request { peer: 3, ticket: 9, json: asks("click", "chat") })
+    h.update(window("chat", 13, 2))
+    assert h.active.is_empty()
+    h.effects = []
+    h.handle(.Request { peer: 3, ticket: 10, json: r#"{"type":"closeSession","sessionId":"chat"}"# })
+    assert h.allowed("chat", 13) && h.effects.any({ e => e is .Device(113, 0, "[]") })
+}
+test "an app that quit leaves the menu, and may be used again" {
+    let h = controlling()
+    h.control_ended(h.active[0].ticket, true)
+    assert h.active.is_empty() && h.allowed("chat", 13)
+}
+test "a minute without use takes the app out of the menu and the preview" {
+    let h = controlling()
+    h.now = 60000
+    h.tick()
+    assert h.active.len() == 1
+    h.now = 60001
+    h.tick()
+    assert h.active.is_empty() && h.effects[0] is .Device(108, 0, "[]")
+    assert h.effects[1] is .Device(118, 0, "[]")
+}
+test "an app that somebody watches stays, also without use" {
+    let h = controlling()
+    h.update(event("watched", r#"{"session":"chat","viewers":1}"#))
+    h.now = 200000
+    h.tick()
+    assert h.active.len() == 1
+    h.update(event("watched", r#"{"session":"chat","viewers":0}"#))
+    h.now = 259999
+    h.tick()
+    assert h.active.len() == 1
+    h.now = 260000
+    h.tick()
+    assert h.active.is_empty()
+}
+test "the pointer is kept by its place in the window, and goes when the turn ends" {
+    let h = controlling()
+    h.update(event("pointer", r#"{"session":"other","x":200,"y":100,"pulse":false}"#))
+    assert h.effects.is_empty()
+    h.update(event("pointer", r#"{"session":"chat","x":900,"y":100,"pulse":false}"#))
+    assert h.effects.is_empty()
+    h.update(event("pointer", r#"{"session":"chat","x":200,"y":100,"pulse":true}"#))
+    assert h.active[0].use is .Control(view) && view.pointer == .Some(Position { x: 0.25, y: 0.25 }) && view.clicks == 1
+    assert h.effects[0] is .Device(114, 0, body) && body.contains("chat")
+    h.effects = []
+    h.handle(.Request { peer: 3, ticket: 10, json: r#"{"type":"finishTurn","sessionId":"chat"}"# })
+    assert h.effects[0] is .Device(114, 0, "[]") && h.effects[1] is .Device(111, 0, "chat")
+    assert h.active.len() == 1
+}

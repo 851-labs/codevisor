@@ -31,6 +31,7 @@ Where each part stands on December 31. Several run at the same time, and the ord
 7. **Code quality.** _In progress._ `./b style` refuses states without a name. The client has none. The server's old ones are in [`known.txt`](../../packages/blood/tools/style/hidden/known.txt), which only gets shorter.
 8. **Switch Alpha.** Only after someone has said yes to it.
 9. **CI.** Shorter and simpler, once only Blood is left to build.
+10. **Computer Use in Blood.** After the switch. On a Mac, reading other apps and operating them is still Swift, 4,800 lines that both apps share until then, so that agents get the same answers from both: `packages/swift/ComputerUse`. The client sees none of it. It asks one C function, `cv_mac_host_call`, behind the service `mac_host.Native`. What replaces it has to pass the tests of that package and the trials in [computer-use.md](features/computer-use.md).
 
 ## Requests for today's apps
 

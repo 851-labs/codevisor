@@ -2,9 +2,10 @@ import CodevisorClient
 import Foundation
 
 @MainActor
-final class SimulatorRequests {
-  static let shared = SimulatorRequests()
-  private var host: SimulatorStreamHost?
+final class StreamRequests {
+  static let shared = StreamRequests()
+  private var simulators: SimulatorStreamHost?
+  private var apps: AppPreviewHost?
   private var pending: [UInt64: Task<Void, Never>] = [:]
 
   private struct Envelope: Decodable { let request: ServerScreenSharingRequest }
@@ -13,23 +14,34 @@ final class SimulatorRequests {
     if op == 204 {
       for task in pending.values { task.cancel() }
       pending.removeAll()
-      host?.shutdown()
-      host = nil
+      simulators?.shutdown()
+      simulators = nil
+      apps?.shutdown()
+      apps = nil
       return
     }
-    let simulator = host ?? SimulatorStreamHost()
-    host = simulator
     pending[ticket] = Task {
       defer { pending[ticket] = nil }
       let response: ServerScreenSharingReply
       if let envelope = try? JSONDecoder().decode(Envelope.self, from: data) {
-        response = await simulator.handle(envelope.request)
+        response = await answer(envelope.request)
       } else {
-        response = .init(status: "failed", message: "Invalid simulator request.")
+        response = .init(status: "failed", message: "Invalid request.")
       }
       guard !Task.isCancelled, let bytes = try? JSONEncoder().encode(response) else { return }
       let bridge = Companion.shared
       bridge.serial.async { _ = bridge.reply(ticket, data: bytes, failed: false) }
     }
+  }
+
+  private func answer(_ request: ServerScreenSharingRequest) async -> ServerScreenSharingReply {
+    if AppPreviewTarget.sessionID(from: request.displayId) != nil {
+      let host = apps ?? AppPreviewHost()
+      apps = host
+      return await host.handle(request)
+    }
+    let host = simulators ?? SimulatorStreamHost()
+    simulators = host
+    return await host.handle(request)
   }
 }

@@ -23,7 +23,6 @@ final class MovieDevices {
       case 107: streams[ticket]?.measure()
       case 108:
         let items = try JSONDecoder().decode([ControlItem].self, from: bytes)
-        ControlElements.shared.retain(Set(items.map(\.id)))
         ComputerUseControlStatusItem.shared.apply(items)
       default: break
       }

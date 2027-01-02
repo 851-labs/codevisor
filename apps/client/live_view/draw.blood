@@ -1,17 +1,15 @@
 namespace client.live_view
 
+/// While it looks for an app, or can't show one from the start, nothing is in the way of the chat.
 pub fn State.visible(s: State) -> bool {
-    if s.session is .Following(_, play) { return !(play is .Watching) }
-    false
+    s.session is .Following(_, .Live { sight: .OnScreen, .. }) | .Following(_, .Lost { .. })
 }
 
 pub fn State.draw(s: State, room: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    let .Following(_, play) = s.session else { return }
-    if play is .Watching || room.w < 150.0 || room.h < 94.0 { return }
+    let .Following(target, play) = s.session else { return }
+    if !s.visible() || room.w < 150.0 || room.h < 94.0 { return }
     let live = play is .Live { .. }
-    let aspect = if play is .Live { surface, .. } && surface.height > 0 {
-        surface.width.to_f32() / surface.height.to_f32()
-    } else { 1.6 }
+    let aspect = play.aspect()
     let r = s.placement.rect(room, aspect, s.sizing.area())
     let style = ui.Style {
         // The picture has its own bars.
@@ -21,64 +19,50 @@ pub fn State.draw(s: State, room: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
     }
     kit.place_styled(mut v, "live-view", r, style) { mut v =>
         let id = v.scope_id()
-        let controls = !live || v.hover_within(id) || v.focus_within(id)
         if play is .Live { title, surface, cursor, .. } {
             let name = "Live view of $title controlled by the agent"
             kit.video.video_surface(mut v, "frame", surface, ui.Size { w: r.w, h: r.h }, cursor, name)
-            kit.hit_area(mut v, name, kit.ControlState { takes_focus: true }, .Expand)
+            let does = if target.is_here() { "Show $title" } else { "Open Desktop" }
+            kit.hit_area(mut v, does, kit.ControlState { takes_focus: true }, .Press)
             v.on_drag({ (e: ui.DragEvent) -> Option<Msg> => .Some(.Drag(e, r, room)) })
-            v.on_key(.Escape, ui.Mods {}, if s.placement is .Expanded(_) { .Expand } else { .Dismiss })
-        } else { status(play, p, mut v) }
-        if controls { s.toolbar(play, r, room, aspect, p, mut v) }
-        if live && s.placement is .Card(_) { resize_handles(r, aspect, mut v) }
+        } else if play is .Lost { reason, .. } { lost(reason, p, mut v) }
+        v.on_menu(.Menu)
+        v.on_key(.Escape, ui.Mods {}, .Dismiss)
+        if live {
+            // An edge can't be dragged with the keyboard.
+            v.on_key(.Char('+'), ui.Mods {}, .Grow(1.25))
+            v.on_key(.Char('='), ui.Mods {}, .Grow(1.25))
+            v.on_key(.Char('-'), ui.Mods {}, .Grow(0.8))
+            resize_handles(r, aspect, mut v)
+        }
+        let is_used = v.hover_within(id) || v.focus_within(id)
+        if live && is_used && !target.is_here() {
+            let font = p.font_with_face(.Callout, ui.FACE_SEMIBOLD)
+            let tall: f32 = 32.0
+            let wide = kit.glass_button_width(mut v, "Open", font, true) + 4.0
+            kit.place(mut v, "open", ui.Rect.new((r.w - wide) / 2.0, (r.h - tall) / 2.0, wide, tall)) { mut v =>
+                let look = kit.GlassButton { w: wide, h: tall, font: .Some(font) }
+                let symbol = client.icons.Icon.OpenDesktop.symbol()
+                kit.glass_button(mut v, "button", "Open", look, p, .Press, .Some(symbol))
+                v.describe_name("Open Desktop")
+            }
+        }
+        if !live || is_used {
+            kit.place(mut v, "close", ui.Rect.new(8.0, 8.0, CLOSE, CLOSE)) { mut v =>
+                let look = kit.GlassIconButton { side: CLOSE, size: 12.0, weight: ui.SYMBOL_SEMIBOLD }
+                let symbol = client.icons.Icon.Dismiss.symbol()
+                kit.glass_icon_button(mut v, "button", "Close live view", symbol, look, p, .Dismiss)
+            }
+        }
         v.describe_name("Computer Use live view")
     }
 }
+priv const CLOSE: f32 = 28.0
 
-priv fn State.toolbar(
-    s: State, play: Playback, r: ui.Rect, room: ui.Size, aspect: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let style = v.style(ui.Style { bg: .Some(p.window_background) })
-    let label = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
-    let pad = ui.Insets { left: 5.0, right: 5.0 }
-    v.row("bar", ui.Box { h: .Fixed(32.0), align: .Center, pad, gap: 2.0, style }) { mut v =>
-        let button = kit.IconButton { side: 22.0, symbol_size: 12.0, role: .Ghost }
-        kit.icon_button(mut v, "close", "Dismiss Live View", client.icons.Icon.Dismiss.symbol(), button, p, .Dismiss)
-        let title = match play { .Live { title, .. } | .Starting(title) => title.clone()
-            .Waiting | .Watching | .Ended | .Failed(_) => "Live View"
-        }
-        v.text_box("title", title, .Fill, .Fixed(p.line_height(.Body)), label)
-        v.on_drag({ (e: ui.DragEvent) -> Option<Msg> => .Some(.Drag(e, r, room)) })
-        let full = s.placement is .Expanded(_)
-        if !full {
-            if r.w > 150.0 {
-                let small = r.w * r.w * 0.64 / aspect
-                let large = r.w * r.w * 1.5625 / aspect
-                let smaller = button
-                smaller.state.is_enabled = s.placement.rect(room, aspect, .Chosen(small)).w < r.w
-                let larger = button
-                larger.state.is_enabled = s.placement.rect(room, aspect, .Chosen(large)).w > r.w
-                kit.icon_button(mut v, "less", "Smaller Live View", .Minus, smaller, p, .Size(small))
-                kit.icon_button(mut v, "more", "Larger Live View", .Plus, larger, p, .Size(large))
-            }
-            kit.icon_button(mut v, "corner", "Move to Next Corner", client.icons.Icon.FloatPane.symbol(), button, p, .Corner)
-        }
-        let name = if full { "Shrink Live View" } else { "Expand Live View" }
-        let icon: kit.Symbol = if full { .ArrowDownRightAndArrowUpLeft } else { .ArrowUpLeftAndArrowDownRight }
-        kit.icon_button(mut v, "expand", name, icon, button, p, .Expand)
-    }
-}
-
-priv fn status(play: Playback, p: kit.Palette, mut v: ui.View<Msg>) {
-    let label = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
+priv fn lost(reason: str, p: kit.Palette, mut v: ui.View<Msg>) {
+    let look = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
     v.col("status", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
-        let why = match play {
-            .Waiting => "Waiting for an app…", .Ended => "Live view ended", .Failed(reason) => reason.clone()
-            .Watching | .Live { .. } | .Starting(_) => "Connecting…"
-        }
-        if play is .Starting(_) || play is .Waiting { kit.spinner(mut v, "progress", why, 16.0, p) }
-        v.text("state", why, label)
-        if play is .Failed(_) || play is .Ended {
-            kit.button(mut v, "retry", "Retry", kit.Button { size: .Small }, p, .Retry)
-        }
+        v.text("reason", reason, look)
+        kit.button(mut v, "retry", "Retry", kit.Button { size: .Small }, p, .Retry)
     }
 }

@@ -4,10 +4,15 @@ priv const PREVIEW_FRAME: u32 = 45
 priv const PREVIEW_POINTER: u32 = 46
 
 fn App.preview_turn(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>) needs {
-    computer.Preview, ui.WindowHost
+    computer.Preview, mac_host.Native, ui.WindowHost
 } {
     let had_picture = a.window.computer.has_picture()
     a.window.follow_computer()
+    match move a.window.computer.take_wish() {
+        .Some(.ShowApp(chat)) => mac_host.show_app(chat.text)
+        .Some(.OpenDesktop(machine)) => a.window.open_machine_desktop(machine)
+        .None => {}
+    }
     for request in move a.window.computer.take_requests() {
         sh.clear_external(ui.ExternalSlot { raw: PREVIEW_FRAME })
         sh.clear_external(ui.ExternalSlot { raw: PREVIEW_POINTER })
@@ -26,6 +31,7 @@ fn App.preview_turn(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>) 
                 .Connection(.Off) => .Ended
                 .Connection(.Failed(reason)) => live_view.failed(reason)
                 .Notice(message) => .Failed(move message)
+                .OffScreen(why) => .OffScreen(why.is_some())
                 .Picture { frame: image, number } => {
                     if !a.window.computer.expects(number) { continue }
                     let .Pixels(frame) = move image else { continue }

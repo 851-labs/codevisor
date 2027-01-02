@@ -50,7 +50,11 @@ priv fn Card.button_layout<Msg>(c: Card, mut v: ui.View<Msg>, w: f32, m: kit.Met
     if accept + decline + kit.SPACE_S + CARD_BUTTON_MARGIN * 2.0 > w { .Stacked } else { .Beside { accept, decline } }
 }
 
+/// A setup that has been answered takes one slim line, with its outcome at the end.
+priv const SETTLED_HEIGHT: f32 = 35.0
+
 fn Card.height<Msg>(c: Card, mut v: ui.View<Msg>, w: f32, m: kit.Metrics) -> f32 {
+    if c.style is .Inline(.SetUp | .Declined) { return SETTLED_HEIGHT }
     if c.style is .Inline(_) {
         let lines = c.notice_text(mut v, c.inline_text_width(w), m.font(.Callout)).lines.len()
         return 24.0 + std.num.max(40.0, 18.0 + lines.to_f32() * 16.0)
@@ -95,6 +99,8 @@ priv fn Card.draw_notice(c: Card, mut v: ui.View<Msg>, g: DrawContext, w: f32) {
 }
 
 fn draw_card(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, c: Card) {
+    if c.style is .Inline(.SetUp) { draw_settled(mut v, g, r, c, .CheckmarkCircleFill, g.p.green, "Set up"); return }
+    if c.style is .Inline(.Declined) { draw_settled(mut v, g, r, c, .Circle, g.p.secondary, "Declined"); return }
     if c.style is .Inline(action) { draw_inline(mut v, g, r, c, action); return }
     if c.style is .SignIn { draw_sign_in(mut v, g, r, c); return }
     if c.style is .Failure(action) { draw_failure(mut v, g, r, c, action); return }
@@ -297,6 +303,23 @@ priv fn Card.action_width(c: Card) -> f32 {
 priv fn Card.inline_text_width(c: Card, column: f32) -> f32 {
     std.num.max(1.0, std.num.min(column, 520.0) - 24.0 - 40.0 - 12.0 - 8.0 - c.action_width())
 }
+priv fn draw_settled(
+    mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, c: Card, symbol: kit.Symbol, color: ui.Color, outcome: str
+) {
+    let w = std.num.min(g.plan.page_size.column, 520.0)
+    let at = kit.open_place_at(mut v, "card", r.x, r.y)
+    let all = v.open_row("all", ui.Box {
+        w: .Fixed(w), h: .Fixed(SETTLED_HEIGHT), align: .Center, pad: ui.Insets { left: 12.0, right: 12.0 }
+        style: v.style(ui.Style { bg: .Some(g.p.ink(0.04)), radius: SETTLED_HEIGHT / 2.0 })
+    })
+    let font = g.p.font_with_face(.Callout, ui.FACE_SEMIBOLD)
+    card_line(mut v, g, "title", c.title, w - 60.0, CardLineStyle { font, ink: g.p.secondary })
+    v.end(move all)
+    let (x, y) = (w - 30.0, (SETTLED_HEIGHT - 16.0) / 2.0)
+    kit.place(mut v, "outcome", ui.Rect.new(x, y, 16.0, 16.0)) { mut v => v.describe(ui.READ_ONLY, outcome) }
+    kit.Glyph { symbol, size: 17.0, color }.draw(mut v, "symbol", x, y)
+    v.end(move at)
+}
 priv fn draw_inline(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, c: Card, action: InlineAction) {
     let w = std.num.min(g.plan.page_size.column, 520.0)
     let h = r.shown.h - r.shown.gap_above
@@ -327,9 +350,9 @@ priv fn draw_inline(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, c: Card,
                 kit.button(mut v, "accept", c.accept_title, b, g.p, .RunRowAction { row: r.row.id, key: "accept" })
             }
             .Elsewhere => {}
-            .Connected | .Unavailable | .SetUp | .Declined => {
-                let status = if action is .Connected { "✓ Connected" } else if action is .SetUp { "✓ Set up" }
-                    else if action is .Declined { "Declined" } else { "Unavailable" }
+            .SetUp | .Declined => {}
+            .Connected | .Unavailable => {
+                let status = if action is .Connected { "✓ Connected" } else { "Unavailable" }
                 v.text("status", status, v.style(ui.Style { font, color: .Some(g.p.secondary) }))
             }
         }

@@ -69,7 +69,7 @@ fn Tree.has(t: Tree, id: PaneId) -> bool { t.path_to(id) is .Some(_) }
 /// The pane that has the keyboard. There is always one.
 pub fn Tree.focused(t: Tree) -> PaneId { t.focus }
 /// The pane that covers all the others for now.
-fn Tree.zoomed(t: Tree) -> Option<PaneId> { t.zoom }
+pub fn Tree.zoomed(t: Tree) -> Option<PaneId> { t.zoom }
 
 @budget(max_heap_allocs: 0)
 fn Node.is_pane(n: Node) -> bool { n.parts.is_empty() }

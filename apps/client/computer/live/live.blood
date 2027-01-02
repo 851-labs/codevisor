@@ -8,24 +8,71 @@ pub layer Live(line: view worker.ClientEnd<client.computer.Request, client.compu
 pub fn run(end: std.sync.Channel<worker.WorkerEnd<client.computer.Request, client.computer.Event>>) needs {
     api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks
     std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
-    client.mac_host.Native, screen_media.channel.Native, screen_media.decode.Native
+    client.mac_host.AgentApps, screen_media.channel.Native, screen_media.decode.Native
 } {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
+    // The line ends with the last of these. So this one stays for as long as the worker does.
+    let jobs = line.receiver()
+    defer std.sync.Receiver.release(move jobs)
     let job = line.next()
     while move job is .Some(request) {
-        match move request {
-            .Follow(t, generation) => {
-                let sub = Subscription { target: move t, generation }
-                job = sub.listen(line)
-            }
-            .Retry(t, generation) => {
-                let sub = Subscription { target: move t, generation }
-                let id = std.text.lower(sub.target.chat.text)
-                job = if valid_id(id) { sub.view(line, id) } else { line.next() }
-            }
-            .Leave => job = line.next()
+        job = match move request {
+            .Follow(t, generation) => Subscription { target: move t, generation }.follow(line, jobs, .Announced)
+            .Retry(t, generation) => Subscription { target: move t, generation }.follow(line, jobs, .Now)
+            .Rest(t, generation) => Subscription { target: move t, generation }.follow(line, jobs, .AfterPause)
+            .Leave => line.next()
         }
+    }
+}
+
+/// When to look for an app: once the server says that this chat used one, right away, or once the agent has let go of
+/// the one that it uses now.
+enum Begin { Announced, Now, AfterPause }
+/// How a stretch of waiting or watching ended: by itself, or with the next job, which is missing once nobody asks.
+enum Stretch { Over, Next(Option<client.computer.Request>) }
+
+priv const LOOK_MS: u64 = 250
+priv const AGAIN_MS: u64 = 3000
+priv const QUIET_MS: u64 = 15000
+
+/// Shows the app whenever the agent uses one, until there is another job.
+fn Subscription.follow(
+    s: Subscription, line: worker.WorkerEnd<client.computer.Request, client.computer.Event>
+    jobs: std.sync.Receiver<client.computer.Request>, begin: Begin
+) -> Option<client.computer.Request> needs {
+    api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks
+    std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
+    client.mac_host.AgentApps, screen_media.channel.Native, screen_media.decode.Native
+} {
+    let id = std.text.lower(s.target.chat.text)
+    if !valid_id(id) { return line.next() }
+    if begin is .Announced && move s.listen(line, id) is .Next(job) { return move job }
+    while begin is .AfterPause && s.is_used(id) {
+        if move pause(line, if s.target.is_here() { LOOK_MS } else { AGAIN_MS }) is .Next(job) { return move job }
+    }
+    let again = AGAIN_MS
+    loop {
+        // This computer knows by itself whether an app is used. Another one has to be asked over the network.
+        while s.target.is_here() && !client.mac_host.AgentApps.uses_app(id) {
+            if move pause(line, LOOK_MS) is .Next(job) { return move job }
+        }
+        let had_picture = false
+        if move s.view(line, jobs, id, mut had_picture) is .Next(job) { return move job }
+        again = if had_picture { AGAIN_MS } else { std.num.min(QUIET_MS, again * 2) }
+        if move pause(line, again) is .Next(job) { return move job }
+    }
+}
+/// Another computer that can't be asked right now may still be busy.
+priv fn Subscription.is_used(s: Subscription, id: str) -> bool needs {
+    client.mac_host.AgentApps, client.calls.Addresses, api.Transport, std.sys.Random, screen_media.channel.Native
+} {
+    if s.target.is_here() { return client.mac_host.AgentApps.uses_app(id) }
+    client.mac_viewer.live.shows_app(s.target.machine, id) ?? true
+}
+priv fn pause(line: worker.WorkerEnd<client.computer.Request, client.computer.Event>, ms: u64) -> Stretch {
+    match move line.next_within(ms) {
+        .Closed => .Next(.None), .Job(request) => .Next(.Some(move request)), .TimedOut => .Over
     }
 }
 
@@ -47,74 +94,56 @@ fn is_computer(text: str) -> bool {
     a.type == "tool" && a.tool == .Some("computer")
 }
 
-fn Subscription.listen(s: Subscription, line: worker.WorkerEnd<client.computer.Request, client.computer.Event>)
-    -> Option<client.computer.Request> needs {
-    api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks
-    std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
-    client.mac_host.Native, screen_media.channel.Native, screen_media.decode.Native
-} {
-    let id = std.text.lower(s.target.chat.text)
-    if !valid_id(id) { return line.next() }
+/// The server tells it once for each chat, and again to everybody who asks later.
+fn Subscription.listen(
+    s: Subscription, line: worker.WorkerEnd<client.computer.Request, client.computer.Event>, id: str
+) -> Stretch needs { client.calls.Addresses, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
     let path = "/v1/live-preview/socket?sessionId=$id"
     let retry: u64 = 500
     loop {
         if client.calls.Addresses.address(s.target.machine) is .Ok(at) &&
             move (try http_client.WebSocket.open(at.url, path, api.live.headers(at), 3000)) is .Ok(socket) {
             loop {
-                if move line.try_next() is .Some(change) { socket.close(); return .Some(move change) }
+                if move line.try_next() is .Some(change) { socket.close(); return .Next(.Some(move change)) }
                 match move (try socket.next(150)) {
                     .Err(.TimedOut) => {}
-                    .Ok(.Text(text)) => if is_computer(text) { socket.close(); return s.view(line, id) }
+                    .Ok(.Text(text)) => if is_computer(text) { socket.close(); return .Over }
                     _ => break
                 }
             }
             socket.close()
         }
-        match move line.next_within(retry) {
-            .Closed => return .None
-            .Job(request) => return .Some(move request)
-            .TimedOut => retry = std.num.min(10000, retry * 2)
-        }
+        if move pause(line, retry) is .Next(job) { return .Next(move job) }
+        retry = std.num.min(10000, retry * 2)
     }
 }
 
-fn Subscription.view(s: Subscription, line: worker.WorkerEnd<client.computer.Request, client.computer.Event>, id: str)
-    -> Option<client.computer.Request> needs {
+fn Subscription.view(
+    s: Subscription, line: worker.WorkerEnd<client.computer.Request, client.computer.Event>
+    jobs: std.sync.Receiver<client.computer.Request>, id: str, mut had_picture: bool
+) -> Stretch needs {
     api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks
     std.sys.Poll, std.sys.Random, std.sys.Clock
-    client.mac_host.Native, screen_media.channel.Native, screen_media.decode.Native
+    client.mac_host.AgentApps, screen_media.channel.Native, screen_media.decode.Native
 } {
-    let jobs = line.receiver()
-    defer std.sync.Receiver.release(move jobs)
-    loop {
-        let pointer = Pointer {}
-        let has_ended = false
-        let next = client.mac_viewer.live.watch_preview(s.target.machine, id, jobs, 33) { move turn =>
-            match move turn {
-                .Titled(title) => s.post(line, .Starting(move title))
-                .Event(event) => {
-                    if event is .Connection(.Failed(.NothingToView(_))) { s.post(line, .Waiting); return false }
-                    pointer.frame(event)
-                    has_ended = event is .Connection(.Failed(_)) | .Connection(.Off)
-                    s.post(line, .Desktop(move event))
-                    if has_ended { return false }
-                }
-                .Tick => {}
+    let pointer = Pointer {}
+    let next = client.mac_viewer.live.watch_preview(s.target.machine, id, jobs, 33) { move turn =>
+        match move turn {
+            .Titled(title) => s.post(line, .Starting(move title))
+            .Event(event) => {
+                if event is .Connection(.Failed(.NothingToView(_))) { s.post(line, .Waiting); return false }
+                pointer.frame(event)
+                if event is .Picture { .. } { had_picture = true }
+                let has_ended = event is .Connection(.Failed(_)) | .Connection(.Off)
+                s.post(line, .Desktop(move event))
+                if has_ended { return false }
             }
-            if move pointer.sample(s) is .Some(update) { s.post(line, move update) }
-            true
+            .Tick => {}
         }
-        match move next {
-            .Closed => return .None
-            .Job(request) => return .Some(move request)
-            .TimedOut => if has_ended { return .Some(.Leave) }
-        }
-        match move line.next_within(2000) {
-            .Closed => return .None
-            .Job(request) => return .Some(move request)
-            .TimedOut => {}
-        }
+        if move pointer.sample(s) is .Some(update) { s.post(line, move update) }
+        true
     }
+    match move next { .Closed => .Next(.None), .Job(request) => .Next(.Some(move request)), .TimedOut => .Over }
 }
 
 fn valid_id(id: str) -> bool {

@@ -23,7 +23,8 @@ pub fn State.sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Ms
     }
 }
 pub fn State.page(
-    s: State, docked: bool, size: ui.Size, keys: kit.commands.Keymap, p: kit.Palette, mut v: ui.View<Msg>
+    s: State, docked: bool, size: ui.Size, keys: kit.commands.Keymap, live: client.live_view.State, p: kit.Palette
+    mut v: ui.View<Msg>
 ) {
     if s.selected is .Some(key) && s.find(key) is .Some(_) {
         let page = s.pages.current(key) ?? return
@@ -33,7 +34,7 @@ pub fn State.page(
             v.rect("head", ui.Box { h: .Fixed(top) })
             v.scope("topics", { (move m: client.bot_pages.Msg) -> Msg => .Talk(key.clone(), move m) }) { mut v =>
                 let chat = ui.Size { w: size.w, h: std.num.max(1.0, size.h - top) }
-                page.draw(chat, keys, p, mut v) { id => s.portrait(id) }
+                page.draw(chat, keys, p, mut v, live) { id => s.portrait(id) }
             }
         }
         return

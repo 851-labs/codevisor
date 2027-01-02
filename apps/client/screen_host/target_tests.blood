@@ -1,8 +1,11 @@
 namespace client.screen_host
 
-test "only simulator requests use the simulator host throughout a stream" {
-    assert simulator(.Some("simulator:11111111-2222-3333-4444-555555555555"))
-    assert !simulator(.None)
-    assert !simulator(.Some("computer-use:other"))
-    assert !simulator(.Some("display"))
+test "simulators and the apps of agents are streams of their own, beside the desktop" {
+    assert is_own_stream(.Some("simulator:11111111-2222-3333-4444-555555555555"))
+    assert is_own_stream(.Some("computer-use:11111111-2222-3333-4444-555555555555"))
+    assert !is_own_stream(.None) && !is_own_stream(.Some("display"))
+    let h = Host {}
+    let json = r#"{"request":{"version":1,"operation":"capabilities","viewerId":"a","displayId":"computer-use:11111111-2222-3333-4444-555555555555"}}"#
+    h.request(2, 7, json)
+    assert h.effects.len() == 1 && h.effects[0] is .Native(211, 7, sent) && sent == json
 }

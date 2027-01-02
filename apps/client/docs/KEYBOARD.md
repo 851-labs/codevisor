@@ -44,6 +44,8 @@ On Linux the menu key does what ⇧F10 does.
 
 In the page there is no further out. There Escape belongs to the pane, for instance to stop an agent.
 
+The live view of an app that an agent uses is a control of its chat. Return shows that app, + and − change its size, its menu moves it, and Escape closes it.
+
 ## Between regions
 
 | What                                                                                                          | Mac             | Windows and Linux                     |

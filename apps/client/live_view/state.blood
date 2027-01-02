@@ -2,33 +2,52 @@ namespace client.live_view
 
 /// A viewer never has an input channel or permission to stop the agent.
 pub enum Msg {
-    Dismiss, Retry, Expand, Corner, Size(f32), Drag(ui.DragEvent, ui.Rect, ui.Size)
+    Dismiss, Retry, Move(Corner), Grow(f32), ResetSize, Drag(ui.DragEvent, ui.Rect, ui.Size)
+    /// What a click does: the app comes to the front on this computer. For another one its desktop opens.
+    Press, Menu
     Resize(ui.DragEvent, f32, f32, i32, i32)
-    Waiting, Starting(str), Ended, Failed(str)
+    Waiting, Starting(str), Ended, Failed(str), OffScreen(bool)
     Picture(kit.video.Surface, u64), Cursor(Option<kit.video.Cursor>)
 }
 
 enum Playback {
-    Watching
-    Waiting
-    Starting(str)
-    Live { title: str, surface: kit.video.Surface, number: u64, cursor: Option<kit.video.Cursor> }
-    Ended
-    Failed(str)
+    /// No app is used, as far as is known. There is nothing to say about it either.
+    Nothing
+    /// With the name of the app. Only this is followed by a picture.
+    Coming(str)
+    Live { title: str, surface: kit.video.Surface, number: u64, cursor: Option<kit.video.Cursor>, sight: Sight }
+    /// Somebody was watching, and it broke off. It says why until the picture is back or the agent is done.
+    Lost { title: str, reason: str }
 }
+/// Whether somebody at that Mac could see the window now. One that is minimized, hidden or on another Space doesn't
+/// change in the picture either.
+@derive(Copy, Eq) enum Sight { OnScreen, OffScreen }
+/// What the live view asks of the app around it.
+pub enum Wish { ShowApp(client.workspaces.ChatId), OpenDesktop(client.workspaces.MachineId) }
 enum Session { Away, Following(client.computer.Target, Playback), Dismissed(client.computer.Target) }
 pub struct State {
     priv session: Session = .Away
     priv generation: u64 = 0
-    priv placement: Placement = .Card(.BottomRight)
+    priv placement: Placement = .Card(.TopRight)
     priv sizing: Sizing = .Rest(.Automatic)
     priv pending: Vec<client.computer.Request> = []
+    /// Where it was closed. It stays closed while somebody looks into another chat.
+    priv closed: Vec<client.computer.Target> = []
+    priv wish: Option<Wish> = .None
 }
 
 pub fn State.new() -> State { State {} }
+pub fn State.take_wish(mut s: State) -> Option<Wish> { std.mem.replace(mut s.wish, .None) }
 pub fn State.take_requests(mut s: State) -> Vec<client.computer.Request> { std.mem.take(mut s.pending) }
 pub fn State.accepts(s: State, generation: u64) -> bool {
-    generation == s.generation && s.session is .Following(_, _)
+    generation == s.generation && !(s.session is .Away)
+}
+/// Only that chat draws it.
+pub fn State.is_about(s: State, chat: client.workspaces.ChatId) -> bool {
+    match s.session { .Following(t, _) | .Dismissed(t) => t.chat == chat, .Away => false }
+}
+pub fn State.chat(s: State) -> Option<client.workspaces.ChatId> {
+    match s.session { .Following(t, _) | .Dismissed(t) => .Some(t.chat.clone()), .Away => .None }
 }
 pub fn State.has_picture(s: State) -> bool { s.session is .Following(_, .Live { .. }) }
 pub fn State.follow(mut s: State, target: Option<client.computer.Target>) {
@@ -48,51 +67,82 @@ pub fn State.follow(mut s: State, target: Option<client.computer.Target>) {
 
 fn State.start(mut s: State, t: client.computer.Target) {
     s.generation += 1
-    s.session = .Following(t.clone(), .Watching)
+    if s.closed.contains(t) {
+        s.session = .Dismissed(t.clone())
+        s.pending.push(.Rest(t.clone(), s.generation))
+        return
+    }
+    s.session = .Following(t.clone(), .Nothing)
     s.pending.push(.Follow(t.clone(), s.generation))
 }
 
-pub fn State.on(mut s: State, move m: Msg) {
+pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+    if s.session is .Dismissed(t) && m is .Starting(title) {
+        // The agent had paused, and uses an app again.
+        let t = t.clone()
+        s.closed.retain { one => one != t }
+        s.session = .Following(move t, .Coming(title.clone()))
+    }
     if !(s.session is .Following(_, _)) { return }
     let .Following(t, playback) = move std.mem.replace(mut s.session, .Away) else {
         return
     }
     let next: Playback = match move m {
         .Dismiss => {
-            s.session = .Dismissed(move t)
-            s.pending.push(.Leave)
+            s.closed.push(t.clone())
+            s.start(t)
             return
         }
-        .Retry => if playback is .Failed(_) | .Ended {
+        .Retry => {
             s.generation += 1
             s.pending.push(.Retry(t.clone(), s.generation))
-            .Starting("Live View")
-        } else { move playback }
-        .Expand => { s.placement.toggle(); move playback }
-        .Corner => { s.placement.rotate(); move playback }
-        .Size(area) => { s.sizing = .Rest(.Chosen(area)); move playback }
+            move playback
+        }
+        .Press => {
+            s.wish = .Some(if t.is_here() { .ShowApp(t.chat.clone()) } else { .OpenDesktop(t.machine.clone()) })
+            move playback
+        }
+        .Menu => { cmds.context_menu(s.menu(t, playback)); move playback }
+        .Move(corner) => { s.placement = .Card(corner); move playback }
+        .Grow(by) => { s.sizing.grow(by, playback.aspect()); move playback }
+        .ResetSize => { s.sizing = .Rest(.Automatic); move playback }
         .Resize(e, width, aspect, x, y) => {
             if s.placement is .Card(_) { s.sizing.resize(e, width, aspect, x, y) }
             move playback
         }
         .Drag(e, r, room) => { s.placement.drag(e, r, room); move playback }
-        .Waiting => .Waiting
-        .Starting(title) => .Starting(move title)
-        .Ended => .Ended
-        .Failed(reason) => .Failed(move reason)
+        .Waiting | .Ended => .Nothing
+        .Starting(title) => match move playback {
+            .Lost { reason, .. } => .Lost { title: move title, reason: move reason }
+            .Nothing | .Coming(_) | .Live { .. } => .Coming(move title)
+        }
+        .Failed(reason) => match move playback {
+            .Live { title, .. } | .Lost { title, .. } => .Lost { title: move title, reason: move reason }
+            .Nothing => .Nothing, .Coming(title) => .Coming(move title)
+        }
         .Picture(surface, number) => match move playback {
-            .Starting(title) => .Live { title: move title, surface, number, cursor: .None }
-            .Live { title, surface: old, number: last, cursor } => if number > last {
+            .Nothing => .Nothing
+            .Coming(title) | .Lost { title, .. } => .Live {
+                title: move title, surface, number, cursor: .None, sight: .OnScreen
+            }
+            .Live { title, surface: old, number: last, cursor, sight } => if number > last {
                 let same = surface.width == old.width && surface.height == old.height
-                .Live { title: move title, surface, number, cursor: if same { cursor } else { .None } }
-            } else { .Live { title: move title, surface: old, number: last, cursor } }
-            .Watching => .Watching, .Waiting => .Waiting, .Ended => .Ended
-            .Failed(reason) => .Failed(move reason)
+                .Live { title: move title, surface, number, cursor: if same { cursor } else { .None }, sight }
+            } else { .Live { title: move title, surface: old, number: last, cursor, sight } }
         }
         .Cursor(shape) => match move playback {
-            .Live { title, surface, number, .. } => .Live { title: move title, surface, number, cursor: shape }
-            .Watching => .Watching, .Waiting => .Waiting, .Ended => .Ended
-            .Starting(title) => .Starting(move title), .Failed(reason) => .Failed(move reason)
+            .Live { title, surface, number, sight, .. } => .Live {
+                title: move title, surface, number, cursor: shape, sight
+            }
+            .Nothing => .Nothing, .Coming(title) => .Coming(move title)
+            .Lost { title, reason } => .Lost { title: move title, reason: move reason }
+        }
+        .OffScreen(is_away) => match move playback {
+            .Live { title, surface, number, cursor, .. } => .Live {
+                title: move title, surface, number, cursor, sight: if is_away { .OffScreen } else { .OnScreen }
+            }
+            .Nothing => .Nothing, .Coming(title) => .Coming(move title)
+            .Lost { title, reason } => .Lost { title: move title, reason: move reason }
         }
     }
     s.session = .Following(move t, move next)
@@ -114,8 +164,8 @@ pub fn failed(why: client.desktops.Failure) -> Msg {
 
 pub fn State.expects(s: State, number: u64) -> bool {
     match s.session {
-        .Following(_, .Starting(_)) => true
+        .Following(_, .Coming(_)) | .Following(_, .Lost { .. }) => true
         .Following(_, .Live { number: last, .. }) => number > last
-        .Dismissed(_) | .Away | .Following(_, _) => false
+        .Following(_, .Nothing) | .Dismissed(_) | .Away => false
     }
 }

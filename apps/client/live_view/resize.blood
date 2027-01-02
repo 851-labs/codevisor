@@ -14,6 +14,11 @@ fn Area.width(a: Area, aspect: f32) -> f32 {
     }
 }
 
+/// For the keyboard, which has no edge to drag.
+fn Sizing.grow(mut s: Sizing, by: f32, aspect: f32) {
+    let w = s.area().width(aspect) * by
+    s = .Rest(.Chosen(w * w / aspect))
+}
 fn Sizing.resize(mut s: Sizing, e: ui.DragEvent, width: f32, aspect: f32, x: i32, y: i32) {
     if e.kind is .Start {
         s = .Dragging(s.area(), width, width * width / aspect)
