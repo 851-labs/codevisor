@@ -40,9 +40,11 @@ test "screen recording alone cannot enable Continue" {
     let d = client.device.Device.new()
     assert !can_continue(t, d)
     d.on(.Facts(client.device.Facts { access: [(.ScreenRecording, .Granted), (.Accessibility, .Denied)] }))
-    assert !can_continue(t, d)
+    assert !can_continue(t, d) && asks_for_password(d)
+    d.on(.Facts(client.device.Facts { access: [(.ScreenRecording, .Denied), (.Accessibility, .Granted)] }))
+    assert can_continue(t, d) && asks_for_password(d)
     d.on(.Facts(client.device.Facts { access: [(.ScreenRecording, .AfterRestart), (.Accessibility, .Granted)] }))
-    assert can_continue(t, d)
+    assert can_continue(t, d) && !asks_for_password(d)
     assert reply("ticket", .Cancel) is .Dismiss(id) && id == "ticket"
     assert reply("ticket", .Confirm) is .Answer { entries, .. }
         && entries.lookup("computer_use_permissions") is .Some(entry) && entry.answers == ["Continue"]

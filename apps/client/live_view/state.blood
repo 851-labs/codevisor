@@ -148,7 +148,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     s.session = .Following(move t, move next)
 }
 
-pub fn failed(why: client.desktops.Failure) -> Msg {
+fn failed(why: client.desktops.Failure) -> Msg {
     match why {
         .NothingToView(_) => .Waiting
         .StoppedOnHost | .SessionSwitched | .TakenOver(_) => .Ended
@@ -162,7 +162,7 @@ pub fn failed(why: client.desktops.Failure) -> Msg {
     }
 }
 
-pub fn State.expects(s: State, number: u64) -> bool {
+fn State.expects(s: State, number: u64) -> bool {
     match s.session {
         .Following(_, .Coming(_)) | .Following(_, .Lost { .. }) => true
         .Following(_, .Live { number: last, .. }) => number > last

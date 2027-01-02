@@ -200,6 +200,17 @@ pub fn TestWindow.blurs<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Pag
     }
     out
 }
+/// Where a picture was drawn in the last frame.
+pub fn TestWindow.picture_rect<Page: ui.App<Msg>, Msg: std.Clone>(
+    mut d: TestWindow<Page, Msg>, image: ui.ImageId
+) -> Option<ui.Rect> {
+    let window = ui.Window.headless(.Light)
+    d.scene.invalidate()
+    let _ = d.scene.step(d.page, mut window, ui.OutlineText {})
+    let i = window.core.fb.images.find_index({ one => ui.ImageId { raw: one.image } == image })?
+    let r = std.simd.f32x4.to_array(window.core.fb.images[i].rect)
+    .Some(ui.Rect.new(r[0], r[1], r[2], r[3]))
+}
 /// How much of the blur of `kit.scroll` shows at (`x`, `y`): 1 for all of it, and more where two lie over each other.
 pub fn TestWindow.edge_opacity_at<Page: ui.App<Msg>, Msg: std.Clone>(d: TestWindow<Page, Msg>, x: f32, y: f32) -> f32 {
     let shown: view ui.engine.Shown = d.scene.slab.shown
