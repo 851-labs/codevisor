@@ -563,7 +563,7 @@ static void test_drops(uint64_t host) {
     assert(blood_ui_answer_drop(host, UI_TAKES_NOT) && answered == WAY_NONE && drag_lands(w) == WAY_NONE && (drop_seen(host) & 7u) == UI_DROP_LEAVE);
 }
 // A web page in the right half of the window.
-static struct { GuestDrag over; char files[64], found[16], pasted[16]; uint32_t drags, lent_as; GuestFinger finger; uint32_t touches; bool has_keys; } page;
+static struct { GuestDrag over; char files[64], found[16], pasted[16]; uint32_t drags, lent_as; GuestFinger finger; uint32_t touches, points; GuestPointer pointer; bool has_keys; } page;
 static void page_hears(void *guest, const GuestDrag *over, const GuestLoad *load) {
     (void)guest;
     page.over = *over;
@@ -575,7 +575,7 @@ static void page_lies(void *guest, uint32_t width, uint32_t height, float scale,
 static void page_has(void *guest, bool has) { (void)guest; (void)has; }
 static void page_keyed(void *guest, bool has) { (void)guest; page.has_keys = has; }
 static void page_touched(void *guest, const GuestFinger *what) { (void)guest; page.finger = *what; page.touches++; }
-static void page_points(void *guest, const GuestPointer *what) { (void)guest; (void)what; }
+static void page_points(void *guest, const GuestPointer *what) { (void)guest; page.pointer = *what; page.points++; }
 static void page_finds(void *guest, const GuestCopy *copy) { (void)guest; (void)snprintf(page.found, sizeof page.found, "%.*s", (int)copy->text_size, (const char *)copy->text); }
 static void page_pastes(void *guest, const GuestCopy *copy) { (void)guest; (void)snprintf(page.pasted, sizeof page.pasted, "%.*s", (int)copy->text_size, (const char *)copy->text); }
 static bool pastes_in_page(Window *w, const char *text) {
@@ -605,14 +605,19 @@ static void test_selected_in_page(uint64_t host, uint32_t slot) {
     assert(pastes_in_page(w, ""));
 }
 // A page gets the fingers themselves, also where they leave its place. Only a tap or a rest brings it the keyboard.
+static const float page_at[37] = { 150.0f, 0.0f, 150.0f, 200.0f, 150.0f, 0.0f, 150.0f, 200.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f };
 static void test_fingers_in_page(uint64_t host, uint32_t slot) {
     BORROW(w, host);
     guest_has_keyboard(slot, false);
     w->focus = WINDOW_FOCUSED;
-    feel(host);
-    page.touches = 0u;
+    // A mouse that rests on the page is out of it as soon as a finger comes, also when something over the page changes.
+    input_move(w, 160.0f, 20.0f);
+    assert(page.pointer.act == GUEST_MOVES);
+    page.points = page.touches = 0u;
     touch_down(w, 3u, 160.0f, 120.0f);
     assert(page.touches == 1u && page.finger.act == GUEST_FINGER_DOWN && page.finger.id == 3u && page.finger.x == 10.0f && page.finger.y == 120.0f);
+    assert(blood_ui_place_surfaces(host, &slot, 1u, page_at, 37u) && page.points == 1u && page.pointer.act == GUEST_LEAVES);
+    feel(host);
     touch_move(3u, 140.0f, 60.0f);
     touch_down(w, 4u, 20.0f, 60.0f);
     assert(page.touches == 3u && page.finger.act == GUEST_FINGER_DOWN && page.finger.id == 4u && page.finger.x == -130.0f);
@@ -707,9 +712,8 @@ static void test_print(uint32_t slot, const char *folder) {
 static void test_page(uint64_t host, const char *folder) {
     enum { PAGE = 5 };
     static const GuestCalls calls = { .lies = page_lies, .shows = page_has, .has_keyboard = page_keyed, .points = page_points, .touches = page_touched, .finds = page_finds, .pastes = page_pastes, .drags = page_hears, .lent = page_lent, .prints = page_prints };
-    const float at[37] = { 150.0f, 0.0f, 150.0f, 200.0f, 150.0f, 0.0f, 150.0f, 200.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f };
     BORROW(w, host);
-    assert(blood_ui_place_surfaces(host, &(uint32_t){ PAGE }, 1u, at, 37u) && guest_arrives(host, PAGE, &calls, &page));
+    assert(blood_ui_place_surfaces(host, &(uint32_t){ PAGE }, 1u, page_at, 37u) && guest_arrives(host, PAGE, &calls, &page));
     guest_appears(PAGE);
     // The page hears of a drag as soon as it is over it, with all that it carries, and the app that it left.
     other_app = (typeof(other_app)){ TYPE_FILES, "file:///etc/hosts" };

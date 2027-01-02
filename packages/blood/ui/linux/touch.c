@@ -71,6 +71,8 @@ void touch_down(Window *w, uint32_t id, float x, float y) {
     if (i == finger_count) finger_count++;
     else fingers[i].on->touch.fingers--;
     const bool is_first = !w->touch.fingers;
+    // A mouse that rests somewhere is out of it until it moves, or a page would hide what it shows only for fingers.
+    if (is_first && !w->held && w->at_x >= 0.0f) input_leave(w);
     fingers[i] = (typeof(fingers[i])){ w, id, x, y };
     w->touch.fingers++;
     if (is_first && frame_at(w, x, y).part == PART_EDGE) {
