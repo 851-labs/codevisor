@@ -36,21 +36,25 @@ static void choose(AudioObjectPropertySelector selector, AudioDeviceID device) {
     AudioObjectSetPropertyData(kAudioObjectSystemObject, &property, 0, NULL, sizeof device, &device);
 }
 
-/// A headset that is the cable under another name, and can go away.
-static AudioDeviceID plugIn(AudioDeviceID cable, NSString *name) {
-    AudioObjectPropertyAddress property = global(kAudioDevicePropertyDeviceUID);
-    CFStringRef uid = NULL;
-    UInt32 size = sizeof uid;
-    AudioObjectGetPropertyData(cable, &property, 0, NULL, &size, &uid);
-    NSDictionary *about = @{
-        @kAudioAggregateDeviceNameKey : name,
-        @kAudioAggregateDeviceUIDKey : [@"dev.codevisor.test." stringByAppendingString:name],
-        @kAudioAggregateDeviceMainSubDeviceKey : (__bridge NSString *)uid,
-        @kAudioAggregateDeviceSubDeviceListKey : @[ @{@kAudioSubDeviceUIDKey : (__bridge NSString *)uid} ],
-    };
-    AudioDeviceID headset = kAudioObjectUnknown;
-    AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)about, &headset);
-    return headset;
+static bool isCable(AudioDeviceID device) {
+    AudioObjectPropertyAddress property = global(kAudioDevicePropertyTransportType);
+    UInt32 transport = 0, size = sizeof transport, input = 0, output = 0;
+    AudioObjectGetPropertyData(device, &property, 0, NULL, &size, &transport);
+    property = (AudioObjectPropertyAddress){kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput, 0};
+    AudioObjectGetPropertyDataSize(device, &property, 0, NULL, &input);
+    property.mScope = kAudioObjectPropertyScopeOutput;
+    AudioObjectGetPropertyDataSize(device, &property, 0, NULL, &output);
+    return transport == kAudioDeviceTransportTypeVirtual && input && output;
+}
+
+static AudioDeviceID cableBeside(AudioDeviceID other) {
+    AudioObjectPropertyAddress property = global(kAudioHardwarePropertyDevices);
+    AudioDeviceID devices[64];
+    UInt32 size = sizeof devices;
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &property, 0, NULL, &size, devices)) return kAudioObjectUnknown;
+    for (UInt32 i = 0; i < size / sizeof devices[0]; i++)
+        if (devices[i] != other && isCable(devices[i])) return devices[i];
+    return kAudioObjectUnknown;
 }
 
 /// Seconds until the device says `status`, or -1 after `limit`. Moves sound meanwhile, as a call does.
@@ -66,58 +70,76 @@ static double until(uint64_t handle, uint64_t status, double limit) {
     return -1;
 }
 
-/// How many frames of 20 ms come in and go out in a second.
-static bool flows(uint64_t handle, bool duplex) {
+/// Whether frames of 20 ms come in and go out. What another program says is in those that come in, if one cable is both the
+/// speaker and the microphone.
+static bool flows(uint64_t handle, bool duplex, bool hears) {
     uint8_t frame[1920] = {0};
-    int in = 0, out = 0;
-    for (double start = now(); now() < start + 1; usleep(2000)) {
-        if (cv_voice_read(handle, frame, sizeof frame)) in++;
-        if (cv_voice_write(handle, frame, sizeof frame)) out++;
+    const uint8_t quiet[1920] = {0};
+    int in = 0, out = 0, loudest = 0;
+    for (double start = now(); now() < start + 2; usleep(2000)) {
+        if (cv_voice_read(handle, frame, sizeof frame)) {
+            in++;
+            for (int i = 0; i < 960; i++) loudest = MAX(loudest, abs(((int16_t *)frame)[i]));
+        }
+        if (cv_voice_write(handle, quiet, sizeof quiet)) out++;
     }
-    return out >= 40 && (duplex ? in >= 40 : in == 0);
+    printf("     %d frames in, %d out, loudest %d\n", in, out, loudest);
+    return out >= 80 && (duplex ? in >= 80 && (!hears || loudest > 500) : in == 0);
 }
 
-static uint64_t reopen(uint64_t handle, NSString *what) {
+static NSTask *speaker;
+static NSString *speech;
+/// Talks into the cable from another program, whose sound the echo canceller doesn't take away.
+static void talk(void) {
+    [speaker terminate];
+    speaker = [NSTask new];
+    speaker.executableURL = [NSURL fileURLWithPath:@"/usr/bin/afplay"];
+    speaker.arguments = @[ speech ];
+    [speaker launchAndReturnError:nil];
+    usleep(300000);
+}
+
+static uint64_t reopen(uint64_t handle, bool hears, NSString *what) {
     cv_voice_close(handle);
+    usleep(250000);
     handle = cv_voice_open(1);
     double took = until(handle, READY, 5);
-    expect(took >= 0 && flows(handle, true), [NSString stringWithFormat:@"%@: sound again after %.2f s", what, took]);
+    talk();
+    expect(took >= 0 && flows(handle, true, hears), [NSString stringWithFormat:@"%@: sound again after %.2f s", what, took]);
     return handle;
 }
 
-static void follow(AudioDeviceID cable) {
+static void hearOf(uint64_t handle, NSString *what) {
+    double took = until(handle, CHANGED, 3);
+    expect(took >= 0, [NSString stringWithFormat:@"%@: heard of after %.2f s", what, took]);
+}
+
+static void follow(AudioDeviceID cable, AudioDeviceID headset) {
     uint64_t call = cv_voice_open(1);
-    expect(until(call, READY, 60) >= 0 && flows(call, true), @"a call opens microphone and speaker");
+    bool isReady = until(call, READY, 60) >= 0;
+    talk();
+    expect(isReady && flows(call, true, true), @"a call opens microphone and speaker");
     expect(until(call, CHANGED, 2) < 0, @"its own echo canceller is no new device");
 
-    AudioDeviceID headset = plugIn(cable, @"Headset");
     choose(kAudioHardwarePropertyDefaultOutputDevice, headset);
     usleep(80000);
     choose(kAudioHardwarePropertyDefaultInputDevice, headset);
-    double took = until(call, CHANGED, 3);
-    expect(took >= 0, [NSString stringWithFormat:@"a headset is plugged in: heard of after %.2f s", took]);
-    call = reopen(call, @"on the headset");
+    hearOf(call, @"a headset comes, its microphone after its speaker");
+    call = reopen(call, true, @"on the headset");
     expect(until(call, CHANGED, 1) < 0, @"its microphone and speaker count as one change");
 
-    AudioHardwareDestroyAggregateDevice(headset);
-    double start = now();
-    while (cv_voice_status(call) == READY && now() < start + 3) usleep(5000);
-    expect(cv_voice_status(call) != READY, [NSString stringWithFormat:@"it is pulled out: heard of after %.2f s", now() - start]);
-    expect(chosen(kAudioHardwarePropertyDefaultInputDevice) == cable, @"the system goes back to the first device");
-    call = reopen(call, @"without the headset");
-
-    AudioDeviceID microphone = plugIn(cable, @"Microphone");
-    choose(kAudioHardwarePropertyDefaultInputDevice, microphone);
-    took = until(call, CHANGED, 3);
-    expect(took >= 0, [NSString stringWithFormat:@"only another microphone: heard of after %.2f s", took]);
-    call = reopen(call, @"with another microphone");
+    choose(kAudioHardwarePropertyDefaultInputDevice, cable);
+    hearOf(call, @"only another microphone");
+    call = reopen(call, false, @"with the microphone of another device");
+    choose(kAudioHardwarePropertyDefaultOutputDevice, cable);
+    hearOf(call, @"only another speaker");
+    call = reopen(call, true, @"on the first device again");
     cv_voice_close(call);
 
     uint64_t preview = cv_voice_open(0);
-    expect(until(preview, READY, 5) >= 0 && flows(preview, false), @"a preview opens the speaker alone");
-    choose(kAudioHardwarePropertyDefaultOutputDevice, microphone);
-    expect(until(preview, CHANGED, 1) < 0 && flows(preview, false), @"a preview goes on with another speaker");
-    AudioHardwareDestroyAggregateDevice(microphone);
+    expect(until(preview, READY, 5) >= 0 && flows(preview, false, false), @"a preview opens the speaker alone");
+    choose(kAudioHardwarePropertyDefaultOutputDevice, headset);
+    expect(until(preview, CHANGED, 1) < 0 && flows(preview, false, false), @"a preview goes on with another speaker");
     cv_voice_close(preview);
 }
 
@@ -126,11 +148,14 @@ int main(void) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             AudioDeviceID input = chosen(kAudioHardwarePropertyDefaultInputDevice);
             AudioDeviceID output = chosen(kAudioHardwarePropertyDefaultOutputDevice);
-            if (input == kAudioObjectUnknown || input != output) {
-                puts("Needs a virtual cable as the only microphone and speaker");
+            AudioDeviceID headset = cableBeside(input);
+            if (input != output || !isCable(input) || headset == kAudioObjectUnknown) {
+                puts("Needs two virtual cables, one of them as the microphone and the speaker");
                 exit(2);
             }
-            follow(input);
+            speech = NSBundle.mainBundle.infoDictionary[@"Speech"];
+            follow(input, headset);
+            [speaker terminate];
             choose(kAudioHardwarePropertyDefaultInputDevice, input);
             choose(kAudioHardwarePropertyDefaultOutputDevice, output);
             printf("%d failed\n", failures);

@@ -34,6 +34,10 @@ typedef struct {
     AudioDeviceID inputDevice, outputDevice;
     uint32_t seenChanges;
     NSTimeInterval lookAt;
+    /// How often the system asked for sound or brought some, and when that was last seen to go on.
+    _Atomic uint32_t turns;
+    uint32_t seenTurns;
+    NSTimeInterval turnedAt;
     enum { PREVIEW, PERMISSION, STARTING, RUNNING, CHANGED, FAILED } phase;
     bool duplex;
     Ring mic, speaker;
@@ -44,6 +48,7 @@ typedef struct {
 static OSStatus play(void *ptr, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *time,
                      UInt32 bus, UInt32 frames, AudioBufferList *out) {
     Device *d = ptr;
+    if (!d->duplex) atomic_fetch_add(&d->turns, 1);
     AudioBuffer *b = &out->mBuffers[0];
     size_t n = transfer(&d->speaker, b->mData, b->mDataByteSize, false, false);
     memset((char *)b->mData + n, 0, b->mDataByteSize - n);
@@ -53,6 +58,7 @@ static OSStatus play(void *ptr, AudioUnitRenderActionFlags *flags, const AudioTi
 static OSStatus capture(void *ptr, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *time,
                         UInt32 bus, UInt32 frames, AudioBufferList *unused) {
     Device *d = ptr;
+    atomic_fetch_add(&d->turns, 1);
     if (frames > 4096) { atomic_store(&d->error, 1); return noErr; }
     AudioBufferList list = {1, {{1, frames * 2, d->input}}};
     OSStatus result = AudioUnitRender(d->unit, flags, time, bus, frames, &list);
@@ -74,6 +80,8 @@ static AudioDeviceID defaultDevice(AudioObjectPropertySelector selector) {
 static _Atomic uint32_t routeChanges;
 /// A headset brings a speaker and a microphone, one after the other.
 static const NSTimeInterval SETTLING = 0.2;
+/// A device can go without an error, and then nothing comes any more. A wireless one takes a second to begin.
+static const NSTimeInterval SILENT = 2;
 
 static void watchRoutes(void) {
     static dispatch_once_t once;
@@ -94,9 +102,13 @@ static void watchRoutes(void) {
 
 /// 1 while the devices are the ones it began with, 4 when the system has others now and 3 when one is missing.
 static uint64_t route(Device *d) {
-    bool failed = atomic_load(&d->error);
-    uint32_t changes = atomic_load(&routeChanges);
+    uint32_t changes = atomic_load(&routeChanges), turns = atomic_load(&d->turns);
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    if (turns != d->seenTurns || d->turnedAt == 0) {
+        d->seenTurns = turns;
+        d->turnedAt = now;
+    }
+    bool failed = atomic_load(&d->error) || now > d->turnedAt + SILENT;
     if (changes != d->seenChanges) {
         d->seenChanges = changes;
         d->lookAt = now + SETTLING;
