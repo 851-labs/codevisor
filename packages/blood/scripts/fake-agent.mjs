@@ -15,7 +15,7 @@ import {
 
 const standIn = (name) =>
   fileURLToPath(new URL(`../../../apps/server-conformance/runner/${name}.mjs`, import.meta.url))
-const fakeCodex = standIn("fake-codex")
+const fakeCodex = fileURLToPath(new URL("fake-codex.mjs", import.meta.url))
 const fakeGoose = standIn("fake-acp")
 const firstWords = "I’ll look at how the search works first."
 const answer = `Yes. Search looks at the emoji **without its tone**, so \`wave\` finds 👋 and all of its variants.

@@ -431,7 +431,7 @@ test "a chat gives its page the size of another device, and hears when it has it
     joined(mut s)
     let size = r#"{"width":390,"height":844,"deviceScaleFactor":2,"mobile":true}"#
     assert s.control(chat_channel(), asks(3, "Emulation.setDeviceMetricsOverride", size), 2) is .Later
-    assert s.device.width == "390" && s.device.status is .Applying
+    assert s.device.width == "390" && s.device.ratio == "2" && s.device.status is .Applying
     s.commands.retain { c => c is .Resize(_) }
     let .Ok(.Resize(metrics)) = move (try s.commands.pop()) else { return assert false }
     assert metrics.ratio == 2.0 && metrics.mobile && metrics.touch

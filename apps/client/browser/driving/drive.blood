@@ -253,7 +253,8 @@ priv fn State.size(mut s: State, q: client.web.Question) -> client.web.Answer {
             let .Ok(size) = move (try q.params.read<Metrics>()) else { return .Refused("Invalid viewport") }
             device.width = whole(size.width)
             device.height = whole(size.height)
-            device.ratio = "${size.device_scale_factor}"
+            let ratio = size.device_scale_factor
+            device.ratio = if ratio == ratio.round() { whole(ratio) } else { "$ratio" }
             device.input = if size.mobile { .MobileTouch } else { .Mouse }
             .Apply
         }

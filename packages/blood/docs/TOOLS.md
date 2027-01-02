@@ -20,6 +20,8 @@ Light or dark, the accent, the buttons of a window, larger text and the dialogs 
 
 Web pages come from a program of their own there. `sh packages/blood/webview/linux/test.sh` tries the one that `./b client` built, without a window: pages, clicks, keys, questions, pop-ups, downloads and the clipboard. In a container set `CODEVISOR_BROWSER_NO_SANDBOX=1`, since none allows Chromium its sandbox. Nothing else switches that off.
 
+`node packages/blood/scripts/chat-tools.mjs CODE` calls the tools of `./b server --fake-agent` as one of its chats does, and `node packages/blood/scripts/browser/trial.mjs` lets a chat drive pages in the running client and says at each step what to look for.
+
 PNG, JPEG, GIF, WebP, BMP and PPM are decoded by Wuffs (`ui/linux/raster.c`), whose code can't read or write outside of what it was given. Only for other kinds, such as HEIC, AVIF and SVG, the client asks GdkPixbuf. Its newest version has each kind in a package of its own, which not every system has.
 
 Input methods come from the compositor on Wayland, and from IBus or Fcitx on X11: with `XMODIFIERS=@im=ibus`, or without it when one of them runs already. Run `ibus-daemon -rx` or `fcitx5` in the same `dbus-run-session` as the client to try one.
