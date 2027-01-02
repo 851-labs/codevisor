@@ -44,10 +44,11 @@ priv fn chosen<M: std.Clone + std.Storable>(row: client.settings.rows.Row<M>, id
     .None
 }
 
-/// Above the form's scroll view, so a long menu can use the whole window.
+/// What opens beside a control. It is above the form's scroll view, so that it can use the whole window.
 pub fn State.draw_picker<M: std.Clone + std.Storable>(
     s: State, page: client.settings.rows.Page<M>, p: kit.Palette, mut v: ui.View<Msg<M>>
 ) {
+    s.draw_reading(page, p, mut v)
     let .Open(id, box) = s.picker else { return }
     let r = page.row(id) ?? return
     let .Choice { picker: .Search(prompt), .. } = r.control else { return }

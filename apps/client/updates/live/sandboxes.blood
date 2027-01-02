@@ -1,0 +1,49 @@
+/// The running sandboxes by who runs them. One that rests isn't there: asking it would wake it.
+namespace client.updates.live
+
+priv fn Host.is_running_sandbox(h: Host) -> bool {
+    h.is_sandbox() && (h.is_online() && h.machine.power() is .Awake || !(h.server is .Rest))
+}
+priv fn Host.sandbox_group(h: Host) -> Option<client.updates.SandboxGroup> {
+    if !h.is_running_sandbox() { return .None }
+    let .Some(origin) = h.machine.sandbox else { return .None }
+    let (account, name) = ("", origin.provider_name())
+    if origin.account is .Some(known) {
+        account = known.id.clone()
+        if !known.name.is_empty() { name.push(" · ${known.name}") }
+    }
+    .Some(client.updates.SandboxGroup {
+        id: client.updates.SandboxGroupId { provider: origin.provider.clone(), account }, name
+    })
+}
+/// By name, so that they stay where they are while sandboxes come and go.
+fn Hub.sandbox_groups(h: Hub) -> Vec<client.updates.SandboxGroup> {
+    let out: Vec<client.updates.SandboxGroup> = []
+    for host in h.hosts {
+        let .Some(group) = host.sandbox_group() else { continue }
+        let i = out.find_index({ g => g.id == group.id }) ?? out.len()
+        if i == out.len() { out.push(move group) }
+        out[i].servers.push(client.updates.SandboxServer {
+            machine: host.machine.id.clone(), name: host.machine.name.clone()
+            server: host.server_component(.Codevisor, "Codevisor")
+        })
+    }
+    out.sort_by({ a, b => a.name.lower().cmp(b.name.lower()) })
+    out
+}
+priv fn Hub.group(h: Hub, id: client.updates.SandboxGroupId) -> Option<client.updates.SandboxGroup> {
+    let all = h.sandbox_groups()
+    let found = all.find({ g => g.id == id })?
+    .Some(found.clone())
+}
+fn Hub.sandboxes_behind(h: Hub, id: client.updates.SandboxGroupId) -> Vec<client.workspaces.MachineId> {
+    let g = h.group(id) ?? return []
+    [one.machine.clone() for one in g.behind()]
+}
+fn Hub.sandboxes_to_ask(mut h: Hub, id: client.updates.SandboxGroupId) -> Vec<client.workspaces.MachineId> {
+    let g = h.group(id) ?? return []
+    let out = [one.machine.clone() for one in g.unchecked()]
+    // Their row says that they are asked, whatever they said before.
+    for machine in out { h.change(machine) { mut host => host.version = .Unasked } }
+    out
+}

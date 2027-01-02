@@ -30,6 +30,12 @@ priv fn on(
         codevisor: .Some(app.clone()), harnesses
     }
 }
+priv fn sandbox(name: str, move state: client.updates.State) -> client.updates.SandboxServer {
+    client.updates.SandboxServer {
+        machine: client.workspaces.MachineId { text: "sandbox ${name.lower()}" }, name: name.clone()
+        server: client.updates.Component { state, ..newer(.Codevisor, "Codevisor", "0.1.107", "") }
+    }
+}
 /// On the day after an update.
 pub fn updates_with_way_back() -> client.updates.Overview {
     let until_ms = SAMPLE_CHECK_MS + 6 * 86_400_000
@@ -53,6 +59,23 @@ pub fn updates_under_way() -> client.updates.Overview {
     o.machines[1].harnesses[0].state = .Failed {
         reason: "No space left on the disk\nnpm ERR! code ENOSPC\nnpm ERR! syscall write"
     }
+    let e2b = client.updates.SandboxGroupId { provider: "e2b", account: "" }
+    let modal = client.updates.SandboxGroupId { provider: "modal", account: "" }
+    let runpod = client.updates.SandboxGroupId { provider: "runpod", account: "" }
+    o.sandboxes = [
+        client.updates.SandboxGroup {
+            id: e2b, name: "E2B"
+            servers: [
+                sandbox("Amber", .Available { version: "0.1.108" }), sandbox("Birch", .Available { version: "0.1.108" })
+            ]
+        }
+        client.updates.SandboxGroup {
+            id: modal, name: "Modal", servers: [
+                sandbox("Cedar", .Current), sandbox("Dune", .Unchecked { reason: "Couldn’t check for updates." })
+            ]
+        }
+        client.updates.SandboxGroup { id: runpod, name: "Runpod", servers: [sandbox("Elm", .Current)] }
+    ]
     o.machines[2].codevisor = .None
     o.machines[2].harnesses = []
     o
@@ -74,6 +97,11 @@ priv fn UpdateWorld.each(mut w: UpdateWorld, change: (client.updates.Target, mut
         }
         for c in mut m.harnesses {
             change(client.updates.Target { machine: m.id.clone(), subject: c.subject.clone() }, mut c)
+        }
+    }
+    for g in mut w.overview.sandboxes {
+        for one in mut g.servers {
+            change(client.updates.Target { machine: one.machine.clone(), subject: .Codevisor }, mut one.server)
         }
     }
     w.told = false
@@ -111,6 +139,13 @@ pub layer Updates: client.updates.Updates {
             .Check => w.told = false
             .Update(target) => w.each { at, mut c => if at == target { begin(mut c) } }
             .Cancel(target) => w.each { at, mut c => if at == target { c.state = .Available { version: "2.1.6" } } }
+            .UpdateSandboxes(id) => {
+                for g in mut w.overview.sandboxes {
+                    if g.id == id { for one in mut g.servers { if one.server.is_behind() { begin(mut one.server) } } }
+                }
+                w.told = false
+            }
+            .CheckSandboxes(_) => w.told = false
             .GoBack => {
                 if w.overview.way_back.clone() is .Some(way) {
                     let work = client.updates.Work { words: "Going back…" }

@@ -50,6 +50,21 @@ fn State.box(s: State, machine: str) -> Option<view api.Sandbox> {
     .None
 }
 
+/// The account at the provider that pays for this machine, and whether the person has more than one there.
+pub fn State.account(s: State, machine: client.workspaces.MachineId) -> Option<(str, bool)> {
+    let box = s.box(machine.text)?
+    let .Some(id) = box.account_id else { return .None }
+    let is_one_of_several = s.boxes.any({ b =>
+        b.provider == box.provider && b.account_id is .Some(other) && other != id
+    })
+    .Some((id.clone(), is_one_of_several))
+}
+pub fn State.has_several_accounts(s: State) -> bool {
+    s.boxes.any({ a => s.boxes.any({ b =>
+        a.provider == b.provider && a.account_id is .Some(x) && b.account_id is .Some(y) && x != y
+    }) })
+}
+
 /// What is known without this list, as from a changed roster, can be out of date.
 pub fn State.look_again(mut s: State) { s.list = .Wanted }
 

@@ -1,0 +1,111 @@
+/// Sandboxes come and go, and each has a server of its own. So they aren't listed one by one, but by who runs them.
+namespace client.updates
+
+/// Who runs them, and the account there, which is empty while nobody has said it.
+@derive(Eq, Show) pub struct SandboxGroupId { pub provider: str, pub account: str }
+@derive(Eq, Show) pub struct SandboxGroup {
+    pub id: SandboxGroupId, pub name: str
+    pub servers: Vec<SandboxServer> = []
+}
+@derive(Eq, Show) pub struct SandboxServer {
+    pub machine: client.workspaces.MachineId, pub name: str, pub server: Component
+}
+
+priv fn SandboxGroup.those(g: SandboxGroup, wanted: Component -> bool) -> Vec<SandboxServer> {
+    [one.clone() for one in g.servers if wanted(one.server)]
+}
+pub fn SandboxGroup.behind(g: SandboxGroup) -> Vec<SandboxServer> { g.those({ c => c.is_behind() }) }
+pub fn SandboxGroup.failed(g: SandboxGroup) -> Vec<SandboxServer> { g.those({ c => c.state is .Failed { .. } }) }
+/// Those whose version isn't known, also while they are asked.
+pub fn SandboxGroup.unchecked(g: SandboxGroup) -> Vec<SandboxServer> {
+    g.those({ c => c.state is .Unasked | .Unchecked { .. } })
+}
+pub fn SandboxGroup.is_working(g: SandboxGroup) -> bool { g.servers.any({ one => one.server.is_working() }) }
+
+/// How a row of a group stands. The first of these that is true counts.
+@derive(Copy, Eq, Show) pub enum SandboxStanding { Updating, Checking, Failed, Unchecked, Behind, Current }
+pub fn SandboxGroup.standing(g: SandboxGroup) -> SandboxStanding {
+    if g.is_working() { .Updating }
+    else if g.servers.any({ one => one.server.state is .Unasked }) { .Checking }
+    else if g.failed().len() > 0 { .Failed }
+    else if g.unchecked().len() > 0 { .Unchecked }
+    else if g.behind().len() > 0 { .Behind }
+    else { .Current }
+}
+/// What stands under its name.
+pub fn SandboxGroup.detail(g: SandboxGroup) -> str {
+    let (running, behind) = ("${g.servers.len()} running", g.behind())
+    match g.standing() {
+        .Updating => {
+            let one = g.servers.find({ one => one.server.is_working() }) ?? return running
+            "${one.name} · ${one.server.detail()}"
+        }
+        .Checking => "Checking for updates…"
+        .Failed => {
+            let all = g.failed()
+            if all.len() == 1 { "${all[0].name} · ${all[0].server.detail()}" } else { "${all.len()} updates failed" }
+        }
+        .Unchecked => {
+            let updates = if behind.is_empty() { "" } else { " · ${behind.len()} to update" }
+            "$running$updates · ${g.unchecked().len()} unchecked"
+        }
+        .Behind => match g.same_version() {
+            .Some(version) => "$running · $version available"
+            .None => "$running · ${behind.len()} to update"
+        }
+        .Current => "$running · Up to date"
+    }
+}
+/// The version that all of them can have, if it is one for all.
+priv fn SandboxGroup.same_version(g: SandboxGroup) -> Option<str> {
+    let same: Option<str> = .None
+    for one in g.servers {
+        let .Available { version } = one.server.state else { return .None }
+        if same is .Some(known) && known != version { return .None }
+        same = .Some(version.clone())
+    }
+    same
+}
+/// One paragraph for each that failed or gave no answer.
+pub fn SandboxGroup.troubles(g: SandboxGroup) -> str {
+    let out = ["${one.name} · ${one.server.detail()}" for one in g.failed()]
+    for one in g.unchecked() { out.push("${one.name} · ${one.server.detail()}") }
+    std.text.join(out, "\n\n")
+}
+
+priv fn server(name: str, move state: State) -> SandboxServer {
+    SandboxServer {
+        machine: client.workspaces.MachineId { text: name.clone() }, name: name.clone()
+        server: Component { subject: .Codevisor, name: "Codevisor", installed: "1", state }
+    }
+}
+test "a group says the most urgent thing about its sandboxes" {
+    let id = SandboxGroupId { provider: "e2b", account: "" }
+    let g = SandboxGroup { id, name: "E2B", servers: [server("a", .Current), server("b", .Current)] }
+    assert g.detail() == "2 running · Up to date"
+    g.servers[0] = server("a", .Available { version: "2" })
+    assert g.detail() == "2 running · 1 to update"
+    g.servers[1] = server("b", .Available { version: "2" })
+    assert g.detail() == "2 running · 2 available"
+    g.servers[1] = server("b", .Available { version: "3" })
+    assert g.detail() == "2 running · 2 to update"
+    g.servers[1] = server("b", .Unchecked { reason: "No answer." })
+    assert g.detail() == "2 running · 1 to update · 1 unchecked" && g.troubles() == "b · No answer."
+    g.servers[0] = server("a", .Failed { reason: "No space left\nmore" })
+    assert g.detail() == "a · Update failed: No space left" && g.standing() is .Failed
+    g.servers[1] = server("b", .Unasked)
+    assert g.detail() == "Checking for updates…"
+    g.servers[1] = server("b", .Working(Work { words: "Downloading…", share: .Some(0.5) }))
+    assert g.detail() == "b · Downloading… 50%"
+}
+test "a group counts once, however many sandboxes are behind" {
+    let id = SandboxGroupId { provider: "e2b", account: "" }
+    let behind = server("a", .Available { version: "2" })
+    let g = SandboxGroup { id, name: "E2B", servers: [behind.clone(), behind] }
+    let o = Overview { check: .Done { at_ms: 1 }, sandboxes: [g.clone()] }
+    assert o.title() == "1 update available" && !o.is_busy()
+    o.sandboxes[0].servers = [server("a", .Unasked)]
+    assert o.title() == "No updates found"
+    o.sandboxes[0].servers = [server("a", .Working(Work { words: "Updating…" }))]
+    assert o.is_busy()
+}

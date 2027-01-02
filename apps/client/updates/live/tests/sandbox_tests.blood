@@ -1,0 +1,78 @@
+/// The groups of the sandboxes, and the server that a person installed beside the app.
+namespace client.updates.live
+
+priv fn sandbox(name: str, provider: str, account: str) -> Host {
+    let origin = client.workspaces.SandboxOrigin { provider: provider.clone(), owner: "cloud" }
+    if !account.is_empty() {
+        origin.account = .Some(client.workspaces.SandboxAccount { id: account.clone(), name: account.clone() })
+    }
+    Host {
+        machine: client.workspaces.Machine {
+            id: client.workspaces.MachineId { text: name.clone() }, name: name.clone(), kind: .Sandbox
+            reach: .Online(.Relay), sandbox: .Some(move origin)
+        }
+    }
+}
+priv fn known(version: str) -> Version {
+    .Read(api.UpdateInfo {
+        current_version: version.clone(), latest_version: "1.1", update_available: version != "1.1", channel: "stable"
+        migration_state: .Idle
+    })
+}
+priv fn groups(h: Hub) -> str { std.text.join(["${g.name}: ${g.detail()}" for g in h.sandbox_groups()], " | ") }
+
+test "sandboxes are grouped by provider and account, and one that rests isn’t there" {
+    let h = Hub { hosts: [
+        sandbox("a", "runpod", "Work"), sandbox("b", "runpod", "Home"), sandbox("c", "e2b", "")
+        sandbox("d", "e2b", "")
+    ] }
+    for one in mut h.hosts { one.version = known("1.0") }
+    assert groups(h) == "E2B: 2 running · 1.1 available | Runpod · Home: 1 running · 1.1 available | Runpod · Work: 1 running · 1.1 available"
+    assert h.overview().machines.is_empty() && h.overview().count() == 3
+    h.hosts[2].machine.reach = .Offline { reason: "", last_seen: .None }
+    h.hosts[3].version = known("1.1")
+    assert h.sandbox_groups()[0].detail() == "1 running · Up to date"
+}
+test "a group updates only those that are behind, and asks only those that said nothing" {
+    let h = Hub { hosts: [sandbox("a", "e2b", ""), sandbox("b", "e2b", ""), sandbox("c", "e2b", "")] }
+    h.hosts[0].version = known("1.0")
+    h.hosts[1].version = known("1.1")
+    h.hosts[2].version = .Unread(.None)
+    let id = client.updates.SandboxGroupId { provider: "e2b", account: "" }
+    let ask = h.begin(.Do(.CheckSandboxes(id.clone())))
+    assert ask.len() == 1 && ask[0] is .Sandboxes(all) && all.len() == 1 && all[0].text == "c"
+    assert groups(h) == "E2B: Checking for updates…"
+    h.hosts[2].version = known("1.1")
+    let update = h.begin(.Do(.UpdateSandboxes(id.clone())))
+    assert update.len() == 1 && update[0] is .Server { machine, .. } && machine.text == "a"
+    assert groups(h) == "E2B: a · Updating…" && h.begin(.Do(.UpdateSandboxes(id))).is_empty()
+}
+
+priv fn laptop(brings: Brings) -> Hub {
+    let machine = client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: THIS_COMPUTER }, name: "Laptop", kind: .Laptop
+        reach: .Online(.Direct)
+    }
+    let release = client.updates.Release { version: "1.1", build: 11 }
+    Hub {
+        updates_itself: true, brings
+        hosts: [Host { machine, own: .Offered(release), brings, version: known("1.0"), app_version: "1.0.5" }]
+    }
+}
+test "a server that the person installed has a row of its own, and the one of the app hasn’t" {
+    let here = client.workspaces.MachineId { text: THIS_COMPUTER }
+    let target = client.updates.Target { machine: here, subject: .Server }
+    let h = laptop(.Nothing)
+    let m = h.overview().machines[0].clone()
+    assert m.codevisor is .Some(app) && app.detail() == "1.0.5 → 1.1"
+    assert m.server is .Some(server) && server.name == "Codevisor server" && server.detail() == "1.0 → 1.1"
+    assert h.hosts[0].plan() is .Some(p) && p.app is .Updates && p.server is .Updates
+    let begun = h.begin(.Do(.Update(target.clone())))
+    assert begun.len() == 1 && begun[0] is .Server { .. } && h.hosts[0].own is .Offered(_)
+
+    let plain = laptop(.Server)
+    let n = plain.overview().machines[0].clone()
+    assert n.server is .None && n.codevisor is .Some(app) && app.detail() == "1.0 → 1.1"
+    assert plain.hosts[0].plan() is .Some(q) && q.app is .Updates && q.server is .Stays
+    assert plain.begin(.Do(.Update(target))).is_empty()
+}
