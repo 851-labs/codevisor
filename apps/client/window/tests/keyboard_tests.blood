@@ -236,9 +236,9 @@ test "a question takes the arrows from the message, and not from a control that 
     assert d.shows("By country code") && d.focused_name().starts_with("Message")
     for _ in 0..40 {
         d.key(.Tab)
-        if d.focused_name().starts_with("High") { break }
+        if d.focused_name().starts_with("Effort") { break }
     }
-    assert d.focused_name().starts_with("High")
+    assert d.focused_name().starts_with("Effort")
     for key in [ui.KeyIn.Down, .Enter] { d.key(key) }
     rest(mut d)
     for f in d.scene.outline() { if f.role is .Radio && f.name.starts_with("By country") { assert !f.has(ui.CHECKED) } }

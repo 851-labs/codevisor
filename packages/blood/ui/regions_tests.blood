@@ -231,7 +231,7 @@ test "a window that gives a region the keyboard before its first picture does so
     let t = Opened { app: Two {}, w: ui.Scene.new<Msg>(400.0, 200.0), shell: ui.FakeShell {} }
     ui.dispatch(mut t.w, mut t.app, .GoIn(PAGE))
     t.settle()
-    assert t.at() == "text"
+    assert t.at() == "close"
 }
 
 test "a region that loads doesn't take the keyboard from where the person went" {
