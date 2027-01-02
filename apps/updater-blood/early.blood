@@ -6,7 +6,7 @@ fn Attempt.early_copy(attempt: Attempt) -> str { "${attempt.kept}.early" }
 /// Only what is whole has the other name.
 priv fn Attempt.unfinished_copy(attempt: Attempt) -> str { "${attempt.kept}.part" }
 
-/// Makes it, and lets macOS look at it. The version that is kept from the change before stays, because this one hasn't
+/// Makes it. The version that is kept from the change before stays, because this one hasn't
 /// begun. If it can't be made, nothing is lost: `keep` copies then.
 pub fn Attempt.keep_early(attempt: Attempt) needs { Machine, std.sys.Fs } fails { Refusal } {
     if attempt.state != .Prepared || attempt.current_build() != .Some(attempt.old_build) {
@@ -17,7 +17,6 @@ pub fn Attempt.keep_early(attempt: Attempt) needs { Machine, std.sys.Fs } fails 
     // So that the disk has less to write when it matters.
     Machine.settle()
     Machine.move_folder(attempt.unfinished_copy(), attempt.early_copy())?
-    Machine.introduce(attempt.early_copy())
 }
 
 /// Only one works at a time, so whoever gets this lock finds a copy that is whole or none.

@@ -68,10 +68,13 @@ pub fn is_ours(folder: str) -> bool needs { std.sys.Fs, std.sys.Process } {
     tool("/usr/bin/codesign", args, LONG_MS) is .Some(_)
 }
 
-/// Nothing depends on it, so nobody hears whether it worked.
+/// Long enough for an app of a gigabyte on a slow disk.
+priv const SCANNING_MS: u64 = 1_800_000
+
+/// Nothing depends on it, so nobody hears whether it worked. It says its progress thousands of times.
 pub fn scan_app(folder: str) needs { std.sys.Fs, std.sys.Process } {
     if std.sys.Fs.exists("$folder/Contents/Info.plist") ?? false {
-        let _ = launch("/usr/bin/gktool", ["scan", folder.clone()])
+        let _ = tool("/bin/sh", ["-c", "exec /usr/bin/gktool scan \"$$0\" >/dev/null 2>&1", folder.clone()], SCANNING_MS)
     }
 }
 

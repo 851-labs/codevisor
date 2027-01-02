@@ -53,12 +53,12 @@ public struct UpdateGuard: Sendable {
 
   public func keepEarly(from oldBuild: Int, to newBuild: Int, process: Int32 = getpid()) async throws {
     let plan = try writePlan("early-plan.json", from: oldBuild, to: newBuild, process: process)
-    try await callHelper(["keep-early", plan.path])
+    try await callHelper(["keep-early", plan.path], timeout: .seconds(3600))
   }
 
   public func prepare(from oldBuild: Int, to newBuild: Int, process: Int32 = getpid()) async throws {
     let plan = try writePlan("plan.json", from: oldBuild, to: newBuild, process: process)
-    try await callHelper(["prepare", plan.path, recordURL.path])
+    try await callHelper(["prepare", plan.path, recordURL.path], timeout: .seconds(1800))
   }
 
   private func writePlan(_ name: String, from oldBuild: Int, to newBuild: Int, process: Int32) throws -> URL {
@@ -69,9 +69,9 @@ public struct UpdateGuard: Sendable {
     return plan
   }
 
-  private func callHelper(_ arguments: [String]) async throws {
+  private func callHelper(_ arguments: [String], timeout: Duration) async throws {
     let result = try await runner.run(
-      executableURL: helper, arguments: arguments, environment: nil, timeout: .seconds(300))
+      executableURL: helper, arguments: arguments, environment: nil, timeout: timeout)
     guard result.exitCode == 0 else {
       throw Failure.refused(result.standardError.trimmingCharacters(in: .whitespacesAndNewlines))
     }

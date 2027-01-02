@@ -52,7 +52,10 @@ priv fn keep_early(plan: str) -> u8 needs { updater.Machine, std.sys.Fs, std.sys
     } catch {
         std.sys.IoError { .. } => return refuse("${attempt.early_lock()} could not be locked", 1)
     }
-    if kept is .Err(refusal) { refuse(refusal.what, 1) } else { 0 }
+    if kept is .Err(refusal) { return refuse(refusal.what, 1) }
+    // Nobody waits for this: the lock is free again.
+    updater.Machine.introduce(attempt.early_copy())
+    0
 }
 /// Waits for an early copy that is still being made.
 priv fn await_early(attempt: updater.Attempt) needs { std.sys.Fs } {

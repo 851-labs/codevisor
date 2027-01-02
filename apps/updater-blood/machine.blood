@@ -12,8 +12,9 @@ pub shareable service Machine {
     fn build_in(folder: str) -> Option<u64>
     /// Whether the version in this folder is ours and whole.
     fn is_genuine(folder: str) -> bool
-    /// Lets macOS look at the app in this folder now, and doesn't wait for it. At the first start of a copy it takes
-    /// about 15 seconds and shows “Verifying…”. What it found stays with the folder, also when that gets another name.
+    /// Lets macOS look at the app in this folder now. Otherwise it does that at the first start of a copy, and shows
+    /// “Verifying…” for 15 seconds, or minutes on a slow disk. What it found stays with the folder, also when that gets
+    /// another name.
     fn introduce(folder: str)
     /// Exchanges two folders of one disk in one step.
     fn exchange(folder: str, other: str) fails { Refusal }
