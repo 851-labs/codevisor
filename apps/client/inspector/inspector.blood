@@ -3,12 +3,14 @@ namespace client.inspector
 
 @derive(Copy, Eq, Show, std.Variants) pub enum Section { Info, Harness, Machine, Media, Links, Files }
 fn Section.segment(s: Section, harness: str) -> kit.Segment {
-    let symbol: kit.Symbol = match s {
+    kit.Segment { title: s.title(), symbol: s.symbol(harness) }
+}
+fn Section.symbol(s: Section, harness: str) -> kit.Symbol {
+    match s {
         .Info => .InfoCircle, .Harness => client.icons.for_harness(harness)
         .Machine => client.icons.Icon.Desktop.shaded(), .Media => client.icons.Icon.Media.symbol()
         .Links => .Link, .Files => client.icons.Icon.Project.symbol()
     }
-    kit.Segment { title: s.title(), symbol }
 }
 fn Section.title(s: Section) -> str {
     match s {
@@ -31,13 +33,15 @@ pub enum Msg {
     Started(Query, core.RequestId), Answer(client.inspections.Event), Retry(Retry), Resample(core.RequestId)
     CheckDetails(core.RequestId)
     Show(Section), Files(client.files.Msg)
+    /// Fingers on a trackpad drag the pages.
+    Pages(kit.PagerMsg)
 }
 pub enum Out {
     CopyFile(str), Attach, Copies(client.workspaces.ChatId, Vec<ui.Parcel>)
     Tool(client.workspaces.MachineId, client.workspaces.ChatId, str)
     Terminal(str), Desktop(client.desktop.Transport), Window(client.desktop.Transport)
     Preview(Vec<client.media.Source>, i64, ui.Id)
-    Renamed(str, str), Open(str, kit.tree.Opening)
+    Renamed(str, str), Open(str, kit.tree.Opening), Link(str)
     Visit(client.workspaces.MachineId, client.workspaces.ChatId) }
 pub struct State {
     priv reader: history.State = .Closed
@@ -48,6 +52,7 @@ pub struct State {
     priv readings: Readings = Readings {}
     priv section: Section = .Info
     priv tabs: kit.ScrollingTabs = kit.ScrollingTabs.sized(.Small)
+    priv pager: kit.Pager = kit.Pager.new()
     priv other_cards: Vec<str> = []
     priv folded: Vec<Card> = []
     priv files: client.files.State = client.files.State.new()
@@ -60,6 +65,19 @@ fn State.sections(s: State) -> Vec<Section> {
         sections.push(one)
     }
     sections
+}
+fn State.index(s: State) -> u64 { s.sections().find_index({ one => one == s.section }) ?? 0 }
+/// The page of the section that is chosen, or of the one beside it that fingers pull into sight.
+fn State.on_screen(s: State, section: Section) -> bool {
+    if section == s.section { return true }
+    let sections = s.sections()
+    s.pager.pulled(s.index(), sections.len()) is .Some(i) && sections[i] == section
+}
+/// A person goes to another section, and its page slides in.
+priv fn State.turn_to(mut s: State, section: Section, now: u64) {
+    let from = s.index()
+    s.select(section)
+    s.pager.go(from, s.index(), now)
 }
 fn State.select(mut s: State, section: Section) {
     if section != s.section {
@@ -85,12 +103,16 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .ArchiveRemote(_) => {}
         .Work(intent) => return s.readings.activity.on(move intent, mut cmds)
         .Gallery(m) => return s.readings.gallery.on(move m, mut cmds)
-        .Show(section) => s.select(section)
+        .Show(section) => s.turn_to(section, cmds.now())
         .Tabs(action) => {
             if s.tabs.on(action, mut cmds) is .Some(i) {
                 let sections = s.sections()
-                if i < sections.len() { s.select(sections[i]) }
+                if i < sections.len() { s.turn_to(sections[i], cmds.now()) }
             }
+        }
+        .Pages(action) => if s.pager.on(action, s.index(), cmds.now()) is .Some(i) {
+            let sections = s.sections()
+            if i < sections.len() { s.select(sections[i]) }
         }
         .Fold(card) => {
             if s.folded.contains(card) { s.folded.retain { c => c != card } }
@@ -170,6 +192,7 @@ pub fn State.attach(mut s: State, chat: Option<client.workspaces.ChatId>) { s.fi
 pub fn State.change_workspace(mut s: State) {
     if s.files.attachment() is .Some(id) { s.cancel.push(id) }
     s.reader = .Closed
+    s.pager.stop()
     s.stop_images()
     s.desktop = .Idle
     s.focus = .Other
@@ -193,30 +216,45 @@ pub fn State.draw(s: State, of: Subject, size: ui.Size, page: kit.Palette, mut v
     let p = page.on_pane()
     // Swift's card hairlines use five percent of the primary ink. The kit keeps its contrast override.
     p.separator = p.label.with_alpha(0.05)
-    let room = std.num.max(size.w - 20.0, 1.0)
-    let pad = ui.Insets { left: 10.0, right: 10.0, top: of.bar + 8.0 }
-    let gap = if s.section is .Files { kit.SPACE_S } else { 17.0 }
-    v.col("all", ui.Box { h: .Fill, gap, pad }) { mut v =>
+    let room = std.num.max(size.w - 2.0 * SIDE_MARGIN, 1.0)
+    let sides = ui.Insets.xy(SIDE_MARGIN, 0.0)
+    v.col("all", ui.Box { h: .Fill, pad: ui.Insets { top: of.bar + 8.0 } }) { mut v =>
         v.arrow_keys()
         let sections = s.sections()
         let titles = [one.segment(of.workspace.harness) for one in sections]
-        let selected = sections.find_index({ one => one == s.section }) ?? 0
-        s.tabs.draw(mut v, "Inspector sections", titles, selected, room, p) { m => .Tabs(m) }
-        match s.section {
-            .Info | .Machine | .Harness => v.scroll(s.section.title(), ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                v.col("groups", ui.Box { gap: 6.0 }) { mut v =>
-                    s.draw_details(of, room, p, mut v)
-                }
-            }
-            .Media | .Links => s.readings.gallery.draw(s.section, of, room, p, mut v)
-            .Files => v.scope("files", { (move m: client.files.Msg) -> Msg => .Files(move m) }) { mut v =>
-                let h = size.h - of.bar - kit.TAB_ROW_HEIGHT - kit.SPACE_L * 2.0
-                s.files.draw(room, h, p, mut v)
+        let selected = s.index()
+        let calm = p.reduce_motion || !(v.springs.pref is .Full)
+        let pager = s.pager.settled(calm)
+        v.row("tabs", ui.Box { pad: sides }) { mut v =>
+            let between = pager.between(selected, sections.len(), v.now_ns)
+            s.tabs.draw(mut v, "Inspector sections", titles, selected, room, p, between) { m => .Tabs(m) }
+        }
+        let pages = ui.Size { w: size.w, h: std.num.max(size.h - of.bar - 8.0 - kit.TAB_ROW_HEIGHT, 1.0) }
+        let keys = [one.title() for one in sections]
+        pager.draw(mut v, "pages", keys, selected, pages, { m => .Pages(m) }) { mut v, i =>
+            let section = sections[i]
+            let gap = if section is .Files { kit.SPACE_S } else { 17.0 }
+            v.col("page", ui.Box { h: .Fill, gap, pad: ui.Insets { top: gap, ..sides } }) { mut v =>
+                s.draw_page(section, of, ui.Size { w: room, h: pages.h - gap }, p, mut v)
             }
         }
     }
     if s.section is .Links {
         kit.tooltip_layer(mut v, s.readings.gallery.tips, p) { move m => .Gallery(.Tip(move m)) }
+    }
+}
+priv const SIDE_MARGIN: f32 = 10.0
+priv fn State.draw_page(s: State, section: Section, of: Subject, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    match section {
+        .Info | .Machine | .Harness => v.scroll(section.title(), ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("groups", ui.Box { gap: 6.0 }) { mut v =>
+                s.draw_details(section, of, size.w, p, mut v)
+            }
+        }
+        .Media | .Links => s.readings.gallery.draw(section, of, size.w, p, mut v)
+        .Files => v.scope("files", { (move m: client.files.Msg) -> Msg => .Files(move m) }) { mut v =>
+            s.files.draw(size.w, size.h - kit.SPACE_L, p, mut v)
+        }
     }
 }
 fn reach_text(r: client.workspaces.Reach) -> str {
@@ -239,11 +277,9 @@ pub fn State.restore_tab(mut s: State, key: str) {
 }
 /// The sections that there are now: the id of each, its title and its icon.
 pub fn State.choices(
-    s: State, harness: str, machine: Option<view client.workspaces.Machine>
+    s: State, harness: str
 ) -> Vec<(str, str, kit.Symbol)> {
-    let sandbox = machine is .Some(m) && m.sandbox.is_some()
-    [(one.id(), one.title(), one.segment(harness).symbol.clone()) for one in s.sections()
-        if !sandbox || !(one is .Machine)]
+    [(one.id(), one.title(), one.segment(harness).symbol.clone()) for one in s.sections()]
 }
 
 pub fn State.readable_transcript(s: State) -> Option<client.workspaces.ChatPlace> {

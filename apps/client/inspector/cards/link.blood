@@ -38,8 +38,8 @@ fn destination(
     let style = v.style(ui.Style { focus_for: id, radius: p.metrics.radii.small })
     v.stack("open", ui.Box { w: .Fixed(w), h: .Fixed(height), style }) { mut v =>
         let state = kit.ControlState { is_enabled: enabled }
-        kit.hit_area(mut v, "Open in Default Browser", state, .Gallery(.Open(item.url.clone())))
-        v.describe_help("Open in Default Browser", "$title · ${item.url}")
+        kit.hit_area(mut v, title, state, .Gallery(.Visit(item.url.clone())))
+        v.describe_help(title, item.url)
         v.col("site", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
             let font = p.font_with_face(.Subheadline, ui.FACE_SEMIBOLD)
             let short = kit.truncate_if_needed(mut v, title, font, w, .Tail)

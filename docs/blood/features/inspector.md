@@ -4,19 +4,20 @@
 
 Items checked only with sample data stay here until they work against a real server and match the Swift pictures in both appearances.
 
-- [ ] (M) Open the pull request from Info and see its status change on a connected repository. waits for a scratch repository with a pull request
+- [x] (M) Open the pull request from Info and see its status change on a connected repository.
 - [ ] (S) Check that upgrading a Swift profile keeps my inspector visibility, selected tab and independently collapsed sections. waits for a Swift test profile
 - [ ] (S) See the same glass rim and symbol shapes on selected tabs as in Swift. waits for client-look
 - [ ] (S) Retry a failed usage or context request without losing the other card. waits for a scratch provider that fails one request
 - [ ] (M) See how a missing graphics reading differs from zero load. waits for a scratch machine without a graphics reading
 - [ ] (S) Browse photos from a server that predates video support. waits for an older scratch server
-- [ ] (M) Open a link inside the current workspace and come back to the chat. waits for client-files
+- [x] (M) Open a link inside the current workspace and come back to the chat.
 - [ ] (S) Retry a failed page without losing the items above it. waits for a scratch server that rejects a page
 - [ ] (M) Open the setup terminal or preview the right desktop from Machine without starting a second viewer. waits for client-desktops
 - [ ] (M) See where files are mirrored, copy the path and distinguish loading, up to date, sync failure and a failed list request. waits for a second scratch machine
 - [ ] (M) Confirm which machine’s mirrored files will be removed and recover if the removal fails. waits for a second scratch machine
-- [ ] (S) Hide Machine while a sandbox target is pending or starting and return to Info if necessary. waits for client-sandboxes
+- [x] (S) Hide Machine while a sandbox target is pending or starting and return to Info if necessary.
 - [ ] (S) Open the bot’s full transcript from Debug when Developer Mode is on. waits for client-bots to expose a bot workspace to the inspector
+- [x] (M) Slide from tab to tab with a click, with two fingers on a trackpad, or by dragging the pill.
 - [ ] (L) On a phone, drag the page and pill together, pause halfway, reverse direction and land by swipe speed and distance with resistance at either end. waits for the phone client
 - [ ] (M) On a phone, tap a far tab and see only the neighboring transition. With Reduce Motion, fade the page and pill on tap but still follow my finger on a drag. waits for the phone client
 - [ ] (L) On a phone, use row actions, vertical scrolling and the folder or chat back gesture without accidentally switching pages. Stop a coasting list before swiping to another tab. waits for the phone client
@@ -61,6 +62,15 @@ Items checked only with sample data stay here until they work against a real ser
 - With Reduce Motion a tap fades both page and pill in place. A finger still moves the page.
 - A sideways swipe on a row that has actions of its own opens those actions. Everywhere else it turns the page. Scrolling up and down and the back swipe of a pushed folder or chat are unchanged. As in every iPhone list, a finger on a list that still coasts stops it, and the next swipe turns the page.
 - Each page stays loaded once it was shown and keeps its scroll position, and the small header belongs to the page that is scrolled. The pages beside the selected one load ahead. Only pages on screen poll or show a desktop.
+
+## Move between tabs on a desktop
+
+- The pages lie side by side, as in the details of a conversation in Messages. A click slides the new page in beside the old one, without those between them. Two fingers on a trackpad drag the pages, can stop halfway and turn around, and land by speed and distance, one page further at most. The pill and the page share one place, so they never part.
+- Dragging the pill chooses each tab that it comes over, as in the Swift app. At the end of a narrow row the row goes on under it.
+- The first and the last page give way with resistance. Each page comes back where it was scrolled to. With Reduce Motion a click shows the page at once, and fingers still move it.
+- A gesture that turns out to go up or down scrolls the page. A mouse wheel only scrolls.
+- Links and pull requests open in a browser tab beside the chat in front. The context menu offers the default browser.
+- A sandbox that is still being set up has no workspace, so there is no inspector and no Machine tab until it is there.
 
 ## Storage and service
 

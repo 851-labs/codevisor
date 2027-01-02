@@ -110,8 +110,10 @@ pub enum GalleryMsg {
     Seen(str), ReadingSite(str, core.RequestId), ReadingImage(str, core.RequestId), Menu(str)
     Tip(kit.TooltipMsg)
     Loading(str, core.RequestId), Image(client.media.Event), Retry(str)
-    MoreMedia, MoreLinks, Copy(str), Open(str), Started(core.RequestId), Answer(client.links.Answer)
+    MoreMedia, MoreLinks, Copy(str), Started(core.RequestId), Answer(client.links.Answer)
     Preview(u64, ui.Id, str)
+    /// In a tab of the workspace, as a click does, or in the browser of this computer.
+    Visit(str), Open(str)
 }
 fn Gallery.refresh(mut g: Gallery) {
     g.icons.retain { i => !(i.picture is .Failed) }
@@ -210,9 +212,8 @@ fn Gallery.on(mut g: Gallery, move m: GalleryMsg, mut cmds: ui.Cmds<Msg>) -> Opt
         .MoreMedia => g.media.advance()
         .MoreLinks => g.links.advance()
         .Copy(url) => cmds.copy_text(move url)
-        .Open(url) => if url.starts_with("https://") || url.starts_with("http://") {
-            g.browser = .Requested(move url)
-        }
+        .Visit(url) => if is_web(url) { return .Some(.Link(move url)) }
+        .Open(url) => if is_web(url) { g.browser = .Requested(move url) }
         .Started(id) => if g.browser is .Requested(url) { g.browser = .Opening(id, url.clone()) }
         .Answer(answer) => if g.browser is .Opening(id, url) && id == answer.id() {
             g.browser = if answer is .Failed(_) { .Failed(url.clone()) } else { .Idle }
@@ -224,6 +225,7 @@ fn Gallery.on(mut g: Gallery, move m: GalleryMsg, mut cmds: ui.Cmds<Msg>) -> Opt
     }
     .None
 }
+fn is_web(url: str) -> bool { url.starts_with("https://") || url.starts_with("http://") }
 fn source(file: api.AttachmentRef, machine: str) -> client.media.Source {
     client.media.Source {
         origin: .Attachment { machines: [machine.clone()], file: file.file_id.clone() }
@@ -240,8 +242,8 @@ pub fn State.expects_image(s: State, id: core.RequestId) -> bool {
 }
 pub fn State.thumbnails(s: State, space: client.workspaces.Workspace) -> Vec<Msg> needs { client.media.Library } {
     let out: Vec<Msg> = []
-    if s.section is .Links { return s.readings.gallery.site_images(space.machine) }
-    if !(s.section is .Media) { return out }
+    if s.on_screen(.Links) { return s.readings.gallery.site_images(space.machine) }
+    if !s.on_screen(.Media) { return out }
     let g = s.readings.gallery
     let .Some(items) = g.media.items() else { return out }
     let active: u64 = 0

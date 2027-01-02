@@ -20,6 +20,12 @@ priv const TAB_TITLE_PADDING: f32 = 10.0
     /// Wider than the titles need: the room is shared out evenly.
     pub min_w: f32 = 0.0
     pub state: ControlState = ControlState {}
+    /// A page is on its way, and the thumb with it.
+    between: Option<TabsBetween> = .None
+    /// The thumb chooses the title that is pressed and each that it comes over, and not only the one it is let go on.
+    chooses_on_the_way: bool = false
+    /// How far the row has scrolled under the pointer since the press.
+    scrolled: f32 = 0.0
 }
 
 /// The room for a symbol before a title on a track.
@@ -94,7 +100,7 @@ pub fn tabs<Msg>(
         v.describe_name(label)
         v.describe_role(.RadioGroup)
         v.describe(if u.is_enabled { 0 } else { ui.DISABLED }, items[selected_index].label())
-        let drag = thumb_drag(mut v, hit_id(id), rects, selected_index, u)
+        let drag = thumb_drag(mut v, hit_id(id), rects, s.scrolled, u)
         let under = if drag is .Some(g) { g.target } else { selected_index }
         // While it is held the thumb is the one of the title it was pressed on, wherever it goes.
         let to = rects[if drag is .Some(g) { g.from } else { selected_index }]
@@ -111,8 +117,14 @@ pub fn tabs<Msg>(
         // Pressed beside the chosen title, it comes to the pointer. From there it is under it.
         let from = v.spring("from", to.x + to.w / 2.0, way, s.min_w)
         let hand: Option<f32> = if drag is .Some(g) { .Some(g.clamp_center(from + slide, to.w)) } else { .None }
+        let hand_width: Option<f32> = .None
+        if drag is .None && !was_dragged && s.between is .Some(b) && b.from < n && b.to < n {
+            let (a, z) = (rects[b.from], rects[b.to])
+            hand = .Some(lerp(a.x + a.w / 2.0, z.x + z.w / 2.0, b.part))
+            hand_width = .Some(lerp(a.w, z.w, b.part))
+        }
         let middle = v.spring_held("middle", to.x + to.w / 2.0, hand, way, s.min_w)
-        let wide = v.spring("wide", to.w, way, s.min_w)
+        let wide = v.spring_held("wide", to.w, hand_width, way, s.min_w)
         if !s.is_borderless {
             fill_rounded(mut v, ui.Rect.new(0.0, 0.0, w, h), round, p.shade(CONTROL_FILL))
             outline(mut v, ui.Rect.new(0.0, 0.0, w, h), round, p)
@@ -190,10 +202,17 @@ pub fn tabs<Msg>(
         v.skip_tab()
         v.decorative()
         if u.is_enabled {
+            let on_the_way = s.chooses_on_the_way
+            let scrolled = s.scrolled
             v.on_drag({ (ev: ui.DragEvent) -> Option<Msg> =>
-                // It counts where it is let go. Outside, the choice stays as it was.
-                if !(ev.kind is .End) || !ev.rect.contains(ev.x, ev.y) { return .None }
-                let i = tab_index_at(rects, ev.x - ev.rect.x)
+                let counts = match ev.kind {
+                    .Start | .Move => on_the_way
+                    // It counts where it is let go. Outside, the choice stays as it was.
+                    .End => on_the_way || ev.rect.contains(ev.x, ev.y)
+                    .Cancel => false
+                }
+                if !counts { return .None }
+                let i = tab_index_at(rects, ev.x - ev.rect.x + scrolled)
                 if i == selected_index { .None } else { .Some(send(i)) }
             })
         }
@@ -301,12 +320,12 @@ priv fn paint_tab_titles<Msg>(
 
 /// The lens starts at the title that was pressed and moves with the pointer, from the first title to the last.
 priv fn thumb_drag<Msg>(
-    mut v: ui.View<Msg>, hit_id: ui.Id, rects: [ui.Rect], at_ix: u64, u: ControlState
+    mut v: ui.View<Msg>, hit_id: ui.Id, rects: [ui.Rect], scrolled: f32, u: ControlState
 ) -> Option<TabDrag> {
     if !u.is_enabled || !v.is_held(hit_id) { return .None }
     let .Some(place) = v.place_of(hit_id) else { return .None }
     let (px, _) = v.pointer_now()
-    let slide = v.dragged(hit_id, CLICK_SLOP / 2.0)
+    let slide = v.dragged(hit_id, CLICK_SLOP / 2.0) + scrolled
     let x = px - place.rect.x
     .Some(TabDrag {
         from: tab_index_at(rects, x - slide), target: tab_index_at(rects, x), slide

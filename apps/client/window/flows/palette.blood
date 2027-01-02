@@ -69,7 +69,7 @@ priv fn State.palette_entries(s: State) -> Vec<client.palette.Entry> {
         }
     }
     if s.can_run(.ToggleInspector) && s.page_index() is .Some(i) && s.known.workspace(s.pages[i].id()) is .Some(w) {
-        for (id, title, symbol) in s.inspector.choices(w.harness, s.known.machine(w.machine)) {
+        for (id, title, symbol) in s.inspector.choices(w.harness) {
             let to = client.palette.Target.Inspector(id.clone())
             out.push(client.palette.Entry.new(to, .Inspector, "Show $title", symbol, "", "Show $title Inspector"))
         }

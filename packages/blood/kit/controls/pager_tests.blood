@@ -1,0 +1,178 @@
+/// Pages side by side under their tabs, as a person turns them with clicks, with two fingers and by dragging the thumb.
+namespace kit.pager_tests
+
+priv const NAMES: [str; 4] = ["Info", "Machine", "Media", "Files"]
+priv const W: f32 = 240.0
+priv const H: f32 = 200.0
+
+@derive(Eq) priv enum Msg { Row(kit.ScrollingTabsMsg), Pages(kit.PagerMsg) }
+priv struct Page {
+    row: kit.ScrollingTabs = kit.ScrollingTabs.sized(.Small), pager: kit.Pager = kit.Pager.new(), at: u64 = 0
+}
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(false)
+        let all = [kit.Segment { title: name.clone(), symbol: .Folder } for name in NAMES]
+        let between = s.pager.between(s.at, NAMES.len, v.now_ns)
+        v.col("all", ui.Box { w: .Fixed(W) }) { mut v =>
+            s.row.draw(mut v, "Tabs", all, s.at, W, p, between) { m => .Row(m) }
+            s.pager.draw(mut v, "pages", NAMES, s.at, ui.Size { w: W, h: H }, { m => .Pages(m) }) { mut v, i =>
+                v.scroll("list", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.text("words", "Page of ${NAMES[i]}", .none())
+                    v.spacer("long", .Fill, .Fixed(900.0))
+                }
+            }
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg {
+            .Row(m) => if s.row.on(m, mut cmds) is .Some(i) {
+                s.pager.go(s.at, i, cmds.now())
+                s.at = i
+            }
+            .Pages(m) => if s.pager.on(m, s.at, cmds.now()) is .Some(i) { s.at = i }
+        }
+    }
+}
+priv fn open(at: u64 = 0) -> kit.testing.TestWindow<Page, Msg> {
+    let d = kit.testing.TestWindow.open(W, H + kit.TAB_ROW_HEIGHT, Page { at })
+    d.draw_frames(60)
+    d
+}
+/// How far right of its place a page is, or none while it isn't there.
+priv fn page_x(d: kit.testing.TestWindow<Page, Msg>, name: str) -> Option<f32> {
+    let id = ui.key("all").child("pages").child("row").child(name).child("at")
+    let r = d.scene.rect_of(id) ?? return .None
+    .Some(r.x)
+}
+priv fn rests_on(d: kit.testing.TestWindow<Page, Msg>, name: str) -> bool {
+    page_x(d, name) == .Some(0.0) && NAMES[d.page.at] == name
+        && !NAMES[..].any({ other => other != name && page_x(d, other).is_some() })
+}
+priv fn fingers(
+    mut d: kit.testing.TestWindow<Page, Msg>, dx: f32, dy: f32, phase: ui.ScrollPhase, momentum: ui.ScrollPhase = .None
+) {
+    d.send_input(.Wheel { x: W / 2.0, y: 120.0, dx, dy, phase, momentum_phase: momentum, precise: true })
+    d.draw_frames(1)
+}
+/// Two fingers go `by` points in ten steps and stay on the trackpad.
+priv fn pull(mut d: kit.testing.TestWindow<Page, Msg>, by: f32) {
+    fingers(mut d, by / 10.0, 0.0, .Began)
+    for _ in 0..9 { fingers(mut d, by / 10.0, 0.0, .Changed) }
+}
+priv fn near(a: Option<f32>, b: f32) -> bool { a is .Some(x) && (x - b).abs() < 1.0 }
+
+test "a click slides the far page in beside the one that leaves, and shows none between them" {
+    let d = open()
+    d.page.pager.go(0, 2, d.scene.now_ns)
+    d.page.at = 2
+    d.redraw()
+    d.draw_frames(4)
+    assert page_x(d, "Info") is .Some(out) && out < 0.0 && out > 0.0 - W && near(page_x(d, "Media"), out + W)
+    assert page_x(d, "Machine") is .None
+    d.advance_ms(800)
+    assert rests_on(d, "Media")
+}
+
+test "another click on the way goes on from where the pages are" {
+    let d = open()
+    d.click("Machine")
+    d.draw_frames(6)
+    let .Some(before) = page_x(d, "Machine") else { return assert false }
+    d.page.pager.go(1, 0, d.scene.now_ns)
+    d.page.at = 0
+    d.redraw()
+    let .Some(after) = page_x(d, "Machine") else { return assert false }
+    assert (after - before).abs() < W * 0.25
+    d.advance_ms(800)
+    assert rests_on(d, "Info")
+}
+
+test "pages follow two fingers, turn back with them, and land by how far they went" {
+    let d = open()
+    pull(mut d, 100.0)
+    assert near(page_x(d, "Info"), 0.0 - 100.0) && near(page_x(d, "Machine"), W - 100.0) && d.page.at == 0
+    for _ in 0..8 { fingers(mut d, 0.0 - 10.0, 0.0, .Changed) }
+    assert near(page_x(d, "Info"), 0.0 - 20.0)
+    d.advance_ms(300)
+    fingers(mut d, 0.0, 0.0, .Ended)
+    d.advance_ms(800)
+    assert rests_on(d, "Info")
+
+    pull(mut d, 150.0)
+    d.advance_ms(300)
+    fingers(mut d, 0.0, 0.0, .Ended)
+    d.advance_ms(800)
+    assert rests_on(d, "Machine")
+}
+
+test "a quick flick turns one page, and its momentum no second one" {
+    let d = open()
+    fingers(mut d, 20.0, 0.0, .Began)
+    fingers(mut d, 25.0, 1.0, .Changed)
+    fingers(mut d, 25.0, 0.0, .Changed)
+    fingers(mut d, 0.0, 0.0, .Ended)
+    fingers(mut d, 30.0, 0.0, .None, .Began)
+    for _ in 0..20 { fingers(mut d, 30.0, 0.0, .None, .Changed) }
+    fingers(mut d, 0.0, 0.0, .None, .Ended)
+    d.advance_ms(800)
+    assert rests_on(d, "Machine")
+}
+
+test "the first and the last page give way less and less, and come back" {
+    let ends: [(u64, f32); 2] = [(0, 0.0 - 200.0), (3, 200.0)]
+    for (at, by) in ends {
+        let d = open(at)
+        pull(mut d, by)
+        let .Some(x) = page_x(d, NAMES[at]) else { return assert false }
+        assert x.abs() > 20.0
+        assert x.abs() < 110.0
+        fingers(mut d, 0.0, 0.0, .Ended)
+        d.advance_ms(800)
+        assert rests_on(d, NAMES[at])
+    }
+}
+
+test "a gesture that goes up or down scrolls the page, also when it began a little sideways" {
+    let d = open()
+    fingers(mut d, 2.0, 1.0, .Began)
+    for _ in 0..10 { fingers(mut d, 1.0, 12.0, .Changed) }
+    fingers(mut d, 0.0, 0.0, .Ended)
+    d.advance_ms(800)
+    let list = ui.key("all").child("pages").child("row").child("Info").child("at").child("list")
+    assert rests_on(d, "Info") && d.scene.scroll_of(list) > 90.0
+}
+
+test "a page is where it was scrolled to when a person comes back to it" {
+    let d = open()
+    fingers(mut d, 0.0, 10.0, .Began)
+    for _ in 0..10 { fingers(mut d, 0.0, 12.0, .Changed) }
+    fingers(mut d, 0.0, 0.0, .Ended)
+    d.advance_ms(800)
+    let list = ui.key("all").child("pages").child("row").child("Info").child("at").child("list")
+    let before = d.scene.scroll_of(list)
+    d.click("Machine")
+    d.advance_ms(800)
+    d.click("Info")
+    d.advance_ms(800)
+    assert before > 90.0 && d.scene.scroll_of(list) == before
+}
+
+test "the thumb chooses the tabs that it is dragged over, and the row goes on under it at its end" {
+    let d = open()
+    let from = d.rect_of("Info")
+    let y = from.y + from.h / 2.0
+    d.send_input(.Down { x: from.x + 20.0, y })
+    for i in 1..11 {
+        d.send_input(.Move { x: from.x + 20.0 + i.to_f32() * (W - from.x - 24.0) / 10.0, y })
+        d.draw_frames(2)
+    }
+    assert d.page.at > 0
+    d.advance_ms(1500)
+    d.send_input(.Move { x: W - 3.0, y })
+    d.draw_frames(2)
+    assert NAMES[d.page.at] == "Files" && d.rect_of("Files").right() <= W + 1.0
+    d.send_input(.Up { x: W - 3.0, y })
+    d.advance_ms(900)
+    assert rests_on(d, "Files")
+}

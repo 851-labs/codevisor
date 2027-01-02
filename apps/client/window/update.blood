@@ -304,6 +304,10 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                     cmds.alert(ui.Alert.new<Msg>("Chat changed", "Select the files again in the intended chat."))
                 }
             }
+            if out is .Some(.Link(url)) && s.page_index() is .Some(i) {
+                s.pages[i].open_web(url)
+                s.go_to(.Page, mut cmds)
+            }
             if out is .Some(.CopyFile(path)) && s.page_index() is .Some(i) {
                 s.offer_file(i, path, .Copy, mut cmds)
             }

@@ -14,13 +14,13 @@ impl ui.App<Msg> for Page {
             // Far down in a page that scrolls.
             v.scroll("long", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.spacer("over", .Fill, .Fixed(s.under))
-                s.row.draw(mut v, "Inspector", all, s.at, s.w, p) { m => .Row(m) }
+                s.row.draw(mut v, "Inspector", all, s.at, s.w, p, .None) { m => .Row(m) }
             }
             return
         }
         v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             kit.place(mut v, "place", ui.Rect.new(LEFT, 40.0, s.w, kit.TAB_ROW_HEIGHT)) { mut v =>
-                s.row.draw(mut v, "Inspector", all, s.at, s.w, p) { m => .Row(m) }
+                s.row.draw(mut v, "Inspector", all, s.at, s.w, p, .None) { m => .Row(m) }
             }
         }
     }
