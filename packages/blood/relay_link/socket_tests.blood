@@ -134,6 +134,7 @@ priv fn masked(socket: std.os.Fd) -> Option<Vec<u8>> needs { std.sys.Net } {
             let start = std.sync.wait_clock_ns()
             // Repeated roster refreshes must not skip the delay.
             for i in 0..6 { let _ = jobs.try_send(.Connect(Plan { login: login.clone(), trusted: [] })) }
+            for i in 0..5 { assert events.recv_timeout(20_000_000_000) is .Ok(.Reached(false)) }
             let closed = events.recv_timeout(20_000_000_000)
             let elapsed = std.sync.wait_clock_ns() - start
             let expired = events.recv_timeout(2_000_000_000)

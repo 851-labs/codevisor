@@ -49,6 +49,7 @@ pub layer MachineSettingsService: client.machines.MachineSettingsService {
             id
         }
     }
+    fn reach_cloud() {}
     fn set_lan(on: bool) -> core.RequestId {
         state.with { mut w =>
             let id = w.next()

@@ -199,3 +199,18 @@ fn Workers.open() -> Workers {
         chats: move chats, chats_end: move chats_end, updates: move updates, updates_end: move updates_end
     }
 }
+/// What the account says to the machines goes to them, and the rest is for the window.
+fn Workers.account_news(w: Workers, account: worker.ClientEnd<cloud.live.Job, cloud.live.Event>) -> Vec<window.Msg> {
+    let out: Vec<window.Msg> = []
+    for e in move account.take_events_if({ e => e is .Peers(_, _) | .CutOff(_) }) {
+        match move e {
+            .Peers(rows, count) => {
+                w.machines.send_latest(.Roster(rows), { j => j is .Roster(_) })
+                if count is .Some(n) { out.push(window.Msg.count_machines(n)) }
+            }
+            .CutOff(now) => out.push(window.Msg.cut_off(now))
+            .Account(_) | .Machine(_) | .Cached(_) => {}
+        }
+    }
+    move out
+}

@@ -180,6 +180,7 @@ pub enum Learned {
     /// What couldn't be deleted before this start, although the person asked for it.
     LeftBehind(Vec<str>)
     Account(client.account.Update), Roster(client.machines.Update), RefreshMachines
+    CutOff(bool)
 }
 fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
     let next: Option<client.settings.places.Link> = .None
@@ -246,6 +247,7 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
             }
             s.chosen.cloud.roster.on(move u)
         }
+        .CutOff(now) => if s.sidebar.cut_off(now) { s.sidebar.show(s.known, s.shown, cmds.now()) }
         .RefreshMachines => {
             s.chosen.cloud.refresh_pending = false
             if s.settings is .Some(open) && open.place() is .Machines { s.chosen.cloud.roster.open() }

@@ -22,6 +22,8 @@ namespace client.machines
 
 pub service MachineSettingsService {
     fn refresh() -> core.RequestId
+    /// Somebody doesn't want to wait for the next attempt to reach the cloud.
+    fn reach_cloud()
     fn set_lan(on: bool) -> core.RequestId
     fn act(machine: client.workspaces.MachineId, deed: Deed) -> core.RequestId
     fn take_events() -> Vec<Event>
