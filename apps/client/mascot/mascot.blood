@@ -2,11 +2,16 @@
 namespace client.mascot
 
 @derive(Copy, Eq) pub enum Activity {
-    Idle, Asleep
+    Idle
+    /// It looks at the pointer while that moves, and blinks.
+    Watching
+    Asleep
     /// It reads from its clipboard.
     Working
-    /// The same, for somebody who wants nothing to move.
-    StillWorking
+    /// It talks to another agent on the phone.
+    Calling
+    /// It looks at its watch, because agents that it started still work.
+    Waiting
 }
 @derive(Copy, Eq) pub enum Framing {
     /// It stands on the lower edge, and every bot has the same size, with a hat or without.
@@ -24,30 +29,29 @@ pub fn portrait_style(side: f32) -> ui.Style {
     ui.Style { radius: side / 2.0, gradient: .Some(gradient), clip_children: true }
 }
 
-/// In a square of `side`.
-pub fn draw<Msg>(mut v: ui.View<Msg>, b: api.BotMascot, side: f32, activity: Activity, framing: Framing) {
-    if activity is .Working { v.keep_moving() }
+/// In a square of `side`. Nothing of it moves without `can_move`, for somebody who wants that, or where it is small.
+pub fn draw<Msg>(
+    mut v: ui.View<Msg>, b: api.BotMascot, side: f32, activity: Activity, framing: Framing, can_move: bool = false
+) {
     let hat = HATS.find_index({ x => x.id == b.hat })
     let eyewear = EYEWEAR.find_index({ x => x.id == b.eyewear })
-    let pose = match activity { .Idle => IDLE, .Asleep => ASLEEP, .Working | .StillWorking => WORKING }
     let body = BODIES.find_index({ id => id == b.color }) ?? BODIES.find_index({ id => id == "sunny" }) ?? 0
     let plain = Colors { body, chosen: .None }
+    let pose = activity.pose()
+    let rest = framing.place(side, hat is .Some(_))
+    let life = if can_move { activity.life(rest, mut v) } else { Life {} }
     let box = ui.Box { w: .Fixed(side), h: .Fixed(side) }
     v.col("mascot", box) { mut v =>
-        let rest = framing.place(side, hat is .Some(_))
         let pen = Pen { place: rest, fine: side > FINE_FROM }
         pen.lay(mut v, pose.shadow, plain)
-        if activity is .Working {
-            let wave = std.f32.sin(ui.Time.from_ns(v.now_ns).cycle_ms(1600) * 6.283185)
-            pen.place = rest.after(breathing(wave))
-        }
+        pen.place = rest.after(life.body())
         pen.lay(mut v, pose.body, plain)
+        let eye = Pen { place: pen.place.after(life.eye(pose.eye_at)), ..pen }
+        eye.lay(mut v, pose.eye, plain)
         if eyewear is .Some(i) {
             let item = EYEWEAR[i]
-            let part = match activity {
-                .Idle => item.idle, .Asleep => item.asleep, .Working | .StillWorking => item.working
-            }
-            pen.lay(mut v, part, Colors { body, chosen: item.chosen(b.eyewear_color ?? "") })
+            let worn = Pen { place: pen.place.after(life.eyewear(pose.eye_at)), ..pen }
+            worn.lay(mut v, item.part(activity), Colors { body, chosen: item.chosen(b.eyewear_color ?? "") })
         }
         if hat is .Some(i) {
             let item = HATS[i]
@@ -57,6 +61,17 @@ pub fn draw<Msg>(mut v: ui.View<Msg>, b: api.BotMascot, side: f32, activity: Act
         pen.lay(mut v, pose.over, plain)
     }
     v.decorative()
+}
+priv fn Activity.pose(a: Activity) -> Pose {
+    match a {
+        .Idle | .Watching => IDLE, .Asleep => ASLEEP, .Working => WORKING, .Calling => CALLING, .Waiting => WAITING
+    }
+}
+priv fn Item.part(i: Item, a: Activity) -> Part {
+    match a {
+        .Idle | .Watching => i.idle, .Asleep => i.asleep, .Working => i.working, .Calling => i.calling
+        .Waiting => i.waiting
+    }
 }
 /// Larger than this, the corners of the plain shapes would show.
 priv const FINE_FROM: f32 = 120.0
@@ -74,17 +89,10 @@ priv fn Framing.place(f: Framing, side: f32, has_hat: bool) -> Place {
     let scale = size / width
     Place { a: scale, d: scale, x: left - x * scale, y: top - y * scale }
 }
-/// Up and down a little, with its feet on the ground.
-priv fn breathing(wave: f32) -> Place {
-    let tall = 1.0 + 0.012 * wave
-    let wide = 2.0 - tall
-    Place { a: wide, d: tall, x: 250.0 * (1.0 - wide), y: 412.0 * (1.0 - tall) }
-}
-
 /// From the points of the artwork to those of the view.
 @derive(Copy) struct Place { a: f32 = 1.0, b: f32 = 0.0, c: f32 = 0.0, d: f32 = 1.0, x: f32 = 0.0, y: f32 = 0.0 }
-priv fn Place.at(p: Place, x: f32, y: f32) -> (f32, f32) { (p.a * x + p.c * y + p.x, p.b * x + p.d * y + p.y) }
-priv fn Place.after(p: Place, inner: Place) -> Place {
+fn Place.at(p: Place, x: f32, y: f32) -> (f32, f32) { (p.a * x + p.c * y + p.x, p.b * x + p.d * y + p.y) }
+fn Place.after(p: Place, inner: Place) -> Place {
     let (x, y) = p.at(inner.x, inner.y)
     Place {
         a: p.a * inner.a + p.c * inner.b, b: p.b * inner.a + p.d * inner.b
@@ -96,9 +104,9 @@ priv fn Place.after(p: Place, inner: Place) -> Place {
 @derive(Copy) struct Run { first: u64, end: u64 }
 /// The same twice: with few triangles, and for a large picture.
 @derive(Copy) struct Part { small: Run, large: Run }
-@derive(Copy) struct Pose { shadow: Part, body: Part, over: Part, hat: Place }
+@derive(Copy) struct Pose { shadow: Part, body: Part, eye: Part, eye_at: (f32, f32), over: Part, hat: Place }
 /// Something to wear. A hat is the same in every pose and only moves.
-struct Item { id: str, swatches: str, idle: Part, working: Part, asleep: Part }
+struct Item { id: str, swatches: str, idle: Part, working: Part, asleep: Part, calling: Part, waiting: Part }
 /// Which of its own colors somebody chose. Without one, the color goes with the body.
 fn Item.chosen(i: Item, color: str) -> Option<u64> {
     let at = 0u64

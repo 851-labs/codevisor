@@ -85,6 +85,7 @@ pub struct View<Msg> {
     reads_viewport: bool
     /// Set when `draw` queried hover state, so hover changes rebuild instead of painting in place.
     reads_hover: bool = false
+    follows_pointer: bool = false
     /// The press and focus this draw started with, and whether it read them.
     touch: ui.engine.Touch = ui.engine.Touch {}
     reads_touch: bool = false
@@ -228,6 +229,7 @@ pub fn View.begin<Msg>(mut v: ui.View<Msg>) {
     v.told_first.clear()
     v.reads_viewport = false
     v.reads_hover = false
+    v.follows_pointer = false
     v.reads_touch = false
     v.reads_measure = false
     v.draws_natives = false
@@ -1318,6 +1320,7 @@ priv fn scope_restore_buffers<Msg, Child>(
     v.measure = std.mem.replace(mut child.measure, ui.engine.TextMeasureCache.empty())
     v.reads_viewport = v.reads_viewport || child.reads_viewport
     v.reads_hover = v.reads_hover || child.reads_hover
+    v.follows_pointer = v.follows_pointer || child.follows_pointer
     v.reads_touch = v.reads_touch || child.reads_touch
     v.reads_measure = v.reads_measure || child.reads_measure
     v.native = std.mem.replace(mut child.native, .None)

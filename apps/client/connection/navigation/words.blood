@@ -231,6 +231,7 @@ fn bot_sessions(
             workspace, position, revision, panes: move parts, server_id: x.server_id.clone()
             machine: machine.clone(), id: x.id.clone(), attention: attention_of(x), preview
             attention_sequence: x.latest_attention_sequence ?? 0, is_unread: has_unread(x)
+            talks: x.talking_to_agent ?? false
         })
     }
     let agents = hosted(all, rows)

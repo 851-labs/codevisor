@@ -1,0 +1,37 @@
+namespace client.mascot
+
+/// A bot in the corner of a window that looks at the pointer.
+struct Seen { activity: Activity }
+impl ui.App<u64> for Seen {
+    fn draw(s: Seen, mut v: ui.View<u64>) {
+        draw(mut v, api.BotMascot { color: "sunny", hat: "none", eyewear: "none" }, 48.0, s.activity, .Figure, true)
+    }
+    fn on(mut _s: Seen, _m: u64, mut _c: ui.Cmds<u64>) {}
+}
+
+test "the eye goes to where it looks, and no further than around the face" {
+    let (turn, up) = look_at(10_000.0, -10_000.0)
+    assert turn > 0.79 && turn <= 0.8 && up < -0.54 && up >= -0.55
+    let (x, _) = Life { turn }.eye(IDLE.eye_at).at(IDLE.eye_at.0, IDLE.eye_at.1)
+    assert x - IDLE.eye_at.0 > 26.0 && x - IDLE.eye_at.0 < 28.0
+    let (left, ground) = Life { turn: -0.8, breath: 1.0 }.body().at(250.0, 412.0)
+    assert std.f32.abs(left - 250.0) < 0.01 && std.f32.abs(ground - 412.0) < 0.01
+    let (x, y) = Life {}.body().at(100.0, 100.0)
+    assert std.f32.abs(x - 100.0) < 0.01 && std.f32.abs(y - 100.0) < 0.01
+}
+test "a blink is short, and the eye is open the rest of the time" {
+    assert blink(1_000_000_000) == 1.0 && blink(70_000_000) < 0.2
+    let closed: u64 = 0
+    for ms in 0..3700u64 { if blink(ms * 1_000_000) < 1.0 { closed += 1 } }
+    assert closed >= 130 && closed <= 141
+}
+test "it looks at a pointer that moves, and a while after that nothing moves any more" {
+    let d = kit.testing.TestWindow.open(400.0, 300.0, Seen { activity: .Watching })
+    d.advance_ms(200)
+    assert !d.scene.wants_frame_now()
+    d.send_input(.Move { x: 380.0, y: 20.0 })
+    d.send_input(.Move { x: 390.0, y: 30.0 })
+    assert d.scene.wants_frame_now()
+    for _ in 0..80 { d.advance_ms(100) }
+    assert !d.scene.wants_frame_now()
+}

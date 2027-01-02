@@ -1,10 +1,11 @@
 import type { BotMascotConfig } from "../config.js"
+import type { Point } from "../geometry/math.js"
 import { botMascotColors, botMascotEyewear, botMascotHats } from "../options.js"
 import type { ItemOption } from "../options.js"
 import { FIGURE_VIEW_BOX } from "../render-loop.js"
 import { renderBotMascotSegmentFrame } from "../render-segment.js"
 import { renderBotMascotSvg } from "../render-static.js"
-import { soloFrame } from "../segments.js"
+import { soloFrame, type BotMascotSegment } from "../segments.js"
 import { layersOf } from "./layers.js"
 import type { Detail } from "./layers.js"
 import type { Layer } from "./mesh.js"
@@ -13,9 +14,12 @@ import type { Paint, Shape } from "./shapes.js"
 import { after, readSvg, readTransform, SAME } from "./svg.js"
 import type { Affine, Element } from "./svg.js"
 
-type Pose = "idle" | "working" | "asleep"
-const POSES: ReadonlyArray<Pose> = ["idle", "working", "asleep"]
-const ASLEEP_AT = 2.2
+type Pose = "idle" | "working" | "asleep" | "calling" | "waiting"
+const POSES: ReadonlyArray<Pose> = ["idle", "working", "asleep", "calling", "waiting"]
+const MOMENTS: Readonly<Partial<Record<Pose, readonly [BotMascotSegment, number]>>> = {
+  asleep: ["sleeping", 2.2],
+  waiting: ["waiting", 7.6]
+}
 const COARSE: Detail = { loose: 1, least: 14, steps: 10 }
 const FINE: Detail = { loose: 0.25, least: 0.1, steps: 32 }
 
@@ -26,17 +30,16 @@ const svgOf = (wears: BotMascotConfig, pose: Pose): Element => {
   const key = JSON.stringify([look, pose])
   const known = drawings.get(key)
   if (known) return known
-  const svg = readSvg(
-    pose === "asleep"
-      ? renderBotMascotSegmentFrame({
-          ...look,
-          viewBox: FIGURE_VIEW_BOX,
-          frame: soloFrame("sleeping", ASLEEP_AT)
-        })
-      : renderBotMascotSvg({ ...look, mood: pose })
-  )
+  const svg = readSvg(drawingOf(look, pose))
   drawings.set(key, svg)
   return svg
+}
+
+const drawingOf = (look: BotMascotConfig, pose: Pose): string => {
+  if (pose === "idle" || pose === "working" || pose === "calling")
+    return renderBotMascotSvg({ ...look, mood: pose })
+  const frame = soloFrame(...MOMENTS[pose]!)
+  return renderBotMascotSegmentFrame({ ...look, viewBox: FIGURE_VIEW_BOX, frame })
 }
 
 const partOf = (one: Element): string | undefined => one.attributes["data-r"]
@@ -68,7 +71,8 @@ const drawn =
   (cut: (svg: Element) => Element): Cut =>
   (svg) =>
     shapesOf(cut(svg), namesOf(svg), SAME)
-const BASE = drawn((svg) => without(svg, ["shadow", "ewt", "hat", "fx"]))
+const BASE = drawn((svg) => without(svg, ["shadow", "eye", "ewt", "hat", "fx"]))
+const EYE = drawn((svg) => only(svg, "eye"))
 const SHADOW = drawn((svg) => only(svg, "shadow"))
 const EYEWEAR = drawn((svg) => only(svg, "ewt"))
 const OVER = drawn((svg) => only(svg, "fx"))
@@ -77,6 +81,15 @@ const find = (one: Element, part: string): Element | undefined =>
     ? one
     : one.children.map((child) => find(child, part)).find((found) => !!found)
 const HAT: Cut = (svg) => shapesOf(find(svg, "hatc")!, namesOf(svg), SAME)
+
+const middleOf = (shapes: ReadonlyArray<Shape>): Point => {
+  const corners = shapes.flatMap((shape) => layersOf(shape, COARSE).map((layer) => layer.corners))
+  const along = (axis: 0 | 1): number => {
+    const all = corners.flatMap((one) => one.filter((_, i) => i % 3 === axis))
+    return (Math.min(...all) + Math.max(...all)) / 20
+  }
+  return [along(0), along(1)]
+}
 
 const inksOf = (paint: Paint): number[] => {
   if (paint.kind === "flat") return [paint.ink]
@@ -208,6 +221,9 @@ export const mascotTables = (): string => {
     return [
       `const ${pose.toUpperCase()}: Pose = Pose {`,
       `    shadow: ${tables.part(SHADOW, pose, plain)}, body: ${tables.part(BASE, pose, plain)}`,
+      `    eye: ${tables.part(EYE, pose, plain)}, eye_at: (${middleOf(EYE(svgOf({}, pose)))
+        .map((v) => v.toFixed(1))
+        .join(", ")})`,
       `    over: ${tables.part(OVER, pose, plain)}, hat: Place { ${hat.map((v, i) => `${"abcdxy"[i]}: ${v.toFixed(5)}`).join(", ")} }`,
       "}"
     ].join("\n")
@@ -223,10 +239,10 @@ export const mascotTables = (): string => {
         offers: swatches,
         wears: (swatch) => ({ [part]: id, [`${part}Color`]: swatch })
       }
-      const [idle, working = idle, asleep = idle] = worn.map((pose) =>
-        tables.part(cut, pose, wearing)
+      const [idle, working = idle, asleep = idle, calling = idle, waiting = idle] = worn.map(
+        (pose) => tables.part(cut, pose, wearing)
       )
-      return `Item { id: "${id}", swatches: "${swatches.join(" ")}", idle: ${idle}, working: ${working}, asleep: ${asleep} }`
+      return `Item { id: "${id}", swatches: "${swatches.join(" ")}", idle: ${idle}, working: ${working}, asleep: ${asleep}, calling: ${calling}, waiting: ${waiting} }`
     })
   return [
     "/// The shapes and colors of packages/bot-mascot as triangles. Made by `bun run mascots:export-art`. Don't edit it.",

@@ -20,11 +20,8 @@ priv fn State.draw_face(
     let .Some(b) = s.find(item.id) else { return }
     let at = ui.Rect.new(20.0, height / 2.0 - 29.0, 48.0, 48.0)
     kit.decoration(mut v, "portrait", at, ui.Style { blocks_input: false }) { mut v =>
-        let open = s.selected is .Some(id) && id == item.id
-        let pose: client.mascot.Activity = if item.preview is .Some(.Typing) {
-            if motion { .Working } else { .StillWorking }
-        } else if !open && s.asleep.contains(item.id) { .Asleep } else { .Idle }
-        client.mascot.draw(mut v, b.mascot, at.w, pose, .Figure)
+        let can_move = motion && v.springs.pref is .Full
+        client.mascot.draw(mut v, b.mascot, at.w, s.activity(item.id), .Figure, can_move)
     }
 }
 /// The bot or the section under the pointer, over everything in the window.
@@ -92,10 +89,11 @@ priv fn State.participant(s: State, id: str, p: kit.Palette, mut v: ui.View<Msg>
 /// BotMascotAvatar uses the same light backdrop in both appearances, with the feet below the crop.
 pub fn badge<Message>(
     mut v: ui.View<Message>, key: str, look: api.BotMascot, at: ui.Rect, pose: client.mascot.Activity = .Idle
+    can_move: bool = false
 ) {
     let style = client.mascot.portrait_style(at.w)
     kit.place_styled(mut v, key, at, style) { mut v =>
-        client.mascot.draw(mut v, look, at.w, pose, .Avatar)
+        client.mascot.draw(mut v, look, at.w, pose, .Avatar, can_move)
     }
 }
 
@@ -217,10 +215,8 @@ priv fn State.header(
                     break
                 }
             } else {
-                let working = s.list.item(key) is .Some(row) && row.preview is .Some(.Typing)
-                let animate = working && s.editor is .Closed && !p.reduce_motion && v.springs.pref is .Full
-                let pose: client.mascot.Activity = if animate { .Working } else { .Idle }
-                badge(mut v, "bot", b.mascot, ui.Rect.new(0.0, 0.0, 44.0, 44.0), pose)
+                let can_move = s.editor is .Closed && !p.reduce_motion && v.springs.pref is .Full
+                badge(mut v, "bot", b.mascot, ui.Rect.new(0.0, 0.0, 44.0, 44.0), s.activity(key), can_move)
             }
         }
         if page.thread() is .Some(_) { v.describe_name("Thread between $name") }

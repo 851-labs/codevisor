@@ -1,0 +1,104 @@
+/// How a bot moves: it breathes while it works, blinks, and looks at the pointer. The numbers are those of
+/// packages/bot-mascot, so it does the same as in the Swift app.
+namespace client.mascot
+
+/// Turned to the side from -1 to 1, and up from -1 to 1, which is down. Its eye is open at 1.
+@derive(Copy, Eq) struct Life { turn: f32 = 0.0, up: f32 = 0.0, lid: f32 = 1.0, breath: f32 = 0.0 }
+
+/// Where its feet stand, and the middle of its eye.
+priv const GROUND: (f32, f32) = (250.0, 412.0)
+priv const EYE: (f32, f32) = (250.0, 236.1)
+/// So far away the pointer has to be for about three quarters of a turn.
+priv const REACH: (f32, f32) = (170.0, 150.0)
+priv const MOST_TURN: f32 = 0.8
+priv const MOST_UP: f32 = 0.55
+priv const MOST_DOWN: f32 = 0.45
+/// How far the eye goes at a full turn, and how little up or down.
+priv const EYE_ACROSS: f32 = 34.0
+priv const EYE_UP: f32 = 6.0
+priv const TILT_DEGREES: f32 = 4.5
+
+priv const BREATH_MS: u64 = 1600
+priv const BLINK_EVERY_MS: u64 = 3700
+priv const BLINK_MS: f32 = 140.0
+
+/// It looks at a pointer that moves, and for a moment after. Then it looks ahead again and nothing moves any more, so a
+/// window that nobody uses draws nothing.
+priv const ATTENTION: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.01, bounce: 0.0 }, exit: motion.Spring { duration: 4.0, bounce: 0.0 }
+}
+priv const FOLLOW: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.42, bounce: 0.0 }, exit: motion.Spring { duration: 0.42, bounce: 0.0 }
+}
+priv const ENGAGE: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.5, bounce: 0.0 }, exit: motion.Spring { duration: 1.6, bounce: 0.0 }
+}
+/// Less than this is the trembling of a hand.
+priv const MOVED: f32 = 1.5
+priv const IS_ATTENTIVE: f32 = 0.1
+
+fn Activity.life<Msg>(a: Activity, rest: Place, mut v: ui.View<Msg>) -> Life {
+    match a {
+        // Agents can work for hours, and a window that somebody left open doesn't draw all that time.
+        .Idle | .Asleep | .Waiting => Life {}
+        .Watching => watching(rest, mut v)
+        .Working | .Calling => {
+            v.keep_moving()
+            let wave = std.f32.sin(ui.Time.from_ns(v.now_ns).cycle_ms(BREATH_MS) * 6.283185)
+            Life { breath: wave, lid: blink(v.now_ns) }
+        }
+    }
+}
+priv fn watching<Msg>(rest: Place, mut v: ui.View<Msg>) -> Life {
+    let (x, y) = v.follow_pointer()
+    let id = v.scope_id().child("mascot")
+    let is_over_window = x >= 0.0 && y >= 0.0
+    let (was_x, was_y) = (target_of(v, "seen x") ?? x, target_of(v, "seen y") ?? y)
+    let moved = is_over_window && std.f32.hypot(x - was_x, y - was_y) > MOVED
+    let (seen_x, seen_y) = if moved { (x, y) } else { (was_x, was_y) }
+    let at_x = v.spring("seen x", seen_x, FOLLOW)
+    let at_y = v.spring("seen y", seen_y, FOLLOW)
+    let held: Option<f32> = if moved { .Some(1.0) } else { .None }
+    let attention = v.spring_held("attention", 0.0, held, ATTENTION)
+    let weight = ui.clamp01(v.spring("weight", if attention > IS_ATTENTIVE { 1.0 } else { 0.0 }, ENGAGE))
+    let lid = if attention > 0.02 { blink(v.now_ns) } else { 1.0 }
+    let .Some(place) = v.place_of(id) else { return Life { lid } }
+    let (eye_x, eye_y) = rest.at(EYE.0, EYE.1)
+    let look = look_at((at_x - place.rect.x - eye_x) / rest.a, (at_y - place.rect.y - eye_y) / rest.d)
+    Life { turn: look.0 * weight, up: look.1 * weight, lid }
+}
+priv fn target_of<Msg>(v: ui.View<Msg>, name: str) -> Option<f32> {
+    if v.spring_state(name) is .Some(s) { .Some(s.target) } else { .None }
+}
+/// From how far the pointer is from the eye, in points of the artwork.
+fn look_at(dx: f32, dy: f32) -> (f32, f32) {
+    let (across, down) = (std.f32.tanh(dx / REACH.0), std.f32.tanh(dy / REACH.1))
+    (MOST_TURN * across, if down < 0.0 { MOST_UP * down } else { MOST_DOWN * down })
+}
+/// How far the eye is open at this moment.
+fn blink(now_ns: u64) -> f32 {
+    let at = ui.Time.from_ns(now_ns).cycle_ms(BLINK_EVERY_MS) * BLINK_EVERY_MS.to_f32() / BLINK_MS
+    if at >= 1.0 { return 1.0 }
+    let from_middle = std.f32.abs(2.0 * at - 1.0)
+    0.12 + 0.88 * from_middle * std.f32.sqrt(from_middle)
+}
+
+/// It leans to where it looks and stretches a little, with its feet on the ground.
+fn Life.body(l: Life) -> Place {
+    let tall = 1.0 + 0.012 * l.breath - 0.024 * l.up
+    let wide = 2.0 - tall
+    let angle = l.turn * TILT_DEGREES * 0.01745329
+    let (along, across) = (std.f32.cos(angle), std.f32.sin(angle))
+    Place { x: GROUND.0, y: GROUND.1 }
+        .after(Place { a: along * wide, b: across * wide, c: -across * tall, d: along * tall })
+        .after(Place { x: -GROUND.0, y: -GROUND.1 })
+}
+/// The eye goes around the face, so it gets narrower at the side.
+fn Life.eyewear(l: Life, at: (f32, f32)) -> Place { l.around(at, 1.0) }
+fn Life.eye(l: Life, at: (f32, f32)) -> Place { l.around(at, l.lid) }
+priv fn Life.around(l: Life, at: (f32, f32), open: f32) -> Place {
+    let narrow = 1.0 - 0.14 * l.turn * l.turn
+    Place { x: at.0 + EYE_ACROSS * l.turn, y: at.1 + EYE_UP * l.up }
+        .after(Place { a: narrow, d: open })
+        .after(Place { x: -at.0, y: -at.1 })
+}

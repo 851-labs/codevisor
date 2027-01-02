@@ -17,7 +17,7 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
         let _ = sessions.insert("${x.machine.text}:${x.id}", i)
     }
     s.index = Map.new<str, (u64, u64)>()
-    s.asleep.clear()
+    s.doing.clear()
     for i in 0..s.directories.len() {
         let d = s.directories[i]
         let m = known.machine(d.machine) ?? continue
@@ -33,7 +33,7 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
             if sessions.lookup("${d.machine.text}:${b.session_id}") is .Some(at) {
                 let x = known.sessions[at]
                 describe(mut item, x)
-                if sleeps(x) { let _ = s.asleep.insert(item.id.clone()) }
+                let _ = s.doing.insert(item.id.clone(), activity(x))
                 s.pages.observe(item.id, x, now)
                 if x.workspace == b.workspace_id && !x.position.is_empty() && !b.is_archived {
                     item.is_fixed = is_away
@@ -158,10 +158,21 @@ priv fn describe(mut row: kit.navigation.Item, x: client.workspaces.BotSession) 
     }
     if x.is_unread || x.attention is .Unread | .Failed { .. } | .LimitReached { row.indicator = .Dot(.Accent) }
 }
-/// One with nothing to say or whose agents still work or wait stays awake.
-priv fn sleeps(x: client.workspaces.BotSession) -> bool {
-    if x.attention is .Working || x.preview.is_empty() { return false }
-    !x.agents.any({ agent => agent.attention is .Working | .Question | .Approval })
+/// How it looks while another bot is open.
+priv fn activity(x: client.workspaces.BotSession) -> client.mascot.Activity {
+    if x.attention is .Working { return if x.talks { .Calling } else { .Working } }
+    if x.agents.any({ agent => agent.attention is .Working }) { return .Waiting }
+    // One with nothing to say, or whose agents need the person, stays awake.
+    if x.preview.is_empty() || x.agents.any({ agent => agent.attention is .Question | .Approval }) { return .Idle }
+    .Asleep
+}
+/// How a bot looks now. One that does nothing looks at whoever opened it.
+fn State.activity(s: State, key: str) -> client.mascot.Activity {
+    let now = s.doing.lookup(key) ?? client.mascot.Activity.Idle
+    match now {
+        .Working | .Calling => now
+        .Idle | .Asleep | .Waiting | .Watching => if s.selected == .Some(key.clone()) { .Watching } else { now }
+    }
 }
 
 /// Swift stores UUID.uuidString. The section entries can arrive in either case, even after the folds.
