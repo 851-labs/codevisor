@@ -42,6 +42,7 @@ fn State.on_dock(mut s: State, move m: client.pages.Msg, mut cmds: ui.Cmds<Msg>)
     let out = cmds.scope({ (move x: client.pages.Msg) -> Msg => .Dock(move x) }) { mut c =>
         page.on(move m, mut c)
     }
+    if out is .Some(.WentIn) { cmds.send(.WentIn) }
     if move out is .Some(.Preview(files, at, focus)) {
         cmds.send(.Preview(s.machine.text.clone(), move files, at, focus))
     }
@@ -131,11 +132,54 @@ pub fn Pages.documents_turn(
     }
     changed
 }
+pub fn Pages.browser_turn(
+    mut p: Pages, mut window: webview.Window, selected: Option<str>, replies: Vec<client.web.Reply>
+    mut visits: client.web.History
+) -> bool needs { client.web.Routes, webview.Pages } {
+    let changed = false
+    for item in mut p.pages {
+        let shows = selected is .Some(key) && item.key == key && item.state.home()
+        if !(item.state.deck is .Mounted(_, _)) { continue }
+        let .Mounted(w, page) = move std.mem.replace(mut item.state.deck, .Cached) else { continue }
+        if page.browser_turn(mut window, shows, replies, mut visits) { changed = true }
+        item.state.deck = .Mounted(move w, move page)
+    }
+    changed
+}
+/// The pages that agreed to close since the last turn.
+pub fn Pages.take_closes(mut p: Pages) -> Vec<(str, Msg)> {
+    let out: Vec<(str, Msg)> = []
+    for item in mut p.pages {
+        if !(item.state.deck is .Mounted(_, _)) { continue }
+        let .Mounted(w, page) = move std.mem.replace(mut item.state.deck, .Cached) else { continue }
+        for m in move page.take_closes() { out.push((item.key.clone(), .Dock(move m))) }
+        item.state.deck = .Mounted(move w, move page)
+    }
+    out
+}
 pub fn Pages.sites(p: Pages, selected: Option<str>) -> Vec<(client.sites.Site, bool)> {
     let out: Vec<(client.sites.Site, bool)> = []
     for item in p.pages {
         let shows = selected is .Some(key) && item.key == key && item.state.home()
         if item.state.deck is .Mounted(_, page) { for one in move page.sites(shows) { out.push(one) } }
+    }
+    out
+}
+
+/// The workspace whose panes stand beside the conversation in front.
+pub fn Pages.front_dock(p: Pages, selected: Option<str>) -> Option<client.workspaces.WorkspaceId> {
+    let .Some(key) = selected else { return .None }
+    for item in p.pages {
+        if item.key == key && item.state.home() && item.state.deck is .Mounted(w, _) { return .Some(w.id.clone()) }
+    }
+    .None
+}
+/// Every pane beside a conversation that shows a desktop.
+pub fn Pages.desktops(p: Pages) -> Vec<(client.workspaces.WorkspaceId, str, kit.dock.PaneId)> {
+    let out: Vec<(client.workspaces.WorkspaceId, str, kit.dock.PaneId)> = []
+    for item in p.pages {
+        let .Mounted(w, page) = item.state.deck else { continue }
+        for (tab, pane, _) in move page.desktops() { out.push((w.id.clone(), move tab, pane)) }
     }
     out
 }

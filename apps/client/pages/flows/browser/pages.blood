@@ -59,6 +59,12 @@ pub fn State.browser_turn(
     }
     if rows_changed { s.refresh_strip() }
     for (source, link) in links {
+        if s.index_of(source) is .Some(i) && s.tabs[i].hosted() {
+            // Chromium made the window already. Nobody keeps it, so it closes.
+            if link.popup is .Some(slot) { let _ = window.adopt(slot) }
+            if kit.is_web_url(link.url) { s.outside.push(link.url.clone()) }
+            continue
+        }
         if link.popup is .Some(slot) {
             let i = s.index_of(source) ?? continue
             let child = window.adopt(slot) ?? continue
@@ -68,6 +74,8 @@ pub fn State.browser_turn(
     }
     changed
 }
+
+pub fn State.take_outside(mut s: State) -> Vec<str> { std.mem.take(mut s.outside) }
 
 // A private callback must leave both the saved address and the title untouched.
 fn Leaf.visited(mut l: Leaf, title: str, url: str, mut edits: client.pane_sync.Edits) {

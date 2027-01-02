@@ -67,9 +67,13 @@ pub fn Pane.draw(s: Pane, size: ui.Size, controls: Controls, p: kit.Palette, mut
         v.text("title", title, label)
         if support is .LinuxSetup | .Vnc {
             kit.button(mut v, "linux", "Open Linux Desktop", kit.Button {}, p, .Linux)
+            v.main_stop()
         }
         if support is .LinuxSetup { kit.button(mut v, "setup", "Desktop Setup", kit.Button {}, p, .Setup) }
-        if support is .Mac { kit.button(mut v, "mac", "View Mac Display", kit.Button {}, p, .Mac) }
+        if support is .Mac {
+            kit.button(mut v, "mac", "View Mac Display", kit.Button {}, p, .Mac)
+            v.main_stop()
+        }
     }
 }
 

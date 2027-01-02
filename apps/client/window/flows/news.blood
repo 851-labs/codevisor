@@ -96,6 +96,9 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
     let events: Vec<client.contents.PaneEvent> = []
     for e in move client.find.Search.take_events() { events.push(.Found(move e)) }
     for e in move client.chats.Bodies.take_events() { events.push(.Body(move e)) }
+    s.bots.docks { _, mut page =>
+        for url in move page.take_outside() { let _ = client.links.Browser.open(url) }
+    }
     for e in move client.links.Browser.take_events() {
         if s.preview.opening(e.id()) { out.push(.Preview(.Answer(e))) }
         else if s.inspector.awaits_browser(e) { out.push(.Inspector(.Gallery(.Answer(e)))) }
@@ -348,6 +351,7 @@ priv fn State.recover(mut s: State, machine: client.workspaces.MachineId, why: c
     for page in mut s.pages {
         if s.known.workspace(page.id()) is .Some(w) && w.machine == machine { page.recover(why) }
     }
+    s.bots.docks { w, mut page => if w.machine == machine { page.recover(why) } }
 }
 
 fn State.shows_code_sidebar(s: State) -> bool {

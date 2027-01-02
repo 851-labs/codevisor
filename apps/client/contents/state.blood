@@ -122,7 +122,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, recent: Vec<s
                 s = .NewTab(move part)
                 return .None
             }
-            s = State.new(content)
+            // What it can show is known here, so its button is there at once for the keyboard.
+            s = if content is .Desktop { display } { .Desktop(.Offered(part.options.desktop, display.clone())) }
+                else { State.new(content) }
             .Some(.Becomes { title, content })
         }
         (.Desktop(part), .Desktop(m)) => {
@@ -350,7 +352,8 @@ pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
         .Shell(part) => { part.recover(why); .Shell(move part) }
         .Editor(part) => { part.recover(why); .Editor(move part) }
         .Review(part) => { part.recover(why); .Review(move part) }
-        .Run(part) => .Run(move part), .Side(part) => .Side(move part), .Browser(part) => .Browser(move part)
+        .Run(part) => .Run(move part), .Side(part) => .Side(move part)
+        .Browser(part) => { part.recover(); .Browser(move part) }
         .Simulator(part) => .Simulator(move part), .Desktop(part) => .Desktop(move part)
         .NewTab(part) => .NewTab(move part), .Placeholder(content) => .Placeholder(move content)
     }

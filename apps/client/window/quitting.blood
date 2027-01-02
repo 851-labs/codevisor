@@ -33,13 +33,17 @@ fn State.ask_to_quit(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.quitting is .AskingPages { .. } { return }
     let waits = false
     for page in mut s.pages { if page.ask_before_quit() { waits = true } }
+    s.bots.docks { _, mut page => if page.ask_before_quit() { waits = true } }
     if !waits { return s.ask_person(mut cmds) }
     s.quitting = .AskingPages { until_ns: cmds.now() + LONGEST_ANSWER.ns.to_u64() }
     cmds.after(LONGEST_ANSWER, .Quitting(.StopAskingPages))
 }
 /// Goes on once the last page has answered.
 fn State.hear_pages(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if s.quitting is .AskingPages { .. } && !s.pages.any({ page => page.is_asked() }) { s.ask_person(mut cmds) }
+    if !(s.quitting is .AskingPages { .. }) { return }
+    let waits = s.pages.any({ page => page.is_asked() })
+    s.bots.docks { _, mut page => if page.is_asked() { waits = true } }
+    if !waits { s.ask_person(mut cmds) }
 }
 /// Where the person is. On a Mac the question isn't part of any window.
 priv fn State.asks_in(s: State) -> WindowId {
@@ -62,6 +66,9 @@ priv fn State.ask(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.quitting = .No
     let sites: Vec<str> = []
     for page in mut s.pages {
+        for site in move page.take_objections() { if !sites.contains(site) { sites.push(move site) } }
+    }
+    s.bots.docks { _, mut page =>
         for site in move page.take_objections() { if !sites.contains(site) { sites.push(move site) } }
     }
     let loses_words = s.misses(.Drafts)

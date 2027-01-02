@@ -226,11 +226,13 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .MoveCall(e, rect, size) => s.move_call(e, rect, size, mut cmds)
         .Voice(m) => s.voice_update(move m, cmds.now())
         .Bots(.Talk(_, .Preview(machine, files, at, focus))) => s.preview_files(machine, files, at, focus, mut cmds)
+        .Bots(.Talk(_, .WentIn)) => s.go_to(.Page, mut cmds)
         .Bots(.Call) => s.dial(cmds.now())
         .Bots(.Transcript(bot)) => s.open_transcript(bot, cmds.now())
         .CloseTranscript(id) => s.close_transcript(id)
         .Bots(.Mark(change)) => s.handle(.Sidebar(.Edit(move change)), mut cmds)
         .Bots(m) => {
+            if m is .Talk(_, .Dock(.Content { msg: .Desktop(.Setup), .. })) { s.show_desktop_setup(now) }
             if m.opens_menu() { s.bots.know_archive_key(s.first_chord(.ArchiveBot)) }
             if m is .Answers(_) { s.feed.people_changed() }
             let old = s.destination()
@@ -332,8 +334,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.install_pressed(i, chat, previous)
             }
             if m is .Content { msg: .Desktop(.Setup), .. } && s.page_index() == .Some(i) {
-                if s.panes.placement(.Inspector) is .Hidden { s.panes.toggle(.Inspector, now) }
-                s.inspector.show_desktop()
+                s.show_desktop_setup(now)
             }
             let background = s.page_index() != .Some(i) && !(m is .Content { .. } | .Drag(_) | .Panes(_))
             let out = cmds.scope({ (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut c =>
@@ -347,6 +348,9 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             s.on_page_out(i, move out, mut cmds, host)
             if child is .Some(target) && s.page_index() == .Some(i) { s.visit_child(target, mut cmds) }
+        } else if s.bots.dock_owner(id) is .Some(key) {
+            // A desktop or a simulator beside a bot knows only the workspace that it is in.
+            s.handle(.Bots(.Talk(key, .Dock(move m))), mut cmds)
         }
         .Native(id, m) => s.overlays.natives.on(id, move m, mut cmds)
         .Tooltip(m) => s.overlays.tooltips.on(move m, mut cmds) { move m => .Tooltip(move m) }
