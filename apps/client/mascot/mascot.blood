@@ -109,8 +109,9 @@ fn Item.chosen(i: Item, color: str) -> Option<u64> {
     .None
 }
 
-/// The tables are text: the language copies a table of numbers as a whole for each one that is read from it. Every
-/// number has as many signs as its column, of ninety that need nothing before them in a text.
+/// The tables are text, which is half as long as numbers in the source. A test build doesn't copy it to read from it,
+/// as it does with an array. Every number has as many signs as its column, of ninety that need nothing before them in a
+/// text.
 priv fn number(table: [u8], at: u64, signs: u64) -> u64 {
     let out = 0u64
     for i in at..at + signs {

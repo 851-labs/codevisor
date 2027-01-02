@@ -1,4 +1,5 @@
 /// The rules that look at one file at a time: `long`, `params`, `pipes`, `worded`, `marks` for fields and `layers`.
+/// Also `tables`, which knows the constants of the other files.
 namespace tools.style
 
 priv const MAX_LINE_CHARS: u64 = 120
@@ -125,4 +126,47 @@ fn find_outside_access(path: str, code: str) -> Vec<str> {
         r"\bstd\.sys\.(?:\w*(?:Clock|Env|Fs|Net|Process|Random|Stdio)|FsSys|Host|command|(?:read|write|spawn)\w*)\b|\bstd\.(?:process|tasks)\b|\bhttp\.\w+"
     )
     [line_message(path, code, m.start, "`${m.group(code, 0)}` belongs to an adapter") for m in p.find_all(code)]
+}
+
+/// A test build copies 4 KB in about 150 ns, for every number that is read from them.
+priv const LARGE_TABLE: u64 = 4096
+/// The constant arrays that are so large, by their full names, with their bytes.
+fn large_tables(all: Vec<str>) -> Map<str, u64> {
+    let array = tools.regex.Regex.new(r"(?m)^(?:pub |priv )?const (\w+): \[([^\n;]+); *([\d_]+)")
+    let out = Map.new<str, u64>()
+    for code in all {
+        for m in array.find_all(code) {
+            let digits = m.group(code, 3).to_owned().replace("_", "")
+            let count = std.num.parse_u64(digits) ?? continue
+            let each: u64 = match m.group(code, 2) {
+                "u8" | "i8" | "bool" => 1, "u16" | "i16" | "f16" => 2, "u32" | "i32" | "f32" => 4
+                "u64" | "i64" | "f64" => 8
+                // A text, or something with several fields.
+                _ => 24
+            }
+            if count * each >= LARGE_TABLE { out.insert("${space_of(code)}.${m.group(code, 1)}", count * each) }
+        }
+    }
+    out
+}
+/// Where one of them is read by its place.
+fn find_copied_tables(path: str, code: str, tables: Map<str, u64>) -> Vec<str> {
+    let out: Vec<str> = []
+    for full in tables.keys_view() {
+        let name = full[(full.rfind(".") ?? continue) + 1..]
+        if !std.text.contains(code, "$name[") { continue }
+        let read = tools.regex.Regex.new("${r"(?<![\w.])((?:[\w.]+\.)?)"}$name${r"\[(?!\.\.\])"}")
+        for m in read.find_all(code) {
+            let before = m.group(code, 1)
+            if !(if before.is_empty() { full == "${space_of(code)}.$name" } else { full == "$before$name" }) { continue }
+            let size = (tables.get_cloned(full) ?? 0) / 1024
+            let says = "a test build copies all $size KB of $name for each `$name[…]`: read from one `$name[..]`"
+            out.push(line_message(path, code, m.start, says))
+        }
+    }
+    out
+}
+priv fn space_of(code: str) -> str {
+    let m = tools.regex.Regex.new(r"(?m)^namespace ([\w.]+)").find(code) ?? return ""
+    m.group(code, 1).to_owned()
 }

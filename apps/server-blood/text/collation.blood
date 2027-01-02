@@ -27,6 +27,8 @@ priv const ZERO: u32 = 0x30
 priv const NINE: u32 = 0x39
 
 priv fn weights_of(text: str, numeric: bool) -> Vec<u32> {
+    // In a test build, `WEIGHTS[at]` copies the whole table for one number.
+    let (table, expansions): ([u32], [u32]) = (WEIGHTS[..], EXPANSIONS[..])
     let weights: Vec<u32> = []
     let digits: Vec<u32> = []
     for character in text.chars() {
@@ -36,7 +38,7 @@ priv fn weights_of(text: str, numeric: bool) -> Vec<u32> {
             continue
         }
         push_number(mut weights, mut digits)
-        push_weights(mut weights, code)
+        push_weights(mut weights, code, table, expansions)
     }
     push_number(mut weights, mut digits)
     weights
@@ -53,8 +55,8 @@ priv fn push_number(mut weights: Vec<u32>, mut digits: Vec<u32>) {
     digits.clear()
 }
 
-priv fn push_weights(mut weights: Vec<u32>, code: u32) {
-    let .Some(entry) = table_entry(code) else {
+priv fn push_weights(mut weights: Vec<u32>, code: u32, table: [u32], expansions: [u32]) {
+    let .Some(entry) = table_entry(code, table) else {
         let group = if is_picture(code) { PICTURE_PRIMARY } else { LAST_PRIMARY + 1 + (code >> 15) }
         weights.push(group << 16 | COMMON)
         weights.push((code & 0x7fff | 0x8000) << 16 | COMMON)
@@ -66,18 +68,18 @@ priv fn push_weights(mut weights: Vec<u32>, code: u32) {
     }
     let start = (entry & 0xffff).to_u64()
     let count = (entry >> 16 & 0x7fff).to_u64()
-    for at in start..start + count { weights.push(EXPANSIONS[at]) }
+    for at in start..start + count { weights.push(expansions[at]) }
 }
 
 priv fn is_picture(code: u32) -> bool {
     code >= 0x2150 && code < 0x2c00 || code >= 0x1f000 && code < 0x1fc00
 }
 
-priv fn table_entry(code: u32) -> Option<u32> {
+priv fn table_entry(code: u32, table: [u32]) -> Option<u32> {
     let offset: u32 = 0
     for range in 0..RANGE_STARTS.len() {
         if code < RANGE_STARTS[range] { return .None }
-        if code < RANGE_ENDS[range] { return .Some(WEIGHTS[(offset + code - RANGE_STARTS[range]).to_u64()]) }
+        if code < RANGE_ENDS[range] { return .Some(table[(offset + code - RANGE_STARTS[range]).to_u64()]) }
         offset += RANGE_ENDS[range] - RANGE_STARTS[range]
     }
     .None
