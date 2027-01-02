@@ -278,9 +278,11 @@ priv fn Regions.before(r: Regions, d: Decl, key: ui.Id) -> Option<ui.Id> {
     r.nearest(d)
 }
 
-/// The innermost region around the holder that is still there, or else the one that had the keyboard last.
+/// The innermost region around the holder that is still there, or else the one that had the keyboard last. A region that
+/// got the keyboard before it was drawn, such as at the start of a window, has nothing around it yet.
 @budget(max_heap_allocs: 0)
 priv fn Regions.nearest(r: Regions, d: Decl) -> Option<ui.Id> {
+    if r.holder is .Some(.Region(own)) && region_node(d, own) is .Some(_) { return .Some(own) }
     for area in r.around { if region_node(d, area) is .Some(_) { return .Some(area) } }
     let k = r.visits.len()
     while k > 0 {

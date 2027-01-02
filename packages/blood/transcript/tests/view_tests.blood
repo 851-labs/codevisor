@@ -358,6 +358,39 @@ test "a screen reader hears each thing once" {
     ]
 }
 
+/// The texts of the answers, as a screen reader gets them from the top down.
+priv fn heard_texts(d: kit.testing.TestWindow<Talk, Msg>) -> Vec<str> {
+    [f.name.clone() for f in d.scene.outline() if f.role is .Label]
+}
+test "a screen reader goes through an answer part by part" {
+    let s = State {}
+    s.push(Row.reply("First.\n\n- A dot\n- Another\n\n1. A step\n\n```ts\nlet a = 1\n```\n\n| Key | Does |\n|---|---|\n| F6 | Next |"))
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    d.draw_frames(3)
+    assert heard_texts(d) == ["First.", "A dot", "Another", "1. A step", "Code: let a = 1", "Key, Does", "F6, Next"]
+}
+test "a long answer reaches a screen reader to its end, as the chat scrolls with the cursor" {
+    let s = State {}
+    let parts = ["Part $i. ${std.text.repeat("word ", 60)}" for i in 0..80]
+    s.push(Row.reply(std.text.join(parts, "\n\n")))
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    d.draw_frames(3)
+    assert heard_texts(d).any({ t => t.starts_with("Part 79.") }) && !heard_texts(d).any({ t => t.starts_with("Part 0.") })
+    for _ in 0..200 {
+        let first: Option<u64> = .None
+        for f in d.scene.outline() { if f.role is .Label && first is .None { first = .Some(f.id) } }
+        let .Some(id) = first else { assert false; return }
+        d.send_host_event(ui.engine.HostEvent {
+            kind: ui.engine.EV_A11Y_ACTION, mods: ui.engine.A11Y_ACT_VOICE, a: id.to_u32().to_i32(), b: (id >> 32).to_u32().to_i32(), t_ns: 0
+        })
+        d.draw_frames(1)
+        if heard_texts(d).any({ t => t.starts_with("Part 0.") }) { return }
+    }
+    assert false
+}
+
 test "the pointer never lands inside an emoji" {
     let s = State {}
     s.push(Row.reply("ab 👨‍👩‍👧 cd"))

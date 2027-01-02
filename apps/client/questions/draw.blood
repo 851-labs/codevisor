@@ -37,6 +37,7 @@ pub fn State.draw(
         .Editing(f) | .Failed(f, _) => f
         .Idle | .Sending(_, _) | .Waiting(_, _) | .Answered(_) | .Continue(_) | .PlanCleared(_) => return
     }
+    if s.told != s.revision { v.tell_first(.Shown) }
     let width = std.num.max(0.0, w - 24.0)
     let plan = f.purpose is .Plan(_, _)
     let box = ui.Box { w: .Fixed(w), h: .Fixed(s.height(has_proposal)) }

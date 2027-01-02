@@ -245,7 +245,9 @@ What macOS does decides. We keep our side of a conflict in these places.
 
 **Accessibility**
 - A box without a name isn't in the tree; what is in it counts as its parent's. There are more roles (their numbers are below), text ranges, help, heading levels and "open the shortcut menu". `inspect/access_lint.blood` finds controls without a name.
-- A list with numbered rows is a table with rows, cells and one column, as `NSTableView` has it.
+- A list whose numbered rows can be chosen is a table with rows, cells and one column, as `NSTableView` has it. VoiceOver says what is in a cell and never the cell's own name, so the words of a row are a text in its cell, and its buttons are actions of the row. The index of a row counts the drawn rows, which are the only ones that VoiceOver gets; a longer list says the place itself.
+- A list to read, such as a chat, is a group of its texts and buttons, which VoiceOver walks one by one. Its cursor sets the focus on whatever it reaches, and the list scrolls by that (`window/reader_scroll.blood`).
+- VoiceOver keeps quiet about a row that the arrows choose while a text field has the keyboard, and about a dialog inside the window. The host announces both. None of this shows in a tree: listen to it when you change it.
 - Each control offers only the actions and states it has. The words of a control aren't said again by the text inside it. Search and secret fields have roles of their own, and only what opens says whether it is open.
 - An app in a pane sends its tree to the window, which shows it to VoiceOver inside a group with the app's name. An action there goes back as an event and gives the pane the keyboard. Only the pane with the keyboard has a focus and makes announcements (`mac/pane_access_mac.inc`).
 - Bit 16 of a node's flags is `COLLAPSED` here, and `HAS_MENU` and `MENU_BUTTON` take the bits that upstream has free (`sem.blood`). Upstream's `SELECTABLE`, which has bit 16, is gone, because the role says it. Merged code that sets the number instead of the name would call a row collapsed.

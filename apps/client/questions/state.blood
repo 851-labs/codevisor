@@ -5,6 +5,8 @@ pub struct State {
     priv state: Stage = .Idle
     /// Invalidates queued input when the visible form, page or submission changes.
     priv revision: u64 = 0
+    /// The revision that a screen reader was told about.
+    priv told: u64 = 0
 }
 pub fn State.revision(s: State) -> u64 { s.revision }
 pub fn State.new() -> State { State {} }
@@ -24,6 +26,8 @@ pub enum Msg {
     Advance(str, u64, u64), Choose(u64), Previous, Next, Up, Down, Enter, Submit, Dismiss
     Move(ui.Id, u64), Pick(ui.Id, u64)
     Type(str), Secure(kit.SecretMsg), Field(ui.Id)
+    /// The person sees another question than before.
+    Shown
     Sent(core.RequestId), Finished(client.answers.Event)
 }
 pub fn State.observe(mut s: State, request: Option<client.chats.Request>, plan: Placement = .Above) {
@@ -98,6 +102,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     if m is .Finished(e) {
         if s.state is .Waiting(f, id) && e.id == id {
             s.revision += 1
+            if e.result is .Err(why) { c.announce(why.message()) }
             s.state = match e.result {
                 .Ok(_) => if f.purpose is .Plan(doc, _) {
                     if f.next_step() is .Some(_) { .Continue(f.clone()) } else { .PlanCleared(doc.clone()) }
@@ -108,6 +113,11 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         return
     }
     if !s.showing() { return }
+    if m is .Shown {
+        s.told = s.revision
+        if s.state is .Editing(f) | .Failed(f, _) { c.announce(f.said()) }
+        return
+    }
     if m is .Pick(list, row) {
         c.scroll(kit.scroll.content_id(list).child("choice $row"), .Reveal, false)
         m = .Choose(row)
@@ -156,6 +166,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Next => if !last { f.page += 1 }
         .Move(list, row) => if row < count {
             f.pages[i].highlight = row
+            c.announce(f.pages[i].said(row))
             if row == 0 { c.scroll(kit.scroll.content_id(list), .Start, false) }
             else { c.scroll(kit.scroll.content_id(list).child("choice $row"), .Reveal, false) }
         }
@@ -170,6 +181,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Advance(_, _, _) => {}
         .Choose(row) => {
             f.pages[i].choose(row)
+            c.announce(f.pages[i].said(row))
             if f.pages[i].other() || (f.purpose is .Plan(_, _) && f.pages[i].picked.contains(1)) {
                 f.pages[i].focus = .Requested
             }
@@ -178,7 +190,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
                 c.after(std.time.millis(250), .Advance(f.request.id.clone(), i, row))
             }
         }
-        .Field(_) | .Pick(_, _) => return
+        .Field(_) | .Pick(_, _) | .Shown => return
         .Enter | .Submit => {
             let row = f.pages[i].highlight
             // The button and text field confirm the checked answer. Only list navigation accepts the highlight.
@@ -192,6 +204,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
                     else { s.state = .PlanCleared(doc.clone()) }
                     return
                 } else if move f.reply() is .Some(reply) {
+                    c.announce("Answer sent")
                     s.state = .Sending(move f, move reply)
                     return
                 } else {

@@ -48,7 +48,7 @@ fn State.draw_commands(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
                     v.col("items", list) { mut v =>
                         if s.command_list != v.scope_id() { v.tell_first(.Suggest(.List(v.scope_id()))) }
                         for i in 0..rows.len() {
-                            rows[i].draw_row(i, i == at, r.w - 2.0 * CMD_INSET, radius, p, mut v)
+                            rows[i].draw_row((i, rows.len()), i == at, r.w - 2.0 * CMD_INSET, radius, p, mut v)
                         }
                     }
                 }
@@ -73,8 +73,9 @@ fn Suggestion.origin(row: Suggestion) -> str {
 }
 
 priv fn Suggestion.draw_row(
-    row: Suggestion, i: u64, chosen: bool, w: f32, radius: f32, p: kit.Palette, mut v: ui.View<Msg>
+    row: Suggestion, place: (u64, u64), chosen: bool, w: f32, radius: f32, p: kit.Palette, mut v: ui.View<Msg>
 ) {
+    let (i, count) = place
     let style = ui.Style {
         radius: std.num.max(0.0, radius - CMD_INSET), bg: if chosen { .Some(p.accent) } else { .None }
         hover_bg: .Some(if chosen { p.accent } else { p.fill }), pressed_bg: .Some(p.accent)
@@ -88,6 +89,7 @@ priv fn Suggestion.draw_row(
         v.keep_focus()
         v.describe_help(label, row.hint())
         if chosen { v.describe(ui.SELECTED, "") }
+        v.describe_place(i + 1, count)
         let font = p.font(.Body)
         let medium = p.font_with_face(.Body, ui.FACE_MEDIUM)
         let bright = chosen || v.is_pressed(kit.hit_id(v.scope_id()))

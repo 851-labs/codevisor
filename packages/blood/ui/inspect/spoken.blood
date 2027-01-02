@@ -1,0 +1,29 @@
+/// What a window hands to a screen reader, for tests that listen to it.
+namespace ui
+
+/// The tree of the last frame, for `mac/listen_mac.m` to read it as VoiceOver does: a line for each node, and at the end
+/// what has the keyboard.
+pub fn Scene.access_script<Msg>(w: ui.Scene<Msg>) -> str {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let gone: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let focus = w.a11y.pack_full(mut nodes, mut gone, mut bytes) ?? ui.Id.none()
+    let all: [u8] = bytes.view_of()
+    let out = ""
+    for n in nodes {
+        let label = std.enc.hex_str(all[n.label_at.to_u64()..(n.label_at + n.label_len).to_u64()])
+        let value = std.enc.hex_str(all[n.value_at.to_u64()..(n.value_at + n.value_len).to_u64()])
+        out.push("${n.id} ${n.parent} ${n.role} ${n.flags} ${n.acts} ${n.level} ${n.pos_in_set} ${n.set_size} ")
+        out.push("${n.x} ${n.y} ${n.w} ${n.h} $label $value\n")
+    }
+    out.push("end ${focus.bits}\n")
+    out
+}
+
+/// What the app announced since the last call. In a real window the screen reader says it.
+pub fn Scene.take_announced<Msg>(mut w: ui.Scene<Msg>) -> Vec<str> {
+    let said: Vec<str> = []
+    for e in w.menus.errands { if e is .Say { wire } { said.push(std.text.from_utf8_lossy(wire.view_of())) } }
+    w.menus.errands.retain({ e => !(e is .Say { .. }) })
+    said
+}

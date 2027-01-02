@@ -1,0 +1,33 @@
+/// What VoiceOver says on a Mac for the trees of a test window. `ui/mac/listen_mac.m` gives them to the real host of the
+/// Mac and reads the result by the rules that VoiceOver has.
+namespace kit.testing
+
+pub struct VoiceOver { program: str }
+
+/// Builds the reader in `folder`. Only on a Mac.
+pub fn VoiceOver.build(folder: str) -> VoiceOver needs { std.sys.Process } fails { std.sys.IoError } {
+    let program = "$folder/listen"
+    let cmd = std.sys.command("xcrun")
+    for a in [
+        "clang", "-std=c23", "-fobjc-arc", "-mmacosx-version-min=15.0", "-Ipackages/blood/ui/mac", "-Ipackages/blood/ui"
+        "packages/blood/ui/mac/listen_mac.m", "-framework", "Cocoa", "-o"
+    ] { std.sys.arg(mut cmd, a) }
+    std.sys.arg(mut cmd, program)
+    assert std.sys.Process.run_status(cmd)?.status is std.sys.Exit.Code { code: 0 }
+    VoiceOver { program }
+}
+
+/// A line for each stop of its cursor, such as "row: Fix the map, unread", and "said: …" for what is announced. A line
+/// that starts with "SILENT" has no words, or only those of its buttons. `script` has one tree of
+/// `Scene.access_script` after the other, and "listen" after the one to go through.
+pub fn VoiceOver.hear(
+    reader: VoiceOver, script: str
+) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let path = "${reader.program}.txt"
+    std.sys.Fs.write(path, std.bytes.of_str(script))?
+    let cmd = std.sys.command(reader.program)
+    std.sys.arg(mut cmd, path)
+    let out = std.sys.Process.run_status(cmd)?
+    assert out.status is std.sys.Exit.Code { code: 0 }
+    [t.clone() for t in out.stdout.lines()]
+}

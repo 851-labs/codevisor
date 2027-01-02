@@ -44,6 +44,19 @@ fn Page.entry(p: Page) -> Option<api.QuestionAnswerEntry> {
     .Some(api.QuestionAnswerEntry { answers: move labels, note: move note })
 }
 
+/// The arrows go through the choices while the keyboard stays in the message field, so a screen reader is told.
+fn Page.said(p: Page, row: u64) -> str {
+    if row >= p.count() { return "" }
+    let name = if row < p.spec.options.len() { p.spec.options[row].label.clone() } else { "Other" }
+    let state = if p.picked.contains(row) { ", selected" } else { "" }
+    "$name$state, ${row + 1} of ${p.count()}"
+}
+fn Form.said(f: Form) -> str {
+    let p = f.pages[f.page]
+    let choices = if p.spec.options.is_empty() { "" } else { " with ${p.count()} choices" }
+    "Question$choices: ${p.spec.title}"
+}
+
 /// Choose placement once so clearing a draft does not move the card under the pointer.
 pub enum Placement { Above, InPlace }
 struct Form {

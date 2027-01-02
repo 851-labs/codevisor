@@ -271,6 +271,7 @@ priv fn paint_message(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, matche
     let a = g.text_drawing(r, matches)
     if r.row.outgoing() { a.p.foreground = g.p.on_accent }
     a.paint(mut v)
+    if r.row.shape is .Reply { a.describe_texts(mut v) }
     if r.row.reply_style is .Proposal { proposal_icon(mut v, g, r) }
     draw_quotes(mut v, g, r)
     if r.row.delivery is .Sending(since) {
@@ -295,6 +296,8 @@ fn Row.accessibility_name(r: Row) -> str {
     if r.style is .Marker(_) { return r.title.clone() }
     if r.style is .Thread(a) { return a.name.clone() }
     if r.reply_style is .Proposal { return "Proposed Plan" }
+    // It says itself what it is, such as "Worked for 9s".
+    if r.shape is .Note && !r.text.is_empty() { return accessibility_excerpt(r.text).to_owned() }
     if r.card is .Some(c) && c.style is .Inline(action) {
         if action is .SetUp | .Declined || !c.decline_title.is_empty() { return c.title.clone() }
         return "Plugin"
@@ -310,6 +313,7 @@ fn Row.accessibility_name(r: Row) -> str {
 /// What a screen reader says for the row. The lines of work and their text have elements of their own.
 priv fn accessibility_text(row: Row, doc: kit.markdown.Doc) -> view str {
     match row.shape {
+        .Note if !row.text.is_empty() => ""
         .Prompt | .Reply | .Note | .Code => accessibility_excerpt(doc.text)
         .Actions => "Answer actions"
         .History(_) | .Work | .Status | .Generation(_) | .Delivery | .Card => row.text[0..]

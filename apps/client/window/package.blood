@@ -2,6 +2,7 @@
 Package {
     name: "client.window"
     caps: []
+    test_caps: [.Env, .Fs, .Process]
     deps: [
         Dep { name: "client.web" }
         Dep { name: "webview", allow_ffi: true }

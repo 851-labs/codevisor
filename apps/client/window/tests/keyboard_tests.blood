@@ -4,11 +4,11 @@ namespace client.window
 priv const SHIFT: ui.Mods = ui.Mods { shift: true }
 
 /// What the window shows, and how somebody got there with keys alone.
-@derive(Copy, Eq, Show, std.Variants) priv enum Scenery {
+@derive(Copy, Eq, Show, std.Variants) enum Scenery {
     NewChat, Tabs, Split, Files, Editor, Find, Review, Drawer, Palette, Settings, Bots, BotForm
     AddProject, Feed
 }
-priv fn open_scenery(one: Scenery) -> kit.testing.TestWindow<Page, Msg> {
+fn open_scenery(one: Scenery) -> kit.testing.TestWindow<Page, Msg> {
     let w = if one is .Drawer { 600.0 } else { 1280.0 }
     let d = open_window(w, client.samples.snapshot())
     let workspace = match one {
@@ -227,6 +227,19 @@ test "what is typed while a button has the keyboard goes to the message" {
         }
         assert tried >= 4
     }
+}
+test "a question takes the arrows from the message, and not from a control that has the keyboard" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" }))
+    hear_answers(mut d)
+    rest(mut d)
+    assert d.shows("By country code") && d.focused_name().starts_with("Message")
+    d.key(.Tab)
+    assert d.focused_name().starts_with("Attach")
+    for key in [ui.KeyIn.Down, .Enter] { d.key(key) }
+    rest(mut d)
+    let choices = [f.has(ui.CHECKED) for f in d.scene.outline() if f.role is .Radio && f.name.starts_with("By country")]
+    assert choices == [false, false]
 }
 test "a click on a workspace goes into it" {
     let d = open_scenery(.NewChat)

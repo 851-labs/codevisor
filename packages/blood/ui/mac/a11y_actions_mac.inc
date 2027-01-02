@@ -17,6 +17,24 @@
 - (BOOL)accessibilityPerformIncrement { return [self step:UI_A11Y_ACT_MORE]; }
 - (BOOL)accessibilityPerformDecrement { return [self step:UI_A11Y_ACT_LESS]; }
 
+// A line between two panes stands or lies.
+- (NSAccessibilityOrientation)accessibilityOrientation {
+    return self.relH > self.relW ? NSAccessibilityOrientationVertical : NSAccessibilityOrientationHorizontal;
+}
+
+// VoiceOver asks for this when its cursor gets to something out of sight. It has only this older way to ask.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#pragma clang diagnostic ignored "-Wdeprecated-implementations"
+- (NSArray<NSAccessibilityActionName> *)accessibilityActionNames {
+    return [[super accessibilityActionNames] arrayByAddingObject:SCROLL_TO_VISIBLE];
+}
+- (void)accessibilityPerformAction:(NSAccessibilityActionName)action {
+    if ([action isEqualToString:SCROLL_TO_VISIBLE]) [self.store emitAction:UI_A11Y_ACT_VOICE nodeId:self.nodeId];
+    else [super accessibilityPerformAction:action];
+}
+#pragma clang diagnostic pop
+
 // The buttons that a row shows under the pointer, such as Pin and Archive, as actions of the row itself.
 - (void)addActionsTo:(NSMutableArray<NSAccessibilityCustomAction *> *)out {
     for (UiA11yElement *child in self.childList) {
@@ -76,7 +94,7 @@
         break;
     }
     if (!hit) return nil;
-    id target = hit.isItemRow ? (id)[hit part:UI_A11Y_PART_CELL] : (id)hit;
+    id target = hit.isItemRow ? (id)[hit part:UI_A11Y_PART_CELL] : hit.isTextRow ? (id)[hit part:UI_A11Y_PART_WORDS] : (id)hit;
     return [[NSAccessibilityCustomRotorItemResult alloc] initWithTargetElement:target];
 }
 
@@ -114,6 +132,7 @@
         selector == @selector(accessibilityVisibleColumns) || selector == @selector(accessibilitySelectedColumns) ||
         selector == @selector(accessibilitySelectedCells) ||
         selector == @selector(accessibilityCellForColumn:row:)) return self.isTable;
+    if (selector == @selector(accessibilityOrientation)) return self.roleRaw == UI_A11Y_ROLE_SPLITTER;
     if (selector == @selector(isAccessibilityEnabled)) return !self.isItemRow;
     if (selector == @selector(accessibilityVisibleChildren)) return self.isItemRow;
     // Of a cell.
