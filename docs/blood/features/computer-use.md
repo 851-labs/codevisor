@@ -142,5 +142,7 @@ The local preview samples a 64-pixel crop of that same pointer with its tip at t
 - [ ] (M) Watch an agent that uses an app on another computer, with its pointer, and open that desktop from the live view. Simulated answers work.
 - [ ] (M) Two chats side by side each show the app of their agent. Now only the one that had the keyboard last does.
 - [ ] (S) Keep an app behind every window of mine while an agent clicks in it by position. Now only the window I work in comes back on top, in both apps.
+- [ ] (M) Record a window that others cover, or a hidden one. In a trial with Calculator macOS never sent a first picture, and the recording ended after ten seconds with "did not respond in time". With the window in front it began in 0.2 seconds. Both apps wait for that picture in the same way. In other trials a covered window did record, while its live view was running and the agent had just used the app, so find out first what makes the difference. The picture that an agent gets when it reads the app could be the first one.
+- [ ] (S) Click in Calculator by position. With the signed app of January 1, 13:05, nothing arrived, in the background and in front, and the agent heard "delivered". By element it worked. That app still had other hands (before #3573), so try it again first.
 - [ ] (S) Open a recording from the chat where the agent put it, with a real agent. The practice agent can't write its own answers.
 - [ ] (S) Say on the sheet that macOS asks for an administrator's password or Touch ID. Neither app does.
