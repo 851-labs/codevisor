@@ -44,3 +44,18 @@ test "only a removed chat can reset a pane and an old button cannot reset a rest
         assert d.page.out is .Some(.ResetTab)
     }
 }
+
+test "a page of earlier messages that got lost with the connection is asked for again" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        report(mut d, .Offline)
+        d.page.state.earlier = .Asked { height: 40.0 }
+        d.page.state.asks = []
+        report(mut d, .Current)
+        assert d.page.state.asks.len() == 1 && d.page.state.asks[0] is .LoadEarlier
+        // Without a break nothing is asked for twice.
+        d.page.state.asks = []
+        report(mut d, .Current)
+        assert d.page.state.asks.is_empty()
+    }
+}

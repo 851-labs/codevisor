@@ -147,17 +147,19 @@ fn State.apply_preference(mut s: State, setting: client.preferences.Setting) {
             let _ = s.commands.keymap.from_text(s.chosen.preferences.text(.Shortcuts))
         }
         .PaletteUsage => s.commands.palette.set_usage(s.chosen.preferences.text(setting))
+        .IosDistribution => for page in mut s.pages { page.show_builds(s.chosen.build_cards(), 0) }
         // Asked for when it matters, or by a part that isn't here yet.
         .AskBeforeQuitting | .AskBeforeClosing | .MenuBarMode | .KeepArchived | .ShareAnalytics | .ShareCrashReports
         | .Notifications | .Banners | .Sounds | .FinishedSound | .QuestionSound | .UpdateChannel | .ConnectedAgents
-        | .DeveloperMode | .IosDistribution | .SentryEvents | .Voice | .CallAnchor | .HarnessNotices => {}
+        | .DeveloperMode | .SentryEvents | .Voice | .CallAnchor | .HarnessNotices => {}
     }
 }
-priv const APPLIED_HERE: [client.preferences.Setting; 19] = [
+priv const APPLIED_HERE: [client.preferences.Setting; 20] = [
     .Appearance, .Shortcuts, .InspectorPresented, .InspectorTab, .InspectorCollapsed,
     .SidebarBotSections, .SidebarBotArchive,
     .SidebarMode, .SidebarCollapsed, .SidebarSelections, .Feed, .SidebarGroups,
     .SidebarArchive, .SidebarList, .SidebarPinned, .AccountMachines, .FavoriteModels, .OpenProgress, .PaletteUsage
+    .IosDistribution
 ]
 fn State.refresh_settings(mut s: State, now: u64) {
     let .Some(settings) = std.mem.take(mut s.settings) else { return }

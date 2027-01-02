@@ -1,0 +1,53 @@
+/// What happened between the messages, such as the end of another agent's work.
+namespace transcript
+
+priv const MAX_NAME: f32 = 180.0
+priv const ICON: f32 = 14.0
+/// On both sides of the words, inside what the pointer can press.
+priv const PADDING: f32 = 8.0
+/// From there to the rules.
+priv const RULE_GAP: f32 = 10.0
+
+fn draw_divider(
+    mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, d: Divider, spot: LineLayout, y: f32
+) {
+    let w = g.plan.page_size.column
+    let font = g.p.font(.Caption)
+    let icon = if line.symbol.is_none() { 0.0 } else { ICON + 6.0 }
+    let aside = if d.aside.is_empty() { 0.0 } else { std.f32.ceil(v.measure_text(d.aside, font)) + 6.0 }
+    let gap: f32 = if d.name.is_empty() { 0.0 } else if d.has_name_last { 6.0 } else { 3.0 }
+    let room = std.num.max(1.0, w - (PADDING + RULE_GAP) * 2.0 - 40.0 - icon - aside - gap)
+    let name = kit.truncate(mut v, d.name, font, std.num.min(MAX_NAME, room / 2.0), .Tail)
+    let name_w = std.f32.ceil(v.measure_text(name, font))
+    let words = kit.truncate(mut v, d.words, font, room - name_w, .Tail)
+    let words_w = std.f32.ceil(v.measure_text(words, font))
+    let inner = icon + name_w + gap + words_w + aside
+    let left = std.f32.floor((w - inner) / 2.0)
+    let rule = g.p.mixed_ink(0.1)
+    let middle = y + std.f32.floor(spot.h / 2.0)
+    let side = left - PADDING - RULE_GAP
+    kit.fill_rect(mut v, ui.Rect.new(r.x, middle, side, 1.0), rule)
+    kit.fill_rect(mut v, ui.Rect.new(r.x + w - side, middle, side, 1.0), rule)
+    let at = kit.open_place_at(mut v, "line${spot.line}", r.x + left - PADDING, y)
+    let fill = g.p.mixed_ink(if line.open { 0.1 } else { 0.0 })
+    let style = v.style(ui.Style { bg: .Some(fill), radius: spot.h / 2.0, focus_for: v.scope_id().child("head") })
+    let head = v.open_stack("head", ui.Box { w: .Fixed(inner + PADDING * 2.0), h: .Fixed(spot.h), style })
+    let base = g.row_baseline(spot.h)
+    // Words are painted on the box, so they come before the icon that is in it.
+    let icon_x = PADDING + if d.has_name_last { words_w + gap } else { 0.0 }
+    let name_x = icon_x + icon
+    let words_x = if d.has_name_last { PADDING } else { name_x + name_w + gap }
+    kit.paint_text(mut v, words, words_x, base, words_w, font, g.p.secondary)
+    if !name.is_empty() { kit.paint_text(mut v, name, name_x, base, name_w, font, g.p.label) }
+    if aside > 0.0 {
+        kit.paint_text(mut v, d.aside, PADDING + inner - aside + 6.0, base, aside - 6.0, font, g.p.tertiary)
+    }
+    if !line.symbol.is_none() {
+        let glyph = kit.Glyph { symbol: line.symbol, color: g.p.secondary, side: ICON, size: 12.0 }
+        glyph.draw(mut v, "icon", icon_x, (spot.h - ICON) / 2.0)
+    }
+    kit.set_accessibility_label(mut v, if d.aside.is_empty() { line.title } else { "${line.title}, ${d.aside}" })
+    v.end(move head)
+    add_toggle(mut v, g, r, line, spot)
+    v.end(move at)
+}

@@ -48,24 +48,27 @@ Failure notices wrap the explanation in place so the cause stays readable withou
 
 **Codevisor's own steps.** A workflow shows its description, and what it does right now while it runs. Its icon is that of the site, app or plugin that it uses, which comes from the machine of the chat. After a failure the title says why in a few words, and opening it gives the whole reason without the lines of the program. A success shows its result without empty parts, and its pictures, which open in the lightbox. Skills and the search for tools have titles of their own. Several of these in a row are “Used 3 integration tools”.
 
+**iPhone builds.** Their cards show only while iOS Distribution is on. The Mac shows the app’s own icon, its version, and that the iPhone downloads it. After it has expired the card asks for a new build.
+
+**Mentions.** Only the feed has them. In a chat neither the Swift app nor this one gives an @ a meaning.
+
 **Forks and compaction.** A fork says which chat it came from. While the agent makes room the line of activity says “Compacting context”, and after the turn “Context compacted” stands over the answer. After reopening a chat it comes back with the steps of that turn. A picture that couldn't be made does the same.
 
-Server-attributed task results, updates and messages from other agents have disclosures. For a known child, the name comes from the matching chat and server. An unknown sender stays “Agent”. Pasted event markup in a message you write stays ordinary text.
+Server-attributed task results, updates and messages from other agents stand in the middle between two rules, with the name and the logo of the agent, such as “Atlas finished”. Clicking one opens its words below it, where Swift shows them in a popover, so that they can be selected and read along with the chat. The name of a child or of the agent that started this chat comes from the matching chat and server, any other one from the event, and an unknown sender stays “Agent”. Several events that come together count as “and 3 more”. What a message quotes shows as a quotation. One that waits for a step of the agent says “Waiting on tool”. Pasted event markup in a message you write stays ordinary text.
 
 ## Left
 
 - [ ] (M) Scroll quickly through thousands of messages while an answer streams without stuttering or using more memory as I read back.
 - [ ] (M) See earlier reasoning after reopening a chat when the provider shares it. This waits for server history.
-- [ ] (M) Recognize mentions in sent and older messages and open the person or resource I mentioned.
 - [ ] (M) See cached messages and attachments after restarting, even before my machine reconnects. This waits for client-foundation.
 - [ ] (S) Tell an empty chat from one still loading, and see when the machine goes offline while reading cached messages.
 - [ ] (S) Check the same failed-answer detail in an archived chat as in a live chat, with no Retry button.
 - [ ] (S) See the same subtly rounded Reset Tab button when a chat disappears. This waits for client-look to support the standard button shape.
 - [ ] (M) See why an unavailable agent cannot reply. This waits for client-foundation.
 - [ ] (S) Expand work in one view without changing another and reopen the tab without the old selection. The two-view check waits for a Swift reference.
-- [ ] (M) Read quoted text in a message from another agent and see whether a queued message is waiting on a tool. Queue actions wait for client-foundation.
+- [x] (M) Read quoted text in a message from another agent and see whether a queued message is waiting on a tool.
 - [ ] (S) Retry an answer that an event started without the event's words looking like mine. Today's Mac app shows them as mine too; this waits for the server to accept a retry of an earlier message.
-- [ ] (M) Recognize a machine that went offline before a preview loaded. The offline preview check waits for a Swift reference.
+- [x] (M) Recognize a machine that went offline before a preview loaded.
 - [ ] (L) Inspect pending edits and blocked or cancelled steps without losing my place.
 - [ ] (S) Read changed lines with the same space between the signs and the code as in the Mac app.
 - [x] (M) See image generation progress in the right place above the composer, cancel the request, understand failures and open the resulting image.
@@ -75,7 +78,7 @@ Server-attributed task results, updates and messages from other agents have disc
 - [ ] (M) Use plugin cards and inline apps without leaving the answer. This waits for client-plugins.
 - [ ] (M) Follow sandbox startup and logs, wake a paused session and recognize a restart.
 - [x] (M) See when a usage limit resets and cancel an automatic resume.
-- [ ] (L) With iOS Distribution enabled, see a build’s title and version on Mac, hand it to my iPhone and request another after expiry.
+- [x] (L) With iOS Distribution enabled, see a build’s title and version on Mac, hand it to my iPhone and request another after expiry.
 
 ## Parity check
 

@@ -6,6 +6,8 @@ namespace client.media
     LinkPreview { machine: str, url: str }
     PluginIcon { machine: str, plugin: str, host: str, dark: bool }
     SiteIcon { machine: str, origin: str, dark: bool }
+    /// Of an iPhone app that an answer built. The chat has it already, as a PNG in base64.
+    BuildIcon { build: str, png: str }
     /// Of an app on a Mac, by its bundle.
     AppIcon { machine: str, bundle: str, path: str }
     Attachment { machines: Vec<str>, file: str }

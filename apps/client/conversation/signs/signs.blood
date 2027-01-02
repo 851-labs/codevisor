@@ -3,7 +3,13 @@ namespace client.conversation
 
 struct SignPicture { sign: client.chats.Sign, stage: Thumbnail }
 /// What the steps show besides words: the icons, and the pictures that open workflows made.
-struct Art { dark: bool = false, signs: Vec<SignPicture> = [], shots: Vec<Tile> = [] }
+struct Art {
+    dark: bool = false, signs: Vec<SignPicture> = [], shots: Vec<Tile> = []
+    builds: BuildCards = .Hidden, build_icons: Vec<BuildIcon> = []
+}
+/// What iPhone apps an answer built shows only to those who turned iOS Distribution on.
+@derive(Copy, Eq) pub enum BuildCards { Hidden, Shown }
+struct BuildIcon { build: str, png: str, stage: Thumbnail }
 
 fn sign_icon(sign: Option<client.chats.Sign>) -> client.icons.Icon {
     match sign {
@@ -41,6 +47,12 @@ fn State.want_signs(mut s: State) {
         }
     }
     s.art.signs.append_move(move wanted)
+    s.want_build_icons()
+}
+/// What the machine couldn't give while it was away.
+fn State.retry_signs(mut s: State) {
+    for one in mut s.art.signs { if one.stage is .Failed(_) { one.stage = .Requested } }
+    for one in mut s.art.shots { if one.stage is .Failed(_) { one.stage = .Requested } }
 }
 /// Some icons have another drawing for dark windows.
 fn State.show_signs_for(mut s: State, dark: bool, now: u64) {

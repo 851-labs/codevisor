@@ -95,6 +95,9 @@ pub fn State.thumbnails(s: State, machine: client.workspaces.MachineId) -> Vec<M
     out
 }
 
+pub fn State.show_builds(mut s: State, builds: client.conversation.BuildCards, now: u64) {
+    for tab in mut s.tabs { for leaf in mut tab.leaves { leaf.content.show_builds(builds, now) } }
+}
 pub fn State.rest(mut s: State, power: client.workspaces.Power, now: u64) {
     for tab in mut s.tabs { for leaf in mut tab.leaves { leaf.content.rest(power, now) } }
 }

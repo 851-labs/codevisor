@@ -11,7 +11,11 @@ fn State.follow_rentals(mut s: State, now: u64) {
         if s.known.workspace(page.id()) is .Some(w) && s.known.machine(w.machine) is .Some(m) {
             page.rest(m.power(), now)
         }
+        page.show_builds(s.chosen.build_cards(), now)
     }
+}
+fn Chosen.build_cards(c: Chosen) -> client.conversation.BuildCards {
+    if c.preferences.is_on(.IosDistribution) { .Shown } else { .Hidden }
 }
 fn State.give_back(mut s: State, move box: str) {
     s.chosen.rentals.release(move box)

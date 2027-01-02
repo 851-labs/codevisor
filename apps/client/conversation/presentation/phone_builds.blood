@@ -1,15 +1,64 @@
 /// The iPhone apps that an answer built. The Mac only says where to get them.
 namespace client.conversation
 
-fn build_row(id: transcript.RowId, a: client.chats.Interaction) -> transcript.Row {
-    transcript.Row.card(card_of(a)).with_id(id)
+fn build_row(id: transcript.RowId, a: client.chats.Interaction, art: Art) -> transcript.Row {
+    let card = card_of(a)
+    if a.build() is .Some(b) && art.build_icons.find({ i => i.build == b.id }) is .Some(one)
+        && one.stage is .Ready(image) { card.picture = image.source.clone() }
+    transcript.Row.card(card).with_id(id)
 }
+fn Art.hides(art: Art, a: client.chats.Interaction) -> bool { art.builds is .Hidden && a.build().is_some() }
+
+pub fn State.show_builds(mut s: State, builds: BuildCards, now: u64) {
+    if s.art.builds == builds { return }
+    s.art.builds = builds
+    s.want_signs()
+    s.sync_rows(.All, now)
+}
+fn State.want_build_icons(mut s: State) {
+    if s.art.builds is .Hidden { return }
+    for item in s.known.items {
+        let .Turn(t) = item else { continue }
+        for part in t.parts {
+            let .Asked(a) = part else { continue }
+            let .Some(b) = a.build() else { continue }
+            if b.icon.is_empty() || s.art.build_icons.any({ i => i.build == b.id }) { continue }
+            s.art.build_icons.push(BuildIcon { build: b.id.clone(), png: b.icon.clone(), stage: .Requested })
+        }
+    }
+}
+fn State.ask_build_icon(s: State) -> Option<Msg> needs { client.media.Library } {
+    let one = s.art.build_icons.find({ i => i.stage is .Requested })?
+    let origin = client.media.Origin.BuildIcon { build: one.build.clone(), png: one.png.clone() }
+    let id = client.media.Library.load(client.media.Source { origin, name: "Icon.png", kind: .Picture }, .Small)
+    .Some(.LoadingBuildIcon(one.build.clone(), id))
+}
+fn State.loading_build_icon(mut s: State, build: str, id: core.RequestId) {
+    for one in mut s.art.build_icons { if one.build == build && one.stage is .Requested { one.stage = .Loading(id) } }
+}
+fn State.awaits_build_icon(s: State, id: core.RequestId) -> bool {
+    s.art.build_icons.any({ i => i.stage is .Loading(ticket) && ticket == id })
+}
+fn State.build_icon_arrived(mut s: State, move e: client.media.Event, now: u64) {
+    let at = s.art.build_icons.find_index({ i => i.stage is .Loading(ticket) && ticket == e.id }) ?? return
+    let build = s.art.build_icons[at].build.clone()
+    s.art.build_icons[at].stage = match move e.state {
+        .Waiting | .Loading { .. } | .Stream(_) => return
+        .Ready(copy) => .Ready(kit.images.Image {
+            name: "Icon", source: "file:${copy.path}", width: copy.width, height: copy.height
+        })
+        .Failed(reason) => .Failed(move reason)
+    }
+    s.repaint({ t => t.parts.any({ part => part is .Asked(a) && a.build() is .Some(b) && b.id == build }) }, now)
+}
+
 priv fn card_of(a: client.chats.Interaction) -> transcript.Card {
     let is_expired = a.outcome is .Dismissed
     transcript.Card {
         style: .Inline(if is_expired { .Unavailable } else { .Elsewhere })
         symbol: client.icons.Icon.Simulator.symbol(), end_symbol: client.icons.Icon.Simulator.symbol()
-        title: a.request.questions[0].title.clone()
+        // Which version it was says nothing any more.
+        title: if is_expired && a.build() is .Some(b) { b.app.clone() } else { a.request.questions[0].title.clone() }
         detail: if is_expired { "Build expired. Ask for a new build." }
             else { "Open Codevisor on your iPhone to download." }
         accept_title: ""
@@ -55,7 +104,7 @@ fn expire_builds(mut c: client.chats.Chat, now_ms: i64, mut changed: Set<str>) -
 
 test "a build is offered until it expires, and then says so" {
     let at = 1_000_000i64
-    let a = client.chats.build_card("one", "Lamp 1.2 (34)", at)
+    let a = client.chats.build_card("Lamp 1.2 (34)", client.chats.PhoneBuild { id: "one", app: "Lamp", expires_ms: at })
     let card = card_of(a)
     let c = client.chats.Chat { items: [.Turn(client.chats.Turn {
         id: "t", parts: [.Asked(a)], progress: .Ended { seconds: 1 }
@@ -66,4 +115,5 @@ test "a build is offered until it expires, and then says so" {
     assert card.style is .Inline(.Elsewhere)
     assert expire_builds(mut c, at, mut changed) is .None && changed.contains("t") && open_builds(c).is_empty()
     assert c.items[0] is .Turn(t) && t.parts[0] is .Asked(old) && card_of(old).style is .Inline(.Unavailable)
+    assert c.items[0] is .Turn(t) && t.parts[0] is .Asked(old) && card_of(old).title == "Lamp"
 }

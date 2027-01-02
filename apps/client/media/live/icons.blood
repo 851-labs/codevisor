@@ -1,0 +1,20 @@
+/// Pictures that come with what was said, and only need a file to be drawn from.
+namespace client.media.live
+
+fn build_icon(build: str, png: str, folder: Option<str>) -> client.media.State needs {
+    client.saving.Image, std.sys.Fs, std.sys.Process, std.sys.Random
+} {
+    let .Some(dir) = folder else { return .Failed("No room for a local copy.") }
+    let path = "$dir/build-${std.hash.fnv1a_from(std.hash.fnv1a_from(std.hash.FNV_BASIS, build), png)}.png"
+    if (try std.sys.Fs.stat(path)) is .Err(_) {
+        let bytes = std.enc.base64_decode_vec(std.bytes.of_str(png).view_of(), .Standard) ?? {
+            return .Failed("The icon can’t be read.")
+        }
+        let id = std.Uuid.v4() ?? return .Failed("Couldn’t create a local copy.")
+        let temp = "$dir/${std.Uuid.text(id)}.part"
+        if (try store(temp, bytes.view_of())) is .Err(_) || (try std.sys.Fs.rename(temp, path)) is .Err(_) {
+            return .Failed("Couldn’t create a local copy.")
+        }
+    }
+    ready(path, .Picture, .Small, folder)
+}

@@ -13,6 +13,8 @@ namespace client.conversation
 
 struct Children {
     items: Vec<Child> = []
+    /// The chat that started this one. It writes here too.
+    parent: Option<Child> = .None
     /// Those that have no chat yet.
     arrivals: Vec<client.rentals.Arrival> = []
     panel: kit.PopoverState = .Closed
@@ -20,9 +22,28 @@ struct Children {
 fn Children.is_empty(c: Children) -> bool { c.items.is_empty() && c.arrivals.is_empty() }
 fn Children.count(c: Children) -> u64 { c.items.len() + c.arrivals.len() }
 
-pub fn State.set_children(mut s: State, move items: Vec<Child>) {
+/// The lines of their messages have their names, which can come after the messages.
+pub fn State.set_children(mut s: State, move items: Vec<Child>, parent: Option<Child> = .None) {
+    let before = s.senders()
     s.children.items = move items
+    s.children.parent = parent.clone()
     s.children.drop_arrived()
+    if same_names(before, s.senders()) { return }
+    let changed: Set<str> = Set.new()
+    for item in s.known.items { if item is .Prompt(p) && is_notice(p) { let _ = changed.insert(p.id.clone()) } }
+    if !changed.is_empty() { s.sync_rows(.Items(move changed), 0) }
+}
+fn State.senders(s: State) -> Vec<Child> {
+    let all = s.children.items.clone()
+    if s.children.parent is .Some(one) { all.push(one.clone()) }
+    all
+}
+priv fn same_names(a: Vec<Child>, b: Vec<Child>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].chat != b[i].chat || a[i].title != b[i].title || a[i].harness != b[i].harness { return false }
+    }
+    true
 }
 /// Agents that this chat started on machines that are still being set up.
 pub fn State.set_arrivals(mut s: State, all: Vec<client.rentals.Arrival>) {

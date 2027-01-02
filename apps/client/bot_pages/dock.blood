@@ -80,9 +80,18 @@ pub fn Pages.focus_toward(mut p: Pages, key: str, side: kit.dock.Side, mut cmds:
     went
 }
 
-pub fn Pages.ask_docks(mut p: Pages, selected: Option<str>, known: client.workspaces.Snapshot)
+pub fn Pages.ask_docks(
+    mut p: Pages, selected: Option<str>, known: client.workspaces.Snapshot, builds: client.conversation.BuildCards
+)
     -> Vec<(str, Msg)> needs { client.pages.Services, client.media.Library, client.pane_sync.Panes } {
     let out: Vec<(str, Msg)> = []
+    for item in mut p.pages {
+        for pane in mut item.state.panes { pane.chat.show_builds(builds, 0) }
+        if !(item.state.deck is .Mounted(_, _)) { continue }
+        let .Mounted(w, page) = move std.mem.replace(mut item.state.deck, .Cached) else { continue }
+        page.show_builds(builds, 0)
+        item.state.deck = .Mounted(move w, move page)
+    }
     if selected is .Some(key) && p.current(key) is .Some(state) {
         for pane in state.panes {
             if pane.page != state.page { continue }
