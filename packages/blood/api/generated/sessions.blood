@@ -31,6 +31,8 @@ impl std.Json for AttachmentKind {
     pub mime_type: str
     pub size_bytes: i64
     pub kind: AttachmentKind
+    @std.Json(omit_empty: true) pub width: Option<i64> = .None
+    @std.Json(omit_empty: true) pub height: Option<i64> = .None
 }
 
 @derive(Eq, Show) pub enum SessionSidebarState { Idle, InProgress, WaitingForUser, Unread, Errored, Unrecognized(str) }

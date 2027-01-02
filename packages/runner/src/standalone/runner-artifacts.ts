@@ -11,6 +11,7 @@ import {
   replaceImages,
   toolImageCandidates
 } from "@codevisor/chat-core"
+import { mediaSizeIfShown } from "@codevisor/files"
 import { filesystemMimeType, stringField } from "@codevisor/machine-routes"
 
 import type { PostChatBatch, UploadBatch } from "./chat-uploads.js"
@@ -115,9 +116,12 @@ const captureArtifact = async (
   try {
     const info = await file.stat()
     if (!info.isFile() || info.size > MAX_UPLOAD_BYTES) return undefined
-    return attachmentRef(
-      await files.save(file.createReadStream({ autoClose: false }), basename(name), type)
+    const saved = await files.save(
+      file.createReadStream({ autoClose: false }),
+      basename(name),
+      type
     )
+    return { ...attachmentRef(saved), ...(await mediaSizeIfShown(canonical, type)) }
   } finally {
     await file.close()
   }
