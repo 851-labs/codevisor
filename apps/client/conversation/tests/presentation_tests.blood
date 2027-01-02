@@ -64,3 +64,27 @@ test "releasing an idle transcript keeps the draft for the next visit" {
         assert d.page.state.composer.text() == "Compare with yesterday"
     }
 }
+
+test "an answered question stands under what the agent said before it, live and after reopening" {
+    let question = client.chats.Question { id: "q", title: "Which tone?", kind: .Text, options: [] }
+    let asked = client.chats.Part.Asked(client.chats.Interaction {
+        request: client.chats.Questionnaire { id: "ask", questions: [question] }, outcome: .Answered([])
+    })
+    let said = client.chats.Part.Said(client.chats.Message { id: "m", text: "First I look." })
+    // Live they come as it happened, and a server names the questions of a turn apart from its words.
+    for parts in [[said.clone(), asked.clone()], [asked.clone(), said.clone()]] {
+        for progress in [client.chats.Progress.Ended { seconds: 2 }, .Running(.Thinking)] {
+            let chat = client.chats.Chat { items: [
+                .Turn(client.chats.Turn { id: "t", progress: progress.clone(), parts: parts.clone() })
+            ] }
+            let rows = rows_of(chat, .All, [])
+            let words = rows.find_index({ r => r is .Changed(row) && row.text == "First I look." }) ?? 99
+            let answer = rows.find_index({ r => r is .Changed(row) && row.id == row_id("t", "question ask") }) ?? 0
+            assert words < answer
+            let kept = rows_of(chat, .Items(Set.new()), [])
+            for i in 0..std.num.min(kept.len(), answer + 1) {
+                assert kept[i] is .Unchanged(id) && rows[i] is .Changed(row) && row.id == id
+            }
+        }
+    }
+}

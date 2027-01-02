@@ -96,6 +96,11 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item, a
         return
     }
     let .Turn(t) = item else { return }
+    if without_questions(t) is .Some(rest) {
+        keep_rows(mut out, .Turn(rest), art)
+        for a in shown_questions(t, art) { out.push(.Unchanged(row_id(t.id, "question ${a.request.id}"))) }
+        return
+    }
     if t.progress is .Ended { seconds } {
         if split_at_plan(t) is .None {
             if shows_work(t, seconds) { out.push(.Unchanged(row_id(t.id, "work"))) }
@@ -106,7 +111,6 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item, a
             if part is .Did(step) && generation(step, t.progress) is .Some(_) {
                 out.push(.Unchanged(row_id(t.id, "tool ${step.id}")))
             }
-            if part is .Asked(a) && !art.hides(a) { out.push(.Unchanged(row_id(t.id, "question ${a.request.id}"))) }
         }
         if separate_files(t) { out.push(.Unchanged(row_id(t.id, "attachments"))) }
         let n = t.parts.len()
@@ -126,8 +130,7 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item, a
     if shows_compaction(t) { out.push(.Unchanged(row_id(t.id, "compaction"))) }
     for i in 0..t.parts.len() {
         let part = t.parts[i]
-        if pending_answer(t, part) || part is .Asked(a) && art.hides(a) { continue }
-        if i < end && !(part is .Asked(_)) && !(part is .Did(step) && step.kind is .ImageGeneration) { continue }
+        if i < end && !(part is .Did(step) && step.kind is .ImageGeneration) { continue }
         let id = match part {
             .Said(m) => {
                 if m.more is .Some(source) { out.push(.Unchanged(body_id(source))) }
@@ -137,7 +140,7 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item, a
                 if step.stage is .Generated(_) { continue }
                 row_id(t.id, "tool ${step.id}")
             }
-            .Asked(a) => row_id(t.id, "question ${a.request.id}")
+            .Asked(_) => continue
         }
         out.push(.Unchanged(id))
     }
@@ -180,6 +183,11 @@ priv fn turn_rows(
     t: client.chats.Turn, bodies: Vec<Reading>, tiles: Vec<Tile> = [], ending: EndingContext = EndingContext {}
     art: Art = Art {}
 ) -> Vec<transcript.Row> {
+    if without_questions(t) is .Some(rest) {
+        let rows = turn_rows(rest, bodies, tiles, ending, art)
+        for a in shown_questions(t, art) { rows.push(question_row(t.id, a, art)) }
+        return rows
+    }
     let out: Vec<transcript.Row> = []
     let n = t.parts.len()
     if t.progress is .Ended { seconds } {
@@ -189,7 +197,6 @@ priv fn turn_rows(
         }
         if shows_compaction(t) { out.push(compaction_row(t)) }
         for part in t.parts {
-            if part is .Asked(a) && !art.hides(a) { out.push(question_row(t.id, a, art)) }
             if part is .Did(step) && generation(step, t.progress) is .Some(state) {
                 out.push(transcript.Row.generation(state).with_id(row_id(t.id, "tool ${step.id}")))
             }
@@ -228,11 +235,6 @@ priv fn turn_rows(
     }
     if shows_compaction(t) { out.push(compaction_row(t)) }
     for i in 0..n {
-        if pending_answer(t, t.parts[i]) { continue }
-        if t.parts[i] is .Asked(a) {
-            if !art.hides(a) { out.push(question_row(t.id, a, art)) }
-            continue
-        }
         if i < end && !(t.parts[i] is .Did(step) && step.kind is .ImageGeneration) { continue }
         if t.parts[i] is .Did(step) {
             if step.stage is .Generated(_) { continue }
@@ -326,6 +328,18 @@ test "reusing a turn preserves every row id and its order" {
     }
 }
 
+/// What the agent asked in a turn stands under all that it says there, as an answer starts a turn of its own.
+priv fn without_questions(t: client.chats.Turn) -> Option<client.chats.Turn> {
+    if !t.parts.any({ part => part is .Asked(_) }) { return .None }
+    let rest = t.clone()
+    rest.parts.retain { part => !(part is .Asked(_)) }
+    .Some(move rest)
+}
+priv fn shown_questions(t: client.chats.Turn, art: Art) -> Vec<client.chats.Interaction> {
+    let out: Vec<client.chats.Interaction> = []
+    for part in t.parts { if part is .Asked(a) && !pending_answer(t, part) && !art.hides(a) { out.push(a.clone()) } }
+    out
+}
 /// The active picker already shows the prompt. After resolution the same part becomes its history row.
 priv fn pending_answer(t: client.chats.Turn, part: client.chats.Part) -> bool {
     t.progress is .Running(.WaitingForAnswer) && part is .Asked(q) && q.outcome is .Waiting
