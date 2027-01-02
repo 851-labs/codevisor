@@ -60,7 +60,7 @@ priv fn State.direct_page(s: State, host: client.workspaces.Machine, page: api.C
 
 priv fn State.navigate(s: State, machine: client.workspaces.MachineId, n: api.ClientNavigationRequest) -> Vec<Msg>
     fails { client.control.Refusal } {
-    let id = client.workspaces.WorkspaceId { text: std.text.lower(n.workspace_id) }
+    let id = s.known.workspace_on(machine, client.workspaces.WorkspaceId { text: std.text.lower(n.workspace_id) })
     let .Some(w) = s.known.workspace(id) else { fail refused("Workspace is not available on this machine") }
     if w.machine != machine { fail refused("Workspace is not available on this machine") }
     let selecting: Vec<Msg> = []

@@ -73,7 +73,12 @@ fn State.travel(mut s: State, back: bool, now: u64) -> Option<client.notificatio
 }
 
 /// Shows the chat of a notice, as soon as it is known where it is.
-fn State.open_alert(mut s: State, target: client.notifications.Target, mut cmds: ui.Cmds<Msg>) {
+/// Whoever names a chat can know only its text. On a computer that was copied it goes by another ID.
+priv fn State.named_here(s: State, t: client.notifications.Target) -> client.notifications.Target {
+    client.notifications.Target { machine: t.machine.clone(), chat: s.known.chat_on(t.machine, t.chat) }
+}
+fn State.open_alert(mut s: State, named: client.notifications.Target, mut cmds: ui.Cmds<Msg>) {
+    let target = s.named_here(named)
     if move s.inspector.transcript() is .Some((machine, chat)) {
         if machine == target.machine && chat == target.chat {
             s.history.alert_link = .Idle
@@ -95,7 +100,8 @@ fn State.open_alert(mut s: State, target: client.notifications.Target, mut cmds:
     }
 }
 /// Shows a chat with its bot, or in its tab and pane. False when there is none to open.
-fn State.open_chat(mut s: State, target: client.notifications.Target, mut cmds: ui.Cmds<Msg>) -> bool {
+fn State.open_chat(mut s: State, named: client.notifications.Target, mut cmds: ui.Cmds<Msg>) -> bool {
+    let target = s.named_here(named)
     s.history.alert_link = .Idle
     if move s.bots.session_page(target.machine, target.chat) is .Some((key, page)) {
         if s.inspector.reading() { s.handle(.Inspector(.History(.Close)), mut cmds) }
@@ -159,8 +165,9 @@ priv fn State.child_title(s: State, machine: client.workspaces.MachineId, chat: 
     "Transcript"
 }
 /// Shows a chat that the inspector names, or only what was said in it when it has no tab.
-priv fn State.visit_chat(mut s: State, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId,
+priv fn State.visit_chat(mut s: State, machine: client.workspaces.MachineId, named: client.workspaces.ChatId,
     mut cmds: ui.Cmds<Msg>) {
+    let chat = s.known.chat_on(machine, named)
     if s.open_chat(client.notifications.Target { machine: machine.clone(), chat: chat.clone() }, mut cmds) { return }
     let title = s.child_title(machine, chat)
     s.handle(.Inspector(client.inspector.Msg.read(machine, chat, title)), mut cmds)

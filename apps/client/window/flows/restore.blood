@@ -82,7 +82,14 @@ fn State.remember_groups(mut s: State) {
 }
 
 fn State.resume_sidebar(mut s: State, answered: bool, now: u64) {
-    let .Waiting(machine, choice) = s.history.restore else { return }
+    // Somebody clicked a link after that, and it is still looked up.
+    if s.shell.requested is .Some(_) { return }
+    let .Waiting(machine, saved) = s.history.restore else { return }
+    let choice: client.sidebar.Selection = match saved {
+        .Workspace(id) => .Workspace(s.known.workspace_on(machine, id))
+        .Archived(id) => .Archived(s.known.workspace_on(machine, id))
+        .NewChat => .NewChat, .Feed => .Feed
+    }
     let available = match choice {
         .Workspace(id) => s.known.workspace(id) is .Some(w) && w.machine == machine
         .Archived(id) => client.sidebar.archived(s.known, id) is .Some(w) && w.machine == machine

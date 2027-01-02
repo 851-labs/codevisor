@@ -1,0 +1,50 @@
+/// A link names a workspace and not its computer. When one was set up from another, both have it, and only the person
+/// knows which one they mean.
+namespace client.window
+
+/// The list of the account comes a moment after the window, and its machines after that.
+priv const LINK_PATIENCE_MS: u64 = 15_000
+
+/// At cold start the server may still be opening the database. A later activation replaces this one, and a selection in
+/// the window cancels it.
+pub fn State.request_workspace(mut s: State, move id: client.workspaces.WorkspaceId) {
+    s.shell.requested = .Some(move id)
+    s.shell.asked_at_ms = 0
+}
+pub fn State.desktop_link(mut s: State, now: u64) -> Option<Msg> needs { client.workspaces.Desktop } {
+    if client.workspaces.Desktop.take_workspace() is .Some(id) { s.request_workspace(move id) }
+    let .Some(id) = s.shell.requested else { return .None }
+    if s.shell.asked_at_ms == 0 { s.shell.asked_at_ms = now }
+    let is_late = now >= s.shell.asked_at_ms + LINK_PATIENCE_MS
+    let all = s.known.meant_by(id)
+    if !is_late && (all.is_empty() || s.may_have_more(all)) { return .None }
+    s.shell.requested = .None
+    if all.is_empty() {
+        s.resume_sidebar(false, now)
+        return .None
+    }
+    .Some(if all.len() == 1 { Msg.open(all[0].clone()) } else { Msg.AskWhich(move all) })
+}
+
+fn State.ask_which(s: State, all: Vec<client.workspaces.WorkspaceId>, mut cmds: ui.Cmds<Msg>) {
+    let known = [w for id in all if s.known.workspace(id) is .Some(w)]
+    if known.is_empty() { return }
+    let alert = ui.Alert.new<Msg>("Which computer do you mean?", "“${known[0].title}” is on more than one.")
+    for w in known {
+        let .Some(m) = s.known.machine(w.machine) else { continue }
+        alert.button(m.name, .Normal, Msg.open(w.id.clone()))
+    }
+    alert.cancel("Cancel")
+    cmds.alert(move alert)
+}
+
+/// Machines are heard one after the other when the app starts. The only one that is known can be just the first, so a
+/// link to another computer waits for those that haven't said yet what they have. What is here opens at once.
+fn State.may_have_more(s: State, all: Vec<client.workspaces.WorkspaceId>) -> bool {
+    if all.len() != 1 { return false }
+    let .Some(w) = s.known.workspace(all[0]) else { return false }
+    if w.machine.text == "local" { return false }
+    s.known.machines.any({ m =>
+        m.reach is .Connecting && m.id != w.machine && !s.known.workspaces.any({ other => other.machine == m.id })
+    })
+}
