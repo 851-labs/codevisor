@@ -157,7 +157,14 @@ priv fn ask_about_harnesses(
     }
     worker.shared_lock(state).with { mut l =>
         l.state.change(machine) { mut h =>
-            if harnesses is .Ok(all) { h.harnesses = all.clone() }
+            match harnesses {
+                .Ok(all) => { h.harnesses = all.clone(); h.listed = .Read }
+                .Err(.Refused { .. } | .Unreadable { .. }) => h.listed = .Unread
+                // As its version, what was read before stays while it is away.
+                .Err(.Unreachable { .. } | .Interrupted { .. } | .Updating { .. }) => {
+                    if h.listed is .Unasked { h.listed = .Unread }
+                }
+            }
             if run is .Ok(r) { h.run = .Some(Run { state: r.clone(), pause }) }
             else if h.run is .Some(known) { h.run = .Some(Run { pause, ..known.clone() }) }
         }

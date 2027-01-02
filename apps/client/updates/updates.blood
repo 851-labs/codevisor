@@ -45,6 +45,8 @@ namespace client.updates
     pub server: Option<Component> = .None
     /// Those that have something to say.
     pub harnesses: Vec<Component> = []
+    /// What the machine didn't say, for the person. Empty if it said all.
+    pub missing: str = ""
 }
 @derive(Eq, Show) pub enum Subject { Codevisor, Server, Harness(str) }
 @derive(Eq, Show) pub struct Component {
@@ -132,7 +134,7 @@ pub fn Overview.title(o: Overview) -> str {
     if o.check is .First { return "Checking for updates…" }
     match o.count() {
         0 => if o.sandboxes.any({ g => g.unchecked().len() > 0 }) || o.machines.any({ m =>
-            m.each().any({ c => c.state is .Unchecked { .. } })
+            !m.missing.is_empty() || m.each().any({ c => c.state is .Unchecked { .. } })
         }) { "No updates found" } else { "Everything is up to date" }
         1 => "1 update available"
         n => "$n updates available"
@@ -175,6 +177,8 @@ test "the title counts what can be updated" {
         subject: .Codevisor, name: "Codevisor", state: .Unchecked { reason: "It’s asleep" }
     })
     assert o.title() == "No updates found" && o.count() == 0
+    o.machines = [OnMachine { missing: "Couldn’t check its harnesses.", ..m.clone() }]
+    assert o.title() == "No updates found"
     o.machines[0].harnesses = [harness(.Available { version: "2" })]
     assert o.title() == "1 update available"
     let work = Work { words: "Updating…" }

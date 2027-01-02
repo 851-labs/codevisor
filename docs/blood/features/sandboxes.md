@@ -26,7 +26,7 @@ Orchard is the made-up provider of the sample app. These items stay open until t
 - [ ] (S) See what a GPU costs per hour while I choose one. Built, and waits for a trial with a provider that has GPUs.
 - [x] (M) Start a chat from an image of my own.
 - [x] (M) Pick a saved profile for a bot and keep my edits if its machine cannot start.
-- [ ] (M) Check each machine’s version, see partial or missing reports, review update details, apply an update and check again after a failure. Tried with real sandboxes: one with the Cloud’s runner went from one Alpha to the next in about four seconds, and a message that was written right after the click arrived. On Alpha the update is only offered once #3930 is merged.
+- [x] (M) Check each machine’s version, see partial or missing reports, review update details, apply an update and check again after a failure. Tried with real sandboxes: one with the Cloud’s runner went from one Alpha to the next in about four seconds, and a message that was written right after the click arrived. Tried with two local servers whose answers about updates were made up: versions side by side, a machine that said only a part, a failed update with its details, and trying again. On Alpha the update is only offered once #3930 is merged.
 - [ ] (S) Update a sandbox while its agent works, and have it finish its answer and then take my waiting message. The update pauses the agent, and the message waits in the queue. Whether the answer goes on afterwards isn’t known: the stand-in agent can’t continue one, so it needs a trial with a real agent.
 - [x] (S) Restore a chat on a second device that was signed in when it was archived.
 - [x] (L) Restore a chat on a new sandbox, with its messages, and go on with it.
