@@ -81,7 +81,7 @@ What pages of plugins stored in the Swift app stays in its WebKit folder. Chromi
 - [x] (M) Move the same app beside chat or into a tab and bring it back without losing its state.
 - [x] (M) Move the same app into picture in picture and bring it back with Show Here without losing its state.
 - [x] (M) Follow links inside the page and open outside web or mail links in the right app, with unsupported destinations blocked.
-- [ ] (L) Watch live browser activity, refresh it and keep a still picture when the machine goes offline. Apps that an agent uses show already: see [computer use](computer-use.md).
+- [x] (L) Watch live browser activity, refresh it and keep a still picture when the machine goes offline. Apps that an agent uses show already: see [computer use](computer-use.md).
 - [x] (M) Drag, resize, pin or reset a preview, move it between chat and a tab, and close it without losing typing focus.
 - [ ] (M) See whether an app moved, was hidden or closed, expired or was uninstalled and reopen it only when available.
 - [x] (M) Retry failed loads and recover from missing plugin details or invalid addresses without old updates replacing the current view.

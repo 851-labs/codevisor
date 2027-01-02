@@ -38,6 +38,14 @@ The live-preview socket announces which tool a chat uses. Its JPEG frames are br
 
 The live view follows Swift’s six-point edges and fourteen-point corner handles. A corner uses the larger of the horizontal and aspect-adjusted vertical changes. The card keeps its chosen area when the next frame changes shape. The surface and cursor share the desktop viewer’s source-pixel coordinates. The frame fits a 320 × 260 box by default and the card uses a 12-point inset.
 
+### The browser of an agent
+
+The same card shows the page that an agent has in its browser (`apps/client/computer/live/browser.blood`). One watcher for each chat follows both, and the tool that was used last shows. When that is gone, the other one comes back. So four chats still need only eight of the external picture slots.
+
+The live-preview socket gives the state, the title and the pictures. It sends pictures only while the card shows them, and as large as the card needs them, two pixels to a point. After a minute without activity the browser rests and the card goes out of the way, with its picture. When the connection breaks off, the last picture stays, faded and with “Not connected”, until there is a new one or somebody closes it. Refresh is off meanwhile, because nothing would come. The Swift app hides the card then. Nobody can go to that page from the card, since only the agent has it.
+
+`client.pixels` decodes the pictures: with our own decoder on Linux, ImageIO on a Mac and GDI+ on Windows.
+
 ### Permission requests
 
 The requesting turn carries its setup history in `setupRequests`. Its live events are `question` and `question_resolved`. A later response belongs to the turn with that question ID even when a new turn has started. The optional `assistantItemId` names the continuation. Page-level `setupActivities` describe worktree, project and sandbox work.

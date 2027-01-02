@@ -4,6 +4,7 @@ Package {
     caps: [.Clock, .Net, .Random, .Scheduler]
     deps: [
         Dep { name: "client.mac_host", allow_ffi: true }, Dep { name: "rfb" }
+        Dep { name: "client.pixels", allow_ffi: true }
         Dep { name: "client.computer" }, Dep { name: "client.desktops" }
         Dep { name: "client.mac_viewer.live", caps: [.Clock, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "api" }, Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }

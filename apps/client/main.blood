@@ -24,7 +24,7 @@ pub fn main() -> u8 {
     // The layers of the platform are chosen here and nowhere else.
     provide {
         errors.live.Symbols, errors.live.Native, errors.live.Live
-        webview.Platform
+        webview.Platform, pixels.Native
         installed.Native, installed.ThisComputer, erasure.Native, erasure.ThisSystem
         sqlite.Native, profile.Defaults, cloud.vault.Native, https.Native, https.Live
         playback.Native, control.native.Native, ui.MacUnsafeHost, ui.MacPanelHost

@@ -1,0 +1,184 @@
+/// The browser of an agent. Its server says on one socket which tool a chat uses, what page is in front, and sends the
+/// pictures of that page while somebody watches.
+namespace client.computer.live
+
+/// What the agent has in its browser. At first nobody has said.
+enum Front { Unknown, Nothing, Page(str), Resting }
+/// What the last connection said, and what the next one is to ask for.
+// Independent: the connection, the tools, the page and its pictures each change by themselves.
+struct Overheard {
+    is_up: bool = false
+    /// Nobody watches any more.
+    is_over: bool = false
+    last: Option<client.computer.Tool> = .None
+    front: Front = .Unknown
+    picture: Option<rfb.Bitmap> = .None
+    is_watching: bool = false
+    /// The longest side of a picture, in pixels.
+    side: u64 = 640
+}
+struct Ear { priv heard: std.sync.Mutex<Overheard> }
+fn Ear.new() -> Ear { Ear { heard: std.sync.Mutex.new(Overheard {}) } }
+fn Ear.close(move e: Ear) {
+    let Ear { heard } = move e
+    let _ = std.sync.Mutex.into_inner(move heard)
+}
+fn Ear.is_over(e: Ear) -> bool { e.heard.with { h => h.is_over } }
+fn Ear.last(e: Ear) -> Option<client.computer.Tool> { e.heard.with { h => h.last } }
+/// One that the agent does something in. It rests after a minute without.
+fn Ear.has_page(e: Ear) -> bool { e.heard.with { h => h.front is .Page(_) } }
+fn Ear.may_have_page(e: Ear) -> bool { e.heard.with { h => h.front is .Page(_) | .Unknown } }
+fn Ear.has_used(e: Ear) -> bool { e.heard.with { h => h.last is .Some(.App) || h.front is .Page(_) } }
+/// What a wait brought. Only the size of the pictures leaves the watcher where it is.
+fn Ear.obey(e: Ear, next: worker.NextJob<Job>) -> Stretch {
+    match next {
+        .Job(.Fit(side)) => { e.heard.with { mut h => h.side = side }; .Over }
+        .TimedOut => .Over
+        .Job(.Watch(_, _) | .Leave) | .Closed => .Left
+    }
+}
+
+@derive(std.Json) struct Word {
+    type: str
+    tool: str = ""
+    state: str = ""
+    title: str = ""
+    url: str = ""
+    data: str = ""
+}
+/// What people call the page: its title, or its site until there is one.
+fn Word.name(w: Word) -> str {
+    if !w.title.is_empty() { return w.title.clone() }
+    let rest = w.url[(std.text.find(w.url, "://") ?? return "Browser") + 3..]
+    let host = rest[..std.text.find(rest, "/") ?? rest.len()]
+    if host.is_empty() { "Browser" } else { host.clone() }
+}
+fn Ear.take(e: Ear, text: str) needs { client.pixels.Native } {
+    // Something that is none of these has nothing for us.
+    let .Ok(word) = try std.json.decode<Word>(text) else { return }
+    match word.type {
+        "tool" => e.heard.with { mut h =>
+            match word.tool {
+                "computer" => h.last = .Some(.App), "browser" => h.last = .Some(.Browser), _ => {}
+            }
+        }
+        "status" => {
+            let front: Front = match word.state {
+                "active" => .Page(word.name()), "idle" => .Resting, _ => .Nothing
+            }
+            e.heard.with { mut h => h.front = move front }
+        }
+        "frame" => if move picture_of(word.data) is .Some(picture) {
+            e.heard.with { mut h => h.picture = .Some(move picture) }
+        }
+        _ => {}
+    }
+}
+priv fn picture_of(base64: str) -> Option<rfb.Bitmap> needs { client.pixels.Native } {
+    let bytes: Vec<u8> = std.enc.base64_decode_vec_with(std.bytes.of_str(base64), .Standard, .Lenient) ?? return .None
+    let it = client.pixels.read(bytes.view_of(), 4096)?
+    .Some(rfb.Bitmap { width: it.width.to_u16(), height: it.height.to_u16(), rgba: move it.rgba })
+}
+
+/// Stays connected until the watcher is over.
+fn Subscription.listen(s: Subscription, ear: Ear) needs {
+    client.calls.Addresses, client.pixels.Native, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
+} {
+    let path = "/v1/live-preview/socket?sessionId=${s.id}"
+    let retry: u64 = 500
+    while !ear.is_over() {
+        if client.calls.Addresses.address(s.target.machine) is .Ok(at)
+            && move (try http_client.WebSocket.open(at.url, path, api.live.headers(at), 3000)) is .Ok(socket) {
+            ear.hear_all(mut socket)
+            socket.close()
+            ear.heard.with { mut h => h.is_up = false }
+            retry = 500
+        }
+        for _ in 0..retry / 50 { if !ear.is_over() { std.time.sleep(std.time.millis(50)) } }
+        retry = std.num.min(10000, retry * 2)
+    }
+}
+/// Until the connection breaks off.
+priv fn Ear.hear_all(e: Ear, mut socket: http_client.WebSocket) needs {
+    client.pixels.Native, std.sys.Net, std.sys.Poll, std.sys.Random
+} {
+    let asked: Option<u64> = .None
+    while !e.is_over() {
+        let wanted: Option<u64> = e.heard.with { h => if h.is_watching { .Some(h.side) } else { Option<u64>.None } }
+        if wanted != asked {
+            let text = if wanted is .Some(side) { "{\"type\":\"watch\",\"dimension\":$side}" } else {
+                "{\"type\":\"unwatch\"}"
+            }
+            if (try socket.send_text(text)) is .Err(_) { return }
+            asked = wanted
+        }
+        match move (try socket.next(50)) {
+            .Err(.TimedOut) => {}
+            .Ok(.Text(text)) => {
+                e.heard.with { mut h => h.is_up = true }
+                e.take(text)
+            }
+            .Ok(.Closed { .. }) | .Err(_) => return
+        }
+    }
+}
+
+/// What the live view was told last.
+// Independent: a page can rest or change its title while the connection is there or not.
+struct Screen { title: Option<str> = .None, is_away: bool = false, pictures: u64 = 0 }
+fn Screen.turn(
+    mut s: Screen, front: Front, is_up: bool, move picture: Option<rfb.Bitmap>
+) -> Vec<client.computer.Update> {
+    let out: Vec<client.computer.Update> = []
+    if front is .Page(title) && s.title != .Some(title.clone()) {
+        // The live view waits for the first picture. After that it only has to hear of the name.
+        out.push(if s.pictures == 0 { .Starting(title.clone()) } else { .Renamed(title.clone()) })
+        if s.title is .None && s.pictures > 0 { out.push(.Desktop(.OffScreen(.None))) }
+        s.title = .Some(title.clone())
+    }
+    if front is .Resting && s.title is .Some(_) {
+        out.push(.Desktop(.OffScreen(.Some(""))))
+        s.title = .None
+    }
+    if !is_up && !s.is_away { out.push(.Still) }
+    s.is_away = !is_up
+    if move picture is .Some(pixels) {
+        s.pictures += 1
+        out.push(.Desktop(.Picture { frame: .Pixels(move pixels), number: s.pictures }))
+    }
+    out
+}
+
+priv const FRAME_MS: u64 = 33
+/// Shows the browser until the agent closes it, or uses an app instead.
+fn Subscription.show_browser(s: Subscription, line: worker.WorkerEnd<Job, client.computer.Update>, ear: Ear) -> Stretch
+    needs {
+        client.calls.Addresses, api.Transport, worker.Wake, std.sys.Random, std.sys.Clock
+        client.mac_host.AgentApps, screen_media.channel.Native
+    } {
+    ear.heard.with { mut h => h.is_watching = true; h.picture = .None }
+    defer ear.heard.with { mut h => h.is_watching = false; h.picture = .None }
+    let had_app = ear.last() is .Some(.App)
+    let asked_at = std.sys.Clock.now()
+    let screen = Screen {}
+    post(line, .Uses(.Browser))
+    loop {
+        let (front, is_up, picture) = ear.heard.with { mut h =>
+            (h.front.clone(), h.is_up, std.mem.replace(mut h.picture, .None))
+        }
+        if front is .Nothing | .Unknown { post(line, .Desktop(.Connection(.Off))); return .Over }
+        for update in move screen.turn(front, is_up, move picture) { post(line, move update) }
+        // An app that it uses again isn't announced. This computer knows, and another one is asked now and then.
+        if ear.last() is .Some(.App) {
+            if !had_app { return .Over }
+            let now = std.sys.Clock.now()
+            if s.target.is_here() {
+                if client.mac_host.AgentApps.uses_app(s.id) { return .Over }
+            } else if is_up && now.saturating_sub(asked_at) > QUIET_MS * 1000000 {
+                asked_at = now
+                if client.mac_viewer.live.shows_app(s.target.machine, s.id) ?? false { return .Over }
+            }
+        }
+        if pause(line, ear, FRAME_MS) is .Left { return .Left }
+    }
+}

@@ -9,6 +9,7 @@ fn Workers.run_while(
 ) needs {
     installed.Computer, std.sys.Stdio, errors.live.Symbols, https.Client
     mac_host.Native, voice.device.Native, screen_media.channel.Native, screen_media.decode.Native
+    pixels.Native
     computer.permissions.Privacy, login_item.LoginItem, opener.Opener, sounds.Audio, erasure.System, trash.Trash
     projects.storage.Disk, sqlite.Native, profile.Defaults, saving.Image
     api.Transport, calls.Addresses, connection.AddressBook, connection.Path, updates.OwnUpdates

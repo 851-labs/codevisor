@@ -7,13 +7,15 @@ priv const CORNERS: [(Corner, str, client.icons.Icon); 4] = [
 ]
 fn View.menu(v: View) -> ui.Menu<Msg> {
     let menu = ui.Menu.new<Msg>()
-    if v.target.is_here() && v.session is .Following(_, play) && play.title() is .Some(title) {
+    if v.tool is .App && v.target.is_here() && v.session is .Following(_, play) && play.title() is .Some(title) {
         menu.item("Show $title", .Press)
         kit.add_menu_symbol(mut menu, client.icons.Icon.AppWindow.symbol())
         menu.enabled(play is .Live { .. })
     }
     menu.item("Refresh", .Retry)
     kit.add_menu_symbol(mut menu, client.icons.Icon.Again.symbol())
+    // Nothing would come, and the last picture would be gone.
+    menu.enabled(!(v.session is .Following(_, .Live { sight: .Still, .. })))
     menu.line()
     add_places(mut menu, v.placement.corner(), { corner => .Move(corner) }, .ResetSize, v.sizing.area() is .Chosen(_))
     menu.line()

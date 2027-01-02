@@ -1,0 +1,38 @@
+namespace client.pixels
+
+pub shareable extern service Native {
+    /// Reads a PNG, a JPEG or another usual picture. Gives 0 if it is none.
+    fn open(bytes: [u8]) -> u64 = "cv_pixels_open"
+    fn width(handle: u64) -> u64 = "cv_pixels_width"
+    fn height(handle: u64) -> u64 = "cv_pixels_height"
+    /// Gives 0 if `output` doesn't have exactly the room for all of them.
+    fn copy(handle: u64, mut output: [u8]) -> u64 = "cv_pixels_copy"
+    fn close(handle: u64) = "cv_pixels_close"
+}
+/// Straight RGBA, line by line from the top.
+pub struct Pixels { pub width: u64, pub height: u64, pub rgba: Vec<u8> }
+
+/// Nothing for what is no picture, and for one with a side longer than `side`.
+pub fn read(bytes: [u8], side: u64) -> Option<Pixels> needs { Native } {
+    let handle = Native.open(bytes)
+    if handle == 0 { return .None }
+    defer Native.close(handle)
+    let (width, height) = (Native.width(handle), Native.height(handle))
+    if width == 0 || height == 0 || width > side || height > side { return .None }
+    let rgba: Vec<u8> = Vec.filled(width * height * 4, 0)
+    if Native.copy(handle, mut rgba) == 0 { return .None }
+    .Some(Pixels { width, height, rgba })
+}
+
+/// Two pixels side by side, a red one and a blue one.
+priv const TWO: str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8AAQv8BD/kD/YURmXYAAAAASUVORK5CYII="
+
+test "a picture becomes its pixels, and nothing else does" {
+    provide { Native } {
+        let bytes: Vec<u8> = std.enc.base64_decode_vec_with(std.bytes.of_str(TWO), .Standard, .Lenient)?
+        assert read(bytes.view_of(), 64) is .Some(it) && it.width == 2 && it.height == 1
+            && it.rgba == [255u8, 0, 0, 255, 0, 0, 255, 255]
+        assert read(bytes.view_of(), 1) is .None && read(std.bytes.of_str("no picture"), 64) is .None
+        assert read([], 64) is .None
+    }
+}

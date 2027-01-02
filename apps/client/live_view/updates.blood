@@ -12,7 +12,7 @@ pub fn State.understand(
 ) -> Option<Msg> {
     let one = s.view(number)?
     let news: News = match move update {
-        .Waiting => .Waiting
+        .Waiting => .Waiting, .Uses(tool) => .Uses(tool), .Still => .Still
         .Starting(title) => .Starting(move title), .Renamed(title) => .Renamed(move title)
         .HidePointer => .Cursor(.None)
         .Pointer { shape, x, y, hot } => {
