@@ -373,7 +373,11 @@ static BOOL sendMethod(cef_browser_host_t *, int, NSString *, NSDictionary *);
 }
 - (void)setFrameSize:(NSSize)size {
     [super setFrameSize:size];
-    [self changed];
+    if (!self.slot) return;
+    // Let Chromium lay out the new viewport before asking it for a PNG. A capture on
+    // the first tick of a split can leave the old full-width picture under the pane.
+    schedule(NULL, 0);
+    [self captureWhenSettled];
 }
 - (void)viewDidHide {
     [super viewDidHide];
@@ -390,6 +394,9 @@ static BOOL sendMethod(cef_browser_host_t *, int, NSString *, NSDictionary *);
         cef_browser_t *b = browsers[@(self.slot)].pointerValue;
         if (b) update(b)[@"changed"] = @YES;
     }
+    [self captureWhenSettled];
+}
+- (void)captureWhenSettled {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(settled) object:nil];
     [self performSelector:@selector(settled) withObject:nil afterDelay:0.09];
 }
