@@ -25,7 +25,7 @@ pub fn private_socket(configured: str) -> Located needs { std.sys.Fs, server.fil
 
 pub fn why_not_reachable(display: Display, problem: Problem) -> str {
     match problem {
-        .Missing => if display.is_screen { SCREEN_NOT_SHOWN.clone() } else { NOT_RUNNING.clone() },
+        .Missing => if display.is_screen() { SCREEN_NOT_SHOWN.clone() } else { NOT_RUNNING.clone() },
         .Foreign => NOT_OURS.clone(),
         .Exposed => NOT_PRIVATE.clone(),
     }

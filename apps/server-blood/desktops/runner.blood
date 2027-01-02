@@ -34,8 +34,8 @@ pub fn run_desktop(data: str) -> u8 needs { RunnerHost } {
 
 priv fn running_in(machine: Machine) -> Option<Running> needs { std.sys.Fs } {
     let display = machine.display() ?? return .None
-    let number = display.number ?? return .None
-    .Some(Running { machine: machine.clone(), number, xauthority: server.text.either(display.xauthority, .Some("${display.socket}.xauth")) ?? "", display })
+    let x11 = display.x11() ?? return .None
+    .Some(Running { machine: machine.clone(), number: x11.number, xauthority: server.text.either(x11.xauthority, .Some("${display.socket}.xauth")) ?? "", display })
 }
 
 priv fn Running.until_it_ends(running: Running, signals: std.sys.SignalWatcher) -> u8 needs { RunnerHost } {

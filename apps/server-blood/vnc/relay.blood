@@ -74,7 +74,7 @@ priv fn turned_away(mut connection: server.http.Connection, status: str) -> serv
 priv fn open_viewer(app: server.app.App, display: Display, move line: Line, outbox: server.http.Outbox) -> Viewer needs { server.app.AppHost } {
     let Line { path, hands, source } = move line
     let seat = app.vnc_seats.join(display.socket, outbox, hands)
-    if display.is_screen { app.later(.GreetScreen, server.values.object()) }
+    if display.is_screen() { app.later(.GreetScreen, server.values.object()) }
     let clip = Clip.new(app, display, outbox)
     feed(app, Feeder { source: move source, outbox: outbox.share() })
     let looks_at = std.sys.Clock.now() + LOOK_EVERY_NS
@@ -94,8 +94,8 @@ priv fn Viewer.take(mut viewer: Viewer, app: server.app.App, moment: server.http
 }
 
 priv fn Viewer.take_text(mut viewer: Viewer, app: server.app.App, text: str) needs { server.app.AppHost } {
-    if viewer.display.preview is .Some(_) { return }
-    if viewer.display.has_audio {
+    if viewer.display.kind is .Window { .. } { return }
+    if viewer.display.has_audio() {
         if text == "audio:subscribe" { return listen(app, viewer.seat) }
         if text == "audio:unsubscribe" { return app.vnc_seats.unsubscribe(viewer.seat) }
     }
@@ -105,11 +105,11 @@ priv fn Viewer.take_text(mut viewer: Viewer, app: server.app.App, text: str) nee
 
 priv fn Viewer.take_input(viewer: Viewer, app: server.app.App, bytes: Vec<u8>) needs { server.app.AppHost } {
     let _ = viewer.hands.pass(bytes, { kind =>
-        if viewer.display.preview is .Some(_) { return kind is .Other }
+        if viewer.display.kind is .Window { .. } { return kind is .Other }
         match kind {
             .Input => app.vnc_seats.may_control(viewer.seat),
             .Clipboard => app.vnc_seats.may_control(viewer.seat),
-            .Resize => !viewer.display.is_screen && app.vnc_seats.may_resize(viewer.seat),
+            .Resize => !viewer.display.is_screen() && app.vnc_seats.may_resize(viewer.seat),
             .Other => true,
         }
     })
@@ -128,8 +128,8 @@ priv fn Viewer.look_again(mut viewer: Viewer, app: server.app.App, outbox: serve
 }
 
 priv fn Viewer.why_withdrawn(viewer: Viewer, app: server.app.App) -> Option<str> needs { server.app.AppHost } {
-    let withdrawn = if viewer.display.is_screen { SCREEN_WITHDRAWN.clone() } else { DESKTOP_REMOVED.clone() }
-    if viewer.display.preview is .Some(_) { return if is_showing(app.computer, viewer.display.preview) { .None } else { .Some(withdrawn) } }
+    let withdrawn = if viewer.display.is_screen() { SCREEN_WITHDRAWN.clone() } else { DESKTOP_REMOVED.clone() }
+    if viewer.display.kind is .Window { preview, .. } { return if is_showing(app.computer, preview) { .None } else { .Some(withdrawn) } }
     let offer = offer_of(app) ?? return .Some(withdrawn)
     let at = offer.displays.find_index({ display => display.socket == viewer.display.socket }) ?? return .Some(withdrawn)
     if std.os.target() == .Windows { return .None }
@@ -146,7 +146,7 @@ priv fn Viewer.due(viewer: Viewer) -> u64 {
 priv fn Viewer.leave(move viewer: Viewer, app: server.app.App) needs { server.app.AppHost } {
     let Viewer { display, dialled, seat, hands, clip, looks_at, is_cut_off } = move viewer
     Clip.close(move clip)
-    if display.has_audio { app.vnc_seats.unsubscribe(seat) }
+    if display.has_audio() { app.vnc_seats.unsubscribe(seat) }
     app.vnc_seats.leave(seat)
     hands.hang_up()
     Hands.release(move hands)
@@ -171,7 +171,7 @@ priv fn Feeder.run(move feeder: Feeder) needs { server.app.AppHost } {
             defer server.processes.ChildOutput.release(move output)
             let _ = output.follow { bytes =>
                 await_room(outbox)
-                if !is_showing(desk, preview) { outbox.close(BROKEN, "Window unavailable"); return }
+                if preview is .Some(window) && !is_showing(desk, window) { outbox.close(BROKEN, "Window unavailable"); return }
                 if outbox.is_open() { outbox.send_binary(bytes) }
             }
             outbox.close(UNSTATED, "")

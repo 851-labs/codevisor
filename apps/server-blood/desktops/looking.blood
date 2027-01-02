@@ -65,8 +65,8 @@ priv fn Machine.seen_from_outside(machine: Machine) -> Seen needs { MachineHost 
     match machine.setup() {
         .Outdated => .Outdated,
         .Ready { display } => match server.vnc.private_socket(display.socket) {
-            .Private { .. } => .Running { number: display.number },
-            .Refused { detail, .. } => .Stopped { number: display.number, problem: detail.clone() },
+            .Private { .. } => .Running { number: display.number() },
+            .Refused { detail, .. } => .Stopped { number: display.number(), problem: detail.clone() },
         },
         .Absent | .Unusable => .Absent,
     }

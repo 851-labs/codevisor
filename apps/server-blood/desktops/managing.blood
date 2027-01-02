@@ -138,7 +138,7 @@ priv fn not_started_beside(seen: Seen) -> str {
 
 priv fn stop_orphan(machine: Machine, keepers: Keepers) needs { MachineHost } {
     let display = machine.display() ?? return
-    let number = display.number ?? return
+    let number = display.number() ?? return
     if keepers.current.is_set_up(machine) || keepers.other.is_set_up(machine) { return }
     let orphan = machine.own_server_on(number, display.socket) ?? return
     signal(orphan, std.os.SIGTERM)
@@ -147,7 +147,7 @@ priv fn stop_orphan(machine: Machine, keepers: Keepers) needs { MachineHost } {
 
 priv fn layout_to_use(machine: Machine) -> Layout needs { MachineHost } fails { server.http.Refused } {
     if machine.recorded_keeper() is .Some(_) && machine.display() is .Some(display) {
-        if display.number is .Some(number) && machine.can_reuse(number, display.socket) { return machine.layout_on(number) }
+        if display.number() is .Some(number) && machine.can_reuse(number, display.socket) { return machine.layout_on(number) }
     }
     machine.layout_on(machine.free_number() ?? fail server.http.refused(500, "No X11 display number is free"))
 }
@@ -166,7 +166,7 @@ priv fn config_for(machine: Machine, layout: Layout, keeper: str) -> str needs {
 }
 
 fn size_of(known: Option<server.vnc.Display>) -> str {
-    if known is .Some(display) && display.size is .Some(size) { return "${size.width}x${size.height}" }
+    if known is .Some(display) && display.size() is .Some(size) { return "${size.width}x${size.height}" }
     DEFAULT_SIZE.clone()
 }
 
