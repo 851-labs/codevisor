@@ -109,8 +109,8 @@ jobs:
           call b.cmd test packages/blood/tools/without_tests --live || exit /b 1
           call b.cmd test packages/blood/tools/drive --all || exit /b 1
           call b.cmd test packages/blood/ui/drop_host_tests.blood --live || exit /b 1
-          call b.cmd test packages/blood/web_door packages/blood/relay_link packages/blood/https packages/blood/http_client --all || exit /b 1
-          call b.cmd test apps/client/cloud --live || exit /b 1
+          call b.cmd test packages/blood/lookout packages/blood/web_door packages/blood/relay_link packages/blood/https packages/blood/http_client --all || exit /b 1
+          call b.cmd test apps/client/cloud apps/client/desktops/live --live || exit /b 1
           call b.cmd test packages/blood/ui/authority packages/blood/ui/doc packages/blood/ui/handoff packages/blood/ui/render_plan packages/blood/ui/tokens || exit /b 1
           call b.cmd style || exit /b 1
   merges-in-question:

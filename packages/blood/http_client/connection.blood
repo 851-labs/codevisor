@@ -268,7 +268,14 @@ priv fn Connection.receive_or_end(mut c: Connection) -> bool needs { std.sys.Net
     // Only a deadline is retryable. A cancelled preview would otherwise keep polling at quit.
     let came = std.sync.wait_any(mut c.waits, [c.news], .Some(c.deadline_ns)) ?? fail HttpFailure.Ended
     if came is .None { fail HttpFailure.TimedOut }
+    c.read_or_end()?
+}
+/// The same for a socket that is known to have something.
+priv fn Connection.read_or_end(mut c: Connection) -> bool needs { std.sys.Net } fails { HttpFailure } {
     (std.sys.Net.recv_upto(c.socket, mut c.received, READ_BYTES) ?? fail HttpFailure.Ended) > 0
+}
+fn Connection.read(mut c: Connection) needs { std.sys.Net } fails { HttpFailure } {
+    if !c.read_or_end()? { fail HttpFailure.Ended }
 }
 fn Connection.receive(mut c: Connection) needs { std.sys.Net, std.sys.Poll } fails { HttpFailure } {
     if !c.receive_or_end()? { fail HttpFailure.Ended }

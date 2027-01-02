@@ -21,9 +21,7 @@ pub layer LiveTerminals(
     }
 }
 
-enum Reading { Watching, Buffered }
 linear struct Session {
-    reading: Reading = .Watching
     socket: http_client.WebSocket, target: client.workspaces.Target, id: str, protocol: Protocol
 }
 fn Session.close(move s: Session) needs { std.sys.Net, std.sys.Poll } {

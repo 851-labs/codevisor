@@ -39,6 +39,7 @@ The rehearsal machine runs Windows Server 2025 x64 with the Microsoft Basic Disp
 - [x] Who signs in on a web page stays signed in after a restart of the browser and after a crash, separately for each machine. `page_test.c` signs in, ends the browser with its app and by force, and is still signed in.
 - [x] The Codevisor account, in the installed app with a made-up cloud and relay and a second server on the same machine: sign in through Edge, which brings the app back in front, see the other machine come into the list by itself, read and continue its chats and use its PowerShell, and be signed in after a restart. Signing out ends both lines and takes the other machine's chats away.
 - [x] Web pages of the other machine open in a tab, with a WebSocket and a download of 200 MB beside it. After a cut in the line an open page comes back by itself, still signed in.
+- [x] Three downloads of 100 MB each over the relay keep a WebSocket beside them waiting for 0.1 s at most, and leave no closed sockets behind for Windows to remember.
 - [x] The client signs in and reaches its relay through the proxy of Windows: fixed, by kind, with exceptions or from a script. A proxy that wants a password doesn't work yet.
 
 ## Left

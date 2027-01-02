@@ -1,0 +1,53 @@
+/// Waits for the next job of a worker and for its sockets at the same time. A worker keeps one for as long as it runs:
+/// on Windows each new one takes two sockets of the system, and the system remembers them for minutes after their end.
+namespace lookout
+
+pub linear struct Lookout {
+    priv slot: std.sync.IoSlot
+    /// Only for the next wait.
+    priv watched: Vec<std.sync.WaitSource> = []
+}
+pub enum News<T> {
+    /// It comes alone, so that nothing else can go wrong before somebody has it.
+    Job(T)
+    /// Everyone who can go on, by their place among those who were watched. So nobody who is always ready keeps the
+    /// others waiting.
+    Ready(Vec<u64>)
+    /// The time is over.
+    Nothing
+    /// Nobody sends jobs any more.
+    Closed
+}
+
+pub fn Lookout.new() -> Lookout { Lookout { slot: std.sync.IoSlot.new() } }
+pub fn Lookout.close(move l: Lookout) needs { std.sys.Poll } {
+    let Lookout { slot, .. } = move l
+    // It owns no sockets but its own.
+    let _ = try std.sync.IoSlot.close(move slot)
+}
+/// The next wait is also for this socket, which stays open until then.
+pub fn Lookout.watch(
+    mut l: Lookout, socket: std.os.BorrowedFd, wants: std.sys.Interest
+) needs { std.sys.Poll } fails { std.sys.IoError } {
+    l.watched.push(l.slot.io(socket, wants)?)
+}
+pub fn Lookout.wait<T: std.Portable>(
+    mut l: Lookout, jobs: std.sync.Receiver<T>, until: Option<u64>
+) -> News<T> needs { std.sys.Poll } {
+    let watched = std.mem.replace(mut l.watched, [])
+    let channel = l.slot.chan(jobs)
+    let line = channel.source()
+    let all = watched.clone()
+    all.push(line)
+    let first: Option<Option<u32>> = try std.sync.wait_any(mut l.slot, all, until)
+    let able: Vec<std.sync.WaitSource> = []
+    let is_well = first is .Some(_) && (try l.slot.turn(mut able)) is .Ok(_)
+    let job = l.slot.remove_chan(move channel)
+    for one in watched { if !((try l.slot.remove(one)) is .Ok(true)) { is_well = false } }
+    if move job is .Some(one) { return .Job(move one) }
+    if !is_well { return .Closed }
+    // There is a job, or nobody can send one any more. So this doesn't wait.
+    if able.contains(line) { return .Job(jobs.recv() ?? return .Closed) }
+    let ready = [i for i in 0..watched.len() if able.contains(watched[i])]
+    if ready.is_empty() { .Nothing } else { .Ready(move ready) }
+}
