@@ -19,6 +19,27 @@ fn State.find_command(mut s: State, move m: kit.FindMsg, mut cmds: ui.Cmds<Msg>)
     s.commands.push(.Find(text.clone(), direction))
 }
 
+// A search ends with its page. The bar stays for the next one.
+fn State.leave_searched_page(mut s: State) {
+    if s.find is .Open(_) { s.find = .Open(.None) }
+}
+
+fn State.count_matches(mut s: State, n: u64) {
+    if s.find is .Open(old) {
+        let at = if old is .Matches { index, .. } { index } else { 0 }
+        // Chromium can report the count before giving the selected match its ordinal.
+        let current = if n == 0 { 0 } else if at == 0 || at > n { 1 } else { at }
+        s.find = .Open(.Matches { index: current, count: n })
+    }
+}
+
+fn State.show_match(mut s: State, n: u64) {
+    if s.find is .Open(old) {
+        let total = if old is .Matches { count, .. } { count } else { 0 }
+        if n > 0 { s.find = .Open(.Matches { index: n, count: total }) }
+    }
+}
+
 fn State.find_bar(s: State, width: f32, active: bool, p: kit.Palette, mut v: ui.View<Msg>) {
     let field = kit.find_field_id(v.scope_id().child("find-row").child("search").child("bar"))
     if field != s.find_field { v.tell_first(.FindAt(field)) }

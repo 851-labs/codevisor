@@ -129,13 +129,17 @@ static void act(uint32_t slot, int action, const char *text) {
 static void open_page(uint32_t slot, const char *address) {
     assert(web_open(slot, (const uint8_t *)address, strlen(address), NULL, 0) && web_attach(1, slot, slot));
 }
-// The color in the corner of each page, which no other one has there. So it says when that page is the one to see.
+// The color in the corner of each page, which no other one has there. So it says when that page is the one to see. Once
+// something that somebody does comes through to the page, it has another one: `TAKES` more.
 static uint32_t corner[MOST];
+enum { TAKES = 0x080000 };
+#define CORNER(green_blue) "<i id=corner title='' style='position:fixed;left:0;top:0;width:4px;height:4px;background:rgb(1," green_blue ")' " \
+                           "onclick='event.stopPropagation()' onmousedown='event.preventDefault(); event.stopPropagation(); this.style.background = `rgb(9," green_blue ")`'></i>"
 static void go_to(uint32_t slot, const char *page) {
     static uint8_t last;
     char address[4096];
     corner[slot] = 0x010200 | ++last;
-    const int size = snprintf(address, sizeof address, "data:text/html,%s<i style='position:fixed;left:0;top:0;width:4px;height:4px;pointer-events:none;background:rgb(1,2,%u)'></i>", page, last);
+    const int size = snprintf(address, sizeof address, "data:text/html,%s" CORNER("2,%u"), page, last, last);
     assert(size < (int)sizeof address);
     act(slot, ACTION_VISIT, address);
 }
@@ -150,21 +154,36 @@ static void visit_dark(uint32_t slot) {
     visit(slot, "<script>document.title = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'</script>");
     assert(hears(slot, "\"title\":\"dark\""));
 }
-static bool shows_at(uint32_t slot, uint32_t x, uint32_t y, uint32_t color) {
+static uint32_t color_at(uint32_t slot, uint32_t x, uint32_t y) {
     GuestPicture p = {0};
     uint32_t there = 0;
-    for (const uint64_t until = now_ms() + PATIENCE_MS; now_ms() < until; listen_for(20)) {
-        if (!guests[slot].calls->draws(guests[slot].self, true, &p) || p.width != WIDTH || p.height != HEIGHT) continue;
-        memcpy(&there, p.pixels + (size_t)y * p.row + x * 4, sizeof there);
-        if ((there & 0xffffff) == color) return true;
-    }
-    fprintf(stderr, "page %u shows %ux%u with %06x at %u,%u, not %06x\n", slot, p.width, p.height, there & 0xffffff, x, y, color);
+    if (!guests[slot].calls->draws(guests[slot].self, true, &p) || p.width != WIDTH || p.height != HEIGHT) return UINT32_MAX;
+    memcpy(&there, p.pixels + (size_t)y * p.row + x * 4, sizeof there);
+    return there & 0xffffff;
+}
+static bool shows_at(uint32_t slot, uint32_t x, uint32_t y, uint32_t color) {
+    uint32_t there = UINT32_MAX;
+    for (const uint64_t until = now_ms() + PATIENCE_MS; now_ms() < until; listen_for(20)) if ((there = color_at(slot, x, y)) == color) return true;
+    fprintf(stderr, "page %u shows %06x at %u,%u, not %06x\n", slot, there, x, y, color);
     return false;
 }
 static bool shows(uint32_t slot, uint32_t color) { return shows_at(slot, WIDTH / 2, HEIGHT / 2, color); }
-// Chromium throws away what somebody does before the page has drawn for the first time.
+// Chromium throws away what somebody does before it shows the page, and for another moment, which is long on a busy
+// computer: what lets it through takes another way than the picture. So this presses on the corner until that comes through.
 static void wait_for_page(uint32_t slot) {
-    assert(shows_at(slot, 1, 1, corner[slot]));
+    GuestPointer on = {.button = GUEST_LEFT, .clicks = 1, .x = 1, .y = 1};
+    uint32_t there = UINT32_MAX;
+    for (const uint64_t until = now_ms() + PATIENCE_MS; (there = color_at(slot, 1, 1)) != (corner[slot] | TAKES) && now_ms() < until; listen_for(20)) {
+        if (there != corner[slot]) continue;
+        on.act = GUEST_DOWN;
+        on.held = HELD_LEFT;
+        guests[slot].calls->points(guests[slot].self, &on);
+        on.act = GUEST_UP;
+        on.held = 0;
+        guests[slot].calls->points(guests[slot].self, &on);
+    }
+    if (there != (corner[slot] | TAKES)) fprintf(stderr, "page %u has %06x in its corner, which is %06x until it takes something\n", slot, there, corner[slot]);
+    assert(there == (corner[slot] | TAKES));
     forget(slot);
 }
 
@@ -252,18 +271,22 @@ static int signal_pages(int process, int how) {
 // ---- A machine whose first page says which cookies came with the request, and makes two
 
 // Its first click lets it load something that never comes, and the second one gives it an icon.
-static const char slow[] = "<title>Slow</title><body style='margin:0;height:100vh;background:rgb(1,1,2)'><script>add = (to, what) => to.insertAdjacentHTML('beforeend', what);"
+static const char slow[] = "<title>Slow</title><body style='margin:0;height:100vh'>" CORNER("1,2") "<script>add = (to, what) => to.insertAdjacentHTML('beforeend', what);"
                            "onclick = () => { onclick = () => add(document.head, `<link rel=icon href='data:image/png;base64," DOT "'>`); add(document.body, '<iframe hidden src=/never>') }</script>";
 // The machine has another page too, and keeps it until somebody has seen what comes before it.
 static sem_t may_go_on;
 
+// Somebody can write in this one while it still loads that page.
+static const char writing[] = "<body style=margin:0><textarea style='width:100vw;height:90vh' oninput='document.title = this.value'></textarea>find me"
+                              CORNER("1,3") "<iframe hidden src=/next></iframe>";
+
 // A whole link, which first leads to another place of the same page and then to another page.
 static const char document[] = "<body style='margin:0;background:rgb(1,1,1)'><a id=a style='display:block;height:100vh' href='#there'></a>"
-                               "<script>onhashchange = () => { document.title = 'moved'; a.href = '/next#part' }</script>";
+                               "<script>onhashchange = () => { document.title = 'moved'; a.href = '/next#part' }</script>" CORNER("1,4");
 
 static void *attend(void *context) {
     const int client = (int)(intptr_t)context;
-    char asked[8192], page[1024], whole[2048];
+    char asked[8192], page[2048], whole[4096];
     const ssize_t size = recv(client, asked, sizeof asked - 1, 0);
     asked[size > 0 ? size : 0] = 0;
     const char *cookies = strcasestr(asked, "\r\ncookie: ");
@@ -271,6 +294,7 @@ static void *attend(void *context) {
     int length = snprintf(page, sizeof page, "<title>Came with: %.*s</title><style>:root{color-scheme:light dark;background:light-dark(rgb(1,2,3),black)}</style>"
                           "<input autofocus oninput='document.title = this.value'>", (int)strcspn(cookies, "\r"), cookies);
     if (strstr(asked, "GET /slow")) length = snprintf(page, sizeof page, "%s", slow);
+    if (strstr(asked, "GET /writing")) length = snprintf(page, sizeof page, "%s", writing);
     if (strstr(asked, "GET /document")) length = snprintf(page, sizeof page, "%s", document);
     if (strstr(asked, "GET /never")) sleep(60);
     if (strstr(asked, "GET /next")) {
@@ -307,7 +331,7 @@ static void open_document(uint32_t slot, int port) {
     char address[64];
     snprintf(address, sizeof address, "http://127.0.0.1:%d/document", port);
     assert(web_open(slot, (const uint8_t *)address, strlen(address), (const uint8_t *)way, strlen(way)) && web_attach(1, slot, slot));
-    corner[slot] = 0x010101;
+    corner[slot] = 0x010104;
     click(slot, GUEST_LEFT);
     assert(hears(slot, "\"title\":\"moved\""));
     click(slot, GUEST_LEFT);
@@ -342,6 +366,32 @@ static void leave_loading(uint32_t slot, int port) {
     assert(sem_post(&may_go_on) == 0);
     assert(hears(slot, "\"title\":\"Next\"") && hears_since(slot, "\"icon\":{\"w\":1", "\"icon\":{\"w\":0") && !strstr(said, "\"started\""));
 }
+// A search ends with its page. Chromium would begin it again in the next one as soon as that is loaded, and take the keyboard
+// from somebody who already writes there.
+static void write_after_search(uint32_t slot, int port) {
+    char address[64], title[64], letters[11] = "";
+    visit(slot, "find me, find me");
+    act(slot, ACTION_FIND, "find me");
+    assert(hears(slot, "\"matches\":2"));
+    snprintf(address, sizeof address, "http://127.0.0.1:%d/writing", port);
+    act(slot, ACTION_VISIT, address);
+    corner[slot] = 0x010103;
+    click(slot, GUEST_LEFT);
+    act(slot, ACTION_FOCUS, "");
+    for (size_t i = 0; i < sizeof letters - 1; i++) {
+        if (i == 1) {
+            assert(sem_post(&may_go_on) == 0);
+            assert(hears(slot, "\"finished\":true"));
+        }
+        letters[i] = (char)('a' + i);
+        press(slot, 38, (uint32_t)letters[i], (uint32_t)letters[i], 0);
+        snprintf(title, sizeof title, "\"title\":\"%s\"", letters);
+        assert(hears(slot, title));
+    }
+    assert(!strstr(news[slot].text, "\"matches\""));
+    act(slot, ACTION_FIND_NEXT, "find me");
+    assert(hears(slot, "\"matches\":1"));
+}
 // Who signs in stays signed in, also when the next browser starts right behind the one before, and after a logout, which
 // ends all programs at once.
 static void stay_signed_in(int port) {
@@ -350,6 +400,9 @@ static void stay_signed_in(int port) {
     snprintf(cache, sizeof cache, "%s/cache", folder);
     web_keep((const uint8_t *)folder, strlen(folder), (const uint8_t *)cache, strlen(cache));
     visit_machine(5, port, "Came with: none");
+    // As when somebody closes the tab first. Chromium takes an end with an open page for a crash, and then keeps more.
+    act(5, ACTION_CLOSE, "");
+    assert(hears(5, "\"closed\":true"));
     web_stop();
     visit_machine(6, port, "Came with: lasting=1; session=2");
     assert(wait(NULL) > 0);
@@ -607,6 +660,7 @@ int main(void) {
     web_dark(0);
 
     const int port = begin_machine();
+    write_after_search(1, port);
     leave_loading(1, port);
     open_document(5, port);
 
