@@ -1,0 +1,153 @@
+/// What Chromium asks of the door. Everybody on this computer can reach its port, also a page in any browser. So nothing
+/// counts before the password, and with it only what a proxy is asked for: a tunnel to a host, or a page by its whole
+/// address. What lies behind is the whole server of a machine, and a request for that one never goes through.
+///
+/// The head is read strictly, because the machine reads it once more: both must find the same end.
+namespace web_door
+
+/// What follows a head.
+@derive(Copy, Eq, Show) enum Wish { Tunnel, Body(u64) }
+@derive(Copy, Eq, Show) enum Refusal { Password, Malformed, NotForWeb, Away }
+enum Verdict {
+    /// Its end isn't here yet.
+    More
+    Refuse(Refusal)
+    /// `head` is for the machine, with the password of its own proxy. It took the first `size` bytes.
+    Pass { head: std.bytes.Bytes, size: u64, wish: Wish }
+}
+const LONGEST_HEAD: u64 = 65536
+
+/// Says no and nothing else. The next request needs a connection of its own, so what comes behind this one is never
+/// taken for another.
+fn Refusal.answer(r: Refusal) -> str {
+    let status = match r {
+        .Password => "407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"proxy\""
+        .Malformed => "400 Bad Request", .NotForWeb => "403 Forbidden", .Away => "502 Bad Gateway"
+    }
+    "HTTP/1.1 $status\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+}
+
+/// The value of the header that shows a password.
+fn basic(username: str, password: str) -> str {
+    "Basic ${std.enc.base64_str(std.bytes.of_str("$username:$password"), .Standard)}"
+}
+
+/// How long the head is at the start of `bytes`, with the empty line after it.
+fn head_size(bytes: [u8]) -> Option<u64> {
+    let i: u64 = 3
+    while i < bytes.len {
+        if bytes[i] == 10 && bytes[i - 1] == 13 && bytes[i - 2] == 10 && bytes[i - 3] == 13 { return .Some(i + 1) }
+        i += 1
+    }
+    .None
+}
+
+/// `own` is what Chromium has to show, and `theirs` is what the machine's proxy wants to see instead.
+fn look(bytes: [u8], own: str, theirs: str) -> Verdict {
+    let .Some(size) = head_size(bytes) else {
+        return if bytes.len < LONGEST_HEAD { .More } else { .Refuse(.Password) }
+    }
+    let lines = lines_in(bytes[..size - 2])
+    if !shows(bytes, lines, own) { return .Refuse(.Password) }
+    let start = request_in(bytes, lines) ?? return .Refuse(.Malformed)
+    let (is_tunnel, is_for_web) = start
+    if !is_for_web { return .Refuse(.NotForWeb) }
+    let head = std.bytes.Bytes.new()
+    let length: Option<u64> = .None
+    for i in 0..lines.len() {
+        let line = bytes[lines[i].from..lines[i].to]
+        if i > 0 {
+            let colon = name_end(line) ?? return .Refuse(.Malformed)
+            let name = line[..colon]
+            if is_named(name, "proxy-authorization") { continue }
+            // Chromium has no use for a body of unknown length here, and two ways to measure one are too many.
+            if is_named(name, "transfer-encoding") { return .Refuse(.Malformed) }
+            if is_named(name, "content-length") {
+                if length is .Some(_) { return .Refuse(.Malformed) }
+                length = .Some(number_in(line[colon + 1..]) ?? return .Refuse(.Malformed))
+            }
+        }
+        head.push_bytes(line)
+        head.push_str("\r\n")
+    }
+    head.push_str("Proxy-Authorization: $theirs\r\n\r\n")
+    .Pass { head: move head, size, wish: if is_tunnel { .Tunnel } else { .Body(length ?? 0) } }
+}
+
+/// A line without its end.
+@derive(Copy) priv struct Line { from: u64, to: u64 }
+priv fn lines_in(head: [u8]) -> Vec<Line> {
+    let all: Vec<Line> = []
+    let from: u64 = 0
+    for i in 1..head.len {
+        if head[i] == 10 && head[i - 1] == 13 {
+            all.push(Line { from, to: i - 1 })
+            from = i + 1
+        }
+    }
+    all
+}
+/// Whether the password is there, and once. It takes as long for a wrong one.
+priv fn shows(bytes: [u8], lines: [Line], own: str) -> bool {
+    let shown: u64 = 0
+    let is_right = false
+    for l in lines {
+        let line = bytes[l.from..l.to]
+        let colon = name_end(line) ?? continue
+        if !is_named(line[..colon], "proxy-authorization") { continue }
+        shown += 1
+        is_right = std.crypto.ct_eq(trimmed(line[colon + 1..]), std.bytes.of_str(own))
+    }
+    shown == 1 && is_right
+}
+/// Whether it asks for a tunnel, and whether it is for a proxy at all.
+priv fn request_in(bytes: [u8], lines: [Line]) -> Option<(bool, bool)> {
+    if lines.is_empty() { return .None }
+    let line = bytes[lines[0].from..lines[0].to]
+    for b in line { if b < 32 || b == 127 { return .None } }
+    let text = std.bytes.to_str(line) ?? return .None
+    let parts = std.text.split(text, " ")
+    if parts.len() != 3 || parts[0].is_empty() || parts[2] != "HTTP/1.1" { return .None }
+    let is_tunnel = parts[0] == "CONNECT"
+    let is_for_web = if is_tunnel { parts[1].contains(":") && !parts[1].contains("/") } else {
+        parts[1].starts_with("http://")
+    }
+    .Some((is_tunnel, is_for_web))
+}
+/// Where the name of a header ends. None for a line that another reader could take for something else.
+priv fn name_end(line: [u8]) -> Option<u64> {
+    for i in 0..line.len {
+        if line[i] == 58 { return if i == 0 || has_line_end(line) { .None } else { .Some(i) } }
+        if line[i] <= 32 || line[i] >= 127 { return .None }
+    }
+    .None
+}
+priv fn has_line_end(line: [u8]) -> bool {
+    for b in line { if b == 10 || b == 13 || b == 0 { return true } }
+    false
+}
+priv fn is_named(name: [u8], wanted: str) -> bool {
+    let letters = std.bytes.of_str(wanted)
+    if name.len != letters.len() { return false }
+    for i in 0..name.len {
+        let b = name[i]
+        if (if b >= 65 && b <= 90 { b + 32 } else { b }) != letters[i] { return false }
+    }
+    true
+}
+priv fn trimmed(text: [u8]) -> [u8] {
+    let (from, to): (u64, u64) = (0, text.len)
+    while from < to && (text[from] == 32 || text[from] == 9) { from += 1 }
+    while to > from && (text[to - 1] == 32 || text[to - 1] == 9) { to -= 1 }
+    text[from..to]
+}
+priv fn number_in(text: [u8]) -> Option<u64> {
+    let digits = trimmed(text)
+    if digits.len == 0 || digits.len > 18 { return .None }
+    let n: u64 = 0
+    for b in digits {
+        if b < 48 || b > 57 { return .None }
+        n = n * 10 + (b - 48).to_u64()
+    }
+    .Some(n)
+}

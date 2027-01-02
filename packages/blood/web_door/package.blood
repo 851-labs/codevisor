@@ -1,0 +1,11 @@
+/// Adapter: a way for Chromium to a machine that only a line of our own reaches, as a proxy on the loopback with a
+/// password.
+Package {
+    name: "web_door"
+    caps: [.Clock, .Net, .Random, .Scheduler]
+    deps: [
+        Dep { name: "core" }
+        Dep { name: "http_client", caps: [.Net, .Random, .Scheduler] }
+        Dep { name: "worker", caps: [.Clock, .Scheduler] }
+    ]
+}

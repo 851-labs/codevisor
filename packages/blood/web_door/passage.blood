@@ -1,0 +1,279 @@
+/// One connection of Chromium. It is a guest until it has shown the password, and nothing of it reaches the machine
+/// before. After that it has a line of its own there. Each side reads only when the other has taken what came last, so
+/// a long download waits in the network and not here.
+namespace web_door
+
+priv const CHUNK: u64 = 65536
+/// Chromium opens connections ahead, and then says nothing for a while.
+priv const GUEST_NS: u64 = 60_000_000_000
+/// Whoever was refused can still read why.
+priv const LEAVING_NS: u64 = 2_000_000_000
+
+linear struct Guest { near: std.os.Fd, stage: GuestStage, until_ns: u64, head: std.bytes.Bytes }
+@derive(Copy, Eq) enum GuestStage { Asking, Leaving }
+@derive(Copy, Eq) enum GuestNews { Stays, Goes, Enters(Wish) }
+
+fn Guest.new(move near: std.os.Fd) -> Guest {
+    Guest { near: move near, stage: .Asking, until_ns: std.sync.wait_clock_ns() + GUEST_NS, head: std.bytes.Bytes.new() }
+}
+fn Guest.close(move g: Guest) needs { std.sys.Net } {
+    let Guest { near, .. } = move g
+    std.sys.Net.close_quiet(move near)
+}
+/// Takes what has come. `first` gets the head for the machine once it may enter, and `head` keeps what came behind.
+fn Guest.step(mut g: Guest, own: str, theirs: str, mut first: std.bytes.Bytes) -> GuestNews needs { std.sys.Net } {
+    if std.sync.wait_clock_ns() >= g.until_ns { return .Goes }
+    if g.stage is .Leaving {
+        let pulled = pull(g.near, mut g.head, CHUNK)
+        g.head.clear()
+        return if pulled is .End | .Broken { .Goes } else { .Stays }
+    }
+    match pull(g.near, mut g.head, LONGEST_HEAD) {
+        .Nothing => return .Stays
+        .End | .Broken => return .Goes
+        .Some(_) => {}
+    }
+    match move look(g.head.view_of(), own, theirs) {
+        .More => .Stays
+        .Refuse(why) => {
+            g.stage = .Leaving
+            g.until_ns = std.sync.wait_clock_ns() + LEAVING_NS
+            g.head.clear()
+            // So few bytes always have room in a fresh connection.
+            let is_told = (try std.sys.Net.send(g.near, std.bytes.of_str(why.answer()))) is .Ok(_)
+            if is_told && (try std.sys.Net.shutdown_write(g.near)) is .Ok(_) { .Stays } else { .Goes }
+        }
+        .Pass { head, size, wish } => {
+            first = move head
+            g.head.consume(size)
+            .Enters(wish)
+        }
+    }
+}
+
+linear struct Passage {
+    near: std.os.Fd
+    far: std.os.Fd
+    stage: Stage
+    /// From Chromium and from the machine, and not looked at yet.
+    came: std.bytes.Bytes
+    heard: std.bytes.Bytes
+    /// What the other side hasn't taken yet.
+    to_far: Parcel
+    to_near: Parcel
+}
+enum Stage {
+    /// The line to the machine has to prove itself, before the first head goes out.
+    Proving { ticket: http_client.Ticket, first: std.bytes.Bytes, wish: Wish }
+    /// So much of a request is still to come, and then the head of the next.
+    Body(u64)
+    /// The machine hasn't said yet whether there is a tunnel.
+    Asked
+    Tunnel { near: Flow, far: Flow }
+    /// The last answer is on its way to Chromium.
+    Ending
+}
+/// Whether one end of a tunnel still says something.
+@derive(Copy, Eq) enum Flow { Runs, Ended }
+
+/// Bytes that go out in order, as far as there is room.
+struct Parcel { bytes: std.bytes.Bytes = std.bytes.Bytes.new(), sent: u64 = 0 }
+fn Parcel.is_empty(p: Parcel) -> bool { p.bytes.is_empty() }
+fn Parcel.flush(mut p: Parcel, to: std.os.Fd) -> bool needs { std.sys.Net } {
+    while p.sent < p.bytes.len() {
+        match try std.sys.Net.send_from(to, p.bytes, p.sent) {
+            .Ok(n) => p.sent += n
+            .Err(e) => return e.kind is .WouldBlock
+        }
+    }
+    p.bytes.clear()
+    p.sent = 0
+    true
+}
+
+enum Pulled { Nothing, Some(u64), End, Broken }
+fn pull(from: std.os.Fd, mut into: std.bytes.Bytes, most: u64) -> Pulled needs { std.sys.Net } {
+    match try std.sys.Net.recv_upto(from, mut into, most) {
+        .Ok(0) => .End
+        .Ok(n) => .Some(n)
+        .Err(e) => if e.kind is .WouldBlock { .Nothing } else { .Broken }
+    }
+}
+
+/// Goes on with a guest that may enter, over the line with this ticket. None when nobody is there any more.
+fn Passage.open(
+    move g: Guest, port: u16, ticket: http_client.Ticket, move first: std.bytes.Bytes, wish: Wish
+) -> Option<Passage> needs { std.sys.Net } {
+    let Guest { near, head, .. } = move g
+    let limit = std.os.Timespec { sec: 1, nsec: 0 }
+    let .Ok(far) = move try std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(limit)) else {
+        let _ = try std.sys.Net.send(near, std.bytes.of_str(Refusal.Away.answer()))
+        std.sys.Net.close_quiet(move near)
+        return .None
+    }
+    if (try std.sys.Net.set_nonblocking(far, true)) is .Err(_) {
+        std.sys.Net.close_quiet(move far)
+        std.sys.Net.close_quiet(move near)
+        return .None
+    }
+    let greeting = Parcel {}
+    greeting.bytes.push_str(ticket.greeting())
+    .Some(Passage {
+        near: move near, far: move far, came: move head, heard: std.bytes.Bytes.new()
+        to_far: move greeting, to_near: Parcel {}
+        stage: .Proving { ticket: ticket.clone(), first: move first, wish }
+    })
+}
+fn Passage.close(move p: Passage) needs { std.sys.Net } {
+    let Passage { near, far, .. } = move p
+    std.sys.Net.close_quiet(move near)
+    std.sys.Net.close_quiet(move far)
+}
+
+/// What to wait for, so that `step` has something to do afterwards.
+fn Passage.near_interest(p: Passage) -> std.sys.Interest {
+    let reads = p.to_far.is_empty() && match p.stage {
+        .Body(_) => true, .Tunnel { near, .. } => near is .Runs, .Proving { .. } | .Asked | .Ending => false
+    }
+    interest(reads, !p.to_near.is_empty())
+}
+fn Passage.far_interest(p: Passage) -> std.sys.Interest {
+    let reads = p.to_near.is_empty() && match p.stage {
+        .Proving { .. } | .Asked | .Body(_) => true, .Tunnel { far, .. } => far is .Runs, .Ending => false
+    }
+    interest(reads, !p.to_far.is_empty())
+}
+priv fn interest(reads: bool, writes: bool) -> std.sys.Interest {
+    let wants = std.sys.Interest.empty()
+    if reads { wants = wants.with(.Readable) }
+    if writes { wants = wants.with(.Writable) }
+    wants
+}
+
+/// Carries on as far as both sides let it. False when it is over.
+fn Passage.step(mut p: Passage, own: str, theirs: str) -> bool needs { std.sys.Net } {
+    if !p.to_far.flush(p.far) || !p.to_near.flush(p.near) { return false }
+    if p.to_near.is_empty() && (!p.take_far() || !p.to_near.flush(p.near)) { return false }
+    loop {
+        if !p.to_far.is_empty() { break }
+        let before = p.came.len()
+        if !p.take_near(own, theirs) || !p.to_far.flush(p.far) { return false }
+        // Nothing wakes this for what has been read already.
+        if p.came.is_empty() || p.came.len() == before { break }
+    }
+    match p.stage {
+        .Ending => !p.to_near.is_empty()
+        .Tunnel { near: .Ended, far: .Ended } => !p.to_near.is_empty() || !p.to_far.is_empty()
+        _ => true
+    }
+}
+
+priv fn Passage.take_far(mut p: Passage) -> bool needs { std.sys.Net } {
+    match p.stage {
+        .Proving { ticket, .. } => {
+            match pull(p.far, mut p.heard, http_client.HALF - p.heard.len()) {
+                .Nothing => return true
+                .End | .Broken => return p.end_with(.Away)
+                .Some(_) => {}
+            }
+            if p.heard.len() < http_client.HALF { return true }
+            if !ticket.is_answer(p.heard.view_of()) { return p.end_with(.Away) }
+            p.heard.clear()
+            let .Proving { first, wish, .. } = move std.mem.replace(mut p.stage, .Asked) else { return false }
+            p.to_far.bytes = move first
+            if wish is .Body(n) { p.stage = .Body(n) }
+            true
+        }
+        .Asked => {
+            match pull(p.far, mut p.heard, LONGEST_HEAD) {
+                .Nothing => return true
+                .End | .Broken => return p.end_with(.Away)
+                .Some(_) => {}
+            }
+            if head_size(p.heard.view_of()).is_none() { return p.heard.len() < LONGEST_HEAD || p.end_with(.Away) }
+            let status = status_in(p.heard.view_of())
+            // The password of the machine's own proxy isn't Chromium's matter.
+            if status == 407 { return p.end_with(.Away) }
+            p.to_near.bytes = std.mem.replace(mut p.heard, std.bytes.Bytes.new())
+            p.stage = if status >= 200 && status < 300 { .Tunnel { near: .Runs, far: .Runs } } else { .Ending }
+            true
+        }
+        .Body(_) => match pull(p.far, mut p.to_near.bytes, CHUNK) { .Nothing | .Some(_) => true, .End | .Broken => false }
+        .Tunnel { near, far: .Runs } => match pull(p.far, mut p.to_near.bytes, CHUNK) {
+            .Nothing | .Some(_) => true
+            .Broken => false
+            .End => {
+                p.stage = .Tunnel { near, far: .Ended }
+                (try std.sys.Net.shutdown_write(p.near)) is .Ok(_)
+            }
+        }
+        .Tunnel { far: .Ended, .. } | .Ending => true
+    }
+}
+/// The last thing that Chromium hears on this connection.
+priv fn Passage.end_with(mut p: Passage, why: Refusal) -> bool {
+    p.to_near.bytes.push_str(why.answer())
+    p.stage = .Ending
+    true
+}
+fn status_in(answer: [u8]) -> u64 {
+    if answer.len < 12 { return 0 }
+    let n: u64 = 0
+    for b in answer[9..12] { n = n * 10 + (if b >= 48 && b <= 57 { (b - 48).to_u64() } else { 1000 }) }
+    n
+}
+
+priv fn Passage.take_near(mut p: Passage, own: str, theirs: str) -> bool needs { std.sys.Net } {
+    match p.stage {
+        .Body(0) => {
+            if p.came.is_empty() || look(p.came.view_of(), own, theirs) is .More {
+                match pull(p.near, mut p.came, LONGEST_HEAD) {
+                    .Nothing => return true
+                    .End | .Broken => return false
+                    .Some(_) => {}
+                }
+            }
+            match move look(p.came.view_of(), own, theirs) {
+                .More => true
+                // Answers to what was asked before can still be on their way, and a tunnel would begin in the middle.
+                .Refuse(_) | .Pass { wish: .Tunnel, .. } => false
+                .Pass { head, size, wish: .Body(n) } => {
+                    p.to_far.bytes = move head
+                    p.came.consume(size)
+                    p.stage = .Body(n)
+                    true
+                }
+            }
+        }
+        .Body(left) => {
+            let taken = if p.came.is_empty() {
+                match pull(p.near, mut p.to_far.bytes, std.num.min(CHUNK, left)) {
+                    .Nothing => return true
+                    .End | .Broken => return false
+                    .Some(n) => n
+                }
+            } else { p.pass_on(left) }
+            p.stage = .Body(left - taken)
+            true
+        }
+        .Tunnel { near: .Runs, far } => {
+            if !p.came.is_empty() { let _ = p.pass_on(CHUNK); return true }
+            match pull(p.near, mut p.to_far.bytes, CHUNK) {
+                .Nothing | .Some(_) => true
+                .Broken => false
+                .End => {
+                    p.stage = .Tunnel { near: .Ended, far }
+                    (try std.sys.Net.shutdown_write(p.far)) is .Ok(_)
+                }
+            }
+        }
+        .Tunnel { near: .Ended, .. } | .Proving { .. } | .Asked | .Ending => true
+    }
+}
+/// What came behind the head already.
+priv fn Passage.pass_on(mut p: Passage, most: u64) -> u64 {
+    let n = std.num.min(p.came.len(), most)
+    p.to_far.bytes.push_bytes(p.came.view_range(0, n))
+    p.came.consume(n)
+    n
+}
