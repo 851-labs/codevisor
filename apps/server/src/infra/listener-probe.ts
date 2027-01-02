@@ -3,7 +3,8 @@ import { connect, type NetConnectOpts, type Socket } from "node:net"
 export const hasExistingListener = (
   host: string,
   port: number,
-  dial: (options: NetConnectOpts) => Socket = connect
+  dial: (options: NetConnectOpts) => Socket = connect,
+  patienceMs = 1_000
 ): Promise<boolean> =>
   new Promise((resolve) => {
     const probeHost = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host
@@ -14,5 +15,5 @@ export const hasExistingListener = (
     }
     socket.once("connect", () => done(true))
     socket.once("error", () => done(false))
-    socket.setTimeout(1_000, () => done(false))
+    socket.setTimeout(patienceMs, () => setImmediate(done, false))
   })

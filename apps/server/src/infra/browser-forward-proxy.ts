@@ -1,10 +1,33 @@
+import { lookup, type LookupAddress } from "node:dns"
 import {
   request as httpRequest,
   type IncomingHttpHeaders,
   type IncomingMessage,
   type ServerResponse
 } from "node:http"
-import { connect, type Socket } from "node:net"
+import { connect, type LookupFunction, type Socket } from "node:net"
+
+import { hasExistingListener } from "./listener-probe.js"
+
+export const THIS_COMPUTER = "localhost"
+const secondAddressAfterMs = 20
+
+const addressOfThisComputer = async (port: number): Promise<LookupAddress> =>
+  (await hasExistingListener("::1", port, connect, secondAddressAfterMs))
+    ? { address: "::1", family: 6 }
+    : { address: "127.0.0.1", family: 4 }
+
+export const lookupForPort =
+  (port: number): LookupFunction =>
+  (host, options, found) => {
+    if (host !== THIS_COMPUTER) {
+      lookup(host, options, found)
+      return
+    }
+    void addressOfThisComputer(port).then((site) =>
+      options.all === true ? found(null, [site]) : found(null, site.address, site.family)
+    )
+  }
 
 const headerValues = (value: string | Array<string> | undefined): ReadonlyArray<string> => {
   if (Array.isArray(value)) return value
@@ -53,7 +76,8 @@ export function forwardBrowserHTTP(
     method: request.method,
     path: target.url.pathname + target.url.search,
     headers: { ...browserForwardHeaders(request.headers), host: target.url.host },
-    agent: false
+    agent: false,
+    lookup: lookupForPort(target.port)
   })
   track(request.socket)
   upstream.once("socket", (socket) => {
@@ -99,7 +123,12 @@ export function forwardBrowserUpgrade(
   target: BrowserForwardTarget,
   track: (socket: Socket) => void
 ): void {
-  const upstream = connect({ host: target.host, port: target.port, allowHalfOpen: true })
+  const upstream = connect({
+    host: target.host,
+    port: target.port,
+    allowHalfOpen: true,
+    lookup: lookupForPort(target.port)
+  })
   track(socket)
   track(upstream)
   let connected = false

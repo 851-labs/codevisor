@@ -31,3 +31,15 @@ it("closes a probe when its socket timeout fires", async () => {
   expect(await result).toBe(false)
   expect(socket.destroyed).toBe(true)
 })
+it("counts an answer that waited while this process was busy", async () => {
+  const socket = new Socket()
+  let timeout: (() => void) | undefined
+  vi.spyOn(socket, "setTimeout").mockImplementation((_ms, callback) => {
+    timeout = callback
+    return socket
+  })
+  const result = hasExistingListener("::1", 4321, () => socket, 20)
+  timeout!()
+  socket.emit("connect")
+  expect(await result).toBe(true)
+})

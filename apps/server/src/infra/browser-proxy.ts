@@ -1,10 +1,12 @@
 import { randomBytes, timingSafeEqual } from "node:crypto"
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { connect, type Socket } from "node:net"
+import { connect, type LookupFunction, type Socket } from "node:net"
 
 import {
   forwardBrowserHTTP,
   forwardBrowserUpgrade,
+  lookupForPort,
+  THIS_COMPUTER,
   type BrowserForwardTarget
 } from "./browser-forward-proxy.js"
 
@@ -28,7 +30,7 @@ export const browserProxyTarget = (authority: string | undefined) => {
     if (parts.some((part) => part > 255)) return undefined
     host = parts.join(".")
   } else if (host === "ipv6.proxy.localhost") host = "::1"
-  else if (host === "localhost" || host.endsWith(".localhost")) host = "127.0.0.1"
+  else if (host.endsWith(".localhost")) host = THIS_COMPUTER
   return { host, port }
 }
 
@@ -76,6 +78,7 @@ export class BrowserProxy {
       host: string
       port: number
       allowHalfOpen: true
+      lookup: LookupFunction
     }) => Socket = connect,
     private readonly now: () => number = Date.now
   ) {}
@@ -182,7 +185,11 @@ export class BrowserProxy {
       )
       return
     }
-    const upstream = this.dial({ ...target, allowHalfOpen: true })
+    const upstream = this.dial({
+      ...target,
+      allowHalfOpen: true,
+      lookup: lookupForPort(target.port)
+    })
     this.sockets.add(socket)
     this.sockets.add(upstream)
     let connected = false

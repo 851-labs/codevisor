@@ -1,5 +1,6 @@
 import { createServer, request, type IncomingMessage, type RequestListener } from "node:http"
 import { connect, type Socket } from "node:net"
+import { text as wholeText } from "node:stream/consumers"
 
 import { makeOpenApiDocument } from "@codevisor/api"
 import {
@@ -24,10 +25,11 @@ interface Answer {
 }
 
 const listening = async (
-  listener: RequestListener
+  listener: RequestListener,
+  { host, port = 0 }: { host: string; port?: number } = { host: "127.0.0.1" }
 ): Promise<{ port: number; site: ReturnType<typeof createServer> }> => {
   const site = createServer(listener)
-  await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve))
+  await new Promise<void>((resolve) => site.listen(port, host, resolve))
   onTestFinished(() => {
     site.closeAllConnections()
     site.close()
@@ -151,6 +153,39 @@ describe("browser proxy", () => {
     const answer = await through(server.port, pass, `http://localhost:${port}/`)
     expect(answer).toMatchObject({ status: 502, text: "" })
     expect(answer.headers).not.toHaveProperty("proxy-authenticate")
+  })
+
+  it.each([
+    { name: "finds a site of this computer that listens on ::1 only", hasOther: false },
+    { name: "takes the site on ::1 when another one has its port on 127.0.0.1", hasOther: true }
+  ])("$name", async ({ hasOther }) => {
+    const { port, site } = await listening((_asked, answer) => answer.end("here"), { host: "::1" })
+    site.on("upgrade", (_asked, socket) =>
+      socket.end(
+        "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+      )
+    )
+    if (hasOther)
+      await listening((_asked, answer) => answer.end("other"), { host: "127.0.0.1", port })
+    const { server, pass } = await openProxy()
+
+    const url = `http://localhost:${port}/`
+    expect(await through(server.port, pass, url)).toMatchObject({ status: 200, text: "here" })
+    const { status, socket } = await tunnel(server.port, pass, `localhost:${port}`)
+    socket.write(`GET / HTTP/1.1\r\nHost: localhost:${port}\r\nConnection: close\r\n\r\n`)
+    expect({ status, said: await wholeText(socket) }).toMatchObject({
+      status: 200,
+      said: expect.stringContaining("here")
+    })
+    const headers = { "Proxy-Authorization": pass, Connection: "Upgrade", Upgrade: "websocket" }
+    const upgraded = await new Promise<number | undefined>((resolve, reject) =>
+      request({ host: "127.0.0.1", port: server.port, path: url, headers })
+        .on("error", reject)
+        .on("response", (answer) => resolve(answer.statusCode))
+        .on("upgrade", (answer) => resolve(answer.statusCode))
+        .end()
+    )
+    expect(upgraded).toBe(101)
   })
 
   it("carries bytes both ways through a tunnel until either side ends", async () => {

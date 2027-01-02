@@ -79,11 +79,11 @@ describe("browser connection proxy", () => {
   })
 
   it("resolves localhost on the machine and preserves other authorities", () => {
-    expect(browserProxyTarget("LOCALHOST:3000")).toEqual({ host: "127.0.0.1", port: 3000 })
-    expect(browserProxyTarget("app.localhost:3001")).toEqual({ host: "127.0.0.1", port: 3001 })
+    expect(browserProxyTarget("LOCALHOST:3000")).toEqual({ host: "localhost", port: 3000 })
+    expect(browserProxyTarget("app.localhost:3001")).toEqual({ host: "localhost", port: 3001 })
     expect(browserProxyTarget("[::1]:3000")).toEqual({ host: "::1", port: 3000 })
     expect(browserProxyTarget("proxy.localhost:3000")).toEqual({
-      host: "127.0.0.1",
+      host: "localhost",
       port: 3000
     })
     expect(browserProxyTarget("ipv4-127-0-0-2.proxy.localhost:3000")).toEqual({
