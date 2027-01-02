@@ -1,11 +1,11 @@
 import type { Icon } from "../source/icon.ts"
-import { cut, primary, secondary } from "../source/pen.ts"
+import { REGULAR_STROKE, cut, primary, secondary } from "../source/pen.ts"
 import type { Pen, Shape } from "../source/pen.ts"
 import { at, length, minus } from "../source/polygon.ts"
 import type { Corner } from "../source/polygon.ts"
 import { EASE, arc, body, circle, lobes } from "../source/shapes.ts"
 import { grow, shrink } from "../source/stroke.ts"
-import { DETAIL, window } from "./shared.ts"
+import { window } from "./shared.ts"
 
 const PROMPT = { width: 0.92 }
 const prompt = (pen: Pen): Shape[] => [
@@ -54,27 +54,36 @@ export const cloud: Icon = {
   filled: (pen) => [primary("cloud", pen.solid(cloudShape))]
 }
 
-const upperRack = body({ left: 2.3, top: 2.4, right: 13.7, bottom: 6.8 }, 1.65, 0.9)
-const lowerRack = body({ left: 2.3, top: 9.2, right: 13.7, bottom: 13.6 }, 0.9, 1.65)
-const RACK = { width: 0.95 }
-const LIGHTS = [4.6, 11.4]
-const drives = (pen: Pen): Shape[] =>
-  LIGHTS.flatMap((y) => pen.line([at(8.4, y), at(11, y)], { width: DETAIL }))
+const RACK = { left: 1.3, top: 2.6, right: 14.7, bottom: 13.4 }
+const UNIT = (RACK.bottom - RACK.top) / 3
+const SEAMS = [RACK.top + UNIT, RACK.top + 2 * UNIT] as const
+const LIGHTS = [0.5, 1.5, 2.5].map((units) => RACK.top + units * UNIT)
+const rack = body(RACK, 2, 1.45)
+const seams = (pen: Pen): Shape[] =>
+  SEAMS.flatMap((y) => pen.line([at(RACK.left, y), at(RACK.right, y)], { width: 0.75 }))
+
+const EDGE = REGULAR_STROKE / 2
+const unitOf = (top: number, bottom: number, shoulder: number, foot: number): Corner[] =>
+  body({ left: RACK.left - EDGE, top, right: RACK.right + EDGE, bottom }, shoulder, foot)
+const solidUnits = [
+  unitOf(RACK.top - EDGE, SEAMS[0] - 0.5, 2.2, 0.45),
+  unitOf(SEAMS[0] + 0.5, SEAMS[1] - 0.5, 0.45, 0.45),
+  unitOf(SEAMS[1] + 0.5, RACK.bottom + EDGE, 0.45, 1.9)
+]
 
 export const server: Icon = {
   name: "server",
   title: "Server",
   outlined: (pen) => [
-    primary("racks", pen.ring(upperRack, RACK), pen.ring(lowerRack, RACK)),
-    secondary("lights", ...LIGHTS.map((y) => pen.dot(5, y, 0.74))),
-    secondary("drives", drives(pen))
+    primary("rack", pen.ring(rack, { width: 0.95 })),
+    secondary("seams", seams(pen)),
+    secondary("lights", ...LIGHTS.map((y) => pen.dot(11.5, y, 0.76)))
   ],
   filled: (pen) => [
     primary(
-      "racks",
-      pen.solid(upperRack),
-      pen.solid(lowerRack),
-      cut(LIGHTS.flatMap((y) => pen.plain(circle(5, y, 1))))
+      "rack",
+      ...solidUnits.map((unit) => pen.mass(unit)),
+      cut(LIGHTS.flatMap((y) => pen.plain(circle(11.5, y, 0.85))))
     )
   ]
 }
