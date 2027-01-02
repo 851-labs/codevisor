@@ -34,7 +34,7 @@ On macOS 26.6.2, a disposable Swift-format profile kept its notification grant t
 - [x] Open 3.4 GB and 1,700 chats of the published Swift version in the signed app. Nothing in them needs one of the steps that have a name, as those are for older versions. The server was busy all the same, for minutes on a slow disk, and after six seconds the page said that it takes a while and offered Continue Anyway. Most of that time went into a search that isn't made any more (#3630).
 - [x] Keep the permissions of the Swift app in this one. Accessibility, Screen Recording and Full Disk Access were allowed in System Settings for the published Swift app, before a Blood version had ever been there. After dozens of updates in both directions, the signed Blood app took pictures of Calculator, recorded its window and pressed its buttons. macOS asked nothing, and the settings show all three as granted. Microphone, Desktop and Documents, which the Swift app had asked for, stayed allowed too. Those three were used by a stand-in with the same signature.
 
-- [x] Open the sheet for Full Disk Access in an app that macOS had never seen. Not Now closed it and nothing asked again. Open… brought the right page of System Settings, and the small window with the piece to drag beside it. That window had the keyboard after a click, so the password for System Settings went nowhere. It can't take it any more, and the piece can be dragged with the first press.
+- [x] Open the sheet for Full Disk Access in an app that macOS had never seen. Not Now closed it and nothing asked again. Open… brought the right page of System Settings, and the small window with the piece to drag beside it. That window had the keyboard after a click, so the password for System Settings went nowhere. It can't take it any more. With the new window the first press dragged the piece into the list, and the password arrived where it belongs while the window was open.
 
 - [x] Add that app with + in System Settings. macOS offered to quit and reopen it, and after the restart the settings of Codevisor said Granted. Until then the sheet goes on waiting, also after Later: macOS gives this access only to an app that starts anew, and doesn't tell the running one.
 - [x] Press Report Issue… after a real failed start. Safari opened GitHub with the title and the versions filled in and a place for the error, and the draft stayed through the sign-in there.
@@ -87,7 +87,6 @@ A successful recent-project scan with no results shows a checkmark and “None f
 - [ ] (S) Press Report Issue… again after the browser didn’t open. So far only with made-up data.
 - [ ] (M) Complete a real Claude Code transfer or sign in from the harness page without being asked twice. (waits for client-settings)
 - [ ] (M) Install Apple developer tools on Mac, see installer failure or waiting and continue when Git becomes available. (waits for client-mac)
-- [ ] (S) Drop the piece from the small window into the list of Full Disk Access, and type the password while the window is open. It was dragged, but not yet into that list.
 - [ ] (M) Connect Chrome from the requesting chat, open Extensions, drag or load the extension, replace an old copy or use the store and see connection confirmed on the right machine. (waits for client-mac)
 
 ## Parity check

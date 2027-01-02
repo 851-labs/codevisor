@@ -87,6 +87,7 @@ On Windows and Linux, use the same Swift pictures to check layout, sizes and ord
 | Menu bar mode     | The switch counts at once, without a question about restarting.                                           | The app doesn’t have to start anew for it.                         |
 | Quit              | The question names websites where changes may be lost, also when it is switched off.                      | The Swift app closes such pages without a word.                    |
 | Screen sharing    | The details hang from their button. The keys of the other Mac are there.                                  | Swift's sample has no connection and hangs them from the picture.  |
+| Full Disk Access  | The small window goes once its piece is in the list.                                                      | On a small screen it would lie over the password question.         |
 
 A message whose machine is away says "Waiting to send" and goes out when the machine is back. The Swift app gives up after 30 seconds with "Not Delivered", and the person has to send it again.
 

@@ -17,6 +17,12 @@ static int disk_status(void) {
 static const CGFloat CARD_WIDTH = 320, CARD_PADDING = 22, ARROW_SPAN = 36, GAP = 12;
 typedef NS_ENUM(NSInteger, Pointer) { PointsNowhere, PointsRight, PointsLeft, PointsUp };
 
+static NSPanel *guide;
+static void hide_guide(void) {
+    [guide orderOut:nil];
+    guide = nil;
+}
+
 @interface CVGuidePanel : NSPanel
 @end
 @implementation CVGuidePanel
@@ -57,6 +63,9 @@ typedef NS_ENUM(NSInteger, Pointer) { PointsNowhere, PointsRight, PointsLeft, Po
 }
 - (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)c {
     return NSDragOperationCopy;
+}
+- (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)at operation:(NSDragOperation)done {
+    if (done != NSDragOperationNone) hide_guide();
 }
 @end
 
@@ -203,12 +212,6 @@ static NSRect settings_frame(void) {
     if (CGRectIsEmpty(largest)) return NSZeroRect;
     CGFloat height = NSScreen.screens.firstObject.frame.size.height;
     return NSMakeRect(largest.origin.x, height - CGRectGetMaxY(largest), largest.size.width, largest.size.height);
-}
-
-static NSPanel *guide;
-static void hide_guide(void) {
-    [guide orderOut:nil];
-    guide = nil;
 }
 
 static void put_guide(NSView *content, NSRect frame, Pointer pointer) {
