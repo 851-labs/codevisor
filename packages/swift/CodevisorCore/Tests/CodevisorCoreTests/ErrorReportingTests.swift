@@ -30,6 +30,29 @@ struct ErrorReportingTests {
     reporter.report("Invalid frame", error: CloudRelayTransportError.invalidFrame)
     reporter.report("Storage failure", error: CodevisorServerClientError.httpStatus(500, "failed"))
     reporter.report(.persistenceWriteFailed, title: "Save failed", error: POSIXError(.EACCES))
-    #expect(sink.captured.map(\.title) == ["Invalid frame", "Storage failure", "Save failed"])
+    #expect(sink.captured.map(\.issue) == ["reported_error", "reported_error", "persistence_write_failed"])
+  }
+
+  @Test func aReportSaysWhereItCameFromAndNothingOfTheText() {
+    let prior = Diagnostics.sink
+    let sink = Sink()
+    Diagnostics.sink = sink
+    let reporter = ErrorReporter()
+    defer {
+      reporter.dismissAll()
+      Diagnostics.sink = prior
+    }
+
+    reporter.report("Couldn't open Maren's plan", message: "HTTP 529 for Merger with Norrland Bank")
+
+    let reported = sink.captured.first
+    #expect(reported?.words == "HTTP 529")
+    #expect(reported?.site.file == "CodevisorCoreTests/ErrorReportingTests.swift")
+    #expect(reported?.site.function == "aReportSaysWhereItCameFromAndNothingOfTheText()")
+  }
+
+  @Test func anUnknownErrorDomainIsNotNamed() {
+    let error = NSError(domain: "Maren Lindqvist", code: 7)
+    #expect(ReportedError(site: DiagnosticSite(), detail: nil, error: error).errorType == "NSError 7")
   }
 }

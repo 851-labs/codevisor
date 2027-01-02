@@ -8,13 +8,21 @@ enum DiagnosticsPrivacyFilter {
   private static let allowedTags = Set([
     "component", "diagnostic_issue", "machine_kind", "sync_event_kind", "update_channel", "feature_flags",
   ])
-  private static let reportedContextFields = ["detail", "error_type"]
+  private static let reportedContextFields = ["words", "error_type", "file", "function"]
+
+  private static var neverInferAddress: [String: Any] { ["settings": ["infer_ip": "never"]] }
 
   static func reportedContext(_ error: ReportedError) -> [String: Any] {
     var context: [String: Any] = [:]
-    context["detail"] = error.detail
+    context["words"] = error.words
+    context["file"] = error.site.file
+    context["function"] = error.site.function
     context["error_type"] = error.errorType
     return context
+  }
+
+  static func message(_ error: ReportedError) -> String {
+    "\(error.site.file) \(error.site.function): \(error.words)"
   }
 
   static func sanitize(_ event: Event) -> Event {
@@ -27,13 +35,18 @@ enum DiagnosticsPrivacyFilter {
     event.modules = nil
     event.breadcrumbs = nil
     event.error = nil
+    event.sdk = (event.sdk ?? ["name": "sentry.cocoa"]).merging(neverInferAddress) { _, never in never }
 
     event.tags = event.tags?.filter { isAllowedTag($0.key) }
     sanitizeMessage(of: event)
     event.context = sanitizedContext(event.context)
 
     for exception in event.exceptions ?? [] {
-      exception.value = exception.value.map(DiagnosticsScrubber.scrub)
+      exception.value = exception.value.map(DiagnosticsWords.known)
+      exception.type = exception.type.map(DiagnosticsWords.knownExceptionType)
+      exception.mechanism?.desc = nil
+      exception.mechanism?.data = nil
+      exception.mechanism?.helpLink = nil
       sanitize(exception.stacktrace)
     }
     for thread in event.threads ?? [] {
@@ -57,7 +70,16 @@ enum DiagnosticsPrivacyFilter {
       event.message = nil
       return
     }
-    event.message = SentryMessage(formatted: DiagnosticsScrubber.scrub(message.formatted))
+    event.message = SentryMessage(formatted: safeMessage(message.formatted))
+  }
+
+  private static var codeSite: Regex<(Substring, site: Substring, words: Substring)> {
+    #/(?<site>\w+\/[\w+]+\.swift [A-Za-z_]\w*(?:\([\w:]*\))?): (?<words>.*)/#
+  }
+
+  private static func safeMessage(_ text: String) -> String {
+    guard let match = text.wholeMatch(of: codeSite) else { return DiagnosticsWords.known(in: text) }
+    return "\(match.site): \(DiagnosticsWords.known(in: String(match.words)))"
   }
 
   private static func sanitizedContext(
@@ -68,7 +90,7 @@ enum DiagnosticsPrivacyFilter {
     copy(["app_identifier", "app_version", "app_build"], from: context["app"], to: &result, key: "app")
     copy(["name", "version"], from: context["os"], to: &result, key: "os")
     copy(["arch"], from: context["device"], to: &result, key: "device")
-    copyScrubbed(reportedContextFields, from: context[reportedContextKey], to: &result, key: reportedContextKey)
+    copyReported(from: context[reportedContextKey], to: &result)
     return result.isEmpty ? nil : result
   }
 
@@ -85,14 +107,13 @@ enum DiagnosticsPrivacyFilter {
     }
   }
 
-  private static func copyScrubbed(
-    _ keys: [String],
+  private static func copyReported(
     from source: [String: Any]?,
-    to destination: inout [String: [String: Any]],
-    key: String
+    to destination: inout [String: [String: Any]]
   ) {
-    let strings = (source ?? [:]).compactMapValues { $0 as? String }
-    copy(keys, from: strings.mapValues(DiagnosticsScrubber.scrub), to: &destination, key: key)
+    var strings = (source ?? [:]).compactMapValues { $0 as? String }
+    strings["words"] = strings["words"].map(DiagnosticsWords.known)
+    copy(reportedContextFields, from: strings, to: &destination, key: reportedContextKey)
   }
 
   private static func sanitize(_ stacktrace: SentryStacktrace?) {

@@ -117,7 +117,7 @@ extension SessionModel {
     guard !(error is CancellationError), !(error is UnreachableSend.Error) else { return }
     let detail = serverErrorMessage(error)
     let reported = ReportedError(
-      title: "Message wasn't delivered",
+      site: DiagnosticSite(),
       detail: detail,
       component: "session",
       error: error
