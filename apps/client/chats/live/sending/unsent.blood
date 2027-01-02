@@ -30,7 +30,7 @@ fn Followed.unsent(f: Followed) -> Vec<Unsent> {
     let all: Vec<Unsent> = []
     for o in f.outgoing {
         let refused: Option<str> = match o.stage {
-            .Unsent | .Delayed => .None
+            .Unsent | .Delayed(_) => .None
             .Refused { reason } => .Some(reason.clone())
             .Accepted | .AwaitingStep | .Queued | .LeftQueue => continue
         }
@@ -78,7 +78,7 @@ fn Hub.can_end(h: Hub) -> bool {
     let is_saved = match h.saving { .Idle => h.unsent() == h.saved, .Busy => false, .Failed(_) => true }
     let has_failed = h.saving is .Failed(_)
     is_saved && !h.followed.any({ f => !f.changes.is_empty() || f.outgoing.any({ o =>
-        o.stage is .Unsent || o.stage is .Delayed && has_failed
+        o.stage is .Unsent || o.stage is .Delayed(_) && has_failed
     }) })
 }
 /// Tells the app's side that it can end, once it can.

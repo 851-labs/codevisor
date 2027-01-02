@@ -4,8 +4,8 @@ namespace client.chats.live
 /// Where one is. Those that are `Unsent` or `Delayed` are sent.
 @derive(Eq) enum OutgoingStage {
     Unsent
-    /// The machine didn't answer, and it is tried again.
-    Delayed
+    /// The machine didn't take it, and it is tried again.
+    Delayed(client.chats.Delay)
     /// The machine has it, and its turn begins any moment.
     Accepted
     /// The agent takes it at its next step.
@@ -15,7 +15,7 @@ namespace client.chats.live
     LeftQueue
     Refused { reason: str }
 }
-fn OutgoingStage.is_unsent(s: OutgoingStage) -> bool { s is .Unsent | .Delayed }
+fn OutgoingStage.is_unsent(s: OutgoingStage) -> bool { s is .Unsent | .Delayed(_) }
 @derive(Eq) struct Outgoing {
     prompt: client.chats.Prompt
     stage: OutgoingStage
@@ -26,16 +26,20 @@ fn OutgoingStage.is_unsent(s: OutgoingStage) -> bool { s is .Unsent | .Delayed }
 
 fn words_of(all: Vec<Outgoing>) -> Vec<client.chats.WaitingPrompt> {
     [client.chats.WaitingPrompt { prompt: o.prompt.clone(), stage: match o.stage {
-        .Unsent => .Sending, .Delayed => .Waiting, .Accepted | .LeftQueue => .Accepted
+        .Unsent => .Sending, .Delayed(why) => .Waiting(why), .Accepted | .LeftQueue => .Accepted
         .AwaitingStep => .AwaitingStep, .Queued => .Queued
         .Refused { reason } => .Refused { reason: reason.clone() }
     } } for o in all]
 }
 fn index_in(all: Vec<Outgoing>, prompt: str) -> Option<u64> { all.find_index({ o => o.prompt.id == prompt }) }
-/// The machine doesn't answer, so none gets there for now. Whether that is news.
-fn note_delay(mut all: Vec<Outgoing>) -> bool {
-    let is_news = all.any({ o => o.stage is .Unsent })
-    for o in mut all { if o.stage is .Unsent { o.stage = .Delayed } }
+/// None gets there for now. Whether that is news. During an update the machine is away for a while too, which isn't.
+fn note_delay(mut all: Vec<Outgoing>, why: client.chats.Delay) -> bool {
+    let is_news = false
+    for o in mut all {
+        if !(o.stage is .Unsent) && !(o.stage is .Delayed(.Away) && why is .Updating) { continue }
+        o.stage = .Delayed(why)
+        is_news = true
+    }
     is_news
 }
 /// The machine took one, or said no.
@@ -79,7 +83,9 @@ fn note_queue(mut all: Vec<Outgoing>, queue: Vec<api.PromptQueueItem>) {
 fn note_caught_up(mut all: Vec<Outgoing>) { all.retain { o => !(o.stage is .LeftQueue) } }
 
 priv fn stages(all: Vec<Outgoing>) -> Vec<str> {
-    ["${w.prompt.id} ${w.stage}".replace("Stage.", "") for w in words_of(all)]
+    ["${w.prompt.id} ${match w.stage {
+        .Waiting(.Away) => "Away", .Waiting(.Updating) => "Updating", other => "$other".replace("Stage.", "")
+    }}" for w in words_of(all)]
 }
 priv fn queued(id: str) -> api.PromptQueueItem {
     api.PromptQueueItem { id: id.clone(), session_id: "s", text: id.clone(), created_at: "", updated_at: "" }
@@ -91,14 +97,15 @@ test "a prompt shows from when it is sent until its turn begins, also while it w
     let all = [Outgoing {
         prompt: client.chats.Prompt { id: id.clone(), text: id.clone() }, stage: .Unsent
     } for id in ["a", "b", "c"]]
-    assert note_delay(mut all) && !note_delay(mut all)
-    assert stages(all) == ["a Waiting", "b Waiting", "c Waiting"]
+    assert note_delay(mut all, .Away) && !note_delay(mut all, .Away)
+    assert stages(all) == ["a Away", "b Away", "c Away"]
+    assert note_delay(mut all, .Updating) && !note_delay(mut all, .Updating) && !note_delay(mut all, .Away)
     note_answer(mut all, "a", accepted(.Queued))
     note_answer(mut all, "b", .Err(.Refused { status: 409, message: "No" }))
     note_answer(mut all, "gone", accepted(.Sent))
-    assert stages(all) == ["a Queued", "b Refused { reason: No }", "c Waiting"]
+    assert stages(all) == ["a Queued", "b Refused { reason: No }", "c Updating"]
     note_queue(mut all, [queued("other"), queued("a")])
-    assert stages(all) == ["other Queued", "a Queued", "b Refused { reason: No }", "c Waiting"]
+    assert stages(all) == ["other Queued", "a Queued", "b Refused { reason: No }", "c Updating"]
     note_queue(mut all, [])
     note_answer(mut all, "c", accepted(.Sent))
     assert stages(all) == ["other Accepted", "a Accepted", "b Refused { reason: No }", "c Accepted"]

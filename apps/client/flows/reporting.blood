@@ -76,7 +76,7 @@ fn terminal_failure(e: api.Failure) -> bool {
     match e {
         .Unreadable { .. } => true
         .Refused { status, .. } => status >= 500 && status < 600
-        .Interrupted { .. } | .Unreachable { .. } => false
+        .Interrupted { .. } | .Unreachable { .. } | .Updating { .. } => false
     }
 }
 fn Recorder.notice(mut r: Recorder, m: window.Msg) needs { errors.live.Native } {

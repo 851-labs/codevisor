@@ -82,13 +82,15 @@ namespace client.chats
 @derive(Eq, Show) pub enum Item { Prompt(Prompt), Turn(Turn) }
 pub fn Item.id(i: Item) -> view str { match i { .Prompt(p) => p.id, .Turn(t) => t.id } }
 
+/// Why a machine doesn't have a message yet: it doesn't answer, or it takes none during an update.
+@derive(Copy, Eq, Show) pub enum Delay { Away, Updating }
 /// A prompt that no turn has taken yet, and where it is.
 @derive(Eq, Show) pub struct WaitingPrompt { pub prompt: Prompt, pub stage: Stage }
 @derive(Eq, Show) pub enum Stage {
     /// On its way to the machine.
     Sending
-    /// The machine doesn't answer. It is sent again until it gets there.
-    Waiting
+    /// The machine doesn't have it yet. It is sent again until it gets there.
+    Waiting(Delay)
     /// The machine has it, and its turn begins any moment.
     Accepted
     /// The machine has it, and the agent gets it when what it does for the turn now is done, such as a command.

@@ -301,6 +301,6 @@ fn failure_message(reason: api.Failure, size: client.media.Size) -> str {
         .Unreachable { .. } => "Machine offline"
         .Interrupted { .. } => "Connection interrupted"
         .Refused { status: 404, .. } => "File not found"
-        .Unreadable { .. } | .Refused { .. } => reason.message()
+        .Unreadable { .. } | .Refused { .. } | .Updating { .. } => reason.message()
     }
 }

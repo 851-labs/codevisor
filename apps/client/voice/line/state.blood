@@ -102,7 +102,7 @@ pub fn State.on(mut s: State, move m: Msg, now: u64) {
                             .Unreachable { .. } => .Offline
                             .Interrupted { .. } => .Disconnected
                             .Refused { status: 408 | 504, .. } => .Timeout
-                            .Refused { .. } => .Provider(error.message())
+                            .Refused { .. } | .Updating { .. } => .Provider(error.message())
                             .Unreadable { .. } => .Provider("The server couldn’t start this call. Try again.")
                         })
                     }
