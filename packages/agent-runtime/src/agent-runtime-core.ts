@@ -32,12 +32,16 @@ export interface ManagedSession {
   readonly harnessId: string
   readonly harnessAccountId?: string
   readonly cwd: string
-  readonly eventSource: object
+  readonly eventSource: EventSource
   readonly handle: AgentSessionHandle
   metadata: AgentSessionMetadata
   sink: RuntimeEventSink
   chain: Promise<void>
   readonly phases: MessagePhases
+}
+
+interface EventSource {
+  turnBeforeOpen: Array<RuntimeEvent> | undefined
 }
 
 export interface AgentRuntimeState {
@@ -108,7 +112,7 @@ export const makeAgentRuntimeCore = (config: AgentRuntimeConfig) => {
     }
   }
 
-  const dispatch = (eventSource: object, event: RuntimeEvent): Promise<void> => {
+  const dispatch = (eventSource: EventSource, event: RuntimeEvent): Promise<void> => {
     const session = sessions.get(event.subjectId)
     if (session === undefined || session.eventSource !== eventSource) {
       return Promise.resolve()
@@ -161,12 +165,27 @@ export const makeAgentRuntimeCore = (config: AgentRuntimeConfig) => {
     return next
   }
 
-  const createSessionEmitter = (): { readonly eventSource: object; readonly emit: RuntimeEmit } => {
-    const eventSource = {}
+  const createSessionEmitter = (): {
+    readonly eventSource: EventSource
+    readonly emit: RuntimeEmit
+  } => {
+    const eventSource: EventSource = { turnBeforeOpen: [] }
     return {
       eventSource,
-      emit: (event) => dispatch(eventSource, event)
+      emit: (event) => {
+        const { turnBeforeOpen } = eventSource
+        if (turnBeforeOpen === undefined) return dispatch(eventSource, event)
+
+        if (turnBeforeOpen.length > 0 || startsTurn(event)) turnBeforeOpen.push(event)
+        return Promise.resolve()
+      }
     }
+  }
+
+  const deliverTurnBeforeOpen = (eventSource: EventSource): void => {
+    const events = eventSource.turnBeforeOpen ?? []
+    eventSource.turnBeforeOpen = undefined
+    for (const event of events) void dispatch(eventSource, event)
   }
 
   const definitionFor = (
@@ -196,7 +215,7 @@ export const makeAgentRuntimeCore = (config: AgentRuntimeConfig) => {
     metadata: AgentSessionMetadata,
     cwd: string,
     handle: AgentSessionHandle,
-    eventSource: object,
+    eventSource: EventSource,
     sink: RuntimeEventSink,
     account?: HarnessAccountContext
   ): AgentSessionMetadata => {
@@ -217,6 +236,7 @@ export const makeAgentRuntimeCore = (config: AgentRuntimeConfig) => {
       phases: makeMessagePhases(),
       sink
     })
+    deliverTurnBeforeOpen(eventSource)
     return described
   }
 
@@ -244,6 +264,9 @@ export const makeAgentRuntimeCore = (config: AgentRuntimeConfig) => {
     withSessionLifecycle
   }
 }
+
+const startsTurn = ({ kind, payload }: RuntimeEvent): boolean =>
+  kind === "session.updated" && isRecord(payload) && payload.turnState === "started"
 
 export type AgentRuntimeCore = ReturnType<typeof makeAgentRuntimeCore>
 
