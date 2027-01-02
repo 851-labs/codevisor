@@ -364,3 +364,25 @@ test "damaged chats have a page of their own, and the other machines can be used
     assert title(s.gate) == "Codevisor Couldn’t Open Your Chats"
     assert s.what_went_wrong() == client.launch.DAMAGED_CHATS && s.can_continue()
 }
+test "the first start of a version says what it does once somebody has waited" {
+    let s = State.new()
+    let usual = s.quiet_ms()
+    let _ = s.on(.Arrived(.NewVersion("2.0.1")))
+    let _ = s.on(.Begin)
+    let _ = s.on(.Shown)
+    assert s.quiet_ms() < usual && s.new_version() is .None
+    let _ = s.on(.Waiting)
+    assert s.new_version() == .Some("2.0.1")
+    let _ = s.on(.Opened(.Returning))
+    let _ = s.on(.Slow { try_number: 1 })
+    let _ = s.on(.Reach(.Updating))
+    assert s.new_version() == .Some("2.0.1") && s.can_continue()
+    let _ = s.on(.Problem(.Server("Port 4 is taken")))
+    assert s.new_version() is .None
+    // Opening it once more has nothing to do with the update.
+    let _ = s.on(.Retry)
+    let _ = s.on(.Begin)
+    let _ = s.on(.Shown)
+    let _ = s.on(.Waiting)
+    assert s.new_version() is .None
+}

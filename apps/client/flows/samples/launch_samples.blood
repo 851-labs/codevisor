@@ -56,6 +56,14 @@ fn LaunchSample.steps(stage: LaunchSample) -> Vec<window.Msg> {
     move events
 }
 
+/// The first start of a new version, after somebody has waited for a second.
+fn arrival_steps() -> Vec<window.Msg> {
+    [
+        .Launch(.Arrived(.NewVersion("1.0.0"))), .Launch(.Begin), .Launch(.Opened(.Returning)), .Launch(.Shown)
+        .Launch(.Waiting)
+    ]
+}
+
 /// The first start of a new version, in the middle of bringing the data along.
 fn update_steps() -> Vec<window.Msg> {
     let events: Vec<window.Msg> = [

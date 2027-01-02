@@ -58,6 +58,7 @@ pub fn main() -> u8 {
             return dev_tools.start.print_start_error("client", reason)
         }
         if !left.is_empty() { a.first.push(.Learned(.LeftBehind(move left))) }
+        if own.is_arrival() { a.first.push(.Launch(.Arrived(.NewVersion(installed.version())))) }
         // The viewers of desktops and simulators have a process of their own beside the app.
         if a.source is .Machines(folders) && a.window.controls_workspace()
             && profile.starts_in_menu_bar(folders.profile) { a.window.start_in_menu_bar() }

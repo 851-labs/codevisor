@@ -3,8 +3,8 @@
 namespace client
 
 @derive(Copy, Eq, Show, std.Variants) enum Picture {
-    Welcome, WelcomeReady, StartupSlow, StartupUpdate, StartupFailure, StartupDamaged, DiskAccess, ConnectChrome
-    Bots, BotInspector, BotCall, BotEditor, BotMascot, BotProjects, SandboxBot
+    Welcome, WelcomeReady, StartupSlow, StartupUpdate, StartupArrival, StartupFailure, StartupDamaged, DiskAccess
+    ConnectChrome, Bots, BotInspector, BotCall, BotEditor, BotMascot, BotProjects, SandboxBot
     ComputerUse, ComputerSetup, BrowserPermission, NewChat, NewChatFiles, ImportChats, SandboxClone, SandboxFull
     Chat, Links, Tools, SandboxPaused
     CloseWindow, Tabs, Nested, Agents, AgentRun, Archived, Split, Floating, Drawer, Palette
@@ -21,8 +21,8 @@ priv fn Picture.name(p: Picture) -> str {
     match p {
         .DiskAccess => "disk-access", .StartupDamaged => "startup-damaged"
         .Welcome => "welcome", .WelcomeReady => "welcome-ready", .StartupFailure => "startup-failure"
-        .StartupSlow => "startup-slow", .StartupUpdate => "startup-update", .ConnectChrome => "connect-chrome"
-        .ComputerUse => "computer-use"
+        .StartupSlow => "startup-slow", .StartupUpdate => "startup-update", .StartupArrival => "startup-arrival"
+        .ComputerUse => "computer-use", .ConnectChrome => "connect-chrome"
         .BrowserPermission => "browser-permission"
         .ComputerSetup => "computer-setup"
         .BotCall => "bot-call", .BotInspector => "bot-inspector"
@@ -83,6 +83,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .StartupDamaged => [.Launch(.Begin), .Launch(.Problem(.DamagedData))]
         .StartupSlow => [.Launch(.Begin), .Launch(.Opened(.Returning)), .Launch(.Slow { try_number: 1 })]
         .StartupUpdate => update_steps()
+        .StartupArrival => arrival_steps()
         .Welcome => LaunchSample.Projects.steps()
         .WelcomeReady => LaunchSample.Ready.steps()
         .BotProjects => [

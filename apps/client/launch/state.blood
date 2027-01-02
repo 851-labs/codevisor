@@ -20,6 +20,12 @@ pub enum Health {
 }
 /// How long somebody has looked at the start. One that takes a moment shows no progress, so nothing flickers.
 @derive(Copy, Eq) pub enum Patience { Unseen, Fresh, Waiting, Slow }
+/// How the app came to be opened.
+@derive(Eq) pub enum Arrival {
+    Usual
+    /// The first start of this version. Somebody has just pressed Update, and sees another app than before.
+    NewVersion(str)
+}
 pub enum Probe { Due, Waiting(core.RequestId), Resting }
 pub enum Gate {
     Ready
@@ -62,6 +68,7 @@ pub fn Choice.request(c: Choice) -> Question {
 pub enum OpenResult { Opened, Failed }
 @derive(Copy, Eq) pub enum Help { Idle, Queued(Target), Opening(Target), Failed(Target) }
 pub enum Msg {
+    Arrived(Arrival)
     Begin
     /// The page of the start is on the screen.
     Shown
