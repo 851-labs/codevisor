@@ -26,6 +26,7 @@ extern uint64_t blood_linux_open_outside(const uint8_t *what, uint64_t len);
 extern uint64_t blood_linux_show_outside(const uint8_t *path, uint64_t len);
 extern char **environ;
 
+#define CACHE_SWITCH "--disk-cache-dir="
 enum { PATH_ROOM = 4096, LONGEST_END_MS = 2000, LONGEST_SEND_MS = 2000, FIRST_WIDTH = 960, FIRST_HEIGHT = 600, MOST_MESSAGE = 1 << 28, MOST_FILES = 8 };
 // `LOST`: the browser ended by itself, and the client still has the page. `GONE`: nobody has it any more.
 typedef enum { LIVE, LOST, GONE } Life;
@@ -326,6 +327,8 @@ static void hear(void) {
 
 // ---- The program
 
+// The switches for what stays after the end, or empty.
+static char kept[sizeof PROFILE_SWITCH + PATH_ROOM], kept_cache[sizeof CACHE_SWITCH + PATH_ROOM];
 static bool is_scripted(void) {
     char words[PATH_ROOM];
     FILE *f = fopen("/proc/self/cmdline", "re");
@@ -345,10 +348,15 @@ static bool launch(int theirs) {
     snprintf(number, sizeof number, SOCKET_SWITCH "%d", 3);
     // The switches of mac/page.m, and then those that Linux needs: no display at all, which the client has, no dialog that
     // nobody could see, a store of passwords that asks nobody, and the way to the GPU that works without a display.
-    char *const words[] = {
+    char *words[20] = {
         program, number, "--disable-background-networking", "--disable-component-update", "--no-first-run", "--disable-auto-reload",
-        "--disable-chrome-login-prompt", "--disable-quic", "--ozone-platform=headless", "--password-store=basic", "--use-angle=gl-egl", is_scripted() ? TRIAL_SWITCH : NULL, NULL,
+        "--disable-chrome-login-prompt", "--disable-quic", "--ozone-platform=headless", "--password-store=basic", "--use-angle=gl-egl",
     };
+    size_t count = 0;
+    while (words[count]) count++;
+    if (is_scripted()) words[count++] = TRIAL_SWITCH;
+    if (*kept) words[count++] = kept;
+    if (*kept_cache) words[count++] = kept_cache;
     posix_spawn_file_actions_t files;
     posix_spawnattr_t how;
     sigset_t usual, none;
@@ -387,6 +395,11 @@ static bool start_browser(void) {
 // ---- What native.blood asks
 
 void web_prepare(void) {}
+void web_keep(const uint8_t *folder, size_t length, const uint8_t *cache, size_t size) {
+    if (length >= PATH_ROOM || size >= PATH_ROOM) return;
+    snprintf(kept, sizeof kept, PROFILE_SWITCH "%.*s", (int)length, (const char *)folder);
+    snprintf(kept_cache, sizeof kept_cache, CACHE_SWITCH "%.*s", (int)size, (const char *)cache);
+}
 int32_t web_start(void) { return start_browser(); }
 
 static bool ask_open(const Slot *s, const uint8_t *url, size_t length) {

@@ -156,6 +156,8 @@ pub fn App.data(a: App) -> str { a.places.data.clone() }
 pub fn App.cache(a: App) -> str { a.places.cache.clone() }
 /// The folder of what the app itself keeps.
 pub fn App.own(a: App) -> str { a.places.own.clone() }
+/// What web pages keep, such as sign-ins, and beside that what they can load again.
+pub fn App.pages(a: App) -> (str, str) { ("${a.places.own}/browser", "${a.places.cache}/browser") }
 /// What the app itself keeps: settings, tabs and drafts.
 fn App.own_data(a: App) -> str { "${a.places.own}/client.sqlite" }
 /// What of the app is on this computer, to delete it. The server's data isn't the app's.

@@ -17,11 +17,14 @@ priv const OF_OTHERS: [str; 9] = [
 ]
 
 test "deleting the app's data takes what is the app's, and no project, worktree or chat of a server" {
-    provide { std.sys.MemFs, std.sys.Env.Test, RealApp } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Test, RealApp } {
         std.sys.Env.Test.set("HOME", "/Users/me")
         std.sys.Env.Test.set("TMPDIR", "/var/folders/a/b/T/")
         let app = App { build: 5, home: "/Users/me", places: Places.of("/Users/me") }
         let its: Vec<str> = ["${app.own_data()}", "${app.places.own}/sounds/Bell.caf", "${app.cache()}/chats/one.json"]
+        let (pages, pages_again) = app.pages()
+        its.push("$pages/Chromium-v2/one/Cookies")
+        its.push("$pages_again/one/Cache_Data/index")
         if std.os.target_os() == MAC_OS {
             for path in [
                 "/Users/me/Library/WebKit/$IDENTITY/one", "/Users/me/Library/HTTPStorages/$IDENTITY/one"

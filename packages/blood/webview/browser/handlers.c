@@ -39,6 +39,19 @@ static void CEF_CALLBACK icon_changed(cef_display_handler_t *self, cef_browser_t
 cef_display_handler_t display = {.base = BASE(cef_display_handler_t), .on_title_change = title_changed, .on_address_change = address_changed,
                                         .on_favicon_urlchange = icon_changed};
 
+// Chromium writes cookies to the disk only every 30 seconds. Somebody who signed in and then loses power would have to
+// do it again.
+static void write_cookies(cef_browser_t *browser) {
+    cef_browser_host_t *host = browser->get_host(browser);
+    cef_request_context_t *context = host->get_request_context(host);
+    cef_cookie_manager_t *cookies = context->get_cookie_manager(context, NULL);
+    if (cookies) {
+        cookies->flush_store(cookies, NULL);
+        RELEASE(cookies);
+    }
+    context->base.base.release(&context->base.base);
+    RELEASE(host);
+}
 static void CEF_CALLBACK loading_changed(cef_load_handler_t *self, cef_browser_t *browser, int is_loading, int can_go_back, int can_go_forward) {
     Page *page = page_of(browser);
     if (page) {
@@ -46,6 +59,7 @@ static void CEF_CALLBACK loading_changed(cef_load_handler_t *self, cef_browser_t
         else {
             news_of(page)->finished = true;
             publish_zoom(page);
+            write_cookies(browser);
         }
         News *news = news_of(page);
         news->has_history = true;

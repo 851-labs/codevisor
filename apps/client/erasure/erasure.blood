@@ -53,8 +53,19 @@ pub fn begin(own: str) needs { System, std.sys.Fs } fails { Problem } {
 }
 /// Deletes everything if the last run asked for that. Call it before anything of the person is open. Returns what is
 /// still there.
-pub fn finish(s: Scope, home: str) -> Vec<str> needs { System, std.sys.Fs } {
-    s.sweep(home) { path => (try std.sys.Fs.remove_tree(path)) is .Ok(_) }
+pub fn finish(s: Scope, home: str) -> Vec<str> needs { System, std.sys.Clock, std.sys.Fs } {
+    let tries = MOST_TRIES
+    s.sweep(home) { path => remove(path, mut tries) }
+}
+/// The browser of the run before can take a few seconds to end, and until then it makes files or holds them.
+priv const MOST_TRIES: u32 = 30
+priv fn remove(path: str, mut tries: u32) -> bool needs { std.sys.Clock, std.sys.Fs } {
+    while (try std.sys.Fs.remove_tree(path)) is .Err(_) {
+        if tries == 0 { return false }
+        tries -= 1
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+    true
 }
 /// `remove` says whether it is gone.
 fn Scope.sweep(s: Scope, home: str, remove: str -> bool) -> Vec<str> needs { System, std.sys.Fs } {

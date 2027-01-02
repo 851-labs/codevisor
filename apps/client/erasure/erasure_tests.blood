@@ -34,7 +34,7 @@ test "only a folder that can be meant is ever emptied" {
     assert is_plausible("/tmp/trial", "/Users/one") && is_plausible("C:\\Users\\one\\client", "C:\\Users\\one")
 }
 test "nothing is deleted before somebody asks for it, and then once" {
-    provide { std.sys.MemFs, Installed } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Installed } {
         fill()
         assert finish(its_data(), HOME).is_empty() && has("$OWN/client.sqlite")
         assert (try begin(OWN)) is .Ok(_) && finish(its_data(), HOME).is_empty()
@@ -47,7 +47,7 @@ test "nothing is deleted before somebody asks for it, and then once" {
     }
 }
 test "a file that can't be deleted is named, the rest goes, and the next start deletes nothing more" {
-    provide { std.sys.MemFs, Installed } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Installed } {
         fill()
         assert (try begin(OWN)) is .Ok(_)
         let left = its_data().sweep(HOME) { path =>
@@ -59,7 +59,7 @@ test "a file that can't be deleted is named, the rest goes, and the next start d
     }
 }
 test "when the computer stops halfway, the next start goes on" {
-    provide { std.sys.MemFs, Installed } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Installed } {
         fill()
         assert (try begin(OWN)) is .Ok(_)
         // Whatever is deleted last, the file that asks for it is still there then.
@@ -73,7 +73,7 @@ test "when the computer stops halfway, the next start goes on" {
     }
 }
 test "a program that isn't installed never touches the installed app's data" {
-    provide { std.sys.MemFs, BuiltByHand } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, BuiltByHand } {
         fill()
         assert (try begin(OWN)) is .Err(.NotOurs) && !has(marker(OWN))
         put(marker(OWN))

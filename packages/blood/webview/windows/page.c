@@ -231,6 +231,13 @@ static void drop_gone(void) {
 }
 
 void web_prepare(void) {}
+// Not yet: the browser always throws its profile away.
+void web_keep(const uint8_t *folder, size_t length, const uint8_t *cache, size_t size) {
+    (void)folder;
+    (void)length;
+    (void)cache;
+    (void)size;
+}
 int32_t web_start(void) { return start_browser(); }
 
 static Slot *new_slot(uint32_t slot) {

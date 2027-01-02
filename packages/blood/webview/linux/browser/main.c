@@ -21,7 +21,7 @@
 
 #include "include/cef_api_hash.h"
 
-enum { PATH_ROOM = 4096, MOST_ORDER = 1 << 26, MOST_TRIES = 5, RETRY_MS = 100, MOST_OPEN = 16 };
+enum { PATH_ROOM = 4096, MOST_ORDER = 1 << 26, MOST_TRIES = 5, RETRY_MS = 100, LONGEST_HAND_OVER_MS = 10000, MOST_OPEN = 16 };
 #define PROFILES "browser-"
 
 bool is_trial;
@@ -156,7 +156,7 @@ char *downloads_folder(void) {
 void open_file(const char *path) { say(0, SAY_OPEN_FILE, NULL, 0, path, strlen(path)); }
 void show_file(const char *path) { say(0, SAY_SHOW_FILE, NULL, 0, path, strlen(path)); }
 
-// ---- The profile, which goes with the program
+// ---- The profile: one that stays, or one that goes with the program
 
 static int delete_one(const char *path, const struct stat *is, int kind, struct FTW *where) {
     (void)is;
@@ -166,13 +166,16 @@ static int delete_one(const char *path, const struct stat *is, int kind, struct 
     return 0;
 }
 static void delete_folder(const char *path) { (void)nftw(path, delete_one, MOST_OPEN, FTW_DEPTH | FTW_PHYS | FTW_MOUNT); }
-static int hold(const char *folder, int how) {
+static int hold(const char *folder, int how, int longest_ms) {
     char path[PATH_ROOM + 16];
     snprintf(path, sizeof path, "%s/in-use", folder);
     const int file = open(path, how | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (file >= 0 && flock(file, LOCK_EX | LOCK_NB) == 0) return file;
-    if (file >= 0) close(file);
-    return -1;
+    if (file < 0) return -1;
+    for (int waited = 0; flock(file, LOCK_EX | LOCK_NB); waited += RETRY_MS) {
+        if (errno != EWOULDBLOCK || waited >= longest_ms) { close(file); return -1; }
+        usleep(RETRY_MS * 1000);
+    }
+    return file;
 }
 // A browser that couldn't tidy up left its folder behind. Nobody holds the file in it any more.
 static void delete_old(const char *in) {
@@ -180,7 +183,7 @@ static void delete_old(const char *in) {
     for (struct dirent *one; folder && (one = readdir(folder));) {
         char path[PATH_ROOM];
         if (strncmp(one->d_name, PROFILES, sizeof PROFILES - 1) || snprintf(path, sizeof path, "%s/%s", in, one->d_name) >= (int)sizeof path) continue;
-        const int file = hold(path, 0);
+        const int file = hold(path, 0, 0);
         if (file < 0) continue;
         delete_folder(path);
         close(file);
@@ -198,8 +201,24 @@ static int make_profile(void) {
     if (!make_folder(in)) return -1;
     delete_old(in);
     if (snprintf(profile, sizeof profile, "%s/" PROFILES "XXXXXX", in) >= (int)sizeof profile || !mkdtemp(profile)) return -1;
-    const int held = hold(profile, O_CREAT);
+    const int held = hold(profile, O_CREAT, 0);
     return held >= 0 && snprintf(cache, PATH_ROOM, "%s/Chromium-v2", profile) < PATH_ROOM && make_folder(cache) ? held : -1;
+}
+static int keep_profile(const char *folder) {
+    if (snprintf(cache, PATH_ROOM, "%s/Chromium-v2", folder) >= PATH_ROOM || !make_folder(folder) || !make_folder(cache)) return -1;
+    strcpy(profile, folder);
+    // The browser of the run before can take a few seconds to end.
+    const int held = hold(profile, O_CREAT, LONGEST_HAND_OVER_MS);
+    if (held < 0) return -1;
+    // One that couldn't end well left its marks. If this computer has another name since then, Chromium would believe
+    // that another one uses the profile.
+    static const char *const old[] = {"Chromium-v2/SingletonLock", "Chromium-v2/SingletonCookie", "Chromium-v2/SingletonSocket", "chromium.log"};
+    for (size_t i = 0; i < sizeof old / sizeof *old; i++) {
+        char path[PATH_ROOM + 64];
+        snprintf(path, sizeof path, "%s/%s", profile, old[i]);
+        (void)unlink(path);
+    }
+    return held;
 }
 
 // ---- The sandbox
@@ -247,6 +266,12 @@ static const char *switch_of(int count, char **words, const char *name) {
     for (int i = 1; i < count; i++) if (!strncmp(words[i], name, strlen(name))) return words[i] + strlen(name);
     return NULL;
 }
+// The system ends everything at once when somebody logs out. The same happens then as when the client ends: hear() has
+// nothing more to read. The client hears nothing more either, or it would take its pages for closed and forget the tabs.
+static void end_well(int signal) {
+    (void)signal;
+    shutdown(client_socket, SHUT_RDWR);
+}
 static int run(const cef_main_args_t *args) {
     const char *number = switch_of(args->argc, args->argv, SOCKET_SWITCH);
     is_trial = switch_of(args->argc, args->argv, TRIAL_SWITCH) != NULL;
@@ -256,7 +281,11 @@ static int run(const cef_main_args_t *args) {
     const char *without = getenv(NO_SANDBOX_VARIABLE);
     const bool is_open = without && !strcmp(without, "1");
     if (!is_open && !has_sandbox()) return EXIT_NO_SANDBOX;
-    const int in_use = make_profile();
+    const char *folder = switch_of(args->argc, args->argv, PROFILE_SWITCH);
+    int in_use = folder ? keep_profile(folder) : -1;
+    const bool stays = in_use >= 0;
+    // Pages work without it too, only without the sign-ins.
+    if (!stays) in_use = make_profile();
     if (in_use < 0) return 1;
     display.on_cursor_change = cursor_changed;
     focus.on_take_focus = keyboard_left;
@@ -276,6 +305,10 @@ static int run(const cef_main_args_t *args) {
     const bool is_started = cef_initialize(args, &settings, &app, NULL);
     cef_string_clear(&settings.root_cache_path);
     cef_string_clear(&settings.log_file);
+    // Chromium has its own way, which doesn't wait for anything to be written.
+    const struct sigaction ending = {.sa_handler = end_well, .sa_flags = SA_RESTART};
+    const int ends[] = {SIGTERM, SIGINT, SIGHUP};
+    for (size_t i = 0; i < COUNT_OF(ends); i++) sigaction(ends[i], &ending, NULL);
     pthread_t ear;
     if (is_started && pthread_create(&ear, NULL, hear, NULL) == 0) {
         pthread_detach(ear);
@@ -284,7 +317,7 @@ static int run(const cef_main_args_t *args) {
     }
     if (is_started) cef_shutdown();
     // The other processes of Chromium take a moment to let go.
-    for (int i = 0; i < MOST_TRIES && is_there(profile); i++) {
+    for (int i = 0; i < MOST_TRIES && !stays && is_there(profile); i++) {
         if (i) usleep(RETRY_MS * 1000);
         delete_folder(profile);
     }

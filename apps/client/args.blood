@@ -127,7 +127,7 @@ fn profile_folder(server: str, folder: str, home: str, mac: bool) -> str {
 /// What “Delete app data” began in the last run. Nothing has opened the data yet. A program that isn't installed has
 /// only the folders of its options.
 fn finish_erasure(args: [str], installed: Option<erasure.Scope>) -> Vec<str> needs {
-    erasure.System, std.sys.Env, std.sys.Fs
+    erasure.System, std.sys.Clock, std.sys.Env, std.sys.Fs
 } {
     let home = std.sys.Env.var_non_empty("HOME") ?? ""
     if installed is .Some(scope) { return erasure.finish(scope, home) }

@@ -17,6 +17,7 @@
 
 #include "../protocol.h"
 
+extern void web_keep(const uint8_t *profile, size_t length, const uint8_t *cache, size_t size);
 extern int32_t web_start(void);
 extern uint64_t web_open(uint32_t slot, const uint8_t *url, size_t length, const uint8_t *proxy, size_t size);
 extern int32_t web_attach(uint64_t host, uint32_t slot, uint64_t view);
@@ -25,7 +26,7 @@ extern uint64_t web_take(uint32_t slot, uint8_t *out, size_t capacity);
 extern uint32_t web_live(uint32_t slot, uint32_t *width, uint32_t *height, double *scale, uint32_t *background);
 extern void web_stop(void);
 
-enum { PATIENCE_MS = 20000, WIDTH = 640, HEIGHT = 480, MOST = 5 };
+enum { PATIENCE_MS = 20000, WIDTH = 640, HEIGHT = 480, MOST = 8 };
 static uint64_t now_ms(void) {
     struct timespec at;
     clock_gettime(CLOCK_MONOTONIC, &at);
@@ -133,12 +134,12 @@ static void press(uint32_t slot, uint32_t code, uint32_t sym, uint32_t text, uin
     key.down = 0;
     guests[slot].calls->presses(guests[slot].self, &key);
 }
-static void end_browser(void) {
+static void end_browser(int how) {
     char path[64];
     snprintf(path, sizeof path, "/proc/self/task/%d/children", getpid());
     FILE *f = fopen(path, "re");
     int child = 0;
-    assert(f && fscanf(f, "%d", &child) == 1 && kill(child, SIGKILL) == 0);
+    assert(f && fscanf(f, "%d", &child) == 1 && kill(child, how) == 0);
     fclose(f);
 }
 
@@ -178,6 +179,26 @@ static int begin_machine(void) {
     assert(bind(server, (struct sockaddr *)&at, sizeof at) == 0 && listen(server, 8) == 0 && getsockname(server, (struct sockaddr *)&at, &size) == 0);
     assert(pthread_create(&machine, NULL, serve, &server) == 0);
     return ntohs(at.sin_port);
+}
+// Who signs in stays signed in, also when the next browser starts right behind the one before, and after a logout, which
+// ends all programs at once.
+static void stay_signed_in(int port) {
+    char folder[] = "/tmp/page-test-XXXXXX", cache[64], command[64];
+    assert(mkdtemp(folder));
+    snprintf(cache, sizeof cache, "%s/cache", folder);
+    web_keep((const uint8_t *)folder, strlen(folder), (const uint8_t *)cache, strlen(cache));
+    visit_machine(5, port, "Came with: none");
+    web_stop();
+    visit_machine(6, port, "Came with: lasting=1; session=2");
+    assert(wait(NULL) > 0);
+    end_browser(SIGTERM);
+    // A page of a browser that ended isn't a closed one.
+    assert(hears(6, "\"error\":-1000") && !strstr(said, "\"closed\""));
+    visit_machine(7, port, "Came with: lasting=1; session=2");
+    web_stop();
+    while (wait(NULL) > 0) {}
+    snprintf(command, sizeof command, "rm -r '%s'", folder);
+    assert(access(cache, F_OK) == 0 && system(command) == 0);
 }
 static int answer(char *out, size_t room, const char *format, int id, const char *with) { return snprintf(out, room, format, id, with); }
 
@@ -297,7 +318,7 @@ int main(void) {
     act(1, ACTION_VISIT, "chrome://crash");
     assert(hears(1, "\"error\":-1000"));
     visit(1, "<title>After the crash</title>");
-    end_browser();
+    end_browser(SIGKILL);
     assert(hears(1, "\"error\":-1000"));
     act(1, ACTION_VISIT, "data:text/html,<title>A new browser</title><body style='background:rgb(9,8,7)'>");
     assert(hears(1, "\"finished\":true") && strstr(said, "A new browser") && shows(1, 0x090807));
@@ -308,5 +329,6 @@ int main(void) {
     assert(now_ms() - ending < 1500);
     // The rest of it goes by itself, and takes its profile along.
     while (wait(NULL) > 0) {}
+    stay_signed_in(port);
     puts("the browser works");
 }

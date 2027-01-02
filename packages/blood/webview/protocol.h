@@ -80,6 +80,8 @@ enum { CRASHED_ERROR = -1000, NO_SANDBOX_ERROR = -1001 };
 #define BROWSER_PROGRAM "codevisor-browser"
 // A trial keeps its downloads in its own folder.
 #define TRIAL_SWITCH "--codevisor-trial"
+// Where the browser keeps its profile for the next time. Without it the profile goes with the browser.
+#define PROFILE_SWITCH "--codevisor-profile="
 
 #ifdef _WIN32
 // The registered message with which a page gives a key to the window of the client (ui/windows/surface_views.inc). Its
