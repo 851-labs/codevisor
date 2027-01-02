@@ -8,6 +8,7 @@ import type { PausedTurn, PausedTurnStore } from "./paused-turns.js"
 import { taskDescriptions } from "./restart-notice.js"
 import type { RestartSnapshotStore } from "./restart-snapshot.js"
 import { pendingAgentQuestion } from "./routes/parked-questions.js"
+import type { SandboxPauses } from "./sandbox-pause.js"
 import {
   appendAndPublish,
   failureMessage,
@@ -53,6 +54,7 @@ export interface RestartCoordinatorDeps {
   readonly log?: ((line: string) => void) | undefined
   readonly redrain: (sessionId: string) => Promise<void>
   readonly resumePaused: () => void
+  readonly sandboxPauses?: Pick<SandboxPauses, "abandon" | "isBeginning"> | undefined
   readonly onChange?: (() => void) | undefined
 }
 
@@ -224,6 +226,7 @@ export const makeRestartCoordinator = (deps: RestartCoordinatorDeps): RestartCoo
     snapshot: deps.snapshot,
     pausedTurns,
     heldSessionIds: () => [...turns.restartHeldSessions.keys()],
+    endsCommands: () => deps.sandboxPauses?.isBeginning() === true,
     destructive,
     log
   })
@@ -336,6 +339,7 @@ export const makeRestartCoordinator = (deps: RestartCoordinatorDeps): RestartCoo
         } catch (cause) {
           log(`Restart drain could not clear its snapshot: ${failureMessage(cause)}`)
         }
+        deps.sandboxPauses?.abandon()
         deps.resumePaused()
         await releaseHeld()
         log("Restart drain cancelled: prompts dispatch again")

@@ -76,7 +76,7 @@ const stopBetweenTurns = async <Stopped>(
 const pauseChats = async (deps: ManagerDeps, reach: SandboxReach): Promise<void> => {
   const { clock } = deps.services.runtime
   const deadline = clock.now() + DRAIN_TIMEOUT_MS
-  let drain = await reach.request("POST", DRAIN_PATH)
+  let drain = await reach.request("POST", DRAIN_PATH, { reason: "sandboxPause" })
   while (field(drain, "state") === "draining") {
     if (clock.now() >= deadline) throw new Error("its chats didn't pause in time")
     await clock.sleep(DRAIN_POLL_MS)

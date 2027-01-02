@@ -26,6 +26,7 @@ import { BrowserProxy } from "./infra/browser-proxy.js"
 import { ClientControlBroker } from "./infra/client-control.js"
 import { makeOAuthReturns } from "./routes/oauth-returns.js"
 import { makeSignInHandoffs } from "./routes/sign-in-handoffs.js"
+import { makeSandboxPauses } from "./sandbox-pause.js"
 import {
   defaultServerConfig,
   EventFanout,
@@ -60,6 +61,7 @@ export const idleRouteState = (): RouteState => ({
   signInHandoffs: makeSignInHandoffs(),
   restartHeldSessions: new Map(),
   restart: idleRestartCoordinator(),
+  sandboxPauses: makeSandboxPauses(undefined),
   updateRun: idleUpdateRun(),
   storage: idleStorage(),
   updateResume: {

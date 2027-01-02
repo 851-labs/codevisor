@@ -16,7 +16,8 @@ export const restartStatePaths = () => {
   tempDirs.push(root)
   return {
     restartSnapshotPath: join(root, "restart-resume.json"),
-    pausedTurnsPath: join(root, "paused-for-update.json")
+    pausedTurnsPath: join(root, "paused-for-update.json"),
+    sandboxPausePath: join(root, "sandbox-pause.json")
   }
 }
 
@@ -25,8 +26,11 @@ export const stopServer = async (server: RunningCodevisorServer): Promise<void> 
   await run(server.close)
 }
 
-export const pauseForUpdate = async (server: RunningCodevisorServer): Promise<void> => {
-  await jsonRequest(server, "/v1/restart/drain", { method: "POST" })
+export const pauseForUpdate = async (
+  server: RunningCodevisorServer,
+  body: { readonly reason?: string } = {}
+): Promise<void> => {
+  await jsonRequest(server, "/v1/restart/drain", { method: "POST", body: JSON.stringify(body) })
   await waitFor(
     async () => field((await jsonRequest(server, "/v1/restart/drain")).body, "state") === "drained"
   )

@@ -22,6 +22,8 @@ export interface ExecCommand {
 
 export interface RunningCommand {
   readonly taskId: string
+  readonly command: string
+  readonly description: string
   readonly pid: number | undefined
   readonly outputPath: string
   readonly startedAt: Date
@@ -192,6 +194,8 @@ class RunningTask {
   command(): RunningCommand {
     return {
       taskId: this.taskId,
+      command: this.request.command,
+      description: this.request.description,
       pid: this.child.pid,
       outputPath: this.outputPath,
       startedAt: this.startedAt,

@@ -1,6 +1,6 @@
 import { scopeIncludes, type PauseScope } from "./pause-scope.js"
 import type { PausedTurn, PausedTurnStore } from "./paused-turns.js"
-import { sessionTaskDescriptions } from "./restart-notice.js"
+import { commandLine, sessionTaskDescriptions } from "./restart-notice.js"
 import type { RestartSnapshotStore } from "./restart-snapshot.js"
 import {
   appendAndPublish,
@@ -21,6 +21,7 @@ export interface PauseFinalizerDeps {
   readonly snapshot: RestartSnapshotStore
   readonly pausedTurns: PausedTurnStore
   readonly heldSessionIds: () => ReadonlyArray<string>
+  readonly endsCommands: () => boolean
   readonly destructive: (work: Promise<unknown>) => Promise<void>
   readonly log: (line: string) => void
 }
@@ -50,13 +51,25 @@ export const makePauseFinalizer = (deps: PauseFinalizerDeps): PauseFinalizer => 
   const withHeldSessions = (required: ReadonlyArray<string>): ReadonlyArray<string> =>
     [...new Set([...required, ...deps.heldSessionIds()])].toSorted()
 
+  const endedCommands = (): ReadonlyArray<StoppedTasks> => {
+    if (!deps.endsCommands()) return []
+    return (services.execTasks?.commands() ?? []).flatMap(({ chat, description, command }) =>
+      chat === undefined ? [] : [{ sessionId: chat, tasks: [commandLine(description, command)] }]
+    )
+  }
+
   const runningTasks = async (
-    sessionIds: ReadonlyArray<string>
+    required: ReadonlyArray<string>
   ): Promise<ReadonlyArray<StoppedTasks>> => {
+    const commands = endedCommands()
+    const sessionIds = [...new Set([...required, ...commands.map(({ sessionId }) => sessionId)])]
     const found = await Promise.all(
       sessionIds.map(async (sessionId) => ({
         sessionId,
-        tasks: await sessionTaskDescriptions(services, sessionId)
+        tasks: [
+          ...(await sessionTaskDescriptions(services, sessionId)),
+          ...commands.flatMap((ended) => (ended.sessionId === sessionId ? ended.tasks : []))
+        ]
       }))
     )
     return found.filter((entry) => entry.tasks.length > 0)
