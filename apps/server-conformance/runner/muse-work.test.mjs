@@ -190,16 +190,21 @@ const page = (moves, nextCursor) => ({
 const looksAt = (id) => ({ until: `view/page ${id}` })
 const following = (id, more = {}) => agent({ childSessionId: id, ...more })
 
+const later = { before: [{ wait: 200 }] }
+
 const pages = {
   "view/page child-1": [
-    page(
-      [
-        says("Looking", "c1"),
-        starts("toolCall", "ct1", { tool: "bash", args: '{"command":"ls"}' }),
-        completes("compaction", "cc1")
-      ],
-      "next"
-    ),
+    {
+      ...later,
+      ...page(
+        [
+          says("Looking", "c1"),
+          starts("toolCall", "ct1", { tool: "bash", args: '{"command":"ls"}' }),
+          completes("compaction", "cc1")
+        ],
+        "next"
+      )
+    },
     page([
       completes("toolCall", "ct1", { tool: "bash", args: '{"command":"ls"}', visibleOutput: "a" }),
       completes("subagent", "deep", {
@@ -243,7 +248,7 @@ conversation(
   {
     responses: {
       "view/page child-1": [
-        { before: [{ wait: 200 }], ...page([says("Almost", "c1")], "next") },
+        { ...later, ...page([says("Almost", "c1")], "next") },
         page([says("There", "c2")])
       ]
     },
