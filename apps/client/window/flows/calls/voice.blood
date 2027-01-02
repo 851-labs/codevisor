@@ -45,8 +45,9 @@ fn State.floating_call(s: State) -> bool {
 fn State.call_window(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
     if !s.floating_call() { return }
     // The room for captions is always there, so that the controls stay where they are when somebody speaks.
-    let room = if captions_float_on(client.device.this_system()) { CAPTION_HEIGHT + CAPTION_GAP } else { 0.0 }
-    let size = ui.Size { w: CALL_WIDTH + 2.0 * CALL_MARGIN, h: room + CALL_HEIGHT + 2.0 * CALL_MARGIN }
+    let size = ui.Size {
+        w: CALL_WIDTH + 2.0 * CALL_MARGIN, h: CAPTION_HEIGHT + CAPTION_GAP + CALL_HEIGHT + 2.0 * CALL_MARGIN
+    }
     let pill = s.location(size, CALL_WIDTH)
     let spec = dev_tools.window.spec("VoiceCall", size, s.appearance)
     spec.role = .Floating { focus: call_focus(client.device.this_system()) }
@@ -63,12 +64,8 @@ fn State.call_window(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
 priv fn call_focus(system: client.device.System) -> ui.PanelFocus {
     if system is .Mac { .NoKey } else { .NonActivating }
 }
-/// On Windows the clear part of a panel takes the clicks that are meant for what is behind it, so the panel has no room
-/// for captions there yet.
-fn captions_float_on(system: client.device.System) -> bool { !(system is .Windows) }
 /// What the panel of the call shows over the controls.
 priv fn State.caption(s: State) -> Option<str> {
-    if s.floating_call() && !captions_float_on(client.device.this_system()) { return .None }
     if s.chosen.voice.call is .Live(c) && c.caption is .Some(said) { .Some(said.text.clone()) } else { .None }
 }
 fn State.draw_call_window(s: State, mut v: ui.View<Msg>) {

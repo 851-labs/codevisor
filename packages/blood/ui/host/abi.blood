@@ -503,7 +503,7 @@ pub extern service WindowHost {
     /// Cmd chords that the app answers before the menu bar does, each `key | mods << 24` (macOS).
     fn set_own_keys(host: u64, keys: [u32]) -> u64 = "blood_ui_set_own_keys"
     /// The parts of a panel in parts, five numbers each: x, y, width, height and the radius of its corners, in points.
-    /// Only they take the pointer. Windows answers 0 and lets all of the panel take it.
+    /// Only they take the pointer. On Windows a finger beside them is taken too.
     fn set_panel_parts(host: u64, parts: [f32]) -> u64 = "blood_ui_set_panel_parts"
     fn poll_live(
         host: u64,
