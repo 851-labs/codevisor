@@ -77,7 +77,7 @@ fn Hub.overview(h: Hub) -> client.updates.Overview {
     }
 }
 priv fn Host.knows_something(h: Host) -> bool {
-    h.info is .Some(_) || !h.trouble.is_empty() || !h.harnesses.is_empty() || h.own.has_news()
+    !(h.version is .Unasked) || !h.harnesses.is_empty() || h.own.has_news()
 }
 
 fn Hub.issue(mut h: Hub, move order: Order) -> u64 {
