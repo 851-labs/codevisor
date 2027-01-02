@@ -7,7 +7,8 @@ namespace client.chats
     /// It looks for tools.
     Discovery
     Skill { name: str, outcome: SkillOutcome }
-    Workflow(Workflow)
+    /// Behind a pointer: it is large, and every step has room for a gateway.
+    Workflow(std.Box<Workflow>)
 }
 @derive(Copy, Eq, Show) pub enum SkillOutcome { Found, Missing }
 /// A program of the agent that uses apps, sites and plugins.
@@ -49,7 +50,8 @@ pub fn Gateway.title(g: Gateway, stage: StepStage) -> Option<str> {
             } else if failed { "Couldn’t read the $name skill" }
             else if settled { "Read the $name skill" } else { "Reading the $name skill…" })
         }
-        .Workflow(w) => {
+        .Workflow(boxed) => {
+            let w = boxed.get()
             if w.description.is_empty() {
                 return .Some(if settled { "Ran an integration workflow" } else { "Running an integration workflow…" })
             }
@@ -64,7 +66,8 @@ pub fn Gateway.title(g: Gateway, stage: StepStage) -> Option<str> {
 }
 /// What it works with now, or what it was about once it is over.
 pub fn Gateway.sign(g: Gateway, stage: StepStage) -> Option<Sign> {
-    let .Workflow(w) = g else { return .None }
+    let .Workflow(boxed) = g else { return .None }
+    let w = boxed.get()
     if stage.is_settled() {
         return if w.sign.is_some() { w.sign.clone() } else { w.live_sign.clone() }
     }
@@ -124,13 +127,13 @@ test "a call of Codevisor's tools says what it does, and why it failed" {
         description: "Open the preview", status: "Waiting for the page"
         sign: .Some(.Site("https://example.org")), live_sign: .Some(.Browser)
     }
-    let call = Gateway.Workflow(w.clone())
+    let call = Gateway.Workflow(std.Box.new(w.clone()))
     assert call.title(.Running) == .Some("Waiting for the page") && call.sign(.Running) is .Some(.Browser)
     assert call.title(.Done { exit: .None }) == .Some("Open the preview")
     assert call.sign(.Done { exit: .None }) is .Some(.Site(_))
     assert call.title(.Failed { reason: "", exit: .None }) == .Some("Open the preview — failed")
     w.end = .Failed("TypeError: Error: no such tab at file:///a.js\n    at run (a.js:1)")
-    assert Gateway.Workflow(w.clone()).title(.Done { exit: .None }) == .Some("Open the preview — failed: no such tab")
+    assert Gateway.Workflow(std.Box.new(w.clone())).title(.Done { exit: .None }) == .Some("Open the preview — failed: no such tab")
     w.end = .Failed("No such tab\n    at run (a.js:1)\nTry again.")
     assert w.failure(.Running) == .Some("No such tab\nTry again.")
     w.end = .Finished

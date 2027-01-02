@@ -52,6 +52,7 @@ priv layer Server: client.web.Routes {
     let replies: std.sync.Mutex<Vec<client.web.Reply>> = std.sync.Mutex.new([])
     fn connect(machine: client.workspaces.MachineId) -> core.RequestId { core.RequestId.new(0) }
     fn way(machine: client.workspaces.MachineId) -> Option<u64> { .None }
+    fn keep(_machines: Vec<str>) {}
     fn diagnose(machine: client.workspaces.MachineId, authority: str) -> core.RequestId { core.RequestId.new(0) }
     fn restore(machine: client.workspaces.MachineId, pane: str) -> core.RequestId { core.RequestId.new(0) }
     fn publish(machine: client.workspaces.MachineId, pane: str, navigation: client.web.Navigation) {}

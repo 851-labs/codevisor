@@ -87,5 +87,5 @@ test "the text of an answer is found in its blocks" {
     let skill = Gateway.Skill { name: "a", outcome: .Found }
     assert skill.output(r#"{"content":[{"type":"text","text":"Hello"}]}"#) == "Hello"
     assert skill.output(r#""Words""#) == "Words" && skill.output("# Title") == "# Title"
-    assert Gateway.Workflow(Workflow {}).output(r#"[{"type":"text","text":"{\"result\":7}"}]"#) == "7"
+    assert Gateway.Workflow(std.Box.new(Workflow {})).output(r#"[{"type":"text","text":"{\"result\":7}"}]"#) == "7"
 }

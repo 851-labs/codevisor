@@ -14,7 +14,7 @@
 
 ## Storage and service
 
-Keep the source of each loaded message. Prepare Markdown near the reader and release it as the message leaves that range. Copy, selection and links can still read a distant row on demand. When reading history, incoming words outside the prepared rows wait for layout until the reader returns. A selection ending in that answer keeps its document so that it follows edits. The reading line follows the same character when Markdown closes. Quotes and work rows keep the formatting they came with.
+Keep the source of each loaded message. Prepare Markdown near the reader and release it as the message leaves that range. Copy, selection and links can still read a distant row on demand. When reading history, incoming words outside the prepared rows wait for layout until the reader returns. A selection ending in that answer keeps its document so that it follows edits. The reading line follows the same character when Markdown closes. Quotes and work rows keep the formatting they came with. When something in a chat changes, the page hears of all rows that stay in one entry, from the first to the last. They aren’t looked at and aren’t copied. Before, each page of history made several lists of all rows, and a tool that said how far it is did the same. What only few messages have, such as an action card, a generated picture or the record of an integration, lies behind a pointer.
 
 Server history plus local client transcript and attachment caches survive restart. Disclosure flags live per presentation, search and selection are transient. GET `/v1/sessions/{id}/transcript?before=…&limit=…`, item `/{item}/details` and `/{item}/body` for large content. Session `events/socket` supplies `session.output`, `session.updated`, errors and attention. GET `/v1/files/{id}`, `/v1/tool-icons/site`, `/v1/tool-icons/app` and `/v1/tool-icons/mcp/{id}`.
 
@@ -74,7 +74,7 @@ Server-attributed task results, updates and messages from other agents stand in 
 
 ## Left
 
-- [ ] (M) Read back through thousands of messages without using more memory. Each message that was read keeps about 24 KB, so 5,000 of them took 118 MB.
+- [x] (M) Read back through thousands of messages without using more memory. Going back through 5,000 took 93 MB more on Linux and now takes about 40, which is 8 KB a message. The Mac had 118 MB and isn’t measured again yet.
 - [x] (M) See cached messages and attachments after restarting, even before my machine reconnects.
 - [x] (S) Tell an empty chat from one still loading, and see when the machine goes offline while reading cached messages.
 - [x] (S) Check the same failed-answer detail in an archived chat as in a live chat, with no Retry button.

@@ -59,7 +59,7 @@ fn Said.note_gateway(s: Said, mut step: client.chats.Step) {
         let what = operation(s.title ?? "", meta) ?? return
         step.gateway = match what {
             .Search => .Discovery, .Skills => .Skill { name: "", outcome: .Found }
-            .Execute => .Workflow(client.chats.Workflow {})
+            .Execute => .Workflow(std.Box.new(client.chats.Workflow {}))
         }
     }
     step.gateway = match step.gateway {
@@ -75,10 +75,10 @@ fn Said.note_gateway(s: Said, mut step: client.chats.Step) {
             .Skill { name: move next, outcome: found }
         }
         .Workflow(w) => {
-            let next = w.clone()
+            let next = w.get().clone()
             if meta.execution is .Some(read) { read.update(mut next) }
             if s.argument("description") is .Some(said) { next.description = one_line(said) }
-            .Workflow(move next)
+            .Workflow(std.Box.new(move next))
         }
     }
     retitle(mut step)
@@ -135,7 +135,7 @@ test "a workflow is known by its wire name and keeps its title, sign and reason 
     assert last.apply_tool(mut turn)
     let .Did(step) = turn.parts[0] else { assert false; return }
     assert step.title == "Check the page — failed: No such tab"
-    assert step.gateway is .Workflow(w) && w.files.len() == 1 && w.files[0].kind is .Image
+    assert step.gateway is .Workflow(w) && w.get().files.len() == 1 && w.get().files[0].kind is .Image
 }
 test "a skill is known by what the server read" {
     let turn = client.chats.Turn { id: "t", progress: .Running(.Thinking) }

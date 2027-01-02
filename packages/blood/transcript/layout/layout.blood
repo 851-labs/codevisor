@@ -67,7 +67,7 @@ priv fn gap_above_row<Msg>(mut v: ui.View<Msg>, s: State, index: u64, m: kit.Met
     let gap = gap_below_row(mut v, s.rows[index - 1], s.rows[index].shape, m)
     if s.rows[index].reply_style is .Proposal { return 20.0 }
     if s.rows[index - 1].reply_style is .Proposal { return 17.0 }
-    if s.rows[index - 1].shape is .Prompt && s.rows[index].card is .Some(c) && c.style is .Failure(_) | .SignIn {
+    if s.rows[index - 1].shape is .Prompt && s.rows[index].card is .Some(c) && c.get().style is .Failure(_) | .SignIn {
         return 20.0
     }
     gap
@@ -128,7 +128,7 @@ fn layout_row<Msg>(mut v: ui.View<Msg>, s: State, f: PageSize, index: u64) -> Ro
             .History(_) => HISTORY_HEIGHT
             .Status => 28.0 + print.size_offset()
             .Delivery => DELIVERY_HEIGHT
-            .Card => if row.card is .Some(card) { card.height(mut v, w, f.m) } else { 0.0 }
+            .Card => if row.card is .Some(card) { card.get().height(mut v, w, f.m) } else { 0.0 }
             .App => if row.app is .Some(app) { app.measure(mut v, w, f.m) } else { 0.0 }
         }
     }

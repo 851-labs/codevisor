@@ -1,0 +1,70 @@
+/// A stretch of rows that stay says the same as the id of each of them.
+namespace transcript
+
+priv fn key(i: u64) -> RowId { RowId.from_key(1000 + i) }
+priv fn words(i: u64, version: u64) -> Row {
+    let row = if i % 3 == 0 { Row.prompt("Question $i, $version") } else { Row.reply("Answer $i, **$version**") }
+    row.with_id(key(i))
+}
+/// What a person can see of it, and where they are.
+priv fn look(s: State) -> str {
+    let out = "${s.rows.len()} ${s.prepared.first}-${s.prepared.after} ${s.row_offsets[s.row_offsets.len() - 1]}"
+    for row in s.rows {
+        out.push("|${row.id.raw} ${row.text} ${row.removed_rows.len()} ${row.open_animation is .Some(_)} ${row.doc is .Some(_)}")
+    }
+    if s.anchor is .Row { row, within } { out.push(" at $row $within") }
+    if s.selection is .Some(one) { out.push(" from ${one.from.text_index} to ${one.to.text_index}") }
+    out
+}
+/// The ids of `rows` with what changes: some say something else, one goes, one comes, and `first` come before all.
+priv fn updates(ids: Vec<u64>, edited: Vec<u64>, gone: u64, first: u64, last: u64, short: bool) -> Vec<RowUpdate> {
+    let out: Vec<RowUpdate> = []
+    for i in first..ids[0] { out.push(.Changed(words(i, 0))) }
+    let (from, to): (Option<RowId>, RowId) = (.None, key(0))
+    for i in ids {
+        let stays = !edited.contains(i) && i != gone
+        if stays && short {
+            if from is .None { from = .Some(key(i)) }
+            to = key(i)
+            continue
+        }
+        if from is .Some(a) { out.push(.Stretch { first: a, last: to }); from = .None }
+        if stays { out.push(.Unchanged(key(i))) } else if i != gone { out.push(.Changed(words(i, 1))) }
+    }
+    if from is .Some(a) { out.push(.Stretch { first: a, last: to }) }
+    for i in ids[ids.len() - 1] + 1..last { out.push(.Changed(words(i, 0))) }
+    out
+}
+
+test "naming a stretch does what naming each of its rows does" {
+    let ids = [i for i in 100u64..160]
+    let cases: Vec<(Vec<u64>, u64, u64, u64)> = [
+        ([], 0, 100, 160), ([159], 0, 100, 160), ([159], 0, 100, 163), ([], 0, 84, 160), ([100], 0, 84, 160)
+        ([130], 0, 100, 160), ([100, 130, 159], 0, 90, 162), ([], 159, 100, 160), ([], 130, 100, 160)
+        ([], 100, 100, 160), ([101], 100, 95, 160), ([158], 159, 100, 162), ([129, 131], 130, 100, 160)
+    ]
+    let wrong: Vec<str> = []
+    for (edited, gone, first, last) in cases {
+        for reads in [999u64, 0, 5, 29, 30, 31, 58, 59] {
+            for pages in [false, true] {
+                let looks: Vec<str> = []
+                for short in [false, true] {
+                    let s = State.new()
+                    s.sync([.Changed(words(i, 0)) for i in ids], 1_000)
+                    if reads < 60 { s.anchor = .Row { row: reads, within: 4.0 }; s.prepare_nearby_rows() }
+                    s.select_all()
+                    let next = updates(ids, edited, gone, first, last, short)
+                    if pages { s.sync_history(move next, key(100), 2_000) } else { s.sync(move next, 2_000) }
+                    looks.push(look(s))
+                }
+                if looks[0] != looks[1] {
+                    let (a, b) = (looks[0].split("|"), looks[1].split("|"))
+                    let n: u64 = 0
+                    while n + 1 < a.len() && n < b.len() && a[n] == b[n] { n += 1 }
+                    wrong.push("$edited $gone $first $last, read at $reads, $pages: $n ${a[n]} / ${if n < b.len() { b[n] } else { "-" }}")
+                }
+            }
+        }
+    }
+    assert std.text.join(wrong, "\n") == ""
+}

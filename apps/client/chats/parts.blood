@@ -54,7 +54,8 @@ namespace client.chats
 }
 @derive(Eq, Show) pub enum StepStage {
     Waiting, Running, Blocked(str), Done { exit: Option<i64> }
-    Generated(Attachment), Failed { reason: str, exit: Option<i64> }, Cancelled
+    /// Behind a pointer, as every step has room for its stage.
+    Generated(std.Box<Attachment>), Failed { reason: str, exit: Option<i64> }, Cancelled
 }
 
 @derive(Eq, Show, std.Json) @std.Json(rename_all: "camelCase") pub struct Attachment {
