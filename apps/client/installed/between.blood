@@ -25,6 +25,9 @@ pub fn App.between(a: App) -> Option<Between> needs { Computer, std.sys.Fs, std.
 pub fn Between.fetch(
     b: Between
 ) -> client.updates.Found needs { Computer, std.tasks.Tasks, std.sys.Fs, std.sys.Process } {
+    // The other version replaces itself again right away, so an administrator would have to be asked each time. Without
+    // this look the app would end, find itself in the old place and start over.
+    if !b.setup.may_replace() { return .Failed(.NotAllowed) }
     fetch_from(b.app, b.setup, b.source())
 }
 /// It is older than this app, which the updater otherwise refuses.
