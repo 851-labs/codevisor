@@ -97,7 +97,7 @@ priv fn Known.machine_row(k: Known, m: client.workspaces.Machine) -> client.sett
     let details = k.settings.of(m.id)
     let has_new_key = m.reach is .KeyChanged
     let status: client.settings.rows.Status = match m.reach {
-        .Online(_) => .Online(m.reach.label()), .Offline { .. } => .Offline(m.reach.label())
+        .Online(_) => .Online(m.reach.label()), .Offline { .. } => .Offline(k.away(m, details))
         .KeyChanged | .UpdateNeeded => .Warning(m.reach.label())
         .Connecting | .CatchingUp | .Starting | .Updating | .Restarting => .Busy(m.reach.label())
     }
@@ -130,9 +130,13 @@ priv fn Known.machine_row(k: Known, m: client.workspaces.Machine) -> client.sett
             .Account => "Codevisor Cloud", .DirectAddress(text) => text.clone(), .Sandbox(_) => ""
         }
     } else { "" }
+    let system = if details is .Some(one) { system_name(one.system) } else { "" }
     if m.reach is .Online(.Lan) { about = "Local network" }
     else if m.reach is .Online(.Relay) { about = "Codevisor Cloud" }
-    else if m.reach is .UpdateNeeded { about = "Update Codevisor on ${m.name}, then try again." }
+    if m.reach is .Online(_) | .Connecting | .CatchingUp && !system.is_empty() {
+        about = if about.is_empty() { system.clone() } else { "$about · $system" }
+    }
+    if m.reach is .UpdateNeeded { about = "Update Codevisor on ${m.name}, then try again." }
     else if has_new_key { about = "Nothing is sent to it until you trust its new key." }
     else if m.reach is .Offline { reason, .. } { about = offline(reason) }
     let state: client.settings.rows.RowState<Msg> = .Ready
@@ -146,6 +150,37 @@ priv fn Known.machine_row(k: Known, m: client.workspaces.Machine) -> client.sett
     client.settings.rows.Row.new("machine ${m.id.text}", m.name, .Buttons { status, buttons: move buttons })
         .with_icon(client.icons.for_machine(m.kind)).with_close_icon().about(about).found_by("computer server device rename disconnect")
         .in_state(move state)
+}
+
+/// What the account says of a machine that is away: when it was there last.
+priv fn Known.away(k: Known, m: client.workspaces.Machine, details: Option<view client.machines.Details>) -> str {
+    let seen: Option<str> = .None
+    if m.reach is .Offline { last_seen, .. } { seen = last_seen.clone() }
+    if details is .Some(one) && one.machine.reach is .Offline { last_seen, .. } { seen = last_seen.clone() }
+    let .Some(text) = seen else { return m.reach.label() }
+    let .Ok(then) = try std.time.parse_rfc3339(text) else { return m.reach.label() }
+    let now_ms = if k.settings.roster.value() is .Some(list) { list.read_at_ms } else { 0 }
+    if now_ms == 0 { return m.reach.label() }
+    last_seen(now_ms - then.ns / 1_000_000)
+}
+fn last_seen(ago_ms: i64) -> str {
+    let minutes = ago_ms / 60_000
+    if minutes < 1 { return "Last seen just now" }
+    let (n, unit) = if minutes < 60 { (minutes, "minute") } else if minutes < 1440 { (minutes / 60, "hour") }
+        else { (minutes / 1440, "day") }
+    "Last seen ${text_rules.count_text(n.to_u64(), unit)} ago"
+}
+/// A server and the account write it differently.
+priv fn system_name(system: str) -> str {
+    match std.text.lower(system) {
+        "darwin" | "macos" => "macOS", "linux" => "Linux", "win32" | "windows" => "Windows"
+        _ => system.clone()
+    }
+}
+test "a machine that is away says when it was there, and systems have one name each" {
+    assert last_seen(20_000) == "Last seen just now" && last_seen(60_000) == "Last seen 1 minute ago"
+    assert last_seen(7_200_000) == "Last seen 2 hours ago" && last_seen(49 * 3_600_000) == "Last seen 2 days ago"
+    assert system_name("darwin") == "macOS" && system_name("win32") == "Windows" && system_name("FreeBSD") == "FreeBSD"
 }
 
 priv fn offline(reason: str) -> str {

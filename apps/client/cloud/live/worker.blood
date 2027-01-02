@@ -72,6 +72,7 @@ priv fn State.roster(mut s: State) -> client.machines.Roster needs { Host } {
     let list = s.account.roster(home, s.device, lan(s.folder), client.workspaces.reported_kind)
     list.all[0].version = move version
     list.all[0].system = move system
+    list.read_at_ms = std.sys.Clock.wall().ns / 1_000_000
     list
 }
 

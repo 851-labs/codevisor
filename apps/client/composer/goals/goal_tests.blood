@@ -135,3 +135,16 @@ test "reconnecting and unavailable chats keep goal changes disabled" {
         assert s.editing_goal() && s.text() == "Wait until connected"
     }
 }
+
+test "a waiting message can go at once only to an agent that takes words while it works" {
+    let s = State.new()
+    assert !s.can_steer()
+    let h = example("demo")
+    s.picker = .Ready(h.clone())
+    assert !s.can_steer()
+    h.steering = .Supported
+    s.picker = .Ready(h.clone())
+    assert s.can_steer()
+    s.picker = .Refused(move h, "Away")
+    assert s.can_steer()
+}

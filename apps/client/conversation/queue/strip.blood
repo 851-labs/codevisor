@@ -52,6 +52,7 @@ fn queued_label(prompt: client.chats.Prompt, senders: Vec<Child>) -> str {
     if from.is_empty() { label } else if prompt.source is .Event { from } else { "$from · $label" }
 }
 
+priv const QUEUE_BUTTON: f32 = 26.0
 /// From the last button of a row to its end.
 priv const ROW_END: f32 = 3.0
 priv fn State.draw_queued(
@@ -61,7 +62,9 @@ priv fn State.draw_queued(
     let can = s.composer.queued_id() != .Some(id.clone())
     // Only the words of a person are theirs to change.
     let edit = s.composer.can_edit_queue() && !is_notice(prompt)
-    let width = std.num.max(0.0, w - if count > 1 { 104.0 } else { 52.0 })
+    let can_steer = s.composer.can_steer()
+    let buttons = (if count > 1 { 3.0 } else { 1.0 }) + if can_steer { 1.0 } else { 0.0 }
+    let width = std.num.max(0.0, w - buttons * QUEUE_BUTTON)
     let label = queued_label(prompt, s.surroundings().senders)
     if !prompt.attachments.is_empty() {
         let count = prompt.attachments.len()
@@ -94,7 +97,9 @@ priv fn State.draw_queued(
             button("Move earlier", .ArrowUp, i > 0, .Earlier(id.clone()), p, mut v)
             button("Move later", .ArrowDown, i + 1 < count, .Later(id.clone()), p, mut v)
         }
-        button("Send now", client.icons.Icon.SendNow.symbol(), can, .Now(id.clone()), p, mut v)
+        if can_steer {
+            button("Send now", client.icons.Icon.SendNow.symbol(), can, .Now(id.clone()), p, mut v)
+        }
         button("Delete queued message", .Trash, can, .Delete(id.clone()), p, mut v)
     }
 }
@@ -103,7 +108,7 @@ priv fn button(
     label: str, icon: kit.Symbol, enabled: bool, move action: QueueAction, p: kit.Palette, mut v: ui.View<Msg>
 ) {
     let b = kit.IconButton {
-        role: .Ghost, side: 26.0, symbol_size: 12.0, symbol_weight: ui.SYMBOL_SEMIBOLD
+        role: .Ghost, side: QUEUE_BUTTON, symbol_size: 12.0, symbol_weight: ui.SYMBOL_SEMIBOLD
         state: kit.ControlState { is_enabled: enabled }
     }
     // Quiet until the pointer comes, so that the message stays what is read.

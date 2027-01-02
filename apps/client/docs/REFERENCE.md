@@ -83,6 +83,7 @@ On Windows and Linux, use the same Swift pictures to check layout, sizes and ord
 | New post, reply   | They look like X’s compose window: large words on the sheet, no title, a cross to close.                  | The Swift app gets the same look with #2752.                       |
 | Settings list     | Appearance stands after Shortcuts, so the pages under it are one row lower.                               | The Swift app has nowhere to choose light or dark.                 |
 | Developer         | The version of the app is under the update channel, so what follows is one row lower.                     | The Swift app says it only in its About window.                    |
+| Machines          | The line under a name says the system too, as in “Codevisor Cloud · Linux”.                               | The icon is chosen by the person, so it doesn’t say it.            |
 | Menu bar mode     | The switch counts at once, without a question about restarting.                                           | The app doesn’t have to start anew for it.                         |
 | Quit              | The question names websites where changes may be lost, also when it is switched off.                      | The Swift app closes such pages without a word.                    |
 | Screen sharing    | The details hang from their button. The keys of the other Mac are there.                                  | Swift's sample has no connection and hangs them from the picture.  |

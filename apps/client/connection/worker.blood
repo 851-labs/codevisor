@@ -21,6 +21,8 @@ struct Known {
     /// As its server says it.
     icon: Option<str> = .None
     records: Option<api.NavigationSnapshot> = .None
+    /// It said that it restarts, and until then nobody has to worry when it doesn't answer.
+    restarts_until_ms: Option<u64> = .None
 }
 /// Up to where its records are, once it has some.
 priv fn Known.cursor(k: Known) -> Option<i64> { if k.records is .Some(all) { .Some(all.event_cursor) } else { .None } }
@@ -136,11 +138,15 @@ fn stay_connected(
             .Failed(why) => {
                 let why = server.place.explain(move why)
                 let reach = server.failure_reach(why)
+                if reach is .Offline { .. } && server.place.is_starting(std.sys.Clock.wall().ns / 1_000_000) {
+                    reach = .Starting
+                }
                 updates = reach is .Updating
                 // While it updates its data it can still be asked how far it is.
                 if !updates { AddressBook.set(server.id, .Err(.Unreachable { reason: why.message() })) }
                 worker.shared_lock(state).with { mut l =>
-                    set_reach(mut l, i, move reach)
+                    let shown = l.state.machines[i].away(move reach, worker.now_ms())
+                    set_reach(mut l, i, move shown)
                 }
             }
         }
@@ -159,7 +165,7 @@ priv fn follow(
     changed: std.sync.Channel<()>
 ) -> End needs {
     api.Transport, AddressBook, worker.Wake
-    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
+    std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
 } {
     let at = match server.place.address() {
         .Ok(at) => at, .Err(why) => return .Failed(why)
@@ -251,7 +257,9 @@ priv fn load(at: api.Address) -> Result<(api.ServerInfo, api.NavigationSnapshot)
 priv fn hear(
     mut stream: api.live.EventStream, i: u64, at: api.Address, server: Server
     state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>, changed: std.sync.Channel<()>
-) -> api.live.StreamEnd needs { api.Transport, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random } {
+) -> api.live.StreamEnd needs {
+    api.Transport, worker.Wake, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random
+} {
     loop {
         match move (try stream.next()) {
             .Err(end) => return end
@@ -272,6 +280,7 @@ priv fn hear(
                 if !(event.kind is .NavigationChanged) {
                     worker.shared_lock(state).with { mut l =>
                         let machine = l.state.machines[i].machine.id.clone()
+                        l.state.machines[i].heard(event, worker.now_ms())
                         l.post(.Event { machine: move machine, event: move event })
                     }
                     continue
@@ -307,6 +316,7 @@ priv fn catch_up(
                 })
             }
             post_workspaces(l, i)
+            l.state.machines[i].restarts_until_ms = .None
             let route = l.state.machines[i].route
             set_reach(mut l, i, .Online(route))
         }

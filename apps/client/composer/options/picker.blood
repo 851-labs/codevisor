@@ -14,6 +14,14 @@ enum Picker {
 }
 struct Pick { option: client.models.OptionId, previous: str, value: str, before_plan: Option<str> = .None }
 
+/// Whether a message that waits can go to the agent at once. Not before its machine has said so.
+pub fn State.can_steer(s: State) -> bool {
+    match s.picker {
+        .Ready(h) | .Pending(h, _) | .Saving(_, h, _) | .Refused(h, _) => h.steering is .Supported
+        .Draft(_) | .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Failed(_) => false
+    }
+}
+
 pub fn State.ask(s: State, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId,
     main: Option<client.workspaces.ChatId>, a: Availability
 ) -> Option<Msg> needs {
