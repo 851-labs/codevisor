@@ -44,12 +44,22 @@ fn State.navigation_write(mut s: State, batch: core.RequestId) -> Option<client.
 
 fn State.project_navigation(mut s: State, now: u64) {
     s.resume_tabs(now)
+    s.outline_tabs()
     if !s.sidebar.project(mut s.known) { return }
     for page in mut s.pages {
         if s.known.workspace(page.id()) is .Some(w) { page.reconcile(w, now) }
     }
     s.feed.people_changed()
     s.sidebar.show(s.known, s.shown, now)
+}
+
+/// The sidebar shows the tabs of a workspace as they were left, also before somebody opens it.
+priv fn State.outline_tabs(mut s: State) {
+    for w in s.known.workspaces {
+        if s.pages.any({ page => page.id() == w.id }) { continue }
+        let (tabs, active) = move s.history.kept.layouts.outline(w) ?? continue
+        s.sidebar.outline(w.id, move tabs, move active)
+    }
 }
 
 /// Reopen only pages with outstanding requests, without selecting them.

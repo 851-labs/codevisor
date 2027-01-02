@@ -259,6 +259,7 @@ test "remote moves keep local tabs anchored and an old snapshot leaves a pending
     let cmds = ui.Cmds.new<Msg>()
     let _ = s.run(.NewTab, mut cmds)
     let local = s.selected_id().to_owned()
+    let _ = s.on(.Tab(.Move { id: local.clone(), to: 1 }), mut cmds)
     w.tabs[1].position = "ffee000000001"
     s.reconcile(w, 0)
     assert s.tabs[0].id.text == "b" && s.tabs[1].id.text == local && s.selected_id() == local
@@ -276,6 +277,32 @@ test "remote moves keep local tabs anchored and an old snapshot leaves a pending
     w.tabs[0].stored_title = "After"
     s.reconcile(w, 0)
     assert s.strip()[0].title == "After"
+}
+
+test "a page from a link stays beside its source once the machine has it" {
+    let a = remote_tab("a")
+    a.position = "ffee000000002"
+    let b = remote_tab("b")
+    b.position = "ffee000000008"
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "demo" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }, tabs: [a, b]
+    }
+    let s = State.new(w)
+    let cmds = ui.Cmds.new<Msg>()
+    assert s.browser_link("a", "https://example.test/guide", false)
+    let id = s.selected_id().to_owned()
+    assert s.tabs[1].id.text == id
+    let pane = s.tabs[1].leaves[0].pane
+    let _ = s.on(.Publishing(id.clone(), pane, "page", core.RequestId.new(5)), mut cmds)
+    let page = remote_tab("page")
+    page.content = .Browser { address: "https://example.test/guide" }
+    page.position = "ffee00000000a"
+    w.tabs.push(move page)
+    s.reconcile(w, 0)
+    assert s.tabs[1].id.text == id && s.selected_id() == id
+    let moved = s.edits.position("page", "")
+    assert moved > "ffee000000002" && moved < "ffee000000008"
 }
 
 test "the device layout round trips a floating split without restoring an absent server pane" {

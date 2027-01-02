@@ -77,7 +77,7 @@ pub fn State.show(mut s: State, known: client.workspaces.Snapshot, selection: Se
 priv fn State.render(mut s: State, known: client.workspaces.Snapshot, selection: Selection, now: u64) {
     let sources: Vec<(str, str)> = []
     for w in known.workspaces {
-        if w.tabs.len() < 2 || s.strips.contains(w.id) { continue }
+        if w.tabs.len() < 2 || (try s.strips.get(w.id)) is .Ok(strip) && strip.is_open { continue }
         for tab in w.tabs {
             if tab.content is .Browser { address } && !address.is_empty() {
                 sources.push((w.machine.text.clone(), address.clone()))

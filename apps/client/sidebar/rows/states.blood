@@ -174,6 +174,33 @@ test "a tab that the page names shows the chat that the machine knows under the 
     assert s.list.item(chat.key()) is .Some(alone) && alone.trailing_symbol.is_none()
 }
 
+test "a split shows as one tab before anybody opens the workspace, and the page takes over from there" {
+    let known = with_side(side_chat("side", .Working))
+    let id = known.workspaces[0].id.clone()
+    let page = client.workspaces.TabContent.Browser { address: "http://localhost:3000/" }
+    known.workspaces[0].tabs.push(client.workspaces.Tab {
+        id: client.workspaces.TabId { text: "web" }, title: "Picker", content: page
+    })
+    let s = State.new()
+    let saved: Vec<client.side_tabs.SideTab> = [
+        client.side_tabs.SideTab { id: "a", title: "Notes", can_close: false }
+        client.side_tabs.SideTab {
+            id: "b", title: "Picker", is_split: true, pane: .Some(client.workspaces.TabId { text: "web" })
+        }
+    ]
+    s.outline(id, saved.clone(), "b")
+    s.show(known, .NewChat, 0)
+    let tab = Tab { workspace: id.clone(), id: "b" }
+    let row = s.list.item(tab.key()) ?? return assert false
+    assert row.trailing_symbol == client.icons.Icon.SplitTab.symbol()
+    assert s.list.item(Tab { workspace: id.clone(), id: "web" }.key()).is_none()
+    assert s.icon_sources is .Some(wanted) && wanted.len() == 1
+    s.follow(known, .Workspace(id.clone()), id, saved, "b", 0)
+    s.outline(id, [], "")
+    s.show(known, .Workspace(id), 0)
+    assert s.list.item(tab.key()).is_some() && s.icon_sources is .Some(none) && none.is_empty()
+}
+
 test "an agent in a terminal has a state too, and moves the dots of a workspace without a chat" {
     let terminal = client.workspaces.Tab {
         id: client.workspaces.TabId { text: "t" }, title: "Terminal", content: .Terminal

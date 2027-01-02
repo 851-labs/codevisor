@@ -34,6 +34,27 @@ test "startup rows and ordered writes restore the latest layout without touching
     assert back.take_layout_write(first).is_none()
 }
 
+test "a workspace that nobody opened yet has the tabs that its page will have" {
+    let w = scratch_workspace()
+    w.tabs.push(client.workspaces.Tab {
+        id: client.workspaces.TabId { text: "b" }, title: "Changes", content: .Changes
+    })
+    let nothing = Layouts.read([], .None)
+    assert nothing.outline(w).is_none()
+    let s = Layouts.read([], .None).open(w)
+    let c = ui.Cmds.new<Msg>()
+    let _ = s.on(.MoveTabIntoSplit("b", .Right), mut c)
+    let _ = s.run(.NewTab, mut c)
+    let saved = s.take_layout_write(core.RequestId { number: 1 }) ?? return assert false
+    let layouts = Layouts.read([(saved.key.clone(), saved.json.clone())], .None)
+    let (tabs, active) = layouts.outline(w) ?? return assert false
+    assert tabs == s.strip && active == s.selected_id() && tabs.len() == 2 && tabs[0].is_split
+    assert layouts.outline(w).is_none()
+    w.tabs[1].title = "What changed"
+    let (renamed, _) = layouts.outline(w) ?? return assert false
+    assert renamed.len() == 2 && renamed != tabs
+}
+
 test "a failed write is retried explicitly and a reply cannot consume a later change" {
     let s = Layouts.read([], .None).open(scratch_workspace())
     let c = ui.Cmds.new<Msg>()
