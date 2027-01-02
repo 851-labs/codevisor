@@ -136,6 +136,7 @@ export const makeFleet = (options: FleetOptions): Fleet => {
     for (const presence of cloud.machines() ?? []) {
       if (options.isSelf(presence)) continue
       const id = presence.serverId ?? `cloud:${presence.deviceId}`
+      if (byId.get(id)?.presence.online && !presence.online) continue
       byId.set(id, { id, name: presence.name, presence })
     }
     return [...byId.values()]

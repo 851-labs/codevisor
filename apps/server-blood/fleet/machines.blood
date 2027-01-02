@@ -17,15 +17,30 @@ priv const CONNECTED_AGENT: str = "connected-agent:"
 priv const UNAVAILABLE: str = "machine_unavailable"
 
 pub fn peers(app: server.app.App) -> Vec<Peer> {
-    let own = app.cloud.device() ?? ""
+    peers_among(app.cloud.machines() ?? [], app.cloud.device() ?? "", app.settings.id)
+}
+
+priv fn peers_among(presences: [server.values.Value], own_device: str, own_id: str) -> Vec<Peer> {
     let peers: Vec<Peer> = []
-    for presence in app.cloud.machines() ?? [] {
-        if presence.is_text("deviceId", own) || presence.is_text("serverId", app.settings.id) { continue }
+    for presence in presences {
+        if presence.is_text("deviceId", own_device) || presence.is_text("serverId", own_id) { continue }
         let id = presence.owned("serverId") ?? "cloud:${presence.said("deviceId")}"
+        // A machine that has signed in twice has an entry that stays offline.
+        let is_known_online = peers.any({ known => known.id == id && known.presence.is_on("online") })
+        if is_known_online && !presence.is_on("online") { continue }
         peers.retain({ known => known.id != id })
         peers.push(Peer { id, name: presence.said("name"), presence: presence.clone() })
     }
     peers
+}
+
+test "a machine that has signed in twice is reached by the entry that is online" {
+    let here = server.values.object().with_text("serverId", "m").with_text("deviceId", "now").with_flag("online", true)
+    let before = server.values.object().with_text("serverId", "m").with_text("deviceId", "old").with_flag("online", false)
+    for all in [[here.clone(), before.clone()], [before.clone(), here.clone()]] {
+        let peers = peers_among(all, "own", "self")
+        assert peers.len() == 1 && peers[0].presence.is_text("deviceId", "now")
+    }
 }
 
 pub fn own_name(app: server.app.App) -> str { app.cloud.machine_name() ?? app.settings.machine_name }
