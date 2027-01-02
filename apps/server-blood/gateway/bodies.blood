@@ -51,7 +51,7 @@ pub fn time_left_ms(run: Run) -> Option<u64> needs { std.sys.Clock } {
 }
 
 priv fn remote_sender(run: Run) -> server.values.Value {
-    let .Some(origin) = run.remote else { return server.values.object() }
+    let .Some(Caller { origin, .. }) = run.caller else { return server.values.object() }
     server.values.object()
         .with_copy_as("sentByBotId", origin, "botId")
         .with_copy_as("sentByName", origin, "sessionTitle")

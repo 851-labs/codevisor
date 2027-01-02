@@ -10,7 +10,7 @@ priv const BAD_CALL: u16 = 400
 
 pub fn answer_tool(run: server.gateway.Run, path: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
     let given = if args.is_object() { args.clone() } else { server.values.object() }
-    if run.remote is .Some(_) { return machine_answer(run, path, given)? }
+    if run.caller_origin() is .Some(_) { return machine_answer(run, path, given)? }
     if path.starts_with(FLEET) { fail misuse("Unknown tool") }
     if is_plugin_path(path) { return machine_answer(run, path, given)? }
     if !path.starts_with(CODEVISOR) { fail misuse("Choose a paired machine for $path with machines.get().") }

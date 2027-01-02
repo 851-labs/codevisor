@@ -1,6 +1,7 @@
 namespace server.clients
 
-struct Refusal { client: str, name: Option<str> = .None, phase: str }
+/// When a client went away, and only then has somebody heard its name.
+enum Departure { BeforeSend, InFlight { name: str } }
 
 priv const LOOK_PATIENCE_MS: u64 = 1500
 priv const NOT_CONNECTED: str = "Client is not connected. Discover clients again."
@@ -12,7 +13,7 @@ pub fn ask(app: server.app.App, client: str, command: server.values.Value, patie
     let heard = std.sync.Channel.unbounded<Answer>()
     defer std.sync.Channel.release(move heard)
     let id = server.db.new_id()
-    if !app.clients.begin(client, id, command, heard) { fail unavailable(404, NOT_CONNECTED, Refusal { client: client.clone(), phase: "before-send" }) }
+    if !app.clients.begin(client, id, command, heard) { fail unavailable(404, NOT_CONNECTED, client, .BeforeSend) }
     match heard.recv_timeout(patience.ms * 1000000) {
         .Ok(answer) => context_in(answer, client)?,
         .Err(_) => {
@@ -92,12 +93,16 @@ priv fn context_in(answer: Answer, client: str) -> server.values.Value fails { s
         .Context { context } => context.clone(),
         .Refused { message } => fail server.http.refused(409, message),
         .Empty => fail server.http.refused(502, NO_CONTEXT),
-        .Gone { name } => fail unavailable(503, DISCONNECTED, Refusal { client: client.clone(), name: .Some(name.clone()), phase: "in-flight" }),
+        .Gone { name } => fail unavailable(503, DISCONNECTED, client, .InFlight { name: name.clone() }),
     }
 }
 
-priv fn unavailable(status: u16, message: str, refusal: Refusal) -> server.http.Refused {
-    let details = server.values.object().with_text("clientId", refusal.client).with_some_text("name", refusal.name).with_text("phase", refusal.phase)
+priv fn unavailable(status: u16, message: str, client: str, departure: Departure) -> server.http.Refused {
+    let about = server.values.object().with_text("clientId", client)
+    let details = match departure {
+        .BeforeSend => about.with_text("phase", "before-send"),
+        .InFlight { name } => about.with_text("name", name).with_text("phase", "in-flight"),
+    }
     server.http.Refused { status, message: message.clone(), code: .Some("client_unavailable"), details: .Some(details) }
 }
 

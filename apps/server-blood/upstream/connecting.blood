@@ -55,32 +55,34 @@ priv fn Attempt.open(attempt: Attempt, app: server.app.App) needs { server.app.A
     defer Hub.release(move hub)
     let line = match move try attempt.line(app, hub) {
         .Ok(line) => move line,
-        .Err(refused) => fail Failure { phase: "initialize", problem: refused.clone() },
+        .Err(refused) => fail Failure { step: .Initialize, problem: refused.clone() },
     }
     defer Upstream.release(move line)
     errdefer line.close(app)
-    during("initialize", try line.greet(app, { => attempt.is_abandoned(app) }))?
-    let capabilities = during("capability discovery", try line.discover(app, { => attempt.is_abandoned(app) }))?
-    during("capability discovery", try attempt.check_unchanged(app))?
+    during(.Initialize, try line.greet(app, { => attempt.is_abandoned(app) }))?
+    let capabilities = during(.Discover, try line.discover(app, { => attempt.is_abandoned(app) }))?
+    during(.Discover, try attempt.check_unchanged(app))?
     app.upstreams.keep(line)
     let tools = line.about().tools.len()
     let patch = state_patch("connected").with_number("toolCount", tools).with("capabilities", capabilities)
     let saved = try save_record(app, attempt.turn.id, patch)
     if saved is .Err(refused) {
         let _ = app.upstreams.forget(attempt.turn.id, line.serial)
-        fail Failure { phase: "initialize", problem: refused.clone() }
+        fail Failure { step: .Initialize, problem: refused.clone() }
     }
     server.plugins.events.connection_changed(app, attempt.turn.id)
 }
 
 priv fn Attempt.is_abandoned(attempt: Attempt, app: server.app.App) -> bool { app.is_closing() || !app.upstreams.is_current(attempt.turn) }
 
-priv struct Failure { phase: str, problem: Problem }
+priv struct Failure { step: Step, problem: Problem }
 
-priv fn during<T: ?Discard>(phase: str, move outcome: Result<T, Problem>) -> T fails { Failure } {
+@derive(Copy) priv enum Step { Initialize, Discover }
+
+priv fn during<T: ?Discard>(step: Step, move outcome: Result<T, Problem>) -> T fails { Failure } {
     match move outcome {
         .Ok(value) => move value,
-        .Err(refused) => fail Failure { phase: phase.clone(), problem: refused },
+        .Err(refused) => fail Failure { step, problem: refused },
     }
 }
 
@@ -137,7 +139,8 @@ priv fn same_field(one: server.values.Value, other: server.values.Value, field: 
 priv fn Attempt.note_failure(attempt: Attempt, app: server.app.App, failure: Failure) -> Problem needs { server.app.AppHost } fails { Problem } {
     let refused = failure.problem.clone()
     if refused.cause is .Superseded || !app.upstreams.is_current(attempt.turn) { return refused }
-    std.sys.Stdio.eprintln("MCP connection failed for ${attempt.entry.said("name")} during ${failure.phase}: ${refused.message}")
+    let step = match failure.step { .Initialize => "initialize", .Discover => "capability discovery" }
+    std.sys.Stdio.eprintln("MCP connection failed for ${attempt.entry.said("name")} during $step: ${refused.message}")
     let latest = record_of(app, attempt.turn.id)?
     app.check_owner(attempt.turn)?
     let waits_for_sign_in = latest.is_text("authType", "oauth") && (latest.is_text("connectionState", "expired") || latest.is_text("connectionState", "needsAuthorization"))

@@ -128,13 +128,13 @@ priv fn answer_pull_request(id: u64, found: server.githosts.PullRequest) -> serv
         e.text("title")
         e.text(found.title)
         e.text("state")
-        e.text(found.state)
+        e.text(found.state.word())
         e.text("isDraft")
         e.bool(found.is_draft)
         e.text("url")
         e.text(found.url)
         e.text("checks")
-        e.text(found.checks)
+        e.text(found.checks.word())
     }
 }
 

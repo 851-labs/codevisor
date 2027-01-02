@@ -2,7 +2,9 @@ namespace server.vms
 
 struct Orchard { base: std.url.Url, authorization: str, fingerprint: str, trust: server.https.Trust }
 
-struct OrchardVm { name: str, status: str, message: str, worker: str, slots: f64 }
+@derive(Copy, Eq) enum VmPhase { Pending, Running, Failed, Stopped }
+
+struct OrchardVm { name: str, phase: VmPhase, message: str, worker: str, slots: f64 }
 
 struct OrchardWorker { name: str, is_paused: bool, slots: f64 }
 
@@ -85,7 +87,11 @@ priv fn detail_of(text: str) -> str {
     if said == "" { "" } else { ": $said" }
 }
 
-priv fn orchard_vm(vm: server.values.Value) -> OrchardVm { OrchardVm { name: vm.said("name"), status: vm.owned("status") ?? "pending", message: vm.said("status_message"), worker: vm.said("worker"), slots: slots_in(vm) } }
+priv fn phase_in(vm: server.values.Value) -> VmPhase {
+    match vm.owned("status") ?? "pending" { "pending" => .Pending, "running" => .Running, "failed" => .Failed, _ => .Stopped }
+}
+
+priv fn orchard_vm(vm: server.values.Value) -> OrchardVm { OrchardVm { name: vm.said("name"), phase: phase_in(vm), message: vm.said("status_message"), worker: vm.said("worker"), slots: slots_in(vm) } }
 
 priv fn slots_in(value: server.values.Value) -> f64 { value.record("resources").number_of(ORCHARD_VM_RESOURCE) ?? 0.0 }
 

@@ -14,7 +14,8 @@ pub struct Held {
 
 pub struct OwnTab { pub id: str, pub origin: Origin }
 
-pub struct Marked { pub id: str, pub status: str }
+/// A tab that stays when the turn ends. One for a handoff comes to the front too.
+pub struct Marked { pub id: str, pub is_handoff: bool }
 
 @derive(Copy, Eq) pub enum Origin { Created, Claimed, Kept }
 

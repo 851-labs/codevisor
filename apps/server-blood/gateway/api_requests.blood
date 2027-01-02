@@ -41,7 +41,7 @@ fn call_api(run: Run, tool: str, request: ApiRequest) -> server.values.Value nee
 priv fn send(run: Run, request: ApiRequest) -> server.https.Heard needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
     let token = saved(try run.app.with_store({ mut store => server.settings.connection_token(mut store.db)? }))?
     let headers: Vec<server.https.Header> = [server.https.Header { name: "authorization", value: "Bearer $token" }]
-    if run.ticket is .Some(ticket) { headers.push(server.https.Header { name: "x-codevisor-caller-agent-ticket", value: ticket.clone() }) }
+    if run.caller is .Some(caller) && caller.ticket is .Some(ticket) { headers.push(server.https.Header { name: "x-codevisor-caller-agent-ticket", value: ticket.clone() }) }
     if request.verb is .Some(verb) { headers.push(server.https.Header { name: "x-codevisor-agent-verb", value: verb.clone() }) }
     if request.body is .Some(_) { headers.push(server.https.Header { name: "content-type", value: JSON_TYPE.clone() }) } else { if request.mime is .Some(mime) { headers.push(server.https.Header { name: "content-type", value: mime.clone() }) } }
     let sent = server.https.Request {

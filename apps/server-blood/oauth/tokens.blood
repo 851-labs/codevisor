@@ -4,6 +4,7 @@ pub struct Authority { pub address: str, pub metadata: Option<server.values.Valu
 
 pub struct SignInPage { pub url: str, pub verifier: str }
 
+// Not a state: OAuth calls the random text so that ties the answer to the question.
 pub struct PageRequest { pub redirect: str, pub state: str, pub scope: Option<str> }
 
 priv const TOKEN_MS: u64 = 30000

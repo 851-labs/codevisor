@@ -21,7 +21,7 @@ priv fn ios_answer(run: Run, tool: str, args: server.values.Value) -> server.val
 }
 
 priv fn can_use_ios(run: Run, tool: str) -> bool needs { server.app.AppHost } {
-    if run.remote is .Some(_) { return tool == IOS_DISTRIBUTE && server.iphone.is_on(run.app) }
+    if run.caller is .Some(_) { return tool == IOS_DISTRIBUTE && server.iphone.is_on(run.app) }
     is_ios_offered(run.app, run.catalog_chat())
 }
 
@@ -37,7 +37,7 @@ priv fn whereabouts(run: Run) -> server.values.Value needs { server.app.AppHost 
     let session = found ?? server.values.object()
     let shown = server.values.object()
     if !is_external(chat) { shown.put("agentId", server.values.text(chat)) }
-    if run.remote is .None && run.door.client is .Some(name) { shown.put("externalClient", server.values.object().with_text("name", name)) }
+    if run.caller is .None && run.door.client is .Some(name) { shown.put("externalClient", server.values.object().with_text("name", name)) }
     shown
         .with_some_text("projectId", run.door.project)
         .with_some_text("workspaceId", showing_workspace(run.app, chat, session.owned("workspaceId")))

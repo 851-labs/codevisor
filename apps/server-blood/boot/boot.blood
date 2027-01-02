@@ -97,7 +97,7 @@ priv fn serve_with(given: Given, claim: Claim, signals: std.sys.SignalWatcher, s
     let address = Address { plan, port: listener.port, crash }
     std.sys.Stdio.eprintln("Codevisor server claimed port ${address.port}")
     remember_port(given.places.data, address.port, given.boot_id)
-    let doorkeeper = post_doorkeeper(move listener, Greeting { settings: given.identity(), upgrade_status: status.clone() })?
+    let doorkeeper = post_doorkeeper(move listener, Greeting { settings: given.identity(), upgrade_file: status.clone() })?
     startup.reach(.OpeningDatabase)
     match move try open_data(given, claim, signals, startup, status) {
         .Ok(opened) => serve_data(given, address, move opened, move doorkeeper, overseer, signals, startup)?,
