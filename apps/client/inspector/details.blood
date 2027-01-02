@@ -81,7 +81,8 @@ fn Readings.info(r: Readings, of: Subject) -> Vec<InfoRow> {
         } else if git.detached_head is .Some(head) && !head.is_empty() {
             rows.push(fact("Detached", .ArrowTriangleBranch, head.clone()))
         }
-        if git.pull_request is .Some(.None) && (git.branch.is_some() || git.detached_head.is_some()) {
+        let has_none = r.pull() is .None && git.pull_request is .Some(.None)
+        if has_none && (git.branch.is_some() || git.detached_head.is_some()) {
             rows.push(fact("Pull Request", client.icons.Icon.PullRequest.symbol(), "No pull request"))
         }
     }
@@ -169,8 +170,7 @@ fn State.draw_details(s: State, section: Section, of: Subject, w: f32, p: kit.Pa
                 bot_row(mut v, "transcript", "Show Full Transcript", client.icons.Icon.File.symbol(), .Transcript, w, p)
             }
         }
-        if section is .Info && s.readings.git.data() is .Some(git)
-            && git.pull_request is .Some(.Some(pr)) && s.heading(.PullRequest, w, p, mut v) {
+        if section is .Info && s.readings.pull() is .Some(pr) && s.heading(.PullRequest, w, p, mut v) {
             let status = s.readings.git.caption(online)
             kit.group(mut v, "pull-request", "", status, ui.Box { w: .Fixed(w) }, p) { mut v =>
                 open_pull(pr, w, p, mut v)

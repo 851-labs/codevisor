@@ -17,7 +17,9 @@ pub struct State {
     priv load: Load = .Waiting
     priv branches: Branches = .Closed
     priv branch_field: ui.Id = ui.Id.none()
-    priv base: Option<str> = .None
+    priv chosen: Option<str> = .None
+    /// What the server compared with last.
+    priv compared: Option<str> = .None
     priv mode: client.workspaces.Compare = .Branch
     priv layout: Layout = .Unified
     priv rows: kit.list.Rows = kit.list.Rows.new(kit.list.RowsOptions {})
@@ -188,12 +190,16 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                     return
                 }
             }
-            if diff is .Unchanged { s.unchanged(id, mut cmds); return }
+            if diff is .Unchanged(base) {
+                if s.mode is .Branch { s.compared = base.clone() }
+                s.unchanged(id, mut cmds)
+                return
+            }
             let position = s.position(cmds.now())
             let coverage: client.workspaces.Extent = .Complete
             let watch = Watch.Static
             if diff is .Compared(base, _, amount, token) {
-                if s.mode is .Branch { s.base = base.clone() }
+                if s.mode is .Branch { s.compared = base.clone() }
                 coverage = amount
                 watch = .Resting(token.clone(), id)
                 cmds.after(std.time.millis(2000), .Poll(id))
@@ -211,7 +217,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                     s.viewed.retain { r => files.any({ f => f.path == r.path && f.fingerprint == r.fingerprint }) }
                     .Ready(files, coverage, move watch)
                 }
-                .Unchanged => return
+                .Unchanged(_) => return
                 .NoRepository => .NoRepository, .MissingBranch => .MissingBranch
                 .NoTurn => {
                     cmds.after(std.time.millis(2000), .Poll(id))

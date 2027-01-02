@@ -32,6 +32,7 @@ fn State.ask_inspector(mut s: State, space: client.workspaces.Workspace, now_ms:
     if s.desktop is .None && s.inspector.poll_desktop(host) { out.push(.Inspector(.Desktop(.Changed))) }
     for m in move s.inspector.thumbnails(space) { out.push(.Inspector(move m)) }
     s.inspector.poll_activity(space, now_ms)
+    s.inspector.stands_at(space)
     for m in move s.inspector.measure(space) { out.push(.Inspector(move m)) }
 }
 fn State.bot_card(s: State) -> client.inspector.BotCard {

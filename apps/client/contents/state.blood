@@ -311,7 +311,7 @@ pub fn State.ask(
         return .Some(.Review(.Checking(client.workspaces.Review.branches(space.machine, space.root))))
     }
     if shows && s is .Review(part) && part.request() is .Some(mode) {
-        let id = client.workspaces.Review.diff(space.machine, space.root, mode, part.base(), part.known_revision())
+        let id = client.workspaces.Review.diff(space.machine, space.root, mode, part.base(space), part.known_revision())
         return .Some(.Review(.Started(id)))
     }
     .None

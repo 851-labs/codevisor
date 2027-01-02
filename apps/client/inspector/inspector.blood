@@ -196,6 +196,7 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg>
 }
 /// Where the checkout of the workspace is.
 pub fn State.lies(mut s: State, on: client.workspaces.Disk) { s.files.lies(on) }
+pub fn State.stands_at(mut s: State, space: client.workspaces.Workspace) { s.readings.follow(space) }
 pub fn State.attach(mut s: State, chat: Option<client.workspaces.ChatId>) { s.files.attach(chat) }
 /// Shows the workspace of another bot, or goes on with the same one. Without a name it is back at those of the sidebar.
 pub fn State.enter(mut s: State, space: str) {

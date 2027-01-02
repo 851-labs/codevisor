@@ -238,15 +238,17 @@ priv fn Gallery.tile(
         }
     }
 }
-fn open_pull(pr: api.GitPullRequest, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+fn open_pull(pr: client.workspaces.Pull, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let url = pr.url
     let enabled = is_web(url)
     let title = "PR #${pr.number}: ${pr.title}"
-    let status = if pr.is_draft { "Draft" } else if pr.state is .Merged { "Merged" }
-        else if pr.state is .Closed { "Closed" } else if pr.checks is .Failing { "Checks failed" }
-        else if pr.checks is .Passing { "Checks passed" } else if pr.checks is .Pending { "Checks pending" }
-        else { "Open" }
-    let sign = client.icons.for_pull(client.workspaces.Pull.of(pr))
+    let status = match pr.state {
+        .Draft => "Draft", .Merged => "Merged", .Closed => "Closed"
+        .Open => match pr.checks {
+            .Failed => "Checks failed", .Passed => "Checks passed", .Running => "Checks pending", .None => "Open"
+        }
+    }
+    let sign = client.icons.for_pull(pr)
     let color = client.icons.pull_tint(sign).color(p)
     let row = kit.GhostLabel {
         metrics: p.metrics, icon_width: 20.0, leading: 10.0, trailing: 10.0, tint: .Some(.Color { color })

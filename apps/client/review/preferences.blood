@@ -4,7 +4,7 @@ pub fn State.settings(s: State) -> client.workspaces.ReviewSettings {
     let viewed = [client.workspaces.ViewedFile {
         path: r.path.clone(), fingerprint: r.fingerprint.clone()
     } for r in s.viewed]
-    client.workspaces.ReviewSettings { scope: s.mode.wire(), base: s.base.clone(), viewed }
+    client.workspaces.ReviewSettings { scope: s.mode.wire(), base: s.chosen.clone(), viewed }
 }
 
 pub fn State.restored(saved: client.workspaces.ReviewSettings) -> State {
@@ -14,5 +14,5 @@ pub fn State.restored(saved: client.workspaces.ReviewSettings) -> State {
     }
     let viewed = [Revision { path: r.path.clone(), fingerprint: r.fingerprint.clone() } for r in saved.viewed]
     let folded = [r.path.clone() for r in viewed]
-    State { mode, base: saved.base.clone(), viewed, folded }
+    State { mode, chosen: saved.base.clone(), viewed, folded }
 }
