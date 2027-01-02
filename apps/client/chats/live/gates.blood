@@ -1,12 +1,19 @@
 namespace client.chats.live
 
+/// The gate of Codevisor's own update, which never installs itself.
+priv const SERVER_GATE: str = "codevisor-server"
+
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct GateEvent { harness_id: str, state: str }
 
 fn Record.gate_words(r: Record) -> Option<client.chats.Gate> {
     let .Some(g) = r.gate else { return .None }
     let name = if g.harness_name.is_empty() { g.harness_id.clone() } else { g.harness_name.clone() }
-    if g.reason is .Some(.Installing) { return .Some(.Installing(move name)) }
-    .Some(.Updating(move name))
+    .Some(match g.reason {
+        .Some(.Installing) => .Installing(move name)
+        .Some(.Updating) => .Updating(move name)
+        .Some(.Unrecognized(_)) | .None if g.harness_id == SERVER_GATE => .Updating(move name)
+        .Some(.Unrecognized(_)) | .None => .Preparing(move name)
+    })
 }
 
 fn Record.take_gate(mut r: Record, payload: api.Json, mut changes: Vec<client.chats.Change>) {
