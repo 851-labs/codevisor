@@ -28,7 +28,7 @@ extern uint64_t web_take(uint32_t slot, uint8_t *out, size_t capacity);
 extern uint32_t web_live(uint32_t slot, uint32_t *width, uint32_t *height, double *scale, uint32_t *background);
 extern void web_stop(void);
 
-enum { PATIENCE_MS = 20000, WIDTH = 640, HEIGHT = 480, MOST = 12 };
+enum { PATIENCE_MS = 20000, WIDTH = 640, HEIGHT = 480, MOST = 13 };
 static uint64_t now_ms(void) {
     struct timespec at;
     clock_gettime(CLOCK_MONOTONIC, &at);
@@ -77,6 +77,7 @@ bool guest_lends(uint32_t slot, const GuestLoan *is) {
 void guests_listen(int file, void (*ready)(void)) { ear.file = file; ear.ready = ready; }
 void guests_wake(void) {}
 bool guests_have_dark_desktop(void) { return false; }
+bool guests_feel_fingers(void) { return true; }
 uint64_t blood_linux_open_outside(const uint8_t *what, uint64_t len) { (void)what; return len; }
 uint64_t blood_linux_show_outside(const uint8_t *path, uint64_t len) { (void)path; return len; }
 
@@ -521,6 +522,23 @@ static void stay_a_guest(int port) {
     visit_guest(11, port, "/gone", "one");
     assert(hears(11, "\"error\":401"));
 }
+// What a tool showed in a chat. The client's script is there first, and the client can wait for what the page says.
+static void hear_an_app(int port) {
+    static const char home[] = "{\"app\":true,\"script\":\"window.early = 'first'\"}";
+    char address[64];
+    snprintf(address, sizeof address, "http://127.0.0.1:%d/", port);
+    assert(web_open(12, (const uint8_t *)address, strlen(address), (const uint8_t *)home, strlen(home)) && web_attach(1, 12, 12));
+    assert(hears(12, "\"finished\":true"));
+    act(12, ACTION_EVALUATE, "new Promise((done) => setTimeout(() => done(window.early + ' \\u00e9'), 100))");
+    assert(hears(12, "\"evaluated\":{\"text\":\"first \xc3\xa9\"}"));
+    act(12, ACTION_EVALUATE, "5");
+    assert(hears(12, "\"evaluated\":{}"));
+    act(12, ACTION_EVALUATE, "new Promise(() => {})");
+    act(12, ACTION_RUN, "location.reload()");
+    assert(hears(12, "\"evaluated\":{}"));
+    act(12, ACTION_CLOSE, "");
+    assert(hears(12, "\"closed\":true"));
+}
 static void drag_things(void) {
     visit(1, "<body ondragover='event.preventDefault()' ondrop='event.preventDefault(); const d = event.dataTransfer, n = d.files.length, f = d.files[0], all = [[...d.types].join(), "
              "d.getData(%22text/plain%22), d.getData(%22text/uri-list%22)]; if (!f) document.title = all.join(); "
@@ -558,6 +576,54 @@ static void drag_things(void) {
     lift(1);
     assert(loan.ways & GUEST_COPY && loan.width && loan.bytes > 50 && strstr(loan.name, ".png"));
     guests[1].calls->lent(guests[1].self, 0, 0, 0);
+}
+// ---- Fingers
+
+static void touch(uint32_t slot, GuestFingerAct act, uint32_t id, float x, float y) {
+    const GuestFinger is = {.act = act, .id = id, .x = x, .y = y};
+    guests[slot].calls->touches(guests[slot].self, &is);
+}
+static void touch_things(uint32_t slot) {
+    const float x = WIDTH / 2.0f, y = HEIGHT / 2.0f;
+    // A tap is a click that a page can tell from one of a mouse, and a page finds out that fingers reach it.
+    visit(slot, "<body style='margin:0;height:100vh' onclick='document.title = event.pointerType + (%22ontouchstart%22 in window)'>");
+    wait_for_page(slot);
+    touch(slot, GUEST_FINGER_DOWN, 7, x, y);
+    touch(slot, GUEST_FINGER_UP, 7, x, y);
+    assert(hears(slot, "\"title\":\"touchtrue\""));
+    // One that moves scrolls, and two that part zoom. Chromium says so only with the next picture of the page.
+    visit(slot, "<body style='margin:0;height:5000px' onload='look = () => { document.title = visualViewport.scale > 1.2 ? %22zoomed%22 : scrollY > 200 ? %22scrolled%22 : %22%22; "
+                "requestAnimationFrame(look) }; look()'>");
+    wait_for_page(slot);
+    touch(slot, GUEST_FINGER_DOWN, 1, x, y + 200);
+    for (float by = 180; by >= -100; by -= 20) touch(slot, GUEST_FINGER_MOVES, 1, x, y + by);
+    touch(slot, GUEST_FINGER_UP, 1, x, y - 100);
+    assert(hears(slot, "\"title\":\"scrolled\""));
+    touch(slot, GUEST_FINGER_DOWN, 2, x - 20, y);
+    touch(slot, GUEST_FINGER_DOWN, 3, x + 20, y);
+    for (float by = 30; by <= 200; by += 10) touch(slot, GUEST_FINGER_MOVES, 3, x + by, y);
+    touch(slot, GUEST_FINGER_UP, 3, x + 200, y);
+    touch(slot, GUEST_FINGER_UP, 2, x - 20, y);
+    assert(hears(slot, "\"title\":\"zoomed\""));
+    // A link opens its menu while the finger still rests on it.
+    visit(slot, "<body style=margin:0><a style='display:block;height:100vh' href='https://example.test/'>A link</a>");
+    wait_for_page(slot);
+    touch(slot, GUEST_FINGER_DOWN, 4, x, y);
+    assert(hears(slot, "\"menu\":{") && strstr(said, "Copy Link Address"));
+    touch(slot, GUEST_FINGER_LOST, 4, x, y);
+    // A word is selected, and has a small menu once the finger is gone.
+    visit(slot, "<body style='margin:0;font:200px/480px sans-serif' oncontextmenu='document.title = %22rests%22'>word");
+    wait_for_page(slot);
+    touch(slot, GUEST_FINGER_DOWN, 5, 100, y);
+    assert(hears(slot, "\"title\":\"rests\""));
+    touch(slot, GUEST_FINGER_UP, 5, 100, y);
+    assert(hears(slot, "\"menu\":{") && strstr(said, "\"label\":\"Copy\"") && !strstr(said, "\"label\":\"Cut\""));
+    char choice[64];
+    snprintf(choice, sizeof choice, "{\"id\":%d,\"command\":%d}", number_of("\"menu\":{\"id\":"), number_of("\"items\":[{\"id\":"));
+    copied[0] = 0;
+    act(slot, ACTION_CHOOSE, choice);
+    for (const uint64_t until = now_ms() + PATIENCE_MS; strcmp(copied, "word") && now_ms() < until;) listen_for(20);
+    assert(!strcmp(copied, "word"));
 }
 static int answer(char *out, size_t room, const char *format, int id, const char *with) { return snprintf(out, room, format, id, with); }
 
@@ -715,6 +781,8 @@ int main(void) {
     click(1, GUEST_LEFT);
     assert(hears(1, "\"started\":true") && hears(1, "\"icon\":{\"w\":1"));
 
+    touch_things(1);
+
     // The tools for developers are a page too, in the slot of the next popup.
     act(1, ACTION_OFFER, "5");
     visit(1, "<title>To inspect</title><style>:root{color-scheme:light dark;background:light-dark(white,black)}</style>");
@@ -746,6 +814,7 @@ int main(void) {
     open_document(5, port);
 
     stay_a_guest(port);
+    hear_an_app(port);
 
     // The first page of a machine waits until the way there is ready. What the window tells it meanwhile isn't lost.
     visit_machine(3, port, "Came with: none");

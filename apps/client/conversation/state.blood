@@ -24,6 +24,7 @@ pub struct State {
     priv field: ui.Id = ui.Id.none()
     priv tiles: Vec<Tile> = []
     priv art: Art = Art {}
+    priv apps: client.chat_apps.State = client.chat_apps.State.new()
     priv words: WordsPanel = .Closed
     /// How the sandbox was set up that this chat began with.
     priv start: Option<client.chats.Setup> = .None
@@ -37,6 +38,7 @@ pub struct State {
     /// Of the machine, when it is a rented one.
     priv power: client.workspaces.Power = .Awake
     priv known: client.chats.Chat = client.chats.Chat {}
+    priv unsaid: Option<Unsaid> = .None
     priv earlier: Earlier = .Resting
     priv pane_header: transcript.Header = transcript.Header {}
     priv transcript: transcript.State = transcript.State.new()
@@ -75,6 +77,7 @@ enum Ask {
         delivery: client.chats.Delivery, text: str, attachments: Vec<client.chats.Attachment>
         from: Option<transcript.TypedPosition>
     }
+    SendForApp(client.chat_apps.Message)
     Stop, CancelResume, LoadEarlier, Details(str), Retry(str), Discard(str), Queue(client.chats.QueueChange)
     AnswerAgain(client.chats.Prompt)
 }
@@ -84,6 +87,8 @@ pub enum Msg {
     OpenRun(str, str, RunPlacement)
     Clock(client.local_time.WallClock), ClockDue(i64)
     ToggleProgress
+    /// Somebody with a screen reader is here to hear the answer that came.
+    SayAnswer
     Queue(QueueAction)
     ArchiveChild(Child), RemoveArrival(client.rentals.Arrival)
     Children(kit.PopoverMsg), VisitChild(client.workspaces.MachineId, client.workspaces.ChatId)
@@ -100,6 +105,7 @@ pub enum Msg {
     FromDraft(Option<client.models.Selection>)
     LoadingSign(client.chats.Sign, core.RequestId), DarkSigns(bool)
     Words(kit.PopoverMsg), WordsText(kit.markdown.Msg)
+    Apps(client.chat_apps.Msg)
     LoadingShot(str, core.RequestId), LoadingBuildIcon(str, core.RequestId)
     LoadingImage(str, core.RequestId), Image(client.media.Event)
     Reading(transcript.RowId, core.RequestId), Body(client.chats.BodyEvent)
@@ -175,6 +181,7 @@ pub fn State.ask(
             }
             return .Some(.Sent { id })
         }
+        .SendForApp(m) => client.chats.Chats.send_for_app(s.chat, m.text, m.name, m.view)
         .ChangeQueue(change) => client.chats.Chats.change_queue(s.chat, change)
         .Stop => client.chats.Chats.stop(s.chat), .CancelResume => client.chats.Chats.cancel_resume(s.chat)
         .LoadEarlier => client.chats.Chats.load_earlier(s.chat)

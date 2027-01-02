@@ -46,9 +46,27 @@ pub fn update(desk: Desk, given: Option<u64>, takes_alpha: bool) -> u8 needs { s
     let is_accepted = applied is .Some(answer) && answer.body.is_on("accepted")
     if !is_accepted { return refuse("Server declined the update (a chat may be mid-turn); retry shortly") }
     let attempts = if std.os.target() == .Windows { WINDOWS_UPDATE_ATTEMPTS } else { UPDATE_ATTEMPTS }
-    if !waited_for(attempts, { => has_updated(port, offer, former_boot, look) }) { return refuse("Timed out waiting for the updated server; check: codevisor logs") }
+    let former_failure = failure_in(offer).map({ move failure => failure.said("at") })
+    let failure: Option<str> = .None
+    let is_over = waited_for(attempts, { =>
+        failure = new_failure(port, former_failure)
+        failure is .Some(_) || has_updated(port, offer, former_boot, look)
+    })
+    if failure is .Some(reason) { return refuse(reason) }
+    if !is_over { return refuse("Timed out waiting for the updated server; check: codevisor logs") }
     say("Codevisor server updated to ${offer.owned("latestVersion") ?? "the latest release"}")
     OK
+}
+
+priv fn failure_in(info: server.values.Value) -> Option<server.values.Value> {
+    let last = info.part("lastApply")?
+    if last.is_text("state", "failed") { .Some(last.clone()) } else { .None }
+}
+
+priv fn new_failure(port: u64, former: Option<str>) -> Option<str> needs { server.https.Https } {
+    let failure = failure_in(heard_as(ask(port, Question { path: "/v1/update" }), 200)?)?
+    if former is .Some(at) && failure.is_text("at", at) { return .None }
+    .Some(failure.owned("message") ?? "The update failed; check: codevisor logs")
 }
 
 priv fn has_updated(port: u64, offer: server.values.Value, former_boot: Option<str>, look: str) -> bool needs { server.https.Https } {

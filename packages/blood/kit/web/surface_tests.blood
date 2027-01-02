@@ -55,3 +55,35 @@ test "a page that is still to come is a control, which Tab reaches and leaves" {
     d.click("Emoji picker")
     assert d.page.has == [true, false, true]
 }
+
+priv fn draw_under_bars(clear: kit.web.Clear, mut v: ui.View<Msg>) {
+    let p = kit.standard_palette(false)
+    v.stack("root", ui.Box { w: .Fixed(300.0), h: .Fixed(200.0) }) { mut v =>
+        kit.web.surface_under_bars(mut v, "page", "Board", .Some(1), .Waiting, clear, p) { has => .Keyboard(has) }
+        let style = v.style(ui.Style { bg: .Some(p.content_background), overlay: true })
+        let bar = std.num.max(0.0, clear.top)
+        v.rect("top", ui.Box { w: .Fill, h: .Fixed(bar), style })
+        kit.place_at(mut v, "end", 0.0, std.num.min(200.0, clear.bottom)) { mut v =>
+            v.rect("bottom", ui.Box { w: .Fill, h: .Fill, style })
+        }
+    }
+}
+test "a page under bars is cut where they are, keeps its size and stays live" {
+    let scene = ui.Scene.open<Msg>(64, 300.0, 200.0)
+    scene.prefer(.Instant)
+    let window = ui.Window.headless(.Dark)
+    let room = if std.os.target() == .Linux { 0.0f32 } else { 1.0 }
+    for (top, bottom) in [(0.0f32, 200.0f32), (40.0, 150.0), (-30.0, 400.0)] {
+        scene.invalidate()
+        let clear = kit.web.Clear { top, bottom, h: 200.0 }
+        let _ = scene.step_with(clear, mut window, ui.OutlineText {}, draw_under_bars)
+        let .Some(page) = scene.surface(1) else { return assert false }
+        assert page.visible && page.rect == ui.Rect.new(room, room, 300.0 - room * 2.0, 200.0 - room * 2.0)
+        let (from, to) = (std.num.max(room, top), std.num.min(200.0 - room, bottom))
+        assert page.clip.y == from && page.clip.bottom() == to
+    }
+    scene.invalidate()
+    let hidden = kit.web.Clear { top: 250.0, bottom: 400.0, h: 200.0 }
+    let _ = scene.step_with(hidden, mut window, ui.OutlineText {}, draw_under_bars)
+    assert !(scene.surface(1) is .Some(page) && page.visible)
+}

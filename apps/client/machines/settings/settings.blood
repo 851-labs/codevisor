@@ -15,6 +15,8 @@ namespace client.machines.settings
 /// A machine as its menu needs it.
 @derive(Eq) pub struct About {
     pub id: client.workspaces.MachineId, pub name: str, pub icon: client.workspaces.MachineKind
+    /// The name as the list shows it, which tells it from others of the same.
+    pub title: str
     pub can: Abilities
 }
 /// What a machine's menu offers besides another name.
@@ -56,13 +58,13 @@ priv fn ask(title: str, text: str, button: str, move target: client.machines.Tar
 priv fn show_menu(m: About, mut cmds: ui.Cmds<Msg>) {
     let menu = ui.Menu.new<Msg>()
     if m.can is .TrustOrLeave(key) {
-        menu.item("Trust New Key…", .AskTrust { id: m.id.clone(), name: m.name.clone(), key: key.clone() })
+        menu.item("Trust New Key…", .AskTrust { id: m.id.clone(), name: m.title.clone(), key: key.clone() })
         menu.line()
     }
     menu.item("Edit…", .Act(.Edit { id: m.id.clone(), name: m.name.clone(), icon: m.icon }))
     if m.can is .Leave | .TrustOrLeave(_) {
         menu.line()
-        menu.item("Disconnect…", .AskDisconnect { id: m.id.clone(), name: m.name.clone() })
+        menu.item("Disconnect…", .AskDisconnect { id: m.id.clone(), name: m.title.clone() })
         menu.destructive()
     }
     cmds.pull_down(move menu)
@@ -71,7 +73,11 @@ priv fn show_menu(m: About, mut cmds: ui.Cmds<Msg>) {
 pub fn page(k: Known) -> client.settings.rows.Page<Msg> {
     let rows: Vec<client.settings.rows.Row<Msg>> = []
     // Sandboxes have a page of their own.
-    for m in k.all() { if m.sandbox is .None && !(m.kind is .Sandbox) { rows.push(k.machine_row(m)) } }
+    let all = k.all()
+    let names = client.machines.names_apart(all)
+    for i in 0..all.len() {
+        if all[i].sandbox is .None && !(all[i].kind is .Sandbox) { rows.push(k.machine_row(all[i], names[i])) }
+    }
     client.settings.rows.Page.new([
         client.settings.rows.Section.new("Machines", move rows).noted(
             "To add a machine, install Codevisor on it and run codevisor auth login to sign in to your Codevisor Cloud account."
@@ -93,7 +99,8 @@ priv fn Known.all(k: Known) -> Vec<client.workspaces.Machine> {
     }
     out
 }
-priv fn Known.machine_row(k: Known, m: client.workspaces.Machine) -> client.settings.rows.Row<Msg> {
+/// `title` tells it from others of its name. What can be edited is the name itself.
+priv fn Known.machine_row(k: Known, m: client.workspaces.Machine, title: str) -> client.settings.rows.Row<Msg> {
     let details = k.settings.of(m.id)
     let has_new_key = m.reach is .KeyChanged
     let status: client.settings.rows.Status = match m.reach {
@@ -104,7 +111,7 @@ priv fn Known.machine_row(k: Known, m: client.workspaces.Machine) -> client.sett
     let buttons: Vec<client.settings.rows.Button<Msg>> = []
     if m.reach is .Offline { .. } | .UpdateNeeded { buttons.push(.new("Try Again", .Act(.Look))) }
     if has_new_key && details is .Some(one) && one.changed_key is .Some(key) {
-        buttons.push(.new("Review…", .AskTrust { id: m.id.clone(), name: m.name.clone(), key: key.clone() }))
+        buttons.push(.new("Review…", .AskTrust { id: m.id.clone(), name: title.clone(), key: key.clone() }))
     }
     // Only the account can keep another name, and only of a machine that is in it.
     let can: Option<Abilities> = match details {
@@ -118,10 +125,10 @@ priv fn Known.machine_row(k: Known, m: client.workspaces.Machine) -> client.sett
         .None => .None
     }
     if can is .Some(can) {
-        let it = About { id: m.id.clone(), name: m.name.clone(), icon: m.kind, can }
+        let it = About { id: m.id.clone(), name: m.name.clone(), title: title.clone(), icon: m.kind, can }
         buttons.push(client.settings.rows.Button {
             opens_menu: true, is_quiet: true
-            ..client.settings.rows.Button.with_icon("Actions for ${m.name}", .MachineActions, Msg.ShowMenu(it))
+            ..client.settings.rows.Button.with_icon("Actions for $title", .MachineActions, Msg.ShowMenu(it))
         })
     }
     let about = if details is .Some(one) {
@@ -136,7 +143,7 @@ priv fn Known.machine_row(k: Known, m: client.workspaces.Machine) -> client.sett
     if m.reach is .Online(_) | .Connecting | .CatchingUp && !system.is_empty() {
         about = if about.is_empty() { system.clone() } else { "$about · $system" }
     }
-    if m.reach is .UpdateNeeded { about = "Update Codevisor on ${m.name}, then try again." }
+    if m.reach is .UpdateNeeded { about = "Update Codevisor on $title, then try again." }
     else if has_new_key { about = "Nothing is sent to it until you trust its new key." }
     else if m.reach is .Offline { reason, .. } { about = offline(reason) }
     let state: client.settings.rows.RowState<Msg> = .Ready
@@ -147,7 +154,7 @@ priv fn Known.machine_row(k: Known, m: client.workspaces.Machine) -> client.sett
         }
         state = client.settings.waiting.row_state(ask, failed, Msg.Act(.Begin(.Machine(m.id.clone(), deed.clone()))))
     }
-    client.settings.rows.Row.new("machine ${m.id.text}", m.name, .Buttons { status, buttons: move buttons })
+    client.settings.rows.Row.new("machine ${m.id.text}", title, .Buttons { status, buttons: move buttons })
         .with_icon(client.icons.for_machine(m.kind)).with_close_icon().about(about).found_by("computer server device rename disconnect")
         .in_state(move state)
 }

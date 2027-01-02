@@ -23,7 +23,9 @@ fn State.plugin_turn(
 ) -> bool
     needs { webview.Pages, client.web.Routes, client.links.Browser } {
     let turned: Turned = if s.offer_pages(shown, replies, mut icons) { .Page } else { .Nothing }
+    if s.settle_apps() { turned.add(.Page) }
     let machine = s.machine.clone()
+    let said: Vec<(str, client.plugin_page.Message)> = []
     for i in s.browser_tabs {
         let tab = s.tabs[i].id.text
         for leaf in mut s.tabs[i].leaves {
@@ -38,13 +40,17 @@ fn State.plugin_turn(
             if part.turn(mut window, visible, machine, replies, outside) { turned.add(.Page) }
             // It opens in the browser or the mail app of the person. There is nothing more to say if it doesn't.
             for url in move part.take_links() { let _ = client.links.Browser.open(url) }
+            if part.view() is .Some(view) {
+                for m in move part.take_messages() { said.push((view.clone(), move m)) }
+            }
             leaf.content = .Plugin(move part)
         }
     }
+    for (view, m) in move said { s.hear_app(view, move m) }
+    if s.chat_apps_turn(mut window, shown, replies) || s.app_moves.are_wanted() { turned.add(.Page) }
     if turned is .Rows { s.refresh_strip() }
     !(turned is .Nothing)
 }
-
 priv fn State.offer_pages(
     mut s: State, shown: bool, replies: Vec<client.web.Reply>, mut icons: client.media.PluginIcons
 ) -> bool

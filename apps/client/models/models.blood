@@ -3,6 +3,9 @@ namespace client.models
 pub service Models {
     fn ask(machine: client.workspaces.MachineId, request: Request) -> core.RequestId
     fn take_events() -> Vec<Event>
+    /// The harnesses that could be used on the machine when it last said so, also before this start. None when it
+    /// never did.
+    fn known(machine: client.workspaces.MachineId) -> Option<Vec<Harness>>
 }
 pub enum GoalAction { Set(str), Status(api.GoalStatus), Clear }
 /// `Known` never starts a program whose models the server remembers. `Recent` checks those again after a few

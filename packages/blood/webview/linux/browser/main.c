@@ -23,7 +23,10 @@
 
 #include "include/cef_api_hash.h"
 
-enum { PATH_ROOM = 4096, MOST_ORDER = 1 << 26, MOST_TRIES = 5, RETRY_MS = 100, LONGEST_HAND_OVER_MS = 10000, MOST_OPEN = 16 };
+enum { PATH_ROOM = 4096, MOST_ORDER = 1 << 26, MOST_TRIES = 5, RETRY_MS = 100, MOST_OPEN = 16 };
+// A browser ends within seconds. Beside builds that use every core it can take up to half a minute, and who doesn't wait
+// for it is signed out of every page until the next start.
+enum { LONGEST_HAND_OVER_MS = 60000 };
 #define PROFILES "browser-"
 
 bool is_trial;
@@ -89,6 +92,7 @@ static void *hear(void *unused) {
 
 void obey_here(Page *page, int32_t kind, const uint8_t *bytes, size_t size) {
     GuestPointer to;
+    GuestFinger finger;
     GuestKey key;
     // What is pasted has to be there first.
     if (kind >= ASK_POINTER && kind <= ASK_KEYBOARD && wait_for_clipboard(page->slot, kind, bytes, size)) return;
@@ -99,6 +103,9 @@ void obey_here(Page *page, int32_t kind, const uint8_t *bytes, size_t size) {
     case ACTION_GIVE_FILES: choose_files(page, bytes, size); break;
     case ASK_POINTER:
         if (size == sizeof to) point(page, memcpy(&to, bytes, sizeof to));
+        break;
+    case ASK_TOUCH:
+        if (size == sizeof finger) touch(page, memcpy(&finger, bytes, sizeof finger));
         break;
     case ASK_KEY:
         if (size == sizeof key) press(page, memcpy(&key, bytes, sizeof key));
@@ -205,7 +212,7 @@ static int make_profile(void) {
 static int keep_profile(const char *folder) {
     if (snprintf(cache, PATH_ROOM, "%s/Chromium-v2", folder) >= PATH_ROOM || !make_folder(folder) || !make_folder(cache)) return -1;
     strcpy(profile, folder);
-    // The browser of the run before can take a few seconds to end.
+    // The browser of the run before can still have it.
     const int held = hold(profile, O_CREAT, LONGEST_HAND_OVER_MS);
     if (held < 0) return -1;
     // One that couldn't end well left its marks. If this computer has another name since then, Chromium would believe

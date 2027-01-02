@@ -55,7 +55,7 @@ pub layer SelfUpdate(app: App): client.updates.OwnUpdates needs {
     fn ask_admin(wanted: client.updates.Exchange) -> client.updates.Permission {
         let .Some(s) = setup else { return .Refused(NO_UPDATER) }
         let .Some(plan) = app.change_file(s, wanted) else { return .Refused(NO_HOME) }
-        s.ask_admin(plan, match wanted {
+        s.ask_admin(plan, app.exchanged(s, wanted), match wanted {
             .Update(release) => "An administrator has to allow the update to Codevisor ${release.version}."
             .Return => "An administrator has to allow going back to the version before."
         })

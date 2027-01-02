@@ -1,0 +1,298 @@
+/// A thumbnail belongs to a visible attachment. The full copy belongs to the window preview.
+namespace client.conversation
+
+struct Tile { file: TileFile, stage: Thumbnail }
+enum Thumbnail { Requested, Loading(core.RequestId), Ready(kit.images.Image), Failed(str) }
+enum TileFile {
+    /// The server keeps a copy.
+    Kept(client.chats.Attachment)
+    /// It has none. An answer calls it this.
+    Named(str)
+}
+/// What its row calls it.
+fn TileFile.id(file: TileFile) -> view str { match file { .Kept(a) => a.file_id, .Named(source) => source } }
+
+fn attach(mut row: transcript.Row, files: Vec<client.chats.Attachment>, tiles: Vec<Tile>) {
+    let is_answer = row.shape is .Reply && row.style is .Chat
+    let shown = if is_answer && !files.is_empty() { shown_files(row.text) } else { [] }
+    for f in files {
+        let kind = client.media.kind(f.name, f.mime_type)
+        let one = transcript.RowAttachment {
+            name: f.name.clone(), path: f.file_id.clone(), symbol: icon_of(kind).symbol()
+            face: face_of(tiles, f.file_id, kind), still: still_of(kind)
+        }
+        if f.width is .Some(w) && f.height is .Some(h) && w > 0 && h > 0 {
+            one.pixels = .Some((w.to_u64(), h.to_u64()))
+        }
+        if is_answer && one.still.has_caption() { one.caption = f.name.clone() }
+        if shown.find_index({ s => s.source == "$KEPT_FILE${f.file_id}" }) is .Some(i) { one.stand_at(shown[i]) }
+        row.attachments.push(move one)
+    }
+}
+/// Gives what the server has no copy of its place in an answer. While the answer is still written, the copies are on
+/// their way.
+fn attach_uncopied(mut row: transcript.Row, tiles: Vec<Tile>, turn: client.chats.Progress) {
+    let is_written = !(turn is .Running(_))
+    for file in move uncopied_files(row.text) {
+        let source = file.source
+        let name = file_name(source)
+        let kind = client.media.kind(name, "")
+        let face: transcript.AttachmentFace = if is_written { face_of(tiles, source, kind) }
+            else if has_still(kind) { .Loading } else { .File }
+        let one = transcript.RowAttachment {
+            name: move name, symbol: icon_of(kind).symbol(), face: move face, still: still_of(kind)
+            path: if is_written { source.clone() } else { "" }
+        }
+        if row.style is .Chat { one.stand_at(file) }
+        row.attachments.push(move one)
+    }
+}
+/// In the words of the answer. What is no picture itself says there what it is.
+priv fn transcript.RowAttachment.stand_at(mut one: transcript.RowAttachment, shown: ShownFile) {
+    one.place = .InText(shown.source.clone())
+    if !one.still.has_caption() { return }
+    one.caption = if shown.label.is_empty() { one.name.clone() } else { shown.label.clone() }
+}
+priv fn still_of(kind: client.media.Kind) -> transcript.Still {
+    match kind {
+        .Video => .Film, .Pdf => .Page, .Picture | .Audio | .Model | .Markdown | .Html | .Other => .Picture
+    }
+}
+priv fn icon_of(kind: client.media.Kind) -> client.icons.Icon {
+    match kind {
+        .Picture => .Image, .Video => .VideoFile, .Audio => .AudioFile
+        .Pdf | .Model | .Markdown | .Html | .Other => .File
+    }
+}
+/// Whether a machine makes a picture of it that stands in the chat.
+priv fn has_still(kind: client.media.Kind) -> bool {
+    match kind { .Picture | .Video | .Pdf => true, .Audio | .Model | .Markdown | .Html | .Other => false }
+}
+priv fn face_of(tiles: Vec<Tile>, id: str, kind: client.media.Kind) -> transcript.AttachmentFace {
+    if !has_still(kind) || id.is_empty() { return .File }
+    let i = tiles.find_index({ t => t.file.id() == id }) ?? return .OnDemand
+    match tiles[i].stage {
+        .Requested | .Loading(_) => .Loading
+        .Ready(picture) => .Picture(picture.clone())
+        .Failed(reason) => .Unavailable(reason.clone())
+    }
+}
+
+/// A completed generation arrives on the step. The snapshot also sends it with the answer.
+/// Keep the order from the server and show each file just once, even after opening the work.
+fn answer_files(t: client.chats.Turn) -> Vec<client.chats.Attachment> {
+    let files: Vec<client.chats.Attachment> = []
+    for part in t.parts {
+        if part is .Said(m) {
+            for file in m.attachments {
+                // The link opens it.
+                if only_links_to(m.text, file.file_id) || files.any({ f => f.file_id == file.file_id }) { continue }
+                files.push(file.clone())
+            }
+        }
+    }
+    for part in t.parts {
+        let .Did(step) = part else { continue }
+        let .Generated(boxed) = step.stage else { continue }
+        let file = boxed.get()
+        if !files.any({ f => f.file_id == file.file_id }) { files.push(file.clone()) }
+    }
+    files
+}
+
+/// A file that the server keeps opens here, and a page in the browser.
+fn State.follow_link(mut s: State, to: str) -> Option<Out> {
+    if kept_file(to) is .Some(_) { return s.linked_file(to) }
+    if kit.is_web_url(to) { s.browser = .Requested(to.clone()) }
+    .None
+}
+priv fn State.linked_file(s: State, link: str) -> Option<Out> {
+    let id = kept_file(link)?
+    for item in s.known.items {
+        let .Turn(t) = item else { continue }
+        for part in t.parts {
+            let .Said(m) = part else { continue }
+            if m.attachments.find_index({ f => f.file_id == id }) is .Some(i) {
+                return .Some(.Preview([.Stored(m.attachments[i].clone())], 0, ui.Id.none()))
+            }
+        }
+    }
+    .None
+}
+
+/// If there are no final words the files still have a row of their own.
+fn separate_files(t: client.chats.Turn) -> bool {
+    let n = t.parts.len()
+    if n == 0 || t.parts[n - 1] is .Said(_) { return false }
+    for part in t.parts {
+        if part is .Did(step) && step.stage is .Generated(_) { return true }
+        if part is .Said(m) && !m.attachments.is_empty() { return true }
+    }
+    false
+}
+
+fn file_row(t: client.chats.Turn, tiles: Vec<Tile>) -> transcript.Row {
+    let row = transcript.Row.reply("").with_id(row_id(t.id, "attachments"))
+    attach(mut row, answer_files(t), tiles)
+    move row
+}
+
+priv fn stored(files: Vec<client.chats.Attachment>) -> Vec<client.chats.PreviewFile> {
+    [client.chats.PreviewFile.Stored(f.clone()) for f in files]
+}
+
+fn State.preview(s: State, row: transcript.RowId, index: u64, me: ui.Id) -> Option<Out> {
+    for item in s.known.items {
+        match item {
+            .Prompt(p) => if index < p.attachments.len()
+                && (row_id(p.id, "prompt") == row || row_id(p.id, "notice files") == row) {
+                return .Some(.Preview(stored(p.attachments), index.to_i64(), me))
+            }
+            .Turn(t) => {
+                let n = t.parts.len()
+                let id = if n > 0 && t.parts[n - 1] is .Said(m) { message_row_id(t.id, m.id) }
+                    else { row_id(t.id, "attachments") }
+                if id != row { continue }
+                let files = stored(answer_files(t))
+                if n > 0 && t.parts[n - 1] is .Said(m) && !(t.progress is .Running(_)) {
+                    for one in move uncopied_files(message_text(m.text, m.more, s.bodies)) {
+                        files.push(.OnMachine { chat: s.chat.text.clone(), path: path_of(one.source) })
+                    }
+                }
+                if index < files.len() { return .Some(.Preview(move files, index.to_i64(), me)) }
+            }
+        }
+    }
+    for w in s.known.waiting {
+        if row_id(w.prompt.id, "prompt") == row && index < w.prompt.attachments.len() {
+            return .Some(.Preview(stored(w.prompt.attachments), index.to_i64(), me))
+        }
+    }
+    .None
+}
+
+/// The file that rows call this, and what of the chat has one of them.
+priv fn State.files_with(s: State, id: str, mut changed: Set<str>) -> Option<TileFile> {
+    let found: Option<TileFile> = .None
+    for item in s.known.items {
+        if item is .Prompt(p) {
+            for f in p.attachments {
+                if f.file_id == id { let _ = changed.insert(p.id.clone()); found = .Some(.Kept(f.clone())) }
+            }
+        }
+        if item is .Turn(t) {
+            for part in t.parts {
+                if part is .Did(step) && step.stage is .Generated(file) && file.get().file_id == id {
+                    let _ = changed.insert(t.id.clone())
+                    found = .Some(.Kept(file.get().clone()))
+                }
+                if part is .Said(m) {
+                    if names_uncopied(message_text(m.text, m.more, s.bodies), id) {
+                        let _ = changed.insert(t.id.clone())
+                        found = .Some(.Named(id.clone()))
+                    }
+                    for f in m.attachments {
+                        if f.file_id == id { let _ = changed.insert(t.id.clone()); found = .Some(.Kept(f.clone())) }
+                    }
+                }
+            }
+        }
+    }
+    for w in s.known.waiting {
+        for f in w.prompt.attachments {
+            if f.file_id == id { let _ = changed.insert(w.prompt.id.clone()); found = .Some(.Kept(f.clone())) }
+        }
+    }
+    found
+}
+
+fn State.want_image(mut s: State, file: str, now: u64) {
+    if s.tiles.any({ t => t.file.id() == file }) { return }
+    let changed = Set.new<str>()
+    let f = s.files_with(file, mut changed) ?? return
+    s.tiles.push(Tile { file: move f, stage: .Requested })
+    s.sync_rows(.Items(move changed), now)
+}
+
+pub fn State.thumbnail(s: State, machine: client.workspaces.MachineId) -> Option<Msg> needs { client.media.Library } {
+    let active: u64 = 0
+    for t in s.tiles { if t.stage is .Loading(_) { active += 1 } }
+    if active >= 4 { return .None }
+    for t in s.tiles {
+        if !(t.stage is .Requested) { continue }
+        // Even a film returns PNG pixels from the preview endpoint.
+        let source = match t.file {
+            .Kept(f) => client.media.Source {
+                origin: .Attachment { machines: [machine.text.clone()], file: f.file_id.clone() }
+                name: f.name.clone(), bytes: f.size_bytes, kind: .Picture
+            }
+            .Named(named) => client.media.Source {
+                origin: .Named { machine: machine.text.clone(), chat: s.chat.text.clone(), path: path_of(named) }
+                name: file_name(named), kind: .Picture
+            }
+        }
+        return .Some(.LoadingImage(t.file.id().to_owned(), client.media.Library.load(source, .Small)))
+    }
+    if s.ask_sign(machine) is .Some(m) { return .Some(move m) }
+    if s.ask_build_icon() is .Some(m) { return .Some(move m) }
+    s.ask_shot(machine)
+}
+fn State.loading_image(mut s: State, file: str, id: core.RequestId) {
+    for tile in mut s.tiles {
+        if tile.file.id() == file && tile.stage is .Requested { tile.stage = .Loading(id); return }
+    }
+}
+pub fn State.expects_image(s: State, id: core.RequestId) -> bool {
+    s.tiles.any({ t => t.stage is .Loading(ticket) && ticket == id })
+        || s.awaits_sign(id) || s.awaits_shot(id) || s.awaits_build_icon(id)
+        || s.composer.expects_picture(id)
+}
+fn State.image_arrived(mut s: State, move e: client.media.Event, now: u64) {
+    let at = s.tiles.find_index({ t => t.stage is .Loading(ticket) && ticket == e.id }) ?? {
+        if s.awaits_sign(e.id) { s.sign_arrived(move e, now); return }
+        if s.awaits_shot(e.id) { s.shot_arrived(move e, now); return }
+        if s.awaits_build_icon(e.id) { s.build_icon_arrived(move e, now); return }
+        return s.composer.take_picture(e)
+    }
+    let next: Thumbnail = match move e.state {
+        .Waiting | .Loading { .. } | .Stream(_) => return
+        .Ready(copy) => .Ready(kit.images.Image {
+            name: preview_name(s.tiles[at].file), source: "file:${copy.path}", width: copy.width, height: copy.height
+        })
+        .Failed(reason) => .Failed(move reason)
+    }
+    let changed = Set.new<str>()
+    let _ = s.files_with(s.tiles[at].file.id().to_owned(), mut changed)
+    s.tiles[at].stage = move next
+    if !changed.is_empty() { s.sync_rows(.Items(move changed), now) }
+}
+
+/// Only unfinished and unsuccessful calls need their own panel. Success is the picture itself.
+fn generation(step: client.chats.Step, turn: client.chats.Progress) -> Option<transcript.ImageActivity> {
+    if !(step.kind is .ImageGeneration) { return .None }
+    .Some(match step.stage {
+        .Generated(_) => return .None
+        .Cancelled => .Cancelled
+        .Waiting | .Running => if turn is .Running(_) { .Generating } else { .Cancelled }
+        .Failed { .. } | .Blocked(_) | .Done { .. } => .Failed
+    })
+}
+
+/// Release failed previews after a connection break. Only visible rows ask again.
+fn State.retry_thumbnails(mut s: State, now: u64) {
+    if !s.tiles.any({ t => t.stage is .Failed(_) }) { return }
+    let changed = Set.new<str>()
+    for tile in move std.mem.take(mut s.tiles) {
+        if tile.stage is .Failed(_) {
+            let _ = s.files_with(tile.file.id().to_owned(), mut changed)
+        } else { s.tiles.push(move tile) }
+    }
+    if !changed.is_empty() { s.sync_rows(.Items(move changed), now) }
+}
+
+priv fn preview_name(file: TileFile) -> str {
+    let (name, mime_type) = match file {
+        .Kept(a) => (a.name.clone(), a.mime_type.clone()), .Named(source) => (file_name(source), "")
+    }
+    if still_of(client.media.kind(name, mime_type)) is .Picture { move name } else { "Open $name" }
+}

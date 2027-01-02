@@ -109,7 +109,7 @@ No Swift pictures exist of a removed project, an offline copy and the delete que
 
 - [x] (S) Match the folder and branch icons in the three menus to Swift.
 - [x] (S) Compare the disconnected and removed states in both appearances.
-- [ ] (M) Check that a prepared sandbox opens my chat once with the right project after a failed start or reconnect. waits for client-sandboxes
+- [x] (M) Check that a prepared sandbox opens my chat once with the right project after a failed start or reconnect.
 - [x] (M) Check a private clone through Git sign-in, copying the code, waiting, expiry and retry on the chosen machine.
 - [x] (M) Set up from another machine with Git already signed in and after a sign-in retry.
 - [x] (L) Publish and clone with separate Git sign-ins on the two machines.

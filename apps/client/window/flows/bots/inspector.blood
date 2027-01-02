@@ -35,6 +35,11 @@ fn State.ask_inspector(mut s: State, space: client.workspaces.Workspace, now_ms:
     s.inspector.stands_at(space)
     for m in move s.inspector.measure(space) { out.push(.Inspector(move m)) }
 }
+/// Keeps the section and the folded cards for the next start, where somebody has chosen others than these.
+fn State.keep_inspector(mut s: State, section: str, folded: str) {
+    if section != s.inspector.tab() { s.choose(.InspectorTab, .Text(s.inspector.tab())) }
+    if folded != s.inspector.collapsed() { s.choose(.InspectorCollapsed, .Text(s.inspector.collapsed())) }
+}
 fn State.bot_card(s: State) -> client.inspector.BotCard {
     client.inspector.BotCard { threads: s.bots.jump_label(), is_developer: s.chosen.preferences.is_on(.DeveloperMode) }
 }

@@ -1,6 +1,8 @@
 namespace client.models.live
 
-pub struct Question { priv action: client.models.Request }
+pub struct Question { priv machine: client.workspaces.MachineId, priv action: client.models.Request }
+/// An answer, and what the shelf learns from it.
+pub struct Told { priv event: client.models.Event, priv machine: client.workspaces.MachineId, priv news: News }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Detail {
     session: client.models.Session
     state_updates: Vec<api.Json> = []
@@ -37,7 +39,7 @@ priv fn absence_of(harness: str, all: Vec<api.Harness>) -> client.models.Absence
         else { return .Unclear("${h.name} doesn’t say which models it has") }
     .Barred(client.models.Obstacle { harness: harness.clone(), name: h.name.clone(), need })
 }
-impl client.calls.Question<client.models.Event> for Question {
+impl client.calls.Question<Told> for Question {
     fn request(q: Self) -> api.Request {
         match q.action {
             .Fork(_, chat) => api.post_session_fork_(chat.text)
@@ -68,7 +70,8 @@ impl client.calls.Question<client.models.Event> for Question {
             })
         }
     }
-    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.models.Event {
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> Told {
+        let news = News.None
         let answer: client.models.Answer = match q.action {
             .Fork(machine, chat) => .Forked(machine.clone(), chat.clone(), match move reply.read<Created>() {
                 .Ok(fork) => .Ok(client.workspaces.ChatId { text: move fork.id })
@@ -88,7 +91,14 @@ impl client.calls.Question<client.models.Event> for Question {
             .Session(_) => .Session(match move reply.read<Detail>() {
                 .Ok(detail) => .Ok(session_from(move detail)), .Err(why) => .Err(move why)
             })
-            .Catalog { .. } => .Catalog(catalog(reply))
+            .Catalog { harness, .. } => .Catalog(match move reply.read<api.ServerCapabilities>() {
+                .Ok(all) => {
+                    let shown = harnesses_of(all)
+                    news = if harness is .Some(_) { .Some(offers(move all)) } else { .All(offers(move all)) }
+                    .Ok(move shown)
+                }
+                .Err(why) => .Err(move why)
+            })
             .Choose { option: .Mode, .. } => .Chosen(match move reply.read<api.PostSessionModeAnswer>() {
                 .Ok(answer) => .Ok(.Mode(move answer.mode_id)), .Err(why) => .Err(move why)
             })
@@ -100,59 +110,78 @@ impl client.calls.Question<client.models.Event> for Question {
                 .Err(why) => .Err(move why)
             })
         }
-        client.models.Event { id, answer: move answer }
+        Told { event: client.models.Event { id, answer: move answer }, machine: q.machine.clone(), news: move news }
     }
 }
-pub layer Live(line: view Mutex<client.calls.Line<Question, client.models.Event>>): client.models.Models {
+/// `shelf` has what was read at the start, and `file` is where it is kept.
+pub layer Live(
+    line: view Mutex<client.calls.Line<Question, Told>>, shelf: view Mutex<Shelf>, file: client.storage.Line
+): client.models.Models {
     fn ask(machine: client.workspaces.MachineId, request: client.models.Request) -> core.RequestId {
-        line.with { mut l => l.ask(machine, Question { action: request.clone() }) }
+        line.with { mut l => l.ask(machine, Question { machine: machine.clone(), action: request.clone() }) }
     }
-    fn take_events() -> Vec<client.models.Event> { line.with { mut l => l.take_events() } }
+    fn take_events() -> Vec<client.models.Event> {
+        let out: Vec<client.models.Event> = []
+        let news = line.with { mut l => l.take_events() }
+        for told in move news {
+            let Told { event, machine, news: learned } = move told
+            let text = shelf.with { mut s => s.learn(machine, move learned, mut event.answer) }
+            if move text is .Some(json) {
+                file.save(event.id, [.Put { table: .Values, key: PLACE, json }])
+            }
+            out.push(move event)
+        }
+        // Without the file the next start shows the models a moment later. Nobody has to hear of that.
+        let _ = file.take_saved()
+        out
+    }
+    fn known(machine: client.workspaces.MachineId) -> Option<Vec<client.models.Harness>> {
+        shelf.with { mut s => s.known(machine) }
+    }
 }
 
-priv fn catalog(reply: api.Reply) -> Result<Vec<client.models.Harness>, api.Failure> {
-    let all = match move reply.read<api.ServerCapabilities>() {
-        .Ok(catalog) => move catalog, .Err(why) => return .Err(move why)
-    }
+/// The harnesses that are installed, for a composer.
+priv fn harnesses_of(all: api.ServerCapabilities) -> Vec<client.models.Harness> {
     let out: Vec<client.models.Harness> = []
     for cap in all.harnesses {
         let h = cap.harness
         if !(h.readiness.state is .Ready) { continue }
-        if !h.enabled {
-            let access: client.models.Access = if h.auth is .Some(auth) && auth.state is .Checking { .Checking }
-                else { .SignIn }
-            out.push(client.models.Harness { id: h.id.clone(), title: h.name.clone(), access, options: [] })
-            continue
-        }
-        let options = parameters(cap.config_options)
-        if cap.modes is .Some(modes) && !modes.available_modes.is_empty() {
-            let choices = [client.models.Choice {
-                value: m.id.clone(), title: m.name.clone()
-            } for m in modes.available_modes]
-            options.push(client.models.Parameter {
-                id: .Mode, title: "Mode", current: modes.current_mode_id.clone(), choices: move choices
-            })
-        }
-        let accounts: Vec<client.models.Account> = []
-        let account: Option<str> = .None
-        if h.auth is .Some(auth) {
-            account = auth.active_account_id.clone()
-            for a in auth.accounts {
-                accounts.push(client.models.Account {
-                    id: a.id.clone(), name: a.label.clone()
-                    available: a.auth_state is .Authenticated | .NotRequired
-                })
-            }
-        }
-        out.push(client.models.Harness {
-            skills: cap.skills.clone()
-            goals: if cap.supports_goals == .Some(true) { .Supported } else { .Unavailable }
-            steering: if cap.supports_steering == .Some(true) { .Supported } else { .Unavailable }
-            id: h.id.clone(), title: h.name.clone(), options: move options
-            accounts: move accounts, account: move account
+        if h.enabled { out.push(usable(cap)); continue }
+        let access: client.models.Access = if h.auth is .Some(auth) && auth.state is .Checking { .Checking }
+            else { .SignIn }
+        out.push(client.models.Harness { id: h.id.clone(), title: h.name.clone(), access, options: [] })
+    }
+    out
+}
+fn usable(cap: api.HarnessCapability) -> client.models.Harness {
+    let h = cap.harness
+    let options = parameters(cap.config_options)
+    if cap.modes is .Some(modes) && !modes.available_modes.is_empty() {
+        let choices = [client.models.Choice {
+            value: m.id.clone(), title: m.name.clone()
+        } for m in modes.available_modes]
+        options.push(client.models.Parameter {
+            id: .Mode, title: "Mode", current: modes.current_mode_id.clone(), choices: move choices
         })
     }
-    .Ok(move out)
+    let accounts: Vec<client.models.Account> = []
+    let account: Option<str> = .None
+    if h.auth is .Some(auth) {
+        account = auth.active_account_id.clone()
+        for a in auth.accounts {
+            accounts.push(client.models.Account {
+                id: a.id.clone(), name: a.label.clone()
+                available: a.auth_state is .Authenticated | .NotRequired
+            })
+        }
+    }
+    client.models.Harness {
+        skills: cap.skills.clone()
+        goals: if cap.supports_goals == .Some(true) { .Supported } else { .Unavailable }
+        steering: if cap.supports_steering == .Some(true) { .Supported } else { .Unavailable }
+        id: h.id.clone(), title: h.name.clone(), options: move options
+        accounts: move accounts, account: move account
+    }
 }
 
 priv fn parameters(configs: Vec<api.SessionConfigOption>) -> Vec<client.models.Parameter> {
@@ -223,8 +252,10 @@ test "a chat is in the mode that somebody chose for it, also before its agent ha
     assert session_from(move running).current_mode_id == .Some("read-only")
 }
 
+const HERE: client.workspaces.MachineId = client.workspaces.MachineId { text: "local" }
 priv fn skills_for(project: Option<str>, chat: Option<str>) -> Question {
-    Question { action: .Skills(client.models.SkillScope { project: project.clone(), chat: chat.clone() }) }
+    let scope = client.models.SkillScope { project: project.clone(), chat: chat.clone() }
+    Question { machine: HERE, action: .Skills(move scope) }
 }
 test "skills are asked for with the project and the chat, and without what there isn't" {
     assert skills_for(.Some("p"), .Some("c")).request().path == "/v1/composer-skills?projectId=p&sessionId=c"
@@ -232,21 +263,21 @@ test "skills are asked for with the project and the chat, and without what there
     assert skills_for(.Some(""), .None).request().path == "/v1/composer-skills"
     let id = core.RequestId.new(1)
     let old = skills_for(.None, .None).event(id, .Answered(api.Json { text: r#"{"skills":[{"name":"deploy"}]}"# }))
-    assert old.answer is .Skills(.Ok(all)) && all.skills.len() == 1 && !all.skills[0].builtin
+    assert old.event.answer is .Skills(.Ok(all)) && all.skills.len() == 1 && !all.skills[0].builtin
 }
 test "of a library only what works and is there for a person counts, by the name of its folder" {
-    let q = Question { action: .Library }
+    let q = Question { machine: HERE, action: .Library }
     let text = r#"{"dir":"","skills":[{"name":"Deploy it","directoryName":"deploy","path":"/a"},
         {"name":"Broken","directoryName":"broken","path":"/b","invalid":true},
         {"name":"Browser","directoryName":"browser-use","path":"/c"}]}"#
     let e = q.event(core.RequestId.new(1), .Answered(api.Json { text }))
-    assert q.request().path == "/v1/skills" && e.answer is .Skills(.Ok(all))
+    assert q.request().path == "/v1/skills" && e.event.answer is .Skills(.Ok(all))
         && [s.name.clone() for s in all.skills] == ["deploy"]
 }
 
 test "a harness that offers nothing says why" {
     let shared = r#""symbolName":"","source":"","launchKind":"cli""#
-    let q = Question { action: .Absence("codex") }
+    let q = Question { machine: HERE, action: .Absence("codex") }
     for (facts, expected) in [
         (r#""enabled":false,"readiness":{"state":"ready"}"#, client.models.Need.TurnOn)
         (r#""enabled":false,"readiness":{"state":"unavailable"}"#, .Install)
@@ -257,8 +288,8 @@ test "a harness that offers nothing says why" {
     ] {
         let text = "[{\"id\":\"codex\",\"name\":\"Codex\",$shared,$facts}]"
         let e = q.event(core.RequestId.new(1), .Answered(api.Json { text }))
-        assert e.answer is .Absence(.Ok(.Barred(one))) && one.need == expected && one.name == "Codex"
+        assert e.event.answer is .Absence(.Ok(.Barred(one))) && one.need == expected && one.name == "Codex"
     }
     let e = q.event(core.RequestId.new(1), .Answered(api.Json { text: "[]" }))
-    assert e.answer is .Absence(.Ok(.Unclear(why))) && why == "This machine doesn’t know the agent of this chat"
+    assert e.event.answer is .Absence(.Ok(.Unclear(why))) && why == "This machine doesn’t know the agent of this chat"
 }

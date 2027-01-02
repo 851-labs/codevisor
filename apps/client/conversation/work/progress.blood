@@ -120,6 +120,7 @@ fn State.only_grew(s: State, t: client.chats.Turn) -> bool {
     let .Said(old) = before.parts[last] else { return false }
     let .Said(next) = t.parts[last] else { return false }
     if old.id != next.id || old.more != next.more || old.attachments != next.attachments { return false }
+    if count_pictures(old.text) != count_pictures(next.text) { return false }
     for i in 0..last { if before.parts[i] != t.parts[i] { return false } }
     before.progress is .Running(.Writing) && t.progress is .Running(.Writing)
 }

@@ -12,7 +12,20 @@ fn windows_environment(base: Environment) -> Environment needs { Account } {
     let environment = base.clone()
     environment.set("HOME", home)
     environment.set("PATH", std.text.join(folders, ";"))
+    environment.let_git_use_long_paths()
     environment
+}
+
+priv const LONG_PATHS: str = "core.longpaths"
+
+pub fn Environment.let_git_use_long_paths(mut environment: Environment) {
+    let count = std.num.parse_u64(environment.get("GIT_CONFIG_COUNT") ?? "0") ?? 0
+    for i in 0..count {
+        if std.text.ascii_lower_str(environment.get("GIT_CONFIG_KEY_$i") ?? "") == LONG_PATHS { return }
+    }
+    environment.set("GIT_CONFIG_KEY_$count", LONG_PATHS)
+    environment.set("GIT_CONFIG_VALUE_$count", "true")
+    environment.set("GIT_CONFIG_COUNT", "${count + 1}")
 }
 
 priv fn add_folder(mut folders: Vec<str>, path: str) {

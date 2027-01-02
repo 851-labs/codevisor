@@ -4,7 +4,8 @@
 /// shows the machine the password of its own proxy, which then decides what may be reached (`request.blood`).
 ///
 /// A door is there or it isn't: `Open` makes it, and `Close` or the end of the worker takes it away with everything
-/// that went through it. Nothing about it is ever logged.
+/// that went through it. In between its line can end and another one come, and the door waits for that with the same
+/// port and password, so that the pages that know them go on by themselves. Nothing about it is ever logged.
 namespace web_door
 
 /// The password is never shown or logged by accident.
@@ -13,10 +14,18 @@ pub enum Job {
     /// Opens the door of `machine` to what `line` leads to (`http_client.Ticket.url`). `theirs` is for the proxy there.
     /// One that is open already keeps its port and password, and only leads to the new line from now on.
     Open { machine: str, line: str, theirs: Key }
+    /// The line has ended. Until there is another one, everybody hears at once that the machine is away.
+    Wait { machine: str }
     Close { machine: str }
 }
 pub struct Entrance { pub port: u16, pub key: Key }
 pub struct Opened { pub machine: str, pub line: str, pub entrance: Option<Entrance> }
+pub enum News {
+    Opened(Opened)
+    /// The machine doesn't answer over this line, or does so again.
+    Silent { machine: str, line: str }
+    Back { machine: str, line: str }
+}
 
 pub bundle Host = { std.sys.Net, std.sys.Poll, std.sys.Random }
 
@@ -31,19 +40,41 @@ linear struct Door {
     machine: str
     port: u16
     password: std.Redacted<str>
-    /// What Chromium has to show, and what the machine wants to see.
+    /// What Chromium has to show.
     own: str
-    theirs: str
-    /// Where the line begins on this computer.
-    far_port: u16
-    ticket: http_client.Ticket
+    lead: Lead
     socket: std.os.Fd
     guests: Vec<Guest>
     passages: Vec<Passage>
 }
 
+/// Where a door leads.
+linear enum Lead { To(Way), Waits }
+/// `port` is where the line begins on this computer, and `theirs` is what the machine wants to see.
+linear struct Way {
+    url: str, port: u16, ticket: http_client.Ticket, theirs: str
+    pulse: Pulse
+    /// When something last came from the machine.
+    heard_ns: u64 = 0
+}
+fn Way.new(url: str, theirs: Key) -> Option<Way> {
+    let (port, ticket) = http_client.Ticket.of(url)?
+    let shown = basic(theirs.username, theirs.password.expose())
+    .Some(Way { url: url.clone(), port, ticket, theirs: shown, pulse: .Calm })
+}
+fn Lead.close(move l: Lead) needs { std.sys.Net } {
+    match move l {
+        .To(line) => {
+            let Way { pulse, .. } = move line
+            pulse.close()
+        }
+        .Waits => {}
+    }
+}
+
 fn Door.open(machine: str, line: str, theirs: Key) -> Option<Door> needs { Host } {
-    let (far_port, ticket) = http_client.Ticket.of(line)?
+    // Whoever asked for the door hears that there is none, as for a line that isn't one of ours.
+    let _ = http_client.Ticket.of(line)?
     // Whoever asked for the door hears that there is none, and why doesn't matter to a page.
     let password = std.enc.hex_str(std.sys.Random.bytes(32) ?? return .None)
     // The same: without a socket there is no door.
@@ -56,12 +87,14 @@ fn Door.open(machine: str, line: str, theirs: Key) -> Option<Door> needs { Host 
     }
     .Some(Door {
         machine: machine.clone(), port, own: basic(USERNAME, password)
-        password: std.Redacted.new(move password), theirs: basic(theirs.username, theirs.password.expose())
-        far_port, ticket, socket: move socket, guests: Vec.new_linear<Guest>(), passages: Vec.new_linear<Passage>()
+        password: std.Redacted.new(move password)
+        lead: if move Way.new(line, theirs) is .Some(to) { Lead.To(move to) } else { Lead.Waits }
+        socket: move socket, guests: Vec.new_linear<Guest>(), passages: Vec.new_linear<Passage>()
     })
 }
 fn Door.close(move d: Door) needs { std.sys.Net } {
-    let Door { socket, guests, passages, .. } = move d
+    let Door { socket, guests, passages, lead, .. } = move d
+    lead.close()
     std.sys.Net.close_quiet(move socket)
     std.Vec.drain_with(move guests, { move g => g.close() })
     std.Vec.drain_with(move passages, { move p => p.close() })
@@ -83,8 +116,56 @@ priv fn Door.drop_a_guest(mut d: Door) needs { std.sys.Net } {
     let guest = d.guests.swap_remove(next) ?? return
     guest.close()
 }
+/// Everybody who came over the last line goes, and who waits for an answer hears why.
+fn Door.follow(mut d: Door, move lead: Lead) needs { std.sys.Net } {
+    let before = std.mem.replace(mut d.lead, move lead)
+    before.close()
+    let i: u64 = 0
+    while i < d.passages.len() {
+        if d.passages[i].lose() { i += 1; continue }
+        let over = d.passages.swap_remove(i) ?? return
+        over.close()
+    }
+}
+/// Where a new guest may go now. Nobody waits for a machine that doesn't answer.
+priv fn Door.way(d: Door) -> Option<(u16, http_client.Ticket)> {
+    if d.lead is .To(line) && !line.pulse.is_silent() { .Some((line.port, line.ticket.clone())) } else { .None }
+}
+/// Asks after the machine when somebody waits for it in vain.
+priv fn Door.feel(mut d: Door, t: Times) -> Turned needs { std.sys.Net } {
+    let (port, ticket, last_ns) = if d.lead is .To(line) { (line.port, line.ticket.clone(), line.heard_ns) }
+        else { return .Nothing }
+    let heard_ns = last_ns
+    for p in d.passages { heard_ns = std.num.max(heard_ns, p.heard_ns) }
+    let doubted = d.doubts_at(heard_ns, t) is .Some(at) && std.sync.wait_clock_ns() >= at
+    match move std.mem.replace(mut d.lead, .Waits) {
+        .To(line) => {
+            let Way { url, theirs, pulse, .. } = move line
+            let was_asked = pulse is .Doubting(_) | .Retrying(_)
+            let Beat { pulse: next, turned } = move pulse.step(port, ticket, doubted, heard_ns > last_ns, t)
+            // An answer is a sign of life like any other.
+            if was_asked && next is .Calm { heard_ns = std.sync.wait_clock_ns() }
+            let before = std.mem.replace(mut d.lead, .To(Way { url, port, ticket, theirs, pulse: move next, heard_ns }))
+            before.close()
+            if turned is .Gone {
+                for i in 0..d.passages.len() {
+                    if d.passages[i].waits_since().is_some() { let _ = d.passages[i].lose() }
+                }
+            }
+            turned
+        }
+        .Waits => .Nothing
+    }
+}
+/// When to ask after the machine, if it says nothing until then.
+priv fn Door.doubts_at(d: Door, heard_ns: u64, t: Times) -> Option<u64> {
+    let first: Option<u64> = .None
+    for p in d.passages { if p.waits_since() is .Some(at) { first = .Some(std.num.min(first ?? at, at)) } }
+    .Some(std.num.max(first?, heard_ns) + t.doubt_ns)
+}
+
 /// Lets in who knocks, and carries on with everybody.
-fn Door.step(mut d: Door) needs { Host } {
+fn Door.step(mut d: Door, t: Times = TIMES) -> Turned needs { Host } {
     while d.has_room() {
         // Nobody else is there, or whoever it was has gone again.
         let near = std.sys.Net.accept_nonblocking(d.socket) ?? break
@@ -94,21 +175,26 @@ fn Door.step(mut d: Door) needs { Host } {
     let i: u64 = 0
     while i < d.guests.len() {
         let first = std.bytes.Bytes.new()
-        let news = d.guests[i].step(d.own, d.theirs, mut first)
+        let theirs = if d.lead is .To(line) { line.theirs.clone() } else { "" }
+        let news = d.guests[i].step(d.own, theirs, mut first)
+        let way = d.way()
+        if news is .Enters(_) && way.is_none() { news = d.guests[i].send_away(.Away) }
         if news is .Stays { i += 1; continue }
-        let guest = d.guests.swap_remove(i) ?? return
-        if news is .Enters(wish) {
-            if move Passage.open(move guest, d.far_port, d.ticket, move first, wish) is .Some(p) {
+        let guest = d.guests.swap_remove(i) ?? return .Nothing
+        if news is .Enters(wish) && way is .Some((port, ticket)) {
+            if move Passage.open(move guest, port, ticket, move first, wish) is .Some(p) {
                 d.passages.push_linear(move p)
             }
         } else { guest.close() }
     }
     i = 0
     while i < d.passages.len() {
-        if d.passages[i].step(d.own, d.theirs) { i += 1; continue }
-        let over = d.passages.swap_remove(i) ?? return
+        let theirs = if d.lead is .To(line) { line.theirs.clone() } else { "" }
+        if d.passages[i].step(d.own, theirs) { i += 1; continue }
+        let over = d.passages.swap_remove(i) ?? return .Nothing
         over.close()
     }
+    d.feel(t)
 }
 
 linear struct Doors { all: Vec<Door> }
@@ -122,12 +208,18 @@ fn Doors.shut(mut d: Doors, machine: str) needs { std.sys.Net } {
     let door = d.all.swap_remove(i) ?? return
     door.close()
 }
+priv fn Doors.wait_for_line(mut d: Doors, machine: str) needs { std.sys.Net } {
+    let i = d.all.find_index({ door => door.machine == machine }) ?? return
+    d.all[i].follow(.Waits)
+}
 fn Doors.open(mut d: Doors, machine: str, line: str, theirs: Key) -> Option<Entrance> needs { Host } {
     if d.all.find_index({ door => door.machine == machine }) is .Some(i) {
-        let (far_port, ticket) = http_client.Ticket.of(line)?
-        d.all[i].far_port = far_port
-        d.all[i].ticket = ticket
-        d.all[i].theirs = basic(theirs.username, theirs.password.expose())
+        let next = Way.new(line, theirs)?
+        if d.all[i].lead is .To(now) && now.url == line {
+            // The same line with another password of the machine. What is on its way stays.
+            let before = std.mem.replace(mut d.all[i].lead, .To(move next))
+            before.close()
+        } else { d.all[i].follow(.To(move next)) }
         return .Some(d.all[i].entrance())
     }
     let door = Door.open(machine, line, theirs)?
@@ -139,11 +231,21 @@ fn Doors.open(mut d: Doors, machine: str, line: str, theirs: Key) -> Option<Entr
 priv enum Turn { Job(Job), Stir, End }
 /// Waits until there is something to do for somebody. Whoever it was for finds out by trying.
 priv fn Doors.wait(
-    d: Doors, mut all: lookout.Lookout, jobs: std.sync.Receiver<Job>
+    d: Doors, mut all: lookout.Lookout, jobs: std.sync.Receiver<Job>, t: Times
 ) -> Turn needs { std.sys.Poll } {
     let deadline: Option<u64> = .None
     for i in 0..d.all.len() {
         let reads = std.sys.Interest.of(.Readable)
+        if d.all[i].lead is .To(line) {
+            let next: Option<u64> = match line.pulse {
+                .Calm => d.all[i].doubts_at(line.heard_ns, t), .Silent { again_ns } => .Some(again_ns)
+                .Doubting(q) | .Retrying(q) => {
+                    all.watch(q.far.borrow(), q.interest()) ?? return .End
+                    .Some(q.until_ns)
+                }
+            }
+            if next is .Some(at) { deadline = .Some(std.num.min(deadline ?? at, at)) }
+        }
         if d.all[i].has_room() { all.watch(d.all[i].socket.borrow(), reads) ?? return .End }
         for k in 0..d.all[i].guests.len() {
             all.watch(d.all[i].guests[k].near.borrow(), reads) ?? return .End
@@ -161,7 +263,10 @@ priv fn Doors.wait(
 }
 
 /// Runs until its task is cancelled or the app lets go of its end.
-pub fn run(channel: std.sync.Channel<worker.WorkerEnd<Job, Opened>>) needs { Host, worker.Wake } {
+pub fn run(channel: std.sync.Channel<worker.WorkerEnd<Job, News>>) needs { Host, worker.Wake } {
+    work(channel, TIMES)
+}
+fn work(channel: std.sync.Channel<worker.WorkerEnd<Job, News>>, t: Times) needs { Host, worker.Wake } {
     let end = channel.recv() ?? return
     defer worker.WorkerEnd.release(move end)
     let jobs = end.receiver()
@@ -171,15 +276,26 @@ pub fn run(channel: std.sync.Channel<worker.WorkerEnd<Job, Opened>>) needs { Hos
     let all = lookout.Lookout.new()
     defer lookout.Lookout.close(move all)
     loop {
-        match move doors.wait(mut all, jobs) {
+        match move doors.wait(mut all, jobs, t) {
             .End => return
             .Stir => {}
+            .Job(.Wait { machine }) => doors.wait_for_line(machine)
             .Job(.Close { machine }) => doors.shut(machine)
             .Job(.Open { machine, line, theirs }) => {
                 let entrance = doors.open(machine, line, theirs)
-                end.post(Opened { machine, line, entrance })
+                end.post(.Opened(Opened { machine, line, entrance }))
             }
         }
-        for i in 0..doors.all.len() { doors.all[i].step() }
+        for i in 0..doors.all.len() {
+            let turned = doors.all[i].step(t)
+            if doors.all[i].lead is .To(to) {
+                let (machine, line) = (doors.all[i].machine.clone(), to.url.clone())
+                match turned {
+                    .Nothing => {}
+                    .Gone => end.post(.Silent { machine, line })
+                    .Back => end.post(.Back { machine, line })
+                }
+            }
+        }
     }
 }

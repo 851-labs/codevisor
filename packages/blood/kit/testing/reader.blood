@@ -7,9 +7,12 @@ pub struct ReaderStop { pub id: u64, pub name: str }
 
 /// Puts the cursor on `id`.
 pub fn TestWindow.move_reader<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>, id: u64) {
+    d.ask_as_reader(ui.engine.A11Y_ACT_VOICE, id)
+}
+/// One of `ui.engine.A11Y_ACT_*` for `id`, such as a page further in the list that it is in.
+pub fn TestWindow.ask_as_reader<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>, act: u32, id: u64) {
     d.send_host_event(ui.engine.HostEvent {
-        kind: ui.engine.EV_A11Y_ACTION, mods: ui.engine.A11Y_ACT_VOICE, a: id.to_u32().to_i32()
-        b: (id >> 32).to_u32().to_i32(), t_ns: 0
+        kind: ui.engine.EV_A11Y_ACTION, mods: act, a: id.to_u32().to_i32(), b: (id >> 32).to_u32().to_i32(), t_ns: 0
     })
     d.draw_frames(2)
 }

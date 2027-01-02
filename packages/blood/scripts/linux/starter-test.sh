@@ -15,7 +15,7 @@ mine=$HOME/.codevisor
 version() {
     mkdir -p "$1/bin"
     echo "{\"version\":\"1.0.0\",\"buildNumber\":$2}" >"$1/BUILD.json"
-    for program in codevisor-app codevisor-server; do
+    for program in codevisor-app codevisor-server codevisor; do
         printf '#!/bin/sh\necho "%s %s:" "$@"\n' "$program" "$2" >"$1/bin/$program"
         chmod +x "$1/bin/$program"
     done
@@ -51,6 +51,10 @@ words="serve --host 0.0.0.0 --db $data/codevisor-server.sqlite --upgrade-status 
 expect "the server is of the same version" "codevisor-server 7: $words" "$folder/starter" --server
 expect "without systemd it says nothing" "" "$folder/starter" --server-in-background
 expect "its words are in the log" "codevisor-server 7: $words" cat "$HOME/.codevisor/logs/server.log"
+ln -s "$folder/starter" "$folder/codevisor"
+expect "the command is of the same version" "codevisor 7: start --port 5" "$folder/codevisor" start --port 5
+printf '#!/bin/sh\necho "$CODEVISOR_APP_HOSTED $CODEVISOR_APP_STARTER $CODEVISOR_APP_UPDATE_REQUEST_PATH"\n' >"$mine/versions/linux-7/bin/codevisor"
+expect "the command knows whose server it starts" "1 $installed/codevisor-app $data/app-update-request.json" "$folder/codevisor"
 
 # A program with the name of a server that a person started. /bin/sh is no program of ours.
 mkdir -p "$data"

@@ -157,6 +157,21 @@ void input_forget(Window *w);
 float window_zoom(const Window *w); // Points of the desktop for one of the app.
 void window_rezoom(Window *w, float before); // That changed.
 
+// ---- touch.c: fingers on the screen
+
+void touch_is_there(bool is); // Whether any screen feels them.
+bool touch_works(void);
+// Each has a number while it is there, in points of the app.
+void touch_down(Window *w, uint32_t id, float x, float y);
+void touch_move(uint32_t id, float x, float y);
+void touch_up(uint32_t id);
+void touch_lost(void); // All of them, to the system.
+Window *touch_window(uint32_t id); // Where it came down, or NULL.
+void touch_taken(Window *w); // The system moves something with the finger from now on, and says nothing more of it.
+void touch_forget(Window *w);
+uint64_t touch_due(void);
+void touch_run(uint64_t now);
+
 // ---- keys.c: the keyboard
 
 struct xkb_keymap;
@@ -219,6 +234,12 @@ void guests_leave(Window *w);
 bool guests_button(Window *w, uint32_t button, bool down);
 void guests_turn(Window *w, bool forward); // The buttons at the side of a mouse.
 bool guests_scroll(Window *w, bool precise, float dx, float dy);
+// Whether a guest lies where the first finger comes down. It has all of them from then on, until the last one leaves.
+bool guests_take_fingers(Window *w, float x, float y);
+bool guests_have_fingers(const Window *w);
+void guests_touch(Window *w, GuestFingerAct act, uint32_t id, float x, float y);
+void guests_lose_fingers(Window *w);
+void guests_greet(Window *w, float x, float y); // A finger picks the guest.
 // A drag is at this place of the app, and one of a guest's own may be. False when no guest lies there, and one that it was
 // over before has heard that it left.
 bool guests_drag(Window *w, float x, float y, uint32_t ways, bool is_own);

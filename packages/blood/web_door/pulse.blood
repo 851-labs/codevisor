@@ -1,0 +1,102 @@
+/// Whether the machine behind a line is still there. When one has just stopped, nobody says so: the relay gives its
+/// line up only after a minute or more. So when a page has waited for a while and nothing at all has come from the
+/// machine, the door asks its server for a sign of life over the same line. Any answer will do. How long the page
+/// itself takes doesn't matter, as long as the machine answers.
+namespace web_door
+
+/// How long each of them waits. Tests are less patient.
+@derive(Copy) struct Times { doubt_ns: u64, answer_ns: u64, again_ns: u64 }
+const TIMES: Times = Times { doubt_ns: 5_000_000_000, answer_ns: 10_000_000_000, again_ns: 3_000_000_000 }
+/// What every server answers, without a password and at once.
+priv const QUESTION: str = "GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+
+linear struct Question {
+    far: std.os.Fd
+    ticket: http_client.Ticket
+    words: Parcel
+    heard: std.bytes.Bytes
+    until_ns: u64
+}
+@derive(Copy, Eq) enum Word { NotYet, Answer, Silence }
+
+/// None when not even the line is there.
+priv fn Question.ask(port: u16, ticket: http_client.Ticket, t: Times) -> Option<Question> needs { std.sys.Net } {
+    let limit = std.os.Timespec { sec: 1, nsec: 0 }
+    let .Ok(far) = move try std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(limit)) else { return .None }
+    if (try std.sys.Net.set_nonblocking(far, true)) is .Err(_) {
+        std.sys.Net.close_quiet(move far)
+        return .None
+    }
+    let words = Parcel {}
+    words.bytes.push_str(ticket.greeting())
+    words.bytes.push_str(QUESTION)
+    let until_ns = std.sync.wait_clock_ns() + t.answer_ns
+    .Some(Question { far: move far, ticket: ticket.clone(), words, heard: std.bytes.Bytes.new(), until_ns })
+}
+fn Question.close(move q: Question) needs { std.sys.Net } {
+    let Question { far, .. } = move q
+    std.sys.Net.close_quiet(move far)
+}
+fn Question.interest(q: Question) -> std.sys.Interest { interest(true, !q.words.is_empty()) }
+/// The line proves itself first. What comes after that is from the machine.
+priv fn Question.step(mut q: Question) -> Word needs { std.sys.Net } {
+    if !q.words.flush(q.far) { return .Silence }
+    match pull(q.far, mut q.heard, http_client.HALF + 1 - q.heard.len()) {
+        .End | .Broken => return .Silence
+        .Nothing | .Some(_) => {}
+    }
+    if q.heard.len() > http_client.HALF {
+        return if q.ticket.is_answer(q.heard.view_range(0, http_client.HALF)) { .Answer } else { .Silence }
+    }
+    if std.sync.wait_clock_ns() >= q.until_ns { .Silence } else { .NotYet }
+}
+
+linear enum Pulse {
+    /// It has said something lately, or nobody waits for it.
+    Calm
+    Doubting(Question)
+    /// It didn't answer. It is asked again after a while, so that its pages come back by themselves.
+    Silent { again_ns: u64 }
+    Retrying(Question)
+}
+/// What has become of the machine in a turn.
+@derive(Copy, Eq) enum Turned { Nothing, Gone, Back }
+
+fn Pulse.is_silent(p: Pulse) -> bool { p is .Silent { .. } | .Retrying(_) }
+fn Pulse.close(move p: Pulse) needs { std.sys.Net } {
+    match move p { .Doubting(q) | .Retrying(q) => q.close(), .Calm | .Silent { .. } => {} }
+}
+linear struct Beat { pulse: Pulse, turned: Turned }
+priv fn silent(t: Times) -> Pulse { .Silent { again_ns: std.sync.wait_clock_ns() + t.again_ns } }
+/// `heard`: something has come from the machine since the last turn.
+fn Pulse.step(
+    move p: Pulse, port: u16, ticket: http_client.Ticket, doubted: bool, heard: bool, t: Times
+) -> Beat needs { std.sys.Net } {
+    match move p {
+        .Calm => {
+            if !doubted { return Beat { pulse: .Calm, turned: .Nothing } }
+            match move Question.ask(port, ticket, t) {
+                .Some(q) => Beat { pulse: .Doubting(move q), turned: .Nothing }
+                .None => Beat { pulse: silent(t), turned: .Gone }
+            }
+        }
+        .Doubting(q) => match if heard { Word.Answer } else { q.step() } {
+            .NotYet => Beat { pulse: .Doubting(move q), turned: .Nothing }
+            .Answer => { q.close(); Beat { pulse: .Calm, turned: .Nothing } }
+            .Silence => { q.close(); Beat { pulse: silent(t), turned: .Gone } }
+        }
+        .Silent { again_ns } => {
+            if heard { return Beat { pulse: .Calm, turned: .Back } }
+            if std.sync.wait_clock_ns() < again_ns { return Beat { pulse: .Silent { again_ns }, turned: .Nothing } }
+            match move Question.ask(port, ticket, t) {
+                .Some(q) => Beat { pulse: .Retrying(move q), turned: .Nothing }
+                .None => Beat { pulse: silent(t), turned: .Nothing }
+            }
+        }
+        .Retrying(q) => match if heard { Word.Answer } else { q.step() } {
+            .NotYet => Beat { pulse: .Retrying(move q), turned: .Nothing }
+            .Answer => { q.close(); Beat { pulse: .Calm, turned: .Back } }
+            .Silence => { q.close(); Beat { pulse: silent(t), turned: .Nothing } }
+        }
+    }
+}

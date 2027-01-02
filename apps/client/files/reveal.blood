@@ -45,6 +45,11 @@ fn State.refresh_tree(mut s: State) {
     s.reopen_in_turn(s.open_folders())
     s.load = .Waiting(.Directory(.None))
 }
+/// Whether the folder that it was in is listed without it. In one that is closed it can still be.
+fn State.is_gone(s: State, folder: str) -> bool {
+    let cut = folder.rsplit_once("/") ?? return true
+    s.tree.is_folder(cut.before) && !s.tree.needs_children(cut.before)
+}
 /// Each one after the folder that it is in, whose path is shorter. They are taken from the end.
 fn State.reopen_in_turn(mut s: State, move folders: Vec<str>) {
     s.reopen = move folders

@@ -79,18 +79,38 @@ pub fn Defaults.remember(mut d: Defaults, s: State) {
     d = .Changed(std.json.encode(fields))
 }
 
-pub fn State.use_defaults(mut s: State, defaults: Defaults, switch_machine: bool) {
+/// For a draft that has just begun. `takes_last` when the harness of the last time goes before the one that shows.
+pub fn State.use_defaults(mut s: State, defaults: Defaults, takes_last: bool) {
     let root = defaults.content() ?? return
     if !(s.picker is .Draft(_)) { return }
     let .Draft(d) = std.mem.replace(mut s.picker, .Initial) else { return }
-    d.fill_defaults(root, switch_machine)
+    d.fill_defaults(root, takes_last)
     s.picker = .Draft(move d)
 }
-priv fn Draft.fill_defaults(mut d: Draft, root: std.json.Value, switch_machine: bool) {
-    let .Loading(id, previous) = d.catalog else { return }
+priv fn Draft.fill_defaults(mut d: Draft, root: std.json.Value, takes_last: bool) {
+    match d.catalog {
+        .Loading(id, previous) => {
+            let chosen = d.take_defaults(root, previous.is_none() || takes_last) ?? return
+            d.catalog = .Loading(id, .Some(move chosen))
+        }
+        // What the machine offered last shows already, and gets the choices of the last time.
+        .Ready { all, selected } => {
+            let known = all.clone()
+            let shown = selection_for(all[selected])
+            let chosen = d.take_defaults(root, takes_last) ?? shown
+            d.catalog = .Loading(NOBODY, .Some(move chosen))
+            d.receive(move known)
+        }
+        .Recheck(_) | .Failed(_, _) | .Empty | .Checking { .. } => {}
+    }
+}
+/// Learns every choice of the last time, and gives the one that was the last of all.
+priv fn Draft.take_defaults(
+    mut d: Draft, root: std.json.Value, takes_last: bool
+) -> Option<client.models.Selection> {
     let host = (root.get("machines") ?? .Null).get(d.target.machine.text) ?? .Null
-    let picks = child(host, "composerSelections") ?? return
-    let agents = child(root, "harnesses") ?? return
+    let picks = child(host, "composerSelections")?
+    let agents = child(root, "harnesses")?
     for (name, agent) in agents.entries() {
         if d.choices.contains(name) { continue }
         if child(agent, "valuesByModel") is .Some(per_model) {
@@ -126,12 +146,12 @@ priv fn Draft.fill_defaults(mut d: Draft, root: std.json.Value, switch_machine: 
         }
         let _ = d.choices.insert(name.clone(), move choice)
     }
-    if previous is .Some(_) && !switch_machine { return }
-    let .Str { value: name } = host.get("lastHarnessId") ?? .Null else { return }
+    if !takes_last { return .None }
+    let .Str { value: name } = host.get("lastHarnessId") ?? .Null else { return .None }
     let selected = d.choices.get(name) ?? client.models.Selection {
         harness_id: name.clone(), harness_account_id: .None, mode_id: .None, config_selections: Map.new()
     }
-    d.catalog = .Loading(id, .Some(selected.clone()))
+    .Some(selected.clone())
 }
 
 pub fn State.different_machine(s: State, target: Target) -> bool {

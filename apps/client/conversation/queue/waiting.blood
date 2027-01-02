@@ -42,7 +42,8 @@ fn waiting_rows(
     let waits = client.icons.Icon.Waiting.symbol()
     let line = match w.stage {
         .Sending | .Accepted => return out
-        .Waiting => transcript.Row.delivery("Waiting to send", waits)
+        .Waiting(.Away) => transcript.Row.delivery("Waiting to send", waits)
+        .Waiting(.Updating) => transcript.Row.delivery("Waiting for the update to finish", waits)
         .Queued => return out
         .AwaitingStep => {
             let row = transcript.Row.delivery(WAITS_ON_TOOL, waits)
@@ -87,14 +88,14 @@ test "what another agent, an event or an app sends never looks like the person w
             "Check totals · They add up."
         )
         (.Event, event.clone(), "Job finished", "Job finished")
-        (.App("Checklist"), "Two are open.", "Checklist sent a message", "Checklist · Two are open.")
+        (.App { plugin: "Checklist", view: "v" }, "Two are open.", "Checklist sent a message", "Checklist · Two are open.")
     ]
     for (source, text, title, queue) in sent {
         let prompt = client.chats.Prompt { id: "p", source: source.clone(), text: text.clone() }
         let around = Surroundings { senders: senders.clone() }
         // The same row from the first moment on, without a bubble and without what a person does with their own.
         let seen: Vec<client.chats.Chat> = [client.chats.Chat { items: [.Prompt(prompt.clone())] }]
-        for stage in [client.chats.Stage.AwaitingStep, .Accepted, .Waiting] {
+        for stage in [client.chats.Stage.AwaitingStep, .Accepted, .Waiting(.Away)] {
             let waits = client.chats.WaitingPrompt { prompt: prompt.clone(), stage: stage.clone() }
             seen.push(client.chats.Chat { waiting: [waits] })
         }

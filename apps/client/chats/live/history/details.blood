@@ -137,7 +137,7 @@ fn merge_entries(mut turn: client.chats.Turn, entries: Vec<Said>, newer: bool) {
                 next.boundary = .Revision(n)
                 turn.proposal = .Some(move next)
             }
-            "tool_call" | "tool_call_update" => { let _ = said.apply_tool(mut turn) }
+            "tool_call" | "tool_call_update" => { let _ = said.take_tool(mut turn) }
             "context_compaction" => if !newer || turn.compaction is .None { turn.compaction = said.compaction() }
             "agent_message_patch" | "agent_message_chunk" => {
                 if said.parent_tool_call_id is .Some(_) {

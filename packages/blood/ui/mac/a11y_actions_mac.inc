@@ -27,10 +27,13 @@
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #pragma clang diagnostic ignored "-Wdeprecated-implementations"
 - (NSArray<NSAccessibilityActionName> *)accessibilityActionNames {
-    return [[super accessibilityActionNames] arrayByAddingObject:SCROLL_TO_VISIBLE];
+    bool turns = self.roleRaw == UI_A11Y_ROLE_LIST || self.roleRaw == UI_A11Y_ROLE_SCROLL_VIEW;
+    return [[super accessibilityActionNames] arrayByAddingObjectsFromArray:turns ? @[ SCROLL_TO_VISIBLE, PAGE_UP, PAGE_DOWN ] : @[ SCROLL_TO_VISIBLE ]];
 }
 - (void)accessibilityPerformAction:(NSAccessibilityActionName)action {
     if ([action isEqualToString:SCROLL_TO_VISIBLE]) [self.store emitAction:UI_A11Y_ACT_VOICE nodeId:self.nodeId];
+    else if ([action isEqualToString:PAGE_UP]) [self.store emitAction:UI_A11Y_ACT_PAGE_UP nodeId:self.nodeId];
+    else if ([action isEqualToString:PAGE_DOWN]) [self.store emitAction:UI_A11Y_ACT_PAGE_DOWN nodeId:self.nodeId];
     else [super accessibilityPerformAction:action];
 }
 #pragma clang diagnostic pop
@@ -56,11 +59,11 @@
     return out.count > 0 ? out : nil;
 }
 
-// A list with stops has a rotor for them and one for the headings inside it. Rows out of sight are not in the
-// tree, so both end at the rows that are drawn.
+// A list with stops has a rotor for them, one for the headings inside it and one for the links. Only what is drawn is in
+// the tree, so a list keeps the next of each drawn for a screen reader, however far away it is.
 - (void)addStopsTo:(NSMutableArray<UiA11yElement *> *)out role:(uint8_t)role {
     for (UiA11yElement *child in self.childList) {
-        if (child.roleRaw == role && child.headingLevel > 0u) [out addObject:child];
+        if (child.roleRaw == role && (child.headingLevel > 0u || role == UI_A11Y_ROLE_LINK)) [out addObject:child];
         [child addStopsTo:out role:role];
     }
 }
@@ -74,12 +77,13 @@
     return @[
         [[NSAccessibilityCustomRotor alloc] initWithLabel:self.labelText itemSearchDelegate:self],
         [[NSAccessibilityCustomRotor alloc] initWithRotorType:NSAccessibilityCustomRotorTypeHeading itemSearchDelegate:self],
+        [[NSAccessibilityCustomRotor alloc] initWithRotorType:NSAccessibilityCustomRotorTypeLink itemSearchDelegate:self],
     ];
 }
 - (NSAccessibilityCustomRotorItemResult *)rotor:(NSAccessibilityCustomRotor *)rotor
                       resultForSearchParameters:(NSAccessibilityCustomRotorSearchParameters *)search {
-    bool headings = rotor.type == NSAccessibilityCustomRotorTypeHeading;
-    NSArray<UiA11yElement *> *stops = [self stopsOfRole:headings ? UI_A11Y_ROLE_HEADING : UI_A11Y_ROLE_LIST_ITEM];
+    bool rows = rotor.type == NSAccessibilityCustomRotorTypeCustom, headings = rotor.type == NSAccessibilityCustomRotorTypeHeading;
+    NSArray<UiA11yElement *> *stops = [self stopsOfRole:rows ? UI_A11Y_ROLE_LIST_ITEM : headings ? UI_A11Y_ROLE_HEADING : UI_A11Y_ROLE_LINK];
     bool down = search.searchDirection == NSAccessibilityCustomRotorSearchDirectionNext;
     id at = search.currentItem.targetElement;
     UiA11yElement *from = [at isKindOfClass:UiA11yPart.class] ? ((UiA11yPart *)at).owner : at;
@@ -88,7 +92,7 @@
     UiA11yElement *hit = nil;
     for (UiA11yElement *stop in down ? stops : stops.reverseObjectEnumerator.allObjects) {
         if (known && (down ? stop.orderIndex <= from.orderIndex : stop.orderIndex >= from.orderIndex)) continue;
-        NSString *said = headings ? stop.labelText : stop.valueText;
+        NSString *said = rows ? stop.valueText : stop.labelText;
         if (search.filterString.length > 0 && ![said localizedCaseInsensitiveContainsString:search.filterString]) continue;
         hit = stop;
         break;

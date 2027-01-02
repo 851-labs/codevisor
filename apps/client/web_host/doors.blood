@@ -1,30 +1,38 @@
 /// The ways of Chromium to machines that only a line of the app reaches. Chromium can't use such a line, so a door on
-/// this computer stands before it (`web_door`). It opens when the first page of a machine wants to go there, shuts when
-/// the line ends, and opens again by itself when there is another one.
+/// this computer stands before it (`web_door`). It opens when the first page of a machine wants to go there, and shuts
+/// when none of its pages is open any more. In between the line can end and another one come. The door waits for that
+/// in its place, so an open page goes on by itself, and one that couldn't open tries again.
 namespace client.web_host
 
 /// What an address of the app's own lines looks like.
 fn needs_door(url: str) -> bool { http_client.Ticket.of(url) is .Some(_) }
 
 enum Way {
-    /// No page has wanted to go there yet.
-    Unused
-    /// The line has ended.
-    Ended
+    /// No page is open that wants to go there.
+    Shut
+    /// The line has ended, and a page is still open. Whoever knocks meanwhile hears that the machine is away.
+    Waiting
     /// The machine or this computer didn't want to, and the next line may do better.
     Refused { line: str }
     /// The machine is asked for the password of its proxy, which is another after each of its starts.
     Asking { line: str }
     Opening { line: str }
-    Open { line: str, endpoint: str, key: web_door.Key }
+    Open { line: str, endpoint: str, key: web_door.Key, machine: Presence }
 }
-priv struct Door { machine: client.workspaces.MachineId, way: Way, waiting: Vec<core.RequestId> = [] }
+/// Whether the machine at the end of an open line says anything.
+@derive(Copy, Eq) enum Presence { There, Silent }
+priv struct Door {
+    machine: client.workspaces.MachineId, way: Way, waiting: Vec<core.RequestId> = []
+    /// How often it has come back after a silence. A page that gave up tries again each time.
+    returns: u64 = 0
+}
 struct Doors { priv all: Vec<Door> = [] }
 
 /// What has to happen next.
 enum Order {
     Ask { machine: client.workspaces.MachineId, line: str }
     Open { machine: client.workspaces.MachineId, line: str, session: Session }
+    Wait { machine: client.workspaces.MachineId }
     Close { machine: client.workspaces.MachineId }
     Reply { id: core.RequestId, route: client.web.Route }
 }
@@ -32,7 +40,7 @@ enum Order {
 /// A page wants to go to a machine over this line.
 fn Doors.connect(mut d: Doors, machine: client.workspaces.MachineId, line: str, id: core.RequestId) -> Vec<Order> {
     let i = d.all.find_index({ door => door.machine == machine }) ?? d.all.len()
-    if i == d.all.len() { d.all.push(Door { machine: machine.clone(), way: .Unused }) }
+    if i == d.all.len() { d.all.push(Door { machine: machine.clone(), way: .Shut }) }
     if d.all[i].way is .Open { line: open, .. } && open == line { return [.Reply { id, route: d.all[i].route() }] }
     d.all[i].waiting.push(id)
     d.all[i].use_line(line)
@@ -43,11 +51,37 @@ fn Doors.follow(mut d: Doors, line_to: (client.workspaces.MachineId) -> Option<s
     for i in 0..d.all.len() {
         let now = line_to(d.all[i].machine)
         if now is .Some(line) && needs_door(line) {
-            let waits = d.all[i].way is .Unused || d.all[i].way is .Refused { line: last } && last == line
-            if !waits { orders.append_move(d.all[i].use_line(line)) }
-        } else if d.all[i].way.line() is .Some(_) { orders.append_move(d.all[i].shut(.Ended, .Offline)) }
+            let rests = d.all[i].way is .Shut || d.all[i].way is .Refused { line: last } && last == line
+            if !rests { orders.append_move(d.all[i].use_line(line)) }
+        } else if d.all[i].way.line() is .Some(_) { orders.append_move(d.all[i].wait(.Waiting, .Offline)) }
     }
     orders
+}
+/// These machines still have a page that is open. The doors of the others shut, except where one is about to open.
+fn Doors.keep(mut d: Doors, machines: Vec<str>) -> Vec<Order> {
+    let orders: Vec<Order> = []
+    for door in mut d.all {
+        if door.way is .Shut || !door.waiting.is_empty() || machines.contains(door.machine.text) { continue }
+        door.way = .Shut
+        orders.push(.Close { machine: door.machine.clone() })
+    }
+    orders
+}
+/// The machine at the end of this line has stopped answering, or does so again.
+fn Doors.noticed(mut d: Doors, machine: str, line: str, now: Presence) {
+    let i = d.all.find_index({ door => door.machine.text == machine }) ?? return
+    let .Open { line: open, endpoint, key, .. } = d.all[i].way else { return }
+    if open != line { return }
+    d.all[i].way = .Open { line: open.clone(), endpoint: endpoint.clone(), key: key.clone(), machine: now }
+    if now == .There { d.all[i].returns += 1 }
+}
+/// Whether the machine can't be reached as far as its door knows.
+fn Doors.is_away(d: Doors, machine: client.workspaces.MachineId) -> bool {
+    let i = d.all.find_index({ door => door.machine == machine }) ?? return false
+    d.all[i].way is .Waiting | .Open { machine: .Silent, .. }
+}
+fn Doors.returns(d: Doors, machine: client.workspaces.MachineId) -> u64 {
+    if d.all.find_index({ door => door.machine == machine }) is .Some(i) { d.all[i].returns } else { 0 }
 }
 /// The machine has answered with the password of its proxy, or hasn't.
 fn Doors.answered(
@@ -56,7 +90,7 @@ fn Doors.answered(
     let i = d.all.find_index({ door => door.machine == machine }) ?? return []
     if !(d.all[i].way is .Asking { line: asked } && asked == line) { return [] }
     match move session {
-        .Err(why) => d.all[i].shut(.Refused { line: line.clone() }, why)
+        .Err(why) => d.all[i].wait(.Refused { line: line.clone() }, why)
         .Ok(s) => {
             d.all[i].way = .Opening { line: line.clone() }
             [.Open { machine: machine.clone(), line: line.clone(), session: move s }]
@@ -67,8 +101,8 @@ fn Doors.opened(mut d: Doors, move o: web_door.Opened) -> Vec<Order> {
     let i = d.all.find_index({ door => door.machine.text == o.machine }) ?? return []
     if !(d.all[i].way is .Opening { line } && line == o.line) { return [] }
     let web_door.Opened { line, entrance, .. } = move o
-    let .Some(web_door.Entrance { port, key }) = move entrance else { return d.all[i].shut(.Refused { line }, .Failed) }
-    d.all[i].way = .Open { line: move line, endpoint: "http://127.0.0.1:$port", key: move key }
+    let .Some(web_door.Entrance { port, key }) = move entrance else { return d.all[i].wait(.Refused { line }, .Failed) }
+    d.all[i].way = .Open { line: move line, endpoint: "http://127.0.0.1:$port", key: move key, machine: .There }
     let route = d.all[i].route()
     [.Reply { id, route: route.clone() } for id in move std.mem.take(mut d.all[i].waiting)]
 }
@@ -76,7 +110,7 @@ fn Doors.opened(mut d: Doors, move o: web_door.Opened) -> Vec<Order> {
 /// The line that it goes over or is about to.
 priv fn Way.line(w: Way) -> Option<str> {
     match w {
-        .Unused | .Ended | .Refused { .. } => .None
+        .Shut | .Waiting | .Refused { .. } => .None
         .Asking { line } | .Opening { line } | .Open { line, .. } => .Some(line.clone())
     }
 }
@@ -85,9 +119,9 @@ priv fn Door.use_line(mut d: Door, line: str) -> Vec<Order> {
     d.way = .Asking { line: line.clone() }
     [.Ask { machine: d.machine.clone(), line: line.clone() }]
 }
-priv fn Door.shut(mut d: Door, move way: Way, why: client.web.Route) -> Vec<Order> {
+priv fn Door.wait(mut d: Door, move way: Way, why: client.web.Route) -> Vec<Order> {
     d.way = move way
-    let orders: Vec<Order> = [.Close { machine: d.machine.clone() }]
+    let orders: Vec<Order> = [.Wait { machine: d.machine.clone() }]
     for id in move std.mem.take(mut d.waiting) { orders.push(.Reply { id, route: why.clone() }) }
     orders
 }

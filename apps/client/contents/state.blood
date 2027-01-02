@@ -61,7 +61,7 @@ pub fn State.new(content: client.workspaces.TabContent) -> State {
         .Changes => .Review(client.review.State.new())
         .Empty => .NewTab(client.new_tab.State.new())
         .Terminal => .Shell(client.shell.State.new())
-        .Chat { id, .. } => .Chat(client.conversation.State.new(id))
+        .Chat { id, .. } => .Chat(hosting(client.conversation.State.new(id)))
         .NewChat => .Side(client.new_chat.Side.new())
         .Browser { address } => .Browser(client.browser.State.new(address))
         .Simulator { .. } => .Placeholder(content.clone())
@@ -70,6 +70,11 @@ pub fn State.new(content: client.workspaces.TabContent) -> State {
             .Plugin(client.plugin_page.State.new(.Pane { plugin: plugin.clone(), pane: pane.clone() }))
         }
     }
+}
+/// The pages run the apps in a chat.
+priv fn hosting(move chat: client.conversation.State) -> client.conversation.State {
+    chat.host_apps()
+    chat
 }
 pub fn State.symbol(s: State) -> kit.Symbol {
     let icon = match s {
@@ -96,7 +101,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, recent: Vec<s
             }
             if out is .Some(.Chat(id, title, selection, prompt, from)) {
                 let content = client.workspaces.TabContent.Chat { id: id.clone(), attention: .None }
-                let chat = client.conversation.State.new(id)
+                let chat = hosting(client.conversation.State.new(id))
                 chat.submitted_prompt(prompt.clone(), from, cmds.now())
                 if selection is .Some(choice) { chat.initial_selection(choice) }
                 s = .Chat(move chat)
@@ -346,7 +351,9 @@ pub fn State.close_file(mut s: State) {
 pub fn State.has_edits(s: State) -> bool { if s is .Editor(e) { e.has_edits() } else { false } }
 
 /// It lies over the window, so nothing may be drawn over it while it is used.
-pub fn State.has_web_page(s: State) -> bool { s is .Browser(_) | .Plugin(_) || s is .Editor(e) && e.has_page() }
+pub fn State.has_web_page(s: State) -> bool {
+    s is .Browser(_) | .Plugin(_) || s is .Editor(e) && e.has_page() || s is .Chat(c) && c.has_web_page()
+}
 
 pub fn State.restore_review(mut s: State, saved: client.workspaces.ReviewSettings) {
     if s is .Review(_) { s = .Review(client.review.State.restored(saved)) }

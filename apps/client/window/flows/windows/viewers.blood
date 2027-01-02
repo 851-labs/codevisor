@@ -93,7 +93,7 @@ pub fn State.take_simulators(mut s: State) -> Vec<client.simulator.Mount> {
     let selected: Option<u64> = if s.controls_workspace() && !s.launch.covered() {
         s.page_index()
     } else { .None }
-    if move std.mem.replace(mut s.alone, .No) is .Simulator(part) {
+    if s.alone is .Simulator(_) && move std.mem.replace(mut s.alone, .No) is .Simulator(part) {
         out.push(client.simulator.Mount { location: .Window, visible: true, state: move part })
     }
     for i in 0..s.pages.len() { s.pages[i].take_simulators(selected == .Some(i), mut out) }

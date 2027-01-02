@@ -1,0 +1,11 @@
+/// Part: the apps that tools showed in a chat. It runs their pages while somebody can see them.
+Package {
+    name: "client.chat_apps"
+    caps: []
+    deps: [
+        Dep { name: "client.chats" }, Dep { name: "client.plugin_page", allow_ffi: true }, Dep { name: "client.web" }
+        Dep { name: "client.icons", allow_ffi: true }, Dep { name: "client.workspaces" }
+        Dep { name: "transcript", allow_ffi: true }, Dep { name: "webview", allow_ffi: true }, Dep { name: "core" }
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
+    ]
+}

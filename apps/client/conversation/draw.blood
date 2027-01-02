@@ -18,6 +18,9 @@ pub fn State.draw(
     let refused = s.refused_files()
     if refused is .Some(_) { c.reserve_notice() }
     if s.art.dark != p.dark { v.tell(.DarkSigns(p.dark)) }
+    if s.unsaid is .Some(_) && v.has_reader() { v.tell(.SayAnswer) }
+    let ground = client.chat_apps.Ground { framed: transcript.app_fill(p), plain: p.content_background }
+    if s.runs_apps() && s.apps.ground() != .Some(ground) { v.tell(.Apps(.StandOn(ground))) }
     let n = s.known.items.len()
     let proposal = n > 0 && s.known.items[n - 1] is .Turn(t) && t.proposal is .Some(_)
     let ask = s.questions.height(proposal)
@@ -102,6 +105,7 @@ pub fn State.draw(
         if s.known.gate is .Some(gate) {
             let text = match gate {
                 .Installing(name) => "Installing $name…", .Updating(name) => "Updating $name…"
+                .Preparing(name) => "Getting $name ready…"
             }
             kit.place(mut v, "gate", ui.Rect.new(x, y - 32.0, column, 24.0)) { mut v =>
                 let short = kit.truncate(mut v, text, p.font(.Body), column, .Tail)

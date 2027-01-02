@@ -49,6 +49,9 @@ pub enum State {
     /// The old version and its data are back. It has to be started.
     Reopening { why: Reason }
     Restored { why: Reason }
+    /// The old version can come back, but an administrator has to allow it and hasn't yet. What is in place runs until
+    /// then. The next start of the app asks again.
+    AwaitingRights { why: Reason }
     /// The old version couldn't be put back.
     RestoreFailed { why: Reason }
 }
@@ -66,6 +69,8 @@ pub enum Event {
     OldVersionBack
     OldVersionStarted
     OldVersionLost
+    RightsRefused
+    AskedAgain
 }
 
 /// A start can fail for a reason that has nothing to do with the new version, so it gets a second one.
@@ -90,14 +95,20 @@ pub fn State.after(state: State, event: Event) -> Option<State> {
         (.Restoring { why }, .OldVersionBack) => .Some(State.Reopening { why })
         (.Reopening { why }, .OldVersionStarted) => .Some(State.Restored { why })
         (.Restoring { why }, .OldVersionLost) => .Some(State.RestoreFailed { why })
+        (.Restoring { why }, .RightsRefused) => .Some(State.AwaitingRights { why })
+        (.AwaitingRights { why }, .AskedAgain) => .Some(State.Restoring { why })
         _ => .None
     }
 }
 
-/// Whether the guard has nothing left to do.
+/// Whether this guard is done. With `AwaitingRights` the change isn't, and the next start of the app goes on with it.
+pub fn State.is_over(state: State) -> bool { state.is_final() || state is .AwaitingRights { .. } }
+
+/// Whether the change is over for good.
 pub fn State.is_final(state: State) -> bool {
     match state {
         .Healthy | .NotInstalled { .. } | .Restored { .. } | .RestoreFailed { .. } => true
-        .Prepared | .WaitingForExit | .KeepingData { .. } | .Swapping | .Installed { .. } | .Starting { .. } | .Restoring { .. } | .Reopening { .. } => false
+        .Prepared | .WaitingForExit | .KeepingData { .. } | .Swapping | .Installed { .. } | .Starting { .. } | .Restoring { .. }
+        | .Reopening { .. } | .AwaitingRights { .. } => false
     }
 }

@@ -32,6 +32,8 @@ fn rows_of(
     around: Surroundings = Surroundings {}
 ) -> Vec<transcript.RowUpdate> {
     let out: Vec<transcript.RowUpdate> = []
+    // So many items from `quiet` on stay as they are.
+    let (quiet, count): (u64, u64) = (0, 0)
     if c.has_earlier || earlier is .Complete {
         let header: transcript.HistoryHeader = if !c.has_earlier { .Reserved }
             else if earlier is .Away { .Away } else { .Loading }
@@ -45,7 +47,17 @@ fn rows_of(
     if c.items.is_empty() || !(c.items[0] is .Prompt(_)) { opening_setups(mut out, c, bodies, around.start) }
     for i in 0..c.items.len() {
         let item = c.items[i]
-        if i > 0 { setups_after(mut out, c, i - 1, bodies, around.start) }
+        let is_new = match changed { .All => true, .Items(ids) => ids.contains(item.id()) }
+        let setups: Vec<transcript.RowUpdate> = []
+        if i > 0 { setups_after(mut setups, c, i - 1, bodies, around.start) }
+        if setups.is_empty() && !is_new && i + 1 < c.items.len() && !(item is .Turn(t) && t.proposal is .Some(_)) {
+            if count == 0 { quiet = i }
+            count += 1
+            continue
+        }
+        keep_stretch(mut out, c, quiet, count, around.art)
+        count = 0
+        out.append_move(move setups)
         if item is .Turn(t) && split_at_plan(t) is .Some(cut) {
             let fresh = match changed { .All => true, .Items(ids) => ids.contains(t.id) }
             split_rows(mut out, t, cut, fresh, bodies, around.art)
@@ -54,7 +66,6 @@ fn rows_of(
             && timeline_end(t) == 0 && c.items[c.items.len() - 1].id() == t.id {
             out.push(.Changed(working_row(t, 0, bodies, 0, around.art)))
         }
-        let is_new = match changed { .All => true, .Items(ids) => ids.contains(item.id()) }
         if !is_new {
             keep_rows(mut out, item, around.art)
             continue
@@ -87,6 +98,23 @@ fn rows_of(
     if power_row(around.power, around.access) is .Some(row) { out.push(.Changed(move row)) }
     out
 }
+/// Fewer are named one by one.
+priv const SHORTEST_STRETCH: u64 = 12
+/// In a long chat nearly all items stay, and nobody has to go through their rows for that.
+priv fn keep_stretch(
+    mut out: Vec<transcript.RowUpdate>, c: client.chats.Chat, from: u64, count: u64, art: Art
+) {
+    if count < SHORTEST_STRETCH { for i in from..from + count { keep_rows(mut out, c.items[i], art) }; return }
+    // Some items have no rows of their own, such as a turn that was stopped before it did anything.
+    let (first, last): (Vec<transcript.RowUpdate>, Vec<transcript.RowUpdate>) = ([], [])
+    let (i, j) = (from, from + count)
+    while first.is_empty() && i < from + count { keep_rows(mut first, c.items[i], art); i += 1 }
+    while last.is_empty() && j > from { j -= 1; keep_rows(mut last, c.items[j], art) }
+    if first.is_empty() || last.is_empty() { return }
+    if first[0] is .Unchanged(a) && last[last.len() - 1] is .Unchanged(b) {
+        out.push(.Stretch { first: a, last: b })
+    }
+}
 /// Keep the ids alone. In particular, never parse the notes of old turns for a new token.
 priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item, art: Art) {
     if item is .Prompt(p) {
@@ -106,6 +134,7 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item, a
             if shows_work(t, seconds) { out.push(.Unchanged(row_id(t.id, "work"))) }
             keep_proposal(mut out, t)
         }
+        keep_app_rows(mut out, t, art)
         if shows_compaction(t) { out.push(.Unchanged(row_id(t.id, "compaction"))) }
         for part in t.parts {
             if part is .Did(step) && generation(step, t.progress) is .Some(_) {
@@ -127,6 +156,7 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item, a
         if shows_time(t, end) { out.push(.Unchanged(row_id(t.id, "working"))) }
         keep_proposal(mut out, t)
     }
+    keep_app_rows(mut out, t, art)
     if shows_compaction(t) { out.push(.Unchanged(row_id(t.id, "compaction"))) }
     for i in 0..t.parts.len() {
         let part = t.parts[i]
@@ -195,6 +225,7 @@ priv fn turn_rows(
             if work_row(t, seconds, bodies, art) is .Some(row) { out.push(move row) }
             proposal_rows(mut out, t, bodies)
         }
+        app_rows(mut out, t, art)
         if shows_compaction(t) { out.push(compaction_row(t)) }
         for part in t.parts {
             if part is .Did(step) && generation(step, t.progress) is .Some(state) {
@@ -207,6 +238,7 @@ priv fn turn_rows(
             let row = transcript.Row.reply(text).with_id(message_row_id(t.id, last.id))
             row.style = message_style(last.style)
             attach(mut row, answer_files(t), tiles)
+            attach_uncopied(mut row, tiles, t.progress)
             out.push(move row)
             if !(last.style is .Chat) { return out }
             let actions = transcript.Row.actions(text)
@@ -233,6 +265,7 @@ priv fn turn_rows(
         if shows_time(t, end) { out.push(working_row(t, end, bodies, 0, art)) }
         proposal_rows(mut out, t, bodies)
     }
+    app_rows(mut out, t, art)
     if shows_compaction(t) { out.push(compaction_row(t)) }
     for i in 0..n {
         if i < end && !(t.parts[i] is .Did(step) && step.kind is .ImageGeneration) { continue }
@@ -242,7 +275,7 @@ priv fn turn_rows(
                 out.push(transcript.Row.generation(state).with_id(row_id(t.id, "tool ${step.id}")))
                 continue
             }
-            let work = tool_step(t.id, step, bodies, art)
+            let work = turn_step(t, step, bodies, art)
             out.push(transcript.Row.work(work).with_id(row_id(t.id, "tool ${step.id}")))
             continue
         }
@@ -250,7 +283,10 @@ priv fn turn_rows(
         if m.more is .Some(source) { out.push(message_control(source, bodies)) }
         let text = message_text(m.text, m.more, bodies).to_owned()
         let row = transcript.Row.reply(text).with_id(message_row_id(t.id, m.id))
-        if i == n - 1 { attach(mut row, answer_files(t), tiles) }
+        if i == n - 1 {
+            attach(mut row, answer_files(t), tiles)
+            attach_uncopied(mut row, tiles, t.progress)
+        }
         out.push(if is_writing && i == n - 1 { row.streaming() } else { move row })
     }
     if separate_files(t) { out.push(file_row(t, tiles)) }

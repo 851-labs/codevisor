@@ -1,0 +1,110 @@
+/// Where the files of an answer stand in its words. When an answer ends, the server keeps a copy of each file that it
+/// names, and writes the address of the copy in place of the path.
+namespace client.conversation
+
+priv const KEPT_FILE: str = "https://attachments.codevisor.invalid/"
+
+/// Whether an answer never shows this file that the server keeps, but links to it. Such a link has a "?".
+fn only_links_to(words: str, file: str) -> bool {
+    let to = "$KEPT_FILE$file"
+    let is_linked = false
+    let rest = words[..]
+    while (try rest.find(to)) is .Ok(at) {
+        rest = rest[at + to.len()..]
+        if !rest.starts_with("?") { return false }
+        is_linked = true
+    }
+    is_linked
+}
+/// The file that a link of an answer opens.
+fn kept_file(link: str) -> Option<str> {
+    let .Ok(file) = (try link.strip_prefix(KEPT_FILE)) else { return .None }
+    let end = file.find("?") ?? file.len()
+    if end == 0 || file[..end].contains("/") { .None } else { .Some(file[..end].clone()) }
+}
+
+/// A file that stands in an answer: its address there, and what the answer says about it.
+struct ShownFile { source: str, label: str }
+
+fn shown_files(words: str) -> Vec<ShownFile> {
+    let out: Vec<ShownFile> = []
+    if !words.contains("![") && !words.contains(KEPT_FILE) { return out }
+    let parsed = text.MarkdownDocument.parse(words)
+    let units = kit.markdown.Utf16Index.of(parsed.text)
+    for one in parsed.inlines {
+        let source: view str = match one.kind {
+            .Image { source } => source
+            .Link { destination } if kept_file(destination) is .Some(_) && !destination.contains("?") => destination
+            .Link { .. } | .Emphasis | .Strong | .Code | .Strikethrough => continue
+        }
+        if out.any({ file => file.source == source }) { continue }
+        let label = parsed.text[units.byte(one.range.start)..units.byte(one.range.end())].trim().clone()
+        out.push(ShownFile { source: source.to_owned(), label: move label })
+    }
+    out
+}
+/// What an answer shows and the server has no copy of. While the answer is being written that is everything.
+/// Afterwards it is what is too large, lies outside of the project, or is gone.
+fn uncopied_files(words: str) -> Vec<ShownFile> {
+    let out = shown_files(words)
+    out.retain { file => is_path(file.source) }
+    out
+}
+/// Cheap for an answer that has nothing to do with it.
+fn names_uncopied(words: str, source: str) -> bool {
+    words.contains(source) && uncopied_files(words).any({ file => file.source == source })
+}
+/// Whether an address in Markdown means a file, and nothing on the web or in the text itself.
+priv fn is_path(to: str) -> bool {
+    if to.is_empty() || to.starts_with("#") || to.starts_with("//") { return false }
+    if to.starts_with("file://") { return true }
+    let colon = to.find(":") ?? return true
+    // A drive of Windows has one letter.
+    colon == 1 || to[..colon].contains("/") || to[..colon].contains(".")
+}
+priv fn decoded(to: str) -> str {
+    let out = ""
+    std.enc.push_percent_decode_lossy(mut out, to)
+    out
+}
+/// The path that a machine is asked for. It reads a file URL itself.
+fn path_of(source: str) -> str { if source.starts_with("file://") { source.clone() } else { decoded(source) } }
+/// What a person calls the file with this path or address.
+pub fn file_name(path: str) -> str {
+    let all = decoded(path)
+    let start = all.len()
+    while start > 0 && !(all.byte(start - 1) is '/' | '\\') { start -= 1 }
+    all[start..].clone()
+}
+
+/// How many pictures a text names, also one that isn't a path. Cheap enough for each word that comes in.
+fn count_pictures(words: str) -> u64 {
+    let bytes: [u8] = words
+    let (count, is_open): (u64, bool) = (0, false)
+    for i in 1..bytes.len() {
+        if bytes[i - 1] == '!' && bytes[i] == '[' { is_open = true }
+        if is_open && bytes[i] == ')' { count += 1; is_open = false }
+    }
+    count
+}
+
+priv fn listed(files: Vec<ShownFile>) -> Vec<str> { ["${file.label} ${file.source}" for file in files] }
+
+test "a file stands where the answer shows it, and a link to one stays a link" {
+    let words = "![Page](${KEPT_FILE}a) and [the plan](${KEPT_FILE}b?name=plan.pdf)"
+    assert listed(shown_files(words)) == ["Page ${KEPT_FILE}a"]
+    assert only_links_to(words, "b") && !only_links_to(words, "a") && !only_links_to(words, "c")
+    assert !only_links_to("$words ![Plan](${KEPT_FILE}b)", "b")
+    assert listed(shown_files("Früh 🐈 [der *Plan*](${KEPT_FILE}b)")) == ["der Plan ${KEPT_FILE}b"]
+    assert kept_file("${KEPT_FILE}b?name=plan.pdf") == .Some("b")
+    assert kept_file("https://a.test/b").is_none() && kept_file(KEPT_FILE).is_none()
+}
+
+test "what an answer shows from its machine is found, and nothing from the web, in code or behind a link" {
+    let words = "![a](out/a.png) ![b](/tmp/b%20c.png) ![c](https://a.test/c.png) ![d](C:\\d.png) ![e](data:image/png;base64,x) `![f](f.png)` [g](g.png)"
+    assert listed(uncopied_files(words)) == ["a out/a.png", "b /tmp/b%20c.png", "d C:\\d.png"]
+    assert names_uncopied(words, "out/a.png") && !names_uncopied(words, "f.png") && !names_uncopied(words, "g.png")
+    assert path_of("/tmp/b%20c.png") == "/tmp/b c.png" && path_of("file:///b%20c.png") == "file:///b%20c.png"
+    assert file_name("/tmp/b%20c.png") == "b c.png" && file_name("C:\\out\\d.png") == "d.png" && file_name("a") == "a"
+    assert count_pictures("![a](a") == 0 && count_pictures("![a](a) and ![b](b)") == 2
+}

@@ -7,7 +7,9 @@ namespace client.chats
 /// Only complete user text belongs in the composer’s prompt history.
 @derive(Eq, Show) pub enum PromptSource {
     Written, Event, ForkMarker, External
-    Agent { chat: str, machine: Option<str> }, App(str)
+    Agent { chat: str, machine: Option<str> }
+    /// An app that a tool showed as `view`, in the name of its plugin.
+    App { plugin: str, view: str }
 }
 /// Direct messages carry the time heading for the first message of a group.
 @derive(Eq, Show) pub enum MessageStyle { Chat, Direct(Option<str>), Thread(MessageAuthor) }
@@ -76,19 +78,22 @@ namespace client.chats
     pub progress: Progress
     pub details: Details = .Here
     pub compaction: Compaction = .None
+    pub apps: Vec<PluginApp> = []
 }
 /// Whether the agent made what was said before shorter, so that it fits.
 @derive(Copy, Eq, Show) pub enum Compaction { None, Running, Done }
 @derive(Eq, Show) pub enum Item { Prompt(Prompt), Turn(Turn) }
 pub fn Item.id(i: Item) -> view str { match i { .Prompt(p) => p.id, .Turn(t) => t.id } }
 
+/// Why a machine doesn't have a message yet: it doesn't answer, or it takes none during an update.
+@derive(Copy, Eq, Show) pub enum Delay { Away, Updating }
 /// A prompt that no turn has taken yet, and where it is.
 @derive(Eq, Show) pub struct WaitingPrompt { pub prompt: Prompt, pub stage: Stage }
 @derive(Eq, Show) pub enum Stage {
     /// On its way to the machine.
     Sending
-    /// The machine doesn't answer. It is sent again until it gets there.
-    Waiting
+    /// The machine doesn't have it yet. It is sent again until it gets there.
+    Waiting(Delay)
     /// The machine has it, and its turn begins any moment.
     Accepted
     /// The machine has it, and the agent gets it when what it does for the turn now is done, such as a command.
@@ -99,8 +104,8 @@ pub fn Item.id(i: Item) -> view str { match i { .Prompt(p) => p.id, .Turn(t) => 
     Refused { reason: str }
 }
 
-/// A machine can hold several queued messages for the same operation.
-@derive(Eq, Show) pub enum Gate { Installing(str), Updating(str) }
+/// A machine can hold several queued messages for the same operation. Older servers don't say which one it is.
+@derive(Eq, Show) pub enum Gate { Installing(str), Updating(str), Preparing(str) }
 
 @derive(Eq, Show) pub struct ContextUsage { pub used: i64, pub size: i64 }
 /// What an agent may do. `before_plan` is where it goes back to when it has planned.

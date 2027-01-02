@@ -1,0 +1,227 @@
+namespace client.chat_apps
+
+/// More pages than this take too much of the computer. The one that was out of sight for longest goes first.
+priv const MOST_PAGES: u64 = 6
+/// Until the app says how tall it is.
+priv const FIRST_HEIGHT: f32 = 240.0
+
+/// One app of the chat, as its row shows it.
+pub struct Shown { pub row: transcript.RowId, pub app: client.chats.PluginApp }
+
+// Independent: whether the app wants a frame, and the control that its page is in the chat, once it was drawn.
+// Not a state: the page of an app that isn't in the chat is a fresh one, which nobody opens.
+struct App {
+    row: transcript.RowId
+    about: client.chats.PluginApp
+    page: client.plugin_page.State
+    /// The last one stays while the page is away, so that the chat doesn't jump.
+    height: f32 = FIRST_HEIGHT
+    has_frame: bool = true
+    stage: Stage = .Inline
+    at: Option<ui.Id> = .None
+}
+enum Stage {
+    Inline
+    /// A pane has its page.
+    InPane(Place)
+    /// It asked to be closed. Somebody can open it again.
+    Closed
+}
+/// Where the pane of an app is.
+@derive(Copy, Eq, Show) pub enum Place { Beside, OwnTab }
+/// What only the panes around the chat can do.
+@derive(Eq, Show) pub enum Ask {
+    /// A pane for the app, which may wait for the answer to this request of its own.
+    Open(client.chats.PluginApp, Option<str>)
+    /// To go to the pane that has the app.
+    Show(str)
+}
+/// What an app has behind it, with a frame around it and without.
+@derive(Copy, Eq) pub struct Ground { pub framed: ui.Color, pub plain: ui.Color }
+
+pub struct State {
+    /// Those that came in sight, the last one at the end.
+    priv apps: Vec<App> = []
+    priv in_sight: Vec<transcript.RowId> = []
+    /// Pages whose apps save what they have before they go.
+    priv ending: Vec<client.plugin_page.State> = []
+    priv ground: Option<Ground> = .None
+    priv links: Vec<str> = []
+    priv messages: Vec<Message> = []
+    priv asks: Vec<Ask> = []
+}
+/// What an app says in the chat.
+@derive(Eq, Show) pub struct Message { pub text: str, pub view: str, pub name: str }
+
+pub fn State.new() -> State { State {} }
+/// What opens outside of the app.
+pub fn State.take_links(mut s: State) -> Vec<str> { std.mem.take(mut s.links) }
+pub fn State.take_messages(mut s: State) -> Vec<Message> { std.mem.take(mut s.messages) }
+pub fn State.take_asks(mut s: State) -> Vec<Ask> { std.mem.take(mut s.asks) }
+/// Whether a page is on the screen, which lies over what the window draws.
+pub fn State.has_page(s: State) -> bool {
+    s.apps.any({ a => s.in_sight.contains(a.row) && a.page.slot().is_some() })
+}
+/// Whether there is anything to run.
+pub fn State.is_idle(s: State) -> bool { s.in_sight.is_empty() && s.apps.is_empty() && s.ending.is_empty() }
+
+/// The window shows these now, and no others.
+pub fn State.show(mut s: State, move shown: Vec<Shown>) {
+    s.in_sight = [one.row for one in shown]
+    for one in move shown {
+        let at = s.apps.find_index({ a => a.row == one.row })
+        let known: Option<App> = if at is .Some(i) { s.apps.try_remove(i) } else { .None }
+        match move known {
+            .Some(app) => s.apps.push(move app)
+            .None => s.apps.push(App { row: one.row, page: page_of(one.app), about: one.app.clone() })
+        }
+    }
+    s.drop_pages()
+}
+priv fn page_of(a: client.chats.PluginApp) -> client.plugin_page.State {
+    client.plugin_page.State.inline(a.view, a.plugin, a.machine)
+}
+/// An app that lost its page keeps its height, and opens anew once it is in sight again.
+priv fn State.drop_pages(mut s: State) {
+    let running = s.apps.count({ a => a.page.runs() || s.in_sight.contains(a.row) })
+    for a in mut s.apps {
+        if running <= MOST_PAGES { break }
+        if !a.page.runs() || s.in_sight.contains(a.row) { continue }
+        let old = std.mem.replace(mut a.page, page_of(a.about))
+        old.end("The chat no longer shows this app.")
+        s.ending.push(move old)
+        running -= 1
+    }
+}
+/// The apps that have a pane now. One whose pane is gone is in the chat again. Says whether a row looks different.
+pub fn State.place(mut s: State, panes: Vec<(str, Place)>) -> bool {
+    let changed = false
+    for a in mut s.apps {
+        let next: Stage = if panes.find_index({ one => one.0 == a.about.view }) is .Some(i) { .InPane(panes[i].1) }
+            else if a.stage is .InPane(_) { .Inline } else { continue }
+        if a.stage is .InPane(old) && next is .InPane(new) && old == new { continue }
+        a.stage = next
+        changed = true
+    }
+    changed
+}
+/// The running page of an app, which goes on elsewhere.
+pub fn State.take_page(mut s: State, view: str) -> Option<client.plugin_page.State> {
+    let i = s.apps.find_index({ a => a.about.view == view && a.page.runs() })?
+    let fresh = page_of(s.apps[i].about)
+    .Some(std.mem.replace(mut s.apps[i].page, move fresh))
+}
+/// The page of an app goes on in the chat.
+pub fn State.come_back(mut s: State, one: Shown, move page: client.plugin_page.State) {
+    let i = s.apps.find_index({ a => a.row == one.row }) ?? {
+        s.apps.push(App { row: one.row, page: page_of(one.app), about: one.app.clone() })
+        s.apps.len() - 1
+    }
+    if s.apps[i].at is .Some(id) { page.stands_at(id) }
+    let shape = page.shape()
+    if shape.height is .Some(h) { s.apps[i].height = h }
+    if shape.has_frame is .Some(has) { s.apps[i].has_frame = has }
+    s.apps[i].page = move page
+    s.apps[i].stage = .Inline
+}
+pub fn State.ground(s: State) -> Option<Ground> { s.ground }
+/// Something about the machine or its plugins changed, so what went wrong before can work now.
+pub fn State.recover(mut s: State) { for a in mut s.apps { a.page.recover() } }
+
+/// After every event of the app. `visible` says whether anybody sees the chat. Says whether an app looks different now.
+pub fn State.turn(
+    mut s: State, mut window: webview.Window, visible: bool
+    machine: client.workspaces.MachineId, replies: Vec<client.web.Reply>, outside: Option<ui.Id>
+) -> bool needs { webview.Pages, client.web.Routes } {
+    let changed = false
+    for a in mut s.apps {
+        let in_sight = visible && s.in_sight.contains(a.row)
+        if !(a.stage is .Inline) || !in_sight && !a.page.runs() { continue }
+        if s.ground is .Some(g) { a.page.behind(if a.has_frame { g.framed } else { g.plain }) }
+        if a.page.turn(mut window, in_sight, machine, replies, outside) { changed = true }
+        s.links.append_move(a.page.take_links())
+        for m in move a.page.take_messages() {
+            match move m {
+                .Height(h) => a.height = h
+                .HasBorder(has) => a.has_frame = has
+                .Said { text, view } => if view == a.about.view {
+                    s.messages.push(Message { text, view, name: a.about.name.clone() })
+                }
+                .Wants(.Fullscreen, request) if a.page.can_show_as(.Fullscreen) => {
+                    s.asks.push(.Open(a.about.clone(), request))
+                    changed = true
+                }
+                .Wants(_, request) => a.page.shows_as(.Inline, request)
+                .Ends => {
+                    let old = std.mem.replace(mut a.page, page_of(a.about))
+                    old.end("The app asked to close.")
+                    s.ending.push(move old)
+                    a.stage = .Closed
+                }
+                .Knows(_) | .Link(_) | .Missing => {}
+            }
+        }
+    }
+    for old in mut s.ending { let _ = old.turn(mut window, false, machine, replies, .None) }
+    s.ending.retain { old => !old.has_ended() }
+    changed
+}
+
+/// What happened to the row of an app, or to its page.
+pub enum Msg {
+    Row(transcript.RowId, transcript.AppMsg), Page(transcript.RowId, client.plugin_page.Msg)
+    /// The colors of the app changed, or the chat was drawn for the first time.
+    StandOn(Ground)
+}
+pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move m {
+        .StandOn(ground) => s.ground = .Some(ground)
+        .Page(row, what) => s.pass(row, move what, mut cmds)
+        .Row(row, .Act) => {
+            for a in mut s.apps {
+                if a.row != row { continue }
+                if a.stage is .InPane(_) { s.asks.push(.Show(a.about.view.clone())); return }
+                a.stage = .Inline
+            }
+            s.pass(row, .Retry, mut cmds)
+        }
+        .Row(row, .At(id)) => {
+            for a in mut s.apps { if a.row == row { a.at = .Some(id) } }
+            s.pass(row, .PageAt(id), mut cmds)
+        }
+        .Row(row, .Keyboard(has)) => s.pass(row, .Keyboard(has), mut cmds)
+    }
+}
+priv fn State.pass(
+    mut s: State, row: transcript.RowId, move what: client.plugin_page.Msg, mut cmds: ui.Cmds<Msg>
+) {
+    let i = s.apps.find_index({ a => a.row == row }) ?? return
+    cmds.scope({ (move m: client.plugin_page.Msg) -> Msg => .Page(row, move m) }) { mut c =>
+        s.apps[i].page.on(move what, mut c)
+    }
+}
+
+/// One that nobody has seen yet has the room that it will probably need.
+pub fn first_card(about: client.chats.PluginApp) -> transcript.AppCard {
+    transcript.AppCard {
+        name: about.name.clone(), height: FIRST_HEIGHT, content: .Page { slot: .None, snapshot: .Waiting }
+    }
+}
+pub fn State.has(s: State, row: transcript.RowId) -> bool { s.apps.any({ a => a.row == row }) }
+/// What the row of an app shows.
+pub fn State.card(s: State, row: transcript.RowId, about: client.chats.PluginApp) -> transcript.AppCard {
+    for a in s.apps {
+        if a.row != row { continue }
+        let content: transcript.AppContent = if a.stage is .Closed {
+            .Note { symbol: client.icons.Icon.Dismiss.symbol(), text: "App closed.", action: "Reopen" }
+        } else if a.stage is .InPane(.Beside) {
+            .Note { symbol: client.icons.Icon.SplitRight.symbol(), text: "Open beside the chat.", action: "Show" }
+        } else if a.stage is .InPane(.OwnTab) {
+            .Note { symbol: client.icons.Icon.AppWindow.symbol(), text: "Open in its own tab.", action: "Show Tab" }
+        } else if a.page.problem() is .Some(why) {
+            .Note { symbol: client.icons.Icon.Failed.symbol(), text: move why, action: "Try Again" }
+        } else { .Page { slot: a.page.slot(), snapshot: a.page.snapshot() } }
+        return transcript.AppCard { name: about.name.clone(), height: a.height, has_frame: a.has_frame, content }
+    }
+    first_card(about)
+}

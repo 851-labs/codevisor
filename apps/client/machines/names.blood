@@ -1,0 +1,38 @@
+namespace client.machines
+
+/// What each machine is called where a person has to tell them apart. Of several with one name this computer keeps it,
+/// and the others are numbered like computers of one name in a network: “MacBook Pro (2)”. `all` begins with this one.
+pub fn names_apart(all: [client.workspaces.Machine]) -> Vec<str> {
+    let names = [m.name.clone() for m in all]
+    // In the order of their ids, so that each has the same number tomorrow.
+    let order: Vec<u64> = [i for i in 1..all.len()]
+    order.sort_by({ a, b => all[a].id.text.cmp(all[b].id.text) })
+    let taken: Vec<str> = if all.is_empty() { [] } else { [all[0].name.clone()] }
+    for i in order {
+        let base = all[i].name
+        let (name, n) = (base.clone(), 1u64)
+        while !base.is_empty() && (taken.contains(name) || n > 1 && all.any({ m => m.name == name })) {
+            n += 1
+            name = "$base ($n)"
+        }
+        taken.push(name.clone())
+        names[i] = move name
+    }
+    names
+}
+
+priv fn m(id: str, name: str) -> client.workspaces.Machine {
+    client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: id.clone() }, name: name.clone(), kind: .Laptop, reach: .Connecting
+    }
+}
+test "machines of one name are told apart, each with the same number whatever the order" {
+    let (own, b, c) = (m("here", "MacBook Pro"), m("b", "MacBook Pro"), m("c", "MacBook Pro"))
+    assert names_apart([own.clone(), c.clone(), b.clone()]) == ["MacBook Pro", "MacBook Pro (3)", "MacBook Pro (2)"]
+    assert names_apart([own.clone(), b.clone(), c.clone()]) == ["MacBook Pro", "MacBook Pro (2)", "MacBook Pro (3)"]
+    // Two others share one, and somebody has chosen a name that looks like a number of ours.
+    let chosen = m("a", "MacBook Pro (2)")
+    assert names_apart([m("here", "Desk"), b.clone(), c.clone()]) == ["Desk", "MacBook Pro", "MacBook Pro (2)"]
+    assert names_apart([own.clone(), b.clone(), chosen]) == ["MacBook Pro", "MacBook Pro (3)", "MacBook Pro (2)"]
+    assert names_apart([m("here", ""), m("b", ""), c]) == ["", "", "MacBook Pro"]
+}

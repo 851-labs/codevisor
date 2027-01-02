@@ -27,6 +27,21 @@ priv fn OwnerRow.row(o: OwnerRow) -> Row {
     (move row).with_id(.from_key(o.key))
 }
 
+/// The same with one entry for rows that stay and follow each other on the page.
+priv fn State.in_stretches(s: State, next: Vec<RowUpdate>) -> Vec<RowUpdate> {
+    let out: Vec<RowUpdate> = []
+    for update in next {
+        match update {
+            .Unchanged(id) => if !out.is_empty() && out[out.len() - 1] is .Stretch { first, last }
+                && s.row_index(last) is .Some(i) && s.row_index(id) == .Some(i + 1) {
+                out[out.len() - 1] = .Stretch { first, last: id }
+            } else { out.push(.Stretch { first: id, last: id }) }
+            .Stretch { first, last } => out.push(.Stretch { first, last })
+            .Changed(row) => out.push(.Changed(row.clone()))
+        }
+    }
+    out
+}
 /// What is wrong with it, or "".
 priv fn fault(s: State, owner_rows: Vec<OwnerRow>) -> str {
     if s.rows.len() != owner_rows.len() { return "count" }
@@ -87,7 +102,7 @@ test "whatever comes, grows and goes, the page shows what the owner has, and res
                     next.push(if keeps && o.sent == now { .Unchanged(.from_key(o.key)) } else { .Changed(o.row()) })
                     o.sent = now
                 }
-                d.page.view.sync(move next, d.scene.now_ns)
+                d.page.view.sync(if t.bool() { d.page.view.in_stretches(next) } else { move next }, d.scene.now_ns)
                 if t.bool() { d.redraw() }
             } else {
                 match does {

@@ -28,6 +28,7 @@ pub enum Msg {
     Tab(TabAction), ClosePane(str, kit.dock.PaneId), Confirm(Confirmation), Stopped
     MoveTabIntoSplit(str, kit.dock.Side)
     Drag(kit.reorder.DragMsg), Panes(kit.dock.Msg)
+    App(client.chat_apps.Move)
     Content { tab: str, pane: kit.dock.PaneId, msg: client.contents.Msg }
 }
 /// A delayed answer belongs to this tab or split even if selection changes.
@@ -100,6 +101,7 @@ pub struct State {
     priv offers: Offers = .Due([])
     priv leaving: Vec<ClosingPage> = []
     priv accepted: Vec<Confirmation> = []
+    priv app_moves: client.chat_apps.Moves = client.chat_apps.Moves.new()
     priv grants: Vec<client.web.Channel> = []
     priv browser_serial: u64 = 0
     /// Links out of pages beside a bot. It has no tabs, so they open in the browser of this computer.

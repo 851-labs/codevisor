@@ -16,7 +16,7 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env, std.sys.Cl
     let world_name = value_after(args, "--world")
     let world = samples.World.named(world_name)
     if world.is_none() && !world_name.is_empty() {
-        fail ArgumentError { reason: "--world is ordinary, panes, offline or family, not $world_name" }
+        fail ArgumentError { reason: "--world is ordinary, panes, answer, offline or family, not $world_name" }
     }
     let known = match source {
         .Samples => if args.any({ x => x == "--many" }) { samples.long_snapshot(MANY) }

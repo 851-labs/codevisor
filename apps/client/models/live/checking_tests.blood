@@ -7,6 +7,6 @@ priv fn harness(id: str, state: str) -> str {
 }
 test "nobody is asked to sign in before the machine has checked who is" {
     let body = "{\"harnesses\":[${harness("one", "checking")},${harness("two", "unauthenticated")},${harness("three", "expired")}]}"
-    let .Ok(all) = catalog(.Answered(api.Json { text: body })) else { return assert false }
+    let all = harnesses_of(std.json.decode<api.ServerCapabilities>(body)?)
     assert all.len() == 3 && all[0].access is .Checking && all[1].access is .SignIn && all[2].access is .SignIn
 }

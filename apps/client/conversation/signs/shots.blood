@@ -1,8 +1,10 @@
 /// The files that a workflow made. Its pictures come when somebody opens it, and open in the lightbox.
 namespace client.conversation
 
+struct Shot { file: client.chats.Attachment, stage: Thumbnail }
+
 priv fn files_in(step: client.chats.Step) -> Vec<client.chats.Attachment> {
-    if step.gateway is .Workflow(w) { w.files.clone() } else { [] }
+    if step.gateway is .Workflow(w) { w.get().files.clone() } else { [] }
 }
 priv fn is_picture(f: client.chats.Attachment) -> bool { client.media.kind(f.name, f.mime_type) is .Picture }
 
@@ -45,7 +47,7 @@ fn State.want_shots(mut s: State, id: transcript.RowId, now: u64) {
             // One that failed is asked for again.
             s.art.shots.retain { old => old.file.file_id != f.file_id || !(old.stage is .Failed(_)) }
             if s.art.shots.any({ old => old.file.file_id == f.file_id }) { continue }
-            s.art.shots.push(Tile { file: move f, stage: .Requested })
+            s.art.shots.push(Shot { file: move f, stage: .Requested })
         }
         return
     }
@@ -77,7 +79,7 @@ fn State.shot_arrived(mut s: State, move e: client.media.Event, now: u64) {
     s.repaint({ t => t.parts.any({ part => part is .Did(step) && makes(step, file.file_id) }) }, now)
 }
 priv fn makes(step: client.chats.Step, file: str) -> bool {
-    step.gateway is .Workflow(w) && w.files.any({ f => f.file_id == file })
+    step.gateway is .Workflow(w) && w.get().files.any({ f => f.file_id == file })
         || step.children.any({ child => makes(child, file) })
 }
 /// Makes the rows of some turns again.

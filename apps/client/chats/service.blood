@@ -15,6 +15,8 @@ pub service Chats {
     fn send(chat: client.workspaces.ChatId, text: str, attachments: Vec<Attachment>) -> str
     /// The first message uses the chat ID as its stable message ID across process restarts.
     fn send_first(chat: client.workspaces.ChatId, text: str, attachments: Vec<Attachment>)
+    /// What an app says in the chat, in its own name and not in that of the person.
+    fn send_for_app(chat: client.workspaces.ChatId, text: str, plugin: str, view: str)
     /// Asks the machine to wait until the current turn finishes, even when it could steer the agent.
     fn queue(chat: client.workspaces.ChatId, text: str, attachments: Vec<Attachment>) -> str
     /// Asks for an answer to a message again that the chat has, whoever sent it. It keeps its place and its sender.

@@ -96,7 +96,7 @@ pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p:
             }
             if s.typed != .Some(at) { v.tell(.Typed(at)) }
             v.scope("message", { (move m: client.composer.Msg) -> Msg => .Compose(move m) }) { mut v =>
-                s.composer.draw(layout, layout.height(), s.availability(known), p, mut v)
+                s.composer.draw(layout, layout.height(), s.availability(known), p, mut v, s.refusal(known))
             }
             s.pickers(known, w, p, mut v)
             s.profile_status(known, p, mut v)

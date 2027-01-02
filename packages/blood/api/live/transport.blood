@@ -87,12 +87,16 @@ priv fn reply_of(a: http_client.Answer) -> api.Reply {
         return .Answered(api.Json { text: if a.body.is_empty() { "null" } else { a.body.clone() } })
     }
     let said = std.json.Cursor.new(a.body).str_or("error", "") ?? ""
+    let code = std.json.Cursor.new(a.body).str_or("code", "") ?? ""
+    if a.status == 409 && code == "updating" { return .Failed(.Updating { reason: said }) }
     .Failed(.Refused { status: a.status, message: if said.is_empty() { "The server said ${a.status}" } else { said } })
 }
 
 test "a server's no keeps its reason, and an empty yes is an answer" {
     assert reply_of(.{ status: 409, body: r#"{"error":"It’s working"}"# })
         == .Failed(.Refused { status: 409, message: "It’s working" })
+    assert reply_of(.{ status: 409, body: r#"{"error":"Codevisor is updating","code":"updating"}"# })
+        == .Failed(.Updating { reason: "Codevisor is updating" })
     assert reply_of(.{ status: 502, body: "<html>" }) == .Failed(.Refused { status: 502, message: "The server said 502" })
     assert reply_of(.{ status: 204, body: "" }).done() is .Ok(_)
 }

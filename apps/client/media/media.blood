@@ -4,7 +4,8 @@ namespace client.media
 @derive(Eq, Show) pub enum Origin {
     Local(str)
     LinkPreview { machine: str, url: str }
-    PluginIcon { machine: str, plugin: str, host: str, dark: bool }
+    /// With `is_due` a copy from before doesn't count, because something about the plugin changed.
+    PluginIcon { machine: str, plugin: str, host: str, dark: bool, is_due: bool = false }
     SiteIcon { machine: str, origin: str, dark: bool }
     /// Of an iPhone app that an answer built. The chat has it already, as a PNG in base64.
     BuildIcon { build: str, png: str }
@@ -14,6 +15,8 @@ namespace client.media
     /// A file of a post in the feed. The post can be there before its files are on all of these machines.
     Post { machines: Vec<str>, file: str }
     Workspace { machine: str, path: str }
+    /// What an answer calls a file that the server has no copy of. A path can start in the folder of the chat.
+    Named { machine: str, chat: str, path: str }
 }
 @derive(Copy, Eq, Show) pub enum Kind { Picture, Video, Audio, Pdf, Model, Markdown, Html, Other }
 @derive(Eq, Show) pub struct Source {

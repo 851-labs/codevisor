@@ -102,7 +102,7 @@ priv fn Said.update_step(s: Said, mut step: client.chats.Step, item: str) -> boo
     if step.kind is .ImageGeneration && s.raw_output is .Some(raw) {
         if (try raw.read<Generation>()) is .Ok(g) {
             if step.stage is .Done { .. } && g.attachment is .Some(file) {
-                step.stage = .Generated(file.clone())
+                step.stage = .Generated(std.Box.new(file.clone()))
                 result = .Some(api.Json.of(file.name))
             } else if g.message is .Some(message) { result = .Some(api.Json.of(message)) }
         }
@@ -158,7 +158,7 @@ test "the image tool keeps the attachment out of the text preview" {
     assert event.apply_tool(mut t)
     assert !event.apply_tool(mut t)
     let .Did(step) = t.parts[0] else { assert false; return }
-    assert step.stage is .Generated(f) && f.file_id == "one" && step.output == "Wave.png"
+    assert step.stage is .Generated(f) && f.get().file_id == "one" && step.output == "Wave.png"
     event.status = .Some("failed")
     event.state_revision = .Some(2)
     assert !event.apply_tool(mut t)

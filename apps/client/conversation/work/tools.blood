@@ -56,12 +56,29 @@ fn tool_step(
         })
     } else { .None }
     transcript.WorkStep {
-        caption: if step.kind is .Command && step.title != title { step.title.clone() } else { "" }
+        // An exit code is a detail for the tooltip. That a command never ran isn't.
+        caption: if step.kind is .Command && step.stage is .Done { .. } | .Failed { .. } && step.title != title {
+            step.title.clone()
+        } else { "" }
+        is_running: step.stage is .Running | .Waiting
         subagent, id: .Some(row_id(turn, "tool ${step.id}")), symbol: icon.symbol(), title, detail, file
         output_style
         patch: step.patch.clone()
         children: move children
     }
+}
+
+/// A step of a turn. Once that has ended nothing in it goes on, even if the agent never said how a step went.
+fn turn_step(
+    t: client.chats.Turn, step: client.chats.Step, bodies: Vec<Reading>, art: Art = Art {}
+) -> transcript.WorkStep {
+    let out = tool_step(t.id, step, bodies, art)
+    if !(t.progress is .Running(_)) { rest(mut out) }
+    out
+}
+priv fn rest(mut step: transcript.WorkStep) {
+    step.is_running = false
+    for child in mut step.children { rest(mut child) }
 }
 
 /// Keep the disclosure in reach, even when the server preview is many short lines.

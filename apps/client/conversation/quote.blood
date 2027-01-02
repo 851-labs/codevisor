@@ -1,7 +1,10 @@
 namespace client.conversation
 
 /// The machine is back after it was away.
-pub fn State.recover(mut s: State) { s.composer.recover() }
+pub fn State.recover(mut s: State) {
+    s.composer.recover()
+    s.apps.recover()
+}
 pub fn State.harnesses_changed(mut s: State, machine: client.workspaces.MachineId) {
     s.composer.harnesses_changed(machine)
 }

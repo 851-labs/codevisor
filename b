@@ -5,6 +5,13 @@ scripts=$root/packages/blood/scripts
 tool() { sh "$scripts/tool.sh" "$@"; }
 case "${1:-}" in help | -h | "") exec sh "$scripts/tool.sh" help ;; esac
 case "${1:-} ${2:-}" in "drive start") ;; "drive "*) shift; exec sh "$scripts/tool.sh" drive "$@" ;; esac
+can_link_without_rust=$([ "$(uname -s)" = Linux ] || echo yes)
+if [ -z "$can_link_without_rust" ]; then
+    case " $* " in
+    " speed "*" --help "* | " speed "*" -h "* | " compare "*" --help "* | " compare "*" -h "* | " compare "*" --list "* | " compare "*" --picture "*) ;;
+    " client "* | " drive "* | " speed "* | " pictures "* | " compare "* | " package "*) node "$scripts/rust.mjs" ;;
+    esac
+fi
 . "$scripts/compiler.sh"
 cd "$root"
 if ! packages=$("$blood" pkg fetch 2>&1); then echo "$packages" >&2; exit 1; fi
@@ -34,10 +41,7 @@ build_unoptimized_on_mac() { if [ "$(uname -s)" = Darwin ]; then BLOOD_FLAGS=${B
 build_app() (
     mkdir -p build
     arch=${platform#*-}
-    profile=${1:-debug}
-    if [ "${2:-}" = host ] && [ "${platform%-*}" = darwin ]; then
-        queue node "$scripts/mac-host.mjs" "$arch" "$profile" >&2
-    fi
+    profile=${1:-debug} companion_kind=${2:-}
     case "$platform:${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-}}" in
     win32-arm64:* | win32-*:ARM64)
         if [ -n "${VCToolsInstallDir:-}" ] && [ -n "${WindowsSdkDir:-}" ] && [ -n "${WindowsSDKVersion:-}" ]; then
@@ -53,6 +57,9 @@ build_app() (
     if [ "$profile" != pictures ]; then
         queue node "$scripts/screen-channel.mjs" "$arch" "$profile" >&2
         case "$platform" in linux-*) node "$scripts/linux/pdfium.mjs" "$arch" >&2 ;; esac
+    fi
+    if [ "$companion_kind" = host ] && [ "${platform%-*}" = darwin ]; then
+        queue node "$scripts/mac-host.mjs" "$arch" "$profile" >&2
     fi
     case "$platform" in
     win32-*)

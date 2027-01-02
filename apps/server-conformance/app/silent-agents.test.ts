@@ -125,6 +125,46 @@ test.skipIf(process.platform === "win32")(
   120_000
 )
 
+const CLAUDE_FALLS_SILENT = `#!/bin/sh
+case "$1" in
+  --version) echo "2.1.300 (Claude Code)"; exit;;
+  auth) echo '{"loggedIn":true,"authMethod":"claude.ai"}'; exit;;
+esac
+echo started >> "$HOME/claude-starts"
+trap "" TERM
+while :; do sleep 1; done
+`
+
+test.skipIf(process.platform === "win32")(
+  "says in the chat that Claude doesn't answer, and then leaves it alone",
+  async () => {
+    const { ask, home } = await open()
+    writeFileSync(join(home, "bin/claude"), CLAUDE_FALLS_SILENT, { mode: 0o755 })
+    const accounts = "/v1/harnesses/claude-code/accounts"
+    const { id: account } = shaped<Harness>(await ask(accounts, { label: "Test" }))
+    await ask(`${accounts}/${account}/auth/probe`, {})
+    await ask(`${accounts}/${account}/activate`, {})
+    await ask("/v1/projects", { id: "project", folderPath: join(home, "project") })
+    await ask("/v1/sessions", { id: CHAT, projectId: "project", harnessId: "claude-code" })
+    await ask(`/v1/sessions/${CHAT}/prompt`, { text: "hello" })
+    await vi.waitFor(async () => {
+      const { items } = shaped<Transcript>(await ask(`/v1/sessions/${CHAT}/transcript`))
+      expect(items.at(-1)?.stopDetail).toMatch(/hasn’t answered|doesn’t answer/)
+    }, patience)
+
+    const rows = shaped<ReadonlyArray<Harness>>(await ask("/v1/harnesses"))
+    expect(rows.find(({ id }) => id === "claude-code")).toMatchObject({
+      enabled: true,
+      silentSince: expect.any(String)
+    })
+    const starts = () => readFileSync(join(home, "claude-starts"), "utf8").trim().split("\n").length
+    const before = starts()
+    await ask("/v1/capabilities?harnessId=claude-code&check=now")
+    expect(starts()).toBe(before)
+  },
+  120_000
+)
+
 test.skipIf(process.platform === "win32")(
   "leaves no silent agent behind when the server stops",
   async () => {

@@ -2,6 +2,7 @@
 #include "linux.h"
 
 #include <math.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
@@ -57,6 +58,28 @@ void point(Page *page, const GuestPointer *to) {
     }
     RELEASE(host);
     if (to->act == GUEST_UP || to->act == GUEST_SCROLLS) touch_page(page);
+}
+// Chromium makes a tap, a scroll, a zoom or a menu of it, if the page has no use for it.
+void touch(Page *page, const GuestFinger *is) {
+    static const cef_touch_event_type_t types[] = {
+        [GUEST_FINGER_DOWN] = CEF_TET_PRESSED, [GUEST_FINGER_MOVES] = CEF_TET_MOVED, [GUEST_FINGER_UP] = CEF_TET_RELEASED, [GUEST_FINGER_LOST] = CEF_TET_CANCELLED,
+    };
+    if (is->act >= COUNT_OF(types)) return;
+    const Corner corner = corner_of(page);
+    const float scale = (float)scale_of(page);
+    const cef_touch_event_t event = {
+        .id = (int)(is->id & INT32_MAX), .x = is->x - (float)corner.x / scale, .y = is->y - (float)corner.y / scale, .type = types[is->act], .modifiers = flags_of(is->held),
+        .pointer_type = CEF_POINTER_TYPE_TOUCH,
+    };
+    if (is->act == GUEST_FINGER_DOWN) {
+        hide_hint(page);
+        begin_clipboard();
+        drop_menus(page);
+    }
+    cef_browser_host_t *host = page->browser->get_host(page->browser);
+    host->send_touch_event(host, &event);
+    RELEASE(host);
+    if (is->act != GUEST_FINGER_DOWN) touch_page(page);
 }
 
 int CEF_CALLBACK cursor_changed(cef_display_handler_t *self, cef_browser_t *browser, cef_cursor_handle_t handle, cef_cursor_type_t type, const cef_cursor_info_t *own) {

@@ -16,7 +16,7 @@ enum {
     ACTION_ZOOM_OUT, ACTION_ZOOM_RESET, ACTION_ANSWER, ACTION_CANCEL_FILE, ACTION_OPEN_FILE, ACTION_REVEAL_FILE,
     ACTION_CLEAR_FILE, ACTION_TOOLS, ACTION_CHECK, ACTION_FREEZE, ACTION_THAW, ACTION_DEVICE, ACTION_FETCH,
     ACTION_ASK_CLOSE, ACTION_OFFER, ACTION_MOUSE, ACTION_INSERT, ACTION_ENABLE, ACTION_CHOOSE, ACTION_GIVE_FILES,
-    ACTION_LEAVE, ACTION_RUN,
+    ACTION_LEAVE, ACTION_RUN, ACTION_EVALUATE,
     // `Opening`, then the address, then the session of a proxy as JSON.
     ASK_OPEN = 100,
     // `Place`: the client has taken the page that a popup already has.
@@ -33,6 +33,8 @@ enum {
     // ---- Only on Linux, as ../ui/linux/guests.h says them
     // `GuestPointer`
     ASK_POINTER = 200,
+    // `GuestFinger`
+    ASK_TOUCH,
     // `GuestKey`
     ASK_KEY,
     // `Marked`, then text that an input method hasn't decided yet.

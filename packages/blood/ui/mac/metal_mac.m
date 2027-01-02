@@ -389,7 +389,8 @@ typedef struct {
 
 typedef enum {
     PIPE_QUAD, PIPE_TRI, PIPE_GLYPH, PIPE_GLYPH_COLOR, PIPE_ICON, PIPE_GLYPH_LESS, PIPE_ICON_LESS, PIPE_STROKE, PIPE_IMAGE, PIPE_BLUR_FIRST, PIPE_BLUR, PIPE_LOOK, PIPE_GLASS,
-    PIPE_EDGE, PIPE_EDGE_LESS, PIPE_FILM_FIRST, PIPE_FILM, PIPE_FILM_WIDE, PIPE_UPLOAD_MASK, PIPE_UPLOAD, PIPE_COUNT
+    PIPE_EDGE, PIPE_EDGE_LESS, PIPE_FILM_FIRST, PIPE_FILM, PIPE_FILM_WIDE, PIPE_UPLOAD_MASK, PIPE_UPLOAD,
+    PIPE_FINE_BLUR_FIRST, PIPE_FINE_BLUR, PIPE_FINE_LOOK, PIPE_COUNT
 } UiPipeline;
 
 // One retained snapshot per encode: a frame never mixes a reloaded shader with an old one.
@@ -5527,6 +5528,9 @@ static bool build_pipeline(UiMetalPipelines *p, UiPipeline pass, bool wide, char
         [PIPE_BLUR_FIRST]  = { @"vs_fullscreen", @"fs_blur_first" },
         [PIPE_BLUR]        = { @"vs_fullscreen", @"fs_blur" },
         [PIPE_LOOK]        = { @"vs_fullscreen", @"fs_look" },
+        [PIPE_FINE_BLUR_FIRST] = { @"vs_fullscreen", @"fs_blur_first" },
+        [PIPE_FINE_BLUR]   = { @"vs_fullscreen", @"fs_blur" },
+        [PIPE_FINE_LOOK]   = { @"vs_fullscreen", @"fs_look" },
         [PIPE_GLASS]       = { @"vs_glass", @"fs_glass" },
         [PIPE_EDGE]        = { @"vs_glass", @"fs_edge" },
         [PIPE_EDGE_LESS]   = { @"vs_glass", @"fs_edge" },
@@ -5548,8 +5552,9 @@ static bool build_pipeline(UiMetalPipelines *p, UiPipeline pass, bool wide, char
     MTLRenderPipelineColorAttachmentDescriptor *color = pd.colorAttachments[0];
     bool upload = pass == PIPE_UPLOAD_MASK || pass == PIPE_UPLOAD;
     color.pixelFormat = pass == PIPE_UPLOAD_MASK ? MTLPixelFormatR8Unorm : upload ? MTLPixelFormatBGRA8Unorm : wide ? UI_WIDE_FORMAT : UI_TARGET_FORMAT;
-    bool blur = pass == PIPE_BLUR_FIRST || pass == PIPE_BLUR || pass == PIPE_LOOK;
-    if (blur) color.pixelFormat = MTLPixelFormatRGB10A2Unorm;
+    bool fine = pass == PIPE_FINE_BLUR_FIRST || pass == PIPE_FINE_BLUR || pass == PIPE_FINE_LOOK;
+    bool blur = fine || pass == PIPE_BLUR_FIRST || pass == PIPE_BLUR || pass == PIPE_LOOK;
+    if (blur) color.pixelFormat = fine ? MTLPixelFormatRGBA16Float : MTLPixelFormatRGB10A2Unorm;
     bool film = pass == PIPE_FILM_FIRST || pass == PIPE_FILM || pass == PIPE_FILM_WIDE;
     if (film) color.pixelFormat = MTLPixelFormatRGBA16Float;
     if (!blur && !film && !upload) {
@@ -5568,7 +5573,7 @@ static bool build_pipeline(UiMetalPipelines *p, UiPipeline pass, bool wide, char
         color.destinationRGBBlendFactor = MTLBlendFactorOne;
     }
     if (pass == PIPE_EDGE_LESS) color.rgbBlendOperation = MTLBlendOperationReverseSubtract;
-    if (pass == PIPE_LOOK) color.writeMask = MTLColorWriteMaskNone;
+    if (pass == PIPE_LOOK || pass == PIPE_FINE_LOOK) color.writeMask = MTLColorWriteMaskNone;
     NSError *err = nil;
     id<MTLRenderPipelineState> made = [p->library.device newRenderPipelineStateWithDescriptor:pd error:&err];
     if (wide) p->wide[pass] = made;
@@ -5617,6 +5622,8 @@ static void glass_release(UiMetal *m);
 static void glass_forget(UiMetal *m);
 static inline void bind_target_px(id<MTLRenderCommandEncoder> enc, id<MTLTexture> tex, const FrameUniforms *u);
 static void glass_kinds(const UiMetal *m, const UiLastFrame *f, bool *glass, bool *bar, bool *material);
+// Whether the desktop can show through its frames.
+static inline bool is_clear(const UiMetal *m) { return m->clear.alpha < 1.0; }
 static bool frame_pipelines(UiMetal *m, const UiLastFrame *f, bool wide, UiMetalPipelines *out) {
     bool glass, bar, material;
     glass_kinds(m, f, &glass, &bar, &material);
@@ -5630,9 +5637,12 @@ static bool frame_pipelines(UiMetal *m, const UiLastFrame *f, bool wide, UiMetal
         [PIPE_ICON_LESS] = f->has_less_ink,
         [PIPE_STROKE] = f->base_s_count || f->ov_s_count,
         [PIPE_IMAGE] = f->base_i_count || f->ov_i_count,
-        [PIPE_BLUR_FIRST] = glass,
-        [PIPE_BLUR] = glass,
-        [PIPE_LOOK] = glass,
+        [PIPE_BLUR_FIRST] = glass && !is_clear(m),
+        [PIPE_BLUR] = glass && !is_clear(m),
+        [PIPE_LOOK] = glass && !is_clear(m),
+        [PIPE_FINE_BLUR_FIRST] = glass && is_clear(m),
+        [PIPE_FINE_BLUR] = glass && is_clear(m),
+        [PIPE_FINE_LOOK] = glass && is_clear(m),
         [PIPE_EDGE] = bar || material,
         [PIPE_EDGE_LESS] = material,
         [PIPE_FILM_FIRST] = bar || material,
@@ -5646,7 +5656,7 @@ static bool frame_pipelines(UiMetal *m, const UiLastFrame *f, bool wide, UiMetal
 // The blur and the uploads have targets of their own, which are the same for every frame.
 static bool draws_on_frame(UiPipeline i) {
     return i != PIPE_BLUR_FIRST && i != PIPE_BLUR && i != PIPE_LOOK && i != PIPE_FILM_FIRST && i != PIPE_FILM && i != PIPE_FILM_WIDE
-        && i != PIPE_UPLOAD_MASK && i != PIPE_UPLOAD;
+        && i != PIPE_UPLOAD_MASK && i != PIPE_UPLOAD && i != PIPE_FINE_BLUR_FIRST && i != PIPE_FINE_BLUR && i != PIPE_FINE_LOOK;
 }
 
 // `out->state` has the ones for the target that was asked for.

@@ -11,7 +11,8 @@ struct PluginIcon {
     picture: str = ""
     round: IconRound = .Due
 }
-enum IconRound { Due, Asking(core.RequestId), Settled }
+/// `Changed` asks the machine, also when there is a copy here.
+enum IconRound { Due, Changed, Asking(core.RequestId), Settled }
 
 @budget(max_heap_allocs: 0)
 fn PluginIcon.belongs(i: PluginIcon, machine: str, plugin: str) -> bool { i.machine == machine && i.plugin == plugin }
@@ -34,15 +35,23 @@ pub fn PluginIcons.dress(mut s: PluginIcons, is_dark: bool) {
     s.is_dark = is_dark
     for i in mut s.icons { i.round = .Due }
 }
-/// Something about the plugins of `machine` changed, or it answers again. What it had no icon for can have one now.
+/// A plugin of `machine` came, went or was updated, and can have another icon now.
+pub fn PluginIcons.changed(mut s: PluginIcons, machine: str) {
+    for i in mut s.icons { if i.machine == machine { i.round = .Changed } }
+}
+/// `machine` answers again. What it had no icon for can have one now.
 pub fn PluginIcons.look_again(mut s: PluginIcons, machine: str) {
     for i in mut s.icons { if i.machine == machine && i.picture.is_empty() { i.round = .Due } }
 }
 pub fn PluginIcons.ask(mut s: PluginIcons) needs { Library } {
     for i in mut s.icons {
-        if !(i.round is .Due) { continue }
+        let is_due = match i.round {
+            .Asking(_) | .Settled => continue
+            .Due => false
+            .Changed => true
+        }
         let origin: Origin = .PluginIcon {
-            machine: i.machine.clone(), plugin: i.plugin.clone(), host: "", dark: s.is_dark
+            machine: i.machine.clone(), plugin: i.plugin.clone(), host: "", dark: s.is_dark, is_due
         }
         i.round = .Asking(Library.load(Source { origin, name: "Plugin icon", kind: .Picture }, .Small))
     }
@@ -108,5 +117,23 @@ test "a missing icon is looked for again only after something changed on its mac
         s.look_again("desk")
         s.ask()
         assert Server.asked().len() == 2
+    }
+}
+test "another icon is asked for when a plugin of the machine changed, and the last one stays until it is there" {
+    provide { Made } {
+        let s = PluginIcons {}
+        let _ = s.want("desk", "board")
+        s.ask()
+        s.receive(answer(1, "/old.png"))
+        s.changed("den")
+        s.ask()
+        assert Server.asked().len() == 1
+        s.changed("desk")
+        s.ask()
+        assert Server.asked()[0] is .PluginIcon { is_due: false, .. }
+        assert Server.asked()[1] is .PluginIcon { is_due: true, .. }
+        assert s.picture("desk", "board") == "file:/old.png"
+        s.receive(answer(2, "/new.png"))
+        assert s.picture("desk", "board") == "file:/new.png"
     }
 }

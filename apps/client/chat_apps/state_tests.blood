@@ -1,0 +1,227 @@
+namespace client.chat_apps
+
+/// Pages that open at once, and say what a test gives them.
+priv struct Shop {
+    opened: Vec<u32> = [], closed: Vec<u32> = [], said: Vec<(u32, webview.Change)> = []
+    commands: Vec<(u32, webview.Command)> = []
+}
+priv service World {
+    fn say(slot: u32, move change: webview.Change)
+    fn seen() -> Shop
+}
+priv layer Chromium: webview.Pages, World {
+    let all: std.sync.Mutex<Shop> = std.sync.Mutex.new(Shop {})
+    fn say(slot: u32, move change: webview.Change) { all.with { mut s => s.said.push((slot, move change)) } }
+    fn seen() -> Shop {
+        all.with { mut s => Shop { opened: s.opened.clone(), closed: s.closed.clone(), commands: s.commands.clone() } }
+    }
+    fn start() -> bool { true }
+    fn stop() {}
+    fn dark(is: bool) {}
+    fn open(host: u64, page: webview.Page, address: str, home: webview.Home) -> bool {
+        assert home is .App { .. } && address.contains("displayMode=inline") && address.contains("maxHeight=720")
+        all.with { mut s => s.opened.push(page.slot) }
+        true
+    }
+    fn navigate(page: webview.Page, action: webview.Navigation) {}
+    fn command(page: webview.Page, command: webview.Command) {
+        all.with { mut s => s.commands.push((page.slot, command.clone())) }
+    }
+    fn capture(page: webview.Page) {}
+    fn picture(host: u64, page: webview.Page, old: ui.ImageId) -> Option<webview.Picture> {
+        let size = ui.Size { w: 600.0, h: 240.0 }
+        .Some(webview.Picture { image: ui.ImageId { raw: 7 }, size, background: ui.Color.clear() })
+    }
+    fn icon(host: u64, icon: webview.Icon, old: ui.ImageId) -> ui.ImageId { ui.ImageId.none() }
+    fn release(host: u64, image: ui.ImageId) {}
+    fn transfer(page: webview.Page, from: u64, to: u64) -> bool { true }
+    fn close(host: u64, page: webview.Page) { all.with { mut s => s.closed.push(page.slot) } }
+    fn take(page: webview.Page, generation: u64, address: str) -> Vec<webview.Event> {
+        let (events, others): (Vec<webview.Event>, Vec<(u32, webview.Change)>) = ([], [])
+        let said = all.with { mut s => std.mem.take(mut s.said) }
+        for (slot, change) in move said {
+            if slot == page.slot { events.push(webview.Event { page, generation, change: move change }) }
+            else { others.push((slot, move change)) }
+        }
+        all.with { mut s => s.said.append_move(move others) }
+        events
+    }
+}
+priv layer Server: client.web.Routes {
+    let asked: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    let replies: std.sync.Mutex<Vec<client.web.Reply>> = std.sync.Mutex.new([])
+    fn connect(machine: client.workspaces.MachineId) -> core.RequestId { core.RequestId.new(0) }
+    fn way(machine: client.workspaces.MachineId) -> Option<u64> { .None }
+    fn keep(_machines: Vec<str>) {}
+    fn diagnose(machine: client.workspaces.MachineId, authority: str) -> core.RequestId { core.RequestId.new(0) }
+    fn restore(machine: client.workspaces.MachineId, pane: str) -> core.RequestId { core.RequestId.new(0) }
+    fn publish(machine: client.workspaces.MachineId, pane: str, navigation: client.web.Navigation) {}
+    fn launch(machine: client.workspaces.MachineId, page: client.web.Launch) -> core.RequestId {
+        let id = core.RequestId.new(asked.with { mut n => n += 1; n })
+        let address = "http://127.0.0.1:4000/v1/plugins/apps/a?token=t"
+        replies.with { mut all => all.push(client.web.Reply { id, route: .Launched(.Ok(address.clone())) }) }
+        id
+    }
+    fn offers(machine: client.workspaces.MachineId) -> core.RequestId { core.RequestId.new(0) }
+    fn take() -> Vec<client.web.Reply> { replies.with { mut all => std.mem.take(mut all) } }
+}
+
+priv fn app(name: str) -> Shown {
+    Shown { row: transcript.RowId.from_key(std.hash.fnv1a(name)), app: client.chats.PluginApp {
+        view: name.clone(), plugin: "notes", name: "Notes", tool: "draw", page: "ui://notes/a"
+    } }
+}
+priv struct Chat { state: State, window: webview.Window }
+priv fn Chat.new() -> Chat { Chat { state: State.new(), window: webview.Window.new() } }
+/// As often as it takes until nothing is on its way.
+priv fn Chat.settle(mut c: Chat) needs { webview.Pages, client.web.Routes } {
+    for _ in 0..3 {
+        let replies = client.web.Routes.take()
+        c.window.begin(1)
+        c.state.turn(mut c.window, true, client.workspaces.MachineId { text: "m" }, replies, .None)
+        c.window.finish()
+    }
+}
+priv fn Chat.see(mut c: Chat, names: [str]) needs { webview.Pages, client.web.Routes } {
+    c.state.show([app(name) for name in names])
+    c.settle()
+}
+priv fn Chat.card(c: Chat, name: str) -> transcript.AppCard {
+    let one = app(name)
+    c.state.card(one.row, one.app)
+}
+/// The app said `messages` as JSON.
+priv fn Chat.hear(mut c: Chat, slot: u32, messages: str) needs { webview.Pages, client.web.Routes, World } {
+    World.say(slot, .Evaluated(.Some(".[$messages]")))
+    c.settle()
+}
+
+test "an app opens once it is in sight, and its place follows what it says" {
+    provide { Chromium, Server } {
+        let c = Chat.new()
+        c.settle()
+        assert World.seen().opened.is_empty() && c.card("a").height == FIRST_HEIGHT
+        c.see(["a"])
+        let slot = World.seen().opened[0]
+        World.say(slot, .Finished)
+        World.say(slot, .Painted)
+        c.settle()
+        assert c.card("a").content is .Page { slot: .Some(shown), snapshot: .Ready { .. } } && shown == slot
+        c.hear(slot, r#"{"type":"size","height":410.5},{"type":"prefersBorder","value":false}"#)
+        assert c.card("a").height == 411.0 && !c.card("a").has_frame
+        c.hear(slot, r#"{"type":"openLink","url":"https://example.org/"},{"type":"message","text":"Go on","viewId":"b"},
+            {"type":"message","text":"Go on","viewId":"a"}"#)
+        assert c.state.take_links() == ["https://example.org/"]
+        assert c.state.take_messages() == [Message { text: "Go on", view: "a", name: "Notes" }]
+        // It goes on while somebody reads elsewhere in the chat.
+        c.see([])
+        assert World.seen().closed.is_empty()
+    }
+}
+
+test "only six pages run, and one that had to go comes back as tall as it was" {
+    provide { Chromium, Server } {
+        let c = Chat.new()
+        c.see(["a"])
+        let first = World.seen().opened[0]
+        World.say(first, .Finished)
+        World.say(first, .Painted)
+        c.settle()
+        c.hear(first, r#"{"type":"size","height":300}"#)
+        for name in ["b", "c", "d", "e", "f"] { c.see([name.clone()]) }
+        assert World.seen().opened.len() == 6 && World.seen().closed.is_empty()
+        c.see(["g"])
+        // It may still save what it has.
+        let farewell = World.seen().commands.any({ one =>
+            one.0 == first && one.1 is .Evaluate(script) && script.contains("teardown(\"The chat no longer shows this app.\")")
+        })
+        assert farewell && World.seen().closed.is_empty() && c.card("a").height == 300.0
+        World.say(first, .Evaluated(.Some("done")))
+        c.settle()
+        assert World.seen().closed == [first]
+        c.see(["a"])
+        assert World.seen().opened.len() == 8 && c.card("a").height == 300.0
+    }
+}
+
+test "an app that asked to close says so, and opens anew when somebody wants it" {
+    provide { Chromium, Server } {
+        let c = Chat.new()
+        c.see(["a"])
+        let slot = World.seen().opened[0]
+        World.say(slot, .Finished)
+        World.say(slot, .Painted)
+        c.settle()
+        c.hear(slot, r#"{"type":"requestTeardown"}"#)
+        assert c.card("a").content is .Note { text, action, .. } && text == "App closed." && action == "Reopen"
+        World.say(slot, .Evaluated(.None))
+        c.settle()
+        assert World.seen().closed == [slot] && World.seen().opened.len() == 1
+        let cmds = ui.Cmds.new<Msg>()
+        c.state.on(.Row(app("a").row, .Act), mut cmds)
+        c.settle()
+        assert World.seen().opened.len() == 2 && c.card("a").content is .Page { .. }
+    }
+}
+
+test "an app that couldn't load says why and can be tried again" {
+    provide { Chromium, Server } {
+        let c = Chat.new()
+        c.see(["a"])
+        World.say(World.seen().opened[0], .Failed(401))
+        c.settle()
+        let .Note { text, action, .. } = c.card("a").content else { return assert false }
+        assert text == "The link to this page has expired." && action == "Try Again"
+        let cmds = ui.Cmds.new<Msg>()
+        c.state.on(.Row(app("a").row, .Act), mut cmds)
+        c.settle()
+        assert World.seen().opened.len() == 2
+    }
+}
+
+test "an app that goes into a pane keeps its page, and its row says where it is" {
+    provide { Chromium, Server } {
+        let c = Chat.new()
+        c.see(["a"])
+        let slot = World.seen().opened[0]
+        World.say(slot, .Finished)
+        World.say(slot, .Painted)
+        c.settle()
+        c.hear(slot, r#"{"type":"size","height":300},{"type":"displayMode","mode":"fullscreen","requestId":"r"}"#)
+        assert c.state.take_asks() == [.Open(app("a").app, .Some("r"))] && c.card("a").content is .Page { .. }
+        let page = c.state.take_page("a") ?? return assert false
+        assert page.slot() == .Some(slot) && c.state.take_page("a") is .None
+        for (place, text, action) in [
+            (Place.Beside, "Open beside the chat.", "Show"), (.OwnTab, "Open in its own tab.", "Show Tab")
+        ] {
+            assert c.state.place([("a", place)]) && !c.state.place([("a", place)])
+            let .Note { text: says, action: button, .. } = c.card("a").content else { return assert false }
+            assert says == text && button == action
+        }
+        let cmds = ui.Cmds.new<Msg>()
+        c.state.on(.Row(app("a").row, .Act), mut cmds)
+        assert c.state.take_asks() == [.Show("a")]
+        // The pane closed, and nothing was loaded anew.
+        c.state.come_back(app("a"), move page)
+        assert !c.state.place([])
+        c.settle()
+        assert World.seen().opened == [slot] && c.card("a").height == 300.0
+        assert c.card("a").content is .Page { slot: .Some(shown), .. } && shown == slot
+    }
+}
+
+test "an app that knows no larger way to show stays in the chat" {
+    provide { Chromium, Server } {
+        let c = Chat.new()
+        c.see(["a"])
+        let slot = World.seen().opened[0]
+        World.say(slot, .Finished)
+        World.say(slot, .Painted)
+        c.settle()
+        c.hear(slot, r#"{"type":"appModes","modes":["inline"]},{"type":"displayMode","mode":"fullscreen","requestId":"r"}"#)
+        assert c.state.take_asks().is_empty()
+        assert World.seen().commands.any({ one =>
+            one.1 is .Run(script) && script.contains("displayModeChanged('inline', \"r\")")
+        })
+    }
+}

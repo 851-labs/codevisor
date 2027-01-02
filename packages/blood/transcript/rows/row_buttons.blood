@@ -122,7 +122,7 @@ priv const SHIMMER_STEPS: u64 = 14
 
 /// A light that passes over a line of text. The text is bright, under veils of the page's color that let the light
 /// through between them. The renderer moves them on every frame, and `draw` doesn't run.
-priv fn draw_shimmer(mut v: ui.View<Msg>, size: ui.Size, page: ui.Color, strength: f32) {
+fn draw_shimmer(mut v: ui.View<Msg>, size: ui.Size, page: ui.Color, strength: f32) {
     // From just before the text to just after it.
     let travel = size.w + SHIMMER_EDGE_WIDTH * 2.0
     // All the veils on top of each other are as strong as one of `strength`.

@@ -48,7 +48,7 @@ struct Workers {
     answers: std.sync.Mutex<calls.Line<answers.live.Question, answers.Event>>
     priv answers_end: std.sync.Channel<worker.WorkerEnd<calls.Job<answers.live.Question>, answers.Event>>
     agents: std.sync.Mutex<calls.Line<harnesses.live.Operation, harnesses.Event>>
-    models: std.sync.Mutex<calls.Line<models.live.Question, models.Event>>
+    models: std.sync.Mutex<calls.Line<models.live.Question, models.live.Told>>
     phone: std.sync.Mutex<calls.Line<voice.live.Question, voice.Event>>
     priv phone_end: std.sync.Channel<worker.WorkerEnd<calls.Job<voice.live.Question>, voice.Event>>
     sound: worker.ClientEnd<voice.Job, voice.Event>
@@ -71,7 +71,7 @@ struct Workers {
     priv plugins_end: std.sync.Channel<worker.WorkerEnd<calls.Job<library.PluginQuestion>, workspaces.PluginEvent>>
     priv bodies_end: std.sync.Channel<worker.WorkerEnd<calls.Job<chats.live.BodyQuestion>, chats.BodyEvent>>
     priv agents_end: std.sync.Channel<worker.WorkerEnd<calls.Job<harnesses.live.Operation>, harnesses.Event>>
-    priv models_end: std.sync.Channel<worker.WorkerEnd<calls.Job<models.live.Question>, models.Event>>
+    priv models_end: std.sync.Channel<worker.WorkerEnd<calls.Job<models.live.Question>, models.live.Told>>
     priv inspections_end: std.sync.Channel<worker.WorkerEnd<calls.Job<inspections.live.Question>, inspections.Event>>
     priv skills_end: std.sync.Channel<worker.WorkerEnd<calls.Job<library.Question>, workspaces.SkillEvent>>
     priv devices_end: std.sync.Channel<worker.WorkerEnd<calls.Job<simulators.live.Question>, simulators.Event>>
@@ -94,8 +94,8 @@ struct Workers {
     sites: worker.ClientEnd<sites.live.Job, sites.Event>
     priv sites_end: std.sync.Channel<worker.WorkerEnd<sites.live.Job, sites.Event>>
     priv files_end: std.sync.Channel<worker.WorkerEnd<calls.Job<checkout.FileQuestion>, workspaces.FileEvent>>
-    door: worker.ClientEnd<web_door.Job, web_door.Opened>
-    priv door_end: std.sync.Channel<worker.WorkerEnd<web_door.Job, web_door.Opened>>
+    door: worker.ClientEnd<web_door.Job, web_door.News>
+    priv door_end: std.sync.Channel<worker.WorkerEnd<web_door.Job, web_door.News>>
     priv web_end: std.sync.Channel<worker.WorkerEnd<calls.Job<web_host.Open>, web_host.Answer>>
     machines: worker.ClientEnd<connection.Job, workspaces.MachineUpdate>
     fleet: worker.ClientEnd<fleet_sync.Job, ()>
@@ -123,7 +123,7 @@ fn Workers.open() -> Workers {
     let (machines, machines_end) = connection.open()
     let (fleet, fleet_end) = worker.open<fleet_sync.Job, ()>()
     let (files, files_end) = calls.Line.open<checkout.FileQuestion, workspaces.FileEvent>()
-    let (door, door_end) = worker.open<web_door.Job, web_door.Opened>()
+    let (door, door_end) = worker.open<web_door.Job, web_door.News>()
     let (web, web_end) = calls.Line.open<web_host.Open, web_host.Answer>()
     let (sites, sites_end) = worker.open<sites.live.Job, sites.Event>()
     let (archives, archives_end) = worker.open<answers.live.Job, answers.Download>()
@@ -138,7 +138,7 @@ fn Workers.open() -> Workers {
     let (setup, setup_end) = calls.Line.open<desktop_setup.live.Question, desktop_setup.Event>()
     let (answers, answers_end) = calls.Line.open<answers.live.Question, answers.Event>()
     let (agents, agents_end) = calls.Line.open<harnesses.live.Operation, harnesses.Event>()
-    let (models, models_end) = calls.Line.open<models.live.Question, models.Event>()
+    let (models, models_end) = calls.Line.open<models.live.Question, models.live.Told>()
     let (phone, phone_end) = calls.Line.open<voice.live.Question, voice.Event>()
     let (sound, sound_end) = worker.open<voice.Job, voice.Event>()
     let (inspections, inspections_end) = calls.Line.open<inspections.live.Question, inspections.Event>()
@@ -217,4 +217,9 @@ fn Workers.account_news(w: Workers, account: worker.ClientEnd<cloud.live.Job, cl
         }
     }
     move out
+}
+
+/// The models that every machine offered last, read before the first frame.
+fn last_offers(folder: str) -> models.live.Shelf needs { sqlite.Native, std.sys.Fs } {
+    models.live.Shelf.read(profile.swift_value(folder, models.live.PLACE))
 }

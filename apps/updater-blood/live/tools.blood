@@ -3,6 +3,13 @@ namespace updater.live
 
 pub shareable extern service Native {
     fn free_bytes(path: [u8]) -> i64 = "codevisor_free_bytes"
+    /// Whether the person may exchange this folder with another one: 1, or 0 if only an administrator may. -1 on a disk
+    /// that can only be read.
+    fn can_replace(folder: [u8]) -> i32 = "codevisor_can_replace"
+    /// What the root mode at that line answers, and only if it is root's. 0 or less if nobody does.
+    fn ask_root(line: [u8], word: [u8], mut answer: [u8]) -> i64 = "codevisor_ask_root"
+    /// Whether somebody calls or says something on root's line in this time: 1, otherwise 0. Only on the Mac.
+    fn has_news(line: i32, patience_ms: i32) -> i32 = "codevisor_has_news"
     fn is_running(process: i64) -> i32 = "codevisor_is_running"
     fn end_process(process: i64, at_once: i32) -> i32 = "codevisor_end_process"
     fn next_process_in(folder: [u8], after: i64) -> i64 = "codevisor_next_process_in"

@@ -9,6 +9,12 @@ priv layer Filmed(folder: str, film: str): Machine needs { Machine, std.sys.Fs, 
     fn introduce(path: str) { Machine.introduce(path) }
     fn exchange(path: str, other: str) fails { Refusal } { film_step(folder, film); Machine.exchange(path, other)? }
     fn move_folder(from: str, to: str) fails { Refusal } { film_step(folder, film); Machine.move_folder(from, to)? }
+    fn rights_for(folder: str) -> Rights { Machine.rights_for(folder) }
+    fn has_root_mode(change: str) -> bool { Machine.has_root_mode(change) }
+    fn hold_root_mode(change: str) { Machine.hold_root_mode(change) }
+    fn put_in_place(change: str, version: Waiting) fails { Refusal } { Machine.put_in_place(change, version)? }
+    fn ask_for_rights(change: str, command: str, words: str) -> Permission { Machine.ask_for_rights(change, command, words) }
+    fn end_root_mode(change: str) { Machine.end_root_mode(change) }
     fn copy(from: str, to: str) fails { Refusal } { film_step(folder, film); Machine.copy(from, to)? }
     fn remove(path: str) { film_step(folder, film); Machine.remove(path) }
     fn settle() { film_step(folder, film) }
@@ -70,13 +76,15 @@ priv fn Trial.go_back_to(trial: Trial, film: str, picture: u64) needs { Machine,
     take_over("$film/$picture", trial.root)
 }
 
-/// A new version reports before it does anything else, so the guard hears about this start and not the last one.
+/// A new version reports before it does anything else, so the guard hears about this start and not the last one. macOS
+/// looks at a fresh copy before its first line, which takes seconds on a busy Mac. A guard with little patience would
+/// start a second one meanwhile.
 priv fn Trial.open(trial: Trial) needs { Machine, std.sys.Clock, std.sys.Fs } {
     let folder = trial.attempt.place.current()
     Machine.remove(trial.attempt.report)
     let _ = try Machine.start(folder, trial.attempt.runs)
     if Machine.build_in(folder) != .Some(trial.attempt.new_build) { return }
-    for _ in 0..200 {
+    for _ in 0..2_000 {
         if Report.read(trial.attempt.report, trial.attempt.new_build) is .Some(_) { return }
         std.time.sleep(std.time.millis(10))
     }

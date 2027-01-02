@@ -36,7 +36,7 @@ typedef struct {
     struct zxdg_exported_v2 *exported;
     char foreign[160]; // By what name others know the window, once `exported` is there.
     enum { CONFIGURE_NONE, CONFIGURE_ONCE, CONFIGURE_ACKED } configure;
-    struct { int32_t width, height; WindowFill fill; } next; // What the next configure brings.
+    struct { int32_t width, height; WindowFill fill; enum { NEXT_AT_REST, NEXT_IN_USE } use; } next; // What the next configure brings.
     struct { int32_t width, height; } room; // What the screen has for a window beside its panels, or 0 when nobody said.
     const Output *output; // Where it was last.
 } Native;
@@ -58,6 +58,7 @@ extern struct Wayland {
     struct wl_seat *seat;
     struct wl_keyboard *keyboard;
     struct wl_pointer *pointer;
+    struct wl_touch *touch;
     struct wl_data_device_manager *data_manager;
     struct wl_data_device *data;
     struct zwp_primary_selection_device_manager_v1 *selections;
@@ -77,6 +78,7 @@ extern struct Wayland {
     struct zxdg_output_manager_v1 *placing;
     Output *outputs;
     Window *keyed, *pointed; // The windows with the keyboard and the pointer.
+    Window *used; // The one that the person uses, as the desktop shows it. Without a keyboard it is `keyed` too.
     uint32_t serial, pointer_serial, press_serial; // Of the last thing the person did, of the pointer's arrival, and of a press.
     struct wl_cursor_theme *theme;
     char theme_name[64];

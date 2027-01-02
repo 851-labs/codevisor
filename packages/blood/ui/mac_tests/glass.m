@@ -223,6 +223,31 @@ int main(void) {
             if (dark) CHECK(abs(black - 32) <= 3 && abs(white - 185) <= 4, "dark: %u and %u", black, white);
             else CHECK(abs(black - 133) <= 3 && abs(white - 253) <= 3, "light: %u and %u", black, white);
         }
+        // Alone on its own color in a clear window, glass looks as it does on a page of that color, also at its corners.
+        for (int dark = 0; dark < 2; dark++) {
+            const float ink = dark ? 0.014f : 0.95f;
+            static uint8_t page[W * H * 4u];
+            QuadInst panel[3] = { rect(0, 0, W, H, ink, ink, ink), rect(50, 24, 293, 52, ink, ink, ink), glass(50, 24, 293, 52, 1u) };
+            panel[1].fill[3] = (_Float16)0.96f;
+            panel[1].radii = panel[2].radii = (blood_f16x4){ 16, 16, 16, 16 };
+            panel[2].border[0] = (_Float16)0.85f;
+            panel[2].shadow = (blood_f16x4){ 0, (_Float16)dark, 0, 1 };
+            panel[2].second_ink[3] = (_Float16)dark;
+            UiMetal *window = ui_metal_create(NULL, W, H, 1.0f, true), *alone = ui_metal_create(NULL, W, H, 1.0f, true);
+            CHECK(window != NULL && alone != NULL);
+            ui_metal_set_clear(window, ink, ink, ink);
+            show(window, panel, 3u);
+            CHECK(ui_metal_read_pixels(window, page, sizeof(page)) == sizeof(page));
+            show(alone, panel + 1, 2u);
+            const uint8_t *seen = pixel(alone, 0, 0);
+            int off = 0;
+            for (uint32_t y = 34; y < 66u; y++) for (uint32_t x = 60; x < 333u; x++) {
+                off = MAX(off, abs(seen[(y * W + x) * 4u + 1u] - page[(y * W + x) * 4u + 1u]));
+            }
+            CHECK(off <= 3, "%s glass in a clear window is off by %d", dark ? "dark" : "light", off);
+            ui_metal_destroy(window);
+            ui_metal_destroy(alone);
+        }
         // More glass than a frame has room for is plain.
         static QuadInst many[MANY];
         for (uint32_t i = 0; i < MANY; i++) many[i] = glass(0, 0, 10, 10, 1u);

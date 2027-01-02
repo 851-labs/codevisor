@@ -38,6 +38,10 @@ pub enum Msg {
     /// The end came into view after something folded.
     ReachedEnd
     HoldSelection(Anchor), ResumeEnd(u64)
+    /// The cursor of a screen reader came to something.
+    ReaderMoved(ReaderMove)
+    /// What it is on would leave the window, as the page follows an answer.
+    HoldReader(Anchor)
     /// The first visible line of a stationary page, before it wraps or receives media.
     Reading { from: Anchor, line: ReadingLine }
     ScrollTo(ScrollTarget)
@@ -84,6 +88,7 @@ pub enum Msg {
     FootnoteLocated(Option<ScrollTarget>)
     /// The answer being read aloud has left the page.
     SpeechLeft
+    App(RowId, AppMsg), AppsInSight(Vec<RowId>)
     /// The buttons of the card.
     RetryAnswer(RowId), CancelResume(RowId)
     AccountSettings(RowId)
@@ -140,6 +145,8 @@ pub enum Msg {
     StopSpeaking
     /// One of the `extra_actions` of a row was chosen.
     RunRowAction { row: RowId, key: str }
+    /// The app of a row, which the owner has. `AppsInSight` has all that the window shows now.
+    App(RowId, AppMsg), AppsInSight(Vec<RowId>)
     RetryAnswer(RowId), CancelResume(RowId)
     AccountSettings(RowId)
     Accept

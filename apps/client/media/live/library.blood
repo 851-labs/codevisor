@@ -134,7 +134,7 @@ priv fn download(
     job: Download, folder: Option<str>, state: std.sync.Mutex<worker.SharedState<Downloads, client.media.Event>>
 ) -> client.media.State needs {
     client.calls.Addresses, worker.Wake, client.saving.Image
-    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random
+    std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random
 } {
     let source = job.source
     if source.origin is .Local(path) {
@@ -152,7 +152,11 @@ priv fn download(
             let hosts: Vec<str> = [machine.clone()]
             (move hosts, path.clone(), workspace_request(path))
         }
-        .PluginIcon { machine, plugin, host, dark } => {
+        .Named { machine, chat, path } => {
+            let hosts: Vec<str> = [machine.clone()]
+            (move hosts, "named:$chat:$path", named_request(chat, path, job.size))
+        }
+        .PluginIcon { machine, plugin, host, dark, .. } => {
             let r = api.Request.new(.Get, "/v1/tool-icons/mcp/${api.segment(plugin)}")
             let theme = if dark { "dark" } else { "light" }
             r.add_query("theme", theme)
@@ -184,9 +188,14 @@ priv fn download(
         .Local(_) | .BuildIcon { .. } => return .Failed("The local file is missing.")
     }
     let .Some(dir) = folder else { return .Failed("No room for a local copy.") }
+    if source.origin is .PluginIcon { .. } | .SiteIcon { .. } | .AppIcon { .. } {
+        return icon(job, machines[0], query, cache_path(dir, machines[0], file, job.size, source), folder)
+    }
     let problem: client.media.State = .Failed("The file has no source machine.")
     // The same workspace path may hold different bytes on the next open, even at the same size.
-    let can_change = source.origin is .Workspace { .. }
+    let can_change = source.origin is .Workspace { .. } | .Named { .. }
+    // What was seen last stays when the file or its machine is gone.
+    let is_remembered = source.origin is .Named { .. } && job.size is .Small
     // A copy that is here needs no machine, whichever it came from.
     for machine in machines {
         if can_change { break }
@@ -216,7 +225,7 @@ priv fn download(
             }
         }
         let id = std.Uuid.v4() ?? return .Failed("Couldn’t create a local copy.")
-        let path = if can_change { "$dir/${std.Uuid.text(id)}.snapshot${ending(source)}" } else {
+        let path = if can_change && !is_remembered { "$dir/${std.Uuid.text(id)}.snapshot${ending(source)}" } else {
             cache_path(dir, machine, file, job.size, source)
         }
         let temp = "$dir/${std.Uuid.text(id)}.part"
@@ -226,6 +235,14 @@ priv fn download(
             return .Failed("Couldn’t save the local copy.")
         }
         return ready(path, source.kind, job.size, folder)
+    }
+    if is_remembered {
+        for machine in machines {
+            let path = cache_path(dir, machine, file, job.size, source)
+            if (try std.sys.Fs.stat(path)) is .Err(_) { continue }
+            let last = ready(path, source.kind, job.size, folder)
+            if last is .Ready(_) { return move last }
+        }
     }
     move problem
 }
@@ -242,6 +259,13 @@ fn unavailable(origin: client.media.Origin, reason: api.Failure, size: client.me
 fn workspace_request(path: str) -> api.Request {
     let q = api.Request.new(.Get, "/v1/fs/file")
     q.add_query("path", path)
+    q
+}
+
+fn named_request(chat: str, path: str, size: client.media.Size) -> api.Request {
+    let q = workspace_request(path)
+    q.add_query("sessionId", chat)
+    if size is .Small { q.add_query("preview", "1") }
     q
 }
 
@@ -301,6 +325,6 @@ fn failure_message(reason: api.Failure, size: client.media.Size) -> str {
         .Unreachable { .. } => "Machine offline"
         .Interrupted { .. } => "Connection interrupted"
         .Refused { status: 404, .. } => "File not found"
-        .Unreadable { .. } | .Refused { .. } => reason.message()
+        .Unreadable { .. } | .Refused { .. } | .Updating { .. } => reason.message()
     }
 }

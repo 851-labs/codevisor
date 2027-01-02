@@ -447,6 +447,12 @@ priv layer Cramped: Machine needs { Machine } {
     fn introduce(path: str) { Machine.introduce(path) }
     fn exchange(path: str, other: str) fails { Refusal } { Machine.exchange(path, other)? }
     fn move_folder(from: str, to: str) fails { Refusal } { Machine.move_folder(from, to)? }
+    fn rights_for(folder: str) -> Rights { Machine.rights_for(folder) }
+    fn has_root_mode(change: str) -> bool { Machine.has_root_mode(change) }
+    fn hold_root_mode(change: str) { Machine.hold_root_mode(change) }
+    fn put_in_place(change: str, version: Waiting) fails { Refusal } { Machine.put_in_place(change, version)? }
+    fn ask_for_rights(change: str, command: str, words: str) -> Permission { Machine.ask_for_rights(change, command, words) }
+    fn end_root_mode(change: str) { Machine.end_root_mode(change) }
     fn copy(from: str, to: str) fails { Refusal } {
         if to.contains(AGAIN) { fail Refusal { what: "The disk is too full" } }
         Machine.copy(from, to)?

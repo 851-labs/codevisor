@@ -62,7 +62,7 @@ typedef struct {
     int back, forward, error, matches, match_index, zoom;
     uint32_t dismissed, tools;
     // Each is JSON, or NULL.
-    char *title, *address, *icon, *dialog, *activity, *resize, *response, *menu, *files, *hint;
+    char *title, *address, *icon, *dialog, *activity, *resize, *response, *menu, *files, *hint, *evaluated;
     Row *links, *downloads;
 } News;
 
@@ -97,7 +97,7 @@ typedef struct Page {
     bool is_waiting;
     cef_registration_t *observer;
     // The number of a request to Chromium, or 0.
-    int picture, icon;
+    int picture, icon, evaluation;
     char *icon_link; // Where that icon is. Chromium says so several times while a page loads.
     Ask check, resize;
     bool has_device;
@@ -128,11 +128,17 @@ typedef struct Page {
     // Where a page has to stay that has no address bar, or nothing. The client opens what somebody clicks in it.
     char *home;
     HomeKind home_kind;
+    // What runs in it and in its frames before anything of their own, or nothing. Chromium only has it in time for the
+    // second page that it shows, so such a page begins empty, and `goes_to` is its own address until it gets there.
+    char *script, *goes_to;
+    int install;
 } Page;
 
 extern Page *pages;
 Page *page_in(uint32_t slot);
 Page *page_of(cef_browser_t *browser);
+// The same, but none while it is empty. The client hears nothing of that.
+Page *begun_page(cef_browser_t *browser);
 Page *add_page(uint32_t slot, const Place *place);
 // Tells the client that Chromium is done with it.
 void drop_page(Page *page);
@@ -159,6 +165,7 @@ void close_page(Page *page, bool at_once);
 bool send_method(cef_browser_host_t *host, int number, const char *method, const char *params);
 void set_device(Page *page, const void *json, size_t size);
 void check_page(Page *page, const void *json, size_t size);
+void evaluate(Page *page, const char *script);
 void fetch_page(Page *page, const void *json, size_t size);
 void fetch_icon(Page *page, cef_string_list_t urls);
 void drop_icon(Page *page);

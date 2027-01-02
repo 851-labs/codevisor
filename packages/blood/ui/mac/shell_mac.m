@@ -321,6 +321,8 @@ static void cursor_follow(uint64_t host, NSEvent *e);
 static void cursor_leave(uint64_t host);
 static bool is_mouse_place(NSEventType t);
 static void click_through_surface(MacShell *s, NSView *sibling, NSEvent *e);
+typedef enum { WHEEL_UNKNOWN, WHEEL_OF_WINDOW, WHEEL_OF_SURFACE } WheelOwner;
+static WheelOwner wheel_owner(NSView *sibling, NSEvent *e);
 static void panes_tick(MacShell *s, double shows_at);
 static bool panes_move(const MacShell *s);
 static void panes_drew(MacShell *s, bool shown);
@@ -3623,13 +3625,9 @@ static uint64_t blood_ui_poll_impl(
                             tl_live_poll.in_appkit_send = false;
                         }
                     } else if (t == NSEventTypeScrollWheel) {
-                        if (has_sibling && hosted_sibling_for_view(dst, shell_hit_view(dst, e.locationInWindow))) {
-                            end_shell_borrow(dst);
-                            dst = NULL;
-                            tl_live_poll.in_appkit_send = true;
-                            [NSApp sendEvent:e];
-                            tl_live_poll.in_appkit_send = false;
-                        } else {
+                        NSView *over = has_sibling ? hosted_sibling_root(dst, shell_hit_view(dst, e.locationInWindow)) : nil;
+                        const WheelOwner owner = over ? wheel_owner(over, e) : WHEEL_OF_WINDOW;
+                        if (owner != WHEEL_OF_SURFACE) {
                             // A wheel may be the first event over this window, or the first
                             // after a zoom. Route it at the event's actual logical position.
                             if (dst->metal_view) {
@@ -3653,6 +3651,14 @@ static uint64_t blood_ui_poll_impl(
                                 .b = (int32_t)lround(e.scrollingDeltaY * unit),
                                 .t_ns = ts,
                             });
+                        }
+                        // Until it is known both hear of it.
+                        if (owner != WHEEL_OF_WINDOW) {
+                            end_shell_borrow(dst);
+                            dst = NULL;
+                            tl_live_poll.in_appkit_send = true;
+                            [NSApp sendEvent:e];
+                            tl_live_poll.in_appkit_send = false;
                         }
                     } else if (t == NSEventTypeMagnify && dst->metal_view
                                && !(has_sibling && hosted_sibling_for_view(dst, shell_hit_view(dst, e.locationInWindow)))) {

@@ -65,7 +65,7 @@ priv fn item_of(i: api.TranscriptItem, pending: Option<api.QuestionPayload>, wal
             item_id: .Some(i.id.clone()), id: message_id(i), text: i.text.clone(), attachments, more
         })
     }
-    let parts: Vec<client.chats.Part> = []
+    let parts = Vec.with_capacity<client.chats.Part>(1) // A list that grows takes room for four.
     history_questions(i, pending, mut parts)
     if !i.text.is_empty() || !attachments.is_empty() {
         parts.push(.Said(client.chats.Message {
@@ -89,7 +89,7 @@ priv fn item_of(i: api.TranscriptItem, pending: Option<api.QuestionPayload>, wal
     } else { .None }
     .Turn(client.chats.Turn { id: i.id.clone(), parts, proposal, progress, elapsed: .Live(elapsed)
         details: if i.has_details { .OnServer } else { .Here }
-        compaction: if i.compaction is .Some(status) { compaction_of(status) } else { .None }
+        compaction: if i.compaction is .Some(status) { compaction_of(status) } else { .None }, apps: history_apps(i)
     })
 }
 fn milliseconds(time: str) -> i64 {
@@ -327,7 +327,7 @@ priv fn Record.take_output(mut r: Record, said: Said, stamp: str, mut changes: V
         let next = turn.clone()
         if reply {
             if !said.agent_message(mut next, false) { return }
-        } else if !said.apply_tool(mut next) { return }
+        } else if !said.take_tool(mut next) { return }
         cancel_unfinished(mut next)
         if next.progress is .Running(_) { next.elapsed = .Live(seconds_between(r.began, milliseconds(stamp))) }
         if next.progress is .Running(activity) && said.parent_tool_call_id is .None {

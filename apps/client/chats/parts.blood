@@ -54,7 +54,8 @@ namespace client.chats
 }
 @derive(Eq, Show) pub enum StepStage {
     Waiting, Running, Blocked(str), Done { exit: Option<i64> }
-    Generated(Attachment), Failed { reason: str, exit: Option<i64> }, Cancelled
+    /// Behind a pointer, as every step has room for its stage.
+    Generated(std.Box<Attachment>), Failed { reason: str, exit: Option<i64> }, Cancelled
 }
 
 @derive(Eq, Show, std.Json) @std.Json(rename_all: "camelCase") pub struct Attachment {
@@ -63,12 +64,17 @@ namespace client.chats
     pub mime_type: str
     pub size_bytes: i64
     pub kind: api.AttachmentKind
+    /// Of a picture or video in an answer, in pixels. Older answers don't say it.
+    @std.Json(omit_empty: true) pub width: Option<i64> = .None
+    @std.Json(omit_empty: true) pub height: Option<i64> = .None
 }
 
 /// A preview can cross a window boundary, but a pending path never enters the wire attachment list.
 @derive(Eq, Show) pub enum PreviewFile {
     Local { path: str, name: str }
     Stored(Attachment)
+    /// An answer in `chat` names it, and the server has no copy. A path can start in the folder of the chat.
+    OnMachine { chat: str, path: str }
 }
 
 pub fn files_of(refs: Option<Vec<api.AttachmentRef>>) -> Vec<Attachment> {
@@ -77,7 +83,7 @@ pub fn files_of(refs: Option<Vec<api.AttachmentRef>>) -> Vec<Attachment> {
         for file in files {
             attachments.push(Attachment {
                 file_id: file.file_id.clone(), name: file.name.clone(), mime_type: file.mime_type.clone()
-                size_bytes: file.size_bytes, kind: file.kind.clone()
+                size_bytes: file.size_bytes, kind: file.kind.clone(), width: file.width, height: file.height
             })
         }
     }

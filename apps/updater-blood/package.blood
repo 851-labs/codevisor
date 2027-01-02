@@ -5,7 +5,7 @@ Package {
     entry: "updater.main"
     ffi: .Some { value: Ffi {
         symbols: ["codevisor_*"]
-        common: Link { c_sources: ["native/space.c", "native/processes.c"] }
+        common: Link { c_sources: ["native/space.c", "native/processes.c", "native/root_line.c"] }
         macos: Link { c_sources: ["native/page.m"], c_flags: ["-std=c23", "-fobjc-arc"], frameworks: ["AppKit"] }
         windows: Link { libs: ["user32"] }
     } }

@@ -223,6 +223,8 @@ pub fn Palette.centered(p: Palette, t: TextStyle, face: u8 = ui.FACE_REGULAR) ->
 pub fn Metrics.font(m: Metrics, t: TextStyle, face: u8 = ui.FACE_REGULAR) -> ui.Font {
     ui.Font.sized(m.type.size(t), m.type.face(face))
 }
+/// How tall a line of this style is.
+pub fn Metrics.line_height(m: Metrics, t: TextStyle) -> f32 { line_height(m.type.size(t)) }
 
 /// The corner of what is a capsule on the Mac, `h` tall.
 @budget(max_heap_allocs: 0)

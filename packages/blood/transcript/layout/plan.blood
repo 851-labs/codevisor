@@ -7,6 +7,8 @@ struct FrameLayout {
     /// How far beyond the window the rows go for a screen reader. Its cursor steps to what comes next, and the window
     /// follows. 0 without one.
     reach: f32 = 0.0
+    /// Rows out of reach that it can jump to. They lie over and under the others.
+    landmarks: Vec<RowLayout> = []
     /// What motion and the rubber band add to every row's place, already in `y`.
     motion_offset: f32 = 0.0
     overscroll: f32 = 0.0
@@ -108,6 +110,7 @@ fn FrameLayout.new<Msg>(mut v: ui.View<Msg>, s: State, w: f32, h: f32, cover: f3
     plan.move_rows(offset)
     plan.remove_hidden(mut v, h)
     for row in mut plan.rows { row.position_removed_rows() }
+    if plan.reach > 0.0 { plan.add_landmarks(mut v, s) }
     move plan
 }
 priv fn FrameLayout.move_rows(mut plan: FrameLayout, by: f32) { for row in mut plan.rows { row.y += by } }
@@ -167,8 +170,9 @@ priv fn FrameLayout.remove_hidden<Msg>(mut plan: FrameLayout, mut v: ui.View<Msg
 
 /// Returns every paragraph to the view, for the next draw.
 fn FrameLayout.release<Msg>(move plan: FrameLayout, mut v: ui.View<Msg>) {
-    let FrameLayout { rows, .. } = move plan
+    let FrameLayout { rows, landmarks, .. } = move plan
     for shown in move rows { shown.release(mut v) }
+    for shown in move landmarks { shown.release(mut v) }
 }
 
 /// Whether anything shown is still changing its height.

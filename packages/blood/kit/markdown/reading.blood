@@ -32,7 +32,7 @@ fn DocPainter.describe_text<Msg>(a: DocPainter, mut v: ui.View<Msg>, i: u64) {
                 && std.text.is_ascii_digit(block.marker.byte(0))
             if numbered { "${block.marker} $words" } else { words.to_owned() }
         }
-        .Rule | .Image(_) => return
+        .Rule | .Image(_) | .Slot(_) => return
     }
     if said.is_empty() { return }
     let at = kit.open_place_at(mut v, "said$i", a.x + std.num.max(b.x, 0.0), a.y + b.y)
@@ -49,7 +49,7 @@ priv fn DocPainter.is_element(a: DocPainter, i: u64) -> bool {
     let block: view Block = a.doc.blocks[b.block]
     match block.kind {
         .Table { columns } => (b.piece - block.first) % columns.len() == 0
-        .Rule | .Image(_) => false
+        .Rule | .Image(_) | .Slot(_) => false
         .Code { .. } | .Prose { .. } | .ToolOutput | .CodeLine => b.visible_lines > 0
     }
 }

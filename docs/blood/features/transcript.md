@@ -14,7 +14,7 @@
 
 ## Storage and service
 
-Keep the source of each loaded message. Prepare Markdown near the reader and release it as the message leaves that range. Copy, selection and links can still read a distant row on demand. When reading history, incoming words outside the prepared rows wait for layout until the reader returns. A selection ending in that answer keeps its document so that it follows edits. The reading line follows the same character when Markdown closes. Quotes and work rows keep the formatting they came with.
+Keep the source of each loaded message. Prepare Markdown near the reader and release it as the message leaves that range. Copy, selection and links can still read a distant row on demand. When reading history, incoming words outside the prepared rows wait for layout until the reader returns. A selection ending in that answer keeps its document so that it follows edits. The reading line follows the same character when Markdown closes. Quotes and work rows keep the formatting they came with. When something in a chat changes, the page hears of all rows that stay in one entry, from the first to the last. They aren’t looked at and aren’t copied. Before, each page of history made several lists of all rows, and a tool that said how far it is did the same. What only few messages have, such as an action card, a generated picture or the record of an integration, lies behind a pointer.
 
 Server history plus local client transcript and attachment caches survive restart. Disclosure flags live per presentation, search and selection are transient. GET `/v1/sessions/{id}/transcript?before=…&limit=…`, item `/{item}/details` and `/{item}/body` for large content. Session `events/socket` supplies `session.output`, `session.updated`, errors and attention. GET `/v1/files/{id}`, `/v1/tool-icons/site`, `/v1/tool-icons/app` and `/v1/tool-icons/mcp/{id}`.
 
@@ -22,11 +22,15 @@ Server history plus local client transcript and attachment caches survive restar
 
 **Opening work during a reply.** Hold the reading position at the click, even when the answer is still growing. The first frame can show a short loading line and leave the reader at the end. Ignore an end notification while that disclosure is open so the arriving output cannot push the button away. Scrolling, going to the end or folding the work releases the hold.
 
+**Steps that go on.** A light passes over the line of a step while it runs, as in the Swift app, and over that of a folded group while one of its steps does. An edit shows its lines and its changes from the start, also while it waits for an answer to “Allow these file edits?”. One that was refused or failed says so behind its title and keeps its changes. The same goes for a command that never ran.
+
+**When the turn ends.** Its work folds into one line. If somebody has opened a step in it, it stays open, and what they read stays where it was. The Swift app folds it anyway.
+
 **Copying commands.** Keep the exit code in the disclosure title so a failed command is identifiable while folded. The selectable terminal block contains the command and its output without status labels. A copied script should be usable without first removing a heading or an exit code.
 
 **Long messages.** Put Show full message above a shortened prompt or answer so it stays within reach when reading from the start. Fetch the remaining content on demand and swap the full text into the same row once all pages arrive. This keeps Find, selection and Copy on the same text and avoids moving the reader for each page. Show less drops the loaded body. A short message can also have a text resource, so compare its UTF-16 length with the resource size before offering the control.
 
-**Reading with a screen reader.** Its cursor knows only what is in the tree, so there is always something beyond the window: a window of messages on each side, and one message more however long those are. The page follows the cursor and keeps a quarter of the window in front of it, and older messages load on the way back. Every paragraph, list item, heading, link, row of a table and button is an element, in the order of the text. Code of more than six lines is one element to step past, or to go into and read line by line. Without a screen reader nothing of this is laid out.
+**Reading with a screen reader.** Its cursor knows only what is in the tree, so there is always something beyond the window: a window of messages on each side, and one message more however long those are. The page follows the cursor and keeps a quarter of the window in front of it, and older messages load on the way back. Every paragraph, list item, heading, link, row of a table and button is an element, in the order of the text. Code of more than six lines is one element to step past, or to go into and read line by line. The next heading, link and message before and after all of that are there too, however far away, so the cursor can jump through the whole chat. The page follows a growing answer only until what the cursor is on would leave the window. An answer that is done is announced with its first sentences, and the cursor stays where it is. Without a screen reader nothing of this is laid out.
 
 **Find in Chat.** Count matches in every page. The window sends the worker its local rows and the stored item ID at the history boundary. GET `/v1/sessions/{id}/transcript/search?q=…` counts non-overlapping occurrences in message source. With `window=1` the server returns at most 128 messages per batch, newest first, with a count and the next exclusive `before` cursor. The worker checks formatted candidates against the same visible text as selection, so link destinations stay hidden. On machines without search, the worker scans regular pages. Selecting a result loads through its message and opens the full body when necessary. Keep the ordinal within the message so a repeated word still lands on the right occurrence after a prepend.
 
@@ -35,6 +39,8 @@ Find counts Markdown in answers, including code and table cells. The count exclu
 **Copying bubbles.** The menu on a prompt copies the complete text with the full words of any quotation. This keeps the source tags out of the clipboard. Within selected text the menu keeps the selection instead, so a right click does not discard a range spanning several messages.
 
 **Finding an original.** A quote can point beyond the history on screen. Offer Load Earlier Messages while there are older pages and Retry Finding Original if the machine stops answering. This keeps a connection failure from looking like a deleted message. If the original survives an edit that changed the quoted words, go to the message without highlighting an unrelated copy. On reconnect, check the fresh history before waiting for the old page. A task link can also retry a lost page or failed tool details.
+
+**Files of an answer.** A picture or video stands where the answer names it, on lines of its own, and a link to a file stays a link that opens it beside the chat. The server says how large each is, so its room is there before it is loaded and the words don't move. A file that the answer doesn't name stands under the words, and so does one that it names only in a table or a heading. While the answer is still written, its pictures have a place and wait for the server's copy. What the server has no copy of comes from the machine of the chat by its path, and what was seen last stays when the file or the machine is gone. The Swift app shows only the words of such a picture. If nothing can be loaded, the place says why and names the file. A picture on the web stays a link with its words, and nothing is fetched, as in the Swift app.
 
 **File and child links.** Open a line with `path:42` or `path#L42` and select a range with `path#L42-L44`. A second link visits the same editor without losing drafts. Agent steps with a child chat id open that chat through navigation history. Back returns to the expanded step. A nested run without its own chat stays in the work disclosure.
 
@@ -68,7 +74,7 @@ Server-attributed task results, updates and messages from other agents stand in 
 
 ## Left
 
-- [ ] (M) Read back through thousands of messages without using more memory. Each message that was read keeps about 24 KB, so 5,000 of them took 118 MB.
+- [x] (M) Read back through thousands of messages without using more memory. Going back through 5,000 took 93 MB more on Linux and now takes about 40, which is 8 KB a message. The Mac had 118 MB and isn’t measured again yet.
 - [x] (M) See cached messages and attachments after restarting, even before my machine reconnects.
 - [x] (S) Tell an empty chat from one still loading, and see when the machine goes offline while reading cached messages.
 - [x] (S) Check the same failed-answer detail in an archived chat as in a live chat, with no Retry button.
@@ -78,9 +84,7 @@ Server-attributed task results, updates and messages from other agents stand in 
 - [x] (M) Read quoted text in a message from another agent and see whether a queued message is waiting on a tool.
 - [x] (S) Retry an answer that an event or another agent started without its words looking like mine.
 - [x] (M) Recognize a machine that went offline before a preview loaded.
-- [ ] (M) Jump by headings, links and messages through the whole chat with VoiceOver, and turn pages with its keys.
-- [ ] (S) Hear an answer that arrives with VoiceOver without losing my place.
-- [ ] (L) Inspect pending edits and blocked or cancelled steps without losing my place.
+- [x] (L) Inspect pending edits and blocked or cancelled steps without losing my place.
 - [x] (M) See image generation progress in the right place above the composer, cancel the request, understand failures and open the resulting image.
 - [x] (M) Recognize the app, skill or site behind a step by its name and icon and follow a workflow through a failed step.
 - [x] (S) Tell where the chat forked or earlier context was compacted.

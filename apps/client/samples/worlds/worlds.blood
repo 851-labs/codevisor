@@ -10,11 +10,13 @@ namespace client.samples
     Offline
     /// One chat was forked from another, and an agent started a third.
     Family
+    /// An answer shows a picture and a film, and links to a file.
+    Answer
 }
 pub fn World.named(name: str) -> Option<World> {
     match name {
         "ordinary" => .Some(.Ordinary), "offline" => .Some(.Offline), "family" => .Some(.Family)
-        "panes" => .Some(.Panes), _ => .None
+        "panes" => .Some(.Panes), "answer" => .Some(.Answer), _ => .None
     }
 }
 pub fn World.snapshot(world: World) -> client.workspaces.Snapshot {
@@ -32,6 +34,9 @@ pub fn World.snapshot(world: World) -> client.workspaces.Snapshot {
                 })
             }
         }
+        if world == .Answer && w.id.text == "redesign-the-pricing-page" {
+            w.tabs = [chat(ANSWER_WITH_FILES, w.title, .None)]
+        }
         if world == .Family { continue }
         for t in mut w.tabs {
             t.parent = .Root
@@ -39,6 +44,33 @@ pub fn World.snapshot(world: World) -> client.workspaces.Snapshot {
         }
     }
     out
+}
+
+const ANSWER_WITH_FILES: str = "answer-with-files"
+/// What the machine keeps for it has these numbers.
+fn answer_with_files() -> client.chats.Chat {
+    let kept = "https://attachments.codevisor.invalid/"
+    let files: Vec<client.chats.Attachment> = [
+        client.chats.Attachment {
+            file_id: "icon", name: "Icon.png", mime_type: "image/png", size_bytes: 4096, kind: .Image
+            width: .Some(256), height: .Some(256)
+        }
+        client.chats.Attachment {
+            file_id: "film", name: "Northern.mp4", mime_type: "video/mp4", size_bytes: 311_688, kind: .File
+            width: .Some(1280), height: .Some(720)
+        }
+        client.chats.Attachment {
+            file_id: "numbers", name: "plans.csv", mime_type: "text/csv", size_bytes: 1204, kind: .File
+        }
+    ]
+    let text = "The page has three plans now, with the sign in the middle:\n![The new sign](${kept}icon)\n\nThis is how it moves when somebody compares them:\n\n![The page in motion](${kept}film)\n\nBoth are in the same commit, with the [notes](${kept}numbers?name=plans.csv) for the prices."
+    client.chats.Chat { items: [
+        prompt("ask", "Redesign the pricing page, and show me how it looks.")
+        .Turn(client.chats.Turn {
+            id: "answer", progress: .Ended { seconds: 94 }
+            parts: [.Said(client.chats.Message { id: "words", text, attachments: move files })]
+        })
+    ] }
 }
 
 test "only the pane examples have the image and video open after the browser" {
