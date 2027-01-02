@@ -38,8 +38,8 @@ fn message(text: str, mut caption: str) -> Option<client.voice.Sound> {
             "remote_hangup" | "connection_lost" => .Some(.Failed(.Disconnected))
             _ => .Some(.Finished)
         }
-        "response.created" => { caption = ""
-            .Some(.Caption("")) }
+        // What was said before stays until there are new words.
+        "response.created" => { caption = ""; .None }
         "session.output_transcript.delta" | "response.audio_transcript.delta" | "response.output_audio_transcript.delta" => {
             let delta = c.str_or("delta", "") ?? ""
             caption = "${caption}${delta}"

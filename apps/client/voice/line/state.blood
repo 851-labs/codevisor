@@ -7,8 +7,12 @@ pub struct Conversation {
     pub line: Line, pub since: u64
     pub mic: Mic = .Open
     pub local: f32 = 0.0, pub remote: f32 = 0.0
-    pub caption: str = ""
+    pub caption: Option<Caption> = .None
 }
+/// What was said last, and when its newest word came.
+pub struct Caption { pub text: str, pub at: u64 }
+/// So long it can still be read after the last word. An answer may pause for breath.
+priv const CAPTION_REST_NS: u64 = 5_000_000_000
 pub enum Call {
     Idle, Acquiring(Attempt), Dialing(Attempt), Connecting(Line), Live(Conversation)
     Failed(client.voice.Bot, client.voice.Failure)
@@ -130,11 +134,12 @@ priv fn State.audio(mut s: State, move sound: client.voice.Sound, now: u64) {
             let c = chat.clone()
             c.local = if c.mic is .Muted { 0.0 } else { local }
             c.remote = remote
+            if c.caption is .Some(said) && now >= said.at + CAPTION_REST_NS { c.caption = .None }
             s.call = .Live(move c)
         }
-        .Caption(text) => if s.call is .Live(chat) {
+        .Caption(text) => if s.call is .Live(chat) && !std.text.trim(text).is_empty() {
             let c = chat.clone()
-            c.caption = move text
+            c.caption = .Some(Caption { text: move text, at: now })
             s.call = .Live(move c)
         }
         .Failed(why) => s.fail(move why)

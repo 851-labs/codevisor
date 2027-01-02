@@ -65,3 +65,17 @@ test "a replacement that cannot use the microphone still ends the first call" {
     let permissions = s.take()
     assert permissions.len() == 1 && permissions[0] is .Send(j) && j.action is .Permissions
 }
+
+test "a caption stays until five seconds after its last word, and an empty one changes nothing" {
+    let s = State {}
+    s.on(.Start(target("host")), 0)
+    s.on(.Event(.Audio(1, .Offer("offer"))), 1)
+    s.on(answer(1, "host"), 2)
+    s.on(.Event(.Audio(1, .Connected)), 3)
+    s.on(.Event(.Audio(1, .Caption("One moment"))), 1_000_000_000)
+    s.on(.Event(.Audio(1, .Caption(" "))), 2_000_000_000)
+    s.on(.Event(.Audio(1, .Levels { local: 0.0, remote: 0.1 })), 5_999_999_999)
+    assert s.call is .Live(c) && c.caption is .Some(said) && said.text == "One moment"
+    s.on(.Event(.Audio(1, .Levels { local: 0.0, remote: 0.0 })), 6_000_000_000)
+    assert s.call is .Live(c) && c.caption is .None
+}

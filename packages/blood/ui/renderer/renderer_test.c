@@ -549,6 +549,19 @@ static void test_glass(UiRenderer *r) {
     CHECK(at(120, 170).g < 8, "a material kept an old blur: %d", at(120, 170).g);
 }
 
+// A panel over other apps lies on its own color, with a clear window around it. That isn't black.
+static void test_glass_in_a_clear_window(UiRenderer *r) {
+    QuadInst quads[2] = { quad(0, 0, W, H, 1, 1, 1, 0), glass(40, 40, 160, 60, 1) };
+    draw_quads(r, quads, 2u);
+    const Rgba middle = at(120, 70), rim = at(44, 70);
+    quads[0] = quad(40, 40, 160, 60, 1, 1, 1, 0);
+    UiFrame clear = { .quads = quads, .quad_count = 2, .clear_rgba = 0x01010100u };
+    draw(r, &clear, NULL);
+    EXPECT(120, 70, middle.r, middle.g, middle.b, 4);
+    EXPECT(44, 70, rim.r, rim.g, rim.b, 6);
+    CHECK(at(39.5f, 70).a < 110, "the line around the glass hides what is behind the window: %d", at(39.5f, 70).a);
+}
+
 // Glass over glass in one band has to see the piece under it.
 static void test_glass_over_glass(UiRenderer *r) {
     QuadInst quads[4] = { quad(0, 0, W, H, 0.2f, 0.4f, 0.6f, 0), glass(40, 40, 160, 100, 1), glass(80, 60, 60, 40, 1) };
@@ -724,7 +737,7 @@ int main(int count, char **args) {
     } else {
         void (*const tests[])(UiRenderer *) = {
             test_quads, test_clips, test_plain_areas, test_shapes, test_images, test_glyphs, test_glass,
-            test_glass_over_glass, test_overlay, test_watched, test_too_much_glass,
+            test_glass_in_a_clear_window, test_glass_over_glass, test_overlay, test_watched, test_too_much_glass,
             test_changes, test_window, test_cost, test_two_windows,
         };
         for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) tests[i](r);

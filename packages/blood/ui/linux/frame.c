@@ -43,7 +43,7 @@ bool frame_set_buttons(const char *layout) {
     return memcmp(&before, &sides, sizeof sides) != 0;
 }
 
-bool frame_floats(const Window *w) { return w->desktop && !w->capsule_inset && w->fill == FILLS_NOTHING && !(w->lacks & LACKS_SHADOW); }
+bool frame_floats(const Window *w) { return w->desktop && !w->in_parts && w->fill == FILLS_NOTHING && !(w->lacks & LACKS_SHADOW); }
 float frame_margin(const Window *w) {
     if (!frame_floats(w)) return 0.0f;
     // A whole number of pixels, or the window lies between them and gets blurred.

@@ -188,6 +188,7 @@ priv fn all_blood_ui_syms() -> Vec<str> {
         "blood_ui_poll",
         "blood_ui_drain",
         "blood_ui_set_own_keys",
+        "blood_ui_set_panel_parts",
         "blood_ui_poll_live",
         "blood_ui_wait",
         "blood_ui_present_frame",

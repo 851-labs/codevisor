@@ -229,6 +229,17 @@ pub fn Window.settle_place(
 /// What a new window leaves free of the display.
 const AROUND: ui.Size = ui.Size { w: 64.0, h: 60.0 }
 
+/// One piece of a panel that is made of parts, in points from its top left.
+@derive(Copy, Eq) pub struct PanelPart { pub rect: ui.Rect, pub radius: f32 }
+/// What a panel opened with `in_parts` is made of now. On Linux a press between its parts goes to the window below.
+pub fn Window.set_panel_parts(mut sh: ui.Window, parts: [ui.PanelPart]) -> bool needs { ui.WindowHost } {
+    let packed: Vec<f32> = []
+    for part in parts {
+        for n in [part.rect.x, part.rect.y, part.rect.w, part.rect.h, part.radius] { packed.push(n) }
+    }
+    ui.WindowHost.set_panel_parts(sh.core.host_handle(), packed.view_of()) == 1
+}
+
 /// Command chords that this window answers itself, although the menu bar has items with the same keys.
 pub fn Window.set_own_keys(mut sh: ui.Window, chords: [ui.KeyChord]) -> bool needs { ui.WindowHost } {
     sh.own_keys = chords.to_vec()

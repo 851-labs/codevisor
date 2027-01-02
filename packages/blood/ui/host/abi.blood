@@ -75,8 +75,8 @@ pub enum SurfaceMode {
     /// `Window.set_visible` shows and hides it.
     FloatingPanel {
         start_hidden: bool = false
-        /// A nonzero inset reserves transparent space for the shadow of a capsule-shaped panel.
-        capsule_inset: u8 = 0
+        /// It is made of parts, with nothing around them but their own shadows: `Window.set_panel_parts`.
+        in_parts: bool = false
         focus: ui.PanelFocus = ui.PanelFocus.NonActivating
         ignores_mouse: bool = false
         min_w_pt: f32 = 0.0
@@ -153,6 +153,8 @@ pub const WINDOW_LIGHT: u64 = 16384u64
 pub const WINDOW_TABBED: u64 = 32768u64
 /// FFI bitmask flag in `WindowHost.open` (`UI_WINDOW_AUXILIARY`): no minimizing and no tabs, as for Settings.
 pub const WINDOW_AUXILIARY: u64 = 65536u64
+/// FFI bitmask flag in `WindowHost.open` (`UI_WINDOW_IN_PARTS`): `Window.set_panel_parts` says what the panel is made of.
+pub const WINDOW_IN_PARTS: u64 = 131072u64
 /// Maximum simultaneous native windows (`UI_MAX_WINDOWS` in `ui_host_abi.h`).
 pub const MAX_WINDOWS: u64 = 16u64
 /// Flag bit in `WindowHost.present_frame` (`UI_PRESENT_OFFSCREEN`) to render into the offscreen
@@ -341,7 +343,7 @@ pub fn SurfaceMode.open_bits(m: ui.SurfaceMode) -> u64 {
                 | (if tabbed { ui.WINDOW_TABBED } else { 0u64 })
                 | (if auxiliary { ui.WINDOW_AUXILIARY } else { 0u64 })
         }
-        ui.SurfaceMode.FloatingPanel { start_hidden, focus, ignores_mouse, capsule_inset, .. } => {
+        ui.SurfaceMode.FloatingPanel { start_hidden, focus, ignores_mouse, in_parts, .. } => {
             let focus_bit: u64 = match focus {
                 ui.PanelFocus.NonActivating => 0u64
                 ui.PanelFocus.Activating => ui.WINDOW_ACTIVATING
@@ -349,7 +351,7 @@ pub fn SurfaceMode.open_bits(m: ui.SurfaceMode) -> u64 {
             }
             WINDOW_KIND_FLOATING_PANEL
                 | focus_bit
-                | (capsule_inset.to_u64() << 17)
+                | (if in_parts { ui.WINDOW_IN_PARTS } else { 0u64 })
                 | (if start_hidden { ui.WINDOW_START_HIDDEN } else { 0u64 })
                 | (if ignores_mouse { ui.WINDOW_IGNORES_MOUSE } else { 0u64 })
         }
@@ -500,6 +502,9 @@ pub extern service WindowHost {
     fn drain(host: u64, mut ev: [ui.engine.HostEvent]) -> u64 = "blood_ui_drain"
     /// Cmd chords that the app answers before the menu bar does, each `key | mods << 24` (macOS).
     fn set_own_keys(host: u64, keys: [u32]) -> u64 = "blood_ui_set_own_keys"
+    /// The parts of a panel in parts, five numbers each: x, y, width, height and the radius of its corners, in points.
+    /// Only they take the pointer on Linux. The other systems answer 0, and there the whole window still takes it.
+    fn set_panel_parts(host: u64, parts: [f32]) -> u64 = "blood_ui_set_panel_parts"
     fn poll_live(
         host: u64,
         wait_ms: u64,

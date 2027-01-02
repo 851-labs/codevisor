@@ -160,3 +160,27 @@ test "the call picture has a selected bot and includes the controls without a se
         assert d.shows("End call") && d.shows("Mute")
     }
 }
+
+test "a caption shows its newest two lines over the call and goes with the call" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        d.page.state.tools.pictures.is_on = true
+        d.page.state.restore_bots(client.samples.pixel_selected())
+        d.page.state.chosen.preferences.choose(.Voice, .On(true))
+        press(mut d, .Bots)
+        settle_phone(mut d)
+        d.click("Call")
+        settle_phone(mut d)
+        let caption = "I’ll check the latest build."
+        assert d.shows(caption)
+        let (said, end) = (d.rect_of(caption), d.rect_of("End call"))
+        assert said.bottom() < end.y && said.h == 52.0
+        d.click("End call")
+        settle_phone(mut d)
+        assert !d.shows(caption)
+    }
+}
+
+test "captions float where clicks beside them reach what is behind, which Windows can't do yet" {
+    assert captions_float_on(.Mac) && captions_float_on(.Linux) && !captions_float_on(.Windows)
+}

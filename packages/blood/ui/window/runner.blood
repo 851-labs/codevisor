@@ -23,7 +23,7 @@ pub enum WindowRole {
     /// Beside the main one, like Settings: it can't be minimized, fill the screen or become a tab.
     Auxiliary
     /// Without a title bar, over the windows of all apps and on every Space, also while another app is in front.
-    Floating { focus: ui.PanelFocus = .NonActivating, capsule_inset: u8 = 0 }
+    Floating { focus: ui.PanelFocus = .NonActivating }
 }
 
 /// How a window opens and what it may do.
@@ -38,6 +38,9 @@ pub struct WindowSpec {
     /// What AppKit kept its place under in an earlier version of the app.
     former_kind: str = ""
     role: WindowRole = .Main
+    /// What a floating window is made of, with nothing around it but shadows. It may change while the window is open.
+    /// Empty is the whole window.
+    parts: Vec<ui.PanelPart> = []
     /// Command chords that it answers itself, although the menu bar has items with the same keys.
     own_keys: Vec<ui.KeyChord> = []
     faces: Vec<ui.WindowFace> = []
@@ -126,6 +129,7 @@ struct Open<WinId, Msg> {
     drv: Option<ui.engine.RunDriver> = .None
     title: str
     look: ui.Appearance
+    parts: Vec<ui.PanelPart>
     floats: bool = false
     closes: Msg
     opens: Option<Msg>
@@ -271,7 +275,7 @@ pub fn Runner.adopt<WinId: std.Copy, Msg>(
     mut r: Runner<WinId, Msg>, id: WinId, move sh: ui.Window, size: ui.Size, look: ui.Appearance, move closes: Msg
 ) {
     r.open.push(Open<WinId, Msg> {
-        id, sh: move sh, scene: ui.Scene.new<Msg>(size.w, size.h), title: "", look, closes: move closes
+        id, sh: move sh, parts: [], scene: ui.Scene.new<Msg>(size.w, size.h), title: "", look, closes: move closes
         opens: .None, keyed: .None, raised: 0, revision: .None, shown: true
     })
 }
@@ -420,6 +424,10 @@ priv fn Runner.settle<WinId: std.Eq + std.Copy, Msg: std.Clone + std.Storable>(
             let _ = r.open[at].sh.set_appearance(spec.look)
             r.open[at].look = spec.look
         }
+        if r.open[at].parts != spec.parts {
+            let _ = r.open[at].sh.set_panel_parts(spec.parts)
+            r.open[at].parts = spec.parts.clone()
+        }
         if r.open[at].raised != raised {
             r.open[at].raised = raised
             if r.open[at].shown { r.open[at].sh.set_visible(true); r.pass_key(at) }
@@ -439,8 +447,8 @@ priv fn Runner.open_window<WinId: std.Eq + std.Copy, Msg: std.Clone>(
     let (min_w_pt, min_h_pt) = (spec.least.w, spec.least.h)
     let mode: ui.SurfaceMode = if r.headless is .Some(scale) { .Headless { scale } } else {
         match spec.role {
-            .Floating { focus, capsule_inset } => .FloatingPanel {
-                start_hidden: true, focus, capsule_inset, min_w_pt, min_h_pt
+            .Floating { focus } => .FloatingPanel {
+                start_hidden: true, focus, in_parts: !spec.parts.is_empty(), min_w_pt, min_h_pt
             }
             .Main | .Auxiliary => .Standard {
                 start_hidden: true, unified_toolbar: true, auxiliary: spec.role is .Auxiliary, min_w_pt, min_h_pt
@@ -454,9 +462,10 @@ priv fn Runner.open_window<WinId: std.Eq + std.Copy, Msg: std.Clone>(
         let _ = sh.set_appearance(spec.look)
         size = sh.settle_place(spec.kind, spec.former_kind, spec.size, spec.least)
         let _ = sh.set_own_keys(spec.own_keys)
+        if !spec.parts.is_empty() { let _ = sh.set_panel_parts(spec.parts) }
     }
     let w = Open<WinId, Msg> {
-        id, sh: move sh, scene: ui.Scene.open<Msg>(spec.initial_nodes, size.w, size.h)
+        id, sh: move sh, parts: spec.parts.clone(), scene: ui.Scene.open<Msg>(spec.initial_nodes, size.w, size.h)
         title: title.clone(), look: spec.look
         floats: spec.role is .Floating { .. }, closes: move closes, opens: move opens, keyed: .None, raised, revision
     }

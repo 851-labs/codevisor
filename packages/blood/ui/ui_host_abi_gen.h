@@ -248,6 +248,7 @@ extern uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods,
 extern uint64_t blood_ui_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_ptr, uint64_t ev_len);
 extern uint64_t blood_ui_drain(uint64_t host, HostEvent *ev_ptr, uint64_t ev_len);
 extern uint64_t blood_ui_set_own_keys(uint64_t host, const uint32_t *keys_ptr, uint64_t keys_len);
+extern uint64_t blood_ui_set_panel_parts(uint64_t host, const float *parts_ptr, uint64_t parts_len);
 extern uint64_t blood_ui_poll_live(uint64_t host, uint64_t wait_ms, HostEvent *ev_ptr, uint64_t ev_len, UiLiveEventFn on_live, uint64_t ctx);
 extern void blood_ui_wait(uint64_t wait_ms);
 extern uint64_t blood_ui_present_frame(uint64_t host, const QuadInst *quads_ptr, uint64_t quads_len, const TriInst *tris_ptr, uint64_t tris_len, const IconRun *icons_ptr, uint64_t icons_len, const TextRun *runs_ptr, uint64_t runs_len, const uint8_t *text_bytes_ptr, uint64_t text_bytes_len, const StrokeInst *strokes_ptr, uint64_t strokes_len, const ImageInst *images_ptr, uint64_t images_len, const ClipRect *clips_ptr, uint64_t clips_len, uint64_t flags);

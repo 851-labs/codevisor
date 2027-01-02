@@ -37,6 +37,7 @@ struct Desktop {
     void (*show)(Window *w); // As `w->shown` says.
     void (*rename)(Window *w); // To `w->title`.
     void (*limit)(Window *w); // To `w->min_w` and `min_h`.
+    void (*shape)(Window *w); // To `w->parts`.
     void (*point)(Window *w, uint32_t cursor);
     void (*move)(Window *w); // The system moves it with the pointer, until the button is up.
     void (*pull)(Window *w, WindowEdge edge);
