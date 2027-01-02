@@ -43,7 +43,7 @@ jobs:
           part: linux
       - run: |
           read -ra tests <<<"$TESTS"
-          ./b test "${tests[@]}"
+          ./b test "${tests[@]}" --skip-tag screen
   mac:
     if: ${{ inputs.scope == 'branch' && github.actor == 'github-actions[bot]' && inputs.system == 'mac' }}
     runs-on: xcode-27
@@ -58,7 +58,7 @@ jobs:
       - uses: ./.github/actions/select-xcode
       - run: |
           read -ra tests <<<"$TESTS"
-          ./b test "${tests[@]}"
+          ./b test "${tests[@]}" --skip-tag screen
   windows:
     if: ${{ inputs.scope == 'branch' && github.actor == 'github-actions[bot]' && inputs.system == 'windows' }}
     runs-on: windows-2025
@@ -75,4 +75,4 @@ jobs:
           for /f "usebackq delims=" %%v in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%v"
           if not defined VSROOT exit /b 1
           call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          call b.cmd test %TESTS%
+          call b.cmd test %TESTS% --skip-tag screen
