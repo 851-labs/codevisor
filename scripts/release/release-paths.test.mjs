@@ -157,3 +157,12 @@ test("merges are read with their files", () => {
     { commit: "d", time: "t", title: "Two", files: [] }
   ])
 })
+
+test("the icons in design are made for Blood alone", () => {
+  const maker = read("design/icons/build.ts")
+  const folders = [...maker.matchAll(/"(?:\.\.\/)+((?:apps|packages)\/[\w-]+)"/g)].map(
+    ([, name]) => name
+  )
+  assert.deepEqual(folders, ["packages/blood"])
+  assert.ok(!changesAlpha("design/icons/symbols/devices.ts"))
+})
