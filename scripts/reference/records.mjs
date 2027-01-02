@@ -190,6 +190,8 @@ export const chatsOn = (machine) =>
             return { ...chat, tabs: [{ kind: "chat" }] }
           if (machine.recovery && chat.title === "Add skin tones to the picker")
             return { ...chat, state: "idle", recovery: machine.recovery }
+          if (machine.app && chat.title === "Add skin tones to the picker")
+            return { ...chat, app: true }
           if (machine.editor && chat.title === "Add skin tones to the picker")
             return { ...chat, tabs: [...chat.tabs, { kind: "file", path: "README.md" }] }
           if (machine.panes && chat.title === "Add skin tones to the picker")

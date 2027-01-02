@@ -114,6 +114,28 @@ test("the fork and child are confined to the family picture", () => {
   assert.ok(!activity.some((chat) => chat.forkedFromAgentId || chat.createdByAgentId))
 })
 
+const finishedChat = (machine) => {
+  const chat = chatsOn(machine).find(({ title }) => title === "Add skin tones to the picker")
+  return transcriptOf(chat, 0, new URLSearchParams()).items
+}
+
+test("the board is only in its own picture, in the same words as in the client", async () => {
+  const thisMac = machines.find(({ deviceId }) => deviceId === "this-mac")
+  const answers = await readFile(
+    new URL("../../apps/client/samples/transcript/answers.blood", import.meta.url),
+    "utf8"
+  )
+  assert.ok(!finishedChat(thisMac).some(({ apps }) => apps))
+  const [asked, answered] = finishedChat({
+    ...thisMac,
+    ...tours["chat-app"].machines["this-mac"]
+  }).slice(-2)
+  assert.equal(asked.text, "Show the board")
+  assert.ok(answers.includes(`"${answered.text}"`))
+  for (const word of [answered.apps[0].serverName, answered.apps[0].resourceUri])
+    assert.ok(answers.includes(`"${word}"`))
+})
+
 test("empty and paged recovery sessions keep the same existing chat", () => {
   const local = machines.find(({ deviceId }) => deviceId === "this-mac")
   const page = (recovery) => {

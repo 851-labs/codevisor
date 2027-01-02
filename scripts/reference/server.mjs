@@ -1,6 +1,7 @@
 import { appendFile } from "node:fs/promises"
 import { setTimeout as delay } from "node:timers/promises"
 
+import { appAnswer } from "./apps.mjs"
 import { botsOn, botThreads, conversation } from "./bots.mjs"
 import { feedFile, feedPage, feedPost, people } from "./feed.mjs"
 import { fileEntries, uploadedFile, workspaceLinks, workspaceMedia } from "./files.mjs"
@@ -190,7 +191,7 @@ const answer = async (machine, url, request) => {
     const auth = githubAnswer(path)
     if (auth) return auth
   }
-  const pane = inspectionAnswer(machine, url) ?? paneAnswer(url)
+  const pane = inspectionAnswer(machine, url) ?? appAnswer(machine, url) ?? paneAnswer(url)
   if (pane !== undefined) return pane
   if (machine.sandbox && path === "/v1/sandboxes") {
     if (request.method === "POST") {

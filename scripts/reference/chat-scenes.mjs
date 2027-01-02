@@ -48,6 +48,13 @@ export const chatScenes = {
     ["press", "Removed chat"],
     ["await", "Reset Tab"]
   ]),
+  "chat-app": {
+    preferences: { "workspace.inspectorPresented": true },
+    machines: { "this-mac": { app: true } },
+    shots: {
+      "chat-app": [open("Cache prompt prefixes between runs"), open(doneChat), ["say", "check"]]
+    }
+  },
   "inspector-family": {
     preferences: { "workspace.inspectorPresented": true },
     machines: { "this-mac": { family: true } },

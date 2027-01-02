@@ -1,3 +1,4 @@
+import { boardTurn } from "./apps.mjs"
 import { longTurns, pageOf } from "./long-chat.mjs"
 import { worktreeActivity } from "./setup.mjs"
 import { ago, demoId, workingSeconds } from "./world.mjs"
@@ -272,11 +273,14 @@ export const hasExample = (chat) => Object.hasOwn(examples, chat.title)
 
 const turnsOf = (chat) => {
   if (chat.messages) return longTurns(chat.messages)
-  return (
+  const turns =
     chat.example && examples[chat.title]
       ? [examples[chat.title]]
       : (conversations[chat.title] ?? [plainTurn])
-  ).map((turn) => ({ prompt: `${chat.title}.`, ...turn }))
+  return [...turns, ...(chat.app ? [boardTurn] : [])].map((turn) => ({
+    prompt: `${chat.title}.`,
+    ...turn
+  }))
 }
 
 const firstLongItem = 500_000_000
@@ -336,6 +340,7 @@ const replyItem = (chat, turn, index) => ({
     planProposedAt: ago(startedAgo - turn.seconds)
   }),
   ...ending(turn),
+  ...(turn.apps && { apps: turn.apps }),
   revision: 1
 })
 
