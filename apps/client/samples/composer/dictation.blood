@@ -9,7 +9,7 @@ pub layer Dictation: client.dictation.Dictation {
     let speaker: std.sync.Mutex<Speaker> = std.sync.Mutex.new(Speaker {})
     fn offer(host: Option<client.workspaces.MachineId>) { speaker.with { mut d => d.offered = host.is_some() } }
     fn is_offered() -> bool { speaker.with { mut d => d.offered } }
-    fn writer() -> client.dictation.Writer { .Provider }
+    fn writer() -> Option<client.dictation.Writer> { .Some(.Provider) }
     fn start() -> core.RequestId {
         speaker.with { mut d =>
             d.serial += 1

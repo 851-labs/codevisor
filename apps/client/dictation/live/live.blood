@@ -8,7 +8,8 @@ priv struct Desk {
     serial: u64 = 0
     host: Option<client.workspaces.MachineId> = .None
     running: Option<core.RequestId> = .None
-    writer: client.dictation.Writer = .Provider
+    /// Known a moment after dictation was switched on.
+    writer: Option<client.dictation.Writer> = .None
 }
 
 pub layer Live(line: view worker.ClientEnd<Job, client.dictation.Event>): client.dictation.Dictation needs {
@@ -17,8 +18,9 @@ pub layer Live(line: view worker.ClientEnd<Job, client.dictation.Event>): client
     let desk: std.sync.Mutex<Desk> = std.sync.Mutex.new(Desk {})
     fn offer(host: Option<client.workspaces.MachineId>) {
         let stops: Option<core.RequestId> = desk.with { mut d =>
-            if d.host.is_none() && host.is_some() {
-                d.writer = match recogniser() { .System => .ThisComputer, .Provider => .Provider }
+            if host.is_none() { d.writer = .None }
+            if host.is_some() && d.writer is .None {
+                d.writer = writer_of(client.mac_host.can_dictate())
             }
             d.host = host.clone()
             if d.host.is_none() { d.running.take() } else { .None }
@@ -26,7 +28,7 @@ pub layer Live(line: view worker.ClientEnd<Job, client.dictation.Event>): client
         if stops is .Some(id) { line.send_latest(.Cancel(id), { _ => false }) }
     }
     fn is_offered() -> bool { desk.with { mut d => d.host.is_some() } }
-    fn writer() -> client.dictation.Writer { desk.with { mut d => d.writer } }
+    fn writer() -> Option<client.dictation.Writer> { desk.with { mut d => d.writer } }
     fn start() -> core.RequestId {
         let (id, host): (core.RequestId, Option<client.workspaces.MachineId>) = desk.with { mut d =>
             d.serial += 1

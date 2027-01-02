@@ -11,7 +11,7 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.dictation.Event>>)
     while move job is .Some(one) {
         job = match move one {
             .Start(id, host) => {
-                let after = match recogniser() {
+                let after = match recogniser_for(client.mac_host.can_dictate()) {
                     .System => run_system(id, line)
                     .Provider => {
                         // The microphone first: what is said while the connection opens waits in the device.
@@ -30,12 +30,22 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.dictation.Event>>)
 }
 /// Who makes words of what is said. Each has a file here with one function, which runs until the dictation is over and
 /// gives back the job that ended it.
-enum Recogniser {
+priv enum Recogniser {
     /// The one of the system. It costs nothing, and the sound stays on this computer.
     System
     /// The provider whose key the person gave, through the server of this computer.
     Provider
 }
-fn recogniser() -> Recogniser needs { client.mac_host.Native } {
-    if client.mac_host.can_dictate() { .System } else { .Provider }
+/// A Mac that doesn't know yet begins by itself, and says so if it can't. The sound never goes to a provider instead
+/// before the settings could name it.
+priv fn recogniser_for(mac: client.mac_host.Dictates) -> Recogniser { if mac is .No { .Provider } else { .System } }
+/// Whom the settings name, or nobody yet.
+fn writer_of(mac: client.mac_host.Dictates) -> Option<client.dictation.Writer> {
+    match mac { .Yes => .Some(.ThisComputer), .No => .Some(.Provider), .NotKnown => .None }
+}
+
+test "a Mac that doesn't know yet begins by itself, and the settings name nobody before it does" {
+    assert recogniser_for(.NotKnown) is .System && writer_of(.NotKnown) is .None
+    assert recogniser_for(.Yes) is .System && writer_of(.Yes) is .Some(.ThisComputer)
+    assert recogniser_for(.No) is .Provider && writer_of(.No) is .Some(.Provider)
 }

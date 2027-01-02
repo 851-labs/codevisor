@@ -56,19 +56,25 @@ fn voice(k: Known) -> client.settings.rows.Page<Msg> {
     page_of(move sections)
 }
 /// Who makes words of what somebody dictates here, and where the sound goes for it.
-priv fn dictation(writer: client.dictation.Writer, has_key: bool) -> client.settings.rows.Section<Msg> {
-    let who = client.settings.rows.Row<Msg>.value("dictation", "Written down by", if writer is .ThisComputer { "This Mac" } else { "OpenAI" })
-    who.detail = if writer is .ThisComputer {
-        "Nothing you say leaves this computer, and it costs nothing."
-    } else if has_key { "What you say goes from this computer to OpenAI, with your own key." } else {
-        "Add your OpenAI key below to dictate. What you say then goes from this computer to OpenAI."
+priv fn dictation(
+    writer: Option<client.dictation.Writer>, has_key: bool
+) -> client.settings.rows.Section<Msg> {
+    let (name, detail) = match writer {
+        .None => ("Checking…", "Looking whether this computer can write down your language itself.")
+        .Some(.ThisComputer) => ("This Mac", "Nothing you say leaves this computer, and it costs nothing.")
+        .Some(.Provider) if has_key => ("OpenAI", "What you say goes from this computer to OpenAI, with your own key.")
+        .Some(.Provider) => (
+            "OpenAI", "Add your OpenAI key below to dictate. What you say then goes from this computer to OpenAI."
+        )
     }
+    let who = client.settings.rows.Row<Msg>.value("dictation", "Written down by", name)
+    who.detail = detail.clone()
     section("Dictation", [move who])
 }
 priv fn billing(k: Known) -> str {
     let calls = "Calls use OpenAI's voice model and are billed to this key by the minute."
     let words = "Dictation is billed to this key while the microphone is on."
-    let writes = k.preferences.is_on(.Dictation) && k.writer is .Provider
+    let writes = k.preferences.is_on(.Dictation) && k.writer is .Some(.Provider)
     if !writes { return calls }
     if k.preferences.is_on(.Voice) { "$calls $words" } else { words }
 }

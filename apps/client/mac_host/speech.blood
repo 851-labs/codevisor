@@ -11,12 +11,15 @@ priv const TAKE: u64 = 314
 priv const MOST_NEWS_BYTES: u64 = 1_048_576
 
 /// Whether it can write down the language of this person, also if that has to be downloaded first. No on older systems.
-pub fn can_dictate() -> bool needs { Native } {
+/// The first question makes it look that up, which takes a moment: until then it is `NotKnown`. Ask again.
+@derive(Copy, Eq, Show) pub enum Dictates { No, Yes, NotKnown }
+pub fn can_dictate() -> Dictates needs { Native } {
     let empty: Vec<u8> = []
-    Native.call(AVAILABLE, 0, [], mut empty) == 1
+    match Native.call(AVAILABLE, 0, [], mut empty) { 1 => .Yes, 2 => .NotKnown, _ => .No }
 }
-/// Starts dictation `id`, and asks for the microphone the first time. What comes of it says `take_speech`. One that
-/// still runs is cancelled. No if there is nothing to start.
+/// Starts dictation `id`, also while `can_dictate` is `NotKnown`: then it waits for the answer itself. It asks for the
+/// microphone the first time. What comes of it says `take_speech`. One that still runs is cancelled. No if there is
+/// nothing to start.
 pub fn start_speech(id: u64) -> bool needs { Native } {
     let empty: Vec<u8> = []
     Native.call(START, id, [], mut empty) == 1

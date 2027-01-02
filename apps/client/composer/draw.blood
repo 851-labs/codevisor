@@ -80,10 +80,10 @@ pub fn Layout.offset(c: Layout, s: State) -> f32 { s.editor.offset(c.flow, c.tex
 pub fn State.draw(
     s: State, c: Layout, h: f32, availability: Availability, p: kit.Palette, mut v: ui.View<Msg>
 ) {
-    if s.editing_goal() && !s.composing() { v.key_first(.Escape, ui.Mods {}, .Goal(.Back)) }
-    let editing = s.purpose is .Queue(_)
-    if editing && !s.composing() { v.key_first(.Escape, ui.Mods {}, .CancelQueueEdit) }
+    // The first one that binds a key has it, so what began last comes first.
     if s.is_dictating() { v.key_first(.Escape, ui.Mods {}, .Dictate(.Cancel)) }
+    else if s.editing_goal() && !s.composing() { v.key_first(.Escape, ui.Mods {}, .Goal(.Back)) }
+    else if s.purpose is .Queue(_) && !s.composing() { v.key_first(.Escape, ui.Mods {}, .CancelQueueEdit) }
     if s.editor.focused && !s.composing() {
         v.key(.Enter, ui.Mods { cmd: true }, .QueuePressed)
     }

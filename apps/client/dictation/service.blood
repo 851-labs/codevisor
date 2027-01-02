@@ -8,7 +8,7 @@ pub fn Failure.message(f: Failure) -> str {
         .NoKey => "Dictation needs an OpenAI key here. Add one in Settings, under Voice."
         .Lost => "The connection was lost. What was heard so far is in the message."
         .Refused(why) => why.clone()
-        .Unavailable => "Dictation isn’t available on this computer."
+        .Unavailable => "This computer can’t write down your language itself. Settings says under Voice who can."
     }
 }
 pub enum Heard {
@@ -37,7 +37,8 @@ pub service Dictation {
     fn offer(host: Option<client.workspaces.MachineId>)
     /// Whether somebody switched it on. Once it is off, so is the microphone.
     fn is_offered() -> bool
-    fn writer() -> Writer
+    /// Nobody while that isn't known yet.
+    fn writer() -> Option<Writer>
     /// The first time the system asks for the microphone.
     fn start() -> core.RequestId
     /// The microphone goes off. What was said before still comes, and `Done`.
@@ -53,7 +54,7 @@ pub service Dictation {
 pub layer Nothing: Dictation {
     fn offer(_host: Option<client.workspaces.MachineId>) {}
     fn is_offered() -> bool { false }
-    fn writer() -> Writer { .Provider }
+    fn writer() -> Option<Writer> { .None }
     fn start() -> core.RequestId { core.RequestId.new(0) }
     fn finish(_id: core.RequestId) {}
     fn cancel(_id: core.RequestId) {}

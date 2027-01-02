@@ -4,7 +4,7 @@ namespace client.window
 /// Everything the settings are about. It is there without their window, because other parts read it too.
 struct Chosen {
     voice: client.voice.line.State = client.voice.line.State.new()
-    writer: client.dictation.Writer = .Provider
+    writer: Option<client.dictation.Writer> = .None
     records: Records = Records {}
     projects: client.settings.pages.Projects = client.settings.pages.Projects.new()
     archive: SandboxArchive = .Idle

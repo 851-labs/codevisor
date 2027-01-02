@@ -113,7 +113,9 @@ A microphone beside Send writes what somebody says into the message, in a chat, 
 | Costs      | nothing                                           | $0.017 a minute in January 2027, while the microphone is on      |
 | First word | 0.6 s, measured on a Mac with macOS 27 in English | not measured with the real service                               |
 
-On the Mac two recognisers run together. `DictationTranscriber` writes the live words, and `SpeechTranscriber` replaces each piece once it is settled, because its text is better and comes later. Where that one isn't available, as on virtual Macs, the first does it alone. A first word within a third of a second was the aim, and neither gets there.
+On the Mac two recognisers run, each in an analyzer of its own. `DictationTranscriber` writes the live words, and `SpeechTranscriber` replaces them once with its better text, in pieces of 3 to 8 seconds. That text is whole 0.1 to 0.6 s after the microphone goes off, where one analyzer for both took up to 3 s. Where `SpeechTranscriber` isn't available, as on virtual Macs, the first does it alone. A first word within a third of a second was the aim, and neither gets there.
+
+Whether a Mac can write down the person's language is known 0.1 to 0.2 s after the first question. Until then the settings name nobody. A dictation that starts sooner starts on the Mac and says so if it can't. It never goes to OpenAI instead, because nobody has said so yet.
 
 The key never leaves the server. The app sends it sound over `/v1/voice/dictation/socket`, and hears back which words are settled. OpenAI's live model finds no pauses itself, so the server ends a piece after 0.6 s of quiet.
 

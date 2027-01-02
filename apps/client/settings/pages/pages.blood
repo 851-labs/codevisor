@@ -4,6 +4,7 @@
 namespace client.settings.pages
 
 /// What the pages show. The window owns all of it.
+/// Independent: who writes down a dictation has nothing to do with a call that runs.
 pub struct Known {
     pub account: view client.account.Account
     /// What the account says of the machines in `machines`.
@@ -22,7 +23,7 @@ pub struct Known {
     pub skills: view Skills
     pub voice: view client.voice.line.Options, pub calling: bool
     /// Who makes words of what somebody dictates here.
-    pub writer: client.dictation.Writer
+    pub writer: Option<client.dictation.Writer>
     pub updates: Updates
 }
 pub struct ShortcutGroup { pub title: str, pub rows: Vec<ShortcutRow> }
