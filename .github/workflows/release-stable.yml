@@ -121,7 +121,8 @@ jobs:
         run: |
           mkdir -p dist/release
           gh release download "$ALPHA_TAG" --dir dist/release \
-            --pattern '*.zip' --pattern '*.tar.gz' --pattern '*.dmg' --pattern '*.sha256'
+            --pattern '*.zip' --pattern '*.tar.gz' --pattern '*.dmg' --pattern '*.sha256' \
+            --pattern '*.deb' --pattern '*.rpm' --pattern '*.pkg.tar.zst'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: codevisor-browser-extension
@@ -134,7 +135,7 @@ jobs:
       - name: Publish exact Alpha bytes as Stable
         run: |
           shopt -s nullglob
-          artifacts=(dist/release/*.zip dist/release/*.tar.gz dist/release/*.dmg dist/release/*.sha256)
+          artifacts=(dist/release/*.{zip,tar.gz,dmg,sha256,deb,rpm,pkg.tar.zst})
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${artifacts[@]}" --clobber
             gh release edit "$TAG" --title "$TAG" \
@@ -151,6 +152,7 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
           R2_S3_API_ENDPOINT: ${{ secrets.CLOUDFLARE_R2_S3_API_ENDPOINT }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          BLOOD_SYSTEMS: ${{ vars.BLOOD_SYSTEMS }}
         run: |
           scripts/release/publish-update-artifacts.sh \
             stable "$VERSION" "$TAG" "$BUILD_NUMBER" dist/release dist/release/RELEASE_NOTES.md

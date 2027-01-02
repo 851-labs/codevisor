@@ -147,6 +147,11 @@ test("a Blood feed is published only for the systems that the release names", (t
       ["linux-x64-server", "codevisor-server-linux-x64.tar.gz"]
     ]
   )
+  for (const { system, url, sha256 } of packages) {
+    const file = uploaded(new URL(url).pathname)
+    assert.ok(existsSync(file), `${system} is in the feed and wasn't uploaded`)
+    assert.equal(createHash("sha256").update(readFileSync(file)).digest("hex"), sha256)
+  }
 })
 
 test("the last TypeScript server stays in the feed for the servers from before it", (t) => {

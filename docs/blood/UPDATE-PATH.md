@@ -198,7 +198,7 @@ A clone takes no space at first. After the swap the old app takes about 1 GB, an
 
 Machines cross at different times, so both clients must work with both servers.
 
-**Each system crosses once its Blood build exists.** The signed feed lists one package per system. A system without a package stays where it is. `publish-update-artifacts.sh` writes that feed only for the systems named in `BLOOD_SYSTEMS`, and nothing sets it yet.
+**Each system crosses once its Blood build exists.** The signed feed lists one package per system. A system without a package stays where it is. `publish-update-artifacts.sh` writes that feed only for the systems named in `BLOOD_SYSTEMS`, a variable of the repository that nobody has set yet. With a Linux app in it, `release-alpha.yml` builds that app too.
 
 **The app on Windows** is new, so nobody crosses to it. Its installer lays it out so that the first update finds what the guard expects:
 
