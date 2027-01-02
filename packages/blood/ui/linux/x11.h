@@ -70,6 +70,7 @@ xcb_get_property_reply_t *x11_property(xcb_window_t of, xcb_atom_t name, xcb_ato
 void x11_handle(const xcb_generic_event_t *e);
 // Where a pixel of a window is, in points of the app.
 float x11_points(const Window *w, float pixel);
+bool x11_fits_a_display(const double frame[static 4]); // Left, top, width and height in points, beside the panels of any display.
 
 // ---- x11_boards.c
 

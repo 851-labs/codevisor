@@ -42,7 +42,7 @@ The fixed protocol calls the desktop platform `macos` and the mobile platform `i
 
 The window thread issues each native action once. It keeps servicing ordinary input while observing the result. X11 can deliver a new size without a root-relative position when a reparenting window manager applies both at once. The adapter queries that position asynchronously. Fullscreen changes can also arrive before the restored size, so the client waits for the frame to settle. If the manager refuses the change or takes too long, the client asks for a fresh read.
 
-On X11 the requested frame must fit the current display’s work area. Headless and Wayland windows only advertise sidebar visibility because they cannot supply the global frame this protocol requires.
+On X11 the requested frame must fit the work area of one display, whichever that is. Headless and Wayland windows only advertise sidebar visibility because they cannot supply the global frame this protocol requires.
 
 ### Two-machine check
 
@@ -69,4 +69,4 @@ The adapter handles target listing, creation, selection, attachment, detachment,
 ## Left
 
 - [x] On a single Mac display, focus a hidden window, minimize, restore, move, resize and enter or leave full screen. Fresh context matched each reply. A frame request in full screen was refused and left the display frame intact. Leaving full screen restored the requested frame.
-- [ ] (M) Repeat on Windows with client-windows and on a second Mac display. Check slow transitions and the intermittent Mac Move & Resize menu after leaving full screen. While that menu was open, a later context read timed out.
+- [ ] (M) Repeat on Windows with client-windows and on a second Mac display. Check slow transitions and the intermittent Mac Move & Resize menu after leaving full screen. While that menu was open, a later context read timed out. On X11 both are done. A window manager that was stopped for a second got its answer after the real end of each change. Stopped for seven, it got a refusal after 2.5 seconds and then a right context. A frame on a second display arrived there.

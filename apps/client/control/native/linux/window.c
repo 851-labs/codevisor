@@ -53,13 +53,9 @@ uint64_t cv_control_apply(uint64_t host, uint64_t action, double *frame, uint64_
         case ENTER_FULL:
         case EXIT_FULL: w->desktop->fill(w, action == ENTER_FULL ? FILLS_SCREEN : FILLS_NOTHING); break;
         case FRAME: {
-            DisplayMetrics m;
-            if (!w->desktop->display(w, false, &m)) return UNAVAILABLE;
             frame[WIDTH] = fmax(w->min_w, frame[WIDTH]);
             frame[HEIGHT] = fmax(w->min_h, frame[HEIGHT]);
-            for (int i = 0; i < 2; i++) {
-                if (frame[i] < m.visible[i] || frame[i] + frame[i+2] > m.visible[i] + m.visible[i+2]) return OUTSIDE;
-            }
+            if (!x11_fits_a_display(frame)) return OUTSIDE;
             uint32_t values[4];
             for (int i = 0; i < 4; i++) {
                 double margin = frame_margin(w) * (i < 2 ? -1 : 2);

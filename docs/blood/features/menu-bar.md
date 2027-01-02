@@ -28,7 +28,7 @@ The same mode is called "Notification area mode" there. The icon stays when the 
 
 ## Left
 
-- [ ] (S) Log in with "Open at login" and menu bar mode both turned on, and find the icon without a window. So far only tried with a window.
+- [ ] (S) Log in with "Open at login" and menu bar mode both turned on, and find the icon without a window. So far only tried with a window. The login item starts the app without words of its own, so the setting alone decides. On Linux the saved mode opened no window, and the icon came into an Xfce panel that started later. A click on it opened the window.
 
 ## State and wire
 

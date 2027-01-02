@@ -221,6 +221,11 @@ static bool quotes_next_key(NSEvent *e) {
     return (e.modifierFlags & NSEventModifierFlagControl) != 0 && chord_key(e) == 'q';
 }
 
+// An input method can give a key back as the character that it had before AppKit, such as 0x1F for the Down arrow.
+static bool is_control_of_silent_key(NSString *text) {
+    return g_silent_key && text.length == 1u && ([text characterAtIndex:0] < 0x20u || [text characterAtIndex:0] == 0x7Fu);
+}
+
 // Whether AppKit types the character of a key with Control, or of the Menu key, because no command belongs to it.
 // The app may have one.
 static bool is_silent_key_text(NSString *text) {

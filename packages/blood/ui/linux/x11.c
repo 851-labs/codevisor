@@ -383,6 +383,36 @@ static float x11_refresh_hz(const Window *w) {
     free(all);
     return hz;
 }
+// Leaves the part of a screen without panels.
+static void leave_panels_out(int32_t room[static 4]) {
+    xcb_get_property_reply_t *work = x11_property(x11.screen->root, ATOM(_NET_WORKAREA), XCB_ATOM_CARDINAL, 4u);
+    if (work && xcb_get_property_value_length(work) >= 16) {
+        const int32_t *a = xcb_get_property_value(work);
+        const int32_t left = room[0] > a[0] ? room[0] : a[0], top = room[1] > a[1] ? room[1] : a[1];
+        const int32_t right = room[0] + room[2] < a[0] + a[2] ? room[0] + room[2] : a[0] + a[2], bottom = room[1] + room[3] < a[1] + a[3] ? room[1] + room[3] : a[1] + a[3];
+        if (right > left && bottom > top) memcpy(room, (int32_t[]){ left, top, right - left, bottom - top }, 4u * sizeof *room);
+    }
+    free(work);
+}
+bool x11_fits_a_display(const double frame[static 4]) {
+    int32_t room[4] = { 0, 0, x11.screen->width_in_pixels, x11.screen->height_in_pixels };
+    xcb_randr_get_monitors_reply_t *all = xcb_randr_get_monitors_reply(x11.c, xcb_randr_get_monitors(x11.c, x11.screen->root, 1), NULL);
+    xcb_randr_monitor_info_iterator_t i = all ? xcb_randr_get_monitors_monitors_iterator(all) : (xcb_randr_monitor_info_iterator_t){ 0 };
+    bool fits = false;
+    // Without a list of them, the whole screen is one.
+    do {
+        if (i.rem) memcpy(room, (int32_t[]){ i.data->x, i.data->y, i.data->width, i.data->height }, sizeof room);
+        leave_panels_out(room);
+        fits = true;
+        for (int side = 0; side < 2; side++) {
+            const double from = (double)room[side] / x11.scale, to = from + (double)room[side + 2] / x11.scale;
+            if (frame[side] < from || frame[side] + frame[side + 2] > to) fits = false;
+        }
+        if (i.rem) xcb_randr_monitor_info_next(&i);
+    } while (!fits && i.rem);
+    free(all);
+    return fits;
+}
 static bool x11_display(Window *w, bool at_pointer, DisplayMetrics *out) {
     const Native *n = native_of(w);
     int32_t at_x = n->x + n->width_px / 2, at_y = n->y + n->height_px / 2;
@@ -400,17 +430,9 @@ static bool x11_display(Window *w, bool at_pointer, DisplayMetrics *out) {
         if (has) break;
     }
     free(all);
-    // The part of it without panels.
     int32_t room[4];
     memcpy(room, screen, sizeof room);
-    xcb_get_property_reply_t *work = x11_property(x11.screen->root, ATOM(_NET_WORKAREA), XCB_ATOM_CARDINAL, 4u);
-    if (work && xcb_get_property_value_length(work) >= 16) {
-        const int32_t *a = xcb_get_property_value(work);
-        const int32_t left = room[0] > a[0] ? room[0] : a[0], top = room[1] > a[1] ? room[1] : a[1];
-        const int32_t right = room[0] + room[2] < a[0] + a[2] ? room[0] + room[2] : a[0] + a[2], bottom = room[1] + room[3] < a[1] + a[3] ? room[1] + room[3] : a[1] + a[3];
-        if (right > left && bottom > top) memcpy(room, (int32_t[]){ left, top, right - left, bottom - top }, sizeof room);
-    }
-    free(work);
+    leave_panels_out(room);
     *out = (DisplayMetrics){ .scale = w->scale, .flags = UI_DISPLAY_TOP_LEFT_ORIGIN };
     for (int i = 0; i < 4; i++) {
         out->frame[i] = (float)screen[i] / x11.scale;
