@@ -22,6 +22,8 @@ priv fn is_settled(all: Catalog<Vec<api.Project>>) -> bool { all is .Ready(_) | 
 /// Whether the fork has to wait for something, which this asks for.
 fn State.ask_copies(s: State, f: Form, known: client.workspaces.Snapshot, mut out: Vec<Msg>) -> bool
     needs { client.workspaces.Bots } {
+    // A rented machine brings them itself.
+    if f.host is .Rented(_) { return false }
     let copies = f.copies() ?? return false
     let bot = s.find(f.key()) ?? return false
     if bot.projects.is_empty() { return false }

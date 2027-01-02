@@ -40,7 +40,7 @@ pub struct State {
     priv archive_key: Option<kit.Chord> = .None
     priv groups: client.filing.Groups = client.filing.Groups.new()
     priv sheet: kit.DialogState = kit.DialogState.new()
-    priv profiles: ProfileList = .Needed
+    priv hosts: Hosts = Hosts {}
     priv editor: Editor = .Closed
     priv directories: Vec<Directory> = []
     priv index: Map<str, (u64, u64)> = Map.new<str, (u64, u64)>()
@@ -137,7 +137,7 @@ pub fn State.on(
         .Categories(m) => { s.choose_category(move m, mut cmds); return false }
         .Sheet(m) => { s.sheet_on(m, known, mut cmds); return false }
         .Manage(key) => {
-            if s.editor is .Queued(_) | .Saving(_, _) | .Copying(_, _) { return false }
+            if s.is_busy() { return false }
             if !s.index.contains(key) { return false }
             s.selected = .Some(key.clone())
             s.list.select(key, cmds.now())
@@ -185,7 +185,11 @@ pub fn State.on(
             s.begin(action)
         }
         .Editor(.Begin(.New)) => { s.new_bot(known); return false }
-        .Host(change) => { s.host_changed(move change); return false }
+        .Host(change) => {
+            let was_linking = s.editor is .Linking(_)
+            s.host_changed(move change, mut cmds)
+            return was_linking && s.editor is .Closed
+        }
         .Editor(.Machines) => {
             s.machines_menu(known, mut cmds)
             return false
@@ -250,10 +254,7 @@ pub fn State.step(mut s: State, back: bool, now: u64) {
     }
     s.projects = .Closed
     s.groups.prompt = .Closed
-    match s.editor {
-        .Queued(_) | .Saving(_, _) | .Copying(_, _) => {}
-        .Closed | .Target | .Loading(_) | .Editing(_) | .Confirm(_) | .Failed(_, _) => s.editor = .Closed
-    }
+    if !s.is_busy() { s.editor = .Closed }
     let id = s.order[next].clone()
     s.selected = .Some(id.clone())
     s.list.select(id, now)
@@ -262,6 +263,7 @@ pub fn State.step(mut s: State, back: bool, now: u64) {
 }
 
 priv fn State.receive(mut s: State, move e: client.workspaces.BotEvent, now: u64) {
+    if s.hear_rental(e) { return }
     if e.answer is .Ordered(result) {
         s.placement.answer(e.id, result)
         if s.placement is .Saved(p) {

@@ -7,6 +7,7 @@ pub struct State {
     priv wakes: Vec<Wake> = []
     priv returns: Vec<Return> = []
     priv departures: Vec<Departure> = []
+    priv deletions: Vec<Deletion> = []
     priv next_look: NextLook = .Unset
     priv news: Vec<News> = []
     priv serial: u64 = 0
@@ -15,7 +16,7 @@ pub struct State {
 }
 enum Listing { Wanted, Asked(core.RequestId), Known }
 /// Nobody wants this machine any more. It is kept until its server has answered, over restarts too.
-priv struct Return { box: str, phase: ReturnPhase }
+priv struct Return { box: str, chats: Chats, phase: ReturnPhase }
 priv enum ReturnPhase { Wanted, Asked(core.RequestId), Later }
 /// Somebody wants this machine to run. At most one for each.
 priv struct Wake { machine: str, serial: u64, phase: Phase }
@@ -41,6 +42,11 @@ priv const NOT_AWAKE: str = "The sandbox didn’t wake up. Try again in a moment
 
 pub fn State.new() -> State { State {} }
 
+/// What a machine is called that was rented, once it has reported itself.
+pub fn machine_of(box: api.Sandbox) -> Option<client.workspaces.MachineId> {
+    if box.device_id is .Some(device) { return .Some(client.workspaces.MachineId { text: "cloud:$device" }) }
+    .Some(client.workspaces.MachineId { text: box.machine_id.clone()? })
+}
 priv fn is_machine(box: api.Sandbox, machine: str) -> bool {
     if box.device_id is .Some(device) && machine == "cloud:$device" { return true }
     box.machine_id is .Some(id) && id == machine
@@ -88,10 +94,12 @@ pub fn State.wake_once(mut s: State, machine: client.workspaces.MachineId) {
     if s.power(machine) is .Paused(_) && !s.wakes.any({ w => w.machine == machine.text }) { s.wake(machine) }
 }
 
-pub fn State.release(mut s: State, move box: str) {
-    if !s.returns.any({ r => r.box == box }) { s.returns.push(Return { box: move box, phase: .Wanted }) }
+pub fn State.release(mut s: State, move box: str, chats: Chats = .Saved) {
+    if !s.returns.any({ r => r.box == box }) { s.returns.push(Return { box: move box, chats, phase: .Wanted }) }
 }
-pub fn State.unreturned(s: State) -> Vec<str> { [r.box.clone() for r in s.returns] }
+pub fn State.unreturned(s: State, chats: Chats = .Saved) -> Vec<str> {
+    [r.box.clone() for r in s.returns if r.chats == chats]
+}
 
 pub fn State.power(s: State, machine: client.workspaces.MachineId) -> client.workspaces.Power {
     let .Some(box) = s.box(machine.text) else { return .Awake }
@@ -129,12 +137,13 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Option<Msg> nee
         }
     }
     for r in s.returns {
-        if r.phase is .Wanted { return .Some(.Returning(r.box.clone(), Rentals.ask(home.id, .Remove(r.box.clone())))) }
+        if !(r.phase is .Wanted) { continue }
+        return .Some(.Returning(r.box.clone(), Rentals.ask(home.id, .Remove(r.box.clone(), r.chats))))
     }
     if s.starts.wanted() is .Some(box) { return .Some(.ReadingStart(box.clone(), Rentals.ask(home.id, .Log(box)))) }
     if !(s.list is .Wanted) { return .None }
     let has_any = known.machines.any({ m => m.kind is .Sandbox })
-    if s.wakes.is_empty() && s.departures.is_empty() && !has_any { return .None }
+    if s.wakes.is_empty() && !s.has_open_ends() && !has_any { return .None }
     .Some(.Listing(Rentals.ask(home.id, .List)))
 }
 
@@ -186,8 +195,9 @@ priv fn State.hear(mut s: State, move e: Event, known: client.workspaces.Snapsho
                 s.boxes = move all
                 s.follow_wakes(known)
                 s.follow_departures()
+                s.follow_deletions()
             }
-            if !s.departures.is_empty() && s.next_look is .Unset {
+            if s.has_open_ends() && s.next_look is .Unset {
                 s.next_look = .Set
                 cmds.after(std.time.millis(DEPARTURE_LOOK_MS), .LookAfter)
             }

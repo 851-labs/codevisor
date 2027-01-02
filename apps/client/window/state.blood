@@ -319,6 +319,7 @@ pub fn State.restore_projects(mut s: State, move record: client.projects.Checkpo
         s.chosen.rentals.release(move box)
     }
     if move record.returns is .Some(all) { for box in move all { s.chosen.rentals.release(move box) } }
+    if move record.discards is .Some(all) { for box in move all { s.chosen.rentals.release(move box, .Deleted) } }
     if move record.withdrawn is .Some(all) { s.chosen.records.withdrawn = move all }
     let starting = (move record.starting) ?? []
     if move record.first is .Some(first) {

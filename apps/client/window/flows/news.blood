@@ -5,7 +5,7 @@ pub fn State.remember_bots(mut s: State) needs { client.workspaces.MachineServic
 /// The services that the window hears from.
 pub bundle News = {
     client.launch.Setup, client.launch.Local
-    client.computer.Preview, client.control.Control, client.sandboxes.BotHosts
+    client.computer.Preview, client.control.Control
     client.simulators.Simulators, client.simulators.Video, client.simulators.Screenshots
     client.simulators.Frames
     client.desktop_setup.Setup
@@ -212,7 +212,7 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
     if s.side is .Code && move s.sidebar.ask_reader() is .Some(m) { out.push(.Sidebar(move m)) }
     let bots = client.workspaces.Bots.take_events()
     if !bots.is_empty() { out.push(.Bots(.Answers(move bots))) }
-    if move s.bots.sandbox_news() is .Some(m) { out.push(.Bots(move m)) }
+    if move s.bots.ask_rental(s.known, s.chosen.records.disk is .Saved(_)) is .Some(m) { out.push(.Bots(move m)) }
     if move s.bots.ask_composer() is .Some(m) { out.push(.Bots(move m)) }
     if move s.bots.ask_model() is .Some(m) { out.push(.Bots(move m)) }
     for m in move s.bots.ask(s.known, s.side is .Bots, s.read_transcripts()) { out.push(.Bots(move m)) }

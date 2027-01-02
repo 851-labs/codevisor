@@ -116,7 +116,7 @@ test "a new bot keeps its id through every try, and is found when only the answe
     let s = State.new()
     s.directories = [Directory { machine: machine.clone() }]
     s.editor = .Queued(Form {
-        errand: .New(.Machine(.Unnamed)), machine: machine.clone(), name: "Ink"
+        errand: .New(.Unnamed), machine: machine.clone(), name: "Ink"
         look: api.BotMascot { color: "sunny", hat: "none", eyewear: "none" }
         models: .Ready(Models { all: [client.workspaces.BotModel {
             harness: "test", option: "model", value: "deep", title: "Deep"
@@ -151,7 +151,7 @@ test "another machine gets a new id, and a form that failed while its machine wa
     let machine = client.workspaces.MachineId { text: "a" }
     let s = State.new()
     let form = Form {
-        errand: .New(.Machine(.Chosen("first"))), machine: machine.clone(), name: "Ink"
+        errand: .New(.Chosen("first")), machine: machine.clone(), name: "Ink"
         look: api.BotMascot { color: "sunny", hat: "none", eyewear: "none" }
         options: .Failed("Away"), models: .Failed("Away")
     }
@@ -195,7 +195,7 @@ test "new and fork use the chosen effort and never send it to a model that lacks
     }
     let other = client.workspaces.BotModel { harness: "next", option: "model", value: "two", title: "Two" }
     let form = Form {
-        errand: .New(.Machine(.Unnamed)), machine: client.workspaces.MachineId { text: "local" }, name: "Sky"
+        errand: .New(.Unnamed), machine: client.workspaces.MachineId { text: "local" }, name: "Sky"
         look: api.BotMascot { color: "sky", hat: "none", eyewear: "none" }
         models: .Ready(Models { all: [first, other], at: 0 })
     }
@@ -215,7 +215,7 @@ test "the current model belongs to the selected machine's first available harnes
     let id = core.RequestId.new(4)
     let s = State.new()
     s.editor = .Loading(Form {
-        machine: client.workspaces.MachineId { text: "one" }, errand: .New(.Machine(.Unnamed)), models: .Waiting(id)
+        machine: client.workspaces.MachineId { text: "one" }, errand: .New(.Unnamed), models: .Waiting(id)
         look: api.BotMascot { color: "sunny", hat: "none", eyewear: "none" }
     })
     let cmds = ui.Cmds.new<Msg>()
@@ -254,7 +254,7 @@ test "a fork to another machine is asked of its own one, and has the models of t
     form.models = .Ready(Models { all: [deep], at: 0 })
     let .Fork(id, request) = form.request(.Some("machine-b")) else { return assert false }
     assert id == "ink" && request.to_machine == .Some("machine-b")
-    s.saved(form, home_bot("Ink"))
+    s.saved(form.clone(), home_bot("Ink"))
     assert s.selected == .Some("bot:cloud:b:Ink") && s.directories[0].records.is_empty()
     s.editor = .Editing(form.clone())
     s.edit(.Target(home), mut cmds)
@@ -266,7 +266,7 @@ test "a new bot waits for the check of who is signed in, and asks again when the
     let machine = client.workspaces.MachineId { text: "one" }
     let s = State.new()
     s.editor = .Loading(Form {
-        machine: machine.clone(), errand: .New(.Machine(.Unnamed)), models: .Waiting(id)
+        machine: machine.clone(), errand: .New(.Unnamed), models: .Waiting(id)
         look: api.BotMascot { color: "sunny", hat: "none", eyewear: "none" }
     })
     s.answer(client.workspaces.BotEvent { id, answer: .Models(.Ok(.Checking)) })

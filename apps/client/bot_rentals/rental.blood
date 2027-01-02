@@ -1,0 +1,178 @@
+namespace client.bot_rentals
+
+/// What the bot was given to think with. Its machine has to offer it.
+pub struct Agent { pub harness: str, pub option: str, pub value: str }
+pub struct Wish {
+    /// The machine that asks the provider.
+    pub host: client.workspaces.MachineId
+    pub profile: str, pub profile_name: str
+    pub bot: str, pub agent: Agent
+}
+pub struct Rental {
+    pub box: str
+    pub wish: Wish
+    priv step: Step = .Now(.Rent)
+    /// What the provider said no with. Only if the machine isn't there either, that counts.
+    priv refusal: Option<str> = .None
+    priv tries: u64 = 0
+    priv detail: str = ""
+}
+enum Step {
+    Now(Question), Asked(Question, core.RequestId)
+    /// The answer may be another one in a moment.
+    Later(Question), Resting(Question)
+    Arriving(client.workspaces.MachineId), There(client.workspaces.MachineId)
+    Linked, Unlinked(client.workspaces.MachineId, client.workspaces.WorkspaceId, str), Failed(str)
+}
+enum Question {
+    Rent, Look, Agent(client.workspaces.MachineId), Models(client.workspaces.MachineId)
+    Link(client.workspaces.MachineId, client.workspaces.WorkspaceId)
+}
+pub enum Msg { Sent(core.RequestId), Rest, Again(str), Arrived, Answer(client.projects.Event) }
+/// What the one who rents does next. `Unlinked` has the bot, and `Failed` has nothing.
+pub enum Standing { Busy, There(client.workspaces.MachineId), Linked, Unlinked(str), Failed(str) }
+priv const MOST_TRIES: u64 = 5
+priv const AGAIN_MS: i64 = 1000
+
+pub fn Rental.new(box: str, move wish: Wish) -> Rental { Rental { box: box.clone(), wish: move wish } }
+
+pub fn Rental.standing(r: Rental) -> Standing {
+    match r.step {
+        .There(machine) => .There(machine.clone()), .Linked => .Linked, .Failed(why) => .Failed(why.clone())
+        .Unlinked(_, _, why) => .Unlinked(why.clone())
+        .Now(_) | .Asked(_, _) | .Later(_) | .Resting(_) | .Arriving(_) => .Busy
+    }
+}
+/// What happens, in the words of the Swift app.
+pub fn Rental.status(r: Rental) -> str {
+    match r.step {
+        .Now(q) | .Asked(q, _) | .Later(q) | .Resting(q) => match q {
+            .Rent | .Look => "Starting a new sandbox for this bot…"
+            .Agent(_) | .Models(_) => if r.detail.is_empty() { "Connecting to ${r.wish.profile_name}…" }
+                else { r.detail.clone() }
+            .Link(_, _) => "Linking the bot’s workspace…"
+        }
+        .Arriving(_) => "Connecting to ${r.wish.profile_name}…"
+        .There(_) | .Linked | .Unlinked(_, _, _) | .Failed(_) => "Setting up the bot on ${r.wish.profile_name}…"
+    }
+}
+/// The machine belongs to this workspace from now on, and goes away with it.
+pub fn Rental.link(mut r: Rental, workspace: str) {
+    let .There(machine) = r.step else { return }
+    r.tries = 0
+    r.step = .Now(.Link(machine.clone(), client.workspaces.WorkspaceId { text: workspace.clone() }))
+}
+pub fn Rental.link_again(mut r: Rental) {
+    if r.step is .Unlinked(machine, space, _) { r.tries = 0; r.step = .Now(.Link(machine.clone(), space.clone())) }
+}
+/// Whether somebody may try once more what the machine didn't answer.
+pub fn Rental.may_try(mut r: Rental) -> bool { r.tries += 1; r.tries < MOST_TRIES }
+
+pub fn Rental.ask(r: Rental, known: client.workspaces.Snapshot, stored: bool) -> Option<Msg>
+    needs { client.projects.Projects, client.workspaces.Bots } {
+    let q = match r.step {
+        .Now(q) => q
+        .Later(_) => return .Some(.Rest)
+        // Nothing but the rented machine gets the bot.
+        .Arriving(machine) => {
+            let m = known.machine(machine)?
+            return if m.reach is .Online(_) && m.kind is .Sandbox { .Some(.Arrived) } else { .None }
+        }
+        .Asked(_, _) | .Resting(_) | .There(_) | .Linked | .Unlinked(_, _, _) | .Failed(_) => return .None
+    }
+    let host = r.wish.host
+    .Some(.Sent(match q {
+        // A machine that a crash could make everybody forget isn't rented.
+        .Rent => if stored { client.projects.Projects.ask(host, .Sandbox(r.request())) } else { return .None }
+        .Look => client.projects.Projects.ask(host, .Look(r.box.clone()))
+        .Agent(machine) => client.projects.Projects.ask(machine, .Agent(r.wish.agent.harness.clone()))
+        .Models(machine) => client.workspaces.Bots.ask(machine, .Models)
+        .Link(_, space) => client.projects.Projects.ask(host, .Claim(r.box.clone(), space.clone()))
+    }))
+}
+priv fn Rental.request(r: Rental) -> api.CreateSandboxRequest {
+    api.CreateSandboxRequest {
+        id: .Some(r.box.clone()), profile_id: r.wish.profile.clone()
+        // The bot brings a folder of its own. This only names the one that the machine is made with.
+        project_id: r.box.clone(), project_name: .Some(r.wish.bot.clone()), defers_workspace: .Some(true)
+        // Without an agent the cloud makes a machine with the whole server. Its small runner knows chats, but no bots.
+    }
+}
+pub fn Rental.awaits(r: Rental, id: core.RequestId) -> bool { r.step is .Asked(_, active) && active == id }
+
+pub fn Rental.on(mut r: Rental, move m: Msg, mut c: ui.Cmds<Msg>) {
+    match move m {
+        .Sent(id) => if r.step is .Now(q) { r.step = .Asked(q.clone(), id) }
+        .Rest => if r.step is .Later(q) {
+            r.step = .Resting(q.clone())
+            c.after(std.time.millis(AGAIN_MS), .Again(r.box.clone()))
+        }
+        .Again(box) => if r.step is .Resting(q) && box == r.box { r.step = .Now(q.clone()) }
+        .Arrived => if r.step is .Arriving(machine) { r.step = .Now(.Agent(machine.clone())) }
+        .Answer(e) => if r.step is .Asked(q, id) && id == e.id { r.step = r.after(q.clone(), e.answer) }
+    }
+}
+priv fn Rental.after(mut r: Rental, q: Question, answer: client.projects.Answer) -> Step {
+    if answer is .Sandbox(result) {
+        return match q {
+            .Link(machine, space) => match result {
+                .Ok(_) => .Linked
+                .Err(why) => if why.is_for_later() && r.may_try() { .Later(q.clone()) }
+                    else { .Unlinked(machine.clone(), space.clone(), why.message()) }
+            }
+            .Rent | .Look | .Agent(_) | .Models(_) => match result {
+                .Ok(box) => r.seen(box), .Err(why) => r.unseen(q, why)
+            }
+        }
+    }
+    let .Agent(said) = answer else { return .Now(q.clone()) }
+    let .Agent(machine) = q else { return .Now(q.clone()) }
+    match said {
+        .Ready => .Now(.Models(machine.clone()))
+        .Waiting(why) => { r.detail = "$why…"; .Later(q.clone()) }
+        .Unknown(why) => if why.is_for_later() { .Later(q.clone()) } else { .Failed(why.message()) }
+    }
+}
+priv fn Rental.seen(r: Rental, box: api.Sandbox) -> Step {
+    match box.state {
+        .Creating | .Bootstrapping | .Syncing | .Cloning | .Unrecognized(_) => .Later(.Look)
+        .Ready => if client.rentals.machine_of(box) is .Some(machine) { .Arriving(move machine) }
+            else { .Failed("The sandbox didn’t report its device ID.") }
+        .Failed => .Failed(box.error.clone() ?? "The sandbox couldn’t start.")
+        .Archived => .Failed("The sandbox was archived.")
+        .Destroying => .Failed("The sandbox is being removed.")
+    }
+}
+priv fn Rental.unseen(mut r: Rental, q: Question, why: api.Failure) -> Step {
+    let is_lost = why.is_for_later() || why is .Unreadable { .. }
+    if q is .Look {
+        if why is .Refused { status: 404, .. } {
+            if r.refusal is .Some(reason) { return .Failed(reason.clone()) }
+            // The question for it got lost on the way.
+            return if r.may_try() { .Now(.Rent) } else { .Failed("The sandbox was removed before it was ready.") }
+        }
+        return if is_lost { .Later(.Look) } else { .Failed(why.message()) }
+    }
+    // Nobody knows whether it is there. Looking costs nothing, and renting again might.
+    if is_lost { return .Later(.Look) }
+    if why is .Refused { status: 409, message } { r.refusal = .Some(message.clone()); return .Now(.Look) }
+    .Failed(why.message())
+}
+/// Whether it was the answer that this waits for.
+pub fn Rental.hear_models(mut r: Rental, e: client.workspaces.BotEvent) -> bool {
+    let .Models(answer) = e.answer else { return false }
+    let .Asked(.Models(machine), id) = r.step else { return false }
+    if id != e.id { return false }
+    let again = Step.Later(.Models(machine.clone()))
+    let want = r.wish.agent
+    r.step = match answer {
+        .Ok(.Checking) => move again
+        .Ok(.Listed(all)) => {
+            if all.any({ m => m.harness == want.harness && m.option == want.option && m.value == want.value }) {
+                .There(machine.clone())
+            } else { .Failed("The selected model isn’t available on ${r.wish.profile_name}.") }
+        }
+        .Err(why) => if why.is_for_later() { move again } else { .Failed(why.message()) }
+    }
+    true
+}

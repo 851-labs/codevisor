@@ -1,0 +1,9 @@
+/// Model: the machine that is rented for a new bot, from asking for it until it belongs to the workspace of the bot.
+Package {
+    name: "client.bot_rentals"
+    caps: []
+    deps: [
+        Dep { name: "api" }, Dep { name: "core" }, Dep { name: "ui", allow_ffi: true }
+        Dep { name: "client.projects" }, Dep { name: "client.rentals" }, Dep { name: "client.workspaces" }
+    ]
+}

@@ -14,11 +14,9 @@ layer LiveDesktop(host: u64): workspaces.Desktop needs { ui.WindowHost } {
 }
 
 /// Sample machines must never enter a connected window.
-layer NoSampleWorld: samples.SampleWorld, samples.SandboxPrompts, sandboxes.BotHosts {
+layer NoSampleWorld: samples.SampleWorld, samples.SandboxPrompts {
     let first: std.sync.Mutex<Option<sandboxes.Account>> = std.sync.Mutex.new(.Some(sandboxes.Account {}))
     fn first_visit() -> Option<sandboxes.Account> { first.with { mut a => std.mem.take(mut a) } }
-    fn choices() -> Vec<api.SandboxProfile> { [] }
-    fn reserve(profile: str, title: str) -> sandboxes.Reservation { .Refused(.Unavailable) }
     fn seed(chat: str, text: str) {}
     fn checkpoint(chat: str, backup: str) {}
     fn catch_up(backup: str, chat: str, title: str) {}

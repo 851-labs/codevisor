@@ -8,7 +8,7 @@ pub bundle Everything = {
     Projects, ProjectStore, SampleMachines, Filing, Bots, Documents, Files, Media, Exports, Review,
     simulators.Host
     simulators.Screens, simulators.Screenshots, simulators.Frames
-    Sandboxes, Rentals, Providers, SavedChats, Terminals, Chats, SandboxBots,
+    Sandboxes, Rentals, Providers, SavedChats, Terminals, Chats,
     Voice, Models, Answers, Bodies, inspection.Inspections, Panes, Control, Preview, Uploads, Setup, Desktops, MacViewer
     PluginConsents
     Plugins, Skills, Preferences, Computer, Harnesses, Updates, Notifications, Reports, Startup, Local, Feed, SampleTime
@@ -170,10 +170,7 @@ pub layer Projects: client.projects.Projects needs { SampleWorld, Catalog } {
                     .Known => .Known(.Ok([]))
                     .Save(_) => .Saved(.Ok(()))
                 })
-                .Sandbox(body) => .Sandbox(.Ok(api.Sandbox {
-                    id: "sandbox", name: "Linux", provider: .AppleContainer, project_id: body.project_id.clone()
-                    state: .Creating, created_at: ""
-                }))
+                .Sandbox(body) => .Sandbox(rented(Catalog.profiles(), body))
                 .Log(_) => .Log(.Ok([]))
                 .Agent(_) => .Agent(.Ready)
                 .Look(id) | .Retry(id) | .Claim(id, _) | .Choose(id, _) => .Sandbox(.Ok(api.Sandbox {

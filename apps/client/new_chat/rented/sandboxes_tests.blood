@@ -5,7 +5,7 @@ test "an account that connects after New Chat opened brings its sandboxes" {
     s.profiles = .Ready([])
     s.observe(.Machines([]))
     assert s.profiles is .Initial
-    s.profiles = .Ready([ProfileChoice { id: "small", name: "Small", provider: "daytona", capacity: .Server }])
+    s.profiles = .Ready([client.sandboxes.ProfileChoice { id: "small", name: "Small", provider: "daytona", capacity: .Server }])
     s.observe(.Machines([]))
     assert s.profiles is .Ready(_)
 }

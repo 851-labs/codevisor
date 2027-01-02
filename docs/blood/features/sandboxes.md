@@ -28,7 +28,7 @@ Orchard is the made-up provider of the sample app. These items stay open until t
 - [ ] (M) Load or retry integrations, turn them on or off, choose a project and repository and add or replace a GitHub token. Verification waits for provider access.
 - [ ] (L) Connect a bundled plugin or HTTPS MCP server with a label, account and bearer token or OAuth sign-in. Tell me when a plugin is missing. Verification waits for provider access.
 - [ ] (M) Confirm revocation, keep unrelated sign-ins and explain refused integration changes. Verification waits for provider access.
-- [ ] (M) Pick a saved profile for a bot and keep my edits if its machine cannot start.
+- [x] (M) Pick a saved profile for a bot and keep my edits if its machine cannot start.
 - [ ] (M) Check each machine’s version, see partial or missing reports, review update details, apply an update and check again after a failure. Verification waits for provider access.
 - [ ] (S) Restore a chat on a second device that was signed in when it was archived. Built, and waits for a trial with two apps.
 - [x] (L) Restore a chat on a new sandbox, with its messages, and go on with it.

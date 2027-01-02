@@ -32,6 +32,7 @@ pub fn State.record_projects(mut s: State) needs { client.projects.ProjectStore 
         favorites: .Some(s.draft.favorites()), first: s.draft.first_message()
         starting: .Some(s.starting_messages()), withdrawn: .Some(s.chosen.records.withdrawn.clone())
         add_machine: s.adding.last_machine.clone(), returns: .Some(s.chosen.rentals.unreturned())
+        discards: .Some(s.forgotten_boxes())
         prepared: s.draft.prepared()
     }
     client.projects.ProjectStore.put(serial, move record)

@@ -11,7 +11,9 @@ fn State.ask_editor(s: State, known: client.workspaces.Snapshot, mut out: Vec<Ms
             out.push(.Sent(.Models, client.workspaces.Bots.ask(f.target(), .Models)))
         }
     }
-    if s.editor is .Queued(f) && !(f.errand is .New(.Sandbox(_))) {
+    if s.editor is .Queued(f) && !(f.host is .Sandbox(_)) && !f.is_renting() {
+        // It was there a moment ago.
+        if f.host is .Rented(_) && !(known.machine(f.target()) is .Some(m) && m.reach is .Online(_)) { return }
         if f.can_move() && f.made() is .None {
             let (id, _) = client.workspaces.Bots.stamp()
             out.push(.Editor(.Identified(id)))
@@ -45,13 +47,14 @@ fn State.harnesses_changed(mut s: State, machine: client.workspaces.MachineId) {
 fn State.find_made(mut s: State, machine: client.workspaces.MachineId, records: Vec<api.Bot>) {
     let f = match s.editor {
         .Failed(f, _) | .Saving(_, f) => f.clone()
-        .Closed | .Target | .Loading(_) | .Editing(_) | .Confirm(_) | .Queued(_) | .Copying(_, _) => return
+        .Closed | .Target | .Loading(_) | .Editing(_) | .Confirm(_) | .Queued(_) | .Copying(_, _)
+        | .Linking(_) | .Unlinked(_, _) => return
     }
     if f.target() != machine { return }
     let id = f.made() ?? return
     let b = records.find({ b => b.id == id }) ?? return
     s.editor = .Closed
-    s.saved(f, b.clone())
+    s.saved(move f, b.clone())
 }
 fn State.sent(mut s: State, why: Purpose, id: core.RequestId) {
     match move std.mem.replace(mut s.editor, .Closed) {
@@ -75,6 +78,8 @@ fn State.sent(mut s: State, why: Purpose, id: core.RequestId) {
         .Confirm(f) => s.editor = .Confirm(move f)
         .Failed(f, reason) => s.editor = .Failed(move f, move reason)
         .Saving(ticket, f) => s.editor = .Saving(ticket, move f)
+        .Linking(f) => s.editor = .Linking(move f)
+        .Unlinked(f, reason) => s.editor = .Unlinked(move f, move reason)
     }
 }
 fn State.is_adding(s: State) -> bool { s.editor is .Saving(_, f) && f.can_move() }
@@ -89,14 +94,20 @@ fn State.answer(mut s: State, move event: client.workspaces.BotEvent) {
         .Saving(id, f) => {
             if id != event.id { s.editor = .Saving(id, move f); return }
             match move event.answer {
-                .Saved(.Ok(b)) => s.saved(f, move b)
+                .Saved(.Ok(b)) => s.saved(move f, move b)
                 .Deleted(.Ok(_)) => {
                     s.cache = .Records
+                    if f.errand is .Delete(d) {
+                        s.hosts.leaving.push(.Workspace(f.machine.clone(), d.workspace.clone()))
+                    }
                     for d in mut s.directories {
                         if d.machine == f.machine { d.records.retain { b => b.id != f.id() } }
                     }
                 }
-                .Saved(.Err(error)) | .Deleted(.Err(error)) => s.editor = .Failed(move f, error.message())
+                .Saved(.Err(error)) | .Deleted(.Err(error)) => {
+                    s.editor = if error.is_for_later() && f.may_ask_again() { .Queued(move f) }
+                        else { .Failed(s.give_back(move f), error.message()) }
+                }
                 .Messages(_) | .Conversation(_) | .Threads(_)
                 | .Projects(_) | .Ordered(_) | .Sections(_)
                 | .Models(_) | .Listed(_) | .Options(_) => s.editor = .Saving(id, move f)
@@ -116,6 +127,8 @@ fn State.answer(mut s: State, move event: client.workspaces.BotEvent) {
             s.editor = .Queued(move f)
         }
         .Copying(f, id) => s.editor = .Copying(move f, move id)
+        .Linking(f) => s.editor = .Linking(move f)
+        .Unlinked(f, reason) => s.editor = .Unlinked(move f, move reason)
     }
 }
 priv fn Form.receive(mut f: Form, move event: client.workspaces.BotEvent) {
@@ -153,7 +166,9 @@ priv fn Form.receive(mut f: Form, move event: client.workspaces.BotEvent) {
         | .Saved(_) | .Deleted(_) | .Listed(_) => {}
     }
 }
-fn State.saved(mut s: State, f: Form, move b: api.Bot) {
+fn State.saved(mut s: State, move f: Form, move b: api.Bot) {
+    let workspace = b.workspace_id.clone()
+    defer { if f.host is .Rented(_) { s.link(f.clone(), workspace) } }
     let target = f.target()
     let .Some(i) = s.directories.find_index({ d => d.machine == target }) else { return }
     s.cache = .Records
@@ -178,6 +193,7 @@ fn Editor.preview(e: Editor, machine: client.workspaces.MachineId, b: api.Bot) -
             item.mascot = f.look.clone()
             .Some(move item)
         }
-        .Closed | .Target | .Loading(_) | .Editing(_) | .Confirm(_) | .Failed(_, _) | .Copying(_, _) => .None
+        .Closed | .Target | .Loading(_) | .Editing(_) | .Confirm(_) | .Failed(_, _) | .Copying(_, _)
+        | .Linking(_) | .Unlinked(_, _) => .None
     }
 }

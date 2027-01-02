@@ -10,7 +10,8 @@ priv layer Silent: Rentals, Notes {
         desk.with { mut d =>
             d.serial += 1
             d.asked.push(match task {
-                .List => "list on ${machine.text}", .Wake(box) => "wake $box", .Remove(box) => "remove $box"
+                .List => "list on ${machine.text}", .Wake(box) => "wake $box", .Remove(box, chats) =>
+                    if chats is .Saved { "remove $box" } else { "erase $box" }
                 .Log(box) => "log $box"
             })
             core.RequestId.new(d.serial)
@@ -255,6 +256,23 @@ test "a machine that the key doesn’t see is deleted only when the person says 
             s.on(.ReturnAgain("box"), here, mut c)
             if tells == 1 { assert !(s.ask(here) is .Some(.Returning(_, _))) }
             s.returns = []
+        }
+    }
+}
+
+test "the machine of a deleted bot goes, though the last look was from before it belonged to it" {
+    provide { Silent } {
+        for (space, goes) in [("SPACE", true), ("another", false)] {
+            let (s, c) = (State.new(), ui.Cmds.new<Msg>())
+            let known = world(.Online(.Relay))
+            let lists = [box(.None), api.Sandbox { workspace_id: .Some(space.clone()), ..box(.None) }]
+            for i in 0..2 {
+                let .Some(.Listing(id)) = s.ask(known) else { return assert false }
+                s.on(.Listing(id), known, mut c)
+                s.on(.Event(Event { id, answer: .Listed(.Ok([lists[i].clone()])) }), known, mut c)
+                assert s.unreturned(.Deleted).is_empty() != (i == 1 && goes)
+                if i == 0 { s.deleted(machine(), "space") }
+            }
         }
     }
 }

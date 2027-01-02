@@ -31,7 +31,7 @@ Related Swift tests include [BotEditorModel](../../../packages/swift/CodevisorCo
 - [x] Attach an existing Git project, create or clone one and remove the last project. Explain blocked removals and incompatible folders.
 - [x] Use bots on another machine, keep cached bots while offline and catch up on changes when it reconnects.
 - [x] Fork across machines and find or clone missing repositories on the destination.
-- [ ] (L) Start a bot in a sandbox, verify its destination and retry a failed workspace link without making a second bot. Waits for the live layer of [sandboxes](sandboxes.md), which needs provider access.
+- [x] (L) Start a bot in a sandbox, verify its destination and retry a failed workspace link without making a second bot.
 - [x] Let a bot blink and look at the pointer, and show that it talks to another agent or waits for one.
 
 On Linux a scratch server exercised creating a bot without projects, saving model options, renaming it and changing its hat, forking with a different model, archiving and restoring it, reopening the last bot, switching with the keyboard and returning to an open thread. The same run covered pinning, grouping, reordering, sending, stopping and reading. A reply sent through the server’s session messages route appeared as unread and cleared on opening. The preview prefers the most recent bot reply, even after a newer outgoing message. Before the first reply, a saved public question or attachment name takes the place of “No messages yet”. On Linux the same single question appeared in the sidebar and conversation after restarting at 900 points wide.
@@ -95,4 +95,6 @@ With two scratch servers and a connection that could be cut, a bot was renamed, 
 
 Fork Bot offers every machine that is online. The models, the mascots and the finished fork are those of the chosen one, and the request goes to the machine of the bot. When that other machine lacks a repository of the bot, the sheet of a new chat sets it up first, with the sign-in to Git, and the fork goes on by itself. Giving up there returns to the form.
 
-Add Project lists the Git repositories of the bot’s machine and then those that only other machines have, which are cloned first. New Project… opens the same sheet as in Code, on the machine of the bot. A folder without Git or on another machine is refused with the reason. Sandbox provisioning, identity verification and retrying the workspace link are still open.
+Add Project lists the Git repositories of the bot’s machine and then those that only other machines have, which are cloned first. New Project… opens the same sheet as in Code, on the machine of the bot. A folder without Git or on another machine is refused with the reason.
+
+New Bot and Fork Bot list the sandbox profiles under the machines. The bot’s machine is rented when the person presses Create, and the sheet says what happens until the bot is there. Cancel gives the machine back, and so does everything that goes wrong before there is a bot: the sheet then has what the person wrote. The machine is asked for without an agent, because the Cloud’s small runner knows no bots. Once the bot is there, its workspace is linked, and a failed link is tried again for the same bot. Deleting the bot deletes its machine.
