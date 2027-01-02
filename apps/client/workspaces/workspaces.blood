@@ -73,7 +73,19 @@ pub fn DesktopSupport.available(s: DesktopSupport) -> bool { s is .LinuxSetup | 
     /// It ended, and nobody has looked since.
     Unread
     Failed { reason: str }
+    /// It stopped because the account has nothing left to spend for now.
+    LimitReached
 }
+/// Why it stopped, or nothing for one that didn't.
+pub fn Attention.failure(a: Attention) -> Option<str> {
+    match a {
+        .Failed { reason } => .Some(reason.clone()), .LimitReached => .Some("the usage limit is reached")
+        .None | .Working | .Question | .Approval | .Unread => .None
+    }
+}
+/// A sandbox on its way to become a workspace.
+@derive(Eq, Show) pub struct Setup { pub project: str, pub sandbox: str, pub phase: SetupPhase }
+@derive(Copy, Eq, Show) pub enum SetupPhase { Running, Paused, Disconnected, Failed }
 /// What a tab shows.
 @derive(Eq, Show) pub enum TabContent {
     /// Nothing yet: the person chooses what it becomes.
@@ -121,14 +133,39 @@ pub fn DesktopSupport.available(s: DesktopSupport) -> bool { s is .LinuxSetup | 
     pub id: TabId, pub title: str, pub content: TabContent, pub resource: Option<str> = .None
 }
 
-@derive(Eq, Show) pub struct Pull { pub number: i64, pub title: str }
+@derive(Copy, Eq, Show) pub enum PullState { Open, Draft, Merged, Closed }
+@derive(Copy, Eq, Show) pub enum Checks { None, Running, Passed, Failed }
+/// The pull request of a branch. Its checks are known in every state.
+@derive(Eq, Show) pub struct Pull {
+    pub number: i64, pub title: str, pub state: PullState = .Open, pub checks: Checks = .None
+}
+pub fn Pull.of(pr: api.GitPullRequest) -> Pull {
+    Pull {
+        number: pr.number, title: pr.title.clone()
+        state: match pr.state {
+            .Merged => .Merged, .Closed => .Closed
+            .Open | .Unrecognized(_) => if pr.is_draft { .Draft } else { .Open }
+        }
+        checks: match pr.checks {
+            .Passing => .Passed, .Failing => .Failed, .Pending => .Running, .None | .Unrecognized(_) => .None
+        }
+    }
+}
+/// How it stands, in words.
+pub fn Pull.standing(pr: Pull) -> str {
+    let state = match pr.state { .Open => "Open", .Draft => "Draft", .Merged => "Merged", .Closed => "Closed" }
+    match pr.checks {
+        .None => state, .Running => "$state, checks running", .Passed => "$state, checks passing"
+        .Failed => "$state, checks failing"
+    }
+}
 @derive(Eq, Show) pub struct Decoration {
     pub branch: str = ""
     pub pull: Option<Pull> = .None
 }
 pub fn Decoration.of(git: api.WorkspaceGit) -> Decoration {
     let pull: Option<Pull> = if git.pull_request is .Some(.Some(pr)) {
-        .Some(Pull { number: pr.number, title: pr.title.clone() })
+        .Some(Pull.of(pr))
     } else { .None }
     Decoration { branch: git.branch.clone() ?? git.detached_head.clone() ?? "", pull }
 }
@@ -161,7 +198,9 @@ pub fn Workspace.attention(w: Workspace) -> Attention {
 }
 @budget(max_heap_allocs: 0)
 priv fn Attention.urgency(a: Attention) -> u8 {
-    match a { .None => 0, .Working => 1, .Unread => 2, .Failed { .. } => 3, .Approval => 4, .Question => 5 }
+    match a {
+        .None => 0, .Working => 1, .Unread => 2, .LimitReached => 3, .Failed { .. } => 4, .Approval => 5, .Question => 6
+    }
 }
 
 /// What the foot of the sidebar says about newer versions.

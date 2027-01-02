@@ -4,8 +4,6 @@
 
 Compared point by point with the Swift sidebar on a scratch server, on January 1, 2027. What people do every hour comes first. Folding, pinning, sorting by hand, restoring, paging through the archive, keyboard steps and 2,000 rows already work as in Swift, and neither app selects several rows.
 
-- [ ] (M) See a pull request as its symbol in the color of its state and checks, read its name over it and open it with a click.
-- [ ] (S) Tell “Setting up”, “Waiting” and “Usage Limit” apart by their own symbols.
 - [ ] (M) Drag a row as a solid card with a shadow, with the row pale in its old place and a line that begins with a ring.
 - [ ] (S) Recognize a preview tab by its slanted name and keep it with a double click.
 - [ ] (S) Let the sign of a working chat cost no more at rest than the rest of the window.
@@ -16,7 +14,7 @@ Compared point by point with the Swift sidebar on a scratch server, on January 1
 - Code lists known machines’ workspaces. Exclude bot homes. Keep parent and child relationships, reveal the selected descendant, account for quiet children, missing or archived parents and eligible pinned forks. Always show side tabs under their workspace, select a particular tab, close or drag tabs. Selection follows the detail view and scrolls into view.
 - Place pins first, then named sections (including empty ones), then the remaining roots. Grouping offers None, Project or Machine. Keep the automatic choice until the user chooses explicitly. Combine copies of the same repository. Leave projectless rows loose. Use Unknown Project until metadata arrives. Show a project or machine only while it holds a workspace. A group’s New Chat targets that project on the preferred machine if available, otherwise its member machine.
 - Collapse individual headings or whole lists. Drag rows between insertion gaps or onto a section or pin header, show the proposed drop, suppress hover controls during drag. Reorder headers independently. New Section, Rename Section, Move Up/Down, Delete Section and Move to Section change filing, and a small sheet over the window asks for a name. Moving a pinned row to a section keeps its pin. Deleting a heading preserves its work.
-- Properties toggles PR, machine, status, project, branch and handle. It and Grouping are in the menu of the list, which New Chat and the headings have too. Omit duplicate title or heading detail. Keep working, input required, unread, unread error, disconnected and selected distinguishable at narrow widths. Refresh Git decoration for visible work. Preserve hover actions, context menus and accessibility actions.
+- Properties toggles PR, machine, status, project, branch and handle. It and Grouping are in the menu of the list, which New Chat and the headings have too. Omit duplicate title or heading detail. Keep working, input required, unread, unread error, disconnected and selected distinguishable at narrow widths. A pull request is a symbol in the color of its state, or of its checks while it is open, and its number and title are in the tooltip. Like the machine beside it, it makes room for the buttons under the pointer. The inspector opens it. Moving dots stand for work and for a sandbox that is being set up, an hourglass for a chat that waits for its agents, and a gauge for the usage limit. Refresh Git decoration for visible work. Preserve hover actions, context menus and accessibility actions.
 
 ## Selection and recovery
 

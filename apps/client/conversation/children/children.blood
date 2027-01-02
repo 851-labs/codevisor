@@ -80,8 +80,9 @@ priv fn Child.status(c: Child) -> (kit.Symbol, str) {
         .Question => (client.icons.Icon.NeedsAnswer.symbol(), "Waiting for an answer")
         .Approval => (client.icons.Icon.NeedsApproval.symbol(), "Waiting for approval")
         .Working => (client.icons.Icon.Running.symbol(), "Working")
-        .Failed { reason } => {
-            (client.icons.Icon.ChatFailed.symbol(), if reason.is_empty() { "Failed" } else { reason.clone() })
+        .Failed { .. } | .LimitReached => {
+            let reason = c.attention.failure() ?? ""
+            (client.icons.Icon.ChatFailed.symbol(), if reason.is_empty() { "Failed" } else { move reason })
         }
         .Unread => (client.icons.Icon.Unread.symbol(), "Unread")
         .None => (client.icons.for_harness(c.harness), "")

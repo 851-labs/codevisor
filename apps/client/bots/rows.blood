@@ -147,10 +147,13 @@ priv fn describe(mut row: kit.navigation.Item, x: client.workspaces.BotSession) 
         .Working => { row.subtitle = "Working…"; row.preview = .Some(.Typing) }
         .Question => { row.subtitle = "Needs your input"; row.preview = .Some(.Notice(.Orange)) }
         .Approval => { row.subtitle = "Needs your approval"; row.preview = .Some(.Notice(.Orange)) }
-        .Failed { .. } => { row.subtitle = "Something went wrong"; row.preview = .Some(.Notice(.Red)) }
+        .Failed { .. } | .LimitReached => {
+            row.subtitle = "Something went wrong"
+            row.preview = .Some(.Notice(.Red))
+        }
         .Unread | .None => {}
     }
-    if x.is_unread || x.attention is .Unread | .Failed { .. } { row.indicator = .Dot(.Accent) }
+    if x.is_unread || x.attention is .Unread | .Failed { .. } | .LimitReached { row.indicator = .Dot(.Accent) }
 }
 /// One with nothing to say or whose agents still work or wait stays awake.
 priv fn sleeps(x: client.workspaces.BotSession) -> bool {

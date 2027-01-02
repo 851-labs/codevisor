@@ -188,70 +188,6 @@ priv fn machine_row(m: client.workspaces.Machine, is_folded: bool) -> kit.naviga
     }
     row
 }
-fn State.workspace_row(
-    s: State, w: client.workspaces.Workspace, known: client.workspaces.Snapshot, mode: Grouping,
-    move parent: Option<str>, is_archived: bool = false
-) -> kit.navigation.Item {
-    let title = if w.title.is_empty() { "Workspace" } else { w.title.clone() }
-    let row = kit.navigation.Item.new(Selection.Workspace(w.id.clone()).row_id(), title, .None)
-    row.trailing_gap = 7.0
-    row.parent = move parent
-    row.truncates_middle = false
-    let status = if is_archived { "" } else {
-        match w.attention() {
-            .Working => s.clock.status(w)
-            .Question => "Needs Input"
-            .Approval => "Needs Approval"
-            .Failed { reason } => if reason == "the usage limit is reached" { "Usage Limit" } else { "Failed" }
-            .Unread | .None => ""
-        }
-    }
-    s.decorate(mut row, w, known, mode, status)
-    let (symbol, tint, said) = leading(w)
-    if w.attention() is .Unread { row.symbol_size = UNREAD_DOT }
-    row.symbol = symbol
-    row.symbol_tint = tint
-    let spoken = title
-    if !said.is_empty() { spoken = "$spoken, $said" }
-    if row.indicator is .Symbol { .. } { spoken = "$spoken, disconnected" }
-    row.accessibility_label = spoken
-    row
-}
-/// The status owns the same slot as the harness, so hover actions never cover it.
-priv fn leading(w: client.workspaces.Workspace) -> (kit.Symbol, kit.navigation.Tint, str) {
-    let (icon, tint, said): (client.icons.Icon, kit.navigation.Tint, str) = match w.attention() {
-        .Working => (.Running, .Secondary, "working")
-        .Question => (.NeedsAnswer, .Orange, "waits for your answer")
-        .Approval => (.NeedsApproval, .Orange, "waits for your approval")
-        .Unread => (.Unread, .VibrantAccent, "unread")
-        .Failed { reason } => (.ChatFailed, .Red, "failed: $reason")
-        .None => return (resting_symbol(w), .Secondary, "")
-    }
-    (icon.symbol(), tint, said)
-}
-/// The logo of the harness once there is a chat. Otherwise what its first tab shows.
-fn resting_symbol(w: client.workspaces.Workspace) -> kit.Symbol {
-    for tab in w.tabs { if tab.content is .Chat { .. } { return client.icons.for_harness(w.harness) } }
-    if w.tabs.is_empty() { client.icons.Icon.Workspace.symbol() } else { client.icons.for_tab(w.tabs[0].content) }
-}
-
-test "An offline workspace replaces its machine icon instead of shortening the title for a second icon" {
-    let id = client.workspaces.MachineId { text: "server" }
-    let w = client.workspaces.Workspace {
-        id: client.workspaces.WorkspaceId { text: "api" }, machine: id.clone(), title: "Add rate limiting to the API"
-    }
-    let known = client.workspaces.Snapshot { machines: [client.workspaces.Machine {
-        id, name: "Server", kind: .Server, reach: .Offline { reason: "No answer", last_seen: .None }
-    }] }
-    let s = State.new()
-    let row = s.workspace_row(w, known, .None, .None)
-    assert row.trailing_symbol.is_none() && row.indicator is .Symbol { .. }
-    assert row.tooltip == "No answer" && row.accessibility_label.contains("disconnected")
-    known.machines[0].reach = .Online(.Relay)
-    let back = s.workspace_row(w, known, .None, .None)
-    assert !back.trailing_symbol.is_none() && back.indicator is .None
-}
-
 test "folded machines keep their row and hide their workspaces" {
     let home = client.workspaces.MachineId { text: "m" }
     let known = client.workspaces.Snapshot {
@@ -285,30 +221,6 @@ test "a row opens what it was made for" {
     assert Selection.of_row(one.row_id()) == .Some(one)
     for it in [Selection.NewChat, .Feed] { assert Selection.of_row(it.row_id()) == .Some(it.clone()) }
     assert Selection.of_row("machine:m") is .None
-}
-
-test "the leading mark and spoken name change together, without a trailing dot" {
-    let w = client.workspaces.Workspace {
-        id: client.workspaces.WorkspaceId { text: "w" }, machine: client.workspaces.MachineId { text: "m" }
-        title: "Test", harness: "codex"
-    }
-    let logo = client.icons.for_harness("codex")
-    for (state, symbol, name) in [
-        (client.workspaces.Attention.Working, client.icons.Icon.Running.symbol(), "working")
-        (.Unread, client.icons.Icon.Unread.symbol(), "unread")
-        (.Question, client.icons.Icon.NeedsAnswer.symbol(), "waits for your answer")
-        (.Approval, client.icons.Icon.NeedsApproval.symbol(), "waits for your approval")
-        (.Failed { reason: "Error" }, client.icons.Icon.ChatFailed.symbol(), "failed: Error"), (.None, move logo, "")
-    ] {
-        w.tabs = [client.workspaces.Tab {
-            id: client.workspaces.TabId { text: "t" }, title: "Test"
-            content: .Chat { id: client.workspaces.ChatId { text: "c" }, attention: state.clone() }
-        }]
-        let row = State.new().workspace_row(w, client.workspaces.Snapshot {}, .None, .None)
-        if state is .Approval { assert row.subtitle == "Needs Approval" }
-        assert row.symbol == symbol && row.indicator is .None
-        if !name.is_empty() { assert row.accessibility_label == "Test, $name" }
-    }
 }
 
 test "project groups use repository identity, leave loose work outside and reveal folded destinations" {

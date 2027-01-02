@@ -35,7 +35,7 @@ pub struct State {
     priv clock: Clock = .Idle(0)
     priv git: Git = Git {}
     priv reader: Option<Reader> = .None
-    priv pending_sandbox: Option<(str, str)> = .None
+    priv pending_sandbox: Option<client.workspaces.Setup> = .None
     priv archive: Archive = .Closed
     priv filed_archives: Vec<client.workspaces.WorkspaceId> = []
     pub revision: u64 = 0

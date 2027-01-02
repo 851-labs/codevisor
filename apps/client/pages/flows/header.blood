@@ -11,7 +11,7 @@ fn Leaf.header_icon(l: Leaf, tabs: Vec<client.workspaces.Tab>, p: kit.Palette) -
             .Unread => return HeaderIcon {
                 symbol: client.icons.Icon.Unread.symbol(), color: p.blue, size: 23.0, status: ", unread"
             }
-            .Failed { .. } => return HeaderIcon {
+            .Failed { .. } | .LimitReached => return HeaderIcon {
                 symbol: client.icons.Icon.ChatFailed.symbol(), color: p.red, status: ", failed"
             }
             .Approval => return HeaderIcon {

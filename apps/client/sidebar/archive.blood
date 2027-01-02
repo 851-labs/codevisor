@@ -35,7 +35,7 @@ fn State.append_archive(
         row.is_dimmed = true
         match w.attention() {
             .Unread => {}
-            .Failed { .. } => {
+            .Failed { .. } | .LimitReached => {
                 row.symbol = client.icons.Icon.Unread.symbol()
                 row.symbol_size = FAILED_DOT
             }

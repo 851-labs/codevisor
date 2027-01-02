@@ -103,8 +103,11 @@ fn State.draw_row(
         return
     }
     // Nobody wants to hear twice what the name already says.
-    let says_all = item.spoken().contains(item.subtitle)
-    v.describe_help(item.spoken(), if says_all { "" } else { item.subtitle[0..] })
+    let help = if item.spoken().contains(item.subtitle) { "" } else { item.subtitle.clone() }
+    if !item.accessibility_hint.is_empty() {
+        help = if help.is_empty() { item.accessibility_hint.clone() } else { "$help, ${item.accessibility_hint}" }
+    }
+    v.describe_help(item.spoken(), help)
     let carried = s.is_dragging() && s.drag is .Some(d) && d.id == item.id
     let moves = s.can_drag_rows && if item.role is .Item { !item.is_fixed } else { item.can_move }
     let opens = item.role is .Item && !(s.style is .Menu)

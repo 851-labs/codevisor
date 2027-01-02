@@ -33,7 +33,7 @@ pub fn app_symbol() -> kit.Symbol { .Custom { name: MARK, width: ICON_SIDE } }
     ChangedFiles, SplitDiff, UnifiedDiff, NextChange, PreviousChange, Viewed, Unviewed, Expand, Collapse
     ShowUnchanged, Upload
     PullRequest, DraftPullRequest, ChecksRunning, ChecksPassed, ChecksFailed, MergedPullRequest, ClosedPullRequest
-    Code, Image, Media, Scope, Comment, Function, Dismiss, Send, Stop, Failed, Waiting
+    Code, Image, Media, Scope, Comment, Function, Dismiss, Send, Stop, Failed, Waiting, LimitReached
     Goal, Queued, SendNow, SaveQueued
     VideoFile, AudioFile, FileMenu, ShowPreview, ShowEditor
     PreviousItem, NextItem, Markup, UndoMark, RedoMark, CopyOriginal, Download
@@ -127,7 +127,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .Expand => .Forward, .Collapse => .Unfold, .ShowUnchanged => .ShowBetween, .Upload => .Upload, .Scope => .Branch
         .Code => .Code, .Image => .Image, .Media => .Images, .Comment => .Chat
         .Function => .Function, .Dismiss => .Close
-        .Send => .Send, .Stop => .Stop, .Failed => .Alert, .Waiting => .Waiting
+        .Send => .Send, .Stop => .Stop, .Failed => .Alert, .Waiting => .Waiting, .LimitReached => .GaugeFull
         .SaveQueued => .Complete, .Goal => .Goal, .Queued => .Queued, .SendNow => .SendNow
         .ShowPreview => .Preview, .ShowEditor => .Edit
         .VideoFile => .Video, .AudioFile => .VolumeHigh, .FileMenu => .More
