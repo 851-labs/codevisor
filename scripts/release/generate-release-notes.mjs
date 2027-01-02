@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process"
-import { writeFileSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 
 import { completeNotesUrl, githubNotes } from "./github-notes.mjs"
 
@@ -64,7 +65,12 @@ const heading = channel === "alpha" ? `Codevisor ${version} Alpha` : `Codevisor 
 const sections = Object.entries(groups)
   .filter(([, entries]) => entries.length > 0)
   .map(([name, entries]) => `## ${name}\n\n${entries.join("\n")}`)
-const notes = `# ${heading}\n\n${sections.join("\n\n")}\n`
+const summaryFile = join(import.meta.dirname, "notes", `${version}.md`)
+const summary =
+  channel === "stable" && existsSync(summaryFile)
+    ? [readFileSync(summaryFile, "utf8").trim(), "# Every change"]
+    : []
+const notes = `# ${heading}\n\n${[...summary, ...sections].join("\n\n")}\n`
 writeFileSync(output, notes)
 if (githubOutput)
   writeFileSync(githubOutput, githubNotes(notes, completeNotesUrl(updateOrigin, version)))
