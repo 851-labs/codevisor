@@ -221,13 +221,32 @@ static void press(uint32_t slot, uint32_t code, uint32_t sym, uint32_t text, uin
     key.down = 0;
     guests[slot].calls->presses(guests[slot].self, &key);
 }
-static void end_browser(int how) {
+static FILE *children_of(int process) {
     char path[64];
-    snprintf(path, sizeof path, "/proc/self/task/%d/children", getpid());
-    FILE *f = fopen(path, "re");
+    snprintf(path, sizeof path, "/proc/%d/task/%d/children", process, process);
+    return fopen(path, "re");
+}
+static void end_browser(int how) {
+    FILE *f = children_of(getpid());
     int child = 0;
     assert(f && fscanf(f, "%d", &child) == 1 && kill(child, how) == 0);
     fclose(f);
+}
+// Stops the programs of all pages below `process`, or lets them go on. Says how many there are.
+static int signal_pages(int process, int how) {
+    FILE *f = children_of(process);
+    int count = 0;
+    for (int child; f && fscanf(f, "%d", &child) == 1;) {
+        char path[64], words[4096];
+        snprintf(path, sizeof path, "/proc/%d/cmdline", child);
+        FILE *about = fopen(path, "re");
+        const size_t size = about ? fread(words, 1, sizeof words, about) : 0;
+        if (about) fclose(about);
+        if (memmem(words, size, "--type=renderer", 15)) count += kill(child, how) == 0;
+        count += signal_pages(child, how);
+    }
+    if (f) fclose(f);
+    return count;
 }
 
 // ---- A machine whose first page says which cookies came with the request, and makes two
@@ -447,6 +466,14 @@ int main(void) {
     guests[1].calls->finds(guests[1].self, &other);
     press(1, 55, 'v', 0, HELD_CONTROL);
     assert(hears(1, "\"title\":\"from outside\""));
+    // Also while the computer is too busy to hand it over at once.
+    const GuestCopy late = {.text = (const uint8_t *)" later", .text_size = 6};
+    assert(signal_pages(getpid(), SIGSTOP) >= 2);
+    guests[1].calls->finds(guests[1].self, &late);
+    press(1, 55, 'v', 0, HELD_CONTROL);
+    for (const uint64_t until = now_ms() + 2000; now_ms() < until;) listen_for(20);
+    signal_pages(getpid(), SIGCONT);
+    assert(hears(1, "\"title\":\"from outside later\""));
     // One that it has no use for comes back.
     press(1, 28, 't', 0, HELD_CONTROL);
     for (const uint64_t until = now_ms() + PATIENCE_MS; returned.code != 28 && now_ms() < until;) listen_for(20);
@@ -462,8 +489,8 @@ int main(void) {
     const int command = atoi(copy + 6);
     snprintf(reply, sizeof reply, "{\"id\":%d,\"command\":%d}", number_of("\"menu\":{\"id\":"), command);
     act(1, ACTION_CHOOSE, reply);
-    for (const uint64_t until = now_ms() + PATIENCE_MS; strcmp(copied, "from outside and more") && now_ms() < until;) listen_for(20);
-    assert(!strcmp(copied, "from outside and more"));
+    for (const uint64_t until = now_ms() + PATIENCE_MS; strcmp(copied, "from outside later and more") && now_ms() < until;) listen_for(20);
+    assert(!strcmp(copied, "from outside later and more"));
 
     // Files, and a folder, which the page gets as the files in it.
     char folder[] = "/tmp/page-test-XXXXXX", inside[64], file[96], second[96];
@@ -558,7 +585,8 @@ int main(void) {
     const uint64_t ending = now_ms();
     web_stop();
     printf("ended after %llu ms\n", (unsigned long long)(now_ms() - ending));
-    assert(now_ms() - ending < 1500);
+    // The client waits 2 s at most, however busy the computer is.
+    assert(now_ms() - ending < 3000);
     // The rest of it goes by itself, and takes its profile along.
     while (wait(NULL) > 0) {}
     stay_signed_in(port);
