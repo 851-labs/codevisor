@@ -1,5 +1,9 @@
 namespace client.settings.pages
 
+enum InstallChoice { Inspect(Preview), Choose(api.PluginCatalogSignInOauth), StartingAccount(str) }
+enum Resume { Browser, Form(AccountDraft) }
+enum Progress { Waiting(core.RequestId), Pending(core.RequestId), Expired, Mismatch(str, str) }
+
 fn check_login(id: str, login: client.workspaces.Login) -> PluginTask {
     if login is .Server { .Queued(.Servers) } else { .Queued(.Accounts(id.clone())) }
 }

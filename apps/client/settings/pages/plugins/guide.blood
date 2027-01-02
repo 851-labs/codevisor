@@ -36,7 +36,8 @@ fn account_page(d: AccountDraft) -> client.settings.rows.Page<Msg> {
         let saved = d.mode is .Existing(a) && a.secrets_set.contains(f.key)
         group.rows.push(row("credential-${f.key}", f.label, .Secret {
             status: if saved { .Done("Saved") } else { .Quiet }
-            prompt: if saved { "Type to replace" } else if f.required { "Required" } else { "Optional" }
+            prompt: if saved { "••••••••" } else if f.placeholder is .Some(text) { text.clone() }
+                else if f.required { "Required" } else { "Optional" }
             done: "Save", msg: .Plugin(.Submit)
         }).about(f.help ?? ""))
     }
