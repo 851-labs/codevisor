@@ -31,6 +31,7 @@ function install() {
   assert.equal(powershell(`(Get-ItemProperty '${windows}\\Uninstall\\Codevisor.Desktop').DisplayVersion`), version)
   assert.equal(powershell(`(Get-ItemProperty '${windows}\\Run').Codevisor`), `"${starter}"`)
   assert.equal(powershell(`(Get-Item '${key}\\Classes\\codevisor\\shell\\open\\command').GetValue('')`), `"${starter}" --url "%1"`)
+  for (const program of [starter, setup]) assert.match(powershell(`(Get-Item '${program}').VersionInfo.FileDescription`), /^Codevisor/)
   const look = `$f=(New-Object -ComObject Shell.Application).Namespace('${out}').ParseName('Codevisor.lnk')`
   assert.equal(powershell(`${look};$f.ExtendedProperty('System.AppUserModel.ID')`), "dev.codevisor.Codevisor")
   console.log(`installed ${installed}, with its shortcut, its links and the start at login`)
@@ -42,7 +43,7 @@ async function openOnce() {
   const [{ pid }] = appNow()
   const server = startOf().pid
   for (const link of ["https://example.com", "codevisor://workspace/one two"]) assert.equal(call(starter, "--url", link), BAD_WORDS)
-  for (const words of [[], ["--url", "codevisor://workspace/one_2"], ["--url", "codevisor://cloud-auth?attempt=none&ott=a%2Bb"]]) assert.equal(call(starter, ...words), FINE)
+  for (const words of [[], ["--url", "codevisor://workspace/one_2"], ["--url", "codevisor://cloud-auth/?attempt=none&ott=a%2Bb"]]) assert.equal(call(starter, ...words), FINE)
   await until("the second copies end", () => appNow().length === 1)
   assert.equal(appNow()[0].pid, pid)
   assert.equal(startOf().pid, server)

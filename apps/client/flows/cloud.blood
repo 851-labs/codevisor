@@ -38,6 +38,6 @@ test "a development launch needs its own instance and loopback port and cannot s
 
 fn open_callbacks(line: worker.ClientEnd<cloud.live.Job, cloud.live.Event>) needs { ui.AppHost } {
     while move ui.opened_link() is .Some(url) {
-        if url.contains("://cloud-auth?") { line.send_latest(.Callback(move url), { _ => false }) }
+        if url.contains("://cloud-auth") { line.send_latest(.Callback(move url), { _ => false }) }
     }
 }

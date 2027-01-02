@@ -8,7 +8,7 @@
 #include <wchar.h>
 #include <windows.h>
 
-enum { PATH_ROOM = 2048, MANIFEST_ROOM = 4096 };
+enum { PATH_ROOM = 2048, MANIFEST_ROOM = 4096, NAME_ROOM = 256 };
 
 #define IDENTITY L"dev.codevisor.Codevisor"
 #define VERSIONS L"\\versions\\windows-"

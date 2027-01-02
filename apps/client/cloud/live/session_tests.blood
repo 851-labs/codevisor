@@ -96,7 +96,6 @@ test "a local account row enriches the local machine and never creates a second 
 }
 
 @tag("live") test "the account worker reads a loopback session and roster with fake credentials" {
-    if std.os.target() is .Windows { return }
     provide { std.sys.Host, std.tasks.PoolTasks, Memory, https.Native, https.Live } {
         let listener = http_client.testing.listen()?
         defer std.sys.Net.close_quiet(move listener)

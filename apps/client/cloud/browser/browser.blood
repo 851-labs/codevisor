@@ -33,7 +33,9 @@ pub fn Attempt.page(a: Attempt, origin: str, provider: client.account.Provider, 
 /// Match the exact callback and consume the pending attempt before asking the cloud about its token.
 pub fn take(mut pending: Option<Attempt>, url: str) -> Option<Reply> {
     let attempt = pending.clone() ?? return .None
-    let query = url.strip_prefix("${attempt.scheme}://cloud-auth?") ?? return .None
+    let link = url.strip_prefix("${attempt.scheme}://cloud-auth") ?? return .None
+    // Windows puts a slash after the name.
+    let query = link.strip_prefix("?") ?? (link.strip_prefix("/?") ?? return .None)
     let fields = query.split("&")
     if fields.len() != 2 { return .None }
     let marker = "attempt=${attempt.nonce}"
@@ -67,6 +69,13 @@ test "only the current browser can finish once, even when cancelled, replaced or
     current = .Some(next.clone())
     assert take(mut current, "test://cloud-auth?attempt=new&error=cancel") is .Some(r) && r.token is .None
     assert take(mut current, answer) is .None
+}
+
+test "Windows puts a slash into the answer, and it signs in all the same" {
+    let a = Attempt { id: core.RequestId.new(1), scheme: "test", nonce: "one", link: .None }
+    let current = Option<Attempt>.Some(a.clone())
+    assert take(mut current, "test://cloud-auth/more?attempt=one&ott=a%2Bb") is .None
+    assert take(mut current, "test://cloud-auth/?attempt=one&ott=a%2Bb") is .Some(r) && r.token == .Some("a+b")
 }
 
 test "the sign-in redirect carries the attempt and only linking uses a fragment" {
