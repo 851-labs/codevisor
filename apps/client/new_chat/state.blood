@@ -84,6 +84,7 @@ pub struct State {
     priv lines: kit.terminal.LogState = kit.terminal.LogState.new()
     priv line_count: u64 = 0
     priv ahead: Option<Ahead> = .None
+    priv activity: Activity = .Untouched
     priv timing: SetupClock = .Stopped
     priv disclosure: Disclosure = .Closed
     priv profiles: Profiles = .Initial

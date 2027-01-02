@@ -94,9 +94,11 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             if m is .DraftStarted(_, _) { s.lookup = .Pending }
             if m is .Model(e) && s.accepts(e) { s.lookup = .Answered }
             let available = s.availability(known)
+            let edited: Option<str> = if m is .Edit(_) { .Some(s.composer.text()) } else { .None }
             let text = c.scope({ (move m: client.composer.Msg) -> Msg => .Compose(move m) }) { mut cmds =>
                 s.composer.on(move m, available, mut cmds)
             }
+            if edited is .Some(before) && s.composer.text() != before { s.activity = .Active }
             if text is .Some(.Preview(g)) { return .Some(.Preview(g.clone())) }
             if move text is .Some(.Submit(words, attachments)) {
                 s.landing = transcript.State.new()
