@@ -35,6 +35,27 @@ describe("assistant artifact promotion", () => {
     )
   })
 
+  it("tells how large a picture is, and nothing about a file that only says it is one", async () => {
+    const { services } = await makeServices("server-sizes")
+    const folder = mkdtempSync(join(tmpdir(), "codevisor-artifacts-"))
+    tempDirs.push(folder)
+    const pixel =
+      "iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAIAAADbtmxLAAAAcUlEQVR42u3XwQ3AIAwDQI/DTJ2pgzEEu5RvBQ+gQHBUSx7gPlFsXHeiCgT6IeiJ4Z1joMJRxw7UpMywsFXzwYTdmlETDDRDJregSU2/SaAloCWaTpNAApmAdPYeQXquHvsQY2Nk7NSMq4N0l2lKH0oG4NjhJBSedHwAAAAASUVORK5CYII="
+    writeFileSync(join(folder, "wave.png"), Buffer.from(pixel, "base64"))
+    writeFileSync(join(folder, "broken.png"), "not a picture")
+
+    const captured = await captureMarkdownFiles(
+      services,
+      "![wave](wave.png) ![broken](broken.png)",
+      folder,
+      []
+    )
+
+    const sizes = captured.attachments.map(({ name, width, height }) => ({ name, width, height }))
+    expect(sizes).toContainEqual({ name: "wave.png", width: 48, height: 32 })
+    expect(sizes).toContainEqual({ name: "broken.png", width: undefined, height: undefined })
+  })
+
   it("attaches referenced artifacts to the assistant item before the turn ends", async () => {
     const { services } = await makeServices("server-a")
     const fanout = await run(makeEventFanout)
