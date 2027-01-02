@@ -33,7 +33,11 @@ struct PassageWindow {
     page: welcome.State = welcome.State.new(), shown: Passage = .Fetching(.Looking), is_open: bool = true
 }
 @derive(Copy, Eq) enum PassageId { Only }
-@derive(Copy) enum PassageMsg { Retry, Close }
+@derive(Copy, Eq) enum PassageMsg {
+    Retry, Close
+    /// What else the page says, such as that it is on the screen. Only the whole app does something with it.
+    Said
+}
 
 priv const PASSAGE_SIZE: ui.Size = ui.Size { w: 620.0, h: 460.0 }
 priv fn passage_windows(a: PassageWindow, mut sh: ui.app.Shell<PassageId, PassageMsg>) {
@@ -45,7 +49,7 @@ priv fn passage_windows(a: PassageWindow, mut sh: ui.app.Shell<PassageId, Passag
 }
 priv fn draw_passage(a: PassageWindow, mut v: ui.View<PassageMsg>) {
     let p = kit.THEMES[0].palette(v.look())
-    v.scope("launch", { (move m: launch.Msg) -> PassageMsg => if m is .Retry { .Retry } else { .Close } }) { mut v =>
+    v.scope("launch", { (move m: launch.Msg) -> PassageMsg => if m is .Retry { .Retry } else { .Said } }) { mut v =>
         welcome.draw(a.page, p, mut v)
     }
 }
@@ -71,6 +75,7 @@ fn bring_up_to_date(way: installed.Between) needs {
         while r.next(mut a, passage_windows, { _, a, mut v => draw_passage(a, mut v) }, { mut a, move m, move cmds =>
             match m {
                 .Close => a.is_open = false
+                .Said => {}
                 .Retry => if again.try_send(()) is .Ok(_) { let _ = a.show(.Fetching(.Looking)) }
             }
             move cmds
@@ -134,4 +139,25 @@ test "the person reads what happens, how far it is, and what to do when it fails
     assert a.page.gate is .Health(_, .Upgrade(steps), _) && steps[1].is_done && !steps[2].is_done
     assert a.show(.Failed("No room"))
     assert a.page.gate is .Problem(.Upgrade(reason)) && reason == "No room"
+}
+
+/// The window by itself. It notes what would reach the work beside it.
+priv struct PassageAlone { window: PassageWindow, said: Vec<PassageMsg> = [] }
+impl ui.App<PassageMsg> for PassageAlone {
+    fn draw(a: PassageAlone, mut v: ui.View<PassageMsg>) { draw_passage(a.window, mut v) }
+    fn on(mut a: PassageAlone, m: PassageMsg, mut _: ui.Cmds<PassageMsg>) { a.said.push(m) }
+}
+test "the window stays open by itself, and only the person tries again" {
+    for now in [Passage.Fetching(.Looking), .Fetching(.Verifying), .HandingOver, .Failed("No room")] {
+        let window = PassageWindow {}
+        let _ = window.show(now)
+        let d = kit.testing.TestWindow.open(PASSAGE_SIZE.w, PASSAGE_SIZE.h, PassageAlone { window: move window })
+        d.advance_ms(3_000)
+        assert d.page.said.all({ m => m == .Said })
+        if now is .Failed(reason) {
+            assert d.shows("Codevisor Couldn’t Update Your Data") && d.shows(reason)
+            d.click("Try Again")
+            assert d.page.said.contains(.Retry)
+        }
+    }
 }
