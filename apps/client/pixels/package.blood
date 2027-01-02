@@ -1,0 +1,20 @@
+/// Words: the pixels of a picture that came over the network, such as a JPEG.
+Package {
+    name: "client.pixels"
+    caps: []
+    deps: [Dep { name: "ui", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["cv_pixels_*"]
+        macos: Link {
+            c_sources: ["mac/pixels.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["CoreGraphics", "Foundation", "ImageIO"]
+        }
+        linux: Link { c_sources: ["linux/pixels.c"], c_flags: ["-std=c23"] }
+        windows: Link {
+            c_sources: ["windows/pixels.c"]
+            c_flags: ["-std=c23"]
+            libs: ["gdiplus", "ole32", "shlwapi", "uuid"]
+        }
+    }
+}

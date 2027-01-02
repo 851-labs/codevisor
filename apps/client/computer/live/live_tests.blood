@@ -1,10 +1,52 @@
 namespace client.computer.live
 
-test "only computer tool notices can open the view-only channel" {
-    assert is_computer(r#"{"type":"tool","tool":"computer"}"#)
-    assert !is_computer(r#"{"type":"status","tool":"computer"}"#)
-    assert !is_computer(r#"{"type":"tool","tool":"browser"}"#)
-    assert !is_computer("invalid")
+test "the server's words say which tool was used last and what the browser shows" {
+    provide { client.pixels.Native } {
+        let ear = Ear.new()
+        defer Ear.close(move ear)
+        assert ear.may_have_page() && !ear.has_page() && !ear.has_used()
+        ear.take(r#"{"type":"status","state":"inactive","title":"","url":""}"#)
+        ear.take(r#"{"type":"status","tool":"computer"}"#)
+        ear.take("invalid")
+        assert !ear.may_have_page() && !ear.has_used()
+        ear.take(r#"{"type":"tool","tool":"browser"}"#)
+        ear.take(r#"{"type":"status","state":"active","title":"","url":"https://example.org/a"}"#)
+        assert ear.last() is .Some(.Browser) && ear.has_used()
+        assert ear.heard.with { h => h.front is .Page(name) && name == "example.org" }
+        ear.take(r#"{"type":"status","state":"active","title":"Emoji","url":"https://example.org/a"}"#)
+        assert ear.heard.with { h => h.front is .Page(name) && name == "Emoji" }
+        ear.take(r#"{"type":"status","state":"idle","title":"Emoji","url":""}"#)
+        assert !ear.has_page() && !ear.may_have_page()
+        ear.take(r#"{"type":"tool","tool":"computer"}"#)
+        assert ear.last() is .Some(.App) && ear.has_used()
+        ear.take(r#"{"type":"frame","data":"bm90IGEgcGljdHVyZQ=="}"#)
+        assert ear.heard.with { h => h.picture is .None }
+    }
+}
+
+test "the size of the pictures leaves the watcher at work" {
+    let ear = Ear.new()
+    defer Ear.close(move ear)
+    assert ear.obey(.Job(.Fit(900))) is .Over && ear.heard.with { h => h.side == 900 }
+    assert ear.obey(.TimedOut) is .Over && ear.obey(.Job(.Leave)) is .Left && ear.obey(.Closed) is .Left
+}
+priv fn dot() -> Option<rfb.Bitmap> { .Some(rfb.Bitmap { width: 1, height: 1, rgba: [0, 0, 0, 255] }) }
+test "a browser rests and wakes without losing its picture, and breaks off once" {
+    let s = Screen {}
+    let first = s.turn(.Page("Emoji"), true, dot())
+    assert first.len() == 2 && first[0] is .Starting(_) && first[1] is .Desktop(.Picture { number: 1, .. })
+    assert s.turn(.Page("Emoji"), true, .None).is_empty()
+    let named = s.turn(.Page("Tones"), true, .None)
+    assert named.len() == 1 && named[0] is .Renamed(name) && name == "Tones"
+    let asleep = s.turn(.Resting, true, .None)
+    assert asleep.len() == 1 && asleep[0] is .Desktop(.OffScreen(.Some(_)))
+    let awake = s.turn(.Page("Tones"), true, dot())
+    assert awake.len() == 3 && awake[1] is .Desktop(.OffScreen(.None))
+    assert awake[2] is .Desktop(.Picture { number: 2, .. })
+    let away = s.turn(.Page("Tones"), false, .None)
+    assert away.len() == 1 && away[0] is .Still && s.turn(.Page("Tones"), false, .None).is_empty()
+}
+test "a chat has to have the form of an id" {
     assert valid_id("01234567-89ab-cdef-0123-456789abcdef")
     assert !valid_id("01234567-89ab-cdef-0123-456789abc&ef")
 }
@@ -37,7 +79,7 @@ priv fn is_answered(sessions: worker.Sessions<Job, client.computer.Update>, view
     let sessions = worker.open_sessions<Job, client.computer.Update>(client.computer.VIEWS)
     provide {
         std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, api.testing.FakeServer, Gone, NoApps
-        screen_media.channel.Native, screen_media.decode.Native
+        client.pixels.Native, screen_media.channel.Native, screen_media.decode.Native
     } {
         scope {
             let starts = sessions.starts()

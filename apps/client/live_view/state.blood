@@ -9,6 +9,10 @@ pub enum Msg {
 }
 /// What its worker says.
 pub enum News {
+    /// What comes from now on is of this.
+    Uses(client.computer.Tool)
+    /// Its machine is away. The last picture stays.
+    Still
     Waiting, Starting(str), Ended, Failed(str), OffScreen(bool)
     /// The agent went on to another app.
     Renamed(str)
@@ -25,12 +29,16 @@ enum Playback {
     Lost { title: str, reason: str }
 }
 /// Whether somebody at that Mac could see the window now. One that is minimized, hidden or on another Space doesn't
-/// change in the picture either.
-@derive(Copy, Eq) enum Sight { OnScreen, OffScreen }
+/// change in the picture either. A browser is off screen while the agent does nothing in it.
+@derive(Copy, Eq) enum Sight { OnScreen, OffScreen, Still }
 /// What the live view asks of the app around it.
 pub enum Wish { ShowApp(client.workspaces.ChatId), OpenDesktop(client.workspaces.MachineId) }
 /// What the live views ask of the worker that brings their pictures.
-pub enum Order { Open(u64, client.computer.Target, client.computer.Begin), Close(u64) }
+pub enum Order {
+    Open(u64, client.computer.Target, client.computer.Begin), Close(u64)
+    /// The longest side that the pictures of a browser need, in pixels.
+    Fit(u64, u64)
+}
 /// One that is on has a number. Retry and Close give it another, and nothing of the old one counts any more.
 enum Session {
     /// Its chat can't be seen. With how it starts once it can.
@@ -39,9 +47,11 @@ enum Session {
     /// Somebody closed it. It comes back once the agent has paused and then uses an app anew.
     Dismissed(u64)
 }
+// Independent: what the agent uses, whether anything of it can be seen, and the place and the size of the card.
 /// The live view of one chat. Its place and size stay while somebody looks into another one.
 pub struct View {
     priv target: client.computer.Target
+    priv tool: client.computer.Tool = .App
     priv session: Session = .Away(.Announced)
     priv placement: Placement = .Card(.TopRight)
     priv sizing: Sizing = .Rest(.Automatic)
@@ -106,6 +116,11 @@ fn State.start(mut s: State, at: u64, begin: client.computer.Begin) {
 /// Something that somebody did with the live view of this number, or that came of it.
 pub fn State.on(mut s: State, number: u64, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let at = s.views.find_index({ v => v.number() == .Some(number) }) ?? return
+    if m is .Heard(.Uses(tool)) {
+        s.views[at].tool = tool
+        s.fit(at)
+        return
+    }
     if s.views[at].session is .Dismissed(_) {
         // The agent had paused, and uses an app again.
         if m is .Heard(.Starting(title)) { s.views[at].session = .Following(number, .Coming(title.clone())) }
@@ -139,19 +154,35 @@ pub fn State.on(mut s: State, number: u64, move m: Msg, mut cmds: ui.Cmds<Msg>) 
             let aspect = s.views[at].aspect()
             s.views[at].sizing.grow(by, aspect)
             s.area = s.views[at].sizing.area()
+            s.fit(at)
         }
         .ResetSize => {
             s.views[at].sizing = .Rest(.Automatic)
             s.area = .Automatic
+            s.fit(at)
         }
         .Resize(e, width, aspect, x, y) => if s.views[at].placement is .Card(_) {
             s.views[at].sizing.resize(e, width, aspect, x, y)
-            if s.views[at].sizing is .Rest(area) { s.area = area }
+            if s.views[at].sizing is .Rest(area) {
+                s.area = area
+                s.fit(at)
+            }
         }
         .Heard(news) => s.views[at].hear(move news)
     }
 }
+/// A browser sends pictures as large as they are needed, for two pixels to a point.
+priv fn State.fit(mut s: State, at: u64) {
+    let v = s.views[at]
+    let number = v.number() ?? return
+    if !(v.tool is .Browser) { return }
+    let width = v.sizing.area().width(v.aspect())
+    let side = std.num.max(width, width / v.aspect()) * 2.0
+    s.orders.push(.Fit(number, std.num.clamp(side, 320.0, 1920.0).to_u64()))
+}
 priv fn State.press(mut s: State, at: u64) {
+    // There is nowhere to go to for a page that only the agent has.
+    if s.views[at].tool is .Browser { return }
     let t = s.views[at].target
     s.wish = .Some(if t.is_here() { .ShowApp(t.chat.clone()) } else { .OpenDesktop(t.machine.clone()) })
 }
@@ -160,6 +191,14 @@ fn View.aspect(v: View) -> f32 { if v.session is .Following(_, play) { play.aspe
 fn View.hear(mut v: View, move news: News) {
     let .Following(number, playback) = move std.mem.replace(mut v.session, .Away(.Announced)) else { return }
     let next: Playback = match move news {
+        .Uses(_) => move playback
+        .Still => match move playback {
+            .Live { title, surface, number, cursor, sight } => .Live {
+                title: move title, surface, number, cursor, sight: if sight is .OffScreen { .OffScreen } else { .Still }
+            }
+            .Nothing => .Nothing, .Coming(title) => .Coming(move title)
+            .Lost { title, reason } => .Lost { title: move title, reason: move reason }
+        }
         .Waiting | .Ended => .Nothing
         .Starting(title) => match move playback {
             .Lost { reason, .. } => .Lost { title: move title, reason: move reason }
@@ -179,10 +218,11 @@ fn View.hear(mut v: View, move news: News) {
             .Coming(title) | .Lost { title, .. } => .Live {
                 title: move title, surface, number, cursor: .None, sight: .OnScreen
             }
-            .Live { title, surface: old, number: last, cursor, sight } => if number > last {
+            .Live { title, surface: old, number: last, cursor, sight: before } => if number > last {
+                let sight: Sight = if before is .Still { .OnScreen } else { before }
                 let same = surface.width == old.width && surface.height == old.height
                 .Live { title: move title, surface, number, cursor: if same { cursor } else { .None }, sight }
-            } else { .Live { title: move title, surface: old, number: last, cursor, sight } }
+            } else { .Live { title: move title, surface: old, number: last, cursor, sight: before } }
         }
         .Cursor(shape) => match move playback {
             .Live { title, surface, number, sight, .. } => .Live {

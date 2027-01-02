@@ -1,13 +1,14 @@
 namespace client.computer.live
 
 /// What a worker is told: first what to watch, and at the end to stop.
-pub enum Job { Watch(client.computer.Target, client.computer.Begin), Leave }
+pub enum Job { Watch(client.computer.Target, client.computer.Begin), Fit(u64), Leave }
 
 pub layer Live(sessions: view worker.Sessions<Job, client.computer.Update>): client.computer.Preview {
     fn open(view: u64, target: client.computer.Target, begin: client.computer.Begin) {
         sessions.start(view, .Watch(target.clone(), begin), .Leave)
     }
     fn close(view: u64) { sessions.end(view, .Leave) }
+    fn fit(view: u64, side: u64) { sessions.send(view, .Fit(side), { old => old is .Fit(_) }) }
     fn take_updates(view: u64) -> Vec<client.computer.Update> {
         sessions.take_events_if(view, .Waiting, { _ => true })
     }
@@ -17,7 +18,7 @@ pub layer Live(sessions: view worker.Sessions<Job, client.computer.Update>): cli
 pub fn run(starts: std.sync.Channel<worker.Start<Job, client.computer.Update>>) needs {
     api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks
     std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
-    client.mac_host.AgentApps, screen_media.channel.Native, screen_media.decode.Native
+    client.mac_host.AgentApps, client.pixels.Native, screen_media.channel.Native, screen_media.decode.Native
 } {
     scope {
         let watchers: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
@@ -29,7 +30,7 @@ pub fn run(starts: std.sync.Channel<worker.Start<Job, client.computer.Update>>) 
 priv fn serve(starts: std.sync.Channel<worker.Start<Job, client.computer.Update>>) needs {
     api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks
     std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
-    client.mac_host.AgentApps, screen_media.channel.Native, screen_media.decode.Native
+    client.mac_host.AgentApps, client.pixels.Native, screen_media.channel.Native, screen_media.decode.Native
 } {
     while move (try starts.recv()) is .Ok(start) {
         defer worker.Start.release(move start)
@@ -39,7 +40,7 @@ priv fn serve(starts: std.sync.Channel<worker.Start<Job, client.computer.Update>
 priv fn watch(end: std.sync.Channel<worker.WorkerEnd<Job, client.computer.Update>>) needs {
     api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks
     std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
-    client.mac_host.AgentApps, screen_media.channel.Native, screen_media.decode.Native
+    client.mac_host.AgentApps, client.pixels.Native, screen_media.channel.Native, screen_media.decode.Native
 } {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
@@ -60,28 +61,64 @@ priv const AGAIN_MS: u64 = 3000
 priv const QUIET_MS: u64 = 15000
 
 struct Subscription { target: client.computer.Target, id: str }
-/// Shows the app whenever the agent uses one, until nobody asks any more.
+/// Shows what the agent uses, an app or its browser, until nobody asks any more.
 fn Subscription.follow(
     s: Subscription, line: worker.WorkerEnd<Job, client.computer.Update>, jobs: std.sync.Receiver<Job>
     begin: client.computer.Begin
 ) needs {
     api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks
     std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
+    client.mac_host.AgentApps, client.pixels.Native, screen_media.channel.Native, screen_media.decode.Native
+} {
+    let ear = Ear.new()
+    defer Ear.close(move ear)
+    scope {
+        let listener = fork { s.listen(ear) }
+        s.show(line, jobs, begin, ear)
+        ear.heard.with { mut h => h.is_over = true }
+        std.tasks.Task.cancel(move listener)
+    }
+}
+/// The one that it used last, and the other when that one is gone.
+priv fn Subscription.show(
+    s: Subscription, line: worker.WorkerEnd<Job, client.computer.Update>, jobs: std.sync.Receiver<Job>
+    begin: client.computer.Begin, ear: Ear
+) needs {
+    api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks
+    std.sys.Poll, std.sys.Random, std.sys.Clock
     client.mac_host.AgentApps, screen_media.channel.Native, screen_media.decode.Native
 } {
     let is_here = s.target.is_here()
-    if begin is .Announced && s.listen(line) is .Left { return }
-    while begin is .AfterPause && s.is_used() {
-        if pause(line, if is_here { LOOK_MS } else { AGAIN_MS }) is .Left { return }
+    match begin {
+        .Announced => while !ear.has_used() { if pause(line, ear, LOOK_MS) is .Left { return } }
+        .AfterPause => while ear.may_have_page() || s.is_used() {
+            if pause(line, ear, if is_here { LOOK_MS } else { AGAIN_MS }) is .Left { return }
+        }
+        // The first word of the server says whether there is a browser.
+        .Now => for _ in 0..4 { if ear.may_have_page() && pause(line, ear, LOOK_MS) is .Left { return } }
     }
     let again = AGAIN_MS
+    let has_app = true
     loop {
+        if ear.has_page() && !(has_app && ear.last() is .Some(.App)) {
+            if s.show_browser(line, ear) is .Left { return }
+            has_app = true
+            continue
+        }
         // This computer knows by itself whether an app is used. Another one has to be asked over the network.
-        while is_here && !client.mac_host.AgentApps.uses_app(s.id) { if pause(line, LOOK_MS) is .Left { return } }
+        if is_here && !client.mac_host.AgentApps.uses_app(s.id) || begin is .Announced && !(ear.last() is .Some(.App)) {
+            has_app = false
+            if pause(line, ear, LOOK_MS) is .Left { return }
+            continue
+        }
         let had_picture = false
-        if s.view(line, jobs, mut had_picture) is .Left { return }
+        if s.view(line, jobs, ear, mut had_picture) is .Left { return }
+        has_app = false
         again = if had_picture { AGAIN_MS } else { std.num.min(QUIET_MS, again * 2) }
-        if pause(line, again) is .Left { return }
+        for _ in 0..again / LOOK_MS {
+            if ear.has_page() { break }
+            if pause(line, ear, LOOK_MS) is .Left { return }
+        }
     }
 }
 /// Another computer that can't be asked right now may still be busy.
@@ -91,8 +128,8 @@ priv fn Subscription.is_used(s: Subscription) -> bool needs {
     if s.target.is_here() { return client.mac_host.AgentApps.uses_app(s.id) }
     client.mac_viewer.live.shows_app(s.target.machine, s.id) ?? true
 }
-priv fn pause(line: worker.WorkerEnd<Job, client.computer.Update>, ms: u64) -> Stretch {
-    if line.next_within(ms) is .TimedOut { .Over } else { .Left }
+fn pause(line: worker.WorkerEnd<Job, client.computer.Update>, ear: Ear, ms: u64) -> Stretch {
+    ear.obey(line.next_within(ms))
 }
 
 fn post(line: worker.WorkerEnd<Job, client.computer.Update>, move update: client.computer.Update) needs {
@@ -103,46 +140,16 @@ fn post(line: worker.WorkerEnd<Job, client.computer.Update>, move update: client
     } else { line.post(move update) }
 }
 
-@derive(std.Json) struct Announcement { type: str, tool: Option<str> }
-fn is_computer(text: str) -> bool {
-    // The socket also delivers browser events. Only a recognized tool announcement can start a viewer.
-    let a = std.json.decode<Announcement>(text) ?? return false
-    a.type == "tool" && a.tool == .Some("computer")
-}
-
-/// The server tells it once for each chat, and again to everybody who asks later.
-fn Subscription.listen(
-    s: Subscription, line: worker.WorkerEnd<Job, client.computer.Update>
-) -> Stretch needs { client.calls.Addresses, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
-    let path = "/v1/live-preview/socket?sessionId=${s.id}"
-    let retry: u64 = 500
-    loop {
-        if client.calls.Addresses.address(s.target.machine) is .Ok(at) &&
-            move (try http_client.WebSocket.open(at.url, path, api.live.headers(at), 3000)) is .Ok(socket) {
-            loop {
-                if line.try_next() is .Some(_) { socket.close(); return .Left }
-                match move (try socket.next(150)) {
-                    .Err(.TimedOut) => {}
-                    .Ok(.Text(text)) => if is_computer(text) { socket.close(); return .Over }
-                    _ => break
-                }
-            }
-            socket.close()
-        }
-        if pause(line, retry) is .Left { return .Left }
-        retry = std.num.min(10000, retry * 2)
-    }
-}
-
 fn Subscription.view(
     s: Subscription, line: worker.WorkerEnd<Job, client.computer.Update>, jobs: std.sync.Receiver<Job>
-    mut had_picture: bool
+    ear: Ear, mut had_picture: bool
 ) -> Stretch needs {
     api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks
     std.sys.Poll, std.sys.Random, std.sys.Clock
     client.mac_host.AgentApps, screen_media.channel.Native, screen_media.decode.Native
 } {
     let pointer = Pointer {}
+    post(line, .Uses(.App))
     let next = client.mac_viewer.live.watch_preview(s.target.machine, s.id, jobs, 33) { move turn =>
         match move turn {
             .Titled(title) => post(line, .Starting(move title)), .Renamed(title) => post(line, .Renamed(move title))
@@ -157,9 +164,10 @@ fn Subscription.view(
             .Tick => {}
         }
         if move pointer.sample(s) is .Some(update) { post(line, move update) }
-        true
+        // It went on in its browser.
+        !(ear.has_page() && ear.last() is .Some(.Browser))
     }
-    if next is .TimedOut { .Over } else { .Left }
+    ear.obey(next)
 }
 
 fn valid_id(id: str) -> bool {

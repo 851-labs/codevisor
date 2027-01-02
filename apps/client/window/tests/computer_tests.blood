@@ -12,6 +12,7 @@ priv fn bring_previews(mut d: kit.testing.TestWindow<Page, Msg>) needs { client.
         match order {
             .Open(view, target, begin) => client.computer.Preview.open(view, target, begin)
             .Close(view) => client.computer.Preview.close(view)
+            .Fit(view, side) => client.computer.Preview.fit(view, side)
         }
     }
     for view in 1..9u64 {

@@ -32,6 +32,7 @@ fn App.preview_turn(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>) 
                 for one in a.previews { if one.view == view { one.clear(mut sh) } }
                 a.previews.retain { one => one.view != view }
             }
+            .Fit(view, side) => computer.Preview.fit(view, side)
         }
         w.invalidate()
     }

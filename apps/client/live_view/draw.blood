@@ -2,7 +2,7 @@ namespace client.live_view
 
 /// While it looks for an app, or can't show one from the start, nothing is in the way of the chat.
 pub fn View.visible(v: View) -> bool {
-    v.session is .Following(_, .Live { sight: .OnScreen, .. }) | .Following(_, .Lost { .. })
+    v.session is .Following(_, .Live { sight: .OnScreen | .Still, .. }) | .Following(_, .Lost { .. })
 }
 
 pub fn View.draw(one: View, room: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
@@ -10,21 +10,28 @@ pub fn View.draw(one: View, room: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
     let target = one.target
     if !one.visible() || room.w < 150.0 || room.h < 94.0 { return }
     let live = play is .Live { .. }
+    let is_page = one.tool is .Browser
+    let is_still = play is .Live { sight: .Still, .. }
     let aspect = play.aspect()
     let r = one.placement.rect(room, aspect, one.sizing.area())
     let style = ui.Style {
-        // The picture has its own bars.
-        bg: .Some(if live { ui.Color.clear() } else { p.window_background })
+        // The picture has its own bars. A faded one needs something behind it.
+        bg: .Some(if live && !is_still { ui.Color.clear() } else { p.window_background })
         radius: p.clamped_radius(12.0), clip_children: true
         shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: 0.25
     }
     kit.place_styled(mut v, "live-view", r, style) { mut v =>
         let id = v.scope_id()
         if play is .Live { title, surface, cursor, .. } {
-            let name = "Live view of $title controlled by the agent"
-            kit.video.video_surface(mut v, "frame", surface, ui.Size { w: r.w, h: r.h }, cursor, name)
-            let does = if target.is_here() { "Show $title" } else { "Open Desktop" }
-            kit.hit_area(mut v, does, kit.ControlState { takes_focus: true }, .Press)
+            let name = if is_still { "Last picture of $title" } else { "Live view of $title controlled by the agent" }
+            let faded = v.style(ui.Style { opacity: if is_still { 0.55 } else { 1.0 } })
+            v.stack("picture", ui.Box { w: .Fill, h: .Fill, style: faded }) { mut v =>
+                kit.video.video_surface(mut v, "frame", surface, ui.Size { w: r.w, h: r.h }, cursor, name)
+            }
+            if is_still { still_note(r, p, mut v) }
+            let does = if is_page { "Options" } else if target.is_here() { "Show $title" } else { "Open Desktop" }
+            // The pointer opens the menu of a page with its other button. A click does nothing there.
+            kit.hit_area(mut v, does, kit.ControlState { takes_focus: true }, if is_page { .Menu } else { .Press })
             v.on_drag({ (e: ui.DragEvent) -> Option<Msg> => .Some(.Drag(e, r, room)) })
         } else if play is .Lost { reason, .. } { lost(reason, p, mut v) }
         v.on_menu(.Menu)
@@ -37,7 +44,7 @@ pub fn View.draw(one: View, room: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             resize_handles(r, aspect, mut v)
         }
         let is_used = v.hover_within(id) || v.focus_within(id)
-        if live && is_used && !target.is_here() {
+        if live && is_used && !is_page && !target.is_here() {
             let font = p.font_with_face(.Callout, ui.FACE_SEMIBOLD)
             let tall: f32 = 32.0
             let wide = kit.glass_button_width(mut v, "Open", font, true) + 4.0
@@ -55,10 +62,22 @@ pub fn View.draw(one: View, room: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                 kit.glass_icon_button(mut v, "button", "Close live view", symbol, look, p, .Dismiss)
             }
         }
-        v.describe_name("Computer Use live view")
+        v.describe_name(if is_page { "Browser live view" } else { "Computer Use live view" })
     }
 }
 priv const CLOSE: f32 = 28.0
+priv fn still_note(r: ui.Rect, p: kit.Palette, mut v: ui.View<Msg>) {
+    let text = "Not connected"
+    let font = p.font(.Callout)
+    let w = v.measure_text(text, font) + 20.0
+    let look = ui.Style { bg: .Some(p.window_background), radius: p.capsule_radius(24.0) }
+    let at = ui.Rect.new((r.w - w) / 2.0, r.h - 34.0, w, 24.0)
+    kit.place_styled(mut v, "still", at, look) { mut v =>
+        v.row("words", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.text("text", text, v.style(ui.Style { font, color: .Some(p.label) }))
+        }
+    }
+}
 
 priv fn lost(reason: str, p: kit.Palette, mut v: ui.View<Msg>) {
     let look = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })

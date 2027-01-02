@@ -264,6 +264,7 @@ pub layer Preview: client.computer.Preview {
             queue.push((view, .Pointer { shape: move shape, x: 704, y: 232, hot: 0 }))
         }
     }
+    fn fit(_view: u64, _side: u64) {}
     fn close(view: u64) { updates.with { mut queue => queue.retain { one => one.0 != view } } }
     fn take_updates(view: u64) -> Vec<client.computer.Update> {
         updates.with { mut queue =>

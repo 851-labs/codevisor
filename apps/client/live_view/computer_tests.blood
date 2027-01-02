@@ -250,3 +250,26 @@ test "the menu moves it, and the keyboard makes it larger" {
     tell(mut s, .ResetSize)
     assert s.views[at(s, "one")].sizing.area() is .Automatic
 }
+
+test "a browser asks for pictures as large as its card, and its last one stays while the machine is away" {
+    let s = State.new()
+    s.follow([target("one")])
+    tell(mut s, .Heard(.Uses(.Browser)))
+    show(mut s, "one")
+    let _ = s.take_orders()
+    tell(mut s, .Grow(2.0))
+    let orders = s.take_orders()
+    assert orders.len() == 1 && orders[0] is .Fit(1, side) && side == 1280
+    // There is no app to go to.
+    tell(mut s, .Press)
+    assert s.take_wish() is .None
+    tell(mut s, .Heard(.Still))
+    let v = s.views[at(s, "one")]
+    assert v.visible() && v.has_picture() && v.session is .Following(_, .Live { sight: .Still, .. })
+    tell(mut s, .Heard(.Picture(frame(), 2)))
+    assert s.views[at(s, "one")].session is .Following(_, .Live { sight: .OnScreen, .. })
+    // One that rests goes out of the way, and stays there when the machine goes too.
+    tell(mut s, .Heard(.OffScreen(true)))
+    tell(mut s, .Heard(.Still))
+    assert !s.views[at(s, "one")].visible()
+}

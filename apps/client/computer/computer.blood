@@ -6,10 +6,16 @@ namespace client.computer
 }
 /// Whether the agent uses an app of the computer that this client runs on.
 pub fn Target.is_here(t: Target) -> bool { t.machine.text == "local" }
+/// What an agent uses: an app of its computer, or a page in its browser.
+@derive(Copy, Eq, Show) pub enum Tool { App, Browser }
 /// When to look for an app: once the server says that this chat used one, right away, or once the agent has let go of
 /// the one that it uses now. That last one is for a live view that somebody closed.
 @derive(Copy, Eq) pub enum Begin { Announced, Now, AfterPause }
 pub enum Update {
+    /// What comes from now on is of this.
+    Uses(Tool)
+    /// The machine is away. Its last picture may stay.
+    Still
     Waiting, Starting(str), Renamed(str), Desktop(client.desktops.Event)
     Pointer { shape: rfb.Bitmap, x: u64, y: u64, hot: u64 }, HidePointer
 }
@@ -19,5 +25,7 @@ pub const VIEWS: u64 = 4
 pub service Preview {
     fn open(view: u64, target: Target, begin: Begin)
     fn close(view: u64)
+    /// The longest side that the pictures of a browser need, in pixels.
+    fn fit(view: u64, side: u64)
     fn take_updates(view: u64) -> Vec<Update>
 }
