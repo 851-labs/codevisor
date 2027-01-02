@@ -308,6 +308,16 @@
       }
     },
     {
+      "name": "Messages of an app",
+      "reason": "The Blood server says on purpose to the agent who wrote them",
+      "coveredBy": ["app-messages"],
+      "tests": {
+        "routes/prompt-attribution": [
+          "app-sent chat messages > sends them as normal user messages labelled with the app that sent them"
+        ]
+      }
+    },
+    {
       "name": "Settings that sync",
       "reason": "Seed or watch the tool server manager and the harness installer inside the process",
       "coveredBy": ["old-identity", "mcps", "harness-installs"],

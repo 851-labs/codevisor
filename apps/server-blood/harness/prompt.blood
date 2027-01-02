@@ -1,6 +1,12 @@
 namespace server.harness
 
-pub struct Prompt { pub text: str, pub base: str = "", pub attachments: Vec<Attachment> = [] }
+pub struct Prompt {
+    pub text: str,
+    pub base: str = "",
+    pub attachments: Vec<Attachment> = [],
+    /// An app wrote it and not the person, so no name in it calls a skill.
+    pub is_of_app: bool = false,
+}
 
 // Independent: what a file is doesn't say how it goes along. An image can be too large to go inside the message.
 pub struct Attachment {
@@ -19,7 +25,7 @@ pub struct Inline { pub mime_type: str, pub base64: str }
 pub fn prompt_from(value: server.values.Value) -> Prompt needs { std.sys.Fs } {
     if value.as_text() is .Some(text) { return Prompt { text: text.to_owned() } }
     let base = if std.os.target() == .Windows && value.items_of("attachments").len() > 0 { std.path.resolve(".") ?? "" } else { "" }
-    Prompt { base, text: (value.text_of("text") ?? "").to_owned(), attachments: [attachment_from(item) for item in value.items_of("attachments")] }
+    Prompt { base, text: (value.text_of("text") ?? "").to_owned(), attachments: [attachment_from(item) for item in value.items_of("attachments")], is_of_app: value.is_on("isOfApp") }
 }
 
 pub fn Attachment.path_note(attachment: Attachment) -> str {

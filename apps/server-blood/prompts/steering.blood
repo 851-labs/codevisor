@@ -37,7 +37,7 @@ priv fn steerable(app: server.app.App, chat: str) -> Vec<server.values.Value> ne
     if queue.len() == 0 { return [] }
     let steers_messages = server.sessions.bot_of_chat(app, chat)? is .Some(_)
     let steers_events = parked_question(app, chat)? is .None
-    [item.clone() for item in queue if (if is_event(item) { steers_events } else { steers_messages })]
+    [item.clone() for item in queue if (if is_event(item) { steers_events } else { steers_messages && (steers_events || !is_of_app(item)) })]
 }
 
 priv fn claim_and_steer(app: server.app.App, chat: str, id: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
@@ -81,8 +81,11 @@ priv fn absorb(app: server.app.App, chat: str, item: server.values.Value, timing
 pub fn interrupt_step(app: server.app.App, agent: str) -> bool needs { server.app.AppHost } fails { server.link.Failure } { server.sessions.ask_agent(app, "interruptStep", agent, server.values.object())?.as_flag() ?? false }
 
 priv fn steer_into_turn(app: server.app.App, chat: str, item: server.values.Value) -> Steering needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
-    if is_compact(item.said("text")) { return .Declined }
-    if answers_question(app, chat, item)? { return .Answered }
+    if is_of_app(item) {
+        // Only the person answers what the agent asked. The app waits until that is done.
+        if parked_question(app, chat)? is .Some(_) { return .Declined }
+    } else if is_compact(item.said("text")) { return .Declined }
+    else if answers_question(app, chat, item)? { return .Answered }
     let agent = server.sessions.agent_of(app, chat)?
     let timing = timing_for(app, chat, agent)?
     let prompt = prompt_input(app, chat, item)?

@@ -53,6 +53,9 @@ Everything not listed here should behave the same. If it doesn't, that's a bug.
 ## Agents
 
 - Claude's gateway token isn't on its command line.
+- A message that an app wrote in a chat reaches the agent in a block that says so, calls no skill or
+  command, and never answers a question that the agent asked the user. In Node it looks as if the
+  user had written it.
 - An agent's process that has died is replaced. Node keeps handing it out for Codex, Pi, Muse and
   pooled OpenCode servers.
 - An agent whose program never says anything is there once, is ended after 60 seconds and then left
