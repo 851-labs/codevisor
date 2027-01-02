@@ -19,12 +19,14 @@ fn copy_files(app: server.app.App, destination: str, trust_before: f64, on_bytes
     let _ = copy_job(request).run(on_bytes, is_stopped)?
 }
 
-fn switch_files(app: server.app.App, destination: str, trust_before: f64) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+fn switch_files(app: server.app.App, record: Record, trust_before: f64) needs { server.app.AppHost } fails { server.thrown.Thrown } {
     let root = app.settings.worktrees.clone()
+    let destination = record.destination
     let place = place_of(root)
     if place.is_linked { point_git_links_at(place.folder, root)? }
     copy_files(app, destination, trust_before, { bytes => }, { => false })?
     if std.os.target() != .Windows { let _ = server.processes.Launch { program: "sync", args: [] }.output()? }
+    still_plugged(app, record)?
     if (try switch_to(root, destination)) is .Err(problem) {
         recover(root, .Some(destination.clone()))?
         fail problem.clone()

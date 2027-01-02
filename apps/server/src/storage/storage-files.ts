@@ -19,7 +19,11 @@ export interface StorageFiles {
   readonly measure: (signal: AbortSignal) => Promise<number>
   readonly mark: () => Promise<number>
   readonly copy: (pass: CopyPass) => Promise<void>
-  readonly switchTo: (destination: string, trustBefore: number) => Promise<void>
+  readonly switchTo: (
+    destination: string,
+    trustBefore: number,
+    beforeSwitch: () => Promise<void>
+  ) => Promise<void>
   readonly removePrevious: (previous: string) => Promise<void>
   readonly discard: (destination: string) => Promise<void>
 }
@@ -47,11 +51,12 @@ export const makeStorageFiles = (root: string, runCopyJob: RunCopyJob): StorageF
       return changeTimeNow(source())
     },
     copy,
-    switchTo: async (destination, trustBefore) => {
+    switchTo: async (destination, trustBefore, beforeSwitch) => {
       const place = storagePlace(root)
       if (place.linked) await pointGitLinksAt(place.folder, root)
       await copy({ destination, trustBefore })
       await flushDisks()
+      await beforeSwitch()
       await switchOrGoBack(root, destination)
     },
     removePrevious: (previous) => leaveReturnLink(previous, root),

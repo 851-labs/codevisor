@@ -134,3 +134,8 @@ test "copies contents, links, permissions and times, and only what changed" {
         server.files.set_mode("${desk.root}/locked", 493)
     }
 }
+
+test "a full disk is named, and any other problem keeps its own words" {
+    assert out_of_space("ENOSPC: no space left on device, copyfile '/a' -> '/b'", "USB") == .Some("“USB” ran out of space.")
+    assert out_of_space("EACCES: permission denied, open '/b'", "USB") is .None
+}
