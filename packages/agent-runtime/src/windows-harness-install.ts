@@ -12,19 +12,28 @@ if ($LASTEXITCODE -ne 0) { throw 'Installer download failed' }
 & ([scriptblock]::Create($installer -join [Environment]::NewLine))`
 })
 
+const keptDownload = (id: string, ending: string): string => `\
+if ($sha256 -notmatch '^[a-f0-9]{64}$') { throw 'Missing release checksum' }
+$kept = Join-Path $env:LOCALAPPDATA 'Codevisor/downloads/${id}'
+New-Item -Type Directory -Path $kept -Force | Out-Null
+$download = Join-Path $kept "$sha256${ending}"
+Get-ChildItem -LiteralPath $kept -File | Where-Object { $_.FullName -ne $download } | Remove-Item -Force
+if (!(Test-Path -LiteralPath $download) -or (Get-FileHash -LiteralPath $download).Hash -ne $sha256) {
+  curl.exe -qfsSL --proto '=https' -o $download $url
+  if ($LASTEXITCODE -ne 0) { throw 'Release download failed' }
+  if ((Get-FileHash -LiteralPath $download).Hash -ne $sha256) { throw 'Release checksum mismatch' }
+}`
+
 const archive = (id: string, executable: string, release: string, strip = 0): WindowsInstaller => ({
   executable: `%LOCALAPPDATA%/Codevisor/harnesses/${id}/${executable}`,
   command: `$ErrorActionPreference = 'Stop'
 ${release}
-if ($sha256 -notmatch '^[a-f0-9]{64}$') { throw 'Missing release checksum' }
+${keptDownload(id, ".zip")}
 $dest = Join-Path $env:LOCALAPPDATA 'Codevisor/harnesses/${id}'
 $stage = "$dest-$([guid]::NewGuid())"
 New-Item -Type Directory -Path $stage -Force | Out-Null
 try {
-  curl.exe -qfsSL --proto '=https' -o "$stage.download" $url
-  if ($LASTEXITCODE -ne 0) { throw 'Release download failed' }
-  if ((Get-FileHash -LiteralPath "$stage.download").Hash -ne $sha256) { throw 'Release checksum mismatch' }
-  tar.exe --strip-components=${strip} -xf "$stage.download" -C $stage
+  tar.exe --strip-components=${strip} -xf $download -C $stage
   if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $stage '${executable}') -PathType Leaf)) { throw 'Invalid release archive' }
   if (Test-Path -LiteralPath $dest) { Move-Item -LiteralPath $dest -Destination "$stage.old" }
   try { Move-Item -LiteralPath $stage -Destination $dest }
@@ -35,10 +44,35 @@ try {
   if (Test-Path -LiteralPath "$stage.old") { Remove-Item -LiteralPath "$stage.old" -Recurse -Force }
 } finally {
   if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
-  if (Test-Path -LiteralPath "$stage.download") { Remove-Item -LiteralPath "$stage.download" -Force }
 }
+Remove-Item -LiteralPath $kept -Recurse -Force
 Write-Output "Installed ${id} in $dest"`
 })
+
+const WINDOWS_ALLOWS_PACKAGES = `\
+$rule = (Get-ItemProperty 'HKLM:/SOFTWARE/Policies/Microsoft/Windows/Installer' -ErrorAction SilentlyContinue).DisableMSI
+if ($null -eq $rule) { $rule = [int]((Get-CimInstance Win32_OperatingSystem).ProductType -ne 1) }
+$person = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+if ($rule -ge 2 -or ($rule -eq 1 -and !$person.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)))`
+
+const kiro: WindowsInstaller = {
+  executable: "%LOCALAPPDATA%/Kiro-Cli/kiro-cli.exe",
+  command: `$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+${WINDOWS_ALLOWS_PACKAGES} {
+  throw 'This Windows lets only administrators install packages, as Windows Server does. Install Kiro CLI as an administrator from https://kiro.dev/cli.'
+}
+$site = 'https://prod.download.cli.kiro.dev/stable'
+$package = @((Invoke-RestMethod "$site/latest/manifest.json").packages | Where-Object { $_.os -eq 'windows' -and $_.architecture -eq 'x86_64' -and $_.kind -eq 'msi' -and $_.variant -eq 'full' })
+if ($package.Count -ne 1) { throw 'Windows release not found' }
+$url = "$site/$($package[0].download)"
+$sha256 = $package[0].sha256
+${keptDownload("kiro", ".msi")}
+$installer = Start-Process msiexec.exe -ArgumentList ('/i "' + $download + '" /quiet /norestart') -Wait -PassThru
+if ($installer.ExitCode -notin 0, 3010) { throw "Windows Installer ended with code $($installer.ExitCode)" }
+Remove-Item -LiteralPath $kept -Recurse -Force
+Write-Output 'Installed Kiro CLI'`
+}
 
 const github = (id: string, repo: string, asset: string, executable: string): WindowsInstaller =>
   archive(
@@ -107,5 +141,5 @@ $sha256 = $package.checksum`,
   },
   stakpak: github("stakpak", "stakpak/agent", "stakpak-windows-x86_64.zip", "stakpak.exe"),
   vtcode: github("vtcode", "vinhnx/VTCode", "vtcode-*-x86_64-pc-windows-msvc.zip", "vtcode.exe"),
-  kiro: vendor("https://cli.kiro.dev/install.ps1", "%LOCALAPPDATA%/Kiro-Cli/kiro-cli.exe")
+  kiro
 }
