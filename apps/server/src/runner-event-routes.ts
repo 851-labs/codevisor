@@ -41,8 +41,8 @@ export const deliverRunnerEvents = async (
   await captureLeftoverTexts(services, fanout, serverId)
 }
 
-// The Mac app restarts a server that reports nothing for 30 seconds.
-const BACKLOG_WAIT_MS = 20_000
+const APP_RESTARTS_SILENT_SERVER_MS = 30_000
+const BACKLOG_WAIT_MS = APP_RESTARTS_SILENT_SERVER_MS - 10_000
 
 const countSavedEvents = (onWork: (work: StartupWork) => void): (() => void) => {
   let completed = 0
