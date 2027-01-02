@@ -128,12 +128,16 @@ priv fn Trial.resume(trial: Trial) -> State needs { Machine, std.sys.Clock, std.
     (move attempt).guard(trial.record, QUICK).state
 }
 
+// Each of them starts real programs at every step, and macOS looks at each fresh copy before its first line. A busy Mac
+// needs four times as long as a quiet one.
+@timeout(ms: 150_000)
 test "a power cut never stops a version that works, beside the old one" {
     provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
         assert ends_of_all(WORKS, .Beside)? == []
     }
 }
 
+@timeout(ms: 150_000)
 test "a power cut never stops a version that works, in the old one's place" {
     // Windows can't do this.
     if !layouts().contains(.InPlace) { return }
@@ -142,12 +146,14 @@ test "a power cut never stops a version that works, in the old one's place" {
     }
 }
 
+@timeout(ms: 150_000)
 test "a power cut never stops the way back from a version that crashes, beside the old one" {
     provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
         assert ends_of_all(CRASHES, .Beside)? == []
     }
 }
 
+@timeout(ms: 150_000)
 test "a power cut never stops the way back from a version that crashes, in the old one's place" {
     // Windows can't do this.
     if !layouts().contains(.InPlace) { return }
@@ -156,12 +162,14 @@ test "a power cut never stops the way back from a version that crashes, in the o
     }
 }
 
+@timeout(ms: 150_000)
 test "a power cut never leaves the old version with damaged data, beside the old one" {
     provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
         assert ends_of_all(DAMAGES_DATA, .Beside)? == []
     }
 }
 
+@timeout(ms: 150_000)
 test "a power cut never leaves the old version with damaged data, in the old one's place" {
     // Windows can't do this.
     if !layouts().contains(.InPlace) { return }
@@ -170,6 +178,7 @@ test "a power cut never leaves the old version with damaged data, in the old one
     }
 }
 
+@timeout(ms: 150_000)
 test "a power cut never leaves the old version with damaged data, after Sparkle replaced it" {
     // Windows has no Sparkle.
     if !layouts().contains(.InPlace) { return }
