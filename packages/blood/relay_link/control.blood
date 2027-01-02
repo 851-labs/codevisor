@@ -13,6 +13,7 @@ namespace relay_link
     machine_id: Option<str> = .None
     channel_id: Option<str> = .None
     removed: Option<bool> = .None
+    relays: Option<Vec<Relay>> = .None
 }
 fn Link.hello(l: Link) -> Option<str> needs { relay_channel.Locks } {
     let key = (try relay_channel.public_key_for(l.plan.login.secret)).ok()?
@@ -45,6 +46,7 @@ fn Link.welcome(mut l: Link, frame: Control, notices: std.sync.Channel<Notice>) 
     note("relay welcome with ${machines.len()} machines")
     l.machines = move machines
     l.sync(notices)
+    let _ = notices.try_send(.Relays(frame.relays.clone() ?? []))
     let _ = notices.try_send(.Refresh)
     true
 }

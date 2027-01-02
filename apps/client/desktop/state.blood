@@ -249,6 +249,8 @@ priv fn State.remember_session(mut s: State, next: client.desktops.Connection, m
         if s.connection is .Live { control: .Granted | .Requesting, .. } { s.mode = .RestoreControl }
         if s.mode is .Asking { s.mode = .None }
     }
+    // They are about the picture, which is gone.
+    if !(next is .Live { .. }) { s.toasts = kit.ToastState.new() }
     if s.mode is .Asking && next is .Live { control, .. } && !(control is .Requesting) {
         if control is .Granted { s.edits.push(.ViewOnly(false)) }
         s.mode = .None
@@ -259,7 +261,7 @@ priv fn State.remember_session(mut s: State, next: client.desktops.Connection, m
         let place = "System Settings → Privacy & Security → Accessibility"
         let how = "To send them too, allow Codevisor in $place."
         let text = "⌘Tab, ⌘Space and other system shortcuts stay on this Mac. $how"
-        s.toasts.show(kit.Toast { text }, mut c) { m => .Toast(m) }
+        s.toasts.show(kit.Toast { id: "system-keys", text }, mut c) { m => .Toast(m) }
     }
 }
 

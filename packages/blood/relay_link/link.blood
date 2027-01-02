@@ -5,7 +5,7 @@ namespace relay_link
 @derive(Eq) pub struct Login { pub origin: str, pub device: str, pub secret: str, pub token: str }
 pub struct Plan { pub login: Login, pub trusted: Vec<Target> }
 pub enum Job { Connect(Plan), Disconnect, Wake }
-pub enum Notice { Refresh, Routes(Vec<Route>), Local(Choice, Option<str>), Expired }
+pub enum Notice { Refresh, Routes(Vec<Route>), Local(Choice, Option<str>), Relays(Vec<Relay>), Expired }
 @derive(Eq) pub struct Route { pub id: str, pub key: str, pub url: str, pub tunnel: Option<Tunnel> = .None }
 pub bundle Host = {
     std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio, std.os.Libc

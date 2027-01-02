@@ -1,5 +1,5 @@
 use super::*;
-use tokio::runtime::{Builder, Runtime};
+use network::runtime;
 
 enum State {
     Ready,
@@ -9,29 +9,23 @@ enum State {
 
 struct Bridge {
     state: State,
-    endpoint: NetEndpoint,
-    rt: Runtime,
+    network: Arc<Network>,
 }
 
 impl Bridge {
     fn new() -> Result<Self> {
-        let rt = Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()?;
-        let endpoint = rt.block_on(NetEndpoint::bind(config()))?;
         Ok(Self {
-            rt,
-            endpoint,
+            network: runtime().block_on(network::current())?,
             state: State::Ready,
         })
     }
     fn call(&mut self, operation: u64, bytes: &[u8]) -> Result<Vec<u8>> {
         match operation {
-            1 => Ok(serde_json::to_vec(&app())?),
+            1 => Ok(serde_json::to_vec(&app(&self.network))?),
             2 => {
                 let args = serde_json::from_slice(bytes)?;
-                let body = start(&self.endpoint, &args)?;
+                let here = runtime().block_on(self.network.address());
+                let body = start(&self.network, &here, &args)?;
                 self.state = State::Offered(field(&args, "hostKey")?.into());
                 Ok(serde_json::to_vec(&body)?)
             }
@@ -40,10 +34,10 @@ impl Bridge {
                     anyhow::bail!("no offer")
                 };
                 let grant = serde_json::from_slice(bytes)?;
-                let watched = self.rt.block_on(async {
+                let watched = runtime().block_on(async {
                     timeout(
                         Duration::from_secs(15),
-                        connect(&self.endpoint, host, &grant),
+                        connect(&self.network, host, &grant),
                     )
                     .await
                 })??;
@@ -81,7 +75,7 @@ impl Bridge {
                         }))?)
                     }
                     11..=18 => {
-                        self.rt.block_on(async {
+                        runtime().block_on(async {
                             timeout(
                                 Duration::from_secs(1),
                                 session.send((operation - 10) as u8, bytes),
@@ -148,6 +142,18 @@ unsafe extern "C" fn cv_media_v1(
         if op == 200 && !data.is_null() && n >= 32 {
             return direct::open(unsafe { std::slice::from_raw_parts(data, n) }).unwrap_or(0);
         }
+        if op == 210 || op == 211 {
+            let said = if n == 0 || data.is_null() {
+                &[][..]
+            } else {
+                unsafe { std::slice::from_raw_parts(data, n) }
+            };
+            if op == 211 {
+                network::changed();
+                return 1;
+            }
+            return network::identify(said).is_ok() as u64;
+        }
         if op == 0 || op == 100 {
             let channel = if op == 0 {
                 Bridge::new().map(|s| Channel::Screen(Box::new(s)))
@@ -160,11 +166,9 @@ unsafe extern "C" fn cv_media_v1(
             return 0;
         }
         if op == 99 {
-            let mut b = unsafe { Box::from_raw(handle as *mut Worker) };
-            if let Channel::Screen(screen) = &mut b.channel {
-                screen.state = State::Ready;
-                screen.rt.block_on(screen.endpoint.close());
-            }
+            // What it drops belongs to the runtime.
+            let _inside = runtime().enter();
+            drop(unsafe { Box::from_raw(handle as *mut Worker) });
             return 1;
         }
         let b = unsafe { &mut *(handle as *mut Worker) };

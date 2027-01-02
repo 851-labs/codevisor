@@ -27,8 +27,11 @@ final class ScreenConnection: ScreenSharingV2Connection, ScreenSharingMediaTrans
   private let feedback = AsyncStream<ScreenSharingMediaEvent>.makeStream(bufferingPolicy: .bufferingNewest(256))
   private let channels: [ScreenStream]
 
-  init(id: UInt64, viewer: String, offer: @escaping @Sendable (Data) -> Void) {
+  private let token: String
+
+  init(id: UInt64, viewer: String, token: String, offer: @escaping @Sendable (Data) -> Void) {
     self.id = id
+    self.token = token
     remoteId = viewer
     self.offer = offer
     channels = (10..<18).map { ScreenStream(id: id, operation: $0) }
@@ -47,7 +50,7 @@ final class ScreenConnection: ScreenSharingV2Connection, ScreenSharingMediaTrans
         return true
       })
     else { throw CancellationError() }
-    guard Self.invoke(id, 1, Data(remoteId.utf8)) == 1 else {
+    guard Self.invoke(id, 1, Data("\(remoteId)\n\(token)".utf8)) == 1 else {
       close()
       throw CancellationError()
     }

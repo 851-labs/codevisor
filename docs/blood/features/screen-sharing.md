@@ -18,13 +18,15 @@
 - [x] Share the clipboard in both directions. Of 75 copies in a row all arrived, the middle one after 0.13 and 0.19 seconds. RTF, HTML and plain text of one copy arrive together, and so do pictures of 12 MB, byte for byte. What is marked as private never leaves. Twice a copy didn't go over, once right after the start and once after a minute of rest, and we could not make it happen again.
 - [x] See one Mac in a tab and in the preview of the Machine card at the same time, over one connection.
 - [x] Lose the network during control. After 14 seconds the picture goes on, and control is back a quarter of a second after the host has said that it took it.
+- [x] View and control a real Mac from Linux, tried over the Atlantic with a round trip of 100 ms. Scrolling text shows 56 new pictures a second with the software decoder for HEVC, and a client without HEVC gets H.264. Letters, capitals, signs, arrows and shortcuts arrive in order from an American and a German keyboard.
+- [x] Reach a shared Mac when nothing direct gets through, over the relays of Codevisor Cloud and encrypted from end to end. The relay lets a signed-in client in by the key that the cloud knows.
 
 ## Left
 
 - [ ] (M) Match Swift’s pictures for a running Linux desktop opened from New Tab and in a split, including when I come back from another tab. waits for swift-reference
 - [ ] (M) Match Swift’s live remote preview in the Machine card and the separate viewer window in light and dark. waits for swift-reference
 - [ ] (M) Check the messages on a missing or unsupported machine, a Linux machine without a desktop and this Mac itself. The live Mac check waits for client-mac
-- [ ] (L) View a real Mac from Linux, Mac and Windows. Check the first picture, cursor position, sharp text and smooth updates with HEVC and H.264. Explain what an older Mac needs if I cannot decode HEVC. waits for client-mac and client-windows
+- [ ] (L) View a real Mac from Windows. Check the first picture, cursor position, sharp text and smooth updates with HEVC and H.264. Explain what an older Mac needs if I cannot decode HEVC. From Linux and a Mac it works. waits for client-windows
 - [ ] (M) Take control of a Mac, click, drag, scroll, type and release keys without leaving keys or buttons held when I switch displays, lose control or return to View Only. waits for client-mac
 - [x] (M) Select a Mac display, see progress, dismiss a failed switch and keep my preferred display when it is unplugged. Restore the right display in each pane. Checked with a virtual second display that disappeared while it was shown: the main display came back by itself, and a new viewer opened the chosen one again.
 - [x] (M) Hear the Mac, mute it and restore the right volume next time without interrupting video. Measured at what the viewing Mac plays: a tone arrives at its full and at half volume, and not at all when muted.
@@ -36,7 +38,7 @@
 - [ ] (S) Check changed screenshot shortcuts on a Mac, and the ones of Windows. waits for client-windows
 - [ ] (M) Set up Xfce and TigerVNC on a clean Linux machine, follow the install in its terminal, retry a failed step, start the desktop and open it. waits for a disposable Linux VM
 - [ ] (M) See why a connection is slow or failed, including waiting for the decoder, a busy viewer, missing permission, a sleeping or missing display, a changed session, an update, blocked network, no frames or repeated drops. Check the messages and retry actions with real connections. waits for client-mac
-- [ ] (M) Reconnect to a Mac after a network loss without typing into a stale picture. Stay disconnected after the host stops sharing or withdraws access. waits for client-mac
+- [x] (M) Reconnect to a Mac after a network loss without typing into a stale picture. Stay disconnected after the host stops sharing or withdraws access. Tried on a line that stood still for up to 20 seconds again and again: what was typed meanwhile never arrived late.
 - [x] (M) See who is viewing this Mac, which display they see and whether they control it. Stop sharing from the menu bar even if the viewer stops responding.
 - [x] (M) Share this Mac only with the approved session. Refuse an invalid request before capture and let only one viewer control it.
 - [ ] (M) Replace an outdated Linux desktop after seeing which programs close. Check both confirmation and cancellation. waits for a disposable Linux VM

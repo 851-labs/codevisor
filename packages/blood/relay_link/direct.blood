@@ -36,6 +36,30 @@ pub fn dial_bytes(secret: str, tunnel: Tunnel) -> Option<Vec<u8>> {
     .Some(move bytes)
 }
 
+/// A computer of ours that carries what can't go directly, end to end encrypted.
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct Relay {
+    pub url: str
+    @std.Json(omit_empty: true) pub quic_port: Option<u64> = .None
+}
+
+/// The key that the relays know this device by, and the relays. Hand it on to the network library, and keep no copy.
+pub fn identity_bytes(secret: str, relays: Vec<Relay>) -> Option<Vec<u8>> {
+    let key = seed(secret)?
+    let bytes = key[0..32].to_vec()
+    for b in std.bytes.of_str(std.json.encode(relays)) { bytes.push(b) }
+    .Some(move bytes)
+}
+
+test "the identity is the key of the tunnel and the relays as the library reads them" {
+    let secret = relay_channel.encoded(Vec.filled(32, 7u8))
+    let relay = Relay { url: "https://relay.test", quic_port: .Some(7842) }
+    let bytes = identity_bytes(secret, [relay]) ?? return assert false
+    let key = std.crypto.ed25519_public(seed(secret) ?? return assert false)
+    assert tunnel_id(secret) == .Some(std.enc.hex_str(key[0..32]))
+    assert std.text.from_utf8_lossy(bytes[32..]) == r#"[{"url":"https://relay.test","quicPort":7842}]"#
+    assert identity_bytes("short", []) is .None
+}
+
 /// A direct peer cannot publish presence or supply additional destinations.
 pub fn direct(
     login: Login, choice: Choice, move fd: std.os.Fd, notices: std.sync.Channel<Notice>

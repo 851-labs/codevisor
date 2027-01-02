@@ -2,16 +2,11 @@ use super::*;
 use codevisor_media::OutgoingFrame;
 use std::{
     collections::HashMap,
-    sync::{LazyLock, Mutex},
+    sync::{LazyLock, Mutex, OnceLock},
 };
-use tokio::{
-    runtime::{Builder, Runtime},
-    task::JoinSet,
-};
+use tokio::task::JoinSet;
 
 type Notify = extern "C" fn(u64, u64, *const u8, usize);
-static RUNTIME: OnceLock<Runtime> = OnceLock::new();
-static KEY: OnceLock<[u8; 32]> = OnceLock::new();
 static ACTIVE: LazyLock<Mutex<HashMap<u64, Running>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -32,36 +27,26 @@ impl Link {
         (self.notify)(self.id, kind, payload.as_ptr(), payload.len())
     }
 
+    /// `viewer` is their key, and on a second line the token that their hello must have.
     async fn run(&self, viewer: &str) -> Result<()> {
-        let endpoint = NetEndpoint::bind(NetConfig {
-            secret_key: *KEY.get_or_init(generate_secret_key),
-            ..config()
-        })
-        .await?;
-        if endpoint.addr().direct_addrs.is_empty() {
-            let _ = endpoint.online(Duration::from_secs(2)).await;
-        }
-        let addr = endpoint.addr();
+        let (viewer, token) = viewer.split_once('\n').context("no token")?;
+        ensure!(!token.is_empty());
+        let network = network::current().await?;
+        let visitor = network::expect(viewer, token);
+        let addr = network.address().await;
         self.post(1, &serde_json::to_vec(&json!({
             "endpointId":addr.endpoint_id,"directAddrs":addr.direct_addrs,"relayUrl":addr.relay_url
         }))?);
-        let peer = timeout(Duration::from_secs(20), async {
-            loop {
-                let peer = endpoint.accept().await?.context("closed")?;
-                if peer.remote_id() == viewer {
-                    return Ok::<_, anyhow::Error>(peer);
-                }
-                peer.close(0, "Unexpected viewer");
-            }
-        })
-        .await??;
-        let result = self.serve(&peer).await;
+        let visitor = timeout(Duration::from_secs(20), visitor).await??;
+        let peer = visitor.connection.clone();
+        let result = self.serve(visitor).await;
         peer.close(0, "Sharing ended");
-        endpoint.close().await;
         result
     }
 
-    async fn serve(&self, peer: &NetConnection) -> Result<()> {
+    async fn serve(&self, visitor: network::Visitor) -> Result<()> {
+        let network::Visitor { connection: peer, control, hello } = visitor;
+        let mut first = Some((control, hello));
         let media = Arc::new(MediaSession::new(
             QuicTransport::new(peer.clone()),
             MediaConfig::default(),
@@ -73,7 +58,11 @@ impl Link {
         let mut tasks = JoinSet::new();
         let streams = async {
             for slot in 0..8 {
-                let stream = Arc::new(peer.accept_message_stream().await?);
+                let (stream, hello) = match first.take() {
+                    Some((control, hello)) => (control, Some(hello)),
+                    None => (peer.accept_message_stream().await?, None),
+                };
+                let stream = Arc::new(stream);
                 let (tx, mut rx) = mpsc::channel::<Vec<u8>>(32);
                 self.streams[slot].set(tx).ok().context("duplicate")?;
                 let writer = stream.clone();
@@ -87,6 +76,9 @@ impl Link {
                 let id = self.id;
                 let notify = self.notify;
                 (notify)(id, 10 + slot as u64, std::ptr::null(), 0);
+                if let Some(hello) = hello {
+                    (notify)(id, 20, hello.as_ptr(), hello.len());
+                }
                 tasks.spawn(async move {
                     while let Ok(Some(msg)) = stream.recv().await {
                         if msg.payload.len() > 80 * 1024 {
@@ -187,7 +179,7 @@ unsafe extern "C" fn cv_screen_host_v1(
 ) -> u64 {
     std::panic::catch_unwind(|| -> Result<u64> {
         if op == 0 {
-            let key = codevisor_net::endpoint_id_for(KEY.get_or_init(generate_secret_key));
+            let key = network::endpoint_id();
             notify(id, 0, key.as_ptr(), key.len());
             return Ok(1);
         }
@@ -200,13 +192,6 @@ unsafe extern "C" fn cv_screen_host_v1(
         if op == 1 {
             ensure!(!active.contains_key(&id));
             let viewer = std::str::from_utf8(input)?.to_owned();
-            let rt = RUNTIME.get_or_init(|| {
-                Builder::new_multi_thread()
-                    .worker_threads(2)
-                    .enable_all()
-                    .build()
-                    .unwrap()
-            });
             let link = Arc::new(Link {
                 id,
                 notify,
@@ -214,7 +199,7 @@ unsafe extern "C" fn cv_screen_host_v1(
                 streams: Default::default(),
             });
             let worker = link.clone();
-            let task = rt.spawn(async move {
+            let task = network::runtime().spawn(async move {
                 let _ = worker.run(&viewer).await;
                 worker.post(3, &[]);
             });
@@ -295,11 +280,12 @@ mod tests {
         let (tx, mut rx) = mpsc::unbounded_channel();
         EVENTS.set(tx).unwrap();
         let result = timeout(Duration::from_secs(15), async {
-            let viewer = NetEndpoint::bind(config()).await?;
+            let viewer = network::local().await?;
             ensure!(send(7, 0, &[], &[]) == 1);
             let (_, key) = rx.recv().await.context("host key")?;
             let host = String::from_utf8(key)?;
-            ensure!(send(7, 1, viewer.endpoint_id().as_bytes(), &[]) == 1);
+            let who = format!("{}\ntest", viewer.endpoint.endpoint_id());
+            ensure!(send(7, 1, who.as_bytes(), &[]) == 1);
             let (kind, data) = rx.recv().await.context("address")?;
             ensure!(kind == 1);
             let mut grant: Value = serde_json::from_slice(&data)?;
