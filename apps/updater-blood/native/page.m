@@ -44,7 +44,7 @@ static NSView *row(NSString *name, RowState state) {
     return row;
 }
 
-static NSView *card(void) {
+static NSView *card(bool isDark) {
     NSStackView *rows = [NSStackView stackViewWithViews:@[
         row(@"Downloading the update", RowDone), row(@"Preparing the update", RowDone),
         row(@"Stopping the server", RowDone), row(@"Installing and restarting", RowBusy)
@@ -59,14 +59,20 @@ static NSView *card(void) {
     box.cornerRadius = 22;
     box.borderWidth = 1;
     box.borderColor = NSColor.separatorColor;
-    box.fillColor = NSColor.controlBackgroundColor;
+    box.fillColor = isDark ? [NSColor colorWithWhite:1 alpha:0.1] : NSColor.controlBackgroundColor;
     box.contentViewMargins = NSZeroSize;
-    box.contentView = rows;
-    [box.widthAnchor constraintEqualToConstant:440].active = YES;
+    rows.translatesAutoresizingMaskIntoConstraints = NO;
+    [box addSubview:rows];
+    [NSLayoutConstraint activateConstraints:@[
+        [box.widthAnchor constraintEqualToConstant:440], [rows.topAnchor constraintEqualToAnchor:box.topAnchor],
+        [rows.bottomAnchor constraintEqualToAnchor:box.bottomAnchor],
+        [rows.leadingAnchor constraintEqualToAnchor:box.leadingAnchor],
+        [rows.trailingAnchor constraintEqualToAnchor:box.trailingAnchor]
+    ]];
     return box;
 }
 
-static NSWindow *page(NSRect frame, NSString *icon, NSString *look) {
+static NSWindow *page(NSRect frame, NSString *icon, bool isDark) {
     NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable
         | NSWindowStyleMaskResizable | NSWindowStyleMaskFullSizeContentView;
     NSWindow *window = [[NSWindow alloc] initWithContentRect:frame styleMask:style backing:NSBackingStoreBuffered defer:NO];
@@ -75,13 +81,16 @@ static NSWindow *page(NSRect frame, NSString *icon, NSString *look) {
     window.titleVisibility = NSWindowTitleHidden;
     window.titlebarAppearsTransparent = YES;
     window.animationBehavior = NSWindowAnimationBehaviorNone;
-    window.appearance = [NSAppearance appearanceNamed:[look isEqual:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    window.toolbar = [[NSToolbar alloc] initWithIdentifier:@"update"];
+    window.toolbarStyle = NSWindowToolbarStyleUnified;
+    window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+    window.appearance = [NSAppearance appearanceNamed:isDark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
     NSImageView *sign = [NSImageView imageViewWithImage:[[NSImage alloc] initWithContentsOfFile:icon] ?: [NSImage new]];
     sign.imageScaling = NSImageScaleProportionallyUpOrDown;
-    [sign.widthAnchor constraintEqualToConstant:68].active = YES;
-    [sign.heightAnchor constraintEqualToConstant:68].active = YES;
+    [sign.widthAnchor constraintEqualToConstant:72].active = YES;
+    [sign.heightAnchor constraintEqualToConstant:72].active = YES;
     NSFont *large = [NSFont systemFontOfSize:17 weight:NSFontWeightSemibold];
-    NSStackView *all = [NSStackView stackViewWithViews:@[ sign, label(@"Updating Codevisor", large, NSColor.labelColor), card() ]];
+    NSStackView *all = [NSStackView stackViewWithViews:@[ sign, label(@"Updating Codevisor", large, NSColor.labelColor), card(isDark) ]];
     all.orientation = NSUserInterfaceLayoutOrientationVertical;
     all.spacing = 22;
     all.translatesAutoresizingMaskIntoConstraints = NO;
@@ -126,7 +135,7 @@ int64_t codevisor_show_page(
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [NSApp finishLaunching];
-        NSWindow *window = page(frame, text_of(icon_text, icon_length), text_of(look_text, look_length));
+        NSWindow *window = page(frame, text_of(icon_text, icon_length), [text_of(look_text, look_length) isEqual:@"dark"]);
         [window orderFrontRegardless];
         NSDate *begin = NSDate.date;
         while (window.isVisible && -begin.timeIntervalSinceNow < LongestWait) {
