@@ -31,7 +31,17 @@ On macOS 26.6.2, a disposable Swift-format profile kept its notification grant t
 - [x] Start the packaged app while a stand-in for the server was away for four seconds and then brought its data to a new version. The mark stood alone, then each step came with its count.
 - [x] Start it without a server, with one that had written down why it ended, and with a damaged file of data. After 20 seconds the first two said so, with Try Again and Continue Anyway. The third said it at once and offered the data folder. Try Again went on with the start once the file was repaired. A server that came late was taken without a click.
 
+- [x] Open 3.4 GB and 1,700 chats of the published Swift version in the signed app. Nothing in them needs one of the steps that have a name, as those are for older versions. The server was busy all the same, for minutes on a slow disk, and after six seconds the page said that it takes a while and offered Continue Anyway. Most of that time went into a search that isn't made any more (#3630).
 - [x] Keep the permissions of the Swift app in this one. Accessibility, Screen Recording and Full Disk Access were allowed in System Settings for the published Swift app, before a Blood version had ever been there. After dozens of updates in both directions, the signed Blood app took pictures of Calculator, recorded its window and pressed its buttons. macOS asked nothing, and the settings show all three as granted. Microphone, Desktop and Documents, which the Swift app had asked for, stayed allowed too. Those three were used by a stand-in with the same signature.
+
+- [x] Open the sheet for Full Disk Access in an app that macOS had never seen. Not Now closed it and nothing asked again. Open… brought the right page of System Settings, and the small window with the piece to drag beside it. That window had the keyboard after a click, so the password for System Settings went nowhere. It can't take it any more, and the piece can be dragged with the first press.
+
+- [x] Add that app with + in System Settings. macOS offered to quit and reopen it, and after the restart the settings of Codevisor said Granted. Until then the sheet goes on waiting, also after Later: macOS gives this access only to an app that starts anew, and doesn't tell the running one.
+- [x] Press Report Issue… after a real failed start. Safari opened GitHub with the title and the versions filled in and a place for the error, and the draft stayed through the sign-in there.
+
+Accessibility and Screen Recording on a Mac that never allowed them are in [computer-use.md](computer-use.md).
+
+macOS asks once whether an app may see the screen without its window picker. It notes the answer under the identifier of the app in Applications, where the Swift app has it already, so nobody is asked again after the update. An app in another folder is asked for itself.
 
 macOS knows an app by its identifier and the signature, which are the same in both, word for word. An app that is signed in another way, such as a development build, has to be allowed again.
 
@@ -74,12 +84,10 @@ A successful recent-project scan with no results shows a checkmark and “None f
 ## Left
 
 - [ ] (M) Wait for a macOS folder prompt and retry after macOS denies access. The development server already had access. (waits for client-mac)
-- [ ] (S) See the steps of a real update of large data from a Swift version. So far a stand-in told them.
-- [ ] (S) Open the issue report from the page of a real failure, and try again when the browser doesn’t open. So far only with made-up data. Show Data Folder opened the Finder from a real one.
+- [ ] (S) Press Report Issue… again after the browser didn’t open. So far only with made-up data.
 - [ ] (M) Complete a real Claude Code transfer or sign in from the harness page without being asked twice. (waits for client-settings)
 - [ ] (M) Install Apple developer tools on Mac, see installer failure or waiting and continue when Git becomes available. (waits for client-mac)
-- [ ] (M) Grant Accessibility and Screen Recording when Computer Use asks, see changes on returning from Settings and restart when required. (waits for client-mac)
-- [ ] (M) Drag Codevisor into Full Disk Access or add it by keyboard, confirm the grant and restart or defer without repeated prompts. (waits for client-mac)
+- [ ] (S) Drop the piece from the small window into the list of Full Disk Access, and type the password while the window is open. It was dragged, but not yet into that list.
 - [ ] (M) Connect Chrome from the requesting chat, open Extensions, drag or load the extension, replace an old copy or use the store and see connection confirmed on the right machine. (waits for client-mac)
 
 ## Parity check
@@ -105,7 +113,7 @@ Related Swift tests include [FirstLaunchSetup](../../../packages/swift/Codevisor
 
 ## Blood startup behavior
 
-The main window draws only the startup screen until the local profile and server have answered. An ordinary start shows the mark alone, as in Swift, with a spinner after two seconds. The server of this computer may need a moment, so its silence says nothing for 20 seconds. After six, the page says that it takes a while and offers Continue Anyway. After 20 it says what is wrong, in the words that the server left in `server-startup.json`, and goes on by itself once the server answers. While the server updates its data, a card lists each step with its count. That decision lasts for this window. It does not write the onboarding setting, so a later launch can retry local setup. Only Get Started saves completion. If saving fails, setup stays up with a retry.
+The main window draws only the startup screen until the local profile and server have answered. An ordinary start shows the mark alone, as in Swift, with a spinner after two seconds. The server of this computer may need a moment, so its silence says nothing for 20 seconds. After six, the page says that it takes a while and offers Continue Anyway, also when the server answers but is still busy and doesn't say with what. After 20 it says what is wrong, in the words that the server left in `server-startup.json`, and goes on by itself once the server answers. While the server updates its data, a card lists each step with its count. That decision lasts for this window. It does not write the onboarding setting, so a later launch can retry local setup. Only Get Started saves completion. If saving fails, setup stays up with a retry.
 
 The installed Mac server uses the Swift application support folder. An explicit `--client-data` folder takes precedence. With a development server and no explicit profile, it uses an isolated folder under the server data directory. The client keeps these values in `client.sqlite`. When there is no such file, it makes one with the tables of the Swift app and the same entry in its migration ledger, so either app can open what the other made. The profile worker changes only the requested fields of the settings object. It never replaces an unreadable database with an empty one.
 
