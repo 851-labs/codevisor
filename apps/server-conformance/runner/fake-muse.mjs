@@ -111,6 +111,7 @@ const handle = ({ id, method, params = {}, result, error }) => {
     return
   }
   noteHeard(method)
+  noteHeard(`${method} ${params.sessionId}`)
   if (id !== undefined) void answer(id, method, params)
 }
 

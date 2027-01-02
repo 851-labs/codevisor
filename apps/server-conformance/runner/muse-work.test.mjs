@@ -187,6 +187,7 @@ const entry = (move, viewCursor) => ({
 const page = (moves, nextCursor) => ({
   result: { events: moves.map((move, at) => entry(move, `v${at + 1}`)), nextCursor }
 })
+const looksAt = (id) => ({ until: `view/page ${id}` })
 const following = (id, more = {}) => agent({ childSessionId: id, ...more })
 
 const pages = {
@@ -222,9 +223,10 @@ conversation(
       "": [
         begun,
         starts("subagent", "a1", following("child-1")),
-        { wait: 30 },
+        looksAt("child-1"),
         completes("subagent", "a1", following("child-1", { result: { text: "Found" } })),
-        { wait: 200 },
+        looksAt("child-2"),
+        { wait: 100 },
         ends()
       ]
     }
@@ -245,7 +247,9 @@ conversation(
         page([says("There", "c2")])
       ]
     },
-    turns: { "": [begun, starts("subagent", "a1", following("child-1")), { wait: 30 }, ends()] }
+    turns: {
+      "": [begun, starts("subagent", "a1", following("child-1")), looksAt("child-1"), ends()]
+    }
   },
   (side) => say(side, "go")
 )
@@ -260,7 +264,9 @@ conversation(
       "": [
         begun,
         starts("subagent", "a1", following("child-1")),
-        { wait: 4500 },
+        looksAt("child-1"),
+        looksAt("child-1"),
+        looksAt("child-1"),
         completes("subagent", "a1", following("child-1")),
         { wait: 100 },
         ends()
@@ -274,7 +280,9 @@ conversation(
   "gives up on a sub-agent it can't look at",
   {
     responses: { "view/page child-1": { error: { code: 1, message: "Gone" } } },
-    turns: { "": [begun, starts("subagent", "a1", following("child-1")), { wait: 30 }, ends()] }
+    turns: {
+      "": [begun, starts("subagent", "a1", following("child-1")), looksAt("child-1"), ends()]
+    }
   },
   async (side) => [await say(side, "go"), await say(side, "again")]
 )
