@@ -35,7 +35,10 @@ fn describe_bot(app: server.app.App, chat: str, payload: server.values.Value) ->
 }
 
 fn delete_bot(app: server.app.App, id: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
-    if app.with_store({ mut store => server.bots.bot(mut store.db, id)? })? is .Some(bot) { remove_bot(app, bot)? }
+    if app.with_store({ mut store => server.bots.bot(mut store.db, id)? })? is .Some(bot) {
+        remove_bot(app, bot)?
+        server.sandboxes.workspace_deleted(app, bot.said("workspaceId"))
+    }
     server.http.no_content()
 }
 

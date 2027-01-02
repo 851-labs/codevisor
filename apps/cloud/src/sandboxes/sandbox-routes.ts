@@ -307,6 +307,18 @@ sandboxRoutes.post("/api/machine/sandbox-checkpoint", (c) =>
   })
 )
 
+sandboxRoutes.post("/api/machine/sandbox-workspace-deleted", bodyLimit({ maxSize: 4_000 }), (c) =>
+  settledSandboxRequest(c, async () => {
+    const machine = await machineCallerOf(c.env, c.req.raw.headers)
+    const services = sandboxServices(c.env)
+    await requireConsent(services, machine.userId)
+    const { workspaceId } = await sandboxBody(c, ClaimSandboxWorkspaceRequest)
+    const { manager } = managerContext(c.env, services, machine.userId)
+    await manager.workspaceDeleted(machine.deviceId, workspaceId)
+    return c.body(null, 204)
+  })
+)
+
 sandboxRoutes.put(
   "/api/machine/sandbox-archive/:sandboxId",
   bodyLimit({ maxSize: MAX_ARCHIVE_BYTES }),

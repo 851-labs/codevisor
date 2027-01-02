@@ -124,7 +124,10 @@ const deleteBot = async (
   response: ServerResponse
 ): Promise<boolean> => {
   const bot = await run(services.db.getBot(id))
-  if (bot !== undefined) await removeBot(services, config, fanout, routeState, bot)
+  if (bot !== undefined) {
+    await removeBot(services, config, fanout, routeState, bot)
+    void services.sandboxes?.workspaceDeleted?.(bot.workspaceId)
+  }
   writeJson(response, 204, undefined)
   return true
 }

@@ -9,10 +9,32 @@ pub fn checkpoint_later(app: server.app.App) needs { server.app.AppHost } {
     if app.sandboxes.marks.add(SAVING) { app.later(.SaveCheckpoint, server.values.object()) }
 }
 
+/// Nobody needs a sandbox any more whose workspace was deleted, as with its bot. The Cloud can't see that by itself: a
+/// workspace that isn't there can also be a lost one.
+pub fn workspace_deleted(app: server.app.App, workspace: str) needs { server.app.AppHost } {
+    if !app.settings.signs_in_from_cloud || !app.settings.joins_cloud { return }
+    app.later(.TellWorkspaceDeleted, server.values.object().with_text("workspaceId", workspace))
+}
+
 pub fn save_checkpoints(app: server.app.App) needs { server.app.AppHost } {
     while app.sandboxes.marks.drop(WANTED) && !app.is_closing() {
         if (try ask_cloud(app, "POST", "/api/machine/sandbox-checkpoint")) is .Err(refused) { server.cloud.log("Could not checkpoint this sandbox: ${refused.message}") }
     }
     let _ = app.sandboxes.marks.drop(SAVING)
     if app.sandboxes.marks.has(WANTED) && !app.is_closing() { checkpoint_later(app) }
+}
+
+priv const TELL_AGAIN_MS: [i64; 3] = [2_000, 10_000, 60_000]
+priv const NAP_MS: i64 = 200
+
+pub fn tell_workspace_deleted(app: server.app.App, said: server.values.Value) needs { server.app.AppHost } {
+    for i in 0..TELL_AGAIN_MS.len() + 1 {
+        let .Err(refused) = try ask_cloud(app, "POST", "/api/machine/sandbox-workspace-deleted", .Some(said.clone())) else { return }
+        if i == TELL_AGAIN_MS.len() || app.is_closing() {
+            server.cloud.log("Could not tell Codevisor Cloud that this sandbox is done: ${refused.message}")
+            return
+        }
+        // In short naps, so that the server can close meanwhile.
+        for _ in 0..TELL_AGAIN_MS[i] / NAP_MS { if !app.is_closing() { std.sys.Clock.sleep(std.time.millis(NAP_MS)) } }
+    }
 }

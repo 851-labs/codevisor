@@ -2,7 +2,13 @@ import type { Sandbox } from "@codevisor/api"
 
 import { keepUntilDeletable, requireArchived, WorkspaceRestored } from "./deletion-refused.js"
 import { messageOf, SandboxFailure } from "./errors.js"
-import { connectFor, isoNow, SANDBOX_OWNER_TAG, type ManagerDeps } from "./manager-deps.js"
+import {
+  CLOUD_CREATOR,
+  connectFor,
+  isoNow,
+  SANDBOX_OWNER_TAG,
+  type ManagerDeps
+} from "./manager-deps.js"
 import { destroyMachines } from "./move.js"
 import {
   discardSnapshots,
@@ -236,6 +242,14 @@ export const savePackage = async (
   }
   if (!checkpoint) await deps.log(running.id, [`Saved encrypted chats (${stored.bytes} bytes)`])
   return { sandbox: running, answer }
+}
+
+export const activeSandboxOn = async (deps: ManagerDeps, deviceId: string) => {
+  const sandbox = (await deps.records.list()).find(
+    (item) => item.createdOn === CLOUD_CREATOR && item.deviceId === deviceId
+  )
+  const isActive = sandbox?.state === "ready" && !sandbox.power && !sandbox.runner
+  return isActive && sandbox.workspaceId && sandbox.providerMachineId ? sandbox : undefined
 }
 
 export const checkpointActiveSandbox = async (deps: ManagerDeps, sandbox: StoredSandbox) => {
