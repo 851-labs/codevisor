@@ -80,14 +80,16 @@ describe("sending a message again that the chat already has", () => {
 
   it("keeps its sender while it waits behind a running answer", async () => {
     const { agents, chat, id, post, queue } = await chatWithAnswered({
-      text: "Build failed",
-      origin: "system"
+      text: "Look again",
+      sentByAgentId: reviewer.agentId
     })
     await post(`/v1/sessions/${chat}/prompt`, { text: "prompt until cancelled" })
     await waitFor(() => agents.prompts.length === 2)
 
     await post(`/v1/sessions/${chat}/prompt`, { text: "x", messageId: id, delivery: "queue" })
 
-    expect(await queue()).toMatchObject([{ id, text: "Build failed", origin: "system" }])
+    expect(await queue()).toMatchObject([
+      { id, text: "Look again", sentByAgentId: reviewer.agentId }
+    ])
   })
 })
