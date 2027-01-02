@@ -131,6 +131,8 @@ pub fn Attention.failure(a: Attention) -> Option<str> {
     Changes
     /// A page that a plugin of the machine has for a tab.
     Plugin { plugin: str, pane: str }
+    /// What a tool of a plugin showed in a chat, in a tab. `record` is what every app keeps about it, as it is.
+    App { view: str, record: str }
 }
 /// Only work created by an agent is quiet. Forks remain visible.
 @derive(Eq, Show) pub enum Parent {

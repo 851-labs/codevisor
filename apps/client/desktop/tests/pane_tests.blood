@@ -43,3 +43,9 @@ test "what ends a desktop for the rest of the run is a person, not the network" 
         assert Msg.Connection(.Failed(why.clone())).wish() is .None
     }
 }
+test "a Linux desktop that isn't running doesn't make its machine look away" {
+    let s = State.open(client.workspaces.MachineId { text: "studio" }, .Vnc)
+    assert s.explain(.CantReach).contains("the desktop on this machine. Check that it’s running")
+    s.transport = .Native("")
+    assert s.explain(.CantReach) == "Can’t reach this machine. Check that it’s awake and online."
+}

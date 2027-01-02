@@ -8,7 +8,7 @@ pub fn State.draw(s: State, name: str, p: kit.Palette, mut v: ui.View<Msg>) {
         let paper = Paper.of(p.content_background)
         if s.look.paper != .Some(paper) { v.tell(.Behind(paper)) }
         if s.load is .Failed(why) {
-            why.draw(id, name, p, mut v)
+            why.draw(id, name, s.launch, p, mut v)
             return
         }
         if !s.menus.is_empty() { v.tell(.PutMenus) }
@@ -20,10 +20,12 @@ pub fn State.draw(s: State, name: str, p: kit.Palette, mut v: ui.View<Msg>) {
 }
 
 /// In the place of the page, which has the id `at`.
-priv fn Trouble.draw(t: Trouble, at: ui.Id, name: str, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn Trouble.draw(
+    t: Trouble, at: ui.Id, name: str, launch: client.web.Launch, p: kit.Palette, mut v: ui.View<Msg>
+) {
     let can_try = !(t is .Unnamed)
     let empty = kit.EmptyState {
-        symbol: client.icons.Icon.Plugins.symbol(), title: "Couldn’t load this plugin’s page", text: t.text()
+        symbol: client.icons.Icon.Plugins.symbol(), title: "Couldn’t load this plugin’s page", text: t.text(launch)
         action: if can_try { "Try Again" } else { "" }
     }
     let again: Option<Msg> = if can_try { .Some(.Retry) } else { .None }

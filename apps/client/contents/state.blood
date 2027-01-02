@@ -64,6 +64,7 @@ pub fn State.new(content: client.workspaces.TabContent) -> State {
         .NewChat => .Side(client.new_chat.Side.new())
         .Browser { address } => .Browser(client.browser.State.new(address))
         .Simulator { .. } => .Placeholder(content.clone())
+        .App { view, record } => .Plugin(client.plugin_page.State.app(view, client.workspaces.app_view(record)))
         .Plugin { plugin, pane } => {
             .Plugin(client.plugin_page.State.new(.Pane { plugin: plugin.clone(), pane: pane.clone() }))
         }

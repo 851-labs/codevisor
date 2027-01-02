@@ -97,10 +97,14 @@ priv struct DesktopPreferences { schema_version: u64, preferred_display_id: Opti
 priv fn tab_of(
     p: api.WorkspacePane, session: [api.SessionSummary], w: api.Workspace, machine: client.workspaces.MachineId
 ) -> Option<client.workspaces.Tab> {
-    if client.workspaces.plugin_of(p.provider_id) is .Some(plugin) {
+    let foreign: Option<client.workspaces.TabContent> =
+        if client.workspaces.plugin_of(p.provider_id) is .Some(plugin) {
+            .Some(.Plugin { plugin, pane: p.pane_type.clone() })
+        } else { client.workspaces.app_of(p.provider_id, p.resource_kind, p.resource_id, p.metadata) }
+    if move foreign is .Some(content) {
         return .Some(client.workspaces.Tab {
             position: (p.position ?? "").clone(), stored_title: p.title.clone(), title: p.title.clone()
-            id: client.workspaces.TabId { text: p.id.clone() }, content: .Plugin { plugin, pane: p.pane_type.clone() }
+            id: client.workspaces.TabId { text: p.id.clone() }, content: move content
         })
     }
     if p.provider_id != "codevisor" { return .None }

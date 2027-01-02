@@ -230,7 +230,7 @@ pub fn for_tab(content: client.workspaces.TabContent, harness: str = "") -> kit.
         .Empty => .EmptyTab, .NewChat | .Chat { .. } | .Run { .. } => .Chat
         .Terminal => .Terminal, .Browser { .. } => .Browser
         .Desktop { .. } => .Desktop, .Changes => .Changes, .Simulator { .. } => .Simulator
-        .Plugin { .. } => .Plugins
+        .Plugin { .. } | .App { .. } => .Plugins
     }
     icon.symbol()
 }
