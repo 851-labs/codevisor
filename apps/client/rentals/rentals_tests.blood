@@ -205,3 +205,45 @@ test "a machine that nobody wants is given back until its server has answered" {
         assert s.unreturned().is_empty() && Notes.asked().count({ a => a == "remove box" }) == 2
     }
 }
+
+test "after archiving, a machine that stays is told once with its reason, and one that goes is not" {
+    provide { Silent } {
+        let (s, c) = (State.new(), ui.Cmds.new<Msg>())
+        let here = world(.Online(.Relay))
+        s.leaves(machine())
+        s.leaves(machine())
+        listed(mut s, here, [box(.None)], mut c)
+        assert s.take_news().is_empty() && s.departures.len() == 1
+        s.on(.LookAfter, here, mut c)
+        let stuck = box(.Some(.Paused))
+        stuck.backup_error = .Some("The key can’t delete it.")
+        listed(mut s, here, [stuck.clone()], mut c)
+        let told = s.take_news()
+        assert told.len() == 1 && told[0] is .Kept { machine: of, why, .. } && of == "cloud:one" && why.contains("key")
+        listed(mut s, here, [stuck], mut c)
+        assert s.take_news().is_empty()
+        s.leaves(machine())
+        let gone = box(.None)
+        gone.state = .Archived
+        listed(mut s, here, [gone], mut c)
+        assert s.take_news().is_empty() && s.departures.is_empty()
+    }
+}
+test "a machine that the key doesn’t see is deleted only when the person says so, and a busy one is asked again" {
+    provide { Silent } {
+        let (s, c) = (State.new(), ui.Cmds.new<Msg>())
+        let here = world(.Online(.Relay))
+        for (words, tells) in [("That sandbox is busy", 0u64), ("The saved key doesn’t find it", 1u64)] {
+            s.release("box")
+            let m = s.ask(here) ?? return assert false
+            let .Returning(_, id) = m else { return assert false }
+            s.on(move m, here, mut c)
+            let no: api.Failure = .Refused { status: 409, message: words.clone() }
+            s.on(.Event(Event { id, answer: .Removed(.Err(no)) }), here, mut c)
+            assert s.take_news().len() == tells && s.unreturned().len() == 1 - tells
+            s.on(.ReturnAgain("box"), here, mut c)
+            if tells == 1 { assert !(s.ask(here) is .Some(.Returning(_, _))) }
+            s.returns = []
+        }
+    }
+}

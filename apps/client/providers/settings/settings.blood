@@ -120,8 +120,13 @@ priv fn profile_row(p: api.SandboxProfile) -> client.settings.rows.Row<Msg> {
 }
 /// It goes on costing money until its provider deletes it.
 priv fn undeleted_row(s: client.providers.State, m: api.Sandbox) -> client.settings.rows.Row<Msg> {
-    let again = Msg.Act(.Release(m.id.clone()))
-    client.settings.rows.Row.button("undeleted-${m.id}", m.name, .new("Try Again", again.clone()))
-        .about(m.backup_error.clone() ?? "").with_icon(.Warning)
-        .in_state(client.settings.waiting.row_state(s.release_progress(m.id), "It is still there.", again))
+    let state: client.settings.rows.RowState<Msg> = match s.release_progress(m.id) {
+        .Rest => .Ready, .Wanted | .Sent(_) | .Outdated(_) => .Saving
+        // The button beside it tries again already.
+        .Failed(why) => .Failed { reason: why.message(), again: .None }
+    }
+    let again = client.settings.rows.Button.new("Try Again", Msg.Act(.Release(m.id.clone())))
+    again.is_enabled = !(state is .Saving)
+    client.settings.rows.Row.button("undeleted-${m.id}", m.name, move again)
+        .about(m.backup_error.clone() ?? "").with_icon(.Warning).in_state(move state)
 }

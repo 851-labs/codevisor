@@ -1,0 +1,43 @@
+/// A chat was archived, and its machine goes away some minutes later. Until then it costs money, and if its provider
+/// doesn't delete it the person has to know.
+namespace client.rentals
+
+priv struct Departure { machine: str, looks: u64 = 0 }
+/// Whether the clock is set for looking again.
+@derive(Copy, Eq) enum NextLook { Unset, Set }
+pub enum News {
+    /// The chat is archived and its machine is still there.
+    Kept { machine: str, name: str, why: str }
+    /// The saved key doesn't see this machine, so only the person can say that it may be forgotten.
+    Unseen { box: str, why: str }
+}
+/// The cloud looks at archived chats every two minutes.
+const DEPARTURE_LOOK_MS: i64 = 30_000
+priv const MOST_LOOKS: u64 = 20
+
+pub fn State.leaves(mut s: State, machine: client.workspaces.MachineId) {
+    if s.departures.any({ d => d.machine == machine.text }) { return }
+    s.departures.push(Departure { machine: machine.text.clone() })
+    s.list = .Wanted
+}
+pub fn State.take_news(mut s: State) -> Vec<News> { std.mem.take(mut s.news) }
+
+fn State.look_after(mut s: State) {
+    s.next_look = .Unset
+    for d in mut s.departures { d.looks += 1 }
+    if !s.departures.is_empty() { s.list = .Wanted }
+}
+fn State.follow_departures(mut s: State) {
+    let left: Vec<Departure> = []
+    for d in move std.mem.take(mut s.departures) {
+        let one = move d
+        let .Some(box) = s.box(one.machine) else { continue }
+        if box.backup_error is .Some(why) {
+            s.news.push(.Kept { machine: one.machine.clone(), name: box.name.clone(), why: why.clone() })
+            continue
+        }
+        let is_gone = box.state is .Archived | .Failed
+        if !is_gone && one.looks < MOST_LOOKS { left.push(move one) }
+    }
+    s.departures = move left
+}

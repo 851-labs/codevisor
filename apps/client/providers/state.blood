@@ -23,6 +23,7 @@ pub struct State {
     /// The profile whose page somebody works on.
     priv page: Option<Form> = .None
     priv removal: Removal = .Nobody
+    priv releases: Vec<Release> = []
     priv deeds: client.remote.Deeds<Deed> = client.remote.no_deeds()
 }
 struct Lists {
@@ -53,9 +54,13 @@ pub enum Question {
     Macs(client.workspaces.MachineId), Info(client.workspaces.MachineId), Running(client.workspaces.MachineId)
     Sheet, Page, Deed(Deed)
 }
-pub enum Update { Sent(Question, core.RequestId), Event(Event) }
+pub enum Update { Sent(Question, core.RequestId), Event(Event), LookAgain }
 /// What the window does next.
-pub enum Turn { Confirm(Loss), ProfilesChanged }
+pub enum Turn {
+    Confirm(Loss), ProfilesChanged
+    /// Something goes on at the provider. `Update.LookAgain` in two seconds shows how.
+    LookSoon
+}
 
 pub fn State.new() -> State { State {} }
 
@@ -157,10 +162,19 @@ pub fn State.undeleted(s: State) -> Vec<api.Sandbox> {
     let all: Vec<api.Sandbox> = []
     if s.rented.value() is .Some(now) { all = now.to_owned() }
     for one in s.running.each() { if one.load.value() is .Some(now) { all.append_cloned(now) } }
-    for m in all { if m.backup_error is .Some(_) && !out.any({ one => one.id == m.id }) { out.push(m.clone()) } }
+    for m in all {
+        let is_gone = m.state is .Archived
+        if !is_gone && m.backup_error is .Some(_) && !out.any({ one => one.id == m.id }) { out.push(m.clone()) }
+    }
     out
 }
 pub fn State.release_progress(s: State, machine: str) -> client.remote.Ask {
+    for r in s.releases {
+        if r.machine != machine { continue }
+        return if r.phase is .Deleting { .Wanted } else {
+            .Failed(.Refused { status: 409, message: "Its provider refused again." })
+        }
+    }
     s.deeds.progress({ d => d is .Machine(id) && id == machine })
 }
 /// How far the removal of a provider is, while the work that goes with it is looked up too.
