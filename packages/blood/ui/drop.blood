@@ -112,7 +112,7 @@ pub fn Cmds.drag_out<Msg>(mut c: ui.Cmds<Msg>, p: ui.Parcel, at: ui.Id, radius: 
 pub fn View.leads_out<Msg>(mut v: ui.View<Msg>) {
     let .Some(node) = ui.last_scoped_node(v) else { return }
     let mark = ui.engine.Mark { node, leads_out: true, flags: 0, value_at: 0, value_len: 0 }
-    ui.insert_mark_sorted(mut v.decl, mark)
+    ui.engine.insert_mark_sorted(mut v.decl, mark)
     v.memo_edit(node.to_u64())
 }
 
