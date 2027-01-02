@@ -15,7 +15,8 @@
 # mac, linux or windows, and mac without it.
 #
 # After a merge, BASE_COMMIT is the last commit of main that a run looked at, whether it passed or not. RED_TESTS has the
-# tests that failed in it, one in each line. Their packages run again, with their ordinary tests too, until they pass.
+# tests that failed in it, one in each line. Their packages run again until
+# they pass, on a Mac with their ordinary tests only if an ordinary one was red.
 set -eu
 cd "$(dirname "$0")/../../.."
 # ci-tests.mjs says which tests the changes since BASE_COMMIT can affect, or takes all without it, and splits them into

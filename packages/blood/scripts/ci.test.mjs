@@ -43,6 +43,12 @@ test("after a merge a Mac runs the client's ordinary tests only where one was re
   assert.ok(all.length > 1 && all.every((part) => part.startsWith("test-")))
 })
 
+test("a red live test runs again without the ordinary tests of its package", () => {
+  const red = "kit.glass_contrast_tests.Labels on glass have a contrast of 4.5 over any color, and secondary text one of 3: no"
+  assert.equal(chosen("parts", { RED_TESTS: red }), '["test-few"]')
+  assert.match(chosen("test-few", { RED_TESTS: red }), /kit\/glass_contrast_tests\.blood/)
+})
+
 test("a red test of an unknown package brings all tests back", () => {
   const all = JSON.parse(chosen("parts", { RED_TESTS: "nobody.knows this: no" }))
   assert.ok(all.some((part) => part.startsWith("client-")) && all.some((part) => part.startsWith("test-")))
