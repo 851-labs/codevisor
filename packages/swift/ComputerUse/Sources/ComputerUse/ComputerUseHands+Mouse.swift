@@ -192,43 +192,37 @@ extension ComputerUseHands {
         windowFrame: windowFrame
       )
     }
-    let eventTypes = ComputerUseMouseEvents(button: button.lowercased())
+    try targetedClick(
+      point, count: count, events: ComputerUseMouseEvents(button: button.lowercased()), pid: pid, windowID: windowID,
+      windowFrame: windowFrame, flags: flags, holdSeconds: holdSeconds)
+    return "cgevent_pid"
+  }
+
+  private func targetedClick(
+    _ point: CGPoint, count: Int, events: ComputerUseMouseEvents, pid: pid_t, windowID: CGWindowID?,
+    windowFrame: CGRect?, flags: CGEventFlags, holdSeconds: TimeInterval
+  ) throws {
     let source = try computerUseEventSource()
     let groupID = Int64(DispatchTime.now().uptimeNanoseconds & UInt64(Int64.max))
+    let person = personWindow(inFrontOf: windowID, pid: pid)
+    defer { keepInFront(person) }
     for clickIndex in 1...max(1, count) {
-      guard
-        let moved = CGEvent(
-          mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point,
-          mouseButton: eventTypes.button),
-        let down = CGEvent(
-          mouseEventSource: source, mouseType: eventTypes.down, mouseCursorPosition: point,
-          mouseButton: eventTypes.button),
-        let up = CGEvent(
-          mouseEventSource: source, mouseType: eventTypes.up, mouseCursorPosition: point,
-          mouseButton: eventTypes.button)
-      else { throw BridgeError("Unable to create mouse event") }
-      for (event, clickState, phase) in [
-        (moved, 0, 2),
-        (down, clickIndex, 3),
-        (up, clickIndex, 3),
+      for (type, clickState, phase) in [
+        (CGEventType.mouseMoved, 0, 2), (events.down, clickIndex, 3), (events.up, clickIndex, 3),
       ] {
+        guard
+          let event = CGEvent(
+            mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: events.button)
+        else { throw BridgeError("Unable to create mouse event") }
         configureTargetedMouseEvent(
-          event,
-          point: point,
-          button: eventTypes.button,
-          clickState: clickState,
-          windowID: windowID,
-          windowFrame: windowFrame,
-          pid: pid,
-          groupID: groupID,
-          phase: Int64(phase)
-        )
+          event, point: point, button: events.button, clickState: clickState, windowID: windowID,
+          windowFrame: windowFrame, pid: pid, groupID: groupID, phase: Int64(phase))
         event.flags = flags
         event.postToPid(pid)
-        Thread.sleep(forTimeInterval: event.type == eventTypes.down ? max(0.03, holdSeconds) : 0.03)
+        if type == events.down { keepInFront(person, within: 0.05) }
+        Thread.sleep(forTimeInterval: type == events.down ? max(0.03, holdSeconds) : 0.03)
       }
     }
-    return "cgevent_pid"
   }
 
   private func configureTargetedMouseEvent(
@@ -285,6 +279,8 @@ extension ComputerUseHands {
       y: point.y - windowFrame.minY
     )
     let groupID = Int64(DispatchTime.now().uptimeNanoseconds & UInt64(Int64.max))
+    let person = personWindow(inFrontOf: windowID, pid: pid)
+    defer { keepInFront(person, within: 0.05) }
     for step in computerUseChromiumClickPlan(
       point: point,
       windowPoint: windowPoint,
@@ -388,9 +384,14 @@ extension ComputerUseHands {
         type: type, source: source, point: point, button: .left, pid: pid, global: global,
         windowID: windowID, windowFrame: windowFrame, groupID: groupID)
     }
+    let person = global ? nil : personWindow(inFrontOf: windowID, pid: pid)
     try send(.mouseMoved, from)
     try send(.leftMouseDown, from)
-    defer { try? send(.leftMouseUp, to) }
+    keepInFront(person, within: 0.05)
+    defer {
+      try? send(.leftMouseUp, to)
+      keepInFront(person)
+    }
     for step in 1...15 {
       try ComputerUseConsent.renew?()
       let progress = CGFloat(step) / 15
