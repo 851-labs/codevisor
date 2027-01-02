@@ -2,6 +2,7 @@
   "jobs": 13,
   "macs": 3,
   "branches": 6,
+  "branchesOwn": 2,
   "first": [
     "build",
     "release-alpha",
