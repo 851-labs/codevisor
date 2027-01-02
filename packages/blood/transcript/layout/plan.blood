@@ -4,6 +4,9 @@ namespace transcript
 struct FrameLayout {
     page_size: PageSize
     rows: Vec<RowLayout> = []
+    /// How far beyond the window the rows go for a screen reader. Its cursor steps to what comes next, and the window
+    /// follows. 0 without one.
+    reach: f32 = 0.0
     /// What motion and the rubber band add to every row's place, already in `y`.
     motion_offset: f32 = 0.0
     overscroll: f32 = 0.0
@@ -59,8 +62,9 @@ fn FrameLayout.new<Msg>(mut v: ui.View<Msg>, s: State, w: f32, h: f32, cover: f3
     if full { plan.motion_offset = s.current_offset(v.now_ns).x }
     plan.overscroll = 0.0 - ui.engine.band(s.overscroll, 0.0, h)
     let offset = plan.motion_offset + plan.overscroll
-    let low = 0.0 - OVERDRAW - offset
-    let high = h + OVERDRAW - offset
+    if v.has_reader() { plan.reach = h }
+    let low = 0.0 - OVERDRAW - plan.reach - offset
+    let high = h + OVERDRAW + plan.reach - offset
     let floor = h - s.space_below_last_row() - cover
     match s.anchor {
         .End => {
@@ -95,6 +99,11 @@ fn FrameLayout.new<Msg>(mut v: ui.View<Msg>, s: State, w: f32, h: f32, cover: f3
     if plan.end_y(n) is .Some(end) {
         plan.final_room_below = std.num.max(0.0, end - floor)
         plan.room_below = std.num.max(0.0, plan.final_room_below + plan.motion_offset)
+    }
+    // However long the last one is, there is another after it.
+    if plan.reach > 0.0 {
+        plan.add_rows_above(mut v, s, plan.rows[0].y - 1.0)
+        plan.add_rows_below(mut v, s, plan.rows[plan.rows.len() - 1].y + plan.rows[plan.rows.len() - 1].h + 1.0)
     }
     plan.move_rows(offset)
     plan.remove_hidden(mut v, h)
@@ -136,9 +145,22 @@ priv fn FrameLayout.remove_hidden<Msg>(mut plan: FrameLayout, mut v: ui.View<Msg
     let kept: Vec<RowLayout> = []
     let all = std.mem.replace(mut plan.rows, [])
     let n = all.len()
+    let low = 0.0 - OVERDRAW - plan.reach
+    let high = h + OVERDRAW + plan.reach
+    // For a reader also the one row over those in reach, and the one under them.
+    let next_up: Option<u64> = .None
+    let next_down: Option<u64> = .None
+    if plan.reach > 0.0 {
+        for i in 0..n {
+            if all[i].y + all[i].h <= low { next_up = .Some(i) }
+            if all[i].y >= high { next_down = .Some(i); break }
+        }
+    }
+    let i: u64 = 0
     for shown in move all {
-        let seen = shown.y + shown.h > 0.0 - OVERDRAW && shown.y < h + OVERDRAW
-        if seen || n == 1 { kept.push(move shown) } else { shown.release(mut v) }
+        let is_kept = shown.y + shown.h > low && shown.y < high || next_up == .Some(i) || next_down == .Some(i)
+        if is_kept || n == 1 { kept.push(move shown) } else { shown.release(mut v) }
+        i += 1
     }
     plan.rows = move kept
 }

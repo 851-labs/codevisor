@@ -22,6 +22,7 @@ pub fn LogState.draw(s: LogState, p: kit.Palette, mut v: ui.View<LogMsg>, name: 
         s.scroll.draw_scroller(mut v, k, p, { (m: kit.scroll.ScrollMsg) -> LogMsg => .Scroll(m) })
     }
     v.end(move g)
+    if v.has_reader() { said = s.text_around(place) }
     v.describe(ui.READ_ONLY, said)
     v.describe_role(.TextArea)
     v.describe_name(name)
@@ -29,6 +30,20 @@ pub fn LogState.draw(s: LogState, p: kit.Palette, mut v: ui.View<LogMsg>, name: 
     v.always_tab()
 }
 
+/// So many lines before and after those in sight are in the text that a screen reader gets, to read them one by one.
+const READER_LINES: u64 = 300
+priv fn LogState.text_around(s: LogState, place: LogViewport) -> str {
+    let (first, _) = s.wrap.line_at((std.num.max(0.0, place.at - PAD_Y) / place.grid.line_height).to_u64())
+    let strip = terminal.StyledLine {}
+    let out = ""
+    let from = std.num.max(s.log().first(), first.saturating_sub(READER_LINES))
+    for line in from..std.num.min(s.log().end(), first + READER_LINES) {
+        s.log().read(line, mut strip)
+        out.push(strip.text)
+        out.push("\n")
+    }
+    out
+}
 @derive(Copy) priv struct LogViewport { grid: CellGrid, at: f32, h: f32 }
 
 /// Paints what shows, and adds its text to `said`.

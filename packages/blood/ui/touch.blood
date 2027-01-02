@@ -13,6 +13,8 @@ pub struct Touch {
     /// How far right of its start a drag is, and the farthest it has been from there.
     slide: f32 = 0.0
     strayed: f32 = 0.0
+    /// The cursor of a screen reader has been in the window.
+    has_reader: bool = false
 }
 
 /// How long a control looks pressed after a key pressed it.
@@ -21,7 +23,10 @@ const TAP_NS: u64 = 110_000_000
 @budget(max_heap_allocs: 0)
 fn Ephemera.touch(e: Ephemera) -> Touch {
     let (slide, strayed): (f32, f32) = if e.drag is .Some(d) { (e.pointer_x - d.start_x, d.strayed) } else { (0.0, 0.0) }
-    Touch { press: e.press, since: e.press_since, focus: e.focus, moved_by: e.moved_by, tap: e.tap, slide, strayed }
+    Touch {
+        press: e.press, since: e.press_since, focus: e.focus, moved_by: e.moved_by, tap: e.tap, slide, strayed
+        has_reader: !e.voice.is_none()
+    }
 }
 
 /// Sees what the person uses. A click takes the ring of a region away again.
@@ -106,6 +111,10 @@ pub fn View.is_held_for<Msg>(mut v: ui.View<Msg>, id: ui.Id, ns: u64) -> bool {
     if !long { v.keep_moving() }
     long
 }
+
+/// Whether somebody goes through the window with a screen reader. What isn't an element yet doesn't exist for it, so a
+/// list that draws only what is in sight has to have the next elements before and after that too.
+pub fn View.has_reader<Msg>(mut v: ui.View<Msg>) -> bool { reads(mut v).has_reader }
 
 /// Whether `id` has the focus, from a click or from the keyboard.
 pub fn View.is_focused<Msg>(mut v: ui.View<Msg>, id: ui.Id) -> bool { reads(mut v).focus == id && !id.is_none() }

@@ -31,6 +31,8 @@ pub struct DocPainter {
     /// Its code and tables that move sideways.
     pub scroll_areas: view kit.scroll.HorizontalAreas
     pub tooltips: view kit.TooltipState
+    /// Somebody goes through it with a screen reader, which needs the next element before and after those in sight.
+    pub for_reader: bool = false
 }
 fn DocPainter.is_visible(a: DocPainter, top: f32, h: f32) -> bool { top < a.visible_bottom && top + h > a.visible_top }
 
