@@ -35,6 +35,13 @@ fn State.followed(mut s: State, move answer: Result<client.workspaces.Read, api.
     s.follow_disk(mut cmds)
 }
 
+/// A file that can't be edited. A model reads in its own viewer; any other such file opens in the preview, where it
+/// offers Quick Look or Open and Save As, rather than dead-ending at "Binary file".
+fn State.reached_binary(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.sync = .Unavailable("Binary file")
+    if s.is_model() { s.show_page() } else { cmds.after(std.time.millis(1), .Offer(.Preview)) }
+}
+
 fn State.vanished(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.sync = .Vanished
     cmds.after(std.time.millis(1000), .ConfirmRemoval)

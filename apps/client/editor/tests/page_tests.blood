@@ -23,3 +23,24 @@ test "a page or a model fills its pane, and only code keeps a margin above it" {
         assert d.scene.rect_of(ui.key("document").child("source")) is .Some(code) && code.y == 16.0
     }
 }
+
+priv struct Viewer { state: State, offered: bool = false }
+impl ui.App<Msg> for Viewer {
+    fn draw(w: Viewer, mut v: ui.View<Msg>) {
+        w.state.draw(ui.Size { w: v.width(), h: v.height() }, kit.palette_of(v.look()), mut v, .Window(0.0))
+    }
+    fn on(mut w: Viewer, m: Msg, mut cmds: ui.Cmds<Msg>) {
+        if m is .Offer(.Preview) { w.offered = true }
+        w.state.on(m.clone(), mut cmds)
+    }
+}
+test "a binary file that is not a model asks to open in the preview, not to dead-end at Binary file" {
+    let s = State.new("report.docx")
+    let d = kit.testing.TestWindow.open(600.0, 400.0, Viewer { state: move s })
+    d.send_msg(.Started(core.RequestId.new(1)))
+    d.send_msg(.Event(.Read(core.RequestId.new(1), .Ok(.Binary))))
+    assert !d.page.offered
+    // The offer reaches the window, which opens the preview, a moment after the read.
+    d.advance_ms(2)
+    assert d.page.offered
+}
