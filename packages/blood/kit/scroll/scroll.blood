@@ -33,6 +33,8 @@ pub struct ScrollAreaStyle {
     pub clip_radius: f32 = 0.0
     /// No scrollers, also when the Mac always shows them: for a row of tabs, which has no room for one.
     pub hides_scrollers: bool = false
+    /// The scrollers lie over the content, also when the Mac always shows them. `area_if_needed` decides it for a page.
+    pub lets_them_float: bool = false
 }
 
 /// What lies under a bar: the blur of the content with some of the color `ground` it is on, or with Reduce
@@ -72,12 +74,30 @@ pub fn area<Msg>(
     close_area(mut v, move g, p, spec)
 }
 
+/// An area for a page that often fits, such as one of the inspector: while all of it shows, a scroller that the Mac always
+/// shows takes no room, as with a `ScrollView` of SwiftUI. `body` gets the width that is left between the paddings.
+pub fn area_if_needed<Msg>(
+    mut v: ui.View<Msg>, key: str, p: kit.Palette, size: ui.Size, spec: ScrollAreaStyle
+    body: (mut ui.View<Msg>, f32) -> ()
+) {
+    let all = content_id(v.scope_id().child(key)).child("all")
+    let (above, beside) = (spec.pad.top + spec.pad.bottom, spec.pad.left + spec.pad.right)
+    // Narrower content is never less tall, so this can't go back and forth.
+    let needs = v.scrollers_take_room && v.place_of(all) is .Some(at) && at.rect.h + above > size.h + 0.5
+    let spec = ScrollAreaStyle { lets_them_float: !needs, ..spec }
+    let w = std.num.max(1.0, size.w - beside - if needs { ui.engine.BAR_ZONE } else { 0.0 })
+    area(mut v, key, p, ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }, spec) { mut v =>
+        v.col("all", ui.Box { w: .Fixed(w), gap: spec.gap }) { mut v => body(mut v, w) }
+    }
+}
+
 /// What `open_area` opened. A helper that takes a body of its own needs the two halves.
 struct OpenArea { outer: ui.Group, view: ui.Group, inner: ui.Group, right: f32, under: f32 }
 
 fn open_area<Msg>(mut v: ui.View<Msg>, key: str, size: ui.Box, spec: ScrollAreaStyle) -> OpenArea {
     let outer = v.open_stack(key, size)
-    let room: f32 = if v.scrollers_take_room && !spec.hides_scrollers { ui.engine.BAR_ZONE } else { 0.0 }
+    let takes_room = v.scrollers_take_room && !spec.hides_scrollers && !spec.lets_them_float
+    let room: f32 = if takes_room { ui.engine.BAR_ZONE } else { 0.0 }
     let right: f32 = if spec.axes is .Horizontal { 0.0 } else { room }
     let under: f32 = if spec.axes is .Vertical { 0.0 } else { room }
     let pad = ui.Insets {

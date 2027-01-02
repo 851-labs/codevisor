@@ -52,6 +52,7 @@ priv fn Page.footer<T>(page: Page<T>, online: bool, p: kit.Palette, mut v: ui.Vi
     }
 }
 fn Page.has_rows<T>(page: Page<T>) -> bool { page.items() is .Some(items) && !items.is_empty() }
+/// The rows of a page, for a column in a scroll view, or what stands there without any.
 fn Gallery.draw(g: Gallery, section: Section, of: Subject, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let online = of.machine is .Some(host) && host.reach is .Online(_)
     let is_links = section is .Links
@@ -62,16 +63,12 @@ fn Gallery.draw(g: Gallery, section: Section, of: Subject, w: f32, p: kit.Palett
         else { g.media.draw_empty(no_media(), online, p, mut v, .Gallery(.MoreMedia)) }
         return
     }
-    v.scroll(section.title(), ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        v.col("items", ui.Box { w: .Fixed(w), gap: kit.SPACE_M }) { mut v =>
-            if is_links {
-                g.draw_links(w, p, mut v)
-                g.links.footer(online, p, mut v, .Gallery(.MoreLinks))
-            } else {
-                g.draw_media(of.workspace.machine.text, w, p, mut v)
-                g.media.footer(online, p, mut v, .Gallery(.MoreMedia))
-            }
-        }
+    if is_links {
+        g.draw_links(w, p, mut v)
+        g.links.footer(online, p, mut v, .Gallery(.MoreLinks))
+    } else {
+        g.draw_media(of.workspace.machine.text, w, p, mut v)
+        g.media.footer(online, p, mut v, .Gallery(.MoreMedia))
     }
 }
 priv fn Gallery.draw_links(g: Gallery, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
