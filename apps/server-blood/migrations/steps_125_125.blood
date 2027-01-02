@@ -2,7 +2,7 @@ namespace server.migrations
 
 priv fn steps_125_125() -> Vec<Migration> {
     [
-        Migration { id: 125, name: "remember agent start results", script: """
+        Migration { id: 125, name: "remember agent start results", leftovers: .Impossible, script: """
             create table agent_start_receipts (
               machine text not null,
               caller text not null,

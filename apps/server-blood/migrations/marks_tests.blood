@@ -1,0 +1,15 @@
+namespace server.migrations
+
+/// What the last published server of today brings, from before there was a mark.
+priv const NEWEST_PUBLISHED: i64 = 121
+/// Changes that can leave rows behind, and why. For each of them everybody waits at the update until the whole database
+/// has been read, which takes minutes for a large one on a slow disk.
+priv fn reasons_to_search() -> Vec<(i64, str)> { [] }
+
+test "a new change leaves nothing behind, or says here why everybody has to wait for the search" {
+    let unmarked: Vec<i64> = [
+        m.id for m in all_migrations() if m.id > NEWEST_PUBLISHED && m.leftovers == .Possible
+    ]
+    let known: Vec<i64> = [id for (id, _) in reasons_to_search()]
+    assert unmarked == known
+}
