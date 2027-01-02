@@ -1,6 +1,8 @@
 namespace server.cursor
 
-priv struct Todo { id: str, content: str, status: str }
+priv struct Todo { id: str, content: str, status: TodoStatus }
+
+@derive(Copy, Eq) priv enum TodoStatus { Pending, InProgress, Done }
 
 pub fn Cursor.take_todos(mut cursor: Cursor, params: server.values.Value, session: str) -> Option<server.journal.Event> {
     if params.text_of("toolCallId") is .None || !server.harness.is_list(params, "todos") { return .None }
@@ -23,9 +25,13 @@ priv fn todos_from(params: server.values.Value) -> Vec<Todo> {
         let .Some(id) = server.acp.owned_text(given, "id") else { continue }
         let content = server.acp.owned_text(given, "content") ?? ""
         if content == "" { continue }
-        let status = server.acp.owned_text(given, "status") ?? ""
-        let is_known = server.harness.is_one_of(status, ["in_progress", "completed", "cancelled"])
-        todos.push(Todo { id, content, status: if is_known { status } else { "pending" } })
+        let status: TodoStatus = match server.acp.owned_text(given, "status") ?? "" {
+            "in_progress" => .InProgress,
+            // Nobody works on it any more, and the client has no word for that.
+            "completed" | "cancelled" => .Done,
+            _ => .Pending,
+        }
+        todos.push(Todo { id, content, status })
     }
     todos
 }
@@ -34,5 +40,5 @@ priv fn Todo.to_value(todo: Todo) -> server.values.Value {
     server.values.object()
         .with_text("content", todo.content)
         .with_text("priority", "medium")
-        .with_text("status", if todo.status == "cancelled" { "completed" } else { todo.status.clone() })
+        .with_text("status", match todo.status { .Pending => "pending", .InProgress => "in_progress", .Done => "completed" })
 }

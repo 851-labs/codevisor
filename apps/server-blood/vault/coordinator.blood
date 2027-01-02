@@ -2,7 +2,7 @@ namespace server.vault
 
 pub bundle VaultHost = { server.secrets.Sealing, server.https.Https, server.files.Access, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.ProcSys, std.os.Libc }
 
-struct Standing { status: str, credential: Option<server.values.Value> }
+struct Standing { status: Status, credential: Option<server.values.Value> }
 
 struct Cloud { membership: server.cloud.Membership, id: str }
 
@@ -24,7 +24,7 @@ fn coordinate(data: str, id: str, command: Command) -> Standing needs { VaultHos
     if stored.has("cloud") { fail outage("Connect to sync this account") }
     let next = coordinated(record_in(stored), command, LOCAL_OWNER, server.text.now_ms())
     save(path, server.values.object().with_some("record", next.record.clone()))?
-    Standing { status: next.status.clone(), credential: shown_credential(next.record) }
+    Standing { status: next.status, credential: shown_credential(next.record) }
 }
 
 fn saved_credential(data: str, id: str) -> Option<server.values.Value> needs { VaultHost } {
@@ -54,7 +54,7 @@ priv fn Cloud.coordinate(cloud: Cloud, path: str, stored: server.values.Value, c
     let address = cloud.membership.address.clone()
     if stored.has("cloud") && !stored.is_text("cloud", address) { fail refused(.SignInAgain) }
     let account = stored.owned("account")
-    if account is .None { account = .Some(cloud.send(.None, Command { action: .Read })?.1) }
+    if account is .None { account = .Some(cloud.send(.None, .Read)?.1) }
     let answer = cloud.adopt(path, stored, account)?
     let (standing, owner) = cloud.send(if answer is .Some(known) { .Some(known.clone()) } else { account }, command)?
     save(path, cloud.saved(owner, standing.credential))?
@@ -68,7 +68,7 @@ priv fn Cloud.adopt(cloud: Cloud, path: str, stored: server.values.Value, accoun
         return .None
     }
     if record.has("operation") { fail outage("Account refresh must finish before connecting") }
-    let command = if record.is_on("revoked") { Command { action: .Revoke } } else { Command { action: .Seed, sealed: record.said("sealed") } }
+    let command = if record.is_on("revoked") { Command.Revoke } else { Command.Seed { sealed: record.said("sealed") } }
     let (seeded, owner) = cloud.send(account, command)?
     save(path, cloud.saved(owner, seeded.credential))?
     .Some(owner)
@@ -102,7 +102,7 @@ priv fn Cloud.send(cloud: Cloud, account: Option<str>, command: Command) -> (Sta
     let scope = stream.header(ACCOUNT_HEADER) ?? fail refused(.SignInAgain)
     if account is .Some(known) { if known != scope { fail refused(.SignInAgain) } }
     let answer = server.values.parse_json(body.view_of()) ?? fail outage("Account sync answered something that can't be read")
-    (Standing { status: answer.said("status"), credential: shown_credential(answer.part("credential")) }, scope)
+    (Standing { status: status_named(answer.said("status")), credential: shown_credential(answer.part("credential")) }, scope)
 }
 
 priv fn read_saved(path: str) -> server.values.Value needs { std.sys.Fs } fails { Refusal } {
