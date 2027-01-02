@@ -14,6 +14,8 @@ enum DraftCatalog {
     Checking { all: Vec<client.models.Harness>, last: Option<client.models.Selection> }
     Ready { all: Vec<client.models.Harness>, selected: u64 }
 }
+/// The id of a question that nobody asked.
+const NOBODY: core.RequestId = core.RequestId.new(0)
 pub enum DraftAction { Manage, SignIn(str), Refresh }
 struct Draft {
     sign_ins: Vec<client.models.Harness> = []
@@ -32,19 +34,46 @@ fn State.refresh_draft(mut s: State) {
     s.picker = .Draft(move d)
 }
 
+/// What a draft shows for a target.
+priv enum Shown {
+    /// Nothing, or what belongs to another target.
+    Nothing
+    /// Its harnesses.
+    Offered
+    /// Somebody refreshes the harnesses, and wants to see what comes.
+    Refreshing
+}
+priv fn State.shown_for(s: State, target: Target) -> Shown {
+    let .Draft(d) = s.picker else { return .Nothing }
+    if d.catalog is .Recheck(_) { .Refreshing } else if d.target == target { .Offered } else { .Nothing }
+}
+
 pub fn State.ask_draft(
     s: State, machine: client.workspaces.MachineId, cwd: Option<str>, project: Option<str> = .None
 ) -> Option<Msg> needs { client.models.Models } {
     let target = Target { machine: machine.clone(), cwd: cwd.clone() }
-    if s.picker is .Draft(d) && d.target == target && !(d.catalog is .Recheck(_)) {
+    if s.shown_for(target) is .Offered {
         if s.suggestions is .Open(_, _, _) && s.skills.request(project, .None) is .Some(request) {
             return .Some(.AskedSkills(client.models.Models.ask(machine, request)))
         }
         return s.ask_again(machine, .None, cwd)
     }
+    if move s.known_draft(machine, cwd) is .Some(m) { return .Some(move m) }
     let id = client.models.Models.ask(machine, .Catalog { harness: .None, cwd: cwd.clone(), check: s.draft_check })
     .Some(.DraftStarted(move target, id))
 }
+
+/// What the machine offered last, for a draft that shows nothing yet. It can be used at once, also while the machine is
+/// still away. What changed since then comes with the next answer.
+pub fn State.known_draft(
+    s: State, machine: client.workspaces.MachineId, cwd: Option<str>
+) -> Option<Msg> needs { client.models.Models } {
+    let target = Target { machine: machine.clone(), cwd: cwd.clone() }
+    let .Nothing = s.shown_for(target) else { return .None }
+    .Some(.DraftKnown(move target, client.models.Models.known(machine)?))
+}
+/// Whether a harness was chosen here before, which goes before the one of the last time.
+pub fn State.has_choice(s: State) -> bool { s.remembered_selection().is_some() }
 
 pub fn State.selection(s: State) -> Option<client.models.Selection> {
     let .Draft(d) = s.picker else { return .None }
@@ -99,6 +128,7 @@ fn Draft.menu(d: Draft) -> ui.Menu<Msg> {
 priv fn available(all: Vec<client.models.Harness>, selected: u64, mut menu: ui.Menu<Msg>) {
     menu.header("Harness")
     for h in all {
+        if !(h.access is .Available) { continue }
         menu.item(h.title, .DraftPick(.Harness(h.id.clone())))
         menu.checked(h.id == all[selected].id)
     }
@@ -136,6 +166,10 @@ fn Draft.pick(mut d: Draft, move pick: DraftPick) {
         }
         .Parameter(key, value) => change_option(mut all[index], key, value, mut d.efforts)
     }
+    // One that is gone stays only as long as nobody has taken another.
+    let taken = all[index].id.clone()
+    all.retain { h => h.access is .Available || h.id == taken }
+    index = all.find_index({ h => h.id == taken }) ?? 0
     let saved = selection_for(all[index])
     let _ = d.choices.insert(saved.harness_id.clone(), move saved)
     d.catalog = .Ready { all: move all, selected: index }
@@ -169,6 +203,19 @@ fn State.start_draft(mut s: State, move target: Target, id: core.RequestId) {
         return
     }
     s.picker = .Draft(Draft { target: move target, catalog: move catalog })
+}
+fn State.show_known(mut s: State, move target: Target, move all: Vec<client.models.Harness>) {
+    let shown: Option<client.models.Harness> = .None
+    if s.picker is .Draft(d) && d.target.machine == target.machine && d.catalog is .Ready { all: now, selected } {
+        shown = .Some(now[selected].clone())
+    }
+    s.start_draft(move target, NOBODY)
+    if !(s.picker is .Draft(_)) { return }
+    let .Draft(d) = std.mem.replace(mut s.picker, .Initial) else { return }
+    d.receive(move all)
+    if move shown is .Some(h) { d.keep_gone(move h) }
+    s.picker = .Draft(move d)
+    s.recheck = .Due(.Known)
 }
 fn Draft.receive(mut d: Draft, move entries: Vec<client.models.Harness>) {
     let all: Vec<client.models.Harness> = []

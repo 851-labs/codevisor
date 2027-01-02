@@ -106,6 +106,9 @@ pub fn main() -> u8 {
                 defer account_line.close(move account_end)
                 let layouts = storage.Line.new(1, workers.storage)
                 let choices = storage.Line.new(2, workers.storage)
+                let offered = storage.Line.new(3, workers.storage)
+                let shelf = std.sync.Mutex.new(last_offers(folders.profile))
+                defer { let _ = std.sync.Mutex.into_inner(move shelf) }
                 if a.window.alone is .Desktop(.Restoring(_)) {
                     workers.local.send_latest(.Viewer, { _ => false })
                 }
@@ -132,7 +135,7 @@ pub fn main() -> u8 {
                     console.LiveTerminals(workers.terminals)
                     computer.live.Live(workers.previews)
                     control.live.Live(workers.control_line)
-                    models.live.Live(workers.models)
+                    models.live.Live(workers.models, shelf, offered)
                     voice.live.Live(workers.phone, workers.sound)
                     answers.live.Live(workers.answers)
                     answers.live.Archives(workers.archives)

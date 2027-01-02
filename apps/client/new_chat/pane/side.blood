@@ -139,8 +139,9 @@ fn Side.destination(s: Side) -> Destination {
 pub fn Side.on(mut s: Side, move m: SideMsg, mut cmds: ui.Cmds<SideMsg>) -> Option<SideOut> {
     match move m {
         .Compose(m) => {
-            if s.busy() && !(m is .Model(_)) && !(m is .DraftStarted(_, _)) { return .None }
-            if m is .DraftStarted(_, _) { s.draft.lookup = .Pending }
+            let is_news = m is .Model(_) | .DraftStarted(_, _) | .DraftKnown(_, _)
+            if s.busy() && !is_news { return .None }
+            if m is .DraftStarted(_, _) | .DraftKnown(_, _) { s.draft.lookup = .Pending }
             if m is .Model(e) && s.draft.accepts(e) { s.draft.lookup = .Answered }
             let out = cmds.scope({ (move m: client.composer.Msg) -> SideMsg => .Compose(move m) }) { mut c =>
                 s.draft.composer.on(move m, .Ready, mut c)

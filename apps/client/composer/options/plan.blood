@@ -73,6 +73,15 @@ pub fn State.observe_mode(mut s: State, mode: client.chats.Mode) {
         .Failed(why) => .Failed(move why)
         .Barred(obstacle) => .Barred(move obstacle)
     }
+    if s.recheck is .DueFor(_) {
+        let .DueFor(chat) = std.mem.replace(mut s.recheck, .Resting) else { return }
+        read_in_mode(mut chat, mode)
+        s.recheck = .DueFor(move chat)
+    } else if s.recheck is .AskingFor(_, _) {
+        let .AskingFor(id, chat) = std.mem.replace(mut s.recheck, .Resting) else { return }
+        read_in_mode(mut chat, mode)
+        s.recheck = .AskingFor(id, move chat)
+    }
     s.picker_title = s.picker.title()
 }
 priv fn read_in_mode(mut session: client.models.Session, mode: client.chats.Mode) {

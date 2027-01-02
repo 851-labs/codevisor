@@ -7,6 +7,7 @@ priv fn row_id(harness: str, model: str) -> str { "${harness.len()}-$harness$mod
 fn draft_models(all: Vec<client.models.Harness>, selected: u64) -> Option<(str, kit.ComboMenu)> {
     let menu = kit.ComboMenu { options: [], selected: "" }
     for h in all {
+        if !(h.access is .Available) { continue }
         for opt in h.options {
             if !(opt.id is .Config("model")) { continue }
             for item in opt.choices {

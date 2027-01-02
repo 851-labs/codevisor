@@ -63,7 +63,10 @@ pub enum Msg {
     CheckSession(core.RequestId), Located(Location), ForkStarted(core.RequestId), CloseFailure
     Goal(GoalMsg), AskedGoal(core.RequestId)
     Suggest(SuggestionMsg), AskedSkills(core.RequestId)
-    DraftStarted(Target, core.RequestId), DraftPick(DraftPick), DraftAction(DraftAction)
+    DraftStarted(Target, core.RequestId)
+    /// What a machine offered last, for a draft and for a chat.
+    DraftKnown(Target, Vec<client.models.Harness>), HarnessKnown(client.models.Harness)
+    DraftPick(DraftPick), DraftAction(DraftAction)
     Asked(core.RequestId), Model(client.models.Event), OpenPicker, PickerMenu, OpenControl(Control)
     Rechecking(core.RequestId)
     Pick(client.models.OptionId, str)
@@ -120,8 +123,20 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
             s.start_draft(move target, id)
             s.picker_title = s.picker.title()
         }
+        .DraftKnown(target, all) => {
+            s.show_known(move target, move all)
+            s.picker_title = s.picker.title()
+        }
+        .HarnessKnown(h) => {
+            s.show_known_harness(move h)
+            s.find_suggestions()
+            s.picker_title = s.picker.title()
+        }
         .DraftAction(.Refresh) => { s.draft_check = .Now; s.refresh_draft() }
-        .Rechecking(id) => s.recheck = .Asking(id)
+        .Rechecking(id) => s.recheck = match s.recheck {
+            .DueFor(chat) => .AskingFor(id, chat.clone())
+            .Resting | .Due(_) | .Asking(_) | .AskingFor(_, _) => .Asking(id)
+        }
         .DraftAction(.Manage) | .DraftAction(.SignIn(_)) => {}
         .DraftPick(pick) => { s.pick_draft(move pick); s.picker_title = s.picker.title() }
         .Asked(id) => { s.asked(id); s.picker_title = s.picker.title() }

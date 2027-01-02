@@ -1,0 +1,66 @@
+namespace client.models.live
+
+priv fn option(models: [str]) -> str {
+    let all = ""
+    for m in models {
+        if !all.is_empty() { all.push(",") }
+        all.push("{\"value\":\"$m\",\"name\":\"$m\"}")
+    }
+    let first = if models.is_empty() { "" } else { models[0] }
+    "{\"id\":\"model\",\"name\":\"Model\",\"category\":\"model\",\"currentValue\":\"$first\",\"options\":[$all]}"
+}
+/// As a server writes it, and today's app after it.
+priv fn offer(id: str, options: str, more: str = "") -> str {
+    let facts = "\"id\":\"$id\",\"name\":\"$id\",\"symbolName\":\"\",\"source\":\"path\",\"launchKind\":\"executable\""
+    "{\"harness\":{$facts,\"enabled\":true,\"readiness\":{\"state\":\"ready\"}},\"configOptions\":[$options]$more}"
+}
+priv fn answer(all: [str]) -> (News, client.models.Answer) {
+    let text = ""
+    for one in all {
+        if !text.is_empty() { text.push(",") }
+        text.push(one)
+    }
+    // A test that gets nothing fails by itself.
+    let found = std.json.decode<api.ServerCapabilities>("{\"harnesses\":[$text]}") ?? return (.None, .Goal(.Ok(())))
+    let shown = harnesses_of(found)
+    (.All(offers(move found)), .Catalog(.Ok(move shown)))
+}
+priv fn models(all: Option<Vec<client.models.Harness>>) -> Vec<str> {
+    [h.options[0].choices[0].value.clone() for h in all ?? [] if !h.options.is_empty()]
+}
+test "the list of today's app is read, and a machine with something unknown doesn't take the others with it" {
+    let text = "{\"cloud:a\":[{\"harness\":7}],\"local\":[${offer("codex", option(["gpt"]))}]}"
+    let shelf = Shelf.read(.Some(text))
+    assert models(shelf.known(HERE)) == ["gpt"]
+    assert shelf.known(client.workspaces.MachineId { text: "cloud:a" }) is .None
+    assert Shelf.read(.Some("no list")).known(HERE) is .None && Shelf.read(.None).known(HERE) is .None
+}
+test "a new list is written once, without skills, and the next start reads it" {
+    let shelf = Shelf {}
+    let skills = ",\"skills\":{\"invocationPrefix\":\"/\",\"skills\":[]}"
+    let (news, said) = answer([offer("codex", option(["gpt"]), skills)])
+    let text = shelf.learn(HERE, move news, mut said) ?? return assert false
+    assert !text.contains("skills") && models(Shelf.read(.Some(text)).known(HERE)) == ["gpt"]
+    let (again, same) = answer([offer("codex", option(["gpt"]), skills)])
+    assert shelf.learn(HERE, move again, mut same) is .None
+}
+test "a harness that couldn't be asked keeps its models, and one that is signed out goes" {
+    let shelf = Shelf {}
+    let (first, said) = answer([offer("codex", option(["gpt"])), offer("claude", option(["opus"]))])
+    assert shelf.learn(HERE, move first, mut said) is .Some(_)
+    let signed_out = offer("claude", option(["opus"])).replace("\"enabled\":true", "\"enabled\":false")
+    let (next, now) = answer([offer("codex", "", ",\"inspectionFailed\":true"), signed_out])
+    assert shelf.learn(HERE, move next, mut now) is .Some(_)
+    assert models(shelf.known(HERE)) == ["gpt"]
+    assert now is .Catalog(.Ok(all)) && all.len() == 2 && all[0].options.len() == 1 && all[1].access is .SignIn
+}
+test "an answer about one harness leaves the others alone" {
+    let shelf = Shelf {}
+    let (first, said) = answer([offer("codex", option(["gpt"])), offer("claude", option(["opus"]))])
+    assert shelf.learn(HERE, move first, mut said) is .Some(_)
+    let (news, one) = answer([offer("claude", option(["fable"]))])
+    let .All(offers) = move news else { return assert false }
+    assert shelf.learn(HERE, .Some(move offers), mut one) is .Some(_)
+    let now = models(shelf.known(HERE))
+    assert now.len() == 2 && now.contains("gpt") && now.contains("fable")
+}
