@@ -102,14 +102,23 @@ async function compileForWindows(repoRoot: string, environment: Environment): Pr
   return join(cwd, "target", windowsTriple, "release", "codevisor_net_node.dll")
 }
 
+export function rosettaTriple(
+  platform: string = process.platform,
+  arch: string = process.arch
+): string | undefined {
+  return platform === "darwin" && arch === "x64" ? "x86_64-apple-darwin" : undefined
+}
+
 async function compileForHost(repoRoot: string, environment: Environment): Promise<string> {
   const args = ["--release", "--locked", "-p", "codevisor-net-node"]
   const env = await cargoEnvironment(repoRoot, environment)
   const cwd = netRoot(repoRoot)
   const phase = `Compiling the Node addon for ${hostTarget()}`
   if (process.platform !== "linux") {
-    await runWithProgress("cargo", ["build", ...args], { cwd, env }, phase)
-    return join(cwd, "target", "release", "libcodevisor_net_node.dylib")
+    const triple = rosettaTriple()
+    const target = triple === undefined ? [] : ["--target", triple]
+    await runWithProgress("cargo", ["build", ...args, ...target], { cwd, env }, phase)
+    return join(cwd, "target", triple ?? "", "release", "libcodevisor_net_node.dylib")
   }
 
   const lock = await readNetLock(repoRoot)

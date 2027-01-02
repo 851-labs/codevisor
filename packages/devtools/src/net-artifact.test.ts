@@ -36,6 +36,7 @@ import {
   rustToolchain,
   rustupProxyDirectories
 } from "./net-artifact.ts"
+import { rosettaTriple } from "./net-build.ts"
 
 const directory = (root: string, name: string, files: Array<string>) => {
   const path = join(root, name)
@@ -384,4 +385,10 @@ test("the pinned relay is downloaded once, verified, and unpacked", async () => 
 
 test("cargo needs rustup", async () => {
   await assert.rejects(cargoEnvironment("/repo", {}, []), /builds with rustup/)
+})
+
+test("Rust builds for Intel when an Intel Node runs on an Arm Mac", () => {
+  assert.equal(rosettaTriple("darwin", "x64"), "x86_64-apple-darwin")
+  assert.equal(rosettaTriple("darwin", "arm64"), undefined)
+  assert.equal(rosettaTriple("linux", "x64"), undefined)
 })
