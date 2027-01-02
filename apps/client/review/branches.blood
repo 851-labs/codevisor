@@ -5,7 +5,12 @@ enum Branches {
     Open { refs: api.GitRefs, query: str, rows: kit.list.State }
 }
 pub fn State.wants_branches(s: State) -> bool { s.branches is .Requested }
-pub fn State.base(s: State) -> Option<str> { s.base.clone() }
+/// What a branch is compared with: what somebody chose here, or else the branch that the project starts from.
+pub fn State.base(s: State, space: client.workspaces.Workspace) -> Option<str> {
+    if s.chosen.is_some() { s.chosen.clone() } else { space.base.clone() }
+}
+/// The base by name. The server finds one when neither the person nor the project has.
+fn State.base_name(s: State) -> Option<str> { if s.chosen.is_some() { s.chosen.clone() } else { s.compared.clone() } }
 fn Branches.accepts(b: Branches, id: core.RequestId) -> bool { b is .Reading(w) && w.id() == id }
 
 fn choices(refs: api.GitRefs, query: str, selected: Option<str>) -> kit.list.State {
@@ -35,7 +40,8 @@ fn State.show_branches(mut s: State, move answer: Result<api.GitRefs, api.Failur
         .Err(e) => if e is .Unreachable { .. } | .Interrupted { .. } { .Offline(e.message()) }
             else { .Failed(e.message()) }
         .Ok(refs) => {
-            let selected = if s.base is .Some(_) { s.base.clone() } else { refs.default_base.clone() }
+            let name = s.base_name()
+            let selected = if name.is_some() { move name } else { refs.default_base.clone() }
             let rows = choices(refs, "", selected)
             .Open { refs, query: "", rows }
         }
@@ -45,7 +51,7 @@ fn State.filter_branches(mut s: State, text: str) {
     if !(s.branches is .Open { .. }) { return }
     let old = std.mem.replace(mut s.branches, .Closed)
     let .Open { refs, .. } = move old else { return }
-    let rows = choices(refs, text, s.base)
+    let rows = choices(refs, text, s.base_name())
     s.branches = .Open { refs, query: text.clone(), rows }
 }
 fn State.branch_key(mut s: State, move msg: kit.list.Msg, mut cmds: ui.Cmds<Msg>) {
@@ -56,7 +62,7 @@ fn State.branch_key(mut s: State, move msg: kit.list.Msg, mut cmds: ui.Cmds<Msg>
         rows.on(move msg, mut c)
     }
     if answer is .Some(.Opened(name)) {
-        s.base = .Some(name.clone())
+        s.chosen = .Some(name.clone())
         s.mode = .Branch
         s.load = .Waiting
         s.index()

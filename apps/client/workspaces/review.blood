@@ -16,7 +16,9 @@ pub struct Change {
 }
 @derive(Copy, Eq) pub enum Extent { Complete, Truncated, FirstOf(i64) }
 pub enum Diff {
-    Files(Vec<Change>), Unchanged
+    Files(Vec<Change>)
+    /// The same changes as before, even if the base goes by another name.
+    Unchanged(Option<str>)
     Compared(Option<str>, Vec<Change>, Extent, str)
     NoRepository, MissingBranch, NoTurn
 }

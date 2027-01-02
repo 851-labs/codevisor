@@ -55,6 +55,8 @@ struct Readings {
     context: Reading<Option<api.SessionContext>> = .Needed
     git: Reading<api.WorkspaceGit> = .Needed
     size: Reading<api.WorkspaceSize> = .Needed
+    /// What the list of workspaces said of the checkout when it was read.
+    listed: Option<Listed> = .None
     stats: Reading<api.MachineStats> = .Needed
 }
 fn Readings.refresh(mut r: Readings) {
@@ -66,6 +68,25 @@ fn Readings.refresh(mut r: Readings) {
     r.size.refresh()
     r.stats.refresh()
     r.latency.refresh()
+}
+@derive(Eq) struct Listed { git: client.workspaces.Decoration, root: Option<str> }
+/// The server watches the checkout. What is new there, such as another branch, is read at once.
+fn Readings.follow(mut r: Readings, space: client.workspaces.Workspace) {
+    let now = Listed { git: space.git.clone(), root: space.root.clone() }
+    if r.listed is .Some(old) {
+        if old == now { return }
+        r.git.refresh()
+        if old.root != now.root { r.size.refresh() }
+    }
+    r.listed = .Some(move now)
+}
+/// The pull request of the branch that is shown. The server tells of a new one before its answers, which it keeps for a
+/// while, have it.
+fn Readings.pull(r: Readings) -> Option<client.workspaces.Pull> {
+    let .Some(git) = r.git.data() else { return .None }
+    let read = client.workspaces.Decoration.of(git)
+    if r.listed is .Some(l) && l.git.branch == read.branch && l.git.pull.is_some() { return l.git.pull.clone() }
+    read.pull.clone()
 }
 fn Readings.receive(mut r: Readings, move event: client.inspections.Event) {
     match move event.answer {

@@ -148,11 +148,11 @@ pub fn Attention.failure(a: Attention) -> Option<str> {
 @derive(Copy, Eq, Show) pub enum Checks { None, Running, Passed, Failed }
 /// The pull request of a branch. Its checks are known in every state.
 @derive(Eq, Show) pub struct Pull {
-    pub number: i64, pub title: str, pub state: PullState = .Open, pub checks: Checks = .None
+    pub number: i64, pub title: str, pub state: PullState = .Open, pub checks: Checks = .None, pub url: str = ""
 }
 pub fn Pull.of(pr: api.GitPullRequest) -> Pull {
     Pull {
-        number: pr.number, title: pr.title.clone()
+        number: pr.number, title: pr.title.clone(), url: pr.url.clone()
         state: match pr.state {
             .Merged => .Merged, .Closed => .Closed
             .Open | .Unrecognized(_) => if pr.is_draft { .Draft } else { .Open }
@@ -194,6 +194,8 @@ pub fn Decoration.of(git: api.WorkspaceGit) -> Decoration {
     pub root: Option<str> = .None
     pub project: str = ""
     pub project_id: str = ""
+    /// The branch that its project starts from, such as origin/main, if one was chosen.
+    pub base: Option<str> = .None
     pub repository: Option<str> = .None
     pub harness: str = ""
     pub main_chat: Option<ChatId> = .None

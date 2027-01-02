@@ -83,7 +83,7 @@ pub fn State.controls(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit
             let hint = keys.tooltip("review.scope", "Comparison")
             kit.tooltip(mut v, "scope", s.tips, hint) { move t => .Tip(move t) }
             if branch {
-                let base = s.base ?? "Choose Branch"
+                let base = s.base_name() ?? "Choose Branch"
                 choice("base", "Base Branch", base, std.num.min(room * 0.5, 200.0), .Base, p, mut v)
             }
         }

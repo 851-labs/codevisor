@@ -52,9 +52,11 @@ fn collect_workspaces(
                 }
             }
         }
-        let repository: Option<str> = if projects.lookup(w.project_id) is .Some(at) {
-            r.projects[at].repo_key.clone()
-        } else { .None }
+        let (repository, base): (Option<str>, Option<str>) = (.None, .None)
+        if projects.lookup(w.project_id) is .Some(at) {
+            repository = r.projects[at].repo_key.clone()
+            if r.projects[at].worktree_base is .Some(b) { base = .Some("${b.remote}/${b.branch}") }
+        }
         let project = if projects.lookup(w.project_id) is .Some(at) {
             if r.projects[at].is_scratch ?? false { "" } else { r.projects[at].name.clone() }
         } else if w.project_id.is_empty() { "" } else { "Unknown Project" }
@@ -68,7 +70,7 @@ fn collect_workspaces(
             }
         }
         let item = client.workspaces.Workspace {
-            root: move root, worktree: move worktree, repository, harness, main_chat, handle: w.handle.clone()
+            root: move root, worktree: move worktree, repository, base, harness, main_chat, handle: w.handle.clone()
             git: if w.git is .Some(g) { client.workspaces.Decoration.of(g) } else { client.workspaces.Decoration {} }
             position: position_of(w), revision: w.sidebar_order_revision
             id: client.workspaces.WorkspaceId { text: w.id.clone() }, title: w.name.clone(), machine: machine.clone()
