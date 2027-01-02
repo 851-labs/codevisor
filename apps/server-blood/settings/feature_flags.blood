@@ -9,6 +9,7 @@ pub fn flags() -> Vec<Flag> {
     [
         Flag { id: "connectedAgents", title: "Connected Agents", about: "Adds Connected Agents to Account settings, with the MCP URL to add Codevisor to Claude, ChatGPT or any MCP client and the agents you've connected." },
         Flag { id: "developerMode", title: "Developer Mode", about: "Adds a Developer section to the command palette with tools such as the debug overlay." },
+        Flag { id: "dictation", title: "Dictation", about: "Adds a microphone to the message field that writes down what you say. Where the computer can't do that itself, the sound goes to OpenAI and needs your own API key." },
         Flag { id: FEED_FLAG, title: "Feed", about: "Adds a Feed where your agents and bots post short updates with screenshots and videos, and you can post, reply and @mention them." },
         Flag { id: "iosDistribution", title: "iOS Distribution", about: "Build and install signed iPhone apps from chat using Xcode on your Mac. Requires an Apple Developer Program team and Codevisor Cloud." },
         Flag { id: "sentryIntegrationPlugin", title: "Sentry Integration Plugin", about: "Shows the unreleased Sentry plugin that gets instant events from Sentry organizations that installed the Codevisor integration, in place of the Sentry plugin that checks Sentry every 30 seconds." },

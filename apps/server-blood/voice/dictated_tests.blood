@@ -1,0 +1,84 @@
+namespace server.voice
+
+priv const DELTA: str = "conversation.item.input_audio_transcription.delta"
+priv const WHOLE: str = "conversation.item.input_audio_transcription.completed"
+
+priv fn ready() -> Dictated {
+    let talk = Dictated.new()
+    let _ = talk.take(server.values.object().with_text("type", "session.updated"))
+    talk
+}
+priv fn more(id: str, delta: str) -> server.values.Value { server.values.object().with_text("type", DELTA).with_text("item_id", id).with_text("delta", delta) }
+priv fn whole(id: str, text: str) -> server.values.Value { server.values.object().with_text("type", WHOLE).with_text("item_id", id).with_text("transcript", text) }
+priv fn sound(milliseconds: u64, low: u8, high: u8) -> Vec<u8> {
+    let pcm: Vec<u8> = []
+    for _ in 0..milliseconds * 24 { pcm.push(low); pcm.push(high) }
+    pcm
+}
+priv fn speech() -> Vec<u8> { sound(100, 0, 24) }
+priv fn quiet_sound() -> Vec<u8> { sound(100, 0, 0) }
+priv fn said(orders: Vec<DictationOrder>) -> str { std.text.join([order.in_short() for order in orders], ", ") }
+priv fn DictationOrder.in_short(order: DictationOrder) -> str {
+    match order {
+        .ToProvider { event } => "> ${event.said("type")}",
+        .ToApp { reply } => match reply.said("type") {
+            "words" => "${reply.said("settled")}|${reply.said("unsure")}",
+            "failed" => "failed ${reply.said("reason")}: ${reply.said("message")}",
+            _ => "${reply.said("type")}",
+        },
+    }
+}
+
+test "sound that comes before the provider is ready waits for it" {
+    let talk = Dictated.new()
+    assert talk.hear(speech()).is_empty() && talk.hear(speech()).is_empty()
+    assert said(talk.take(server.values.object().with_text("type", "session.updated"))) == "> input_audio_buffer.append, > input_audio_buffer.append"
+}
+
+test "a pause settles the words once, and a long silence ends nothing" {
+    let talk = ready()
+    let _ = talk.hear(speech())
+    assert said(talk.take(more("a", "Make the"))) == "|Make the"
+    assert said(talk.take(more("a", " side bar"))) == "|Make the side bar"
+    let commits: u64 = 0
+    for _ in 0..600 { if said(talk.hear(quiet_sound())).contains("commit") { commits += 1 } }
+    assert commits == 1 && talk.stage == .Listening
+    assert said(talk.take(whole("a", "Make the sidebar"))) == "Make the sidebar|"
+    assert said(talk.take(more("b", "wider"))) == "Make the sidebar| wider"
+}
+
+test "answers that overtake each other keep the order of what was said" {
+    let talk = ready()
+    let _ = talk.take(more("a", "first"))
+    let _ = talk.take(more("b", "second"))
+    assert said(talk.take(whole("b", "Second."))) == "|first Second."
+    assert said(talk.take(whole("a", "First."))) == "First. Second.|"
+}
+
+test "it waits for the last words after it was finished, also when that came before the provider" {
+    let talk = Dictated.new()
+    let _ = talk.hear(speech())
+    assert talk.finish().is_empty()
+    assert said(talk.take(server.values.object().with_text("type", "session.updated"))) == "> input_audio_buffer.append, > input_audio_buffer.commit"
+    assert said(talk.take(whole("a", "Yes"))) == "Yes|, done"
+    assert talk.take(more("b", "late")).is_empty() && talk.hear(speech()).is_empty()
+}
+
+test "without words it is done at once, and it doesn't wait forever" {
+    let quiet = ready()
+    let _ = quiet.hear(quiet_sound())
+    assert said(quiet.finish()) == "done"
+    let stuck = ready()
+    let _ = stuck.hear(speech())
+    assert said(stuck.finish()) == "> input_audio_buffer.commit"
+    assert said(stuck.give_up()) == "done" && stuck.give_up().is_empty()
+}
+
+test "a refusal and a lost connection say so once" {
+    let refused = ready()
+    let error = server.values.object().with_text("message", "no credit")
+    assert said(refused.take(server.values.object().with_text("type", "error").with("error", error))) == "failed refused: OpenAI couldn't write this down: no credit"
+    assert refused.lose().is_empty()
+    let lost = ready()
+    assert said(lost.lose()) == "failed lost: OpenAI closed the connection"
+}

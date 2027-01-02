@@ -7,6 +7,7 @@ fn answer_socket(app: server.app.App, request: server.http.Request, mut connecti
     if welcome is .None { return refused_socket(mut connection)? }
     if app.settings.has_tools && request.is("GET", server.screens.SOCKET_PATH) { return server.screens.show(app, request, mut connection)? }
     if app.settings.has_tools && request.is("GET", server.panes.SOCKET_PATH) { return server.panes.answer_mac(app, request, mut connection)? }
+    if request.is("GET", server.voice.DICTATION_PATH) { return server.voice.dictate(app, request, mut connection)? }
     if request.is("GET", server.vnc.SOCKET_PATH) { return server.vnc.show_screen(app, request, mut connection)? }
     if request.id_at("GET", "/v1/clients/:id/socket")? is .Some(client) { return server.clients.hold_client(app, request, mut connection, client)? }
     if server.managed.is_managed(app) { if server.managed.answer_events(app, request, mut connection)? is .Some(reply) { return reply } }

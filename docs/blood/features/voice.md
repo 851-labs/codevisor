@@ -19,7 +19,6 @@ Voice choice and credential state come from `voice` sync. Swift uses `voice.call
 - [ ] (M) Dictate with the real OpenAI service. So far a stand-in on this computer answered, because nobody has given a key for it.
 - [ ] (M) Dictate on a Mac with its own recognisers, also in German, with a microphone that was refused and with a language that has to be downloaded first.
 - [ ] (M) Dictate on Windows. The microphone opens together with the speakers there, as for a call, and nobody has tried it.
-- [ ] (S) Write the dictation socket for the Blood server. The Node server has it.
 - [ ] (M) Let clicks beside the call panel reach the window behind it on Windows. Today its clear margin takes them. Captions in the floating panel stay off there until this works.
 - [ ] (S) Look at the floating panel with a caption on a Mac in dark. In light on macOS 26 it looks right.
 
@@ -119,4 +118,4 @@ Whether a Mac can write down the person's language is known 0.1 to 0.2 s after t
 
 The key never leaves the server. The app sends it sound over `/v1/voice/dictation/socket`, and hears back which words are settled. OpenAI's live model finds no pauses itself, so the server ends a piece after 0.6 s of quiet.
 
-The whole way was tried on Linux with a virtual microphone, the real server and a stand-in for OpenAI: words, a long silence, a missing key and the microphone going off.
+Both servers have the socket and answer the same. The whole way was tried on Linux with a virtual microphone, the real Node server and a stand-in for OpenAI, and the Blood server with a small program in place of the app: words, a long silence, a missing key and the microphone going off.

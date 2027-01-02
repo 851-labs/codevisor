@@ -8,9 +8,11 @@ priv const SILENT: str = "OpenAI didn't play the voice. Try again."
 pub fn voice_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     if !request.path.starts_with("/v1/voice/") { return .None }
     let on = app.with_store({ mut store => server.settings.flags_on(mut store.db)? })?
+    if on.contains(FLAG) || on.contains(DICTATION_FLAG) {
+        if request.is("GET", "/v1/voice/settings") { return .Some(server.http.ok(shown_settings(app)?)) }
+        if request.is("PUT", "/v1/voice/settings") { return .Some(server.http.ok(change_settings(app, connection.shaped("UpdateVoiceSettingsRequest")?)?)) }
+    }
     if !on.contains(FLAG) { fail server.http.not_found(OFF) }
-    if request.is("GET", "/v1/voice/settings") { return .Some(server.http.ok(shown_settings(app)?)) }
-    if request.is("PUT", "/v1/voice/settings") { return .Some(server.http.ok(change_settings(app, connection.shaped("UpdateVoiceSettingsRequest")?)?)) }
     if request.is("POST", "/v1/voice/calls") { return .Some(server.http.created(called(app, connection.shaped("StartVoiceCallRequest")?)?)) }
     if request.is("POST", "/v1/voice/previews") { return .Some(server.http.created(previewed(app, known_voice(connection.shaped("StartVoicePreviewRequest")?.said("voice"))?)?)) }
     let id = request.id_at("DELETE", "/v1/voice/calls/:id")? ?? return .None

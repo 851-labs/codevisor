@@ -30,10 +30,15 @@ fn create_session(app: server.app.App, key: str, session: server.values.Value, s
 
 fn open_line(app: server.app.App, key: str, more: str) -> OpenLine needs { server.app.AppHost } fails { server.http.Refused } {
     let address: std.url.Url = std.url.parse(app.settings.live_api) catch { _ => fail server.http.refused(502, UNREACHABLE.clone()) }
+    open_line_at(app, key, "${address.path}$more")?
+}
+
+fn open_line_at(app: server.app.App, key: str, path: str) -> OpenLine needs { server.app.AppHost } fails { server.http.Refused } {
+    let address: std.url.Url = std.url.parse(app.settings.live_api) catch { _ => fail server.http.refused(502, UNREACHABLE.clone()) }
     let .Ok(connection) = move try server.http.dial(address.origin(), is_plain(app), DIAL_MS) else { fail server.http.refused(502, "$UNREACHABLE: the connection failed") }
     let host = if address.port is .Some(port) { "${address.host}:$port" } else { address.host.clone() }
     let headers: Vec<server.http.Header> = [server.http.Header { name: "authorization", value: "Bearer $key" }]
-    match move try asked(mut connection, host, "${address.path}$more", headers) {
+    match move try asked(mut connection, host, path, headers) {
         .Ok(conversation) => OpenLine { connection: move connection, conversation: move conversation },
         .Err(problem) => {
             server.http.Connection.close(move connection)

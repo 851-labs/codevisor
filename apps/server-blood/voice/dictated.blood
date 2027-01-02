@@ -1,0 +1,157 @@
+namespace server.voice
+
+struct Dictated { stage: DictationStage, pieces: Vec<Piece>, early: Vec<Vec<u8>>, pause: Pause, committed: u64 }
+
+@derive(Eq, Copy) enum DictationStage { Starting, FinishingEarly, Listening, Finishing, Ended }
+
+priv struct Piece { id: str, text: str, is_settled: bool }
+
+@derive(Eq, Copy) priv enum Pause { Silent, Speaking { quiet_samples: u64 } }
+
+enum DictationOrder { ToProvider { event: server.values.Value }, ToApp { reply: server.values.Value } }
+
+const DICTATION_MODEL: str = "gpt-live-transcribe"
+
+priv const PAUSE_SAMPLES: u64 = 14400
+priv const QUIETEST_WORDS: i64 = 393
+priv const ITEM: str = "conversation.item.input_audio_transcription"
+priv const CLOSED: str = "OpenAI closed the connection"
+
+fn Dictated.new() -> Dictated { Dictated { stage: .Starting, pieces: [], early: [], pause: .Silent, committed: 0 } }
+
+fn dictation_session() -> server.values.Value {
+    let format = server.values.object().with_text("type", "audio/pcm").with("rate", server.values.number(SAMPLE_RATE))
+    let transcription = server.values.object().with_text("model", DICTATION_MODEL).with_text("delay", "minimal")
+    let input = server.values.object().with("format", format).with("transcription", transcription).with("turn_detection", server.values.null())
+    let session = server.values.object().with_text("type", "transcription").with("audio", server.values.object().with("input", input))
+    server.values.object().with_text("type", "session.update").with("session", session)
+}
+
+fn Dictated.hear(mut talk: Dictated, pcm: Vec<u8>) -> Vec<DictationOrder> {
+    if talk.stage == .Starting { talk.early.push(pcm.clone()) }
+    if talk.stage != .Listening { return [] }
+    talk.pass_on(pcm)
+}
+
+fn Dictated.finish(mut talk: Dictated) -> Vec<DictationOrder> {
+    if talk.stage == .Starting { talk.stage = .FinishingEarly }
+    if talk.stage != .Listening { return [] }
+    talk.finish_listening()
+}
+
+fn Dictated.take(mut talk: Dictated, event: server.values.Value) -> Vec<DictationOrder> {
+    if talk.stage == .Ended { return [] }
+    let item = event.said("item_id")
+    match event.said("type") {
+        "session.updated" => talk.begin(),
+        "conversation.item.input_audio_transcription.delta" => {
+            let at = talk.piece(item)
+            if !talk.pieces[at].is_settled { talk.pieces[at].text.push(event.said("delta")) }
+            [talk.words()]
+        },
+        "conversation.item.input_audio_transcription.completed" => talk.settle(item, event.owned("transcript")),
+        "conversation.item.input_audio_transcription.failed" => talk.settle(item, .None),
+        "error" => {
+            let why = event.record("error").owned("message") ?? "no reason given"
+            talk.fail_with("refused", "OpenAI couldn't write this down: $why")
+        },
+        _ => [],
+    }
+}
+
+fn Dictated.lose(mut talk: Dictated) -> Vec<DictationOrder> { if talk.stage == .Ended { [] } else { talk.fail_with("lost", CLOSED) } }
+
+fn Dictated.give_up(mut talk: Dictated) -> Vec<DictationOrder> { if talk.stage == .Ended { [] } else { talk.done() } }
+
+fn failed(reason: str, message: str) -> server.values.Value { server.values.object().with_text("type", "failed").with_text("reason", reason).with_text("message", message) }
+
+priv fn Dictated.begin(mut talk: Dictated) -> Vec<DictationOrder> {
+    let is_finished = talk.stage == .FinishingEarly
+    if talk.stage != .Starting && !is_finished { return [] }
+    talk.stage = .Listening
+    let orders: Vec<DictationOrder> = []
+    for pcm in std.mem.replace(mut talk.early, []) { orders.append_move(talk.pass_on(pcm)) }
+    if is_finished { orders.append_move(talk.finish_listening()) }
+    orders
+}
+
+priv fn Dictated.pass_on(mut talk: Dictated, pcm: Vec<u8>) -> Vec<DictationOrder> {
+    let orders: Vec<DictationOrder> = [.ToProvider { event: server.values.object().with_text("type", "input_audio_buffer.append").with_text("audio", std.enc.base64_str(pcm, .Standard)) }]
+    talk.pause = talk.pause.after(pcm)
+    if talk.pause is .Speaking { quiet_samples } && quiet_samples >= PAUSE_SAMPLES { orders.push(talk.commit()) }
+    orders
+}
+
+priv fn Dictated.commit(mut talk: Dictated) -> DictationOrder {
+    talk.pause = .Silent
+    talk.committed += 1
+    .ToProvider { event: server.values.object().with_text("type", "input_audio_buffer.commit") }
+}
+
+priv fn Dictated.finish_listening(mut talk: Dictated) -> Vec<DictationOrder> {
+    talk.stage = .Finishing
+    let orders: Vec<DictationOrder> = []
+    if talk.pause is .Speaking { .. } || talk.pieces.any({ piece => !piece.is_settled && piece.text != "" }) { orders.push(talk.commit()) }
+    orders.append_move(talk.done_when_settled())
+    orders
+}
+
+priv fn Dictated.settle(mut talk: Dictated, id: str, text: Option<str>) -> Vec<DictationOrder> {
+    let at = talk.piece(id)
+    if text is .Some(better) { talk.pieces[at].text = better.clone() }
+    talk.pieces[at].is_settled = true
+    let orders = [talk.words()]
+    orders.append_move(talk.done_when_settled())
+    orders
+}
+
+priv fn Dictated.done_when_settled(mut talk: Dictated) -> Vec<DictationOrder> {
+    let settled = talk.pieces.count({ piece => piece.is_settled })
+    if talk.stage == .Finishing && settled >= talk.committed { talk.done() } else { [] }
+}
+
+priv fn Dictated.done(mut talk: Dictated) -> Vec<DictationOrder> {
+    talk.stage = .Ended
+    [.ToApp { reply: server.values.object().with_text("type", "done") }]
+}
+
+priv fn Dictated.fail_with(mut talk: Dictated, reason: str, message: str) -> Vec<DictationOrder> {
+    talk.stage = .Ended
+    [.ToApp { reply: failed(reason, message) }]
+}
+
+priv fn Dictated.piece(mut talk: Dictated, id: str) -> u64 {
+    if talk.pieces.find_index({ piece => piece.id == id }) is .Some(at) { return at }
+    talk.pieces.push(Piece { id: id.clone(), text: "", is_settled: false })
+    talk.pieces.len() - 1
+}
+
+priv fn Dictated.words(talk: Dictated) -> DictationOrder {
+    let first_open = talk.pieces.find_index({ piece => !piece.is_settled }) ?? talk.pieces.len()
+    let settled = joined(talk.pieces[..first_open])
+    let unsure = joined(talk.pieces[first_open..])
+    let gap = if settled == "" || unsure == "" { "" } else { " " }
+    .ToApp { reply: server.values.object().with_text("type", "words").with_text("settled", settled).with_text("unsure", "$gap$unsure") }
+}
+
+priv fn joined(pieces: [Piece]) -> str { std.text.join([std.text.trim(piece.text) for piece in pieces if std.text.trim(piece.text) != ""], " ") }
+
+priv fn Pause.after(pause: Pause, pcm: Vec<u8>) -> Pause {
+    if is_loud(pcm) { return .Speaking { quiet_samples: 0 } }
+    match pause {
+        .Silent => .Silent,
+        .Speaking { quiet_samples } => .Speaking { quiet_samples: quiet_samples + pcm.len() / BYTES_PER_SAMPLE },
+    }
+}
+
+priv fn is_loud(pcm: Vec<u8>) -> bool {
+    let samples = pcm.len() / BYTES_PER_SAMPLE
+    if samples == 0 { return false }
+    let sum: i64 = 0
+    for i in 0..samples {
+        let raw = pcm[i * 2].to_i64() + pcm[i * 2 + 1].to_i64() * 256
+        let sample = if raw >= 32768 { raw - 65536 } else { raw }
+        sum += sample * sample
+    }
+    sum / samples.to_i64() >= QUIETEST_WORDS * QUIETEST_WORDS
+}

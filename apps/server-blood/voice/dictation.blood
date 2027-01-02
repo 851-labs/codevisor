@@ -1,0 +1,110 @@
+namespace server.voice
+
+pub const DICTATION_PATH: str = "/v1/voice/dictation/socket"
+
+const DICTATION_FLAG: str = "dictation"
+
+priv linear struct Provider { app: server.app.App, line: OpenLine, desk: Desk }
+
+priv linear struct Desk { talk: std.sync.Shared<std.sync.Mutex<Talking>>, app: server.http.Outbox, provider: server.http.Outbox }
+
+priv struct Talking { words: Dictated, patience_ends: Option<u64> }
+
+priv const TRANSCRIPTION_PATH: str = "/v1/realtime?intent=transcription"
+priv const LOOK_MS: u64 = 250
+priv const LONGEST_WAIT_FOR_WORDS_NS: u64 = 5000000000
+priv const DICTATION_OFF: str = "Dictation is off. Turn it on in Settings, under Developer"
+priv const DICTATION_NEEDS_KEY: str = "Add an OpenAI API key in Settings, under Voice, to dictate"
+
+pub fn dictate(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    let conversation = connection.accept_socket(request)?
+    let outbox = conversation.outbox.share()
+    match move try dictation_line(app) {
+        .Ok(line) => write_down(app, move line, outbox, mut conversation, mut connection),
+        .Err(problem) => {
+            outbox.send_json(failed(if problem.status == 409 { "no-key" } else { "refused" }, problem.message))
+            outbox.close(server.http.NORMAL, "")
+            conversation.hold(mut connection, LOOK_MS, { _, mut connection => () })
+        },
+    }
+    server.http.Outbox.release(move outbox)
+    server.http.Conversation.close(move conversation)
+    .Taken
+}
+
+priv fn dictation_line(app: server.app.App) -> OpenLine needs { server.app.AppHost } fails { server.http.Refused } {
+    let is_on = app.with_store({ mut store => server.settings.flags_on(mut store.db)? }) catch { _ => fail server.http.refused(500, DICTATION_OFF) }
+    if !is_on.contains(DICTATION_FLAG) { fail server.http.not_found(DICTATION_OFF) }
+    let known = chosen(app) catch { _ => fail server.http.refused(500, DICTATION_OFF) }
+    open_line_at(app, known.key ?? fail server.http.refused(409, DICTATION_NEEDS_KEY), TRANSCRIPTION_PATH)?
+}
+
+priv fn write_down(app: server.app.App, move line: OpenLine, outbox: server.http.Outbox, mut conversation: server.http.Conversation, mut connection: server.http.Connection) needs { server.app.AppHost } {
+    line.conversation.outbox.send_json(dictation_session())
+    let desk = Desk { talk: std.sync.Shared.new_mutex(Talking { words: Dictated.new(), patience_ends: .None }), app: outbox.share(), provider: line.conversation.outbox.share() }
+    let provider = Provider { app: app.share(), line: move line, desk: desk.share() }
+    app.crew.keep(std.sys.Thread.spawn<Provider, ()>(move provider, std.sys.Thread.Options {}, |move provider| { Provider.go(move provider) }), { move refused => Provider.end(move refused) })
+    conversation.hold(mut connection, LOOK_MS, { moment, mut connection =>
+        match moment {
+            .Heard { message: .Binary { bytes } } => desk.change({ mut talking => talking.words.hear(bytes) }),
+            .Heard { message: .Text { .. } } => if event_in(moment).is_text("type", "finish") {
+                desk.change({ mut talking =>
+                    talking.patience_ends = .Some(std.sys.Clock.now() + LONGEST_WAIT_FOR_WORDS_NS)
+                    talking.words.finish()
+                })
+            },
+            .Woken => {},
+            .Quiet => desk.change({ mut talking => talking.look_at_clock() }),
+        }
+        if app.is_closing() { outbox.close(server.http.NORMAL, "") }
+    })
+    desk.provider.close(server.http.NORMAL, "")
+    Desk.release(move desk)
+}
+
+priv fn Talking.look_at_clock(mut talking: Talking) -> Vec<DictationOrder> needs { std.sys.Clock } {
+    if talking.patience_ends is .Some(at) && std.sys.Clock.now() > at { talking.words.give_up() } else { [] }
+}
+
+priv fn Provider.go(move provider: Provider) needs { server.app.AppHost } {
+    let Provider { app, line, desk } = move provider
+    let OpenLine { connection, conversation } = move line
+    conversation.hold(mut connection, LOOK_MS, { moment, mut connection =>
+        let event = event_in(moment)
+        desk.change({ mut talking => talking.words.take(event) })
+        if app.is_closing() { desk.provider.close(server.http.NORMAL, "") }
+    })
+    desk.change({ mut talking => talking.words.lose() })
+    Provider.end(Provider { app: move app, line: OpenLine { connection: move connection, conversation: move conversation }, desk: move desk })
+}
+
+priv fn Provider.end(move provider: Provider) needs { server.app.AppHost } {
+    let Provider { app, line, desk } = move provider
+    Desk.release(move desk)
+    OpenLine.close(move line)
+    server.app.App.release(move app)
+}
+
+priv fn Desk.change(desk: Desk, work: (mut Talking) -> Vec<DictationOrder>) {
+    std.sync.Shared.with_mutex(desk.talk, { mut talking =>
+        for order in work(mut talking) {
+            match order {
+                .ToProvider { event } => desk.provider.send_json(event),
+                .ToApp { reply } => desk.app.send_json(reply),
+            }
+        }
+        if talking.words.stage == .Ended {
+            desk.app.close(server.http.NORMAL, "")
+            desk.provider.close(server.http.NORMAL, "")
+        }
+    })
+}
+
+priv fn Desk.share(desk: Desk) -> Desk { Desk { talk: desk.talk.share(), app: desk.app.share(), provider: desk.provider.share() } }
+
+priv fn Desk.release(move desk: Desk) {
+    let Desk { talk, app, provider } = move desk
+    std.sync.Shared.release_mutex(move talk)
+    server.http.Outbox.release(move app)
+    server.http.Outbox.release(move provider)
+}
