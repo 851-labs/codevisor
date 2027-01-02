@@ -8,15 +8,13 @@ use codevisor_net::{
 };
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
-use std::{
-    sync::{Arc, OnceLock},
-    time::Duration,
-};
+use network::Network;
+use std::{sync::Arc, time::Duration};
 use tokio::{sync::mpsc, time::timeout};
 
 fn config() -> NetConfig {
     NetConfig {
-        secret_key: signer().to_bytes(),
+        secret_key: [0; 32],
         relays: vec![],
         trust_anchors_pem: vec![],
         bind_addrs: vec![],
@@ -25,20 +23,15 @@ fn config() -> NetConfig {
     }
 }
 
-fn signer() -> &'static SigningKey {
-    static KEY: OnceLock<SigningKey> = OnceLock::new();
-    KEY.get_or_init(|| SigningKey::from_bytes(&generate_secret_key()))
-}
-
-fn app() -> Value {
-    json!({"key":hex::encode(signer().verifying_key().as_bytes()),"name":"Codevisor"})
+fn app(network: &Network) -> Value {
+    json!({"key":hex::encode(network.key.verifying_key().as_bytes()),"name":computer::name()})
 }
 
 fn field<'a>(v: &'a Value, name: &str) -> Result<&'a str> {
     v[name].as_str().context("missing string")
 }
 
-fn start(endpoint: &NetEndpoint, args: &Value) -> Result<Value> {
+fn start(network: &Network, addr: &NetAddr, args: &Value) -> Result<Value> {
     let host = field(args, "hostKey")?;
     let nonce = field(args, "nonce")?;
     let viewer = field(args, "viewerId")?;
@@ -54,7 +47,7 @@ fn start(endpoint: &NetEndpoint, args: &Value) -> Result<Value> {
     ensure!(!display
         .chars()
         .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')));
-    let app = app();
+    let app = app(network);
     let message = [
         "codevisor.screen-sharing.start.v1",
         "start",
@@ -66,8 +59,7 @@ fn start(endpoint: &NetEndpoint, args: &Value) -> Result<Value> {
         display,
     ]
     .join("\n");
-    let signature = hex::encode(signer().sign(message.as_bytes()).to_bytes());
-    let addr = endpoint.addr();
+    let signature = hex::encode(network.key.sign(message.as_bytes()).to_bytes());
     let mut body = json!({"version":1,"operation":"start","workspaceId":viewer,"paneId":viewer,"viewerId":viewer,
         "app":app,"engine":"v2","chroma":chroma,"intent":intent,"proof":{"nonce":nonce,"signature":signature},
         "media":{"endpointId":addr.endpoint_id,"directAddrs":addr.direct_addrs,"relayUrl":addr.relay_url}});
@@ -86,6 +78,8 @@ fn start(endpoint: &NetEndpoint, args: &Value) -> Result<Value> {
 
 struct Session {
     connection: NetConnection,
+    /// An endpoint ends the connections that it made.
+    _network: Arc<Network>,
     streams: Vec<Arc<MessageStream>>,
     media: Arc<MediaSession>,
     /// What came in, until a feed takes it to wait for it on a thread of its own.
@@ -102,9 +96,9 @@ impl Drop for Session {
     }
 }
 
-async fn connect(endpoint: &NetEndpoint, host: &str, grant: &Value) -> Result<Session> {
+async fn connect(network: &Arc<Network>, host: &str, grant: &Value) -> Result<Session> {
     let id = field(grant, "endpointId")?;
-    ensure!(id.eq_ignore_ascii_case(host) && id != endpoint.endpoint_id());
+    ensure!(id.eq_ignore_ascii_case(host) && id != network.endpoint.endpoint_id());
     let token = field(grant, "token")?;
     ensure!(!token.is_empty() && token.len() <= 256);
     let addr = NetAddr {
@@ -112,7 +106,7 @@ async fn connect(endpoint: &NetEndpoint, host: &str, grant: &Value) -> Result<Se
         relay_url: grant["relayUrl"].as_str().map(String::from),
         direct_addrs: serde_json::from_value(grant["directAddrs"].clone())?,
     };
-    let connection = endpoint.connect(&addr, ALPN_SCREEN).await?;
+    let connection = network.endpoint.connect(&addr, ALPN_SCREEN).await?;
     ensure!(connection.remote_id().eq_ignore_ascii_case(host));
     let control = connection.open_message_stream().await?;
     let mut hello = vec![1];
@@ -207,6 +201,7 @@ async fn connect(endpoint: &NetEndpoint, host: &str, grant: &Value) -> Result<Se
     });
     let session = Session {
         connection,
+        _network: network.clone(),
         streams,
         media,
         inbox: Some(inbox),
@@ -232,34 +227,28 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn local() -> NetConfig {
-        NetConfig {
-            bind_addrs: vec!["127.0.0.1:0".into()],
-            path_policy: PathPolicy::DirectOnly,
-            ..config()
-        }
-    }
     #[tokio::test]
     async fn loopback() -> Result<()> {
         timeout(Duration::from_secs(8),async {
-            let host=NetEndpoint::bind(NetConfig{secret_key:generate_secret_key(),..local()}).await?;
-            let viewer=NetEndpoint::bind(local()).await?;
-            let addr=host.addr();
-            let offer=start(&viewer,&json!({"hostKey":addr.endpoint_id,"nonce":"a".repeat(64),
+            let host=network::local().await?;
+            let viewer=network::local().await?;
+            let addr=host.endpoint.addr();
+            let here=viewer.address().await;
+            let offer=start(&viewer,&here,&json!({"hostKey":addr.endpoint_id,"nonce":"a".repeat(64),
                 "viewerId":"12345678-1234-1234-1234-123456789abc","displayId":""}))?;
             ensure!(offer.get("videoDecoders").is_none());
             let decoders=json!({"hardware":[],"software":["h264"]});
-            let negotiated=start(&viewer,&json!({"hostKey":addr.endpoint_id,"nonce":"a".repeat(64),
+            let negotiated=start(&viewer,&here,&json!({"hostKey":addr.endpoint_id,"nonce":"a".repeat(64),
                 "viewerId":"12345678-1234-1234-1234-123456789abc","displayId":"","intent":"attach","chroma":"444","videoDecoders":decoders}))?;
             ensure!(negotiated["videoDecoders"]==decoders && negotiated["intent"]=="attach");
             ensure!(offer["media"]["endpointId"]==offer["app"]["key"]);
             ensure!(offer["media"].get("relayUrl").is_none());
             let grant=json!({"endpointId":addr.endpoint_id,"directAddrs":addr.direct_addrs,"token":"scratch"});
             ensure!(connect(&viewer,"unrelated",&grant).await.is_err());
+            let visitor=network::expect(&viewer.endpoint.endpoint_id(),"scratch");
             let receive=async {
-                let peer=host.accept().await?.context("accept")?;
-                let control=peer.accept_message_stream().await?;
-                ensure!(control.recv().await?.unwrap().payload==b"\x01scratch");
+                let network::Visitor{connection:peer,control,hello}=visitor.await?;
+                ensure!(hello==b"\x01scratch");
                 control.send(MessageKind::Binary,&[1]).await?;
                 let mut channels=vec![control];
                 for kind in 2..=8 {
@@ -290,6 +279,10 @@ mod audio;
 #[cfg(unix)]
 mod direct;
 mod bridge;
+mod computer;
 mod cursor;
-mod voice;
 mod host;
+mod network;
+#[cfg(test)]
+mod relay_tests;
+mod voice;

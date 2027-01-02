@@ -29,7 +29,7 @@ final class ScreenSharingV2StreamLink {
   ) async throws -> ServerScreenSharingMediaGrant {
     let token = ScreenSharingHostChallenges.randomHex()
     let (addresses, continuation) = AsyncStream<Data>.makeStream()
-    let connection = ScreenConnection(id: Self.next, viewer: viewerEndpointId) { continuation.yield($0) }
+    let connection = ScreenConnection(id: Self.next, viewer: viewerEndpointId, token: token) { continuation.yield($0) }
     Self.next -= 1
     self.connection = connection
     try connection.listen()

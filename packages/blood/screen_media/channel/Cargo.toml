@@ -24,3 +24,6 @@ opus = "0.3"
 png = "0.17"
 base64 = "0.22"
 str0m = { version = "0.26.0", default-features = false, features = ["aws-lc-rs"] }
+
+[dev-dependencies]
+iroh-relay = { version = "=1.2.0", default-features = false, features = ["server", "test-utils", "tls-ring"] }

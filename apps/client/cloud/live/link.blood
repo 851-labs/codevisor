@@ -129,6 +129,11 @@ priv fn State.follow(
                             end.post_latest(.Peers(s.peers(), s.account.count(s.device)), { e => e is .Peers(_, _) })
                         }
                     }
+                    // The key goes from here into the library that uses it, and nowhere else.
+                    .Relays(relays) => if s.plan() is .Some(plan)
+                        && move relay_link.identity_bytes(plan.login.secret, relays) is .Some(identity) {
+                        screen_media.channel.identify(identity)
+                    }
                     .Refresh | .Expired => refresh = true
                 }
             }
@@ -137,6 +142,7 @@ priv fn State.follow(
                 if path != 0 && s.account.session is .SignedIn(_) | .Offline(_) {
                     publish = true
                     let _ = jobs.try_send(.Wake)
+                    screen_media.channel.network_changed()
                     refresh = true
                 }
                 path = current
@@ -163,7 +169,11 @@ priv fn State.follow(
                 if !(s.account.session is .Offline(_)) {
                     match move s.plan() {
                         .Some(plan) => { let _ = jobs.try_send(.Connect(move plan)) }
-                        .None => { s.routes = []; let _ = jobs.try_send(.Disconnect) }
+                        .None => {
+                            s.routes = []
+                            let _ = jobs.try_send(.Disconnect)
+                            screen_media.channel.identify([])
+                        }
                     }
                     publish = true
                 }

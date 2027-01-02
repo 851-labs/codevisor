@@ -40,7 +40,7 @@ final class ScreenBroadcast {
       return try await ScreenSharingV2Encoders.make(
         .forViewer(chroma: start.chroma), configuration: config, metrics: metrics)
     }
-    connection = ScreenConnection(id: ticket, viewer: start.viewer.key) { [token] data in
+    connection = ScreenConnection(id: ticket, viewer: start.viewer.key, token: token) { [token] data in
       guard let address = try? JSONDecoder().decode(ServerScreenSharingMediaAddress.self, from: data) else { return }
       let grant = ServerScreenSharingMediaGrant(
         endpointId: address.endpointId, relayUrl: address.relayUrl, directAddrs: address.directAddrs, token: token)

@@ -21,4 +21,15 @@ pub fn open() -> Option<u64> needs { Native } {
     if handle == 0 { return .None }
     .Some(handle)
 }
+/// Who this app is in its network, for what it looks at and what it shares: the bytes of `relay_link.identity_bytes`,
+/// or none after signing out. Only the worker that has the key may call this.
+pub fn identify(identity: [u8]) needs { Native } {
+    let output: Vec<u8> = []
+    let _ = Native.call(0, 210, identity, mut output)
+}
+/// Another network, or the computer has slept.
+pub fn network_changed() needs { Native } {
+    let output: Vec<u8> = []
+    let _ = Native.call(0, 211, [], mut output)
+}
 pub fn close(handle: u64) needs { Native } { let _ = call(handle, 99, []) }

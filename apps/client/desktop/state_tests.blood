@@ -291,3 +291,12 @@ test "sharing that was turned off stays off, and a hidden desktop waits for its 
     send(mut s, .Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
     assert s.batch().subscription is .Baseline
 }
+
+test "the hint about system shortcuts goes with the picture" {
+    let s = State.open(client.workspaces.MachineId { text: "studio" }, .Native(""))
+    send(mut s, .Around(Around { keeps_system_keys: true }))
+    send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
+    assert s.toasts.is_visible("system-keys")
+    send(mut s, .Connection(.Failed(.TakenOver(.Some("Lena's Mac")))))
+    assert !s.toasts.is_visible("system-keys")
+}
