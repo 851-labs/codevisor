@@ -104,3 +104,18 @@ test "a film shows its first picture from here, or what its machine makes of it 
         assert other.ask_files() is .Some(.FileNews(.Looking(_, _)))
     }
 }
+
+test "a message keeps the first ten files, and says how many didn’t fit until there is room again" {
+    provide { client.samples.Media, Shelf } {
+        let (s, c) = (State.new(), ui.Cmds.new<Msg>())
+        let many: Vec<ui.Parcel> = []
+        for i in 0..12 { many.push(ui.Parcel { kind: .Other, source: "file:/notes/$i.txt", name: "$i.txt" }) }
+        let _ = s.on(.File(.Dropped(move many)), .Ready, mut c)
+        assert s.files.len() == 10 && s.files[9].name == "9.txt"
+        assert s.files_problem() == .Some("A message can carry at most 10 attachments. 2 more didn’t fit.")
+        let _ = s.on(.File(.Remove(s.files[0].id)), .Ready, mut c)
+        assert s.files_problem() is .None
+        let _ = s.on(.File(.Dropped([ui.Parcel { kind: .Other, source: "file:/notes/10.txt", name: "10.txt" }])), .Ready, mut c)
+        assert s.files.len() == 10 && s.files_problem() is .None
+    }
+}
