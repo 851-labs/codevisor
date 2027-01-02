@@ -59,8 +59,9 @@ fn State.project_sources(s: State) -> Vec<client.projects.Candidate> {
 
 fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<Msg>) -> Option<client.new_chat.Out> {
     if m is .Machine(.List(.Favorite(_))) | .Project(.List(.Favorite(_))) { s.chosen.records.disk.changed() }
-    let starting = m is .Compose(.DraftStarted(_, _))
-    let switching = m is .Compose(.DraftStarted(target, _)) && s.draft.switching(target)
+    let starting = m is .Compose(.DraftStarted(_, _) | .DraftKnown(_, _))
+    let switching = m is .Compose(.DraftStarted(target, _) | .DraftKnown(target, _)) && s.draft.switching(target)
+    let takes_last = switching || !s.draft.has_choice()
     let picked = m is .Compose(.DraftPick(_)) | .Compose(.Pick(_, _))
         | .Compose(.Search(.Panel(.Choose))) | .Compose(.Search(.Panel(.Pick(_))))
     let plan = m is .Plan(_) | .Ahead(.Plan(_) | .Drop | .Expire(_))
@@ -90,7 +91,7 @@ fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<M
     if s.sidebar.pending_setup(s.draft.pending_row()) { s.sidebar.show(s.known, s.shown, cmds.now()) }
     if plan || pending != s.draft.delivery() { s.chosen.records.disk.changed() }
     if plan { s.let_start(cmds.now()) }
-    if starting { s.draft.use_defaults(s.history.kept.choices.current, switching) }
+    if starting { s.draft.use_defaults(s.history.kept.choices.current, takes_last) }
     if picked { s.draft.store_choice(mut s.history.kept.choices.current) }
     if picker && (previous != s.last_target() || worktree != s.draft.using_worktree()) {
         s.chosen.records.disk.changed()

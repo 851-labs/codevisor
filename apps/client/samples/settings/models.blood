@@ -70,5 +70,6 @@ pub layer Models: client.models.Models needs { Catalog } {
         }
     }
     fn take_events() -> Vec<client.models.Event> { desk.with { mut d => std.mem.take(mut d.events) } }
+    fn known(_machine: client.workspaces.MachineId) -> Option<Vec<client.models.Harness>> { .None }
 }
 priv struct ModelDesk { serial: u64 = 0, events: Vec<client.models.Event> = [] }

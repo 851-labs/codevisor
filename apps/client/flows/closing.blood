@@ -83,7 +83,7 @@ fn Workers.run_while(
         let answers = fork { calls.run_worker<answers.live.Question, answers.Event>(k.answers_end) }
         defer std.tasks.Task.cancel(move answers)
         let agents = fork { calls.run_worker<harnesses.live.Operation, harnesses.Event>(k.agents_end) }
-        let models = fork { calls.run_worker<models.live.Question, models.Event>(k.models_end) }
+        let models = fork { calls.run_worker<models.live.Question, models.live.Told>(k.models_end) }
         let inspections = fork { inspections.live.run_worker(k.inspections_end) }
         let skills = fork { calls.run_worker<library.Question, workspaces.SkillEvent>(k.skills_end) }
         let devices = fork { calls.run_worker<simulators.live.Question, simulators.Event>(k.devices_end) }

@@ -20,6 +20,7 @@ priv layer UncheckedModels: client.models.Models {
         id
     }
     fn take_events() -> Vec<client.models.Event> { answers.with { mut all => std.mem.take(mut all) } }
+    fn known(_machine: client.workspaces.MachineId) -> Option<Vec<client.models.Harness>> { .None }
 }
 priv fn hear_news(mut d: kit.testing.TestWindow<Page, Msg>) needs { News } {
     for _ in 0..12 { for m in move d.page.state.take_news() { d.send_msg(m) } }
@@ -90,6 +91,43 @@ test "New Chat and a side chat don't ask for a sign-in while the check runs, and
             say_checked("studio")
             hear_news(mut d)
             assert !d.says(CHECKING) && d.shows("Harness and model") && d.says("Check the tests")
+        }
+    }
+}
+
+/// A machine after a start: it knows its chats, and its harnesses take their time.
+priv layer SlowModels: client.models.Models {
+    let answers: std.sync.Mutex<Vec<client.models.Event>> = std.sync.Mutex.new([])
+    let serial: std.sync.Mutex<u64> = std.sync.Mutex.new(800000)
+    fn ask(_machine: client.workspaces.MachineId, request: client.models.Request) -> core.RequestId {
+        let id = core.RequestId.new(serial.with { mut n => n += 1; n })
+        if request is .Session(_) {
+            let answer = client.models.Answer.Session(.Ok(client.models.Session { harness_id: "claude-code" }))
+            answers.with { mut all => all.push(client.models.Event { id, answer: move answer }) }
+        }
+        id
+    }
+    fn take_events() -> Vec<client.models.Event> { answers.with { mut all => std.mem.take(mut all) } }
+    fn known(_machine: client.workspaces.MachineId) -> Option<Vec<client.models.Harness>> {
+        .Some([client.models.Harness {
+            id: "claude-code", title: "Claude Code", options: [client.models.Parameter {
+                id: .Config("model"), title: "Model", current: "opus"
+                choices: [client.models.Choice { value: "opus", title: "Opus 5.6" }]
+            }]
+        }])
+    }
+}
+test "New Chat and an open chat show the models of the last time while the machine is still asked" {
+    for is_open in [false, true] {
+        provide { client.samples.Everything } {
+            let d = open_window(1280.0, client.samples.snapshot())
+            if is_open { open_workspace(mut d, "Add skin tones to the picker") }
+            provide { SlowModels } { hear_news(mut d) }
+            assert d.shows("Harness and model") && d.says("Opus 5.6") && !d.says("Loading")
+            if !is_open {
+                d.type_text("Good morning")
+                assert d.tab_to("Send")
+            }
         }
     }
 }

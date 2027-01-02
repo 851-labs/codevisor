@@ -1,0 +1,96 @@
+/// What each machine offered last, so that a start shows the models at once. Today's app keeps it in the same place and
+/// form, and either of the two shows what the other has seen.
+namespace client.models.live
+
+pub const PLACE: str = "harness-config-server-capabilities"
+
+pub struct Shelf { priv machines: Vec<Shelved> = [] }
+priv struct Shelved { machine: client.workspaces.MachineId, offers: Vec<Offer> }
+/// A harness that somebody can use: as the server described it, for the file, and as a composer shows it.
+struct Offer { json: str, shown: client.models.Harness }
+/// What an answer says: nothing about harnesses, about all of them, or about one.
+enum News { None, All(Vec<Offer>), Some(Vec<Offer>) }
+
+/// `json` is what the file says. A list that can't be read is as good as none.
+pub fn Shelf.read(json: Option<str>) -> Shelf {
+    let out = Shelf {}
+    let text = json ?? return out
+    // The machines send it again in a moment.
+    let all = std.json.decode<Map<str, api.Json>>(text) ?? return out
+    for (id, list) in all.entries() {
+        // One machine with something unknown doesn't take the others with it.
+        let found = list.read<Vec<api.HarnessCapability>>() ?? continue
+        out.machines.push(Shelved {
+            machine: client.workspaces.MachineId { text: id.clone() }
+            offers: offers(api.ServerCapabilities { harnesses: move found })
+        })
+    }
+    out
+}
+/// Only the harnesses that are ready, and without their skills, which belong to a project.
+fn offers(move all: api.ServerCapabilities) -> Vec<Offer> {
+    let out: Vec<Offer> = []
+    for cap in move all.harnesses {
+        if !cap.harness.enabled || !(cap.harness.readiness.state is .Ready) { continue }
+        cap.skills = .None
+        cap.unapplied_config_selections = .None
+        out.push(Offer { shown: usable(cap), json: std.json.encode(cap) })
+    }
+    out
+}
+
+fn Shelf.known(s: Shelf, machine: client.workspaces.MachineId) -> Option<Vec<client.models.Harness>> {
+    let i = s.machines.find_index({ one => one.machine == machine })?
+    if s.machines[i].offers.is_empty() { return .None }
+    .Some([offer.shown.clone() for offer in s.machines[i].offers])
+}
+/// Takes what a machine says now, and gives the text for the file when it is different. A harness that couldn't be
+/// asked keeps the models it had, here and in `answer`.
+fn Shelf.learn(
+    mut s: Shelf, machine: client.workspaces.MachineId, move news: News, mut answer: client.models.Answer
+) -> Option<str> {
+    let (all, is_whole) = match move news {
+        .None => return .None, .All(offers) => (move offers, true), .Some(offers) => (move offers, false)
+    }
+    let i = s.machines.find_index({ one => one.machine == machine }) ?? s.machines.len()
+    if i == s.machines.len() { s.machines.push(Shelved { machine: machine.clone(), offers: [] }) }
+    let before = std.mem.take(mut s.machines[i].offers)
+    for offer in mut all {
+        if !offer.shown.options.is_empty() { continue }
+        let .Some(at) = before.find_index({ old => old.shown.id == offer.shown.id }) else { continue }
+        offer = before[at].clone()
+        if answer is .Catalog(.Ok(_)) { answer.keep_options(offer.shown) }
+    }
+    for old in before {
+        if all.any({ offer => offer.shown.id == old.shown.id }) { continue }
+        // The machine will say whether somebody is still signed in there.
+        if !is_whole || answer.is_checking(old.shown.id) { all.push(old.clone()) }
+    }
+    let is_new = before.len() != all.len()
+    for at in 0..all.len() { if !is_new && before[at].json != all[at].json { is_new = true } }
+    s.machines[i].offers = move all
+    if is_new { .Some(s.text()) } else { .None }
+}
+priv fn client.models.Answer.keep_options(mut a: client.models.Answer, old: client.models.Harness) {
+    if !(a is .Catalog(.Ok(_))) { return }
+    let .Catalog(.Ok(all)) = std.mem.replace(mut a, .Catalog(.Ok([]))) else { return }
+    for h in mut all { if h.id == old.id && h.options.is_empty() { h.options = old.options.clone() } }
+    a = .Catalog(.Ok(move all))
+}
+priv fn client.models.Answer.is_checking(a: client.models.Answer, harness: str) -> bool {
+    a is .Catalog(.Ok(all)) && all.any({ h => h.id == harness && h.access is .Checking })
+}
+priv fn Shelf.text(s: Shelf) -> str {
+    let out = "{"
+    for one in s.machines {
+        if out.len() > 1 { out.push(",") }
+        out.push("${std.json.encode(one.machine.text)}:[")
+        for i in 0..one.offers.len() {
+            if i > 0 { out.push(",") }
+            out.push(one.offers[i].json)
+        }
+        out.push("]")
+    }
+    out.push("}")
+    out
+}
