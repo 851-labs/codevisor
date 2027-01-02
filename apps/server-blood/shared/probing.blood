@@ -19,7 +19,7 @@ pub fn token(app: server.app.App, id: str, rejected: Option<str>) -> server.valu
 
 pub fn probe(app: server.app.App, id: str, is_for_sharing: bool = false) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } {
     if !app.settings.shares_accounts || is_capturing(app, id) { return .None }
-    if is_login_pending(app, id)? { return .Some(shown(update_row(app, id, Standing.Checking.change())?)) }
+    if is_signing_in(app, id) { return .Some(shown(update_row(app, id, Standing.Checking.change())?)) }
     let account = account_of(app, id)?
     let native = row_of(app, id)?
     if account is .None && !belongs_here(id, native) { return .None }

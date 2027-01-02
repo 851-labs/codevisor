@@ -8,25 +8,25 @@ fn alias(app: server.app.App, id: str, target: str) needs { server.app.AppHost }
 
 fn login_target(app: server.app.App, id: str) -> Option<str> needs { server.app.AppHost } fails { server.vault.Refusal } { noted(app, "login:$id")?.owned("value") }
 
-fn is_login_pending(app: server.app.App, id: str) -> bool needs { server.app.AppHost } fails { server.vault.Refusal } { noted(app, "pending:$id")?.is_on("value") }
+fn is_signing_in(app: server.app.App, id: str) -> bool { app.shared.signing_in.has(id) }
 
 fn is_capturing(app: server.app.App, id: str) -> bool { app.shared.capturing.has(id) }
 
 fn await_login(app: server.app.App, profile: str, target: str) needs { server.app.AppHost } fails { server.vault.Refusal } {
     let _ = app.shared.capturing.add(profile)
     note(app, "login:$profile", server.values.text(target))?
-    note(app, "pending:$target", server.values.flag(true))?
+    let _ = app.shared.signing_in.add(target)
 }
 
-fn complete_login(app: server.app.App, profile: str, target: str) needs { server.app.AppHost } fails { server.vault.Refusal } {
+fn complete_login(app: server.app.App, profile: str, target: str) {
     let _ = app.shared.capturing.drop(profile)
-    note(app, "pending:$target", server.values.flag(false))?
+    let _ = app.shared.signing_in.drop(target)
 }
 
 pub fn login_failed(app: server.app.App, profile: str) needs { server.app.AppHost } {
     if !app.settings.shares_accounts || !app.shared.capturing.drop(profile) { return }
     let target: Option<Option<str>> = try login_target(app, profile)
-    if (target ?? .None) is .Some(known) { let _: Option<()> = try note(app, "pending:$known", server.values.flag(false)) }
+    if (target ?? .None) is .Some(known) { let _ = app.shared.signing_in.drop(known) }
 }
 
 fn takeover_key(app: server.app.App, credential: str) -> Option<str> needs { server.app.AppHost } fails { server.vault.Refusal } { noted(app, "takeover:$credential")?.owned("value") }
