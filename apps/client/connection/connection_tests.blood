@@ -346,3 +346,15 @@ test "children with no pane are indexed by their creator and leave when detached
     assert family.len() == 2 && family[0].id.text == "one" && family[1].id.text == "two"
     assert family[0].attention is .Working && family[1].harness == "codex"
 }
+
+test "a server of this computer that is gone says what helps, and another machine only that it is away" {
+    provide { std.sys.MemFs } {
+        let _ = try std.sys.Fs.make_dir_all("/data")
+        let gone = api.Failure.Unreachable { reason: "No answer" }
+        let here = Place.Folder("/data")
+        assert here.explain(gone.clone()).message().starts_with("Codevisor’s server on this computer doesn’t answer.")
+        assert Place.At(api.Address { url: "http://there" }).explain(gone.clone()) == gone
+        let _ = try std.sys.write_text("/data/server-startup.json", r#"{"state":"failed","error":"ENOSPC: no space left"}"#)
+        assert here.explain(gone.clone()).message() == client.launch.NO_ROOM
+    }
+}

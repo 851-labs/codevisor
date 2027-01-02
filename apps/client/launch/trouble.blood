@@ -1,0 +1,29 @@
+/// What keeps the server of this computer from working, in words that help. The server and its database speak to
+/// developers.
+namespace client.launch
+
+pub const NO_ROOM: str = "Codevisor’s server can’t save anything on this computer. Check that its disk isn’t full. Then it starts by itself."
+/// What is in there can often be saved by somebody who knows the format. So nobody is told to delete it.
+pub const DAMAGED_CHATS: str = "The file with the chats of this computer is damaged. Don’t delete it, and tell us with Report Issue. Chats on your other machines aren’t affected."
+
+@derive(Copy, Eq, Show) pub enum ServerTrouble { NoRoom, DamagedChats, Other }
+pub fn ServerTrouble.of(said: str) -> ServerTrouble {
+    let text = std.text.lower(said)
+    for sign in ["enospc", "no space left", "disk is full", "sqlite_full"] { if text.contains(sign) { return .NoRoom } }
+    for sign in ["disk image is malformed", "file is not a database", "sqlite_corrupt", "sqlite_notadb"] {
+        if text.contains(sign) { return .DamagedChats }
+    }
+    .Other
+}
+/// For a person. What nobody knows stays as the server said it.
+pub fn in_plain_words(said: str) -> str {
+    match ServerTrouble.of(said) { .NoRoom => NO_ROOM, .DamagedChats => DAMAGED_CHATS, .Other => said.clone() }
+}
+
+test "a full disk and a damaged database are told in words that help" {
+    for (said, words) in [
+        ("ENOSPC: no space left on device, write", NO_ROOM), ("database or disk is full", NO_ROOM)
+        ("database disk image is malformed", DAMAGED_CHATS), ("file is not a database", DAMAGED_CHATS)
+        ("Port 1 is taken", "Port 1 is taken")
+    ] { assert in_plain_words(said) == words }
+}

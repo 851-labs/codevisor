@@ -43,11 +43,24 @@ fn Server.failure_reach(s: Server, why: api.Failure) -> client.workspaces.Reach 
 
 /// Why nobody answers on this computer, if the server said so before it ended.
 fn Place.explain(p: Place, move why: api.Failure) -> api.Failure needs { std.sys.Fs } {
-    if p is .Folder(folder) && why is .Unreachable { .. } && move last_trouble(folder) is .Some(reason) {
-        return .Unreachable { reason }
-    }
-    why
+    let .Folder(folder) = p else { return why }
+    if !(why is .Unreachable { .. }) { return why }
+    if move last_trouble(folder) is .Some(said) { return .Unreachable { reason: client.launch.in_plain_words(said) } }
+    if !has_room(folder) { return .Unreachable { reason: client.launch.NO_ROOM } }
+    .Unreachable { reason: "Codevisor’s server on this computer doesn’t answer. It usually comes back by itself." }
 }
+/// With a full disk the server can't write down why it ended.
+priv fn has_room(folder: str) -> bool needs { std.sys.Fs } {
+    // Without the folder there has never been a server.
+    if !(std.sys.Fs.exists(folder) ?? false) { return true }
+    let trial = "$folder/.client-room"
+    let written = try std.sys.Fs.write(trial, Vec.filled(ROOM_BYTES, 0u8))
+    // It may not be there after all.
+    let _ = try std.sys.Fs.remove(trial)
+    written is .Ok(_)
+}
+/// As much as a file takes at least.
+priv const ROOM_BYTES: u64 = 4096
 /// Why the last start of the server failed, if it did. It writes that down for us.
 priv fn last_trouble(folder: str) -> Option<str> needs { std.sys.Fs } {
     let text = (try std.sys.Fs.read_text("$folder/server-startup.json")).ok()?
