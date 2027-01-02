@@ -308,7 +308,7 @@ describe("@codevisor/agent-runtime", () => {
 
     await expect(
       run(runtime.createAgentSession("gemini", "/tmp/project", () => undefined))
-    ).rejects.toThrow("ACP harness is unavailable")
+    ).rejects.toThrow("not found on PATH")
     await expect(
       run(runtime.createAgentSession("missing", "/tmp/project", () => undefined))
     ).rejects.toThrow("Unknown harness")

@@ -263,7 +263,7 @@ export const makeAcpProvider = (
       const launch = yield* runtimeEffect("resolveHarness", () => {
         const resolved = resolveLaunch(definition, environment)
         if (resolved === undefined) {
-          throw new Error(`ACP harness is unavailable: ${definition.id}`)
+          throw new Error(unavailableReadiness(definition, environment).detail)
         }
         return resolved
       })

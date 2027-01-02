@@ -2,7 +2,7 @@ namespace server.acp
 
 pub fn connect(host: server.harness.Host, opening: server.harness.Opening) -> (server.harness.Client, std.sync.Channel<server.harness.Incoming>, Option<str>) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
     let definition = opening.definition
-    let .Some(program) = chosen_program(host, definition) else { fail server.harness.refused("resolveHarness", "ACP harness is unavailable: ${definition.id}") }
+    let .Some(program) = chosen_program(host, definition) else { fail server.harness.refused("resolveHarness", unavailable_reason(definition, host.shell_env())) }
     let env = launch_env(opening, server.harness.passed_during(try host.env_for(opening.folder), "resolveEnvironment")?)
     let file_args = server.harness.passed_during(try write_launch_files(host, definition), "writeLaunchFiles")?
 
