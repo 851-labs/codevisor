@@ -2,7 +2,7 @@
 namespace client.dictation.live
 
 pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.dictation.Event>>) needs {
-    client.voice.device.Native, client.calls.Addresses, worker.Wake
+    client.voice.device.Native, client.mac_host.Native, client.calls.Addresses, worker.Wake
     std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random
 } {
     let line = end.recv() ?? return
@@ -11,10 +11,16 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.dictation.Event>>)
     while move job is .Some(one) {
         job = match move one {
             .Start(id, host) => {
-                // The microphone first: what is said while the recogniser opens waits in the device.
-                let mic = Microphone.open(id)
-                let after = match recogniser() { .Provider => run_provider(mut mic, line, host) }
-                mic.close()
+                let after = match recogniser() {
+                    .System => run_system(id, line)
+                    .Provider => {
+                        // The microphone first: what is said while the connection opens waits in the device.
+                        let mic = Microphone.open(id)
+                        let next = run_provider(mut mic, line, host)
+                        mic.close()
+                        move next
+                    }
+                }
                 match move after { .Closed => .None, .TimedOut => line.next(), .Job(next) => .Some(move next) }
             }
             .ShowPermissions => { client.voice.device.Native.permissions(); line.next() }
@@ -22,10 +28,14 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.dictation.Event>>)
         }
     }
 }
-/// Who makes words of what is said. Each has a file here with one function, which takes the turns of the microphone and
-/// tells what it heard.
-priv enum Recogniser {
+/// Who makes words of what is said. Each has a file here with one function, which runs until the dictation is over and
+/// gives back the job that ended it.
+enum Recogniser {
+    /// The one of the system. It costs nothing, and the sound stays on this computer.
+    System
     /// The provider whose key the person gave, through the server of this computer.
     Provider
 }
-priv fn recogniser() -> Recogniser { .Provider }
+fn recogniser() -> Recogniser needs { client.mac_host.Native } {
+    if client.mac_host.can_dictate() { .System } else { .Provider }
+}

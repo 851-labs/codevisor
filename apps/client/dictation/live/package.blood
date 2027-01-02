@@ -6,7 +6,7 @@ Package {
         Dep { name: "client.dictation" }, Dep { name: "core" }, Dep { name: "client.workspaces" }, Dep { name: "api" }
         Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "worker", caps: [.Clock] }
-        Dep { name: "client.voice.device", allow_ffi: true }
+        Dep { name: "client.voice.device", allow_ffi: true }, Dep { name: "client.mac_host", allow_ffi: true }
         Dep { name: "http_client", caps: [.Net, .Random, .Scheduler] }
     ]
 }

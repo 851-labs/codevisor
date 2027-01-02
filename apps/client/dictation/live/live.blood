@@ -8,18 +8,25 @@ priv struct Desk {
     serial: u64 = 0
     host: Option<client.workspaces.MachineId> = .None
     running: Option<core.RequestId> = .None
+    writer: client.dictation.Writer = .Provider
 }
 
-pub layer Live(line: view worker.ClientEnd<Job, client.dictation.Event>): client.dictation.Dictation {
+pub layer Live(line: view worker.ClientEnd<Job, client.dictation.Event>): client.dictation.Dictation needs {
+    client.mac_host.Native
+} {
     let desk: std.sync.Mutex<Desk> = std.sync.Mutex.new(Desk {})
     fn offer(host: Option<client.workspaces.MachineId>) {
         let stops: Option<core.RequestId> = desk.with { mut d =>
+            if d.host.is_none() && host.is_some() {
+                d.writer = match recogniser() { .System => .ThisComputer, .Provider => .Provider }
+            }
             d.host = host.clone()
             if d.host.is_none() { d.running.take() } else { .None }
         }
         if stops is .Some(id) { line.send_latest(.Cancel(id), { _ => false }) }
     }
     fn is_offered() -> bool { desk.with { mut d => d.host.is_some() } }
+    fn writer() -> client.dictation.Writer { desk.with { mut d => d.writer } }
     fn start() -> core.RequestId {
         let (id, host): (core.RequestId, Option<client.workspaces.MachineId>) = desk.with { mut d =>
             d.serial += 1

@@ -5,14 +5,6 @@ namespace client.dictation.live
 priv const PATH: str = "/v1/voice/dictation/socket"
 priv const CONNECT_TIMEOUT_MS: u64 = 5_000
 
-@derive(std.Json) priv struct Reply {
-    type: str
-    settled: str = ""
-    unsure: str = ""
-    reason: str = ""
-    message: str = ""
-}
-
 fn run_provider(mut mic: Microphone, line: worker.WorkerEnd<Job, client.dictation.Event>
     host: client.workspaces.MachineId) -> worker.NextJob<Job> needs {
     client.voice.device.Native, client.calls.Addresses, worker.Wake
@@ -49,7 +41,7 @@ priv fn talk(
         }
         if sent is .Err(_) { return mic.fails(line, .Lost) }
         let heard: Option<client.dictation.Heard> = match move (try socket.message(1)) {
-            .Ok(.Text(text)) => heard_in(text)
+            .Ok(.Text(text)) => news_in(text)
             .Ok(.Binary(_)) | .Err(.TimedOut) => .None
             .Ok(.Closed(_)) | .Err(_) => .Some(.Failed(.Lost))
         }
@@ -59,28 +51,4 @@ priv fn talk(
             if is_over { return .TimedOut }
         }
     }
-}
-priv fn heard_in(text: str) -> Option<client.dictation.Heard> {
-    let reply = std.json.decode<Reply>(text) catch { _ => return .None }
-    match reply.type {
-        "words" => .Some(.Words { settled: reply.settled, unsure: reply.unsure })
-        "done" => .Some(.Done)
-        "failed" => .Some(.Failed(match reply.reason {
-            "no-key" => .NoKey
-            "lost" => .Lost
-            _ => .Refused(reply.message)
-        }))
-        _ => .None
-    }
-}
-
-test "the server's words, its end and its reasons are understood, and news from a later server are left alone" {
-    let words = r#"{"type":"words","settled":"Hello","unsure":" wor"}"#
-    assert heard_in(words) is .Some(.Words { settled: "Hello", unsure: " wor" })
-    assert heard_in(r#"{"type":"done"}"#) is .Some(.Done)
-    assert heard_in(r#"{"type":"failed","reason":"no-key","message":"Add one"}"#) is .Some(.Failed(.NoKey))
-    let refused = r#"{"type":"failed","reason":"refused","message":"No credit"}"#
-    assert heard_in(refused) is .Some(.Failed(.Refused("No credit")))
-    assert heard_in(r#"{"type":"failed","reason":"lost","message":""}"#) is .Some(.Failed(.Lost))
-    assert heard_in(r#"{"type":"speed","value":3}"#) is .None && heard_in("?") is .None
 }

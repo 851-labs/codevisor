@@ -1,0 +1,37 @@
+/// Dictation with the recogniser of the Mac. The Swift library has the microphone too, so this only passes on what the
+/// person wants and what it tells.
+namespace client.dictation.live
+
+fn run_system(id: core.RequestId, line: worker.WorkerEnd<Job, client.dictation.Event>) -> worker.NextJob<Job> needs {
+    client.mac_host.Native, client.voice.device.Native, worker.Wake
+} {
+    if !client.mac_host.start_speech(id.number) {
+        line.post(client.dictation.Event { id, heard: .Failed(.Unavailable) })
+        return .TimedOut
+    }
+    loop {
+        match move line.next_within(8) {
+            .Job(.Finish(one)) => if one == id { client.mac_host.finish_speech(id.number) }
+            .Job(.Cancel(one)) => if one == id {
+                client.mac_host.cancel_speech(id.number)
+                return .TimedOut
+            }
+            .Job(.ShowPermissions) => client.voice.device.Native.permissions()
+            .Job(next) => {
+                client.mac_host.cancel_speech(id.number)
+                return .Job(move next)
+            }
+            .Closed => {
+                client.mac_host.cancel_speech(id.number)
+                return .Closed
+            }
+            .TimedOut => {}
+        }
+        while client.mac_host.take_speech(id.number) is .Some(text) {
+            let news = news_in(text) ?? continue
+            let is_over = news is .Done | .Failed(_)
+            line.post(client.dictation.Event { id, heard: move news })
+            if is_over { return .TimedOut }
+        }
+    }
+}

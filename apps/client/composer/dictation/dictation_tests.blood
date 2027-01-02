@@ -119,3 +119,24 @@ test "a refused microphone leads to its settings once, and another try starts an
     s.tell(.Toggle)
     assert s.is_dictating()
 }
+
+test "a better reading takes the place of settled words, and what stands around them stays" {
+    let s = speaking("Then  now", 5, 5)
+    s.says("make the side bar", "")
+    s.says("make the sidebar remember its width", " and")
+    assert s.text() == "Then make the sidebar remember its width and now"
+    s.picks_up(.Done)
+    s.says("something late", "")
+    assert s.text() == "Then make the sidebar remember its width and now"
+}
+
+test "a language that is downloaded first shows how far it is, and can be cancelled" {
+    let s = State.new()
+    s.dictation = .Ready
+    s.tell(.Toggle)
+    s.tell(.Started(core.RequestId.new(1)))
+    s.picks_up(.Preparing(0.4))
+    assert s.take() is .Some(t) && t.stage is .Preparing { done, .. } && done == 0.4
+    s.picks_up(.Listening)
+    assert s.take() is .Some(t) && t.stage is .Listening { .. }
+}

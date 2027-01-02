@@ -1,0 +1,43 @@
+/// The Mac's own recogniser, as the Swift library offers it. It has the microphone, the language and the permission.
+/// Every call answers at once.
+namespace client.mac_host
+
+priv const AVAILABLE: u64 = 310
+priv const START: u64 = 311
+priv const FINISH: u64 = 312
+priv const CANCEL: u64 = 313
+priv const TAKE: u64 = 314
+/// News is small. What is longer isn't news.
+priv const MOST_NEWS_BYTES: u64 = 1_048_576
+
+/// Whether it can write down the language of this person, also if that has to be downloaded first. No on older systems.
+pub fn can_dictate() -> bool needs { Native } {
+    let empty: Vec<u8> = []
+    Native.call(AVAILABLE, 0, [], mut empty) == 1
+}
+/// Starts dictation `id`, and asks for the microphone the first time. What comes of it says `take_speech`. One that
+/// still runs is cancelled. No if there is nothing to start.
+pub fn start_speech(id: u64) -> bool needs { Native } {
+    let empty: Vec<u8> = []
+    Native.call(START, id, [], mut empty) == 1
+}
+/// The microphone goes off. The last words still come, and then `done`.
+pub fn finish_speech(id: u64) needs { Native } {
+    let empty: Vec<u8> = []
+    let _ = Native.call(FINISH, id, [], mut empty)
+}
+/// The microphone goes off, and nothing more comes of it.
+pub fn cancel_speech(id: u64) needs { Native } {
+    let empty: Vec<u8> = []
+    let _ = Native.call(CANCEL, id, [], mut empty)
+}
+/// The oldest news of dictation `id`, as JSON, which `client.dictation.live.news_in` reads. Without room the call says
+/// how many bytes it has, and with exactly so many it gives them and forgets them.
+pub fn take_speech(id: u64) -> Option<str> needs { Native } {
+    let bytes: Vec<u8> = []
+    let size = Native.call(TAKE, id, [], mut bytes)
+    if size == 0 || size > MOST_NEWS_BYTES { return .None }
+    bytes.resize_u8(size, 0)
+    if Native.call(TAKE, id, [], mut bytes) != size { return .None }
+    (try std.bytes.to_str(bytes)).ok()
+}

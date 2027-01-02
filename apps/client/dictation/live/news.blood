@@ -1,0 +1,62 @@
+/// What a recogniser tells, whoever it is: one JSON object at a time. The Swift library of the Mac and the server that
+/// asks the provider both write it, and nothing else of them is known here.
+///
+///     {"type":"preparing","done":0.4}                        the language is being downloaded, from 0 to 1
+///     {"type":"listening"}                                   the microphone is on, and what is said counts
+///     {"type":"level","level":0.3}                           how loud it is, from 0 to 1, 20 times a second
+///     {"type":"words","settled":"Make the","unsure":" side"} all that was said since the start
+///     {"type":"done"}                                        after finishing, and nothing comes after it
+///     {"type":"failed","reason":"refused","message":"…"}     the same, when it went wrong
+///
+/// **Words** always come whole, so the newest replace all that came before. `settled` shows as written and `unsure`
+/// paler behind it, with the space between the two. Settled text may still be replaced once by a better reading of the
+/// same words, until `done`. A piece that was replaced stays as it is, or the text would never come to rest.
+///
+/// **Reasons**: `microphone-denied`, `no-device`, `no-key`, `lost`, `unavailable`, and `refused`, whose `message` the
+/// person reads. What was heard before a failure stays in the message field.
+///
+/// Silence is no reason to end, however long it is.
+namespace client.dictation.live
+
+@derive(std.Json) priv struct News {
+    type: str
+    done: f32 = 0.0
+    level: f32 = 0.0
+    settled: str = ""
+    unsure: str = ""
+    reason: str = ""
+    message: str = ""
+}
+fn news_in(text: str) -> Option<client.dictation.Heard> {
+    let n = std.json.decode<News>(text) catch { _ => return .None }
+    match n.type {
+        "preparing" => .Some(.Preparing(n.done))
+        "listening" => .Some(.Listening)
+        "level" => .Some(.Level(n.level))
+        "words" => .Some(.Words { settled: n.settled, unsure: n.unsure })
+        "done" => .Some(.Done)
+        "failed" => .Some(.Failed(match n.reason {
+            "microphone-denied" => .MicrophoneDenied
+            "no-device" => .NoDevice
+            "no-key" => .NoKey
+            "lost" => .Lost
+            "unavailable" => .Unavailable
+            _ => .Refused(n.message)
+        }))
+        _ => .None
+    }
+}
+
+test "every kind of news is understood, and those of a later version are left alone" {
+    assert news_in(r#"{"type":"preparing","done":0.5}"#) is .Some(.Preparing(done)) && done == 0.5
+    assert news_in(r#"{"type":"listening"}"#) is .Some(.Listening)
+    assert news_in(r#"{"type":"level","level":0.25}"#) is .Some(.Level(loud)) && loud == 0.25
+    let words = r#"{"type":"words","settled":"Hello","unsure":" wor"}"#
+    assert news_in(words) is .Some(.Words { settled: "Hello", unsure: " wor" })
+    assert news_in(r#"{"type":"done"}"#) is .Some(.Done)
+    assert news_in(r#"{"type":"failed","reason":"microphone-denied"}"#) is .Some(.Failed(.MicrophoneDenied))
+    assert news_in(r#"{"type":"failed","reason":"no-key","message":"Add one"}"#) is .Some(.Failed(.NoKey))
+    let refused = r#"{"type":"failed","reason":"refused","message":"No credit"}"#
+    assert news_in(refused) is .Some(.Failed(.Refused("No credit")))
+    assert news_in(r#"{"type":"speed","value":3}"#) is .None && news_in("?") is .None
+}

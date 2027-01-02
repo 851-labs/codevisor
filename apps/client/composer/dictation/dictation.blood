@@ -7,6 +7,8 @@ namespace client.composer
     Wanted
     /// The microphone isn't on yet: the system may be asking for it.
     Opening(core.RequestId)
+    /// The language of the person is being downloaded, from 0 to 1.
+    Preparing { id: core.RequestId, done: f32 }
     Listening { id: core.RequestId, since: u64 }
     /// Somebody kept it. The service doesn't know yet, or still settles the last words.
     Keeping { id: core.RequestId, since: u64, told: bool }
@@ -44,7 +46,7 @@ priv const MOST_LEVELS: u64 = 400
 fn TakeStage.id(t: TakeStage) -> Option<core.RequestId> {
     match t {
         .Wanted => .None
-        .Opening(id) | .Listening { id, .. } | .Keeping { id, .. } => .Some(id)
+        .Opening(id) | .Preparing { id, .. } | .Listening { id, .. } | .Keeping { id, .. } => .Some(id)
     }
 }
 /// What the service has to hear of a dictation that ends now.
@@ -76,7 +78,7 @@ pub fn State.ask_dictation(s: State) -> Option<Msg> needs { client.dictation.Dic
             client.dictation.Dictation.finish(id)
             .Some(.Dictate(.Told(id)))
         }
-        .Opening(_) | .Listening { .. } | .Keeping { told: true, .. } => .None
+        .Opening(_) | .Preparing { .. } | .Listening { .. } | .Keeping { told: true, .. } => .None
     }
 }
 
@@ -126,7 +128,7 @@ fn State.end_dictation(mut s: State) {
 fn State.keep_dictation(mut s: State) {
     let take = s.take() ?? return
     match take.stage {
-        .Wanted | .Opening(_) => s.cancel_dictation()
+        .Wanted | .Opening(_) | .Preparing { .. } => s.cancel_dictation()
         .Listening { id, since } => s.move_take(.Keeping { id, since, told: false })
         .Keeping { .. } => {}
     }
@@ -142,7 +144,12 @@ priv fn State.cancel_dictation(mut s: State) {
 priv fn State.hear_words(mut s: State, move heard: client.dictation.Heard, now: u64) {
     let .On(take) = std.mem.replace(mut s.dictation, .Ready) else { return }
     match move heard {
-        .Listening => if take.stage is .Opening(id) { take.stage = .Listening { id, since: now } }
+        .Preparing(done) => if take.stage is .Opening(id) | .Preparing { id, .. } {
+            take.stage = .Preparing { id, done: ui.clamp01(done) }
+        }
+        .Listening => if take.stage is .Opening(id) | .Preparing { id, .. } {
+            take.stage = .Listening { id, since: now }
+        }
         .Level(level) => if take.stage is .Listening { .. } {
             if take.levels.len() >= MOST_LEVELS { let _ = take.levels.try_remove(0) }
             take.levels.push(ui.clamp01(level))
