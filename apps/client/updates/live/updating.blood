@@ -123,7 +123,7 @@ priv fn after_no_answer(
     let may_have_begun = match why {
         .Refused { status, .. } => status == 408 || status == 502 || status == 503 || status == 504
         .Interrupted { .. } | .Unreadable { .. } => true
-        .Unreachable { .. } => false
+        .Unreachable { .. } | .Updating { .. } => false
     }
     if !may_have_begun { return .Refused(why.message()) }
     if place.update(false, channel) is .Ok(now) {

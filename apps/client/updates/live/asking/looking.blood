@@ -109,8 +109,8 @@ priv fn ask_about_server(
                     h.version = .Unread(h.version.info())
                 }
                 // A sandbox is only listed while it runs, so its row has to say something.
-                .Err(.Unreachable { .. } | .Interrupted { .. }) => if h.is_sandbox() && h.version is .Unasked {
-                    h.version = .Unread(.None)
+                .Err(.Unreachable { .. } | .Interrupted { .. } | .Updating { .. }) => {
+                    if h.is_sandbox() && h.version is .Unasked { h.version = .Unread(.None) }
                 }
             }
         }

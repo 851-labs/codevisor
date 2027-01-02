@@ -121,7 +121,7 @@ fn State.show_children(mut s: State) {
 /// A message to a machine that may rest. It waits under the chat until the machine is back.
 fn State.wake_for(mut s: State, e: client.chats.ChatEvent) {
     let waits = e.changes.any({ c =>
-        c is .Waiting(all) && all.any({ w => w.stage is .Sending | .Waiting })
+        c is .Waiting(all) && all.any({ w => w.stage is .Sending | .Waiting(_) })
     })
     if !waits { return }
     for w in s.known.workspaces {

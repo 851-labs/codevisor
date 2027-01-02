@@ -87,6 +87,7 @@ priv fn launched(result: Result<Launched, api.Failure>, endpoint: str) -> Result
             .Ok(url.text.clone())
         }
         .Err(.Unreachable { .. } | .Interrupted { .. }) => .Err(.Offline)
+        .Err(.Updating { reason }) => .Err(.Refused(reason.clone()))
         .Err(.Refused { status, message }) => .Err(if status == 404 { .Gone } else { .Refused(message.clone()) })
         .Err(.Unreadable { .. }) => .Err(.Unusable)
     }
