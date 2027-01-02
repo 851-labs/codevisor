@@ -8,6 +8,7 @@ public struct HarnessFailureNotice: View {
   private let inBotConversation: Bool
   private let retry: (() -> Void)?
   private let switchAccount: () -> Void
+  private let openHarnesses: () -> Void
 
   public init(
     failure: HarnessFailureStop,
@@ -15,7 +16,8 @@ public struct HarnessFailureNotice: View {
     harnessName: String?,
     inBotConversation: Bool,
     retry: (() -> Void)?,
-    switchAccount: @escaping () -> Void
+    switchAccount: @escaping () -> Void,
+    openHarnesses: @escaping () -> Void
   ) {
     self.failure = failure
     self.detail = detail
@@ -23,6 +25,7 @@ public struct HarnessFailureNotice: View {
     self.inBotConversation = inBotConversation
     self.retry = retry
     self.switchAccount = switchAccount
+    self.openHarnesses = openHarnesses
   }
 
   public var body: some View {
@@ -38,6 +41,7 @@ public struct HarnessFailureNotice: View {
     switch failure {
     case .forbidden: "\(harnessName ?? "The agent") refused the request"
     case .harnessFailed: "Agent stopped with an error"
+    case .notInstalled: "\(harnessName ?? "The agent") isn’t installed"
     }
   }
 
@@ -47,11 +51,17 @@ public struct HarnessFailureNotice: View {
       retryAction(emphasis: .quiet) + [switchAccountAction]
     case .harnessFailed:
       retryAction(emphasis: .primary)
+    case .notInstalled:
+      retryAction(emphasis: .quiet) + [openSettingsAction]
     }
   }
 
   private var switchAccountAction: TranscriptInlineCard.Action {
     TranscriptInlineCard.Action("Switch Account", emphasis: .primary, perform: switchAccount)
+  }
+
+  private var openSettingsAction: TranscriptInlineCard.Action {
+    TranscriptInlineCard.Action("Open Settings", emphasis: .primary, perform: openHarnesses)
   }
 
   private func retryAction(emphasis: TranscriptInlineCard.Action.Emphasis) -> [TranscriptInlineCard.Action] {
