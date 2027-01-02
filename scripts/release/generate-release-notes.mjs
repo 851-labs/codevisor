@@ -65,13 +65,21 @@ const heading = channel === "alpha" ? `Codevisor ${version} Alpha` : `Codevisor 
 const sections = Object.entries(groups)
   .filter(([, entries]) => entries.length > 0)
   .map(([name, entries]) => `## ${name}\n\n${entries.join("\n")}`)
+const title = `# ${heading}`
+const completeNotes = completeNotesUrl(updateOrigin, version)
 const summaryFile = join(import.meta.dirname, "notes", `${version}.md`)
 const summary =
   channel === "stable" && existsSync(summaryFile)
-    ? [readFileSync(summaryFile, "utf8").trim(), "# Every change"]
-    : []
-const notes = `# ${heading}\n\n${[...summary, ...sections].join("\n\n")}\n`
+    ? readFileSync(summaryFile, "utf8").trim()
+    : undefined
+const listed = summary === undefined ? sections : [summary, "# Every change", ...sections]
+const notes = `${[title, ...listed].join("\n\n")}\n`
 writeFileSync(output, notes)
-if (githubOutput)
-  writeFileSync(githubOutput, githubNotes(notes, completeNotesUrl(updateOrigin, version)))
+if (githubOutput) {
+  const page =
+    summary === undefined
+      ? githubNotes(notes, completeNotes)
+      : `${title}\n\n${summary}\n\nEvery single change is in the [complete notes](${completeNotes}).\n`
+  writeFileSync(githubOutput, page)
+}
 console.log(`Wrote ${records.length} commits from ${baseTag ?? "repository start"} to ${output}`)
