@@ -151,6 +151,8 @@ To try sending, run `./b server --fake-agent`. It has a folder of its own, a wor
 ./b drive start --server-data "$(./b server --fake-agent --folder)" --cache build/fake-agent-cache
 ```
 
+To try an app in a chat, there is a board to click in, in `packages/blood/scripts/trial-apps`: a list that scrolls by itself, a field, a tool call, a link, a message to the agent, and something that grows after a second. `server.mjs` is its plugin, for any server. With `--samples`, run `node packages/blood/scripts/trial-apps/page.mjs` and send “Show the board”. Both need the client with Chromium.
+
 For a text of your own, `POST /dev/transcript-stress` makes a chat with `{"action":"seed","folderPath":"/any/folder","title":"Fix it","turns":3}`, and its answer has the `sessionId`. Then `{"action":"chunk","sessionId":"…","text":"Hello"}` streams text into it, and `{"action":"finish","sessionId":"…"}` ends its turn.
 
 ## Options of the app
