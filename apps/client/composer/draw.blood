@@ -44,7 +44,9 @@ pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Lay
     // Reserve the busy row even before an answer starts. Typing the first letter
     // must not move the editor when Send appears alongside Stop.
     let speaking = if bot && s.is_dictating() { SIDE + INSET } else { 0.0 }
-    let controls = if s.surface is .Chat && w < 320.0 && !(s.picker is .Initial) { SIDE + 4.0 } else { 0.0 }
+    // The microphone takes its place from the names of the model and the mode, so they get a row earlier.
+    let least: f32 = if s.dictation.is_offered() { 350.0 } else { 320.0 }
+    let controls = if s.surface is .Chat && w < least && !(s.picker is .Initial) { SIDE + 4.0 } else { 0.0 }
     let c = Layout {
         w: width, surface: s.surface, menu, controls, reserve, speaking, extra, look: move look, flow: move flow
     }
