@@ -30,7 +30,7 @@ final class ComputerUseRecording: NSObject, SCStreamDelegate, @unchecked Sendabl
     super.init()
   }
 
-  func start(filter: SCContentFilter) throws {
+  func start(_ source: ComputerUseRecordingSource) throws {
     operationLock.lock()
     defer { operationLock.unlock() }
     guard !isFinished else { throw BridgeError("The recording was cancelled before capture started.") }
@@ -44,9 +44,9 @@ final class ComputerUseRecording: NSObject, SCStreamDelegate, @unchecked Sendabl
     config.queueDepth = 3
     config.pixelFormat = kCVPixelFormatType_32BGRA
     config.ignoreShadowsSingleWindow = true
-    stream = SCStream(filter: filter, configuration: config, delegate: self)
+    stream = SCStream(filter: source.filter, configuration: config, delegate: self)
     let video = try ComputerUseVideoWriter(
-      url: fileURL, size: size, fps: options.fps,
+      url: fileURL, size: size, fps: options.fps, reasonForNoPicture: { source.reasonForNoPicture() },
       onStarted: { [weak self] in self?.captureStarted() },
       onFinished: { [weak self] duration in self?.captureFinished(duration: duration) },
       onError: { [weak self] error in self?.fail(error) })

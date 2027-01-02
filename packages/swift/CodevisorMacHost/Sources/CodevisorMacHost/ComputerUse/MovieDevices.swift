@@ -1,3 +1,4 @@
+import ComputerUse
 import Foundation
 import ScreenCaptureKit
 
@@ -5,7 +6,7 @@ import ScreenCaptureKit
 final class MovieDevices {
   static let shared = MovieDevices()
   private var loading: [UInt64: Task<Void, Never>] = [:]
-  private var sources: [UInt64: MovieSource] = [:]
+  private var sources: [UInt64: ComputerUseRecordingSource] = [:]
   private var streams: [UInt64: MovieStream] = [:]
 
   func receive(_ op: UInt64, _ ticket: UInt64, _ bytes: Data) {
@@ -45,18 +46,18 @@ final class MovieDevices {
   private func load(_ ticket: UInt64, list: Bool, data: Data) {
     loading[ticket] = Task {
       do {
-        let content = try await MovieSource.available()
+        let targets = try await ComputerUseRecordingTargets.load()
         guard !Task.isCancelled else { return }
         loading.removeValue(forKey: ticket)
         if list {
-          captureReply(ticket, "targets", MovieSource.targets(content))
+          captureReply(ticket, "targets", targets.list)
           return
         }
         let choice = try JSONDecoder().decode(Choice.self, from: data)
-        let source: MovieSource
+        let source: ComputerUseRecordingSource
         switch (choice.window, choice.display) {
-        case (let window?, nil): source = try MovieSource(content: content, windowID: window)
-        case (nil, let display?): source = try MovieSource(content: content, displayID: display)
+        case (let window?, nil): source = try targets.window(window)
+        case (nil, let display?): source = try targets.display(display)
         default: throw MacHostFailure("Expected one recording target.")
         }
         sources[ticket] = source
@@ -89,7 +90,7 @@ final class MovieDevices {
       at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     let url = directory.appendingPathComponent("recording-\(UUID().uuidString).mp4")
     let stream = try MovieStream(
-      url: url, width: options.width, height: options.height, fps: options.fps,
+      url: url, source: source, width: options.width, height: options.height, fps: options.fps,
       started: { captureReply(ticket, "started") },
       finished: { duration in
         Task { @MainActor in

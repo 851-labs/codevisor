@@ -242,7 +242,7 @@ public final class ComputerUseBridge: @unchecked Sendable {
     guard let tool = message["tool"] as? String else { throw BridgeError("Unsupported helper request") }
     let arguments = message["arguments"] as? [String: Any] ?? [:]
     switch tool {
-    case "list_recording_targets": return textResult(try json(recordings.targets()))
+    case "list_recording_targets": return textResult(try json(recordings.targets().list))
     case "start_recording":
       return textResult(try json(recordings.start(sessionID: sessionID, arguments: arguments)))
     case "recording_status":

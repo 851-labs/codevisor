@@ -75,6 +75,8 @@ profile=$(mktemp -d)
 
 A separate profile isolates the client and the server. It does not isolate macOS permissions. Check a short window recording and a display recording with the cursor disabled. Close the window while recording and check that no attachment is returned. Disconnect during startup and verify that the recording never appears.
 
+Which windows macOS has a picture of (measured on macOS 26.6): a window that others cover records like one in front, and so does one on another Space. For a minimized window or a hidden app the stream sends one frame marked `suspended` and nothing more, until the window shows again. Then the recording ends at once and says why, instead of after ten seconds. A window that is hidden in the middle keeps its last picture. Almost every app also has about five windows that nobody ever sees, such as one for each menu bar, and macOS lists them first. They are on no Space, so the list of targets leaves them out. `packages/swift/ComputerUse` has the targets and the movie writer for both apps.
+
 ### Stop menu
 
 Show up to four app icons and keep one menu action per activity. The menu uses the Swift cursor shape, colors, and spacing. A recording has a separate Stop Recording action so a person can end a recording without closing the agent's chat. Closing a preview leaves that action available. Match the exact activity when a user clicks Stop, even if an app has since been replaced. A terminated app fails its active recording.
@@ -142,7 +144,7 @@ The local preview samples a 64-pixel crop of that same pointer with its tip at t
 - [ ] (M) Watch an agent that uses an app on another computer, with its pointer, and open that desktop from the live view. Simulated answers work.
 - [ ] (M) Two chats side by side each show the app of their agent. Now only the one that had the keyboard last does.
 - [ ] (S) Keep an app behind every window of mine while an agent clicks in it by position. Now only the window I work in comes back on top, in both apps.
-- [ ] (M) Record a window that others cover, or a hidden one. In a trial with Calculator macOS never sent a first picture, and the recording ended after ten seconds with "did not respond in time". With the window in front it began in 0.2 seconds. Both apps wait for that picture in the same way. In other trials a covered window did record, while its live view was running and the agent had just used the app, so find out first what makes the difference. The picture that an agent gets when it reads the app could be the first one.
+- [ ] (S) Show an agent a window on another Space, or behind a full-screen app. macOS refuses the single picture of it that `get_app_state` asks for, in both apps, but a recording of it works.
 - [ ] (S) Click in Calculator by position. With the signed app of January 1, 13:05, nothing arrived, in the background and in front, and the agent heard "delivered". By element it worked. That app still had other hands (before #3573), so try it again first.
 - [ ] (S) Open a recording from the chat where the agent put it, with a real agent. The practice agent can't write its own answers.
 - [ ] (S) Say on the sheet that macOS asks for an administrator's password or Touch ID. Neither app does.

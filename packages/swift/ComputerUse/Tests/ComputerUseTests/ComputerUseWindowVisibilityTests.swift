@@ -23,6 +23,19 @@ struct ComputerUseWindowVisibilityTests {
     #expect(visibility == expected)
   }
 
+  @Test(
+    "Says why a window can't be recorded, and what helps",
+    arguments: [
+      (ComputerUseWindowVisibility.minimized, "Restore it with windowAction"),
+      (.appHidden, "Calculator is hidden"),
+      (.closed, "Call list_recording_targets again"),
+      (.visible, "Raise it with windowAction"),
+      (.otherSpace, "Raise it with windowAction"),
+    ])
+  func unrecordable(visibility: ComputerUseWindowVisibility, expected: String) {
+    #expect(computerUseUnrecordableReason(visibility, appName: "Calculator").contains(expected))
+  }
+
   @Test("Asks the window server with raw window IDs, the only form its description call reads")
   func windowIDList() {
     let list = computerUseWindowIDList([7, 4_000_000_000])
