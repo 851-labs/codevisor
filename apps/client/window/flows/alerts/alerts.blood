@@ -1,0 +1,37 @@
+/// What sounds and shows outside the window when a chat has news.
+namespace client.window
+
+pub fn State.test_sound(s: State) -> Option<str> {
+    if s.chosen.preferences.is_on(.Sounds) { .Some(s.chosen.preferences.text(.FinishedSound)) } else { .None }
+}
+pub fn State.notifications(
+    mut s: State, host: u64, active: bool, news: Vec<Msg>
+) -> Vec<Msg> needs { client.notifications.Desktop } {
+    let out: Vec<Msg> = []
+    let (open, outside) = (s.attention_chat(), s.chat_outside())
+    s.alerts.follow(host, open)
+    let front = if outside.is_some() { outside.clone() } else { open.clone() }
+    if active && front is .Some(target) {
+        if outside.is_none() && s.inspector.reading() && s.inspector.readable_transcript() is .None {
+            s.alerts.opening(host, target)
+        } else if !s.alerts.watching(target) {
+            let effect = s.alerts.focus(host, target)
+            if effect is .ReadThrough(sequence) {
+                client.notifications.Desktop.send(.Clear(target.clone()))
+                out.push(s.reads(target.machine, target.chat, sequence))
+            }
+        }
+    } else { s.alerts.leave(host) }
+    for m in news {
+        let .Machines(updates) = m else { continue }
+        for d in move s.alerts.batch(s.known, updates) {
+            if d.effect.apply(d.target, d.title, d.bot, active, s.chosen.preferences) is .Some(n) {
+                out.push(s.reads(d.target.machine, d.target.chat, n))
+            }
+        }
+    }
+    for event in move client.notifications.Desktop.take_events() {
+        if move event is .Open(target) { out.push(.OpenAlert(move target)) }
+    }
+    out
+}

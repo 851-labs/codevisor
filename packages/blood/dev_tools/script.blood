@@ -14,6 +14,8 @@
 ///     3.0 pick 2                    choose the second item of the open menu, or close it with 0
 ///     3.0 pick 1 ticked             press the first button of an alert with its box ticked
 ///     3.0 choose /Projects/lamp     answer an open file dialog, only without a window; pick 0 cancels it
+///     3.0 drop 300 200 /a b.txt | /c    let go of files of another app there, only without a window
+///     3.0 carry 300 200 /a b.txt    hold them over that point
 ///     3.2 settle                    wait until nothing moves, 3 s at most
 ///     3.2 mark scroll               in the report of --bench, what follows is a part with this name
 ///     3.2 shot after-press          capture the window; time stands still meanwhile
@@ -34,6 +36,9 @@ namespace dev_tools.script
     PickMenuItem { item: u32 }
     /// Answers a file dialog.
     ChooseFile { path: str }
+    /// Files of another app that are held over a point, or let go where they were held last.
+    CarryFiles { x: f64, y: f64, paths: Vec<str> }
+    DropFiles
     Settle
     Screenshot { name: str }
     /// What follows counts as a part of its own in the report.
@@ -51,7 +56,8 @@ namespace dev_tools.script
 /// Whether it happens in a window, so it can't be done while the app has none.
 fn Action.needs_window(a: Action) -> bool {
     match a {
-        .Event { .. } | .PressLabel { .. } | .ResizeWindow { .. } | .Show(_) | .Screenshot { .. } => true
+        .Event { .. } | .PressLabel { .. } | .ResizeWindow { .. } | .Show(_) | .Screenshot { .. }
+        | .CarryFiles { .. } | .DropFiles => true
         .PickMenuItem { .. } | .ChooseFile { .. } | .Settle | .Mark { .. } | .ClickDock | .ChooseCommand { .. } | .Quit => false
     }
 }
@@ -186,13 +192,14 @@ priv fn wheel(mut out: Vec<Step>, at: u64, dx: f64, dy: f64, length: f64) {
 /// The word after the time of a line, which says what happens.
 @derive(Copy, Eq) enum Verb {
     Move, Down, Up, Click, RightClick, Glide, Drag, Wheel, Press, Key, Type, Pick, Choose, Settle
-    Shot, Mark, Size, Front, Behind, Side, With, Hold, Dock, Menu, Item, Quit
+    Shot, Mark, Size, Front, Behind, Side, With, Hold, Dock, Menu, Item, Quit, Carry, Drop
 }
 priv fn Verb.parse(word: str) -> Option<Verb> {
     .Some(match word {
         "move" => .Move, "down" => .Down, "up" => .Up, "click" => .Click, "rightclick" => .RightClick
         "glide" => .Glide, "drag" => .Drag, "wheel" => .Wheel, "press" => .Press, "key" => .Key, "type" => .Type
         "pick" => .Pick, "choose" => .Choose, "settle" => .Settle, "shot" => .Shot, "mark" => .Mark, "size" => .Size
+        "carry" => .Carry, "drop" => .Drop
         "front" => .Front, "behind" => .Behind, "side" => .Side
         "with" => .With, "hold" => .Hold, "dock" => .Dock, "menu" => .Menu, "item" => .Item, "quit" => .Quit
         _ => return .None
@@ -206,7 +213,8 @@ priv fn Verb.argument_kind(v: Verb) -> ArgumentKind {
         // The last number of these is how long they take.
         .Glide | .Drag => .Numbers(5)
         .Wheel => .Numbers(3)
-        .Press | .Key | .Type | .Pick | .Choose | .Shot | .Mark | .Side | .With | .Hold | .Menu | .Item => .Words
+        .Press | .Key | .Type | .Pick | .Choose | .Shot | .Mark | .Side | .With | .Hold | .Menu | .Item
+        | .Carry | .Drop => .Words
         .Settle | .Front | .Behind | .Dock | .Quit => .Nothing
     }
 }
@@ -291,6 +299,15 @@ priv fn add_line(mut out: Vec<Step>, line: str) fails { std.Malformed } {
             out.push(Step { at_ms: at, action: .PickMenuItem { item: item.to_u32() | ticked } })
         }
         .Choose => out.push(Step { at_ms: at, action: .ChooseFile { path: rest } })
+        .Carry | .Drop => {
+            if words.len() < 5 { fail std.Malformed { at: 0 } }
+            let (x, y) = (number(words[2])?, number(words[3])?)
+            let named = rest[words[2].len()..].trim()[words[3].len()..].clone()
+            let paths = [one.trim().clone() for one in named.split(" | ") if !one.trim().is_empty()]
+            if paths.any({ path: str => !path.starts_with("/") }) { fail std.Malformed { at: 0 } }
+            out.push(Step { at_ms: at, action: .CarryFiles { x, y, paths } })
+            if verb is .Drop { out.push(Step { at_ms: at + 64, action: .DropFiles }) }
+        }
         .Settle => out.push(Step { at_ms: at, action: .Settle })
         .Shot => out.push(Step { at_ms: at, action: .Screenshot { name: rest } })
         .Mark => out.push(Step { at_ms: at, action: .Mark { name: rest } })

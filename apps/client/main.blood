@@ -150,7 +150,7 @@ pub fn main() -> u8 {
                     profile.Local(workers.local), profile.Store(workers.local)
                     profile.LiveDrafts(workers.local)
                     media.live.Live(workers.downloads), notifications.live.Live, MachineHarnesses(workers.agents)
-                    login_item.Native, login_item.System, opener.Linux, opener.System
+                    login_item.Native, login_item.System, opener.Linux, opener.System, trash.Native, trash.System
                     updates.live.LiveUpdates(workers.updates), installed.SelfUpdate(this_app)
                     computer.permissions.Privacy, sounds.Audio, sounds.Host(workers.audio, workers.browser)
                     samples.Sandboxes, NoSampleWorld
@@ -305,8 +305,8 @@ priv fn App.run_turn(
         playback.Native, control.native.Native, screen_media.decode.Native, ui.MacUnsafeHost, ui.MacPanelHost
         desktops.Desktops, mac_viewer.MacViewer, mac_host.Native
         errors.Reports, errors.live.Native, window.News, notifications.Desktop
-        webview.Pages, web.Routes, ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket
-        std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio
+        webview.Pages, web.Routes, ui.WindowHost, ui.ProbeHost, ui.PrivateBoard
+        dev_tools.film.Encoder, dev_tools.drive.Socket, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio
     } {
     if id is .Pane(key) { a.browser.remember(key, sh.host_handle()) }
     if id is .Pane(_) | .Main { a.browser.dress(w.slab.v.look.dark) }

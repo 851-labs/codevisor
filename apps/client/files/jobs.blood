@@ -1,0 +1,182 @@
+namespace client.files
+
+/// Something that happens to files on the machine. They go there one after another, and each shows until it is done.
+struct Job { op: client.workspaces.Operation, stage: Stage = .Waiting }
+enum Stage {
+    Waiting
+    /// On its way, with how much of it is done.
+    Sent(client.workspaces.Wait, f32)
+    /// It stays until the person tries again or puts it away. `Job.op` is what is left to do.
+    Failed(str)
+}
+
+fn State.send(mut s: State, move op: client.workspaces.Operation) { s.jobs.push(Job { op: move op }) }
+
+fn State.ask_job(s: State, space: client.workspaces.Workspace) -> Option<Msg> needs { client.workspaces.Files } {
+    for job in s.jobs {
+        if job.stage is .Waiting {
+            return .Some(.Sending(client.workspaces.Files.transfer(space.machine, space.root, job.op)))
+        }
+    }
+    .None
+}
+fn State.begin_job(mut s: State, id: core.RequestId, mut cmds: ui.Cmds<Msg>) {
+    let i = s.jobs.find_index({ job => job.stage is .Waiting }) ?? return
+    s.jobs[i].stage = .Sent(.Quiet(id), 0.0)
+    cmds.after(std.time.millis(100), .Slow(id))
+}
+priv fn State.job_of(s: State, id: core.RequestId) -> Option<u64> {
+    s.jobs.find_index({ job => job.stage is .Sent(wait, _) && wait.id() == id })
+}
+fn State.show_job(mut s: State, id: core.RequestId) {
+    let i = s.job_of(id) ?? return
+    if s.jobs[i].stage is .Sent(wait, share) { s.jobs[i].stage = .Sent(wait.reveal(id), share) }
+}
+fn State.job_progress(mut s: State, id: core.RequestId, share: f32) {
+    let i = s.job_of(id) ?? return
+    if s.jobs[i].stage is .Sent(wait, _) { s.jobs[i].stage = .Sent(wait, share) }
+}
+fn State.finish_job(
+    mut s: State, id: core.RequestId, move result: Result<str, client.workspaces.Stopped>, now: u64
+) -> Option<Out> {
+    let i = s.job_of(id) ?? return .None
+    let job = s.jobs.remove(i) catch { std.NotFound => return .None }
+    match move result {
+        .Err(stopped) => {
+            let client.workspaces.Stopped { why, rest } = move stopped
+            // Part of it may be there or gone by now.
+            let reason = if why is .Interrupted { .. } { "Disconnected · check the destination" } else { why.message() }
+            if !(rest is .Download { .. }) { s.read_again() }
+            s.jobs.push(Job { op: move rest, stage: .Failed(move reason) })
+            .None
+        }
+        .Ok(text) => match move job.op {
+            .Rename(old, next) => {
+                s.renamed(old, next)
+                .Some(.Renamed(move old, move next))
+            }
+            .Remove(paths, _) => {
+                s.tree.remove(paths)
+                s.matches.remove(paths)
+                s.read_again()
+                .None
+            }
+            .Upload { to, .. } => {
+                if !to.is_empty() { s.tree.set_open(to, true, now) }
+                s.read_again()
+                .None
+            }
+            .Download { .. } => { s.transfer = .Status(move text); .None }
+        }
+    }
+}
+/// Git and the folders that show say what is there now.
+priv fn State.read_again(mut s: State) {
+    s.refresh_marks()
+    if s.query.is_empty() { s.refresh_tree() } else { s.load = .Waiting(.Search(s.query.clone())) }
+}
+/// Tries what failed first once more.
+fn State.retry_job(mut s: State) {
+    let i = s.jobs.find_index({ job => job.stage is .Failed(_) }) ?? return
+    s.jobs[i].stage = .Waiting
+}
+fn State.dismiss_job(mut s: State) {
+    let i = s.jobs.find_index({ job => job.stage is .Failed(_) }) ?? return
+    let _ = s.jobs.remove(i) catch { std.NotFound => return }
+}
+
+priv fn name_of(path: str) -> str { std.path.file_name(path) ?? path.clone() }
+priv fn all_of(verb: str, paths: [str]) -> str {
+    if paths.len() == 1 { "$verb ${name_of(paths[0])}" } else { "$verb ${paths.len()} items" }
+}
+fn Job.label(job: Job) -> str {
+    match job.op {
+        .Download { path, .. } => all_of("Downloading", [path.clone()])
+        .Upload { items, .. } => all_of("Uploading", [one.path.clone() for one in items])
+        .Rename(old, _) => all_of("Renaming", [old.clone()])
+        .Remove(paths, _) => all_of("Deleting", paths)
+    }
+}
+
+// What is removed
+
+/// The rows that are selected, without what goes along in a selected folder.
+fn State.request_removal(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let paths = s.visible().dragged_ids()
+    if paths.is_empty() { return }
+    if s.removal is .Trash { s.send(.Remove(move paths, .Trash)); return }
+    let title = if paths.len() == 1 { "Delete “${name_of(paths[0])}”?" } else { "Delete ${paths.len()} items?" }
+    let alert = ui.Alert.new<Msg>(title, "It’s deleted right away on the remote machine. You can’t undo this.")
+    alert.button("Delete", .Destructive, .Remove(move paths))
+    alert.cancel("Cancel")
+    cmds.alert(move alert)
+}
+/// Whether the folder is on this computer, where the Trash keeps what is removed.
+pub fn State.removes(mut s: State, how: client.workspaces.Removal) { s.removal = how }
+fn State.removal_title(s: State) -> str {
+    if s.removal is .Forever { return "Delete…" }
+    if std.os.target() is .Windows { "Move to Recycle Bin" } else { "Move to Trash" }
+}
+
+// At the bottom, as long as there is something to say
+
+priv const STATUS_HEIGHT: f32 = 34.0
+/// Why something failed takes up to three lines.
+priv const FAILURE_HEIGHT: f32 = 60.0
+
+/// What runs, or else what went wrong first.
+fn State.shown_job(s: State) -> Option<u64> {
+    if s.jobs.find_index({ job => job.stage is .Sent(.Visible(_), _) }) is .Some(i) { return .Some(i) }
+    s.jobs.find_index({ job => job.stage is .Failed(_) })
+}
+fn State.status_height(s: State) -> f32 {
+    if s.shown_job() is .Some(i) { return if s.jobs[i].stage is .Failed(_) { FAILURE_HEIGHT } else { STATUS_HEIGHT } }
+    if s.transfer is .Attaching(_, _) | .Status(_) { STATUS_HEIGHT } else { 0.0 }
+}
+fn State.draw_status(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let small = kit.Button { role: .Ghost, size: .Small }
+    let pad = ui.Insets { left: kit.SPACE_XS, right: kit.SPACE_XS }
+    kit.divider(mut v, "line", p)
+    let box = ui.Box { w: .Fill, h: .Fixed(s.status_height() - 1.0), gap: kit.SPACE_XS, align: .Center, pad }
+    v.row("status", box) { mut v =>
+        if s.shown_job() is .Some(i) {
+            let job = s.jobs[i]
+            if job.stage is .Failed(reason) {
+                let icon = v.open_stack("sign", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0) })
+                let look = kit.IconStyle { x: 8.0, pt: 13.0, color: kit.Tone.Warning.color(p) }
+                kit.draw_icon(mut v, "warning", client.icons.Icon.Warning.symbol(), look, p)
+                v.end(move icon)
+                // A word that doesn't fit leaves a gap at the end of its line.
+                line(mut v, reason, (w - 100.0) * 2.6, p)
+                let look = kit.IconButton { role: .Ghost, side: 24.0, symbol_size: 12.0 }
+                let again = client.icons.Icon.Again.symbol()
+                kit.icon_button(mut v, "retry job", "Try Again", again, look, p, .RetryJob)
+                let cross = client.icons.Icon.Dismiss.symbol()
+                kit.icon_button(mut v, "dismiss job", "Dismiss", cross, look, p, .DismissJob)
+                return
+            }
+            kit.spinner(mut v, "busy", job.label(), 16.0, p)
+            let share = if job.stage is .Sent(_, part) && part > 0.0 { " · ${(part * 100.0).to_i64()}%" } else { "" }
+            line(mut v, "${job.label()}$share", w - 40.0, p)
+            return
+        }
+        match s.transfer {
+            .Attaching(batch, stage) => {
+                kit.spinner(mut v, "busy", "Preparing files", 16.0, p)
+                line(mut v, progress_text(batch, stage), w - 40.0, p)
+            }
+            .Status(message) => {
+                line(mut v, message, w - 80.0, p)
+                kit.button(mut v, "dismiss", "Dismiss", small, p, .Dismiss)
+            }
+            .Idle | .Dragging | .Choosing(_) | .Saving(_) => {}
+        }
+    }
+}
+/// As much as fits, and all of it for a screen reader.
+priv fn line(mut v: ui.View<Msg>, words: str, room: f32, p: kit.Palette) {
+    let font = p.font(.Callout)
+    let short = kit.truncate(mut v, words, font, std.num.max(room, 40.0), .Middle)
+    v.text_box("words", short, .Fill, .Hug, v.style(ui.Style { font, color: .Some(p.secondary) }))
+    v.describe_name(words)
+}

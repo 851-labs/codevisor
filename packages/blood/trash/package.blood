@@ -1,0 +1,15 @@
+/// Moves a file or folder of this computer to the Trash of the system, from where the person can bring it back.
+Package {
+    name: "trash"
+    caps: []
+    ffi: Ffi {
+        symbols: ["blood_trash_put"]
+        linux: Link { c_sources: ["linux/trash.c"], c_flags: ["-std=c23"] }
+        macos: Link {
+            c_sources: ["mac/trash.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["Foundation"]
+        }
+        windows: Link { c_sources: ["windows/trash.c"], c_flags: ["-std=c23"], libs: ["ole32", "shell32"] }
+    }
+}

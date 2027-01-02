@@ -1,0 +1,16 @@
+/// The Trash of the system. Each call waits for the disk, so a worker makes it.
+namespace trash
+
+pub shareable service Trash {
+    /// False when it is still where it was. It is never deleted instead.
+    fn put(path: str) -> bool
+}
+pub shareable extern service Native { fn put(path: [u8]) -> u64 = "blood_trash_put" }
+pub layer System: Trash needs { Native } {
+    fn put(path: str) -> bool { Native.put(std.bytes.of_str(path)) == 1 }
+}
+
+// Only asks for what isn't there: nothing of a test belongs into the Trash of whoever runs it.
+@tag("live") test "what isn't there can't go to the Trash" {
+    provide { Native, System } { assert !Trash.put("/nowhere/at all") && !Trash.put("") }
+}

@@ -9,15 +9,26 @@ pub enum Entries {
     Found(Vec<Entry>, Coverage), NoFolder
 }
 pub enum Operation {
-    Download { path: str, to: str }, Upload { to: str, paths: Vec<str> }, Rename(str, str), Remove(Vec<str>)
+    Download { path: str, to: str }, Upload { to: str, items: Vec<Luggage> }, Rename(str, str)
+    Remove(Vec<str>, Removal)
 }
+/// What becomes of a file that is removed. Only on this computer it can come back.
+@derive(Copy, Eq, Show) pub enum Removal { Trash, Forever }
+/// A file or folder of this computer that goes up.
+@derive(Eq, Show) pub struct Luggage { pub path: str, pub placed: Option<Placed> = .None }
+/// A folder that is there already, and what it still lacks after a try that broke off. All but `folder` is below it.
+@derive(Eq, Show) pub struct Placed { pub folder: str, pub folders: Vec<str>, pub files: Vec<str> }
+/// Why an operation ended too soon. `rest` is what a second try has to do, without what is done.
+pub struct Stopped { pub why: api.Failure, pub rest: Operation }
 pub enum FileEvent {
     Changes(core.RequestId, Result<api.WorkspaceFileChanges, api.Failure>)
     Listed(core.RequestId, Result<Entries, api.Failure>)
-    Transferred(core.RequestId, Result<str, api.Failure>)
+    /// How much of it is done, from 0 to 1.
+    Progress(core.RequestId, f32)
+    Transferred(core.RequestId, Result<str, Stopped>)
 }
 pub fn FileEvent.id(e: FileEvent) -> core.RequestId {
-    match e { .Changes(id, _) | .Listed(id, _) | .Transferred(id, _) => id }
+    match e { .Changes(id, _) | .Listed(id, _) | .Progress(id, _) | .Transferred(id, _) => id }
 }
 pub service Files {
     fn changes(machine: MachineId, workspace: WorkspaceId) -> core.RequestId

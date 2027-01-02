@@ -1,0 +1,203 @@
+/// Files and whole folders of this computer on their way into a checkout.
+namespace client.checkout
+
+/// So many files go up side by side, so that many small ones don't wait for each other.
+priv const SIDE_BY_SIDE: u64 = 4
+/// What the Finder leaves in folders. Nobody means to send it.
+priv const LEFT_OUT: str = ".DS_Store"
+
+@derive(std.Json) priv struct FolderRequest { path: str, @std.Json(omit_empty: true) conflict: Option<str> = .None }
+
+/// One request for a file. `item` is the place of what it belongs to.
+struct Piece { item: u64, below: str, from: str, to: str, conflict: str, bytes: u64 }
+struct Trip {
+    next: u64 = 0
+    /// Of each piece, whether it has arrived.
+    arrived: Vec<bool>
+    sent: u64 = 0, told: u64 = 0
+    /// The first thing that went wrong. Nothing new begins after it.
+    failure: Option<api.Failure> = .None
+}
+
+/// Sends all, and tells `tell` how much of it is there whenever that is another hundredth.
+fn send_up(
+    at: api.Address, root: str, to: str, items: Vec<client.workspaces.Luggage>, tell: f32 -> ()
+) -> Result<str, client.workspaces.Stopped> needs {
+    api.Transport, std.sys.Fs, std.sys.Net, std.sys.Poll, std.tasks.Tasks
+} {
+    let plan: Vec<client.workspaces.Luggage> = []
+    let pieces: Vec<Piece> = []
+    let problem: Option<api.Failure> = .None
+    for item in items {
+        // What is after a failure waits for the second try as it is.
+        if problem is .Some(_) { plan.push(item.clone()); continue }
+        let (known, why) = prepare(at, joined(root, to), item)
+        problem = move why
+        if problem is .None { add_pieces(joined(root, to), known, plan.len(), mut pieces) }
+        plan.push(move known)
+    }
+    if move problem is .Some(why) { return .Err(.{ why, rest: .Upload { to: to.clone(), items: move plan } }) }
+    let total: u64 = 0
+    for one in pieces { total += one.bytes }
+    let trip: std.sync.Mutex<Trip> = std.sync.Mutex.new(Trip { arrived: [false for _ in pieces] })
+    scope {
+        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        for _ in 0..std.num.min(SIDE_BY_SIDE, pieces.len()) {
+            tasks.push(fork { carry(at, pieces, trip, total, tell) })
+        }
+        for one in move tasks { std.tasks.Task.join_ok(move one) }
+    }
+    let Trip { arrived, failure, .. } = std.sync.Mutex.into_inner(move trip)
+    let .Some(why) = move failure else { return .Ok("") }
+    .Err(.{ why, rest: .Upload { to: to.clone(), items: without_arrived(plan, pieces, arrived) } })
+}
+
+/// Makes a folder on the machine, and finds what is in the one here. A file, or a folder that is there, is ready.
+priv fn prepare(at: api.Address, into: str, item: client.workspaces.Luggage) -> (
+    client.workspaces.Luggage, Option<api.Failure>
+) needs { api.Transport, std.sys.Fs } {
+    let known = item.clone()
+    let name = std.path.file_name(item.path) ?? ""
+    if name.is_empty() || name == "." || name == ".." { return (move known, .Some(unreadable(item.path))) }
+    if known.placed is .None {
+        // The person hears its name.
+        let info = std.sys.Fs.stat(item.path) ?? return (move known, .Some(unreadable(name)))
+        if !(info.kind is .Dir) { return (move known, .None) }
+        let (folders, files) = contents(item.path) ?? return (move known, .Some(unreadable(name)))
+        match move make_folder(at, joined(into, name), .Some("keepBoth")) {
+            .Ok(folder) => known.placed = .Some(.{ folder, folders, files })
+            .Err(why) => return (move known, .Some(why))
+        }
+    }
+    if known.placed is .Some(placed) {
+        let left = placed.folders.clone()
+        while !left.is_empty() {
+            if move make_folder(at, joined(placed.folder, left[0]), .None) is .Err(why) {
+                let client.workspaces.Placed { folder, files, .. } = placed.clone()
+                known.placed = .Some(.{ folder, folders: move left, files })
+                return (move known, .Some(why))
+            }
+            // It isn't empty, so there is a first one.
+            let _ = left.remove(0) catch { std.NotFound => break }
+        }
+        known.placed = .Some(.{ folder: placed.folder.clone(), folders: [], files: placed.files.clone() })
+    }
+    (move known, .None)
+}
+priv fn unreadable(name: str) -> api.Failure { .Unreadable { reason: "Can’t read $name" } }
+/// Gives the folder as the machine named it: with `keepBoth` that can be another one.
+priv fn make_folder(at: api.Address, path: str, conflict: Option<str>) -> Result<str, api.Failure> needs {
+    api.Transport
+} {
+    let r = api.Request.new(.Post, "/v1/fs/mkdir")
+    r.body = std.json.encode(FolderRequest { path: path.clone(), conflict: conflict.clone() })
+    match move api.Transport.send(at, r).read<Placed>() {
+        .Ok(placed) => .Ok(placed.path.clone())
+        .Err(why) => .Err(move why)
+    }
+}
+
+/// The empty folders in this one, and its files. Files bring their folders along. It doesn't follow links, which can
+/// lead in circles or far out of the folder.
+fn contents(folder: str) -> Option<(Vec<str>, Vec<str>)> needs { std.sys.Fs } {
+    let (folders, files): (Vec<str>, Vec<str>) = ([], [])
+    let open: Vec<str> = [""]
+    while !open.is_empty() {
+        // It isn't empty, so there is a last one.
+        let below = open.pop() catch { std.NotFound => break }
+        // Without all of it nothing goes up, and the person hears of it.
+        let all: Vec<std.sys.DirEntry> = std.sys.Fs.list(if below.is_empty() { folder.clone() } else { "$folder/$below" })
+            ?? return .None
+        if all.is_empty() && !below.is_empty() { folders.push(below.clone()) }
+        for one in all {
+            let path = if below.is_empty() { one.name.clone() } else { "$below/${one.name}" }
+            if one.kind is .Dir { open.push(move path) }
+            else if one.kind is .File && one.name != LEFT_OUT { files.push(move path) }
+        }
+    }
+    .Some((move folders, move files))
+}
+
+priv fn add_pieces(into: str, item: client.workspaces.Luggage, i: u64, mut out: Vec<Piece>) needs { std.sys.Fs } {
+    let .Some(placed) = item.placed else {
+        let to = joined(into, std.path.file_name(item.path) ?? "")
+        out.push(Piece {
+            item: i, below: "", from: item.path.clone(), to, conflict: "keepBoth", bytes: size_of(item.path)
+        })
+        return
+    }
+    for file in placed.files {
+        let from = "${item.path}/$file"
+        out.push(Piece {
+            item: i, below: file.clone(), to: joined(placed.folder, file), conflict: "replace", bytes: size_of(from), from
+        })
+    }
+}
+/// A file that is gone by now has none, and says so when it is its turn.
+priv fn size_of(path: str) -> u64 needs { std.sys.Fs } { (std.sys.Fs.stat(path) ?? return 0).len }
+
+/// One of several that take a piece after another.
+priv fn carry(at: api.Address, pieces: Vec<Piece>, trip: std.sync.Mutex<Trip>, total: u64, tell: f32 -> ()) needs {
+    std.sys.Fs, std.sys.Net, std.sys.Poll
+} {
+    loop {
+        let i = trip.with { mut t =>
+            if t.failure is .Some(_) { return pieces.len() }
+            t.next += 1
+            t.next - 1
+        }
+        if i >= pieces.len() { return }
+        let result = send_piece(at, pieces[i]) { n =>
+            let share = trip.with { mut t =>
+                t.sent += n
+                let now = if total == 0 { 100 } else { std.num.min(100, t.sent * 100 / total) }
+                if now <= t.told { return Option<f32>.None }
+                t.told = now
+                Option<f32>.Some(now.to_f32() / 100.0)
+            }
+            if share is .Some(part) { tell(part) }
+        }
+        trip.with { mut t =>
+            match move result {
+                .Ok(_) => t.arrived[i] = true
+                .Err(why) => if t.failure is .None { t.failure = .Some(move why) }
+            }
+        }
+    }
+}
+/// `sent` hears how many bytes more have left.
+priv fn send_piece(at: api.Address, one: Piece, sent: u64 -> ()) -> Result<(), api.Failure> needs {
+    std.sys.Fs, std.sys.Net, std.sys.Poll
+} {
+    let name = std.path.file_name(one.from) ?? ""
+    let file = std.sys.Fs.open(one.from, .Read) ?? return .Err(unreadable(name))
+    defer std.sys.Fs.close_quiet(move file)
+    let count = std.sys.Fs.size(file) ?? return .Err(unreadable(name))
+    let request = api.Request.new(.Put, "/v1/fs/file")
+    request.add_query("path", one.to)
+    request.add_query("conflict", one.conflict)
+    api.live.upload(at, request, "application/octet-stream", count) { at, most, mut into =>
+        let before = into.len()
+        // Nothing added ends it, as with one that can't be read.
+        let _ = try std.sys.Fs.read_at(file, at, most, mut into)
+        sent(into.len() - before)
+    }.done()
+}
+
+/// What a second try has to do: whole files that didn't arrive, and of a folder that is there what it lacks.
+fn without_arrived(
+    plan: Vec<client.workspaces.Luggage>, pieces: Vec<Piece>, arrived: Vec<bool>
+) -> Vec<client.workspaces.Luggage> {
+    let missing: Vec<Vec<str>> = [[] for _ in plan]
+    for i in 0..pieces.len() { if !arrived[i] { missing[pieces[i].item].push(pieces[i].below.clone()) } }
+    let out: Vec<client.workspaces.Luggage> = []
+    for i in 0..plan.len() {
+        if missing[i].is_empty() { continue }
+        let one = plan[i].clone()
+        if one.placed is .Some(placed) {
+            one.placed = .Some(.{ folder: placed.folder.clone(), folders: [], files: missing[i].clone() })
+        }
+        out.push(move one)
+    }
+    out
+}
