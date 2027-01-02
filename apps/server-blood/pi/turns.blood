@@ -29,7 +29,7 @@ pub fn Session.cancel(session: Session) -> server.harness.Stopped {
         state.client.ask("abort", .Some(server.values.object()))
     }
     let _ = try server.harness.Pending.receive(move pending)
-    server.harness.Stopped {}
+    .Reusable
 }
 
 pub fn Session.set_option(session: Session, id: str, value: str) -> server.values.Value fails { server.harness.Failure } {

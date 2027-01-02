@@ -38,7 +38,7 @@ pub fn Session.cancel(session: Session) -> server.harness.Stopped needs { server
         state.client.notify("session/cancel", .Some(server.values.object().with_text("sessionId", state.session)))
         state.emitter.relay(turn_event(state.session, server.harness.new_id(), "ended", server.values.object().with_text("stopReason", "cancelled")))
     }
-    server.harness.Stopped {}
+    .Reusable
 }
 
 pub fn Session.can_steer(session: Session) -> bool { session.about.flavour == .Grok || session.facts().can_steer }

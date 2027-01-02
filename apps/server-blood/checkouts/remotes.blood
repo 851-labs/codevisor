@@ -1,6 +1,7 @@
 namespace server.checkouts
 
-pub struct Probe { pub is_ok: bool, pub code: Option<str>, pub message: str }
+/// Without a code nobody knows yet what the words of Git mean.
+pub enum Probe { Reached, Failed { code: Option<str>, message: str } }
 
 pub const PROBE_PATIENCE_MS: u64 = 30000
 
@@ -55,7 +56,7 @@ pub fn remote_failure_code(said: str) -> Option<str> {
 
 priv fn probe_of(output: std.sys.Output) -> Probe {
     match output.status {
-        .Code(0) => Probe { is_ok: true, code: .None, message: "" },
+        .Code(0) => .Reached,
         .Code(_) => failed_probe(remote_failure_code(output.stderr), std.text.trim(output.stderr).clone()),
         .Signal { .. } | .Unknown => unreachable_probe(),
     }
@@ -63,7 +64,7 @@ priv fn probe_of(output: std.sys.Output) -> Probe {
 
 priv fn unreachable_probe() -> Probe { failed_probe(.Some("network"), "Timed out reaching the repository") }
 
-priv fn failed_probe(code: Option<str>, message: str) -> Probe { Probe { is_ok: false, code: code.clone(), message: message.clone() } }
+priv fn failed_probe(code: Option<str>, message: str) -> Probe { .Failed { code: code.clone(), message: message.clone() } }
 
 priv fn mentions(text: str, phrases: [str]) -> bool {
     for phrase in phrases { if text.contains(phrase) { return true } }

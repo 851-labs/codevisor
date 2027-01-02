@@ -23,13 +23,13 @@ pub fn Session.prompt(session: Session, prompt: server.harness.Prompt, gate: ser
 
 pub fn Session.cancel(session: Session) -> server.harness.Stopped needs { server.harness.HarnessHost } {
     let watch: Option<CancelWatch> = session.change { mut state => session.interrupt(mut state) }
-    let .Some(known) = move watch else { return server.harness.Stopped {} }
+    let .Some(known) = move watch else { return .Reusable }
     session.host.crew.keep(std.sys.Thread.spawn<CancelWatch, ()>(move known, std.sys.Thread.Options {}, |move watch| {
         watch.ended.wait_within(CANCEL_PATIENCE_NS)
         watch.stop_by_force()
         CancelWatch.release(move watch)
     }), { move refused => CancelWatch.release(move refused) })
-    server.harness.Stopped {}
+    .Reusable
 }
 
 pub fn Session.set_option(session: Session, id: str, value: str) -> server.values.Value fails { server.harness.Failure } {

@@ -16,18 +16,18 @@ priv fn Session.stop_turn(session: Session, stop: Stop) -> server.harness.Stoppe
     let signals = std.sync.Channel.unbounded<StopSignal>()
     defer std.sync.Channel.release(move signals)
     let running = session.act { mut state => state.begin_stop(signals.sink()) }
-    let .Some(turn) = running else { return server.harness.Stopped {} }
+    let .Some(turn) = running else { return .Reusable }
 
     session.ask_to_stop(stop, signals.sink())
     let is_refused = signals.recv_timeout(STOP_PATIENCE_NS) is .Ok(.Refused)
     let is_reusable = session.act { mut state => state.end_stop(turn, stop == .Interrupt && !is_refused) }
-    if is_reusable { return server.harness.Stopped {} }
+    if is_reusable { return .Reusable }
 
     session.shut()
     let client = session.client()
     client.close()
     server.harness.Client.release(move client)
-    server.harness.Stopped { retires: true, resumes_turn: stop == .EndSession && !is_refused }
+    .Retires { resumes_turn: stop == .EndSession && !is_refused }
 }
 
 priv fn State.begin_stop(mut state: State, move watcher: std.sync.Sink<StopSignal>) -> Option<str> needs { server.harness.EmitHost } {

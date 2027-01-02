@@ -1,7 +1,10 @@
 namespace server.cel
 
-pub struct Problem { pub message: str, pub start: u64 = 0, pub end: u64 = 0, pub has_place: bool = false, pub is_unknown_name: bool = false }
+pub struct Problem { pub message: str, pub place: Option<Place> = .None, pub is_unknown_name: bool = false }
 
-fn problem_at(message: str, start: u64, end: u64) -> Problem { Problem { message: message.clone(), start, end, has_place: true } }
+/// Bytes of the filter.
+@derive(Copy, Eq, Show) pub struct Place { pub start: u64, pub end: u64 }
+
+fn problem_at(message: str, start: u64, end: u64) -> Problem { Problem { message: message.clone(), place: .Some(Place { start, end }) } }
 
 fn trouble(message: str) -> Problem { Problem { message: message.clone() } }

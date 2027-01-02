@@ -5,11 +5,20 @@ const PERMISSIONS: u32 = 0x1ff
 
 pub struct Document {
     pub path: str,
-    pub content: Option<str>,
     pub version: str,
     pub size: u64,
-    pub writable: bool,
-    pub reason: Option<str>,
+    pub content: DocumentContent,
+}
+
+/// What the editor can do with a file. `reason` is for the person.
+pub enum DocumentContent { Editable { text: str }, ReadOnly { text: str, reason: str }, Unreadable { reason: str } }
+
+pub fn DocumentContent.text(content: DocumentContent) -> Option<str> {
+    match content { .Editable { text } | .ReadOnly { text, .. } => .Some(text.clone()), .Unreadable { .. } => .None }
+}
+
+pub fn DocumentContent.reason(content: DocumentContent) -> Option<str> {
+    match content { .ReadOnly { reason, .. } | .Unreadable { reason } => .Some(reason.clone()), .Editable { .. } => .None }
 }
 
 pub struct DocumentEntry { pub name: str, pub path: str, pub is_folder: bool, pub is_link: bool }
@@ -23,20 +32,19 @@ pub fn read_document(path: str) -> Document needs { std.sys.Fs, Access } fails {
     if info.len > TEXT_LIMIT {
         return Document {
             version: "${info.len}:${server.text.number_text(modified_ms(info))}",
-            content: .None,
             size: info.len,
-            writable: false,
-            reason: .Some("This file is too large to edit. The editor supports files up to 4 MB."),
+            content: .Unreadable { reason: "This file is too large to edit. The editor supports files up to 4 MB." },
             path: target,
         }
     }
     let bytes = bytes_of(target)?
-    let content = text_content(bytes.view_of())
+    let content: DocumentContent = match text_content(bytes.view_of()) {
+        .None => .Unreadable { reason: "This file uses a binary or unsupported text format." },
+        .Some(text) => if writable { .Editable { text } } else { .ReadOnly { text, reason: "This file is read-only." } },
+    }
     Document {
         version: revision(bytes.view_of()),
         size: info.len,
-        writable: writable && content is .Some(_),
-        reason: blocked_reason(content is .Some(_), writable),
         content,
         path: target,
     }
@@ -48,7 +56,7 @@ pub fn save_document(path: str, content: str, version: str) -> Document needs { 
     if current.version != version {
         fail file_error("This file changed on the machine. Review the changes before saving.", "file_conflict")
     }
-    if current.reason is .Some(reason) { fail file_error(reason.clone(), "permission_denied") }
+    if current.content.reason() is .Some(reason) { fail file_error(reason.clone(), "permission_denied") }
     replace_document(current.path, content, version)?
     read_document(current.path)?
 }
@@ -86,12 +94,6 @@ priv fn text_content(bytes: [u8]) -> Option<str> {
 }
 
 priv fn revision(bytes: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(bytes)) }
-
-priv fn blocked_reason(is_text: bool, writable: bool) -> Option<str> {
-    if !is_text { return .Some("This file uses a binary or unsupported text format.") }
-    if !writable { return .Some("This file is read-only.") }
-    .None
-}
 
 priv fn require_editable(content: str) fails { server.thrown.Thrown } {
     let bytes = std.bytes.of_str(content)
