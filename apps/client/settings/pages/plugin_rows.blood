@@ -167,7 +167,7 @@ fn server_page(
     let sections: Vec<client.settings.rows.Section<Msg>> = []
     if !group.rows.is_empty() || !group.buttons.is_empty() { sections.push(move group) }
     if p.screen is .Accounts(_, items, hooks) && p.has_accounts(s, items) {
-        sections.push(account_rows(id, s.enabled, items, hooks))
+        sections.push(account_rows(id, s.enabled, items, hooks, p.automations_of(s.id)))
     }
     if p.screen is .Account(d) && d.mode is .New(before) && before.is_empty() && d.spec.guide is .Some(guide) {
         let summary = client.settings.rows.Row.sentence<Msg>("summary", guide.summary)
@@ -313,6 +313,15 @@ fn plugin_action(a: PluginAction, given: client.settings.rows.Given, mut cmds: u
         .Field(field) => [.Plugin(.Set(field, given.text()))]
         .Keep(name, _) => [.Plugin(.Keep(name.clone(), given.is_on()))]
         .Toggle(id) => [.Plugin(.Ask(.Enable(id.clone(), given.is_on())))]
+        .Part(server, account, automations) => {
+            let (title, text) = parting(account, automations)
+            let alert = ui.Alert.new<Msg>(title, text)
+            let verb = if account.method is .Oauth2 { "Sign Out" } else { "Remove" }
+            alert.button(verb, .Destructive, .Plugin(.Ask(.RemoveAccount(server.clone(), account.id.clone()))))
+            alert.cancel("Cancel")
+            cmds.alert(move alert)
+            []
+        }
         .Confirm(q) => {
             let title = if q is .Disconnect(_) {
                 "Sign out?"

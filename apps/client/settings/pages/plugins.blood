@@ -25,9 +25,6 @@ enum PluginScreen {
     /// Those of one plugin, or all on this machine.
     Events(Vec<api.PluginEventSubscription>, Option<str>), Add(client.workspaces.ServerDraft)
 }
-enum InstallChoice { Inspect(Preview), Choose(api.PluginCatalogSignInOauth), StartingAccount(str) }
-enum Resume { Browser, Form(AccountDraft) }
-enum Progress { Waiting(core.RequestId), Pending(core.RequestId), Expired, Mismatch(str, str) }
 enum PluginTask {
     Needed, Ready, Queued(client.workspaces.PluginRequest)
     Waiting(core.RequestId, client.workspaces.PluginRequest)
@@ -41,6 +38,8 @@ pub enum PluginUpdate {
 }
 @derive(Eq) pub enum PluginAction {
     Theme(bool), Website(str), List(str, Preview), Automations(str)
+    /// Asks before this account goes, which so many automations need.
+    Part(str, api.PluginAccount, u64)
     Menu(str, Vec<(str, str)>), Preview(Preview), Probe(str)
     Peer(client.workspaces.MachineId, bool), RepeatPeer(client.workspaces.MachineId, bool)
     ReloadPeer(client.workspaces.MachineId), CopyUrl(str), ReloadHooks, AddName, DropName(u64), Earlier(u64)
@@ -305,7 +304,7 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
     }
     p.task = .Ready
     match move a {
-        .Theme(_) | .Website(_) | .Probe(_) => {}
+        .Theme(_) | .Website(_) | .Probe(_) | .Part(_, _, _) => {}
         .List(id, page) => p.screen = .Contents(id, page)
         .Automations(id) => p.screen = .Events(p.automations_of(id), .Some(id.clone()))
         .Check => if p.screen is .SignIn(id, login, _, _) { p.task = check_login(id, login) }

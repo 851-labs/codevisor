@@ -163,7 +163,7 @@ fn Plugins.after_status(mut p: Plugins, q: client.workspaces.PluginRequest, stat
 }
 
 fn account_rows(
-    id: str, enabled: bool, items: Vec<api.PluginAccount>, hooks: Hooks
+    id: str, enabled: bool, items: Vec<api.PluginAccount>, hooks: Hooks, runs: Vec<api.PluginEventSubscription> = []
 ) -> client.settings.rows.Section<Msg> {
     let group = section("Accounts", [])
     if !enabled {
@@ -178,11 +178,13 @@ fn account_rows(
         if a.status is .Reauthorize && a.method is .Oauth2 {
             let values = api.SavePluginAccountRequest { values: std.Map.new() }
             let login = client.workspaces.Login.Again(a.id.clone(), (a.identity ?? title).clone(), values)
-            buttons.push(plug_button("Sign In Again", .Ask(.SignIn(id.clone(), login))))
+            buttons.push(plug_button("Sign In Again…", .Ask(.SignIn(id.clone(), login))))
         }
-        buttons.push(plug_button("Edit…", .Configure(id.clone(), .Existing(a.clone()))))
+        if !(a.method is .Oauth2) { buttons.push(plug_button("Edit…", .Configure(id.clone(), .Existing(a.clone())))) }
         for button in mut buttons { button.is_enabled = enabled }
-        buttons.push(plug_button("Remove…", .Confirm(.RemoveAccount(id.clone(), a.id.clone()))))
+        let needed: u64 = 0
+        for r in runs { if r.account_id is .Some(key) && key == a.id { needed += 1 } }
+        buttons.push(plug_button(if a.method is .Oauth2 { "Sign Out…" } else { "Remove…" }, .Part(id.clone(), a.clone(), needed)))
         let item = row("account-${a.id}", title, .Buttons { status, buttons })
         if a.identity is .Some(name) && name != title { item = item.about(name) }
         group.rows.push(item)
@@ -218,4 +220,26 @@ fn connection_rows(s: api.McpServer, mut group: client.settings.rows.Section<Msg
         let label = if names.len() == 1 { "1 variable" } else { "${names.len()} variables" }
         group.rows.push(client.settings.rows.Row.value<Msg>("env", "Environment Variables", label))
     }
+}
+
+/// What the question before an account goes says: its words, and what else happens.
+fn parting(a: api.PluginAccount, automations: u64) -> (str, str) {
+    let name = a.label ?? a.identity ?? "this account"
+    let title = if a.method is .Oauth2 { "Sign out of $name?" } else { "Remove $name?" }
+    let text = match automations {
+        0 => "It will be removed from every machine."
+        1 => "It will be removed from every machine. One automation that uses it will no longer run."
+        n => "It will be removed from every machine. $n automations that use it will no longer run."
+    }
+    (title, text)
+}
+test "the question before an account goes names it, and says which automations stop" {
+    let a = api.PluginAccount {
+        id: "a", plugin: "lamp", method: .Oauth2, identity: .Some("me@example.com"), values: std.Map.new()
+        secrets_set: [], status: .Ok, created_at: ""
+    }
+    assert parting(a, 0).0 == "Sign out of me@example.com?" && !parting(a, 0).1.contains("automation")
+    a.method = .Fields
+    a.label = .Some("Work")
+    assert parting(a, 2).0 == "Remove Work?" && parting(a, 2).1.contains("2 automations")
 }

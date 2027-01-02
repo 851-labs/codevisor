@@ -75,14 +75,18 @@ Machines don’t ask each other what a person set up. The client carries it, as 
 
 The page of an installed plugin counts its tools, skills, events, panes and its own automations. Each opens a list. An automation names its chat and why it is paused. Accounts show only for plugins that have them.
 
+A machine elsewhere signs in through a browser here only if the cloud takes the callback, so that machine has to belong to the account. If it doesn’t, the app says so at once. If the provider refuses the cloud’s callback, this computer signs in with its own copy of the plugin, and the account carries the sign-in to the other machines. An interrupted start is never repeated by itself, since it may have begun.
+
+The question before an account goes names the account and how many automations need it. An account from a browser signs out, one with keys is removed.
+
 ## Left
 
 - [ ] (M) Review configuration and restrictions during installation and inspect skills, events and panes from a live plugin.
-- [ ] (S) See saved credential hints and the same compact account fields as on Mac.
+- [x] See saved credential hints and the same compact account fields as on Mac.
 - [x] See the other machines’ switches catch up after a disconnect or a refused change.
 - [ ] (M) See what blocks Computer Use and finish the Browser Use extension setup on a supported machine.
-- [ ] (M) Sign in on this computer when a plugin card was sent from another machine and see how to recover if that machine disconnects.
+- [x] Sign in on this computer when a plugin card was sent from another machine and see how to recover if that machine disconnects.
 - [x] Inspect automations and webhook addresses, see when there are none and confirm removal of a subscription.
-- [ ] (M) Sign out, reconnect or remove an account with active subscriptions and see what to do if removal is refused.
+- [x] Sign out, reconnect or remove an account with active subscriptions and see what to do if removal is refused.
 - [x] Confirm global removal and see the plugin disappear on every machine.
 - [ ] (M) Retry recording outstanding consent after an interruption without repeating setup.

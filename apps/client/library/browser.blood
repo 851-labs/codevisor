@@ -1,10 +1,14 @@
 /// The browser gets a single-use handoff on loopback. The provider URL and callback stay on the local server.
+///
+/// The browser here can't reach another machine. Its server has the cloud take the callback, so its page opens as
+/// it is. A provider that only takes an answer on the computer itself gets this one's copy of the plugin: the account
+/// keeps the sign-in for all machines that belong to it.
 namespace client.library
 
 const OPEN_PAGE: str = "open-in-browser"
 
 pub layer PluginTransport: api.Transport needs {
-    std.sys.Net, std.sys.Poll, std.sys.Random, opener.Opener
+    std.sys.Net, std.sys.Poll, std.sys.Random, opener.Opener, client.calls.Addresses
 } {
     fn send(to: api.Address, request: api.Request) -> api.Reply {
         if request.path == OPEN_PAGE {
@@ -31,11 +35,63 @@ pub layer PluginTransport: api.Transport needs {
     }
 }
 priv fn start_browser(to: api.Address, request: api.Request) -> api.Reply needs {
+    api.Transport, std.sys.Random, opener.Opener, std.sys.Net, std.sys.Poll, client.calls.Addresses
+} {
+    let here = client.calls.Addresses.address(client.workspaces.MachineId { text: "local" })
+    if here is .Ok(at) && at == to || here is .Err(_) && to.url.starts_with("http://127.0.0.1:") {
+        return start_here(to, request)
+    }
+    let call = request.clone()
+    call.add_query("crossDevice", "1")
+    let reply = api.Transport.send(to, call)
+    if page_of(reply) is .Some(page) { return open_page(page) }
+    // Nobody knows whether it began, and a second one here could end up in another account.
+    if reply is .Failed(.Interrupted { .. }) { return .Failed(.Unreachable { reason: LOST.clone() }) }
+    let .Ok(local) = here else { return .Failed(.Unreachable { reason: NOT_LINKED.clone() }) }
+    if !shares_account(to, local) { return .Failed(.Unreachable { reason: NOT_LINKED.clone() }) }
+    let path = own_copy(to, local, request.path) ?? return .Failed(.Unreachable { reason: NOT_HERE.clone() })
+    start_here(local, api.Request { path: move path, ..request.clone() })
+}
+priv const LOST: str = "The connection to that machine ended. Check the account there, then try again."
+priv const NOT_LINKED: str =
+    "That machine isn’t signed in to Codevisor Cloud, so its sign-in can’t finish here. Sign it in, then try again."
+priv const NOT_HERE: str =
+    "This plugin isn’t on this computer. Add it here to sign in, and the sign-in reaches your other machines too."
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Started { authorization_url: str }
+/// The page to sign in, if the answer of it can come back from any computer. That of a machine itself can't.
+fn page_of(reply: api.Reply) -> Option<str> {
+    let .Ok(started) = move reply.read<Started>() else { return .None }
+    let page = started.authorization_url.clone()
+    let own = ["%2Fv1%2Fmcps%2Foauth%2Fcallback", "%2Fv1%2Fplugins%2Foauth%2Fcallback"]
+    if page.is_empty() || own.any({ path => page.contains(path) }) { .None } else { .Some(move page) }
+}
+priv fn open_page(page: str) -> api.Reply needs { opener.Opener } {
+    if opener.Opener.open(page) { .Answered(api.Json { text: "{}" }) }
+    else { .Failed(.Unreachable { reason: "Couldn’t open the browser. Try again." }) }
+}
+/// Whether both belong to the account in the cloud that keeps the sign-ins.
+priv fn shares_account(other: api.Address, here: api.Address) -> bool needs { api.Transport } {
+    let .Ok(info) = move api.Transport.send(other, api.get_info()).read<api.ServerInfo>() else { return false }
+    let .Ok(all) = move api.Transport.send(here, api.get_machines()).read<api.MachinesResponse>() else { return false }
+    all.machines.any({ m => !m.is_current && m.id == info.id })
+}
+/// The same request for the same plugin on this computer. Each machine has ids of its own for its servers.
+priv fn own_copy(from: api.Address, here: api.Address, path: str) -> Option<str> needs { api.Transport } {
+    let .Ok(theirs) = move api.Transport.send(from, api.get_mcps()).read<Vec<api.McpServer>>() else { return .None }
+    let .Ok(ours) = move api.Transport.send(here, api.get_mcps()).read<Vec<api.McpServer>>() else { return .None }
+    for s in theirs {
+        let id = api.segment(s.id)
+        if !path.contains("/$id/") { continue }
+        let copy = ours.find({ o => o.name == s.name && o.catalog_id == s.catalog_id && o.url == s.url })?
+        return .Some(path.replace("/$id/", "/${api.segment(copy.id)}/"))
+    }
+    .None
+}
+/// On this computer the browser fetches the page from the server itself, so that the app never has it.
+priv fn start_here(to: api.Address, request: api.Request) -> api.Reply needs {
     api.Transport, std.sys.Random, opener.Opener, std.sys.Net, std.sys.Poll
 } {
-    if !to.url.starts_with("http://127.0.0.1:") {
-        return .Failed(.Unreachable { reason: "Start sign-in on this computer." })
-    }
     let bytes = std.sys.Random.bytes(24) ?? return .Failed(.Unreachable { reason: "Couldn’t start sign-in." })
     let ticket = std.enc.base64_str(bytes, .Standard).replace("+", "A").replace("/", "B")
     let handoff = "${to.url}/v1/sign-in/$ticket"
@@ -46,8 +102,7 @@ priv fn start_browser(to: api.Address, request: api.Request) -> api.Reply needs 
     } else { api.Transport.send(to, call) }
     if reply is .Failed(.Refused { .. }) && request.path.ends_with("/accounts/oauth/start") { return reply }
     if reply is .Failed(_) { return .Failed(.Unreachable { reason: "Couldn’t start sign-in. Try again." }) }
-    if !opener.Opener.open(handoff) { return .Failed(.Unreachable { reason: "Couldn’t open the browser. Try again." }) }
-    .Answered(api.Json { text: "{}" })
+    open_page(handoff)
 }
 
 /// Do not pass a provider's error text to the app. It can repeat the submitted value.
@@ -81,4 +136,15 @@ test "a provider refusal cannot echo an input in a log or error message" {
     let reply = form_reply(http_client.Answer { status: 400, body })
     assert reply == .Failed(.Refused { status: 400, message: "token" })
     assert refused_key(r#"{"error":"rejected test-probe"}"#).is_empty()
+}
+
+priv fn started(callback: str) -> api.Reply {
+    let page = "https://example.com/authorize?redirect_uri=$callback&state=one"
+    .Answered(api.Json.of(Started { authorization_url: page }))
+}
+test "only a page whose answer the cloud takes can open on another computer" {
+    assert page_of(started("https%3A%2F%2Fcloud.example%2Foauth%2Fcallback")) is .Some(_)
+    assert page_of(started("http%3A%2F%2F127.0.0.1%3A49361%2Fv1%2Fmcps%2Foauth%2Fcallback")) is .None
+    assert page_of(started("http%3A%2F%2F127.0.0.1%3A49361%2Fv1%2Fplugins%2Foauth%2Fcallback")) is .None
+    assert page_of(.Failed(.Refused { status: 409, message: "Not linked" })) is .None
 }
