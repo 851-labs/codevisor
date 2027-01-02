@@ -66,15 +66,12 @@ priv fn State.hear_part(mut state: State, event: server.values.Value) needs { se
 }
 
 priv fn State.hear_model(mut state: State, model: Option<str>) needs { server.harness.EmitHost } {
-    if model is .None { return }
-    state.choices.model = model.clone()
-    state.choices.drop_unknown_effort()
+    state.choices.change_model(model ?? return)
     state.show_options()
 }
 
 priv fn State.hear_effort(mut state: State, effort: Option<str>) needs { server.harness.EmitHost } {
-    if effort is .None { return }
-    state.choices.effort = effort.clone()
+    state.choices.name_effort(effort ?? return)
     state.show_options()
 }
 

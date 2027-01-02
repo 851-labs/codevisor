@@ -83,17 +83,14 @@ priv fn Session.pick_model(session: Session, value: str) needs { server.harness.
     let profile = if model.profile is .Some(id) { server.values.text(id) } else { server.values.null() }
     let wanted = server.values.object().with_text("modelId", model.id).with("profileId", profile).with_text("providerId", model.provider)
     let _ = said(try session.command("session/setModel", server.values.object().with("model", wanted)))?
-    session.change { mut state =>
-        state.choices.model = .Some(model.id.clone())
-        state.choices.drop_unknown_effort()
-    }
+    session.change { mut state => state.choices.change_model(model.id) }
 }
 
 priv fn Session.pick_effort(session: Session, value: str) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
     let is_known = session.change { mut state => if state.choices.picked() is .Some(model) { model.tiers.contains(value) } else { false } }
     if !is_known { fail server.harness.failed("Unknown reasoning level: $value") }
     let _ = said(try session.command("session/setReasoningEffort", server.values.object().with_text("reasoningEffort", value)))?
-    session.change { mut state => state.choices.effort = .Some(value.clone()) }
+    session.change { mut state => state.choices.name_effort(value) }
 }
 
 priv fn Session.take_held(session: Session, id: str) -> HeldQuestion fails { server.harness.Failure } {
