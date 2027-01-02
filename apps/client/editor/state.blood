@@ -153,7 +153,7 @@ priv fn State.written(
 }
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     if s.sync is .Opening | .Reading(_) | .OpenOffline(_) | .Unavailable(_) {
-        if m is .Started(_) | .Slow(_) | .Event(_) | .Retry | .Actions(_) {} else { return }
+        if m is .Started(_) | .Slow(_) | .Event(_) | .Retry | .Actions(_) | .Page(_) {} else { return }
     }
     if s.sync is .Inspecting(_, _) {
         if m is .Inspect | .Keep | .Adopt | .Rendered(_) | .Actions(_) | .Browser(_) | .Opening(_) {} else { return }
@@ -185,7 +185,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .TogglePreview => if s.panel is .Preview(_) | .Page(_) {
             s.panel = .Closed
             cmds.focus(s.source)
-        } else if s.is_page() { s.panel = .Page(client.html.State.new(s.path.clone(), s.unsaved_text())) }
+        } else if s.is_page() { s.panel = .Page(s.make_page()) }
         else if s.can_preview() { s.show_article() }
         .Rendered(action) => { s.preview(move action, mut cmds); return }
         .Opening(id) => s.link = .Opening(id)
@@ -282,10 +282,15 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         } else if s.sync is .Reading(w) && w.id() == id {
             match move answer {
                 .Ok(.Unchanged) => s.sync = .Unavailable("Missing file contents")
-                .Ok(.Open(doc)) => { s.adopt(doc); s.follow_disk(mut cmds) }
+                .Ok(.Open(doc)) => {
+                    s.adopt(doc)
+                    // Nobody opens a model to read its numbers.
+                    if s.is_model() { s.show_page() }
+                    s.follow_disk(mut cmds)
+                }
                 .Ok(.Missing) => s.sync = .Unavailable("File missing")
-                .Ok(.Binary) => s.sync = .Unavailable("Binary file")
-                .Ok(.TooLarge) => s.sync = .Unavailable("Too large to edit")
+                .Ok(.Binary) => { s.sync = .Unavailable("Binary file"); if s.is_model() { s.show_page() } }
+                .Ok(.TooLarge) => { s.sync = .Unavailable("Too large to edit"); if s.is_model() { s.show_page() } }
                 .Err(e) => s.sync = if e is .Unreachable { .. } | .Interrupted { .. } { .OpenOffline(e.message()) }
                     else { .Unavailable(e.message()) }
             }
@@ -385,16 +390,4 @@ pub fn State.has_edits(s: State) -> bool {
     s.sync is .Removed | .Restoring | .Draft | .Saving(_) | .Writing(_, _) | .Failed(_) | .Offline
         | .Conflict(_) | .Inspecting(_, _)
         | .CheckDisk(_) | .Checking(_, _)
-}
-
-pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
-    if s.sync is .OpenOffline(_) { s.sync = .Opening }
-    if s.sync is .Offline { s.sync = .CheckDisk(.Resume) }
-    if why is .Missed {
-        if s.sync is .Unavailable(_) | .Reading(_) | .ReadOnly { s.sync = .Opening }
-        if s.sync is .Checking(reason, _) { s.sync = .CheckDisk(reason) }
-        if s.sync is .Current | .Draft | .Conflict(_) | .Inspecting(_, _) {
-            s.sync = .CheckDisk(.Missed)
-        }
-    }
 }

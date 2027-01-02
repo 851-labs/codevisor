@@ -41,6 +41,7 @@ pub fn State.draw(
                 kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Retry)
                 kit.empty_state(mut v, "offline", kit.EmptyState { title: "Offline · $reason" }, p, .None, .None)
             }
+            .Unavailable(_) if s.panel is .Page(_) => s.draw_page(size, p, mut v)
             .Unavailable(reason) => {
                 kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Retry)
                 kit.empty_state(mut v, "error", kit.EmptyState { title: reason.clone() }, p, .None, .None)
@@ -115,10 +116,8 @@ priv fn State.draw_document(
         draw_preview(page, size.w, p, mut v)
         return
     }
-    if s.panel is .Page(page) && !s.is_contested() {
-        v.scope("site", { (move m: client.html.Msg) -> Msg => .Page(move m) }) { mut v =>
-            page.draw(ui.Size { w: size.w, h: std.num.max(1.0, height) }, p, mut v)
-        }
+    if s.panel is .Page(_) && !s.is_contested() {
+        s.draw_page(ui.Size { w: size.w, h: std.num.max(1.0, height) }, p, mut v)
         return
     }
     if s.sync is .Inspecting(_, page) {

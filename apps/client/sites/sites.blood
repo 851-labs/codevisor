@@ -3,8 +3,25 @@ namespace client.sites
 /// `path` is absolute on its machine. The page gets files of `root` and of its own folder, and no others.
 @derive(Eq) pub struct File {
     pub machine: str, pub path: str, pub root: str
-    /// What the page is instead of the file, such as edits that aren't saved yet.
+    /// What it has instead of the file, such as edits that aren't saved yet.
     pub text: Option<str> = .None
+    /// A copy on this computer that has the same bytes.
+    pub copy: Option<str> = .None
+    pub shows: Shows = .Page
+}
+@derive(Eq) pub enum Shows {
+    Page
+    /// A 3D model of this format in a viewer that turns it. What it uses lies beside it on its machine.
+    Model(str)
+}
+/// The format of a model that the viewer knows, by the name of its file.
+pub fn model_format(name: str) -> Option<str> {
+    let dot = std.text.rfind(name, ".") ?? return .None
+    let ending = std.text.lower(name[dot + 1..])
+    match ending {
+        "glb" | "gltf" | "obj" | "stl" | "ply" | "fbx" | "usd" | "usda" | "usdc" | "usdz" | "3mf" => .Some(ending)
+        _ => .None
+    }
 }
 /// A file that is open at an address.
 @derive(Copy, Eq) pub struct Site { pub number: u64 }
@@ -14,6 +31,12 @@ pub enum News {
     Failed(str)
     /// The page or something that it uses is another one on the machine now.
     Changed
+    /// A model stands in its viewer, so a picture of it can be taken.
+    Ready
+    /// It doesn't any more, or never did.
+    Gone
+    /// The view that the person chose, as a PNG on this computer.
+    Picture { path: str, width: u64, height: u64 }
 }
 pub struct Event { pub site: Site, pub news: News }
 pub service Sites {

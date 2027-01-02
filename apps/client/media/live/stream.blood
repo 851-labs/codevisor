@@ -45,7 +45,8 @@ priv fn Stream.serve(
     movie: Stream, peer: std.os.Fd, listener: std.os.Fd
     state: std.sync.Mutex<worker.SharedState<Downloads, client.media.Event>>
 ) needs { worker.Wake, std.sys.Net, std.sys.Poll } {
-    let request = http_client.read_asked(peer) ?? return
+    let nothing = std.bytes.Bytes.new()
+    let request = http_client.read_asked(peer, mut nothing) ?? return
     let total = movie.total
     let ask = parse_request(request, movie.host, movie.path, total)
     if ask is .Reject { return }

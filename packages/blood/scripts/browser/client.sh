@@ -11,5 +11,6 @@ codesign -f -s - --timestamp=none "$frameworks/WebPage.dylib"
 for library in libscreen_channel.dylib libCodevisorMacHost.dylib; do
     if [ -f "build/$library" ]; then cp -c "build/$library" "$bundle/Contents/MacOS/$library"; fi
 done
+node packages/blood/scripts/browser/model-viewer.mjs "$bundle/Contents/Resources"
 cp -c build/client "$bundle/Contents/MacOS/$PRODUCT_NAME"
 codesign -f -s - --timestamp=none "$bundle"

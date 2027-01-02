@@ -6,17 +6,21 @@ import { join } from "node:path"
 import { withArtifactLock } from "../../../devtools/src/artifact-lock.ts"
 import { chromiumArtifactsRoot, chromiumVersion } from "../../../devtools/src/chromium-artifact.ts"
 
+import { layModelViewer } from "./model-viewer.mjs"
+
 export const PROGRAM = "codevisor-browser"
 const root = join(import.meta.dirname, "../../../..")
 const webview = join(root, "packages/blood/webview")
 const output = join(root, "build/browser")
+const viewer = join(root, "packages/model-viewer/src")
 
 export async function buildBrowser({ system, archive, tools, prepare = () => {}, isPart, compile, finish = () => {} }) {
   const chromium = await fetchChromium(archive, tools, prepare)
   const folders = [join(webview, "browser"), join(webview, system, "browser")]
   const sources = folders.flatMap((folder) => readdirSync(folder).map((name) => join(folder, name)))
   const script = join(import.meta.dirname, `${system}.mjs`)
-  const key = keyOf([import.meta.filename, script, join(webview, "protocol.h"), ...sources], chromium)
+  const models = ["viewer.ts", "load.ts", "model.ts", "scene.ts"].map((name) => join(viewer, name))
+  const key = keyOf([import.meta.filename, script, join(webview, "protocol.h"), ...sources, ...models], chromium)
   const stamp = join(output, "stamp")
   if (existsSync(stamp) && readFileSync(stamp, "utf8") === key) return
   clear(stamp)
@@ -27,6 +31,7 @@ export async function buildBrowser({ system, archive, tools, prepare = () => {},
   mkdirSync(join(output, "locales"))
   lay(join(chromium, "Resources/locales"), (name) => name.endsWith(".pak"), "locales")
   for (const name of ["LICENSE.txt", "CREDITS.html"]) copyFileSync(join(chromium, name), join(output, `Chromium ${name}`))
+  layModelViewer(output)
   finish({ chromium, output })
   writeFileSync(stamp, key)
 }

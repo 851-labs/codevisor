@@ -4,10 +4,22 @@ namespace client.editor
 fn State.is_contested(s: State) -> bool { s.sync is .Conflict(_) | .Inspecting(_, _) }
 /// An HTML file shows as the page that it is, with what it uses from the checkout.
 fn State.is_page(s: State) -> bool {
-    !s.is_contested() && client.media.kind(s.path, "") is .Html
+    !s.is_contested() && (client.media.kind(s.path, "") is .Html || s.is_model())
+}
+/// A 3D model that its viewer knows.
+fn State.is_model(s: State) -> bool { client.sites.model_format(s.path) is .Some(_) }
+fn State.make_page(s: State) -> client.html.State {
+    if client.sites.model_format(s.path) is .Some(format) {
+        return client.html.State.model(s.path.clone(), format, s.unsaved_text(), .None)
+    }
+    client.html.State.new(s.path.clone(), s.unsaved_text())
+}
+fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Page(page) = s.panel else { return }
+    v.scope("site", { (move m: client.html.Msg) -> Msg => .Page(move m) }) { mut v => page.draw(size, p, mut v) }
 }
 /// A page without edits comes from the file itself, so that it is new as soon as that is.
-fn State.unsaved_text(s: State) -> Option<str> {
+priv fn State.unsaved_text(s: State) -> Option<str> {
     if s.history.is_changed() { .Some(s.buffer.file_text()) } else { .None }
 }
 fn State.on_page(mut s: State, move m: client.html.Msg, mut cmds: ui.Cmds<Msg>) {
@@ -20,7 +32,7 @@ fn State.on_page(mut s: State, move m: client.html.Msg, mut cmds: ui.Cmds<Msg>) 
 pub fn State.show_page(mut s: State) {
     if !(s.panel is .Closed) || !s.can_preview() { return }
     if !s.is_page() { s.show_article(); return }
-    s.panel = .Page(client.html.State.new(s.path.clone(), s.unsaved_text()))
+    s.panel = .Page(s.make_page())
 }
 /// Whether it shows a page, which the window goes on with at each of its turns.
 pub fn State.has_page(s: State) -> bool { s.panel is .Page(_) }

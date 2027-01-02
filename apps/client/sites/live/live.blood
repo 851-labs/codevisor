@@ -30,6 +30,8 @@ pub layer Live(line: view worker.ClientEnd<Job, client.sites.Event>): client.sit
     fn take_events() -> Vec<client.sites.Event> { line.take_events() }
 }
 
+/// Where things are on this computer. Without a viewer no model can show.
+struct Here { viewer: Option<str>, cache: str }
 struct Open {
     site: client.sites.Site, file: client.sites.File, showing: bool = true
     /// What the page has got so far, with the version of each file.
@@ -72,9 +74,12 @@ fn Served.obey(mut s: Served, move job: Job) -> Option<client.sites.Event> {
     .None
 }
 
-pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.sites.Event>>) needs {
-    client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.tasks.Tasks
+/// `cache` is for the pictures that somebody takes of a model.
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.sites.Event>>, cache: str) needs {
+    client.calls.Addresses, worker.Wake
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.tasks.Tasks
 } {
+    let here = Here { viewer: viewer_folder(), cache: cache.clone() }
     let (jobs, state) = worker.WorkerEnd.split(end.recv() ?? return, Served {})
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
@@ -84,7 +89,7 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.sites.Event>>) nee
                 if move l.state.obey(job.clone()) is .Some(event) { l.post(move event) }
                 !l.state.started.is_empty()
             }
-            if begins { tasks.push(fork { serve_site(state) }) }
+            if begins { tasks.push(fork { serve_site(state, here) }) }
         }
         for one in move tasks { std.tasks.Task.cancel(move one) }
     }
