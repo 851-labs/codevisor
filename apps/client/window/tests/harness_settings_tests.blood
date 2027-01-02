@@ -177,3 +177,39 @@ test "the accounts sheet offers a menu for removable accounts and a keyboard act
         ) is .Some(_)
     }
 }
+
+test "Sign In in the question of the first start goes on in the settings, without being asked once more" {
+    for stays in [true, false] {
+        let here = client.workspaces.MachineId { text: "local" }
+        let (asked, listed) = (core.RequestId.new(2), core.RequestId.new(3))
+        let known = client.samples.snapshot()
+        known.machines[0].id = here.clone()
+        let d = open_window(1280.0, known)
+        let done = api.FirstRunStatus { state: .Done, harnesses: .Some([]) }
+        let health = api.HealthResponse { ok: true, version: "1", database: .Ready }
+        let question = api.FirstRunStatus { claude_code_login: .Some(api.FirstRunClaudeCodeLogin {}), ..done.clone() }
+        let steps: Vec<client.launch.Msg> = [
+            .Begin, .Opened(.Fresh), .Reach(.Online(.ThisComputer)), .Sent(core.RequestId.new(1))
+            .Health(core.RequestId.new(1), .Ok(health)), .Updated(question), .Login(.SignIn), .Sent(asked)
+            .Answer(client.launch.Answer { id: asked, result: .Ok(done) })
+        ]
+        for step in move steps { d.send_msg(.Launch(move step)) }
+        assert d.page.state.settings is .Some(_)
+        assert d.page.state.chosen.harnesses.sign_in_of(here, "claude-code") is .None
+        // Whoever closes the settings before the machine has answered has changed their mind.
+        if !stays { d.send_msg(.Run("window.close")) }
+        let claude = client.harnesses.Harness {
+            id: "claude-code", name: "Claude Code", program: .Installed { version: "2", update: .Current }
+            sign_in: .SignedOut
+            methods: [
+                client.harnesses.Method { id: "claude", name: "With a Claude subscription", kind: .Browser }
+                client.harnesses.Method { id: "key", name: "With an API key", kind: .Key }
+            ]
+        }
+        d.send_msg(.Learned(.Harness(.Sent(.List(here.clone()), listed))))
+        d.send_msg(.Learned(.Harness(.Event(.Listed(listed, .Ok([claude]))))))
+        let run = d.page.state.chosen.harnesses.sign_in_of(here, "claude-code")
+        assert (run is .Some(one) && one.stage is .Choosing { .. }) == stays
+        if stays { assert title(d) == "Claude Code" }
+    }
+}

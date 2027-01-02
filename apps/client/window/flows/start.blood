@@ -12,7 +12,7 @@ fn State.on_launch(mut s: State, move m: client.launch.Msg, mut cmds: ui.Cmds<Ms
     let out = s.launch.on(move m)
     if probes { cmds.after(std.time.millis(s.launch.pause_ms()), .Launch(.Probe)) }
     match out {
-        .SignIn => s.handle(.OpenSettings(client.settings.pages.sign_in_row("claude-code")), mut cmds)
+        .SignIn => s.sign_in_to_claude(client.workspaces.MachineId { text: "local" }, mut cmds)
         .StartFresh => s.chosen.device.begin(.StartFresh)
         .Reveal => if s.front() is .Main { s.go_to(.Page, mut cmds) }
         .None | .Open | .Check | .Save => {}
@@ -22,6 +22,11 @@ fn State.on_launch(mut s: State, move m: client.launch.Msg, mut cmds: ui.Cmds<Ms
             if machine.id.text == "local" { let _ = s.launch.on(.Reach(machine.reach.clone())) }
         }
     }
+}
+/// Somebody has said that they want to, so the settings begin with it instead of asking once more.
+priv fn State.sign_in_to_claude(mut s: State, machine: client.workspaces.MachineId, mut cmds: ui.Cmds<Msg>) {
+    s.handle(.OpenSettings(client.settings.pages.sign_in_row("claude-code")), mut cmds)
+    s.chosen.harnesses.run(.WishSignIn { machine: machine.clone(), harness: "claude-code" })
 }
 /// Only the Mac opens the app again by itself. Elsewhere, and when the disk is full, somebody has to hear of it.
 fn State.say_if_not_fresh(mut s: State, mut cmds: ui.Cmds<Msg>) {

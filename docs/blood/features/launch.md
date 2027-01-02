@@ -57,7 +57,7 @@ Two scratch profiles made with the Swift migration SQL and its checksum opened s
 
 A real local server found three project directories from synthetic harness histories. Both themes showed their names, the detected harness and the completed model lookup. A second scratch server used a private Git search directory for its installation probe. It reported Git missing, then ready after Git became available. The client resumed without a restart, showed the eight imported projects as names and a remaining count, and kept keystrokes out of the covered workspace.
 
-The account and folder sheets keep the pending choice through repeated status events. A rejected transfer leaves Sign In and Not Now available. Sign In passes the Claude Code link to Settings only after the server accepts the answer. The sample service never changes an account or a folder.
+The account and folder sheets keep the pending choice through repeated status events. A rejected transfer leaves Sign In and Not Now available. Sign In passes the Claude Code link to Settings only after the server accepts the answer. The settings open on the page of Claude Code, and the sign-in begins there by itself, as soon as the machine has said that nobody is signed in. Claude Code has two ways, so the person takes one, as in the Swift app, and the keyboard is on the first. Closing the settings before a page is open ends it, so no browser comes later. The sample service never changes an account or a folder.
 
 Three fresh profiles on a new scratch server reached New Chat with Get Started, Return and keypad Enter. Each wrote the Swift completion field in client.sqlite. The two keyboard profiles opened directly in the workspace on relaunch. The server discovered a simulated harness and no recent projects. A server that had finished discovery on an earlier run returned only its completion marker and skipped the landing.
 
@@ -83,7 +83,7 @@ A successful recent-project scan with no results shows a checkmark and “None f
 
 ## Left
 
-- [ ] (M) Complete a real Claude Code transfer or sign in from the harness page without being asked twice. (waits for client-settings)
+- [ ] (S) Transfer a real Claude Code sign-in once, and sign in with a real account once. Both were only tried with a made-up Claude Code.
 - [ ] (S) Install Apple’s developer tools once on a Mac that has none, through Apple’s own installer.
 - [ ] (S) Connect Chrome without the store: open Extensions, drag or load the extension, and replace an old copy. The way through the store works.
 

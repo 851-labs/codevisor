@@ -9,13 +9,16 @@ priv fn codex(wanted: Wanted) -> Harness {
         methods: [Method { id: "browser", name: "Browser", kind: .Browser }, Method { id: "key", name: "Key", kind: .Key }]
     }
 }
-/// Two machines, and both have answered.
-priv fn known() -> Harnesses {
-    let h = Harnesses.new()
-    h.follow([
+priv fn two_machines() -> Vec<client.workspaces.Machine> {
+    [
         client.workspaces.Machine { id: on("a"), name: "A", kind: .Laptop, reach: .Online(.Relay) }
         client.workspaces.Machine { id: on("b"), name: "B", kind: .Server, reach: .Online(.Relay) }
-    ])
+    ]
+}
+/// Both have answered.
+priv fn known() -> Harnesses {
+    let h = Harnesses.new()
+    h.follow(two_machines())
     h.machines.want(.None)
     for (name, n) in [("a", 1u64), ("b", 2)] {
         let _ = h.on(.Sent(.List(on(name)), id(n)))
@@ -87,6 +90,48 @@ test "retry uses the account that was just created and a late browser answer can
     let late = Flow { id: "late", account: "two", step: .Browser { url: "https://example.test" } }
     assert h.on(.Event(.SignIn(id(6), .Ok(late)))) is .None
     assert h.sign_ins.is_empty() && !h.schedule()
+}
+
+test "a sign-in from outside begins with the first word of the machine, and not for somebody who is signed in" {
+    for (state, begins) in [(SignIn.SignedOut, true), (.Expired, true), (.SignedIn, false)] {
+        let h = Harnesses.new()
+        h.follow(two_machines())
+        h.run(.WishSignIn { machine: on("a"), harness: "codex" })
+        assert h.sign_ins.is_empty()
+        let own = Account { id: "old", name: "Old", sign_in: state.clone() }
+        // While the check runs, nobody knows yet.
+        for (n, now) in [(1u64, SignIn.Checking), (2, state.clone())] {
+            h.machines.want(.Some(on("a")))
+            let _ = h.on(.Sent(.List(on("a")), id(n)))
+            let one = Harness { accounts: [own.clone()], sign_in: now.clone(), ..codex(.On) }
+            let _ = h.on(.Event(.Listed(id(n), .Ok([one]))))
+            assert h.sign_ins.is_empty() || n == 2
+        }
+        assert h.sign_ins.len() == (if begins { 1 } else { 0 }) && h.wishes.is_empty()
+        if begins { assert h.sign_ins[0].stage is .Choosing { account: .Some("old"), .. } }
+    }
+    let h = Harnesses.new()
+    h.run(.WishSignIn { machine: on("a"), harness: "codex" })
+    h.settings_closed()
+    assert h.wishes.is_empty()
+}
+
+test "closing the settings opens no page later, and leaves a page that is open already" {
+    let h = known()
+    let page = Flow.new("flow", "shared-one", .Browser { url: "https://example.test" })
+    h.run(.SignIn { machine: on("a"), harness: "codex", account: .Some("shared-one") })
+    h.settings_closed()
+    assert h.sign_ins.is_empty()
+    for (n, closes_early) in [(4u64, true), (5, false)] {
+        h.run(.SignIn { machine: on("a"), harness: "codex", account: .Some("shared-one") })
+        h.run(.ChooseMethod { machine: on("a"), harness: "codex", method: codex(.On).methods[0].clone() })
+        let _ = h.on(.Sent(.SignIn(on("a"), "codex"), id(n)))
+        if closes_early { h.settings_closed() }
+        let turn = h.on(.Event(.SignIn(id(n), .Ok(page.clone()))))
+        assert turn.is_none() == closes_early
+        h.settings_closed()
+        assert h.sign_ins.is_empty() == closes_early
+    }
 }
 
 test "a stalled browser can be checked again without a second sign-in" {

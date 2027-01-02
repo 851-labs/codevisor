@@ -260,7 +260,7 @@ priv fn on_harness(
             let next: Option<client.settings.places.Link> = match act {
                 .SignIn { harness, .. } | .ChooseMethod { harness, .. } => .Some(sign_in_row(harness))
                 .Inspect(_) | .Files | .Provider(_) | .Rescan | .Begin(_) | .Give { .. } | .SignInAgain { .. }
-                | .CancelSignIn { .. } | .Look(_) => .None
+                | .WishSignIn { .. } | .CancelSignIn { .. } | .Look(_) => .None
             }
             let out: Vec<Out> = [.Harness(move act)]
             if next is .Some(link) { out.push(.Go(link.clone())) }
