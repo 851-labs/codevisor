@@ -206,7 +206,7 @@ export interface CodevisorServerServices {
   readonly sandboxes?: import("./routes/sandboxes.js").SandboxesService
   readonly usageLimits?: UsageLimitsCache
   readonly execTasks?: import("./infra/exec-tasks.js").ExecTasks
-  readonly backgroundWork?: import("./infra/background-work.js").BackgroundWork
+  readonly backgroundWork?: import("@codevisor/processes/background-work").BackgroundWork
   readonly remoteExecTasks?: import("./infra/remote-exec-tasks.js").RemoteExecTasks
   readonly mirrors?: import("@codevisor/files").MirrorStore
   readonly workspaceMirrors?: import("./infra/workspace-mirrors.js").WorkspaceMirrors

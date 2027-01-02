@@ -13,6 +13,27 @@ export type CommandProcess =
   | { readonly kind: "spawned"; readonly pid: number | undefined; readonly outputPath: string }
   | { readonly kind: "listed" }
   | { readonly kind: "agent" }
+  | { readonly kind: "startedBy"; readonly program: string }
+
+export const listedCommand = (
+  task: { readonly id: string; readonly taskType: string; readonly startedAt?: string | undefined },
+  lastTurnAt: number
+): BackgroundCommand => {
+  const startedAt = task.startedAt === undefined ? lastTurnAt : Date.parse(task.startedAt)
+  return {
+    id: task.id,
+    startedAt,
+    lastTurnAt: Math.max(startedAt, lastTurnAt),
+    process: { kind: task.taskType === "subagent" ? "agent" : "listed" }
+  }
+}
+
+export const programCommand = (program: string, lastTurnAt: number): BackgroundCommand => ({
+  id: `started-by-${program}`,
+  startedAt: lastTurnAt,
+  lastTurnAt,
+  process: { kind: "startedBy", program }
+})
 
 export interface BackgroundWork {
   readonly lastWorkedAt: (commands: ReadonlyArray<BackgroundCommand>) => Promise<number | undefined>
@@ -50,6 +71,8 @@ export const makeBackgroundWork = (options: BackgroundWorkOptions = {}): Backgro
     if (command.process.kind === "agent") return { cpuSeconds: 0, measuredAt, workedAt: measuredAt }
 
     const { roots, outputPath } = rootsOf(command, table)
+    if (command.process.kind === "startedBy" && roots.length === 0)
+      return { cpuSeconds: 0, measuredAt, workedAt: 0 }
     const cpuSeconds = withDescendants(table, roots).reduce((sum, one) => sum + one.cpuSeconds, 0)
     const output = await writtenAt(outputPath)
     const earlier = observed.get(command.id)
@@ -78,7 +101,7 @@ export const makeBackgroundWork = (options: BackgroundWorkOptions = {}): Backgro
       const next = new Map<string, Observation>()
       for (const command of commands) next.set(command.id, await observe(command, table))
       observed = next
-      return Math.max(
+      const worked = Math.max(
         ...commands.map((command) =>
           Math.min(
             next.get(command.id)!.workedAt,
@@ -86,6 +109,7 @@ export const makeBackgroundWork = (options: BackgroundWorkOptions = {}): Backgro
           )
         )
       )
+      return worked === 0 ? undefined : worked
     }
   }
 }
@@ -99,6 +123,15 @@ const rootsOf = (
       roots: process.pid === undefined ? [] : [process.pid],
       outputPath: process.outputPath
     }
+  if (process.kind === "startedBy") {
+    const parents = new Set(
+      table.filter(({ name }) => name === process.program).map(({ pid }) => pid)
+    )
+    const started = table.filter(
+      ({ parent, name }) => parents.has(parent) && name !== process.program
+    )
+    return { roots: started.map(({ pid }) => pid), outputPath: undefined }
+  }
   const isItsOutput = (path: string) => path.endsWith(`/${id}.output`)
   const writers = table.filter(({ writesTo }) => writesTo.some(isItsOutput))
   return {

@@ -4,11 +4,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { makeLocalFiles, makeMirrorStore } from "@codevisor/files"
+import { makeBackgroundWork } from "@codevisor/processes/background-work"
 import { Effect } from "effect"
 import { describe, expect, it, onTestFinished } from "vitest"
 
 import { archiveJobs } from "../archive-jobs.js"
-import { makeBackgroundWork } from "../infra/background-work.js"
 import { makeExecTasks } from "../infra/exec-tasks.js"
 import type { MachineLink } from "../infra/machine-link.js"
 import { makeRemoteExecTasks } from "../infra/remote-exec-tasks.js"

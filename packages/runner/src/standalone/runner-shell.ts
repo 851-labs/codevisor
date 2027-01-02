@@ -24,14 +24,32 @@ import { Schema } from "effect"
 export interface RunnerShellOptions {
   readonly dataDir: string
   readonly env?: () => NodeJS.ProcessEnv
+  readonly lastWorkedAt?: () => Promise<string | null | undefined>
   readonly onTask?: (machineId: string, event: ExecTaskEvent) => void | Promise<void>
+}
+
+export interface ShellCommand {
+  readonly taskId: string
+  readonly command: string
+  readonly description: string
+  readonly pid: number | undefined
+  readonly outputPath: string
+  readonly startedAt: string
+  readonly chatId: string | undefined
+  readonly isAwaited: boolean
 }
 
 export type RunnerShell = ReturnType<typeof runnerShell>
 
-export const runnerShell = ({ dataDir, env = () => process.env, onTask }: RunnerShellOptions) => {
+export const runnerShell = ({
+  dataDir,
+  env = () => process.env,
+  lastWorkedAt = async () => undefined,
+  onTask
+}: RunnerShellOptions) => {
   const directory = resolve(dataDir, "exec-tasks")
   const active = new Map<string, () => Promise<void>>()
+  const commands = new Map<string, ShellCommand>()
   const tasks = new Map<string, OwnedTask>()
   let lastActiveAt: string | undefined
   let closed = false
@@ -68,9 +86,20 @@ export const runnerShell = ({ dataDir, env = () => process.env, onTask }: Runner
     const job = launch(task, env(), report ? undefined : { signal, timeoutMs })
     const completed = job.done.then((result) => {
       active.delete(taskId)
+      commands.delete(taskId)
       lastActiveAt = result.task.finishedAt
       report?.(result.task, result.output)
       return result
+    })
+    commands.set(taskId, {
+      taskId,
+      command: task.command,
+      description: task.description,
+      pid: job.pid,
+      outputPath,
+      startedAt: task.startedAt,
+      chatId: owner.sessionId,
+      isAwaited: report === undefined
     })
     active.set(taskId, async () => {
       job.stop()
@@ -113,7 +142,11 @@ export const runnerShell = ({ dataDir, env = () => process.env, onTask }: Runner
       case "codevisor.shell.exec":
         return exec(args, owner, signal)
       case "codevisor.shell.activity":
-        return { running: active.size, ...(lastActiveAt === undefined ? {} : { lastActiveAt }) }
+        return {
+          running: active.size,
+          ...(lastActiveAt === undefined ? {} : { lastActiveAt }),
+          lastWorkedAt: await lastWorkedAt()
+        }
       case "codevisor.shell.task_get":
         return owned(taskId, owner)
       case "codevisor.shell.task_stop": {
@@ -128,6 +161,7 @@ export const runnerShell = ({ dataDir, env = () => process.env, onTask }: Runner
 
   return {
     invoke,
+    commands: (): ReadonlyArray<ShellCommand> => [...commands.values()],
     close: async () => {
       closed = true
       await Promise.all(Array.from(active.values(), (stop) => stop()))
@@ -214,7 +248,7 @@ const launch = (task: ExecTask, env: NodeJS.ProcessEnv, foreground?: Foreground)
       durationMs: Math.round(performance.now() - start)
     }
   })
-  return { stop, done }
+  return { pid: child.pid, stop, done }
 }
 
 const detached = process.platform !== "win32"

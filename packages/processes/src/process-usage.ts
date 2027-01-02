@@ -3,6 +3,7 @@ import { readdir, readFile, readlink } from "node:fs/promises"
 export interface RunningProcess {
   readonly pid: number
   readonly parent: number
+  readonly name: string
   readonly cpuSeconds: number
   readonly writesTo: ReadonlyArray<string>
 }
@@ -48,6 +49,7 @@ const processIn = async (folder: string, pid: string): Promise<RunningProcess | 
   return {
     pid: Number(pid),
     parent: Number(fields[1]),
+    name: stat.slice(stat.indexOf("(") + 1, stat.lastIndexOf(")")),
     cpuSeconds: ticks / ticksPerSecond,
     writesTo: await outputsOf(`${folder}/${pid}/fd`)
   }

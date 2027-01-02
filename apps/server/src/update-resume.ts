@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto"
 
 import type { EventEnvelope } from "@codevisor/api"
+import { sandboxPauseNotice } from "@codevisor/chat-core/sandbox-pause-words"
 
 import type { PausedTurn, PausedTurnStore } from "./paused-turns.js"
-import { queueRestartResumeOnce, sandboxPauseNotice, updateResumeNotice } from "./restart-notice.js"
+import { queueRestartResumeOnce, updateResumeNotice } from "./restart-notice.js"
 import { pendingAgentQuestion } from "./routes/parked-questions.js"
 import { drainPromptQueue, hasLiveTurn } from "./routes/prompt-queue.js"
 import { ensureAgentSessionFor } from "./routes/session-workspace.js"

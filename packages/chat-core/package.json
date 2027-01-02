@@ -3,6 +3,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./sandbox-pause-words": {
+      "@codevisor/source": "./src/sandbox-pause-words.ts",
+      "types": "./dist/sandbox-pause-words.d.ts",
+      "import": "./dist/sandbox-pause-words.js"
+    },
     "./session-event-messages": {
       "@codevisor/source": "./src/session-event-messages.ts",
       "types": "./dist/session-event-messages.d.ts",

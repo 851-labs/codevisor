@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { makeBackgroundWork, type BackgroundCommand } from "./background-work.js"
+import { makeBackgroundWork, programCommand, type BackgroundCommand } from "./background-work.js"
 import type { RunningProcess } from "./process-usage.js"
 
 const minute = 60_000
@@ -17,9 +17,9 @@ const listed: BackgroundCommand = {
 const machine = () => {
   const state = { now: start, cpuSeconds: 0, writtenAt: 0 }
   const table = (): ReadonlyArray<RunningProcess> => [
-    { pid: 10, parent: 1, cpuSeconds: 0, writesTo: [output] },
-    { pid: 11, parent: 10, cpuSeconds: state.cpuSeconds, writesTo: ["pipe:[1]"] },
-    { pid: 99, parent: 1, cpuSeconds: state.now, writesTo: ["/dev/null"] }
+    { pid: 10, parent: 1, name: "sh", cpuSeconds: 0, writesTo: [output] },
+    { pid: 11, parent: 10, name: "cc1plus", cpuSeconds: state.cpuSeconds, writesTo: ["pipe:[1]"] },
+    { pid: 99, parent: 1, name: "node", cpuSeconds: state.now, writesTo: ["/dev/null"] }
   ]
   const work = makeBackgroundWork({
     now: () => state.now,
@@ -74,6 +74,30 @@ describe("background work", () => {
     expect(await work.lastWorkedAt([listed])).toBe(start + 12 * hour - pausesAfter)
     const talked = { ...listed, lastTurnAt: state.now }
     expect(await work.lastWorkedAt([talked])).toBe(state.now)
+  })
+
+  it("counts what Codex started, which doesn't list it, and not Codex itself", async () => {
+    const working = { pid: 7, parent: 5, name: "make", writesTo: [] }
+    const codex = { pid: 5, parent: 1, name: "codex", writesTo: [] }
+    const lastWorkedWith = async (codexSeconds: number, startedSeconds: number) => {
+      let now = start
+      const at = (cpuSeconds: number) => (cpuSeconds * (now - start)) / (2 * minute)
+      const work = makeBackgroundWork({
+        now: () => now,
+        processes: async () => [
+          { ...codex, cpuSeconds: at(codexSeconds) },
+          { ...working, cpuSeconds: at(startedSeconds) }
+        ]
+      })
+      await work.lastWorkedAt([programCommand("codex", start)])
+      now += 2 * minute
+      return work.lastWorkedAt([programCommand("codex", start)])
+    }
+
+    expect(await lastWorkedWith(60, 0)).toBe(start)
+    const alone = makeBackgroundWork({ processes: async () => [{ ...codex, cpuSeconds: 9 }] })
+    expect(await alone.lastWorkedAt([programCommand("codex", start)])).toBeUndefined()
+    expect(await lastWorkedWith(0, 60)).toBe(start + 2 * minute)
   })
 
   it("counts an agent's own helper for as long as it is listed", async () => {

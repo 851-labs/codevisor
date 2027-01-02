@@ -13,7 +13,7 @@ export interface ExternalClient {
   readonly name: string
 }
 
-const SANDBOX_INSTRUCTION =
+export const SANDBOX_INSTRUCTION =
   "You work in a sandbox that pauses when nothing works in it: run long work through Codevisor's `exec` or as your own background command, never detached (`nohup`, `setsid`), because a pause ends that unnoticed."
 
 export const gatewayInstructions = (
