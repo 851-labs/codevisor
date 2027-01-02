@@ -138,7 +138,7 @@ function configuration() {
       { dst: `/${dirname(SANDBOX)}`, type: "dir" },
       { src: join(root, "build/browser/chrome-sandbox"), dst: `/${SANDBOX}`, file_info: { mode: 0o4755 } },
       { src: `/${SANDBOX}`, dst: `/${HOME}/app/bin/browser/chrome-sandbox`, type: "symlink" },
-      { src: `/${HOME}/codevisor-app`, dst: "/usr/bin/codevisor-app", type: "symlink" }
+      ...["codevisor-app", "codevisor"].map((name) => ({ src: `/${HOME}/codevisor-app`, dst: `/usr/bin/${name}`, type: "symlink" }))
     ],
     overrides: {
       deb: { scripts, depends: [...debianPackages, "gstreamer1.0-plugins-good", "gstreamer1.0-libav", "desktop-file-utils", "curl", "git"], recommends: ["mesa-vulkan-drivers", "xdg-desktop-portal", "fonts-noto-color-emoji"] },

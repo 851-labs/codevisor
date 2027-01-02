@@ -3,12 +3,12 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from "node:path"
 import { setTimeout as wait } from "node:timers/promises"
 
-import { PACKAGED, UNIT, closeApp, connected, data, hasSystemd, health, healthyServer, home, openApp, processesOf, programOf, start, systemctl, username } from "./try-person.mjs"
+import { PACKAGED, UNIT, closeApp, codevisor, connected, data, hasSystemd, health, healthyServer, home, openApp, processesOf, programOf, start, systemctl, username } from "./try-person.mjs"
 
 const step = process.argv[2]
 const note = join(home, "trial.json")
 
-const steps = { first, again, own, unit, removed, forgotten, kept }
+const steps = { first, again, terminal, own, unit, removed, forgotten, kept }
 await steps[step]()
 console.log(`try-server: ${username}: ${step} works`)
 
@@ -32,6 +32,21 @@ async function again() {
   await wait(3000)
   assert.equal((await health())?.processId, pid, "a second start of the app replaced its server")
   await closeApp(app)
+}
+
+async function terminal() {
+  assert.equal(JSON.parse(codevisor("status", "--json")).running, true)
+  codevisor("stop")
+  assert.equal(await health(), undefined, "the server answers after codevisor stop")
+  codevisor("start")
+  const pid = await healthyServer()
+  assert.ok(programOf(pid).startsWith(`${PACKAGED}/`), `the server is ${programOf(pid)}`)
+  const app = openApp()
+  await connected(app)
+  await wait(3000)
+  assert.equal((await health())?.processId, pid, "the app replaced the server that the command started")
+  await closeApp(app)
+  writeFileSync(note, JSON.stringify({ pid }))
 }
 
 async function own() {
