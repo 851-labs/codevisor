@@ -8,6 +8,7 @@ pub struct State {
     pub chrome: client.chrome_setup.State = client.chrome_setup.State.new()
     pub disk: Disk = Disk.new()
     pub help: client.launch.Help = .Idle
+    priv arrival: client.launch.Arrival = .Usual
     priv patience: client.launch.Patience = .Unseen
     /// Counts how often it was opened.
     pub tries: u64 = 0
@@ -27,6 +28,15 @@ pub fn State.waits_for_data(s: State) -> bool {
 pub fn State.pause_ms(s: State) -> i64 {
     if s.gate is .Health(_, .Git(_), _) { return 2000 }
     if s.gate is .Health(_, .Upgrade(_), _) { 500 } else { 100 }
+}
+/// How long until an ordinary start shows a sign of work, and the first one of a version says what it does.
+pub fn State.quiet_ms(s: State) -> i64 { if s.arrival is .NewVersion(_) { 1000 } else { 2000 } }
+/// The version that starts for the first time, once somebody has waited for it. Only its first try is right after the
+/// update.
+fn State.new_version(s: State) -> Option<str> {
+    let .NewVersion(version) = s.arrival else { return .None }
+    let is_starting = s.gate is .Opening | .Reading | .Server(_, .Starting | .Slow | .Late) | .Health(_, .Starting, _)
+    if s.tries <= 1 && is_starting && s.patience is .Waiting | .Slow { .Some(version.clone()) } else { .None }
 }
 /// Whether the page says that it takes a while: the server of this computer doesn't answer, or it says for a long
 /// time that it is busy, and not with what.
@@ -114,6 +124,7 @@ pub fn State.on(mut s: State, move m: client.launch.Msg) -> Out {
 }
 priv fn State.advance(mut s: State, move m: client.launch.Msg) -> Out {
     match move m {
+        .Arrived(arrival) => s.arrival = move arrival
         .Begin => {
             if !(s.gate is .Ready) { return .None }
             s.answered = []

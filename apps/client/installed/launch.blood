@@ -51,6 +51,9 @@ pub struct Launch {
 /// The app that this is a start of, for what runs beside it.
 pub fn Launch.app(l: Launch) -> App { l.app.clone() }
 
+/// Whether an update has just put this version here, and nobody has seen it work yet.
+pub fn Launch.is_arrival(l: Launch) -> bool { l.start == .Watched }
+
 /// Whether a crash is the app's own to report. Until the first start after an update works, it belongs to the guard.
 pub fn Launch.is_settled(l: Launch) -> bool {
     l.start != .Watched || l.told.with({ told => told.progress == .Healthy })
