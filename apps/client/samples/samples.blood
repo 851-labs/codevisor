@@ -88,7 +88,9 @@ pub fn snapshot() -> client.workspaces.Snapshot {
             })
         }
         if w.id.text == "redesign-the-pricing-page" {
-            w.git.pull = .Some(client.workspaces.Pull { number: 31, title: "Refresh pricing" })
+            w.git.pull = .Some(client.workspaces.Pull {
+                number: 31, title: "Refresh pricing", url: "https://example.com/pull/31"
+            })
             w.tabs.push(client.workspaces.Tab {
                 id: client.workspaces.TabId { text: "source" }, title: "picker.ts", content: .File { path: "src/picker.ts" }
             })
