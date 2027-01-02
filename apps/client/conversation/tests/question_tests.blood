@@ -27,7 +27,7 @@ test "number keys choose on each page, Other takes text and Return sends one ans
 test "a permission says what it would allow" {
     provide { client.samples.Chats } {
         let d = open_chat("fix-search-for-flag-emoji-chat")
-        let options = [client.chats.AnswerOption { label: "Allow" }, client.chats.AnswerOption { label: "Deny" }]
+        let options: Vec<client.chats.AnswerOption> = [client.chats.AnswerOption { label: "Allow" }]
         let q = client.chats.Question { id: "approval", title: "Allow Bash?", options: move options, kind: .Approval }
         say(mut d, .Request(.Some(.Question(client.chats.Questionnaire {
             id: "permission", message: "rm -r build", questions: [move q]
