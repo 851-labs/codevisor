@@ -5,13 +5,11 @@ fn voice(k: Known) -> client.settings.rows.Page<Msg> {
     let settings = options.settings.value()
     if settings is .None {
         if options.settings is .Unavailable(why) {
-            return page_of([section("OpenAI", [row("load", "Voice", .Buttons {
+            return without_key(k, .Buttons {
                 status: .Warning(why.clone()), buttons: [.new("Retry", .Voice(.Reload))]
-            })])])
+            })
         }
-        return page_of([section("OpenAI", [row("load", "Voice", .Buttons {
-            status: .Busy("Loading…"), buttons: []
-        })])])
+        return without_key(k, .Buttons { status: .Busy("Loading…"), buttons: [] })
     }
     let value = settings ?? return page_of([])
     let controls: Vec<client.settings.rows.Row<Msg>> = []
@@ -26,7 +24,8 @@ fn voice(k: Known) -> client.settings.rows.Page<Msg> {
     key.submit = .Below
     controls.push(move key)
     let group = section("OpenAI", move controls)
-    group.note = "${billing(k)} The key is shared with your other machines."
+    let writes = k.preferences.is_on(.Dictation) && k.writer is .Some(.Provider)
+    group.note = key_note(k.preferences.is_on(.Voice), writes)
     let choices = [client.settings.rows.Choice.new(v.id, "${v.title} (${v.detail})") for v in value.voices]
     let picker = row("voice-choice", "Voice", .Choice {
         options: move choices, selected: value.voice.clone(), msg: .Voice(.Select("")), more: []
@@ -71,10 +70,26 @@ priv fn dictation(
     who.detail = detail.clone()
     section("Dictation", [move who])
 }
-priv fn billing(k: Known) -> str {
-    let calls = "Calls use OpenAI's voice model and are billed to this key by the minute."
-    let words = "Dictation is billed to this key while the microphone is on."
-    let writes = k.preferences.is_on(.Dictation) && k.writer is .Some(.Provider)
-    if !writes { return calls }
-    if k.preferences.is_on(.Voice) { "$calls $words" } else { words }
+/// The key comes from the server. Who writes is known here, so that doesn't wait for it.
+priv fn without_key(
+    k: Known, move news: client.settings.rows.Control<Msg>
+) -> client.settings.rows.Page<Msg> {
+    let sections: Vec<client.settings.rows.Section<Msg>> = []
+    if k.preferences.is_on(.Dictation) { sections.push(dictation(k.writer, true)) }
+    sections.push(section("OpenAI", [row("load", "Voice", move news)]))
+    page_of(move sections)
+}
+/// What the key pays for, of what is switched on here. `writes` when OpenAI writes down what is dictated.
+priv fn key_note(has_calls: bool, writes: bool) -> str {
+    let calls = if has_calls {
+        "Calls use OpenAI's voice model and are billed to this key by the minute. "
+    } else { "" }
+    let words = if writes { "Dictation is billed to this key while the microphone is on. " } else { "" }
+    "$calls${words}The key is shared with your other machines."
+}
+
+test "the key's note speaks only of what it pays for" {
+    assert key_note(false, false) == "The key is shared with your other machines."
+    assert !key_note(false, true).contains("Calls") && !key_note(true, false).contains("Dictation")
+    assert key_note(true, true).starts_with("Calls use") && key_note(true, true).contains("Dictation is billed")
 }
