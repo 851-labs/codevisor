@@ -146,11 +146,17 @@ static void leave(const Page *page) {
     const HWND focused = GetFocus();
     if (focused && IsChild(parent_of(page), focused)) SetFocus(GetAncestor(parent_of(page), GA_ROOT));
 }
+static void print(const Page *page) {
+    cef_browser_host_t *host = page->browser->get_host(page->browser);
+    host->print(host);
+    RELEASE(host);
+}
 void obey_here(Page *page, int32_t kind, const uint8_t *bytes, size_t size) {
     (void)bytes;
     (void)size;
     if (kind == ACTION_CAPTURE) take_picture(page);
     else if (kind == ACTION_LEAVE) leave(page);
+    else if (kind == ACTION_PRINT) print(page);
 }
 void hear_here(Page *page, int number, const char *json, size_t size) { if (number == page->picture) picture_came(page, json, size); }
 

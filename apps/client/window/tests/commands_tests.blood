@@ -63,7 +63,7 @@ test "a page on the web brings its menu, and takes it along" {
     let all: Vec<str> = []
     for name in [
         "Open Location", "Developer Tools", "Reload Page", "Reload Page Ignoring Cache", "Zoom In", "Zoom Out"
-        "Reset Zoom (off)"
+        "Reset Zoom (off)", "Print…"
     ] { all.push("Browser: $name") }
     assert browser_lines(d.page.state) == all
     for name in ["Find on Page…", "Find Next", "Find Previous"] {

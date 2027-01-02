@@ -185,7 +185,7 @@ test "a rejected address stays editable and Escape restores the current location
     assert s.field is .Current && s.address == "http://localhost:3000/"
 }
 
-test "find and zoom stay on the focused browser" {
+test "find, zoom and printing stay on the focused browser" {
     let d = kit.testing.TestWindow.open(620.0, 400.0, Pane { state: opened() })
     d.key(.Char('f'), ui.Mods { cmd: true })
     assert d.shows("Find in page")
@@ -202,9 +202,10 @@ test "find and zoom stay on the focused browser" {
     d.key(.Char('='), ui.Mods { cmd: true })
     d.key(.Char('-'), ui.Mods { cmd: true })
     d.key(.Char('0'), ui.Mods { cmd: true })
+    d.send_msg(Msg.to_do(.Print))
     assert d.page.state.commands == [
         .Find("x", .Start), .Find("x", .Forward), .Find("x", .Backward), .EndFind, .Keyboard(true)
-        .Zoom(.In), .Zoom(.Out), .Zoom(.Reset)
+        .Zoom(.In), .Zoom(.Out), .Zoom(.Reset), .Print
     ]
 }
 

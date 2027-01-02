@@ -250,6 +250,16 @@ void bus_puti(DBusMessageIter *to, int32_t number) { (void)dbus_message_iter_app
 void bus_putb(DBusMessageIter *to, bool is) { (void)dbus_message_iter_append_basic(to, DBUS_TYPE_BOOLEAN, &(dbus_bool_t){ is }); }
 void bus_putd(DBusMessageIter *to, double number) { (void)dbus_message_iter_append_basic(to, DBUS_TYPE_DOUBLE, &number); }
 
+bool bus_option_of(const DBusMessageIter *all, const char *name, DBusMessageIter *out) {
+    DBusMessageIter from = *all, one;
+    if (!bus_enter(&from) || dbus_message_iter_get_arg_type(&from) != DBUS_TYPE_ARRAY) return false;
+    for (dbus_message_iter_recurse(&from, &one); dbus_message_iter_get_arg_type(&one) == DBUS_TYPE_DICT_ENTRY; dbus_message_iter_next(&one)) {
+        const char *key;
+        dbus_message_iter_recurse(&one, out);
+        if (bus_takes(out, DBUS_TYPE_STRING, &key) && !strcmp(key, name)) return bus_enter(out);
+    }
+    return false;
+}
 void bus_option(DBusMessageIter *all, const char *name, int type, const void *value) {
     DBusMessageIter pair, box;
     const char of[2] = { (char)type, 0 };

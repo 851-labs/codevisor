@@ -18,7 +18,7 @@ The headless client uses a named pipe for drive. In scripts, `cmd+b` means the p
 
 Light or dark, the accent, the buttons of a window, larger text and the dialogs for files come from the desktop's portals over D-Bus. `dbus-run-session` gives you a bus of your own to try them: start `xdg-desktop-portal-gtk` and `xdg-desktop-portal` in it with `XDG_CURRENT_DESKTOP=GNOME`, change something with `gsettings set org.gnome.desktop.interface color-scheme prefer-dark`, and the window follows. `sh packages/blood/ui/linux/test.sh` checks all of that, the clipboard, drags, input methods and screen readers against a desktop that it plays itself.
 
-Web pages come from a program of their own there. `sh packages/blood/webview/linux/test.sh` tries the one that `./b client` built, without a window: pages, clicks, keys, questions, pop-ups, downloads and the clipboard. In a container set `CODEVISOR_BROWSER_NO_SANDBOX=1`, since none allows Chromium its sandbox. Nothing else switches that off.
+Web pages come from a program of their own there. `sh packages/blood/webview/linux/test.sh` builds it and tries it without a window: pages, clicks, keys, questions, pop-ups, downloads, printing and the clipboard. In a container set `CODEVISOR_BROWSER_NO_SANDBOX=1`, since none allows Chromium its sandbox. Nothing else switches that off.
 
 `node packages/blood/scripts/chat-tools.mjs CODE` calls the tools of `./b server --fake-agent` as one of its chats does, and `node packages/blood/scripts/browser/trial.mjs` lets a chat drive pages in the running client and says at each step what to look for.
 

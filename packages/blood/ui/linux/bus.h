@@ -62,6 +62,8 @@ void bus_putd(DBusMessageIter *to, double number);
 
 // Options, a{sv}
 
+// Finds the one of this name, and `out` is then at its value.
+bool bus_option_of(const DBusMessageIter *all, const char *name, DBusMessageIter *out);
 void bus_option(DBusMessageIter *all, const char *name, int type, const void *value);
 // A path, which D-Bus sends as bytes that end with a zero.
 void bus_option_path(DBusMessageIter *all, const char *name, const char *path);

@@ -21,7 +21,7 @@ fn command_groups() -> Vec<(str, Vec<Command>)> {
         ("Transcript", [Command.AddToChat, .FindChat, .FindNext, .FindPrevious])
         ("Files", [Command.Save, .ShowFind, .Jump, .Undo, .Redo])
         ("Changes", [Command.Scope, .Files, .Switch, .Previous, .Next, .Viewed, .Comment])
-        ("Browser", [Command.OpenLocation, .Reload, .LoadAnew, .ZoomIn, .ZoomOut, .ResetZoom, .DevTools])
+        ("Browser", [Command.OpenLocation, .Reload, .LoadAnew, .Print, .ZoomIn, .ZoomOut, .ResetZoom, .DevTools])
         ("Codevisor", [Command.Settings, .SearchSettings, .Updates, .Shortcuts, .ShowWindow, .CloseWindow, .Quit])
     ]
 }

@@ -22,7 +22,7 @@
 
 - Open a browser in the workspace on the target machine. Restore its address or start at Google. Address field accepts HTTP(S) or search, suggests history and remote completions. Preserve focus while editing. Show blank/invalid, starting, first paint, loading with Stop, ready, failed with Back/Try Again and closed. Keep URL, title and favicon in the pane.
 - Back, Forward, Reload, ignore cache, open link in new tab, handle popups and page dialogs including Leave/Stay for unsaved work. Open in a separate browser window and return to workspace. Handle hidden pages, frozen snapshots, memory release and reload. A retained image is not interactive.
-- Open Location ⌘L, Developer Tools ⌘⌥I, device sizes ⌘⌥M, Reload ⌘R, ignore cache ⌘⇧R, Zoom ⌘+ or ⌘=, ⌘−, reset ⌘0. Find on Page ⌘F, next ⌘G, previous ⌘⇧G. Browser focus takes precedence over transcript actions.
+- Open Location ⌘L, Developer Tools ⌘⌥I, device sizes ⌘⌥M, Reload ⌘R, ignore cache ⌘⇧R, Print ⌘P, Zoom ⌘+ or ⌘=, ⌘−, reset ⌘0. Find on Page ⌘F, next ⌘G, previous ⌘⇧G. Browser focus takes precedence over transcript actions.
 - Responsive viewport, phone 390×844, tablet 820×1180, desktop 1440×900, manual width/height 1–10000, rotate, pixel ratio 0.1–8, mobile, touch and reset. Surface resize failure. Downloads menu tracks active, complete, canceled and failed transfers. Cancel, Open, Show in Finder or Clear.
 - Scope browser automation to the connected chat and its targets. Support target creation, activation, attachment and closure, permission prompts, download progress and emulated devices. Reject missing chat/target, disconnected session and attempts to close the app. Distinguish DNS, connection, proxy, secure connection, offline and redirect failures.
 

@@ -2,6 +2,7 @@
 // and the keys that go to them instead of the app.
 #include "board.h"
 #include "drag.h"
+#include "printing.h"
 #include "../ui_clips.h"
 #include <math.h>
 #include <string.h>
@@ -572,6 +573,7 @@ void guest_leaves(uint32_t slot) {
     while (*at && (*at)->slot != slot) at = &(*at)->next;
     Guest *g = *at;
     if (!g) return;
+    printing_ends(slot);
     let_go(g);
     *at = g->next;
     free(g);
@@ -637,6 +639,19 @@ void guest_selects(uint32_t slot, const char *text, size_t size) {
     const Guest *g = guest_in(slot);
     if (g) (void)blood_ui_selected_write(g->host, (const uint8_t *)text, size);
 }
+
+void guest_prints(uint32_t slot, uint32_t number, const char *title, const GuestPaper *usual, bool has_selected) {
+    const Guest *g = guest_in(slot);
+    BORROW(w, g ? g->host : 0u);
+    if (w && w->desktop) printing_asks(w, &(Printing){ .slot = slot, .number = number, .usual = *usual }, title, has_selected);
+    else if (g) g->calls->prints(g->self, number, &(GuestPrint){ .what = GUEST_PRINTS_NOTHING });
+}
+void guests_print(uint32_t slot, uint32_t number, const GuestPrint *how) {
+    const Guest *g = guest_in(slot);
+    if (g) g->calls->prints(g->self, number, how);
+}
+void guest_printed(uint32_t number, const char *title, int file) { printing_sends(number, title, file); }
+void guest_stops_printing(uint32_t slot) { printing_ends(slot); }
 
 static struct { int file; void (*ready)(void); } listens = { .file = -1 };
 void guests_listen(int file, void (*ready)(void)) { listens = (typeof(listens)){ file, ready }; }

@@ -1,15 +1,12 @@
 // The dialogs for files, which the desktop shows for us, and its notices.
 #include "portal.h"
-#include "bus.h"
 #include "cargo.h"
+#include "request.h"
 #include <stdio.h>
 #include <string.h>
 
 bool sound_play(Words path);
 
-#define PORTAL "org.freedesktop.portal.Desktop"
-#define PORTAL_PATH "/org/freedesktop/portal/desktop"
-#define PORTAL_REQUEST "org.freedesktop.portal.Request"
 #define NOTICES "org.freedesktop.Notifications"
 #define NOTICES_PATH "/org/freedesktop/Notifications"
 // ../menu_host.blood.
@@ -22,7 +19,7 @@ typedef struct Choice {
     uint64_t host;
     uint32_t token;
     enum { CHOICE_OPEN, CHOICE_MADE } state;
-    char request[256]; // CHOICE_OPEN: by which object the portal answers.
+    Request *request;  // CHOICE_OPEN
     uint8_t *paths;    // CHOICE_MADE: each after its length in four bytes.
     size_t len;
 } Choice;
@@ -55,47 +52,13 @@ static void add_path(Choice *c, const char *uri) {
     c->paths = grown;
     c->len += 4u + n;
 }
-static void take_results(Choice *c, DBusMessageIter at) {
-    DBusMessageIter all;
-    for (dbus_message_iter_recurse(&at, &all); dbus_message_iter_get_arg_type(&all) == DBUS_TYPE_DICT_ENTRY; dbus_message_iter_next(&all)) {
-        DBusMessageIter pair, uris;
-        const char *key, *uri;
-        dbus_message_iter_recurse(&all, &pair);
-        dbus_message_iter_get_basic(&pair, &key);
-        dbus_message_iter_next(&pair);
-        if (strcmp(key, "uris") != 0 || !bus_enter(&pair) || dbus_message_iter_get_arg_type(&pair) != DBUS_TYPE_ARRAY) continue;
-        for (dbus_message_iter_recurse(&pair, &uris); bus_text(uris, &uri); dbus_message_iter_next(&uris)) add_path(c, uri);
-    }
-}
-static Choice *choice_of(const char *request) {
-    Choice *c = choices;
-    while (c && (c->state != CHOICE_OPEN || strcmp(c->request, request) != 0)) c = c->next;
-    return c;
-}
-static void responded(DBusMessage *signal) {
-    DBusMessageIter at;
-    dbus_uint32_t how;
-    if (!dbus_message_is_signal(signal, PORTAL_REQUEST, "Response") || !dbus_message_has_signature(signal, "ua{sv}")) return;
-    Choice *c = choice_of(dbus_message_get_path(signal));
-    if (!c) return;
-    dbus_message_iter_init(signal, &at);
-    dbus_message_iter_get_basic(&at, &how);
-    dbus_message_iter_next(&at);
-    if (how == 0u) take_results(c, at);
-    settle(c);
-}
-// The portal says by which object it answers, or that it can't ask the person at all.
-static void accepted(void *token, DBusMessage *answer) {
-    Choice *c = choices;
-    while (c && (c->state != CHOICE_OPEN || c->token != (uint32_t)(uintptr_t)token)) c = c->next;
-    if (!c) return;
-    DBusMessageIter at;
-    const char *request;
-    if (answer && dbus_message_iter_init(answer, &at) && bus_text(at, &request)) {
-        (void)snprintf(c->request, sizeof c->request, "%s", request);
-        return;
-    }
-    (void)fputs("Nothing on this desktop shows a dialog for files. Install xdg-desktop-portal and the part of it for your desktop.\n", stderr);
+static void answered(void *context, RequestEnd how, const DBusMessageIter *results) {
+    Choice *c = context;
+    DBusMessageIter uris, one;
+    const char *uri;
+    if (how == REQUEST_UNKNOWN) (void)fputs("Nothing on this desktop shows a dialog for files. Install xdg-desktop-portal and the part of it for your desktop.\n", stderr);
+    if (how == REQUEST_DONE && bus_option_of(results, "uris", &uris) && dbus_message_iter_get_arg_type(&uris) == DBUS_TYPE_ARRAY)
+        for (dbus_message_iter_recurse(&uris, &one); bus_text(one, &uri); dbus_message_iter_next(&one)) add_path(c, uri);
     settle(c);
 }
 
@@ -147,37 +110,25 @@ static void option_types(DBusMessageIter *all, Wire types) {
 }
 
 bool portal_files(Window *w, uint32_t token, const uint8_t *wire, size_t len) {
-    static uint32_t last;
-    DBusConnection *bus = len ? bus_session() : NULL;
-    Choice *c = bus ? calloc(1, sizeof *c) : NULL;
+    Choice *c = len ? calloc(1, sizeof *c) : NULL;
     if (!c) return false;
-    *c = (Choice){ .next = choices, .host = w->handle, .token = token };
+    *c = (Choice){ .next = choices, .host = w->handle, .token = token, .request = request_new(answered, c) };
     choices = c;
-    static enum { RESPONSES_UNHEARD, RESPONSES_HEARD } responses;
-    if (responses == RESPONSES_UNHEARD) bus_hear(bus, PORTAL_REQUEST, "type='signal',interface='" PORTAL_REQUEST "',member='Response'", responded);
-    responses = RESPONSES_HEARD;
-    // The answer may come before we hear by which object, so it gets a name that we know already.
-    char name[32], sender[128];
-    (void)snprintf(name, sizeof name, "codevisor%u", ++last);
-    (void)snprintf(sender, sizeof sender, "%s", dbus_bus_get_unique_name(bus) + 1);
-    for (char *at = sender; *at; at++) if (*at == '.') *at = '_';
-    (void)snprintf(c->request, sizeof c->request, PORTAL_PATH "/request/%s/%s", sender, name);
+    if (!c->request) { drop(c); return false; }
 
     Wire in = wire_of(wire + 1, len - 1u);
     const uint8_t how = wire[0];
     const Words message = wire_words(&in), prompt = wire_words(&in), folder = wire_words(&in), file = wire_words(&in);
     DBusMessage *call = dbus_message_new_method_call(PORTAL, PORTAL_PATH, "org.freedesktop.portal.FileChooser", how & PANEL_SAVE ? "SaveFile" : "OpenFile");
-    if (!call) { drop(c); return false; }
     DBusMessageIter at, all;
     char *title = words_copy(message), *start = words_copy(folder);
-    const char *parent = w->desktop->foreign(w), *words = title ? title : "", *handle = name;
-    const dbus_bool_t yes = TRUE, many = (how & PANEL_MANY) != 0, folders = !(how & PANEL_FILES);
+    const char *parent = w->desktop->foreign(w), *words = title ? title : "";
+    const dbus_bool_t many = (how & PANEL_MANY) != 0, folders = !(how & PANEL_FILES);
     dbus_message_iter_init_append(call, &at);
     (void)dbus_message_iter_append_basic(&at, DBUS_TYPE_STRING, &parent);
     (void)dbus_message_iter_append_basic(&at, DBUS_TYPE_STRING, &words);
     (void)dbus_message_iter_open_container(&at, DBUS_TYPE_ARRAY, "{sv}", &all);
-    bus_option(&all, "handle_token", DBUS_TYPE_STRING, &handle);
-    bus_option(&all, "modal", DBUS_TYPE_BOOLEAN, &yes);
+    request_name(c->request, &all);
     option_text(&all, "accept_label", prompt);
     if (how & PANEL_SAVE) option_text(&all, "current_name", file);
     else {
@@ -189,7 +140,7 @@ bool portal_files(Window *w, uint32_t token, const uint8_t *wire, size_t len) {
     (void)dbus_message_iter_close_container(&at, &all);
     free(title);
     free(start);
-    bus_ask(bus, call, accepted, (void *)(uintptr_t)token);
+    request_send(c->request, call);
     return true;
 }
 
@@ -210,7 +161,7 @@ void portal_forget(uint64_t host) {
     for (Choice *c = choices, *next; c; c = next) {
         next = c->next;
         if (c->host != host) continue;
-        if (c->state == CHOICE_OPEN) bus_say(bus_session(), dbus_message_new_method_call(PORTAL, c->request, PORTAL_REQUEST, "Close"));
+        if (c->state == CHOICE_OPEN) request_drop(c->request);
         drop(c);
     }
 }

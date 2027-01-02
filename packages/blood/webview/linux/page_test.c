@@ -75,6 +75,21 @@ bool guest_lends(uint32_t slot, const GuestLoan *is) {
     snprintf(loan.name, sizeof loan.name, "%s", is->name);
     return true;
 }
+static struct { uint32_t slot, number, times, has_selected; GuestPaper usual; char title[64]; } paper;
+void guest_prints(uint32_t slot, uint32_t number, const char *title, const GuestPaper *usual, bool has_selected) {
+    paper = (typeof(paper)){.slot = slot, .number = number, .times = paper.times + 1, .has_selected = has_selected, .usual = *usual};
+    snprintf(paper.title, sizeof paper.title, "%s", title);
+}
+static struct { uint32_t number, times; char title[64], pdf[1 << 16]; size_t size; } sheets;
+void guest_printed(uint32_t number, const char *title, int file) {
+    sheets.number = number;
+    sheets.times++;
+    snprintf(sheets.title, sizeof sheets.title, "%s", title);
+    const ssize_t size = read(file, sheets.pdf, sizeof sheets.pdf);
+    sheets.size = size > 0 ? (size_t)size : 0;
+    close(file);
+}
+void guest_stops_printing(uint32_t slot) { (void)slot; }
 void guests_listen(int file, void (*ready)(void)) { ear.file = file; ear.ready = ready; }
 void guests_wake(void) {}
 bool guests_have_dark_desktop(void) { return false; }
@@ -722,6 +737,60 @@ static void stay_dark(uint32_t slot) {
     assert(shows(slot, 0x000000));
 }
 
+// ---- Paper
+
+static bool is_asked_how(uint32_t slot, uint32_t times) {
+    for (const uint64_t until = now_ms() + PATIENCE_MS; paper.times != times && now_ms() < until;) listen_for(20);
+    return paper.times == times && paper.slot == slot;
+}
+static void print_as(const GuestPrint *how) { guests[paper.slot].calls->prints(guests[paper.slot].self, paper.number, how); }
+// How many pages came, of this size in points.
+static int pages_of(const char *title, const char *size) {
+    const uint32_t before = sheets.times;
+    for (const uint64_t until = now_ms() + PATIENCE_MS; sheets.times == before && now_ms() < until;) listen_for(20);
+    assert(sheets.times == before + 1 && sheets.number == paper.number && !strcmp(sheets.title, title) && !memcmp(sheets.pdf, "%PDF", 4));
+    int count = 0;
+    for (const char *at = sheets.pdf; (at = memmem(at, (size_t)(sheets.pdf + sheets.size - at), "/MediaBox [0 0 ", 15)); count++) {
+        at += 15;
+        if (strncmp(at, size, strlen(size))) { fprintf(stderr, "a page has %.20s\n", at); return 0; }
+    }
+    return count;
+}
+static void print_things(void) {
+    static const char five[] = "<title>Five pages</title><style>h1{break-after:page}</style><h1>One</h1><h1>Two</h1><h1>Three</h1><h1>Four</h1><h1 style=break-after:auto>Five</h1>";
+    visit(1, five);
+    act(1, ACTION_PRINT, "");
+    assert(is_asked_how(1, 1) && !strcmp(paper.title, "Five pages") && !paper.has_selected && paper.usual.width > 200 && paper.usual.top == 10);
+    print_as(&(GuestPrint){.what = GUEST_PRINTS_ALL, .paper = {.width = 210, .height = 297}});
+    assert(pages_of("Five pages", "594.95996 841.9") == 5);
+    // Nobody prints the same page twice at once.
+    act(1, ACTION_PRINT, "");
+    assert(is_asked_how(1, 2));
+    act(1, ACTION_PRINT, "");
+    print_as(&(GuestPrint){.what = GUEST_PRINTS_PAGES, .paper = {.width = 148, .height = 210, .is_across = 1}, .page_count = 2, .pages = {{1, 2}, {4, 4}}});
+    assert(pages_of("Five pages", "594.95996 420") == 3 && paper.times == 2);
+    visit(1, "<title>A part</title><p id=part>Selected</p><h1 style=break-before:page>Not</h1><script>getSelection().selectAllChildren(part)</script>");
+    act(1, ACTION_PRINT, "");
+    assert(is_asked_how(1, 3) && paper.has_selected);
+    print_as(&(GuestPrint){.what = GUEST_PRINTS_SELECTED, .paper = {.width = 210, .height = 297}});
+    assert(pages_of("A part", "594.95996 841.9") == 1);
+
+    // A page that prints by itself waits for the person, who wants nothing after all.
+    go_to(1, "<title>By itself</title><script>onload = () => setTimeout(() => { print(); document.title = 'goes on' })</script>");
+    assert(is_asked_how(1, 4));
+    print_as(&(GuestPrint){.what = GUEST_PRINTS_NOTHING});
+    assert(hears(1, "\"title\":\"goes on\"") && sheets.times == 3);
+    // Shops print a receipt like this: in a popup that is gone at once.
+    act(1, ACTION_OFFER, "6");
+    visit(1, "<body onclick='w = window.open(%22about:blank%22); w.document.write(%22<title>Receipt</title>Thanks%22); w.document.close(); w.print(); w.close()'>");
+    click(1, GUEST_LEFT);
+    assert(hears(1, "\"popup\":6"));
+    for (int i = 0; i < 10; i++) listen_for(20);
+    assert(web_open(6, NULL, 0, NULL, 0) && web_attach(1, 6, 6) && is_asked_how(6, 5));
+    print_as(&(GuestPrint){.what = GUEST_PRINTS_ALL, .paper = {.width = 210, .height = 297}});
+    assert(pages_of("Receipt", "594.95996 841.9") == 1 && hears(6, "\"closed\":true"));
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     const uint64_t begun = now_ms();
@@ -860,6 +929,7 @@ int main(void) {
     assert(hears(1, "\"started\":true") && hears(1, "\"icon\":{\"w\":1"));
 
     touch_things(1);
+    print_things();
 
     // The tools for developers are a page too, in the slot of the next popup.
     act(1, ACTION_OFFER, "5");

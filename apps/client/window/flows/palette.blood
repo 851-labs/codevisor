@@ -26,7 +26,7 @@ fn palette_commands() -> Vec<(client.palette.Section, Vec<(Command, client.icons
         ])
         (.Browser, [
             (Command.OpenLocation, client.icons.Icon.Browser), (.DevTools, .Developer), (.Reload, .Again)
-            (.LoadAnew, .Again), (.ZoomIn, .Search), (.ZoomOut, .Search), (.ResetZoom, .Search)
+            (.LoadAnew, .Again), (.Print, .File), (.ZoomIn, .Search), (.ZoomOut, .Search), (.ResetZoom, .Search)
         ])
         (.Layout, [
             (Command.NewTab, client.icons.Icon.OneMoreTab), (.CloseTab, .CloseTab), (.Close, .ClosePane)

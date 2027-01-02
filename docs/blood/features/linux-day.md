@@ -38,12 +38,12 @@ What people see every day comes first.
 - [x] (S) Use the window on a tablet without a keyboard. It looked inactive there, and its rows took no click.
 - [ ] (S) The same touch on X11. There a finger is a mouse, so it selects where it should scroll.
 - [ ] (S) Handles at both ends of a selection in a web page, to make it longer with a finger.
-- [ ] (S) Printing in web pages.
+- [x] (S) Print a web page: with Ctrl+P, from its menu, or with a button of the page. The dialog is the desktop's own, for all pages, some of them or what is selected, and remembers the printer and the paper. Where a desktop has none, the page opens as a PDF. Seen with GTK's dialog on X11 and Wayland, printing to a file. No machine here has a real printer.
 - [ ] (M) A real screen with 120 Hz, and one with 240. A frame takes about 2 ms with an NVIDIA card and 20 to 35 without one, but nobody has seen it on such a screen.
 - [x] Messages in Hebrew and Arabic, on every system: bold words, code, links, lists and wrapped lines are in the order in which people read them, in the transcript, the message field and the sidebar, with selection and caret.
 - [ ] (S) Scroll with a real touchpad on X11. It is smooth and glides there, and a finger should move the page as far as on Wayland, but no machine here has one.
 - [ ] (M) Present on Wayland with NVIDIA's driver. The trial machine's driver couldn't, so there the client used software. X11 works with it.
-- [ ] (S) Compare text and glass with the Mac at 200 %. So far that was done at 100 % only. The size of emoji above 13 pt is an assumption.
+- [x] (S) Compare text and glass with the Mac at 200 %, in 172 pictures of each. Text, glass, icons and places match, also the size of emoji above 13 pt. Two small differences stay: the dot of a list is 2.7 pt wide and not 3.8, because it is Inter's, and small grey text has a little less ink, in dark colours about a tenth.
 - [ ] (S) Measure the start and the memory again once glass is compiled ahead. Before: 315 ms to the window and 392 to the first picture with a GPU, 359 and 385 without, and 74 and 131 MB of its own.
 - [ ] (S) Save a speed baseline for a Linux machine, so that `./b speed` can tell when something gets slower.
 - [ ] (M) Packages from our own feed for apt and dnf, or from the distributions. Until then a person downloads the first one. [The plan](../LINUX-FEED.md)
