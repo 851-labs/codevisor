@@ -1,6 +1,6 @@
-/// What Chromium asks of the door. Everybody on this computer can reach its port, also a page in any browser. So nothing
-/// counts before the password, and with it only what a proxy is asked for: a tunnel to a host, or a page by its whole
-/// address. What lies behind is the whole server of a machine, and a request for that one never goes through.
+/// What Chromium asks of the door. Everybody on this computer can reach its port, also a page in any browser. So
+/// nothing counts before the password, and with it only what a proxy is asked for: a tunnel to a host, or a page by its
+/// whole address. What lies behind is the whole server of a machine, and a request for that one never goes through.
 ///
 /// The head is read strictly, because the machine reads it once more: both must find the same end.
 namespace web_door

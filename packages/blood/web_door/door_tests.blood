@@ -38,7 +38,7 @@ priv fn ask(port: u16, words: str) -> str needs { std.sys.Net, std.sys.Poll } fa
     text(read(socket, { _ => false }))
 }
 
-/// `CONNECT echo:1` gives back what it gets, `flood:1` sends a lot, and `closed:1` doesn't exist. A page is always `ok`.
+/// `CONNECT echo:1` gives back what it gets, `flood:1` sends a lot, and `closed:1` doesn't exist. Each page is `ok`.
 priv fn machine(
     listener: std.os.Fd, ticket: http_client.Ticket, heard: std.sync.Mutex<Heard>
 ) needs { std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
@@ -46,7 +46,9 @@ priv fn machine(
     scope {
         let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         while move (try std.sys.Net.accept(listener)) is .Ok(socket) {
-            if move sockets.try_send(move socket) is .Err(.Full { item } | .Closed { item }) { std.sys.Net.close_quiet(move item) }
+            if move sockets.try_send(move socket) is .Err(.Full { item } | .Closed { item }) {
+                std.sys.Net.close_quiet(move item)
+            }
             all.push(fork { welcome(sockets, ticket, heard) })
         }
         for one in move all { std.tasks.Task.cancel(move one) }
@@ -92,14 +94,12 @@ priv fn serve(socket: std.os.Fd, heard: std.sync.Mutex<Heard>) needs { std.sys.N
 }
 
 /// The worker as the app has it, with the answers that came.
-priv struct App { end: worker.ClientEnd<Job, Opened>, last: u64 = 0 }
-priv fn App.open(mut a: App, machine: str, line: str) -> Option<Entrance> needs { std.sys.Clock } {
-    a.last += 1
-    let id = core.RequestId.new(a.last)
+priv struct App { end: worker.ClientEnd<Job, Opened> }
+priv fn App.open(a: App, machine: str, line: str) -> Option<Entrance> needs { std.sys.Clock } {
     let theirs = Key { username: "machine", password: std.Redacted.new("its own") }
-    a.end.send_latest(.Open { id, machine: machine.clone(), line: line.clone(), theirs: move theirs }, { _ => false })
+    a.end.send_latest(.Open { machine: machine.clone(), line: line.clone(), theirs: move theirs }, { _ => false })
     for _ in 0..500 {
-        for one in move a.end.take_events() { if one.id == id { return one.entrance } }
+        for one in move a.end.take_events() { if one.machine == machine && one.line == line { return one.entrance } }
         std.sys.Clock.sleep(std.time.millis(10))
     }
     .None
@@ -109,7 +109,7 @@ priv fn Entrance.key_line(e: Entrance) -> str { "Proxy-Authorization: ${basic(e.
 /// Runs `body` with a machine and the door's worker.
 @inline
 priv fn with_door(
-    body: (mut App, str, std.sync.Mutex<Heard>) -> () fails E
+    body: (App, str, std.sync.Mutex<Heard>) -> () fails E
 ) needs { Real } fails { std.sys.IoError, http_client.HttpFailure, E } {
     let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
     defer std.sys.Net.close_quiet(move listener)
@@ -125,13 +125,13 @@ priv fn with_door(
         let working = fork { run(worker_end) }
         defer std.tasks.Task.cancel(move working)
         let app = App { end: end.clone() }
-        body(mut app, line, heard)?
+        body(app, line, heard)?
     }
 }
 
 @tag("live") test "nobody gets through without the password, whatever they say, and the machine hears nothing of it" {
     provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent } {
-        with_door({ mut app, line, heard =>
+        with_door({ app, line, heard =>
             let door = app.open("one", line) ?? return assert false
             let no = Refusal.Password.answer()
             let words = "CONNECT echo:1 HTTP/1.1\r\n${door.key_line()}\r\n"
@@ -149,9 +149,21 @@ priv fn with_door(
     }
 }
 
+@tag("live") test "somebody who only knocks keeps nobody else out" {
+    provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent } {
+        with_door({ app, line, _ =>
+            let door = app.open("one", line) ?? return assert false
+            let silent: Vec<std.os.Fd> = Vec.new_linear<std.os.Fd>()
+            defer std.Vec.drain_with(move silent, { move socket => std.sys.Net.close_quiet(move socket) })
+            for _ in 0..3 * MOST_GUESTS { silent.push_linear(call(door.port)?) }
+            assert ask(door.port, "CONNECT closed:1 HTTP/1.1\r\n${door.key_line()}\r\n")?.starts_with("HTTP/1.1 502 ")
+        })?
+    }
+}
+
 @tag("live") test "pages and tunnels pass with the password, and the machine sees its own" {
     provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent } {
-        with_door({ mut app, line, heard =>
+        with_door({ app, line, heard =>
             let door = app.open("one", line) ?? return assert false
             let socket = call(door.port)?
             defer std.sys.Net.close_quiet(move socket)
@@ -163,7 +175,9 @@ priv fn with_door(
             std.sys.Net.send(socket, std.bytes.of_str("GET http://a/3 HTTP/1.1\r\n\r\n"))?
             assert read(socket, { _ => false }).is_empty()
             let theirs = "Proxy-Authorization: ${basic("machine", "its own")}\r\n\r\n"
-            assert heard.with { h => h.heads.len() == 3 && h.heads.all({ one => one.ends_with(theirs) && !one.contains(door.key.password.expose()) }) }
+            let heads = heard.with { h => h.heads.clone() }
+            assert heads.len() == 3 && heads.all({ one => one.ends_with(theirs) })
+            assert !heads.any({ one => one.contains(door.key.password.expose()) })
 
             let tunnel = call(door.port)?
             defer std.sys.Net.close_quiet(move tunnel)
@@ -181,7 +195,7 @@ priv fn with_door(
 
 @tag("live") test "a long download waits in the network, not in the app, and arrives whole" {
     provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent } {
-        with_door({ mut app, line, heard =>
+        with_door({ app, line, heard =>
             let door = app.open("one", line) ?? return assert false
             let socket = call(door.port)?
             defer std.sys.Net.close_quiet(move socket)
@@ -202,7 +216,7 @@ priv fn with_door(
 
 @tag("live") test "the password of one machine doesn't open the door of another, and a closed door is gone" {
     provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent } {
-        with_door({ mut app, line, heard =>
+        with_door({ app, line, heard =>
             let one = app.open("one", line) ?? return assert false
             let other = app.open("other", line) ?? return assert false
             assert one.port != other.port && one.key.password.expose() != other.key.password.expose()
@@ -226,15 +240,23 @@ priv fn with_door(
 
 @tag("live") test "a line that isn't there any more, or is somebody else's, is a bad gateway" {
     provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent } {
-        with_door({ mut app, line, heard =>
+        with_door({ app, line, heard =>
             let (port, _) = http_client.Ticket.of(line) ?? return assert false
             let stranger = http_client.Ticket.new() ?? return assert false
             let door = app.open("one", stranger.url(port)) ?? return assert false
             assert ask(door.port, "CONNECT echo:1 HTTP/1.1\r\n${door.key_line()}\r\n")? == Refusal.Away.answer()
-            let nobody = app.open("one", stranger.url(door.port)) ?? return assert false
+            let gone = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+            let unused = std.sys.Net.local_port(gone) ?? 1
+            std.sys.Net.close_quiet(move gone)
+            let nobody = app.open("one", stranger.url(unused)) ?? return assert false
             assert ask(nobody.port, "GET http://a/ HTTP/1.1\r\n${nobody.key_line()}\r\n")? == Refusal.Away.answer()
             assert app.open("one", "http://127.0.0.1:1").is_none()
             assert heard.with { h => h.heads.is_empty() }
+            // Another line, and the same door.
+            let same = app.open("one", line) ?? return assert false
+            assert same.port == door.port
+            assert ask(door.port, "CONNECT closed:1 HTTP/1.1\r\n${door.key_line()}\r\n")?.contains("502")
+            assert heard.with { h => h.heads.len() == 1 }
         })?
     }
 }

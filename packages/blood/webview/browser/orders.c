@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { PATH_ROOM = 4096, LONGEST_END_MS = 9000, NO_PROXY_ERROR = -111, NOT_OPENED_ERROR = -2 };
+enum { PATH_ROOM = 4096, LONGEST_END_MS = 9000, NO_PROXY_ERROR = -130, NOT_OPENED_ERROR = -2 };
 
 char cache[PATH_ROOM];
 static bool is_ending;

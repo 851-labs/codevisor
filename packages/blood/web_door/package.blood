@@ -4,8 +4,7 @@ Package {
     name: "web_door"
     caps: [.Clock, .Net, .Random, .Scheduler]
     deps: [
-        Dep { name: "core" }
         Dep { name: "http_client", caps: [.Net, .Random, .Scheduler] }
-        Dep { name: "worker", caps: [.Clock, .Scheduler] }
+        Dep { name: "worker", caps: [.Clock] }
     ]
 }

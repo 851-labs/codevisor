@@ -58,6 +58,8 @@ fn Workers.run_while(
         let loading_pages = fork { calls.run_worker<web_host.Open, web_host.Answer>(k.web_end) }
         defer std.tasks.Task.cancel(move listing)
         defer std.tasks.Task.cancel(move loading_pages)
+        let at_the_door = fork { web_door.run(k.door_end) }
+        defer std.tasks.Task.cancel(move at_the_door)
         let serving_sites = fork { sites.live.run(k.sites_end, folders.cache) }
         defer std.tasks.Task.cancel(move serving_sites)
         let downloading = fork { answers.live.run(k.archives_end, folders.cache) }
@@ -175,7 +177,7 @@ fn Workers.close(move k: Workers) {
         models_end, inspections, inspections_end, devices, devices_end, video_starts, video_link, shots, shots_end,
         frames, frames_end, answers, answers_end, starts, starts_end, rentals, rentals_end, providers,
         providers_end, archives, archives_end,
-        feed, feed_end, web, web_end, sites, sites_end,
+        feed, feed_end, web, web_end, door, door_end, sites, sites_end,
         review, review_end, machines_end, fleet, fleet_end, files, files_end, uploads,
         uploads_end, transfers, transfers_end }
         = move k
@@ -224,6 +226,7 @@ fn Workers.close(move k: Workers) {
     calls.Line.close(std.sync.Mutex.into_inner(move files), move files_end)
     calls.Line.close(std.sync.Mutex.into_inner(move web), move web_end)
     sites.close(move sites_end)
+    door.close(move door_end)
     machines.close(move machines_end)
     chats.close(move chats_end)
     updates.close(move updates_end)

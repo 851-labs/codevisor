@@ -14,7 +14,8 @@ linear struct Guest { near: std.os.Fd, stage: GuestStage, until_ns: u64, head: s
 @derive(Copy, Eq) enum GuestNews { Stays, Goes, Enters(Wish) }
 
 fn Guest.new(move near: std.os.Fd) -> Guest {
-    Guest { near: move near, stage: .Asking, until_ns: std.sync.wait_clock_ns() + GUEST_NS, head: std.bytes.Bytes.new() }
+    let until_ns = std.sync.wait_clock_ns() + GUEST_NS
+    Guest { near: move near, stage: .Asking, until_ns, head: std.bytes.Bytes.new() }
 }
 fn Guest.close(move g: Guest) needs { std.sys.Net } {
     let Guest { near, .. } = move g
@@ -107,6 +108,7 @@ fn Passage.open(
     let Guest { near, head, .. } = move g
     let limit = std.os.Timespec { sec: 1, nsec: 0 }
     let .Ok(far) = move try std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(limit)) else {
+        // The connection ends in any case.
         let _ = try std.sys.Net.send(near, std.bytes.of_str(Refusal.Away.answer()))
         std.sys.Net.close_quiet(move near)
         return .None
@@ -164,7 +166,7 @@ fn Passage.step(mut p: Passage, own: str, theirs: str) -> bool needs { std.sys.N
     match p.stage {
         .Ending => !p.to_near.is_empty()
         .Tunnel { near: .Ended, far: .Ended } => !p.to_near.is_empty() || !p.to_far.is_empty()
-        _ => true
+        .Tunnel { .. } | .Proving { .. } | .Asked | .Body(_) => true
     }
 }
 
@@ -198,7 +200,9 @@ priv fn Passage.take_far(mut p: Passage) -> bool needs { std.sys.Net } {
             p.stage = if status >= 200 && status < 300 { .Tunnel { near: .Runs, far: .Runs } } else { .Ending }
             true
         }
-        .Body(_) => match pull(p.far, mut p.to_near.bytes, CHUNK) { .Nothing | .Some(_) => true, .End | .Broken => false }
+        .Body(_) => match pull(p.far, mut p.to_near.bytes, CHUNK) {
+            .Nothing | .Some(_) => true, .End | .Broken => false
+        }
         .Tunnel { near, far: .Runs } => match pull(p.far, mut p.to_near.bytes, CHUNK) {
             .Nothing | .Some(_) => true
             .Broken => false
@@ -216,7 +220,7 @@ priv fn Passage.end_with(mut p: Passage, why: Refusal) -> bool {
     p.stage = .Ending
     true
 }
-fn status_in(answer: [u8]) -> u64 {
+priv fn status_in(answer: [u8]) -> u64 {
     if answer.len < 12 { return 0 }
     let n: u64 = 0
     for b in answer[9..12] { n = n * 10 + (if b >= 48 && b <= 57 { (b - 48).to_u64() } else { 1000 }) }
