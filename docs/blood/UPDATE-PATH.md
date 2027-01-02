@@ -132,9 +132,9 @@ If the download fails, the window says why and offers to try again. A power cut 
 
 Settings, sign-in, this device's key, machines, tabs, splits, the open chat and drafts come across, and are there again after going back. These are still missing:
 
-| Missing      | Where it stands                                                                                                                                                                                                                                                                                                | Who builds it, in [the areas](features/README.md) |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| Plugin panes | The client doesn't show them yet. A tab with one stays on the server and is there after going back. What the page stored is in WebKit, in a store of its own for each plugin: `WKWebsiteDataStore(forIdentifier:)` with the first 16 bytes of the SHA-256 of the plugin's id. In Chromium it would start empty | [Plugin panes](features/plugin-panes.md)          |
+| Missing      | Where it stands                                                                                                                                                                                                                                     | Who builds it, in [the areas](features/README.md) |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| Plugin panes | The client doesn't show them yet. A tab with one stays on the server and is there after going back. What a self-made plugin's page remembered in the browser storage starts empty. It is still there after going back. No plugin of ours has a page | [Plugin panes](features/plugin-panes.md)          |
 
 ### What is taken over more than once
 
