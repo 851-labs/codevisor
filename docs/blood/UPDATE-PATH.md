@@ -280,6 +280,14 @@ Today's appcast and server feeds stay as long as anyone runs a Swift or TypeScri
 
 `apps/update-rehearsal` runs in a macOS virtual machine, never on a Mac in use. One feed offers both versions, as the real one will: the last Swift version to everybody, and the Blood version from that one on. The Swift side is the published app with the code of this repository in it. The Blood side is either a stand-in with the same identity that tries every permission and Keychain item, or the real client. All are signed with our certificate and not notarized.
 
+### A trial with an old server on a Mac in use
+
+A released server can also be started by itself on a data folder of its own, for example to see how a folder of an old version comes across. Old servers keep less to themselves than that suggests: 0.1.48, 0.1.100 and 0.1.115 stored the chats of their trial in `~/.codex`, the Codex folder of whoever uses the Mac. 0.1.120 keeps them in its data folder.
+
+- **Give each trial a `CODEX_HOME` of its own**, and sign in there by itself. Never copy a sign-in from the Mac. Look into `~/.codex/sessions` after the first message: nothing of the trial may be there. This hasn't been tried with an old server yet.
+- **Let the trial work only in a scratch project.** A server adds the projects that other agents know to its list by itself, so choose the project by its folder, not by its place in the list.
+- **If something got there anyway**, `codex delete` removes one chat by its id, from Codex's lists too.
+
 ### What the rehearsal showed
 
 Before and after are compared by database rows, stored values, preferences, files, Keychain and permissions. **Nothing was lost in any case.**
