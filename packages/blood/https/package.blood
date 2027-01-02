@@ -8,6 +8,6 @@ Package {
         symbols: ["codevisor_https_*", "codevisor_dial_*"]
         macos: Link { c_sources: ["native/https_client.c", "native/authorities.c", "native/dialer.c"], libs: ["curl"] }
         linux: Link { c_sources: ["native/https_client.c", "native/authorities.c", "native/dialer.c"], libs: ["curl", "pthread"] }
-        windows: Link { c_sources: ["windows/absent.c", "windows/dialer.c"], libs: ["ws2_32", "secur32", "crypt32"] }
+        windows: Link { c_sources: ["windows/https_client.c", "windows/dialer.c"], c_flags: ["-std=c23"], libs: ["ws2_32", "secur32", "crypt32", "winhttp"] }
     }
 }

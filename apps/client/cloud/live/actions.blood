@@ -18,19 +18,19 @@ priv fn providers(names: Vec<str>) -> Vec<client.account.Provider> {
 }
 fn offered(origin: str) -> Result<Vec<client.account.Provider>, api.Failure> needs { https.Client } {
     let r = https.Request { url: "$origin/.well-known/codevisor" }
-    let answer = https.Client.send(r) ?? return .Err(unavailable())
+    let answer = https.Client.send(r) catch { why => return .Err(unreached(why)) }
     if answer.status != 200 { return .Err(denied(answer.status)) }
     let info = std.json.decode<Discovery>(answer.body) ?? return .Err(invalid())
     .Ok(providers(info.auth_providers))
 }
 fn linked(token: str) -> Result<Vec<client.account.Provider>, api.Failure> needs { Web } {
-    let answer = Web.get("/api/auth/list-accounts", token) ?? return .Err(unavailable())
+    let answer = Web.get("/api/auth/list-accounts", token) catch { why => return .Err(unreached(why)) }
     if answer.status != 200 { return .Err(denied(answer.status)) }
     let entries = std.json.decode<Vec<Linked>>(answer.body) ?? return .Err(invalid())
     .Ok(providers([one.provider_id.clone() for one in entries]))
 }
 fn agents(token: str) -> Result<client.account.ConnectedAgents, api.Failure> needs { Web } {
-    let answer = Web.get("/api/connected-agents", token) ?? return .Err(unavailable())
+    let answer = Web.get("/api/connected-agents", token) catch { why => return .Err(unreached(why)) }
     if answer.status != 200 { return .Err(denied(answer.status)) }
     let data = std.json.decode<Agents>(answer.body) ?? return .Err(invalid())
     let all = [client.account.ConnectedAgent {

@@ -32,6 +32,15 @@ priv fn fields(step: client.account.Step) -> Option<(str, Payload)> {
 }
 
 fn unavailable() -> api.Failure { .Unreachable { reason: "Couldn’t reach Codevisor Cloud." } }
+/// Trying again doesn't help there, so the person has to know what does.
+fn unreached(why: https.Problem) -> api.Failure {
+    match why {
+        .NoAnswer => unavailable()
+        .UntrustedCertificate => .Unreachable {
+            reason: "This computer doesn’t trust the certificate it got for Codevisor Cloud. Check its date and time, and any program or proxy that inspects secure connections."
+        }
+    }
+}
 fn locked() -> api.Failure { .Unreachable { reason: "Couldn’t open the saved account." } }
 fn invalid() -> api.Failure { .Unreadable { reason: "Unexpected reply from Codevisor Cloud." } }
 fn denied(status: u64) -> api.Failure {
@@ -60,7 +69,7 @@ fn email_step(
         url: "$origin/api/auth/$path", method: "POST", headers: ["Content-Type: application/json"]
         body: std.json.encode(payload), response_header: .Some("set-auth-token")
     }
-    let response = https.Client.send(request) ?? return .Err(unavailable())
+    let response = https.Client.send(request) catch { why => return .Err(unreached(why)) }
     // A successful verification may put its token only in the response header and leave the body empty.
     let data = std.json.decode<AuthReply>(response.body) ?? AuthReply {}
     if data.code == .Some("EMAIL_NOT_VERIFIED") { return .Ok(.CodeSent) }
@@ -83,7 +92,7 @@ fn State.launch(
         let .SignedIn(who) = s.account.session else { return .Err(denied(401)) }
         link = .Some(who.id.clone())
         let .Ok(session) = s.token() else { return .Err(locked()) }
-        let r = Web.get("/api/auth/one-time-token/generate", session) ?? return .Err(unavailable())
+        let r = Web.get("/api/auth/one-time-token/generate", session) catch { why => return .Err(unreached(why)) }
         if r.status != 200 { return .Err(denied(r.status)) }
         let data = std.json.decode<AuthReply>(r.body) ?? return .Err(invalid())
         ticket = data.token
@@ -103,7 +112,7 @@ fn State.finish(
         url: "${s.origin}/api/auth/one-time-token/verify", method: "POST", headers: ["Content-Type: application/json"]
         body: std.json.encode(Ticket { token: ott.clone() }), response_header: .Some("set-auth-token")
     }
-    let r = https.Client.send(request) ?? return .Err(unavailable())
+    let r = https.Client.send(request) catch { why => return .Err(unreached(why)) }
     if r.status != 200 { return .Err(denied(r.status)) }
     let token = if r.header is .Some(value) { value.clone() } else {
         let data = std.json.decode<AuthReply>(r.body) ?? return .Err(invalid())

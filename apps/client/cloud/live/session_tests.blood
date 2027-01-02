@@ -32,14 +32,14 @@ test "machines are counted once the account has answered, without those made for
 
 priv const ROW: str = r#"{"deviceId":"one","name":"Box","publicKey":"first","online":true,"lastSeenAt":"","ephemeral":{"provider":"trial","ownerDeviceId":"two"}}"#
 priv layer Replies: Web {
-    fn get(path: str, token: str) -> Option<Answer> {
-        if token == "offline" { return .None }
-        if token == "expired" { return .Some(Answer { status: 200, body: "null" }) }
-        if token == "broken" { return .Some(Answer { status: 502, body: "" }) }
+    fn get(path: str, token: str) -> Answer fails { https.Problem } {
+        if token == "offline" { fail https.Problem.NoAnswer }
+        if token == "expired" { return Answer { status: 200, body: "null" } }
+        if token == "broken" { return Answer { status: 502, body: "" } }
         if path == "/api/machines" {
-            return .Some(Answer { status: 200, body: "{\"machines\":[$ROW,$ROW]}" })
+            return Answer { status: 200, body: "{\"machines\":[$ROW,$ROW]}" }
         }
-        .Some(Answer { status: 200, body: r#"{"user":{"id":"sample"}}"# })
+        Answer { status: 200, body: r#"{"user":{"id":"sample"}}"# }
     }
 }
 
@@ -121,14 +121,14 @@ test "a local account row enriches the local machine and never creates a second 
 }
 
 priv layer Mail: https.Client {
-    fn send(r: https.Request) -> Option<https.Response> {
+    fn send(r: https.Request) -> https.Response fails { https.Problem } {
         if r.url.ends_with("sign-in/email") {
-            return .Some(https.Response { status: 403, body: r#"{"code":"EMAIL_NOT_VERIFIED"}"# })
+            return https.Response { status: 403, body: r#"{"code":"EMAIL_NOT_VERIFIED"}"# }
         }
         if r.url.ends_with("verify-email") || r.url.ends_with("one-time-token/verify") {
-            return .Some(https.Response { status: 200, body: "{}", header: .Some("confirmed") })
+            return https.Response { status: 200, body: "{}", header: .Some("confirmed") }
         }
-        .Some(https.Response { status: 200, body: "{}" })
+        https.Response { status: 200, body: "{}" }
     }
 }
 
@@ -146,11 +146,11 @@ test "unverified email asks for a code and only a verified session replaces the 
 }
 
 priv layer Listings: Web {
-    fn get(path: str, _token: str) -> Option<Answer> {
+    fn get(path: str, _token: str) -> Answer fails { https.Problem } {
         if path == "/api/auth/list-accounts" {
-            return .Some(Answer { status: 200, body: r#"[{"providerId":"credential"},{"providerId":"apple"}]"# })
+            return Answer { status: 200, body: r#"[{"providerId":"credential"},{"providerId":"apple"}]"# }
         }
-        .Some(Answer { status: 200, body: r#"{"apps":[{"clientId":"one","name":"Editor"}],"mcpUrl":"sample"}"# })
+        Answer { status: 200, body: r#"{"apps":[{"clientId":"one","name":"Editor"}],"mcpUrl":"sample"}"# }
     }
 }
 test "linked identities and connected agents keep separate ids" {
@@ -227,5 +227,15 @@ test "a Swift update and a second launch keep one local machine, one peer and th
             assert store.read(.Device)? == .Some("original")
             assert store.pins()?.lookup("one") == .Some("first")
         }
+    }
+}
+
+priv layer Inspected: https.Client {
+    fn send(_r: https.Request) -> https.Response fails { https.Problem } { fail https.Problem.UntrustedCertificate }
+}
+test "a refused certificate says what helps, and doesn't look like a lost connection" {
+    provide { Inspected } {
+        let .Err(why) = offered("https://cloud.example") else { return assert false }
+        assert why.message().contains("date and time") && why.message() != unavailable().message()
     }
 }

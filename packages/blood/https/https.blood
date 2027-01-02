@@ -28,36 +28,47 @@ pub struct Request {
 }
 pub struct Response { pub status: u64, pub body: str, pub header: Option<str> = .None }
 
-pub fn Request.send(r: Request) -> Option<Response> needs { Native } {
+/// Why there is no answer.
+@derive(Copy, Eq, Show) pub enum Problem {
+    NoAnswer
+    /// The other side can't show who it is, in the eyes of this system. Its clock may be wrong, or something between
+    /// the two reads along.
+    UntrustedCertificate
+}
+/// Of curl. On Windows our own code says the first one.
+priv fn is_untrusted(code: i32) -> bool { code is 60 | 83 | 90 | 91 }
+
+pub fn Request.send(r: Request) -> Response needs { Native } fails { Problem } {
     let local = r.url.starts_with("http://127.0.0.1:") || r.url.starts_with("http://localhost:")
-    if !local && !r.url.starts_with("https://") { return .None }
-    if r.url.contains("@") || r.url.contains("\\") { return .None }
+    if !local && !r.url.starts_with("https://") { fail Problem.NoAnswer }
+    if r.url.contains("@") || r.url.contains("\\") { fail Problem.NoAnswer }
     let h = Native.open(r.limit)
-    if h == 0 { return .None }
+    if h == 0 { fail Problem.NoAnswer }
     defer Native.close(h)
     Native.stay_put(h)
     if local { Native.stay_local(h) }
     for line in r.headers {
-        if std.bytes.of_str(line).any({ b => b < 32 || b == 127 }) { return .None }
-        if Native.header(h, std.bytes.of_str(line)) != 0 { return .None }
+        if std.bytes.of_str(line).any({ b => b < 32 || b == 127 }) { fail Problem.NoAnswer }
+        if Native.header(h, std.bytes.of_str(line)) != 0 { fail Problem.NoAnswer }
     }
     let code = Native.send(
         h, std.bytes.of_str(r.url), std.bytes.of_str(r.method), std.bytes.of_str(r.body), r.timeout_ms
     )
-    if code != 0 { return .None }
+    if is_untrusted(code) { fail Problem.UntrustedCertificate }
+    if code != 0 { fail Problem.NoAnswer }
     let n = Native.body_length(h)
     let bytes = Vec.filled(n, 0u8)
-    if Native.body(h, mut bytes) != n { return .None }
+    if Native.body(h, mut bytes) != n { fail Problem.NoAnswer }
     let header: Option<str> = .None
     if r.response_header is .Some(name) {
         let out = Vec.filled(16384, 0u8)
         let used = Native.answer_header(h, std.bytes.of_str(name), mut out)
-        if used > 0 { header = .Some(std.bytes.to_str(out[..used]) ?? return .None) }
+        if used > 0 { header = .Some(std.bytes.to_str(out[..used]) ?? fail Problem.NoAnswer) }
     }
-    .Some(Response { header, status: Native.status(h), body: std.text.from_utf8(bytes) ?? return .None })
+    Response { header, status: Native.status(h), body: std.text.from_utf8(bytes) ?? fail Problem.NoAnswer }
 }
 
-pub shareable service Client { fn send(request: Request) -> Option<Response> }
+pub shareable service Client { fn send(request: Request) -> Response fails { Problem } }
 pub layer Live: Client needs { Native } {
-    fn send(request: Request) -> Option<Response> { request.send() }
+    fn send(request: Request) -> Response fails { Problem } { request.send()? }
 }
