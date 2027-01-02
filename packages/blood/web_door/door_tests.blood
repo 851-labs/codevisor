@@ -38,7 +38,8 @@ priv fn ask(port: u16, words: str) -> str needs { std.sys.Net, std.sys.Poll } fa
     text(read(socket, { _ => false }))
 }
 
-/// `CONNECT echo:1` gives back what it gets, `flood:1` sends a lot, and `closed:1` doesn't exist. A page is `ok`, and /407 a no.
+/// `CONNECT echo:1` gives back what it gets, `flood:1` sends a lot, and `closed:1` doesn't exist. A page is `ok`, and
+/// those under /no are 407.
 priv fn machine(
     listener: std.os.Fd, ticket: http_client.Ticket, heard: std.sync.Mutex<Heard>
 ) needs { std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
@@ -71,8 +72,15 @@ priv fn serve(socket: std.os.Fd, heard: std.sync.Mutex<Heard>) needs { std.sys.N
             let _ = try std.sys.Net.send(socket, std.bytes.of_str("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n"))
             return
         }
-        if head.starts_with("GET http://a/407 ") {
-            let _ = try std.sys.Net.send(socket, std.bytes.of_str(Refusal.Password.answer()))
+        if head.starts_with("GET http://a/no/") {
+            // A site that answers like a proxy, each time in another way.
+            let no = Refusal.Password.answer()
+            if head.starts_with("GET http://a/no/late ") { let _ = try std.sys.Net.send(socket, std.bytes.of_str("HTTP/1.1 100 Continue\r\n\r\n$no")) }
+            else if head.starts_with("GET http://a/no/pieces ") {
+                for at in 0..no.len {
+                    if (try std.sys.Net.send(socket, std.bytes.of_str(no[at..at + 1]))) is .Err(_) { return }
+                }
+            } else { let _ = try std.sys.Net.send(socket, std.bytes.of_str(no)) }
             return
         }
         if !head.starts_with("CONNECT ") {
@@ -193,8 +201,31 @@ priv fn with_door(
             std.sys.Net.shutdown_write(tunnel)?
             assert read(tunnel, { _ => false }).is_empty()
             assert ask(door.port, "CONNECT closed:1 HTTP/1.1\r\n${door.key_line()}\r\n")?.starts_with("HTTP/1.1 502 ")
-            // A site that answers like a proxy would make Chromium forget the password of the door.
-            assert ask(door.port, "GET http://a/407 HTTP/1.1\r\n${door.key_line()}\r\n")? == Refusal.Away.answer()
+        })?
+    }
+}
+
+@tag("live") test "a site can't make Chromium forget the password or send it anywhere by asking for one" {
+    provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent } {
+        with_door({ app, line, heard =>
+            let door = app.open("one", line) ?? return assert false
+            let page = "GET http://a/ HTTP/1.1\r\n${door.key_line()}\r\n"
+            for path in ["once", "pieces", "late"] {
+                let asked = "GET http://a/no/$path HTTP/1.1\r\n${door.key_line()}\r\n"
+                assert ask(door.port, asked)? == Refusal.Away.answer()
+                // The same as the second answer on a connection.
+                let socket = call(door.port)?
+                defer std.sys.Net.close_quiet(move socket)
+                std.sys.Net.send(socket, std.bytes.of_str(page))?
+                assert text(read(socket, { b => b.len >= 40 })).ends_with("\r\n\r\nok")
+                std.sys.Net.send(socket, std.bytes.of_str(asked))?
+                assert text(read(socket, { _ => false })) == Refusal.Away.answer()
+            }
+            // Nobody could say where the second answer begins.
+            assert !ask(door.port, "${page}GET http://a/no/once HTTP/1.1\r\n${door.key_line()}\r\n")?.contains("407")
+            let heads = heard.with { h => h.heads.clone() }
+            let (word, shown) = (door.key.password.expose(), basic(door.key.username, door.key.password.expose()))
+            assert heads.len() >= 9 && !heads.any({ one => one.contains(word) || one.contains(shown) })
         })?
     }
 }
