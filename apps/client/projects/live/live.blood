@@ -9,7 +9,7 @@ impl client.calls.Question<client.projects.Event> for Question {
             .Default(id, location) => api.patch_project(id, api.UpdateProjectRequest {
                 default_run_location: .Some(.Some(location.clone()))
             })
-            .Profiles => api.get_sandbox_profiles()
+            .Profiles => api.get_sandbox_profiles(), .Room => api.get_sandbox_profiles_availability()
             .Sandbox(body) => api.post_sandboxes(body)
             .Retry(id) => api.post_sandbox_retry(id)
             .Look(id) => api.get_sandbox(id)
@@ -50,7 +50,7 @@ impl client.calls.Question<client.projects.Event> for Question {
             .Manage(task) => .Managed(managed(task, reply))
             .History(task) => .History(history_answer(task, reply))
             .Default(_, _) => .Saved(reply.done())
-            .Profiles => .Profiles(reply.read())
+            .Profiles => .Profiles(reply.read()), .Room => .Room(reply.read())
             .Agent(harness) => .Agent(readiness(harness, reply.read()))
             .Sandbox(_) | .Look(_) | .Retry(_) | .Claim(_, _) | .Choose(_, _) => .Sandbox(reply.read())
             .Log(_) => .Log(match move reply.read<api.SandboxSetupLogResponse>() {

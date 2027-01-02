@@ -20,10 +20,10 @@ test "a late answer about capacity cannot enable Send on a different host" {
     assert s.capacity() is .Checking
     assert s.availability(client.samples.snapshot()) is .Blocked(.CheckingSandbox)
     s.checked(id, [(profile.id.clone(), .Refuse(.Unavailable))])
-    assert s.capacity() is .Blocked(.Unavailable)
+    assert s.capacity() is .Blocked(.Unavailable, _)
     assert s.availability(client.samples.snapshot()) is .Blocked(.Unavailable)
     s.checked(id, [(profile.id.clone(), .Prepare)])
-    assert s.capacity() is .Blocked(.Unavailable)
+    assert s.capacity() is .Blocked(.Unavailable, _)
 }
 
 test "a relocated chat waits for one online sandbox and never resends its prompt" {
@@ -96,4 +96,44 @@ test "a project heading explicitly replaces a restored sandbox without changing 
     s.seed(client.workspaces.MachineId { text: "studio" }, "garden")
     assert s.place is .Host && s.composer.text() == "Keep it"
     assert s.remembered() is .Some(target) && target.machine == "studio" && target.project == .Some("garden")
+}
+
+@derive(Copy, Eq) priv enum Answers { Yes, No }
+test "a profile without room says why, and one that nobody could check is left to the provider" {
+    provide { client.samples.Everything } {
+        let known = client.samples.snapshot()
+        let profiles = [api.SandboxProfile {
+            id: id.clone(), name: "Small", provider: .Daytona, values: std.Map.new<str, std.json.Value>(), created_at: ""
+        } for id in ["full", "off", "fine"]]
+        let said: Vec<api.SandboxProfileAvailability> = [
+            api.SandboxProfileAvailability {
+                profile_id: "full", disabled_reason: .Some("Your plan allows 2 sandboxes at once"), full: .Some(true)
+            }
+            api.SandboxProfileAvailability { profile_id: "off", disabled_reason: .Some("Add a Daytona provider first") }
+        ]
+        for answers in [Answers.Yes, .No] {
+            let s = State.new()
+            s.machine = .Some(client.workspaces.MachineId { text: "laptop" })
+            let first = core.RequestId.new(1)
+            s.profiles = .Checking(first, profiles.clone())
+            s.checked(first, [])
+            s.place = .Sandbox("full")
+            assert s.capacity() is .Checking
+            let .Some(.Room(id)) = s.profiles(known) else { return assert false }
+            s.room = .Asked(id)
+            assert s.profiles(known) is .None
+            let answer: Result<api.SandboxAvailabilityResponse, api.Failure> = if answers is .Yes {
+                .Ok(api.SandboxAvailabilityResponse { profiles: said.clone() })
+            } else { .Err(.Unreachable { reason: "Away" }) }
+            s.hear(client.projects.Event { id, answer: .Room(answer) })
+            if answers is .No { assert s.capacity() is .Server; continue }
+            assert s.capacity() is .Blocked(.Full, why) && why == "Small is full. Your plan allows 2 sandboxes at once."
+            s.place = .Sandbox("off")
+            assert s.capacity() is .Blocked(.Unavailable, why) && why == "Small can’t start. Add a Daytona provider first."
+            s.place = .Sandbox("gone")
+            assert s.capacity() is .Blocked(.Unavailable, why) && why.contains("deleted")
+            s.place = .Sandbox("fine")
+            assert s.capacity() is .Server
+        }
+    }
 }

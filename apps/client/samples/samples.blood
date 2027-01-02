@@ -150,6 +150,7 @@ pub layer Projects: client.projects.Projects needs { SampleWorld, Catalog } {
             q.serial += 1
             let id = core.RequestId.new(q.serial)
             let answer: client.projects.Answer = match request {
+                .Room => .Room(.Ok(api.SandboxAvailabilityResponse { profiles: [] }))
                 .Profiles => .Profiles(.Ok(api.SandboxProfilesResponse { profiles: Catalog.profiles() }))
                 .Manage(task) => .Managed(match task {
                     .List => .Listed(.Ok(projects_on(machine.text)))

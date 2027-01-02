@@ -9,7 +9,8 @@ pub struct Start {
 pub enum Request {
     Manage(Manage)
     History(History)
-    Profiles, Sandbox(api.CreateSandboxRequest), Look(str), Retry(str), Log(str)
+    /// What can be rented, and whether there is room for it now.
+    Profiles, Room, Sandbox(api.CreateSandboxRequest), Look(str), Retry(str), Log(str)
     Claim(str, client.workspaces.WorkspaceId), Agent(str), Choose(str, str)
     Default(str, api.ProjectRunLocation)
     Git(Git)
@@ -20,6 +21,7 @@ pub enum Answer {
     Managed(Managed)
     History(HistoryAnswer)
     Profiles(Result<api.SandboxProfilesResponse, api.Failure>)
+    Room(Result<api.SandboxAvailabilityResponse, api.Failure>)
     Sandbox(Result<api.Sandbox, api.Failure>)
     Log(Result<Vec<api.SandboxSetupLog>, api.Failure>)
     Agent(AgentAnswer)

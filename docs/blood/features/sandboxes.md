@@ -4,7 +4,7 @@
 
 Orchard is the made-up provider of the sample app. These items stay open until the connected app works and its light and dark pictures match Swift.
 
-- [ ] (M) See current availability for my saved provider sizes in New Chat. Live capacity waits for provider access.
+- [x] (M) See in New Chat which of my profiles are full or can’t start now, and why.
 - [x] (L) Prepare a machine while I write and reuse it only for the same host, project and release channel. Release it when I switch, when I don’t send for ten minutes and when I quit.
 - [ ] (M) Keep my follow-up draft and selected model when a sandbox opens. Verification waits for provider access.
 - [x] (M) Read the last 2,000 setup log lines and see where a failed clone, missing folder or failed device link stopped.
