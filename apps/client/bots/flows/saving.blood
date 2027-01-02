@@ -1,14 +1,14 @@
 namespace client.bots
 
-@derive(Copy) pub enum Purpose { Mascots, Models, Save }
+@derive(Copy) pub enum Purpose { Mascots, Models, Save, Ours, Theirs }
 
-fn State.ask_editor(s: State, mut out: Vec<Msg>) needs { client.workspaces.Bots } {
+fn State.ask_editor(s: State, known: client.workspaces.Snapshot, mut out: Vec<Msg>) needs { client.workspaces.Bots } {
     if s.editor is .Loading(f) {
         if f.options is .Needed {
-            out.push(.Sent(.Mascots, client.workspaces.Bots.ask(f.machine, .Options)))
+            out.push(.Sent(.Mascots, client.workspaces.Bots.ask(f.target(), .Options)))
         }
         if !(f.action is .Edit) && f.models is .Needed {
-            out.push(.Sent(.Models, client.workspaces.Bots.ask(f.machine, .Models)))
+            out.push(.Sent(.Models, client.workspaces.Bots.ask(f.target(), .Models)))
         }
     }
     if s.editor is .Queued(f) && f.host is .Machine {
@@ -17,13 +17,17 @@ fn State.ask_editor(s: State, mut out: Vec<Msg>) needs { client.workspaces.Bots 
             out.push(.Editor(.Identified(id)))
             return
         }
-        out.push(.Sent(.Save, client.workspaces.Bots.ask(f.machine, f.request())))
+        if s.ask_copies(f, known, mut out) { return }
+        let to: Option<str> = if f.to is .Machine(id) {
+            .Some(if known.machine(id) is .Some(m) { m.server_id.clone() } else { id.text.clone() })
+        } else { .None }
+        out.push(.Sent(.Save, client.workspaces.Bots.ask(f.machine, f.request(to))))
     }
 }
 /// Its machine answers again. A form that waits for what that one offers asks without a click.
 fn State.ask_editor_again(mut s: State, machine: client.workspaces.MachineId) {
     let .Loading(f) = s.editor else { return }
-    if f.machine != machine { return }
+    if f.target() != machine { return }
     let form = f.clone()
     if form.models is .Failed(_) { form.models = .Needed }
     if form.options is .Failed(_) { form.options = .Needed }
@@ -33,9 +37,9 @@ fn State.ask_editor_again(mut s: State, machine: client.workspaces.MachineId) {
 fn State.find_made(mut s: State, machine: client.workspaces.MachineId, records: Vec<api.Bot>) {
     let f = match s.editor {
         .Failed(f, _) | .Saving(_, f) => f.clone()
-        .Closed | .Target | .Loading(_) | .Editing(_) | .Confirm(_) | .Queued(_) => return
+        .Closed | .Target | .Loading(_) | .Editing(_) | .Confirm(_) | .Queued(_) | .Copying(_, _) => return
     }
-    if f.machine != machine { return }
+    if f.target() != machine { return }
     let id = f.made.id() ?? return
     let b = records.find({ b => b.id == id }) ?? return
     s.editor = .Closed
@@ -48,7 +52,12 @@ fn State.sent(mut s: State, why: Purpose, id: core.RequestId) {
             if why is .Models { f.models = .Waiting(id) }
             s.editor = .Loading(move f)
         }
-        .Queued(f) => s.editor = .Saving(id, move f)
+        .Queued(f) => {
+            if why is .Ours { f.copies.ours = .Waiting(id) }
+            if why is .Theirs { f.copies.theirs = .Waiting(id) }
+            s.editor = if why is .Save { .Saving(id, move f) } else { .Queued(move f) }
+        }
+        .Copying(f, one) => s.editor = .Copying(move f, move one)
         .Closed => {}
         .Target => s.editor = .Target
         .Editing(f) => s.editor = .Editing(move f)
@@ -78,7 +87,7 @@ fn State.answer(mut s: State, move event: client.workspaces.BotEvent) {
                 }
                 .Saved(.Err(error)) | .Deleted(.Err(error)) => s.editor = .Failed(move f, error.message())
                 .Messages(_) | .Conversation(_) | .Threads(_)
-                | .Created(_) | .Projects(_) | .Ordered(_) | .Sections(_)
+                | .Projects(_) | .Ordered(_) | .Sections(_)
                 | .Models(_) | .Listed(_) | .Options(_) => s.editor = .Saving(id, move f)
             }
         }
@@ -87,7 +96,11 @@ fn State.answer(mut s: State, move event: client.workspaces.BotEvent) {
         .Editing(f) => s.editor = .Editing(move f)
         .Confirm(f) => s.editor = .Confirm(move f)
         .Failed(f, reason) => s.editor = .Failed(move f, move reason)
-        .Queued(f) => s.editor = .Queued(move f)
+        .Queued(f) => {
+            f.copies.receive(event)
+            s.editor = .Queued(move f)
+        }
+        .Copying(f, id) => s.editor = .Copying(move f, move id)
     }
 }
 priv fn Form.receive(mut f: Form, move event: client.workspaces.BotEvent) {
@@ -120,17 +133,18 @@ priv fn Form.receive(mut f: Form, move event: client.workspaces.BotEvent) {
             }
         }
         .Messages(_) | .Conversation(_) | .Threads(_)
-        | .Created(_) | .Projects(_) | .Ordered(_) | .Sections(_)
+        | .Projects(_) | .Ordered(_) | .Sections(_)
         | .Saved(_) | .Deleted(_) | .Listed(_) => {}
     }
 }
-priv fn State.saved(mut s: State, f: Form, move b: api.Bot) {
-    let .Some(i) = s.directories.find_index({ d => d.machine == f.machine }) else { return }
+fn State.saved(mut s: State, f: Form, move b: api.Bot) {
+    let target = f.target()
+    let .Some(i) = s.directories.find_index({ d => d.machine == target }) else { return }
     s.cache = .Records
     if f.action is .New | .Fork {
         if s.groups.parent(b.id) is .Some(group) { s.fold(group, false) }
     }
-    s.selected = .Some(bot_key(f.machine, b))
+    s.selected = .Some(bot_key(target, b))
     match s.directories[i].records.find_index({ old => old.id == b.id }) {
         .Some(j) => s.directories[i].records[j] = move b
         .None => s.directories[i].records.push(move b)
@@ -149,6 +163,6 @@ fn Editor.preview(e: Editor, machine: client.workspaces.MachineId, b: api.Bot) -
             }
             .Some(move item)
         }
-        .Closed | .Target | .Loading(_) | .Editing(_) | .Confirm(_) | .Failed(_, _) => .None
+        .Closed | .Target | .Loading(_) | .Editing(_) | .Confirm(_) | .Failed(_, _) | .Copying(_, _) => .None
     }
 }

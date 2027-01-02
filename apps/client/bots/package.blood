@@ -15,6 +15,7 @@ Package {
         Dep { name: "client.media" }
         Dep { name: "client.answers" }
         Dep { name: "client.bot_projects" }
+        Dep { name: "client.projects" }
         Dep { name: "client.bot_order" }
         Dep { name: "client.bot_pages" }
         Dep { name: "api" }, Dep { name: "core" }

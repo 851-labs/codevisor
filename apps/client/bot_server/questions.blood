@@ -17,9 +17,6 @@ impl client.calls.Question<client.workspaces.BotEvent> for Question {
             .Models => api.get_capabilities(api.GetCapabilitiesQuery {})
             .List => api.get_bots()
             .Projects => api.get_projects()
-            .Folder(path) => api.post_projects(api.CreateProjectRequest { folder_path: path.clone() })
-            .Clone(url) => api.post_projects_from_git(api.CreateProjectFromGitRequest { url: url.clone() },
-                api.PostProjectsFromGitQuery {})
             .Create(body) => api.post_bots(body)
             .Update(id, body) => api.patch_bot(id, body)
             .Fork(id, body) => api.post_bot_fork_(id, body)
@@ -38,7 +35,6 @@ impl client.calls.Question<client.workspaces.BotEvent> for Question {
             .Sections | .Put(_) => .Sections(reply.read())
             .Models => .Models(models(reply))
             .Projects => .Projects(reply.read())
-            .Folder(_) | .Clone(_) => .Created(reply.read())
             .List => .Listed(reply.read())
             .Delete(_) => .Deleted(reply.done())
             .Options => .Options(reply.read())

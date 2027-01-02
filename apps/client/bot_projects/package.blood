@@ -5,6 +5,6 @@ Package {
     deps: [
         Dep { name: "client.icons", allow_ffi: true }, Dep { name: "api" }, Dep { name: "core" }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
-        Dep { name: "client.workspaces" }
+        Dep { name: "client.workspaces" }, Dep { name: "client.projects" }
     ]
 }

@@ -76,7 +76,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, shows: bool) -> Ve
             if m.reach is .Online(_) { out.push(.Editor(.Target(m.id.clone()))); break }
         }
     }
-    s.ask_editor(mut out)
+    s.ask_editor(known, mut out)
     s.ask_archiving(mut out)
     if shows && s.selected is .Some(key) {
         for m in move s.pages.ask(key) { out.push(.Talk(key.clone(), move m)) }
@@ -125,13 +125,17 @@ pub fn State.show(mut s: State, known: client.workspaces.Snapshot, now: u64) {
     s.rebuild(known, now)
 }
 /// Says whether the person went to the page, and the keyboard goes along. Arrows only show a bot.
-pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, mut cmds: ui.Cmds<Msg>) -> bool {
+/// `projects` are those of the other machines, for a bot that lacks one.
+pub fn State.on(
+    mut s: State, move msg: Msg, known: client.workspaces.Snapshot, mut cmds: ui.Cmds<Msg>
+    projects: [client.projects.Candidate] = []
+) -> bool {
     defer { if !s.sheet_open() && s.sheet.is_open() { s.sheet.close(mut cmds) } }
     match move msg {
         .Categories(m) => { s.choose_category(move m, mut cmds); return false }
         .Sheet(m) => { s.sheet_on(m, known, mut cmds); return false }
         .Manage(key) => {
-            if s.editor is .Queued(_) | .Saving(_, _) { return false }
+            if s.editor is .Queued(_) | .Saving(_, _) | .Copying(_, _) { return false }
             if !s.index.contains(key) { return false }
             s.selected = .Some(key.clone())
             s.list.select(key, cmds.now())
@@ -164,7 +168,7 @@ pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, 
                     look: bot.mascot.clone()
                 })
             }
-            s.project_on(move m, mut cmds)
+            s.project_on(move m, projects, mut cmds)
             return false
         }
         .Arrange(a) => s.groups.on(move a)
@@ -176,12 +180,7 @@ pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, 
         .Editor(.Begin(.New)) => { s.new_bot(known); return false }
         .Host(change) => { s.host_changed(move change); return false }
         .Editor(.Machines) => {
-            let menu = ui.Menu.new<Msg>()
-            for m in known.machines {
-                if m.reach is .Online(_) { menu.item(m.name, .Editor(.Target(m.id.clone()))) }
-            }
-            s.add_profiles(mut menu)
-            cmds.pop_up(move menu)
+            s.machines_menu(known, mut cmds)
             return false
         }
         .Editor(e) => {
@@ -245,7 +244,7 @@ pub fn State.step(mut s: State, back: bool, now: u64) {
     s.projects = .Closed
     s.groups.prompt = .Closed
     match s.editor {
-        .Queued(_) | .Saving(_, _) => {}
+        .Queued(_) | .Saving(_, _) | .Copying(_, _) => {}
         .Closed | .Target | .Loading(_) | .Editing(_) | .Confirm(_) | .Failed(_, _) => s.editor = .Closed
     }
     let id = s.order[next].clone()
@@ -384,7 +383,7 @@ pub fn State.open_feed(mut s: State, now: u64) {
     s.projects = .Closed
     s.groups.prompt = .Closed
     match s.editor {
-        .Queued(_) | .Saving(_, _) => {}
+        .Queued(_) | .Saving(_, _) | .Copying(_, _) => {}
         .Closed | .Target | .Loading(_) | .Editing(_) | .Confirm(_) | .Failed(_, _) => s.editor = .Closed
     }
     s.selected = .Some(client.filing.FEED_ROW.clone())

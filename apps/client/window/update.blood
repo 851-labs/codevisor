@@ -246,9 +246,12 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             if m.opens_menu() { s.bots.know_archive_key(s.first_chord(.ArchiveBot)) }
             if m is .Answers(_) { s.feed.people_changed() }
             let old = s.destination()
+            let setup = s.bots.setup_for(m)
+            let projects = if m is .Project(.Pick) { s.bot_project_sources() } else { [] }
             let goes_in = cmds.scope({ (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut c =>
-                s.bots.on(move m, s.known, mut c)
+                s.bots.on(move m, s.known, mut c, projects)
             }
+            if setup is .Some(one) { s.set_up_for_bot(one, mut cmds) }
             s.record(old)
             if goes_in { s.go_in(mut cmds) }
         }

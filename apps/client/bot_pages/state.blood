@@ -139,6 +139,6 @@ fn State.answer(mut s: State, event: client.workspaces.BotEvent, now: u64) {
             }
         }
         .Ordered(_) | .Listed(_) | .Sections(_) | .Deleted(_) | .Options(_) | .Models(_)
-        | .Created(_) | .Projects(_) | .Saved(_) => {}
+        | .Projects(_) | .Saved(_) => {}
     }
 }

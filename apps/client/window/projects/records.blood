@@ -101,7 +101,9 @@ fn State.project_news(mut s: State, mut out: Vec<Msg>)
     if stored && move s.draft.save() is .Some(m) { out.push(.Draft(move m)) }
     let projects = s.settings is .Some(page) && page.place().in_list() is .Projects
     let grouped = s.sidebar.groups_projects()
-    for u in move s.chosen.projects.news(projects, stored, s.known.machines, s.draft.picking(), grouped) {
+    let picking = s.draft.picking()
+    if picking is .None { picking = s.bots.project_machine() }
+    for u in move s.chosen.projects.news(projects, stored, s.known.machines, picking, grouped) {
         out.push(.Learned(.Project(move u)))
     }
 }
@@ -135,6 +137,7 @@ fn State.on_add_project(mut s: State, move m: client.add_project.Msg, now: u64, 
         s.chosen.projects.refresh()
         if s.known.machine(a.machine) is .Some(host) { s.chosen.projects.added(host, a.project) }
         s.chosen.records.disk.changed()
+        if s.bots.awaits_setup() { s.bot_project(.Some(a), mut cmds); return }
         if s.draft.installing() {
             s.draft.installed(move a.machine, move a.project, now)
             return
@@ -147,7 +150,9 @@ fn State.on_add_project(mut s: State, move m: client.add_project.Msg, now: u64, 
             s.draft.added(move a.machine, move a.project)
             s.run(.NewChat, mut cmds)
         }
-    } else if was_open && !s.adding.state.modal() { s.return_keyboard(opened_in, mut cmds) }
+    } else if was_open && !s.adding.state.modal() {
+        if s.bots.awaits_setup() { s.bot_project(.None, mut cmds) } else { s.return_keyboard(opened_in, mut cmds) }
+    }
 }
 
 fn State.project_headings(mut s: State, now: u64) {
