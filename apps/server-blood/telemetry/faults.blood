@@ -1,31 +1,29 @@
 namespace server.telemetry
 
-pub struct Fault { pub component: str, pub kind: str, pub message: str, pub group: str = "", pub tags: server.values.Value = server.values.object(), pub frames: Vec<server.values.Value> = [] }
+pub struct Fault { pub component: str, pub kind: str, pub message: str = "", pub sentence: str = "", pub tags: server.values.Value = server.values.object(), pub frames: Vec<server.values.Value> = [] }
 
 priv const CHOICE: str = "shareCrashReports"
 priv const KEY_LENGTH: u64 = 160
-priv const GROUP_LENGTH: u64 = 120
 
 pub fn report(app: server.app.App, fault: Fault) needs { server.app.AppHost } {
     if app.settings.reporting.faults == "" { return }
     app.later(.SendFault, server.values.object()
         .with_text("component", fault.component)
         .with_text("kind", fault.kind)
-        .with_text("message", scrubbed(fault.message))
-        .with_text("group", scrubbed(fault.group))
-        .with("tags", fault.tags.clone())
-        .with("frames", server.values.list(fault.frames.clone())))
+        .with_text("message", if fault.sentence == "" { known_words(fault.message) } else { fault.sentence.clone() })
+        .with("tags", known_tags(fault.tags))
+        .with("frames", server.values.list(known_frames(fault.frames))))
 }
 
 pub fn report_turn(app: server.app.App, chat: str, message: str, stop_kind: str) needs { server.app.AppHost } {
     if app.settings.reporting.faults == "" || stop_kind != "harnessFailed" || is_expected(message) { return }
     let harness = if (try server.sessions.summary_of(app, chat)) is .Ok(summary) { summary.said("harnessId") } else { "unknown" }
-    report(app, Fault { component: "turn", kind: "HarnessTurnError", message: message.clone(), group: grouped(message), tags: server.values.object().with_text("stop_kind", stop_kind).with_text("harness_id", harness) })
+    report(app, Fault { component: "turn", kind: "HarnessTurnError", message: message.clone(), tags: server.values.object().with_text("stop_kind", stop_kind).with_text("harness_id", harness) })
 }
 
 pub fn send_fault(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
     if !is_shared(app, CHOICE) { return }
-    let key = "${about.said("component")} ${about.said("group")} ${server.text.first_units("${about.said("kind")}: ${about.said("message")}", KEY_LENGTH)}"
+    let key = "${about.said("component")} ${std.text.join(details_of(about), " ")} ${server.text.first_units("${about.said("kind")}: ${about.said("message")}", KEY_LENGTH)}"
     if !app.fault_limiter.admits(key, server.text.now_ms()) { return }
     let address = address_in(app.settings.reporting.faults) ?? return
     send_event(address, event_for(app, about))
@@ -35,4 +33,7 @@ priv fn is_expected(message: str) -> bool {
     server.text.matches(message, r"^(?:API Error: (?:401|503) )?Reconnect this account in Codevisor\.") || server.text.matches(message, r"^failed to load configuration: (?:invalid type:|TOML parse error)")
 }
 
-priv fn grouped(message: str) -> str { "${server.text.first_units(server.text.replaced(message, r"\d+", { _ => "#" }), GROUP_LENGTH)}" }
+fn details_of(about: server.values.Value) -> Vec<str> {
+    let tags = about.record("tags")
+    [text.clone() for text in [about.said("message"), tags.said("sqlite_code"), tags.said("held_up")] if text != ""]
+}

@@ -33,8 +33,14 @@ Nobody has sent one yet, and only the owner of the releases does.
      --data-binary @first-report.envelope "$ADDRESS"
    ```
 
-4. Look at it in Sentry: the four functions, the system, both versions, and no address of the sender.
+4. Look at it in Sentry: the four functions, the system, both versions, and no address of the sender. Make it from a real Alpha package, so that no made-up version gets into Sentry.
 5. Then set `IS_PRODUCTION_OPEN`, and change the last line of the test beside it.
+
+## What the server sends
+
+An error of an agent can quote anything: the chat, a name, a host, a key. A list of patterns can't know all of that. So free text never leaves. `apps/server-blood/telemetry/known_words.blood` has the words that may: names of system errors, types of errors of the providers, a few phrases, a status and an exit code. Of a text without any of them `other` is sent. Routes only have words of our API, tags only what we wrote, and frames only our own functions and files.
+
+`node packages/blood/scripts/try-server-reports.mjs` lets a made-up agent fail with everything private in one sentence, and looks for it in what arrives. `--app FOLDER` takes a packaged server. `Build the Blood app` does that every day.
 
 ## Consent
 
@@ -126,7 +132,7 @@ node packages/blood/scripts/try-reports.mjs PROGRAM --keep first-report.envelope
 
 `PROGRAM` is the client in the package. Four people who don't exist start it beside each other, each in a home folder of their own. It breaks on purpose: a Blood trap, a native crash, and a window that hangs. At the next start the script, which is also the receiver, refuses the report once and takes it then. It compares every header, name and value with a list of what may be in there, and looks for the names, paths and keys that it gave to these people. The fourth one switches reports off after the crash, and nothing may come. `Build the Blood app` does this with the packages for Linux, Mac and Windows.
 
-`--keep` writes the envelope of the native crash, as the first real report would have it. The compiler puts short functions of Blood into others, so a trap may only name `client.main`. The function in C that crashes and hangs stays by itself, and the script wants to see it. Each frame has its place in the program too, which the symbols of that build turn into a line.
+`--keep` writes the whole request with the native crash, byte for byte: the head of HTTP, an empty line, and the envelope. The compiler puts short functions of Blood into others, so a trap may only name `client.main`. The function in C that crashes and hangs stays by itself, and the script wants to see it. Each frame has its place in the program too, which the symbols of that build turn into a line.
 
 `CODEVISOR_REPORT_TRIAL` chooses the listener. Only the installed app and a start with `--client-data` read it. It can name a port of this computer and nothing else, and while it is set nothing goes anywhere else, also if its words make no sense.
 

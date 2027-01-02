@@ -144,6 +144,7 @@ jobs:
         run: |
           dpkg-deb -x build/packages/*.deb "$RUNNER_TEMP/package"
           node packages/blood/scripts/try-reports.mjs "$RUNNER_TEMP/package/usr/lib/codevisor/app/bin/codevisor-app"
+          env -u CODEVISOR_DEV_INSTANCE_ID node packages/blood/scripts/try-server-reports.mjs --app "$RUNNER_TEMP/package/usr/lib/codevisor/app"
       - name: Install one on a fresh system and use it
         env:
           SYSTEM: ${{ matrix.system }}
