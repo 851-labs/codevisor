@@ -81,6 +81,9 @@ static void listen_for(int ms) {
     if (poll(&on, 1, ms) > 0 && ear.ready) ear.ready();
 }
 
+// A picture of one dot.
+#define DOT "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+
 // ---- What a page says
 
 static char said[65536];
@@ -196,7 +199,7 @@ static void end_browser(int how) {
 
 static const char slow[] = "<title>Slow</title><body><script>add = (to, what) => to.insertAdjacentHTML('beforeend', what);"
                            "onload = () => { setTimeout(() => add(document.body, '<iframe src=/never>'), 100); setTimeout(() => add(document.head, `<link rel=icon "
-                           "href='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='>`), 400) }</script>";
+                           "href='data:image/png;base64," DOT "'>`), 400) }</script>";
 
 // A whole link, which first leads to another place of the same page and then to another page.
 static const char document[] = "<body style='margin:0;background:rgb(1,1,1)'><a id=a style='display:block;height:100vh' href='#there'></a>"
@@ -332,7 +335,7 @@ static void drag_things(void) {
 
     // A picture is a file for others. Nobody takes it.
     visit(1, "<body style=margin:0><img alt=Sky style='width:100vw' src='data:image/png;base64,"
-             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='>");
+             "" DOT "'>");
     lift(1);
     assert(loan.ways & GUEST_COPY && loan.width && loan.bytes > 50 && strstr(loan.name, ".png"));
     guests[1].calls->lent(guests[1].self, 0, 0, 0);
@@ -460,6 +463,23 @@ int main(void) {
     assert(hears(2, "\"title\":\"Child\"") && shows(2, 0x00ff00));
     act(2, ACTION_CLOSE, "");
     assert(hears(2, "\"closed\":true"));
+
+    // A page that only changes its address keeps its icon, which the client forgets with each start.
+    visit(1, "<link rel=icon href='data:image/png;base64," DOT "'><body style='margin:0;height:100vh' onclick='history.pushState(null, %22%22)'>");
+    assert(hears(1, "\"icon\":{\"w\":1"));
+    click(1, GUEST_LEFT);
+    assert(hears(1, "\"started\":true") && (strstr(said, "\"icon\":{\"w\":1") || hears(1, "\"icon\":{\"w\":1")));
+
+    // The tools for developers are a page too, in the slot of the next popup.
+    act(1, ACTION_OFFER, "5");
+    visit(1, "<title>To inspect</title>");
+    act(1, ACTION_TOOLS, "");
+    assert(hears(1, "\"tools\":5"));
+    assert(web_open(5, NULL, 0, NULL, 0) && web_attach(1, 5, 5));
+    // They name the page that they are for once it has answered them.
+    assert(hears(5, "\"title\":\"DevTools - "));
+    act(1, ACTION_TOOLS, "");
+    assert(hears(5, "\"closed\":true"));
 
     const int port = begin_machine();
     leave_loading(1, port);

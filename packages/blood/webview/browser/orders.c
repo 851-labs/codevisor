@@ -36,7 +36,7 @@ static void fail_page(Page *page, int error) {
     send_news();
     drop_page(page);
 }
-static void create_page(Page *page, cef_request_context_t *context) {
+void create_page(Page *page, cef_request_context_t *context) {
     const cef_window_info_t info = window_info_of(page);
     cef_browser_settings_t settings = {.size = sizeof settings};
     adapt(page, &settings);
@@ -247,15 +247,6 @@ static void zoom(Page *page, int action) {
     // All pages of a site have the same.
     for (Page *p = pages; p; p = p->next) if (p->browser) publish_zoom(p);
 }
-static void open_tools(Page *page) {
-    cef_browser_host_t *host = page->browser->get_host(page->browser);
-    static cef_client_t tools = {.base = BASE(cef_client_t)};
-    cef_window_info_t info = tools_info();
-    const cef_browser_settings_t settings = {.size = sizeof settings};
-    host->show_dev_tools(host, &info, &tools, &settings, NULL);
-    cef_string_clear(&info.window_name);
-    RELEASE(host);
-}
 static void set_state(Page *page, bool is_frozen) {
     cef_browser_host_t *host = page->browser->get_host(page->browser);
     send_method(host, next_number(), "Page.setWebLifecycleState", is_frozen ? "{\"state\":\"frozen\"}" : "{\"state\":\"active\"}");
@@ -326,7 +317,7 @@ static void act(Page *page, const Order *order) {
     case ACTION_ZOOM_IN: case ACTION_ZOOM_OUT: case ACTION_ZOOM_RESET: zoom(page, order->about.kind); break;
     case ACTION_ANSWER: answer_dialog(page, bytes, size); break;
     case ACTION_CANCEL_FILE: case ACTION_OPEN_FILE: case ACTION_REVEAL_FILE: case ACTION_CLEAR_FILE: act_on_file(page, order->about.kind, bytes, size); break;
-    case ACTION_TOOLS: open_tools(page); break;
+    case ACTION_TOOLS: turn_tools(page); break;
     case ACTION_CHECK: check_page(page, bytes, size); break;
     case ACTION_FREEZE: case ACTION_THAW: set_state(page, order->about.kind == ACTION_FREEZE); break;
     case ACTION_DEVICE: set_device(page, bytes, size); break;

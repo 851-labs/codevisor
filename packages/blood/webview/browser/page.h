@@ -60,7 +60,7 @@ typedef struct {
     bool is_new, started, finished, closed, changed, has_history, has_error, has_dismissed;
     PictureNews picture;
     int back, forward, error, matches, match_index, zoom;
-    uint32_t dismissed;
+    uint32_t dismissed, tools;
     // Each is JSON, or NULL.
     char *title, *address, *icon, *dialog, *activity, *resize, *response, *menu, *files, *hint;
     Row *links, *downloads;
@@ -96,6 +96,7 @@ typedef struct Page {
     cef_registration_t *observer;
     // The number of a request to Chromium, or 0.
     int picture, icon;
+    char *icon_link; // Where that icon is. Chromium says so several times while a page loads.
     Ask check, resize;
     bool has_device;
     Device device;
@@ -116,6 +117,9 @@ typedef struct Page {
     // For a popup until the client takes it.
     uint32_t opener;
     int opener_id, popup_id;
+    // Where the client shows the tools for developers as a page: whether this is one, and the slot of those that it has.
+    bool is_tools;
+    uint32_t tools;
     // What the client hears of the popup once it is there. For any other page the address, until Chromium begins with it.
     char *link;
     // Only of a document: its address. It shows nothing else, and the client opens what somebody clicks.
@@ -182,6 +186,8 @@ int CEF_CALLBACK is_alive(cef_base_ref_counted_t *self);
 
 // ---- orders.c
 
+// Chromium begins with the page, at `page->link`. Without a context it goes its own way, and not that of a machine.
+void create_page(Page *page, cef_request_context_t *context);
 // What the client wants. `bytes` are those after the head, and it frees them. On any thread.
 void take_order(Head about, uint8_t *bytes);
 void drop_orders(Order *first);

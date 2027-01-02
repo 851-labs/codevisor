@@ -14,7 +14,7 @@ fn State.restore_visit(mut s: State, route: client.web.Route) {
     let address = client.web.shared(location.url) ?? return
     s.display = display_address(address)
     s.address = move address
-    s.title = location.title.clone()
+    s.title = .Some(location.title.clone())
 }
 
 pub fn State.popup(page: webview.Page, address: str) -> State {

@@ -277,6 +277,7 @@ void forget_place(Page *page) {
     Sight *s = page->view;
     drop_asks(page);
     drop_drags(page);
+    drop_tools(page);
     if (!s) return;
     drop_sheet(s);
     free(s->popup.pixels);

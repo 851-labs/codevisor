@@ -29,7 +29,7 @@ fn State.send_page(mut s: State, page: webview.Page) needs { webview.Pages } {
 }
 
 pub fn State.info(s: State, move id: str) -> client.web.PageInfo {
-    client.web.PageInfo { id, title: s.title.clone(), url: s.address.clone() }
+    client.web.PageInfo { id, title: s.name().to_owned(), url: s.address.clone() }
 }
 
 pub fn State.target(s: State, channel: client.web.Channel) -> Option<str> {

@@ -114,13 +114,6 @@ void obey_here(Page *page, int32_t kind, const uint8_t *bytes, size_t size) {
     }
     RELEASE(host);
 }
-void hear_here(Page *page, int number, const char *json, size_t size) {
-    (void)page;
-    (void)number;
-    (void)json;
-    (void)size;
-}
-cef_window_info_t tools_info(void) { return (cef_window_info_t){.size = sizeof(cef_window_info_t), .windowless_rendering_enabled = 1, .runtime_style = CEF_RUNTIME_STYLE_ALLOY}; }
 
 // ---- Files
 

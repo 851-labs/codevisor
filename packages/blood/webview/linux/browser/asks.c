@@ -83,7 +83,7 @@ void drop_asks(const Page *page) {
 
 // ---- The menu of the page
 
-enum { OPEN_LINK = MENU_ID_USER_FIRST, COPY_LINK };
+enum { OPEN_LINK = MENU_ID_USER_FIRST, COPY_LINK, INSPECT };
 // The letter after an & would be underlined.
 static void put_label(Text *t, char *label) {
     char *to = label;
@@ -130,6 +130,11 @@ static void CEF_CALLBACK menu_made(cef_context_menu_handler_t *self, cef_browser
     model->remove(model, MENU_ID_VIEW_SOURCE);
     while (model->get_count(model) && model->get_type_at(model, model->get_count(model) - 1) == MENUITEMTYPE_SEPARATOR) model->remove_at(model, model->get_count(model) - 1);
     add_link(model, about);
+    const Page *page = page_of(browser);
+    if (page && !page->is_tools) {
+        if (model->get_count(model)) model->add_separator(model);
+        add_item(model, model->get_count(model), INSPECT, "Inspect");
+    }
     RELEASE(model);
     RELEASE(about);
     RELEASE(frame);
@@ -186,16 +191,17 @@ static void copy_text(const cef_string_t *given) {
 static int CEF_CALLBACK menu_chosen(cef_context_menu_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, cef_context_menu_params_t *about, int command, cef_event_flags_t held) {
     (void)self;
     (void)held;
-    const bool is_ours = command == OPEN_LINK || command == COPY_LINK;
-    cef_string_userfree_t link = is_ours ? about->get_link_url(about) : NULL;
+    const bool is_link = command == OPEN_LINK || command == COPY_LINK;
+    cef_string_userfree_t link = is_link ? about->get_link_url(about) : NULL;
     Page *page = page_of(browser);
+    if (command == INSPECT && page) inspect(page, about->get_xcoord(about), about->get_ycoord(about));
     if (link && command == COPY_LINK) copy_text(link);
     else if (link && page) add_row(&news_of(page)->links, 0, link_json(link, true, 0));
     if (link) cef_string_userfree_free(link);
     RELEASE(about);
     RELEASE(frame);
     RELEASE(browser);
-    return is_ours;
+    return is_link || command == INSPECT;
 }
 cef_context_menu_handler_t menus = {
     .base = BASE(cef_context_menu_handler_t), .on_before_context_menu = menu_made, .run_context_menu = menu_opens, .on_context_menu_command = menu_chosen,

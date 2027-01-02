@@ -17,6 +17,7 @@ pub fn State.browser_turn(
             if !(leaf.content is .Browser(_)) { continue }
             let .Browser(part) = std.mem.replace(mut leaf.content, .Placeholder(.Empty)) else { continue }
             let icon = part.icon
+            let title = part.title.clone()
             let outside: Option<ui.Id> = .None
             for card in s.cards {
                 if card.tab == opener && card.pane == leaf.pane && card.frame is .Window(key, _) {
@@ -52,7 +53,7 @@ pub fn State.browser_turn(
             }
             if part.suggest(machine.text, mut visits) { changed = true }
             part.favicon(machine.text, mut visits, mut window)
-            if icon != part.icon { rows_changed = true; changed = true }
+            if icon != part.icon || title != part.title { rows_changed = true; changed = true }
             leaf.content = .Browser(move part)
         }
     }
@@ -73,14 +74,16 @@ fn Leaf.visited(mut l: Leaf, title: str, url: str, mut edits: client.pane_sync.E
     let address = client.web.shared(url) ?? return
     let name = if title.trim().is_empty() { "Browser" } else { title.clone() }
     if l.descriptor is .Browser { address: previous } && previous == address {
-        // Keep a user rename and any existing favicon when only the initial title arrives.
-        if l.title == "Browser" && l.title != name {
+        // Keep a user rename and any existing favicon when only the title is another.
+        if l.has_own_title() && l.title != name {
             if l.origin is .Shared(key) { edits.queue(key, .Name(name.clone())) }
-            l.title = move name
+            l.title = name.clone()
         }
+        l.page_title = move name
         return
     }
     if l.origin is .Shared(key) { edits.queue(key, .Browser(name.clone(), address.clone())) }
+    l.page_title = name.clone()
     l.title = move name
     l.descriptor = .Browser { address }
 }

@@ -63,6 +63,8 @@ pub enum Change {
     Changed, Painted, CaptureFailed, Finished, Failed(i32), Closed
     /// What the page says about the place under the pointer, or nothing. Only where the client draws the page itself.
     Hint(str)
+    /// The tools for developers are there, in the slot that was offered for a popup.
+    Tools(u32)
 }
 
 @derive(Copy) pub struct Picture { pub image: ui.ImageId, pub size: ui.Size, pub background: ui.Color }

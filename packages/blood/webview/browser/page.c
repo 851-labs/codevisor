@@ -88,6 +88,9 @@ void begin_news(Page *page) {
     clear_news(news_of(page), false);
     page->news.is_new = page->news.started = true;
     page->picture = page->icon = 0;
+    // The client forgets the icon now too, also where only the address changes and Chromium says it again.
+    free(page->icon_link);
+    page->icon_link = NULL;
 }
 
 static void put_name(Text *t, const char *name) {
@@ -141,6 +144,7 @@ static Text written(const News *n) {
     put_count(&t, "matches", n->matches);
     put_count(&t, "matchIndex", n->match_index);
     put_count(&t, "zoom", n->zoom);
+    if (n->tools) put_count(&t, "tools", (int)n->tools);
     put_json(&t, "title", n->title);
     put_json(&t, "address", n->address);
     put_json(&t, "icon", n->icon);
@@ -190,6 +194,7 @@ void drop_page(Page *page) {
         *at = page->next;
         break;
     }
+    for (Page *p = pages; p; p = p->next) if (p->tools == page->slot) p->tools = 0;
     // Its last news has to come first. The client may not have asked for more yet, but nothing follows.
     page->is_waiting = false;
     Text t = page->news.is_new ? written(&page->news) : (Text){0};
@@ -204,6 +209,7 @@ void drop_page(Page *page) {
     clear_news(&page->news, true);
     drop_session(page->session);
     drop_orders(page->kept);
+    free(page->icon_link);
     free(page->link);
     free(page->home);
     free(page);
@@ -343,7 +349,7 @@ void check_page(Page *page, const void *bytes, size_t size) {
     put_quoted(&t, expression);
     put(&t, ",\"returnByValue\":true}");
     cef_browser_host_t *host = page->browser->get_host(page->browser);
-    const bool is_inspected = host->has_dev_tools(host) && !json_flag(json, "inspected");
+    const bool is_inspected = (host->has_dev_tools(host) || page->tools) && !json_flag(json, "inspected");
     if (is_inspected || !page->observer || !send_method(host, page->check.first, "Runtime.evaluate", t.text)) page_checked(page, false, false);
     RELEASE(host);
     free(t.text);
@@ -517,12 +523,19 @@ static void CEF_CALLBACK icon_came(cef_download_image_callback_t *self, const ce
 // a page that was still loading, so the client would keep the icon of that one.
 void drop_icon(Page *page) {
     page->icon = 0;
+    free(page->icon_link);
+    page->icon_link = NULL;
     set_json(&news_of(page)->icon, copy_of("{\"w\":0,\"h\":0,\"rgba\":\"\"}"));
 }
 void fetch_icon(Page *page, cef_string_list_t urls) {
     cef_string_t url = {0};
-    IconAsk *ask = cef_string_list_size(urls) && cef_string_list_value(urls, 0, &url) ? calloc(1, sizeof *ask) : NULL;
+    char *link = cef_string_list_size(urls) && cef_string_list_value(urls, 0, &url) ? utf8_of(&url) : NULL;
+    const bool is_known = link && page->icon_link && !strcmp(link, page->icon_link);
+    IconAsk *ask = link && !is_known ? calloc(1, sizeof *ask) : NULL;
     if (ask) {
+        free(page->icon_link);
+        page->icon_link = link;
+        link = NULL;
         ask->callback = (cef_download_image_callback_t){.base = {sizeof ask->callback, icon_kept, icon_dropped, icon_is_last, is_alive}, .on_download_image_finished = icon_came};
         atomic_init(&ask->references, 1);
         ask->slot = page->slot;
@@ -531,5 +544,6 @@ void fetch_icon(Page *page, cef_string_list_t urls) {
         host->download_image(host, &url, 1, ICON_SIDE, 0, &ask->callback);
         RELEASE(host);
     }
+    free(link);
     cef_string_clear(&url);
 }

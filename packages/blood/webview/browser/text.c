@@ -23,11 +23,15 @@ void put_number(Text *t, long long number) {
 }
 void put_quoted(Text *t, const char *utf8) {
     put(t, "\"");
-    for (const unsigned char *c = (const unsigned char *)(utf8 ? utf8 : ""); *c; c++) {
+    const unsigned char *from = (const unsigned char *)(utf8 ? utf8 : ""), *c = from;
+    for (; *c; c++) {
         char escaped[8];
-        if (*c >= 0x20 && *c != '"' && *c != '\\') put_bytes(t, c, 1);
-        else put_bytes(t, escaped, (size_t)snprintf(escaped, sizeof escaped, "\\u%04x", *c));
+        if (*c >= 0x20 && *c != '"' && *c != '\\') continue;
+        put_bytes(t, from, (size_t)(c - from));
+        put_bytes(t, escaped, (size_t)snprintf(escaped, sizeof escaped, "\\u%04x", *c));
+        from = c + 1;
     }
+    put_bytes(t, from, (size_t)(c - from));
     put(t, "\"");
 }
 
