@@ -66,7 +66,7 @@ priv fn store_part(app: server.app.App, key: Vec<u8>, id: str, index: u64, bytes
 priv fn file_key(app: server.app.App, purpose: str) -> Vec<u8> needs { server.crypto.Locks } fails { Trouble } {
     let key: Vec<u8> = Vec.filled(FILE_KEY_BYTES, 0)
     let nothing: Vec<u8> = []
-    if server.crypto.Locks.derive(key_bytes(assignment_of(app).chat_key)?, nothing, std.bytes.of_str("$FILE_KEYS$purpose"), mut key) != relay_channel.DONE { fail trouble(0, WRONG_KEY) }
+    if server.crypto.Locks.derive(key_bytes(assignment_of(app).chat_key)?, nothing, std.bytes.of_str("$FILE_KEYS$purpose"), mut key) != relay_channel.DONE { fail broken(WRONG_KEY) }
     key
 }
 
@@ -75,7 +75,7 @@ priv fn store_request(app: server.app.App, id: str, part: str, method: str, body
     let request = cloud_request(app, method, sandbox_path(app, "files/$id$part"), STORAGE_MS)
     let mime = if method == "PUT" { "application/octet-stream" } else { "application/json" }
     request.headers.push(server.https.Header { name: "content-type", value: mime.clone() })
-    if body is .Some(bytes) { request.raw_body = .Some(bytes.clone()) }
+    if body is .Some(bytes) { request.body = bytes.clone() }
     let answer = answer_unless(request, { => app.is_closing() })?
     if !answer.is_ok() { fail trouble(answer.status.to_u16(), "Attachment storage request failed") }
     answer.body

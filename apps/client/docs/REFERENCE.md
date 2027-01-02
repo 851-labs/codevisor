@@ -20,19 +20,28 @@ It fetches the pictures, draws this client without a window on the same made-up 
 
 It also prints how much of the picture differs. Use the number to see whether a change brings you closer, not as a goal: a moved row makes all below it differ. [PAIRS.md](PAIRS.md) has the numbers of all pairs.
 
-## All pictures come from macOS 27
+## Two looks, and which macOS a picture comes from
 
-The Swift app has two looks, because macOS draws its frame. **Every picture of `./b compare` was taken on macOS 27.0**, so it only says how the app looks there. A screen of a Mac with macOS 26 shows something else, and that is right too.
+The Swift app has two looks, because macOS draws its frame. Our client has both. `SystemStyle` in `packages/blood/ui/look.blood` is decided once, from the version of macOS at the start. Linux and Windows have the look of macOS 27.
 
-|                                     | macOS 26                                         | macOS 27                                              |
-| ----------------------------------- | ------------------------------------------------ | ----------------------------------------------------- |
-| Sidebar                             | a panel of glass with round corners, 8 points in | flat, out to the edge of the window                   |
-| Inspector                           | flat, out to the edge, with a line before it     | flat, out to the edge                                 |
-| Buttons and tabs of the toolbar     | no outline, and the tabs have no capsule         | glass with a gray outline                             |
-| Corners of the window               | rounder                                          | less round                                            |
-| Dark window over a colorful desktop | tinted by it                                     | tinted by it: the same color everywhere in the window |
+|                                 | macOS 26                                                           | macOS 27                             |
+| ------------------------------- | ------------------------------------------------------------------ | ------------------------------------ |
+| Sidebar                         | a panel of glass with round corners, 8 points in                   | flat, out to the edge of the window  |
+| Inspector                       | glass out to the edge, with a dark and a light line before it      | flat, out to the edge                |
+| Glass                           | no outline, light all around it, and a wide shadow under it        | a gray outline, and light from above |
+| Tabs and buttons on the sidebar | no capsule, and the chosen one is gray                             | in a capsule of glass                |
+| Title bar over a chat           | no line: the chat goes on under it and fades out                   | the chat ends at it, with a line     |
+| Quiet words on glass            | stronger                                                           | weaker                               |
+| Sheets                          | rounder, with a shadow, and a main button that is off is pale blue | no shadow, and that button is gray   |
 
-Our client has the look of macOS 27 everywhere, also on Linux and Windows. Before you compare with a picture that somebody took of a screen, ask which macOS it shows.
+**The pictures of `./b compare` come from macOS 27.0.** Those of `./b compare --macos-26` come from macOS 26.6: chats, bots, the palette, a sheet, the sidebar, the inspector and the pages of the settings. They are smaller, because that screen was, so the settings end below their first 690 points. That Mac always showed its scroll bars, and `--macos-26` draws ours with them too. Both commands draw our client in the look that belongs to the pictures, whatever your Mac has. Before you compare with a picture that somebody took of a screen, ask which macOS it shows.
+
+```sh
+./b compare --macos-26             # every picture of macOS 26
+./b compare --macos-26 --inactive  # the window while somebody works in another app
+```
+
+A part of the kit asks what differs, and not for the version: `p.floats_sidebar()`, `p.goes_under_title()`, `p.sheet_radius()`. To see the other look in a running client, start it with `MISO_LOOK=macos-26`.
 
 The pictures show an active window without the tint of the desktop, and `./b compare` draws ours without it too. `scripts/reference/README.md` says how to take one that is inactive or over a colorful desktop.
 
@@ -88,6 +97,10 @@ On Windows and Linux, use the same Swift pictures to check layout, sizes and ord
 | Quit              | The question names websites where changes may be lost, also when it is switched off.                      | The Swift app closes such pages without a word.                    |
 | Screen sharing    | The details hang from their button. The keys of the other Mac are there.                                  | Swift's sample has no connection and hangs them from the picture.  |
 | Full Disk Access  | The small window goes once its piece is in the list.                                                      | On a small screen it would lie over the password question.         |
+| Place of a model  | “Checking sign-in…” while the machine finds out who is signed in, then the model or the sign-in.          | The Swift app says “Select a model” with nothing to select.        |
+| Plugin page       | A page that fails says “Couldn’t load this plugin’s page” with Try Again, and has the keyboard.           | The words and the button are those of web pages.                   |
+| Plugin page       | The old `window.codevisor` is gone. Pages speak the MCP Apps protocol, as the plugin guide says.          | It told a page the folder of the workspace, and no guide names it. |
+| App in a chat     | What went wrong is said in the words of a plugin’s page in a tab, such as “The link … has expired.”       | Both are the same page, so they say the same.                      |
 
 A message whose machine is away says "Waiting to send" and goes out when the machine is back. The Swift app gives up after 30 seconds with "Not Delivered", and the person has to send it again.
 
@@ -103,8 +116,7 @@ The card of an iPhone app that an agent built shows our phone, and not the icon 
 
 The search of Settings finds plugins by their names, and its key can be changed under Shortcuts like any other.
 
-Sandbox settings lists workspaces using a provider or profile and offers Archive for each one.
-An explicit confirmation per workspace gives people a chance to push changes before losing the machine.
+Settings › Sandboxes says why something failed on the page itself, with Try Again, where the Swift app shows an alert. A reason such as the id of a machine has to stay readable while somebody looks for it at the provider. Advanced is a row that opens, as its fields are rows too.
 
 The inspector keeps task output inline so the chat stays visible. Copy Link has its own tab stop so keyboard users can copy a destination without opening a context menu. Machine calls the elapsed wait **Response** because it includes scheduling and server work. Harness keeps a successful card visible alongside a failed one so people can read the available measurements while retrying.
 
@@ -118,7 +130,7 @@ The Bots list opens the last bot, or the first active bot on a new installation 
 
 ⌘K has the same panel, groups and names as in the Swift app, and finds more: chats, tabs, files and settings, also with a typing mistake. Without a search it also lists New Project, Keyboard Shortcuts, and the commands for tabs, splits and moving around that run now, so people can learn their keys there. In the Swift picture they are missing because its window had no keyboard focus. The magnifier, the headings and the icons are our own drawings.
 
-Computer Use asks for its permissions without opening System Settings over macOS's own question, which the Swift app does after two seconds. Its live view says why when the picture breaks off, where the Swift app's goes without a word. With the keyboard, Return on it shows the app, and + and − change its size, because its edges can't be dragged. For an agent on another computer a click anywhere on the picture opens that desktop, and not only on the button in the middle.
+Computer Use asks for its permissions without opening System Settings over macOS's own question, which the Swift app does after two seconds. The sheet also says that System Settings asks for an administrator’s password or Touch ID, as long as one of the two is missing. The live view says why when the picture breaks off, where the Swift app's goes without a word. With the keyboard, Return on it shows the app, and + and − change its size, because its edges can't be dragged. For an agent on another computer a click anywhere on the picture opens that desktop, and not only on the button in the middle.
 
 Settings opens 720 points high the first time, and not 560. At 560 the permissions on General end below the window, and somebody who looks for why Computer Use doesn't work has to guess that they are there. It can be made as small as in the Swift app. Menu bar mode begins at once without a restart, so its question says that instead. Developer shows the version of the app, which the Swift app has only in its About window.
 

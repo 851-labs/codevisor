@@ -23,6 +23,11 @@ pub fn record(title: str, content: client.workspaces.TabContent, resource: str) 
             pane.metadata = .Some(std.json.encode(prefs))
         }
         .Changes => pane.pane_type = "review"
+        .Plugin { plugin, pane: kind } => {
+            pane.provider_id = client.workspaces.provider_of(plugin)
+            pane.pane_type = kind.clone()
+        }
+        .App { view, record } => client.workspaces.write_app(mut pane, view, record)
         .Simulator { udid } => {
             pane.pane_type = "simulator"
             pane.metadata = .Some(std.json.encode(client.simulators.Preferences { udid: udid.clone() }))
@@ -44,7 +49,12 @@ pub fn record(title: str, content: client.workspaces.TabContent, resource: str) 
 
 /// Only decode kinds this client can publish. Never turn an unknown record into a write.
 pub fn pending_content(pane: api.UpsertWorkspacePaneRequest) -> Option<client.workspaces.TabContent> {
-    if pane.provider_id != "codevisor" { return .None }
+    if client.workspaces.plugin_of(pane.provider_id) is .Some(plugin) {
+        return .Some(.Plugin { plugin, pane: pane.pane_type.clone() })
+    }
+    if pane.provider_id != "codevisor" {
+        return client.workspaces.app_of(pane.provider_id, pane.resource_kind, pane.resource_id, pane.metadata)
+    }
     match pane.pane_type {
         "chat" => {
             let id = client.workspaces.ChatId { text: pane.resource_id.clone()? }

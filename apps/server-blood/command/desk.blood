@@ -40,10 +40,10 @@ fn refuse(line: str) -> u8 needs { std.sys.Stdio } {
 }
 
 pub fn ask(port: u64, question: Question) -> Option<Answer> needs { server.https.Https } {
-    let request = server.https.Request { url: "http://127.0.0.1:$port${question.path}", method: question.method.clone(), headers: [], timeout_ms: question.patience_ms, most_bytes: ANSWER_BYTES, is_local: true }
+    let request = server.https.Request { url: "http://127.0.0.1:$port${question.path}", method: question.method.clone(), headers: [], timeout_ms: question.patience_ms, most_bytes: ANSWER_BYTES, reach: .ThisMachine }
     if question.body is .Some(body) {
         request.headers.push(server.https.Header { name: "content-type", value: "application/json" })
-        request.body = body.to_json()
+        request.body = server.https.text_body(body.to_json())
     }
     match try request.send() {
         .Ok(answer) => .Some(Answer { status: answer.status, body: server.values.parse_json(answer.body) ?? server.values.missing() }),

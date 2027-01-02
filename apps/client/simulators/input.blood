@@ -72,6 +72,7 @@ pub struct DeviceState {
     pub mountings: Option<std.Map<str, i64>>
 }
 
+// Not a state: what a server says, read once and then turned into what it means.
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct StateBody {
     orientation: str
     can_rotate: bool

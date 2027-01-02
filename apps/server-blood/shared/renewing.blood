@@ -61,7 +61,7 @@ priv fn renewed_pi(app: server.app.App, bundle: server.values.Value, refresh: st
             if credential.filled("access") is .None || credential.filled("refresh") is .None { fail server.vault.refused(.SignInAgain) }
             bundle.clone().with_copy_as("accessToken", credential, "access").with_copy_as("refreshToken", credential, "refresh").with_real("expiresAt", ends).with("credential", credential.clone())
         },
-        .Err(failure) => fail unreachable(failure.message),
+        .Err(failure) => fail .Unreachable { detail: failure.message.clone() },
     }
 }
 
@@ -74,24 +74,18 @@ priv fn with_tokens(bundle: server.values.Value, said: server.values.Value, refr
 
 priv fn posted(app: server.app.App, url: str, body: str, headers: Vec<server.https.Header>) -> server.https.Answer needs { server.app.AppHost } fails { server.vault.Refusal } {
     let place = app.settings.sign_in_address(url)
-    let request = server.https.Request { url: place, method: "POST", headers: headers.clone(), body: body.clone(), timeout_ms: PATIENCE_MS, is_local: place.starts_with("http://"), stays_put: true }
+    let request = server.https.Request { url: place, method: "POST", headers: headers.clone(), body: server.https.text_body(body.clone()), timeout_ms: PATIENCE_MS, reach: server.https.plain_or_secure(place.starts_with("http://")), stays_put: true }
     match try request.send() {
         .Ok(answer) => answer,
-        .Err(thrown) => fail unreachable(thrown.message),
+        .Err(thrown) => fail .Unreachable { detail: thrown.message.clone() },
     }
 }
 
 priv fn accepted(answer: server.https.Answer) -> server.values.Value fails { server.vault.Refusal } {
     let said = server.values.parse_json(answer.body) ?? server.values.object()
     if answer.is_ok() { return said }
-    if answer.status == TOO_MANY || answer.status >= SERVER_TROUBLE { fail unreachable("HTTP ${answer.status}") }
-    let refusal = server.vault.refused(.SignInAgain)
-    fail server.vault.Refusal { reason: .SignInAgain, message: refusal.message.clone(), status: .Some(answer.status.to_u16()), detail: said.filled("error") }
-}
-
-priv fn unreachable(detail: str) -> server.vault.Refusal {
-    let refusal = server.vault.refused(.Offline)
-    server.vault.Refusal { reason: .Offline, message: refusal.message.clone(), detail: .Some(detail.clone()) }
+    if answer.status == TOO_MANY || answer.status >= SERVER_TROUBLE { fail .Unreachable { detail: "HTTP ${answer.status}" } }
+    fail .Rejected { status: answer.status.to_u16(), code: said.filled("error") }
 }
 
 priv fn refresh_request(refresh: str, client: str) -> server.values.Value { server.values.object().with_text("grant_type", "refresh_token").with_text("refresh_token", refresh).with_text("client_id", client) }

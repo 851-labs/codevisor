@@ -88,8 +88,54 @@ jobs:
         if: always()
         run: rm -rf dist/notarize
 
+  linux-app:
+    needs: resolve
+    if: needs.resolve.outputs.publish_macos == 'true' && contains(vars.BLOOD_SYSTEMS, 'linux-') && contains(vars.BLOOD_SYSTEMS, '-app')
+    strategy:
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 10
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/set-up-blood-linux
+        timeout-minutes: 15
+        with:
+          part: linux-package
+      - name: Build the packages and the archive for updates
+        timeout-minutes: 50
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+          CODEVISOR_BUILD_NUMBER: ${{ needs.resolve.outputs.build }}
+        run: |
+          bunx turbo run build --filter='./plugins/*'
+          ./b package --version "$VERSION" --build "$CODEVISOR_BUILD_NUMBER"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        timeout-minutes: 15
+        with:
+          name: codevisor-app-linux-${{ matrix.arch }}
+          path: |
+            build/packages/Codevisor-Linux-${{ matrix.arch }}.tar.gz
+            build/packages/*.deb
+            build/packages/*.rpm
+            build/packages/*.pkg.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
   publish:
-    needs: [resolve, notarize]
+    needs: [resolve, notarize, linux-app]
+    if: >-
+      !failure() && !cancelled() && needs.notarize.result == 'success'
+      && (needs.linux-app.result == 'success' || needs.linux-app.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     concurrency:
@@ -131,6 +177,13 @@ jobs:
         with:
           name: codevisor-macos-notarized
           path: dist/release
+      - if: needs.linux-app.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        timeout-minutes: 15
+        with:
+          pattern: codevisor-app-linux-*
+          merge-multiple: true
+          path: dist/release
       - name: Generate the changelog
         timeout-minutes: 10
         run: |
@@ -144,6 +197,7 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
           R2_S3_API_ENDPOINT: ${{ secrets.CLOUDFLARE_R2_S3_API_ENDPOINT }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          BLOOD_SYSTEMS: ${{ vars.BLOOD_SYSTEMS }}
         run: |
           scripts/release/publish-update-artifacts.sh \
             alpha "$VERSION" "$TAG" "$BUILD" dist/release dist/RELEASE_NOTES.md
@@ -180,7 +234,7 @@ jobs:
   testflight:
     needs: [resolve, publish]
     if: >-
-      !cancelled() && needs.resolve.outputs.publish_ios == 'true'
+      !failure() && !cancelled() && needs.resolve.outputs.publish_ios == 'true'
       && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
     runs-on: [self-hosted, macOS, ARM64, codevisor-macos-arm64]
     timeout-minutes: 90

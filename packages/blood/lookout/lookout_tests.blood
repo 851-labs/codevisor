@@ -1,0 +1,36 @@
+namespace lookout
+
+priv const SECOND: u64 = 1_000_000_000
+
+@tag("live") test "everyone who can go on is told in each wait, and a job comes before them" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let sockets = Vec.new_linear<std.os.Fd>()
+        defer std.Vec.drain_with(move sockets, { move one => std.sys.Net.close_quiet(move one) })
+        for _ in 0..3 {
+            sockets.push_linear(std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?)
+        }
+        // Nobody lets these two in, so the first and the last socket stay ready.
+        for i in [0u64, 2] {
+            let port = std.sys.Net.local_port(sockets[i])?
+            sockets.push_linear(std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?)
+        }
+        let channel = std.sync.Channel.unbounded<str>()
+        defer std.sync.Channel.release(move channel)
+        let jobs = channel.with_receiver { r => r.share() }
+        defer std.sync.Receiver.release(move jobs)
+        let l = Lookout.new()
+        defer Lookout.close(move l)
+        for round in 0..100 {
+            for i in 0..3 { l.watch(sockets[i].borrow(), std.sys.Interest.of(.Readable))? }
+            if round == 50 { let _ = channel.try_send("work") }
+            let news = l.wait(jobs, .Some(std.sync.wait_clock_ns() + SECOND))
+            if round == 50 { assert news is .Job(job) && job == "work" }
+            else { assert news is .Ready(who) && who == [0, 2] }
+        }
+        // Only who was watched since the last wait counts.
+        l.watch(sockets[1].borrow(), std.sys.Interest.of(.Readable))?
+        assert l.wait(jobs, .Some(std.sync.wait_clock_ns())) is .Nothing
+        std.sync.Channel.close(channel)
+        assert l.wait(jobs, .None) is .Closed
+    }
+}

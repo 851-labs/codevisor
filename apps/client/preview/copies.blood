@@ -30,7 +30,7 @@ fn State.original(mut s: State, e: client.media.Event) {
 priv fn Gallery.streaming(g: Gallery) -> bool {
     g.stage is .Movie(video, _, _) && video.location is .Stream(_)
 }
-priv fn Gallery.copy_request(g: Gallery) -> Option<(str, client.media.Representation)> {
+fn Gallery.copy_request(g: Gallery) -> Option<(str, client.media.Representation)> {
     if g.stage is .Movie(video, _, _) && video.location is .Disk {
         return .Some((video.clip.path.clone(), .Original))
     }
@@ -153,6 +153,7 @@ fn Gallery.marked_name(g: Gallery) -> str {
     if g.stage is .Image(_, _, .Mark(marks, _, _), source) {
         let clean = marks.strokes().is_empty()
         if source is .Frame(_, _) { return if clean { "Frame.png" } else { "Marked Frame.png" } }
+        if source is .Model(_) { return if clean { "Model.png" } else { "Marked Model.png" } }
         if source is .Pdf(_, at, _) { return if clean { "Page $at.png" } else { "Marked Page $at.png" } }
     }
     "Marked.png"

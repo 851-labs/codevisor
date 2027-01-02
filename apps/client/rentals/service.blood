@@ -1,11 +1,14 @@
 namespace client.rentals
 
 /// What a server can be asked about rented machines. It passes on what belongs to the Cloud.
-pub enum Task { List, Wake(str), Remove(str) }
+pub enum Task { List, Wake(str), Remove(str, Chats), Log(str) }
+/// Whether the chats of a machine that goes are saved first. Deleted ones are not, and neither is their last copy.
+@derive(Copy, Eq) pub enum Chats { Saved, Deleted }
 pub enum Answer {
     Listed(Result<Vec<api.Sandbox>, api.Failure>)
     Woken(str, Result<api.Sandbox, api.Failure>)
     Removed(Result<(), api.Failure>)
+    Logged(Result<api.SandboxSetupLogResponse, api.Failure>)
 }
 pub struct Event { pub id: core.RequestId, pub answer: Answer }
 pub service Rentals {

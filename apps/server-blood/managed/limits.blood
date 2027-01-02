@@ -18,7 +18,7 @@ pub fn chat_limits(app: server.app.App, chat: str) -> server.values.Value needs 
             limits.with_text("accountId", account.id)
         },
         .Err(problem) => {
-            if problem.status == 403 || problem.status == 404 { fail problem }
+            if problem.status() == .Some(403) || problem.status() == .Some(404) { fail problem }
             server.harness.unavailable_limits(harness, RECONNECT)
         },
     }

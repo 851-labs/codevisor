@@ -64,3 +64,64 @@ test "releasing an idle transcript keeps the draft for the next visit" {
         assert d.page.state.composer.text() == "Compare with yesterday"
     }
 }
+
+test "an answered question stands under what the agent said before it, live and after reopening" {
+    let question = client.chats.Question { id: "q", title: "Which tone?", options: [] }
+    let asked = client.chats.Part.Asked(client.chats.Interaction {
+        request: client.chats.Questionnaire { id: "ask", questions: [question] }, outcome: .Answered([])
+    })
+    let said = client.chats.Part.Said(client.chats.Message { id: "m", text: "First I look." })
+    // Live they come as it happened, and a server names the questions of a turn apart from its words.
+    let orders: Vec<Vec<client.chats.Part>> = [[said.clone(), asked.clone()], [asked.clone(), said.clone()]]
+    for parts in orders {
+        for progress in [client.chats.Progress.Ended { seconds: 2 }, .Running(.Thinking)] {
+            let chat = client.chats.Chat { items: [
+                .Turn(client.chats.Turn { id: "t", progress: progress.clone(), parts: parts.clone() })
+            ] }
+            let rows = rows_of(chat, .All, [])
+            let words = rows.find_index({ r => r is .Changed(row) && row.text == "First I look." }) ?? 99
+            let answer = rows.find_index({ r => r is .Changed(row) && row.id == row_id("t", "question ask") }) ?? 0
+            assert words < answer
+            let kept = rows_of(chat, .Items(Set.new()), [])
+            for i in 0..std.num.min(kept.len(), answer + 1) {
+                assert kept[i] is .Unchanged(id) && rows[i] is .Changed(row) && row.id == id
+            }
+        }
+    }
+}
+
+test "work stays open when its turn ends while somebody reads in it, and folds when nobody does" {
+    provide { client.samples.Chats } {
+        for reads in [true, false] {
+            let d = open_chat("chart-token-spend-per-model-chat")
+            let step = client.chats.Step {
+                id: "edit", title: "Editing tones.ts", kind: .Write, stage: .Running, patch: .Some("tones.ts\n-old\n+new")
+            }
+            let t = client.chats.Turn { id: "t", progress: .Running(.Working("Editing tones.ts")), parts: [.Did(step.clone())] }
+            say(mut d, .Item(.Turn(t.clone())))
+            d.advance_ms(500)
+            if reads { d.press_with_keyboard("Editing tones.ts") }
+            d.advance_ms(500)
+            step.title = "Edited tones.ts"
+            step.stage = .Done { exit: .None }
+            t.parts = [.Did(step), .Said(client.chats.Message { id: "end", text: "It is done." })]
+            t.progress = .Ended { seconds: 12 }
+            say(mut d, .Item(.Turn(t)))
+            d.advance_ms(800)
+            assert d.shows("Worked for 12s") && d.shows("Edited tones.ts") == reads
+        }
+    }
+}
+
+test "only a step of a turn that runs goes on, and a cancelled command says so" {
+    let step = client.chats.Step { id: "run", title: "Running rm -rf build", kind: .Command, stage: .Running }
+    let t = client.chats.Turn { id: "t", progress: .Running(.Thinking), parts: [.Did(step.clone())] }
+    assert turn_step(t, step, []).is_running
+    t.progress = .Ended { seconds: 1 }
+    assert !turn_step(t, step, []).is_running
+    step.stage = .Cancelled
+    let cancelled = turn_step(t, step, [])
+    assert cancelled.title.ends_with(" · Cancelled") && cancelled.caption.is_empty()
+    step.stage = .Done { exit: .Some(1) }
+    assert turn_step(t, step, []).caption == step.title
+}

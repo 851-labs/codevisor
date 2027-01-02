@@ -10,7 +10,7 @@ pub enum Heard {
     Cancelled { stream: u64 },
 }
 
-pub enum Purpose { Unspecified, Project, Chat { id: str } }
+@derive(Eq) pub enum Purpose { Unspecified, Project, Chat { id: str } }
 
 pub struct Account {
     pub id: str,
@@ -30,6 +30,7 @@ pub struct Request {
 
 pub linear struct Call { pub id: u64, pub first_ref: u64, priv heard: std.sync.Channel<Heard>, priv link: Link }
 
+// Independent: `account` and `answer_key` say how the call was made, and `is_settled` whether its answer has come.
 linear struct Pending {
     id: u64,
     generation: u64,
@@ -45,6 +46,10 @@ linear struct Pending {
 @derive(Copy) struct Range { from: u64, count: u64 }
 
 fn Range.holds(range: Range, ref: u64) -> bool { ref >= range.from && ref < range.from + range.count }
+
+fn Account.same_as(account: Account, other: Account) -> bool {
+    account.harness_id == other.harness_id && account.purpose == other.purpose && account.wire(0).same_as(other.wire(0))
+}
 
 fn Account.wire(account: Account, ref: u64) -> server.values.Value {
     let identity = server.values.object()

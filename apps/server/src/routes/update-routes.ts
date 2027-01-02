@@ -1,4 +1,4 @@
-import { UpdateRunRequest, type UpdateInfo } from "@codevisor/api"
+import { RestartDrainRequest, UpdateRunRequest, type UpdateInfo } from "@codevisor/api"
 import type { ServerUpdateChannel } from "@codevisor/updater"
 
 import {
@@ -107,8 +107,14 @@ const updateHarness = ({ routeState, response }: RouteContext, harnessId: string
 const writeRestartDrain = ({ routeState, response }: RouteContext): void =>
   writeJson(response, 200, routeState.restart.state())
 
-const beginRestartDrain = ({ routeState, response }: RouteContext): void => {
+const beginRestartDrain = async ({
+  request,
+  routeState,
+  response
+}: RouteContext): Promise<void> => {
   refuseWhileMovingFiles(routeState)
+  const { reason } = await readSchema(request, RestartDrainRequest)
+  if (reason === "sandboxPause") routeState.sandboxPauses.begin()
   void routeState.restart.begin().catch(swallowError)
   writeJson(response, 202, routeState.restart.state())
 }

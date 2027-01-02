@@ -1,5 +1,14 @@
 namespace http_client
 
+test "the address of a bridge has the whole ticket" {
+    let t = Ticket { proof: "a".repeat(HALF), reply: "b".repeat(HALF) }
+    assert Ticket.of(t.url(5000)) is .Some((port, same)) && port == 5000 && same.greeting() == "a".repeat(HALF)
+        && same.is_answer(std.bytes.of_str("b".repeat(HALF))) && !same.is_answer(std.bytes.of_str("a".repeat(HALF)))
+    for url in ["http://127.0.0.1:5000", "bridge://5000/", "bridge://x/${"a".repeat(2 * HALF)}", "bridge://5000/short"] {
+        assert Ticket.of(url).is_none()
+    }
+}
+
 @tag("live") test "only a matching loopback ticket lets the application send its question" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?

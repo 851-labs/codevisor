@@ -13,6 +13,18 @@ export interface ExternalClient {
   readonly name: string
 }
 
+export const SANDBOX_INSTRUCTION =
+  "You work in a sandbox that pauses when nothing works in it: run long work through Codevisor's `exec` or as your own background command, never detached (`nohup`, `setsid`), because a pause ends that unnoticed."
+
+export const gatewayInstructions = (
+  pluginSkills: ReadonlyArray<string>,
+  environment: Readonly<Record<string, string | undefined>> = process.env
+): string | undefined => {
+  const plugins = pluginInstructions(pluginSkills)
+  if (environment["CODEVISOR_SANDBOX"] !== "1") return plugins
+  return plugins === undefined ? SANDBOX_INSTRUCTION : `${SANDBOX_INSTRUCTION}\n\n${plugins}`
+}
+
 const PLUGIN_SKILL_BUDGET = 500
 const SKILL_SEPARATOR = ", "
 

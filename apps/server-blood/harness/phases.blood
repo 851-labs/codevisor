@@ -1,5 +1,6 @@
 namespace server.harness
 
+// Independent: `run` names text that came without an id, until something else comes. `latest` is the last text without a phase, which can be another one.
 pub struct Phases { priv run: Option<str> = .None, priv latest: Option<Latest> = .None, priv labeled: Vec<str> = [] }
 
 priv struct Latest { id: str, is_commentary: bool }

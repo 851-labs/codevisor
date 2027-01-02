@@ -20,7 +20,7 @@ enum Turn {
 }
 priv enum Step { Opening { since: u64 }, Listening, Finished }
 struct Microphone {
-    priv id: core.RequestId, priv device: u64, priv step: Step, priv frame: Vec<u8>
+    priv id: core.RequestId, priv device: Option<u64>, priv step: Step, priv frame: Vec<u8>
     priv loudest: f32 = 0.0, priv level_at: u64 = 0
 }
 
@@ -28,11 +28,11 @@ fn Microphone.open(id: core.RequestId) -> Microphone needs { client.voice.device
     let frame: Vec<u8> = []
     frame.resize_u8(FRAME_BYTES, 0)
     let device = client.voice.device.Native.open(MICROPHONE_ONLY)
-    Microphone { id, device, step: .Opening { since: worker.now_ms() }, frame: move frame }
+    Microphone { id, device: .Some(device), step: .Opening { since: worker.now_ms() }, frame: move frame }
 }
 fn Microphone.close(mut m: Microphone) needs { client.voice.device.Native } {
-    if m.device != 0 { client.voice.device.Native.close(m.device) }
-    m.device = 0
+    if m.device is .Some(device) { client.voice.device.Native.close(device) }
+    m.device = .None
 }
 fn Microphone.tell(
     m: Microphone, line: worker.WorkerEnd<Job, client.dictation.Event>, move heard: client.dictation.Heard
@@ -64,12 +64,13 @@ fn Microphone.turn(mut m: Microphone, line: worker.WorkerEnd<Job, client.dictati
     }
     if m.step is .Finished { return .Quiet }
     let now = worker.now_ms()
-    match client.voice.device.status(m.device) {
+    let device = m.device ?? return .Over(m.fails(line, .NoDevice))
+    match client.voice.device.status(device) {
         .Denied => return .Over(m.fails(line, .MicrophoneDenied))
-        .Unavailable => return .Over(m.fails(line, .NoDevice))
+        .Unavailable | .Combined => return .Over(m.fails(line, .NoDevice))
         .RouteChanged => {
             m.close()
-            m.device = client.voice.device.Native.open(MICROPHONE_ONLY)
+            m.device = .Some(client.voice.device.Native.open(MICROPHONE_ONLY))
             return .Quiet
         }
         .Opening => {
@@ -88,7 +89,8 @@ fn Microphone.turn(mut m: Microphone, line: worker.WorkerEnd<Job, client.dictati
 }
 priv fn Microphone.take_sound(mut m: Microphone) -> Vec<u8> needs { client.voice.device.Native } {
     let all: Vec<u8> = []
-    while m.device != 0 && client.voice.device.Native.read(m.device, mut m.frame) == FRAME_BYTES {
+    let device = m.device ?? return []
+    while client.voice.device.Native.read(device, mut m.frame) == FRAME_BYTES {
         let (pcm, loud) = halved(m.frame)
         if loud > m.loudest { m.loudest = loud }
         all.push_bytes(pcm.view_of())

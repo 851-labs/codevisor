@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
+import { clearAway } from "./clear-away.mjs"
 import { foreignPrograms } from "./try-server.mjs"
 
 test("a program for another processor is found", () => {
@@ -13,4 +14,13 @@ test("a program for another processor is found", () => {
   ].join("\n")
   assert.deepEqual(foreignPrograms(listing, "x86_64"), ["/a/x86_64/net.node"])
   assert.deepEqual(foreignPrograms(listing, "arm64"), ["/a/node"])
+})
+
+const busy = () => {
+  throw new Error("ENOTEMPTY, Directory not empty")
+}
+
+test("a folder that can't be deleted after a trial stays behind and fails nothing", () => {
+  assert.doesNotThrow(() => clearAway("/nowhere/busy", busy))
+  assert.doesNotThrow(() => clearAway("/nowhere/that/exists"))
 })

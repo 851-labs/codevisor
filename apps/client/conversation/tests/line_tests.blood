@@ -1,0 +1,30 @@
+namespace client.conversation
+
+test "a line of words over the message doesn't lie on the words of the chat" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let ramp = ui.key("chat").child("fade").child("at").child("fade").child("ramp")
+        let problem = ui.key("chat").child("problem").child("at")
+        let gate = ui.key("chat").child("gate").child("at")
+        let plain = d.scene.rect_of(ramp) ?? return assert false
+        d.page.state.known.problem = .Some("The agent is still working. Try Stop again.")
+        d.redraw()
+        d.advance_ms(300)
+        let over = d.scene.rect_of(ramp) ?? return assert false
+        let line = d.scene.rect_of(problem) ?? return assert false
+        // Positions are rounded to whole pixels.
+        assert over.bottom() <= line.y + 0.5 && over.y < plain.y
+        d.page.state.known.problem = .None
+        d.page.state.known.gate = .Some(.Updating("Codex"))
+        d.redraw()
+        d.advance_ms(300)
+        let gated = d.scene.rect_of(ramp) ?? return assert false
+        let update = d.scene.rect_of(gate) ?? return assert false
+        assert gated.bottom() <= update.y + 0.5 && gated.y < plain.y
+        // Something with a ground of its own needs no more room.
+        d.page.state.known.gate = .None
+        d.redraw()
+        d.advance_ms(300)
+        assert d.scene.rect_of(ramp) == .Some(plain)
+    }
+}

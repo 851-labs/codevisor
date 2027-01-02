@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: What it covers. The queue starts the other two on main.
+        description: Leave it. The queue starts the others. On a branch, this asks the queue for a run.
         type: choice
-        options: [all, merges, daily]
+        options: [all, merges, daily, branch]
         default: all
 
 permissions:
@@ -20,6 +20,7 @@ concurrency:
 
 jobs:
   linux:
+    if: ${{ (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

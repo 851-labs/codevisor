@@ -22,7 +22,7 @@ extension HomeView {
         )
       )
       .botManagement(
-        editing: $botEditor, deleting: $deletingBot,
+        editing: $botEditor, deleting: $deletingBot, failure: $botFailure,
         onCreated: { openBot($0) }, onArchive: { setBotArchived($0, true) }, onDeleted: { closeBot($0) }
       )
       .sheet(item: $presentedSettingsDestination, onDismiss: { clientPresentationCompletion.complete("settings") }) {
@@ -30,9 +30,9 @@ extension HomeView {
         SettingsSheet(initialDestination: destination, onSectionChange: { clientSettingsSection = $0 })
           .id(destination.id)
       }
-      .onReceive(NotificationCenter.default.publisher(for: .codevisorOpenSettings)) { _ in
+      .onReceive(NotificationCenter.default.publisher(for: .codevisorOpenSettings)) { notification in
         guard isWorkingWindow else { return }
-        presentedSettingsDestination = .root
+        presentedSettingsDestination = notification.object as? SettingsDestination ?? .root
       }
       .harnessSignInSheet(request: $pendingHarnessSignIn)
       .onReceive(NotificationCenter.default.publisher(for: .codevisorHarnessSignIn)) {

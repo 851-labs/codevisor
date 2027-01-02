@@ -2,8 +2,7 @@
 
 ## Left
 
-- [ ] (M) Preview a 3D model from the file pane. waits for client-reader
-- [ ] (S) Share a file from File Actions using the system share sheet.
+Nothing that is known.
 
 ## Open and edit
 
@@ -14,6 +13,8 @@
 - ⌘S Save, ⌘F Find in File, Show Replace, replace selection, close find, ⌃G Go to Line, standard Cut/Copy/Paste/Select All and Undo/Redo. File Actions also exposes reload, new tab and transfers. Scope menu actions to the focused editor.
 
 An HTML file shows as a page with the styles, scripts, pictures and films that it uses. The client serves them to that page alone, at an address on this computer that nobody can guess, from the folder of the file and the checkout. A path from the top of a site is looked for in both. The page remembers nothing, keeps its place when a file that it uses changes, and shows edits that aren't saved yet. A click opens files of the checkout in the app, pages as pages, and other addresses in a browser tab. Chromium here plays WebM and no H.264. A Markdown file finds its pictures and links in the same way, also above its folder but never outside the checkout.
+
+The view follows the caret to all sides, and stays where a person has scrolled it while the file is saved. A file of 4 MB, the largest that the server opens, takes about a millisecond of each frame while it is scrolled or typed in, also when it is a single line.
 
 ## Relaunch and wire
 

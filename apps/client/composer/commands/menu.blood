@@ -21,7 +21,8 @@ fn State.find_suggestions(mut s: State) {
             }
             t.matches(s.skills, all[selected], all[selected].skills)
         }
-        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Failed(_) | .Pending(_, _) | .Saving(_, _, _) => {
+        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Absent(_) | .Checking(_) | .Failed(_) | .Barred(_)
+        | .Pending(_, _) | .Saving(_, _, _) => {
             s.suggestions = .Closed
             return
         }
@@ -49,7 +50,8 @@ fn State.find_suggestions(mut s: State) {
     for row in move matches { if row.action is .Insert(_) { rows.push(move row) } }
     let index = 0u64
     // A skills reply can insert an exact match before the item under the keyboard.
-    if s.suggestions is .Open(old, prior, at) && old == t && at < prior.len() {
+    // With nothing typed and nothing chosen, nobody means that item, and the first stays the first.
+    if s.suggestions is .Open(old, prior, at) && old == t && at < prior.len() && (at > 0 || !t.query.is_empty()) {
         let choice = prior[at]
         if rows.find_index({ r => r.action == choice.action && r.title == choice.title }) is .Some(i) {
             index = i

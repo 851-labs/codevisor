@@ -4,6 +4,8 @@ namespace kit.markdown
 /// Where blocks go in a row, and the document they are from. Text past byte `visible_bytes` has not appeared.
 pub struct TextColumn {
     pub doc: view Doc, pub x: f32 = 0.0, pub w: f32, pub visible_bytes: u32 = TEXT_END, pub theme: TextTheme
+    /// How large each thing is that the app draws in the text itself.
+    pub slots: Vec<ui.Size> = []
 }
 
 @derive(Copy) enum LineWeight { Plain, Heading }
@@ -125,6 +127,11 @@ pub fn layout_blocks<Msg>(
                 layout.images.push(ImageFrame { block: i, rect: ui.Rect.new(c.x + b.indent, at, size.w, size.h) })
                 at += size.h
             }
+            .Slot(slot) => if slot < c.slots.len() {
+                let size = c.slots[slot]
+                layout.slots.push(SlotFrame { slot, rect: ui.Rect.new(c.x + b.indent, at, size.w, size.h) })
+                at += size.h
+            }
             .Rule => {
                 let line = c.theme.line(c.theme.size(kit.BODY_FONT_SIZE))
                 layout.rules.push(Rule {
@@ -149,9 +156,11 @@ priv fn layout_prose<Msg>(
     let (k, t) = wrap_piece(mut v, c.doc, key, b.first, w, c.theme)
     let count = t.lines.len() - if ends { 1 } else { 0 }
     let size = c.theme.size(size)
+    let is_mirrored = t.lines[0].way is .Left
     LaidText {
-        block: i, piece: b.first, key: k, x: c.x + place.indent, y: 0.0, w
-        marker_x: c.x + place.marker, margin_x: c.x
+        block: i, piece: b.first, key: k, x: if is_mirrored { c.x } else { c.x + place.indent }, y: 0.0, w
+        marker_x: if is_mirrored { c.x + c.w - place.marker } else { c.x + place.marker }
+        margin_x: if is_mirrored { c.x + c.w } else { c.x }, is_mirrored, starts_at_its_side: true
         line_height: c.theme.line(size), baseline: c.theme.baseline(size), extra_height: rounding_height(size)
         tall_lines: find_tall_lines(t, piece, count, if b.heading > 0 { .Heading } else { .Plain }, c.theme)
         visible_lines: count_visible_lines(

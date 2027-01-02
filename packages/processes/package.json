@@ -3,6 +3,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./background-work": {
+      "@codevisor/source": "./src/background-work.ts",
+      "types": "./dist/background-work.d.ts",
+      "import": "./dist/background-work.js"
+    },
     "./commands": {
       "@codevisor/source": "./src/commands.ts",
       "types": "./dist/commands.d.ts",

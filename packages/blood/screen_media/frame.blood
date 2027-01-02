@@ -1,6 +1,7 @@
 namespace screen_media
 
 /// ScreenSharingV2FrameMeta. Clock domains are distinct, so retain the sender's clock id.
+// Not a state: what the host writes before each picture, read once.
 pub struct Frame {
     pub update: u32, pub tiles: u8, pub count: u8
     pub width: u16, pub height: u16, pub tile_height: u16

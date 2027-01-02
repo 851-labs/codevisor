@@ -1,6 +1,20 @@
 namespace server.upstream
 
-pub struct Problem { pub message: str, pub reason: Option<Reason> = .None, pub has_lost_session: bool = false, pub is_superseded: bool = false, pub code: Option<f64> = .None, pub data: str = "" }
+/// Why something of a tool server didn't work.
+pub struct Problem { pub message: str, pub cause: Cause = .Other }
+
+pub enum Cause {
+    Other,
+    /// There is no such server here.
+    Missing,
+    Setup { reason: Reason },
+    /// It doesn't know the session any more, so the next call needs a new one.
+    LostSession,
+    /// Another connection or other settings took the place of this one meanwhile.
+    Superseded,
+    /// The server itself said no, in the words of JSON-RPC.
+    Answered { code: Option<f64>, data: str },
+}
 
 @derive(Copy, Eq, Show) pub enum Reason { Authorization, Disabled, Executable, Unreachable }
 
@@ -12,9 +26,13 @@ priv const NOT_FOUND: u16 = 404
 
 pub fn problem(message: str) -> Problem { Problem { message: message.clone() } }
 
-pub fn told_problem(refusal: server.harness.Refusal) -> Problem { Problem { message: refusal.message.clone(), code: refusal.code, data: refusal.data.clone() } }
+pub fn told_problem(refusal: server.harness.Refusal) -> Problem {
+    Problem { message: refusal.message.clone(), cause: .Answered { code: refusal.code, data: refusal.data.clone() } }
+}
 
-pub fn setup_problem(message: str, reason: Reason) -> Problem { Problem { message: message.clone(), reason: .Some(reason) } }
+pub fn setup_problem(message: str, reason: Reason) -> Problem { Problem { message: message.clone(), cause: .Setup { reason } } }
+
+pub fn missing(id: str) -> Problem { Problem { message: "MCP server not found: $id", cause: .Missing } }
 
 pub fn stored<T: ?Discard>(move outcome: Result<T, server.db.Failure>) -> T fails { Problem } {
     match move outcome {
@@ -33,10 +51,16 @@ pub fn done<T: ?Discard>(move outcome: Result<T, server.thrown.Thrown>) -> T fai
 pub fn Problem.refused(problem: Problem) -> server.http.Refused { server.http.refused(problem.status(), problem.message) }
 
 priv fn Problem.status(problem: Problem) -> u16 {
-    match problem.reason {
-        .Some(.Authorization) | .Some(.Disabled) => CONFLICT,
-        .Some(.Executable) => UNUSABLE,
-        .Some(.Unreachable) => UNREACHABLE,
-        .None => if problem.message.starts_with(MISSING_SERVER) { NOT_FOUND } else { UNEXPECTED },
+    match problem.cause {
+        .Setup { reason: .Authorization } | .Setup { reason: .Disabled } => CONFLICT,
+        .Setup { reason: .Executable } => UNUSABLE,
+        .Setup { reason: .Unreachable } => UNREACHABLE,
+        .Missing => NOT_FOUND,
+        .Other | .LostSession | .Superseded | .Answered { .. } => UNEXPECTED,
     }
+}
+
+test "each cause has the status that it had" {
+    let all = [missing("a"), setup_problem("Off", .Disabled), setup_problem("Away", .Unreachable), setup_problem("No program", .Executable), problem("Broken")]
+    assert [one.status() for one in all] == [NOT_FOUND, CONFLICT, UNREACHABLE, UNUSABLE, UNEXPECTED]
 }

@@ -229,32 +229,42 @@ pub fn preview_workspace() -> client.workspaces.Workspace {
     workspace("laptop", "emojis", "Check the palette", .Working)
 }
 
+/// The shared Mac sends its pointer in the pixels of the picture, which are this many for one of the drawing here.
+priv const POINTER_SCALE: u64 = 8
+
 pub layer Preview: client.computer.Preview {
-    let events: std.sync.Mutex<Vec<client.computer.Event>> = std.sync.Mutex.new([])
-    fn send(move request: client.computer.Request) {
-        events.with { mut queue =>
-            queue = []
-            if request is .Follow(target, generation) | .Retry(target, generation)
-                && target.chat.text == "check-the-palette-chat" {
-                queue.push(client.computer.Event { generation, update: .Starting("Color Meter") })
-                let frame = test_card()
-                let update = client.computer.Update.Desktop(.Picture { frame: .Pixels(move frame), number: 1 })
-                queue.push(client.computer.Event { generation, update: move update })
-                let pixels: Vec<u8> = []
-                for y in 0..10 {
-                    for x in 0..8 {
-                        if x * 5 > y * 4 { pixels.append_copy([0, 0, 0, 0]) }
-                        else if x == 0 || y == 9 || x * 5 + 6 > y * 4 { pixels.append_copy([255, 255, 255, 255]) }
-                        else { pixels.append_copy([30, 30, 30, 255]) }
-                    }
+    let updates: std.sync.Mutex<Vec<(u64, client.computer.Update)>> = std.sync.Mutex.new([])
+    fn open(view: u64, target: client.computer.Target, begin: client.computer.Begin) {
+        if begin is .AfterPause || target.chat.text != "check-the-palette-chat" { return }
+        updates.with { mut queue =>
+            queue.push((view, .Starting("Color Meter")))
+            queue.push((view, .Desktop(.Picture { frame: .Pixels(test_card()), number: 1 })))
+            let pixels: Vec<u8> = []
+            let (width, height) = (8 * POINTER_SCALE, 10 * POINTER_SCALE)
+            for row in 0..height {
+                for column in 0..width {
+                    let (x, y) = (column / POINTER_SCALE, row / POINTER_SCALE)
+                    if x * 5 > y * 4 { pixels.append_copy([0, 0, 0, 0]) }
+                    else if x == 0 || y == 9 || x * 5 + 6 > y * 4 { pixels.append_copy([255, 255, 255, 255]) }
+                    else { pixels.append_copy([30, 30, 30, 255]) }
                 }
-                let shape = rfb.Bitmap { width: 8, height: 10, rgba: pixels }
-                let cursor = client.computer.Update.Pointer { shape: move shape, x: 88, y: 29, hot: 0 }
-                queue.push(client.computer.Event { generation, update: move cursor })
             }
+            let shape = rfb.Bitmap { width: width.to_u16(), height: height.to_u16(), rgba: pixels }
+            queue.push((view, .Pointer { shape: move shape, x: 704, y: 232, hot: 0 }))
         }
     }
-    fn take_events() -> Vec<client.computer.Event> { events.with { mut q => std.mem.take(mut q) } }
+    fn close(view: u64) { updates.with { mut queue => queue.retain { one => one.0 != view } } }
+    fn take_updates(view: u64) -> Vec<client.computer.Update> {
+        updates.with { mut queue =>
+            let out: Vec<client.computer.Update> = []
+            let rest: Vec<(u64, client.computer.Update)> = []
+            for (number, update) in move std.mem.take(mut queue) {
+                if number == view { out.push(move update) } else { rest.push((number, move update)) }
+            }
+            queue = move rest
+            move out
+        }
+    }
 }
 
 pub fn add_computer_setup(mut known: client.workspaces.Snapshot) {

@@ -176,6 +176,14 @@ const imageSize = async (path: string): Promise<MediaSize> => {
 export const mediaSize = (path: string, mimeType: string): Promise<MediaSize | undefined> =>
   mimeType.startsWith("video/") ? videoSize(path) : imageSize(path)
 
+export const mediaSizeIfShown = async (
+  path: string,
+  mimeType: string
+): Promise<MediaSize | undefined> => {
+  if (!/^(?:image|video)\//.test(mimeType)) return undefined
+  return mediaSize(path, mimeType).catch(() => undefined)
+}
+
 export const mediaPreview = async (
   path: string,
   mimeType: string,

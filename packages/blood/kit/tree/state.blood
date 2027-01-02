@@ -57,6 +57,8 @@ pub struct State {
     priv files_at: Option<f32> = .None
     /// The id of the file that the window shows.
     priv current: str = ""
+    /// How often folders were opened or closed.
+    priv turns: u64 = 0
 }
 
 @derive(Copy, Eq) enum NameEdit { Rename(u64), Create { is_folder: bool } }
@@ -123,7 +125,7 @@ pub enum Out {
 }
 
 /// Files that another app or part drags over the tree, `y` below its top, and `.None` once they are gone. The folder that
-/// they would go into lights up, and opens after a moment.
+/// they would go into lights up, and opens after a moment. Near its top and its bottom the tree scrolls.
 pub fn State.hover_files(mut s: State, y: Option<f32>) { s.files_at = y }
 /// The folder that something `y` below the top of the tree goes into. `.None` is the top level.
 pub fn State.folder_at_height(s: State, y: f32, now: u64) -> Option<str> { s.id_of(s.folder_at(y, now)) }
@@ -650,6 +652,8 @@ pub fn State.needs_children(s: State, id: str) -> bool {
     let i = s.nodes.find(id) ?? return false
     s.nodes.entries[i].node.is_folder && s.nodes.entries[i].load_state is .NotLoaded
 }
+/// Another number after folders were opened or closed. Going through a large tree for that at each message takes too long.
+pub fn State.turns(s: State) -> u64 { s.turns }
 pub fn State.has_rows(s: State) -> bool { !s.nodes.rows.is_empty() }
 
 /// Only copy folder names when refreshing the expanded part of a large tree.

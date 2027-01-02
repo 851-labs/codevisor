@@ -1,5 +1,6 @@
 namespace server.shared
 
+// Not a state: `method` is the word of the web for what a request does, and goes on as it came.
 priv struct Call { account: str, method: str, address: str, headers: Vec<server.https.Header>, body: Vec<u8> }
 
 priv const ROUTE: str = "/harness/claude"
@@ -76,7 +77,7 @@ priv fn Call.open(call: Call, app: server.app.App, rejected: Option<str>) -> (se
     let headers = call.headers.clone()
     headers.push(if is_key(bundle) { server.https.Header { name: "x-api-key", value: secret.clone() } } else { server.https.Header { name: "authorization", value: "Bearer $secret" } })
     let is_local = call.address.starts_with("http://")
-    let request = server.https.Request { url: call.address.clone(), method: call.method.clone(), headers, raw_body: .Some(call.body.clone()), timeout_ms: 0, is_local, stays_put: true }
+    let request = server.https.Request { url: call.address.clone(), method: call.method.clone(), headers, body: call.body.clone(), timeout_ms: 0, reach: server.https.plain_or_secure(is_local), stays_put: true }
     (server.vault.checked(try request.open())?, secret)
 }
 
@@ -108,9 +109,8 @@ priv fn relay(request: server.http.Request, mut connection: server.http.Connecti
 }
 
 priv fn reconnect(refusal: server.vault.Refusal) -> server.http.Reply {
-    let is_signed_out = !refusal.is_outage && (refusal.reason == .SignInAgain || refusal.reason == .Revoked)
     let error = server.values.object().with_text("type", "authentication_error").with_text("message", RECONNECT)
-    server.http.json(if is_signed_out { 401 } else { 503 }, server.values.object().with_text("type", "error").with("error", error)).with_header("Cache-Control", "no-store")
+    server.http.json(if refusal.is_signed_out() { 401 } else { 503 }, server.values.object().with_text("type", "error").with("error", error)).with_header("Cache-Control", "no-store")
 }
 
 priv fn split_path(path: str) -> (Option<str>, str) {

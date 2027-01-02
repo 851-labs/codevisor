@@ -1,28 +1,31 @@
 namespace client.console
 
-/// Wait for keys and readable sockets together. No timer runs while the shell is quiet.
+/// Wait for keys and readable sockets together. No timer runs while the shell is quiet: one that rests is looked at
+/// once more, and then only when something comes.
 priv enum Turn { Job(Job), Read(u64), Stop }
-priv fn next(receiver: std.sync.Receiver<Job>, sessions: Vec<Session>, outstanding: u64) -> Turn needs {
-    std.sys.Poll
-} {
+priv fn next(
+    mut all: lookout.Lookout, receiver: std.sync.Receiver<Job>, sessions: Vec<Session>, outstanding: u64
+) -> Turn needs { std.sys.Poll } {
     if outstanding > 0 || sessions.is_empty() { let job = receiver.recv() ?? return .Stop; return .Job(move job) }
-    // A previous burst can leave complete frames inside the WebSocket reader.
-    if sessions.find_index({ s => s.reading is .Buffered }) is .Some(i) {
-        if move receiver.try_recv() is .Ok(job) { return .Job(move job) }
-        return .Read(i)
+    loop {
+        let now = std.sync.wait_clock_ns()
+        let awake: Vec<u64> = []
+        let until: Option<u64> = .None
+        for i in 0..sessions.len() {
+            if sessions[i].pace is .Unseen { rests_until_ns: end } && now < end {
+                if !(until is .Some(first) && first < end) { until = .Some(end) }
+                continue
+            }
+            sessions[i].socket.watch(mut all) ?? return .Stop
+            awake.push(i)
+        }
+        match move all.wait(receiver, until) {
+            .Job(job) => return .Job(move job)
+            .Ready(places) => return .Read(awake[places[0]])
+            .Nothing => {}
+            .Closed => return .Stop
+        }
     }
-    let slot = std.sync.IoSlot.new()
-    // Closing the slot also drops its descriptor watches.
-    defer { let _ = try std.sync.IoSlot.close(move slot) }
-    let sources: Vec<std.sync.WaitSource> = []
-    for i in 0..sessions.len() { sources.push(sessions[i].socket.watch(mut slot) ?? return .Stop) }
-    let jobs = slot.chan(receiver)
-    sources.push(jobs.source())
-    let selected = std.sync.wait_any(mut slot, sources, .None) ?? .None
-    if move slot.remove_chan(move jobs) is .Some(job) { return .Job(move job) }
-    let .Some(at) = selected else { return .Stop }
-    if at.to_u64() == sessions.len() { let job = receiver.recv() ?? return .Stop; return .Job(move job) }
-    .Read(at.to_u64())
 }
 
 pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.workspaces.TerminalEvent>>) needs {
@@ -34,20 +37,16 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.workspaces.Termina
     defer std.sync.Receiver.release(move receiver)
     let sessions: Vec<Session> = []
     let outstanding = 0u64
+    let all = lookout.Lookout.new()
+    defer all.close()
     loop {
-        match move next(receiver, sessions, outstanding) {
+        match move next(mut all, receiver, sessions, outstanding) {
             .Job(.Drained(n)) => outstanding = outstanding.saturating_sub(n)
             .Stop => break
             .Read(i) => {
                 let one = sessions.remove(i) ?? continue
-                if one.read(line, mut outstanding) {
-                    // A long build must yield to other terminals even if its reader
-                    // never runs out of buffered frames.
-                    if one.reading is .Buffered {
-                        for other in mut sessions { other.reading = .Buffered }
-                    }
-                    sessions.push(move one)
-                } else { one.close() }
+                // A long build must yield to other terminals, so the one that was read is the last now.
+                if one.read(line, mut outstanding) { sessions.push(move one) } else { one.close() }
             }
             .Job(.Flush(id)) => line.mark_flushed(id)
             .Job(.Ask(id, target, request)) => {
@@ -57,7 +56,10 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.workspaces.Termina
                     line.post(.OpenFailed(id, why.clone()))
                 } else { line.post(.Answer(id, move reply)) }
                 // The upgrade and the first screen can arrive in the same packet.
-                if opened { sessions[sessions.len() - 1].reading = .Buffered }
+                if opened {
+                    let last = sessions.len() - 1
+                    if !sessions[last].take(line, mut outstanding) { drop_at(mut sessions, last) }
+                }
             }
         }
     }
@@ -93,6 +95,7 @@ priv fn answer(
     }
     let i = index ?? return .Err(interrupted())
     if request is .Detach(_) { drop_at(mut sessions, i); return .Ok(.Ready) }
+    if request is .Presence(_, presence) { sessions[i].pace = Pace.of(presence) }
     let frame = sessions[i].protocol.encode(request)
     if !frame.is_empty() && (try sessions[i].socket.send_text(frame)) is .Err(_) {
         drop_at(mut sessions, i)
@@ -101,33 +104,52 @@ priv fn answer(
     .Ok(.Ready)
 }
 
-/// Hand off one burst at a time. While the app draws it the worker still accepts keys,
+/// Hand off what one look at the socket brings. While the app draws it the worker still accepts keys,
 /// resizes and closes. Backpressure stays at the socket instead of growing the UI queue.
 priv fn Session.read(
     mut s: Session, line: worker.WorkerEnd<Job, client.workspaces.TerminalEvent>, mut outstanding: u64
-) -> bool needs { worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random } {
+) -> bool needs { worker.Wake, std.sys.Net, std.sys.Random } {
+    if (try s.socket.receive()) is .Err(_) {
+        s.post(line, [.Disconnected], mut outstanding)
+        return false
+    }
+    s.take(line, mut outstanding)
+}
+/// Every whole message that is here, without waiting for another: what a key wrote is drawn at once.
+priv fn Session.take(
+    mut s: Session, line: worker.WorkerEnd<Job, client.workspaces.TerminalEvent>, mut outstanding: u64
+) -> bool needs { worker.Wake, std.sys.Net, std.sys.Random } {
     let burst = Burst {}
-    s.reading = .Buffered
-    for _ in 0..64 {
-        let update: Incoming = match move (try s.socket.message(1)) {
-            .Ok(message) => s.protocol.read(message)
-            .Err(.TimedOut) => { s.reading = .Watching; break }
+    let bytes = 0u64
+    while !burst.ended() {
+        let update: Incoming = match move try s.socket.held() {
+            .Ok(.Some(message)) => s.protocol.read(message)
+            .Ok(.None) => break
             .Err(_) => .Lost
         }
-        let value = match move update {
-            .Update(one) => move one
-            .Lost => client.workspaces.TerminalUpdate.Disconnected
-            .Ignore => continue
+        match move update {
+            .Update(one) => burst.add(move one)
+            .Lost => burst.add(.Disconnected)
+            .Ignore => {}
         }
-        burst.add(move value)
-        if burst.ended() || burst.bytes >= 131072 { break }
+        if burst.bytes >= 131072 && !burst.ended() {
+            bytes += burst.bytes
+            s.post(line, move std.mem.replace(mut burst, Burst {}).frames, mut outstanding)
+        }
     }
     let alive = !burst.ended()
-    outstanding += burst.frames.len()
-    for value in move burst.frames {
-        line.post(.Stream { target: s.target.clone(), session: s.id.clone(), update: move value })
-    }
+    s.pace = s.pace.after_look(bytes + burst.bytes, std.sync.wait_clock_ns())
+    s.post(line, move burst.frames, mut outstanding)
     alive
+}
+priv fn Session.post(
+    s: Session, line: worker.WorkerEnd<Job, client.workspaces.TerminalEvent>
+    move updates: Vec<client.workspaces.TerminalUpdate>, mut outstanding: u64
+) needs { worker.Wake } {
+    outstanding += updates.len()
+    for one in move updates {
+        line.post(.Stream { target: s.target.clone(), session: s.id.clone(), update: move one })
+    }
 }
 
 priv struct Burst { bytes: u64 = 0, frames: Vec<client.workspaces.TerminalUpdate> = [] }

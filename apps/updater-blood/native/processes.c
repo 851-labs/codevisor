@@ -188,3 +188,29 @@ int64_t codevisor_next_process_in(const uint8_t *folder, size_t length, int64_t 
     if (text_from(folder, length, path)) return 0;
     return next_process(after, path, length);
 }
+
+#ifdef _WIN32
+int32_t codevisor_can_replace(const uint8_t *folder, size_t length) { (void)folder; (void)length; return 1; }
+#else
+int32_t codevisor_can_replace(const uint8_t *folder, size_t length) {
+    char path[TEXT_ROOM], parent[TEXT_ROOM];
+    if (text_from(folder, length, path) != 0) return 0;
+    memcpy(parent, path, length + 1);
+    char *end = strrchr(parent, '/');
+    if (!end || end == parent) return 0;
+    *end = 0;
+    if (access(parent, W_OK) == 0 && (access(path, W_OK) == 0 || errno == ENOENT)) return 1;
+    return errno == EROFS ? -1 : 0;
+}
+#endif
+
+#ifndef __APPLE__
+int64_t codevisor_show_page(
+    const uint8_t *frame, size_t frame_length, const uint8_t *app, size_t app_length, int64_t old,
+    const uint8_t *icon, size_t icon_length, const uint8_t *look, size_t look_length
+) {
+    (void)frame; (void)frame_length; (void)app; (void)app_length; (void)old;
+    (void)icon; (void)icon_length; (void)look; (void)look_length;
+    return -1;
+}
+#endif

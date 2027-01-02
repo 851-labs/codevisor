@@ -3,12 +3,14 @@ namespace server.tabs
 pub linear struct Browser {
     pub id: str,
     pub kind: Kind,
-    pub is_owned: bool,
-    pub is_headless: bool,
+    priv program: Program,
     priv wire: server.cdp.Wire,
     priv state: std.sync.Shared<std.sync.Mutex<State>>,
     priv downloads: str,
 }
+
+/// Whose the running program is. Only a browser that this server started has no window.
+@derive(Copy, Eq) pub enum Program { Theirs, Ours { is_headless: bool } }
 
 @derive(Copy, Eq, Show) pub enum Kind { Managed, Extension, Builtin }
 
@@ -25,6 +27,10 @@ pub fn Kind.word(kind: Kind) -> str {
     }
 }
 
+pub fn Browser.is_owned(browser: Browser) -> bool { browser.program is .Ours { .. } }
+
+pub fn Browser.is_headless(browser: Browser) -> bool { browser.program is .Ours { is_headless: true } }
+
 pub fn kind_named(word: str) -> Option<Kind> {
     match word {
         "managed" => .Some(.Managed),
@@ -34,15 +40,14 @@ pub fn kind_named(word: str) -> Option<Kind> {
     }
 }
 
-pub fn Browser.new(move voice: server.cdp.Voice, kind: Kind, host: Option<Host>, downloads: str, is_owned: bool, is_headless: bool) -> Browser needs { std.sys.Random } {
+pub fn Browser.new(move voice: server.cdp.Voice, kind: Kind, downloads: str, program: Program) -> Browser needs { std.sys.Random } {
     let speech: server.cdp.Speech = if kind == .Extension { .Extension } else { .Plain }
     Browser {
         id: server.db.new_id(),
         kind,
-        is_owned,
-        is_headless,
+        program,
         wire: server.cdp.Wire.new(move voice, speech),
-        state: std.sync.Shared.new_mutex(State.new(host)),
+        state: std.sync.Shared.new_mutex(State.new()),
         downloads: downloads.clone(),
     }
 }
@@ -51,8 +56,7 @@ pub fn Browser.share(browser: Browser) -> Browser {
     Browser {
         id: browser.id.clone(),
         kind: browser.kind,
-        is_owned: browser.is_owned,
-        is_headless: browser.is_headless,
+        program: browser.program,
         wire: browser.wire.share(),
         state: browser.state.share(),
         downloads: browser.downloads.clone(),
@@ -60,7 +64,7 @@ pub fn Browser.share(browser: Browser) -> Browser {
 }
 
 pub fn Browser.release(move browser: Browser) {
-    let Browser { id, kind, is_owned, is_headless, wire, state, downloads } = move browser
+    let Browser { id, kind, program, wire, state, downloads } = move browser
     server.cdp.Wire.release(move wire)
     std.sync.Shared.release_mutex_with(move state, { move last => State.release(move last) })
 }
@@ -77,11 +81,11 @@ pub fn Browser.is_silent(browser: Browser, patience_ns: u64) -> bool needs { std
 
 pub fn Browser.hope_again(browser: Browser) needs { std.sys.Clock } { browser.wire.hope_again() }
 
-pub fn Browser.host(browser: Browser) -> Option<Host> { browser.look({ mut state => state.host.clone() }) }
+pub fn Browser.host(browser: Browser) -> Option<Host> { browser.look({ mut state => if state.far_end is .App { host } { Option<Host>.Some(host.clone()) } else { .None } }) }
 
-pub fn Browser.set_host(browser: Browser, host: Host) { browser.look({ mut state => state.host = .Some(host.clone()) }) }
+pub fn Browser.set_host(browser: Browser, host: Host) { browser.look({ mut state => state.far_end = .App { host: host.clone() } }) }
 
-pub fn Browser.hello(browser: Browser) -> Option<Hello> { browser.look({ mut state => state.hello.clone() }) }
+pub fn Browser.hello(browser: Browser) -> Option<Hello> { browser.look({ mut state => if state.far_end is .Extension { hello } { Option<Hello>.Some(hello.clone()) } else { .None } }) }
 
 pub fn Browser.downloads_folder(browser: Browser) -> str { browser.downloads.clone() }
 

@@ -37,7 +37,8 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 
 - [ ] (M) Listen to both Mac alerts after relaunch. The Mac used for the file checks had no audio output device. (waits for client-mac-2)
 - [ ] (S) Listen to each imported sound on Windows with an audio output. (waits for client-windows)
-- [ ] (M) Receive the same alerts after connecting through the Cloud or moving between networks. (waits for client-foundation)
+- [x] (M) Hear of what an agent finished or asked while the connection was lost, once, as soon as it is back.
+- [x] (S) Receive the same alerts from a machine that is connected through the Cloud.
 
 ## Verified on Windows
 
@@ -68,6 +69,8 @@ A fresh profile started with all three switches on, Glass for both sounds and an
 Both preview buttons and Send Test Notification used the same saved choices. The test did not navigate. On Linux the permission row is omitted because the desktop service has no app authorization prompt. The permission sample uses Mac device facts.
 
 With two isolated servers and simulated agents, use `--server-data` and `--also-server` with different folders. Give both chats the same title. Two finishes on the second server before reading produced one “Chat finished” banner. Clicking it advanced only that server’s read receipt through both finishes. A focused finish stayed silent, then a background finish produced a new banner. Both servers produced one “Action required” alert per question or error. Clicking opened the right question or failure in light and dark.
+
+With a proxy between client and server and a real notification service, the connection was cut for some seconds. What had been told wasn’t told again, a finish after the cut gave one banner, and so did a finish during it. A chat that was read on another computer meanwhile stays silent. Swift replays what it missed as live events and alerts too.
 
 A cold start with outstanding attention and a server restart produced no old banners. A fresh question after reconnect still rang. Mark as Unread held on the visible chat and cleared after switching away and back or receiving a newer completion. The Blood tests also cover the same session ID on different machines and a delayed focus release from another window.
 

@@ -1,16 +1,17 @@
 namespace client.live_view
 
 /// While it looks for an app, or can't show one from the start, nothing is in the way of the chat.
-pub fn State.visible(s: State) -> bool {
-    s.session is .Following(_, .Live { sight: .OnScreen, .. }) | .Following(_, .Lost { .. })
+pub fn View.visible(v: View) -> bool {
+    v.session is .Following(_, .Live { sight: .OnScreen, .. }) | .Following(_, .Lost { .. })
 }
 
-pub fn State.draw(s: State, room: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    let .Following(target, play) = s.session else { return }
-    if !s.visible() || room.w < 150.0 || room.h < 94.0 { return }
+pub fn View.draw(one: View, room: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Following(_, play) = one.session else { return }
+    let target = one.target
+    if !one.visible() || room.w < 150.0 || room.h < 94.0 { return }
     let live = play is .Live { .. }
     let aspect = play.aspect()
-    let r = s.placement.rect(room, aspect, s.sizing.area())
+    let r = one.placement.rect(room, aspect, one.sizing.area())
     let style = ui.Style {
         // The picture has its own bars.
         bg: .Some(if live { ui.Color.clear() } else { p.window_background })

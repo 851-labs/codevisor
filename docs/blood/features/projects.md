@@ -67,7 +67,7 @@ The project list opens a group from the entire row. Each group has a Settings li
 
 Adding a folder from Settings opens its details and leaves the New Chat draft alone. If a project disappears on the server, Back to Projects returns to the list. Click the repository address or a machine’s folder path to copy it, or focus it and press Return or the system Copy shortcut. A single action copies the full value even when its middle is hidden, avoiding a partial selection. The row shows a check mark and announces “Copied”. Search also matches the full value and its copy action. Offline labels stay out of the clipboard. URLs with user information, queries or fragments fall back to the public repository key.
 
-Delete… lists the linked machines and folders before asking whether to keep the files. A separate confirmation names the consequences so that removing all copies cannot be mistaken for removing the current checkout. Changing a folder or losing a machine invalidates confirmation. A refusal restores just that copy and Try Again asks for a fresh confirmation for that machine. If one machine holds multiple copies, use its individual actions.
+Delete… asks once, as in Swift, with Delete Project and Delete Project and Files. The question names the folder on each machine, since files are what nobody gets back. If a folder changed or a machine went away while it was open, nothing is deleted and the page says why. A refusal restores just that copy, and Try Again asks anew for that machine. If one machine holds multiple copies, use its individual actions.
 
 Storage in Settings → Projects lists online computers, excluding sandboxes. Selecting another disk asks for confirmation in that machine’s row so the other machines remain usable. Only a copy in progress can be cancelled. A failed operation first reloads the machine’s current storage state. It never repeats a move automatically.
 
@@ -87,26 +87,32 @@ The machine, project and run location menus point back to their own controls. Th
 
 New Chat remembers the sandbox profile together with its machine and project. A missing profile keeps Send disabled until the profile returns or you choose another target. Choosing the host explicitly restores the project’s run location. Opening New Chat after a send keeps the selected model.
 
-The first message on a host waits for a durable local write before the client asks for a checkout or session. The private project checkpoint temporarily includes the prompt, file references, selected model and mode, and the IDs for recovery. A restart repeats the same setup and session requests. The first message uses the chat ID for delivery, so an interrupted request can be repeated safely. Once the chat opens, the checkpoint keeps tracking delivery separately from the next draft. A refusal goes to the open chat for correction. Sandbox launches use their own recovery path.
+A sent chat leaves New Chat at once. It gets a page and a row of its own, and New Chat is empty for the next one, with the same model and project. Editing the message brings it back to New Chat, before what was written there since. The first message on a host waits for a durable local write before the client asks for a checkout or session. For each chat on its way, the private project checkpoint includes the prompt, file references, selected model and mode, and the IDs for recovery. A restart repeats the same setup and session requests. The first message uses the chat ID for delivery, so an interrupted request can be repeated safely. Once the chat opens, the checkpoint keeps tracking delivery separately from the next draft. A refusal goes to the open chat for correction. Sandbox launches use their own recovery path.
 
 The recovery test also holds a real Git checkout open, kills the client without shutdown and checks that the original message reappears. After releasing Git, it checks for an answer, one checkout and one session with the saved IDs. Group by Project merges copies by repository and leaves out projects without a workspace, as Swift does. A first chat on a second scratch server kept the draft and produced its first visible answer in 2.10 s in light and 2.22 s in dark using a test agent.
 
 The checkout page uses the first line as its title and keeps the conversation’s reading width and bottom editor. Type the next message during checkout. It belongs to the provisional chat ID, separate from the prompt being delivered. Return stays disabled until the chat opens. Expand the elapsed time for setup details. The project and branch come from the selected project and checkout events. Raw Git output can contain private remote URLs, so this panel reports the setup phase and a correction instead.
 
-After a failed checkout the client waits for a decision, even after restart. Unlike the Swift failure picture, the page offers Try Again, Use Project Folder and Edit Message beside the error so recovery doesn’t require starting over. Leaving a failed checkout with a follow-up returns both messages to the editor for review. It never submits the combined text automatically.
+After a failed checkout or a refused chat the client waits for a decision, even after restart. Unlike the Swift failure picture, the page offers Try Again, Use Project Folder and Edit Message beside the error so recovery doesn’t require starting over. Leaving a failed checkout with a follow-up returns both messages to the editor for review. It never submits the combined text automatically.
 
 With two local servers and a test agent, sending to a missing checkout kept the first message in the transcript throughout setup and opened one chat on the destination. On Linux, correcting an invalid link and retrying after Git access was restored both worked. Closing an interrupted clone keeps the job in the background. Dropping the connection during a real Git transfer and restoring it produced one clone request, nine status checks and one checkout.
 
 On Linux, two disposable servers showed both machine names and the source sign-in instructions for an unsupported Git host in light and dark. For a project with no remote, paste the empty repository link and confirm publication. Git sign-in and device-code polling belong to the source during publication and to the destination during cloning. A trial with two scratch servers created the first commit and checked out the same commit and files on the destination. When a bare remote pointed its default branch at a different branch from the one published, Git downloaded the commit but left the working directory empty.
 
+The set-up sheet has the symbol, title and row of buttons of the Swift app, and every step names the project and the machine. On two scratch servers a local Git server that wants a password stood in for the host, and a stand-in `gh` for its CLI. A clone asked for the sign-in, the code ran out and was asked for again, and the clone went on by itself after the approval. With Git signed in already nothing was asked. A project without a remote was published from one machine and cloned on the other with a sign-in on each, and the chosen `.env` came along. A publish that Git refuses for want of a name goes straight to the sign-in. Only a real host can show its own sign-in page.
+
+Storage was tried with a disk image mounted beside the disk of a Linux scratch server. A move of 40,000 files was cancelled and left nothing on the other disk, was refused for lack of space, and then went through with the chats paused for a moment. While the page is open it looks every five seconds, as in Swift, so a disk that is pulled says so and comes back by itself. A disk that fills up or goes away during the copy is named in a sentence.
+
+No Swift pictures exist of a removed project, an offline copy and the delete question, so those were compared with the Swift code. A removed project shows in the middle of the page. An offline copy says so in front of its path, where Swift says it beside the name. The project menu names the machine of a project that is elsewhere, which Swift doesn’t. The icons are the client’s own drawings.
+
 ## Left
 
-- [ ] (S) Match the folder and branch icons in the three menus to Swift. waits for client-look
-- [ ] (S) Compare the disconnected and removed states in both appearances. waits for Pictures of the Swift app to compare with
-- [ ] (M) Check that a prepared sandbox opens my chat once with the right project after a failed start or reconnect. waits for client-sandboxes
-- [ ] (M) Check a private clone through Git sign-in, copying the code, waiting, expiry and retry on the chosen machine. waits for a Git test account
-- [ ] (M) Set up from another machine with Git already signed in and after a sign-in retry. waits for a Git test account
-- [ ] (L) Publish and clone with separate Git sign-ins on the two machines. waits for a Git test account
-- [ ] (S) Compare the linked folder list and both deletion choices in light and dark. waits for Pictures of the Swift app to compare with
-- [ ] (M) Check moving storage between disks, cancelling during copy, disconnecting a disk and retrying a failed move. waits for a second scratch disk
-- [ ] (S) Match the remaining Projects sidebar, toolbar, symbols and disk labels to the Swift pictures. waits for client-settings
+- [x] (S) Match the folder and branch icons in the three menus to Swift.
+- [x] (S) Compare the disconnected and removed states in both appearances.
+- [x] (M) Check that a prepared sandbox opens my chat once with the right project after a failed start or reconnect.
+- [x] (M) Check a private clone through Git sign-in, copying the code, waiting, expiry and retry on the chosen machine.
+- [x] (M) Set up from another machine with Git already signed in and after a sign-in retry.
+- [x] (L) Publish and clone with separate Git sign-ins on the two machines.
+- [x] (S) Compare the linked folder list and both deletion choices in light and dark.
+- [x] (M) Check moving storage between disks, cancelling during copy, disconnecting a disk and retrying a failed move.
+- [x] (S) Match the remaining Projects sidebar, toolbar, symbols and disk labels to the Swift pictures.

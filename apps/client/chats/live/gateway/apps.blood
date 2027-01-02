@@ -1,0 +1,67 @@
+/// The apps that tools showed. The history has them in the turn, and while it goes on they come with the call.
+namespace client.chats.live
+
+/// Only what an app can't be shown without has to be there.
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct ShownApp {
+    view_id: str = "", server_id: str = "", resource_uri: str = ""
+    server_name: str = "", tool_name: str = "", machine_id: Option<str> = .None
+}
+@derive(std.Json) priv struct ShowingExecution { state: str = "", apps: Vec<ShownApp> = [] }
+@derive(std.Json) priv struct ShowingMeta {
+    @std.Json(rename: "codevisorExecution") execution: Option<ShowingExecution> = .None
+}
+
+/// Each once, in the order that they came.
+priv fn add(mut apps: Vec<client.chats.PluginApp>, one: ShownApp) -> bool {
+    let (view, plugin, page) = (one.view_id.trim(), one.server_id.trim(), one.resource_uri.trim())
+    if view.is_empty() || plugin.is_empty() || page.is_empty() || apps.any({ a => a.view == view }) { return false }
+    let name = one.server_name.trim()
+    apps.push(client.chats.PluginApp {
+        view: view.clone(), plugin: plugin.clone(), page: page.clone(), tool: one.tool_name.clone()
+        name: if name.is_empty() { plugin.clone() } else { name.clone() }
+        machine: if one.machine_id is .Some(id) && !id.trim().is_empty() { .Some(id.clone()) } else { .None }
+    })
+    true
+}
+fn history_apps(item: api.TranscriptItem) -> Vec<client.chats.PluginApp> {
+    let out: Vec<client.chats.PluginApp> = []
+    for a in item.apps ?? [] {
+        let _ = add(mut out, ShownApp {
+            view_id: a.view_id.clone(), server_id: a.server_id.clone(), resource_uri: a.resource_uri.clone()
+            server_name: a.server_name.clone(), tool_name: a.tool_name.clone(), machine_id: .Some(a.machine_id.clone())
+        })
+    }
+    out
+}
+/// Says whether the call showed something new.
+priv fn Said.add_apps(s: Said, mut turn: client.chats.Turn) -> bool {
+    if s.status != .Some("completed") { return false }
+    let meta = s.meta ?? return false
+    let .Ok(ShowingMeta { execution: .Some(done) }) = try meta.read<ShowingMeta>() else { return false }
+    if done.state == "failed" { return false }
+    let is_new = false
+    for a in done.apps { if add(mut turn.apps, a) { is_new = true } }
+    is_new
+}
+/// What a call says of itself and of its apps. Says whether the turn is different now.
+fn Said.take_tool(s: Said, mut turn: client.chats.Turn) -> bool {
+    let shows = s.add_apps(mut turn)
+    s.apply_tool(mut turn) || shows
+}
+
+test "a finished call brings its apps once, and a failed one brings none" {
+    let meta = r#"{"codevisorExecution":{"state":"completed","apps":[
+        {"viewId":"v1","serverId":"notes","serverName":"Notes","toolName":"draw","resourceUri":"ui://notes/a"},
+        {"viewId":"v2","serverId":"board","resourceUri":"ui://board/b","machineId":"m"},{"viewId":"v3"}]}}"#
+    let turn = client.chats.Turn { id: "t", progress: .Running(.Thinking) }
+    let said = Said { status: .Some("in_progress"), meta: .Some(api.Json { text: meta }) }
+    assert !said.add_apps(mut turn)
+    said.status = .Some("completed")
+    assert said.add_apps(mut turn) && !said.add_apps(mut turn)
+    assert turn.apps.len() == 2 && turn.apps[0].view == "v1" && turn.apps[0].name == "Notes"
+    assert turn.apps[1].view == "v2" && turn.apps[1].name == "board" && turn.apps[1].machine == .Some("m")
+    let failed = client.chats.Turn { id: "f", progress: .Running(.Thinking) }
+    said.meta = .Some(api.Json { text: r#"{"codevisorExecution":{"state":"failed","apps":[
+        {"viewId":"v1","serverId":"notes","resourceUri":"ui://notes/a"}]}}"# })
+    assert !said.add_apps(mut failed) && failed.apps.is_empty()
+}

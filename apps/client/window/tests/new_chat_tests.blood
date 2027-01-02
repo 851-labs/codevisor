@@ -72,9 +72,9 @@ test "clone access, a sign-in code and a background result all keep the same tar
         d.click("Sign In")
         for i in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         assert d.shows("Copy Code") && d.shows("DEMO-CODE")
-        d.click("Open in Browser")
+        d.click("Open example.com")
         for _ in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        assert d.shows("Open Again") && d.shows("Copy Code")
+        assert d.shows("Open example.com Again") && d.shows("Copy Code")
         d.advance_ms(1200)
         for i in 0..5 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         assert d.shows("Cloning repository…")
@@ -147,7 +147,7 @@ test "the first prompt carries the complete uploaded reference to its chat" {
         d.key(.Enter)
         for _ in 0..12 {
             for m in move d.page.state.take_news() { d.send_msg(m) }
-            if d.page.state.shown is .Workspace(_) { break }
+            if d.page.state.shown is .Workspace(_) && d.page.state.chosen.records.starts.is_empty() { break }
         }
         let expected = client.chats.Attachment {
             file_id: "file-1/diagram.png", name: "diagram.png", mime_type: "application/octet-stream", size_bytes: 12, kind: .File
@@ -201,9 +201,8 @@ test "sending to a missing checkout shows the prompt before setup and starts onc
         rest(mut d)
         assert d.page.state.adding.state is .Open(_, .Git(.Editing(_)))
         assert d.shows("Copy .env")
-        assert d.says("example.com")
-        assert d.shows("Clone")
-        d.click("Clone")
+        assert d.says("Clone folio to")
+        d.click("Clone Project")
         for _ in 0..5 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         d.advance_ms(1200)
         for _ in 0..16 { for m in move d.page.state.take_news() { d.send_msg(m) } }
@@ -233,4 +232,16 @@ test "a machine in a long list is found by its name, and one that is away says s
     d.key(.Enter)
     rest(mut d)
     assert d.says("Render node 12") && !d.says("Render node 37")
+}
+
+test "a right click on the model shows the accounts of the agent" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        press(mut d, .NewChat)
+        turn(mut d, 8)
+        let all = menu_of(mut d, "Harness and model")?
+        for item in ["Account", "✓ Default", "Work", "Manage Harnesses…"] { assert all.any({ one => one == item }) }
+        // Nothing beside it has this menu.
+        assert !menu_of(mut d, "Attach")?.any({ one => one == "Account" })
+    }
 }

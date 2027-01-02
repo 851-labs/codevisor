@@ -4,6 +4,7 @@ export {
   cloudExecuteDescription,
   executeToolDescription,
   FEED_CAPABILITY,
+  SANDBOX_INSTRUCTION,
   type ExternalClient
 } from "./gateway-descriptions.js"
 export { gatewayToolError } from "./gateway-tool-error.js"

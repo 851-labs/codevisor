@@ -15,17 +15,23 @@ paths_of() {
     "$settings"
 }
 
+last_look() {
+  node "$(dirname "$0")/blood-look.mjs" "$1" >&2
+  sed -n 's/^base=//p' "$GITHUB_OUTPUT" | tail -1
+}
+
 merges_since_pass() {
   local workflow="$1" base="" since="" paths=() path
   if [[ "$GITHUB_REF" != refs/heads/main ]]; then
     base="$(git merge-base origin/main HEAD)"
     since="$base"
   elif [[ "${SCOPE:-}" == merges ]]; then
-    base="$(last_pass "$workflow" ".")"
+    base="$(last_pass "$workflow" "^[^:]*$")"
     since="$base"
+    if [[ "${COUNTS_FROM:-}" == look ]]; then base="$(last_look "$workflow")"; fi
   else
     since="$(last_pass "$workflow" "[(]daily[)]$")"
-    since="${since:-$(last_pass "$workflow" ".")}"
+    since="${since:-$(last_pass "$workflow" "^[^:]*$")}"
   fi
   if [[ -z "$base" ]] || ! git merge-base --is-ancestor "$base" HEAD; then
     base=""

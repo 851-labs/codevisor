@@ -78,7 +78,7 @@ priv fn start_planned(app: server.app.App, request: server.values.Value, project
         server.http.Refused { status, message, code, details } => fail server.http.Refused { status, message, code, details },
         server.http.Gone {} => fail server.http.refused(500, "The connection closed"),
         server.db.Failure { message, code, missing } => fail server.app.database_refusal(server.db.Failure { message, code, missing }),
-        server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, thrown } => fail server.app.runner_refusal(server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, thrown }),
+        server.link.Failure { operation, message, reason } => fail server.app.runner_refusal(server.link.Failure { operation, message, reason }),
     }
 }
 

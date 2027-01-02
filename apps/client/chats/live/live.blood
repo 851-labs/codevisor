@@ -17,7 +17,11 @@ pub enum Job {
     Flush(u64)
 }
 /// What the person does with a prompt. The last two are for one that the machine refused, by its id.
-pub enum PromptChange { Send(client.chats.Prompt), Retry(str), Discard(str) }
+pub enum PromptChange {
+    Send(client.chats.Prompt), Retry(str), Discard(str)
+    /// The id is that of this request, as the message has its own already.
+    Again(client.chats.Prompt, str)
+}
 pub fn open() -> (
     worker.ClientEnd<Job, client.chats.ChatEvent>, std.sync.Channel<worker.WorkerEnd<Job, client.chats.ChatEvent>>
 ) { worker.open<Job, client.chats.ChatEvent>() }
@@ -69,6 +73,14 @@ pub layer LiveChats(
     fn queue(chat: client.workspaces.ChatId, text: str, attachments: Vec<client.chats.Attachment>) -> str {
         submit_prompt(client_end, chat, text, attachments, .Queue)
     }
+    fn send_for_app(chat: client.workspaces.ChatId, text: str, plugin: str, view: str) {
+        let source: client.chats.PromptSource = .App { plugin: plugin.clone(), view: view.clone() }
+        let prompt = client.chats.Prompt { id: new_id(), text: text.clone(), source }
+        pass_on(client_end, .Prompt { chat: chat.clone(), change: .Send(move prompt) })
+    }
+    fn answer_again(chat: client.workspaces.ChatId, prompt: client.chats.Prompt) {
+        pass_on(client_end, .Prompt { chat: chat.clone(), change: .Again(prompt.clone(), new_id()) })
+    }
     fn retry(chat: client.workspaces.ChatId, prompt: str) {
         pass_on(client_end, .Prompt { chat: chat.clone(), change: .Retry(prompt.clone()) })
     }
@@ -90,12 +102,14 @@ pub layer LiveChats(
     }
 }
 
+/// A system without random numbers can't open a connection either.
+priv fn new_id() -> str needs { std.sys.Random } { std.Uuid.text(std.Uuid.v4() ?? std.Uuid.nil()) }
+
 priv fn submit_prompt(
     client_end: worker.ClientEnd<Job, client.chats.ChatEvent>, chat: client.workspaces.ChatId, text: str
     attachments: Vec<client.chats.Attachment>, delivery: client.chats.Delivery, stable: Option<str> = .None
 ) -> str needs { std.sys.Random } {
-    // A system without random numbers can't open a connection either.
-    let id = stable.clone() ?? std.Uuid.text(std.Uuid.v4() ?? std.Uuid.nil())
+    let id = stable.clone() ?? new_id()
     let prompt = client.chats.Prompt { id: id.clone(), text: text.clone(), attachments: attachments.clone(), delivery }
     pass_on(client_end, .Prompt { chat: chat.clone(), change: .Send(move prompt) })
     id

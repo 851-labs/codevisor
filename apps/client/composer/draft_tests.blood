@@ -122,3 +122,59 @@ test "retrying a catalog restores each harness and ignores an account that has g
     let .Some(l) = s.selection() else { assert false; return }
     assert l.harness_account_id == .Some("first") && l.config_selections.get("model")? == "b"
 }
+
+priv fn being_checked(id: str) -> client.models.Harness {
+    client.models.Harness { id: id.clone(), title: id.clone(), access: .Checking, options: [] }
+}
+/// The machine says that something changed, and its next answer is `all`.
+priv fn check_again(mut s: State, id: u64, move all: Vec<client.models.Harness>) {
+    s.harnesses_changed(client.workspaces.MachineId { text: "laptop" })
+    assert s.recheck is .Due(.Known)
+    s.recheck = .Asking(core.RequestId.new(id))
+    s.hear(client.models.Event { id: core.RequestId.new(id), answer: .Catalog(.Ok(move all)) })
+}
+
+test "the sign-in comes only once the check has ended and nobody is signed in" {
+    let s = State.new()
+    s.editor.reset("Write while it checks")
+    let id = core.RequestId.new(1)
+    s.start_draft(Target { machine: client.workspaces.MachineId { text: "laptop" } }, id)
+    let locked = client.models.Harness { id: "locked", title: "Locked", access: .SignIn, options: [] }
+    s.hear(client.models.Event { id, answer: .Catalog(.Ok([being_checked("left"), locked.clone()])) })
+    assert s.picker.title() == "Checking sign-in…" && s.submission(.Ready) is .CheckingSignIn
+    // Other harnesses are done first. Nothing moves until there is something to choose or to do.
+    check_again(mut s, 2, [being_checked("left"), locked.clone()])
+    assert s.picker.title() == "Checking sign-in…" && s.text() == "Write while it checks"
+    check_again(mut s, 3, [locked])
+    assert s.picker.title() == "Sign in to use a harness…" && s.submission(.Ready) is .SignIn
+}
+
+test "a harness whose check takes longer stays the chosen one, unless somebody takes another" {
+    for waits in [true, false] {
+        let s = State.new()
+        let id = core.RequestId.new(1)
+        s.start_draft(Target { machine: client.workspaces.MachineId { text: "laptop" } }, id)
+        s.hear(client.models.Event { id, answer: .Catalog(.Ok([example("left"), example("right")])) })
+        s.pick_draft(.Harness("right"))
+        s.choose(.Config("model"), "b")
+        check_again(mut s, 2, [example("left"), being_checked("right")])
+        assert s.picker.title() == "Checking sign-in…" && s.selection() is .None
+        if !waits { s.pick_draft(.Harness("left")) }
+        check_again(mut s, 3, [example("left"), example("right")])
+        let choice = s.selection() ?? return assert false
+        assert choice.harness_id == (if waits { "right" } else { "left" })
+        assert choice.config_selections.get("model")? == (if waits { "b" } else { "a" })
+    }
+}
+
+test "a check that can't be asked about any more says why and keeps the last choice" {
+    let s = State.new()
+    let id = core.RequestId.new(1)
+    s.start_draft(Target { machine: client.workspaces.MachineId { text: "laptop" } }, id)
+    s.hear(client.models.Event { id, answer: .Catalog(.Ok([example("left")])) })
+    check_again(mut s, 2, [being_checked("left")])
+    s.recheck = .Asking(core.RequestId.new(3))
+    let why = api.Failure.Refused { status: 503, message: "Busy" }
+    s.hear(client.models.Event { id: core.RequestId.new(3), answer: .Catalog(.Err(move why)) })
+    assert s.picker is .Draft(d) && d.catalog is .Failed("Busy", .Some(last)) && last.harness_id == "left"
+}

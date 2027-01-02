@@ -1,9 +1,13 @@
 namespace client.settings.pages
 
 enum Logo { Loading(core.RequestId), Ready(str), Missing }
-struct CatalogImages {
-    dark: Option<bool> = .None
-    entries: Vec<(str, Logo)> = []
+/// The icons of the plugins that show, in the colors of the window.
+enum CatalogImages { Closed, Open { dark: bool, entries: Vec<(str, Logo)> } }
+
+fn CatalogImages.picture(images: CatalogImages, plugin: str) -> Option<str> {
+    let .Open { entries, .. } = images else { return .None }
+    let (_, logo) = entries.find({ pair => pair.0 == plugin }) ?? return .None
+    if logo is .Ready(path) { .Some(path.clone()) } else { .None }
 }
 
 fn icon_host(url: str) -> str {
@@ -16,17 +20,20 @@ fn icon_host(url: str) -> str {
 }
 
 pub fn Plugins.expects_icon(p: Plugins, id: core.RequestId) -> bool {
-    p.images.entries.any({ pair => pair.1 is .Loading(wanted) && wanted == id })
+    p.images is .Open { entries, .. } && entries.any({ pair => pair.1 is .Loading(wanted) && wanted == id })
 }
 
 fn CatalogImages.receive(mut images: CatalogImages, event: client.media.Event) {
-    for pair in mut images.entries {
+    let .Open { dark, entries } = images else { return }
+    let next = entries.clone()
+    for pair in mut next {
         if !(pair.1 is .Loading(id) && id == event.id) { continue }
         pair.1 = match event.state {
             .Waiting | .Loading { .. } => return
             .Failed(_) | .Stream(_) => .Missing
             .Ready(copy) => .Ready("file:${copy.path}")
         }
+        images = .Open { dark, entries: move next }
         return
     }
 }
@@ -34,32 +41,35 @@ fn CatalogImages.receive(mut images: CatalogImages, event: client.media.Event) {
 pub fn Plugins.icons(mut p: Plugins, open: bool, machines: Vec<client.workspaces.Machine>)
     needs { client.media.Library } {
     if open && p.screen is .Entry(_, _) { return }
-    let machine = p.machine(machines)
-    if !open || !(p.screen is .Catalog(_, _)) || machine is .None || p.images.dark != p.theme {
-        for (_, logo) in p.images.entries {
-            if logo is .Loading(id) { client.media.Library.cancel(id) }
+    let shows = open && p.screen is .Catalog(_, _)
+    let machine: Option<view client.workspaces.Machine> = if shows { p.machine(machines) } else { .None }
+    let same = p.images is .Open { dark, .. } && p.theme == .Some(dark)
+    if machine is .None || !same {
+        if p.images is .Open { entries, .. } {
+            for (_, logo) in entries { if logo is .Loading(id) { client.media.Library.cancel(id) } }
         }
-        p.images = CatalogImages { dark: p.theme }
-        if !open || !(p.screen is .Catalog(_, _)) || machine is .None { return }
+        p.images = .Closed
     }
-    let .Some(source) = machine else { return }
+    let source = machine ?? return
+    let dark = p.theme ?? return
     let .Catalog(query, items) = p.screen else { return }
-    let dark = p.images.dark ?? return
+    let entries: Vec<(str, Logo)> = if p.images is .Open { entries: known, .. } { known.clone() } else { [] }
     let active: u64 = 0
-    for (_, logo) in p.images.entries { if logo is .Loading(_) { active += 1 } }
+    for (_, logo) in entries { if logo is .Loading(_) { active += 1 } }
     let needle = std.text.lower(std.text.trim(query))
     for item in items {
         if active >= 4 { break }
-        if !matches_catalog(item, needle) || p.images.entries.any({ pair => pair.0 == item.id }) { continue }
+        if !matches_catalog(item, needle) || entries.any({ pair => pair.0 == item.id }) { continue }
         let asset = client.media.Source {
             origin: .PluginIcon {
                 machine: source.id.text.clone(), plugin: item.id.clone(), host: icon_host(item.url ?? ""), dark
             }
             name: "Plugin icon", kind: .Picture
         }
-        p.images.entries.push((item.id.clone(), .Loading(client.media.Library.load(asset, .Small))))
+        entries.push((item.id.clone(), .Loading(client.media.Library.load(asset, .Small))))
         active += 1
     }
+    p.images = .Open { dark, entries: move entries }
 }
 
 fn matches_catalog(item: api.PluginCatalogEntry, needle: str) -> bool {

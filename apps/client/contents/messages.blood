@@ -25,3 +25,8 @@ pub fn State.can_quote(s: State) -> bool { s is .Chat(part) && part.can_quote() 
 pub fn Msg.attach_side(move file: ui.Parcel) -> Msg { .Side(.Compose(.File(.Dropped([move file])))) }
 pub fn Msg.attach(move file: ui.Parcel) -> Msg { .Chat(.Composer(.File(.Dropped([move file])))) }
 pub fn Msg.add_quote() -> Msg { .Chat(.AddToChat) }
+/// Starts or ends dictation in the message field of the pane, if it has one.
+pub fn State.dictate(s: State) -> Option<Msg> {
+    if s is .Chat(_) { .Some(.Chat(.Composer(.Dictate(.Toggle)))) }
+    else if s is .Side(_) { .Some(.Side(.Compose(.Dictate(.Toggle)))) } else { .None }
+}

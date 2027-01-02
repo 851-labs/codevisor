@@ -45,7 +45,7 @@ pub fn new_agent(app: server.app.App, request: server.values.Value, project: ser
     match try create_agent(app, boot, boot.options) {
         .Ok(agent) => agent.clone(),
         .Err(failure) => {
-            if failure.refused_mode is .Some(_) { fail server.http.refused(409, failure.message) }
+            if failure.reason is .ModeRefused { .. } { fail server.http.refused(409, failure.message) }
             fail failure
         },
     }
@@ -108,12 +108,12 @@ priv fn with_tools(app: server.app.App, boot: Boot, params: server.values.Value)
 
 priv fn create_agent(app: server.app.App, boot: Boot, options: server.values.Value) -> str needs { server.app.AppHost } fails { server.link.Failure } {
     let request = server.link.Request { method: "createAgentSession", params: with_tools(app, boot, boot.params(options)), account: boot.account.link.clone() }
-    (app.runner.ask(request)?.as_text() ?? "").to_owned()
+    (app.ask_agent(request)?.as_text() ?? "").to_owned()
 }
 
 priv fn load_from(app: server.app.App, boot: Boot, agent: str) -> server.values.Value needs { server.app.AppHost } fails { server.link.Failure } {
     let options = boot.start.resume_options(boot.options)
-    app.runner.ask(server.link.Request { method: "loadAgentSession", params: with_tools(app, boot, boot.params(options)).with_text("agentSessionId", agent), account: boot.account.link.clone() })?
+    app.ask_agent(server.link.Request { method: "loadAgentSession", params: with_tools(app, boot, boot.params(options)).with_text("agentSessionId", agent), account: boot.account.link.clone() })?
 }
 
 priv fn fresh_agent(app: server.app.App, boot: Boot) -> Started needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
@@ -132,7 +132,7 @@ priv fn in_mode<T>(app: server.app.App, boot: Boot, move outcome: Result<T, serv
     match move outcome {
         .Ok(value) => move value,
         .Err(failure) => {
-            if failure.refused_mode is .Some(refused) { fail mode_refusal(app, boot.chat, boot.harness, boot.start, refused.offered)? }
+            if failure.reason is .ModeRefused { offered } { fail mode_refusal(app, boot.chat, boot.harness, boot.start, offered)? }
             fail failure
         },
     }
@@ -143,8 +143,8 @@ priv fn resumed_agent(app: server.app.App, boot: Boot, session: server.values.Va
     match try load_from(app, boot, agent) {
         .Ok(metadata) => return Started { agent, metadata },
         .Err(failure) => {
-            if failure.refused_mode is .Some(refused) { fail mode_refusal(app, boot.chat, boot.harness, boot.start, refused.offered)? }
-            if failure.conversation_missing || session.record("labels").is_text(RESTORED_AGENT, agent) {
+            if failure.reason is .ModeRefused { offered } { fail mode_refusal(app, boot.chat, boot.harness, boot.start, offered)? }
+            if failure.reason is .ConversationMissing || session.record("labels").is_text(RESTORED_AGENT, agent) {
                 remember_recap(app, boot.chat)?
                 return fresh_agent(app, boot)?
             }

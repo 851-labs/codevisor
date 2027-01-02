@@ -7,7 +7,7 @@ pub enum State {
     Run(client.conversation.Run)
     Side(client.new_chat.Side)
     Picker(client.files.Picker)
-    Browser(client.browser.State)
+    Browser(client.browser.State), Plugin(client.plugin_page.State)
     Simulator(client.simulator.State)
     Desktop(client.desktop.Pane)
     Chat(client.conversation.State), Shell(client.shell.State)
@@ -18,7 +18,7 @@ pub enum State {
 pub enum Msg {
     Side(client.new_chat.SideMsg)
     Picker(client.files.Pick)
-    Browser(client.browser.Msg)
+    Browser(client.browser.Msg), Plugin(client.plugin_page.Msg)
     Simulator(client.simulator.Msg)
     Desktop(client.desktop.PaneMsg)
     Chat(client.conversation.Msg), Shell(client.shell.Msg), Editor(client.editor.Msg), Review(client.review.Msg)
@@ -47,6 +47,7 @@ pub enum Out {
     TurnSetup(client.chats.SetupChoice), Wake
     PluginSettings(client.workspaces.PluginLink)
     AccountSettings(client.workspaces.ChatId, client.chats.AccountIssue)
+    AgentSettings(client.models.Obstacle)
     Progress(client.workspaces.ChatId, client.conversation.ProgressPanel)
 }
 
@@ -60,11 +61,20 @@ pub fn State.new(content: client.workspaces.TabContent) -> State {
         .Changes => .Review(client.review.State.new())
         .Empty => .NewTab(client.new_tab.State.new())
         .Terminal => .Shell(client.shell.State.new())
-        .Chat { id, .. } => .Chat(client.conversation.State.new(id))
+        .Chat { id, .. } => .Chat(hosting(client.conversation.State.new(id)))
         .NewChat => .Side(client.new_chat.Side.new())
         .Browser { address } => .Browser(client.browser.State.new(address))
         .Simulator { .. } => .Placeholder(content.clone())
+        .App { view, record } => .Plugin(client.plugin_page.State.app(view, client.workspaces.app_view(record)))
+        .Plugin { plugin, pane } => {
+            .Plugin(client.plugin_page.State.new(.Pane { plugin: plugin.clone(), pane: pane.clone() }))
+        }
     }
+}
+/// The pages run the apps in a chat.
+priv fn hosting(move chat: client.conversation.State) -> client.conversation.State {
+    chat.host_apps()
+    chat
 }
 pub fn State.symbol(s: State) -> kit.Symbol {
     let icon = match s {
@@ -73,6 +83,7 @@ pub fn State.symbol(s: State) -> kit.Symbol {
         .Desktop(_) => client.icons.Icon.Desktop
         .Browser(part) if !part.icon.is_none() => return .Image(part.icon)
         .Browser(_) => client.icons.Icon.Browser
+        .Plugin(part) => return part.symbol()
         .Simulator(_) => client.icons.Icon.Simulator
         .Side(_) | .Chat(_) | .Run(_) => client.icons.Icon.Chat, .Shell(_) => client.icons.Icon.Terminal
         .Picker(_) => client.icons.Icon.File
@@ -90,7 +101,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, recent: Vec<s
             }
             if out is .Some(.Chat(id, title, selection, prompt, from)) {
                 let content = client.workspaces.TabContent.Chat { id: id.clone(), attention: .None }
-                let chat = client.conversation.State.new(id)
+                let chat = hosting(client.conversation.State.new(id))
                 chat.submitted_prompt(prompt.clone(), from, cmds.now())
                 if selection is .Some(choice) { chat.initial_selection(choice) }
                 s = .Chat(move chat)
@@ -122,7 +133,11 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, recent: Vec<s
                 s = .NewTab(move part)
                 return .None
             }
-            s = State.new(content)
+            // What it can show is known here, and who chose it wants to see it.
+            s = if content is .Desktop { display } {
+                .Desktop(client.desktop.Pane.chosen(part.options.desktop, display))
+            }
+                else { State.new(content) }
             .Some(.Becomes { title, content })
         }
         (.Desktop(part), .Desktop(m)) => {
@@ -152,6 +167,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, recent: Vec<s
                 .Some(.Wake) => .Some(.Wake)
                 .Some(.PluginSettings(link)) => .Some(.PluginSettings(move link))
                 .Some(.AccountSettings(chat, issue)) => .Some(.AccountSettings(move chat, issue))
+                .Some(.AgentSettings(obstacle)) => .Some(.AgentSettings(move obstacle))
                 .Some(.Preview(files, at, me)) => .Some(.Preview(move files, at, me))
                 .Some(.ResetTab) => {
                     s = State.new(.Empty)
@@ -167,6 +183,13 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, recent: Vec<s
             }
             if move action is .Some(request) { part.enqueue(move request) }
             s = .Browser(move part)
+            .None
+        }
+        (.Plugin(part), .Plugin(m)) => {
+            cmds.scope({ (move m: client.plugin_page.Msg) -> Msg => .Plugin(move m) }) { mut c =>
+                part.on(move m, mut c)
+            }
+            s = .Plugin(move part)
             .None
         }
         (.Simulator(part), .Simulator(m)) => {
@@ -276,11 +299,13 @@ pub fn State.ask(
         return .Some(.Picker(move m))
     }
     if shows && s is .Desktop(part) {
-        let desktop = options.desktop
-        if part is .Choose(_) { return .Some(.Desktop(.Offer(desktop))) }
-        if part is .Offered(old, _) && old != desktop { return .Some(.Desktop(.Offer(desktop))) }
+        let (desktop, start) = (options.desktop, options.desktop_start)
+        if part is .Choose(_) { return .Some(.Desktop(.Offer(desktop, start))) }
+        if part is .Offered(old, _, before) && (old != desktop || before != start) {
+            return .Some(.Desktop(.Offer(desktop, start)))
+        }
     }
-    if shows && s is .Desktop(.Requested(_)) { return .Some(.Desktop(.Start(space.machine.clone()))) }
+    if shows && s is .Desktop(.Requested(_, _)) { return .Some(.Desktop(.Start(space.machine.clone()))) }
     if s is .Chat(part) {
         if shows { part.shown() }
         if part.ask_find(.Some(space.machine.clone())) is .Some(m) { return .Some(.Chat(move m)) }
@@ -314,7 +339,7 @@ pub fn State.ask(
         return .Some(.Review(.Checking(client.workspaces.Review.branches(space.machine, space.root))))
     }
     if shows && s is .Review(part) && part.request() is .Some(mode) {
-        let id = client.workspaces.Review.diff(space.machine, space.root, mode, part.base(), part.known_revision())
+        let id = client.workspaces.Review.diff(space.machine, space.root, mode, part.base(space), part.known_revision())
         return .Some(.Review(.Started(id)))
     }
     .None
@@ -328,24 +353,11 @@ pub fn State.close_file(mut s: State) {
 }
 pub fn State.has_edits(s: State) -> bool { if s is .Editor(e) { e.has_edits() } else { false } }
 
-pub fn State.rest(mut s: State, power: client.workspaces.Power, now: u64) {
-    if !(s is .Chat(_)) { return }
-    let .Chat(part) = move std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
-    part.rest(power, now)
-    s = .Chat(move part)
+/// It lies over the window, so nothing may be drawn over it while it is used.
+pub fn State.has_web_page(s: State) -> bool {
+    s is .Browser(_) | .Plugin(_) || s is .Editor(e) && e.has_page() || s is .Chat(c) && c.has_web_page()
 }
-pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
-    s = match move std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) {
-        .Picker(part) => { part.recover(why); .Picker(move part) }
-        .Chat(part) => { part.recover(); .Chat(move part) }
-        .Shell(part) => { part.recover(why); .Shell(move part) }
-        .Editor(part) => { part.recover(why); .Editor(move part) }
-        .Review(part) => { part.recover(why); .Review(move part) }
-        .Run(part) => .Run(move part), .Side(part) => .Side(move part), .Browser(part) => .Browser(move part)
-        .Simulator(part) => .Simulator(move part), .Desktop(part) => .Desktop(move part)
-        .NewTab(part) => .NewTab(move part), .Placeholder(content) => .Placeholder(move content)
-    }
-}
+
 pub fn State.restore_review(mut s: State, saved: client.workspaces.ReviewSettings) {
     if s is .Review(_) { s = .Review(client.review.State.restored(saved)) }
 }
@@ -359,25 +371,6 @@ pub fn State.show_lines(mut s: State, lines: kit.markdown.SourceLines) {
     if s is .Editor(_) {
         let .Editor(e) = std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
         e.show_lines(lines)
-        s = .Editor(move e)
-    }
-}
-
-pub fn State.terminal_bookmark(s: State) -> Option<client.workspaces.TerminalBookmark> {
-    if s is .Shell(part) { return part.bookmark() }
-    .None
-}
-pub fn State.restore_terminal(mut s: State, saved: client.workspaces.TerminalBookmark) {
-    if !(s is .Shell(_)) { return }
-    let .Shell(part) = move std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
-    part.restore(saved)
-    s = .Shell(move part)
-}
-
-pub fn State.relocated(mut s: State, path: str) {
-    if s is .Editor(_) {
-        let .Editor(e) = std.mem.replace(mut s, .Placeholder(.Empty)) else { return }
-        e.relocated(path)
         s = .Editor(move e)
     }
 }

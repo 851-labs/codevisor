@@ -19,7 +19,7 @@ fn clone_managed_repository(data: str, folder: str, url: str, token: Option<str>
         },
         .Err(refused) => {
             CloneHelper.end(move refused.arg)
-            Result<(), Trouble>.Err(trouble(0, "The Git sign-in helper couldn't start"))
+            Result<(), Trouble>.Err(broken("The Git sign-in helper couldn't start"))
         },
     }
     std.sync.Shared.release_atomic(move is_done)

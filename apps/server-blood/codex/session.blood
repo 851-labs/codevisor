@@ -97,7 +97,7 @@ pub fn Session.pause_for_restart(session: Session) -> server.harness.Stopped nee
     session.finished.with { flag => { let _ = flag.wait_timeout(PATIENCE_NS) } }
     session.client.close_fully()
     session.end_turn(server.values.object().with_text("id", id).with_text("status", "interrupted"))
-    server.harness.Stopped { retires: true, resumes_turn: true }
+    .Retires { resumes_turn: true }
 }
 
 priv const PATIENCE_NS: u64 = 10000000000

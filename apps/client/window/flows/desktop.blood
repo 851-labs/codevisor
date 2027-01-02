@@ -15,7 +15,7 @@ pub fn State.desktops(s: State) -> Vec<View> {
     for v in s.windows.viewers {
         if v.display is .Active(_) { out.push(View { route: .Window(v.id), showing: .Visible, window: .Viewer(v.id) }) }
     }
-    if s.desktop is .Some(.Viewing(_)) { out.push(View { route: .Dedicated, showing: .Visible, window: .Main }) }
+    if s.alone is .Desktop(.Viewing(_)) { out.push(View { route: .Dedicated, showing: .Visible, window: .Main }) }
     if !s.controls_workspace() { return move out }
     let previews = !(s.panes.placement(.Inspector) is .Hidden) && s.inspector.previewing_desktop()
     if previews && s.bot_space() is .Some(space) {
@@ -36,7 +36,44 @@ pub fn State.desktops(s: State) -> Vec<View> {
             })
         }
     }
+    let beside = s.dock_in_front()
+    for (space, tab, pane) in move s.bots.desktops() {
+        let showing: client.desktop.Showing = if beside == .Some(space.clone()) { .Visible } else { .Hidden }
+        out.push(View { route: .Pane(move space, move tab, pane), showing, window: .Main })
+    }
     move out
+}
+/// The workspace of the bot in front, if its panes show.
+fn State.dock_in_front(s: State) -> Option<client.workspaces.WorkspaceId> {
+    if s.side is .Bots && s.controls_workspace() && !s.launch.covered() { s.bots.front_dock() } else { .None }
+}
+
+/// Remembers for which machines the person has to press the button from now on.
+fn State.hear_desktop(mut s: State, m: Msg) {
+    let (machine, wish) = s.desktop_wish(m) ?? return
+    s.known.end_desktop(machine, wish is .Ended)
+}
+priv fn State.desktop_wish(s: State, m: Msg) -> Option<(client.workspaces.MachineId, client.desktop.Wish)> {
+    if m is .Page(id, .Content { msg: .Desktop(said), .. }) {
+        let wish = said.wish()?
+        if s.bots.dock_owner(id) is .Some(key) { return .Some((s.bots.dock_machine(key)?, wish)) }
+        return .Some((s.known.workspace(id)?.machine.clone(), wish))
+    }
+    if m is .Bots(.Talk(key, .Dock(.Content { msg: .Desktop(said), .. }))) {
+        let wish = said.wish()?
+        return .Some((s.bots.dock_machine(key)?, wish))
+    }
+    if m is .Viewer(id, .Input(said)) {
+        let wish = said.wish()?
+        return .Some((s.windows.viewers.find({ v => v.id == id })?.machine.clone(), wish))
+    }
+    if m is .Desktop(said) && s.alone is .Desktop(.Viewing(part)) { return .Some((part.machine.clone(), said.wish()?)) }
+    if m is .Inspector(.Desktop(.Viewer(said))) {
+        let wish = said.wish()?
+        if s.side is .Bots { return .Some((s.bot_space()?.machine.clone(), wish)) }
+        return .Some((s.known.workspace(s.pages[s.page_index()?].id())?.machine.clone(), wish))
+    }
+    .None
 }
 
 pub fn State.reaches(s: State, id: client.workspaces.MachineId) -> bool {
@@ -67,13 +104,18 @@ pub fn State.desktop_batch(mut s: State, view: View) -> Option<client.desktop.Ba
         .Window(id) => s.viewer_batch(id)
         .Preview(_) => s.inspector.desktop_batch()
         .Pane(space, tab, pane) => {
-            let i = s.pages.find_index({ page => page.id() == space })?
-            s.pages[i].desktop_batch(tab, pane, !(view.showing is .Hidden))
+            let shows = !(view.showing is .Hidden)
+            if s.pages.find_index({ page => page.id() == space }) is .Some(i) {
+                return s.pages[i].desktop_batch(tab, pane, shows)
+            }
+            let batch: Option<client.desktop.Batch> = .None
+            s.bots.docks { w, mut page => if w.id == space { batch = page.desktop_batch(tab, pane, shows) } }
+            batch
         }
         .Dedicated => {
-            let .Some(.Viewing(part)) = move std.mem.take(mut s.desktop) else { return .None }
+            let .Desktop(.Viewing(part)) = move std.mem.replace(mut s.alone, .No) else { return .None }
             let batch = part.batch()
-            s.desktop = .Some(.Viewing(move part))
+            s.alone = .Desktop(.Viewing(move part))
             .Some(move batch)
         }
     }

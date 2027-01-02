@@ -67,7 +67,8 @@ test "the items of a page become prompts and turns" {
     ], r#","nextBefore":"p""#)
     let r = Record.of(std.json.decode<api.TranscriptPage>(text)?)
     assert line(r.words([])) == "One? | t1: Done (65s) | Two? | t2:  (Stopped) | Three? | t3:  (The usage limit is reached.) | Four? | t4: So (Writing)"
-    assert r.cursor == 7 && r.words([]).has_earlier && r.words([]).items[0].id() == "a"
+    let known = r.words([])
+    assert r.cursor == 7 && known.has_earlier && known.items[0].id() == "a"
 }
 test "a prompt that was sent from here gets its turn, which works, writes and ends" {
     let h = hearing(page(0, [], ""))?
@@ -262,6 +263,17 @@ test "reopening a waiting chat and receiving a later release leave the queue alo
     assert h.shown.gate == .Some(.Installing("Demo"))
     let _ = h.hear(event, r#"{"state":"released","harnessId":"demo"}"#)
     assert h.shown.gate is .None
+}
+
+test "a wait says what it is for, and doesn't guess when the server gives no reason" {
+    let h = hearing(page(0, [], ""))?
+    let event = "session.updateGate.updated"
+    let _ = h.hear(event, r#"{"state":"waiting","harnessId":"demo","harnessName":"Demo","reason":"updating"}"#)
+    assert h.shown.gate == .Some(.Updating("Demo"))
+    let _ = h.hear(event, r#"{"state":"waiting","harnessId":"demo","harnessName":"Demo","reason":"later"}"#)
+    assert h.shown.gate == .Some(.Preparing("Demo"))
+    let _ = h.hear(event, r#"{"state":"waiting","harnessId":"demo","harnessName":"Demo"}"#)
+    assert h.shown.gate == .Some(.Preparing("Demo"))
 }
 
 test "a provider refusal carries its own explanation live and after reopening" {

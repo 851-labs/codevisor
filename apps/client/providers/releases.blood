@@ -1,0 +1,29 @@
+/// The cloud takes a deletion on and says later how it went.
+namespace client.providers
+
+struct Release { machine: str, phase: ReleasePhase }
+@derive(Copy, Eq) enum ReleasePhase { Deleting, Refused }
+
+/// Once both lists are read again.
+fn State.follow_releases(mut s: State) -> Option<Turn> {
+    if is_asked(s.rented.ask()) || s.running.each().any({ one => is_asked(one.load.ask()) }) { return .None }
+    let left: Vec<Release> = []
+    for r in s.releases {
+        let next: ReleasePhase = .Refused
+        if r.phase is .Deleting {
+            let state = s.state_of(r.machine) ?? continue
+            if state is .Archived { continue }
+            if state is .Destroying { next = .Deleting }
+        }
+        left.push(Release { machine: r.machine.clone(), phase: next })
+    }
+    s.releases = move left
+    if s.releases.any({ r => r.phase is .Deleting }) { .Some(.LookSoon) } else { .None }
+}
+priv fn State.state_of(s: State, machine: str) -> Option<api.SandboxState> {
+    if s.rented.value() is .Some(all) { for m in all { if m.id == machine { return .Some(m.state.clone()) } } }
+    for one in s.running.each() {
+        if one.load.value() is .Some(all) { for m in all { if m.id == machine { return .Some(m.state.clone()) } } }
+    }
+    .None
+}

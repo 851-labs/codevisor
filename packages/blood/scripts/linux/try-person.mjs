@@ -48,6 +48,10 @@ export function systemctl(...words) {
   }
 }
 
+export function codevisor(...words) {
+  return execFileSync("/usr/bin/codevisor", words, { cwd: home, env: environment(), encoding: "utf8" }).trim()
+}
+
 function port() {
   const file = join(data, "server-port.json")
   return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).port : undefined

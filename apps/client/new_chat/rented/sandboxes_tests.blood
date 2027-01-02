@@ -2,12 +2,12 @@ namespace client.new_chat
 
 test "an account that connects after New Chat opened brings its sandboxes" {
     let s = State.new()
-    s.profiles = .Ready([])
+    s.host.profiles = .Ready([])
     s.observe(.Machines([]))
-    assert s.profiles is .Initial
-    s.profiles = .Ready([ProfileChoice { id: "small", name: "Small", provider: "daytona", capacity: .Server }])
+    assert s.host.profiles is .Initial
+    s.host.profiles = .Ready([client.sandboxes.ProfileChoice { id: "small", name: "Small", provider: "daytona", capacity: .Server }])
     s.observe(.Machines([]))
-    assert s.profiles is .Ready(_)
+    assert s.host.profiles is .Ready(_)
 }
 
 test "a late answer about capacity cannot enable Send on a different host" {
@@ -15,15 +15,15 @@ test "a late answer about capacity cannot enable Send on a different host" {
     let profile = client.samples.orchard_profiles()[0].clone()
     let id = core.RequestId.new(5)
     s.place = .Sandbox(profile.id.clone())
-    s.profiles = .Checking(id, [profile.clone()])
+    s.host.profiles = .Checking(id, [profile.clone()])
     s.checked(core.RequestId.new(4), [(profile.id.clone(), .Prepare)])
     assert s.capacity() is .Checking
     assert s.availability(client.samples.snapshot()) is .Blocked(.CheckingSandbox)
     s.checked(id, [(profile.id.clone(), .Refuse(.Unavailable))])
-    assert s.capacity() is .Blocked(.Unavailable)
+    assert s.capacity() is .Blocked(.Unavailable, _)
     assert s.availability(client.samples.snapshot()) is .Blocked(.Unavailable)
     s.checked(id, [(profile.id.clone(), .Prepare)])
-    assert s.capacity() is .Blocked(.Unavailable)
+    assert s.capacity() is .Blocked(.Unavailable, _)
 }
 
 test "a relocated chat waits for one online sandbox and never resends its prompt" {
@@ -72,7 +72,7 @@ test "a missing saved sandbox never turns into a host send and retry checks the 
     s.restore(move saved)
     assert s.capacity() is .Checking
     let id = core.RequestId.new(14)
-    s.profiles = .Loading(id)
+    s.host.profiles = .Loading(id)
     s.hear(client.projects.Event { id, answer: .Profiles(.Ok(api.SandboxProfilesResponse { profiles: [] })) })
     s.checked(id, [])
     assert s.remembered() == .Some(choice.clone())
@@ -80,8 +80,8 @@ test "a missing saved sandbox never turns into a host send and retry checks the 
     let menu = s.machine_menu(known)
     assert menu.options.any({ o => o.id == menu.selected && o.title == "Unavailable sandbox" })
     s.pick_host(profile.id, known)
-    assert s.profiles is .Initial && s.capacity() is .Checking
-    s.profiles = .Checking(id, [profile.clone()])
+    assert s.host.profiles is .Initial && s.capacity() is .Checking
+    s.host.profiles = .Checking(id, [profile.clone()])
     s.checked(id, [(profile.id.clone(), .Prepare)])
     assert s.capacity() is .Available
     s.pick_host("laptop", known)
@@ -96,4 +96,60 @@ test "a project heading explicitly replaces a restored sandbox without changing 
     s.seed(client.workspaces.MachineId { text: "studio" }, "garden")
     assert s.place is .Host && s.composer.text() == "Keep it"
     assert s.remembered() is .Some(target) && target.machine == "studio" && target.project == .Some("garden")
+}
+
+@derive(Copy, Eq) priv enum Answers { Yes, No }
+test "a profile without room says why, and one that nobody could check is left to the provider" {
+    provide { client.samples.Everything } {
+        let known = client.samples.snapshot()
+        let profiles = [api.SandboxProfile {
+            id: id.clone(), name: "Small", provider: .Daytona, values: std.Map.new<str, std.json.Value>(), created_at: ""
+        } for id in ["full", "off", "fine"]]
+        let said: Vec<api.SandboxProfileAvailability> = [
+            api.SandboxProfileAvailability {
+                profile_id: "full", disabled_reason: .Some("Your plan allows 2 sandboxes at once"), full: .Some(true)
+            }
+            api.SandboxProfileAvailability { profile_id: "off", disabled_reason: .Some("Add a Daytona provider first") }
+        ]
+        for answers in [Answers.Yes, .No] {
+            let s = State.new()
+            s.host.machine = .Some(client.workspaces.MachineId { text: "laptop" })
+            let first = core.RequestId.new(1)
+            s.host.profiles = .Checking(first, profiles.clone())
+            s.checked(first, [])
+            s.place = .Sandbox("full")
+            assert s.capacity() is .Checking
+            let .Some(.Room(id)) = s.profiles(known) else { return assert false }
+            s.room = .Asked(id)
+            assert s.profiles(known) is .None
+            let answer: Result<api.SandboxAvailabilityResponse, api.Failure> = if answers is .Yes {
+                .Ok(api.SandboxAvailabilityResponse { profiles: said.clone() })
+            } else { .Err(.Unreachable { reason: "Away" }) }
+            s.hear(client.projects.Event { id, answer: .Room(answer) })
+            if answers is .No { assert s.capacity() is .Server; continue }
+            assert s.capacity() is .Blocked(.Full, why) && why == "Small is full. Your plan allows 2 sandboxes at once."
+            s.place = .Sandbox("off")
+            assert s.capacity() is .Blocked(.Unavailable, why) && why == "Small can’t start. Add a Daytona provider first."
+            s.place = .Sandbox("gone")
+            assert s.capacity() is .Blocked(.Unavailable, why) && why.contains("deleted")
+            s.place = .Sandbox("fine")
+            assert s.capacity() is .Server
+        }
+    }
+}
+
+test "a sandbox that is there is no machine for a new chat, also when it was the last one" {
+    let known = client.samples.snapshot()
+    let before = State.new().machine_menu(known).options.len()
+    let box = known.machines[0].clone()
+    box.id = client.workspaces.MachineId { text: "cloud:box" }
+    box.kind = .Sandbox
+    let all: Vec<client.workspaces.Machine> = [box.clone()]
+    for m in known.machines { all.push(m.clone()) }
+    known.machines = move all
+    let s = State.new()
+    assert s.host(known) is .Some(m) && m.id == known.machines[1].id
+    s.host.machine = .Some(box.id.clone())
+    assert s.host(known) is .Some(m) && m.id == known.machines[1].id
+    assert s.machine_menu(known).options.len() == before
 }

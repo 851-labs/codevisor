@@ -13,6 +13,7 @@ import { expandFsPath } from "@codevisor/machine-routes"
 
 import type { ExecCommand, ExecTasks, FinishedExecTask } from "../infra/exec-tasks.js"
 import { HttpFailure, matchRoute, readSchema, swallowError, writeJson } from "../server-context.js"
+import { machineActivity } from "./machine-activity.js"
 import type { RouteContext } from "./route-context.js"
 
 export const routeExec = async (route: RouteContext): Promise<boolean> => {
@@ -21,8 +22,7 @@ export const routeExec = async (route: RouteContext): Promise<boolean> => {
   const tasks = requireExecTasks(route)
 
   if (url.pathname === "/v1/exec" && request.method === "POST") return exec(route, tasks)
-  if (url.pathname === "/v1/exec/activity" && request.method === "GET")
-    return writeActivity(route, tasks)
+  if (url.pathname === "/v1/exec/activity" && request.method === "GET") return writeActivity(route)
   const taskId = matchRoute(url.pathname, "/v1/exec/tasks/:taskId")
   if (taskId !== undefined && request.method === "GET") return writeTask(route, tasks.get(taskId))
   const stopping = matchRoute(url.pathname, "/v1/exec/tasks/:taskId/stop")
@@ -62,10 +62,11 @@ const execCommand = async (body: ExecRequest): Promise<ExecCommand> => {
   }
 }
 
-const ownerOf = (body: ExecRequest): { readonly owner?: string } => {
-  const remote =
-    body.callerAgentId === undefined ? undefined : parseRemoteSessionKey(body.callerAgentId)
-  return remote === undefined ? {} : { owner: remote.machineId }
+const ownerOf = (body: ExecRequest): { readonly owner?: string; readonly chat?: string } => {
+  const caller = body.callerAgentId
+  if (caller === undefined) return {}
+  const remote = parseRemoteSessionKey(caller)
+  return remote === undefined ? { chat: caller } : { owner: remote.machineId }
 }
 
 const workingDirectory = async (requested: string | undefined): Promise<string> => {
@@ -84,12 +85,8 @@ const clampedTimeout = (requested: number | undefined): number => {
   return Math.min(requested, EXEC_MAX_TIMEOUT_MS)
 }
 
-const writeActivity = (route: RouteContext, tasks: ExecTasks): boolean => {
-  const { running, lastActiveAt } = tasks.activity()
-  writeJson(route.response, 200, {
-    running,
-    ...(lastActiveAt === undefined ? {} : { lastActiveAt: lastActiveAt.toISOString() })
-  })
+const writeActivity = async (route: RouteContext): Promise<boolean> => {
+  writeJson(route.response, 200, await machineActivity(route.services))
   return true
 }
 

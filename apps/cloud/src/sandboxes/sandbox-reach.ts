@@ -1,4 +1,5 @@
 import {
+  runnerBackgroundRequest,
   runnerWorkRequest,
   sandboxRemote,
   type SandboxRemote,
@@ -10,6 +11,7 @@ import type { StoredSandbox } from "./records.js"
 export const CLOUD_ORIGIN = { machineId: "codevisor-cloud", machineName: "Codevisor Cloud" }
 
 export interface SandboxReach extends SandboxRemote {
+  readonly backgroundWork?: () => Promise<unknown>
   readonly savedWork?: (request: unknown) => Promise<void>
   readonly invoke: (tool: string, args: unknown) => Promise<unknown>
 }
@@ -23,6 +25,14 @@ export const sandboxReach = (
     ...remote,
     ...(machine.runner
       ? {
+          backgroundWork: async () => {
+            if (!machine.providerMachineId) throw new Error("The sandbox isn't running")
+            const { stdout } = await provider.exec(
+              machine.providerMachineId,
+              runnerBackgroundRequest
+            )
+            return stdout.trim() === "" ? undefined : (JSON.parse(stdout) as unknown)
+          },
           savedWork: async (request: unknown) => {
             if (!machine.providerMachineId) throw new Error("The sandbox isn't running")
             const result = await provider.exec(

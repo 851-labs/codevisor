@@ -1,0 +1,15 @@
+namespace client.samples
+
+/// Nothing is saved in the cloud of the samples. Their own archive shows how one looks.
+pub layer SavedChats: client.saved_chats.SavedChats {
+    let events: std.sync.Mutex<Vec<client.saved_chats.Event>> = std.sync.Mutex.new([])
+    fn look() -> core.RequestId {
+        events.with { mut all =>
+            let id = core.RequestId.new(1)
+            all.push(client.saved_chats.Event { id, answer: .Shelf(.Ok(client.saved_chats.Shelf {})) })
+            id
+        }
+    }
+    fn restore(_box: str) -> core.RequestId { core.RequestId.new(2) }
+    fn take_events() -> Vec<client.saved_chats.Event> { events.with { mut all => std.mem.take(mut all) } }
+}

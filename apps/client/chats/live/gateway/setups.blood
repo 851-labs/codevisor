@@ -1,0 +1,46 @@
+/// What a server tells of the setups of a chat. They come with its newest page and don't change afterwards.
+namespace client.chats.live
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct SetupActivity {
+    id: str
+    kind: str = ""
+    state: str = ""
+    message: Option<str> = .None
+    duration_ms: Option<f64> = .None
+    after_item_id: Option<str> = .None
+    lines: Option<Vec<str>> = .None
+    resource: Option<api.TranscriptBodyResource> = .None
+}
+fn setups_of(page: api.TranscriptPage) -> Vec<client.chats.Setup> {
+    let out: Vec<client.chats.Setup> = []
+    for json in page.setup_activities {
+        // One that can't be read is of a newer server.
+        let a = json.read<SetupActivity>() ?? continue
+        out.push(client.chats.Setup {
+            id: a.id.clone(), after: a.after_item_id.clone()
+            log: if remaining_text("", a.resource) is .Some(body) { .OnMachine(body) }
+                else { .Here(std.text.join(a.lines.clone() ?? [], "\n")) }
+            kind: match a.kind { "project.setup" => .Project, "sandbox.restore" => .Sandbox, _ => .Worktree }
+            stage: match a.state {
+                "completed" => .Done { ms: if a.duration_ms is .Some(n) && n > 0.0 { .Some(n.to_u64()) } else { .None } }
+                "failed" => .Failed { why: a.message.clone() ?? "Setup failed" }
+                _ => .Running
+            }
+        })
+    }
+    out
+}
+
+test "the setups of a chat keep their order, their place and where their log is" {
+    let page = api.TranscriptPage {
+        items: [], has_newer: false, has_more: false, event_cursor: 1, state_updates: [], setup_activities: [
+            api.Json { text: r#"{"id":"worktree.setup:a","kind":"worktree.setup","state":"completed","durationMs":4200.5,"resource":{"itemId":"setup:a","entryKey":"worktree.setup","fields":[{"name":"text","revision":0,"encoding":"text","sizeBytes":80}]}}"# }
+            api.Json { text: r#"{"id":"sandbox.restore:b","kind":"sandbox.restore","state":"completed","afterItemId":"m","lines":["one","two"]}"# }
+            api.Json { text: r#"{"id":"c","kind":"project.setup","state":"failed","message":"exit 1"}"# }
+        ]
+    }
+    let all = setups_of(page)
+    assert all.len() == 3 && all[0].stage == (.Done { ms: .Some(4200) }) && all[0].log is .OnMachine(b) && b.item == "setup:a"
+    assert all[1].after == .Some("m") && all[1].log == (.Here("one\ntwo")) && all[1].kind is .Sandbox
+    assert all[2].stage == (.Failed { why: "exit 1" })
+}

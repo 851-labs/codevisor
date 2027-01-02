@@ -2,14 +2,14 @@ namespace client.bots
 
 fn Form.model_menu(f: Form, mut cmds: ui.Cmds<Msg>) {
     let menu = ui.Menu.new<Msg>()
-    if f.models is .Ready(models) {
+    if f.models is .Ready(Models { all: models, at, .. }) {
         for i in 0..models.len() {
             if i == 0 || models[i].harness != models[i - 1].harness {
                 let title = models[i].harness_name
                 menu.header(if title.is_empty() { models[i].harness } else { title })
             }
             menu.item(models[i].title, .Editor(.Choose(.Model, "$i")))
-            menu.checked(i == f.model)
+            menu.checked(i == at)
         }
     }
     cmds.pop_up(move menu)
@@ -38,11 +38,10 @@ fn Form.choose(mut f: Form, field: Field, id: str) {
         .HatColor => f.look.hat_color = .Some(id.clone())
         .LensColor => f.look.eyewear_color = .Some(id.clone())
         .Model => if f.models is .Ready(models) {
-            for i in 0..models.len() {
-                if "$i" == id && i != f.model {
-                    f.selections = Map.new<str, str>()
-                    f.model = i
-                }
+            for i in 0..models.all.len() {
+                if "$i" != id || i == models.at { continue }
+                f.models = .Ready(Models { all: models.all.clone(), at: i })
+                return
             }
         }
     }
@@ -68,8 +67,9 @@ fn State.show_categories(mut s: State, category: Category, now: u64) {
             .Eyewear => client.icons.Icon.Eyewear
         }
         let item = kit.navigation.Item.new(c.title(), c.title(), icon.symbol())
-        item.height = 33.0
-        item.symbol_size = 16.0
+        item.height = 32.0
+        item.symbol_size = 20.0
+        item.symbol_gap += 1.0
         item.symbol_tint = .Accent
         rows.push(move item)
     }
@@ -82,7 +82,7 @@ fn State.mascot_sheet(s: State, f: Form, category: Category, p: kit.Palette, mut
     let o = kit.Dialog { title: "Edit Mascot", w: 680.0, confirm_title: "Done", header: .Form }
     kit.sidebar_sheet(mut v, "editor", s.sheet, o, p, 190.0, 560.0, { m => .Sheet(m) }, { mut v, w, h =>
         v.scope("tools", { (move m: kit.navigation.Msg) -> Msg => .Categories(move m) }) { mut v =>
-            s.categories.draw(p.on_pane(), mut v, w, h)
+            s.categories.draw(p.on_quiet_pane(), mut v, w, h)
         }
         v.scope_id().child("tools").child("list").child("rows")
     }) { mut v, w, h =>

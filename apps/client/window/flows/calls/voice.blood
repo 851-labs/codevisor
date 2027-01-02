@@ -45,8 +45,8 @@ fn State.floating_call(s: State) -> bool {
 fn State.call_window(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
     if !s.floating_call() { return }
     // The room for captions is always there, so that the controls stay where they are when somebody speaks.
-    let room = if captions_float_on(client.device.this_system()) { CAPTION_HEIGHT + CAPTION_GAP } else { 0.0 }
-    let size = ui.Size { w: CALL_WIDTH + 2.0 * CALL_MARGIN, h: room + CALL_HEIGHT + 2.0 * CALL_MARGIN }
+    let height = CAPTION_HEIGHT + CAPTION_GAP + CALL_HEIGHT
+    let size = ui.Size { w: CALL_WIDTH + 2.0 * CALL_MARGIN, h: height + 2.0 * CALL_MARGIN }
     let pill = s.location(size, CALL_WIDTH)
     let spec = dev_tools.window.spec("VoiceCall", size, s.appearance)
     spec.role = .Floating { focus: call_focus(client.device.this_system()) }
@@ -63,12 +63,8 @@ fn State.call_window(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
 priv fn call_focus(system: client.device.System) -> ui.PanelFocus {
     if system is .Mac { .NoKey } else { .NonActivating }
 }
-/// On Windows the clear part of a panel takes the clicks that are meant for what is behind it, so the panel has no room
-/// for captions there yet.
-fn captions_float_on(system: client.device.System) -> bool { !(system is .Windows) }
 /// What the panel of the call shows over the controls.
 priv fn State.caption(s: State) -> Option<str> {
-    if s.floating_call() && !captions_float_on(client.device.this_system()) { return .None }
     if s.chosen.voice.call is .Live(c) && c.caption is .Some(said) { .Some(said.text.clone()) } else { .None }
 }
 fn State.draw_call_window(s: State, mut v: ui.View<Msg>) {
@@ -95,6 +91,8 @@ priv fn status(c: client.voice.line.Call, now: u64) -> str {
     let minutes = seconds / 60
     let rest = seconds % 60
     let tail = if rest < 10 { "0$rest" } else { "$rest" }
+    if chat.route is .Gone { return "No device · $minutes:$tail" }
+    if chat.route is .Switching { return "Switching · $minutes:$tail" }
     let state = if chat.remote > 0.02 { "Speaking" } else if chat.mic is .Muted { "Muted" } else { "Listening" }
     "$state · $minutes:$tail"
 }
@@ -110,8 +108,10 @@ fn State.call_pill(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>)
                     "Allow microphone access in Settings, then quit and reopen Codevisor."
                 } else { reason.message() }
                 v.text_box("reason", advice, .Fill, .Fixed(44.0), style)
-                if reason is .MicrophoneDenied && !(client.device.this_system() is .Linux) {
-                    kit.button(mut v, "permissions", "Settings", kit.Button {}, p, .Voice(.Permissions))
+                // On Linux the settings of each desktop are another program.
+                let has_settings = reason is .MicrophoneDenied | .CombinedDevice
+                if has_settings && !(client.device.this_system() is .Linux) {
+                    kit.button(mut v, "permissions", "Settings", kit.Button {}, p, .Voice(.OpenSettings))
                 }
                 kit.button(mut v, "retry", "Retry", kit.Button {}, p, .Voice(.Retry))
                 kit.icon_button(mut v, "close", "Dismiss", .Xmark, kit.IconButton {}, p, .Voice(.Stop))

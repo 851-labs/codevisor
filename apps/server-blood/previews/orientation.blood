@@ -9,6 +9,7 @@ priv const EXIF_SEGMENT: u8 = 225
 priv const EXIF_HEAD: [u8; 6] = [69, 120, 105, 102, 0, 0]
 const LITTLE_ENDIAN: u8 = 73
 
+// Independent: a camera can be turned and mirrored in eight ways, and these three in any combination are all of them.
 @derive(Copy, Eq, Show) pub struct Orientation { pub swaps_axes: bool = false, pub flips_x: bool = false, pub flips_y: bool = false }
 
 pub fn orientation_of(jpeg: [u8]) -> Orientation {

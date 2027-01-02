@@ -87,15 +87,15 @@ priv fn answer_document(id: u64, document: server.files.Document) -> server.wire
         e.text("path")
         e.text(document.path)
         e.text("content")
-        write_text_or_null(mut e, document.content)
+        write_text_or_null(mut e, document.content.text())
         e.text("version")
         e.text(document.version)
         e.text("size")
         e.u64(document.size)
         e.text("writable")
-        e.bool(document.writable)
+        e.bool(document.content is .Editable { .. })
         e.text("reason")
-        write_text_or_null(mut e, document.reason)
+        write_text_or_null(mut e, document.content.reason())
     }
 }
 

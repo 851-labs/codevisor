@@ -2,6 +2,8 @@
 namespace client.composer
 
 @derive(Copy) pub enum Surface { Chat, Bot }
+// Independent: a draft that came back, the skills an agent told of, a model that was waved away and a folder are four
+// subjects. `left_out` only counts.
 pub struct State {
     pub surface: Surface = .Chat
     priv tips: kit.TooltipState = kit.TooltipState.new()
@@ -62,8 +64,11 @@ pub enum Msg {
     CheckSession(core.RequestId), Located(Location), ForkStarted(core.RequestId), CloseFailure
     Goal(GoalMsg), AskedGoal(core.RequestId)
     Suggest(SuggestionMsg), AskedSkills(core.RequestId)
-    DraftStarted(Target, core.RequestId), DraftPick(DraftPick), DraftAction(DraftAction)
-    Asked(core.RequestId), Model(client.models.Event), OpenPicker, OpenControl(Control)
+    DraftStarted(Target, core.RequestId)
+    /// What a machine offered last, for a draft and for a chat.
+    DraftKnown(Target, Vec<client.models.Harness>), HarnessKnown(client.models.Harness)
+    DraftPick(DraftPick), DraftAction(DraftAction)
+    Asked(core.RequestId), Model(client.models.Event), OpenPicker, PickerMenu, OpenControl(Control)
     Rechecking(core.RequestId)
     Pick(client.models.OptionId, str)
     Setting(client.models.OptionId)
@@ -79,6 +84,8 @@ pub enum Out {
     Submit(str, Vec<client.chats.Attachment>)
     Queue(str, Vec<client.chats.Attachment>)
     Stop
+    /// To its page in the settings, as it can't be used before something is done there.
+    AgentSettings(client.models.Obstacle)
 }
 
 pub fn State.new() -> State { State {} }
@@ -97,7 +104,7 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
         .Streaming => s.usage = .Streaming(s.usage.current())
         .ReadUsage(id) => s.usage = .Reading(id, s.usage.current())
         .DismissModel => {
-            s.dismissed_model = s.unavailable()
+            s.dismiss_model_notice()
             if !s.field.is_none() { cmds.focus(s.field) }
         }
         .Dictate(m) => s.dictate(move m, mut cmds)
@@ -114,14 +121,26 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
         .Goal(msg) => s.goal_msg(msg, availability, mut cmds)
         .AskedGoal(id) => if s.goal is .Pending(change) { s.goal = .Saving(id, change.clone()) }
         .Suggest(action) => return s.suggest(move action, availability, mut cmds)
-        .AskedSkills(id) => s.skills = .Fetching(id, s.skills.known())
+        .AskedSkills(id) => s.skills.asked(id)
         .DraftStarted(target, id) => {
             s.search = .Closed
             s.start_draft(move target, id)
             s.picker_title = s.picker.title()
         }
+        .DraftKnown(target, all) => {
+            s.show_known(move target, move all)
+            s.picker_title = s.picker.title()
+        }
+        .HarnessKnown(h) => {
+            s.show_known_harness(move h)
+            s.find_suggestions()
+            s.picker_title = s.picker.title()
+        }
         .DraftAction(.Refresh) => { s.draft_check = .Now; s.refresh_draft() }
-        .Rechecking(id) => s.recheck = .Asking(id)
+        .Rechecking(id) => s.recheck = match s.recheck {
+            .DueFor(chat) => .AskingFor(id, chat.clone())
+            .Resting | .Due(_) | .Asking(_) | .AskingFor(_, _) => .Asking(id)
+        }
         .DraftAction(.Manage) | .DraftAction(.SignIn(_)) => {}
         .DraftPick(pick) => { s.pick_draft(move pick); s.picker_title = s.picker.title() }
         .Asked(id) => { s.asked(id); s.picker_title = s.picker.title() }
@@ -133,7 +152,12 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
         }
         .OpenControl(control) => s.open_control(control, mut cmds)
         .Setting(option) => s.setting(option, mut cmds)
-        .OpenPicker => { s.open_picker(mut cmds); s.picker_title = s.picker.title() }
+        .PickerMenu => cmds.context_menu(s.picker_menu())
+        .OpenPicker => {
+            if s.picker is .Barred(obstacle) { return .Some(.AgentSettings(obstacle.clone())) }
+            s.open_picker(mut cmds)
+            s.picker_title = s.picker.title()
+        }
         .Pick(option, value) => { s.choose(option, value); s.picker_title = s.picker.title() }
         .Mounted { field } => s.field = field
         .File(.Preview(id)) => return s.preview_file(id)

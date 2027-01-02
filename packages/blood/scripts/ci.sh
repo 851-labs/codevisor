@@ -10,9 +10,13 @@
 #
 # CLIENT_TESTS=live takes the tests that use real files, processes, windows or clocks, and without it all run. The result of
 # the others only depends on the code, so after a merge one system is enough for them, and that is Linux. Mac and Windows
-# run them once a day. They also run those of the client after a merge that changed a folder of that system, or how the
-# engine lays out or measures: ci.sh plan makes parts called client for that on a Mac, and ci.sh plan differs answers for
-# Windows. CLIENT_SYSTEM is mac, linux or windows, and mac without it.
+# run them once a day. Windows also runs those of the client after a merge that changed a folder of it, or how the engine
+# lays out or measures: ci.sh plan differs answers for that. A Mac doesn't, because there are only a few. CLIENT_SYSTEM is
+# mac, linux or windows, and mac without it.
+#
+# After a merge, BASE_COMMIT is the last commit of main that a run looked at, whether it passed or not. RED_TESTS has the
+# tests that failed in it, one in each line. Their packages run again until
+# they pass, on a Mac with their ordinary tests only if an ordinary one was red.
 set -eu
 cd "$(dirname "$0")/../../.."
 # ci-tests.mjs says which tests the changes since BASE_COMMIT can affect, or takes all without it, and splits them into
@@ -63,6 +67,7 @@ case "${1:-} ${2:-}" in
     timed sh packages/blood/scripts/linux/starter-test.sh || failed="$failed starter"
     timed sh packages/blood/login_item/linux/test.sh || failed="$failed login"
     timed sh packages/blood/trash/linux/test.sh || failed="$failed trash"
+    timed sh apps/client/saving/linux/test.sh || failed="$failed pdf"
     if [ -n "$failed" ]; then echo "Failed:$failed" >&2; exit 1; fi
     ;;
 "run linux-package")

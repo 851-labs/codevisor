@@ -10,7 +10,7 @@ pub fn count_sub_agent(app: server.app.App, session: server.values.Value) needs 
     if app.settings.reporting.counts == "" { return }
     let machine = session.owned("createdByAgentMachineId")
     count(app, "sub agent created", server.values.object()
-        .with_copy_as("harness_id", session, "harnessId")
+        .with_text("harness_id", known_tag("harness_id", session.said("harnessId")))
         .with_flag("by_bot", is_of_bot(app, .None, .Some(creator)))
         .with_flag("other_machine", machine is .Some(id) && id != app.settings.id)
         .with_flag("uses_worktree", session.owned("worktreeName") is .Some(_)))
@@ -32,7 +32,7 @@ pub fn send_count(app: server.app.App, about: server.values.Value) needs { serve
         .with_copy("timestamp", about)
         .with("properties", properties_for(app).with_all(about.record("properties")))
     let headers: Vec<server.https.Header> = [server.https.Header { name: "Content-Type", value: "application/json" }]
-    let _ = try server.https.Request { url: "${app.settings.reporting.counts}$COUNT_PATH", method: "POST", headers, body: event.to_json(), timeout_ms: COUNTING_MS, is_local: is_here(app.settings.reporting.counts) }.send()
+    let _ = try server.https.Request { url: "${app.settings.reporting.counts}$COUNT_PATH", method: "POST", headers, body: server.https.text_body(event.to_json()), timeout_ms: COUNTING_MS, reach: server.https.plain_or_secure(is_here(app.settings.reporting.counts)) }.send()
 }
 
 priv fn count(app: server.app.App, event: str, properties: server.values.Value) needs { server.app.AppHost } {
@@ -51,7 +51,7 @@ priv fn properties_for(app: server.app.App) -> server.values.Value needs { serve
     let known = server.values.object()
         .with_text("platform", "server")
         .with_text("os", system_name())
-        .with_text("os_version", server.gauges.system_release())
+        .with_text("os_version", known_tag("os_version", server.gauges.system_release()))
         .with_text("arch", processor_name())
         .with_text("app_version", app.settings.version)
         .with_text("release_channel", app.settings.reporting.stage.channel())

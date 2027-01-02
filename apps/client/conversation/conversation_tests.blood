@@ -1,7 +1,7 @@
 /// A chat as somebody uses it. What the machine says comes from `client.samples.Chats`, or from the test.
 namespace client.conversation
 
-struct Page { state: State, out: Option<Out> = .None, header: f32 = 0.0 }
+struct Page { state: State, out: Option<Out> = .None, header: transcript.Header = transcript.Header {} }
 impl ui.App<Msg> for Page {
     fn draw(page: Page, mut v: ui.View<Msg>) {
         page.state.draw(ui.Size { w: v.width(), h: v.height() }, kit.palette_of(v.look()), mut v, page.header)
@@ -113,7 +113,7 @@ test "a message that waits for its machine says so" {
         say(mut d, .Waiting([client.chats.WaitingPrompt { prompt: prompt.clone(), stage: .Sending }]))
         d.advance_ms(600)
         assert !says(d, "Waiting to send")
-        say(mut d, .Waiting([client.chats.WaitingPrompt { prompt: move prompt, stage: .Waiting }]))
+        say(mut d, .Waiting([client.chats.WaitingPrompt { prompt: move prompt, stage: .Waiting(.Away) }]))
         d.advance_ms(600)
         assert says(d, "Waiting to send")
     }
@@ -204,6 +204,21 @@ test "streaming at the end leaves the middle of a long history in place" {
     }
 }
 
+test "older messages are asked for once, while there is still a way to go to the first" {
+    provide { client.samples.Chats } {
+        let d = open_chat("earlier-work-0-chat")
+        let steps: u64 = 0
+        while d.page.state.asks.is_empty() && steps < 800 {
+            d.send_input(.Wheel { x: 450.0, y: 300.0, dx: 0.0, dy: -300.0, precise: true })
+            steps += 1
+        }
+        assert d.page.state.earlier == .Coming && d.page.state.asks.len() == 1
+        assert d.page.state.transcript.rows_above() is .Some(rows) && rows > 20
+        for _ in 0..3 { d.send_input(.Wheel { x: 450.0, y: 300.0, dx: 0.0, dy: -300.0, precise: true }) }
+        assert d.page.state.earlier == .Coming && d.page.state.asks.len() == 1
+    }
+}
+
 test "earlier items are asked for once each time that somebody gets to the first" {
     provide { client.samples.Chats } {
         let d = open_chat("earlier-work-0-chat")
@@ -228,7 +243,7 @@ test "a chat that can’t be read says why, and is asked for again" {
     provide { client.samples.Chats } {
         let d = open_chat("chart-token-spend-per-model-chat")
         d.page.state = State.new(client.workspaces.ChatId { text: "gone" })
-        d.send_msg(.Opening)
+        d.send_msg(.Opening(client.workspaces.MachineId { text: "laptop" }))
         say(mut d, .Failed { reason: "There is no such chat." })
         assert d.shows("This chat can’t be read") && d.shows("There is no such chat.")
         d.click("Try Again")

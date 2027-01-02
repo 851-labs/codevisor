@@ -1,0 +1,53 @@
+namespace client.add_project
+
+priv fn study(remote: Option<str>) -> Repository {
+    let p = api.Project {
+        id: "p", name: "Study", origin: .Codevisor, created_at: "", locations: [], repo_url: remote.clone()
+    }
+    let setup = api.ProjectSetupSource {
+        project_id: "p", folder_path: "/sample/study", needs_initial_commit: true, env_files: []
+    }
+    Repository {
+        source: .Copy(client.workspaces.MachineId { text: "garden" }, p, setup, []), url: (remote ?? "").clone()
+    }
+}
+priv fn places() -> Places { Places { target: "hill", source: "garden" } }
+
+test "every step names the project, and a sign-in the machine that needs it" {
+    let own = study(.Some("https://github.com/team/study.git"))
+    assert Clone.Editing(own.clone()).words(places()).title == "Clone Study to hill?"
+    assert Clone.Copying(own.clone(), "job", .None).words(places()).title == "Clone Study to hill"
+    let ask = Clone.SignIn(own.clone(), "github.com").words(places())
+    assert ask.title == "Sign In to GitHub" && ask.message.starts_with("hill ") && ask.message.contains("Study")
+    let bare = study(.None)
+    assert Clone.Editing(bare.clone()).words(places()).title == "Add a remote for Study"
+    assert Clone.SignIn(bare, "github.com").words(places()).message.starts_with("garden ")
+    let typed = Repository { url: "https://github.com/team/lamp.git" }
+    let words = Clone.Failed(typed, "No").words(places())
+    assert words.title == "Clone lamp to hill?" && words.message == "https://github.com/team/lamp.git"
+}
+test "Return does what the last button says, once there is something to do" {
+    let bare = study(.None)
+    assert !Clone.Editing(bare.clone()).can_go_on()
+    bare.url = "https://github.com/team/study.git"
+    let edit = Clone.Editing(bare.clone())
+    assert edit.can_go_on() && edit.actions().len() == 1 && edit.actions()[0].msg is .Git(.Publish)
+    let failed = Clone.Failed(bare, "No").actions()
+    assert failed.len() == 2 && failed[0].msg is .Git(.CheckAccess) && failed[1].msg is .Git(.Edit)
+    assert Clone.Copying(study(.None), "job", .None).actions().is_empty()
+    let flow = api.GitAuthFlow { id: "trial", host: "github.com", provider: .Github, state: .Waiting }
+    let wait = Clone.Authorizing(study(.None), Login { flow })
+    let id = client.workspaces.MachineId { text: "hill" }
+    assert wait.activity() is .Some(_) && State.Open(id, .Git(wait)).automatic() is .None
+}
+test "a publish that Git refused for want of a name goes on with the sign-in" {
+    let c = ui.Cmds.new<Msg>()
+    let bare = study(.None)
+    bare.url = "https://github.com/team/study.git"
+    let text = "fatal: Authentication failed for 'https://github.com/team/study.git/'"
+    assert bare.receive(.Published(.Err(.Refused { status: 422, message: text })), mut c) is .Queued(_, .Status("github.com"))
+    let full = api.Failure.Refused { status: 422, message: "push_rejected" }
+    assert bare.receive(.Published(.Err(full)), mut c) is .Failed(_, _)
+    let own = study(.Some("https://github.com/team/study.git"))
+    assert Clone.Failed(own, "No").actions().len() == 1
+}

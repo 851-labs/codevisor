@@ -6,17 +6,18 @@ namespace client.computer
 }
 /// Whether the agent uses an app of the computer that this client runs on.
 pub fn Target.is_here(t: Target) -> bool { t.machine.text == "local" }
-pub enum Request {
-    Follow(Target, u64), Retry(Target, u64), Leave
-    /// Somebody closed the live view. It may come back once the agent has paused and then uses an app anew.
-    Rest(Target, u64)
-}
+/// When to look for an app: once the server says that this chat used one, right away, or once the agent has let go of
+/// the one that it uses now. That last one is for a live view that somebody closed.
+@derive(Copy, Eq) pub enum Begin { Announced, Now, AfterPause }
 pub enum Update {
-    Waiting, Starting(str), Desktop(client.desktops.Event)
+    Waiting, Starting(str), Renamed(str), Desktop(client.desktops.Event)
     Pointer { shape: rfb.Bitmap, x: u64, y: u64, hot: u64 }, HidePointer
 }
-pub struct Event { pub generation: u64, pub update: Update }
+/// How many live views a window has at once, one for each chat that is beside the others.
+pub const VIEWS: u64 = 4
+/// The live views of a window, each by a number of its own. A new attempt gets a new number.
 pub service Preview {
-    fn send(move request: Request)
-    fn take_events() -> Vec<Event>
+    fn open(view: u64, target: Target, begin: Begin)
+    fn close(view: u64)
+    fn take_updates(view: u64) -> Vec<Update>
 }

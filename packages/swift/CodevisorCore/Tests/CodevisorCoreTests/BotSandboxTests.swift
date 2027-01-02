@@ -102,29 +102,69 @@ struct BotSandboxTests {
     #expect(editor.createdBot?.serverId == sandbox.id)
   }
 
-  @Test("Deleting a bot retires only the sandbox linked to its workspace and device")
-  func retireLinkedSandbox() async throws {
+  @Test("Deleting a bot deletes only the sandbox linked to its workspace and device, and its chats aren't wanted")
+  func deletesLinkedSandbox() async throws {
+    let fixture = try await sandboxBot()
+
+    try await fixture.environment.machines.retireSandbox(forDeletedWorkspace: UUID(), on: fixture.bot.serverId)
+    #expect(try await fixture.owner.sandboxes().count == 2)
+    let failure = await fixture.environment.deleteBot(fixture.bot, reportingTo: fixture.reporter)
+
+    #expect(failure == nil)
+    #expect(try await fixture.owner.sandboxes().map(\.id) == ["other"])
+    #expect(fixture.owner.sandboxesDestroyedWithChats == ["new-box"])
+    #expect(fixture.reporter.entries.isEmpty)
+  }
+
+  @Test("A sandbox its provider refuses to delete after the request was accepted is said as well")
+  func sandboxRefusedLater() async throws {
+    let fixture = try await sandboxBot()
+    fixture.owner.sandboxRefusal = "It still runs and can cost money. Codevisor tries again every hour."
+
+    let failure = try #require(await fixture.environment.deleteBot(fixture.bot, reportingTo: fixture.reporter))
+
+    #expect(failure.message == fixture.owner.sandboxRefusal)
+    #expect(fixture.reporter.entries.map(\.title) == [failure.title])
+  }
+
+  @Test("A sandbox that can't be deleted is said until the person closes it, and the bot is gone all the same")
+  func sandboxRemains() async throws {
+    let fixture = try await sandboxBot()
+    fixture.owner.sandboxDestroyError = CodevisorServerClientError.httpStatus(
+      409, #"{"error":"Box: destroying it failed"}"#)
+
+    let failure = try #require(await fixture.environment.deleteBot(fixture.bot, reportingTo: fixture.reporter))
+
+    #expect(failure.title == "\(fixture.bot.name) is deleted, but its sandbox isn’t")
+    #expect(failure.message.hasSuffix("Box: destroying it failed"))
+    #expect(fixture.reporter.entries.map(\.message) == [failure.message])
+    #expect(fixture.environment.bots.bots.isEmpty)
+  }
+
+  private func sandboxBot() async throws -> (
+    environment: AppEnvironment, owner: SyncFakeServerClient, bot: Bot, reporter: ErrorReporter
+  ) {
     let sandbox = accountMachine("new-box")
-    let local = SyncFakeServerClient(projects: [], sessions: [])
-    local.configureInfoCloudDeviceId("owner")
-    let environment = makeEnvironment(local, sandbox: sandbox, remote: SyncFakeServerClient(projects: [], sessions: []))
+    let owner = SyncFakeServerClient(projects: [], sessions: [])
+    owner.configureInfoCloudDeviceId("owner")
+    let remote = SyncFakeServerClient(projects: [], sessions: [])
+    remote.botCreateHandler = { .fixture(name: $0.name) }
+    let environment = makeEnvironment(owner, sandbox: sandbox, remote: remote)
+    environment.machines.sandboxDeletionLooks = [.zero, .zero, .zero]
     await environment.machines.refreshStatus(for: CodevisorMachine.local.id)
-    let workspace = UUID()
-    local.sandboxCreateHandler = { request in
+    let bot = try await environment.bots.create(
+      ServerCreateBotRequest(name: "Helper", symbolName: "ant", harnessId: "codex", projectIds: []), on: sandbox.id)
+    owner.sandboxCreateHandler = { request in
       ServerSandbox(
         id: request.id, vendor: "tart", name: "Box", state: "ready",
-        deviceId: request.id, workspaceId: workspace.uuidString)
+        deviceId: request.id, workspaceId: bot.workspaceId.uuidString)
     }
     for device in ["other", "new-box"] {
-      _ = try await local.createSandbox(
+      _ = try await owner.createSandbox(
         ServerSandboxRequest(
-          id: device, profileId: "profile", projectId: UUID(), workspaceId: workspace, harnessId: "codex"))
+          id: device, profileId: "profile", projectId: UUID(), workspaceId: bot.workspaceId, harnessId: "codex"))
     }
-
-    try await environment.machines.retireSandbox(forDeletedWorkspace: UUID(), on: sandbox.id)
-    #expect(try await local.sandboxes().count == 2)
-    try await environment.machines.retireSandbox(forDeletedWorkspace: workspace, on: sandbox.id)
-    #expect(try await local.sandboxes().map(\.id) == ["other"])
+    return (environment, owner, bot, ErrorReporter())
   }
 
   @Test("Cancelling a pending sandbox tears it down without creating a bot")

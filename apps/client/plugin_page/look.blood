@@ -1,0 +1,18 @@
+namespace client.plugin_page
+
+/// How the app looks around the page.
+// Independent: whether it is dark, and the color that its theme has behind pages, which nobody knows before the first
+// drawing.
+@derive(Copy, Eq, Show) struct Look { is_dark: bool = false, paper: Option<Paper> = .None }
+/// The color that the app has behind the page.
+@derive(Copy, Eq, Show) pub struct Paper { priv r: u8, priv g: u8, priv b: u8 }
+fn Paper.of(c: ui.Color) -> Paper {
+    Paper { r: ui.linear_to_srgb_u8(c.r), g: ui.linear_to_srgb_u8(c.g), b: ui.linear_to_srgb_u8(c.b) }
+}
+/// For the page of our server around that of the plugin. Chromium shows one without a color on white or on a black of
+/// its own, and so it does with a frame that isn't as light or dark as the page around it.
+fn Look.script(l: Look) -> str {
+    let theme = if l.is_dark { "dark" } else { "light" }
+    let color = if l.paper is .Some(p) { "page.background = 'rgb(${p.r}, ${p.g}, ${p.b})'; " } else { "" }
+    "{ const page = document.documentElement.style; page.colorScheme = '$theme'; ${color}window.codevisorHost?.setTheme('$theme') }"
+}

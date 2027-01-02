@@ -276,3 +276,98 @@ describe("an archived sandbox that its provider won't delete", () => {
     expect((await world.deps.records.existing(id)).backupError).toBeUndefined()
   })
 })
+
+const withBackup = async (world: FakeSandboxWorld) => {
+  world.workspaces = [{ id: "ws-1", isArchived: false }]
+  await round(world)
+  const before = saves(world)
+  world.workspaces = []
+  return before
+}
+
+describe("a sandbox whose chats the person has deleted too", () => {
+  it("is deleted without saving anything, with the backup of before", async () => {
+    const { world, id, allow } = await refusingWorld()
+    const before = await withBackup(world)
+    allow()
+
+    await world.manager.destroy(id, { discardsChats: true })
+    await world.settled()
+
+    expect(saves(world)).toBe(before)
+    expect(world.provider.machines.size).toBe(0)
+    expect(await world.deps.records.get(id)).toBeUndefined()
+    expect(await world.deps.services.store.archive(world.deps.userId, id)).toBeUndefined()
+  })
+
+  it("is deleted when the sandbox says so itself, but only for its own workspace", async () => {
+    const { world, id, allow } = await refusingWorld()
+    await withBackup(world)
+    allow()
+    const { deviceId = "" } = await world.deps.records.existing(id)
+
+    await world.manager.workspaceDeleted(deviceId, "ws-other")
+    await world.manager.workspaceDeleted("another-device", "ws-1")
+    await world.settled()
+    expect((await world.deps.records.existing(id)).state).toBe("ready")
+
+    await world.manager.workspaceDeleted(deviceId, "WS-1")
+    await world.manager.destroy(id, { discardsChats: true }).catch(() => undefined)
+    await world.settled()
+    expect(await world.deps.records.get(id)).toBeUndefined()
+  })
+
+  it("is paused when the provider refuses, and goes within the hour", async () => {
+    const { world, id, attempts, allow } = await refusingWorld()
+    const before = await withBackup(world)
+
+    await world.manager.destroy(id, { discardsChats: true })
+    await world.settled()
+    const kept = await world.deps.records.existing(id)
+    expect(kept).toMatchObject({ state: "ready", power: "paused", deletion: { asked: true } })
+    expect(kept.error).toMatch(/destroying it failed: missing permission/)
+    expect(kept.backupError).toMatch(/^Paused, so only its disk.*tries again every hour/)
+    await round(world)
+    expect(attempts()).toBe(1)
+
+    allow()
+    await round(world, HOUR)
+    expect(saves(world)).toBe(before)
+    expect(world.provider.machines.size).toBe(0)
+    expect(await world.deps.records.get(id)).toBeUndefined()
+  })
+})
+
+describe("a sandbox that somebody deleted while its provider refuses", () => {
+  it("keeps its saved chats and goes within the hour", async () => {
+    const { world, id, allow } = await refusingWorld()
+    world.workspaces = broughtBack
+
+    await world.manager.destroy(id)
+    await world.settled()
+    expect(machineStates(world)).toEqual(["stopped"])
+    expect((await world.deps.records.existing(id)).backupError).toMatch(/every hour/)
+
+    allow()
+    await round(world, HOUR)
+    expect(await world.deps.records.existing(id)).toMatchObject({
+      state: "archived",
+      hasSavedChats: true
+    })
+    expect(saves(world)).toBe(1)
+  })
+
+  it("is tried again although it still runs where nothing can be paused", async () => {
+    const { world, id, allow } = await refusingWorld()
+    world.workspaces = broughtBack
+    Object.assign(world.provider, { pausing: undefined })
+
+    await world.manager.destroy(id)
+    await world.settled()
+    expect((await world.deps.records.existing(id)).backupError).toMatch(/^It still runs/)
+
+    allow()
+    await round(world, HOUR)
+    expect((await world.deps.records.existing(id)).state).toBe("archived")
+  })
+})

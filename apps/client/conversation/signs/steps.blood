@@ -1,0 +1,43 @@
+/// The steps that Codevisor's own tools do: a workflow, a skill, a look for tools. Their titles say all about how it
+/// went, so the details only have what came out.
+namespace client.conversation
+
+fn gateway_step(
+    turn: str, step: client.chats.Step, bodies: Vec<Reading>, art: Art
+) -> transcript.WorkStep {
+    let sign = step.gateway.sign(step.stage)
+    let icon: client.icons.Icon = match step.gateway {
+        .Discovery => .Search, .Skill { .. } => .SkillBook, .Plain | .Workflow(_) => sign_icon(sign)
+    }
+    let failure: Option<str> = if step.gateway is .Workflow(w) { w.get().failure(step.stage) } else { .None }
+    let out = transcript.WorkStep {
+        id: .Some(row_id(turn, "tool ${step.id}")), title: step.title.clone(), symbol: icon.symbol()
+        picture: step_picture(sign, art), images: shots(step, art)
+    }
+    if failure is .Some(why) { out.detail = why.clone(); return out }
+    let named = other_files(step)
+    out.detail = if named.is_empty() || step.output.is_empty() { "$named${step.output}" } else { "$named\n${step.output}" }
+    for source in step.bodies { out.children.push(body_step(source, bodies, step.output, step.kind, step.gateway)) }
+    out
+}
+
+test "a failed workflow says why under its title, and a good one what came out" {
+    let w = client.chats.Workflow { description: "Open the preview", end: .Failed("No such tab\n    at run (a.js:1)") }
+    let step = client.chats.Step {
+        id: "w", title: "Open the preview — failed: No such tab", kind: .Other("other")
+        stage: .Failed { reason: "", exit: .None }, output: "{}", gateway: .Workflow(std.Box.new(w.clone()))
+    }
+    let made = tool_step("t", step, [])
+    assert made.title == step.title && made.detail == "No such tab" && made.children.is_empty()
+    w.end = .Finished
+    w.sign = .Some(.Site("https://example.org"))
+    step.gateway = .Workflow(std.Box.new(move w))
+    step.stage = .Done { exit: .None }
+    step.output = "done"
+    let image = kit.images.Image { name: "Icon", source: "file:/a.png", width: 32, height: 32 }
+    let made = tool_step("t", step, [], Art {
+        signs: [SignPicture { sign: .Site("https://example.org"), stage: .Ready(image) }]
+    })
+    assert made.detail == "done" && made.picture is .Some(plain) && !plain.has_plate
+    assert made.detail == "done" && made.picture is .Some(p) && p.source == "file:/a.png" && p.shape is .Tile
+}

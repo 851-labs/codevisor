@@ -1,5 +1,6 @@
 namespace server.foreign
 
+// Independent: where a server is written down says nothing about whether Codevisor knows it already.
 struct Finding { harness: str, name: str, is_global: bool, identity: str, is_managed: bool, entry: Entry, row: server.values.Value }
 
 struct Scan { findings: Vec<Finding>, shown: server.values.Value }

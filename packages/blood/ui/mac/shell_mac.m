@@ -249,6 +249,7 @@ static bool            g_key_passed_on = false;
 static bool            g_key_is_bound = false;  // The person's own key bindings say what the key being sent does.
 static NSEvent        *g_silent_key;            // The key being offered to an input method, if it types nothing by itself.
 static bool is_silent_key_text(NSString *text);
+static bool is_control_of_silent_key(NSString *text);
 static void push_command(struct MacShell *s, SEL selector);
 static bool            g_first_press = false;  // The press being sent finds a window without the keyboard.
 static NSMenu         *g_edit_menu = nil;
@@ -320,6 +321,8 @@ static void cursor_follow(uint64_t host, NSEvent *e);
 static void cursor_leave(uint64_t host);
 static bool is_mouse_place(NSEventType t);
 static void click_through_surface(MacShell *s, NSView *sibling, NSEvent *e);
+typedef enum { WHEEL_UNKNOWN, WHEEL_OF_WINDOW, WHEEL_OF_SURFACE } WheelOwner;
+static WheelOwner wheel_owner(NSView *sibling, NSEvent *e);
 static void panes_tick(MacShell *s, double shows_at);
 static bool panes_move(const MacShell *s);
 static void panes_drew(MacShell *s, bool shown);
@@ -1030,6 +1033,7 @@ static void set_display_link_active(MacShell *s, bool active) {
 
 #include "cover_mac.inc"
 #include "panel_parts_mac.inc"
+#include "next_key_mac.inc"
 
 // A borderless panel takes key when allowsKey is YES (default), or stays non-key when NO
 // (UI_WINDOW_NO_KEY / OverlayHud); it never becomes the app's main window.
@@ -1641,8 +1645,9 @@ static bool is_title_press(NSEvent *e) {
     bool accepted = false;
     bool had_preedit = s->ime_preedit.len > 0u;
     bool composed = had_preedit || s->ime_had_preedit;
-    if (!composed && is_silent_key_text(str)) {
-        s->ime_handled_key = false;
+    if (is_control_of_silent_key(str) || (!composed && is_silent_key_text(str))) {
+        // It types nothing. The app gets the key itself, unless that was for the text being composed.
+        s->ime_handled_key = had_preedit;
         pthread_mutex_unlock(&s->mu);
         free(heap_utf8);
         return;
@@ -2518,19 +2523,7 @@ static void detach_appkit(MacShell *s) {
         if (was_key && NSApp && NSApp.isActive) {
             NSWindow *kw = [NSApp keyWindow];
             if (!kw || kw == closing) {
-                __block NSWindow *next = nil;
-                // Unlike orderedWindows (scripting API), this includes activating NSPanels.
-                [NSApp enumerateWindowsWithOptions:NSWindowListOrderedFrontToBack
-                                        usingBlock:^(NSWindow *cand, BOOL *stop) {
-                    if (cand == closing || !cand.isVisible || cand.isMiniaturized) return;
-                    if (!cand.canBecomeKeyWindow) return;
-                    if ((cand.collectionBehavior & NSWindowCollectionBehaviorIgnoresCycle) != 0)
-                        return;
-                    if ([cand isKindOfClass:[NSPanel class]] &&
-                        (cand.styleMask & NSWindowStyleMaskNonactivatingPanel) != 0) return;
-                    next = cand;
-                    *stop = YES;
-                }];
+                NSWindow *next = next_key_window(closing);
                 if (next) { [next makeKeyWindow]; resync = true; }
             }
         }
@@ -3632,13 +3625,9 @@ static uint64_t blood_ui_poll_impl(
                             tl_live_poll.in_appkit_send = false;
                         }
                     } else if (t == NSEventTypeScrollWheel) {
-                        if (has_sibling && hosted_sibling_for_view(dst, shell_hit_view(dst, e.locationInWindow))) {
-                            end_shell_borrow(dst);
-                            dst = NULL;
-                            tl_live_poll.in_appkit_send = true;
-                            [NSApp sendEvent:e];
-                            tl_live_poll.in_appkit_send = false;
-                        } else {
+                        NSView *over = has_sibling ? hosted_sibling_root(dst, shell_hit_view(dst, e.locationInWindow)) : nil;
+                        const WheelOwner owner = over ? wheel_owner(over, e) : WHEEL_OF_WINDOW;
+                        if (owner != WHEEL_OF_SURFACE) {
                             // A wheel may be the first event over this window, or the first
                             // after a zoom. Route it at the event's actual logical position.
                             if (dst->metal_view) {
@@ -3662,6 +3651,14 @@ static uint64_t blood_ui_poll_impl(
                                 .b = (int32_t)lround(e.scrollingDeltaY * unit),
                                 .t_ns = ts,
                             });
+                        }
+                        // Until it is known both hear of it.
+                        if (owner != WHEEL_OF_WINDOW) {
+                            end_shell_borrow(dst);
+                            dst = NULL;
+                            tl_live_poll.in_appkit_send = true;
+                            [NSApp sendEvent:e];
+                            tl_live_poll.in_appkit_send = false;
                         }
                     } else if (t == NSEventTypeMagnify && dst->metal_view
                                && !(has_sibling && hosted_sibling_for_view(dst, shell_hit_view(dst, e.locationInWindow)))) {

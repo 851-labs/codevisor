@@ -67,16 +67,24 @@ fn Speed.name(speed: Speed) -> str {
     }
 }
 
-enum ModelChoice { Unspecified, Selected { value: str } }
+/// The model that the next turn runs with. An effort and a speed are always those of this model.
+enum ModelChoice { Unspecified, Selected { pick: Pick } }
 
-fn ModelChoice.from_value(value: str) -> ModelChoice {
-    if value == "" { .Unspecified } else { .Selected { value: value.clone() } }
+// Independent: a model lists its efforts and its speeds apart, and each has a default of its own where none was chosen.
+struct Pick { model: str, effort: Option<str> = .None, speed: Option<Speed> = .None }
+
+/// This model with the effort and the speed of before.
+fn ModelChoice.renamed(choice: ModelChoice, model: str) -> ModelChoice {
+    if model == "" { return .Unspecified }
+    .Selected { pick: if choice is .Selected { pick } { Pick { model: model.clone(), ..pick.clone() } } else { Pick { model: model.clone() } } }
 }
+
+fn ModelChoice.pick(choice: ModelChoice) -> Option<Pick> { if choice is .Selected { pick } { .Some(pick.clone()) } else { .None } }
 
 fn ModelChoice.value(choice: ModelChoice) -> str {
     match choice {
         .Unspecified => "",
-        .Selected { value } => value.clone(),
+        .Selected { pick } => pick.model.clone(),
     }
 }
 
@@ -110,13 +118,13 @@ fn Choices.restore(mut choices: Choices, saved: server.values.Value) {
 
 fn Choices.change(mut choices: Choices, event: Choice) {
     match event {
-        .Open { model } => choices.model = ModelChoice.from_value(server.harness.sanitized_model(model)),
+        .Open { model } => choices.model = choices.model.renamed(server.harness.sanitized_model(model)),
         .Listed { models } => {
             choices.models = models.clone()
             choices.adopt_default_effort()
         },
         .Pick { model } => choices.pick_model(model),
-        .Effort { value } => choices.effort = .Some(value.clone()),
-        .Speed { value } => choices.speed = .Some(value),
+        .Effort { value } => if choices.model is .Selected { pick } { choices.model = .Selected { pick: Pick { effort: .Some(value.clone()), ..pick.clone() } } },
+        .Speed { value } => if choices.model is .Selected { pick } { choices.model = .Selected { pick: Pick { speed: .Some(value), ..pick.clone() } } },
     }
 }

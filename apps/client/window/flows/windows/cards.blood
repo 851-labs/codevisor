@@ -22,7 +22,31 @@ fn State.on_card(mut s: State, m: kit.ToastMsg, mut cmds: ui.Cmds<Msg>) {
     if pressed == .Some(UNSAVED.clone()) {
         for one in move std.mem.take(mut s.overlays.cards.unsaved) { s.save_again(one) }
     }
+    let .Some(id) = pressed else { return }
+    if id == KEPT_SANDBOX { s.open_settings(.Some(client.settings.places.Link { place: .Sandboxes }), cmds.now()) }
+    if (try id.strip_prefix(UNSEEN_SANDBOX)) is .Ok(box) { s.chosen.rentals.release(box.clone()) }
 }
+/// It goes on costing money, so it waits for the person.
+priv fn State.tell_rental(mut s: State, news: client.rentals.News, mut cmds: ui.Cmds<Msg>) {
+    s.tell(match news {
+        .Kept { machine, name, why } => {
+            let chat = s.known.archived.find({ w => w.machine.text == machine })
+            if chat.is_none() { chat = s.known.workspaces.find({ w => w.machine.text == machine }) }
+            let title = if chat is .Some(w) { w.title.clone() } else { name.clone() }
+            kit.Toast {
+                id: KEPT_SANDBOX, kind: .Error, is_persistent: true, action: "Show in Settings"
+                text: "The Sandbox of “$title” Is Still There", detail: why.clone()
+            }
+        }
+        .Unseen { box, why } => kit.Toast {
+            id: "$UNSEEN_SANDBOX$box", kind: .Error, is_persistent: true, action: "Delete Anyway"
+            text: "Your Key Doesn’t See a Sandbox", detail: why.clone()
+        }
+    }, mut cmds)
+}
+priv const KEPT_SANDBOX: str = "sandbox-kept"
+priv const UNSEEN_SANDBOX: str = "sandbox-unseen "
+
 /// Under the toolbar, over the page and its drawers.
 fn State.draw_cards(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let room = ui.Box {
@@ -94,6 +118,7 @@ fn State.follow_save(mut s: State, setting: client.preferences.Setting, is_saved
 /// the cover of the start to go.
 fn State.settle_cards(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.launch.covered() { return }
+    for news in move s.chosen.rentals.take_news() { s.tell_rental(news, mut cmds) }
     let notices = s.chosen.harnesses.take_notices()
     if notices.is_empty() { return }
     // A list that can't be read says as much as none: at worst a card shows once more.

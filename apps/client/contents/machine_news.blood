@@ -1,0 +1,47 @@
+/// What a pane hears about its machine: how awake it is, that its agents changed, and that it is back.
+namespace client.contents
+
+pub fn State.rest(mut s: State, power: client.workspaces.Power, now: u64) {
+    if !(s is .Chat(_)) { return }
+    let .Chat(part) = move std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
+    part.rest(power, now)
+    s = .Chat(move part)
+}
+pub fn State.show_start(mut s: State, start: Option<client.chats.Setup>, now: u64) {
+    if !(s is .Chat(_)) { return }
+    let .Chat(part) = move std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
+    part.show_start(start, now)
+    s = .Chat(move part)
+}
+pub fn State.show_builds(mut s: State, builds: client.conversation.BuildCards, now: u64) {
+    if !(s is .Chat(_)) { return }
+    let .Chat(part) = move std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
+    part.show_builds(builds, now)
+    s = .Chat(move part)
+}
+pub fn State.harnesses_changed(mut s: State, machine: client.workspaces.MachineId) {
+    if s is .Chat(_) {
+        let .Chat(part) = move std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
+        part.harnesses_changed(machine)
+        s = .Chat(move part)
+    }
+    if s is .Side(_) {
+        let .Side(part) = move std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
+        part.harnesses_changed(machine)
+        s = .Side(move part)
+    }
+}
+pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
+    s = match move std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) {
+        .Picker(part) => { part.recover(why); .Picker(move part) }
+        .Chat(part) => { part.recover(); .Chat(move part) }
+        .Shell(part) => { part.recover(why); .Shell(move part) }
+        .Editor(part) => { part.recover(why); .Editor(move part) }
+        .Review(part) => { part.recover(why); .Review(move part) }
+        .Run(part) => .Run(move part), .Side(part) => .Side(move part)
+        .Browser(part) => { part.recover(); .Browser(move part) }
+        .Plugin(part) => { part.recover(); .Plugin(move part) }
+        .Simulator(part) => .Simulator(move part), .Desktop(part) => .Desktop(move part)
+        .NewTab(part) => .NewTab(move part), .Placeholder(content) => .Placeholder(move content)
+    }
+}

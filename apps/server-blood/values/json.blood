@@ -53,11 +53,11 @@ priv fn object_of(node: std.json.DocNode) -> Value {
 }
 
 priv fn write_json(value: Value, mut writer: std.json.Writer) {
-    match value.kind {
+    match value.shape {
         .Null | .Missing => writer.null(),
-        .Flag => writer.bool(value.as_flag() ?? false),
-        .Number => write_json_number(value.as_number() ?? 0.0, mut writer),
-        .Text | .Bytes => writer.str(value.shown_text()),
+        .Flag { on } => writer.bool(on),
+        .Number { number } => write_json_number(number, mut writer),
+        .Text { text } | .Bytes { encoded: text } => writer.str(text),
         .List | .Set => {
             writer.begin_array()
             for item in value.items() { write_json(item, mut writer) }
@@ -67,7 +67,7 @@ priv fn write_json(value: Value, mut writer: std.json.Writer) {
             writer.begin_object()
             let index: u64 = 0
             while index < value.names().len {
-                if value.items()[index].kind != .Missing {
+                if !value.items()[index].is_missing() {
                     writer.key(value.names()[index])
                     write_json(value.items()[index], mut writer)
                 }

@@ -71,9 +71,9 @@ fn detail_rows(mut v: ui.View<Msg>, rows: Vec<InfoRow>, w: f32, p: kit.Palette) 
                 v.stack("icon", ui.Box { w: .Fixed(20.0), h: .Fixed(16.0) }) { mut v =>
                     kit.draw_symbol(mut v, "symbol", one.icon, 10.0, 14.0, ui.SYMBOL_REGULAR, p.secondary)
                 }
-                let font = p.font_with_face(.Body, ui.FACE_MEDIUM)
+                let font = p.font(.Body)
                 let short = kit.truncate_if_needed(mut v, one.value, font, w - 30.0, .Middle)
-                let ink = v.style(ui.Style { font, color: .Some(p.label) })
+                let ink = v.style(ui.Style { font, color: .Some(p.lone_value()) })
                 v.text_box("name", short ?? one.value.clone(), .Fill, .Hug, ink)
                 v.decorative()
             }

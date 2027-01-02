@@ -1,5 +1,6 @@
 namespace server.providers
 
+// Not a state: `method` is the name that a provider gives one of its ways to sign in. Every provider has its own.
 linear struct Login { app: server.app.App, id: str, provider: str, method: str, words: std.sync.Channel<Word> }
 
 struct Question { kind: str, message: str, placeholder: Option<str> = .None, options: Vec<server.values.Value> = [] }

@@ -6,6 +6,9 @@ enum DraftFocus { Idle, AwaitingField }
 
 @derive(Copy, Eq) pub enum Access { Interactive, ReadOnly }
 
+// Independent: whether the chat is open, whether its connection holds and whether somebody may write in it. A chat that
+// is open stays so while the machine is away, and an archived one is read over the same connection. What the agent asks
+// and what is typed meanwhile are the agent's and the person's.
 pub struct State {
     priv progress_panel: ProgressPanel = .Collapsed
     priv access: Access = .Interactive
@@ -20,16 +23,24 @@ pub struct State {
     priv original: Original = .Idle
     priv field: ui.Id = ui.Id.none()
     priv tiles: Vec<Tile> = []
+    priv art: Art = Art {}
+    priv apps: client.chat_apps.State = client.chat_apps.State.new()
+    priv words: WordsPanel = .Closed
+    /// How the sandbox was set up that this chat began with.
+    priv start: Option<client.chats.Setup> = .None
     priv bodies: Vec<Reading> = []
     priv browser: Browser = .Idle
     priv chat: client.workspaces.ChatId
     priv stage: Stage = .Closed
+    /// Where it was asked for last.
+    priv home: Option<client.workspaces.MachineId> = .None
     priv connection: ConnectionNotice = .Hidden
     /// Of the machine, when it is a rented one.
     priv power: client.workspaces.Power = .Awake
     priv known: client.chats.Chat = client.chats.Chat {}
+    priv unsaid: Option<Unsaid> = .None
     priv earlier: Earlier = .Resting
-    priv pane_header: f32 = 0.0
+    priv pane_header: transcript.Header = transcript.Header {}
     priv transcript: transcript.State = transcript.State.new()
     priv composer: client.composer.State = client.composer.State.new()
     /// Where the text is in the composer now, for a message that moves from there to its row.
@@ -49,10 +60,14 @@ pub struct State {
 }
 /// The items before the first one that is known.
 @derive(Copy, Eq, Show) enum Earlier {
-    /// They are asked for when the person gets there.
+    /// They are asked for when the person gets near.
     Resting
+    /// They come while the person is still on the way there.
+    Coming
     /// They come, or the machine is away. Then they are asked for when the person gets there again.
     Asked { height: f32 }
+    /// Their machine is away, and they were never read here. They are asked for once it is back.
+    Away
     /// Keep the space above the first message until this presentation is replaced.
     Complete
 }
@@ -62,7 +77,9 @@ enum Ask {
         delivery: client.chats.Delivery, text: str, attachments: Vec<client.chats.Attachment>
         from: Option<transcript.TypedPosition>
     }
+    SendForApp(client.chat_apps.Message)
     Stop, CancelResume, LoadEarlier, Details(str), Retry(str), Discard(str), Queue(client.chats.QueueChange)
+    AnswerAgain(client.chats.Prompt)
 }
 
 @derive(Copy) pub enum RunPlacement { Split, Tab }
@@ -70,11 +87,14 @@ pub enum Msg {
     OpenRun(str, str, RunPlacement)
     Clock(client.local_time.WallClock), ClockDue(i64)
     ToggleProgress
+    /// Somebody with a screen reader is here to hear the answer that came.
+    SayAnswer
     Queue(QueueAction)
     ArchiveChild(Child), RemoveArrival(client.rentals.Arrival)
     Children(kit.PopoverMsg), VisitChild(client.workspaces.MachineId, client.workspaces.ChatId)
     /// For the live view, which is the window's.
-    Live(client.live_view.Msg)
+    /// To the live view of this number.
+    Live(u64, client.live_view.Msg)
     Installation(client.chats.Installation), InstallPressed(client.workspaces.ChatId, client.chats.Installation)
     ShowTool(str), RevealConnection(u64), ResetTab
     Questions(client.questions.Msg), CardInput(u64, client.questions.Msg)
@@ -83,12 +103,18 @@ pub enum Msg {
     RetryFiles(str), DiscardFiles(str)
     ShowFind, FindTimeout(u64), Find(kit.FindMsg), Field(ui.Id), Searching(core.RequestId), Found(client.find.Answer)
     FromDraft(Option<client.models.Selection>)
+    LoadingSign(client.chats.Sign, core.RequestId), DarkSigns(bool)
+    Words(kit.PopoverMsg), WordsText(kit.markdown.Msg)
+    Apps(client.chat_apps.Msg)
+    LoadingShot(str, core.RequestId), LoadingBuildIcon(str, core.RequestId)
     LoadingImage(str, core.RequestId), Image(client.media.Event)
     Reading(transcript.RowId, core.RequestId), Body(client.chats.BodyEvent)
     BrowserStarted(core.RequestId), BrowserAnswer(client.links.Answer), RetryLink, DismissLink
     Event(client.chats.ChatEvent)
-    /// It was asked for the chat.
-    Opening
+    /// It was asked for the chat on this machine.
+    Opening(client.workspaces.MachineId)
+    /// Its sandbox has another machine, where the chat goes on. What is known stays until that one answers.
+    Moved(client.workspaces.MachineId)
     /// The answer takes a while.
     Slow
     /// The first thing that was asked went out. A prompt has this id from now on.
@@ -98,13 +124,14 @@ pub enum Msg {
     /// The line over the first item came in sight, or went out of it.
     ReachedFirst { height: f32 }, LeftFirst
     OlderPrompt, NewerPrompt
-    PaneHeader(f32), TypedAt(transcript.TypedPosition)
+    PaneHeader(transcript.Header), TypedAt(transcript.TypedPosition)
 }
 @derive(Eq, Show) pub enum Out {
     ResetTab, OpenFile(str), Preview(Vec<client.chats.PreviewFile>, i64, ui.Id), Wake
     TurnSetup(client.chats.SetupChoice)
     PluginSettings(client.workspaces.PluginLink)
     AccountSettings(client.workspaces.ChatId, client.chats.AccountIssue)
+    AgentSettings(client.models.Obstacle)
     Progress(client.workspaces.ChatId, ProgressPanel)
 }
 
@@ -138,9 +165,13 @@ pub fn State.ask(
     if s.stage is .Closed {
         if !shows { return .None }
         client.chats.Chats.open(machine, s.chat)
-        return .Some(.Opening)
+        return .Some(.Opening(machine.clone()))
     }
     if s.stage is .Removed { return .None }
+    if s.home is .Some(home) && home != machine {
+        client.chats.Chats.open(machine, s.chat)
+        return .Some(.Moved(machine.clone()))
+    }
     if s.asks.is_empty() { return .None }
     match s.asks[0] {
         .Send { delivery, text, attachments, .. } => {
@@ -150,10 +181,12 @@ pub fn State.ask(
             }
             return .Some(.Sent { id })
         }
+        .SendForApp(m) => client.chats.Chats.send_for_app(s.chat, m.text, m.name, m.view)
         .ChangeQueue(change) => client.chats.Chats.change_queue(s.chat, change)
         .Stop => client.chats.Chats.stop(s.chat), .CancelResume => client.chats.Chats.cancel_resume(s.chat)
         .LoadEarlier => client.chats.Chats.load_earlier(s.chat)
         .Details(item) => client.chats.Chats.load_details(s.chat, item)
+        .AnswerAgain(prompt) => client.chats.Chats.answer_again(s.chat, prompt)
         .Retry(prompt) => client.chats.Chats.retry(s.chat, prompt)
         .Discard(prompt) => client.chats.Chats.discard(s.chat, prompt)
         .Queue(change) => client.chats.Chats.change_queue(s.chat, change)
@@ -187,7 +220,9 @@ pub fn State.ask_models(s: State, space: client.workspaces.Workspace, shows: boo
     client.models.Models
 } {
     if !shows || !(s.stage is .Open) { return .None }
-    let m = s.composer.ask(space.machine, s.chat, space.main_chat, s.agent_availability()) ?? return .None
+    let m = s.composer.ask(
+        space.machine, s.chat, space.main_chat, s.agent_availability(), .Some(space.project_id.clone())
+    ) ?? return .None
     .Some(.Composer(move m))
 }
 pub fn State.accepts_model(s: State, e: client.models.Event) -> bool { s.composer.accepts(e) }

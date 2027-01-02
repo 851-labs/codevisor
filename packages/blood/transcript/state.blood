@@ -1,6 +1,17 @@
 /// The transcript's state and messages. Draw works out where everything is; its messages carry what they
 /// need from there, so handling one never measures text.
 namespace transcript
+/// What the left button holds.
+@derive(Copy) enum Hand {
+    Free
+    /// Down on the words, and not moved yet.
+    Pressed { x: f32, y: f32 }
+    /// The end of the selection, with where the pointer is and how far past an edge that is.
+    Selects { x: f32, y: f32, overshoot: f32 }
+    /// The thumb of the scroller: where the pointer took it, from its top, and where it has pulled it, 0 to 1.
+    Thumb { at: f32, share: f32 }
+}
+
 pub struct State {
     pub rows: Vec<Row> = []
     pub highlight: Mark = .None
@@ -44,6 +55,9 @@ pub struct State {
     priv prepared: PreparedRows = PreparedRows {}
     priv anchor: Anchor = .End
     priv end_hold: EndHold = .Free
+    /// What the cursor of a screen reader is on, and the rows out of reach that it can jump to.
+    priv reader: Option<ReaderSpot> = .None
+    priv landmarks: Vec<RowId> = []
     /// The line measured at this scroll position. A different position invalidates it.
     priv reading: Option<ReadingLine> = .None
     /// Moves what is drawn away from `at`, and dies out.
@@ -56,18 +70,13 @@ pub struct State {
     priv overscroll: f32 = 0.0
     /// The window's height, for the rubber band.
     priv window_height: f32 = 600.0
-    /// Tells a drag's timer whether it is still wanted.
-    priv drag_timer_id: u64 = 0
+    /// So many times a drag began to scroll, which tells the last timer from those before.
+    priv autoscroll_count: u64 = 0
     /// The scroller while it shows, and the trackpad gesture that moves the page.
     priv scrollbar: Option<ui.engine.Bar> = .None
     priv trackpad_gesture: ui.engine.Swipe = ui.engine.Swipe {}
     priv selection: Option<kit.markdown.Selection> = .None
-    /// The pointer while it drags out a selection.
-    priv drag: Option<(f32, f32)> = .None
-    priv has_dragged: bool = false
-    priv pressed_at: Option<(f32, f32)> = .None
-    /// How far past an edge the drag is.
-    priv drag_overshoot: f32 = 0.0
+    priv hand: Hand = .Free
     priv hover: Hover = .Nothing
     priv focused: bool = false
     /// The panels of code that a person wrapped, or with `wraps_code` those that they didn't want so.
@@ -82,9 +91,9 @@ pub struct State {
     priv disables_motion: bool = false
     /// One row on a page that scrolls by itself.
     priv is_embedded_row: bool = false
+    /// Their rows, as the last frame showed them.
+    priv apps_in_sight: Vec<RowId> = []
     priv tips: kit.TooltipState = kit.TooltipState.new()
-    /// Where the pointer took the scroll thumb, from its top, and where it has pulled it, 0 to 1.
-    priv thumb_drag: Option<(f32, f32)> = .None
     priv empty_doc: kit.markdown.Doc = kit.markdown.Doc {}
     /// Messages between the composer and their bubble.
     priv send_animations: Vec<SendAnimation> = []
@@ -135,7 +144,8 @@ fn State.prepare_at_end(mut s: State) {
 
 /// Goes to the end and stays there while rows grow. From elsewhere, the last page slides in.
 pub fn State.scroll_to_end(mut s: State, now: u64) {
-    if s.end_hold is .Disclosure(_) | .Finding { s.end_hold = .Free }
+    if s.end_hold is .Disclosure(_) | .Finding | .Reading { s.end_hold = .Free }
+    s.reader = .None
     if !(s.anchor is .End) {
         s.animate_from(motion.Pose { x: s.window_height, v: 0.0 }, motion.REFLOW.enter, now)
         s.prepare_at_end()
@@ -145,6 +155,8 @@ pub fn State.scroll_to_end(mut s: State, now: u64) {
 
 /// Whether it stays at the end while more is written. It stops when the reader scrolls up.
 pub fn State.is_at_end(s: State) -> bool { s.anchor is .End }
+/// How many rows are over the one at the top of the window, and none while it stays at the end.
+pub fn State.rows_above(s: State) -> Option<u64> { if s.anchor is .Row { row, .. } { .Some(row) } else { .None } }
 
 /// Writes more of the reply in row `index`. New words appear one after another.
 fn State.append_to_reply(mut s: State, index: u64, more: str, now: u64) {

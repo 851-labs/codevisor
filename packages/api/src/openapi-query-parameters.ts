@@ -41,6 +41,9 @@ const queryParameterBuilders: Partial<Record<Endpoint, QueryParameterBuilder>> =
     stringQuery("next")
   ],
   "GET /v1/sandboxes/:id/log": () => [stringQuery("last")],
+  "DELETE /v1/sandboxes/:id": () => [
+    { name: "discardChats", in: "query", schema: { type: "string", enum: ["true"] } }
+  ],
   "DELETE /v1/sandbox-accounts/:id": () => [
     { name: "cascade", in: "query", schema: { type: "string", enum: ["true"] } }
   ],

@@ -114,6 +114,26 @@ priv fn with_server(
         assert refused == "HttpFailure.Refused { status: 401 }"
     }
 }
+@tag("live") test "messages that came together are all here without another wait" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let near = std.sys.Net.connect(std.sys.SocketAddr.localhost(std.sys.Net.local_port(listener)?), .None)?
+        let s = WebSocket.channel(move near)?
+        defer s.close()
+        let far = std.sys.Net.accept(listener)?
+        defer std.sys.Net.close_quiet(move far)
+        // Two whole ones and the start of a third.
+        std.sys.Net.send(far, [0, 0, 0, 0, 1, 'a', 0, 0, 0, 0, 1, 'b', 0, 0, 0, 0, 2, 'c'])?
+        assert s.held()? is .None
+        s.receive()?
+        assert s.held()? is .Some(.Text(a)) && a == "a"
+        assert s.held()? is .Some(.Text(b)) && b == "b"
+        assert s.held()? is .None
+        std.sys.Net.send(far, ['d'])?
+        assert s.message(5000)? is .Text(c) && c == "cd"
+    }
+}
 @tag("live") test "nobody there is told apart from an end in the middle" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let nobody = match move (try Connection.open("http://localhost:1", 5000)) {

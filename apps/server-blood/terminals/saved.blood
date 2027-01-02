@@ -7,6 +7,7 @@ priv const FIRST_REOPENABLE_EXTERNALS: u64 = 3
 
 @derive(std.Json) pub struct SavedTerminals { pub version: u64, pub terminals: Vec<SavedTerminal> }
 
+// Not a state: the fields of a file that other versions read and wrote. `Life` is what becomes of them when they are read.
 @derive(std.Json) @std.Json(rename_all: "camelCase") pub struct SavedTerminal {
     pub terminal_id: str,
     pub session_id: str,

@@ -1,6 +1,13 @@
-import { AgentRuntimeError, harnessFailureKind, plainFailureText } from "@codevisor/agent-runtime"
+import {
+  AgentRuntimeError,
+  harnessFailureKind,
+  normalizePromptInput,
+  plainFailureText,
+  type PromptInput
+} from "@codevisor/agent-runtime"
 import { type ConnectedClient, type EventEnvelope, type PromptQueueItem } from "@codevisor/api"
 import { queuedPrompt } from "@codevisor/chat-core"
+import { sandboxPauseNote } from "@codevisor/chat-core/sandbox-pause-words"
 import { Effect } from "effect"
 
 import {
@@ -352,7 +359,8 @@ const runPromptInBackground = async (
       agentSession.skills
     )
     await run(services.db.recordPromptAppContexts(sessionId, item.id, prompt.delivered))
-    await run(services.agents.prompt(agentSession.sessionId, prompt.input))
+    const input = await withPauseNote(services, routeState, sessionId, item, prompt.input)
+    await run(services.agents.prompt(agentSession.sessionId, input))
     succeeded = true
   } catch (cause) {
     logPromptFailure(sessionId, cause)
@@ -360,6 +368,21 @@ const runPromptInBackground = async (
   } finally {
     await finishPrompt(services, fanout, routeState, serverId, sessionId, item, succeeded)
   }
+}
+
+const withPauseNote = async (
+  services: CodevisorServerServices,
+  { sandboxPauses }: RouteState,
+  sessionId: string,
+  item: PromptQueueItem,
+  input: string | PromptInput
+): Promise<string | PromptInput> => {
+  if (item.text.startsWith("/")) return input
+  const pause = sandboxPauses.untold(await run(services.db.getSessionSummary(sessionId)))
+  if (pause === undefined) return input
+  sandboxPauses.tell(sessionId)
+  const { text, ...rest } = normalizePromptInput(input)
+  return { ...rest, text: `${sandboxPauseNote(pause)}\n\n${text}` }
 }
 
 const missingHarnessWords = async (

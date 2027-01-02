@@ -12,7 +12,7 @@ pub fn State.closed_groups(s: State) -> Vec<str> {
             .Project(m, project) => ids.push("project:project|${m.text}|${std.text.upper(project)}")
             .Repository(repo) => ids.push("project:repo|$repo")
             .Section(id) => if id != client.filing.PINNED { ids.push(group.id()) }
-            .Machine(_) => ids.push(group.id())
+            .Machine(_) | .Profile(_) => ids.push(group.id())
             .Workspaces | .Machines | .Projects => {}
         }
     }
@@ -24,7 +24,8 @@ pub fn State.restore_groups(mut s: State, ids: [str], list: bool, pins: bool) {
     if !list { s.folded.append_move([.Workspaces, .Machines, .Projects]) }
     if !pins { s.folded.push(.Section(client.filing.PINNED.clone())) }
     for key in ids {
-        let group = if key.starts_with("machine:") { Group.Machine(client.workspaces.MachineId { text: key[8..].clone() }) }
+        let group = if key.starts_with(PROFILE_PREFIX) { Group.Profile(key[PROFILE_PREFIX.len()..].clone()) }
+        else if key.starts_with("machine:") { Group.Machine(client.workspaces.MachineId { text: key[8..].clone() }) }
         else if key.starts_with("project:repo|") { Group.Repository(key[13..].clone()) }
         else if key.starts_with("section:") { Group.Section(key[8..].clone()) }
         else if key.starts_with("project:project|") {
@@ -41,9 +42,10 @@ pub fn State.restore_archive(mut s: State, expanded: bool) {
 
 test "folded groups round trip independently of pins and archive depth" {
     let s = State.new()
-    let ids = ["machine:host", "project:repo|repo", "section:examples", "project:project|host|DOCS"]
+    let ids = ["machine:host", "machine:sandbox-profile:small", "project:repo|repo", "section:examples", "project:project|host|DOCS"]
     s.restore_groups(ids, false, false)
     assert !s.list_open() && !s.pins_open() && s.closed_groups() == ids
+    assert s.folded.contains(.Profile("small"))
     assert s.folded.contains(.Project(client.workspaces.MachineId { text: "host" }, "docs"))
     s.restore_archive(true)
     assert s.archive is .Open(10)

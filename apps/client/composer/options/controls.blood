@@ -1,11 +1,6 @@
 namespace client.composer
 
-@derive(Copy, Eq) pub enum Control { Effort, Mode }
-fn matches(opt: client.models.Parameter, control: Control) -> bool {
-    if control is .Mode { return opt.id is .Mode | .Config("mode") }
-    opt.id is .Config("effort") | .Config("reasoning_effort") | .Config("reasoningEffort")
-        || std.text.lower(opt.title) == "effort"
-}
+@derive(Copy, Eq) pub enum Control { Settings, Mode }
 /// A mode that the harness doesn't offer keeps its own name, so that nobody takes it for the harness's usual one.
 fn choice_name(opt: client.models.Parameter) -> str {
     for choice in opt.choices {
@@ -20,33 +15,40 @@ fn State.open_control(s: State, control: Control, mut cmds: ui.Cmds<Msg>) {
     match s.picker {
         .Ready(h) | .Refused(h, _) => open_control_menu(h, control, mut cmds)
         .Draft(d) => if d.catalog is .Ready { all, selected } { open_control_menu(all[selected], control, mut cmds) }
-        .Pending(_, _) | .Saving(_, _, _) | .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Failed(_) => {}
+        .Pending(_, _) | .Saving(_, _, _) | .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Absent(_)
+        | .Checking(_) | .Failed(_) | .Barred(_) => {}
     }
 }
 priv fn open_control_menu(h: client.models.Harness, control: Control, mut cmds: ui.Cmds<Msg>) {
-    for opt in h.options {
-        if !matches(opt, control) || opt.choices.is_empty() { continue }
-        let menu = ui.Menu.new<Msg>()
-        choices(opt, mut menu)
-        cmds.pull_down(move menu)
-        return
+    let menu = ui.Menu.new<Msg>()
+    if control is .Mode {
+        for opt in h.options { if is_mode(opt.id) && !opt.choices.is_empty() { choices(opt, mut menu); break } }
+    } else {
+        for i in settings_of(h) {
+            if !menu.is_empty() { menu.line() }
+            menu.header(h.options[i].title)
+            choices(h.options[i], mut menu)
+        }
     }
+    if !menu.is_empty() { cmds.pull_down(move menu) }
 }
 
 fn State.draw_picker(s: State, room: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     if s.surface is .Bot || room < 48.0 || s.picker is .Initial { return }
     match s.picker {
-        .Ready(h) => s.draw_options(h, room, p, mut v)
+        // Also while the machine is asked, which takes a moment, and after it said no.
+        .Ready(h) | .Pending(h, _) | .Saving(_, h, _) | .Refused(h, _) => s.draw_options(h, room, p, mut v)
         .Draft(d) => if d.catalog is .Ready { all, selected } {
             s.draw_options(all[selected], room, p, mut v)
         } else { s.notice(room, p, mut v) }
-        .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Failed(_) | .Pending(_, _) | .Saving(_, _, _)
-        | .Refused(_, _) | .Initial => s.notice(room, p, mut v)
+        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Absent(_) | .Checking(_) | .Failed(_)
+        | .Barred(_) =>
+            s.notice(room, p, mut v)
     }
 }
 priv fn State.notice(s: State, room: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let enabled = s.picker is .Refused(_, _) | .Failed(_)
-        || s.picker is .Draft(d) && (d.catalog is .Failed(_, _) | .Empty | .Ready { .. })
+    let enabled = s.picker is .Failed(_) | .Barred(_)
+        || s.picker is .Draft(d) && (d.catalog is .Failed(_, _) | .Empty | .Checking { .. } | .Ready { .. })
     let label = kit.GhostLabel { icon_width: 0.0, leading: 6.0, trailing: 6.0, metrics: p.metrics }
     let w = std.num.min(room, label.width(mut v, s.picker_title))
     kit.ghost_button(mut v, "models", w, SIDE, p.ghost_colors(enabled)) { mut v, style =>
@@ -57,14 +59,13 @@ priv fn State.notice(s: State, room: f32, p: kit.Palette, mut v: ui.View<Msg>) {
 
 priv fn State.draw_options(s: State, h: client.models.Harness, room: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let model = h.title.clone()
-    let level = ""
+    let level = settings_words(h)
     let mode = ""
     for opt in h.options {
         if opt.id is .Config("model") {
             model = if missing_model(h) is .Some(_) { "" } else { choice_name(opt) }
         }
-        if matches(opt, .Mode) && !opt.choices.is_empty() { mode = choice_name(opt) }
-        if matches(opt, .Effort) && !opt.choices.is_empty() { level = choice_name(opt) }
+        if is_mode(opt.id) && !opt.choices.is_empty() { mode = choice_name(opt) }
     }
     let selected = !model.is_empty()
     if !selected { model = "Select a model" }
@@ -73,15 +74,15 @@ priv fn State.draw_options(s: State, h: client.models.Harness, room: f32, p: kit
     metrics.type.body = metrics.type.callout
     let secondary = p.ghost_colors(true)
     secondary.metrics = metrics
-    if !p.has_increased_contrast { secondary.label = p.secondary.scale_alpha(0.8) }
+    secondary.label = p.offer()
     let label = kit.GhostLabel {
         icon_width: if selected { 17.5 } else { 0.0 }, leading: 7.0, trailing: 7.0
         tint: .Some(.Color { color: secondary.label }), metrics
     }
     let extra = kit.GhostLabel { icon_width: 0.0, leading: 5.0, trailing: 5.0, metrics }
-    let effort = if level.is_empty() { 0.0 } else { extra.width(mut v, level) }
+    let settings = if level.is_empty() { 0.0 } else { extra.width(mut v, level) }
     let kind = if mode.is_empty() { 0.0 } else { extra.width(mut v, mode) }
-    let (w, width, mode_w) = option_widths(room, label.width(mut v, model), effort, kind)
+    let (w, width, mode_w) = option_widths(room, label.width(mut v, model), settings, kind)
     let colors = secondary
     if selected { colors.label = p.label }
     kit.place(mut v, "model", ui.Rect.new(0.0, 0.0, w, SIDE)) { mut v =>
@@ -92,14 +93,14 @@ priv fn State.draw_options(s: State, h: client.models.Harness, room: f32, p: kit
             if s.search is .Open { surface: .Popup(popup), .. } {
                 kit.make_combo_button(mut v, popup, says, combo_message)
             } else { kit.make_combo_button(mut v, kit.ComboBox.new(), says, combo_message) }
-            v.on_menu(.OpenPicker)
             label.draw(mut v, icon, model, w, SIDE, style)
         }
+        v.on_menu(.PickerMenu)
     }
     if width > 0.0 {
-        kit.place(mut v, "effort", ui.Rect.new(w, 0.0, width, SIDE)) { mut v =>
+        kit.place(mut v, "settings", ui.Rect.new(w, 0.0, width, SIDE)) { mut v =>
             kit.ghost_button(mut v, "level", width, SIDE, secondary) { mut v, style =>
-                kit.ghost_button_action(mut v, "Effort", true, .OpenControl(.Effort))
+                kit.ghost_button_action(mut v, "Model parameters", true, .OpenControl(.Settings))
                 v.describe(0, level)
                 extra.draw(mut v, icon, level, width, SIDE, style)
             }
@@ -133,16 +134,21 @@ pub fn State.model_section(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>
     let detail = if s.picker is .Refused(_, why) { why.clone() } else { "" }
     kit.form_group(mut v, "session", "Model", detail, w, p) { mut v =>
         match s.picker {
-            .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) => {
-                let row = kit.FormRow { title: "Loading Models…", w, is_first: true }
-                kit.form_row(mut v, "loading", row, p) { mut v =>
-                    kit.spinner(mut v, "wait", "Loading Models…", 16.0, p)
-                }
+            .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Absent(_) | .Checking(_) => {
+                let title = if s.picker is .Checking(_) { CHECKING } else { "Loading Models…" }
+                let row = kit.FormRow { title: title.clone(), w, is_first: true }
+                kit.form_row(mut v, "loading", row, p) { mut v => kit.spinner(mut v, "wait", title, 16.0, p) }
             }
             .Failed(why) => {
                 let row = kit.FormRow { title: why.clone(), w, is_first: true }
                 kit.form_row(mut v, "error", row, p) { mut v =>
                     kit.button(mut v, "retry", "Retry", kit.Button {}, p, .OpenPicker)
+                }
+            }
+            .Barred(obstacle) => {
+                let row = kit.FormRow { title: obstacle.words(), w, is_first: true }
+                kit.form_row(mut v, "barred", row, p) { mut v =>
+                    kit.button(mut v, "settings", "Open Settings", kit.Button {}, p, .OpenPicker)
                 }
             }
             .Ready(h) | .Refused(h, _) => model_rows(h, true, w, p, mut v)

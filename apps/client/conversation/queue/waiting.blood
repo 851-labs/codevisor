@@ -3,14 +3,17 @@ namespace client.conversation
 
 /// The line under a message that is on its way, which can have a menu.
 fn stage_row_id(prompt: str) -> transcript.RowId { row_id(prompt, "stage") }
+priv const WAITS_ON_TOOL: str = "Waiting on tool"
 const SEND_NOW: str = "send-now"
 const SEND_AGAIN: str = "send-again"
 const DELETE: str = "delete"
 /// A bubble for what a person wrote, and a line with its sender for anything else.
 fn sent_rows(
-    p: client.chats.Prompt, bodies: Vec<Reading>, tiles: Vec<Tile>, senders: Vec<Child>
+    p: client.chats.Prompt, bodies: Vec<Reading>, tiles: Vec<Tile>, senders: Vec<Child>, waits: str = ""
+    open: Option<transcript.RowId> = .None
 ) -> Vec<transcript.Row> {
-    let .Some(row) = notice_row(p, message_text(p.text, p.more, bodies), senders) else {
+    let text = message_text(p.text, p.more, bodies)
+    let .Some(row) = notice_row(p, text, senders, waits, open == .Some(row_id(p.id, "prompt"))) else {
         return [prompt_row(p, bodies, tiles)]
     }
     let out = [move row]
@@ -27,7 +30,8 @@ fn waiting_rows(
     w: client.chats.WaitingPrompt, shown: bool, tiles: Vec<Tile>, now: u64, senders: Vec<Child>
 ) -> Vec<transcript.Row> {
     if is_notice(w.prompt) {
-        return if shown || w.stage is .Queued { [] } else { sent_rows(w.prompt, [], tiles, senders) }
+        let waits = if w.stage is .AwaitingStep { WAITS_ON_TOOL } else { "" }
+        return if shown || w.stage is .Queued { [] } else { sent_rows(w.prompt, [], tiles, senders, waits) }
     }
     let out: Vec<transcript.Row> = []
     if !shown && !(w.stage is .Queued) {
@@ -38,10 +42,11 @@ fn waiting_rows(
     let waits = client.icons.Icon.Waiting.symbol()
     let line = match w.stage {
         .Sending | .Accepted => return out
-        .Waiting => transcript.Row.delivery("Waiting to send", waits)
+        .Waiting(.Away) => transcript.Row.delivery("Waiting to send", waits)
+        .Waiting(.Updating) => transcript.Row.delivery("Waiting for the update to finish", waits)
         .Queued => return out
         .AwaitingStep => {
-            let row = transcript.Row.delivery("Waiting on tool", waits)
+            let row = transcript.Row.delivery(WAITS_ON_TOOL, waits)
             row.extra_actions = [row_action(SEND_NOW, "Send Now", .Send), row_action(DELETE, "Delete", .Remove)]
             row
         }
@@ -83,14 +88,14 @@ test "what another agent, an event or an app sends never looks like the person w
             "Check totals · They add up."
         )
         (.Event, event.clone(), "Job finished", "Job finished")
-        (.App("Checklist"), "Two are open.", "Checklist sent a message", "Checklist · Two are open.")
+        (.App { plugin: "Checklist", view: "v" }, "Two are open.", "Checklist sent a message", "Checklist · Two are open.")
     ]
     for (source, text, title, queue) in sent {
         let prompt = client.chats.Prompt { id: "p", source: source.clone(), text: text.clone() }
         let around = Surroundings { senders: senders.clone() }
         // The same row from the first moment on, without a bubble and without what a person does with their own.
         let seen: Vec<client.chats.Chat> = [client.chats.Chat { items: [.Prompt(prompt.clone())] }]
-        for stage in [client.chats.Stage.AwaitingStep, .Accepted, .Waiting] {
+        for stage in [client.chats.Stage.AwaitingStep, .Accepted, .Waiting(.Away)] {
             let waits = client.chats.WaitingPrompt { prompt: prompt.clone(), stage: stage.clone() }
             seen.push(client.chats.Chat { waiting: [waits] })
         }

@@ -3,12 +3,22 @@ namespace updater.live
 
 pub shareable extern service Native {
     fn free_bytes(path: [u8]) -> i64 = "codevisor_free_bytes"
+    /// Whether the person may exchange this folder with another one: 1, or 0 if only an administrator may. -1 on a disk
+    /// that can only be read.
+    fn can_replace(folder: [u8]) -> i32 = "codevisor_can_replace"
+    /// What the root mode at that line answers, and only if it is root's. 0 or less if nobody does.
+    fn ask_root(line: [u8], word: [u8], mut answer: [u8]) -> i64 = "codevisor_ask_root"
     fn is_running(process: i64) -> i32 = "codevisor_is_running"
     fn end_process(process: i64, at_once: i32) -> i32 = "codevisor_end_process"
     fn next_process_in(folder: [u8], after: i64) -> i64 = "codevisor_next_process_in"
     /// Windows leaves the window of a program behind the others if nobody clicked to start it. Waits some seconds for
     /// that window, and leaves it there if somebody does something else meanwhile. Nothing elsewhere.
     fn bring_forward(folder: [u8]) = "codevisor_bring_forward"
+    /// The page of an update, for the moment in which neither app has a window: the old one has ended, and the new one
+    /// isn't there yet. It looks like the last page of the old app and stands in the same place. Comes back once the app
+    /// in that folder has a new window, the person has closed the page, or nothing more comes. If the old app hasn't
+    /// ended after 20 seconds, its own page is the one that counts. Only on the Mac, -1 elsewhere.
+    fn show_page(frame: [u8], app: [u8], old_process: i64, icon: [u8], look: [u8]) -> i64 = "codevisor_show_page"
 }
 
 /// Long enough to copy an app or to check its signature on a slow disk.

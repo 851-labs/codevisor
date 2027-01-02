@@ -33,6 +33,7 @@ priv const PAGE_COLUMNS: str = """
     from chat_items
     """
 priv const ITEM_POSITION: str = "select position from chat_items where session_id = ? and (id = ? or lower(message_id) = ?)"
+priv const HOLDER_POSITION: str = "select position from chat_items where session_id = ? and (id = ? or instr(?, id || ':') = 1)"
 priv const PAGE_STATE: str = "select revision as cursor, pending_question, background_tasks, session_plan from sessions where id = ?"
 priv const STATE_UPDATES: str = """
     select payload from session_state where session_id = ?
@@ -50,6 +51,12 @@ priv fn requested_page(mut db: server.db.Database, session: str, request: PageRe
     let page = within_budget(page_rows(mut db, session, request.cursor, limit)?, limit)
     if !request.cursor.ascending() { page.reverse() }
     page_of(mut db, session, summary, page)?
+}
+
+/// Where the item is that a record belongs to. The id of a record is its item's, or begins with it.
+pub fn holder_position(mut db: server.db.Database, session: str, record: str) -> Option<i64> needs { server.db.Host } fails { server.db.Failure } {
+    server.workspaces.require_session(mut db, session)?
+    db.whole(HOLDER_POSITION, [sql.text(session), sql.text(record), sql.text(record)])?
 }
 
 pub fn pending_question_in(raw: Option<str>) -> Option<server.values.Value> {

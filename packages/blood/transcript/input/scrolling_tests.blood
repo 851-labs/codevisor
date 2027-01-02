@@ -61,6 +61,48 @@ test "momentum that reaches the end bounces" {
     assert !d.page.view.is_moving(d.scene.now_ns)
 }
 
+/// The answers from `first` on, under the row that says that older ones come.
+priv fn answers_from(first: u64) -> Vec<RowUpdate> {
+    let rows: Vec<RowUpdate> = [.Changed(Row.history(.Loading).with_id(.from_key(1)))]
+    for i in first..40 {
+        rows.push(.Changed(Row.reply("Answer $i has words.\n\nAnd more.").with_id(.from_key(100 + i))))
+    }
+    rows
+}
+test "momentum waits at the top while older messages come, and goes on with them" {
+    let s = State {}
+    s.sync(answers_from(20), 0)
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    for _ in 0..60 { coast(mut d, -400.0); d.draw_frames(1) }
+    assert d.page.view.rows_above() == .Some(0)
+    assert !d.page.view.trackpad_gesture.spent && !d.page.view.is_moving(d.scene.now_ns)
+    d.page.view.hold_after_header(.from_key(1), HISTORY_HEIGHT)
+    d.page.view.sync(answers_from(0), d.scene.now_ns)
+    d.draw_frames(1)
+    let before = d.page.view.rows_above() ?? 0
+    assert before >= 20
+    coast(mut d, -400.0)
+    d.draw_frames(1)
+    assert d.page.view.rows_above() is .Some(now) && now < before
+}
+test "fingers that pull at the top while older messages come go on with them too" {
+    let s = State {}
+    s.sync(answers_from(20), 0)
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    swipe(mut d, 0.0, .Began)
+    for _ in 0..60 { swipe(mut d, -400.0, .Changed); d.draw_frames(1) }
+    assert d.page.view.rows_above() == .Some(0) && d.page.view.overscroll == 0.0
+    d.page.view.hold_after_header(.from_key(1), HISTORY_HEIGHT)
+    d.page.view.sync(answers_from(0), d.scene.now_ns)
+    d.draw_frames(1)
+    let before = d.page.view.rows_above() ?? 0
+    swipe(mut d, -400.0, .Changed)
+    d.draw_frames(1)
+    assert before >= 20 && d.page.view.rows_above() is .Some(now) && now < before
+}
+
 test "both ends give as far as NSScrollView and come back" {
     for up in [true, false] {
         let d = desk_of(talk(200))
@@ -251,7 +293,7 @@ test "the scroll thumb can be pulled to both ends" {
     d.send_input(.Move { x, y: H + 50.0 })
     assert d.page.view.is_at_end()
     d.send_input(.Up { x, y: H + 50.0 })
-    assert d.page.view.thumb_drag is .None && d.page.view.selection is .None
+    assert !(d.page.view.hand is .Thumb { .. }) && d.page.view.selection is .None
 }
 test "a sideways wheel moves a strip of images, also by the text of another row" {
     let shots = [kit.images.Image { source: "shot $i", name: "Shot $i", width: 200, height: 100 } for i in 0u64..20]
@@ -318,5 +360,27 @@ test "a benchmark sees the rows on fast ways up and down" {
         wheel(mut d, if i < 40 { -90.0 } else { 90.0 })
         let sight = d.page.view.visible_rows_report(d.scene, ui.Id.root())
         assert !sight.is_blank && !sight.is_top_missing && sight.first is .Some(_)
+    }
+}
+
+test "a selection held over the title bar or the message field scrolls, also where the window ends" {
+    for up in [true, false] {
+        let s = talk(200)
+        s.top = 52.0
+        s.bottom = 90.0
+        let d = desk_of(move s)
+        wheel(mut d, -3000.0)
+        d.draw_frames(60)
+        let held = if up { 30.0 } else { H - 60.0 }
+        d.send_input(.Down { x: W / 2.0, y: H / 2.0 })
+        d.send_input(.Move { x: W / 2.0, y: H / 2.0 + 20.0 })
+        let here = first_row(mut d)
+        d.advance_ms(200)
+        assert first_row(mut d) == here
+        d.send_input(.Move { x: W / 2.0, y: held })
+        for _ in 0..90 { d.advance_ms(16) }
+        let there = first_row(mut d)
+        assert if up { there < here } else { there > here }
+        d.send_input(.Up { x: W / 2.0, y: held })
     }
 }

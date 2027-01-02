@@ -1,0 +1,234 @@
+/// The root mode: the only part of the updater that runs as root, and only where nobody else may replace the app. It
+/// knows one place and two versions from its first moment on, and can do nothing but put one of them there. It believes
+/// nothing that the person's programs could have changed: what it runs and what it installs are copies that only root
+/// can write, and it checks those copies.
+namespace updater.live
+
+pub struct Order {
+    pub uid: u32, pub place: str, pub staged: str, pub kept: str, pub old_build: u64, pub new_build: u64
+    /// Whose apps it takes, in the words of `codesign`.
+    pub signed_by: str = SIGNED_BY_US
+}
+/// Where root makes its copies. Each gets a room of its own that was never used before, because a program of the person
+/// can still hold the folder open that left the place, and could lead a copy into it elsewhere.
+pub struct Rooms {
+    home: str, count: u64 = 0
+    /// What left the place with the last exchange. The way back is one step with it.
+    left: Option<str> = .None
+}
+pub fn Rooms.in_folder(home: str) -> Rooms { Rooms { home: home.clone() } }
+/// Nothing if somebody was there before.
+priv fn Rooms.next(mut rooms: Rooms) -> Option<str> needs { std.sys.Fs } {
+    rooms.count += 1
+    let room = "${rooms.home}/${rooms.count}"
+    (try std.sys.Fs.create_dir_mode(room, OWNER_ONLY)).ok()?
+    .Some("$room/app")
+}
+priv const OWNER_ONLY: u32 = 0x1C0
+
+/// The folder of the line is root's, so nobody else can answer there.
+priv fn line_in(home: str) -> str { "$home.sock" }
+priv fn Order.home(order: Order) -> str { updater.root_home(order.uid, updater.change_between(order.old_build, order.new_build)) }
+
+/// Everybody may call. Who it is says the system, not the caller.
+priv const ANYBODY: u32 = 0x1B6
+priv const WAITING_CALLERS: i32 = 2
+priv const LOOK_MS: i32 = 1_000
+
+/// Whom the root mode is there for. It always ends by itself.
+@derive(Copy)
+priv enum Company {
+    /// An administrator has allowed the change. It begins once the chats have paused, or never.
+    Expected { since_ms: u64 }
+    Guard { process: i64 }
+    /// Between two guards, such as one that was ended and the one of the next start.
+    Alone { since_ms: u64 }
+}
+priv const LONGEST_EXPECTED_MS: u64 = 2 * 3_600_000
+priv const LONGEST_ALONE_MS: u64 = 60_000
+/// However many guards there are. Any program of the person could say that it is one.
+priv const LONGEST_MS: u64 = 24 * 3_600_000
+
+/// Nothing when it is time to end.
+priv fn Company.now(company: Company) -> Option<Company> needs { Native, std.sys.Clock } {
+    let now_ms = ms_now()
+    match company {
+        .Expected { since_ms } => if now_ms - since_ms < LONGEST_EXPECTED_MS { .Some(company) } else { .None }
+        .Guard { process } => .Some(if Native.is_running(process) == 1 { company } else { Company.Alone { since_ms: now_ms } })
+        .Alone { since_ms } => if now_ms - since_ms < LONGEST_ALONE_MS { .Some(company) } else { .None }
+    }
+}
+
+/// A change goes to a newer version, and its way back to the one before. With the answer to one question a program of the
+/// person could still have an older Codevisor put back that we published. docs/blood/UPDATE-PATH.md says why that stays.
+pub fn Order.serve(order: Order) -> u8 needs { Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    if order.old_build >= order.new_build || std.os.current_euid() != .Some(0) { return 1 }
+    let home = order.home()
+    let .Some(this) = (try std.sys.Process.self_path()).ok() else { return 1 }
+    if !this.ends_with("$home/${updater.PROGRAM}") { return 1 }
+    let is_done = order.listen(line_in(home))
+    forget(home)
+    if is_done { 0 } else { 1 }
+}
+
+/// The line is open before the look at the app, which can take long on a slow disk. So a caller waits for the answer, and
+/// hears at once when there is nobody any more.
+priv fn Order.listen(order: Order, path: str) -> bool needs { Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let _ = try std.sys.Fs.remove(path)
+    let .Ok(line) = move try std.os.unix_listen_with_mode(path, WAITING_CALLERS, ANYBODY) else { return false }
+    let is_right = updater.is_in_applications(order.place)
+        && order.build_in_place() is .Some(build) && is_whole_app(order.place, build, order.signed_by)
+    if is_right { order.attend(line) }
+    std.os.close_quiet(move line)
+    let _ = try std.sys.Fs.remove(path)
+    is_right
+}
+
+priv fn Order.attend(order: Order, line: std.os.Fd) needs { Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let begun_ms = ms_now()
+    let company = Company.Expected { since_ms: begun_ms }
+    let rooms = Rooms.in_folder(order.home())
+    while ms_now() - begun_ms < LONGEST_MS && company.now() is .Some(now) {
+        company = now
+        let .Some(caller) = next_caller(line) else { continue }
+        let from = (try std.os.unix_peer(caller)).ok()
+        let word = if from is .Some(peer) && peer.uid() == order.uid { hear(caller, LOOK_MS) ?? "" } else { "" }
+        if word == "stay" && from is .Some(peer) { company = Company.Guard { process: (peer.pid() ?? 0).to_i64() } }
+        let _ = try std.os.write_all(caller, std.bytes.of_str(order.answer(word, mut rooms)))
+        std.os.close_quiet(move caller)
+        if word == "end" { break }
+    }
+}
+
+priv fn Order.answer(order: Order, word: str, mut rooms: Rooms) -> str needs { std.sys.Fs, std.sys.Process, Native } {
+    match word {
+        "here" | "stay" => "ready"
+        "staged" => order.put(.Staged, mut rooms)
+        "kept" => order.put(.Kept, mut rooms)
+        "end" => "done"
+        _ => "no"
+    }
+}
+
+/// Which of the two versions is in the place now.
+priv fn Order.build_in_place(order: Order) -> Option<u64> needs { std.sys.Process } {
+    let build = app_build(order.place)?
+    if build == order.old_build || build == order.new_build { .Some(build) } else { .None }
+}
+
+/// Exchanges the app, and says "done" or what stood in the way.
+pub fn Order.put(order: Order, version: updater.Waiting, mut rooms: Rooms) -> str needs { Native, std.sys.Fs, std.sys.Process } {
+    let (folder, build) = match version { .Staged => (order.staged.clone(), order.new_build), .Kept => (order.kept.clone(), order.old_build) }
+    // Somebody could have put another app there in the meantime. That one stays.
+    let now = order.build_in_place() ?? return "Another app is in the place"
+    if now == build { return "done" }
+    let has_left = rooms.left is .Some(app) && is_whole_app(app, build, order.signed_by)
+    let next = (if has_left { rooms.left.clone() } else { order.copy_to_room(folder, mut rooms) }) ?? return "The version could not be copied"
+    if !has_left && !is_whole_app(next, build, order.signed_by) {
+        // Nobody else was ever in there.
+        forget(next)
+        return "The version is not the one that was expected"
+    }
+    if (try std.sys.Fs.exchange(order.place, next)) is .Err(_) { return "The app could not be exchanged" }
+    rooms.left = .Some(next)
+    "done"
+}
+
+/// The new one belongs to whom the old one belonged, so nobody gains or loses a right with an update.
+priv fn Order.copy_to_room(order: Order, version: str, mut rooms: Rooms) -> Option<str> needs { Native, std.sys.Fs, std.sys.Process } {
+    let copy = rooms.next()?
+    if !version.starts_with("/") || copy_tree(version, copy) != .Done {
+        forget(copy)
+        return .None
+    }
+    let owner = tool("/usr/bin/stat", ["-f", "%u:%g", order.place.clone()], SHORT_MS)?
+    // The rights that came with the copy go before it belongs to anybody. What its owner may read, everybody may.
+    let is_plain = run("/bin/chmod", ["-RPN", copy.clone()]) && run("/bin/chmod", ["-RP", "ug-s,go=u,go-w", copy.clone()])
+        && run("/usr/sbin/chown", ["-RP", owner.trim(), copy.clone()])
+    if is_plain { .Some(copy) } else { .None }
+}
+
+/// What root believes of a folder: a whole app of this build, signed by the one that `signed_by` names. Nothing else can
+/// say it, also not `BUILD.json`, which the updater takes from a server. A link isn't a folder: what it leads to could
+/// change after the look.
+pub fn is_whole_app(folder: str, build: u64, signed_by: str = SIGNED_BY_US) -> bool needs { std.sys.Process } {
+    let kind = tool("/usr/bin/stat", ["-f", "%HT", folder.clone()], SHORT_MS) ?? return false
+    if kind.trim() != "Directory" || app_build(folder) != .Some(build) { return false }
+    tool("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R=$signed_by", folder.clone()], LONG_MS) is .Some(_)
+}
+/// Only what the app itself says.
+priv fn app_build(folder: str) -> Option<u64> needs { std.sys.Process } {
+    let list = "$folder/Contents/Info.plist"
+    let said = tool("/usr/bin/plutil", ["-extract", "CFBundleVersion", "raw", "-o", "-", list], SHORT_MS)?
+    (try std.num.parse_u64(said.trim())).ok()
+}
+priv fn run(program: str, args: [str]) -> bool needs { std.sys.Process } { tool(program, args.to_vec(), LONG_MS) is .Some(_) }
+/// Not with our own loop: the person's programs can still hold a folder in it open, and `rm` knows what they could do.
+priv fn forget(path: str) needs { std.sys.Process } { let _ = run("/bin/rm", ["-rf", path.clone()]) }
+
+priv fn next_caller(line: std.os.Fd) -> Option<std.os.Fd> needs { std.os.Libc } {
+    if !has_news(line, LOOK_MS) { return .None }
+    let accepted: Option<std.os.Fd> = move try std.os.unix_accept(line)
+    move accepted
+}
+priv fn has_news(line: std.os.Fd, patience_ms: i32) -> bool needs { std.os.Libc } {
+    let watched = std.os.poll_batch(line.borrow().raw_fd(), std.os.POLLIN)
+    (std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(1), patience_ms) ?? 0) > 0
+}
+priv fn hear(line: std.os.Fd, patience_ms: i32) -> Option<str> needs { std.os.Libc } {
+    if !has_news(line, patience_ms) { return .None }
+    let heard: [u8; 256] = [0; 256]
+    let count = std.os.Fd.read(line, mut heard) ?? 0
+    if count == 0 { .None } else { .Some(std.text.from_utf8_lossy(heard[..count])) }
+}
+
+/// Nothing when there is no root mode for this change, or when it isn't root's. Waits for the answer: checking and
+/// copying a large app takes a while on a slow disk.
+fn ask_root_mode(change: str, word: str) -> Option<str> needs { Native } {
+    let answer: [u8; 256] = [0; 256]
+    let count = Native.ask_root(line_in(updater.root_home(std.os.current_euid()?, change)), word, mut answer)
+    if count <= 0 { .None } else { .Some(std.text.from_utf8_lossy(answer[..count.to_u64()])) }
+}
+
+/// The words of the script that asks, with the system's own question. The command and the reason come as arguments, so
+/// nothing in them can become part of the script.
+priv const QUESTION: [str; 3] = [
+    "on run argv", "do shell script (item 1 of argv) with prompt (item 2 of argv) with administrator privileges", "end run"
+]
+/// Somebody can be away from the computer for a while.
+priv const LONGEST_QUESTION_MS: u64 = 3_600_000
+/// From the end of the command until the line is open. macOS looks at the new copy of the program first.
+priv const LONGEST_BEGIN_MS: u64 = 10_000
+
+fn ask_for_administrator(change: str, command: str, words: str) -> updater.Permission needs {
+    Native, std.sys.Clock, std.sys.Fs, std.sys.Process
+} {
+    // Nothing of the environment goes on to root's shell.
+    let cmd = std.sys.command("/usr/bin/env")
+    cmd.args.append_cloned(["-i", "/usr/bin/osascript"])
+    for line in QUESTION { cmd.args.append_cloned(["-e", line.clone()]) }
+    cmd.args.append_cloned([command.clone(), words.clone()])
+    cmd.timeout_ns = LONGEST_QUESTION_MS * 1_000_000
+    std.sys.Process.run(cmd) catch {
+        std.sys.Nonzero { output } => return if output.stderr.contains(CANCELLED) { .Cancelled } else { .Failed }
+        _ => return .Failed
+    }
+    if await_root_mode(change) { .Given } else { .Failed }
+}
+/// The number that AppleScript gives when somebody presses Cancel, in every language.
+priv const CANCELLED: str = "(-128)"
+
+/// The command comes back a moment before the line is open. Meanwhile the folder of the root mode is there.
+fn await_root_mode(change: str) -> bool needs { Native, std.sys.Clock, std.sys.Fs } {
+    let home = updater.root_home(std.os.current_euid() ?? return false, change)
+    let since_ms = ms_now()
+    while ms_now() - since_ms < LONGEST_BEGIN_MS {
+        if ask_root_mode(change, "here") == .Some("ready") { return true }
+        if !(std.sys.Fs.exists(home) ?? false) { return false }
+        std.time.sleep(std.time.millis(200))
+    }
+    false
+}
+
+/// A clock that nobody can set.
+priv fn ms_now() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }

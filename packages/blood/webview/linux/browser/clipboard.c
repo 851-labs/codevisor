@@ -7,7 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { PATH_ROOM = 4096, LONGEST_GIVE_MS = 1500 };
+// Who pastes before it has what was copied elsewhere pastes the wrong thing. So the keys wait for its answer, however busy
+// the computer is, and this long only for one that never comes.
+enum { PATH_ROOM = 4096, LONGEST_GIVE_MS = 15000 };
 
 // What happens with the clipboard happens in a row, so that what we gave isn't taken for what a page copied.
 static const char page_text[] =
@@ -48,7 +50,7 @@ static bool is_busy(void) { return bridge.give || bridge.waits; }
 
 // ---- Asking it
 
-static int evaluate(const char *expression) {
+static int ask_bridge(const char *expression) {
     Text t = {0};
     put(&t, "{\"awaitPromise\":true,\"userGesture\":true,\"returnByValue\":true,\"expression\":");
     put_quoted(&t, expression);
@@ -74,7 +76,7 @@ static void let_through(void) {
 }
 static void gave_too_long(void *round) { if (is_busy() && bridge.round == (uint32_t)(uintptr_t)round) let_through(); }
 static void give_now(void) {
-    bridge.give = bridge.state == BRIDGE_READY && bridge.waits ? evaluate(bridge.waits) : 0;
+    bridge.give = bridge.state == BRIDGE_READY && bridge.waits ? ask_bridge(bridge.waits) : 0;
     free(bridge.waits);
     bridge.waits = NULL;
     if (!bridge.give) let_through();
@@ -124,7 +126,7 @@ static void CEF_CALLBACK answered(cef_dev_tools_message_observer_t *self, cef_br
     char *news = value_in(is_good ? bytes : NULL, size);
     if (news && *news) say_copied(news);
     // One that fails at once would be asked for ever.
-    bridge.next = news && *news ? evaluate("next()") : 0;
+    bridge.next = news && *news ? ask_bridge("next()") : 0;
     free(news);
 }
 static cef_dev_tools_message_observer_t ear = {.base = BASE(cef_dev_tools_message_observer_t), .on_dev_tools_method_result = answered};
@@ -141,7 +143,7 @@ static void CEF_CALLBACK loading_changed(cef_load_handler_t *self, cef_browser_t
         send_method(host, next_number(), "Browser.grantPermissions", "{\"origin\":\"file:///\",\"permissions\":[\"clipboardReadWrite\",\"clipboardSanitizedWrite\"]}");
         RELEASE(host);
         bridge.state = BRIDGE_READY;
-        bridge.next = evaluate("next()");
+        bridge.next = ask_bridge("next()");
         give_now();
     }
     RELEASE(browser);
@@ -158,17 +160,31 @@ static void CEF_CALLBACK before_close(cef_life_span_handler_t *self, cef_browser
     if (bridge.browser) RELEASE(bridge.browser);
     bridge.observer = NULL;
     bridge.browser = NULL;
-    bridge.state = BRIDGE_FAILED;
+    bridge.next = 0;
+    bridge.state = BRIDGE_NONE;
     let_through();
     end_if_done();
 }
+// It answers nothing any more. The next copy starts another one.
+static void CEF_CALLBACK program_ended(cef_request_handler_t *self, cef_browser_t *browser, cef_termination_status_t how, int code, const cef_string_t *reason) {
+    (void)self;
+    (void)how;
+    (void)code;
+    (void)reason;
+    cef_browser_host_t *host = browser->get_host(browser);
+    host->close_browser(host, 1);
+    RELEASE(host);
+    RELEASE(browser);
+}
+static cef_request_handler_t requests = {.base = BASE(cef_request_handler_t), .on_render_process_terminated = program_ended};
 static cef_load_handler_t loads = {.base = BASE(cef_load_handler_t), .on_loading_state_change = loading_changed};
 static cef_render_handler_t sights = {.base = BASE(cef_render_handler_t), .get_view_rect = view_rect};
 static cef_life_span_handler_t lives = {.base = BASE(cef_life_span_handler_t), .on_before_close = before_close};
 static cef_load_handler_t *CEF_CALLBACK get_loads(cef_client_t *self) { (void)self; return &loads; }
 static cef_render_handler_t *CEF_CALLBACK get_sights(cef_client_t *self) { (void)self; return &sights; }
 static cef_life_span_handler_t *CEF_CALLBACK get_lives(cef_client_t *self) { (void)self; return &lives; }
-static cef_client_t its_client = {.base = BASE(cef_client_t), .get_load_handler = get_loads, .get_render_handler = get_sights, .get_life_span_handler = get_lives};
+static cef_request_handler_t *CEF_CALLBACK get_requests(cef_client_t *self) { (void)self; return &requests; }
+static cef_client_t its_client = {.base = BASE(cef_client_t), .get_request_handler = get_requests, .get_load_handler = get_loads, .get_render_handler = get_sights, .get_life_span_handler = get_lives};
 
 static bool write_page(const char *path) {
     FILE *f = fopen(path, "we");
@@ -193,13 +209,13 @@ void begin_clipboard(void) {
     host->was_hidden(host, 1);
     RELEASE(host);
 }
-void give_clipboard(const void *bytes, size_t size) {
+bool give_clipboard(const void *bytes, size_t size) {
     Copied about;
-    if (size < sizeof about) return;
+    if (size < sizeof about) return false;
     memcpy(&about, bytes, sizeof about);
     const size_t whole = (size_t)about.text + about.html + about.png;
     begin_clipboard();
-    if (whole != size - sizeof about || !whole || bridge.state == BRIDGE_FAILED) return;
+    if (whole != size - sizeof about || !whole || bridge.state == BRIDGE_FAILED) return false;
     const char *at = (const char *)bytes + sizeof about;
     const struct { const char *name; uint32_t size; } parts[] = {{"text", about.text}, {"html", about.html}, {"png", about.png}};
     Text t = {0};
@@ -219,6 +235,7 @@ void give_clipboard(const void *bytes, size_t size) {
     bridge.waits = t.text;
     later_by(LONGEST_GIVE_MS, gave_too_long, (void *)(uintptr_t)++bridge.round);
     if (bridge.state == BRIDGE_READY) give_now();
+    return true;
 }
 bool wait_for_clipboard(uint32_t slot, int32_t kind, const uint8_t *bytes, size_t size) {
     if (!is_busy()) return false;

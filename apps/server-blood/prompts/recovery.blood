@@ -7,14 +7,11 @@ priv const QUIET_MS: f64 = 120000.0
 
 pub fn settle_earlier_turns(app: server.app.App, on_settled: (u64, u64) -> ()) needs { server.app.AppHost } fails { server.db.Failure } {
     let unsettled = app.reading({ mut db => server.chats.unsettled_sessions(mut db)? })?
-    if unsettled.len() > 0 {
-        let settled: u64 = 0
-        for session in server.sessions.all_sessions(app)? {
-            if !unsettled.contains(session.said("id")) { continue }
-            settle_session(app, session)?
-            settled += 1
-            on_settled(settled, unsettled.len())
-        }
+    let settled: u64 = 0
+    for id in unsettled {
+        settle_session(app, server.sessions.summary_of(app, id)?)?
+        settled += 1
+        on_settled(settled, unsettled.len())
     }
     app.with_store({ mut store => server.chats.forget_earlier_server_turns(mut store.db)? })?
 }
@@ -43,7 +40,7 @@ pub fn queue_restart_notice(app: server.app.App, chat: str, text: str) needs { s
     queue_first(app, chat, text)?
 }
 
-pub fn task_names(tasks: [server.values.Value]) -> Vec<str> { [std.text.trim(server.text.collapsed(task.said("description"))).clone() for task in tasks] }
+pub fn task_names(tasks: [server.values.Value]) -> Vec<str> { [server.restarts.command_line(task.said("description"), task.owned("command")) for task in tasks] }
 
 priv fn settle_session(app: server.app.App, session: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
     let chat = session.said("id")

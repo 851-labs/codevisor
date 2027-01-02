@@ -9,6 +9,7 @@ const canvas = document.querySelector("canvas")!
 declare global {
   interface Window {
     captureModel?: (maximumSide: number) => string | null
+    sendModel?: (maximumSide: number) => void
     webkit?: {
       messageHandlers?: {
         modelThumbnail?: { postMessage: (png: string | null) => void }
@@ -21,7 +22,12 @@ declare global {
 const bridge = window.webkit?.messageHandlers?.modelThumbnail
 const sendThumbnail = bridge?.postMessage.bind(bridge)
 const markup = window.webkit?.messageHandlers?.modelReady
-const signalReady = markup?.postMessage.bind(markup)
+const isServed = document.body.dataset.host === "client"
+const signalReady = isServed ? tellServer : markup?.postMessage.bind(markup)
+
+function tellServer(ready: boolean) {
+  navigator.sendBeacon(ready ? "/viewer/ready" : "/viewer/gone")
+}
 
 async function open() {
   const manager = new LoadingManager()
@@ -45,6 +51,12 @@ async function open() {
   byId("loading").hidden = true
   if (signalReady) {
     window.captureModel = (maximumSide) => captureModel(render, maximumSide)
+    window.sendModel = (maximumSide) => {
+      void fetch("/viewer/picture", {
+        method: "POST",
+        body: captureModel(render, maximumSide) ?? ""
+      })
+    }
     signalReady(true)
     window.addEventListener("pagehide", () => signalReady(false))
   }

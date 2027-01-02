@@ -1,0 +1,36 @@
+namespace server.restarts
+
+priv const SLEPT: str = "2027-01-02T10:00:00.000Z"
+priv const WOKE: str = "2027-01-02T11:00:00.000Z"
+
+test "only a pause that had begun is over after waking, and each chat from before it hears once" {
+    assert SandboxPause.Unknown.woken(WOKE) is .Unknown
+    let over = SandboxPause.Beginning { from: SLEPT.clone() }.woken(WOKE)
+    assert over.woken("2027-01-02T12:00:00.000Z").untold("a", SLEPT) == .Some(Span { from: SLEPT.clone(), to: WOKE.clone() })
+    assert over.untold("new", WOKE) is .None
+    let told = over.after_telling("a") ?? return
+    assert told.untold("a", SLEPT) is .None
+    assert told.untold("b", SLEPT) is .Some(_)
+    assert told.after_telling("a") is .None
+    assert over.during("2027-01-02T10:00:01.000Z") is .Some(_)
+    assert over.during("2027-01-02T09:00:00.000Z") is .None
+}
+
+test "a pause is read back as it was written" {
+    let over = SandboxPause.Over { span: Span { from: SLEPT.clone(), to: WOKE.clone() }, told: ["a"] }
+    let saved = over.saved() ?? return
+    assert pause_in(saved).untold("a", SLEPT) is .None
+    assert pause_in(saved).untold("b", SLEPT) is .Some(_)
+    assert pause_in(server.values.object()) is .Unknown
+}
+
+test "the words after a pause name each command so that it can be started again" {
+    assert command_line("Build  the app", .Some("make -j8\n app")) == "Build the app: `make -j8 app`"
+    assert command_line("make", .Some("make")) == "make"
+    assert command_line("Watch", .None) == "Watch"
+    let span = Span { from: SLEPT.clone(), to: WOKE.clone() }
+    let notice = span.notice(["Build: `make`"])
+    assert notice.contains("paused from $SLEPT to $WOKE.")
+    assert notice.contains("The pause ended these background commands:\n- Build: `make`\nThey won't report back.")
+    assert !span.note().contains("ended these")
+}

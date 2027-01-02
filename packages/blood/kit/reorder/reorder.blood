@@ -105,16 +105,19 @@ pub const DRAG_THRESHOLD: f32 = 4.0
 pub fn DraggedItem.rect(h: DraggedItem) -> ui.Rect { ui.Rect.new(h.x - h.grab_x, h.y - h.grab_y, h.from.w, h.from.h) }
 
 @derive(Eq) pub struct DragSession {
-    priv item: Option<DraggedItem> = .None
-    /// The button was released, and the next frame says over what.
-    priv is_dropped: bool = false
-    /// Escape put this item back, and the button is still down.
-    priv cancelled_id: Option<str> = .None
+    priv hand: Hand = .Empty
     /// The node with the press. Without it nobody would hear the button go up. `ui.NO_KEY` for a source that
     /// watches over its press itself, as a list does.
     priv node: ui.Id = ui.NO_KEY
-    /// When a list last scrolled under it.
-    priv last_scroll_ns: u64 = 0
+}
+@derive(Eq) priv enum Hand {
+    Empty
+    /// With the time when a list last scrolled under it.
+    Holds { item: DraggedItem, scrolled_ns: u64 }
+    /// The button was released, and the next frame says over what.
+    Dropped(DraggedItem)
+    /// Escape put this item back, and the button is still down.
+    Escaped { id: str }
 }
 /// One for each window, so that a thing can go from one view to another.
 pub fn DragSession.new() -> DragSession { DragSession {} }
@@ -133,24 +136,24 @@ pub fn DragSession.new() -> DragSession { DragSession {} }
 pub fn DragSession.on<Msg>(mut c: DragSession, move m: DragMsg, mut cmds: ui.Cmds<Msg>) {
     match move m {
         .Start { id, node, from, start_x, start_y, x, y } => {
-            c.is_dropped = false
-            c.cancelled_id = .None
             c.node = node
-            c.item = .Some(DraggedItem { id: move id, from, grab_x: start_x - from.x, grab_y: start_y - from.y, x, y })
+            let item = DraggedItem { id: move id, from, grab_x: start_x - from.x, grab_y: start_y - from.y, x, y }
+            c.hand = .Holds { item, scrolled_ns: 0 }
         }
         .Move { x, y } => c.move_to(x, y)
         .Drop { x, y } => {
             c.move_to(x, y)
-            c.is_dropped = c.item is .Some(_)
+            c.hand = match move std.mem.replace(mut c.hand, .Empty) {
+                .Holds { item, .. } => .Dropped(item)
+                other => other
+            }
         }
-        .Cancel => {
-            c.cancelled_id = .None
-            let _ = c.take_dropped()
-        }
-        .Revert => if c.take_dropped() is .Some(h) { c.cancelled_id = .Some(h.id) }
+        .Cancel => c.hand = .Empty
+        .Revert => if c.take_dropped() is .Some(h) { c.hand = .Escaped { id: h.id } }
         .AutoScroll { scroll, axis, offset, speed: pull, now } => {
-            let since = now.saturating_sub(c.last_scroll_ns)
-            c.last_scroll_ns = now
+            let .Holds { item, scrolled_ns } = c.hand else { return }
+            let since = now.saturating_sub(scrolled_ns)
+            c.hand = .Holds { item: item.clone(), scrolled_ns: now }
             // The first frame near the edge only starts the clock.
             if since > AUTOSCROLL_MAX_GAP_NS { return }
             let to = offset + pull * since.to_f32() / 1.0e9
@@ -160,37 +163,44 @@ pub fn DragSession.on<Msg>(mut c: DragSession, move m: DragMsg, mut cmds: ui.Cmd
 }
 priv const AUTOSCROLL_MAX_GAP_NS: u64 = 100_000_000
 priv fn DragSession.move_to(mut c: DragSession, x: f32, y: f32) {
-    if c.is_dropped { return }
-    let .Some(h) = std.mem.replace(mut c.item, .None) else { return }
-    c.item = .Some(DraggedItem { x, y, ..move h })
+    c.hand = match move std.mem.replace(mut c.hand, .Empty) {
+        .Holds { item, scrolled_ns } => .Holds { item: DraggedItem { x, y, ..move item }, scrolled_ns }
+        other => other
+    }
 }
 
 /// What is under the pointer. It stays there for the frame after the drop, in which its place says where it went.
 pub fn DragSession.item(c: DragSession) -> Option<view DraggedItem> from { c } {
-    match c.item { .Some(h) => .Some(h), .None => .None }
+    match c.hand {
+        .Holds { item, .. } | .Dropped(item) => .Some(item)
+        .Empty | .Escaped { .. } => .None
+    }
 }
 /// Whether this is what is dragged, to leave its place empty while it is away.
 pub fn DragSession.is_dragging(c: DragSession, id: str) -> bool {
-    match c.item { .Some(h) => h.id == id, .None => false }
+    match c.item() { .Some(h) => h.id == id, .None => false }
 }
 
 /// Ends the drag and gives what was dropped. Call it when an `on_drop` message comes. `.None`: it was cancelled, or
 /// another place was first.
 pub fn DragSession.take_dropped(mut c: DragSession) -> Option<DraggedItem> {
-    c.is_dropped = false
-    std.mem.replace(mut c.item, .None)
+    match move std.mem.replace(mut c.hand, .Empty) {
+        .Holds { item, .. } | .Dropped(item) => .Some(item)
+        .Empty => .None
+        .Escaped { id } => { c.hand = .Escaped { id }; .None }
+    }
 }
 
 /// The box `id` if something is dragged over it.
 pub fn DragSession.hover_rect<Msg>(c: DragSession, mut v: ui.View<Msg>, id: ui.Id) -> Option<ui.Rect> {
-    let .Some(h) = c.item else { return .None }
+    let .Some(h) = c.item() else { return .None }
     let .Some(place) = v.place_of(id) else { return .None }
     if place.seen.contains(h.x, h.y) { .Some(place.rect) } else { .None }
 }
 
 /// Sends `msg` if it was dropped. For the place that `hover_rect` said it is over.
 pub fn DragSession.on_drop<Msg>(c: DragSession, mut v: ui.View<Msg>, move msg: Msg) {
-    if c.is_dropped { v.tell(move msg) }
+    if c.hand is .Dropped(_) { v.tell(move msg) }
 }
 
 /// Sends `msg` if it was dropped in none of the places, and lets Escape put it back. Draw it after them all.
@@ -198,23 +208,23 @@ pub fn DragSession.on_drop<Msg>(c: DragSession, mut v: ui.View<Msg>, move msg: M
 pub fn DragSession.on_drop_outside<Msg>(
     c: DragSession, mut v: ui.View<Msg>, move msg: Msg, send: (move DragMsg) -> Msg
 ) {
-    if c.item is .None && c.cancelled_id is .None { return }
-    let is_over = if c.node == ui.NO_KEY { c.item is .None } else { !v.is_held(c.node) }
-    if !c.is_dropped && is_over {
+    if c.hand is .Empty { return }
+    let is_over = if c.node == ui.NO_KEY { c.item() is .None } else { !v.is_held(c.node) }
+    if !(c.hand is .Dropped(_)) && is_over {
         v.tell(send(.Cancel))
         return
     }
     // First, because a terminal with the keyboard would take Escape for itself.
-    if c.item is .Some(_) { v.key_first(.Escape, ui.Mods {}, send(.Revert)) }
+    if c.item() is .Some(_) { v.key_first(.Escape, ui.Mods {}, send(.Revert)) }
     c.on_drop(mut v, move msg)
 }
 
 /// Scrolls a list while something is dragged near an end of it. `scroll` is the scroll view and `inner` the only box
 /// in it. Call it while `hover_rect` says the pointer is there.
-fn DragSession.auto_scroll<Msg>(
+pub fn DragSession.auto_scroll<Msg>(
     c: DragSession, mut v: ui.View<Msg>, scroll: ui.Id, inner: ui.Id, axis: Axis, send: (move DragMsg) -> Msg
 ) {
-    let .Some(h) = c.item else { return }
+    let .Some(h) = c.item() else { return }
     let .Some(view) = v.place_of(scroll) else { return }
     let .Some(all) = v.place_of(inner) else { return }
     let (r, a) = (view.rect, all.rect)
@@ -249,8 +259,8 @@ pub fn draggable<Msg: std.Clone>(
     })
 }
 
-priv fn DragSession.was_cancelled(c: DragSession, id: str) -> bool {
-    match c.cancelled_id { .Some(s) => s == id, .None => false }
+fn DragSession.was_cancelled(c: DragSession, id: str) -> bool {
+    c.hand is .Escaped { id: escaped } && escaped == id
 }
 /// What a move of the pointer means for the drag of `id`.
 priv fn DragSession.drag_msg(c: DragSession, node: ui.Id, id: str, e: ui.DragEvent) -> Option<DragMsg> {

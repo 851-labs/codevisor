@@ -10,6 +10,7 @@ priv const SKILL_NAMES_ROOM: u64 = 500
 priv const SEPARATOR: str = ", "
 priv const PLUGIN_SKILL_NAME: str = "^[\\w-]+:[\\w.-]+$$"
 priv const PLUGIN_RULE: str = "For tasks a listed Codevisor plugin supports, first call `skills` with the exact plugin skill name. Use `execute` to check access and call the plugin. Skip local CLI and desktop checks unless the user requests them."
+priv const SANDBOX_RULE: str = "You work in a sandbox that pauses when nothing works in it: run long work through Codevisor's `exec` or as your own background command, never detached (`nohup`, `setsid`), because a pause ends that unnoticed."
 priv const CHAT_FREE_RULE: str = "Where a skill or tool says to end your turn and wait for one, poll instead: agents.wait or agents.status for agents you start, jobs.wait for a job handle. agents.start needs harness (from harnesses.list), and project or checkout: \"none\" unless codevisor mcp was started with --project."
 
 pub fn servers_on(app: server.app.App, project: Option<str>, chat: Option<str>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
@@ -26,7 +27,7 @@ pub fn inventory_for(app: server.app.App, project: Option<str>, chat: Option<str
     if server.managed.is_managed(app) { return sandbox_inventory(app, server.feeddesk.is_on(app)) }
     let servers = servers_on(app, project, chat)?
     let skills = skills_for(app, servers, chat)?
-    let instructions = plugin_rules([skill.name.clone() for skill in skills if skill.source is .Plugin { .. }])
+    let instructions = rules_for(app, plugin_rules([skill.name.clone() for skill in skills if skill.source is .Plugin { .. }]))
     let has_feed = servers.any({ entry => entry.said("id") == "codevisor" }) && is_feed_offered(app, chat)
     Inventory { description: described(app, servers, has_feed, instructions), instructions, skills_description: skills_description(skills) }
 }
@@ -110,7 +111,7 @@ priv fn sandbox_inventory(app: server.app.App, has_feed: bool) -> Inventory {
     let lines: Vec<str> = [SANDBOX_WORK.clone()]
     if has_feed { lines.push(feed_capability(app)) }
     lines.push(SANDBOX_INTEGRATIONS.clone())
-    Inventory { description: std.text.join(lines, "\n"), skills_description: skills_description(server.managed.guides(app, has_feed)) }
+    Inventory { description: std.text.join(lines, "\n"), instructions: rules_for(app, .None), skills_description: skills_description(server.managed.guides(app, has_feed)) }
 }
 
 priv fn feed_capability(app: server.app.App) -> str { "- ${app.toolbox.capability(server.settings.FEED_FLAG) ?? ""}" }
@@ -138,6 +139,13 @@ priv fn integration_names(servers: Vec<server.values.Value>) -> Vec<str> {
     }
     server.text.sort_by_name(mut names, .Full, { name => name.clone() })
     names
+}
+
+/// What an agent here has to know before its first tool call.
+priv fn rules_for(app: server.app.App, plugins: Option<str>) -> Option<str> {
+    if !app.settings.is_in_sandbox { return plugins.clone() }
+    let .Some(rules) = plugins else { return .Some(SANDBOX_RULE.clone()) }
+    .Some("$SANDBOX_RULE\n\n$rules")
 }
 
 priv fn plugin_rules(names: Vec<str>) -> Option<str> {

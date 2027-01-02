@@ -2,13 +2,15 @@ namespace server.webpages
 
 struct Ranked { url: str, rank: f64 }
 
+/// How large an icon says it is. One that is drawn from lines fits every size.
+@derive(Copy, Eq) priv enum IconSize { Any, Side(f64) }
+
 priv const LINK_TAG: str = "(?i)<link\\b[^>]*>"
 priv const SIZE: str = "(?i)(\\d+)x(\\d+)"
 priv const ANY_SIZE: str = "(?i)\\bany\\b"
 priv const SVG_ADDRESS: str = "(?i)\\.svg(?:$$|\\?)"
 priv const IS_DARK: str = "prefers-color-scheme\\s*:\\s*dark"
 priv const IS_LIGHT: str = "prefers-color-scheme\\s*:\\s*light"
-priv const ENDLESS: f64 = 1000000.0
 priv const THEME_STEP: f64 = 5000.0
 priv const TOUCH_RANK: f64 = 3000.0
 priv const UNKNOWN_RANK: f64 = 2000.0
@@ -28,8 +30,11 @@ fn page_icons(html: str, page_url: str, theme: str) -> Vec<str> {
 fn declared_icons(icons: [server.values.Value], theme: str) -> Vec<str> {
     let ranked: Vec<Ranked> = []
     for icon in icons {
-        let known = largest_side(std.text.join(icon.texts_of("sizes"), " ")) ?? USUAL_SIDE
-        let side = if known == ENDLESS { BEST_SIDE } else { known }
+        let side = match largest_size(std.text.join(icon.texts_of("sizes"), " ")) {
+            .Some(.Any) => BEST_SIDE,
+            .Some(.Side(known)) => known,
+            .None => USUAL_SIDE,
+        }
         let shown_on: Option<str> = if icon.is_text("theme", "dark") || icon.is_text("theme", "light") { icon.owned("theme") } else { .None }
         ranked.push(Ranked { url: icon.said("src"), rank: theme_rank(shown_on, theme) + (side - BEST_SIDE).abs() })
     }
@@ -80,21 +85,21 @@ priv fn icon_url(href: str, page_url: str) -> Option<str> {
 }
 
 priv fn size_rank(tag: str, url: str) -> f64 {
-    let side = largest_side(attribute(tag, "sizes") ?? "")
+    let size = largest_size(attribute(tag, "sizes") ?? "")
     let is_vector = std.text.lower(attribute(tag, "type") ?? "") == "image/svg+xml" || server.text.matches(url, SVG_ADDRESS)
-    if is_vector || side == .Some(ENDLESS) { return VECTOR_RANK }
-    let known = side ?? return UNKNOWN_RANK
+    if is_vector || size == .Some(.Any) { return VECTOR_RANK }
+    let .Some(.Side(known)) = size else { return UNKNOWN_RANK }
     if known >= BEST_SIDE { known - BEST_SIDE } else { SMALL_RANK + (BEST_SIDE - known) }
 }
 
-priv fn largest_side(sizes: str) -> Option<f64> {
-    if server.text.matches(sizes, ANY_SIZE) { return .Some(ENDLESS) }
+priv fn largest_size(sizes: str) -> Option<IconSize> {
+    if server.text.matches(sizes, ANY_SIZE) { return .Some(.Any) }
     let largest: Option<f64> = .None
     for found in server.text.all_matches(sizes, SIZE) {
         let side = server.text.number_in(found.said(1)) ?? 0.0
-        if side > (largest ?? -1.0) { largest = .Some(side) }
+        largest = .Some(if largest is .Some(known) { std.num.max(known, side) } else { side })
     }
-    largest
+    .Some(.Side(largest?))
 }
 
 priv fn media_theme(tag: str) -> Option<str> {
@@ -114,4 +119,11 @@ priv fn in_order(ranked: Vec<Ranked>) -> Vec<str> {
     let urls: Vec<str> = []
     for icon in sorted { if !urls.contains(icon.url) { urls.push(icon.url.clone()) } }
     urls
+}
+
+test "an icon says how large it is, or that it fits every size" {
+    assert largest_size("16x16 48x48 32x32") == .Some(.Side(48.0))
+    assert largest_size("16x16 any") == .Some(.Any)
+    assert largest_size("1000000x1000000") == .Some(.Side(1000000.0))
+    assert largest_size("large") is .None
 }

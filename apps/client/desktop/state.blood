@@ -7,7 +7,8 @@ pub enum Msg {
     LocalScreenshots, ClipboardMenu, Settings(SettingsMsg)
     Dynamic, Room(u16, u16), Resized(u16, u16), Restore(Choices)
     System(client.desktops.SystemKey)
-    Around(Around), StillConnecting(u64), Submitted(u64), Connect, Stop, Mode(u64), Send, Get, Details(kit.PopoverMsg)
+    Around(Around), StillConnecting(u64), Submitted(u64), Connect, Stop,
+    Reopened, Mode(u64), Send, Get, Details(kit.PopoverMsg)
     Clipboard(str), Connection(client.desktops.Connection), Picture(kit.video.Surface, u64), Notice(str)
     Input(ui.InputEvent, ui.Size), Shape(kit.video.Surface, u16, u16), Sizing(client.desktops.Sizing)
 }
@@ -18,9 +19,10 @@ pub enum Msg {
     /// This Mac keeps ⌘Tab and the like for itself, because the person hasn’t allowed the app to take them.
     pub keeps_system_keys: bool = false
 }
+/// `OnlyLook` is for a desktop that began by itself: the saved choice to have control doesn't count for it.
 /// `RestoreControl` asks as soon as the person sees a live picture: after they opened the desktop or came back to its
 /// tab, and when the connection came back.
-enum ModeIntent { None, RestoreControl, Asking }
+enum ModeIntent { None, OnlyLook, RestoreControl, Asking }
 enum Tap { Idle, AwaitingControl(client.desktops.SystemKey) }
 enum Pointer { Away, Here(u16, u16, u8) }
 pub enum Transport { Vnc, Native(str) }
@@ -67,6 +69,7 @@ pub fn State.open(move machine: client.workspaces.MachineId, move transport: Tra
     s.connect()
     s
 }
+fn State.only_look(mut s: State) { s.mode = .OnlyLook }
 priv fn State.clear_screen(mut s: State) {
     s.picture = .None
     s.shape = .None
@@ -100,7 +103,12 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             }
         }
         .Submitted(ns) => s.timing.submit(ns)
-        .Connect => s.connect()
+        .Connect => {
+            if s.mode is .OnlyLook { s.mode = .None }
+            s.connect()
+        }
+        // It was out of sight for so long that the connection ended. Control was part of that one.
+        .Reopened => s.mode = .None
         .Stop => {
             s.pause_copies()
             s.requests.push(.Close)
@@ -111,7 +119,8 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Restore(saved) => if saved.machine == s.machine.text {
             s.preferred_size = saved.picture
             s.copies = if saved.share_clipboard { .OnGrant } else { .Off }
-            s.mode = if saved.view_only == .Some(false) { .RestoreControl } else { .None }
+            let begins_alone = s.mode is .OnlyLook
+            s.mode = if saved.view_only == .Some(false) && !begins_alone { .RestoreControl } else { .None }
             s.local_screenshots = saved.local_screenshots
             s.resolution = if saved.dynamic { .Following } else { .Fixed }
             if s.transport is .Native(_) { s.controls.restore_volume(saved.volume) }

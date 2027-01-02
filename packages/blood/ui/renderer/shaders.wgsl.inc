@@ -1176,6 +1176,15 @@ fn glass_unblurred(pt: vec2f, a: GlassAt, dark: bool, flat: bool) -> vec3f {
     return glass_tone(at_sharp(at), 1.0, glass_press(a.half_min), dark, true, flat);
 }
 
+// The same as in ../mac/shaders.metal.inc.
+fn bare_light(depth: f32, px: f32, dark: bool, flat: bool) -> f32 {
+    let ring = sat(depth / px + 0.5) * sat((1.0 - depth) / px + 0.5);
+    return ring * select(select(0.9, 0.0, flat), select(0.105, 0.135, flat), dark);
+}
+fn bare_shadow(fallen: f32) -> f32 {
+    return 0.0625 * (1.0 - clamp(fallen / 18.0, -1.0, 1.0) * (1.5 - 0.5 * min(fallen * fallen / 324.0, 1.0)));
+}
+
 fn glass_draw(dark: bool, pos: vec4f, pt: vec2f, under: vec4f, a: GlassAt, fallen: f32, lanes: vec4f, clear: bool) -> QuadFOut {
     let tone = u32(lanes.y);
     let solid = (tone & 2u) != 0u;
@@ -1189,7 +1198,9 @@ fn glass_draw(dark: bool, pos: vec4f, pt: vec2f, under: vec4f, a: GlassAt, falle
     // In a window that isn't active glass is flat: no light, no shadow, and nothing of what lies around it.
     let flat = lanes.w < 0.0;
     let shade = select(lanes.z, 0.0, flat);
-    let shine = max(lanes.w, 0.0);
+    // The glass of macOS 26 has no dark line: `GlassLook.is_outlined`.
+    let bare = abs(lanes.w) >= 4.0;
+    let shine = select(max(lanes.w, 0.0), 0.0, bare);
     let cov = sat(0.5 - a.d / px);
     let depth = -a.d;
 
@@ -1197,6 +1208,7 @@ fn glass_draw(dark: bool, pos: vec4f, pt: vec2f, under: vec4f, a: GlassAt, falle
     if (!solid && cov > 0.0) {
         if (clear) { face = glass_unblurred(pt, a, dark, flat); } else { face = glass_body(pt + a.slope * 40.0, a, frost, dark, plain, flat); }
         face = sat3(face - a.slope.y * 0.5);
+        if (bare) { face = sat3(face - select(select(mix(-0.04, 0.012, sat((a.half_min - 20.0) * 0.25)), -0.032, flat), select(0.09, 0.035, flat), dark) * frost); }
         let ring = fallen / 5.0;
         if (!clear && !flat) { face *= 1.0 - 0.06 * frost * sat(glass_fall(ring * 0.7071) - glass_fall((ring + 0.8) * 0.7071)); }
     }
@@ -1206,7 +1218,7 @@ fn glass_draw(dark: bool, pos: vec4f, pt: vec2f, under: vec4f, a: GlassAt, falle
     }
 
     var line = 0.0;
-    if (cov < 1.0 && a.d < 1.0 + aa && !solid) {
+    if (cov < 1.0 && a.d < 1.0 + aa && !solid && !bare) {
         let spread = mix(0.258819, select(select(-0.275637, 0.258819, dark), -0.5, flat), frost);
         let k = (1.0 - cov) * sat((1.0 - a.d) / px + 0.5);
         let l = glass_lit(a.away.x, spread) * k;
@@ -1230,6 +1242,7 @@ fn glass_draw(dark: bool, pos: vec4f, pt: vec2f, under: vec4f, a: GlassAt, falle
 
     var shadow = 0.0;
     if (lift > 0.0 || clear) { shadow = sat(glass_shadow(fallen, lift, dark) * shade); }
+    if (bare) { shadow = bare_shadow(fallen) * shade; }
     let page = under.rgb * (1.0 - shadow);
     var c = face;
     var hidden = cov;
@@ -1241,6 +1254,10 @@ fn glass_draw(dark: bool, pos: vec4f, pt: vec2f, under: vec4f, a: GlassAt, falle
         hidden = cov + (1.0 - cov) * min(max(line * mix(0.25, 1.0, under.a), light), 1.0);
     }
     c = sat3(c * (1.0 - light) + glass_shine(c, frost) * light) - page * (1.0 - hidden);
+    if (bare && !solid && !contrast) {
+        c += (vec3f(hidden) - c) * bare_light(depth, px, dark, flat);
+        if (flat && !dark) { c *= 1.0 - 0.097 * sat(depth / px + 0.5) * sat((1.0 - depth) / px + 0.5) * sat((a.half_min - 20.0) * 0.25); }
+    }
     if (solid || contrast) {
         let edge = sat(1.0 + (a.d + aa) / max(px, 0.5)) * cov;
         c = mix(c, vec3f(select(0.0, hidden, dark)), edge * select(0.12, 0.7, contrast));

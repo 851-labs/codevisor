@@ -51,6 +51,7 @@ fn timeline_end(t: client.chats.Turn) -> u64 {
 
 fn add_steps(
     mut notes: Vec<transcript.WorkStep>, t: client.chats.Turn, end: u64, bodies: Vec<Reading>, start: u64 = 0
+    art: Art = Art {}
 ) {
     let i = start
     let recent: Vec<u64> = []
@@ -69,13 +70,15 @@ fn add_steps(
         let .Did(first) = part else { continue }
         if first.kind is .ImageGeneration { continue }
         let agent = first.kind is .Agent
-        let calls: Vec<transcript.WorkStep> = [tool_step(t.id, first, bodies)]
+        let calls: Vec<transcript.WorkStep> = [turn_step(t, first, bodies, art)]
         let order: Vec<(Category, u64)> = [(category(first.kind), 1)]
+        let own = !(first.gateway is .Plain)
         while i < end {
             let .Did(step) = t.parts[i] else { break }
             if step.kind is .ImageGeneration || (step.kind is .Agent) != agent { break }
             i += 1
-            calls.push(tool_step(t.id, step, bodies))
+            calls.push(turn_step(t, step, bodies, art))
+            if step.gateway is .Plain { own = false }
             let kind = category(step.kind)
             if order.find_index({ pair => pair.0 == kind }) is .Some(at) { order[at].1 += 1 }
             else { order.push((kind, 1)) }
@@ -94,9 +97,11 @@ fn add_steps(
             continue
         }
         if calls.len() == 1 { notes.append_move(move calls); continue }
-        let symbol = calls[calls.len() - 1].symbol.clone()
+        let symbol = if own { client.icons.Icon.Plugins.symbol() } else { calls[calls.len() - 1].symbol.clone() }
+        let title = if own { "Used ${calls.len()} integration tools" } else { describe(order) }
         notes.push(transcript.WorkStep {
-            id: .Some(row_id(t.id, "group ${first.id}")), title: describe(order), symbol, children: move calls
+            id: .Some(row_id(t.id, "group ${first.id}")), title, symbol, is_running: calls.any({ one => one.is_running })
+            children: move calls
         })
     }
     // Swift keeps the last three notes and the groups between them in sight.
@@ -127,9 +132,11 @@ fn shows_time(t: client.chats.Turn, end: u64) -> bool {
     t.progress is .Running(_) && t.parts.any({ part => part is .Said(m) && !m.text.trim().is_empty() })
 }
 
-fn working_row(t: client.chats.Turn, end: u64, bodies: Vec<Reading>, start: u64 = 0) -> transcript.Row {
+fn working_row(
+    t: client.chats.Turn, end: u64, bodies: Vec<Reading>, start: u64 = 0, art: Art = Art {}
+) -> transcript.Row {
     let notes: Vec<transcript.WorkStep> = []
-    add_steps(mut notes, t, end, bodies, start)
+    add_steps(mut notes, t, end, bodies, start, art)
     let id = working_id(t)
     let seconds = match t.elapsed { .Live(n) | .Fixed(n) => n }
     let step = transcript.WorkStep {
@@ -149,4 +156,19 @@ fn State.observe_timer(mut s: State, now: u64) {
             || has_tasks(s.known) && t.progress is .Running(.Writing | .Thinking)
         s.transcript.watch_work(working_id(t), now, implementation_seconds(t, initial), timed)
     } else { s.transcript.stop_clock() }
+}
+
+/// Whether somebody has opened a step of this turn, or a group of them.
+priv fn State.reads_steps(s: State, t: client.chats.Turn) -> bool {
+    t.parts.any({ part => part is .Did(step) && (s.reads_step(t.id, step)
+        || s.transcript.step_is_open(row_id(t.id, "group ${step.id}"))) })
+}
+priv fn State.reads_step(s: State, turn: str, step: client.chats.Step) -> bool {
+    s.transcript.step_is_open(row_id(turn, "tool ${step.id}")) || step.children.any({ one => s.reads_step(turn, one) })
+}
+/// The work of a turn folds when that ends. Not under the eyes of somebody who reads in it.
+fn State.keep_work_open(mut s: State, now: client.chats.Turn) {
+    if now.progress is .Running(_) { return }
+    let .Some(.Turn(before)) = s.known.items.find({ i => i.id() == now.id }) else { return }
+    if before.progress is .Running(_) && s.reads_steps(before) { s.transcript.set_expanded(row_id(now.id, "work"), true) }
 }

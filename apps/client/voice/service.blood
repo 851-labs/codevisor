@@ -18,13 +18,14 @@ pub enum Reply {
     Settings(Result<api.VoiceSettings, api.Failure>)
     Preview(Result<api.VoicePreview, api.Failure>)
 }
-pub enum Failure {
-    MicrophoneDenied, NoDevice, Offline, Timeout, Disconnected, Provider(str), Unavailable, Preview
+@derive(Eq, Show) pub enum Failure {
+    MicrophoneDenied, NoDevice, CombinedDevice, Offline, Timeout, Disconnected, Provider(str), Unavailable, Preview
 }
 pub fn Failure.message(f: Failure) -> str {
     match f {
         .MicrophoneDenied => "Allow Codevisor to use the microphone in privacy settings."
         .NoDevice => "Check your microphone and speakers, then try again."
+        .CombinedDevice => "Calls don’t work with a combined sound device. Choose a single one in Settings."
         .Offline => "Bring this bot’s machine online, then try again."
         .Timeout => "The call timed out. Check your connection and retry."
         .Disconnected => "Connection lost. Check your network and retry."
@@ -33,10 +34,12 @@ pub fn Failure.message(f: Failure) -> str {
         .Preview => "Couldn’t play this voice. Check your speakers and try again."
     }
 }
-pub enum Action { Start, Accept(str), Mute(bool), Play(str), Stop, Permissions }
+pub enum Action { Start, Accept(str), Mute(bool), Play(str), Stop, Permissions, SoundSettings }
 pub struct Job { pub id: u64, pub action: Action }
+/// Whether there is something to talk and to listen with during a call.
+@derive(Copy, Eq, Show) pub enum Route { Ready, Switching, Gone }
 pub enum Sound {
-    Offer(str), Connected, Levels { local: f32, remote: f32 }, Caption(str), Finished, Failed(Failure)
+    Offer(str), Connected, Levels { local: f32, remote: f32 }, Caption(str), Route(Route), Finished, Failed(Failure)
 }
 pub enum Event { Server(u64, Reply), Audio(u64, Sound) }
 

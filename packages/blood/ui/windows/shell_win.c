@@ -154,109 +154,6 @@ static inline int win_lparam_x(LPARAM lp) { return (int)(short)(uint16_t)(lp & 0
 static inline int win_lparam_y(LPARAM lp) { return (int)(short)(uint16_t)((lp >> 16) & 0xFFFFu); }
 
 // -----------------------------------------------------------------------------
-// Pure C23 DirectComposition COM vtables (exact x86_64-pc-windows-msvc layout)
-// -----------------------------------------------------------------------------
-typedef struct BloodDCompDevice BloodDCompDevice;
-typedef struct BloodDCompTarget BloodDCompTarget;
-typedef struct BloodDCompVisual BloodDCompVisual;
-typedef struct BloodDCompEffectGroup BloodDCompEffectGroup;
-
-typedef struct BloodDCompDeviceVtbl {
-    HRESULT (STDMETHODCALLTYPE *QueryInterface)(BloodDCompDevice *, REFIID, void **);
-    ULONG   (STDMETHODCALLTYPE *AddRef)(BloodDCompDevice *);
-    ULONG   (STDMETHODCALLTYPE *Release)(BloodDCompDevice *);
-    HRESULT (STDMETHODCALLTYPE *Commit)(BloodDCompDevice *);
-    HRESULT (STDMETHODCALLTYPE *WaitForCommitCompletion)(BloodDCompDevice *);
-    HRESULT (STDMETHODCALLTYPE *GetFrameStatistics)(BloodDCompDevice *, void *);
-    HRESULT (STDMETHODCALLTYPE *CreateTargetForHwnd)(BloodDCompDevice *, HWND, BOOL, BloodDCompTarget **);
-    HRESULT (STDMETHODCALLTYPE *CreateVisual)(BloodDCompDevice *, BloodDCompVisual **);
-    void   *slot8_create_surface;
-    void   *slot9_create_virtual_surface;
-    void   *slot10_create_surface_from_handle;
-    void   *slot11_create_surface_from_hwnd;
-    void   *slot12_create_translate_transform;
-    void   *slot13_create_scale_transform;
-    void   *slot14_create_rotate_transform;
-    void   *slot15_create_skew_transform;
-    void   *slot16_create_matrix_transform;
-    void   *slot17_create_transform_group;
-    void   *slot18_create_translate_transform_3d;
-    void   *slot19_create_scale_transform_3d;
-    void   *slot20_create_rotate_transform_3d;
-    void   *slot21_create_matrix_transform_3d;
-    void   *slot22_create_transform_3d_group;
-    HRESULT (STDMETHODCALLTYPE *CreateEffectGroup)(BloodDCompDevice *, BloodDCompEffectGroup **);
-} BloodDCompDeviceVtbl;
-
-struct BloodDCompDevice {
-    const BloodDCompDeviceVtbl *lpVtbl;
-};
-
-typedef struct BloodDCompTargetVtbl {
-    HRESULT (STDMETHODCALLTYPE *QueryInterface)(BloodDCompTarget *, REFIID, void **);
-    ULONG   (STDMETHODCALLTYPE *AddRef)(BloodDCompTarget *);
-    ULONG   (STDMETHODCALLTYPE *Release)(BloodDCompTarget *);
-    HRESULT (STDMETHODCALLTYPE *SetRoot)(BloodDCompTarget *, BloodDCompVisual *);
-} BloodDCompTargetVtbl;
-
-struct BloodDCompTarget {
-    const BloodDCompTargetVtbl *lpVtbl;
-};
-
-typedef struct BloodDCompVisualVtbl {
-    HRESULT (STDMETHODCALLTYPE *QueryInterface)(BloodDCompVisual *, REFIID, void **);
-    ULONG   (STDMETHODCALLTYPE *AddRef)(BloodDCompVisual *);
-    ULONG   (STDMETHODCALLTYPE *Release)(BloodDCompVisual *);
-    void   *slot3_set_offset_x_0;
-    void   *slot4_set_offset_x_1;
-    void   *slot5_set_offset_y_0;
-    void   *slot6_set_offset_y_1;
-    void   *slot7_set_transform_0;
-    void   *slot8_set_transform_1;
-    void   *slot9_set_transform_parent;
-    HRESULT (STDMETHODCALLTYPE *SetEffect)(BloodDCompVisual *, BloodDCompEffectGroup *);
-    void   *slot11_set_interp_mode;
-    void   *slot12_set_border_mode;
-    void   *slot13_set_clip_0;
-    void   *slot14_set_clip_1;
-    HRESULT (STDMETHODCALLTYPE *SetContent)(BloodDCompVisual *, IUnknown *);
-} BloodDCompVisualVtbl;
-
-struct BloodDCompVisual {
-    const BloodDCompVisualVtbl *lpVtbl;
-};
-
-// MSVC C++ ABI lays out overloaded virtual methods in reverse declaration order:
-// dcomp.h declares SetOpacity(float) before SetOpacity(IDCompositionAnimation *),
-// so slot 3 is the animation overload and slot 4 is SetOpacity(float).
-typedef struct BloodDCompEffectGroupVtbl {
-    HRESULT (STDMETHODCALLTYPE *QueryInterface)(BloodDCompEffectGroup *, REFIID, void **);
-    ULONG   (STDMETHODCALLTYPE *AddRef)(BloodDCompEffectGroup *);
-    ULONG   (STDMETHODCALLTYPE *Release)(BloodDCompEffectGroup *);
-    void   *slot3_set_opacity_animation;
-    HRESULT (STDMETHODCALLTYPE *SetOpacity)(BloodDCompEffectGroup *, float);
-    void   *slot5_set_transform_3d;
-} BloodDCompEffectGroupVtbl;
-
-struct BloodDCompEffectGroup {
-    const BloodDCompEffectGroupVtbl *lpVtbl;
-};
-
-_Static_assert(offsetof(BloodDCompDeviceVtbl, Commit) == 3u * sizeof(void *), "IDCompositionDevice::Commit slot");
-_Static_assert(offsetof(BloodDCompDeviceVtbl, CreateTargetForHwnd) == 6u * sizeof(void *), "IDCompositionDevice::CreateTargetForHwnd slot");
-_Static_assert(offsetof(BloodDCompDeviceVtbl, CreateVisual) == 7u * sizeof(void *), "IDCompositionDevice::CreateVisual slot");
-_Static_assert(offsetof(BloodDCompDeviceVtbl, CreateEffectGroup) == 23u * sizeof(void *), "IDCompositionDevice::CreateEffectGroup slot");
-_Static_assert(offsetof(BloodDCompTargetVtbl, SetRoot) == 3u * sizeof(void *), "IDCompositionTarget::SetRoot slot");
-_Static_assert(offsetof(BloodDCompVisualVtbl, SetEffect) == 10u * sizeof(void *), "IDCompositionVisual::SetEffect slot");
-_Static_assert(offsetof(BloodDCompVisualVtbl, SetContent) == 15u * sizeof(void *), "IDCompositionVisual::SetContent slot");
-_Static_assert(offsetof(BloodDCompEffectGroupVtbl, SetOpacity) == 4u * sizeof(void *), "IDCompositionEffectGroup::SetOpacity(float) slot");
-
-static const GUID DCOMP_IID_Device =
-    { 0xC37EA93Au, 0xE7AAu, 0x450Du, { 0xB1u, 0x6Fu, 0x97u, 0x46u, 0xCBu, 0x04u, 0x07u, 0xF3u } };
-
-STDAPI DCompositionCreateDevice(IUnknown *dxgiDevice, REFIID iid, void **dcompositionDevice);
-
-// -----------------------------------------------------------------------------
 // Optional dynamic DPI & Shcore helpers (graceful on older Windows builds)
 // -----------------------------------------------------------------------------
 typedef HRESULT (WINAPI *PFN_GetDpiForMonitor)(HMONITOR, int, UINT *, UINT *);
@@ -275,10 +172,8 @@ typedef LSTATUS (WINAPI *PFN_RegSetKeyValueW)(HKEY, LPCWSTR, LPCWSTR, DWORD, LPC
 static PFN_RegSetKeyValueW g_reg_set_key_value_w;
 #ifdef UI_WIN_TEST
 static int                  g_test_backdrop_override = -1; // -1 = live probe, 0 = off, 1 = on
-static bool                 g_test_force_no_dcomp = false;
 static bool                 g_test_fail_extend_frame = false;
 void ui_win_test_set_backdrop_override(int mode) { g_test_backdrop_override = mode; }
-void ui_win_test_force_no_dcomp(bool enable) { g_test_force_no_dcomp = enable; }
 void ui_win_test_fail_next_extend_frame(bool enable) { g_test_fail_extend_frame = enable; }
 #endif
 
@@ -547,7 +442,7 @@ typedef struct WinCaptionFrame {
 
 #include "files_win.h"
 #include "caret_win.h"
-#include "touch_win.h"
+#include "../touch.h"
 
 typedef struct WinShell {
     FilePaths         selection, clipboard_items, hover_items, dropped_items;
@@ -594,6 +489,9 @@ typedef struct WinShell {
     bool              no_key;
     bool              activating;
     bool              ignores_mouse;
+    bool              in_parts;
+    float             parts[20]; // Of up to four parts: x, y, width, height and the radius of the corners, in points.
+    uint32_t          part_n;
     bool              wants_glass;
     bool              glass_dark;
     bool              dwm_glass_applied;
@@ -604,7 +502,6 @@ typedef struct WinShell {
     uint32_t         *surface_slots; // With `surface_places`, `surface_count` of them.
     float            *surface_places;
     uint64_t          surface_count;
-    bool              uses_dcomp;
     uint32_t          resizing_programmatic_depth;
     bool              fullscreen;
     bool              in_fullscreen_toggle;
@@ -650,14 +547,7 @@ typedef struct WinShell {
     char              title[UI_WIN_TITLE_CAP];
 
     // DirectComposition & D3D12
-    BloodDCompDevice      *dcomp_dev;
-    BloodDCompTarget      *dcomp_target;
-    BloodDCompVisual      *dcomp_visual;
-    BloodDCompEffectGroup *dcomp_effect;
-    bool                   dcomp_effect_attached;
     float                  opacity;
-    void                  *bound_swapchain;
-    uint64_t          bound_swapchain_gen;
     UiGpu            *gpu;
     UiWinA11y        *a11y;
     bool              com_init;
@@ -713,7 +603,7 @@ typedef struct WinShell {
     // Reusable scratch / replay buffers for host-injected unified titlebar caption buttons.
     WinCaptionFrame   cap_frame;
     WinCaret          caret;
-    WinTouch          touch;
+    Touch             touch;
 } WinShell;
 
 static UiHostTable g_shells = UI_HOST_TABLE_INIT;
@@ -1314,7 +1204,7 @@ static bool apply_dwm_attributes(WinShell *s) {
     HRESULT hr_bd = DwmSetWindowAttribute(s->hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop));
     if ((s->wants_glass || s->dwm_glass_applied) && FAILED(hr_bd)) return false;
 
-    bool std_chrome = !s->is_overlay && !s->is_panel && (s->unified_toolbar || s->uses_dcomp);
+    bool std_chrome = !s->is_overlay && !s->is_panel && s->unified_toolbar;
     bool panel_glass = !s->is_overlay && s->is_panel && (s->wants_glass || s->dwm_glass_applied);
     if (std_chrome || panel_glass) {
         // On unified_toolbar windows (WS_CAPTION kept for exact rcWork maximize and Snap Layouts),
@@ -1349,12 +1239,14 @@ static bool apply_dwm_attributes(WinShell *s) {
 
     (void)DwmSetWindowAttribute(s->hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
 
-    int corner = (s->is_overlay || s->fullscreen) ? DWMWCP_DONOTROUND : DWMWCP_ROUND;
+    int corner = (s->is_overlay || s->in_parts || s->fullscreen) ? DWMWCP_DONOTROUND : DWMWCP_ROUND;
     (void)DwmSetWindowAttribute(s->hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
 
-    if (s->is_overlay) {
+    if (s->is_overlay || s->in_parts) {
         COLORREF no_border = (COLORREF)DWMWA_COLOR_NONE;
         (void)DwmSetWindowAttribute(s->hwnd, DWMWA_BORDER_COLOR, &no_border, sizeof(no_border));
+    }
+    if (s->is_overlay) {
         BOOL no_transitions = TRUE;
         (void)DwmSetWindowAttribute(s->hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &no_transitions, sizeof(no_transitions));
     } else if (std_chrome) {
@@ -2004,10 +1896,10 @@ static void dispatch_live_resize(WinShell *s, HostEvent ev) {
 // -----------------------------------------------------------------------------
 #define TIMER_OVERLAY 0x4c70
 #define TIMER_HOLD 0x5443
-static void send_touch(WinShell *s, UINT message, Contact contact) {
-    TouchEvents events = move_touch(&s->touch, message, contact, win_current_mods(), mono_ns());
-    if (s->touch.kind != POSSIBLE_TAP) KillTimer(s->hwnd, TIMER_HOLD);
-    else if (message == WM_POINTERDOWN) SetTimer(s->hwnd, TIMER_HOLD, 350, NULL);
+static void send_touch(WinShell *s, TouchNews news, Contact contact) {
+    TouchEvents events = move_touch(&s->touch, news, contact, win_current_mods(), mono_ns());
+    if (!touch_may_rest(&s->touch)) KillTimer(s->hwnd, TIMER_HOLD);
+    else if (news == TOUCH_DOWN) SetTimer(s->hwnd, TIMER_HOLD, TOUCH_REST_MS, NULL);
     for (unsigned i = 0; i < events.count; ++i) push_event_shell(s, events.events[i]);
 }
 #include "blink.inc"
@@ -2017,6 +1909,7 @@ static void send_touch(WinShell *s, UINT message, Contact contact) {
 #include "private_board.inc"
 #include "places.inc"
 #include "surface_views.inc"
+#include "panel_parts.inc"
 static inline LRESULT def_window_proc_unborrowed(
     UiHostBorrow *wb, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
 ) {
@@ -2058,10 +1951,11 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             return 0;
         case WM_TIMER:
             if (wp == TIMER_HOLD) {
-                if (s->touch.kind == POSSIBLE_TAP) send_touch(s, WM_TIMER, s->touch.single);
+                if (touch_may_rest(&s->touch)) send_touch(s, TOUCH_RESTS, s->touch.single);
                 return 0;
             }
             if (wp == TIMER_CARET) { blink_caret(s); return 0; }
+            if (wp == TIMER_PARTS) { look_for_pointer(s); return 0; }
             if (wp == TIMER_OVERLAY) {
                 KillTimer(hwnd, TIMER_OVERLAY);
                 if (s->gpu && !s->hidden) ui_gpu_prepare_overlay(s->gpu);
@@ -2166,11 +2060,14 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
 
         case WM_ERASEBKGND:
-            if (!s->uses_dcomp) return 1;
-            return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
+            return 1;
 
         case WM_NCHITTEST:
             if ((GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT) != 0) {
+                return HTTRANSPARENT;
+            }
+            if (is_beside_parts(s, (POINT){ (short)LOWORD(lp), (short)HIWORD(lp) })) {
+                let_presses_through(s, true);
                 return HTTRANSPARENT;
             }
             if (s->unified_toolbar && !s->fullscreen) {
@@ -2376,11 +2273,16 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             const RECT *suggested = (const RECT *)lp;
             if (suggested) {
                 s->resizing_programmatic_depth++;
+                int to_w = (int)(suggested->right - suggested->left), to_h = (int)(suggested->bottom - suggested->top);
+                if (is_floating(s)) {
+                    // A panel is as large as its content, which has the same points at every scale.
+                    to_w = (int)lroundf((float)s->w_pt * effective_scale(s));
+                    to_h = (int)lroundf((float)s->h_pt * effective_scale(s));
+                }
                 SetWindowPos(
                     hwnd, NULL,
                     suggested->left, suggested->top,
-                    suggested->right - suggested->left,
-                    suggested->bottom - suggested->top,
+                    to_w, to_h,
                     SWP_NOZORDER | SWP_NOACTIVATE
                 );
                 if (s->resizing_programmatic_depth > 0u) s->resizing_programmatic_depth--;
@@ -2514,7 +2416,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         }
 
         case WM_POINTERCAPTURECHANGED:
-            send_touch(s, msg, (Contact){ .id = GET_POINTERID_WPARAM(wp) });
+            send_touch(s, TOUCH_LOST, (Contact){ .id = GET_POINTERID_WPARAM(wp) });
             return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
         case WM_POINTERDOWN:
         case WM_POINTERUPDATE:
@@ -2526,7 +2428,9 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             if (!ScreenToClient(hwnd, &at)) return 0;
             float scale = effective_scale(s);
             Contact contact = {point.pointerId, clamp_fp16(at.x / scale), clamp_fp16(at.y / scale)};
-            send_touch(s, point.pointerFlags & POINTER_FLAG_CANCELED ? WM_POINTERCAPTURECHANGED : msg, contact);
+            const TouchNews news = point.pointerFlags & POINTER_FLAG_CANCELED ? TOUCH_LOST
+                : msg == WM_POINTERDOWN ? TOUCH_DOWN : msg == WM_POINTERUP ? TOUCH_UP : TOUCH_MOVES;
+            send_touch(s, news, contact);
             return 0;
         }
 
@@ -2563,6 +2467,14 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                 });
             }
             return 0;
+
+        // Windows itself moves a window that is never active only once it is let go.
+        case WM_MOVING: {
+            const RECT *to = (const RECT *)lp;
+            if (!is_floating(s) || !to) return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
+            (void)SetWindowPos(hwnd, NULL, to->left, to->top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            return TRUE;
+        }
 
         case WM_CAPTURECHANGED:
             s->buttons_down = 0u;
@@ -3078,40 +2990,6 @@ static void parse_win_cmdline(WinShell *s) {
     }
 }
 
-static void release_dcomp(WinShell *s) {
-    if (!s) return;
-    if (s->dcomp_visual && s->dcomp_effect_attached) {
-        (void)s->dcomp_visual->lpVtbl->SetEffect(s->dcomp_visual, NULL);
-    }
-    if (s->dcomp_target) {
-        (void)s->dcomp_target->lpVtbl->SetRoot(s->dcomp_target, NULL);
-    }
-    if (s->dcomp_dev) {
-        (void)s->dcomp_dev->lpVtbl->Commit(s->dcomp_dev);
-    }
-    if (s->dcomp_effect) {
-        (void)s->dcomp_effect->lpVtbl->Release(s->dcomp_effect);
-        s->dcomp_effect = NULL;
-    }
-    s->dcomp_effect_attached = false;
-    s->opacity = 1.0f;
-    if (s->dcomp_visual) {
-        (void)s->dcomp_visual->lpVtbl->Release(s->dcomp_visual);
-        s->dcomp_visual = NULL;
-    }
-    if (s->dcomp_target) {
-        (void)s->dcomp_target->lpVtbl->Release(s->dcomp_target);
-        s->dcomp_target = NULL;
-    }
-    if (s->dcomp_dev) {
-        (void)s->dcomp_dev->lpVtbl->Release(s->dcomp_dev);
-        s->dcomp_dev = NULL;
-    }
-    s->bound_swapchain = NULL;
-    s->bound_swapchain_gen = 0uLL;
-    s->uses_dcomp = false;
-}
-
 bool ui_win_clamp_rect_to_work(
     int32_t *x, int32_t *y, int32_t *w, int32_t *h,
     int32_t work_l, int32_t work_t, int32_t work_r, int32_t work_b
@@ -3247,6 +3125,8 @@ static bool init_windowed_surface(WinShell *s) {
     DWORD ex_base = 0u;
     if (win_shell_non_activating(s)) ex_base |= WS_EX_NOACTIVATE;
     if (s->ignores_mouse) ex_base |= WS_EX_LAYERED | WS_EX_TRANSPARENT;
+    // Only a layered window can let presses through to other apps (panel_parts.inc), and it is clear beside its parts.
+    if (s->in_parts) ex_base |= WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP;
     if (s->is_panel || s->is_overlay) ex_base |= WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
 
     // Resolve the active (or primary) monitor work area so new standard windows open centered.
@@ -3273,7 +3153,6 @@ static bool init_windowed_surface(WinShell *s) {
 
     SetCurrentProcessExplicitAppUserModelID(APP_ID);
 
-    // Try DirectComposition first for tear-free SwapChainForComposition + vibrancy.
     do {
         DWORD ex_style = ex_base;
 
@@ -3296,7 +3175,7 @@ static bool init_windowed_surface(WinShell *s) {
             tl_win_creating_hwnd = NULL;
             break;
         }
-        if (s->ignores_mouse) {
+        if (s->ignores_mouse || s->in_parts) {
             (void)SetLayeredWindowAttributes(hwnd, 0u, 255u, LWA_ALPHA);
         }
         // Keep IME disabled until blood_ui_set_ime_cursor activates a text input field.
@@ -3363,6 +3242,7 @@ static bool init_windowed_surface(WinShell *s) {
                 .hwnd = hwnd,
                 .prefer_warp = s->prefer_warp,
                 .is_overlay = s->is_overlay,
+                .is_clear = s->in_parts,
                 .theme_light = s->theme_light,
             };
             UiGpu *gpu = ui_gpu_create(&surf, s->w_pt, s->h_pt, effective_scale(s));
@@ -3424,8 +3304,6 @@ static void destroy_shell(WinShell *s, bool save_png) {
     s->a11y = NULL;
     ReleaseSRWLockExclusive(&s->a11y_mu);
     if (old_a11y) ui_win_a11y_destroy(old_a11y);
-
-    release_dcomp(s);
 
     if (s->gpu) {
         ui_gpu_destroy(s->gpu);
@@ -3618,33 +3496,6 @@ uint32_t blood_win_set_window_opacity(void *hwnd, float alpha) {
     if (!s || s->headless || !s->hwnd || ui_shell_core_is_closing(&s->core)) return 0u;
     if (s->owner_tid != GetCurrentThreadId()) return 0u;
     if (alpha == s->opacity) return 1u;
-
-    if (s->uses_dcomp) {
-        if (!s->dcomp_dev || !s->dcomp_visual) return 0u;
-        if (alpha >= 1.0f) {
-            if (s->dcomp_effect_attached) {
-                if (FAILED(s->dcomp_visual->lpVtbl->SetEffect(s->dcomp_visual, NULL))) return 0u;
-                if (FAILED(s->dcomp_dev->lpVtbl->Commit(s->dcomp_dev))) return 0u;
-                s->dcomp_effect_attached = false;
-            }
-            s->opacity = 1.0f;
-            return 1u;
-        }
-        if (!s->dcomp_effect) {
-            BloodDCompEffectGroup *eg = NULL;
-            HRESULT hr = s->dcomp_dev->lpVtbl->CreateEffectGroup(s->dcomp_dev, &eg);
-            if (FAILED(hr) || !eg) return 0u;
-            s->dcomp_effect = eg;
-        }
-        if (FAILED(s->dcomp_effect->lpVtbl->SetOpacity(s->dcomp_effect, alpha))) return 0u;
-        if (!s->dcomp_effect_attached) {
-            if (FAILED(s->dcomp_visual->lpVtbl->SetEffect(s->dcomp_visual, s->dcomp_effect))) return 0u;
-            s->dcomp_effect_attached = true;
-        }
-        if (FAILED(s->dcomp_dev->lpVtbl->Commit(s->dcomp_dev))) return 0u;
-        s->opacity = alpha;
-        return 1u;
-    }
 
     LONG_PTR ex = GetWindowLongPtrW(s->hwnd, GWL_EXSTYLE);
     if ((ex & WS_EX_LAYERED) == 0) {
@@ -3930,6 +3781,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
     s->no_key = ((kind & UI_WINDOW_NO_KEY) != 0uLL) || s->is_overlay;
     s->activating = ((kind & UI_WINDOW_ACTIVATING) != 0uLL) && !s->no_key;
     s->ignores_mouse = (kind & UI_WINDOW_IGNORES_MOUSE) != 0uLL;
+    s->in_parts = base_kind == UI_WINDOW_FLOATING_PANEL && (kind & UI_WINDOW_IN_PARTS) != 0uLL && !s->ignores_mouse;
     s->opacity = 1.0f;
     if ((kind & UI_WINDOW_HEADLESS_DAEMON) != 0uLL) {
         s->headless_daemon = true;
@@ -3988,7 +3840,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
         ok = (s->gpu != NULL);
     } else {
         s->headless = false;
-        // Keep headless shells thread-agile (no STA COM, HWND, DComp, or HWND-bound UIA).
+        // Keep headless shells thread-agile (no STA COM, HWND, or HWND-bound UIA).
         HRESULT com_hr = OleInitialize(NULL);
         s->com_init = (com_hr == S_OK || com_hr == S_FALSE);
         tl_win_creating_shell = s;
@@ -5472,8 +5324,6 @@ static void win_redraw_caption(WinShell *s) {
         cf->flags
     );
     s->in_present = false;
-    if (win_shell_alive(s) && s->uses_dcomp) {
-    }
 }
 
 static void win_notify_caption_change(WinShell *s) {
@@ -5499,6 +5349,8 @@ uint64_t blood_ui_present_frame(
         bool active = (flags & 1uLL) != 0uLL;
         if (active && !s->animating) s->next_tick_ns = real_ns() + TICK_NS;
         s->animating = active;
+        fit_panel_to_display(s);
+        if (!win_shell_alive(s)) return 0uLL;
     }
     uint32_t qn = (uint32_t)(quad_count < UINT32_MAX ? quad_count : UINT32_MAX);
     uint32_t tn = (uint32_t)(tri_count < UINT32_MAX ? tri_count : UINT32_MAX);
@@ -5614,8 +5466,6 @@ uint64_t blood_ui_present_frame(
         }
     }
     win_oob_filter_free(&oob_owned);
-    if (!offscreen_only && win_shell_alive(s) && s->uses_dcomp) {
-    }
     if (!offscreen_only && !s->headless) {
         bool reveal_ready = false;
         if (us > 0uLL) {
@@ -5634,10 +5484,8 @@ uint64_t blood_ui_present_frame(
             }
         }
         if (reveal_ready && s->cloaked && !s->hidden && s->hwnd) {
-            if (!s->uses_dcomp) {
-                (void)GdiFlush();
-                (void)DwmFlush();
-            }
+            (void)GdiFlush();
+            (void)DwmFlush();
             (void)DwmFlush();
             set_shell_cloaked(s, false);
             if (s->pending_activate) {
@@ -6206,6 +6054,12 @@ uint64_t blood_ui_font_features(uint64_t host, uint64_t face, const uint8_t *fea
     return 0uLL;
 }
 
+// The share menu of macOS. Nothing offers it here, and who asks all the same hears no.
+uint64_t blood_mac_share(uint64_t host, const uint8_t *files, uint64_t len) {
+    (void)host; (void)files; (void)len;
+    return 0uLL;
+}
+
 // blood_ui_show_alert (unsupported on Windows; returns 0 cleanly)
 uint64_t blood_ui_show_alert(
     uint64_t host,
@@ -6284,6 +6138,5 @@ uint64_t blood_ui_selected_write(uint64_t host, const uint8_t *text, uint64_t le
 #include "host.inc"
 #include "app.inc"
 uint64_t blood_ui_set_own_keys(uint64_t host, const uint32_t *keys_ptr, uint64_t keys_len) { return 0; }
-uint64_t blood_ui_set_panel_parts(uint64_t host, const float *parts_ptr, uint64_t parts_len) { return 0; }
 uint64_t blood_ui_pick_menu_item(uint64_t host, uint64_t id) { return 0; }
 uint64_t blood_ui_refuse_quit(void) { return 0; }

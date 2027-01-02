@@ -41,7 +41,7 @@ priv fn fetch_and_apply(app: server.app.App) needs { server.app.AppHost } fails 
     if app.is_closing() { return }
     let snapshot = match environment {
         .Ok(answer) => try snapshot_in(app, answer),
-        .Err(trouble) => if NOT_GRANTED.to_vec().contains(trouble.status) { Result<PluginSnapshot, Trouble>.Ok(no_plugins()) } else { Result<PluginSnapshot, Trouble>.Err(trouble.clone()) },
+        .Err(trouble) => if NOT_GRANTED.any({ status => trouble.status() == .Some(status) }) { Result<PluginSnapshot, Trouble>.Ok(no_plugins()) } else { Result<PluginSnapshot, Trouble>.Err(trouble.clone()) },
     }
     match snapshot {
         .Ok(wanted) => apply_plugins(app, wanted)?,
@@ -53,14 +53,14 @@ priv fn fetch_and_apply(app: server.app.App) needs { server.app.AppHost } fails 
 }
 
 priv fn apply_plugins(app: server.app.App, snapshot: PluginSnapshot) needs { server.app.AppHost } fails { Trouble } {
-    let applied = kept_servers(app, snapshot.servers) catch { problem => fail Trouble { message: problem.message.clone() } }
+    let applied = kept_servers(app, snapshot.servers) catch { problem => fail broken(problem.message) }
     let saved = try app.with_store({ mut store =>
         store.db.atomic({ mut db => try replace_groups(mut db, app.settings.id, snapshot, applied) })?
     })
-    if saved is .Err(failure) { fail Trouble { message: failure.message.clone() } }
+    if saved is .Err(failure) { fail broken(failure.message) }
     let _ = try { server.syncing.reconcile_servers(app)? } catch {
-        server.db.Failure { message, .. } => fail Trouble { message: "$message" },
-        server.upstream.Problem { message, .. } => fail Trouble { message: "$message" },
+        server.db.Failure { message, .. } => fail broken(message),
+        server.upstream.Problem { message, .. } => fail broken(message),
     }
 }
 

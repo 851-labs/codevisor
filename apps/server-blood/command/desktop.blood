@@ -71,7 +71,7 @@ priv fn with_packages(at: DesktopServer, machine: server.desktops.Machine, statu
         complain(install_yourself(release, missing))
         return .None
     }
-    say("==> Installing Xfce and TigerVNC with ${family.manager} (about ${family.megabytes} MB)")
+    say("==> Installing Xfce and TigerVNC with ${family.manager.name()} (about ${family.megabytes} MB)")
     let equipped = RootStep { what: "Installing packages", path: "/packages", commands: family.desktop_commands() }.taken(at, status) ?? return .None
     let still = equipped.texts_of("missing")
     if still.is_empty() { return .Some(equipped) }

@@ -1,6 +1,7 @@
 namespace server.githosts
 
-pub struct SignIn { pub flow: server.values.Value, pub is_done: bool, pub ended_ms: f64 }
+// Independent: `flow` is what the apps are shown, and `ended_ms` says from when on it can be forgotten.
+pub struct SignIn { pub flow: server.values.Value, pub ended_ms: Option<f64> }
 
 pub linear struct SignIns { priv all: std.sync.Shared<std.sync.Mutex<Vec<SignIn>>> }
 
@@ -17,8 +18,8 @@ pub fn SignIns.release(move sign_ins: SignIns) {
 
 pub fn SignIns.open(sign_ins: SignIns, flow: server.values.Value, now_ms: f64) {
     sign_ins.all.with_mutex({ mut all =>
-        all.retain({ known => !known.is_done || now_ms - known.ended_ms < KEPT_MS })
-        all.push(SignIn { flow: flow.clone(), is_done: false, ended_ms: 0.0 })
+        all.retain({ known => known.ended_ms is .None || now_ms - (known.ended_ms ?? 0.0) < KEPT_MS })
+        all.push(SignIn { flow: flow.clone(), ended_ms: .None })
     })
 }
 
@@ -29,10 +30,10 @@ pub fn SignIns.flow(sign_ins: SignIns, id: str) -> Option<server.values.Value> {
     })
 }
 
-pub fn SignIns.is_over(sign_ins: SignIns, id: str) -> bool { sign_ins.all.with_mutex({ mut all => !all.any({ known => known.flow.is_text("id", id) && !known.is_done }) }) }
+pub fn SignIns.is_over(sign_ins: SignIns, id: str) -> bool { sign_ins.all.with_mutex({ mut all => !all.any({ known => known.flow.is_text("id", id) && known.ended_ms is .None }) }) }
 
 pub fn SignIns.change(sign_ins: SignIns, id: str, change: (server.values.Value) -> server.values.Value) {
-    sign_ins.all.with_mutex({ mut all => for known in mut all { if known.flow.is_text("id", id) && !known.is_done { known.replace(change(known.flow.clone())) } } })
+    sign_ins.all.with_mutex({ mut all => for known in mut all { if known.flow.is_text("id", id) && known.ended_ms is .None { known.replace(change(known.flow.clone())) } } })
 }
 
 pub fn SignIns.finish(sign_ins: SignIns, id: str, update: server.values.Value, now_ms: f64) {
@@ -46,8 +47,7 @@ pub fn SignIns.finish_all_for(sign_ins: SignIns, host: str, update: server.value
 priv fn SignIn.replace(mut known: SignIn, move flow: server.values.Value) { known.flow = move flow }
 
 priv fn SignIn.end(mut known: SignIn, update: server.values.Value, now_ms: f64) {
-    if known.is_done { return }
-    known.is_done = true
-    known.ended_ms = now_ms
+    if known.ended_ms is .Some(_) { return }
+    known.ended_ms = .Some(now_ms)
     known.flow = known.flow.clone().without("installing").with_all(update)
 }

@@ -82,7 +82,7 @@ test "reopening a pending first message uses the frozen project, checkout, model
     assert s.progress is .Next(p, .Worktree(project, tree)) && project == "fruit" && tree == "tree"
         && p.attachments == saved.attachments
     let known = client.samples.snapshot()
-    s.catalog = .Ready([])
+    s.host.catalog = .Ready([])
     provide { client.samples.Everything } {
         assert s.ask(known, false, false) is .None
         assert s.ask(known, false, true) is .Some(.Asked(.Worktree(_, id), _)) && id == "tree"
@@ -135,7 +135,7 @@ test "reopening a failed checkout waits for a decision and editing recovers both
             project_id: "fruit", harness_id: "sample", id: .Some("chat"), workspace_id: .Some("space")
         }
         mode: .None, checkout: .Some("tree"), text: "First", attachments: []
-        checkout_error: .Some("Choose a different branch.")
+        failure: .Some("Choose a different branch.")
     })
     let c = ui.Cmds.new<Msg>()
     let known = client.samples.snapshot()

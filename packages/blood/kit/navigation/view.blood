@@ -90,8 +90,9 @@ pub fn State.draw_with(
         v.keep_focus()
         v.decorative()
     }
+    // The rows begin below the bar, and so does what shows of them.
     if s.scroll.vertical_scroller(
-        ui.Rect.new(0.0, s.top, w, h - s.top), s.content_height_now(now), at, now, v.scrollers_take_room
+        ui.Rect.new(0.0, s.top, w, h - s.top), s.content_height_now(now) - s.top, at, now, v.scrollers_take_room
     ) is .Some(k) {
         s.scroll.draw_scroller(mut v, k, p, { (m: kit.scroll.ScrollMsg) -> Msg => .Scroll(m) })
     }
@@ -100,11 +101,10 @@ pub fn State.draw_with(
 
 /// The row under the pointer, when it isn't one of `rows`.
 priv fn State.dragged_row_outside(s: State, rows: [PlacedRow], now: u64) -> Option<PlacedRow> {
-    if !s.is_dragging() { return .None }
-    let .Some(d) = s.drag else { return .None }
-    let slot = s.layout.index.get_cloned(d.id)?
+    let .Held(h) = s.drag else { return .None }
+    let slot = s.layout.index.get_cloned(h.card.id)?
     if rows.any({ row => row.slot == slot }) { return .None }
-    let r = s.rect(d.id, now)?
+    let r = s.rect(h.card.id, now)?
     .Some(PlacedRow { slot, y: r.y - s.top + s.offset(now), metrics: s.layout.slots[slot].metrics_at(s.progress(now)) })
 }
 

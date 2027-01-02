@@ -26,7 +26,8 @@ Package {
         Dep { name: "client.find", allow_ffi: true }
         Dep { name: "client.add_project", allow_ffi: true }
         Dep { name: "client.projects" }, Dep { name: "client.new_chat", allow_ffi: true }
-        Dep { name: "client.sandboxes" }, Dep { name: "client.rentals" }
+        Dep { name: "client.sandboxes" }, Dep { name: "client.rentals" }, Dep { name: "client.saved_chats" }
+        Dep { name: "client.providers" }, Dep { name: "client.providers.settings", allow_ffi: true }
         Dep { name: "client.pane_sync" }
         Dep { name: "client.links" }, Dep { name: "client.notifications" }
         Dep { name: "client.models" }

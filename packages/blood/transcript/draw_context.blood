@@ -13,6 +13,9 @@ struct DrawContext {
     selection_color: ui.Color
     /// The one video that the window has open, which may be a film of the transcript.
     player: view kit.video.Player
+    /// What the window's bars leave clear, for what can't show through them.
+    clear_top: f32 = 0.0
+    clear_bottom: f32 = 1.0e9
 }
 
 /// One row while it is drawn: its data, its layout, and where its content starts in the open container.
@@ -63,7 +66,7 @@ fn DrawContext.text_drawing(g: DrawContext, r: RowDrawing, matches: [(u32, u32)]
         hovered_link: hover, reveals: r.row.word_fades, copied_block: if g.s.copied is .Some(.Code(key)) {
             .Some(key)
         } else { .None }
-        scroll_areas: g.s.scroll_areas, tooltips: g.s.tips
+        scroll_areas: g.s.scroll_areas, tooltips: g.s.tips, for_reader: g.plan.reach > 0.0
     }
 }
 /// What the text of a row asks for, as a message that names the row.

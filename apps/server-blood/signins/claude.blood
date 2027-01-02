@@ -6,7 +6,7 @@ priv const PASTE_FIRST: str = "Paste the code from Claude's sign-in page"
 priv const QUIET_LOOK_NS: u64 = 250000000
 
 fn claude_standing(app: server.app.App, place: Place) -> server.values.Value needs { server.app.AppHost } {
-    let asked = server.processes.Launch { program: place.program.clone(), args: ["auth", "status", "--json"], folder: place.folder.clone(), env: .Some(place.env.clone()), timeout_ns: CHECK_PATIENCE_NS_CLAUDE }
+    let asked = server.processes.Launch { program: place.program.clone(), args: ["auth", "status", "--json"], folder: place.folder.clone(), env: .Some(place.env.clone()), timeout_ns: .Some(CHECK_PATIENCE_NS_CLAUDE) }
     let .Ok(output) = try asked.asked() else { return unknown_standing("Unable to check Claude sign-in") }
     let status = server.values.parse_json_text(output.stdout) ?? server.values.object()
     if output.status != .Code(0) { return failed_claude_standing(output, status) }
@@ -21,7 +21,7 @@ fn claude_standing(app: server.app.App, place: Place) -> server.values.Value nee
 }
 
 fn sign_out_by_command(place: Place, args: Vec<str>) needs { server.app.AppHost } fails { server.http.Refused } {
-    let asked = server.processes.Launch { program: place.program.clone(), args: args.clone(), folder: place.folder.clone(), env: .Some(place.env.clone()), timeout_ns: SIGN_OUT_PATIENCE_NS }
+    let asked = server.processes.Launch { program: place.program.clone(), args: args.clone(), folder: place.folder.clone(), env: .Some(place.env.clone()), timeout_ns: .Some(SIGN_OUT_PATIENCE_NS) }
     let output = server.http.allowed(try asked.output())?
     if output.status != .Code(0) { fail server.http.refused(500, asked.complaint(output)) }
 }

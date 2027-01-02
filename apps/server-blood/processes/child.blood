@@ -73,6 +73,8 @@ pub fn Child.stop_descendants(child: Child) needs { StopHost } {
 
 pub fn Child.stop(child: Child) needs { StopHost } { let _: Option<()> = try child.trees.stop(child.tree, STOPPING) }
 
+pub fn Child.stop_with(child: Child, patience: Patience) needs { StopHost } { let _: Option<()> = try child.trees.stop(child.tree, patience) }
+
 pub fn c_words(words: Vec<str>) -> Vec<u8> {
     let bytes: Vec<u8> = []
     for word in words {

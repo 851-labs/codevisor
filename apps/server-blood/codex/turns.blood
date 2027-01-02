@@ -75,7 +75,7 @@ pub fn Session.cancel(session: Session) -> server.harness.Stopped needs { server
         .Some(id) => session.interrupt_turn(id),
         .None => session.end_held_turn(),
     }
-    server.harness.Stopped {}
+    .Reusable
 }
 
 priv fn State.interrupt(mut state: State) -> Option<str> needs { server.harness.EmitHost } {

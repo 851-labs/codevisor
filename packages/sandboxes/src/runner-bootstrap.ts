@@ -15,6 +15,16 @@ export const startRunnerRequest = (env?: Readonly<Record<string, string>>): Exec
   script: ["set -eu", ...runnerHome, ...superviseRunner(env), ""].join("\n")
 })
 
+export const runnerBackgroundRequest: ExecRequest = {
+  script: [
+    "set -eu",
+    ...runnerHome,
+    'if test -f "$data/background-work.json"; then as_runner head -c 65536 "$data/background-work.json"; fi',
+    ""
+  ].join("\n"),
+  timeoutMs: 30_000
+}
+
 export const runnerWorkRequest = (request: unknown): ExecRequest => ({
   script: [
     "set -eu",

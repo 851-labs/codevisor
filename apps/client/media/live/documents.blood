@@ -45,39 +45,13 @@ fn is_text(path: str) -> bool needs { std.sys.Fs } {
     false
 }
 
-priv fn pages(path: str) -> Option<u64> needs { std.sys.Process } {
-    let cmd = std.sys.command("pdfinfo")
-    cmd.timeout_ns = 10000000000
-    cmd.args.push(path.clone())
-    let output = (try std.sys.Process.run(cmd)).ok()?
-    if !(output.status is .Code(0)) { return .None }
-    for line in output.stdout.split("\n") {
-        if (try line.strip_prefix("Pages:")) is .Ok(value) {
-            return .Some(std.num.parse_u64(value.trim()) ?? return .None)
-        }
-    }
-    .None
-}
-
-/// No shell. One bounded bitmap on the worker, even for a long document.
+/// One bounded bitmap on the worker, even for a long document.
 priv fn render(path: str, dir: str, index: u64) -> Option<(str, u64)> needs {
-    client.saving.Image, std.sys.Process, std.sys.Random
+    client.saving.Image, std.sys.Random
 } {
     if index == 0 { return .None }
     let id = std.Uuid.v4() ?? return .None
-    let base = "$dir/${std.Uuid.text(id)}"
-    let png = "$base.png"
-    // Linux has no reader of its own.
-    if std.os.target() != .Linux {
-        let total = client.saving.Image.pdf(std.bytes.of_str(path), index, std.bytes.of_str(png))
-        if total < index { return .None }
-        return .Some((png, total))
-    }
-    let total = pages(path) ?? return .None
-    if index > total { return .None }
-    let cmd = std.sys.command("pdftoppm")
-    cmd.timeout_ns = 15000000000
-    cmd.args = ["-f", "$index", "-l", "$index", "-scale-to", "2048", "-singlefile", "-png", path.clone(), base.clone()]
-    if (try std.sys.Process.run_status(cmd)) is .Ok(o) && o.status is .Code(0) { return .Some((png, total)) }
-    .None
+    let png = "$dir/${std.Uuid.text(id)}.png"
+    let total = client.saving.Image.pdf(std.bytes.of_str(path), index, std.bytes.of_str(png))
+    if total < index { .None } else { .Some((png, total)) }
 }

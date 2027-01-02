@@ -480,7 +480,9 @@
       "reason": "Start parts of the server by hand, or hand it a fake updater or page reader",
       "coveredBy": ["serve", "updates", "app-update-progress", "web-pages", "machine-doors"],
       "tests": {
-        "startup-work": ["says what it has done while it gets ready, and nothing after that"],
+        "startup-work": [
+          "looks only at unfinished chats while it gets ready, and says what it has done"
+        ],
         "restart-drain": [
           "restart drain > preserves fresh host progress after draining and rejects stale progress"
         ],

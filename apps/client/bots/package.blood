@@ -6,10 +6,10 @@ Package {
         Dep { name: "client.sites" }, Dep { name: "client.web" }, Dep { name: "webview", allow_ffi: true }
         Dep { name: "client.live_view", allow_ffi: true }
         Dep { name: "client.models" }
-        Dep { name: "client.pane_sync" }
+        Dep { name: "client.pane_sync" }, Dep { name: "client.links" }
         Dep { name: "client.pages", allow_ffi: true }
         Dep { name: "client.contents", allow_ffi: true }
-        Dep { name: "client.sandboxes" }
+        Dep { name: "client.sandboxes" }, Dep { name: "client.bot_rentals" }
         Dep { name: "client.filing", allow_ffi: true }, Dep { name: "client.mascot", allow_ffi: true }
         Dep { name: "client.chats" }, Dep { name: "client.local_time" }
         Dep { name: "client.uploads" }, Dep { name: "client.dictation" }
@@ -18,6 +18,7 @@ Package {
         Dep { name: "client.bot_projects" }
         Dep { name: "client.projects" }
         Dep { name: "client.bot_order" }
+        Dep { name: "client.conversation", allow_ffi: true }
         Dep { name: "client.bot_pages" }
         Dep { name: "api" }, Dep { name: "core" }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }

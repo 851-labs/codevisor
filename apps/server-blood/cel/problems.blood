@@ -1,7 +1,20 @@
 namespace server.cel
 
-pub struct Problem { pub message: str, pub start: u64 = 0, pub end: u64 = 0, pub has_place: bool = false, pub is_unknown_name: bool = false }
+pub struct Problem { pub message: str, pub about: About = .Whole }
 
-fn problem_at(message: str, start: u64, end: u64) -> Problem { Problem { message: message.clone(), start, end, has_place: true } }
+/// What of the filter is wrong.
+pub enum About { Whole, Part { place: Place }, UnknownName { place: Place } }
+
+pub fn Problem.place(problem: Problem) -> Option<Place> {
+    match problem.about {
+        .Part { place } | .UnknownName { place } => .Some(place),
+        .Whole => .None,
+    }
+}
+
+/// Bytes of the filter.
+@derive(Copy, Eq, Show) pub struct Place { pub start: u64, pub end: u64 }
+
+fn problem_at(message: str, start: u64, end: u64) -> Problem { Problem { message: message.clone(), about: .Part { place: Place { start, end } } } }
 
 fn trouble(message: str) -> Problem { Problem { message: message.clone() } }

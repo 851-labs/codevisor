@@ -1,0 +1,285 @@
+namespace client.plugin_page
+
+/// How far the page is. It shows once it has loaded and Chromium has painted it.
+@derive(Eq) enum Load {
+    Unopened
+    Asking(core.RequestId)
+    Loading(webview.Page), Loaded(webview.Page)
+    Ready(webview.Page)
+    Failed(Trouble)
+}
+fn Load.page(l: Load) -> Option<webview.Page> {
+    match l {
+        .Unopened | .Asking(_) | .Failed(_) => .None
+        .Loading(p) | .Loaded(p) | .Ready(p) => .Some(p)
+    }
+}
+
+/// Which machine has the page. An app can be from a chat on another one than the tab, whose name there came from the
+/// device that opened the tab. So that is asked only if this one doesn't have it.
+enum Home { Here, Perhaps(client.workspaces.MachineId), There(client.workspaces.MachineId) }
+
+/// The ways that we have to show an app.
+priv const MODES: [client.web.DisplayMode; 2] = [.Inline, .Fullscreen]
+
+// Independent: how tall an app is, and whether it wants a frame.
+/// How an app wants to stand in a chat, as far as it said.
+@derive(Copy) pub struct Shape { pub height: Option<f32> = .None, pub has_frame: Option<bool> = .None }
+
+// Independent: whether the app is dark, and the color that its theme has behind pages.
+// Not a state: both are what the page was told last.
+pub struct State {
+    priv launch: client.web.Launch
+    priv mode: client.web.DisplayMode = .Fullscreen
+    /// The ways to show that the app knows, once it said so.
+    priv knows: Option<Vec<client.web.DisplayMode>> = .None
+    priv home: Home = .Here
+    priv load: Load = .Unopened
+    priv snapshot: kit.web.Snapshot = .Waiting
+    priv surface: kit.web.Control = .Undrawn
+    /// How the app looks, and how it did when the page was told last.
+    priv look: Look = Look {}
+    priv worn: Look = Look {}
+    priv commands: Vec<webview.Command> = []
+    priv menus: Vec<webview.Menu> = []
+    priv hint: str = ""
+    priv tips: kit.TooltipState = kit.TooltipState.new()
+    /// What opens outside of the app.
+    priv links: Vec<str> = []
+    /// What an app says. The page that a plugin has for a tab can only do what every page can.
+    priv inbox: Inbox = .Shut
+    priv messages: Vec<Message> = []
+    priv shape: Shape = Shape {}
+    /// The file with the icon of its plugin, once there is one.
+    priv icon: str = ""
+}
+pub enum Msg {
+    PageAt(ui.Id), Keyboard(bool), PutMenus, Chose(webview.Choice), Retry, Tip(kit.TooltipMsg)
+    Behind(Paper)
+}
+
+pub fn State.new(launch: client.web.Launch) -> State {
+    let load: Load = if launch.plugin().is_empty() { .Failed(.Unnamed) } else { .Unopened }
+    State { launch: launch.clone(), load }
+}
+/// What a tool showed in a chat. Without `about`, the tab doesn't say of which plugin it is.
+pub fn State.app(view: str, about: Option<client.workspaces.AppView>) -> State {
+    let plugin = if about is .Some(a) { a.server_id.clone() } else { "" }
+    let s = State.new(.App { plugin, view: view.clone() })
+    if about is .Some(a) && a.machine_id is .Some(id) {
+        s.home = .Perhaps(client.workspaces.MachineId { text: id.clone() })
+    }
+    s
+}
+pub fn State.take_links(mut s: State) -> Vec<str> { std.mem.take(mut s.links) }
+/// The same in a chat, which has less room for it. It is as tall as it says.
+pub fn State.inline(view: str, plugin: str, machine: Option<str>) -> State {
+    let about = client.workspaces.AppView {
+        view_id: view.clone(), server_id: plugin.clone(), machine_id: machine.clone()
+    }
+    let s = State.app(view, .Some(about))
+    s.mode = .Inline
+    s
+}
+/// Where the page is, for who draws it. Nothing until there is one, and once it failed.
+pub fn State.slot(s: State) -> Option<u32> { s.load.page().map({ move page => page.slot }) }
+pub fn State.snapshot(s: State) -> kit.web.Snapshot { s.snapshot }
+/// Why there is no page.
+pub fn State.problem(s: State) -> Option<str> {
+    if s.load is .Failed(why) { .Some(why.text(s.launch)) } else { .None }
+}
+/// Whether it has a page or asks for one.
+pub fn State.runs(s: State) -> bool {
+    match s.load { .Unopened | .Failed(_) => false, .Asking(_) | .Loading(_) | .Loaded(_) | .Ready(_) => true }
+}
+/// What the app has behind it.
+pub fn State.behind(mut s: State, color: ui.Color) { s.look.paper = .Some(Paper.of(color)) }
+/// Answers what the app asked with `Wants`, and tells it how it shows now.
+pub fn State.shows_as(mut s: State, mode: client.web.DisplayMode, request: Option<str>) {
+    s.mode = mode
+    if s.load.page().is_none() { return }
+    let id = if request is .Some(one) { std.json.encode(one) } else { "null" }
+    s.commands.push(.Run("window.codevisorHost?.displayModeChanged('${mode.name()}', $id)"))
+}
+/// Whether it can go on like this, as far as we and the app know.
+pub fn State.can_show_as(s: State, mode: client.web.DisplayMode) -> bool {
+    [m for m in MODES].contains(mode) && (s.knows is .None || s.knows is .Some(known) && known.contains(mode))
+}
+pub fn State.shape(s: State) -> Shape { s.shape }
+pub fn State.mode(s: State) -> client.web.DisplayMode { s.mode }
+/// It goes on in another place, with everything that somebody did in it. The keyboard stays behind.
+pub fn State.moves(mut s: State, mode: client.web.DisplayMode, request: Option<str>) {
+    if s.surface is .Typed(_) { s.commands.push(.Keyboard(false)) }
+    s.surface = .Undrawn
+    s.shows_as(mode, request)
+}
+/// The control that it is in a place where it has been before.
+pub fn State.stands_at(mut s: State, id: ui.Id) { s.surface.moved(id) }
+/// Lets the app save what it has. Its page goes once `has_ended` says so.
+pub fn State.end(mut s: State, why: str) {
+    if s.inbox is .Open(_) && s.load is .Loaded(_) | .Ready(_) {
+        s.inbox = .Ending
+        s.commands.push(.Evaluate("window.codevisorHost.teardown(${std.json.encode(why)}).then(() => 'done')"))
+    } else { s.inbox = .Ended }
+}
+pub fn State.has_ended(s: State) -> bool { s.inbox is .Ended || s.load.page().is_none() }
+
+/// What the app wants of whoever shows it.
+pub fn State.take_messages(mut s: State) -> Vec<Message> { std.mem.take(mut s.messages) }
+/// Which app it is. The page that a plugin has for a tab is none.
+pub fn State.view(s: State) -> Option<str> { if s.launch is .App { view, .. } { .Some(view.clone()) } else { .None } }
+pub fn State.plugin(s: State) -> view str from { s } { s.launch.plugin() }
+pub fn State.symbol(s: State) -> kit.Symbol { client.icons.for_plugin(s.icon) }
+/// Says whether its tab looks different now.
+pub fn State.show_icon(mut s: State, icon: str) -> bool {
+    if s.icon == icon { return false }
+    s.icon = icon.clone()
+    true
+}
+/// Something about its plugin or its machine changed, so what went wrong before can work now.
+pub fn State.recover(mut s: State) {
+    if s.load is .Failed(.NoPage(_)) { s.load = .Unopened }
+}
+
+/// After every event of the app, like the browser. A page that nobody has seen yet isn't opened.
+pub fn State.turn(
+    mut s: State, mut window: webview.Window, visible: bool
+    machine: client.workspaces.MachineId, replies: Vec<client.web.Reply>, outside: Option<ui.Id>
+) -> bool needs { webview.Pages, client.web.Routes } {
+    let changed = false
+    if s.load is .Asking(id) {
+        let i = replies.find_index({ r => r.id == id }) ?? return false
+        if replies[i].route is .Launched(.Err(.Gone)) && s.home is .Perhaps(other) && other != machine {
+            s.home = .There(other.clone())
+            s.load = .Unopened
+        } else if replies[i].route is .Launched(.Err(.Offline)) && s.home is .There(_) {
+            s.load = .Failed(.NoPage(.Gone))
+        } else { s.open(replies[i].route, mut window) }
+        changed = true
+    }
+    if s.load is .Unopened && visible {
+        let at = if s.home is .There(other) { other } else { machine }
+        s.load = .Asking(client.web.Routes.launch(at, s.launch))
+        window.prepare()
+        return true
+    }
+    let .Some(page) = s.load.page() else { return changed }
+    if window.place(page, outside) {
+        s.snapshot = .Waiting
+        if s.load is .Ready(_) { webview.Pages.capture(page) }
+        changed = true
+    }
+    s.look.is_dark = window.is_dark()
+    for command in move std.mem.take(mut s.commands) { webview.Pages.command(page, command) }
+    if s.load is .Loaded(_) | .Ready(_) && s.worn != s.look { s.dress(page) }
+    for event in move webview.Pages.take(page, 0, "") {
+        if event.change is .Finished && s.load is .Loading(_) {
+            s.dress(page)
+            if s.inbox is .Open(_) { s.commands.push(.Evaluate(ASK)) }
+        }
+        else if visible && s.load is .Ready(_) && event.change is .Changed { webview.Pages.capture(page) }
+        if event.change is .Painted {
+            s.painted(window.picture(page))
+        } else { s.receive(move event.change) }
+        changed = true
+    }
+    if s.load.page() is .Some(_) { window.keep(page) }
+    changed
+}
+
+priv fn State.open(mut s: State, route: client.web.Route, mut window: webview.Window) needs { webview.Pages } {
+    s.snapshot = .Waiting
+    s.hint = ""
+    s.load = match route {
+        .Launched(.Ok(address)) => {
+            let display = client.web.Display { is_dark: window.is_dark() }
+            let home: webview.Home = .Plugin(s.launch.plugin().to_owned())
+            s.inbox = .Shut
+            if s.launch is .App { .. } {
+                display.mode = s.mode
+                display.modes = [m for m in MODES]
+                display.max_height = .Some(MAX_HEIGHT.to_u64())
+                home = .App { script: HANDLER.clone() }
+                s.inbox = .Open("")
+            }
+            let .Some(url) = client.web.shown_as(address, display) else {
+                s.load = .Failed(.NoPage(.Unusable))
+                return
+            }
+            if window.open(url, home) is .Some(page) { .Loading(page) }
+            else { .Failed(.Unloaded(-2)) }
+        }
+        .Launched(.Err(why)) => .Failed(.NoPage(why.clone()))
+        .Fixture | .Proxy(_) | .Offline | .Failed | .Diagnosis(_) | .Saved(_) | .Offers(_) => .Failed(.NoPage(.Offline))
+    }
+    if !(s.load is .Loading(_)) { return }
+    if s.surface is .Typed(_) { s.commands.push(.Keyboard(true)) }
+}
+
+/// A page that is there already hears of it, so that it keeps what somebody did in it. Its edge has the color of its
+/// last picture, so there is a new one.
+priv fn State.dress(mut s: State, page: webview.Page) needs { webview.Pages } {
+    s.worn = s.look
+    webview.Pages.command(page, .Run(s.look.script()))
+    webview.Pages.capture(page)
+}
+
+fn State.painted(mut s: State, picture: Option<webview.Picture>) {
+    if picture is .Some(p) {
+        s.snapshot = .Ready { image: p.image, size: p.size, background: p.background }
+        if s.load is .Loaded(page) { s.load = .Ready(page) }
+    } else if s.load is .Loaded(_) { s.load = .Failed(.Unloaded(-2)) }
+}
+
+fn State.receive(mut s: State, move change: webview.Change) {
+    match move change {
+        .Finished => if s.load is .Loading(page) { s.load = .Loaded(page) }
+        // With -3 another page began before this one was there.
+        .Failed(code) => if code != -3 { s.load = .Failed(.Unloaded(code)) }
+        .CaptureFailed => s.painted(.None)
+        .Closed => s.load = .Failed(.Unloaded(-2))
+        .Link(link) => if client.web.outside(link.url) is .Some(url) { s.links.push(move url) }
+        .Menu(menu) => s.menus.push(move menu)
+        .Hint(hint) => s.hint = move hint
+        .Evaluated(_) if s.inbox is .Ending => s.inbox = .Ended
+        .Evaluated(.Some(answer)) => s.hear(answer)
+        .Started(_) | .Address(_) | .Title(_) | .Icon(_) | .History(_) | .Download(_) | .Question(_) | .Dismissed(_)
+        | .Files(_) | .Matches(_) | .Index(_) | .Percent(_) | .Fetched(_) | .Resized(_) | .Pressure | .Activity(_)
+        | .Changed | .Painted | .Tools(_) | .Evaluated(.None) => {}
+    }
+}
+priv fn State.hear(mut s: State, answer: str) {
+    for m in move s.inbox.take(answer) {
+        match move m {
+            .Link(url) => s.links.push(move url)
+            .Missing => s.load = .Failed(.Empty)
+            .Height(h) => { s.shape.height = .Some(h); s.messages.push(.Height(h)) }
+            .Said { text, view } => s.messages.push(.Said { text, view })
+            .Wants(mode, request) => s.messages.push(.Wants(mode, move request))
+            .Knows(modes) => s.knows = .Some(move modes)
+            .HasBorder(has) => { s.shape.has_frame = .Some(has); s.messages.push(.HasBorder(has)) }
+            .Ends => s.messages.push(.Ends)
+        }
+    }
+    if s.load.page().is_some() { s.commands.push(.Evaluate(ASK)) }
+}
+
+pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move m {
+        .PageAt(id) => s.surface.moved(id)
+        .Keyboard(has) => {
+            s.surface.typed(has)
+            if s.load.page().is_some() { s.commands.push(.Keyboard(has)) }
+        }
+        .PutMenus => for menu in move std.mem.take(mut s.menus) {
+            let page = s.surface.id()
+            cmds.scope({ (move choice: webview.Choice) -> Msg => .Chose(choice) }) { mut c =>
+                c.context_menu_inside(page, menu.x, menu.y, menu.choices())
+            }
+        }
+        .Chose(choice) => s.commands.push(.Choose(choice))
+        .Retry => s.load = .Unopened
+        .Behind(paper) => s.look.paper = .Some(paper)
+        .Tip(m) => s.tips.on(m, mut cmds) { move t => .Tip(move t) }
+    }
+}

@@ -27,7 +27,7 @@ fn Media.report(mut m: Media, now: u64) needs { screen_media.channel.Native } {
     let elapsed = now - m.meter.since
     m.meter.since = now
     // Diagnostics are optional. A missing snapshot must never interrupt video.
-    let bytes = screen_media.channel.call(m.handle, 8, []) ?? return
+    let bytes = screen_media.channel.call(m.handle(), 8, []) ?? return
     // Ignore unreadable optional data from a mismatched native library.
     let net = std.json.decode<Network>(std.text.from_utf8_lossy(bytes)) ?? return
     let rate = if net.bytes >= m.meter.bytes { (net.bytes - m.meter.bytes) * 8 / elapsed } else { 0u64 }

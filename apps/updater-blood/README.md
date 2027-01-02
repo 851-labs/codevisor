@@ -4,6 +4,7 @@ A small program that takes a computer from one version of Codevisor to the next,
 work. It is separate from the app and the server because it has to live on while either of them is replaced.
 
 ```
+codevisor-update keep-early <plan>         copy this version while the new one is downloaded; prepare uses the copy
 codevisor-update prepare <plan> <record>   keep this version and leave a guard behind
 codevisor-update watch <record>            follow the change to its end; one guard works at a time
 codevisor-update resume <record>           start the guard again if the change isn't over, after a power cut for example
@@ -14,6 +15,9 @@ codevisor-update status <record>           say where the change stands
 codevisor-update check <source>            say whether there is a newer version, and change nothing
 codevisor-update fetch <source>            get the newest version ready, without installing it
 codevisor-update hand-over <wish>          give the place of the app that runs to another version, for good
+codevisor-update page <frame> <app> <process> <look>  the page of an update, until the app has a new window (Mac)
+codevisor-update rights <plan>             say in one line of JSON what an administrator has to allow before prepare; also with the record, before go-back
+codevisor-update allow <plan> <reason>     the same with a question of its own, for a terminal; 78 when somebody cancels
 ```
 
 ## How it goes
@@ -45,6 +49,23 @@ writes it.
 - **Without room there is no change.** A disk that can't clone needs room for real copies and 1 GB more. Otherwise
   `prepare` says so, and the old version stays.
 - **Only programs that run from the version's own folder are ended**, found by their path.
+
+## Where only an administrator may replace the app
+
+For somebody who isn't an administrator, an app in /Applications can only be exchanged by root. The guard stays a program
+of the person, and a second `codevisor-update`, the root mode, makes the exchange for it (`live/root.blood`).
+
+- `rights` answers `"none"`, `"ask"` or `{"impossible":{"why":"…"}}`. To ask, the app has the system show its question for
+  an administrator, with a command that the app makes by itself. The updater inside the app is a file, and where the app
+  belongs to the person, their programs could change it. `prepare` and `go-back` refuse with 77 until somebody has allowed
+  it.
+- **Root starts only a copy that it has checked.** The command copies this program from the app into a folder of root,
+  has `codesign` check the copy, and starts that. Whatever the person's programs did to the app, they can't get root.
+- It changes only an app directly in `/Applications`, and installs only a whole app with our signature and the build that
+  was named in the question (`is_whole_app`). Plans and versions are files that every program of the person can change.
+- Each copy gets a room of its own that root just made, and the old app stays in its room until the guard says that it's over. Only after a restart the copy of the guard counts.
+- It waits two hours for the first guard, stays as long as that one works and one minute longer, and never longer than a
+  day. Then it ends by itself.
 
 `power_cut_tests.blood` copies the disk before every step of the guard and goes on from each copy.
 

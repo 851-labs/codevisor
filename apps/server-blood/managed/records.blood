@@ -2,6 +2,7 @@ namespace server.managed
 
 pub linear struct Records { priv state: std.sync.Shared<std.sync.Mutex<Stored>> }
 
+// Independent: the key of a chat is kept before its first record, and stays when the record goes.
 priv struct Stored { path: str, chats: Map<str, server.values.Value>, keys: Map<str, str>, handled: Vec<str>, swallowed: Vec<str> }
 
 pub struct Record { pub chat: str, pub binding: server.values.Value }

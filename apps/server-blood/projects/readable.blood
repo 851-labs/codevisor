@@ -1,0 +1,19 @@
+namespace server.projects
+
+priv const CLOSED: str = "Codevisor can’t read this folder. Change its permissions, then add the project again."
+priv const CLOSED_BY_MACOS: str = "macOS doesn’t let Codevisor read this folder. Allow it in System Settings under Privacy & Security, Files & Folders, then add the project again."
+
+fn require_readable(folder: str) needs { std.sys.Fs } fails { server.http.Refused } {
+    let .Err(thrown) = try server.files.entries_of(folder) else { return }
+    if refusal_words(thrown.code() ?? "") is .Some(words) { fail server.http.coded(403, words, "permission_denied") }
+}
+
+priv fn refusal_words(code: str) -> Option<str> {
+    if code == "EPERM" && std.os.target() == .MacOs { return .Some(CLOSED_BY_MACOS.clone()) }
+    if code == "EPERM" || code == "EACCES" { .Some(CLOSED.clone()) } else { .None }
+}
+
+test "only a folder that exists and can't be read is refused" {
+    assert refusal_words("EACCES") is .Some(_) && refusal_words("EPERM") is .Some(_)
+    assert refusal_words("ENOENT") is .None && refusal_words("ENOTDIR") is .None && refusal_words("") is .None
+}

@@ -8,7 +8,15 @@ inputs:
   workflow:
     description: The file name of the check's workflow
     required: true
+  counts-from:
+    description: >-
+      Whether a run after a merge counts changes from the last run that passed, or from the last one that looked at main.
+      The second one also gets the tests that were red then.
+    default: pass
 outputs:
+  red-tests:
+    description: The tests that failed in the last look, one in each line
+    value: ${{ steps.base.outputs.again }}
   base:
     description: The commit to count changes from, or nothing to check everything
     value: ${{ steps.base.outputs.base }}
@@ -22,3 +30,4 @@ runs:
         GH_TOKEN: ${{ github.token }}
         WORKFLOW: ${{ inputs.workflow }}
         SCOPE: ${{ github.event.inputs.scope }}
+        COUNTS_FROM: ${{ inputs.counts-from }}

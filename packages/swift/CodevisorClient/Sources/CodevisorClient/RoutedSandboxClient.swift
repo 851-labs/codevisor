@@ -81,8 +81,8 @@ public struct RoutedSandboxClient: SandboxClienting {
     try await merged({ try await $0.sandboxes() })
   }
 
-  public func destroySandbox(id: String) async throws {
-    try await route(cloudHosted: try await sandboxInCloud(id)).destroySandbox(id: id)
+  public func destroySandbox(id: String, discardingChats: Bool) async throws {
+    try await route(cloudHosted: try await sandboxInCloud(id)).destroySandbox(id: id, discardingChats: discardingChats)
   }
 
   public func wakeSandbox(id: String) async throws -> ServerSandbox {

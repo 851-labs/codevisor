@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url"
 
 import { unpackSysroot } from "../../devtools/src/blood-linux.ts"
 import { sharedNativeLibrary } from "../../devtools/src/native-library-store.ts"
+import { requireRust } from "../../devtools/src/rust.ts"
 
 const root = join(import.meta.dirname, "../../..")
 const channel = join(root, "packages/blood/screen_media/channel")
@@ -39,6 +40,7 @@ async function include(file) {
 }
 
 async function build(into) {
+  await requireRust(root)
   console.error(`Building the native screen channel for ${process.platform} ${arch} (${profile}).`)
   const work = join(into, "work")
   const own = await targetFolder(work)

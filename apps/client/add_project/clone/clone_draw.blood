@@ -1,69 +1,90 @@
 namespace client.add_project
 
-fn Clone.draw(s: Clone, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+/// Every step after the address: what is cloned and where to, what it waits for, and the buttons in one row.
+fn Clone.draw(s: Clone, place: Places, width: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let words = s.words(place)
+    v.key(.Escape, ui.Mods {}, .Cancel)
+    v.col("setup", ui.Box { w: .Fixed(width), h: .Hug, pad: ui.Insets.all(4.0), gap: 20.0 }) { mut v =>
+        let w = width - 8.0
+        v.focus_region(region_id())
+        v.col("heading", ui.Box { w: .Fixed(w), h: .Hug, align: .Center, gap: 4.0 }) { mut v =>
+            v.system_symbol("symbol", words.icon.symbol().name(), 40.0, 28.0, ui.SYMBOL_LARGE, .Color { color: p.secondary })
+            v.decorative()
+            sentence(mut v, "title", words.title, w, p.font_with_face(.Title3, ui.FACE_SEMIBOLD), p.label)
+            v.describe_heading(1)
+            sentence(mut v, "message", words.message, w, p.font(.Body), p.secondary)
+        }
+        s.card(w, p, mut v)
+        v.row("actions", ui.Box { w: .Fixed(w), h: .Hug, align: .Center, gap: kit.SPACE_S }) { mut v =>
+            let away = if s.runs() { "Continue in Background" } else { "Cancel" }
+            kit.button(mut v, "cancel", away, kit.Button { size: .Large }, p, .Cancel)
+            v.space()
+            if s.activity() is .Some(text) {
+                kit.spinner(mut v, "busy", text, 14.0, p)
+                note(mut v, text, p)
+            }
+            let all = s.actions()
+            for i in 0..all.len() {
+                let Action { title, msg } = all[i].clone()
+                if i + 1 < all.len() { kit.button(mut v, title, title, kit.Button { size: .Large }, p, move msg) }
+                else {
+                    let enabled = s.can_go_on()
+                    if enabled { v.key(.Enter, ui.Mods {}, msg.clone()) }
+                    primary(mut v, title, enabled, p, move msg, .Large)
+                }
+            }
+        }
+    }
+}
+priv fn sentence(mut v: ui.View<Msg>, key: str, text: str, w: f32, font: ui.Font, color: ui.Color) {
+    v.text_box(key, text, .Fixed(w), .Hug, v.style(ui.Style { font, color: .Some(color), text_align: .Some(.Center) }))
+}
+priv fn Clone.card(s: Clone, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     match s {
         .Editing(r) => {
-            if r.source is .Copy(_, project, source, paths) {
-                note(mut v, "Set up ${project.name} from ${source.folder_path}", p)
-                for file in source.env_files {
-                    let checked: kit.CheckState = if paths.contains(file.path) { .On } else { .Off }
-                    kit.checkbox(mut v, file.path, "Copy ${file.path}", checked, kit.CheckboxStyle {}, p,
-                        .Git(.Toggle(file.path.clone())))
-                }
-                if project.repo_url is .None {
-                    note(mut v, "Paste the link to an empty repository to publish this project first.", p)
-                    r.url_field(w, p, mut v)
-                    let label = if source.needs_initial_commit { "Create Initial Commit and Publish" } else { "Publish" }
-                    if !r.url.is_empty() { v.key(.Enter, ui.Mods {}, .Git(.Publish)) }
-                    primary(mut v, label, !r.url.is_empty(), p, .Git(.Publish))
-                    return
-                }
-                note(mut v, "Remote · ${host(r.url) ?? "Unsupported host"}", p)
-                if host(r.url) is .None {
-                    note(mut v, "Set an HTTPS or SSH remote on the source machine, then retry setup.", p)
-                    return
+            let .Copy(_, project, source, paths) = r.source else { return }
+            if !source.env_files.is_empty() {
+                kit.form_group(mut v, "files", "Copy Environment Files", "", w, p) { mut v =>
+                    for i in 0..source.env_files.len() {
+                        let path = source.env_files[i].path
+                        let line = kit.FormRow { title: path.clone(), is_read_by_control: true, is_first: i == 0, w }
+                        kit.form_row(mut v, path, line, p) { mut v =>
+                            let on = paths.contains(path)
+                            kit.switch(mut v, "copy", "Copy $path", on, kit.Switch { size: .Mini }, p) { _ =>
+                                .Git(.Toggle(path.clone()))
+                            }
+                        }
+                    }
                 }
             }
-            v.key(.Enter, ui.Mods {}, .Git(.Start))
-            primary(mut v, "Clone", !r.url.is_empty(), p, .Git(.Start))
-        }
-        .Queued(_, task) | .Waiting(_, task, _) => {
-            note(mut v, stage(task), p)
-        }
-        .SignIn(r, host) => {
-            let side = if r.publishing() { "source" } else { "destination" }
-            note(mut v, "Sign in to $host on the $side machine to continue.", p)
-            primary(mut v, "Sign In", true, p, .Git(.Login))
-            kit.button(mut v, "edit", "Edit", kit.Button {}, p, .Git(.Edit))
-        }
-        .Authorizing(_, login) => login.draw(p, mut v)
-        .Copying(_, _, progress) => {
-            if progress is .Some(current) {
-                let percent = if current.percent is .Some(n) { " $n%" } else { "" }
-                note(mut v, "Cloning · ${current.stage.text()}$percent", p)
-            } else { note(mut v, "Cloning repository…", p) }
-        }
-        .Interrupted(_, _) => {
-            note(mut v, "The clone may still be running. Reconnect to check its progress.", p)
-            v.key(.Enter, ui.Mods {}, .Git(.Start))
-            primary(mut v, "Check Progress", true, p, .Git(.Start))
-        }
-        .Failed(r, reason) => {
-            note(mut v, reason, p)
-            if r.source is .Copy(_, project, _, _) && project.repo_url is .None {
-                v.key(.Enter, ui.Mods {}, .Git(.Edit))
-                primary(mut v, "Review Remote", true, p, .Git(.Edit))
-                if host(r.url) is .Some(_) {
-                    kit.button(mut v, "auth", "Check Source Git Sign-In", kit.Button {}, p, .Git(.CheckAccess))
-                }
-            } else {
-                v.key(.Enter, ui.Mods {}, .Git(.Start))
-                primary(mut v, "Try Again", true, p, .Git(.Start))
-                if !(r.source is .Inspect(_, _)) {
-                    kit.button(mut v, "edit", "Edit", kit.Button {}, p, .Git(.Edit))
+            if project.repo_url is .None {
+                let help = "Create an empty repository first, then paste its link."
+                kit.form_group(mut v, "repository", "", help, w, p) { mut v =>
+                    let line = kit.FormRow { title: "Repository URL", is_read_by_control: true, is_first: true, w }
+                    kit.form_row(mut v, "link", line, p) { mut v => r.url_field(kit.max_form_control_width(w), p, mut v) }
                 }
             }
-            kit.button(mut v, "existing", "Choose Existing Folder…", kit.Button {}, p, .Browse)
+        }
+        .Authorizing(_, login) => login.draw(w, p, mut v)
+        .Interrupted(_, _) => warn(mut v, "The clone may still be running. Reconnect to check its progress.", w, p)
+        .Failed(_, reason) => {
+            warn(mut v, reason, w, p)
+            v.row("instead", ui.Box { w: .Fixed(w), h: .Hug, justify: .Center }) { mut v =>
+                kit.button(mut v, "existing", "Choose Existing Folder…", kit.Button { role: .Ghost }, p, .Browse)
+            }
+        }
+        .Queued(_, _) | .Waiting(_, _, _) | .SignIn(_, _) | .Copying(_, _, _) => {}
+    }
+}
+priv fn warn(mut v: ui.View<Msg>, text: str, w: f32, p: kit.Palette) {
+    kit.form_group(mut v, "problem", "", "", w, p) { mut v =>
+        let pad = ui.Insets.xy(12.0, 10.0)
+        v.row("line", ui.Box { w: .Fixed(w), h: .Hug, gap: kit.SPACE_S, pad }) { mut v =>
+            let icon = client.icons.Icon.Warning.solid().name()
+            v.system_symbol("sign", icon, 16.0, 14.0, ui.SYMBOL_REGULAR, .Color { color: p.orange })
+            v.decorative()
+            let look = v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) })
+            v.text_box("reason", text, .Fixed(w - 48.0), .Hug, look)
         }
     }
 }
@@ -87,17 +108,7 @@ fn stage(task: client.projects.Git) -> str {
 
 /// While a prompt waits, leave automatic steps in the transcript. Only show the sheet for a choice.
 pub fn State.automatic(s: State) -> Option<str> {
-    let .Open(_, .Git(clone)) = s else { return .None }
-    match clone {
-        .Queued(_, task) | .Waiting(_, task, _) => .Some(stage(task))
-        .Copying(_, _, progress) => {
-            if progress is .Some(current) && current.percent is .Some(n) {
-                return .Some("Cloning · ${current.stage.text()} $n%")
-            }
-            .Some("Cloning repository…")
-        }
-        .Editing(_) | .Failed(_, _) | .Interrupted(_, _) | .SignIn(_, _) | .Authorizing(_, _) => .None
-    }
+    if s is .Open(_, .Git(clone)) && !(clone is .Authorizing(_, _)) { clone.activity() } else { .None }
 }
 
 fn Repository.form(r: Repository, machine: str, width: f32, p: kit.Palette, mut v: ui.View<Msg>) {

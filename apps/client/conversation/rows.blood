@@ -19,7 +19,10 @@ enum Changed { All, Items(Set<str>) }
 /// What the rows depend on that isn't said in the chat.
 struct Surroundings {
     access: Access = .Interactive, senders: Vec<Child> = [], clock: ResumeClock = .Unread
-    power: client.workspaces.Power = .Awake
+    power: client.workspaces.Power = .Awake, art: Art = Art {}
+    /// The line whose words show.
+    words: Option<transcript.RowId> = .None
+    start: Option<client.chats.Setup> = .None
 }
 
 /// All rows of a chat. Only the items in `changed` are made again.
@@ -29,31 +32,49 @@ fn rows_of(
     around: Surroundings = Surroundings {}
 ) -> Vec<transcript.RowUpdate> {
     let out: Vec<transcript.RowUpdate> = []
+    // So many items from `quiet` on stay as they are.
+    let (quiet, count): (u64, u64) = (0, 0)
     if c.has_earlier || earlier is .Complete {
-        let header: transcript.HistoryHeader = if c.has_earlier { .Loading } else { .Reserved }
-        out.push(.Changed(transcript.Row.history(header).with_id(earlier_row_id())))
+        let header: transcript.HistoryHeader = if !c.has_earlier { .Reserved }
+            else if earlier is .Away { .Away } else { .Loading }
+        let row = transcript.Row.history(header).with_id(earlier_row_id())
+        if header is .Away { row.text = "Older messages come once the machine is back" }
+        out.push(.Changed(move row))
     }
     let retry = retry_prompt(c, around.access)
     let progress = has_tasks(c)
     let limited = limited_turn(c)
-    for item in c.items {
+    if c.items.is_empty() || !(c.items[0] is .Prompt(_)) { opening_setups(mut out, c, bodies, around.start) }
+    for i in 0..c.items.len() {
+        let item = c.items[i]
+        let is_new = match changed { .All => true, .Items(ids) => ids.contains(item.id()) }
+        let setups: Vec<transcript.RowUpdate> = []
+        if i > 0 { setups_after(mut setups, c, i - 1, bodies, around.start) }
+        if setups.is_empty() && !is_new && i + 1 < c.items.len() && !(item is .Turn(t) && t.proposal is .Some(_)) {
+            if count == 0 { quiet = i }
+            count += 1
+            continue
+        }
+        keep_stretch(mut out, c, quiet, count, around.art)
+        count = 0
+        out.append_move(move setups)
         if item is .Turn(t) && split_at_plan(t) is .Some(cut) {
             let fresh = match changed { .All => true, .Items(ids) => ids.contains(t.id) }
-            split_rows(mut out, t, cut, fresh, bodies)
-            if !fresh { keep_rows(mut out, item); continue }
+            split_rows(mut out, t, cut, fresh, bodies, around.art)
+            if !fresh { keep_rows(mut out, item, around.art); continue }
         } else if progress && item is .Turn(t) && t.progress is .Running(.Writing | .Thinking)
             && timeline_end(t) == 0 && c.items[c.items.len() - 1].id() == t.id {
-            out.push(.Changed(working_row(t, 0, bodies)))
+            out.push(.Changed(working_row(t, 0, bodies, 0, around.art)))
         }
-        let is_new = match changed { .All => true, .Items(ids) => ids.contains(item.id()) }
         if !is_new {
-            keep_rows(mut out, item)
+            keep_rows(mut out, item, around.art)
             continue
         }
         match item {
             .Prompt(p) => {
                 if p.more is .Some(source) { out.push(.Changed(message_control(source, bodies))) }
-                for row in move sent_rows(p, bodies, tiles, around.senders) { out.push(.Changed(move row)) }
+                let rows = sent_rows(p, bodies, tiles, around.senders, "", around.words)
+                for row in move rows { out.push(.Changed(move row)) }
             }
             .Turn(t) => {
                 let active = t.progress is .NotInstalled(_) && c.items[c.items.len() - 1].id() == t.id
@@ -63,10 +84,11 @@ fn rows_of(
                     access: around.access, offers_retry: offers, has_installer: active, clock: around.clock.clone()
                     resume: if limited is .Some(id) && id == t.id { .Some(c.resume) } else { .None }
                 }
-                for row in move turn_rows(t, bodies, tiles, ending) { out.push(.Changed(move row)) }
+                for row in move turn_rows(t, bodies, tiles, ending, around.art) { out.push(.Changed(move row)) }
             }
         }
     }
+    if !c.items.is_empty() { setups_after(mut out, c, c.items.len() - 1, bodies, around.start) }
     if activity_row(c) is .Some(row) { out.push(.Changed(move row)) }
     // A bot can publish the user's message before the session takes it from the queue.
     for w in c.waiting {
@@ -76,8 +98,25 @@ fn rows_of(
     if power_row(around.power, around.access) is .Some(row) { out.push(.Changed(move row)) }
     out
 }
+/// Fewer are named one by one.
+priv const SHORTEST_STRETCH: u64 = 12
+/// In a long chat nearly all items stay, and nobody has to go through their rows for that.
+priv fn keep_stretch(
+    mut out: Vec<transcript.RowUpdate>, c: client.chats.Chat, from: u64, count: u64, art: Art
+) {
+    if count < SHORTEST_STRETCH { for i in from..from + count { keep_rows(mut out, c.items[i], art) }; return }
+    // Some items have no rows of their own, such as a turn that was stopped before it did anything.
+    let (first, last): (Vec<transcript.RowUpdate>, Vec<transcript.RowUpdate>) = ([], [])
+    let (i, j) = (from, from + count)
+    while first.is_empty() && i < from + count { keep_rows(mut first, c.items[i], art); i += 1 }
+    while last.is_empty() && j > from { j -= 1; keep_rows(mut last, c.items[j], art) }
+    if first.is_empty() || last.is_empty() { return }
+    if first[0] is .Unchanged(a) && last[last.len() - 1] is .Unchanged(b) {
+        out.push(.Stretch { first: a, last: b })
+    }
+}
 /// Keep the ids alone. In particular, never parse the notes of old turns for a new token.
-priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
+priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item, art: Art) {
     if item is .Prompt(p) {
         if p.more is .Some(source) { out.push(.Unchanged(body_id(source))) }
         out.push(.Unchanged(row_id(p.id, "prompt")))
@@ -85,16 +124,22 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
         return
     }
     let .Turn(t) = item else { return }
+    if without_questions(t) is .Some(rest) {
+        keep_rows(mut out, .Turn(rest), art)
+        for a in shown_questions(t, art) { out.push(.Unchanged(row_id(t.id, "question ${a.request.id}"))) }
+        return
+    }
     if t.progress is .Ended { seconds } {
         if split_at_plan(t) is .None {
             if shows_work(t, seconds) { out.push(.Unchanged(row_id(t.id, "work"))) }
             keep_proposal(mut out, t)
         }
+        keep_app_rows(mut out, t, art)
+        if shows_compaction(t) { out.push(.Unchanged(row_id(t.id, "compaction"))) }
         for part in t.parts {
             if part is .Did(step) && generation(step, t.progress) is .Some(_) {
                 out.push(.Unchanged(row_id(t.id, "tool ${step.id}")))
             }
-            if part is .Asked(a) { out.push(.Unchanged(row_id(t.id, "question ${a.request.id}"))) }
         }
         if separate_files(t) { out.push(.Unchanged(row_id(t.id, "attachments"))) }
         let n = t.parts.len()
@@ -111,10 +156,11 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
         if shows_time(t, end) { out.push(.Unchanged(row_id(t.id, "working"))) }
         keep_proposal(mut out, t)
     }
+    keep_app_rows(mut out, t, art)
+    if shows_compaction(t) { out.push(.Unchanged(row_id(t.id, "compaction"))) }
     for i in 0..t.parts.len() {
         let part = t.parts[i]
-        if pending_answer(t, part) { continue }
-        if i < end && !(part is .Asked(_)) && !(part is .Did(step) && step.kind is .ImageGeneration) { continue }
+        if i < end && !(part is .Did(step) && step.kind is .ImageGeneration) { continue }
         let id = match part {
             .Said(m) => {
                 if m.more is .Some(source) { out.push(.Unchanged(body_id(source))) }
@@ -124,7 +170,7 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
                 if step.stage is .Generated(_) { continue }
                 row_id(t.id, "tool ${step.id}")
             }
-            .Asked(a) => row_id(t.id, "question ${a.request.id}")
+            .Asked(_) => continue
         }
         out.push(.Unchanged(id))
     }
@@ -165,16 +211,23 @@ priv fn prompt_row(p: client.chats.Prompt, bodies: Vec<Reading>, tiles: Vec<Tile
 /// What the agent says while it runs. Afterwards only its last message stays, and the rest folds into a line above it.
 priv fn turn_rows(
     t: client.chats.Turn, bodies: Vec<Reading>, tiles: Vec<Tile> = [], ending: EndingContext = EndingContext {}
+    art: Art = Art {}
 ) -> Vec<transcript.Row> {
+    if without_questions(t) is .Some(rest) {
+        let rows = turn_rows(rest, bodies, tiles, ending, art)
+        for a in shown_questions(t, art) { rows.push(question_row(t.id, a, art)) }
+        return rows
+    }
     let out: Vec<transcript.Row> = []
     let n = t.parts.len()
     if t.progress is .Ended { seconds } {
         if split_at_plan(t) is .None {
-            if work_row(t, seconds, bodies) is .Some(row) { out.push(move row) }
+            if work_row(t, seconds, bodies, art) is .Some(row) { out.push(move row) }
             proposal_rows(mut out, t, bodies)
         }
+        app_rows(mut out, t, art)
+        if shows_compaction(t) { out.push(compaction_row(t)) }
         for part in t.parts {
-            if part is .Asked(a) { out.push(question_row(t.id, a)) }
             if part is .Did(step) && generation(step, t.progress) is .Some(state) {
                 out.push(transcript.Row.generation(state).with_id(row_id(t.id, "tool ${step.id}")))
             }
@@ -185,6 +238,7 @@ priv fn turn_rows(
             let row = transcript.Row.reply(text).with_id(message_row_id(t.id, last.id))
             row.style = message_style(last.style)
             attach(mut row, answer_files(t), tiles)
+            attach_uncopied(mut row, tiles, t.progress)
             out.push(move row)
             if !(last.style is .Chat) { return out }
             let actions = transcript.Row.actions(text)
@@ -208,12 +262,12 @@ priv fn turn_rows(
     let is_writing = t.progress is .Running(.Writing)
     let end = split_end(t)
     if split_at_plan(t) is .None {
-        if shows_time(t, end) { out.push(working_row(t, end, bodies)) }
+        if shows_time(t, end) { out.push(working_row(t, end, bodies, 0, art)) }
         proposal_rows(mut out, t, bodies)
     }
+    app_rows(mut out, t, art)
+    if shows_compaction(t) { out.push(compaction_row(t)) }
     for i in 0..n {
-        if pending_answer(t, t.parts[i]) { continue }
-        if t.parts[i] is .Asked(a) { out.push(question_row(t.id, a)); continue }
         if i < end && !(t.parts[i] is .Did(step) && step.kind is .ImageGeneration) { continue }
         if t.parts[i] is .Did(step) {
             if step.stage is .Generated(_) { continue }
@@ -221,7 +275,7 @@ priv fn turn_rows(
                 out.push(transcript.Row.generation(state).with_id(row_id(t.id, "tool ${step.id}")))
                 continue
             }
-            let work = tool_step(t.id, step, bodies)
+            let work = turn_step(t, step, bodies, art)
             out.push(transcript.Row.work(work).with_id(row_id(t.id, "tool ${step.id}")))
             continue
         }
@@ -229,7 +283,10 @@ priv fn turn_rows(
         if m.more is .Some(source) { out.push(message_control(source, bodies)) }
         let text = message_text(m.text, m.more, bodies).to_owned()
         let row = transcript.Row.reply(text).with_id(message_row_id(t.id, m.id))
-        if i == n - 1 { attach(mut row, answer_files(t), tiles) }
+        if i == n - 1 {
+            attach(mut row, answer_files(t), tiles)
+            attach_uncopied(mut row, tiles, t.progress)
+        }
         out.push(if is_writing && i == n - 1 { row.streaming() } else { move row })
     }
     if separate_files(t) { out.push(file_row(t, tiles)) }
@@ -237,7 +294,9 @@ priv fn turn_rows(
     out
 }
 /// "Worked for 12s", which opens to what was said on the way.
-priv fn work_row(t: client.chats.Turn, seconds: u64, bodies: Vec<Reading>) -> Option<transcript.Row> {
+priv fn work_row(
+    t: client.chats.Turn, seconds: u64, bodies: Vec<Reading>, art: Art
+) -> Option<transcript.Row> {
     let n = t.parts.len()
     let earlier = if n > 0 && t.parts[n - 1] is .Said(_) { n - 1 } else { n }
     if !shows_work(t, seconds) { return .None }
@@ -250,7 +309,7 @@ priv fn work_row(t: client.chats.Turn, seconds: u64, bodies: Vec<Reading>) -> Op
         .OnServer | .Loading(_) => notes.push(transcript.WorkStep { note: "Loading steps…" })
         .Failed(reason) => notes.push(transcript.WorkStep { detail: "$reason\nReopen to try again." })
     }
-    add_steps(mut notes, t, earlier, bodies)
+    add_steps(mut notes, t, earlier, bodies, 0, art)
     if notes.is_empty() { return .Some(transcript.Row.note(title).with_id(id)) }
     let step = transcript.WorkStep { id: .Some(id), title, children: notes }
     let assets = kit.markdown.Assets { workspace_files: true, presentation: .Conversation }
@@ -262,6 +321,9 @@ priv fn activity_row(c: client.chats.Chat) -> Option<transcript.Row> {
     if n == 0 { return .None }
     let .Turn(client.chats.Turn { progress: .Running(activity), .. }) = c.items[n - 1] else { return .None }
     if c.items[n - 1] is .Turn(turn) {
+        if turn.compaction is .Running {
+            return .Some(transcript.Row.status("Compacting context").with_id(activity_row_id()))
+        }
         // A reopened turn may still say Thinking when its calls arrive from the details page.
         if activity is .Thinking && (has_tasks(c) || timeline_end(turn) > 0) { return .None }
         if activity is .Working(_) && turn.parts.any({ part => part is .Did(_) }) { return .None }
@@ -302,6 +364,18 @@ test "reusing a turn preserves every row id and its order" {
     }
 }
 
+/// What the agent asked in a turn stands under all that it says there, as an answer starts a turn of its own.
+priv fn without_questions(t: client.chats.Turn) -> Option<client.chats.Turn> {
+    if !t.parts.any({ part => part is .Asked(_) }) { return .None }
+    let rest = t.clone()
+    rest.parts.retain { part => !(part is .Asked(_)) }
+    .Some(move rest)
+}
+priv fn shown_questions(t: client.chats.Turn, art: Art) -> Vec<client.chats.Interaction> {
+    let out: Vec<client.chats.Interaction> = []
+    for part in t.parts { if part is .Asked(a) && !pending_answer(t, part) && !art.hides(a) { out.push(a.clone()) } }
+    out
+}
 /// The active picker already shows the prompt. After resolution the same part becomes its history row.
 priv fn pending_answer(t: client.chats.Turn, part: client.chats.Part) -> bool {
     t.progress is .Running(.WaitingForAnswer) && part is .Asked(q) && q.outcome is .Waiting

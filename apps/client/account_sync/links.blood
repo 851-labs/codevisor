@@ -41,6 +41,11 @@ pub fn Book.drive(mut b: Book, hosts: Vec<client.workspaces.Machine>) needs { cl
     }
 }
 
+/// The machine that is asked with this.
+pub fn Book.asked_of(b: Book, id: core.RequestId) -> Option<client.workspaces.MachineId> {
+    let link = b.links.find({ one => one.transfer is .Waiting(active, _) && active == id })?
+    .Some(link.machine.clone())
+}
 pub fn Book.owns(b: Book, id: core.RequestId) -> bool {
     b.links.any({ one => one.transfer is .Waiting(ticket, _) && ticket == id })
 }

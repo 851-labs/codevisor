@@ -503,7 +503,7 @@ pub extern service WindowHost {
     /// Cmd chords that the app answers before the menu bar does, each `key | mods << 24` (macOS).
     fn set_own_keys(host: u64, keys: [u32]) -> u64 = "blood_ui_set_own_keys"
     /// The parts of a panel in parts, five numbers each: x, y, width, height and the radius of its corners, in points.
-    /// Only they take the pointer. Windows answers 0 and lets all of the panel take it.
+    /// Only they take the pointer. On Windows a finger beside them is taken too.
     fn set_panel_parts(host: u64, parts: [f32]) -> u64 = "blood_ui_set_panel_parts"
     fn poll_live(
         host: u64,
@@ -696,6 +696,7 @@ pub struct PanelNews { pub ticket: u64 = 0, pub what: u64 = 0, pub number: u64 =
 /// The share sheet and Quick Look of macOS, over the window `host`. `files` are as `ui.engine.lend_wire` writes them. Each
 /// call that opens one gives a ticket. `mac/panels_mac.inc` has the numbers.
 pub extern service MacPanelHost {
+    /// Opens beside the place of the first file, or at the pointer when that is empty.
     fn share(host: u64, files: [u8]) -> u64 = "blood_mac_share"
     fn preview(host: u64, op: u64, ticket: u64, at: u64, files: [u8]) -> u64 = "blood_mac_preview"
     /// Takes the oldest news of a kind of panel. Says whether there was any.

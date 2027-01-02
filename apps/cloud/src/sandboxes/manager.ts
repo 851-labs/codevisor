@@ -34,6 +34,7 @@ import { pinnedRunnerHarness, runnerNames } from "./runner-setup.js"
 import { applyRunnerUpdate } from "./runner-update.js"
 import {
   checkRunnerArchive,
+  activeSandboxOn,
   checkpointActiveSandbox,
   cleanFailedProvision,
   destroySandbox,
@@ -50,6 +51,7 @@ export interface SandboxManager {
     channel: "stable" | "alpha"
   ) => ReturnType<typeof applyRunnerUpdate>
   readonly checkpoint: (deviceId: string) => Promise<void>
+  readonly workspaceDeleted: (deviceId: string, workspaceId: string) => Promise<void>
   readonly refreshAccounts: () => Promise<void>
   readonly create: (request: CreateSandboxRequest, startedBy?: string) => Promise<Sandbox>
   readonly start: (id: string) => Promise<Sandbox>
@@ -60,7 +62,7 @@ export interface SandboxManager {
     deviceId: string,
     workspaceId: string
   ) => Promise<void>
-  readonly destroy: (id: string) => Promise<Sandbox>
+  readonly destroy: (id: string, options?: { readonly discardsChats?: boolean }) => Promise<Sandbox>
   readonly resumeDestroy: (id: string) => Promise<void>
   readonly retry: (id: string) => Promise<Sandbox>
   readonly wait: (id: string, timeoutMs: number) => Promise<WaitForSandboxResponse>
@@ -236,6 +238,32 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     )
   }
 
+  const destroy: SandboxManager["destroy"] = async (id, { discardsChats = false } = {}) => {
+    let sandbox = await standing(id)
+    if (sandbox.discardsChats && sandbox.state === "destroying") return sandbox
+    if (sandbox.provisionId && sandbox.state !== "failed") {
+      if (await deps.services.store.cancelProvision(deps.userId, id, sandbox.provisionId))
+        return { ...sandbox, state: "destroying" }
+      sandbox = await standing(id)
+    }
+    if (sandbox.state === "archived") {
+      await destroySandbox(deps, sandbox)
+      return sandbox
+    }
+    if (discardsChats) {
+      sandbox = { ...sandbox, discardsChats: true }
+      await deps.records.put(sandbox)
+    }
+    const active = busy.get(key(id))
+    if (interruptible.has(active)) {
+      busy.set(key(id), "destroyAfter")
+      return { ...sandbox, state: "destroying" }
+    }
+    await confirmUnseen(deps, sandbox)
+    await exclusively(id, () => removeSandbox(deps, sandbox))
+    return { ...sandbox, state: "destroying" }
+  }
+
   return {
     create: (request, startedBy) => create(request, undefined, startedBy),
     updateRunner: (id, deviceId, channel) =>
@@ -248,25 +276,19 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       }
     },
     checkpoint: async (deviceId) => {
-      const sandbox = (await deps.records.list()).find(
-        (item) => item.createdOn === CLOUD_CREATOR && item.deviceId === deviceId
-      )
-      if (!sandbox || sandbox.runner) return
-      if (
-        sandbox.state !== "ready" ||
-        sandbox.power ||
-        !sandbox.workspaceId ||
-        !sandbox.providerMachineId ||
-        busy.has(key(sandbox.id))
-      ) {
-        return
-      }
+      const sandbox = await activeSandboxOn(deps, deviceId)
+      if (!sandbox || busy.has(key(sandbox.id))) return
       busy.set(key(sandbox.id), "checking")
       try {
         await checkpointActiveSandbox(deps, sandbox)
       } finally {
         await finish(sandbox.id)
       }
+    },
+    workspaceDeleted: async (deviceId, workspaceId) => {
+      const sandbox = await activeSandboxOn(deps, deviceId)
+      if (sandbox?.workspaceId !== workspaceId.toLowerCase() || sandbox.discardsChats) return
+      await destroy(sandbox.id, { discardsChats: true })
     },
     start: async (id) => {
       let sandbox = await standing(id)
@@ -327,26 +349,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       await checkRunnerArchive(deps, sandbox, deviceId, workspaceId)
       await exclusively(id, () => destroySandbox(deps, sandbox))
     },
-    destroy: async (id) => {
-      let sandbox = await standing(id)
-      if (sandbox.provisionId && sandbox.state !== "failed") {
-        if (await deps.services.store.cancelProvision(deps.userId, id, sandbox.provisionId))
-          return { ...sandbox, state: "destroying" }
-        sandbox = await standing(id)
-      }
-      if (sandbox.state === "archived") {
-        await destroySandbox(deps, sandbox)
-        return sandbox
-      }
-      const active = busy.get(key(id))
-      if (interruptible.has(active)) {
-        busy.set(key(id), "destroyAfter")
-        return { ...sandbox, state: "destroying" }
-      }
-      await confirmUnseen(deps, sandbox)
-      await exclusively(id, () => removeSandbox(deps, sandbox))
-      return { ...sandbox, state: "destroying" }
-    },
+    destroy,
     resumeDestroy: async (id) => {
       const sandbox = await deps.records.existing(id)
       if (sandbox?.state !== "destroying") return

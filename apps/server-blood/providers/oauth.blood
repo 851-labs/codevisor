@@ -4,6 +4,8 @@ struct Pair { verifier: str, challenge: str }
 
 struct Pasted { code: Option<str>, state: Option<str> }
 
+// Independent: what the provider says of its pace and its patience, and whether it takes a question right away, differ with
+// each provider.
 struct Polling { every_s: Option<f64>, lasts_s: Option<f64>, waits_first: bool = false }
 
 enum Poll { Done { value: server.values.Value }, Pending, SlowDown { every_s: Option<f64> }, Failed { message: str } }
@@ -44,14 +46,14 @@ fn form_of(fields: server.values.Value) -> str {
 }
 
 fn posted_form(url: str, fields: server.values.Value, headers: Vec<server.https.Header> = []) -> server.https.Answer needs { server.https.Https } fails { server.harness.Failure } {
-    let request = server.https.Request { url: url.clone(), method: "POST", headers: headers.clone(), body: form_of(fields), timeout_ms: ANSWER_MS, is_local: url.starts_with(OWN_MACHINE) }
+    let request = server.https.Request { url: url.clone(), method: "POST", headers: headers.clone(), body: server.https.text_body(form_of(fields)), timeout_ms: ANSWER_MS, reach: server.https.plain_or_secure(url.starts_with(OWN_MACHINE)) }
     request.headers.push(server.https.Header { name: "Content-Type", value: "application/x-www-form-urlencoded" })
     if !has_header(headers, "Accept") { request.headers.push(server.https.Header { name: "Accept", value: "application/json" }) }
     sent(request)?
 }
 
 fn posted_json(url: str, body: server.values.Value, headers: Vec<server.https.Header> = []) -> server.https.Answer needs { server.https.Https } fails { server.harness.Failure } {
-    let request = server.https.Request { url: url.clone(), method: "POST", headers: headers.clone(), body: body.to_json(), timeout_ms: ANSWER_MS, is_local: url.starts_with(OWN_MACHINE) }
+    let request = server.https.Request { url: url.clone(), method: "POST", headers: headers.clone(), body: server.https.text_body(body.to_json()), timeout_ms: ANSWER_MS, reach: server.https.plain_or_secure(url.starts_with(OWN_MACHINE)) }
     request.headers.push(server.https.Header { name: "Content-Type", value: "application/json" })
     if !has_header(headers, "Accept") { request.headers.push(server.https.Header { name: "Accept", value: "application/json" }) }
     sent(request)?

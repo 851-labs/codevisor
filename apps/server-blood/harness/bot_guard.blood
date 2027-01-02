@@ -76,16 +76,10 @@ priv fn plan_modes_in(metadata: server.values.Value) -> Vec<str> {
 priv fn working_mode_in(metadata: server.values.Value) -> Option<str> {
     let modes = metadata.object_of("modes")?
     let current = modes.text_of("currentModeId") ?? ""
-    let full_access: Option<str> = .None
-    let first: Option<str> = .None
-    for mode in modes.items_of("availableModes") {
-        if is_plan_mode(mode) { continue }
-        let .Some(id) = mode.text_of("id") else { continue }
-        if id == current { return .Some(id.to_owned()) }
-        if first is .None { first = .Some(id.to_owned()) }
-        if full_access is .None && mode.is_text("canonicalId", "fullAccess") { full_access = .Some(id.to_owned()) }
-    }
-    if full_access is .Some(_) { full_access } else { first }
+    let usable = [mode.clone() for mode in modes.items_of("availableModes") if !is_plan_mode(mode) && mode.has("id")]
+    if usable.any({ mode => mode.is_text("id", current) }) { return .Some(current.to_owned()) }
+    if usable.find({ mode => mode.is_text("canonicalId", "fullAccess") }) is .Some(widest) { return widest.owned("id") }
+    if usable.is_empty() { .None } else { usable[0].owned("id") }
 }
 
 priv fn is_plan_mode(mode: server.values.Value) -> bool {

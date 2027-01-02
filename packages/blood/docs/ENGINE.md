@@ -28,6 +28,7 @@ Besides the paths, which `./b upstream` takes care of. Say here what and why.
 - `ui/linux` is ours. Miso's branch `linux-port` showed the way, but its host was one for Wayland and X11 each. Here `host.c` has what all windows share, `desktop.c` paces the windows on a screen and keeps their size, `frame.c` draws their edge, shadow and buttons, `input.c` and `keys.c` read the pointer and the keyboard, `ibus.c` asks input methods on X11, `wayland.c` and `x11.c` speak with the system behind the table of functions in `desktop.h`, `bus.c` has the lines to D-Bus, `copies.c` lets one copy of the app run, `settings.c` what the person set on their desktop, `portal.c` the dialogs for files and the notices, `look.c` how a window looks for all of that, `cargo.c` what we give to other apps, `parcels.c` what we take from them, `board.c` the clipboard, `drag.c` a drag over a window or out of it, `tree.c` what a window shows, `a11y.c` what screen readers hear of it, `a11y_calls.c` and `a11y_text.c` what they ask and do, `wayland_boards.c`, `x11_boards.c` and `x11_drags.c` how each system carries these, `text.c` and `icons.c` make the glyphs, and `ui/renderer` draws. Inter and JetBrains Mono stand in for the fonts of the Mac, with its line heights, letter spacing and weight of ink, and `symbols.py` makes the symbols from Lucide.
 - `ui/windows/text_win.c`, `text_win.h` and `dwrite_c.h` come directly from Blood v0.0.28, `pkg/ui/win`. Keep the DirectWrite color layers, the text-only header and `text_test.c` when taking a newer version.
 - `ui/mac/glass_mac.inc` puts `packages/blood/THIRD_PARTY_NOTICES.md` into the program. Miso has that file one folder higher.
+- `GlassLook.is_outlined` is ours: without it glass looks as on macOS 26, with a wide shadow and no dark line around it. The record keeps its size: `BARE_RIM` in `ui/glass.blood` is added to the rim, and `bare` in both shaders reads it.
 - `dev_tools/film.*` is ours, and `drive.blood` and `tools.blood` know its two requests: `./b drive film`.
 - `dev_tools/tools.blood` has a name of ours for the clipboard type that nothing pastes.
 - `ui/outline_fit.h` and `ui/mac/outline_snug_mac.inc` are ours: they move the strokes of an outline onto whole pixels where 17 or fewer make a point size, so that our icons are sharp on a normal screen. An outline asks for it with `UiOutline.snaps_to_pixels`, the last field. `outline_path` in `ui/mac/outlines_mac.inc` moves its points with it.
@@ -111,7 +112,7 @@ Blood, in `packages/blood/ui`:
 | `text/commands.blood` | the text commands that a person can put on a key: select a word, a line or a paragraph, change the case |
 | `text/key_style.blood` | whose habits the keys follow: a Mac’s, Linux’ or Windows’ |
 | `text/flow.blood` | wrapped text for editors: every line's start and every letter's place |
-| `text/rich.blood` | paragraphs that mix fonts |
+| `text/rich.blood`, `rich_order.blood` | paragraphs that mix fonts, and the order of their lines with Hebrew or Arabic in them |
 | `window/probe.blood` | times every frame, for the HUD, benches and replays |
 | `window/runner.blood` | the loop over all windows of the app |
 
@@ -154,6 +155,23 @@ C, in `packages/blood/ui/mac`. An `.inc` is a part of `shell_mac.m`, `metal_mac.
 | `surface_views_mac.inc` | the boxes of native views over the Metal view, moved in the transaction of the frame and hidden while something is drawn over them |
 | `build-metallib.sh` | builds the shaders. Upstream does it with a command of its own tools since v0.0.27 |
 | `uploads_mac.inc` | draws new glyphs and icons into the atlases, which takes less memory than copying |
+
+## States that are ours
+
+Our rule that a state is one enum ([STRUCTURE](STRUCTURE.md)) goes before staying close to upstream. In a merge keep our side of these types, and bring upstream's change into it. `presses_tests.blood` beside each says what a press and a drag has to do after that.
+
+| Type | Upstream | Here |
+| --- | --- | --- |
+| `kit.navigation.State` | `drag`, `is_drag_cancelled`, `DragState` with `Hand` and a `generation` | `Drag`: `None`, `Held`, `LetGo` while the card fades, `Escaped` |
+| `kit.reorder.DragSession` | `item`, `is_dropped`, `cancelled_id`, `last_scroll_ns` | `Hand`: `Empty`, `Holds`, `Dropped` for one frame, `Escaped` |
+| `kit.markdown.State` | `pressed`, `is_dragging` | `PressState`: `Up`, `Down`, `Drags` |
+| `kit.TooltipState` | `hovered_id`, `text`, `is_due`, `pointer`, `is_hidden` | `Tip`: `None`, `Waits`, `Shows`, `Hidden` |
+| `kit.MenuState` | `is_press_drag`, `first_x`, `first_y`, `moved` | `MenuPress`: `Up`, `Opens`, `Rests`, `Drags` |
+| `kit.terminal.SelectionDrag` | `pressed`, `has_moved`, `overshoot`, `generation` | `Press`: `Up`, `Down`, `Drags` |
+| `kit.video.Player` | `duration`, `early_seek`, `is_seeking`, `frame_rounds` | `Length`: `Unknown`, `Known`, and `Look`: `Rests`, `Seeks`, `Arrives` |
+| `kit.DatePicker`, `kit.ColorPicker` | `draft`, `is_invalid` | `Draft`: `None`, `Typed`, `Refused` |
+| `transcript.State` | `pressed_at`, `drag`, `has_dragged`, `drag_overshoot`, `thumb_drag` | `Hand`: `Free`, `Pressed`, `Selects`, `Thumb` |
+| `ui.tokens.PositionedRun` | `is_atom`, `is_ellipsis`, `atom_id` | `RunKind`: `Text`, `Atom`, `Ellipsis`. The atom is the item at `item_ix`, which has its id |
 
 ## What we do differently
 
@@ -248,7 +266,7 @@ What macOS does decides. We keep our side of a conflict in these places.
 **Accessibility**
 - A box without a name isn't in the tree; what is in it counts as its parent's. There are more roles (their numbers are below), text ranges, help, heading levels and "open the shortcut menu". `inspect/access_lint.blood` finds controls without a name.
 - A list whose numbered rows can be chosen is a table with rows, cells and one column, as `NSTableView` has it. VoiceOver says what is in a cell and never the cell's own name, so the words of a row are a text in its cell, and its buttons are actions of the row. The index of a row counts the drawn rows, which are the only ones that VoiceOver gets; a longer list says the place itself.
-- A list to read, such as a chat, is a group of its texts and buttons, which VoiceOver walks one by one. Its cursor sets the focus on whatever it reaches, and the list scrolls by that (`window/reader_scroll.blood`).
+- A list to read, such as a chat, is a group of its texts and buttons, which VoiceOver walks one by one. Its cursor sets the focus on whatever it reaches, and the list scrolls by that (`window/reader_scroll.blood`). What isn't in the tree doesn't exist for a screen reader, so there always has to be a next element beyond the window: `View.has_reader` says that a screen reader has been in the window, and then the chat draws one more window of rows on each side, with one row more however tall they are. `View.on_reader` tells a node what the cursor came to, so that it can go there by itself, as the chat does for headings that are far away; any other list gets the turn of a wheel. A test walks a list to its end with `TestWindow.walk_reader` (`kit/testing/reader.blood`).
 - VoiceOver keeps quiet about a row that the arrows choose while a text field has the keyboard, and about a dialog inside the window. The host announces both. None of this shows in a tree: listen to it when you change it.
 - Each control offers only the actions and states it has. The words of a control aren't said again by the text inside it. Search and secret fields have roles of their own, and only what opens says whether it is open.
 - An app in a pane sends its tree to the window, which shows it to VoiceOver inside a group with the app's name. An action there goes back as an event and gives the pane the keyboard. Only the pane with the keyboard has a focus and makes announcements (`mac/pane_access_mac.inc`).

@@ -37,7 +37,7 @@ fn Viewer.control(mut v: Viewer) needs { std.sys.Net, std.sys.Random, std.sys.Cl
 
 enum Update { Picture, Control, Cursor(u16, u16, rfb.Bitmap), Clipboard(str), ResizeRefused(u16), Bell }
 
-/// Only the worker waits here. A timeout preserves partially received rectangles.
+/// Only the worker waits here. A timeout preserves partially received rectangles. 0 only takes what is here.
 fn Viewer.next(mut v: Viewer, timeout_ms: u64) -> Update needs {
     std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
 } fails { End } {
@@ -62,9 +62,7 @@ fn Viewer.next(mut v: Viewer, timeout_ms: u64) -> Update needs {
             }
             continue
         }
-        let time = now()
-        if time >= until { fail End.TimedOut }
-        match move (try v.socket.message(until - time)) {
+        match move (try v.socket.message(until.saturating_sub(now()))) {
             .Ok(.Binary(data)) => v.decoder.push(data.view_of()) ?? fail End.Invalid
             .Ok(.Text(text)) => {
                 let message = std.json.Cursor.new(text)

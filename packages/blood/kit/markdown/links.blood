@@ -16,20 +16,22 @@ pub fn draw_links<M>(
         let i = line.first.to_u64()
         while i < line.last.to_u64() {
             let first = b.text.runs[i]
-            let end = first.x + first.w
+            let (left, end) = (first.x, first.x + first.w)
             i += 1
             let .Some(link) = link_of(piece.spans[first.span.to_u64()].mark) else { continue }
             while i < line.last.to_u64() {
                 let next = b.text.runs[i]
                 if link_of(piece.spans[next.span.to_u64()].mark) != .Some(link) { break }
-                end = next.x + next.w
+                left = std.num.min(left, next.x)
+                end = std.num.max(end, next.x + next.w)
                 i += 1
             }
             if seen == .Some(link) { continue }
             seen = .Some(link)
-            if top + b.line_height_at(l) < a.visible_top || top > a.visible_bottom { continue }
+            let in_sight = top + b.line_height_at(l) >= a.visible_top && top <= a.visible_bottom
+            if !in_sight && !a.for_reader { continue }
             let words = link_words(a.doc, piece, link)
-            let at = kit.open_place_at(mut v, "link$index-$link", x + b.line_inset(l) + first.x, top)
+            let at = kit.open_place_at(mut v, "link$index-$link", x + b.line_inset(l) + left, top)
             if is_image_link(a.doc.links[link.to_u64()]) {
                 draw_image_icon(mut v, -0.4, b.line_baseline(l) - b.line_top(l) - 11.0, a.p)
             }
@@ -38,7 +40,7 @@ pub fn draw_links<M>(
             let note = a.doc.note_at(to)
             let me = if note > 0 { note_id(root, note) } else { button }
             kit.invisible_button(
-                mut v, words, end - first.x, b.line_height_at(l), a.p, send(.OpenLink { to, source_id: me })
+                mut v, words, end - left, b.line_height_at(l), a.p, send(.OpenLink { to, source_id: me })
             )
             v.describe_role(.Link)
             if note > 0 {

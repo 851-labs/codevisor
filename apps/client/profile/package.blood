@@ -12,8 +12,8 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["cv_profile_*"]
-        macos: Link { c_sources: ["mac/defaults.c"], c_flags: ["-std=c23"], frameworks: ["CoreFoundation"] }
-        linux: Link { c_sources: ["mac/defaults.c"], c_flags: ["-std=c23"] }
-        windows: Link { c_sources: ["mac/defaults.c"], c_flags: ["-std=c23"] }
+        macos: Link { c_sources: ["mac/defaults.c", "mac/folders.c"], c_flags: ["-std=c23"], frameworks: ["CoreFoundation"] }
+        linux: Link { c_sources: ["mac/defaults.c", "mac/folders.c"], c_flags: ["-std=c23"] }
+        windows: Link { c_sources: ["mac/defaults.c", "mac/folders.c"], c_flags: ["-std=c23"] }
     }
 }

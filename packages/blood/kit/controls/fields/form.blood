@@ -197,7 +197,14 @@ pub fn form_row<Msg>(
     let line = v.open_row("line", ui.Box {
         h: .Hug, min_h: least - ROUNDS_UP * 2.0, gap: r.lead_gap, align, style: pad
     })
-    if !r.is_led_by_control { draw_row_words(r, above, below, p, mut v) }
+    if !r.is_led_by_control {
+        // Centered it is level with the words by itself. At the top it has the same room above as they do.
+        if r.is_top_aligned && !(r.lead is .None) {
+            let over = v.style(ui.Style { pad: ui.Insets { top: above } })
+            v.col("lead", ui.Box { w: .Hug, h: .Hug, style: over }) { mut v => draw_lead(r.lead, p, mut v) }
+        } else { draw_lead(r.lead, p, mut v) }
+        draw_row_words(r, above, below, p, mut v)
+    }
     let room = if r.is_led_by_control { ui.Box { w: .Fill } } else {
         ui.Box { w: .Hug, max_w: if r.max_control_w > 0.0 { r.max_control_w } else { max_form_control_width(r.w) } }
     }
@@ -209,7 +216,6 @@ pub fn form_row<Msg>(
     v.end(move g)
 }
 priv fn draw_row_words<Msg>(r: FormRow, above: f32, below: f32, p: Palette, mut v: ui.View<Msg>) {
-    draw_lead(r.lead, p, mut v)
     let title_font = match r.lead {
         .None | .Symbol(_) | .Mark(_) | .Fold(_) | .QuietSymbol(_) | .Logo(_) | .QuietLogo(_) => p.font(.Body)
         .Tile(_) => p.font_with_face(.Body, ui.FACE_MEDIUM)

@@ -1,5 +1,12 @@
 import AppKit
 
+func cursorIsAbove(_ window: CGWindowID, cursor: CGWindowID, frontToBack: [CGWindowID]) -> Bool {
+  guard let place = frontToBack.firstIndex(of: cursor), let app = frontToBack.firstIndex(of: window) else {
+    return false
+  }
+  return place < app
+}
+
 struct ControlCursor: Decodable {
   struct Location: Decodable {
     let x: Double
@@ -59,7 +66,10 @@ struct ControlCursor: Decodable {
         x: rect.minX + item.at.x * rect.width,
         y: (NSScreen.screens.first?.frame.maxY ?? 0) - rect.minY - item.at.y * rect.height)
       panel.setFrameOrigin(computerUseCursorPanelOrigin(for: tip))
-      if !panel.isVisible { panel.order(.above, relativeTo: Int(item.window)) }
+      let order = visible.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value }
+      if !cursorIsAbove(item.window, cursor: CGWindowID(panel.windowNumber), frontToBack: order) {
+        panel.order(.above, relativeTo: Int(item.window))
+      }
     }
   }
 

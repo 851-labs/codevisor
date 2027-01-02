@@ -1,0 +1,78 @@
+/// The words behind a line between the messages, in a panel beside it.
+namespace client.conversation
+
+enum WordsPanel { Closed, Open { row: transcript.RowId, panel: kit.PopoverState, text: kit.markdown.State } }
+fn WordsPanel.row(w: WordsPanel) -> Option<transcript.RowId> {
+    match w { .Closed => .None, .Open { row, .. } => .Some(row) }
+}
+priv const WORDS_WIDTH: f32 = 460.0
+priv const WORDS_PADDING: f32 = 14.0
+
+/// What an agent wrote is Markdown. What a machine reports is as it came.
+priv fn State.words_of(s: State, row: transcript.RowId) -> Option<kit.markdown.State> {
+    for item in s.known.items {
+        let .Prompt(p) = item else { continue }
+        if row_id(p.id, "prompt") != row { continue }
+        let text = message_text(p.text, p.more, s.bodies).to_owned()
+        if p.source is .Event { return .Some(kit.markdown.State.code(event_words(text), "")) }
+        let assets = kit.markdown.Assets { workspace_files: true, presentation: .Conversation }
+        return .Some(kit.markdown.State.with_assets(with_quotes(text), move assets))
+    }
+    .None
+}
+fn State.open_words(mut s: State, row: transcript.RowId, me: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    if s.words.row() == .Some(row) { s.on_words(.Dismiss { restore: true }, mut cmds); return }
+    let text = s.words_of(row) ?? return
+    let old = s.words.row()
+    s.words = .Open { row, panel: .Opening { anchor: me }, text: move text }
+    s.paint_words([old, .Some(row)], cmds.now())
+}
+fn State.on_words(mut s: State, m: kit.PopoverMsg, mut cmds: ui.Cmds<Msg>) {
+    let .Open { row, panel, text } = move std.mem.replace(mut s.words, .Closed) else { return }
+    cmds.scope({ (move m: kit.PopoverMsg) -> Msg => .Words(m) }) { mut c => panel.on(m, mut c) }
+    if panel.is_open() { s.words = .Open { row, panel, text: move text }; return }
+    s.paint_words([.Some(row)], cmds.now())
+}
+/// Its links open as those of an answer do.
+fn State.on_words_text(mut s: State, move m: kit.markdown.Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    let .Open { row, panel, text } = move std.mem.replace(mut s.words, .Closed) else { return .None }
+    let out = cmds.scope({ (move m: kit.markdown.Msg) -> Msg => .WordsText(move m) }) { mut c =>
+        text.on(move m, mut c)
+    }
+    s.words = .Open { row, panel, text: move text }
+    match out {
+        .Some(.Open(url)) => if kit.is_web_url(url) { s.browser = .Requested(url.clone()) }
+        .Some(.File(path)) => return .Some(.OpenFile(path.clone()))
+        .Some(.Image(_)) | .None => {}
+    }
+    .None
+}
+/// The line is marked while its words show.
+priv fn State.paint_words(mut s: State, rows: Vec<Option<transcript.RowId>>, now: u64) {
+    let changed: Set<str> = Set.new()
+    for item in s.known.items {
+        if item is .Prompt(p) && rows.contains(.Some(row_id(p.id, "prompt"))) { let _ = changed.insert(p.id.clone()) }
+    }
+    if !changed.is_empty() { s.sync_rows(.Items(move changed), now) }
+}
+fn State.draw_words(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let none = kit.PopoverState.Closed
+    let panel = if s.words is .Open { panel, .. } { panel } else { none }
+    let width = std.num.min(WORDS_WIDTH, std.num.max(160.0, size.w - 32.0))
+    // Over the pane alone, so that it goes with it in a split.
+    let pane: Option<ui.Rect> = .None
+    if panel.is_open() && v.place_of(v.scope_id()) is .Some(at) { pane = .Some(at.rect) }
+    let style = kit.PopoverStyle {
+        pane, placement: kit.Placement { side: .Below, alignment: .Center, gap: kit.POINTER_GAP }
+        radius: 12.0, has_pointer: true
+    }
+    kit.popover(mut v, "words", panel, ui.Size { w: width, h: 0.0 }, style, p, { m => .Words(m) }) { mut v, w, _h =>
+        if s.words is .Open { text, .. } {
+            v.col("padded", ui.Box { h: .Hug, pad: ui.Insets.all(WORDS_PADDING) }) { mut v =>
+                v.scope("text", { (move m: kit.markdown.Msg) -> Msg => .WordsText(move m) }) { mut v =>
+                    let _ = text.draw(p, mut v, "Message", w - WORDS_PADDING * 2.0)
+                }
+            }
+        }
+    }
+}

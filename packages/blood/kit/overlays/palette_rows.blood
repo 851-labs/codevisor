@@ -103,7 +103,12 @@ fn window_palette_list<Msg: std.Clone + std.Storable>(
 
 /// For what stands beside the titles: the headings, icons, places and keys.
 priv fn quiet_ink(p: Palette) -> ui.Color {
-    if p.has_increased_contrast { p.on_glass().secondary } else { p.ink(if p.dark { 0.38 } else { 0.4 }) }
+    if p.has_increased_contrast { return p.on_glass().secondary }
+    if p.system is .Mac26 { p.on_card().secondary } else { p.ink(if p.dark { 0.38 } else { 0.4 }) }
+}
+/// Behind the chosen row. On macOS 26 the glass shines through it.
+priv fn Palette.palette_fill(p: Palette) -> ui.Color {
+    if p.system is .Mac26 && !p.has_increased_contrast { p.accent.with_alpha(0.7) } else { p.accent }
 }
 /// What is over the first row of a section.
 fn window_palette_heading<Msg>(mut v: ui.View<Msg>, title: str, is_first: bool, w: f32, p: Palette) {
@@ -125,7 +130,7 @@ fn window_palette_row<Msg: std.Clone + std.Storable>(
     if is_lit {
         let low = if place.0 == place.1 { LAST_ROW_RADIUS } else { ROW_RADIUS }
         let radii = ui.CornerRadii.new(ROW_RADIUS, ROW_RADIUS, low, low)
-        let fill = ui.Style { radii: .Some(radii), bg: .Some(p.accent) }
+        let fill = ui.Style { radii: .Some(radii), bg: .Some(p.palette_fill()) }
         decoration(mut v, "fill", ui.Rect.new(WINDOW_INSET, 0.0, w - WINDOW_INSET * 2.0, WINDOW_ROW_H), fill) { mut _v => }
     }
     let quiet = if is_lit { p.on_accent } else { quiet_ink(p) }

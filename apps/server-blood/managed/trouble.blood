@@ -1,35 +1,46 @@
 namespace server.managed
 
-pub struct Trouble {
-    pub message: str,
-    pub status: u16 = 0,
-    pub code: Option<str> = .None,
-    pub details: Option<server.values.Value> = .None,
-    pub is_unreachable: bool = false,
-    pub agent: Option<server.link.Failure> = .None,
+/// Why something of a sandbox didn't work.
+pub struct Trouble { pub message: str, pub cause: Cause }
+
+pub enum Cause {
+    /// Something on this machine, or an answer that makes no sense.
+    Here,
+    /// Cloud said no, or this runner does, in the words of HTTP.
+    Refused { status: u16, code: Option<str>, details: Option<server.values.Value> },
+    Unreachable,
+    Agent { failure: server.link.Failure },
 }
 
 priv const TOO_MANY: u16 = 429
 
-pub fn trouble(status: u16, message: str) -> Trouble { Trouble { status, message: message.clone() } }
+pub fn trouble(status: u16, message: str) -> Trouble { Trouble { message: message.clone(), cause: .Refused { status, code: .None, details: .None } } }
 
-pub fn unreachable(message: str) -> Trouble { Trouble { message: message.clone(), is_unreachable: true } }
+pub fn broken(message: str) -> Trouble { Trouble { message: message.clone(), cause: .Here } }
 
-pub fn Trouble.is_temporary(trouble: Trouble) -> bool { trouble.is_unreachable || trouble.status >= 500 || trouble.status == TOO_MANY }
+pub fn unreachable(message: str) -> Trouble { Trouble { message: message.clone(), cause: .Unreachable } }
 
-pub fn Trouble.lost_conversation(trouble: Trouble) -> bool {
-    let .Some(failure) = trouble.agent else { return false }
-    failure.conversation_missing
+/// The status that it was refused with.
+pub fn Trouble.status(trouble: Trouble) -> Option<u16> { if trouble.cause is .Refused { status, .. } { .Some(status) } else { .None } }
+
+pub fn Trouble.is_temporary(trouble: Trouble) -> bool {
+    match trouble.cause {
+        .Unreachable => true,
+        .Refused { status, .. } => status >= 500 || status == TOO_MANY,
+        .Here | .Agent { .. } => false,
+    }
 }
 
-pub fn Trouble.refused_mode(trouble: Trouble) -> bool {
-    let .Some(failure) = trouble.agent else { return false }
-    failure.refused_mode is .Some(_)
-}
+pub fn Trouble.lost_conversation(trouble: Trouble) -> bool { trouble.cause is .Agent { failure } && failure.reason is .ConversationMissing }
+
+pub fn Trouble.refused_mode(trouble: Trouble) -> bool { trouble.cause is .Agent { failure } && failure.reason is .ModeRefused { .. } }
 
 pub fn Trouble.refusal(trouble: Trouble) -> server.http.Refused {
-    if trouble.agent is .Some(failure) { return server.app.runner_refusal(failure) }
-    server.http.Refused { status: if trouble.status == 0 { 500 } else { trouble.status }, message: trouble.message.clone(), code: trouble.code.clone(), details: trouble.details.clone() }
+    match trouble.cause {
+        .Agent { failure } => server.app.runner_refusal(failure),
+        .Refused { status, code, details } => server.http.Refused { status, message: trouble.message.clone(), code: code.clone(), details: details.clone() },
+        .Here | .Unreachable => server.http.refused(500, trouble.message),
+    }
 }
 
 pub fn allowed<T>(move outcome: Result<T, Trouble>) -> T fails { server.http.Refused } {
@@ -39,9 +50,9 @@ pub fn allowed<T>(move outcome: Result<T, Trouble>) -> T fails { server.http.Ref
     }
 }
 
-fn agent_trouble(failure: server.link.Failure) -> Trouble { Trouble { message: failure.message.clone(), agent: .Some(failure.clone()) } }
+fn agent_trouble(failure: server.link.Failure) -> Trouble { Trouble { message: failure.message.clone(), cause: .Agent { failure: failure.clone() } } }
 
-fn machine_trouble(thrown: server.thrown.Thrown) -> Trouble { Trouble { message: thrown.message.clone() } }
+fn machine_trouble(thrown: server.thrown.Thrown) -> Trouble { broken(thrown.message) }
 
 fn ask_runner(app: server.app.App, request: server.link.Request) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
     app.runner.ask(request) catch { failure => fail agent_trouble(failure) }
@@ -49,4 +60,10 @@ fn ask_runner(app: server.app.App, request: server.link.Request) -> server.value
 
 fn ask_agent(app: server.app.App, method: str, agent: str, details: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
     server.sessions.ask_agent(app, method, agent, details) catch { failure => fail agent_trouble(failure) }
+}
+
+test "only what may pass by itself is tried again" {
+    assert [problem.is_temporary() for problem in [unreachable("Away"), trouble(503, "Busy"), trouble(429, "Slower")]] == [true, true, true]
+    assert [problem.is_temporary() for problem in [broken("Damaged"), trouble(404, "Gone")]] == [false, false]
+    assert [problem.refusal().status for problem in [unreachable("Away"), broken("Damaged"), trouble(404, "Gone")]] == [500, 500, 404]
 }

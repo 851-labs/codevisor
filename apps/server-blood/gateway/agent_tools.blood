@@ -9,7 +9,7 @@ fn agent_tool_answer(run: Run, tool: str, args: server.values.Value) -> Option<s
     match tool {
         "agents.list" => .Some(listed_agents(run, checked(run.app, tool, args)?)?),
         "agents.archive" => .Some(archived_agent(run, checked(run.app, tool, args)?.said("agentId"))?),
-        "agents.detach" => .Some(call_api(run, tool, ApiRequest { method: "POST", path: "/v1/agents/${part_of(checked(run.app, tool, args)?, "agentId")}/detach", body: .Some(server.values.object()) })?),
+        "agents.detach" => .Some(call_api(run, tool, ApiRequest { method: "POST", path: "/v1/agents/${part_of(checked(run.app, tool, args)?, "agentId")}/detach", body: json_body(server.values.object()) })?),
         "agents.subscribe" => .Some(subscribed(run, checked(run.app, tool, args)?)?),
         "agents.subscriptions" => .Some(held_subscriptions(run)?),
         "agents.unsubscribe" => .Some(unsubscribed(run, checked(run.app, tool, args)?.said("subscriptionId"))?),
@@ -58,7 +58,7 @@ priv fn archived_agent(run: Run, agent: str) -> server.values.Value needs { serv
     let chat = run.door.chat
     let has_no_chat = remote_chat(chat) is .Some(_) || is_external(chat)
     let body = if has_no_chat { server.values.object() } else { server.values.object().with_text("callerAgentId", chat) }
-    call_api(run, "agents.archive", ApiRequest { method: "POST", path: "/v1/agents/${server.text.uri_component(agent)}/archive", body: .Some(body) })?
+    call_api(run, "agents.archive", ApiRequest { method: "POST", path: "/v1/agents/${server.text.uri_component(agent)}/archive", body: json_body(body) })?
 }
 
 priv fn archived_workspace(run: Run) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
@@ -66,13 +66,13 @@ priv fn archived_workspace(run: Run) -> server.values.Value needs { server.app.A
     let caller = local_caller(run, "workspace.archive")?
     let detail = call_api(run, tool, ApiRequest { method: "GET", path: "/v1/sessions/${server.text.uri_component(caller)}" })?
     let workspace = detail.record("session").owned("workspaceId") ?? fail problem(NO_WORKSPACE)
-    call_api(run, tool, ApiRequest { method: "POST", path: "/v1/workspaces/${server.text.uri_component(workspace)}/archive", body: .Some(server.values.object().with_text("callerAgentId", caller)) })?
+    call_api(run, tool, ApiRequest { method: "POST", path: "/v1/workspaces/${server.text.uri_component(workspace)}/archive", body: json_body(server.values.object().with_text("callerAgentId", caller)) })?
 }
 
 priv fn subscribed(run: Run, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
     let caller = local_caller(run, "agents.subscribe")?
     let body = without_nulls(server.values.object().with_copy_as("targetSessionId", args, "agentId").with_copy("events", args).with_copy("once", args))
-    shown_subscription(call_api(run, "agents.subscribe", ApiRequest { method: "POST", path: "/v1/sessions/${server.text.uri_component(caller)}/subscriptions", body: .Some(body) })?)
+    shown_subscription(call_api(run, "agents.subscribe", ApiRequest { method: "POST", path: "/v1/sessions/${server.text.uri_component(caller)}/subscriptions", body: json_body(body) })?)
 }
 
 priv fn held_subscriptions(run: Run) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
@@ -101,7 +101,7 @@ priv fn waited_agents(run: Run, args: server.values.Value) -> server.values.Valu
     let body = without_nulls(args)
     let clamped = clamped_wait(run, wait, body)
     if clamped is .Some(ms) { body = body.with_number("timeoutMs", ms) }
-    let waited = call_api(run, "agents.wait", ApiRequest { method: "POST", path: "/v1/agents/wait", body: .Some(body) })?
+    let waited = call_api(run, "agents.wait", ApiRequest { method: "POST", path: "/v1/agents/wait", body: json_body(body) })?
     if clamped is .Some(ms) { waited.with_number("clampedToMs", ms) } else { waited }
 }
 

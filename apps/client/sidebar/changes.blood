@@ -33,9 +33,8 @@ fn State.edit_row(
     mut s: State, move change: client.workspaces.WorkspaceChange, known: client.workspaces.Snapshot
     selection: Selection, now: u64
 ) -> Option<Out> {
-    // Whoever rents a machine is asked first.
     let leaves = change.edit is .Archive && selection == .Workspace(change.workspace.clone())
-        && !(known.machine(change.machine) is .Some(m) && is_rented(m))
+        && !is_sandbox(change.machine, known)
     let next: Option<Selection> = if leaves { .Some(s.next_after(change.workspace, known)) } else { .None }
     s.begin(known, move change)
     if move next is .Some(to) {
@@ -96,6 +95,30 @@ test "archiving the open workspace opens the next one at once, and another one l
     assert s.list.selected() == .Some("workspace:c") && s.list.item("workspace:b").is_none()
     assert s.edit_row(edit(c, .Archive), known, opened("c"), 3) is .Some(.GoIn(.Row(.NewChat)))
 }
+test "a workspace on a sandbox stays until its machine has accepted the archive" {
+    let s = State.new()
+    let known = listing(["a", "b"])
+    known.machines[0].kind = .Sandbox
+    let a = known.workspaces[0].clone()
+    s.show(known, opened("a"), 0)
+    assert s.edit_row(edit(a, .Archive), known, opened("a"), 1).is_none()
+    assert s.list.selected() == .Some("workspace:a")
+    assert s.list.item("workspace:a") is .Some(row) && row.subtitle == "Archiving…"
+    assert s.archives_on() == [a.machine.clone()]
+    let world = known.clone()
+    assert s.project(mut world) && world.workspaces.len() == 2 && world.archived.is_empty()
+    // Its machine refuses it, and nothing has changed.
+    let id = core.RequestId.new(1)
+    s.saving = [.Writing(edit(a, .Archive), id, 0)]
+    assert s.changed(id, .Err(.Refused { status: 409, message: "Busy" })).is_none()
+    s.show(known, opened("a"), 2)
+    assert s.list.item("workspace:a") is .Some(row) && row.subtitle.is_empty() && s.archives_on().is_empty()
+    // It accepts it.
+    s.saving = [.Writing(edit(a, .Archive), id, 0)]
+    assert s.changed(id, .Ok(())) is .Some(.Saved(_)) && s.next_after(a.id, known) == opened("b")
+    s.show(known, opened("b"), 3)
+    assert s.list.item("workspace:a").is_none()
+}
 priv fn opened(id: str) -> Selection { .Workspace(client.workspaces.WorkspaceId { text: id.clone() }) }
 priv fn listing(ids: Vec<str>) -> client.workspaces.Snapshot {
     let m = client.workspaces.MachineId { text: "m" }
@@ -115,7 +138,24 @@ pub fn queue_change(mut all: Vec<client.workspaces.WorkspaceChange>, change: cli
     all.push(change.clone())
 }
 
+/// The chats that were archived before their machines had them.
+pub fn State.take_forgotten(mut s: State) -> Vec<client.workspaces.WorkspaceChange> { std.mem.take(mut s.forgotten) }
+/// One of them is there after all.
+pub fn State.archive_late(
+    mut s: State, known: client.workspaces.Snapshot, move change: client.workspaces.WorkspaceChange
+) { s.begin(known, move change) }
+
 fn State.begin(mut s: State, known: client.workspaces.Snapshot, move change: client.workspaces.WorkspaceChange) {
+    if known.workspace(change.workspace) is .Some(w) && w.is_starting {
+        // There is nothing to change on a machine that doesn't have it yet.
+        if change.edit is .Archive { s.forgotten.push(move change); s.revision += 1 }
+        return
+    }
+    // Its machine is gone, so somebody has to rent another one.
+    if change.machine == client.workspaces.saved_chats() {
+        if change.edit is .Restore { s.comebacks.push(move change.workspace) }
+        return
+    }
     if known.machine(change.machine).is_none() || s.reads_already(change) { return }
     s.saving.retain { one =>
         let old = one.change()
@@ -338,6 +378,8 @@ pub fn State.take_sandbox_archive(mut s: State, known: client.workspaces.Snapsho
     .None
 }
 
+/// Chats that somebody wants back whose machine is gone.
+pub fn State.take_comebacks(mut s: State) -> Vec<client.workspaces.WorkspaceId> { std.mem.take(mut s.comebacks) }
 /// Machines that still have to hear that a chat of theirs is archived.
 pub fn State.archives_on(s: State) -> Vec<client.workspaces.MachineId> {
     [one.change().machine.clone() for one in s.saving if !(one is .Refused(_, _)) && one.change().edit is .Archive]

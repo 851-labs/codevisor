@@ -1,0 +1,113 @@
+/// Chromium's tools for developers, where it has no window for them, as on Linux. They are a page like any other,
+/// beside the one that they are for, and under it in a narrow pane.
+namespace client.browser
+
+enum Tools {
+    Closed
+    /// Chromium has opened them in this slot.
+    Coming(u32)
+    /// One page. A list, because a page can't hold another one as it is.
+    Open(Vec<State>)
+}
+/// How much room they have at the side and at the bottom, once somebody has dragged the line there.
+// Independent: each side keeps the size that somebody gave it there.
+struct ToolsRoom {
+    width: Option<f32> = .None, height: Option<f32> = .None
+    grip: kit.panes.DividerDrag = kit.panes.DividerDrag.new()
+}
+pub enum ToolsMsg { Page(Vec<Msg>), Divider(kit.panes.PaneEdge, kit.panes.DividerMsg) }
+
+/// From here on both have room beside each other.
+priv const WIDE: f32 = 760.0
+priv const SHARE: f32 = 0.45
+priv const HEADER: f32 = 28.0
+
+fn State.tools_turn(
+    mut s: State, mut window: webview.Window, machine: client.workspaces.MachineId, replies: Vec<client.web.Reply>
+    outside: Option<ui.Id>
+) -> bool needs { webview.Pages, client.web.Routes } {
+    match move std.mem.replace(mut s.tools, .Closed) {
+        .Closed => false
+        .Coming(slot) => {
+            if window.adopt(slot) is .Some(page) { s.tools = .Open([State.popup(page, "about:blank")]) }
+            true
+        }
+        .Open(pages) => {
+            let changed = false
+            for tools in mut pages {
+                // They stay awake as long as their page does.
+                if tools.turn(mut window, true, machine, replies, outside) { changed = true }
+                for link in move tools.take_links() { s.links.push(move link) }
+            }
+            if pages.any({ tools => tools.load is .Closed | .Failed(_, _) | .Diagnosing(_, _, _) }) { return true }
+            s.tools = .Open(move pages)
+            changed
+        }
+    }
+}
+
+fn State.tools_on(mut s: State, m: ToolsMsg, mut cmds: ui.Cmds<Msg>) {
+    match m {
+        .Divider(edge, drag) => {
+            let out = s.tools_room.grip.on(drag) ?? return
+            let size: Option<f32> = if out is .To(size) { .Some(size) } else { .None }
+            if edge is .Bottom { s.tools_room.height = size } else { s.tools_room.width = size }
+        }
+        .Page(all) => for one in all {
+            if one is .DevTools { s.commands.push(.DevTools); continue }
+            let tools = std.mem.replace(mut s.tools, .Closed)
+            if move tools is .Open(pages) {
+                for page in mut pages {
+                    let next = cmds.scope({ (move m: Msg) -> Msg => .Tools(.Page([move m])) }) { mut c =>
+                        page.on(one.clone(), mut c)
+                    }
+                    if move next is .Some(next) { page.enqueue(move next) }
+                }
+                s.tools = .Open(move pages)
+            }
+        }
+    }
+}
+
+/// The page, with its tools beside it.
+fn State.halves(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let fill = ui.Box { w: .Fill, h: .Fill }
+    let edge: kit.panes.PaneEdge = if size.w < WIDE { .Bottom } else { .Trailing }
+    let .Open(pages) = s.tools else {
+        v.row("halves", fill) { mut v => s.place(size, p, mut v, true) }
+        return
+    }
+    let (room, wanted) = if edge is .Bottom { (size.h, s.tools_room.height) } else { (size.w, s.tools_room.width) }
+    let least: f32 = if edge is .Bottom { 120.0 } else { 260.0 }
+    let max = std.num.max(least, room - least)
+    let side = std.num.clamp(wanted ?? (room * SHARE).round(), least, max)
+    let spec = kit.panes.DividerSpec { edge, w: side, min: least, max }
+    let both = if edge is .Bottom { v.open_col("halves", fill) } else { v.open_row("halves", fill) }
+    s.place(size, p, mut v, true)
+    kit.panes.divider(mut v, "tools line", s.tools_room.grip, spec, p) { m => .Tools(.Divider(edge, m)) }
+    let box = if edge is .Bottom { ui.Box { w: .Fill, h: .Fixed(side) } } else { ui.Box { w: .Fixed(side), h: .Fill } }
+    v.col("tools", box) { mut v =>
+        let pad = ui.Insets { left: kit.SPACE_S, right: kit.SPACE_XS }
+        v.row("bar", ui.Box { w: .Fill, h: .Fixed(HEADER), align: .Center, pad }) { mut v =>
+            v.row("title", ui.Box { w: .Fill }) { mut v =>
+                let ink = v.style(ui.Style { font: p.font(.Subheadline), color: .Some(p.secondary) })
+                v.text("name", "Developer Tools", ink)
+            }
+            let button = kit.IconButton { role: .Ghost, side: 24.0 }
+            kit.icon_button(mut v, "close", "Close Developer Tools", client.icons.Icon.Dismiss.symbol(), button, p,
+                .DevTools)
+        }
+        v.scope("page", { (move m: Msg) -> Msg => .Tools(.Page([move m])) }) { mut v =>
+            for tools in pages { tools.place(size, p, mut v, false) }
+        }
+    }
+    v.end(move both)
+}
+
+/// What they say about the place under the pointer. Over the whole pane, like the hints of the page.
+fn State.tools_hints(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Open(pages) = s.tools else { return }
+    v.scope("tools", { (move m: Msg) -> Msg => .Tools(.Page([move m])) }) { mut v =>
+        for tools in pages { kit.tooltip_layer(mut v, tools.tips, p) { move m => .Tip(move m) } }
+    }
+}

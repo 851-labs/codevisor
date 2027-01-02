@@ -30,22 +30,19 @@ priv fn address_like(pattern: str) -> Address {
 priv fn glob_pattern(pattern: str) -> str {
     let source = ""
     let is_grouped = false
-    let was_star = false
     let letters = server.text.letters(pattern)
-    for at in 0..letters.len() {
+    let at: u64 = 0
+    while at < letters.len() {
         let letter = letters[at].clone()
-        if was_star {
-            was_star = false
-            continue
-        }
         if letter == "*" && at + 1 < letters.len() && letters[at + 1] == "*" {
             source.push(".*")
-            was_star = true
+            at += 2
             continue
         }
         source.push(glob_piece(letter, is_grouped))
         if letter == "{" { is_grouped = true }
         if letter == "}" { is_grouped = false }
+        at += 1
     }
     source
 }
@@ -67,4 +64,8 @@ test "matches addresses by globs, patterns and exact text" {
     assert exact.matches("https://a.test/?a=1") && !exact.matches("https://a.test/?a=12")
     let pattern = address_wanted(.Some(server.values.object().with_text("regex", "LIST$$").with_text("flags", "gi")), "url")?
     assert pattern.matches("https://a.test/list")
+}
+
+test "a glob matches within folders, across them, and one of several words" {
+    for (pattern, source) in [("a/*.js", "a/[^/]*\\.js"), ("**/b", ".*/b"), ("{a,b}", "(?:a|b)"), ("a,b", "a,b"), ("***", ".*[^/]*")] { assert glob_pattern(pattern) == source }
 }

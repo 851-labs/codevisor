@@ -34,6 +34,7 @@ pub enum Msg {
     Answer(Event)
 }
 
+// Independent: what became of a change is still told while the list is looked up again.
 pub struct Manager {
     pub machine: client.workspaces.MachineId
     pub preferences: Preferences = Preferences {}

@@ -214,7 +214,7 @@ priv fn PostLayout.draw_text<M: std.Clone>(
     kit.place(mut v, "text", ui.Rect.new(l.x, l.text_y, l.text_w, l.text_h)) { mut v =>
         a.paint(mut v)
         if a.has_controls() {
-            a.draw_controls(mut v) { move act => match move act {
+            a.draw_controls(mut v, false) { move act => match move act {
                 .OpenLink { to, .. } => send(.OpenLink(to)), .Tip(m) => send(.Tip(move m))
                 // Words without markup have nothing else.
                 _ => send(.Tip(.Leave(ui.Id.none())))

@@ -2,6 +2,7 @@ namespace client.cloud.live
 
 priv const ACCESS: str = "localNetwork.access"
 priv const REQUESTED: str = "localNetwork.requested"
+// Not a state: what a server says, read once and then turned into what it means.
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct LocalStatus {
     connected: bool
     device_id: Option<str> = .None
@@ -87,11 +88,15 @@ test "turning off LAN preserves the fact that permission was asked for" {
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Joined { device_id: str }
 
 /// The primary server owns its registration. Leave an existing external registration alone.
-fn State.register(mut s: State) needs { client.cloud.vault.Items, api.Transport, client.calls.Addresses } {
+fn State.register(mut s: State) needs {
+    client.cloud.vault.Items, api.Transport, client.calls.Addresses, sqlite.Native, std.sys.Fs
+} {
     if s.account.session is .Checking | .SignedOut | .Expired(_) | .Locked | .Offline(.None) { return }
     let info = status() ?? return
     if info.connected {
-        if info.server_url == .Some(s.origin.clone()) { s.device = info.device_id.clone() }
+        if info.server_url == .Some(s.origin.clone()) {
+            if info.device_id is .Some(id) { s.confirm_own(id) }
+        }
         return
     }
     if !(s.account.session is .SignedIn(_)) { return }
@@ -100,5 +105,51 @@ fn State.register(mut s: State) needs { client.cloud.vault.Items, api.Transport,
         method: .Post, path: "/v1/cloud/connect"
         body: std.json.encode(Join { server_url: s.origin.clone(), session_token: move token })
     })
-    if reply.read<Joined>() is .Ok(joined) { s.device = .Some(joined.device_id.clone()) }
+    if reply.read<Joined>() is .Ok(joined) { s.confirm_own(joined.device_id) }
+}
+
+priv const KEPT: str = "machines.ownCloudDevice"
+
+/// Which entry of the account is this computer. Its own server says so, and until it has started, what it said last
+/// time counts, so that the list never shows this computer twice.
+enum Own { Unknown, Remembered(str), Confirmed(str) }
+
+fn Own.device(o: Own) -> Option<str> {
+    match o { .Unknown => .None, .Remembered(id) | .Confirmed(id) => .Some(id.clone()) }
+}
+fn Own.is_confirmed(o: Own) -> bool { o is .Confirmed(_) }
+
+fn remembered(folder: str) -> Own needs { sqlite.Native, std.sys.Fs } {
+    if folder.is_empty() { return .Unknown }
+    let file = client.storage.Database.open_existing(folder) ?? return .Unknown
+    let .Some(db) = move file else { return .Unknown }
+    defer client.storage.Database.close(move db)
+    let kept = db.value(.Preferences, KEPT) ?? return .Unknown
+    let id = std.json.decode<str>(kept ?? return .Unknown) ?? return .Unknown
+    if id.is_empty() { .Unknown } else { .Remembered(move id) }
+}
+priv fn State.confirm_own(mut s: State, id: str) needs { sqlite.Native, std.sys.Fs } {
+    let is_new = s.own.device() != .Some(id.clone())
+    s.own = .Confirmed(id.clone())
+    if !is_new || s.folder.is_empty() { return }
+    let db = client.storage.Database.open(s.folder) ?? return
+    defer client.storage.Database.close(move db)
+    // Without room for it, the list waits for the server again next time.
+    db.apply([.Put { table: .Preferences, key: KEPT, json: std.json.encode(id.clone()) }]) catch { _ => {} }
+}
+
+@tag("live") test "the id that this computer's server confirmed is known at the next start, before that server answers" {
+    provide { std.sys.Host, sqlite.Native } {
+        let folder = std.test.TempDir.with_prefix("own")?
+        defer std.test.TempDir.close_quiet(move folder)
+        assert remembered(folder.path()) is .Unknown && remembered("") is .Unknown
+        let s = State { store: .Development("own"), origin: "test", folder: folder.path().clone() }
+        s.confirm_own("first")
+        assert s.own.is_confirmed() && remembered(folder.path()) is .Remembered("first")
+        // Signed in anew, it has another one.
+        s.own = remembered(folder.path())
+        assert !s.own.is_confirmed() && s.own.device() == .Some("first")
+        s.confirm_own("second")
+        assert remembered(folder.path()) is .Remembered("second")
+    }
 }

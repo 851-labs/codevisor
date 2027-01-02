@@ -1,0 +1,87 @@
+/// Which sound devices a call or a preview has. They come and go while somebody talks: a headset is put on, and its
+/// microphone is another one than before. The line, the mute and the clock don't know of it.
+namespace client.voice.live
+
+enum Route {
+    /// For the first time. The system may be asking the person for the microphone.
+    Opening { since: u64 }
+    Ready
+    /// The system has other devices now, or the last ones broke.
+    Switching { attempt: Attempt }
+    /// There is no device to talk or to listen with. The line stays, and somebody can plug one in.
+    Gone { since: u64, why: client.voice.Failure, attempt: Attempt }
+}
+enum Attempt { Resting { until: u64 }, Opening { since: u64 } }
+/// What the worker does with the device.
+@derive(Eq) enum RouteStep { Stay, Reopen, Close, Fail(client.voice.Failure) }
+@derive(Copy, Eq) enum Use { Call, Preview }
+
+priv const ASKING_MS: u64 = 120_000
+/// An echo canceller can take a second to open.
+priv const SWITCHING_MS: u64 = 5_000
+priv const REST_MS: u64 = 1_000
+/// New devices need a moment. An echo canceller that takes speakers while they wake up hears nothing for as long as it
+/// is open, and a headset often changes twice.
+priv const SETTLE_MS: u64 = 250
+/// A call costs money, also when nobody can say a word.
+priv const GONE_MS: u64 = 60_000
+
+/// `status` is what the device says now.
+fn Route.step(mut r: Route, status: client.voice.device.Status, how: Use, now: u64) -> RouteStep {
+    if status is .Denied { return .Fail(.MicrophoneDenied) }
+    match r {
+        .Opening { since } => match status {
+            .Ready => { r = .Ready; .Stay }
+            .RouteChanged => .Reopen
+            .Unavailable => .Fail(.NoDevice)
+            .Combined => .Fail(.CombinedDevice)
+            .Opening | .Denied => if now > since + ASKING_MS { .Fail(.Timeout) } else { .Stay }
+        }
+        .Ready => match status {
+            .RouteChanged | .Unavailable | .Combined => r.settle(now)
+            .Ready | .Opening | .Denied => .Stay
+        }
+        .Switching { attempt: .Resting { until } } => if now < until { .Stay } else {
+            r = .Switching { attempt: .Opening { since: now } }
+            .Reopen
+        }
+        .Switching { attempt: .Opening { since } } => match status {
+            .Ready => { r = .Ready; .Stay }
+            .RouteChanged => r.settle(now)
+            .Unavailable => r.lose(.NoDevice, how, now)
+            .Combined => r.lose(.CombinedDevice, how, now)
+            .Opening | .Denied => if now > since + SWITCHING_MS { r.lose(.NoDevice, how, now) } else { .Stay }
+        }
+        .Gone { since, why, attempt } => {
+            if status is .Ready { r = .Ready; return .Stay }
+            if now > since + GONE_MS { return .Fail(why.clone()) }
+            match attempt {
+                .Resting { until } => if now < until { .Stay } else {
+                    r = .Gone { since, why: why.clone(), attempt: .Opening { since: now } }
+                    .Reopen
+                }
+                .Opening { since: tried } => {
+                    if status is .RouteChanged { return .Reopen }
+                    if status is .Opening && now <= tried + SWITCHING_MS { return .Stay }
+                    let why: client.voice.Failure = if status is .Combined { .CombinedDevice } else { .NoDevice }
+                    r = .Gone { since, why, attempt: .Resting { until: now + REST_MS } }
+                    .Close
+                }
+            }
+        }
+    }
+}
+priv fn Route.settle(mut r: Route, now: u64) -> RouteStep {
+    r = .Switching { attempt: .Resting { until: now + SETTLE_MS } }
+    .Close
+}
+/// A preview without speakers has nothing to wait for.
+priv fn Route.lose(mut r: Route, move why: client.voice.Failure, how: Use, now: u64) -> RouteStep {
+    if how is .Preview { return .Fail(why) }
+    r = .Gone { since: now, why, attempt: .Resting { until: now + REST_MS } }
+    .Close
+}
+/// What the person sees of it.
+fn Route.shown(r: Route) -> client.voice.Route {
+    match r { .Opening { .. } | .Ready => .Ready, .Switching { .. } => .Switching, .Gone { .. } => .Gone }
+}

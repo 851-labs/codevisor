@@ -57,6 +57,13 @@ pub layer Chats: client.chats.Chats, SandboxPrompts {
     fn queue(chat: client.workspaces.ChatId, text: str, attachments: Vec<client.chats.Attachment>) -> str {
         submit_prompt(desk, chat, text, attachments, .Queue)
     }
+    fn send_for_app(chat: client.workspaces.ChatId, text: str, plugin: str, view: str) {
+        let source: client.chats.PromptSource = .App { plugin: plugin.clone(), view: view.clone() }
+        let _ = submit_prompt(desk, chat, text, [], .Automatic, .None, source)
+    }
+    fn answer_again(chat: client.workspaces.ChatId, prompt: client.chats.Prompt) {
+        desk.with { mut d => d.answers.push(Answer { chat: chat.clone(), turn: "again-${prompt.id}" }) }
+    }
     fn retry(_chat: client.workspaces.ChatId, _prompt: str) {}
     fn discard(_chat: client.workspaces.ChatId, _prompt: str) {}
     fn change_queue(chat: client.workspaces.ChatId, change: client.chats.QueueChange) {
@@ -172,6 +179,7 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
     }
     if id == "check-totals-chat" { return delegated_totals() }
     if id == "review-the-palette-chat" { return setup_chat() }
+    if id == ANSWER_WITH_FILES { return answer_with_files() }
     if id.starts_with("draft-") { return client.chats.Chat {} }
     if id.starts_with("earlier-work") { return long_chat(LONG_CHAT_TURNS) }
     let name = id.strip_suffix("-chat") ?? id.clone()
@@ -338,12 +346,13 @@ priv struct BodyDesk { serial: u64 = 0, events: Vec<client.chats.BodyEvent> = []
 priv fn submit_prompt(
     desk: std.sync.Mutex<ChatDesk>, chat: client.workspaces.ChatId, text: str
     attachments: Vec<client.chats.Attachment>, delivery: client.chats.Delivery, stable: Option<str> = .None
+    source: client.chats.PromptSource = .Written
 ) -> str {
     desk.with { mut d =>
         d.count += 1
         let id = stable.clone() ?? "sent-${d.count}"
         let prompt = client.chats.Prompt {
-            id: id.clone(), text: text.clone(), attachments: attachments.clone(), delivery
+            id: id.clone(), text: text.clone(), attachments: attachments.clone(), delivery, source: source.clone()
         }
         if d.asleep.find_index({ m => "chat-${m.box}" == chat.text }) is .Some(i) {
             d.asleep[i].queued.push(move prompt)

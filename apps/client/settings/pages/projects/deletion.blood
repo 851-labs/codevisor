@@ -1,15 +1,13 @@
 namespace client.settings.pages
 
 /// Keep exactly the folders that were shown, even if a machine reports a new checkout during confirmation.
-@derive(Eq) enum DeletionScope { All, One(client.workspaces.MachineId, str) }
-@derive(Eq) struct Checkout { machine: client.workspaces.MachineId, name: str, project: api.Project }
-@derive(Eq) struct Deletion { group: str, scope: DeletionScope, targets: Vec<Checkout> }
-enum Decision { Choose, Final(client.projects.Removal) }
+@derive(Eq) pub enum DeletionScope { All, One(client.workspaces.MachineId, str) }
+@derive(Eq) pub struct Checkout {
+    priv machine: client.workspaces.MachineId, priv name: str, priv project: api.Project
+}
+@derive(Eq) pub struct Deletion { priv group: str, priv scope: DeletionScope, priv targets: Vec<Checkout> }
 
 pub fn Projects.at_list(s: Projects) -> bool { s.screen is .List }
-pub fn Projects.confirming(s: Projects) -> Option<str> {
-    if s.screen is .Confirm(plan, _) { .Some(plan.group.clone()) } else { .None }
-}
 
 fn Projects.deletion(s: Projects, group: str, scope: DeletionScope) -> Option<Deletion> {
     let targets: Vec<Checkout> = []
@@ -26,9 +24,9 @@ fn Projects.deletion(s: Projects, group: str, scope: DeletionScope) -> Option<De
     .Some(Deletion { group: group.clone(), scope: scope.clone(), targets })
 }
 
-fn Projects.check_deletion(s: Projects, plan: Deletion, machines: Vec<client.workspaces.Machine>) -> str {
+priv fn Projects.check_deletion(s: Projects, plan: Deletion, machines: Vec<client.workspaces.Machine>) -> str {
     if s.deletion(plan.group, plan.scope) != .Some(plan.clone()) {
-        return "The locations changed. Cancel and check the folders again."
+        return "The locations changed. Check the folders and try again."
     }
     for target in plan.targets {
         if !project_online(machines, target.machine) { return "Reconnect ${target.name} before deleting." }
@@ -40,34 +38,36 @@ fn Projects.check_deletion(s: Projects, plan: Deletion, machines: Vec<client.wor
     ""
 }
 
-fn Projects.deletion_rows(s: Projects, plan: Deletion, stage: Decision, machines: Vec<client.workspaces.Machine>)
-    -> client.settings.rows.Section<Msg> {
-    let rows: Vec<client.settings.rows.Row<Msg>> = []
-    for t in plan.targets {
-        rows.push(client.settings.rows.Row.value("folder-${t.machine.text}", t.name, location(t.project)))
+fn Deletion.ask(d: Deletion, mut cmds: ui.Cmds<Msg>) {
+    let alert = ui.Alert.new<Msg>("Delete “${d.targets[0].project.name}”?", d.text())
+    for scope in [client.projects.Removal.Project, .Files] {
+        alert.button(removal(scope), .Destructive, .Project(.Delete(d.clone(), scope)))
     }
-    let group = section("Delete “${plan.targets[0].project.name}”?", move rows)
+    alert.cancel("Cancel")
+    cmds.alert(move alert)
+}
+/// The folders are what nobody gets back, so each is named.
+fn Deletion.text(d: Deletion) -> str {
+    let folders = std.text.join(["${t.name}: ${location(t.project)}" for t in d.targets], "\n")
+    "Its chats and worktrees are removed too. Delete Project keeps the files in:\n$folders"
+}
+fn Projects.delete(
+    mut s: Projects, plan: Deletion, how: client.projects.Removal, machines: Vec<client.workspaces.Machine>
+) {
     let issue = s.check_deletion(plan, machines)
-    group.buttons.push(action("Cancel", .Cancel))
-    match stage {
-        .Choose => {
-            group.note = "Delete Project keeps the folders. Delete Project and Files also removes the folders."
-            for scope in [client.projects.Removal.Project, .Files] {
-                let button = action(removal(scope), .Ask(scope))
-                button.is_enabled = issue.is_empty()
-                group.buttons.push(move button)
-            }
-        }
-        .Final(scope) => {
-            let files = if scope is .Files { "The listed folders and their files will also be deleted." }
-                else { "The listed folders will stay on disk." }
-            group.note = "This removes the project, chats and worktrees from the listed machines. $files"
-            let button = action(removal(scope), .Confirm)
-            button.kind = .Destructive
-            button.is_enabled = issue.is_empty()
-            group.buttons.push(move button)
-        }
+    s.screen = .List
+    for target in plan.targets {
+        let i = s.host(target.machine) ?? continue
+        let remove = client.projects.Manage.Remove(target.project.id.clone(), how)
+        if issue.is_empty() { s.hosts[i].queue(move remove) }
+        else if !s.hosts[i].busy() { s.hosts[i].change = .Failed(move remove, issue.clone()) }
     }
-    if !issue.is_empty() { group.note = issue }
-    group
+}
+/// Asks again for a copy that wasn't deleted.
+fn Projects.retry(s: Projects, h: ProjectHost) -> ProjectAction {
+    if h.change is .Failed(.Remove(id, _), _) && h.items().find({ p => p.id == id }) is .Some(p)
+        && s.deletion(project_group(p), .One(h.machine.clone(), id.clone())) is .Some(plan) {
+        return .Offer(plan)
+    }
+    .Retry(h.machine.clone())
 }

@@ -1,7 +1,9 @@
 namespace client.settings.pages
 
+// Independent: every page can be open for every machine, and somebody can go to another page while one thing is asked
+// for.
 pub struct Plugins {
-    priv images: CatalogImages = CatalogImages {}
+    priv images: CatalogImages = .Closed
     priv theme: Option<bool> = .None
     priv folds: ServerOptions = ServerOptions {}
     priv lists: Vec<PluginInventory> = []
@@ -31,7 +33,7 @@ enum PluginTask {
     Failed(client.workspaces.PluginRequest, str), Invalid(str)
 }
 pub enum PluginUpdate {
-    Icon(client.media.Event), Counting(core.RequestId), Describing(core.RequestId, str)
+    Icon(client.media.Event), Checking(core.RequestId), Counting(core.RequestId), Describing(core.RequestId, str)
     Inventory(PluginInventory), Peer(Peer), Detecting(core.RequestId, str)
     Fetching(core.RequestId, str), FormClosed, Poll(core.RequestId), Timeout(core.RequestId)
     Started(core.RequestId, client.workspaces.PluginRequest), Answer(client.workspaces.PluginEvent)
@@ -88,6 +90,7 @@ pub fn Plugins.observe(mut p: Plugins, update: client.workspaces.MachineUpdate) 
 pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
     let e = match move update {
         .Icon(event) => return p.images.receive(event)
+        .Checking(id) => { p.login(.Asking(id)); return }
         .Counting(id) => { p.automations = .Asking(id); return }
         .Describing(id, catalog) => { p.described.push((catalog, .Asking(id))); return }
         .Detecting(id, url) => { p.folds.detection = .Looking(id, url); return }
@@ -120,7 +123,7 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
         }
         .Answer(event) => move event
     }
-    if p.found_auth(e) || p.list_answer(e) || p.peer_answer(e) { return }
+    if p.found_auth(e) || p.list_answer(e) || p.peer_answer(e) || p.login_answer(e) { return }
     if p.automations_answer(e) || p.accounts_answer(e) { return }
     if p.screen is .Accounts(_, _, _) && p.hook_answer(e) { return }
     let .Waiting(id, request) = p.task else { return }
@@ -132,7 +135,6 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
             if why is .Refused { status: 404, .. } && q is .Status(id) {
                 p.servers.retain { s => s.id != id }
             }
-            if q is .SignInOptions(_) { return p.learn_login(.None) }
             if p.screen is .Entry(_, .StartingAccount(id)) { p.screen = .Server(id.clone()) }
             let reason = if why is .Interrupted { .. } {
                 "The connection ended. Check what changed before trying again."
@@ -178,7 +180,7 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
             }
             else { p.task = .Invalid("This plugin doesn’t use separate accounts.") }
         } else { p.show_offer(entry) }
-        .Ok(.Options(info)) => p.learn_login(info.oauth)
+        .Ok(.Options(_)) => {}
         .Ok(.Changed(server)) => {
             if opens_browser(q, server) {
                 p.task = .Queued(.SignIn(server.id.clone(), .Server))

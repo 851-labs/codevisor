@@ -26,6 +26,7 @@ pub service Skills {
     Ingress(str, str), Accounts(str), RemoveAccount(str, str), Disconnect(str), Subscriptions, Unsubscribe(str)
     SignIn(str, Login), Detect(str), Create(ServerDraft), Update(str, api.UpdateMcpServerRequest)
 }
+// Independent: a new server and a known one can both be on the web or on the machine.
 @derive(Eq) pub struct ServerDraft {
     pub names: Vec<(u64, str)> = []
     pub next: u64 = 0
@@ -67,3 +68,68 @@ pub service Plugins {
 
 /// A card opens a review, never an install or a sign-in without confirmation.
 @derive(Eq, Show) pub enum PluginLink { Catalog(str), Installed(str), Unavailable }
+
+/// What a plugin offers for a tab, and how it calls it.
+@derive(Eq, Show) pub struct PluginPage { pub plugin: str, pub pane: str, pub title: str }
+
+/// A tab with the page of a plugin belongs to the plugin and not to the app. The kind of the tab is then the plugin's
+/// own word for the page.
+priv const PLUGIN: str = "plugin:"
+pub fn provider_of(plugin: str) -> str { "$PLUGIN$plugin" }
+pub fn plugin_of(provider: str) -> Option<str> {
+    if provider.len() <= PLUGIN.len() || !provider.starts_with(PLUGIN) { return .None }
+    .Some(provider[PLUGIN.len()..].clone())
+}
+
+test "the provider of a tab says of which plugin it is" {
+    assert plugin_of(provider_of("test-events")) == .Some("test-events")
+    for other in ["codevisor", "plugin-app", "plugin:", ""] { assert plugin_of(other) == .None }
+}
+
+/// A tab with what a tool showed. The Swift app writes the same.
+priv const APP: str = "plugin-app"
+priv const APP_VIEW: str = "app-view"
+/// Of which plugin it is, and the machine that keeps it, in the words of the app that opened the tab.
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase")
+pub struct AppView {
+    pub view_id: str, pub server_id: str, pub machine_id: Option<str> = .None
+    /// What people call the plugin, and what it showed.
+    pub server_name: str = "", pub tool_name: str = "", pub resource_uri: str = ""
+}
+pub fn AppView.tab(a: AppView) -> TabContent { .App { view: a.view_id.clone(), record: std.json.encode(a) } }
+pub fn app_view(record: str) -> Option<AppView> { (try std.json.decode<AppView>(record)).ok() }
+
+/// Of which plugin a tab shows something.
+pub fn TabContent.plugin(c: TabContent) -> Option<str> {
+    if c is .Plugin { plugin, .. } { return .Some(plugin.clone()) }
+    if c is .App { record, .. } { .Some(app_view(record)?.server_id) } else { .None }
+}
+
+/// Nothing for another tab, and for a record with something missing.
+pub fn app_of(
+    provider: str, resource_kind: Option<str>, resource: Option<str>, metadata: Option<str>
+) -> Option<TabContent> {
+    if provider != APP || resource_kind != .Some(APP_VIEW) { return .None }
+    let (view, record) = (resource.clone()?, metadata.clone()?)
+    if app_view(record)?.view_id != view { return .None }
+    .Some(.App { view, record })
+}
+pub fn write_app(mut pane: api.UpsertWorkspacePaneRequest, view: str, record: str) {
+    pane.provider_id = APP.clone()
+    pane.pane_type = "app"
+    pane.resource_kind = .Some(APP_VIEW.clone())
+    pane.resource_id = .Some(view.clone())
+    pane.metadata = .Some(record.clone())
+}
+
+test "the tab of a tool's app reads back as it was written, and a broken record is no tab" {
+    let record = r#"{"viewId":"v-1","machineId":"local","serverId":"notes","serverName":"Notes","toolName":"draw"}"#
+    let p = api.UpsertWorkspacePaneRequest { provider_id: "codevisor", pane_type: "new-tab", title: "Board" }
+    write_app(mut p, "v-1", record)
+    assert app_of(p.provider_id, p.resource_kind, p.resource_id, p.metadata)
+        == .Some(.App { view: "v-1", record: record.clone() })
+    assert app_of("plugin-app", .Some("app-view"), .Some("v-2"), .Some(record.clone())) is .None
+    assert app_of("plugin-app", .Some("app-view"), .Some("v-1"), .Some("{}")) is .None
+    assert app_of("plugin-app", .Some("app-view"), .Some("v-1"), .None) is .None
+    assert app_of("codevisor", .Some("app-view"), .Some("v-1"), .Some(record.clone())) is .None
+}

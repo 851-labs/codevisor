@@ -1,9 +1,13 @@
 namespace server.claude
 
-priv const STATUSES: [str; 3] = ["pending", "in_progress", "completed"]
 priv const CREATED: str = "^Task #([^\\s]+) created successfully\\b"
 
-pub struct PlannedTask { pub subject: str, pub status: str, pub active_form: Option<str> = .None, pub description: Option<str> = .None }
+@derive(Copy, Eq, Show) pub enum TaskStatus { Pending, InProgress, Completed }
+
+/// What Claude and the client call it.
+priv fn TaskStatus.word(status: TaskStatus) -> str { match status { .Pending => "pending", .InProgress => "in_progress", .Completed => "completed" } }
+
+pub struct PlannedTask { pub subject: str, pub status: TaskStatus, pub active_form: Option<str> = .None, pub description: Option<str> = .None }
 
 pub struct Plan { priv tasks: std.OrderedMap<str, PlannedTask> = std.OrderedMap.new<str, PlannedTask>() }
 
@@ -12,7 +16,7 @@ pub fn plan_from_todos(input: server.values.Value) -> Option<server.values.Value
     let entries: Vec<server.values.Value> = []
     for todo in input.items_of("todos") {
         let .Some(content) = todo.filled("content") else { continue }
-        entries.push(entry_of(content, known_status(todo) ?? "pending"))
+        entries.push(entry_of(content, known_status(todo) ?? .Pending))
     }
     .Some(plan_update(entries))
 }
@@ -32,7 +36,7 @@ pub fn Plan.create(mut plan: Plan, id: Option<str>, input: server.values.Value) 
     let .Some(task) = id else { return false }
     let .Some(subject) = input.owned("subject") else { return false }
     if plan.tasks.contains(task) { return false }
-    plan.tasks.insert(task.clone(), PlannedTask { subject, status: "pending", active_form: input.owned("activeForm"), description: input.owned("description") })
+    plan.tasks.insert(task.clone(), PlannedTask { subject, status: .Pending, active_form: input.owned("activeForm"), description: input.owned("description") })
     true
 }
 
@@ -41,12 +45,12 @@ pub fn Plan.change(mut plan: Plan, input: server.values.Value) -> bool {
     if input.is_text("status", "deleted") { return plan.tasks.remove(id) is .Some(_) }
     let known = plan.tasks.get_cloned(id)
     let is_new = known is .None
-    let earlier = known.clone() ?? PlannedTask { subject: "", status: "pending" }
+    let earlier = known.clone() ?? PlannedTask { subject: "", status: .Pending }
     let subject = input.owned("subject") ?? earlier.subject.clone()
     if is_new && !input.has("subject") { return false }
     let changed = PlannedTask {
         subject,
-        status: known_status(input) ?? earlier.status.clone(),
+        status: known_status(input) ?? earlier.status,
         active_form: server.text.either(input.owned("activeForm"), earlier.active_form),
         description: server.text.either(input.owned("description"), earlier.description),
     }
@@ -57,8 +61,8 @@ pub fn Plan.change(mut plan: Plan, input: server.values.Value) -> bool {
 
 pub fn Plan.complete(mut plan: Plan, id: str) -> bool {
     let .Some(task) = plan.tasks.get_cloned(id) else { return false }
-    if task.status == "completed" { return false }
-    task.status = "completed"
+    if task.status == .Completed { return false }
+    task.status = .Completed
     plan.tasks.insert(id.clone(), task)
     true
 }
@@ -71,13 +75,17 @@ priv fn plan_update(entries: Vec<server.values.Value>) -> server.values.Value {
     server.values.object().with("entries", server.values.list(entries.clone())).with_text("sessionUpdate", "plan")
 }
 
-priv fn entry_of(content: str, status: str) -> server.values.Value {
-    server.values.object().with_text("content", content).with_text("priority", "medium").with_text("status", status)
+priv fn entry_of(content: str, status: TaskStatus) -> server.values.Value {
+    server.values.object().with_text("content", content).with_text("priority", "medium").with_text("status", status.word())
 }
 
-priv fn known_status(input: server.values.Value) -> Option<str> {
-    let status = input.owned("status")?
-    if server.harness.is_one_of(status, STATUSES) { .Some(status) } else { .None }
+priv fn known_status(input: server.values.Value) -> Option<TaskStatus> {
+    match input.owned("status")? {
+        "pending" => .Some(.Pending),
+        "in_progress" => .Some(.InProgress),
+        "completed" => .Some(.Completed),
+        _ => .None,
+    }
 }
 
 priv fn task_in(text: str) -> Option<str> {

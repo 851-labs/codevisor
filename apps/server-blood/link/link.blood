@@ -104,11 +104,9 @@ pub fn Link.next_events(link: Link, route: str, most: u64, is_last: (server.valu
 
 pub fn Link.applied(link: Link, arrived: Arrived, stop_reason: str) needs { std.sys.Fs } {
     if arrived.answers is .Some(key) { link.state.with_mutex({ mut state => if state.answers.contains(key) { state.answers.insert(key.clone(), stop_reason.clone()) } }) }
-    let progress = link.inbox.done(arrived)
-    if progress.acked is .Some(seq) {
-        link.send(server.values.object().with_text("type", "ack").with_text("journal", arrived.journal).with_number("seq", seq))
-    }
-    if progress.is_caught_up { link.settle_older() }
+    let .Settled { through, is_caught_up } = link.inbox.done(arrived) else { return }
+    link.send(server.values.object().with_text("type", "ack").with_text("journal", arrived.journal).with_number("seq", through))
+    if is_caught_up { link.settle_older() }
 }
 
 pub fn Link.shut(link: Link) needs { std.os.Libc } {
@@ -151,10 +149,9 @@ priv fn State.register(mut state: State, request: Request, refs: u64, move sink:
     let params = request.params.clone()
     let account: Option<u64> = .None
     if request.account is .Some(known) {
-        state.next_ref += 1
-        account = .Some(state.next_ref)
-        state.accounts.insert(state.next_ref, known.clone())
-        params.put("account", known.wire(state.next_ref))
+        let ref = state.account_ref(request, known)
+        account = .Some(ref)
+        params.put("account", known.wire(ref))
     }
     if request.answer_key is .Some(key) {
         params.put("answerKey", server.values.text(key))
@@ -204,8 +201,25 @@ fn State.position_of(state: State, id: u64) -> Option<u64> { state.pending.find_
 
 priv fn State.drop_pending(mut state: State, move pending: Pending) {
     if pending.answer_key is .Some(key) { let _ = state.answers.remove(key) }
-    if pending.account is .Some(ref) && !state.is_adopted(ref) { let _ = state.accounts.remove(ref) }
+    if pending.account is .Some(ref) { state.let_go_of(ref) }
     Pending.release(move pending)
+}
+
+/// A session that is loaded again with the account it has keeps its reference, as the runner goes on using the first one.
+priv fn State.account_ref(mut state: State, request: Request, account: Account) -> u64 {
+    let held = if request.method == "loadAgentSession" { state.session_accounts.lookup(request.params.said("agentSessionId")) ?? [] } else { [] }
+    for ref in held {
+        if state.accounts.lookup(ref) is .Some(known) && known.same_as(account) { return ref }
+    }
+    state.next_ref += 1
+    state.accounts.insert(state.next_ref, account.clone())
+    state.next_ref
+}
+
+/// Drops an account that neither a session nor a request still uses.
+fn State.let_go_of(mut state: State, ref: u64) {
+    if state.is_adopted(ref) || state.pending.find_index({ known => known.account == .Some(ref) }) is .Some(_) { return }
+    let _ = state.accounts.remove(ref)
 }
 
 priv fn State.is_adopted(state: State, ref: u64) -> bool {

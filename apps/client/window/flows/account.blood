@@ -5,7 +5,7 @@ fn State.account_news(mut s: State, mut out: Vec<Msg>) needs { client.workspaces
     for event in move client.workspaces.Filing.take_events() {
         if event is .Preferences(id, result) && s.history.kept.account.owns(id) {
             let now = client.workspaces.Filing.now_ms()
-            if result is .Err(why) && !why.is_for_later() {
+            if result is .Err(why) && !why.is_for_later() && !s.asked_sandbox(id) {
                 out.push(.Learned(.SharingFailed(why.message())))
             }
             s.history.kept.account.answer(id, result, now)
@@ -18,6 +18,11 @@ fn State.account_news(mut s: State, mut out: Vec<Msg>) needs { client.workspaces
             out.push(.Learned(.Shared(setting, choice.clone())))
         }
     }
+}
+/// A sandbox with the Cloud's runner has its settings from there and takes none from here. Nobody has to hear that.
+priv fn State.asked_sandbox(s: State, id: core.RequestId) -> bool {
+    let .Some(machine) = s.history.kept.account.asked_of(id) else { return false }
+    s.known.machine(machine) is .Some(m) && m.kind is .Sandbox
 }
 /// What the Swift app last knew of the settings that count on every machine.
 pub fn State.take_over_settings(mut s: State, list: str, json: str) { s.history.kept.account.take_over(list, json) }

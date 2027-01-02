@@ -5,13 +5,14 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: What it covers. The queue starts the other two on main.
+        description: Leave it. The queue starts the others. On a branch, this asks the queue for a run.
         type: choice
-        options: [all, merges, daily]
+        options: [all, merges, daily, branch]
         default: all
 
 permissions:
   actions: read
+  checks: read
   contents: read
 
 concurrency:
@@ -20,6 +21,7 @@ concurrency:
 
 jobs:
   parts:
+    if: ${{ (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -34,14 +36,16 @@ jobs:
         uses: ./.github/actions/merges-since-pass
         with:
           workflow: check-client-blood-windows.yml
+          counts-from: look
       - id: parts
         run: sh packages/blood/scripts/ci.sh plan differs >> "$GITHUB_OUTPUT"
         env:
           BASE_COMMIT: ${{ steps.since.outputs.base }}
+          RED_TESTS: ${{ steps.since.outputs.red-tests }}
           CLIENT_SYSTEM: windows
   client-tests:
     needs: parts
-    if: needs.parts.outputs.differs == 'true'
+    if: ${{ needs.parts.outputs.differs == 'true' && (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) }}
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -58,6 +62,7 @@ jobs:
           call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           call b.cmd test apps/client || exit /b 1
   check:
+    if: ${{ (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) }}
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -67,6 +72,11 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version-file: .node-version
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - name: Install what the viewer of 3D models is bundled from
+        run: bun install --frozen-lockfile --ignore-scripts
       - name: Check the workspace and run native client and shared engine tests
         shell: cmd
         run: |
@@ -77,7 +87,7 @@ jobs:
           clang -std=c23 text_win.c text_test.c -o "%RUNNER_TEMP%\text-test.exe" -ldwrite -lole32 -lgdi32 -luser32 || exit /b 1
           "%RUNNER_TEMP%\text-test.exe" || exit /b 1
           clang --target=aarch64-pc-windows-msvc -std=c23 -fsyntax-only text_win.c text_test.c shell_win.c surface.c uia_win.c clear_test.c host_test.c || exit /b 1
-          clang -std=c23 shell_win.c surface.c text_win.c uia_win.c clear_test.c host_test.c -o "%RUNNER_TEMP%\host-test.exe" -ld3d11 -ldxgi -ldxguid -ldwrite -ldwmapi -limm32 -lole32 -loleaut32 -lgdi32 -luser32 -lshell32 -luuid -ladvapi32 -lwindowscodecs || exit /b 1
+          clang -std=c23 shell_win.c surface.c text_win.c uia_win.c clear_test.c host_test.c -o "%RUNNER_TEMP%\host-test.exe" -ld3d11 -ldxgi -ldxguid -ldwrite -ldcomp -ldwmapi -limm32 -lole32 -loleaut32 -lgdi32 -luser32 -lshell32 -luuid -ladvapi32 -lwindowscodecs || exit /b 1
           "%RUNNER_TEMP%\host-test.exe" || exit /b 1
           popd
           clang -std=c23 packages\blood\dev_tools\windows\film_test.c -o "%RUNNER_TEMP%\film-test.exe" -lmfplat -lmfreadwrite -lmfuuid -lole32 || exit /b 1
@@ -87,7 +97,9 @@ jobs:
           clang --target=aarch64-pc-windows-msvc -std=c23 -D_CRT_SECURE_NO_WARNINGS -fsyntax-only packages\blood\webview\windows\page.c packages\blood\webview\windows\page_test.c || exit /b 1
           clang -std=c23 packages\blood\https\windows\https_client.c packages\blood\https\windows\https_test.c -o "%RUNNER_TEMP%\https-test.exe" -lwinhttp || exit /b 1
           clang --target=aarch64-pc-windows-msvc -std=c23 -fsyntax-only packages\blood\https\windows\https_client.c || exit /b 1
-          node packages\blood\https\windows\test.mjs "%RUNNER_TEMP%\https-test.exe" || exit /b 1
+          clang -std=c23 packages\blood\https\windows\dialer.c packages\blood\https\windows\dialer_test.c -o "%RUNNER_TEMP%\dialer-test.exe" -lws2_32 -lsecur32 -lcrypt32 -lwinhttp -lshlwapi || exit /b 1
+          clang --target=aarch64-pc-windows-msvc -std=c23 -fsyntax-only packages\blood\https\windows\dialer.c || exit /b 1
+          node packages\blood\https\windows\test.mjs "%RUNNER_TEMP%\https-test.exe" "%RUNNER_TEMP%\dialer-test.exe" || exit /b 1
           node packages\blood\scripts\browser\windows.mjs || exit /b 1
           clang -std=c23 -D_CRT_SECURE_NO_WARNINGS packages\blood\webview\windows\page.c packages\blood\webview\windows\page_test.c -o build\page-test.exe -luser32 -lgdi32 || exit /b 1
           build\page-test.exe || exit /b 1
@@ -97,6 +109,8 @@ jobs:
           call b.cmd test packages/blood/tools/without_tests --live || exit /b 1
           call b.cmd test packages/blood/tools/drive --all || exit /b 1
           call b.cmd test packages/blood/ui/drop_host_tests.blood --live || exit /b 1
+          call b.cmd test packages/blood/lookout packages/blood/web_door packages/blood/relay_link packages/blood/https packages/blood/http_client --all || exit /b 1
+          call b.cmd test apps/client/cloud apps/client/desktops/live --live || exit /b 1
           call b.cmd test packages/blood/ui/authority packages/blood/ui/doc packages/blood/ui/handoff packages/blood/ui/render_plan packages/blood/ui/tokens || exit /b 1
           call b.cmd style || exit /b 1
   merges-in-question:

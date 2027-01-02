@@ -174,7 +174,8 @@ sandboxRoutes.delete("/api/sandboxes/:id", (c) =>
   settledSandboxRequest(c, async () => {
     const { caller, services, context } = await openSandboxRequest(c)
     await requireConsent(services, caller.userId)
-    return c.json(await context.manager.destroy(c.req.param("id")), 202)
+    const discardsChats = c.req.query("discardChats") === "true"
+    return c.json(await context.manager.destroy(c.req.param("id"), { discardsChats }), 202)
   })
 )
 
@@ -302,6 +303,18 @@ sandboxRoutes.post("/api/machine/sandbox-checkpoint", (c) =>
     await requireConsent(services, machine.userId)
     const { manager } = managerContext(c.env, services, machine.userId)
     await manager.checkpoint(machine.deviceId)
+    return c.body(null, 204)
+  })
+)
+
+sandboxRoutes.post("/api/machine/sandbox-workspace-deleted", bodyLimit({ maxSize: 4_000 }), (c) =>
+  settledSandboxRequest(c, async () => {
+    const machine = await machineCallerOf(c.env, c.req.raw.headers)
+    const services = sandboxServices(c.env)
+    await requireConsent(services, machine.userId)
+    const { workspaceId } = await sandboxBody(c, ClaimSandboxWorkspaceRequest)
+    const { manager } = managerContext(c.env, services, machine.userId)
+    await manager.workspaceDeleted(machine.deviceId, workspaceId)
     return c.body(null, 204)
   })
 )

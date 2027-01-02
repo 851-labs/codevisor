@@ -4,6 +4,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { makeLocalFiles, makeMirrorStore } from "@codevisor/files"
+import { makeBackgroundWork } from "@codevisor/processes/background-work"
+import { Effect } from "effect"
 import { describe, expect, it, onTestFinished } from "vitest"
 
 import { archiveJobs } from "../archive-jobs.js"
@@ -67,7 +69,16 @@ const execServer = async () => {
     link: machines,
     local: execTasks
   })
-  const running = { ...services, execTasks, remoteExecTasks, workspaceMirrors, mirrors, machines }
+  const backgroundWork = makeBackgroundWork()
+  const running = {
+    ...services,
+    execTasks,
+    backgroundWork,
+    remoteExecTasks,
+    workspaceMirrors,
+    mirrors,
+    machines
+  }
   const server = await startWithApp(running, undefined, { id: "server-a" })
   const call = (method: string, path: string, body?: unknown) =>
     jsonRequest(server, path, {
@@ -96,6 +107,46 @@ const workspaceWithSession = async (call: Awaited<ReturnType<typeof execServer>>
     sessionId: String(field(field(created.body, "session"), "id"))
   }
 }
+
+describe("the activity of a machine", () => {
+  it("says when a command in the background last worked, and nothing when none is left", async () => {
+    const { call } = await execServer()
+    expect((await call("GET", "/v1/exec/activity")).body).toEqual({
+      running: 0,
+      lastWorkedAt: null
+    })
+
+    const before = Date.now() - 1000
+    const { body } = await call("POST", "/v1/exec", {
+      command: "echo building; sleep 30",
+      run_in_background: true
+    })
+    const during = (await call("GET", "/v1/exec/activity")).body
+    await call("POST", `/v1/exec/tasks/${String(field(body, "taskId"))}/stop`)
+
+    expect(during).toMatchObject({ running: 1 })
+    expect(Date.parse(String(field(during, "lastWorkedAt")))).toBeGreaterThan(before)
+    expect((await call("GET", "/v1/exec/activity")).body).toMatchObject({ lastWorkedAt: null })
+  })
+
+  it("counts what an agent runs by itself once its turn is over", async () => {
+    const { call, services } = await execServer()
+    const { sessionId } = await workspaceWithSession(call)
+    const startedAt = new Date(Date.now() - 60_000).toISOString()
+    await Effect.runPromise(
+      services.db.appendEvent("session.updated", sessionId, {
+        backgroundTasks: [
+          { id: "b1", description: "Build", status: "running", taskType: "local_bash", startedAt }
+        ]
+      })
+    )
+
+    expect((await call("GET", "/v1/exec/activity")).body).toEqual({
+      running: 0,
+      lastWorkedAt: startedAt
+    })
+  })
+})
 
 describe("remote exec routes", () => {
   it("runs commands in the foreground or background and reads files", async () => {

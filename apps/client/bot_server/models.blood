@@ -1,10 +1,13 @@
 namespace client.bot_server
 
-fn models(reply: api.Reply) -> Result<Vec<client.workspaces.BotModel>, api.Failure> {
+fn models(reply: api.Reply) -> Result<client.workspaces.BotModels, api.Failure> {
     let all = match move reply.read<api.ServerCapabilities>() {
         .Ok(catalog) => move catalog, .Err(why) => return .Err(move why)
     }
     let out: Vec<client.workspaces.BotModel> = []
+    let checks = all.harnesses.any({ cap =>
+        cap.harness.readiness.state is .Ready && cap.harness.auth is .Some(auth) && auth.state is .Checking
+    })
     for cap in all.harnesses {
         let h = cap.harness
         if !h.enabled || !(h.readiness.state is .Ready) { continue }
@@ -37,7 +40,7 @@ fn models(reply: api.Reply) -> Result<Vec<client.workspaces.BotModel>, api.Failu
             }
         }
     }
-    .Ok(move out)
+    .Ok(if out.is_empty() && checks { .Checking } else { .Listed(move out) })
 }
 
 priv fn values(config: api.SessionConfigOption) -> Vec<api.SessionConfigSelectOption> {

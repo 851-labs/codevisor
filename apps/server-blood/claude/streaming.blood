@@ -21,6 +21,7 @@ pub struct Calls {
 
 pub struct TaskUse { pub tool: str, pub input: server.values.Value }
 
+// Independent: both are read from what came of a call so far, and each as soon as enough of it has come.
 pub struct StreamedCall {
     pub id: str,
     pub tool: str,

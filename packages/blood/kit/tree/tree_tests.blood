@@ -352,6 +352,39 @@ test "a file dragged over a closed folder opens it and goes in, but not where it
     assert !d.page.tree.accepts("src/", d.page.tree.nodes.find("lib/") ?? ROOT)
 }
 
+priv fn offset(d: kit.testing.TestWindow<Page, PageMsg>) -> f32 { d.page.tree.rows.scroll.offset(d.scene.now_ns) }
+test "files held at the edge scroll the tree though the pointer rests, and open the folder that they come to rest on" {
+    let s = State.new("Files", Options { keeps_order: true })
+    s.set_children(.None, files(["file $i" for i in 0..60]))
+    s.add(.None, Node.folder("last/", "last"))
+    s.set_children(.Some("last/"), files(["inside"]))
+    let d = kit.testing.TestWindow.open(W, H, Page { tree: move s })
+    d.page.tree.hover_files(.Some(H / 2.0))
+    d.redraw()
+    d.advance_ms(500)
+    assert offset(d) == 0.0
+    // No other message comes while the hand is still.
+    d.page.tree.hover_files(.Some(H - 1.0))
+    d.redraw()
+    d.advance_ms(5000)
+    let end = offset(d)
+    assert end > 500.0 && end == d.page.tree.rows.scroll.max_offset()
+    let row = d.rect_of("last")
+    d.page.tree.hover_files(.Some(row.y + row.h / 2.0))
+    d.redraw()
+    d.advance_ms(900)
+    assert d.page.tree.is_open("last/")
+    d.page.tree.hover_files(.Some(1.0))
+    d.redraw()
+    d.advance_ms(5000)
+    assert offset(d) == 0.0
+    // They are gone, and the tree rests.
+    d.page.tree.hover_files(.None)
+    d.redraw()
+    d.advance_ms(100)
+    assert d.page.tree.drop_target is .None
+}
+
 test "what is selected stays selected while folders above it open, and a folder takes what is in it along" {
     let s = State.new("Files")
     s.set_children(.None, files(["a/", "b/", "c"]))

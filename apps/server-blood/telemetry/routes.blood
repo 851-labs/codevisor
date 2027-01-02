@@ -1,19 +1,28 @@
 namespace server.telemetry
 
 priv const MOST_PARTS: u64 = 5
-priv const PLAIN_PART: str = r"^[a-z][a-z\d-]*$"
-priv const ID_PART: str = r"(?i)^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$"
+priv const METHODS: [str; 6] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]
+priv const API_PATH: str = r"/v1/[A-Za-z{}/._-]*"
+priv const NAMED_PART: str = r"^[a-z][a-z0-9.-]*$"
 
 pub fn report_route(app: server.app.App, request: server.http.Request, kind: str, refused: server.http.Refused, database_code: str = "") needs { server.app.AppHost } {
     if refused.status != 500 { return }
     let tags = server.values.object().with_text("route", route_tag(request.method, request.path))
     if database_code != "" { tags.put("sqlite_code", server.values.text(database_code)) }
-    report(app, Fault { component: "http", kind: kind.clone(), message: refused.message.clone(), group: if database_code == "" { "" } else { "database:$database_code" }, tags })
+    report(app, Fault { component: "http", kind: kind.clone(), message: refused.message.clone(), tags })
 }
 
 fn route_tag(method: str, path: str) -> str {
-    let parts = [part_tag(part) for part in std.text.split(path, "/") if part != ""]
-    "$method /${std.text.join(parts[..std.num.min(parts.len(), MOST_PARTS)].to_vec(), "/")}"
+    let known = api_words()
+    let parts = [if known.contains(part) { part.clone() } else { ":id" } for part in std.text.split(path, "/") if part != ""]
+    let verb = if METHODS.to_vec().contains(method) { method.clone() } else { "OTHER" }
+    "$verb /${std.text.join(parts[..std.num.min(parts.len(), MOST_PARTS)].to_vec(), "/")}"
 }
 
-priv fn part_tag(part: str) -> str { if server.text.matches(part, PLAIN_PART) && !server.text.matches(part, ID_PART) { part.clone() } else { ":id" } }
+priv fn api_words() -> std.Set<str> {
+    let words = std.Set.new<str>()
+    for path in server.text.all_matches(server.openapi.document("0.0.0"), API_PATH) {
+        for part in std.text.split(path.said(0), "/") { if server.text.matches(part, NAMED_PART) { words.insert(part.clone()) } }
+    }
+    words
+}

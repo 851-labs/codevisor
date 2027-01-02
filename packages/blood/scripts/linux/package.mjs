@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
@@ -48,13 +48,14 @@ const nfpm = await packager()
 for (const kind of ["deb", "rpm", "archlinux"]) {
   execFileSync(nfpm, ["package", "--config", config, "--packager", kind, "--target", output], { cwd: root, stdio: "inherit" })
 }
+archiveForUpdates()
 rmSync(staged, { recursive: true })
 for (const script of Object.values(scripts)) rmSync(script)
 cpSync(join(dirname(process.env.BLOOD_CC), "fonts"), join(output, "fonts"), { recursive: true })
 
 function stage() {
   const own = join(root, "apps/client/linux")
-  for (const [name, program] of Object.entries({ client: "codevisor-app", "libscreen_channel.so": "libscreen_channel.so" })) {
+  for (const [name, program] of Object.entries({ client: "codevisor-app", "libscreen_channel.so": "libscreen_channel.so", "libpdfium.so": "libpdfium.so" })) {
     put(join(root, "build", name), `${HOME}/app/bin/${program}`, 0o755)
     execFileSync("strip", ["--strip-debug", join(app, "bin", program)])
   }
@@ -72,6 +73,7 @@ function stage() {
     put(join(root, `apps/cloud/assets/icons/codevisor-${size}.png`), icon)
   }
   put(join(own, `${APP_ID}-symbolic.svg`), `usr/share/icons/hicolor/symbolic/apps/${APP_ID}-symbolic.svg`)
+  cpSync(join(root, "build/pdfium-licenses"), join(staged, "usr/share/licenses/codevisor/pdfium"), { recursive: true })
   put(join(root, "LICENSE"), "usr/share/licenses/codevisor/LICENSE")
   put(join(root, "packages/blood/THIRD_PARTY_NOTICES.md"), "usr/share/licenses/codevisor/THIRD_PARTY_NOTICES.md")
 }
@@ -90,6 +92,13 @@ function stageServer() {
   execFileSync("cp", ["-a", runtime, app])
   if (values.server === undefined) rmSync(runtime, { recursive: true })
   return built
+}
+
+function archiveForUpdates() {
+  symlinkSync(`/${SANDBOX}`, join(app, "bin/browser/chrome-sandbox"))
+  const archive = join(output, `Codevisor-Linux-${process.arch}.tar.gz`)
+  const nobody = ["--owner=0", "--group=0", "--numeric-owner"]
+  execFileSync("tar", ["-czf", archive, ...nobody, "-C", dirname(app), "app"], { stdio: "inherit" })
 }
 
 function writeScripts() {
@@ -129,7 +138,7 @@ function configuration() {
       { dst: `/${dirname(SANDBOX)}`, type: "dir" },
       { src: join(root, "build/browser/chrome-sandbox"), dst: `/${SANDBOX}`, file_info: { mode: 0o4755 } },
       { src: `/${SANDBOX}`, dst: `/${HOME}/app/bin/browser/chrome-sandbox`, type: "symlink" },
-      { src: `/${HOME}/codevisor-app`, dst: "/usr/bin/codevisor-app", type: "symlink" }
+      ...["codevisor-app", "codevisor"].map((name) => ({ src: `/${HOME}/codevisor-app`, dst: `/usr/bin/${name}`, type: "symlink" }))
     ],
     overrides: {
       deb: { scripts, depends: [...debianPackages, "gstreamer1.0-plugins-good", "gstreamer1.0-libav", "desktop-file-utils", "curl", "git"], recommends: ["mesa-vulkan-drivers", "xdg-desktop-portal", "fonts-noto-color-emoji"] },

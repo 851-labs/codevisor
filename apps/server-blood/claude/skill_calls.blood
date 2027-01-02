@@ -2,6 +2,7 @@ namespace server.claude
 
 priv const SKILL_FOLDER: str = "Base directory for this skill:"
 
+// Independent: an agent below the main one can call a skill too, and both wait for its text in the same way.
 pub struct SkillCall { pub name: str, pub parent: Option<str> = .None, pub has_result: bool = false }
 
 pub fn Calls.begin_skill(mut calls: Calls, id: str, input: server.values.Value, parent: Option<str>) -> server.values.Value {

@@ -131,7 +131,7 @@ pub fn LogState.on(mut s: LogState, move msg: LogMsg, mut cmds: ui.Cmds<LogMsg>)
         .Drag { spot, overshoot: pull } => {
             s.hover = .None
             if s.selection_drag.drag(spot, pull, s.strip(spot.line)) is .Some(turn) {
-                cmds.after(AUTOSCROLL_INTERVAL, .AutoScroll(turn))
+                cmds.after(kit.scroll.EDGE_SCROLL_INTERVAL, .AutoScroll(turn))
             }
         }
         .AutoScroll(turn) => if s.selection_drag.autoscroll_step(turn) is .Some(by) {
@@ -147,7 +147,7 @@ pub fn LogState.on(mut s: LogState, move msg: LogMsg, mut cmds: ui.Cmds<LogMsg>)
             s.selection_drag.extend_to(
                 PointerCell { line, col, edge: std.num.min(col, s.log.cols(line)) }, s.strip(line)
             )
-            cmds.after(AUTOSCROLL_INTERVAL, .AutoScroll(turn))
+            cmds.after(kit.scroll.EDGE_SCROLL_INTERVAL, .AutoScroll(turn))
         }
         .Release(spot) => {
             let is_click = s.selection_drag.release()

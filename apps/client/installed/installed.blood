@@ -10,6 +10,9 @@ namespace client.installed
 /// How macOS answered when it was asked to run the server.
 @derive(Copy, Eq) pub enum AgentAnswer { Pending, Started, TurnedOff, Refused }
 
+/// What became of the system's question for an administrator. `Failed` has what the system said, or nothing.
+@derive(Eq, Show) pub enum AdminAnswer { Ran, Cancelled, Failed(str) }
+
 /// What a full read of a database showed.
 @derive(Copy, Eq) pub enum Data { Missing, Whole, Damaged, Unreadable }
 
@@ -28,6 +31,10 @@ pub shareable service Computer {
     fn info(name: str) -> str
     /// Whether this account may put something else in the place of this folder.
     fn can_replace(folder: str) -> bool
+    /// Runs `command` in a shell as an administrator, after the system has asked for one with `words` and the name of
+    /// this app. Only for the Mac. It takes as long as the person does, and the window waits with them.
+    /// The command gets no variable that this app was started with: any program can start it with some.
+    fn run_as_admin(command: str, words: str) -> AdminAnswer
     /// Whether this process is a program inside this version of the app.
     fn is_own(process: i64) -> bool
     /// Has the system start the server, in place of one that it runs already. That one has to end first, which can take
@@ -47,18 +54,34 @@ pub shareable service Computer {
     /// Whether the app shows something, be it only its icon in the menu bar. The thread of the window answers, so it is
     /// never true for an app that hangs.
     fn has_window() -> bool
+    /// What the server in this app does, seen from outside. Only the Mac can tell.
+    /// While macOS checks a program it has used less than 5 ms of time. The server says its first word after more than
+    /// 20, so the line between them is at 8. The runner beside the server doesn't count: it can work for an agent while
+    /// the server hangs.
+    fn server_work() -> ServerWork
     /// From now on a crash leaves its stack in this file, and the system says nothing about it.
     fn crash_quietly(path: str)
     fn crash_as_usual()
     /// From now on the guard can end this version at once, without "Quit Codevisor?".
     fn quit_without_asking()
 }
+/// A server can't always speak. While a large query runs or its disk is slow, only this shows that it goes on.
+@derive(Copy, Eq) pub enum ServerWork {
+    /// It doesn't run, or this system doesn't say.
+    Unknown
+    /// macOS checks a new program before its first line runs, and on a slow disk that takes minutes.
+    Checked
+    /// Megabytes of the disk and seconds of the processor, together.
+    Done(i64)
+}
+
 pub shareable extern service Native {
     fn build() -> i64 = "installed_build"
     fn claim(lock: [u8]) -> i64 = "installed_claim"
     fn has_own_server(data: [u8]) -> i64 = "installed_has_own_server"
     fn info(name: [u8], mut out: [u8]) -> u64 = "installed_info"
     fn can_replace(folder: [u8]) -> i64 = "installed_can_replace"
+    fn run_as_admin(command: [u8], words: [u8], mut out: [u8]) -> i64 = "installed_run_as_admin"
     fn is_own(process: i64) -> i64 = "installed_is_own"
     fn start_agent(name: [u8]) = "installed_start_agent"
     fn agent_answer() -> i64 = "installed_agent_answer"
@@ -66,6 +89,7 @@ pub shareable extern service Native {
     fn look_at_data(path: [u8]) -> i64 = "installed_look_at_data"
     fn lacks_mark(path: [u8]) -> i64 = "installed_lacks_mark"
     fn has_window() -> i64 = "installed_has_window"
+    fn server_work() -> i64 = "installed_server_work"
     fn crash_quietly(path: [u8]) = "installed_crash_quietly"
     fn crash_as_usual() = "installed_crash_as_usual"
     fn quit_without_asking() = "installed_quit_without_asking"
@@ -84,6 +108,13 @@ pub layer ThisComputer: Computer needs { Native } {
         (try std.text.from_utf8(out[..length].to_vec())).ok() ?? ""
     }
     fn can_replace(folder: str) -> bool { Native.can_replace(folder) == 1 }
+    fn run_as_admin(command: str, words: str) -> AdminAnswer {
+        let out: [u8; 512] = [0; 512]
+        match Native.run_as_admin(command, words, mut out) {
+            0 => .Ran, 1 => .Cancelled
+            n => .Failed(std.text.from_utf8_lossy(out[..std.num.min(n.to_u64() - 2, 512)]))
+        }
+    }
     fn is_own(process: i64) -> bool { Native.is_own(process) == 1 }
     fn start_agent(name: str) { Native.start_agent(name) }
     fn agent_answer() -> AgentAnswer {
@@ -95,6 +126,9 @@ pub layer ThisComputer: Computer needs { Native } {
     }
     fn lacks_mark(path: str) -> bool { Native.lacks_mark(path) == 1 }
     fn has_window() -> bool { Native.has_window() == 1 }
+    fn server_work() -> ServerWork {
+        match Native.server_work() { 0 => .Unknown, -1 => .Checked, done => .Done(done) }
+    }
     fn crash_quietly(path: str) { Native.crash_quietly(path) }
     fn crash_as_usual() { Native.crash_as_usual() }
     fn quit_without_asking() { Native.quit_without_asking() }

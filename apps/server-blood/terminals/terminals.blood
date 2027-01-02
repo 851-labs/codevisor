@@ -2,6 +2,7 @@ namespace server.terminals
 
 pub bundle TerminalHost = { ScreenEngine, ShellHost, LaunchHost, std.sys.Stdio }
 
+// Independent: `connections` says what each one watches, and `frames` what it hasn't been sent yet, which is empty most of the time.
 pub linear struct Terminals {
     pub launcher: Launcher,
     pub data: str,

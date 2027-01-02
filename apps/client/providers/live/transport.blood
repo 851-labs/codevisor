@@ -1,0 +1,72 @@
+/// The way there and back. A refusal comes back whole, as it can name a field or bring the choices for one.
+namespace client.providers.live
+
+/// A provider is asked whether a key works before it is saved, and takes its time to delete machines.
+priv const TIMEOUT_MS: u64 = 120_000
+
+pub layer Transport(mode: client.cloud.live.Mode): api.Transport needs { https.Client } {
+    fn send(to: api.Address, request: api.Request) -> api.Reply {
+        let (_, origin) = mode.home()
+        let path = if to.url == origin { request.path.replace("/v1/", "/api/") } else { request.path.clone() }
+        let headers: Vec<str> = ["Content-Type: application/json"]
+        if to.token is .Some(token) { headers.push("Authorization: Bearer $token") }
+        let answer = https.Client.send(https.Request {
+            url: "${to.url}$path", method: request.method.text(), body: request.body.clone(), headers
+            timeout_ms: TIMEOUT_MS
+        }) catch { _ =>
+            // Whether a change was made isn't known then, and the list says it once it is read again.
+            return .Failed(if request.method.only_reads() {
+                .Unreachable { reason: "Codevisor Cloud doesn’t answer. Check your connection." }
+            } else { .Interrupted { reason: "The connection ended before the answer came." } })
+        }
+        if answer.status >= 200 && answer.status < 300 {
+            return .Answered(api.Json { text: if answer.body.is_empty() { "null" } else { answer.body } })
+        }
+        .Answered(api.Json.of(Refused { refused_with: answer.status, answer: answer.body }))
+    }
+}
+@derive(std.Json) priv struct Refused { refused_with: u64, answer: str }
+@derive(std.Json) priv struct Reason {
+    error: str = ""
+    code: Option<str> = .None
+    details: Option<Details> = .None
+}
+@derive(std.Json) priv struct Details { key: Option<str> = .None, field: Option<api.SandboxField> = .None }
+
+/// What a refusal says, and what it is about.
+fn opened(reply: api.Reply) -> (api.Reply, client.providers.About) {
+    let .Answered(json) = reply else { return (reply.clone(), .All) }
+    let .Ok(no) = try json.read<Refused>() else { return (reply.clone(), .All) }
+    // A proxy answers with a page of its own, and then the status is all there is to say.
+    let said = std.json.decode<Reason>(no.answer) ?? Reason {}
+    let message = if said.error.is_empty() { "The server said ${no.refused_with}." } else { said.error.clone() }
+    let about: client.providers.About = .All
+    if said.details is .Some(d) {
+        if said.code == .Some("sandboxFieldInvalid") && d.key is .Some(key) { about = .Field(key.clone()) }
+        if said.code == .Some("sandboxChoiceNeeded") && d.field is .Some(field) { about = .Choices(field.clone()) }
+    }
+    (.Failed(.Refused { status: no.refused_with.to_u16(), message }), about)
+}
+pub fn run(
+    end: std.sync.Channel<worker.WorkerEnd<client.calls.Job<Question>, client.providers.Event>>
+    mode: client.cloud.live.Mode
+) needs {
+    client.cloud.vault.Items, client.calls.Addresses, https.Client, worker.Wake, std.tasks.Tasks, std.sys.Clock
+} {
+    provide { client.cloud.live.Places(mode), Transport(mode) } {
+        client.calls.run_worker<Question, client.providers.Event>(end)
+    }
+}
+
+priv fn no(body: str) -> api.Reply { .Answered(api.Json.of(Refused { refused_with: 400, answer: body.clone() })) }
+test "a refusal names its field, and one that offers choices brings them" {
+    let (reply, about) = opened(no(r#"{"error":"API key is wrong","code":"sandboxFieldInvalid","details":{"key":"apiKey"}}"#))
+    assert reply == .Failed(.Refused { status: 400, message: "API key is wrong" }) && about is .Field(key) && key == "apiKey"
+    let choose = r#"{"error":"Choose a team","code":"sandboxChoiceNeeded","details":{"field":{"key":"team","label":"Team","type":"choice","required":true,"choices":[{"value":"a","label":"A"}]}}}"#
+    let (_, about) = opened(no(choose))
+    assert about is .Choices(f) && f.key == "team" && f.type_ is .Choice && f.choices is .Some(all) && all.len() == 1
+    let (reply, about) = opened(no("<html>"))
+    assert reply == .Failed(.Refused { status: 400, message: "The server said 400." }) && about is .All
+    let (reply, _) = opened(.Answered(api.Json { text: r#"{"profiles":[]}"# }))
+    assert reply.read<api.SandboxProfilesResponse>() is .Ok(_)
+}

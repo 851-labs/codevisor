@@ -81,36 +81,22 @@ extension LocalCodevisorServer {
   public func shutdown() async -> Bool {
     let scheduler = startupScheduler
     let owner = ServerProcessOwnership.owner(databasePath: databasePath)
-    do {
-      try await StartupDeadline.run(for: .seconds(3), scheduler: scheduler) { [client] in
-        try await client.requestShutdown()
-      }
-      lifecycleLog.note("shutdown: server acknowledged the shutdown request")
-    } catch {
-      lifecycleLog.note("shutdown: request not answered; checking process ownership")
-    }
     if let managedService {
       do { try await managedService.stop() } catch {
         lifecycleLog.error("shutdown: background service could not be stopped: \(error.localizedDescription)")
         return false
       }
+      if await hasStopped(previousOwner: owner) {
+        finishShutdown()
+        return true
+      }
     }
+    await askServerToShutDown(scheduler)
     let deadline = scheduler.now() + .seconds(10)
     try? await scheduler.sleep(.milliseconds(400))
     var signalled = false
     while !Task.isCancelled, scheduler.now() < deadline {
-      let stopped: Bool
-      if let shutdownProbe {
-        stopped = await shutdownProbe()
-      } else {
-        if process?.isRunning == true {
-          stopped = false
-        } else {
-          stopped = await ServerProcessOwnership.hasStopped(
-            port: port, databasePath: databasePath, previousOwner: owner)
-        }
-      }
-      if stopped {
+      if await hasStopped(previousOwner: owner) {
         finishShutdown()
         return true
       }
@@ -127,6 +113,24 @@ extension LocalCodevisorServer {
     }
     lifecycleLog.error("shutdown: the old server still owns its process, port, or database lease")
     return false
+  }
+
+  private func askServerToShutDown(_ scheduler: LocalServerScheduler) async {
+    do {
+      try await StartupDeadline.run(for: .seconds(3), scheduler: scheduler) { [client] in
+        try await client.requestShutdown()
+      }
+      lifecycleLog.note("shutdown: server acknowledged the shutdown request")
+    } catch {
+      lifecycleLog.note("shutdown: request not answered; checking process ownership")
+    }
+  }
+
+  private func hasStopped(previousOwner: ServerProcessOwnership.Owner?) async -> Bool {
+    if let shutdownProbe { return await shutdownProbe() }
+    guard process?.isRunning != true else { return false }
+    return await ServerProcessOwnership.hasStopped(
+      port: port, databasePath: databasePath, previousOwner: previousOwner)
   }
 
   private func finishShutdown() {

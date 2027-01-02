@@ -1,6 +1,7 @@
 namespace client.conversation
 
 enum Search { Closed, Open(Results) }
+// Independent: what was found stays in sight while the rest is searched again.
 struct Results {
     history: History = .Unknown
     phase: Phase = .Queued(0)
@@ -74,8 +75,9 @@ priv fn Phase.restart(p: Phase) -> Phase {
     }
 }
 priv fn State.set_find_space(mut s: State, height: f32) {
-    if s.pane_header > 0.0 { s.transcript.set_reading_top(s.pane_header + height) }
-    else { s.transcript.top = height }
+    let bar = s.pane_header
+    if bar.kind is .Pane && bar.h > 0.0 { s.transcript.set_reading_top(bar.h + height) }
+    else { s.transcript.top = bar.h + height }
 }
 /// Refocusing selects the query without losing the current match or restarting a scan.
 fn State.show_find(mut s: State, mut cmds: ui.Cmds<Msg>) {
@@ -234,13 +236,13 @@ fn State.draw_find(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let options = kit.FindBar { w: width, can_replace: false, has_options: false, result: r.status() }
     let h = kit.FIND_CAPSULE_HEIGHT
     let x = w - width - 16.0
-    kit.place(mut v, "find", ui.Rect.new(x, s.pane_header + 12.0, width, h)) { mut v =>
+    kit.place(mut v, "find", ui.Rect.new(x, s.pane_header.h + 12.0, width, h)) { mut v =>
         v.scope("search", { (move m: kit.FindMsg) -> Msg => .Find(move m) }) { mut v =>
             kit.find_capsule(mut v, "bar", s.find, options, p)
         }
     }
     if r.phase is .Paging(_, _, _) | .Waiting(_, 0) | .Again(_, 0, _) | .Superseded(_) && x > 30.0 {
-        let y = s.pane_header + 12.0 + (h - 16.0) / 2.0
+        let y = s.pane_header.h + 12.0 + (h - 16.0) / 2.0
         kit.place(mut v, "busy", ui.Rect.new(x - 24.0, y, 16.0, 16.0)) { mut v =>
             kit.spinner(mut v, "activity", "Searching the chat", 16.0, p)
         }

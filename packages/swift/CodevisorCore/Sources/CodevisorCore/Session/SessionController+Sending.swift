@@ -203,8 +203,8 @@ extension SessionController {
         return false
       })
     else { return nil }
-    let earlier = conversation[..<assistantIndex].reversed()
-    let prompt = earlier.compactMap(\.userPrompt).first ?? earlier.compactMap(\.eventPrompt).first
+    let prompt = conversation[..<assistantIndex].reversed().lazy
+      .compactMap { $0.userPrompt ?? $0.eventPrompt }.first
     guard prompt?.textResource == nil else { return nil }
     return prompt
   }

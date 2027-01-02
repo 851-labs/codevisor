@@ -1,0 +1,46 @@
+/// What a hand can do to a text on its own.
+namespace kit.markdown
+
+priv fn linked_page() -> kit.testing.TestWindow<Page, Msg> {
+    desk_of(State.new("[Some](https://a.com) words\n\nAnd a second line"))
+}
+test "a text with a link under every kind of press" {
+    let spots = kit.testing.PressSpots {
+        from: (1.0, 10.0), near: (2.0, 11.0), far: (90.0, 40.0), other: (40.0, 40.0), outside: (40.0, -30.0)
+    }
+    kit.testing.check_presses(linked_page, spots, [
+        "press: down \"\", up \"\" asked"
+        "move a little: down \"\", near \"\", up \"\" asked"
+        "move far: down \"\", near \"\", far \"\", up \"\""
+        "come back: down \"\", far \"\", back \"\", up \"\" asked"
+        "leave and return: down \"\", far \"\", out \"\", on \"\", up \"\""
+        "let go outside: down \"\", far \"\", out \"\", up \"\""
+        "Escape: down \"\", far \"\", Escape \"\", on \"\", up \"\""
+        "Escape before a drag: down \"\", Escape \"\", far \"\", up \"\""
+        "second button: down \"\", far \"\", other \" \", on \" \", up \" \""
+        "press during a drag: down \"\", far \"\", down \"\", on \" second\", up \" second\""
+        "lost: down \"\", far \"\", lost \"\", on \"\", up \"\""
+    ]) { d =>
+        "\"${d.page.view.selected_text().replace("\n", "|")}\"${if d.page.asked is .None { "" } else { " asked" }}"
+    }
+}
+
+priv fn plain_page() -> kit.testing.TestWindow<Page, Msg> { desk_of(State.new("Some words\n\nAnd a second line")) }
+test "words under every kind of press" {
+    let spots = kit.testing.PressSpots {
+        from: (20.0, 10.0), near: (21.0, 11.0), far: (90.0, 40.0), other: (40.0, 40.0), outside: (40.0, -30.0)
+    }
+    kit.testing.check_presses(plain_page, spots, [
+        "press: down \"\", up \"\""
+        "move a little: down \"\", near \"\", up \"\""
+        "move far: down \"\", near \"\", far \"e words|And a second\", up \"e words|And a second\""
+        "come back: down \"\", far \"e words|And a second\", back \"\", up \"\""
+        "leave and return: down \"\", far \"e words|And a second\", out \"e \", on \"e words|And a\", up \"e words|And a\""
+        "let go outside: down \"\", far \"e words|And a second\", out \"e \", up \"e \""
+        "Escape: down \"\", far \"e words|And a second\", Escape \"e words|And a second\", on \"e words|And a\", up \"e words|And a\""
+        "Escape before a drag: down \"\", Escape \"\", far \"e words|And a second\", up \"e words|And a second\""
+        "second button: down \"\", far \"e words|And a second\", other \"e words|And a second\", on \"e words|And a second\", up \"e words|And a second\""
+        "press during a drag: down \"\", far \"e words|And a second\", down \"\", on \" second\", up \" second\""
+        "lost: down \"\", far \"e words|And a second\", lost \"e words|And a second\", on \"e words|And a second\", up \"e words|And a second\""
+    ]) { d => "\"${d.page.view.selected_text().replace("\n", "|")}\"" }
+}

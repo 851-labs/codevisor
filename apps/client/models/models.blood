@@ -3,6 +3,9 @@ namespace client.models
 pub service Models {
     fn ask(machine: client.workspaces.MachineId, request: Request) -> core.RequestId
     fn take_events() -> Vec<Event>
+    /// The harnesses that could be used on the machine when it last said so, also before this start. None when it
+    /// never did.
+    fn known(machine: client.workspaces.MachineId) -> Option<Vec<Harness>>
 }
 pub enum GoalAction { Set(str), Status(api.GoalStatus), Clear }
 /// `Known` never starts a program whose models the server remembers. `Recent` checks those again after a few
@@ -11,11 +14,18 @@ pub enum GoalAction { Set(str), Status(api.GoalStatus), Clear }
 pub enum Request {
     Fork(client.workspaces.MachineId, client.workspaces.ChatId)
     Goal(str, GoalAction)
-    Skills(Option<str>)
+    Skills(SkillScope)
+    /// The whole library of a machine that can't say what is for one chat.
+    Library
     Session(str)
     Catalog { harness: Option<str>, cwd: Option<str>, check: Check }
+    /// Why a catalog doesn't have this harness.
+    Absence(str)
     Choose { chat: str, option: OptionId, value: str }
 }
+/// A project can have a plugin switched off, and a chat can have skills of its own. `chat` is empty for a draft, and
+/// `project` for one without a project.
+@derive(Eq) pub struct SkillScope { pub project: Option<str> = .None, pub chat: Option<str> = .None }
 pub struct Event { pub id: core.RequestId, pub answer: Answer }
 pub enum Answer {
     Forked(client.workspaces.MachineId, client.workspaces.ChatId, Result<client.workspaces.ChatId, api.Failure>)
@@ -23,9 +33,27 @@ pub enum Answer {
     Skills(Result<api.ComposerSkills, api.Failure>)
     Session(Result<Session, api.Failure>)
     Catalog(Result<Vec<Harness>, api.Failure>)
+    Absence(Result<Absence, api.Failure>)
     Chosen(Result<Confirmation, api.Failure>)
 }
+pub enum Absence {
+    /// Only a person can change that, in the settings.
+    Barred(Obstacle)
+    /// It can be there the next time.
+    Unclear(str)
+}
+/// What a person has to do before an agent can work on a machine.
+@derive(Eq, Show) pub struct Obstacle { pub harness: str, pub name: str, pub need: Need }
+@derive(Copy, Eq, Show) pub enum Need { TurnOn, Install, SignIn }
+pub fn Obstacle.words(o: Obstacle) -> str {
+    match o.need {
+        .TurnOn => "${o.name} is turned off"
+        .Install => "${o.name} isn’t installed on this machine"
+        .SignIn => "${o.name} needs you to sign in"
+    }
+}
 pub enum Confirmation { Accepted, Mode(str), Options(Vec<Parameter>) }
+// Not a state: what a server says, read once and then turned into what it means.
 @derive(std.Json) @std.Json(rename_all: "camelCase") pub struct Session {
     pub agent_session_id: Option<str> = .None
     pub current_mode_id: Option<str> = .None
@@ -40,7 +68,8 @@ pub enum Confirmation { Accepted, Mode(str), Options(Vec<Parameter>) }
 @derive(Copy, Eq) pub enum GoalSupport { Unavailable, Supported }
 /// Whether the agent takes a message while it works. Without it a message waits for the end of the turn.
 @derive(Copy, Eq) pub enum SteeringSupport { Unavailable, Supported }
-pub enum Access { Available, SignIn }
+/// `Checking` until the machine knows whether somebody is signed in. It says so when it does.
+pub enum Access { Available, Checking, SignIn }
 pub struct Harness {
     pub access: Access = .Available
     pub goals: GoalSupport = .Unavailable
@@ -51,7 +80,10 @@ pub struct Harness {
     pub accounts: Vec<Account> = []
 }
 @derive(Eq) pub enum OptionId { Mode, Config(str) }
+/// What a setting is about, as its harness says.
+@derive(Copy, Eq) pub enum Topic { Thinking, Speed, Model, Other }
 pub struct Parameter {
+    pub topic: Topic = .Other
     pub id: OptionId, pub title: str, pub current: str, pub choices: Vec<Choice>
     /// Of the mode, while it is Plan: what it was before, which is where Plan goes back to.
     pub before_plan: Option<str> = .None

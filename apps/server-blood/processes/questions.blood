@@ -24,6 +24,6 @@ pub fn Launch.answer(launch: Launch) -> Option<str> needs { std.sys.Process, Sto
 
 fn refuse_when_leaving() needs { ProcessTable } fails { server.thrown.Thrown } { if is_leaving() { fail server.thrown.Thrown.plain(IS_STOPPING.clone()) } }
 
-priv fn Launch.deadline(launch: Launch) -> u64 needs { std.sys.Clock } {
-    if launch.timeout_ns == 0 { NO_LIMIT_NS } else { std.sys.Clock.now().saturating_add(launch.timeout_ns) }
+fn Launch.deadline(launch: Launch) -> u64 needs { std.sys.Clock } {
+    if launch.timeout_ns is .Some(most) { std.sys.Clock.now().saturating_add(most) } else { NO_LIMIT_NS }
 }

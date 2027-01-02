@@ -30,7 +30,7 @@ fn Release.install(release: Release, app: server.app.App, unpack: (str, str) -> 
 }
 
 fn saved_digest(address: str, path: str) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
-    let stream = (server.https.Request { url: address.clone(), timeout_ms: DOWNLOAD_MS, is_web: address.starts_with("http://") }).open()?
+    let stream = (server.https.Request { url: address.clone(), timeout_ms: DOWNLOAD_MS, reach: server.https.web_or_secure(address.starts_with("http://")) }).open()?
     defer server.https.Stream.release(move stream)
     let file = server.files.create_file(path, PRIVATE)?
     defer std.sys.Fs.close_quiet(move file)

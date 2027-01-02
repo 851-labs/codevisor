@@ -22,8 +22,8 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Optio
         .Letter(letter) => return s.on_letter(letter, mut cmds)
         .Post(key, action) => return s.on_post(key, move action, mut cmds)
         .Pointer(m) => return s.on_pointer(m, mut cmds)
-        .OpenPressed(serial) => if s.press is .Opening { key, serial: last } && last == serial {
-            s.press = .None
+        .OpenPressed(serial) => if s.touch is .Opening { key, serial: last } && last == serial {
+            s.touch = .None
             s.open_thread(key, .Pointer, mut cmds)
         }
         .Menu { key, link } => if s.menu(key, link) is .Some(menu) { cmds.context_menu(menu) }
@@ -34,8 +34,9 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Optio
                 return s.handle(.CopyText(key), mut cmds)
             }
         }
-        .SelectAll => if s.chosen is .Some(c) {
-            s.chosen = .Some(Chosen { key: c.key, selection: kit.markdown.Selection.all(.end_of(0)) })
+        .SelectAll => if s.touch.chosen() is .Some(c) {
+            let all = Chosen { key: c.key, selection: kit.markdown.Selection.all(.end_of(0)) }
+            s.touch = if s.touch is .Selecting(_) { .Selecting(all) } else { .Selected(all) }
         }
         .CopyAddress(address) => cmds.copy_text(address)
         .ShowThread(key) => s.open_thread(key, .Pointer, mut cmds)
@@ -146,9 +147,8 @@ fn State.open_thread(mut s: State, key: u64, from: Source, mut cmds: ui.Cmds<Msg
         s.set_current(.Some(key))
     }
     s.pages.push(Page { place: .Thread(root.clone()), list: move list })
-    s.chosen = .None
     s.hovered_link = .None
-    s.press = .None
+    s.touch = .None
     s.timeline.refresh_thread(root)
     s.arrange(now)
     let top = s.top()
@@ -157,9 +157,8 @@ fn State.open_thread(mut s: State, key: u64, from: Source, mut cmds: ui.Cmds<Msg
 }
 fn State.go_back(mut s: State) {
     if s.pages.len() > 1 { let _ = s.pages.try_pop() }
-    s.chosen = .None
     s.hovered_link = .None
-    s.press = .None
+    s.touch = .None
 }
 /// What came while somebody was reading comes into the timeline.
 fn State.release(mut s: State, now: u64) {
@@ -260,7 +259,7 @@ priv fn State.menu(s: State, key: u64, link: Option<u32>) -> Option<ui.Menu<Msg>
         kit.add_menu_symbol(mut m, client.icons.Icon.OpenChat.symbol())
     }
     m.line()
-    if s.chosen is .Some(c) && c.key == key && !s.selected_words().is_empty() {
+    if s.touch.chosen() is .Some(c) && c.key == key && !s.selected_words().is_empty() {
         m.item("Copy", .CopySelection)
         kit.add_menu_symbol(mut m, client.icons.Icon.Copy.symbol())
     }

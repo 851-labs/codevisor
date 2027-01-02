@@ -22,9 +22,6 @@ import type {
   SessionDetail,
   SessionSummary,
   TerminalActivity,
-  TranscriptItemDetails,
-  TranscriptBodyPage,
-  TranscriptPage,
   UpdateInfo,
   UpdateProjectRequest,
   UpdateSessionRequest,
@@ -76,6 +73,7 @@ import type { SessionSubscriptionsService } from "./session-subscriptions-servic
 import type { SessionTurnsService } from "./session-turns.js"
 import type { SteeredPromptQueueService } from "./steered-prompt-queue-types.js"
 import type { ReconcileQuietStreamingSession } from "./streaming-reconciliation-service.js"
+import type { TranscriptPagesService } from "./transcript-pages-types.js"
 import type { FinishedTurn } from "./turn-finish.js"
 import type {
   WorkspaceFileEdit,
@@ -117,6 +115,7 @@ export interface CodevisorDatabaseService
     RunnerEventReceiptsService,
     PendingTextCapturesService,
     SteeredPromptQueueService,
+    TranscriptPagesService,
     SessionTurnsService,
     SessionAnnouncementsService,
     SessionStandingService,
@@ -221,6 +220,7 @@ export interface CodevisorDatabaseService
   readonly listFinishedTurns: Effect.Effect<ReadonlyArray<FinishedTurn>, DatabaseError>
   readonly markTurnAnnounced: (id: string, revision: number) => Effect.Effect<void, DatabaseError>
   readonly listSessionsRequiringResume: Effect.Effect<ReadonlyArray<string>, DatabaseError>
+  readonly listUnsettledSessions: Effect.Effect<ReadonlyArray<string>, DatabaseError>
   readonly getSessionDetail: (id: string) => Effect.Effect<SessionDetail, DatabaseError>
   readonly listOpenAssistantTexts: (
     sessionId: string
@@ -229,24 +229,6 @@ export interface CodevisorDatabaseService
     itemId: string,
     entryKey: string
   ) => Effect.Effect<string, DatabaseError>
-  readonly getTranscriptPage: (
-    sessionId: string,
-    before: number | string | undefined,
-    limit: number,
-    forward?: boolean
-  ) => Effect.Effect<TranscriptPage, DatabaseError>
-  readonly getTranscriptItemDetails: (
-    sessionId: string,
-    itemId: string,
-    after?: string
-  ) => Effect.Effect<TranscriptItemDetails | undefined, DatabaseError>
-  readonly getTranscriptBodyPage: (
-    sessionId: string,
-    itemId: string,
-    key: string,
-    field: string,
-    position: number
-  ) => Effect.Effect<TranscriptBodyPage | undefined, DatabaseError>
   readonly updateSession: (
     id: string,
     request: UpdateSessionRequest
@@ -305,6 +287,11 @@ export interface CodevisorDatabaseService
     workspaceId: string,
     limit: number
   ) => Effect.Effect<ReadonlyArray<WorkspaceFileEdit>, DatabaseError>
+  readonly repeatPrompt: (
+    sessionId: string,
+    messageId: string,
+    clientId?: string
+  ) => Effect.Effect<PromptQueueItem | undefined, DatabaseError>
   readonly listPromptQueue: (
     sessionId: string
   ) => Effect.Effect<ReadonlyArray<PromptQueueItem>, DatabaseError>

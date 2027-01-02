@@ -11,7 +11,7 @@ pub fn storage_state(app: server.app.App) -> server.values.Value needs { server.
     let phase = app.storage.phase()
     let shown = server.values.object()
         .with_text("diskId", holding.id)
-        .with_flag("connected", place.is_connected)
+        .with_flag("connected", place.is_connected())
         .with("disks", server.values.list([disk.wire() for disk in disks]))
         .with_some("move", phase.wire())
     if phase is .Failed { reason } { shown.with_text("failure", reason) } else { shown }
@@ -23,7 +23,7 @@ pub fn start_move(app: server.app.App, id: str) needs { server.app.AppHost } fai
     let disks = disks_of(app)
     let from = disk_holding(place, disks)
     if from.id == id { return }
-    if !place.is_connected { fail server.http.refused(409, "Connect “${from.name}” first.") }
+    if !place.is_connected() { fail server.http.refused(409, "Connect “${from.name}” first.") }
 
     let found = disks.find { disk => disk.id == id }
     let .Some(disk) = found else { fail server.http.refused(404, "That disk isn’t connected.") }
@@ -54,8 +54,24 @@ pub fn move_for_errand(app: server.app.App, about: server.values.Value) needs { 
     let .Err(problem) = try move_files(app, record) else { return clean_up(app, record) }
     if app.is_closing() && !app.storage.is_cancelled() { return }
     if has_arrived(app, record) { return clean_up(app, record) }
-    give_up(app, record, if app.storage.is_cancelled() { .None } else { .Some(problem.message.clone()) })
+    if app.storage.is_cancelled() { return give_up(app, record, .None) }
+    std.sys.Stdio.eprintln("Moving files to ${record.destination} failed: ${problem.message}")
+    give_up(app, record, .Some(reason_for(app, record, problem)))
 }
+
+priv fn reason_for(app: server.app.App, record: Record, problem: server.thrown.Thrown) -> str needs { server.app.AppHost } {
+    if !is_plugged(app, record) { return disconnected(record) }
+    out_of_space(problem.message, record.name) ?? problem.message.clone()
+}
+
+priv fn is_plugged(app: server.app.App, record: Record) -> bool needs { server.app.AppHost } { disks_of(app).any({ disk => disk.id == record.disk }) }
+
+// Without the disk, its folder can be one on the disk of the system.
+fn still_plugged(app: server.app.App, record: Record) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if !is_plugged(app, record) { fail server.thrown.Thrown.plain(disconnected(record)) }
+}
+
+priv fn disconnected(record: Record) -> str { "“${record.name}” was disconnected." }
 
 priv fn disks_of(app: server.app.App) -> Vec<Disk> needs { server.app.AppHost } { disks_for(app.settings.worktrees, mount_table(app.settings.mounts)) }
 
@@ -74,11 +90,13 @@ priv fn copy_ahead(app: server.app.App, record: Record) -> f64 needs { server.ap
     save_record(app, record.trusting(trusted))?
     copy_files(app, record.destination, trusted, { bytes => app.storage.note_copied(bytes) }, { => is_stopped(app) })?
     keep_going(app)?
+    still_plugged(app, record)?
 
     let second_mark = mark_now(app)?
     save_record(app, record.trusting(first_mark))?
     copy_files(app, record.destination, first_mark, { bytes => }, { => is_stopped(app) })?
     keep_going(app)?
+    still_plugged(app, record)?
     second_mark
 }
 
@@ -89,7 +107,7 @@ priv fn prepare(app: server.app.App, record: Record) needs { server.app.AppHost 
     let total = measure_job(files_folder(app)).run({ bytes => }, { => is_stopped(app) })? ?? fail stopped()
     app.storage.note_total(total)
     let found = disks_of(app).find { disk => disk.id == record.disk }
-    let .Some(disk) = found else { fail server.thrown.Thrown.plain("“${record.name}” was disconnected.") }
+    let .Some(disk) = found else { fail server.thrown.Thrown.plain(disconnected(record)) }
     if record.trust_before is .Some(_) { return }
 
     discard_incoming(record.destination)?
@@ -126,7 +144,7 @@ priv fn switch_over(app: server.app.App, record: Record, trust_before: f64) need
 priv fn switch_while_paused(app: server.app.App, record: Record, trust_before: f64) needs { server.app.AppHost } fails { server.thrown.Thrown } {
     if !server.restarts.begin(app, server.restarts.all_chats()) { fail server.thrown.Thrown.plain("Your chats couldn’t be paused. Try again.") }
     app.runner.hold()
-    let switched = try switch_files(app, record.destination, trust_before)
+    let switched = try switch_files(app, record, trust_before)
     app.runner.let_go()
     switched?
 }
@@ -146,7 +164,6 @@ priv fn clean_up(app: server.app.App, record: Record) needs { server.app.AppHost
 }
 
 priv fn give_up(app: server.app.App, record: Record, failure: Option<str>) needs { server.app.AppHost } {
-    if failure is .Some(reason) { std.sys.Stdio.eprintln("Moving files to ${record.destination} failed: $reason") }
     let _: Option<()> = try discard_incoming(record.destination)
     forget_record(app)
     app.storage.finish(failure)

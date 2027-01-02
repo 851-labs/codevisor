@@ -1,92 +1,16 @@
 namespace client.settings
 
-/// While editing, the page behind the dialog keeps its own focus and field IDs.
 enum CopyFeedback { Ready, Copied(u64) }
-enum SandboxLayer {
-    Image(kit.DialogState, CopyFeedback)
-    Closed
-    Sheet(pages.SandboxDialog, kit.DialogState, rows.Page<pages.Msg>, form.State)
+/// How an image starts faster. It can be over a sheet of its page.
+enum ImageGuide { Closed, Open(kit.DialogState, CopyFeedback) }
+fn State.update_guide(mut s: State) {
+    let is_about_them = s.place is .SandboxProfile(_) | .Sandboxes
+    if !is_about_them { s.guide = .Closed }
 }
-fn State.update_sandbox(mut s: State, boxes: pages.Sandboxes) {
-    if s.sandbox is .Image(_, _) && s.place is .SandboxProfile(_) | .Sandboxes { return }
-    if !(s.place is .Sandboxes) { s.sandbox = .Closed; return }
-    if boxes.dialog() is .Some(kind) {
-        if s.sandbox is .Sheet(active, _, _, _) && active == kind { return }
-        let dialog = kit.DialogState.new()
-        dialog.open()
-        s.sandbox = .Sheet(kind, dialog, boxes.overview(), form.State.new())
-    } else { s.sandbox = .Closed }
-}
-fn State.on_sheet(mut s: State, m: kit.DialogMsg, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
-    if s.sandbox is .Image(dialog, copy) {
-        let next = dialog
-        if next.on(m, mut cmds) is .Some(_) { s.sandbox = .Closed }
-        else { s.sandbox = .Image(next, copy.clone()) }
-        return []
-    }
-    if s.sandbox is .Sheet(kind, dialog, _, _) {
-        if m is .Shown { .. } {
-            let next = dialog
-            let _ = next.on(m, mut cmds)
-            if move s.sandbox is .Sheet(_, _, background, form) {
-                s.sandbox = .Sheet(kind, next, move background, move form)
-            } else { s.sandbox = .Closed }
-        } else if kind is .Login {
-            if m is .Close(.Confirm) { return s.add_orchard() }
-            s.form.forget("orchard-token")
-            if m is .Close(.Cancel) { return [.Page(.Sandbox(.Hosts))] }
-            return [.Page(.Sandbox(.Cancel))]
-        } else if kind is .Create && m is .Close(.Confirm) {
-            let out = s.leave_page(mut cmds)
-            out.push(.Page(.Sandbox(.Save)))
-            return out
-        } else {
-            let next = dialog
-            next.close(mut cmds)
-            return [.Page(.Sandbox(.Cancel))]
-        }
-    }
-    []
-}
-fn SandboxLayer.draw_sheet(
-    layer: SandboxLayer, form: form.State, page: rows.Page<pages.Msg>, p: kit.Palette, mut v: ui.View<Msg>
-) {
-    if layer is .Image(state, feedback) { draw_install(state, feedback, p, mut v); return }
-    let .Sheet(kind, dialog, _, _) = layer else { return }
-    let opts = kit.Dialog { title: "New Profile", header: .Setup, w: 460.0, confirm_title: "Add Profile" }
-    if kind is .Create {
-        opts.alternate_title = "Cancel"
-        opts.cancel_title = ""
-        opts.focus = [
-            "fields", "page", "sections", "section 0", "group", "rows", "name", "all", "row", "line"
-            "trailing", "end", "control", "field"
-        ]
-    } else if kind is .Login {
-        opts.title = "Set Up Orchard"
-        opts.confirm_title = "Add Provider"
-        opts.can_confirm = form.entered().contains("orchard-token")
-        opts.alternate_title = "Cancel"
-        opts.cancel_title = "Back"
-        opts.focus = [
-            "fields", "page", "sections", "section 0", "group", "rows", "orchard-token", "all", "row", "line"
-            "trailing", "end", "control", "field", "field"
-        ]
-    } else {
-        opts.title = "Choose a Sandbox Vendor"
-        opts.confirm_title = ""
-        opts.can_confirm = false
-        opts.focus = ["fields", "page", "sections", "section 0", "group", "rows", "orchard", "touch"]
-    }
-    kit.dialog(mut v, "sandbox", dialog, opts, p, { m => .SandboxSheet(m) }) { mut v, w =>
-        v.scope("fields", { (move m: form.Msg<pages.Msg>) -> Msg => .Form(move m) }) { mut v =>
-            let look = p
-            if !(kind is .Create) { look.metrics.form_row_height = 40.0 }
-            // A form of macOS has room of its own around its groups. The other two are cards.
-            if kind is .Create { v.spacer("over", .Fill, .Fixed(2.0)) }
-            form.draw(page, ui.Size { w, h: 0.0 }, look, mut v)
-            if kind is .Create { v.spacer("under", .Fill, .Fixed(10.0)) }
-        }
-    }
+fn State.on_guide(mut s: State, m: kit.DialogMsg, mut cmds: ui.Cmds<Msg>) {
+    let .Open(dialog, copy) = s.guide else { return }
+    let next = dialog
+    s.guide = if next.on(m, mut cmds) is .Some(_) { .Closed } else { .Open(next, copy.clone()) }
 }
 
 /// A sheet owns the active form. The library behind it has no editable fields.
@@ -189,13 +113,6 @@ fn SkillLayer.draw_sheet(
             if kind is .Source(_) { v.spacer("space", .Fill, .Fixed(60.0)) }
         }
     }
-}
-
-/// Orchard needs only a nonblank sample. No credentials enter an account, message or request.
-fn State.add_orchard(mut s: State) -> Vec<Out> {
-    if !s.form.entered().contains("orchard-token") { return [] }
-    s.form.forget("orchard-token")
-    [.Page(.Sandbox(.Save))]
 }
 
 enum AccountLayer {
@@ -355,12 +272,15 @@ priv fn dockerfile() -> Vec<str> {
     ]
 }
 
+fn ImageGuide.draw(g: ImageGuide, p: kit.Palette, mut v: ui.View<Msg>) {
+    if g is .Open(state, feedback) { draw_install(state, feedback, p, mut v) }
+}
 priv fn draw_install(state: kit.DialogState, feedback: CopyFeedback, p: kit.Palette, mut v: ui.View<Msg>) {
     let opts = kit.Dialog {
         title: "Preinstall Codevisor", subtitle: "Add this to your Dockerfile and rebuild."
         header: .Setup, w: 560.0, confirm_title: "Done", cancel_title: ""
     }
-    kit.dialog(mut v, "image", state, opts, p, { m => .SandboxSheet(m) }) { mut v, w =>
+    kit.dialog(mut v, "image", state, opts, p, { m => .Guide(m) }) { mut v, w =>
         let style = v.style(ui.Style { bg: .Some(p.ink(0.04)), radius: p.clamped_radius(10.0) })
         let pad = ui.Insets { top: 12.0, bottom: 12.0, left: 14.0, right: 8.0 }
         v.row("code", ui.Box { style, w: .Fixed(w), h: .Hug, pad }) { mut v =>

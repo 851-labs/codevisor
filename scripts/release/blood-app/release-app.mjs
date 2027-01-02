@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process"
 import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs"
 import { join } from "node:path"
 
+import { layModelViewer } from "../../../packages/blood/scripts/browser/model-viewer.mjs"
 import { bundleApp, clientLibraries } from "./bundle.mjs"
 import { checkRelease } from "./check.mjs"
 import { IDENTITY } from "./identity.mjs"
@@ -41,6 +42,7 @@ export function releaseApp({ folder, client, server, version, build }) {
 export function embedBrowser(folder, identifier) {
   const script = join(repo, "packages/blood/scripts/browser/pages.sh")
   run(process.execPath, [join(repo, "scripts/heavy.mjs"), "sh", script, folder, identifier])
+  layModelViewer(join(folder, "Contents/Resources"))
   loadAtStart(join(folder, "Contents/MacOS", IDENTITY.name), BROWSER_KEY_LIBRARY)
 }
 

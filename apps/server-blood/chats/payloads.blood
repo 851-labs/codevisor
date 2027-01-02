@@ -1,5 +1,6 @@
 namespace server.chats
 
+// Independent: an event, an agent and a person can each send a message, with or without files, a name and a time of their own.
 pub struct Conversation {
     pub role: str,
     pub text: str,

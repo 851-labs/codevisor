@@ -1,0 +1,48 @@
+/// Who may put another version in the place of this app. Where that is only an administrator, `codevisor-update` has a
+/// mode that waits as one until the guard needs it, and says whether somebody has to allow that. The app has the system
+/// ask, because the question shows the name of the program that it comes from. `root_command.blood` has what is asked
+/// for.
+namespace client.installed
+
+/// After an administrator has allowed it, the updater first looks at the signature of the whole app, and waits for it.
+const LONGEST_RIGHTS_MS: u64 = 3 * 60_000
+
+/// What `codevisor-update rights <plan>` answers. `None` is also the answer while that mode waits already.
+@derive(Eq, Show, std.Json) @std.Json(rename_all: "snake_case") enum RightsAnswer {
+    None, Ask, Impossible { why: str }
+}
+fn RightsAnswer.shown(a: RightsAnswer) -> client.updates.Rights {
+    match a { .None => .Enough, .Ask => .NeedsAdmin, .Impossible { why } => .Impossible(why.clone()) }
+}
+
+/// Whether this account may do it by itself. Elsewhere than on a Mac every version is in a folder of the person.
+fn Setup.may_replace(s: Setup) -> bool needs { Computer } {
+    !(s.place is .Folder { path }) || Computer.can_replace(path)
+}
+/// `plan` is what the change goes by: the plan of an update, or the record of the last one for the way back from it. An
+/// updater from before this question says nothing that can be read, and can't do it either.
+fn Setup.rights(s: Setup, plan: str) -> RightsAnswer needs { Computer, std.tasks.Tasks, std.sys.Process } {
+    if s.may_replace() { return .None }
+    let refused = RightsAnswer.Impossible { why: client.updates.Trouble.NotAllowed.reason() }
+    let .Some(end) = s.call(["rights", plan.clone()], LONGEST_RIGHTS_MS) else { return refused }
+    if !(end.status is .Code { code: 0 }) { return refused }
+    (try std.json.decode<RightsAnswer>(end.stdout)).ok() ?? refused
+}
+fn Setup.ask_admin(
+    s: Setup, plan: str, change: Exchanged, words: str
+) -> client.updates.Permission needs { Computer, std.tasks.Tasks, std.sys.Process } {
+    match s.rights(plan) {
+        .None => .Given
+        .Impossible { why } => .Refused(why)
+        .Ask => {
+            let .Folder { path } = s.place else { return .Refused(NO_ADMIN) }
+            let uid = std.os.current_euid() ?? return .Refused(NO_ADMIN)
+            match Computer.run_as_admin(change.root_command(uid, path), words) {
+                .Ran => .Given, .Cancelled => .Cancelled
+                .Failed("") => .Refused(NO_ADMIN)
+                .Failed(why) => .Refused(std.text.trim(why).clone())
+            }
+        }
+    }
+}
+priv const NO_ADMIN: str = "The system couldn’t ask for an administrator. Try again."

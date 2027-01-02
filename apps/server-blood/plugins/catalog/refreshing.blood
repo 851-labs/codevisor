@@ -7,7 +7,7 @@ pub fn refresh_published(app: server.app.App) needs { server.app.AppHost } {
     let .Some(member) = app.cloud.member() else { return }
     let url = server.cloud.api_url(app.settings.data, member.address, PUBLISHED_PATH)
     let headers: Vec<server.https.Header> = [server.https.Header { name: "accept", value: "application/json" }]
-    let answer: Option<server.https.Answer> = try server.https.Request { url, headers, timeout_ms: PATIENCE_MS, is_local: server.cloud.is_plain(member.address) }.send()
+    let answer: Option<server.https.Answer> = try server.https.Request { url, headers, timeout_ms: PATIENCE_MS, reach: server.https.plain_or_secure(server.cloud.is_plain(member.address)) }.send()
     let .Some(published) = answer else { return }
     if !published.is_ok() { return }
     let servers = servers_in(server.values.parse_json(published.body) ?? return)

@@ -19,7 +19,7 @@ pub fn pause_for_update(app: server.app.App) needs { server.app.AppHost } fails 
 
 priv fn pause_chats(app: server.app.App) needs { server.app.AppHost } fails { Trouble } {
     let running = [record.clone() for record in app.managed.records.all() if record.binding.owned("promptId") is .Some(_)]
-    for record in running { if !can_pause(app, record) { fail trouble(0, BUSY) } }
+    for record in running { if !can_pause(app, record) { fail broken(BUSY) } }
     for record in running {
         let binding = app.managed.records.binding(record.chat) ?? continue
         if binding.owned("promptId") is .Some(_) { pause_chat(app, record.chat, record.binding.said("agentSessionId"))? }
@@ -29,7 +29,7 @@ priv fn pause_chats(app: server.app.App) needs { server.app.AppHost } fails { Tr
 priv fn can_pause(app: server.app.App, record: Record) -> bool { app.managed.live.is_active(record.chat) && is_managed_harness(record.binding.said("harnessId")) && record.binding.filled("agentSessionId") is .Some(_) }
 
 priv fn pause_chat(app: server.app.App, chat: str, agent: str) needs { server.app.AppHost } fails { Trouble } {
-    if !app.managed.live.begin_pause(chat) { fail trouble(0, "Chat is busy") }
+    if !app.managed.live.begin_pause(chat) { fail broken("Chat is busy") }
     let paused = try paused_chat(app, chat, agent)
     let end = app.managed.live.end_pause(chat)
     match paused {
@@ -49,7 +49,7 @@ priv fn paused_chat(app: server.app.App, chat: str, agent: str) needs { server.a
     wait_for_earlier_events(app, chat)?
     let is_over = (app.managed.records.binding(chat) ?? server.values.object()).owned("promptId") is .None
     if is_over { return }
-    if !result.is_on("resumesInterruptedTurn") { fail trouble(0, "Chat cannot resume") }
+    if !result.is_on("resumesInterruptedTurn") { fail broken("Chat cannot resume") }
     let _ = app.managed.records.amend(chat, { mut binding =>
         binding.put("resumeForUpdate", server.values.flag(true))
         true
@@ -60,7 +60,7 @@ priv fn wait_for_earlier_events(app: server.app.App, chat: str) needs { server.a
     let newest = app.runner.position().seq
     let until = std.sys.Clock.now() + EVENTS_PATIENCE_NS
     while !app.runner.has_handled(chat, newest) {
-        if std.sys.Clock.now() >= until || app.is_closing() { fail trouble(0, "Chat is busy") }
+        if std.sys.Clock.now() >= until || app.is_closing() { fail broken("Chat is busy") }
         std.sys.Clock.sleep(std.time.millis(EVENTS_LOOK_MS))
     }
 }
@@ -69,7 +69,7 @@ fn resumed_turn(app: server.app.App, chat: str) -> bool needs { server.app.AppHo
     let .Some(before) = app.managed.records.binding(chat) else { return false }
     if !before.is_on("resumeForUpdate") || before.filled("agentSessionId") is .None { return false }
     app.managed.live.resume(chat)
-    if (try loaded_agent(app, chat, .None, Loading { resumes: true })) is .Err(problem) {
+    if (try loaded_agent(app, chat, .None, .Resumes)) is .Err(problem) {
         log("Chat $chat couldn't continue its turn: ${problem.message}")
         app.managed.live.load_failed(chat)
         return false

@@ -13,7 +13,7 @@ fn State.heading(s: State, c: Card, w: f32, p: kit.Palette, mut v: ui.View<Msg>)
     let id = kit.hit_id(v.scope_id().child(key))
     let visible = !(c is .Details) && (v.is_hovered(id) || v.is_focused(id) || v.is_pressed(id))
     let style = v.style(ui.Style { focus_for: id, radius: p.metrics.radii.small })
-    let after_pull = c is .Details && s.readings.git.data() is .Some(git) && git.pull_request is .Some(.Some(_))
+    let after_pull = c is .Details && s.readings.pull().is_some()
     let is_below = after_pull || c is .Parent | .Children | .Tasks | .Mirrors | .Subscriptions | .Context
     let inset: f32 = if is_below { 4.0 } else { 0.0 }
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(14.0 + inset), style }) { mut v =>
@@ -124,4 +124,41 @@ pub fn State.restore_collapsed(mut s: State, text: str) {
             if !s.folded.contains(cards[i]) { s.folded.push(cards[i]) }
         } else { s.other_cards.push(name.clone()) }
     }
+}
+
+/// The folders that were open under Files in a workspace.
+@derive(std.Json) struct Visit { workspace: str, folders: Vec<str> }
+/// What is kept is read before the first frame, so it has to stay small.
+priv const MOST_VISITS: u64 = 50
+priv const MOST_FOLDERS: u64 = 300
+
+fn State.reopen_folders(mut s: State) {
+    let .Some(id) = s.files_of else { return }
+    let .Some(i) = s.visits.find_index({ one => one.workspace == id.text }) else { return }
+    s.files.remember(s.visits[i].folders.clone())
+}
+fn State.note_folders(mut s: State) {
+    s.noted_turns = s.files.turns()
+    let .Some(id) = s.files_of else { return }
+    let folders = s.files.open_folders()
+    // A folder is no use without the one that it is in, which has the shorter path.
+    folders.sort_by({ a, b => a.len().cmp(b.len()) })
+    folders.truncate(MOST_FOLDERS)
+    let others = std.mem.take(mut s.visits)
+    others.retain { one => one.workspace != id.text }
+    if !folders.is_empty() { s.visits.push(Visit { workspace: id.text.clone(), folders: move folders }) }
+    s.visits.append_move(move others)
+    s.visits.truncate(MOST_VISITS)
+}
+/// The open folders of all workspaces for the next start, when somebody has opened or closed one.
+pub fn State.take_folders(mut s: State) -> Option<str> {
+    if s.noted_turns == s.files.turns() { return .None }
+    s.note_folders()
+    .Some(std.json.encode(s.visits))
+}
+pub fn State.restore_folders(mut s: State, text: str) {
+    // What can't be read opens nothing, and the next folder that somebody opens replaces it.
+    s.visits = std.json.decode<Vec<Visit>>(text) ?? return
+    // The store can answer after the list is here. Then nobody has touched it yet.
+    if s.files.turns() == 0 { s.reopen_folders() }
 }

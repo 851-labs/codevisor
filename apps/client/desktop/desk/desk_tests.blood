@@ -89,6 +89,8 @@ test "a hidden desktop stays connected for a minute and comes back by itself" {
     out.clear()
     let _ = d.rest(200_000, mut out)
     assert out.len() == 1 && out[0] is .Open("wide")
+    // Control belonged to the connection that ended.
+    assert d.take_news("tab")[0] is .Tell(.Reopened)
 }
 
 test "what the other side ended stays to be read, and only the person tries again" {

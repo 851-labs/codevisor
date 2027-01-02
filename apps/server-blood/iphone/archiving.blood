@@ -76,7 +76,7 @@ fn export_options(team: str) -> str {
 priv fn run_xcode(target: server.values.Value, words: Vec<str>, is_stopped: () -> bool) needs { server.app.AppHost } fails { server.http.Refused } {
     let all: Vec<str> = ["xcodebuild", "-quiet", "-allowProvisioningUpdates"]
     all.append_cloned(words)
-    let launch = server.processes.Launch { program: "xcrun", args: all, folder: target.said("root"), timeout_ns: BUILD_S * NS_PER_S }
+    let launch = server.processes.Launch { program: "xcrun", args: all, folder: target.said("root"), timeout_ns: .Some(BUILD_S * NS_PER_S) }
     let output = launch.output_unless(is_stopped) catch { thrown => fail trouble(thrown.message) }
     let known = output ?? fail trouble(STOPPED)
     if known.status != .Code(0) { fail trouble(xcode_complaint("${known.stderr}\n${known.stdout}", target.record("phone").said("udid"))) }

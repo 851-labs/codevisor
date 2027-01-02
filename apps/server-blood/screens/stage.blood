@@ -4,25 +4,36 @@ pub linear struct Stage { priv table: std.sync.Shared<std.sync.Mutex<Table>> }
 
 priv linear struct Table { shows: Vec<Show>, viewers: Vec<Viewer>, tools: std.Map<str, str> }
 
-priv linear struct Show {
-    chat: str,
-    shown: Shown,
-    browser: Option<server.tabs.Browser>,
-    target: str,
-    noted_at: u64,
-    has_projector: bool,
+/// What a chat's browser shows to those who watch. Whoever comes late hears the title and the address too.
+priv linear struct Show { chat: str, scene: Scene, title: str, address: str, has_projector: bool }
+
+priv linear enum Scene {
+    Inactive,
+    /// The agent uses the page `target`, and did so last at `noted_at`.
+    Active { browser: server.tabs.Browser, target: str, noted_at: u64 },
+    Idle { browser: server.tabs.Browser, target: str },
+    /// The agent is through with its browser.
+    Stopped,
 }
 
 priv linear struct Viewer { id: str, chat: str, outbox: server.http.Outbox, width: Option<u64> }
 
-@derive(Eq) pub struct Shown { pub state: str, pub title: str = "", pub address: str = "" }
+/// A page of a browser, by their ids.
+@derive(Eq) struct Page { browser: str, target: str }
 
-struct Wanted { state: str, target: str, browser: str, noted_at: u64, width: Option<u64>, has_viewers: bool }
+/// What the projector has to show. Only an agent at work is worth a picture.
+enum Subject { Nothing, Rests { page: Page }, Plays { page: Page, noted_at: u64 } }
 
-const ACTIVE: str = "active"
-const IDLE: str = "idle"
-priv const STOPPED: str = "stopped"
-priv const INACTIVE: str = "inactive"
+fn Subject.page(subject: Subject) -> Option<Page> {
+    match subject {
+        .Nothing => .None,
+        .Rests { page } | .Plays { page, .. } => .Some(page.clone()),
+    }
+}
+
+// Independent: the agent decides what there is to see, and the people who look decide how wide.
+struct Wanted { subject: Subject, width: Option<u64> }
+
 priv const NARROWEST: u64 = 320
 priv const WIDEST: u64 = 1920
 priv const USUAL_WIDTH: u64 = 1280
@@ -54,24 +65,20 @@ pub fn Stage.forget_tool(stage: Stage, chat: str) { stage.look({ mut table => le
 pub fn Stage.note(stage: Stage, chat: str, browser: server.tabs.Browser, target: Option<str>) needs { std.sys.Clock } {
     let shown = target ?? return
     let now = std.sys.Clock.now()
-    let old: Option<server.tabs.Browser> = stage.look({ mut table =>
+    let old = stage.look({ mut table =>
         let at = table.show_at(chat)
-        table.shows[at].target = shown.clone()
-        table.shows[at].noted_at = now
-        table.set_state(at, ACTIVE)
-        std.mem.replace(mut table.shows[at].browser, .Some(browser.share()))
+        table.turn_to(at, .Active { browser: browser.share(), target: shown.clone(), noted_at: now })
     })
-    if move old is .Some(last) { server.tabs.Browser.release(move last) }
+    Scene.end(move old)
 }
 
 pub fn Stage.finish(stage: Stage, chat: str) {
-    let old: Option<server.tabs.Browser> = stage.look({ mut table =>
-        let at = table.shows.find_index({ show => show.chat == chat }) ?? return .None
-        if table.shows[at].shown.state != INACTIVE { table.set_state(at, STOPPED) }
-        table.shows[at].target = ""
-        std.mem.replace(mut table.shows[at].browser, .None)
+    let old: Scene = stage.look({ mut table =>
+        let at = table.shows.find_index({ show => show.chat == chat }) ?? return .Inactive
+        if table.shows[at].scene is .Inactive { return .Inactive }
+        table.turn_to(at, .Stopped)
     })
-    if move old is .Some(last) { server.tabs.Browser.release(move last) }
+    Scene.end(move old)
 }
 
 pub fn Stage.close(stage: Stage, chat: str) {
@@ -86,7 +93,7 @@ fn Stage.join(stage: Stage, chat: str, outbox: server.http.Outbox) -> str needs 
     std.sync.Shared.with_mutex(stage.table, { mut table =>
         if table.tools.lookup(chat) is .Some(tool) { outbox.send_json(tool_message(tool)) }
         let at = table.show_at(chat)
-        outbox.send_json(table.shows[at].shown.message())
+        outbox.send_json(table.shows[at].message())
         table.viewers.push_linear(move viewer)
     })
     id
@@ -131,34 +138,45 @@ fn Stage.gives_up_projector(stage: Stage, chat: str) -> bool {
 fn Stage.wanted(stage: Stage, chat: str) -> Wanted {
     stage.look({ mut table =>
         let at = table.show_at(chat)
-        let browser = if table.shows[at].browser is .Some(known) { known.id.clone() } else { "" }
         let widths: Vec<u64> = []
         for viewer in table.viewers { if viewer.chat == chat && viewer.width is .Some(width) { widths.push(width) } }
         let widest: Option<u64> = .None
         for width in widths { widest = .Some(std.num.max(width, widest ?? 0)) }
-        Wanted { state: table.shows[at].shown.state.clone(), target: table.shows[at].target.clone(), browser, noted_at: table.shows[at].noted_at, width: widest, has_viewers: table.viewers.any({ viewer => viewer.chat == chat }) }
+        Wanted { subject: table.shows[at].scene.subject(), width: widest }
     })
 }
 
 fn Stage.browser(stage: Stage, chat: str) -> Option<server.tabs.Browser> {
     stage.look({ mut table =>
         let at = table.shows.find_index({ show => show.chat == chat }) ?? return .None
-        if table.shows[at].browser is .Some(known) { .Some(known.share()) } else { .None }
+        match table.shows[at].scene {
+            .Active { browser, .. } | .Idle { browser, .. } => .Some(browser.share()),
+            .Inactive | .Stopped => .None,
+        }
     })
 }
 
 fn Stage.rest(stage: Stage, chat: str, noted_at: u64) {
     stage.look({ mut table =>
         let at = table.show_at(chat)
-        if table.shows[at].noted_at == noted_at && table.shows[at].shown.state == ACTIVE { table.set_state(at, IDLE) }
+        if !(table.shows[at].scene is .Active { noted_at: last, .. } && last == noted_at) { return }
+        let before = table.shows[at].message()
+        let rests: Scene = match move std.mem.replace(mut table.shows[at].scene, .Inactive) {
+            .Active { browser, target, .. } => .Idle { browser: move browser, target },
+            other => move other,
+        }
+        Scene.end(std.mem.replace(mut table.shows[at].scene, move rests))
+        table.tell_change(at, before)
     })
 }
 
 fn Stage.describe(stage: Stage, chat: str, title: str, address: str) {
     stage.look({ mut table =>
         let at = table.show_at(chat)
-        let next = Shown { state: table.shows[at].shown.state.clone(), title: title.clone(), address: address.clone() }
-        table.publish(at, next)
+        let before = table.shows[at].message()
+        table.shows[at].title = title.clone()
+        table.shows[at].address = address.clone()
+        table.tell_change(at, before)
     })
 }
 
@@ -170,7 +188,7 @@ fn Stage.project(stage: Stage, chat: str, data: str) {
 priv fn Stage.drop_unwatched(stage: Stage, chat: str) {
     let gone: Option<Show> = stage.look({ mut table =>
         if table.viewers.any({ viewer => viewer.chat == chat }) { return .None }
-        let at = table.shows.find_index({ show => show.chat == chat && !show.has_projector && show.browser is .None }) ?? return .None
+        let at = table.shows.find_index({ show => show.chat == chat && !show.has_projector && show.scene.subject() is .Nothing }) ?? return .None
         try table.shows.swap_remove(at)
     })
     if move gone is .Some(show) { Show.end(move show) }
@@ -180,25 +198,47 @@ priv fn Stage.look<R: ?Discard>(stage: Stage, work: (mut Table) -> R) -> R { std
 
 priv fn Table.show_at(mut table: Table, chat: str) -> u64 {
     if table.shows.find_index({ show => show.chat == chat }) is .Some(at) { return at }
-    table.shows.push_linear(Show { chat: chat.clone(), shown: Shown { state: INACTIVE.clone() }, browser: .None, target: "", noted_at: 0, has_projector: false })
+    table.shows.push_linear(Show { chat: chat.clone(), scene: .Inactive, title: "", address: "", has_projector: false })
     table.shows.len_linear() - 1
 }
 
-priv fn Table.set_state(mut table: Table, at: u64, state: str) {
-    let next = Shown { state: state.clone(), title: table.shows[at].shown.title.clone(), address: table.shows[at].shown.address.clone() }
-    table.publish(at, next)
+/// Shows something else, and gives what was there before, to let go of it once nobody waits for the table.
+priv fn Table.turn_to(mut table: Table, at: u64, move scene: Scene) -> Scene {
+    let before = table.shows[at].message()
+    let old = std.mem.replace(mut table.shows[at].scene, move scene)
+    table.tell_change(at, before)
+    move old
 }
 
-priv fn Table.publish(mut table: Table, at: u64, next: Shown) {
-    if table.shows[at].shown == next { return }
-    table.shows[at].shown = next.clone()
-    let chat = table.shows[at].chat.clone()
-    table.tell(chat, next.message())
+priv fn Table.tell_change(table: Table, at: u64, before: server.values.Value) {
+    let now = table.shows[at].message()
+    if !now.same_as(before) { table.tell(table.shows[at].chat, now) }
 }
 
 priv fn Table.tell(table: Table, chat: str, message: server.values.Value) { for viewer in table.viewers { if viewer.chat == chat { viewer.outbox.send_json(message) } } }
 
-priv fn Shown.message(shown: Shown) -> server.values.Value { server.values.object().with_text("type", "status").with_text("state", shown.state).with_text("title", shown.title).with_text("url", shown.address) }
+priv fn Show.message(show: Show) -> server.values.Value {
+    server.values.object().with_text("type", "status").with_text("state", show.scene.word()).with_text("title", show.title).with_text("url", show.address)
+}
+
+/// What the client calls it.
+priv fn Scene.word(scene: Scene) -> str { match scene { .Inactive => "inactive", .Active { .. } => "active", .Idle { .. } => "idle", .Stopped => "stopped" } }
+
+priv fn Scene.subject(scene: Scene) -> Subject {
+    match scene {
+        .Inactive | .Stopped => .Nothing,
+        .Idle { browser, target } => .Rests { page: Page { browser: browser.id.clone(), target: target.clone() } },
+        .Active { browser, target, noted_at } => .Plays { page: Page { browser: browser.id.clone(), target: target.clone() }, noted_at },
+    }
+}
+
+priv fn Scene.end(move scene: Scene) {
+    match move scene {
+        .Inactive | .Stopped => {},
+        .Active { browser, target, noted_at } => server.tabs.Browser.release(move browser),
+        .Idle { browser, target } => server.tabs.Browser.release(move browser),
+    }
+}
 
 priv fn tool_message(tool: str) -> server.values.Value { server.values.object().with_text("type", "tool").with_text("tool", tool) }
 
@@ -208,8 +248,8 @@ priv fn clamped(width: f64) -> u64 {
 }
 
 priv fn Show.end(move show: Show) {
-    let Show { chat, shown, browser, target, noted_at, has_projector } = move show
-    if move browser is .Some(last) { server.tabs.Browser.release(move last) }
+    let Show { chat, scene, title, address, has_projector } = move show
+    Scene.end(move scene)
 }
 
 priv fn Viewer.end(move viewer: Viewer) {

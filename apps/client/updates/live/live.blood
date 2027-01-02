@@ -15,6 +15,8 @@ pub enum Job {
     /// The version from before the last update may be gone, or is there now.
     LookAtKept
     Do(client.updates.Act)
+    /// Another device asks for the update of this app.
+    Requested
     Flush(u64)
 }
 pub layer LiveUpdates(client_end: worker.ClientEnd<Job, client.updates.Overview>): client.updates.Updates {

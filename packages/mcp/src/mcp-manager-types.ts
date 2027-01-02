@@ -285,6 +285,7 @@ export interface McpManagerConfig {
   readonly oauthClock?: McpOAuthClock
   readonly oauthVault?: McpOAuthVault
   readonly makeBrowserProvider?: (() => BrowserUseProvider) | undefined
+  readonly tellBrowsers?: (() => void) | undefined
   readonly makeComputerProvider?:
     | (() => AutomationToolProvider & {
         readonly ensureSetup: () => Promise<void>

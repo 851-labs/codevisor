@@ -156,6 +156,9 @@
 // The host turns these two into a focus and an arrow key.
 #define UI_A11Y_ACT_MORE 5u
 #define UI_A11Y_ACT_LESS 6u
+// A page further up or down in the list or scroll view around the node.
+#define UI_A11Y_ACT_PAGE_UP 7u
+#define UI_A11Y_ACT_PAGE_DOWN 8u
 // UiA11yNode.role discriminants matching packages/blood/ui/a11y.blood's Role.raw().
 #define UI_A11Y_ROLE_GROUP       0u
 #define UI_A11Y_ROLE_GRID        1u

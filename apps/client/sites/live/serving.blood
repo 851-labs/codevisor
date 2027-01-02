@@ -13,7 +13,7 @@ priv const MOST_ASKS: u64 = 64
 priv const ANSWER_MS: u64 = 15_000
 
 /// What the tasks of a site know.
-struct Place { site: client.sites.Site, host: str }
+struct Place { site: client.sites.Site, host: str, here: Here }
 
 fn post(state: std.sync.Mutex<worker.SharedState<Served, client.sites.Event>>, site: client.sites.Site
     move news: client.sites.News) needs { worker.Wake } {
@@ -24,8 +24,8 @@ fn file_of(
 ) -> Option<client.sites.File> needs { worker.Wake } { worker.shared_lock(state).with { mut l => l.state.file(site) } }
 
 /// Waits for the page of the next site until that one is closed.
-fn serve_site(state: std.sync.Mutex<worker.SharedState<Served, client.sites.Event>>) needs {
-    client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.tasks.Tasks
+fn serve_site(state: std.sync.Mutex<worker.SharedState<Served, client.sites.Event>>, here: Here) needs {
+    client.calls.Addresses, worker.Wake, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.tasks.Tasks
 } {
     let site = move worker.shared_lock(state).with({ mut l => l.state.started.try_remove(0) }) ?? return
     let problem = "Can’t show a page on this computer."
@@ -45,8 +45,12 @@ fn serve_site(state: std.sync.Mutex<worker.SharedState<Served, client.sites.Even
     defer { let _ = try std.sync.IoSlot.close(move slot) }
     let incoming = slot.io(listener.borrow(), std.sys.Interest.of(.Readable))
         ?? return post(state, site, .Failed(problem))
-    post(state, site, .Opened("http://$host${client.sites.address_path(file.path)}"))
-    let place = Place { site, host }
+    if file.shows is .Model(_) && here.viewer is .None {
+        return post(state, site, .Failed("The 3D viewer isn’t installed with this app."))
+    }
+    let path = if file.shows is .Model(_) { VIEWER_PAGE.clone() } else { client.sites.address_path(file.path) }
+    post(state, site, .Opened("http://$host$path"))
+    let place = Place { site, host, here: here.clone() }
     let peers = std.sync.Channel.new<std.os.Fd>(MOST_ASKS)
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
@@ -106,26 +110,31 @@ priv fn request_for(path: str) -> api.Request {
 
 // One question of the page
 
-/// Independent: one asks for a part whether it wants the bytes or only to hear of them.
-struct Asked { path: str, range: Option<(u64, Option<u64>)>, is_head: bool }
+// Not a state: `path` is the path of a file.
+struct Asked { path: str, range: Option<(u64, Option<u64>)>, wants: Wants }
+/// `Gives` has how many bytes the page sends.
+@derive(Copy, Eq) enum Wants { Bytes, News, Gives(u64) }
 /// Nothing for what doesn't come from the page of this site.
 fn parse(text: str, host: str) -> Option<Asked> {
     let lines = text.split("\r\n")
     let words = lines[0].split(" ")
-    if words.len() != 3 || words[0] != "GET" && words[0] != "HEAD" { return .None }
+    if words.len() != 3 || !["GET", "HEAD", "POST"].any({ one => one == words[0] }) { return .None }
     let end = words[1].find("?") ?? words[1].len()
     let path = client.sites.file_path(words[1][..end])?
-    let out = Asked { path, range: .None, is_head: words[0] == "HEAD" }
+    let out = Asked { path, range: .None, wants: .Bytes }
+    let count: u64 = 0
     let is_ours = false
     for line in lines[1..] {
         let colon = line.find(":") ?? continue
         let value = std.text.trim(line[colon + 1..])
         match std.text.lower(line[..colon]) {
             "host" => is_ours = value == host
+            "content-length" => count = std.num.parse_u64(value) ?? return .None
             "range" => out.range = range_of(value)
             _ => {}
         }
     }
+    out.wants = match words[0] { "GET" => .Bytes, "HEAD" => .News, _ => .Gives(count) }
     if is_ours { .Some(move out) } else { .None }
 }
 /// `bytes=5-9` or `bytes=5-`. Any other way to ask gets the whole file, which is always allowed.
@@ -168,27 +177,32 @@ priv fn type_of(path: str) -> str {
 }
 /// The address is nobody else's business, and the next look gets what is on the disk then.
 priv const ALWAYS: str = "Connection: close\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
-priv fn head(status: str, mime: str, length: Option<u64>, more: str = "") -> str {
+fn head(status: str, mime: str, length: Option<u64>, more: str = "") -> str {
     let size = if length is .Some(n) { "Content-Length: $n\r\n" } else { "" }
     "HTTP/1.1 $status\r\n${ALWAYS}Content-Type: $mime\r\n$size$more\r\n"
 }
 /// False when the page doesn't want it any more.
-priv fn send(peer: std.os.Fd, bytes: [u8]) -> bool needs { std.sys.Net } {
+fn send(peer: std.os.Fd, bytes: [u8]) -> bool needs { std.sys.Net } {
     (try std.sys.Net.send(peer, bytes)) is .Ok(_)
 }
-priv fn refuse(peer: std.os.Fd, status: str) needs { std.sys.Net } {
+fn refuse(peer: std.os.Fd, status: str) needs { std.sys.Net } {
     let _ = send(peer, std.bytes.of_str(head(status, "text/plain", .Some(0))))
 }
 
 fn answer(
     peers: std.sync.Channel<std.os.Fd>, place: Place
     state: std.sync.Mutex<worker.SharedState<Served, client.sites.Event>>
-) needs { client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll } {
+) needs {
+    client.calls.Addresses, worker.Wake, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
+} {
     let peer = peers.recv() ?? return
     defer std.sys.Net.close_quiet(move peer)
-    let text = http_client.read_asked(peer) ?? return
+    let body = std.bytes.Bytes.new()
+    let text = http_client.read_asked(peer, mut body) ?? return
     let .Some(asked) = move parse(text, place.host) else { return refuse(peer, "403 Forbidden") }
     let file = file_of(state, place.site) ?? return
+    if file.shows is .Model(format) { return answer_viewer(peer, asked, file, format, mut body, place, state) }
+    if asked.wants is .Gives(_) { return refuse(peer, "405 Method Not Allowed") }
     if asked.path == file.path {
         worker.shared_lock(state).with { mut l => l.state.begin_page(place.site) }
         // What was sent in a chat needs no machine.
@@ -200,7 +214,7 @@ fn answer(
     if asked.path == file.path { return bring_page(peer, at, file.path, asked, place, state) }
     for path in candidates(asked.path, file) {
         let done = if asked.range is .Some((first, last)) { bring_part(peer, at, path, first, last) }
-            else { bring(peer, at, path, asked.is_head, place, state) }
+            else { bring(peer, at, path, asked.wants is .News, place, state) }
         if done { return }
     }
     refuse(peer, "404 Not Found")
@@ -212,7 +226,7 @@ fn note(
 priv fn send_page(peer: std.os.Fd, bytes: [u8], asked: Asked) needs { std.sys.Net } {
     // A page that is in another encoding says so itself.
     let mime = if (try std.bytes.to_str(bytes)) is .Ok(_) { "text/html; charset=utf-8" } else { "text/html" }
-    if !send(peer, std.bytes.of_str(head("200 OK", mime, .Some(bytes.len())))) || asked.is_head { return }
+    if !send(peer, std.bytes.of_str(head("200 OK", mime, .Some(bytes.len())))) || asked.wants is .News { return }
     let _ = send(peer, bytes)
 }
 priv fn bring_page(
@@ -231,7 +245,7 @@ priv fn bring_page(
     send_page(peer, bytes.view_of(), asked)
 }
 /// False when the file isn't there and the next candidate can be.
-priv fn bring(
+fn bring(
     peer: std.os.Fd, at: api.Address, path: str, is_head: bool, place: Place
     state: std.sync.Mutex<worker.SharedState<Served, client.sites.Event>>
 ) -> bool needs { worker.Wake, std.sys.Net, std.sys.Poll } {
@@ -296,7 +310,7 @@ test "a page gets the files of its folder and its checkout, and a path from the 
 test "only the page of the site is answered, and a player gets the part that it asks for" {
     let text = "GET /work/a%20b.mp4?t=1 HTTP/1.1\r\nHost: a.localhost:5\r\nRange: bytes=5-\r\n\r\n"
     assert parse(text, "a.localhost:5") is .Some(a) && a.path == "/work/a b.mp4" && a.range == .Some((5, .None))
-    assert parse(text, "b.localhost:5") is .None && parse("POST /a HTTP/1.1\r\nHost: a\r\n\r\n", "a") is .None
+    assert parse(text, "b.localhost:5") is .None && parse("PUT /a HTTP/1.1\r\nHost: a\r\n\r\n", "a") is .None
     assert parse("GET /a/%2e%2e/b HTTP/1.1\r\nHost: a\r\n\r\n", "a") is .None
     assert range_of("bytes=2-9") == .Some((2, .Some(9))) && range_of("bytes=-9") is .None && range_of("bytes=9-2") is .None
 }

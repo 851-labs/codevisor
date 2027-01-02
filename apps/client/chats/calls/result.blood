@@ -1,0 +1,91 @@
+/// What a workflow gave back, for a person: without what is empty, and without the wrapping.
+namespace client.chats
+
+/// What such a tool printed, for a person. Some harnesses pass on the blocks of the answer, and others only their text.
+pub fn Gateway.output(g: Gateway, raw: str) -> str {
+    let text = raw.clone()
+    if (try std.json.Value.parse(raw)) is .Ok(value) { text = first_text(value) ?? raw.clone() }
+    if g is .Workflow(_) { workflow_result(text) ?? "" } else { text }
+}
+priv fn first_text(v: std.json.Value) -> Option<str> {
+    match v {
+        .Str { value } => return .Some(value.clone())
+        .List { items } => for i in 0..items.len() {
+            if first_text(items[i]) is .Some(text) { return .Some(text.clone()) }
+        }
+        .Object { keys, values } => for name in ["text", "content"] {
+            for i in 0..keys.len() {
+                if keys[i] == name && first_text(values[i]) is .Some(text) { return .Some(text.clone()) }
+            }
+        }
+        .Null | .Bool { .. } | .Number { .. } => {}
+    }
+    .None
+}
+/// None when there is nothing to show. Text that isn't JSON stays as it is, such as that of an older server.
+priv fn workflow_result(output: str) -> Option<str> {
+    if output.trim().is_empty() { return .None }
+    let .Object { keys, values } = std.json.Value.parse(output) ?? return .Some(output.clone())
+        else { return .Some(output.clone()) }
+    let known = false
+    for i in 0..keys.len() {
+        if keys[i] == "logs" { known = true }
+        if keys[i] == "result" {
+            let clean = tidy(values[i], 0) ?? return .None
+            return .Some(if clean is .Str { value } { value.clone() }
+                else { std.json.encode_pretty_with(clean, std.json.PrettyOptions { indent: 2 }) })
+        }
+    }
+    if known { .None } else { .Some(output.clone()) }
+}
+/// Nothing, and the locators of files, say nothing to a person. JSON in a text is JSON.
+priv fn tidy(v: std.json.Value, depth: u64) -> Option<std.json.Value> {
+    if depth >= 8 { return .Some(v.clone()) }
+    match v {
+        .Null => .None
+        .Bool { .. } | .Number { .. } => .Some(v.clone())
+        .Str { value } => {
+            let text = value.trim()
+            if !text.starts_with("{") && !text.starts_with("[") { return .Some(v.clone()) }
+            let inner = std.json.Value.parse(text) ?? return .Some(v.clone())
+            tidy(inner, depth + 1)
+        }
+        .List { items } => {
+            let kept = std.buf.new<std.json.Value>()
+            for i in 0..items.len() {
+                if tidy(items[i], depth + 1) is .Some(one) { std.buf.push(mut kept, one.clone()) }
+            }
+            .Some(.List { items: move kept })
+        }
+        .Object { keys, values } => {
+            let names = std.buf.new<str>()
+            let kept = std.buf.new<std.json.Value>()
+            for i in 0..keys.len() {
+                if keys[i] == "fileId" && values[i] is .Str { .. } { return .None }
+                let one = tidy(values[i], depth + 1) ?? continue
+                if keys[i] == "artifacts" && one is .List { items } && items.len() == 0 { continue }
+                std.buf.push(mut names, keys[i].clone())
+                std.buf.push(mut kept, one.clone())
+            }
+            if names.len() == 0 { return .None }
+            if names.len() == 1 && names[0] == "value" { return .Some(kept[0].clone()) }
+            .Some(.Object { keys: move names, values: move kept })
+        }
+    }
+}
+
+test "the result of a workflow shows without its wrapping" {
+    assert workflow_result("") is .None && workflow_result("plain words") == .Some("plain words")
+    assert workflow_result(r#"{"result":null,"logs":[]}"#) is .None && workflow_result(r#"{"logs":["a"]}"#) is .None
+    assert workflow_result(r#"{"result":"done"}"#) == .Some("done")
+    assert workflow_result(r#"{"result":{"value":"{\"a\":1,\"b\":null}"}}"#) == .Some("{\n  \"a\": 1\n}")
+    let file = r#"{"result":{"shot":{"fileId":"x","name":"a.png"},"artifacts":[],"title":"Home"}}"#
+    assert workflow_result(file) == .Some("{\n  \"title\": \"Home\"\n}")
+}
+
+test "the text of an answer is found in its blocks" {
+    let skill = Gateway.Skill { name: "a", outcome: .Found }
+    assert skill.output(r#"{"content":[{"type":"text","text":"Hello"}]}"#) == "Hello"
+    assert skill.output(r#""Words""#) == "Words" && skill.output("# Title") == "# Title"
+    assert Gateway.Workflow(std.Box.new(Workflow {})).output(r#"[{"type":"text","text":"{\"result\":7}"}]"#) == "7"
+}

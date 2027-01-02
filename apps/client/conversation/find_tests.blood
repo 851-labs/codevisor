@@ -217,12 +217,12 @@ test "opening or closing Find keeps only the inset for the current split header"
     let _ = s.on(.ShowFind, mut c)
     let find = s.transcript.top
     assert find > 0.0
-    let _ = s.on(.PaneHeader(28.0), mut c)
+    let _ = s.on(.PaneHeader(transcript.Header { h: 28.0 }), mut c)
     assert s.transcript.top == 28.0 + find
     let _ = s.on(.Find(.Close), mut c)
     assert s.transcript.top == 28.0
     let _ = s.on(.ShowFind, mut c)
-    let _ = s.on(.PaneHeader(0.0), mut c)
+    let _ = s.on(.PaneHeader(transcript.Header {}), mut c)
     assert s.transcript.top == find
     let _ = s.on(.Find(.Close), mut c)
     assert s.transcript.top == 0.0
@@ -231,7 +231,7 @@ test "opening or closing Find keeps only the inset for the current split header"
 test "in a split the message viewport starts below Find and returns when it closes" {
     provide { client.samples.Chats } {
         let d = kit.testing.TestWindow.open(380.0, 620.0, Page {
-            state: State.new(client.workspaces.ChatId { text: "example" }), header: 28.0
+            state: State.new(client.workspaces.ChatId { text: "example" }), header: transcript.Header { h: 28.0 }
         })
         let words = std.text.repeat("A line to look for.\n\n", 70)
         let ask = client.chats.Prompt { id: "ask", text: "Read this" }
@@ -250,5 +250,23 @@ test "in a split the message viewport starts below Find and returns when it clos
         d.send_msg(.Find(.Close))
         d.draw_frames(3)
         assert d.rect_of("Messages") == before && d.rect_of("Answer").y == answer.y
+    }
+}
+
+test "under the title bar of a window the messages go on behind Find" {
+    provide { client.samples.Chats } {
+        let bar = transcript.Header { h: kit.TOOLBAR_HEIGHT, kind: .Window }
+        let d = kit.testing.TestWindow.open(380.0, 620.0, Page {
+            state: State.new(client.workspaces.ChatId { text: "example" }), header: bar
+        })
+        let words = std.text.repeat("A line to look for.\n\n", 70)
+        let ask = client.chats.Prompt { id: "ask", text: "Read this" }
+        say(mut d, .Whole(client.chats.Chat { items: [.Prompt(move ask), find_answer("answer", words)] }))
+        d.advance_ms(1500)
+        let before = d.rect_of("Messages")
+        assert before.y == 0.0
+        d.send_msg(.ShowFind)
+        d.draw_frames(3)
+        assert d.rect_of("Messages") == before && d.page.state.transcript.top > kit.TOOLBAR_HEIGHT
     }
 }

@@ -25,6 +25,7 @@ priv fn start(flags: Flags) -> u8 needs { server.app.AppHost, std.sys.Env, std.s
     let build = find_runtime(flags, env).build
     let status_path = server.files.resolved(folder, flags.get("startup-status") ?? server.files.join(places.data, "server-startup.json"))
     let startup = Startup.new(status_path, boot_id, build, move first_start(places, build, is_app_owned(flags)))
+    defer Startup.release(move startup)
     startup.reach(.LoadingRuntime)
     startup.reach(.AcquiringDatabase)
     let status = server.files.resolved(folder, flags.get("upgrade-status") ?? server.files.join(places.data, "data-upgrade.json"))
@@ -33,7 +34,7 @@ priv fn start(flags: Flags) -> u8 needs { server.app.AppHost, std.sys.Env, std.s
         if outcome is .Err(thrown) { return give_up(startup, thrown) }
         return FAILED
     }
-    match try serve(given, mut startup, status) {
+    match try serve(given, startup, status) {
         .Ok(code) => {
             startup.stopped()
             code
@@ -64,14 +65,14 @@ priv fn owner_in(flags: Flags) -> Option<u64> {
     if pid >= 1.0 && pid.floor() == pid { .Some(pid.to_u64()) } else { .None }
 }
 
-priv fn serve(given: Given, mut startup: Startup, status: str) -> u8 needs { server.app.AppHost, std.sys.Signals } fails { server.thrown.Thrown } {
+priv fn serve(given: Given, startup: Startup, status: str) -> u8 needs { server.app.AppHost, std.sys.Signals } fails { server.thrown.Thrown } {
     move_linux_data(given.places, given.boot_id)?
     server.files.create_folders(given.places.data)?
     let _ = server.processes.enter_folder(given.places.data)
     let signals = listen_for_signals()?
     defer server.app.close_signals(move signals)
     let lease = take_lease(given.places.database, given.boot_id, given.is_app_owned)?
-    let outcome = try serve_with(given, lease.claim(), signals, mut startup, status)
+    let outcome = try serve_with(given, lease.claim(), signals, startup, status)
     Lease.release(move lease)
     outcome?
 }
@@ -85,9 +86,9 @@ priv fn listen_for_signals() -> std.sys.SignalWatcher needs { std.sys.Signals } 
 
 priv struct Address { plan: Plan, port: u16, crash: Option<server.telemetry.Crash> }
 
-priv linear struct Opened { id: str, home: server.dbhome.Home, db: server.db.Database }
+linear struct Opened { id: str, home: server.dbhome.Home, db: server.db.Database }
 
-priv fn serve_with(given: Given, claim: Claim, signals: std.sys.SignalWatcher, mut startup: Startup, status: str) -> u8 needs { server.app.AppHost, std.sys.Signals } fails { server.thrown.Thrown } {
+priv fn serve_with(given: Given, claim: Claim, signals: std.sys.SignalWatcher, startup: Startup, status: str) -> u8 needs { server.app.AppHost, std.sys.Signals } fails { server.thrown.Thrown } {
     let crash = if claim.follows_crash { server.telemetry.crash_in_log(logs_folder(given.env, given.places.home), given.runtime.program) } else { Option<server.telemetry.Crash>.None }
     let overseer = start_overseer(claim, owner_in(given.flags))?
     defer Overseer.dismiss(move overseer)
@@ -96,10 +97,10 @@ priv fn serve_with(given: Given, claim: Claim, signals: std.sys.SignalWatcher, m
     let address = Address { plan, port: listener.port, crash }
     std.sys.Stdio.eprintln("Codevisor server claimed port ${address.port}")
     remember_port(given.places.data, address.port, given.boot_id)
-    let doorkeeper = post_doorkeeper(move listener, Greeting { settings: given.identity(), upgrade_status: status.clone() })?
+    let doorkeeper = post_doorkeeper(move listener, Greeting { settings: given.identity(), upgrade_file: status.clone() })?
     startup.reach(.OpeningDatabase)
-    match move try open_data(given, startup, status) {
-        .Ok(opened) => serve_data(given, address, move opened, move doorkeeper, overseer, signals, mut startup)?,
+    match move try open_data(given, claim, signals, startup, status) {
+        .Ok(opened) => serve_data(given, address, move opened, move doorkeeper, overseer, signals, startup)?,
         .Err(thrown) => {
             // An app needs a moment to show this. A guard only needs the report, and then brings the old version back.
             if !startup.is_guarded() && upgrade_failed(status, given.boot_id) { let _ = try std.sys.Signals.wait(signals, .Some(FAILED_UPGRADE_GRACE_NS)) }
@@ -109,10 +110,10 @@ priv fn serve_with(given: Given, claim: Claim, signals: std.sys.SignalWatcher, m
     }
 }
 
-priv fn open_data(given: Given, startup: Startup, status: str) -> Opened needs { server.app.AppHost } fails { server.thrown.Thrown } {
+fn open_all(given: Given, startup: Startup, status: str) -> Opened needs { server.app.AppHost } fails { server.thrown.Thrown } {
     if given.flags.get("db") is .None || given.places.is_standard(given.env) { move_temporary_data(given.places)? }
     server.storage.recover_interrupted_move(worktrees_root(given.places.home, given.env), storage_journal(given.places.data))?
-    provide { Narrated(startup.clone(), status.clone()) } {
+    provide { Narrated(startup, status.clone()) } {
         adopt_former_layout(given.places, worktrees_root(given.places.home, given.env))?
         match move try open_database(given, startup) {
             .Ok(opened) => opened,
@@ -140,7 +141,7 @@ priv fn upgrade_failed(status: str, boot_id: str) -> bool needs { std.sys.Fs } {
     if read_state(status) is .Some(step) { step.is_text("state", "failed") && step.is_text("bootId", boot_id) } else { false }
 }
 
-priv fn serve_data(given: Given, address: Address, move opened: Opened, move doorkeeper: Doorkeeper, overseer: Overseer, signals: std.sys.SignalWatcher, mut startup: Startup) -> u8 needs { server.app.AppHost, std.sys.Signals } fails { server.thrown.Thrown } {
+priv fn serve_data(given: Given, address: Address, move opened: Opened, move doorkeeper: Doorkeeper, overseer: Overseer, signals: std.sys.SignalWatcher, startup: Startup) -> u8 needs { server.app.AppHost, std.sys.Signals } fails { server.thrown.Thrown } {
     let Opened { id, home, db } = move opened
     let saver = server.dbhome.start_saver(home)
     defer server.dbhome.stop_saver(move saver)
@@ -149,17 +150,17 @@ priv fn serve_data(given: Given, address: Address, move opened: Opened, move doo
     let way = server.link.Way.Start { words: given.runtime.runner_words(given.env, given.places.data, settings.video_tool), env: given.env.clone() }
     let app = server.app.open_app(settings, move db, way)
     if address.crash is .Some(crash) { server.telemetry.report_crash(app, crash) }
-    let outcome = try serve_app(app, address.port, move doorkeeper, overseer, signals, mut startup)
+    let outcome = try serve_app(app, address.port, move doorkeeper, overseer, signals, startup)
     let was_asked = app.was_asked_to_stop() || overseer.is_abandoned()
     server.app.App.stop(move app)
     let told = outcome?
     if was_asked { 0 } else { exit_code(told) }
 }
 
-priv fn exit_code(told: Option<std.sys.Signal>) -> u8 { if told is .Some(.Int) { INTERRUPTED } else { STOPPED } }
+fn exit_code(told: Option<std.sys.Signal>) -> u8 { if told is .Some(.Int) { INTERRUPTED } else { STOPPED } }
 
-priv fn serve_app(app: server.app.App, port: u16, move doorkeeper: Doorkeeper, overseer: Overseer, signals: std.sys.SignalWatcher, mut startup: Startup) -> Option<std.sys.Signal> needs { server.app.AppHost, std.sys.Signals } fails { server.thrown.Thrown } {
-    let recovered = try app.recover_unless_told(signals, { => show_restoring(app, startup) }, { done, total => startup.work("chats", "Checking your chats", done.to_f64(), total.to_f64()) })
+priv fn serve_app(app: server.app.App, port: u16, move doorkeeper: Doorkeeper, overseer: Overseer, signals: std.sys.SignalWatcher, startup: Startup) -> Option<std.sys.Signal> needs { server.app.AppHost, std.sys.Signals } fails { server.thrown.Thrown } {
+    let recovered = try app.recover_unless_told(signals, { => show_restoring(app, startup) }, { done, total => startup.work("chats", "Checking unfinished chats", done.to_f64(), total.to_f64()) })
     let listener = Doorkeeper.step_aside(move doorkeeper)
     let is_ready = recovered is .Ok(.None)
     if !is_ready {

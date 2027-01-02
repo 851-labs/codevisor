@@ -26,8 +26,8 @@ priv fn abilities(app: server.app.App, offer: Offer) -> server.values.Value need
         if problem_with(app, display) is .Some(why) { unavailable.push(unavailable_entry(display.id(), display.name, why)) } else { shown.push(entry_for(display)) }
     }
     if shown.is_empty() { return none_can_be_viewed(unavailable) }
-    let reply = server.values.object().with_number("version", 1).with_text("status", "available").with_text("provider", "vnc").with_flag("controlLease", offer.displays.all({ display => display.preview is .None })).with("displays", server.values.list(shown))
-    if offer.displays.any({ display => display.has_audio }) { reply.put("abilities", server.values.texts(["vnc-audio-v1"])) }
+    let reply = server.values.object().with_number("version", 1).with_text("status", "available").with_text("provider", "vnc").with_flag("controlLease", offer.displays.all({ display => !(display.kind is .Window { .. }) })).with("displays", server.values.list(shown))
+    if offer.displays.any({ display => display.has_audio() }) { reply.put("abilities", server.values.texts(["vnc-audio-v1"])) }
     if unavailable.is_empty() { return reply }
     reply.with("unavailable", server.values.list(unavailable))
 }
@@ -36,11 +36,11 @@ priv fn problem_with(app: server.app.App, display: Display) -> Option<str> needs
     if std.os.target() == .Windows { return .None }
     match private_socket(display.socket) {
         .Private { path } => {
-            if !display.is_screen { app.vnc_seats.log_when_new("socket", "") }
+            if !display.is_screen() { app.vnc_seats.log_when_new("socket", "") }
             .None
         },
         .Refused { problem, detail } => {
-            if !display.is_screen { app.vnc_seats.log_when_new("socket", "not shared: $detail") }
+            if !display.is_screen() { app.vnc_seats.log_when_new("socket", "not shared: $detail") }
             .Some(why_not_reachable(display, problem))
         },
     }
@@ -57,7 +57,7 @@ priv fn unavailable_entry(id: str, name: str, problem: str) -> server.values.Val
 priv fn entry_for(display: Display) -> server.values.Value {
     let entry = server.values.object().with_text("id", display.id()).with_text("name", display.name).with_number("width", 0).with_number("height", 0)
     if display.is_scalable() { entry.put("scales", server.values.list([server.values.number(1), server.values.number(2)])) }
-    if display.size is .Some(size) {
+    if display.size() is .Some(size) {
         entry.put("defaultWidth", server.values.number(size.width))
         entry.put("defaultHeight", server.values.number(size.height))
     }

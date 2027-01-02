@@ -17,20 +17,13 @@ pub fn known_model(models: Vec<str>, value: str) -> Option<u64> {
 }
 
 pub fn highest_thinking_level(levels: Vec<str>) -> Option<str> {
-    let best: Option<str> = .None
-    let best_rank: Option<u64> = .None
+    let best: Option<(str, u64)> = .None
     for level in levels {
         let rank = rank_of(level)
-        let is_better = match best_rank {
-            .None => best is .None || rank is .Some(_),
-            .Some(known) => (rank ?? 0) >= known && rank is .Some(_),
-        }
-        let is_equally_unknown = best_rank is .None && rank is .None
-        if !is_better && !is_equally_unknown { continue }
-        best = .Some(level.clone())
-        best_rank = rank
+        if best is .Some((_, highest)) && rank < highest { continue }
+        best = .Some((level.clone(), rank))
     }
-    best
+    if best is .Some((level, _)) { .Some(level.clone()) } else { .None }
 }
 
 pub fn offered_values(option: server.values.Value) -> Vec<str> {
@@ -85,9 +78,10 @@ pub fn mode_choice(canonical: str, description: str, id: str, name: str) -> serv
         .with_text("name", name)
 }
 
-priv fn rank_of(level: str) -> Option<u64> {
-    for index in 0..THINKING_LEVELS.len { if THINKING_LEVELS[index] == level { return .Some(index) } }
-    .None
+/// An unknown level ranks below every known one.
+priv fn rank_of(level: str) -> u64 {
+    for index in 0..THINKING_LEVELS.len { if THINKING_LEVELS[index] == level { return index + 1 } }
+    0
 }
 
 priv fn is_control_letter(letter: std.text.Char) -> bool { letter < ' ' && letter != '\t' && letter != '\n' && letter != '\r' || letter == '\u{7f}' }

@@ -24,7 +24,7 @@ fn ask_for_extension(run: server.gateway.Run) -> server.values.Value needs { ser
         let left = until.saturating_sub(std.sys.Clock.now())
         if left == 0 { return outcome("timeout") }
         if server.chrome.is_connected(app) { return installed(run) }
-        if run.remote is .Some(_) || server.gateway.is_external(run.door.chat) { fail plain(NO_CHAT) }
+        if run.caller_origin() is .Some(_) || server.gateway.is_external(run.door.chat) { fail plain(NO_CHAT) }
         let copy = copy_here()
         let told = server.asking.ask(app, run.door.chat, TOPIC, copy.shown(is_waiting), left, { => run.is_stopped() }, { => server.chrome.is_connected(app) }) catch { failure => fail plain(failure.message) }
         match told {

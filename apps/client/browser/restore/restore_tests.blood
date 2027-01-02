@@ -4,8 +4,21 @@ test "only a shareable web address can replace a blank pane on restore" {
     let s = State.new("")
     for url in ["file:///tmp", "https://example.org/return?code=secret", "two words"] {
         s.restore_visit(.Saved(.Some(client.web.Navigation { url: url.clone(), title: "Private" })))
-        assert s.address == HOME && s.title == "Browser"
+        assert s.address == HOME && s.title is .None
     }
     s.restore_visit(.Saved(.Some(client.web.Navigation { url: "https://example.org/guide", title: "Guide" })))
-    assert s.address == "https://example.org/guide" && s.title == "Guide"
+    assert s.address == "https://example.org/guide" && s.title == .Some("Guide")
+}
+
+test "a page that never began without its machine opens once the machine is back" {
+    let s = State.new("https://example.org/guide")
+    s.load = .Unavailable(-130)
+    s.recover()
+    assert s.load is .Unopened && s.address == "https://example.org/guide"
+    // Nothing is wrong with the machine here, and a page that was there may have sent a form.
+    for load in [Load.Unavailable(-300), .Failed(webview.Page { slot: 1 }, -130)] {
+        s.load = load
+        s.recover()
+        assert !(s.load is .Unopened)
+    }
 }

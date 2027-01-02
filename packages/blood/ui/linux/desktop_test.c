@@ -204,10 +204,11 @@ static bool note_changes(void) { return true; }
 static void no_caret(Window *w, CaretNews news) { (void)w; (void)news; }
 static void no_cursor(Window *w, uint32_t cursor) { (void)w; (void)cursor; }
 static float no_screen(const Window *w) { (void)w; return 0.0f; }
+static void note_move(Window *w);
 static const Desktop notes = {
     .clipboard_changes = note_changes, .caret = no_caret, .point = no_cursor, .refresh_hz = no_screen,
     .raise = note_raise, .foreign = note_foreign, .close = nothing, .limit = nothing,
-    .types = note_types, .read = note_read, .write = note_write, .drag = note_drag, .answer = note_answer,
+    .move = note_move, .types = note_types, .read = note_read, .write = note_write, .drag = note_drag, .answer = note_answer,
 };
 
 static HostEvent last_of(uint64_t host, uint32_t kind) {
@@ -420,6 +421,77 @@ static void test_selected(uint64_t host) {
     assert(blood_ui_selected_read(host, NULL, 0u) == 10u);
     board_keep(BOARD_SELECTION, NULL);
 }
+// ---- Fingers
+
+#include "../touch_test.inc"
+static struct { uint32_t count; HostEvent first, last; } felt; // Of clicks and scrolling.
+static void feel(uint64_t host) {
+    HostEvent all[64];
+    const uint64_t n = blood_ui_drain(host, all, 64u);
+    felt = (typeof(felt)){ 0 };
+    for (uint64_t i = 0; i < n; i++) {
+        if (all[i].kind != UI_INBOX_EV_DOWN && all[i].kind != UI_INBOX_EV_UP && all[i].kind != UI_INBOX_EV_SCROLL) continue;
+        if (!felt.count++) felt.first = all[i];
+        felt.last = all[i];
+    }
+}
+static bool felt_click(uint64_t host, uint32_t button) {
+    feel(host);
+    return felt.count == 2u && felt.first.kind == UI_INBOX_EV_DOWN && felt.last.kind == UI_INBOX_EV_UP && felt.last.mods == button << UI_BUTTON_SHIFT;
+}
+static void tap_at(uint64_t host, uint32_t id, float x, float y) {
+    BORROW(w, host);
+    touch_down(w, id, x, y);
+    touch_up(id);
+}
+static uint32_t window_moves;
+static void note_move(Window *w) { (void)w; window_moves++; }
+static void test_fingers(uint64_t host) {
+    BORROW(w, host);
+    feel(host);
+    tap_at(host, 7u, 20.0f, 100.0f);
+    assert(felt_click(host, UI_BUTTON_LEFT) && felt.last.a == 320 && felt.last.b == 1600 && !touch_window(7u));
+    // It rested for long enough.
+    touch_down(w, 7u, 20.0f, 100.0f);
+    assert(touch_due() == w->touch.since + TOUCH_REST_MS * 1000000uLL);
+    touch_run(w->touch.since);
+    assert(touch_due() != UINT64_MAX);
+    touch_run(touch_due());
+    assert(touch_due() == UINT64_MAX);
+    touch_up(7u);
+    assert(felt_click(host, UI_BUTTON_RIGHT));
+    // A quick one glides on, and the next finger stops that without a click.
+    touch_down(w, 7u, 20.0f, 150.0f);
+    for (float y = 140.0f; y > 60.0f; y -= 10.0f) { touch_move(7u, 20.0f, y); usleep(4000); }
+    touch_up(7u);
+    feel(host);
+    assert(felt.first.kind == UI_INBOX_EV_SCROLL && w->glide.state == GLIDE_RUNS);
+    tap_at(host, 8u, 20.0f, 100.0f);
+    assert(w->glide.state == GLIDE_NONE && (feel(host), !felt.count));
+    tap_at(host, 8u, 20.0f, 100.0f);
+    assert(felt_click(host, UI_BUTTON_LEFT));
+    // The toolbar doesn't scroll, and the window goes with the finger once the app has seen that nothing is there.
+    touch_down(w, 9u, 60.0f, 20.0f);
+    touch_move(9u, 70.0f, 20.0f);
+    feel(host);
+    assert(felt.count == 1u && felt.first.kind == UI_INBOX_EV_DOWN && blood_ui_move_window(host) && !window_moves);
+    touch_move(9u, 80.0f, 20.0f);
+    assert(window_moves == 1u && !w->held && !w->touch.fingers && !touch_window(9u));
+    touch_up(9u);
+    feel(host);
+    assert(!felt.count);
+    tap_at(host, 9u, 20.0f, 100.0f);
+    assert(felt_click(host, UI_BUTTON_LEFT));
+    // The system takes them all.
+    touch_down(w, 1u, 20.0f, 100.0f);
+    touch_down(w, 2u, 60.0f, 100.0f);
+    assert(w->touch.fingers == 2u && touch_window(2u) == w);
+    touch_lost();
+    assert(!w->touch.fingers && !touch_window(1u) && w->touch.now.kind == NO_TOUCH && (feel(host), !felt.count));
+}
+
+// ---- Drops
+
 static uint32_t drop_seen(uint64_t host) { return last_of(host, UI_EV_DROP).mods; }
 static void test_drops(uint64_t host) {
     char source[256];
@@ -440,7 +512,7 @@ static void test_drops(uint64_t host) {
     assert(blood_ui_answer_drop(host, UI_TAKES_NOT) && answered == WAY_NONE && drag_lands(w) == WAY_NONE && (drop_seen(host) & 7u) == UI_DROP_LEAVE);
 }
 // A web page in the right half of the window.
-static struct { GuestDrag over; char files[64]; uint32_t drags, lent_as; } page;
+static struct { GuestDrag over; char files[64], found[16], pasted[16]; uint32_t drags, lent_as; GuestFinger finger; uint32_t touches; bool has_keys; } page;
 static void page_hears(void *guest, const GuestDrag *over, const GuestLoad *load) {
     (void)guest;
     page.over = *over;
@@ -450,10 +522,68 @@ static void page_hears(void *guest, const GuestDrag *over, const GuestLoad *load
 static void page_lent(void *guest, uint32_t way, float x, float y) { (void)guest; (void)x; (void)y; page.lent_as = way; }
 static void page_lies(void *guest, uint32_t width, uint32_t height, float scale, float each_second) { (void)guest; (void)width; (void)height; (void)scale; (void)each_second; }
 static void page_has(void *guest, bool has) { (void)guest; (void)has; }
+static void page_keyed(void *guest, bool has) { (void)guest; page.has_keys = has; }
+static void page_touched(void *guest, const GuestFinger *what) { (void)guest; page.finger = *what; page.touches++; }
 static void page_points(void *guest, const GuestPointer *what) { (void)guest; (void)what; }
+static void page_finds(void *guest, const GuestCopy *copy) { (void)guest; (void)snprintf(page.found, sizeof page.found, "%.*s", (int)copy->text_size, (const char *)copy->text); }
+static void page_pastes(void *guest, const GuestCopy *copy) { (void)guest; (void)snprintf(page.pasted, sizeof page.pasted, "%.*s", (int)copy->text_size, (const char *)copy->text); }
+static bool pastes_in_page(Window *w, const char *text) {
+    page.pasted[0] = 0;
+    assert(guests_button(w, UI_BUTTON_MIDDLE, true) && guests_button(w, UI_BUTTON_MIDDLE, false));
+    return !strcmp(page.pasted, text);
+}
+static void test_selected_in_page(uint64_t host, uint32_t slot) {
+    Settings *const now = (Settings *)settings();
+    BORROW(w, host);
+    w->at_x = 160.0f;
+    w->at_y = 20.0f;
+    page.found[0] = 0;
+    assert(blood_ui_clipboard_write(host, (const uint8_t *)"copied", 6u) && blood_ui_selected_write(host, (const uint8_t *)"picked", 6u));
+    assert(pastes_in_page(w, "picked") && !page.found[0]);
+    // It has the clipboard again before anything else could paste.
+    assert(guests_button(w, UI_BUTTON_LEFT, true) && !strcmp(page.found, "copied") && guests_button(w, UI_BUTTON_LEFT, false));
+    guest_points_as(slot, GUEST_HAND);
+    assert(pastes_in_page(w, ""));
+    guest_points_as(slot, GUEST_ARROW);
+    now->middle_in_text = MIDDLE_DOES_NOTHING;
+    assert(pastes_in_page(w, ""));
+    now->middle_in_text = MIDDLE_PASTES;
+    guest_selects(slot, "in the page", 11u);
+    assert(pastes_in_page(w, "in the page") && blood_ui_selected_read(host, NULL, 0u) == 11u);
+    board_keep(BOARD_SELECTION, NULL);
+    assert(pastes_in_page(w, ""));
+}
+// A page gets the fingers themselves, also where they leave its place. Only a tap or a rest brings it the keyboard.
+static void test_fingers_in_page(uint64_t host, uint32_t slot) {
+    BORROW(w, host);
+    guest_has_keyboard(slot, false);
+    w->focus = WINDOW_FOCUSED;
+    feel(host);
+    page.touches = 0u;
+    touch_down(w, 3u, 160.0f, 120.0f);
+    assert(page.touches == 1u && page.finger.act == GUEST_FINGER_DOWN && page.finger.id == 3u && page.finger.x == 10.0f && page.finger.y == 120.0f);
+    touch_move(3u, 140.0f, 60.0f);
+    touch_down(w, 4u, 20.0f, 60.0f);
+    assert(page.touches == 3u && page.finger.act == GUEST_FINGER_DOWN && page.finger.id == 4u && page.finger.x == -130.0f);
+    touch_up(4u);
+    touch_up(3u);
+    feel(host);
+    assert(page.touches == 5u && page.finger.act == GUEST_FINGER_UP && !page.has_keys && !felt.count);
+    tap_at(host, 3u, 160.0f, 120.0f);
+    assert(page.touches == 7u && page.has_keys && felt_click(host, UI_BUTTON_LEFT));
+    guest_has_keyboard(slot, false);
+    touch_down(w, 3u, 160.0f, 120.0f);
+    touch_run(touch_due());
+    assert(page.has_keys && felt_click(host, UI_BUTTON_LEFT));
+    touch_lost();
+    assert(page.finger.act == GUEST_FINGER_LOST && (feel(host), !felt.count));
+    tap_at(host, 3u, 20.0f, 120.0f);
+    assert(page.touches == 9u && felt_click(host, UI_BUTTON_LEFT));
+    w->focus = WINDOW_BLURRED;
+}
 static void test_page(uint64_t host) {
     enum { PAGE = 5 };
-    static const GuestCalls calls = { .lies = page_lies, .shows = page_has, .has_keyboard = page_has, .points = page_points, .drags = page_hears, .lent = page_lent };
+    static const GuestCalls calls = { .lies = page_lies, .shows = page_has, .has_keyboard = page_keyed, .points = page_points, .touches = page_touched, .finds = page_finds, .pastes = page_pastes, .drags = page_hears, .lent = page_lent };
     const float at[37] = { 150.0f, 0.0f, 150.0f, 200.0f, 150.0f, 0.0f, 150.0f, 200.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f };
     BORROW(w, host);
     assert(blood_ui_place_surfaces(host, &(uint32_t){ PAGE }, 1u, at, 37u) && guest_arrives(host, PAGE, &calls, &page));
@@ -478,7 +608,9 @@ static void test_page(uint64_t host) {
     assert(!guest_lends(PAGE, &loan));
     w->at_x = 160.0f;
     w->at_y = 20.0f;
-    assert(guests_move(w, true) && guests_button(w, UI_BUTTON_LEFT, true) && guest_lends(PAGE, &loan) && !guests_hold(w));
+    // The app hears of a press with any button, because its keyboard goes there.
+    assert(guests_move(w, true) && guests_button(w, UI_BUTTON_RIGHT, true) && last_of(host, UI_INBOX_EV_DOWN).kind && guests_button(w, UI_BUTTON_RIGHT, false));
+    assert(guests_button(w, UI_BUTTON_LEFT, true) && guest_lends(PAGE, &loan) && !guests_hold(w));
     assert(lent_as.ways == (WAY_COPY | WAY_LINK) && holds(cargo_read(board_cargo(BOARD_DRAG), TYPE_TEXT), "https://a.test/") && !guest_lends(PAGE, &loan));
     (void)drag_over(w, 160.0f, 20.0f, WAY_COPY, ASKS_NOTHING);
     guest_takes(PAGE, GUEST_LINK);
@@ -486,6 +618,8 @@ static void test_page(uint64_t host) {
     drag_leaves(w);
     drag_ends(WAY_COPY);
     assert(page.lent_as == WAY_COPY && !board_cargo(BOARD_DRAG));
+    test_selected_in_page(host, PAGE);
+    test_fingers_in_page(host, PAGE);
     guest_leaves(PAGE);
     assert(!drag_over(w, 160.0f, 20.0f, WAY_COPY, ASKS_NOTHING) && (drop_seen(host) & 7u) == UI_DROP_OVER);
     drag_leaves(w);
@@ -755,6 +889,8 @@ int main(int count, char **words) {
     test_cargo(getenv("HOME"));
     test_clipboard(host);
     test_selected(host);
+    test_gestures();
+    test_fingers(host);
     test_drops(host);
     test_lending(host);
     test_page(host);

@@ -18,6 +18,8 @@ struct FrameImages { face: simulators.FaceId, images: Vec<ui.ImageId> }
 /// of Computer Use and the desktops.
 priv const FIRST_DEVICE_SLOT: u32 = 32
 /// A second pane joining an idle device needs both its last geometry and its current texture.
+// Independent: the shape of a device, its last picture and a blurred one come apart from each other. `held` waits only
+// while `wake` says so, and for a device that doesn't fold not at all.
 struct Viewer {
     id: simulators.StreamId
     /// The first of its two textures. A device that folds shows another screen then, with another shape. The last

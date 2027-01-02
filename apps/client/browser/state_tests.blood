@@ -154,6 +154,22 @@ test "the page asks for a menu and for files, and always hears an answer" {
     ]
 }
 
+test "a menu of a page has the submenus that the page gives it" {
+    let inside: Vec<webview.MenuItem> = [
+        webview.MenuItem { id: 8, kind: .Plain, enabled: true, label: "Copy selector" }
+    ]
+    let items: Vec<webview.MenuItem> = [
+        webview.MenuItem { id: 0, kind: .Plain, enabled: true, label: "Copy", items: .Some(move inside) }
+        webview.MenuItem { id: 9, kind: .Plain, enabled: true, label: "Paste" }
+    ]
+    let given = webview.Menu { id: 3, x: 0.0, y: 0.0, items: move items }
+    let menu = given.choices()
+    let nodes = menu.nodes()
+    assert nodes.len() == 4 && nodes[0] is .SubmenuStart { label, .. } && label == "Copy"
+    assert nodes[1] is .Item { label: first, .. } && first == "Copy selector" && nodes[2] is .SubmenuEnd
+    assert nodes[3] is .Item { label: last, .. } && last == "Paste"
+}
+
 test "a rejected address stays editable and Escape restores the current location" {
     let s = State.new("localhost:3000")
     let c = ui.Cmds.new<Msg>()
@@ -185,6 +201,18 @@ test "find and zoom stay on the focused browser" {
         .Find("x", .Start), .Find("x", .Forward), .Find("x", .Backward), .EndFind, .Keyboard(true)
         .Zoom(.In), .Zoom(.Out), .Zoom(.Reset)
     ]
+}
+
+test "the search bar stays open on the next page, without the count of the one before" {
+    let d = kit.testing.TestWindow.open(620.0, 400.0, Pane { state: opened() })
+    d.key(.Char('f'), ui.Mods { cmd: true })
+    d.type_text("x")
+    d.send_msg(.Update(event(1, .Matches(20))))
+    d.send_msg(.Update(event(2, .Started(HOME.clone()))))
+    assert d.page.state.find is .Open(.None) && !d.shows("1 of 20")
+    d.key(.Enter)
+    d.send_msg(.Update(event(2, .Matches(3))))
+    assert d.shows("1 of 3") && d.page.state.commands == [.Find("x", .Start), .Find("x", .Forward)]
 }
 
 test "dismissing a superseded page dialog never answers its replacement" {
@@ -409,4 +437,52 @@ test "a hint of the page shows under the pointer, and goes with the page" {
     d.send_msg(.Update(event(2, .Started(HOME.clone()))))
     d.advance_ms(2000)
     assert d.page.state.tips.visible_text() == ""
+}
+
+/// Says only which way leads to the machine now.
+priv layer Ways(now: view std.sync.Mutex<Option<u64>>): client.web.Routes {
+    fn connect(_machine: client.workspaces.MachineId) -> core.RequestId { core.RequestId.new(1) }
+    fn way(_machine: client.workspaces.MachineId) -> Option<u64> { now.with { w => w.clone() } }
+    fn keep(_machines: Vec<str>) {}
+    fn diagnose(_machine: client.workspaces.MachineId, _authority: str) -> core.RequestId { core.RequestId.new(1) }
+    fn restore(_machine: client.workspaces.MachineId, _pane: str) -> core.RequestId { core.RequestId.new(1) }
+    fn publish(_machine: client.workspaces.MachineId, _pane: str, _navigation: client.web.Navigation) {}
+    fn launch(_machine: client.workspaces.MachineId, _page: client.web.Launch) -> core.RequestId {
+        core.RequestId.new(1)
+    }
+    fn offers(_machine: client.workspaces.MachineId) -> core.RequestId { core.RequestId.new(1) }
+    fn take() -> Vec<client.web.Reply> { [] }
+}
+
+test "a page that lost its machine opens again by itself over the next way, and tries each only once" {
+    let now: std.sync.Mutex<Option<u64>> = std.sync.Mutex.new(.Some(1))
+    defer { let _ = std.sync.Mutex.into_inner(move now) }
+    let machine = client.workspaces.MachineId { text: "one" }
+    provide { Ways(now) } {
+        for lost in [Load.Failed(webview.Page { slot: 42 }, -130), Load.Unavailable(-130)] {
+            now.with { mut w => w = .Some(1) }
+            let s = State { way: .Some(1), ..opened() }
+            s.load = lost
+            s.take_new_way(machine)
+            assert s.next.is_none()
+            now.with { mut w => w = .None }
+            s.take_new_way(machine)
+            assert s.next.is_none()
+            now.with { mut w => w = .Some(2) }
+            s.take_new_way(machine)
+            assert s.next == .Some(.Visit(HOME.clone()))
+            // What somebody asks for meanwhile comes first.
+            s.next = .Some(.Back)
+            s.take_new_way(machine)
+            assert s.next == .Some(.Back)
+            s.next = .None
+            s.way = .Some(2)
+            s.take_new_way(machine)
+            assert s.next.is_none()
+        }
+        let other = State { way: .Some(1), ..opened() }
+        other.load = .Failed(webview.Page { slot: 42 }, -105)
+        other.take_new_way(machine)
+        assert other.next.is_none()
+    }
 }

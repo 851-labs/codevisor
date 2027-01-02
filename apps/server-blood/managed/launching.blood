@@ -66,11 +66,11 @@ priv fn check_progress(pid: u64, until: u64, phase: str) needs { server.app.AppH
     fail not_connected()
 }
 
-priv fn not_connected() -> Trouble { trouble(0, "The updated runner failed to connect") }
+priv fn not_connected() -> Trouble { broken("The updated runner failed to connect") }
 
 priv fn launch(places: Places, verifies: bool) -> u64 needs { server.app.AppHost } fails { Trouble } {
     let env = server.environment.Environment.inherited()
-    let lock = server.harness.locate("flock", env) ?? fail trouble(0, "Updating a sandbox needs the flock program")
+    let lock = server.harness.locate("flock", env) ?? fail broken("Updating a sandbox needs the flock program")
     let log_file = server.files.join(places.data, LOG_FILE)
     if !server.files.exists(log_file) { std.os.close_quiet(move checked(move try server.files.create_file(log_file, LOG_MODE))?) }
     let command = std.sys.command(lock)

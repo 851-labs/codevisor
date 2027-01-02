@@ -7,11 +7,11 @@ priv const GLASS_PRESS_GROWTH: f32 = 0.03
 priv const GLASS_BUTTON_HEIGHT: f32 = 34.0
 
 /// What is on glass has the full color of text, unless it is off or its window isn't in front. There `is_selected` is a
-/// little stronger.
+/// little stronger. On macOS 26 it is as strong as the title in the title bar.
 @budget(max_heap_allocs: 0)
 fn Palette.glass_symbol_color(p: Palette, enabled: bool, is_selected: bool = false) -> ui.Color {
     if !enabled { return p.ink(if p.dark { 0.25 } else { 0.31 }) }
-    if p.is_active { return p.ink(1.0) }
+    if p.is_active { return p.ink(if !(p.system is .Mac26) || p.has_increased_contrast { 1.0 } else if p.dark { 0.9 } else { 0.7 }) }
     if p.has_increased_contrast { return p.ink(0.45) }
     p.ink(if p.dark { 0.26 } else { 0.33 } + if is_selected { 0.03 } else { 0.0 })
 }
@@ -85,7 +85,7 @@ fn glass_capsule<Msg>(
     let room = v.open_col("glass room", ui.Box { h: .Fill, align: .Center, justify: .Center })
     let round = p.capsule_radius(h) + if p.capsule_radius(h) < h / 2.0 { 0.0 } else { by }
     let look = turn.blend(ui.GlassLook { press: ui.clamp01(lift), ..p.glass(round) })
-    v.glass("glass", look, .Fixed(w + by * 2.0), .Fixed(h + by * 2.0))
+    if !p.is_on_panel { v.glass("glass", look, .Fixed(w + by * 2.0), .Fixed(h + by * 2.0)) }
     v.end(move room)
     let style = v.style(ui.Style { blocks_input: false, opacity: turn.content_opacity })
     let on = v.open_stack("on", ui.Box { h: .Fill, style })
@@ -192,6 +192,8 @@ fn glass_highlight<Msg>(mut v: ui.View<Msg>, r: ui.Rect, whole: WholeShare, f: I
 
 @derive(Copy) pub struct GlassIconButton {
     pub side: f32 = GLASS_BUTTON_HEIGHT
+    /// 0 is round, as wide as it is tall.
+    pub w: f32 = 0.0
     pub size: f32 = 13.0
     /// The symbol's weight, one of the `ui.SYMBOL_*`.
     pub weight: u8 = 0
@@ -206,32 +208,33 @@ pub fn glass_icon_button<Msg>(
 ) {
     let id = glass_id(v.scope_id().child(key))
     let f = interaction(mut v, id, b.state, p)
+    let w = if b.w > 0.0 { b.w } else { b.side }
     v.stack(
         key,
         ui.Box {
-            w: .Fixed(b.side), h: .Fixed(b.side), style: v.style(
+            w: .Fixed(w), h: .Fixed(b.side), style: v.style(
                 ui.Style { radius: p.capsule_radius(b.side), focus_for: id }
             )
         }
     ) { mut v =>
         let (turn, p) = adaptive_glass(mut v, p)
         let (turn, ink) = turn.prominent(b.is_prominent, b.state.is_enabled, p)
-        glass_capsule(mut v, b.side, b.side, f.is_pressed, turn, p) { mut v =>
-            let r = ui.Rect.new(0.0, 0.0, b.side, b.side)
+        glass_capsule(mut v, w, b.side, f.is_pressed, turn, p) { mut v =>
+            let r = ui.Rect.new(0.0, 0.0, w, b.side)
             glass_highlight(mut v, r, WholeShare.all(r), f, p)
             preview_focus_ring(mut v, f, r, p.capsule_radius(r.h), p)
             hit_area(mut v, label, b.state, move msg)
-            draw_symbol(mut v, "symbol", symbol, b.side / 2.0, b.size, b.weight, ink)
+            draw_symbol(mut v, "symbol", symbol, w / 2.0, b.size, b.weight, ink)
         }
     }
 }
 
-/// A toolbar's round button, 36 wide on the Mac.
+/// A toolbar's round button, 36 wide on the Mac if `w` is 0.
 pub fn toolbar_button<Msg>(
-    mut v: ui.View<Msg>, key: str, label: str, symbol: Symbol, use: ControlState, p: Palette, move msg: Msg
+    mut v: ui.View<Msg>, key: str, label: str, symbol: Symbol, use: ControlState, p: Palette, move msg: Msg, w: f32 = 0.0
 ) {
     let weight = ui.SYMBOL_MEDIUM | ui.SYMBOL_LARGE
-    let look = GlassIconButton { side: p.metrics.toolbar_control_height, size: TOOLBAR_SYMBOL, weight, state: use }
+    let look = GlassIconButton { w, side: p.metrics.toolbar_control_height, size: TOOLBAR_SYMBOL, weight, state: use }
     glass_icon_button(mut v, key, label, symbol, look, p, move msg)
 }
 const TOOLBAR_SYMBOL: f32 = 13.0

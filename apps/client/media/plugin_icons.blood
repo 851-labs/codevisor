@@ -1,0 +1,139 @@
+namespace client.media
+
+/// The icons of the plugins that something shows, each asked for once. Who shows one says so with `want`, and looks it
+/// up with `picture`.
+pub struct PluginIcons { priv is_dark: bool = false, priv icons: Vec<PluginIcon> = [] }
+pub fn PluginIcons.new() -> PluginIcons { PluginIcons {} }
+struct PluginIcon {
+    machine: str
+    plugin: str
+    /// What `ui.Picture` knows it by, or nothing without one. The last one stays while another is on its way.
+    picture: str = ""
+    round: IconRound = .Due
+}
+/// `Changed` asks the machine, also when there is a copy here.
+enum IconRound { Due, Changed, Asking(core.RequestId), Settled }
+
+@budget(max_heap_allocs: 0)
+fn PluginIcon.belongs(i: PluginIcon, machine: str, plugin: str) -> bool { i.machine == machine && i.plugin == plugin }
+
+/// Says whether nobody wanted it before. `ask` then has something to do.
+pub fn PluginIcons.want(mut s: PluginIcons, machine: str, plugin: str) -> bool {
+    if s.icons.any({ i => i.belongs(machine, plugin) }) { return false }
+    s.icons.push(PluginIcon { machine: machine.clone(), plugin: plugin.clone() })
+    true
+}
+/// Empty while there is none.
+@budget(max_heap_allocs: 0)
+pub fn PluginIcons.picture(s: PluginIcons, machine: str, plugin: str) -> view str from { s } {
+    for i in s.icons { if i.belongs(machine, plugin) { return i.picture } }
+    ""
+}
+/// A plugin can have another icon for a dark app.
+pub fn PluginIcons.dress(mut s: PluginIcons, is_dark: bool) {
+    if s.is_dark == is_dark { return }
+    s.is_dark = is_dark
+    for i in mut s.icons { i.round = .Due }
+}
+/// A plugin of `machine` came, went or was updated, and can have another icon now.
+pub fn PluginIcons.changed(mut s: PluginIcons, machine: str) {
+    for i in mut s.icons { if i.machine == machine { i.round = .Changed } }
+}
+/// `machine` answers again. What it had no icon for can have one now.
+pub fn PluginIcons.look_again(mut s: PluginIcons, machine: str) {
+    for i in mut s.icons { if i.machine == machine && i.picture.is_empty() { i.round = .Due } }
+}
+pub fn PluginIcons.ask(mut s: PluginIcons) needs { Library } {
+    for i in mut s.icons {
+        let is_due = match i.round {
+            .Asking(_) | .Settled => continue
+            .Due => false
+            .Changed => true
+        }
+        let origin: Origin = .PluginIcon {
+            machine: i.machine.clone(), plugin: i.plugin.clone(), host: "", dark: s.is_dark, is_due
+        }
+        i.round = .Asking(Library.load(Source { origin, name: "Plugin icon", kind: .Picture }, .Small))
+    }
+}
+pub fn PluginIcons.expects(s: PluginIcons, id: core.RequestId) -> bool {
+    s.icons.any({ i => i.round is .Asking(wanted) && wanted == id })
+}
+pub fn PluginIcons.receive(mut s: PluginIcons, event: Event) {
+    for i in mut s.icons {
+        if !(i.round is .Asking(id) && id == event.id) { continue }
+        match event.state {
+            .Waiting | .Loading { .. } => return
+            .Failed(_) | .Stream(_) => {}
+            .Ready(copy) => i.picture = "file:${copy.path}"
+        }
+        i.round = .Settled
+        return
+    }
+}
+
+priv service Server { fn asked() -> Vec<Origin> }
+priv layer Made: Library, Server {
+    let sources: std.sync.Mutex<Vec<Origin>> = std.sync.Mutex.new([])
+    fn asked() -> Vec<Origin> { sources.with { mut all => all.clone() } }
+    fn load(source: Source, size: Size) -> core.RequestId {
+        sources.with { mut all => all.push(source.origin.clone()); core.RequestId.new(all.len()) }
+    }
+    fn cancel(id: core.RequestId) {}
+    fn take_events() -> Vec<Event> { [] }
+}
+priv fn answer(id: u64, path: str) -> Event {
+    let state: State = if path.is_empty() { .Failed("No icon") } else { .Ready(CopyOnDisk { path: path.clone() }) }
+    Event { id: core.RequestId.new(id), state }
+}
+
+test "a plugin's icon is asked for once, and the last one stays until the dark one is there" {
+    provide { Made } {
+        let s = PluginIcons {}
+        assert s.want("desk", "board") && !s.want("desk", "board") && s.want("den", "board")
+        s.ask()
+        s.ask()
+        assert Server.asked().len() == 2 && s.picture("desk", "board").is_empty()
+        assert s.expects(core.RequestId.new(1)) && !s.expects(core.RequestId.new(3))
+        s.receive(Event { id: core.RequestId.new(1), state: .Loading { share: .None } })
+        s.receive(answer(1, "/light.png"))
+        assert s.picture("desk", "board") == "file:/light.png" && s.picture("den", "board").is_empty()
+        s.dress(true)
+        s.ask()
+        assert s.picture("desk", "board") == "file:/light.png" && !s.expects(core.RequestId.new(2))
+        s.receive(answer(3, "/dark.png"))
+        assert s.picture("desk", "board") == "file:/dark.png"
+    }
+}
+test "a missing icon is looked for again only after something changed on its machine" {
+    provide { Made } {
+        let s = PluginIcons {}
+        let _ = s.want("desk", "board")
+        s.ask()
+        s.receive(answer(1, ""))
+        s.look_again("den")
+        s.ask()
+        assert Server.asked().len() == 1
+        s.look_again("desk")
+        s.ask()
+        assert Server.asked().len() == 2
+    }
+}
+test "another icon is asked for when a plugin of the machine changed, and the last one stays until it is there" {
+    provide { Made } {
+        let s = PluginIcons {}
+        let _ = s.want("desk", "board")
+        s.ask()
+        s.receive(answer(1, "/old.png"))
+        s.changed("den")
+        s.ask()
+        assert Server.asked().len() == 1
+        s.changed("desk")
+        s.ask()
+        assert Server.asked()[0] is .PluginIcon { is_due: false, .. }
+        assert Server.asked()[1] is .PluginIcon { is_due: true, .. }
+        assert s.picture("desk", "board") == "file:/old.png"
+        s.receive(answer(2, "/new.png"))
+        assert s.picture("desk", "board") == "file:/new.png"
+    }
+}

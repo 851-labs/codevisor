@@ -47,8 +47,13 @@ size_t installed_info(const uint8_t *name, size_t length, uint8_t *out, size_t r
     return size;
 }
 int64_t installed_can_replace(const uint8_t *path, size_t length) { (void)path; (void)length; return 1; }
+int64_t installed_run_as_admin(const uint8_t *command, size_t length, const uint8_t *words, size_t count, uint8_t *out, size_t room) {
+    (void)command; (void)length; (void)words; (void)count; (void)out; (void)room;
+    return 2;
+}
 int64_t installed_lacks_mark(const uint8_t *path, size_t length) { (void)path; (void)length; return 0; }
 int64_t installed_has_window(void) { return 1; }
+int64_t installed_server_work(void) { return 0; }
 void installed_crash_quietly(const uint8_t *path, size_t length) { (void)path; (void)length; }
 void installed_crash_as_usual(void) {}
 void installed_quit_without_asking(void) {}

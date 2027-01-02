@@ -46,6 +46,7 @@ export interface ChatCommandsOptions {
   readonly bindings: ChatBindings
   readonly recover: (chatId: string, promptId: string) => Promise<RunnerChatRecovery | undefined>
   readonly sink: (chatId: string) => RuntimeEventSink
+  readonly withNote?: (chatId: string, text: string) => string
   readonly activity?: ((running: boolean) => void) | undefined
   readonly log: (line: string) => void
 }
@@ -87,6 +88,7 @@ export const makeChatCommands = ({
   bindings,
   recover,
   sink,
+  withNote = (_chatId, text) => text,
   activity,
   log
 }: ChatCommandsOptions): ChatCommands => {
@@ -249,7 +251,8 @@ export const makeChatCommands = ({
       })
       if (opened) {
         if (sessionRequest) await recordTurnStart(bound(chatId).cwd)
-        runTurn(chatId, opened.agentSessionId, command.promptId, opened.text, opened.files)
+        const text = withNote(chatId, opened.text)
+        runTurn(chatId, opened.agentSessionId, command.promptId, text, opened.files)
       }
       return
     }

@@ -3,7 +3,7 @@ namespace client.composer
 @derive(Copy, Eq, Show, std.Variants) pub enum Destination { Connecting, CheckingSandbox, Full, NoHost, Unavailable }
 @derive(Copy, Eq) enum Submission {
     Send, Empty, Composing, Dictating, Uploading, OtherMachine, FailedFile, Updating, NoProject, ConnectingHarness
-    SelectModel, NoHarness, SignIn, Blocked(Destination)
+    SelectModel, NoHarness, CheckingSignIn, SignIn, Blocked(Destination)
 }
 fn Submission.help(reason: Submission) -> str {
     match reason {
@@ -19,6 +19,7 @@ fn Submission.help(reason: Submission) -> str {
         .ConnectingHarness => "Connecting to harness…"
         .SelectModel => "Select a model."
         .NoHarness => "Choose an available harness."
+        .CheckingSignIn => "Checking sign-in… You can send once a harness is ready."
         .SignIn => "Sign in to use a harness."
         .Blocked(.CheckingSandbox) => "Checking the sandbox… You can send once it’s ready."
         .Blocked(.Full) => "This sandbox profile is full. Choose another profile or try again later."
@@ -46,6 +47,7 @@ fn State.submission(s: State, a: Availability) -> Submission {
             .Failed(_, _) => return .NoHarness
             .Empty => return if d.sign_ins.is_empty() { .NoHarness } else { .SignIn }
             .Recheck(_) | .Loading(_, _) => return .ConnectingHarness
+            .Checking { .. } => return .CheckingSignIn
             .Ready { all, selected } => {
                 for opt in all[selected].options {
                     if opt.id is .Config("model") && !opt.choices.is_empty()

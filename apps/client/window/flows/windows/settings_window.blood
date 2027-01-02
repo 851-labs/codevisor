@@ -71,6 +71,14 @@ fn Windows.give_keys(mut w: Windows, id: WindowId) {
     else if w.main is .Behind(raised) && !(id is .Settings) { w.main = .Front(raised) }
 }
 
+/// Opens the page of an agent where somebody can do what it needs.
+fn State.open_agent(mut s: State, one: client.models.Obstacle, now: u64) {
+    let link = match one.need {
+        .SignIn => client.settings.pages.sign_in_row(one.harness)
+        .TurnOn | .Install => client.settings.places.Link { place: .Harness(one.harness.clone()) }
+    }
+    s.open_settings(.Some(move link), now)
+}
 /// Opens the settings at a row, or brings them to the front.
 fn State.open_settings(mut s: State, link: Option<client.settings.places.Link>, now: u64) {
     s.windows.give_keys(.Settings)

@@ -48,14 +48,14 @@ fn OpenLogin.capture_from_file(login: OpenLogin) needs { server.app.AppHost } fa
     login.keep_for_all(document.record(login.provider))?
 }
 
-fn OpenLogin.forget_shared(login: OpenLogin) needs { server.app.AppHost } fails { server.opencode.Problem } { if (try server.shared.remove_provider(login.app, HARNESS, login.place.account, login.provider)) is .Err(refusal) { fail server.opencode.Problem { message: refusal.message.clone() } } }
+fn OpenLogin.forget_shared(login: OpenLogin) needs { server.app.AppHost } fails { server.opencode.Problem } { if (try server.shared.remove_provider(login.app, HARNESS, login.place.account, login.provider)) is .Err(refusal) { fail server.opencode.Problem { message: refusal.message() } } }
 
 priv fn OpenLogin.keep_for_all(login: OpenLogin, credential: server.values.Value) needs { server.app.AppHost } fails { server.opencode.Problem } {
     if server.shared.odd_console_complaint(login.provider, credential) is .Some(problem) { fail server.opencode.Problem { message: problem } }
     match try server.shared.capture_provider(login.app, HARNESS, login.place.account, login.provider, credential) {
         .Ok(true) => {},
         .Ok(false) => fail server.opencode.Problem { message: NOT_SHARED.clone() },
-        .Err(refusal) => fail server.opencode.Problem { message: refusal.message.clone() },
+        .Err(refusal) => fail server.opencode.Problem { message: refusal.message() },
     }
 }
 

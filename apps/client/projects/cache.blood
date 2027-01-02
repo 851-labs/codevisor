@@ -31,19 +31,33 @@ pub struct DefaultChange {
     pub favorites: Option<Favorites> = .None
     pub add_machine: Option<str> = .None
     pub copies: Vec<Inventory>
+    /// The one that rents its machine and waits in New Chat for it. Older files have any other here too.
     pub first: Option<FirstMessage> = .None
+    /// The chats that their machines don't have yet, the last one first.
+    pub starting: Option<Vec<FirstMessage>> = .None
+    pub withdrawn: Option<Vec<Withdrawn>> = .None
     pub sending: Option<Vec<FirstMessage>> = .None
     /// Rented machines that nobody wants and that no server has taken back yet.
     pub returns: Option<Vec<str>> = .None
+    /// Those whose chats are deleted too.
+    pub discards: Option<Vec<str>> = .None
+    /// The one that is prepared for a message that isn’t sent. Nobody waits for it after a restart.
+    pub prepared: Option<str> = .None
 }
 
+/// A workspace that went to the archive before its machine said that it has it.
+@derive(std.Json) pub struct Withdrawn { pub machine: str, pub workspace: str }
+
 /// A local send intent. Retrying uses the same checkout, session and message identities.
+// Not a state: a message as it is on the disk, in words that other versions read. `new_chat.Step` is what becomes of
+// it, and has the worktree or the rented machine.
 @derive(std.Json) pub struct FirstMessage {
     pub target: LastTarget
     pub body: api.CreateSessionRequest
     pub mode: Option<str>
     pub checkout: Option<str>
-    pub checkout_error: Option<str> = .None
+    /// Why it stopped. It waits for a decision then, also after a restart.
+    pub failure: Option<str> = .None
     pub text: str
     pub attachments: Vec<client.chats.Attachment>
     /// The machine that this message rents. Its id is made here, so asking again never rents a second one.

@@ -68,7 +68,7 @@ describe("turn failure reports", () => {
     ])
   })
 
-  it("reports harness failures grouped by message and skips sign-in stops", async () => {
+  it("reports harness failures grouped by our own words and skips sign-in stops", async () => {
     install()
     await reportTurnFailure(db, "s", {
       cause: new HarnessTurnError("timed out after 30s"),
@@ -82,7 +82,7 @@ describe("turn failure reports", () => {
     expect(captured.map(({ report }) => report)).toEqual([
       {
         component: "turn",
-        groupBy: "timed out after #s",
+        groupBy: "words",
         tags: { stop_kind: "harnessFailed", harness_id: "codex" }
       }
     ])

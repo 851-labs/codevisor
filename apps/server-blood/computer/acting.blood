@@ -101,10 +101,10 @@ priv fn finished(run: server.gateway.Run, tool: str, reply: server.values.Value)
     if tool == "stop_recording" || tool == "recording_status" { with_attachments(run, result) } else { result }
 }
 
-priv fn can_ask(run: server.gateway.Run) -> bool { run.remote is .None && !server.gateway.is_external(run.door.chat) }
+priv fn can_ask(run: server.gateway.Run) -> bool { run.caller_origin() is .None && !server.gateway.is_external(run.door.chat) }
 
 priv fn label_of(run: server.gateway.Run) -> str needs { server.app.AppHost } {
-    if run.remote is .Some(origin) { return "${origin.owned("sessionTitle") ?? "Agent"} (from ${origin.said("machineName")})" }
+    if run.caller_origin() is .Some(origin) { return "${origin.owned("sessionTitle") ?? "Agent"} (from ${origin.said("machineName")})" }
     if run.door.client is .Some(name) { return name.clone() }
     let chat: Option<server.values.Value> = try server.sessions.summary_of(run.app, run.door.chat)
     if chat is .Some(known) { known.said("title") } else { "" }

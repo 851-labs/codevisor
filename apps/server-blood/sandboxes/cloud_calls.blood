@@ -19,7 +19,7 @@ pub fn exchange(app: server.app.App, method: str, path: str, body: Option<server
         headers.push(server.https.Header { name: "content-type", value: JSON })
         text = value.to_json()
     }
-    let answer = send(app, server.https.Request { url: path.clone(), method: method.clone(), headers, body: text, timeout_ms: REQUEST_MS })?
+    let answer = send(app, server.https.Request { url: path.clone(), method: method.clone(), headers, body: server.https.text_body(text), timeout_ms: REQUEST_MS })?
     CloudAnswer { status: answer.status.to_u16(), body: server.values.parse_json(answer.body) }
 }
 
@@ -27,7 +27,7 @@ pub fn ask_cloud(app: server.app.App, method: str, path: str, body: Option<serve
 
 pub fn upload(app: server.app.App, given: Upload) needs { server.app.AppHost } fails { server.http.Refused } {
     let headers: Vec<server.https.Header> = [server.https.Header { name: "content-type", value: given.mime.clone() }]
-    let _ = send(app, server.https.Request { url: given.path.clone(), method: given.method.clone(), headers, raw_body: .Some(given.bytes.clone()), timeout_ms: UPLOAD_MS })?
+    let _ = send(app, server.https.Request { url: given.path.clone(), method: given.method.clone(), headers, body: given.bytes.clone(), timeout_ms: UPLOAD_MS })?
 }
 
 pub fn download(app: server.app.App, path: str) -> Vec<u8> needs { server.app.AppHost } fails { server.http.Refused } { send(app, server.https.Request { url: path.clone(), timeout_ms: UPLOAD_MS })?.body }
@@ -45,10 +45,9 @@ priv fn send(app: server.app.App, request: server.https.Request) -> server.https
         method: request.method.clone(),
         headers,
         body: request.body.clone(),
-        raw_body: request.raw_body.clone(),
         timeout_ms: request.timeout_ms,
         most_bytes: MOST_BYTES,
-        is_local: server.cloud.is_plain(identity.address),
+        reach: server.https.plain_or_secure(server.cloud.is_plain(identity.address)),
         stays_put: true,
     }
     let heard = whole.send_unless({ => app.is_closing() }) catch { thrown => fail connection_refusal(thrown) }

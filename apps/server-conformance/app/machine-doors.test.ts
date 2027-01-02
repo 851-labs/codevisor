@@ -142,6 +142,17 @@ describe("browser proxy", () => {
     expect(seen[0]?.headers).not.toHaveProperty("proxy-authorization")
   })
 
+  it("doesn't pass on a site's own demand for a proxy password", async () => {
+    const { port } = await listening((_asked, answer) => {
+      answer.writeHead(407, { "Proxy-Authenticate": 'Basic realm="Codevisor browser"' }).end("no")
+    })
+    const { server, pass } = await openProxy()
+
+    const answer = await through(server.port, pass, `http://localhost:${port}/`)
+    expect(answer).toMatchObject({ status: 502, text: "" })
+    expect(answer.headers).not.toHaveProperty("proxy-authenticate")
+  })
+
   it("carries bytes both ways through a tunnel until either side ends", async () => {
     const { port, site } = await listening((_asked, answer) => answer.end("tunnelled"))
     const { server, pass } = await openProxy()

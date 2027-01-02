@@ -37,7 +37,7 @@ pub fn read_navigation(app: server.app.App) -> server.values.Value needs { serve
         let source = snapshot_for(app, navigation_sessions(app)?)
         let viewed = match try app.with_store({ mut store => managed_view(mut store.db, source)? }) {
             .Ok(snapshot) => snapshot.clone(),
-            .Err(failure) => fail trouble(0, failure.message),
+            .Err(failure) => fail broken(failure.message),
         }
         let is_new = app.managed.navigation.keep(viewed, started, server.text.now_ms())
         if is_new { tell_listeners(app) }

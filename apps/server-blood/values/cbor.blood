@@ -1,13 +1,13 @@
 namespace server.values
 
 pub fn Value.write(value: Value, mut e: cbor.Encoder) {
-    match value.kind {
+    match value.shape {
         .Null => e.null(),
         .Missing => e.undefined(),
-        .Flag => e.bool(value.as_flag() ?? false),
-        .Number => write_number(value.as_number() ?? 0.0, mut e),
-        .Text => e.text(value.as_text() ?? ""),
-        .Bytes => e.bytes(value.raw_bytes().view_of()),
+        .Flag { on } => e.bool(on),
+        .Number { number } => write_number(number, mut e),
+        .Text { text } => e.text(text),
+        .Bytes { .. } => e.bytes(value.raw_bytes().view_of()),
         .List => write_items(value.items(), mut e),
         .Set => {
             e.tag(SET_TAG)

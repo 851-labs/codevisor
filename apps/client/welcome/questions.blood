@@ -1,7 +1,11 @@
 namespace client.welcome
 
 pub fn State.prompting(s: State) -> bool {
-    if s.gate is .Setup(_, q) { return !(q is .None) }
+    // Nobody sees what goes on without them.
+    if s.gate is .Setup(_, .None | .Found(_) | .LookingUp(_) | .Sending(.Decided(_, _)) | .Waiting(_, .Decided(_, _))) {
+        return false
+    }
+    if s.gate is .Setup(_, _) { return true }
     s.gate is .Health(_, .Git(_), _)
 }
 
@@ -33,11 +37,11 @@ fn State.selection(s: State, button: kit.DialogResult) -> Option<client.launch.M
         }
         .Refused(choice, _) => match button {
             .Confirm => .Some(.Retry)
-            .Cancel => if choice is .Folder(_, _) { .Some(.Allow(.Decline)) } else { .Some(.Login(.NotNow)) }
+            .Cancel => if choice is .Login(_, _) { .Some(.Login(.NotNow)) } else { .Some(.Allow(.Decline)) }
             .Alternate => if choice is .Login(_, .Transfer) { .Some(.Login(.SignIn)) } else { .None }
             .Back => .None
         }
-        .None | .Waiting(_, _) | .Sending(_) => .None
+        .None | .Found(_) | .LookingUp(_) | .Waiting(_, _) | .Sending(_) => .None
     }
 }
 
@@ -50,8 +54,10 @@ fn folder_question(folder: api.FirstRunFolder) -> str {
         let more = if names.len() == 3 { "1 more project" } else { "${names.len() - 2} more projects" }
         subject = "“${names[0]}”, “${names[1]}”, and $more are"
     }
+    // The server asks about folders of the person's own, and about drives.
+    let place = if folder.id.starts_with("volume:") { folder.path.clone() } else { "~/${folder.name}" }
     let which = if names.len() == 1 { "this project" } else { "these projects" }
-    "$subject located in ${folder.path}. Would you like to give Codevisor access to $which?"
+    "$subject located in $place. Would you like to give Codevisor access to $which?"
 }
 priv fn folder_options(folder: api.FirstRunFolder) -> kit.Dialog {
     let icon = if folder.id.starts_with("volume:") { client.icons.Icon.CheckoutSize } else { client.icons.Icon.Project }
@@ -69,21 +75,28 @@ priv fn login_options(login: api.FirstRunClaudeCodeLogin) -> kit.Dialog {
         confirm_title: "Transfer", alternate_title: "Sign In…", cancel_title: "Not Now"
     }
 }
-priv fn submitting(choice: client.launch.Choice) -> kit.Dialog {
-    let opts = match choice {
-        .Folder(folder, _) => folder_options(folder)
+priv fn options(choice: client.launch.Choice) -> kit.Dialog {
+    match choice {
+        .Folder(folder, _) | .Decided(folder, _) => folder_options(folder)
         .Login(login, _) => login_options(login)
     }
-    opts.cancel_title = ""
-    opts.alternate_title = ""
+}
+priv fn submitting(choice: client.launch.Choice) -> kit.Dialog {
+    let opts = options(choice)
+    // All buttons stay where they are, as what is pressed next can lie under them.
     opts.can_confirm = false
-    opts.status = match choice {
-        .Folder(_, .Allow) => "Waiting for access…"
+    opts.can_cancel = false
+    opts.can_alternate = false
+    opts
+}
+priv fn doing(choice: client.launch.Choice) -> str {
+    match choice {
+        .Folder(_, .Allow) | .Decided(_, .Allow) => "Waiting for access…"
         .Login(_, .Transfer) => "Transferring…"
         .Login(_, .SignIn) => "Opening sign-in…"
-        .Folder(_, .Decline | .Unrecognized(_)) | .Login(_, .NotNow | .Unrecognized(_)) => "Saving…"
+        .Folder(_, .Decline | .Unrecognized(_)) | .Decided(_, .Decline | .Unrecognized(_))
+        | .Login(_, .NotNow | .Unrecognized(_)) => "Saving…"
     }
-    opts
 }
 priv fn git_options(state: client.launch.Installation) -> kit.Dialog {
     let mac = std.os.target_os() == 1
@@ -110,17 +123,32 @@ pub fn State.draw_prompt(s: State, p: kit.Palette, mut v: ui.View<kit.DialogMsg>
         .Setup(_, .Login(login)) => login_options(login)
         .Setup(_, .Sending(choice) | .Waiting(_, choice)) => submitting(choice)
         .Setup(_, .Refused(choice, reason)) => {
-            let item = submitting(choice)
-            item.cancel_title = "Not Now"
-            if choice is .Login(_, .Transfer) { item.alternate_title = "Sign In…" }
-            item.status = ""
+            let item = options(choice)
+            if !(choice is .Login(_, .Transfer)) { item.alternate_title = "" }
             item.text = reason.clone()
-            item.can_confirm = true
             item.confirm_title = "Try Again"
             item
         }
-        .Ready | .Opening | .Reading | .Server(_, _) | .Health(_, .Starting | .Upgrade(_), _)
-        | .Checking | .Asking(_) | .Setup(_, .None) | .Saving | .Writing | .Problem(_) => return
+        .Ready | .Opening | .Reading | .Server(_, _) | .Health(_, .Starting | .Upgrade(_), _) | .Checking | .Asking(_)
+        | .Setup(_, .None | .Found(_) | .LookingUp(_)) | .Saving | .Writing | .Problem(_) => return
     }
-    kit.dialog(mut v, "prompt", s.sheet, opts, p, { m => m.clone() }) { mut _v, _w => }
+    opts.steps = s.folder_steps()
+    kit.dialog(mut v, "prompt", s.sheet, opts, p, { m => m.clone() }) { mut v, _w =>
+        let .Setup(_, .Sending(choice) | .Waiting(_, choice)) = s.gate else { return }
+        let words = doing(choice)
+        v.row("doing", ui.Box { h: .Hug, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+            kit.spinner(mut v, "wait", words, 16.0, p)
+            v.text("words", words, v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) }))
+        }
+    }
+}
+/// Which folder this is, of all that somebody is asked about. Other questions are no step of it.
+fn State.folder_steps(s: State) -> kit.DialogSteps {
+    let .Setup(p, ask) = s.gate else { return kit.DialogSteps {} }
+    let is_folder = ask is .Folders(_) | .Sending(.Folder(_, _)) | .Waiting(_, .Folder(_, _))
+        | .Refused(.Folder(_, _), _)
+    if !is_folder { return kit.DialogSteps {} }
+    let done = 0u64
+    for choice in s.answered { if choice is .Folder(_, _) { done += 1 } }
+    kit.DialogSteps { at: done, count: done + p.folders }
 }

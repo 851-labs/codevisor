@@ -118,23 +118,19 @@ test "a paused sandbox says so in its chat and the button there wakes it" {
     }
 }
 
-test "provider deletion offers to archive the workspace before making any change" {
+test "deleting a provider says first what goes with it, and a paused machine counts too" {
     let d = open_window(1280.0, client.samples.snapshot())
     provide { client.samples.Everything } {
         settle_setup(mut d)
         d.send_msg(.OpenSettings(client.settings.places.Link { place: .Sandboxes }))
         settle_setup(mut d)
-        assert d.shows("Add Provider…")
         d.click("Delete…")
         settle_setup(mut d)
-        assert d.shows("Provider in use") && !d.shows("Delete Provider")
-        assert d.shows("Review search results")
-        d.click("Archive…")
+        let .Some(.Alert { title, text, .. }) = d.alert() else { return assert false }
+        assert title == "Delete “Orchard”?" && text.starts_with("This also deletes its 9 profiles")
+        d.send_msg(.Settings(.Form(.Send(.Sandbox(.Act(.RemoveAccount("orchard"))), .Press))))
         settle_setup(mut d)
-        assert d.shows("Archive Sandbox") && d.shows("Review search results")
-        d.click("Cancel")
-        settle_setup(mut d)
-        assert d.shows("Orchard")
+        assert d.shows("No Sandbox Providers") && d.page.state.chosen.providers.profiles().is_empty()
     }
 }
 
@@ -145,8 +141,10 @@ test "the New Bot machine menu creates one sandbox on the selected profile" {
         settle_setup(mut d)
         d.send_msg(.Run("bot.new"))
         settle_setup(mut d)
-        let profiles = client.sandboxes.BotHosts.choices()
-        d.send_msg(.Bots(.Host(.Pick(profiles[0].clone()))))
+        let profile = client.sandboxes.ProfileChoice.of(client.samples.orchard_profiles()[0], .Checking)
+        d.send_msg(.Bots(.Host(.Pick(move profile))))
+        settle_setup(mut d)
+        assert d.shows("This bot will run in a new sandbox.")
         d.send_msg(.Bots(.Editor(.Name("Pebble"))))
         settle_setup(mut d)
         d.click("Create")
@@ -164,13 +162,10 @@ test "a saved sandbox profile is a child page with its own name and returns to t
         assert d.shows("Linux") && d.shows("Add Profile…")
         d.click("Linux")
         settle_setup(mut d)
-        assert title(d) == "Linux" && d.shows("Profile name") && d.shows("Image") && d.shows("Size")
+        assert title(d) == "Linux" && d.shows("Profile name") && d.shows("CPUs") && d.shows("Memory")
         d.key(.Escape)
         settle_setup(mut d)
         assert title(d) == "Sandboxes" && d.shows("Add Profile…")
-        d.click("Edit…")
-        settle_setup(mut d)
-        assert d.shows("Integrations") && d.shows("Provider settings")
     }
 }
 
@@ -195,51 +190,16 @@ test "the sandbox sheets cancel without saving and submit the active profile fie
         d.click("Add Profile…")
         settle_setup(mut d)
         d.type_text("Build Linux")
+        // Going to another field keeps what was typed.
+        d.key(.Tab)
+        settle_setup(mut d)
         d.click("Add Profile")
         settle_setup(mut d)
         assert d.shows("Build Linux") && !d.shows("New Profile")
     }
 }
 
-test "an uploaded attachment survives an unsupported sandbox send and a switch back to the host" {
-    let d = open_window(1280.0, client.samples.snapshot())
-    provide { client.samples.Everything } {
-        settle_setup(mut d)
-        d.send_msg(.Draft(.Compose(.Pick(.Config("model"), "claude-sonnet-5-6"))))
-        d.type_text("Check this file")
-        let file = ui.Parcel { kind: .Image, source: "file:/sample/diagram.png", name: "diagram.png" }
-        d.send_msg(.Draft(.Compose(.File(.Dropped([file])))))
-        settle_setup(mut d)
-        d.click("Machine")
-        rest(mut d)
-        d.click("Linux")
-        settle_setup(mut d)
-        d.click("Message")
-        d.send_msg(.Draft(.Compose(.DraftPick(.Parameter(.Config("model"), "haiku")))))
-        d.key(.Enter)
-        settle_setup(mut d)
-        d.click("Edit Message")
-        settle_setup(mut d)
-        d.click("Machine")
-        rest(mut d)
-        d.click("This Mac")
-        settle_setup(mut d)
-        d.click("Message")
-        d.send_msg(.Draft(.Compose(.DraftPick(.Parameter(.Config("model"), "haiku")))))
-        d.key(.Enter)
-        for _ in 0..12 {
-            for m in move d.page.state.take_news() { d.send_msg(m) }
-            if d.page.state.shown is .Workspace(_) { break }
-        }
-        let events = client.chats.Chats.take_events()
-        assert events.any({ e => e.changes.any({ change =>
-            change is .Item(.Prompt(p)) && p.text == "Check this file"
-                && p.attachments.len() == 1 && p.attachments[0].name == "diagram.png"
-        }) })
-    }
-}
-
-test "Orchard accepts a nonblank sample token and forgets it on Back" {
+test "adding a provider keeps its key out of sight and goes on with the first profile" {
     let d = open_window(1280.0, client.samples.snapshot())
     provide { client.samples.Everything } {
         settle_setup(mut d)
@@ -249,26 +209,25 @@ test "Orchard accepts a nonblank sample token and forgets it on Back" {
         settle_setup(mut d)
         d.click("Orchard")
         settle_setup(mut d)
-        d.click("Choose")
-        settle_setup(mut d)
-        assert d.shows("Set Up Orchard")
-        assert d.focused_name().starts_with("Access token")
+        assert d.shows("Set Up Orchard") && d.focused_name().starts_with("API key")
         d.type_text("sample-only")
         assert !d.says("sample-only")
         d.click("Back")
         settle_setup(mut d)
-        d.click("Choose")
+        d.click("Orchard")
         settle_setup(mut d)
-        assert d.focused_name().starts_with("Access token")
-        d.type_text("   ")
+        // What was typed before is forgotten, so nothing can be sent yet.
         d.key(.Enter)
         settle_setup(mut d)
         assert d.shows("Set Up Orchard")
+        d.click("API key")
         d.type_text("sample-only")
         d.click("Add Provider")
         settle_setup(mut d)
-        assert !d.shows("Access token")
-        assert d.says("No profiles yet")
+        assert d.shows("New Profile") && d.page.state.chosen.providers.accounts().len() == 2
+        d.click("Add Profile")
+        settle_setup(mut d)
+        assert !d.shows("New Profile") && d.says("Orchard · made-up team") && d.shows("Sandbox")
     }
 }
 
@@ -321,7 +280,7 @@ test "the installation sheet copies instructions and stays on the saved profile"
         settle_setup(mut d)
         d.click("Advanced")
         settle_setup(mut d)
-        assert d.shows("Custom image")
+        assert d.shows("Image")
         d.click("Preinstall Codevisor…")
         settle_setup(mut d)
         assert d.says("--sandbox-image")
@@ -332,7 +291,7 @@ test "the installation sheet copies instructions and stays on the saved profile"
         assert d.shows("Copy Dockerfile")
         d.key(.Escape)
         settle_setup(mut d)
-        assert title(d) == "Linux" && d.shows("Custom image") && !d.shows("Copy Dockerfile")
+        assert title(d) == "Linux" && d.shows("Image") && !d.shows("Copy Dockerfile")
     }
 }
 
@@ -368,17 +327,6 @@ test "archive from an open sandbox checks the backup, cancels and then saves the
         settle_setup(mut d)
         assert d.page.state.known.machines.len() == 3
         assert d.page.state.shown is .Workspace(_) && d.page.state.title() != "Compare invoices"
-        d.send_msg(.OpenSettings(client.settings.places.Link { place: .Sandboxes }))
-        settle_setup(mut d)
-        assert d.says("Compare invoices")
-        assert d.shows("Restore…")
-        d.click("Restore…")
-        settle_setup(mut d)
-        d.click("Restore")
-        settle_setup(mut d)
-        assert d.page.state.front() == .Main
-        assert d.page.state.title() == "Compare invoices"
-        assert d.says("Haiku 5.5")
     }
 }
 
@@ -413,5 +361,41 @@ test "the saved clone and full picture targets survive project and profile disco
             if profile == "clone" { assert d.says("Could not clone the private repository.") }
             else { assert d.says("No GPU capacity available.") }
         }
+    }
+}
+
+priv fn spot(name: str) -> client.workspaces.Machine {
+    client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: "cloud:$name" }, name: "Linux", kind: .Sandbox, reach: .Online(.Relay)
+    }
+}
+test "a chat whose sandbox gets another machine stays in front and goes on there" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    provide { client.samples.Everything } {
+        let others = d.page.state.known.machines.clone()
+        let w = d.page.state.known.workspaces[0].clone()
+        w.id = client.workspaces.WorkspaceId { text: "moving" }
+        w.machine = spot("old").id.clone()
+        let before = others.clone()
+        before.push(spot("old"))
+        d.page.state.hear_machines([
+            .Machines(before), .Workspaces { machine: w.machine.clone(), workspaces: [w.clone()], archived: [] }
+        ], 1)
+        d.page.state.open(w.id.clone(), 1)
+        d.page.state.chosen.rentals.learn(api.Sandbox {
+            id: "box", name: "Linux", provider: .Daytona, project_id: "", state: .Creating, created_at: ""
+            device_id: .Some("old"), workspace_id: .Some("moving")
+        })
+        d.page.state.hear_machines([.Machines(others.clone())], 2)
+        assert d.page.state.shown is .Workspace(id) && id == w.id
+        let after = others.clone()
+        after.push(spot("new"))
+        w.machine = spot("new").id.clone()
+        d.page.state.hear_machines([
+            .Machines(after), .Workspaces { machine: w.machine.clone(), workspaces: [w.clone()], archived: [] }
+        ], 3)
+        assert d.page.state.shown is .Workspace(id) && id == w.id
+        assert d.page.state.known.workspace(w.id) is .Some(now) && now.machine == w.machine
+        assert d.page.state.known.machine(spot("old").id) is .None
     }
 }

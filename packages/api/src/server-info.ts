@@ -82,6 +82,11 @@ export const UpdateInfo = Schema.Struct({
 })
 export type UpdateInfo = typeof UpdateInfo.Type
 
+export const RestartDrainRequest = Schema.Struct({
+  reason: Schema.optional(Schema.String)
+})
+export type RestartDrainRequest = typeof RestartDrainRequest.Type
+
 export const RestartDrainState = Schema.Struct({
   state: Schema.Literals(["idle", "draining", "drained"]),
   remaining: Schema.Number,

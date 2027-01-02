@@ -1,4 +1,4 @@
-/// How the workers of the window end.
+/// The workers of the window: how they run beside it, and how they end.
 namespace client
 
 /// Runs them while `body` runs, which is the loop of the window. `own` starts the server of an installed app.
@@ -58,7 +58,9 @@ fn Workers.run_while(
         let loading_pages = fork { calls.run_worker<web_host.Open, web_host.Answer>(k.web_end) }
         defer std.tasks.Task.cancel(move listing)
         defer std.tasks.Task.cancel(move loading_pages)
-        let serving_sites = fork { sites.live.run(k.sites_end) }
+        let at_the_door = fork { web_door.run(k.door_end) }
+        defer std.tasks.Task.cancel(move at_the_door)
+        let serving_sites = fork { sites.live.run(k.sites_end, folders.cache) }
         defer std.tasks.Task.cancel(move serving_sites)
         let downloading = fork { answers.live.run(k.archives_end, folders.cache) }
         defer std.tasks.Task.cancel(move downloading)
@@ -81,7 +83,7 @@ fn Workers.run_while(
         let answers = fork { calls.run_worker<answers.live.Question, answers.Event>(k.answers_end) }
         defer std.tasks.Task.cancel(move answers)
         let agents = fork { calls.run_worker<harnesses.live.Operation, harnesses.Event>(k.agents_end) }
-        let models = fork { calls.run_worker<models.live.Question, models.Event>(k.models_end) }
+        let models = fork { calls.run_worker<models.live.Question, models.live.Told>(k.models_end) }
         let inspections = fork { inspections.live.run_worker(k.inspections_end) }
         let skills = fork { calls.run_worker<library.Question, workspaces.SkillEvent>(k.skills_end) }
         let devices = fork { calls.run_worker<simulators.live.Question, simulators.Event>(k.devices_end) }
@@ -114,7 +116,8 @@ fn Workers.run_while(
         defer std.tasks.Task.cancel(move review)
         let documents = fork { k.documents.run(folders.profile) }
         defer std.tasks.Task.cancel(move documents)
-        let watching = fork { provide { mac_host.ThisMac } { computer.live.run(k.preview_end) } }
+        let previews = k.previews.starts()
+        let watching = fork { provide { mac_host.ThisMac } { computer.live.run(previews) } }
         defer std.tasks.Task.cancel(move watching)
         let directing = fork {
             if controls_workspace { control.live.run(k.control_end, [s.id.clone() for s in servers]) }
@@ -130,8 +133,6 @@ fn Workers.run_while(
         defer std.tasks.Task.cancel(move streaming)
         let talking = fork { chats.live.run_worker(k.chats_end, folders.profile, folders.cache) }
         defer std.tasks.Task.cancel(move talking)
-        let updating = fork { updates.live.run_worker(k.updates_end) }
-        defer std.tasks.Task.cancel(move updating)
         body()
         let deadline = worker.now_ms() + QUIT_TIMEOUT_MS
         let _ = k.chats.flush(deadline, { id => .Flush(id) })
@@ -157,6 +158,7 @@ fn Workers.run_while(
         let _ = k.skills.with { mut l => l.flush(deadline) }
         let _ = k.devices.with { mut l => l.flush(deadline) }
         let _ = k.starts.with { mut l => l.flush(deadline) }
+        let _ = k.providers.with { mut l => l.flush(deadline) }
         let _ = k.rentals.with { mut l => l.flush(deadline) }
         let _ = k.feed.with { mut l => l.flush(deadline) }
         let _ = k.review.with { mut l => l.flush(deadline) }
@@ -169,14 +171,15 @@ fn Workers.run_while(
 fn Workers.close(move k: Workers) {
     let Workers { search, search_end, browser, browser_end, saves, saves_end, local, local_end, terminals,
         terminal_end, storage, storage_end, reports, reports_end, downloads, downloads_end, records, records_end,
-        previews, preview_end, control_line, control_end, audio, audio_end, macs, sound, sound_end,
+        previews, control_line, control_end, audio, audio_end, macs, sound, sound_end,
         dictation, dictation_end, phone,
         phone_end, desktops: screens, machines, chats, chats_end, updates,
         updates_end, documents, filing, filing_end, startup, startup_end, layouts, layouts_end, bots, bots_end, setup,
         setup_end, bodies, bodies_end, agents, agents_end, plugins, plugins_end, skills, skills_end, models,
         models_end, inspections, inspections_end, devices, devices_end, video_starts, video_link, shots, shots_end,
-        frames, frames_end, answers, answers_end, starts, starts_end, rentals, rentals_end, archives, archives_end,
-        feed, feed_end, web, web_end, sites, sites_end,
+        frames, frames_end, answers, answers_end, starts, starts_end, rentals, rentals_end, providers,
+        providers_end, saved_chats, saved_end, archives, archives_end,
+        feed, feed_end, web, web_end, door, door_end, sites, sites_end,
         review, review_end, machines_end, fleet, fleet_end, files, files_end, uploads,
         uploads_end, transfers, transfers_end }
         = move k
@@ -195,6 +198,8 @@ fn Workers.close(move k: Workers) {
     calls.Line.close(std.sync.Mutex.into_inner(move devices), move devices_end)
     simulators.media.close(move video_starts, move video_link)
     calls.Line.close(std.sync.Mutex.into_inner(move starts), move starts_end)
+    calls.Line.close(std.sync.Mutex.into_inner(move saved_chats), move saved_end)
+    calls.Line.close(std.sync.Mutex.into_inner(move providers), move providers_end)
     calls.Line.close(std.sync.Mutex.into_inner(move rentals), move rentals_end)
     calls.Line.close(std.sync.Mutex.into_inner(move feed), move feed_end)
     calls.Line.close(std.sync.Mutex.into_inner(move review), move review_end)
@@ -211,7 +216,7 @@ fn Workers.close(move k: Workers) {
     saves.close(move saves_end)
     shots.close(move shots_end)
     frames.close(move frames_end)
-    previews.close(move preview_end)
+    worker.Sessions.close(move previews)
     control_line.close(move control_end)
     worker.Sessions.close(move macs)
     sound.close(move sound_end)
@@ -225,6 +230,7 @@ fn Workers.close(move k: Workers) {
     calls.Line.close(std.sync.Mutex.into_inner(move files), move files_end)
     calls.Line.close(std.sync.Mutex.into_inner(move web), move web_end)
     sites.close(move sites_end)
+    door.close(move door_end)
     machines.close(move machines_end)
     chats.close(move chats_end)
     updates.close(move updates_end)

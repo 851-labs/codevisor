@@ -1,0 +1,84 @@
+/// What goes with a provider, said before anybody deletes one.
+namespace client.providers
+
+@derive(Eq) pub struct Loss {
+    pub account: str
+    pub title: str
+    pub profiles: u64
+    pub work: Work
+    /// Macs that can't be told now.
+    pub away: Vec<str> = []
+}
+/// The workspaces in its machines.
+@derive(Copy, Eq) pub enum Work { Counted(u64), Unknown }
+
+/// Once it is known which machines there are, the person is asked.
+fn State.end_lookup(mut s: State) -> Option<Turn> {
+    let .Looking(account) = s.removal else { return .None }
+    let all = s.accounts()
+    let .Some(a) = all.find({ a => a.id == account }) else { s.removal = .Nobody; return .None }
+    let is_remote = is_in_cloud(a.provider)
+    let is_waiting = if is_remote { is_asked(s.rented.ask()) }
+        else { s.running.each().any({ one => is_asked(one.load.ask()) }) }
+    if is_waiting { return .None }
+    let rented: Vec<api.Sandbox> = []
+    let work: Work = .Unknown
+    if is_remote {
+        if s.rented.ask() is .Rest && s.rented.value() is .Some(now) {
+            rented = now.to_owned()
+            work = .Counted(0)
+        }
+    } else {
+        work = .Counted(0)
+        for one in s.running.each() {
+            if one.load.ask() is .Failed(_) { work = .Unknown }
+            if one.load.value() is .Some(now) {
+                for m in now { if !rented.any({ r => r.id == m.id }) { rented.push(m.clone()) } }
+            }
+        }
+    }
+    if work is .Counted(_) {
+        let count: u64 = 0
+        for m in rented { if m.account_id == .Some(a.id.clone()) && holds_work(m) { count += 1 } }
+        work = .Counted(count)
+    }
+    let count: u64 = 0
+    for p in s.profiles() { if p.account_id == .Some(a.id.clone()) { count += 1 } }
+    let loss = Loss { account: a.id.clone(), title: s.title(a), profiles: count, work }
+    if !is_remote { loss.away = s.away.clone() }
+    s.removal = .Nobody
+    .Some(.Confirm(loss))
+}
+fn is_asked(a: client.remote.Ask) -> bool { a is .Wanted | .Sent(_) | .Outdated(_) }
+priv fn holds_work(m: api.Sandbox) -> bool { 
+    let is_gone = m.state is .Archived | .Failed
+    m.workspace_id is .Some(_) && !is_gone
+}
+
+pub fn Loss.question(l: Loss) -> str { "Delete “${l.title}”?" }
+pub fn Loss.words(l: Loss) -> str {
+    let out: Vec<str> = []
+    let profiles = count(l.profiles, "profile")
+    let work: u64 = if l.work is .Counted(n) { n } else { 0 }
+    let workspaces = count(work, "workspace")
+    if l.profiles > 0 && work > 0 {
+        let users = if l.profiles == 1 { "it" } else { "them" }
+        out.push("This also deletes its $profiles and archives the $workspaces using $users.")
+    } else if l.profiles > 0 { out.push("This also deletes its $profiles.") }
+    else if work > 0 { out.push("This archives the $workspaces using it.") }
+    if work > 0 {
+        let machines = if work == 1 { "its sandbox" } else { "their sandboxes" }
+        out.push("Archiving destroys $machines, so any work that isn’t pushed is lost.")
+    }
+    if l.work is .Unknown {
+        out.push("Codevisor couldn’t check which workspaces use it. They are archived too, and any work that isn’t pushed is lost.")
+    }
+    if !l.away.is_empty() {
+        let names = std.text.join(l.away, ", ")
+        out.push(if l.away.len() == 1 {
+            "$names is offline. Sandboxes it started keep running, and cost money, until it’s back online."
+        } else { "$names are offline. Sandboxes they started keep running, and cost money, until they’re back online." })
+    }
+    std.text.join(out, " ")
+}
+priv fn count(n: u64, noun: str) -> str { if n == 1 { "1 $noun" } else { "$n ${noun}s" } }

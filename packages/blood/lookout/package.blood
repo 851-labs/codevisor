@@ -1,0 +1,6 @@
+/// Waiting for the jobs of a worker and for its sockets at the same time.
+Package {
+    name: "lookout"
+    caps: [.Scheduler]
+    test_caps: [.Net]
+}

@@ -42,7 +42,7 @@ static void drop_rows(Row **rows) {
     }
 }
 static void clear_news(News *n, bool also_rows) {
-    char *const texts[] = {n->title, n->address, n->icon, n->dialog, n->activity, n->resize, n->response, n->menu, n->files, n->hint};
+    char *const texts[] = {n->title, n->address, n->icon, n->dialog, n->activity, n->resize, n->response, n->menu, n->files, n->hint, n->evaluated};
     for (size_t i = 0; i < COUNT_OF(texts); i++) free(texts[i]);
     if (also_rows) {
         drop_rows(&n->links);
@@ -88,6 +88,9 @@ void begin_news(Page *page) {
     clear_news(news_of(page), false);
     page->news.is_new = page->news.started = true;
     page->picture = page->icon = 0;
+    // The client forgets the icon now too, also where only the address changes and Chromium says it again.
+    free(page->icon_link);
+    page->icon_link = NULL;
 }
 
 static void put_name(Text *t, const char *name) {
@@ -141,6 +144,7 @@ static Text written(const News *n) {
     put_count(&t, "matches", n->matches);
     put_count(&t, "matchIndex", n->match_index);
     put_count(&t, "zoom", n->zoom);
+    if (n->tools) put_count(&t, "tools", (int)n->tools);
     put_json(&t, "title", n->title);
     put_json(&t, "address", n->address);
     put_json(&t, "icon", n->icon);
@@ -151,6 +155,7 @@ static Text written(const News *n) {
     put_json(&t, "menu", n->menu);
     put_json(&t, "files", n->files);
     put_json(&t, "hint", n->hint);
+    put_json(&t, "evaluated", n->evaluated);
     put_rows(&t, "links", n->links);
     put_rows(&t, "downloads", n->downloads);
     if (t.size) put(&t, "}");
@@ -190,6 +195,7 @@ void drop_page(Page *page) {
         *at = page->next;
         break;
     }
+    for (Page *p = pages; p; p = p->next) if (p->tools == page->slot) p->tools = 0;
     // Its last news has to come first. The client may not have asked for more yet, but nothing follows.
     page->is_waiting = false;
     Text t = page->news.is_new ? written(&page->news) : (Text){0};
@@ -204,8 +210,11 @@ void drop_page(Page *page) {
     clear_news(&page->news, true);
     drop_session(page->session);
     drop_orders(page->kept);
+    free(page->icon_link);
     free(page->link);
     free(page->home);
+    free(page->script);
+    free(page->goes_to);
     free(page);
 }
 Fit fit_of(const Page *page) {
@@ -241,27 +250,43 @@ bool send_method(cef_browser_host_t *host, int number, const char *method, const
     return is_sent;
 }
 static bool is_dark;
-static void dress(cef_browser_host_t *host) {
+void dress(const Page *page) {
+    cef_browser_host_t *host = page->browser->get_host(page->browser);
     send_method(host, next_number(), "Emulation.setEmulatedMedia", is_dark ? "{\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":\"dark\"}]}"
                                                                            : "{\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":\"light\"}]}");
+    RELEASE(host);
 }
 void dress_pages(bool dark) {
     is_dark = dark;
     for (Page *p = pages; p; p = p->next) {
-        cef_browser_host_t *host = p->browser ? p->browser->get_host(p->browser) : NULL;
-        if (!host) continue;
-        dress(host);
-        RELEASE(host);
+        if (!p->browser) continue;
+        if (!tools_choose_look(p)) dress(p);
         touch_page(p);
     }
+}
+Page *begun_page(cef_browser_t *browser) {
+    Page *page = page_of(browser);
+    return page && !page->goes_to ? page : NULL;
+}
+// Chromium keeps both for every page that comes.
+static void begin_with_script(Page *page, cef_browser_host_t *host) {
+    Text t = {0};
+    put(&t, "{\"source\":");
+    put_quoted(&t, page->script);
+    put(&t, "}");
+    page->install = next_number();
+    send_method(host, next_number(), "Page.enable", "{}");
+    send_method(host, page->install, "Page.addScriptToEvaluateOnNewDocument", t.text);
+    free(t.text);
 }
 void join_page(Page *page, cef_browser_t *browser) {
     cef_browser_host_t *host = browser->get_host(browser);
     page->browser = browser;
     page->id = browser->get_identifier(browser);
     page->observer = host->add_dev_tools_message_observer(host, &observer);
-    dress(host);
+    if (page->script) begin_with_script(page, host);
     RELEASE(host);
+    dress(page);
     news_of(page)->started = true;
 }
 static void device_set(Page *page, bool is_done) {
@@ -343,7 +368,7 @@ void check_page(Page *page, const void *bytes, size_t size) {
     put_quoted(&t, expression);
     put(&t, ",\"returnByValue\":true}");
     cef_browser_host_t *host = page->browser->get_host(page->browser);
-    const bool is_inspected = host->has_dev_tools(host) && !json_flag(json, "inspected");
+    const bool is_inspected = (host->has_dev_tools(host) || page->tools) && !json_flag(json, "inspected");
     if (is_inspected || !page->observer || !send_method(host, page->check.first, "Runtime.evaluate", t.text)) page_checked(page, false, false);
     RELEASE(host);
     free(t.text);
@@ -361,12 +386,60 @@ static void check_answered(Page *page, const void *bytes, size_t size) {
     cef_string_clear(&result);
     cef_string_clear(&value);
 }
+static void evaluated(Page *page, const void *bytes, size_t size) {
+    Json *json = bytes ? json_of(bytes, size) : NULL;
+    cef_string_t result = string_of("result", 6), value = string_of("value", 5);
+    Json *said = json ? json->get_dictionary(json, &result) : NULL;
+    Text t = {0};
+    put(&t, "{");
+    if (said && said->get_type(said, &value) == VTYPE_STRING) {
+        cef_string_userfree_t text = said->get_string(said, &value);
+        char *whole = utf8_of(text);
+        put(&t, "\"text\":");
+        put_quoted(&t, whole);
+        free(whole);
+        if (text) cef_string_userfree_free(text);
+    }
+    put(&t, "}");
+    page->evaluation = 0;
+    set_json(&news_of(page)->evaluated, t.text);
+    if (said) RELEASE(said);
+    if (json) RELEASE(json);
+    cef_string_clear(&result);
+    cef_string_clear(&value);
+}
+void evaluate(Page *page, const char *script) {
+    Text t = {0};
+    put(&t, "{\"expression\":");
+    put_quoted(&t, script);
+    put(&t, ",\"awaitPromise\":true,\"returnByValue\":true}");
+    cef_browser_host_t *host = page->browser->get_host(page->browser);
+    page->evaluation = next_number();
+    if (!page->observer || !send_method(host, page->evaluation, "Runtime.evaluate", t.text)) evaluated(page, NULL, 0);
+    RELEASE(host);
+    free(t.text);
+}
+static void go_on(void *slot) {
+    Page *page = page_in((uint32_t)(uintptr_t)slot);
+    cef_frame_t *frame = page && page->browser && page->goes_to ? page->browser->get_main_frame(page->browser) : NULL;
+    if (!frame) return;
+    cef_string_t address = string_of(page->goes_to, strlen(page->goes_to));
+    frame->load_url(frame, &address);
+    cef_string_clear(&address);
+    RELEASE(frame);
+}
 static void CEF_CALLBACK answered(cef_dev_tools_message_observer_t *self, cef_browser_t *browser, int number, int is_good, const void *bytes, size_t size) {
     (void)self;
     Page *page = page_of(browser);
     RELEASE(browser);
     if (!page || !number) return;
     hear_here(page, number, is_good ? bytes : NULL, size);
+    if (number == page->install) {
+        // Chromium allows no other page while it tells of this one.
+        page->install = 0;
+        later(go_on, (void *)(uintptr_t)page->slot);
+    }
+    if (number == page->evaluation) evaluated(page, is_good ? bytes : NULL, size);
     if (number == page->check.first) check_answered(page, is_good ? bytes : NULL, size);
     if (number == page->resize.first && !is_good) device_set(page, false);
     if (number == page->resize.last) device_set(page, is_good);
@@ -517,12 +590,19 @@ static void CEF_CALLBACK icon_came(cef_download_image_callback_t *self, const ce
 // a page that was still loading, so the client would keep the icon of that one.
 void drop_icon(Page *page) {
     page->icon = 0;
+    free(page->icon_link);
+    page->icon_link = NULL;
     set_json(&news_of(page)->icon, copy_of("{\"w\":0,\"h\":0,\"rgba\":\"\"}"));
 }
 void fetch_icon(Page *page, cef_string_list_t urls) {
     cef_string_t url = {0};
-    IconAsk *ask = cef_string_list_size(urls) && cef_string_list_value(urls, 0, &url) ? calloc(1, sizeof *ask) : NULL;
+    char *link = cef_string_list_size(urls) && cef_string_list_value(urls, 0, &url) ? utf8_of(&url) : NULL;
+    const bool is_known = link && page->icon_link && !strcmp(link, page->icon_link);
+    IconAsk *ask = link && !is_known ? calloc(1, sizeof *ask) : NULL;
     if (ask) {
+        free(page->icon_link);
+        page->icon_link = link;
+        link = NULL;
         ask->callback = (cef_download_image_callback_t){.base = {sizeof ask->callback, icon_kept, icon_dropped, icon_is_last, is_alive}, .on_download_image_finished = icon_came};
         atomic_init(&ask->references, 1);
         ask->slot = page->slot;
@@ -531,5 +611,6 @@ void fetch_icon(Page *page, cef_string_list_t urls) {
         host->download_image(host, &url, 1, ICON_SIDE, 0, &ask->callback);
         RELEASE(host);
     }
+    free(link);
     cef_string_clear(&url);
 }

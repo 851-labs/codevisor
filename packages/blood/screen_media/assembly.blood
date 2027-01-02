@@ -30,6 +30,7 @@ struct Group {
 }
 /// Puts the strips of an update back together. An image is a number that the decoder gave and that somebody must
 /// release: this one owns those that it took, until they are in `take_done`.
+// Independent: which update was last is counted, and when the host took it is only known of one that became a picture.
 pub struct Assembly {
     priv layout: Layout
     priv pending: Vec<Group> = []

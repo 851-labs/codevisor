@@ -31,6 +31,8 @@ pub fn Request.subject(r: Request) -> str {
     }
     path[..end].clone()
 }
+/// Whether the path names a whole list, such as `/v1/sessions`, and not one thing of it.
+pub fn Request.is_for_list(r: Request) -> bool { r.subject().split("/").len() == 3 }
 /// `text` as one part of a path or a query.
 pub fn segment(text: str) -> str {
     let out = ""
@@ -74,6 +76,8 @@ pub shareable service Transport { fn send(to: Address, request: Request) -> Repl
     Interrupted { reason: str }
     /// The server said no, and why.
     Refused { status: u16, message: str }
+    /// The server or the agent is being updated. The same works once that is done.
+    Updating { reason: str }
     /// The answer isn't what the API says.
     Unreadable { reason: str }
 }
@@ -81,6 +85,7 @@ pub shareable service Transport { fn send(to: Address, request: Request) -> Repl
 pub fn Failure.message(f: Failure) -> str {
     match f {
         .Unreachable { reason } | .Interrupted { reason } | .Unreadable { reason } => reason.clone()
+        .Updating { reason } => reason.clone()
         .Refused { message, .. } => message.clone()
     }
 }
@@ -88,7 +93,7 @@ pub fn Failure.message(f: Failure) -> str {
 /// Whether the server couldn't answer now, as while it is away or starts. The same can work later.
 pub fn Failure.is_for_later(f: Failure) -> bool {
     match f {
-        .Unreachable { .. } | .Interrupted { .. } => true
+        .Unreachable { .. } | .Interrupted { .. } | .Updating { .. } => true
         .Refused { status, .. } => status >= 500 || status == 408 || status == 429
         .Unreadable { .. } => false
     }

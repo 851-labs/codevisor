@@ -1,6 +1,7 @@
 namespace client.cloud.live
 
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Origin { provider: str, owner_device_id: str }
+// Not a state: what a server says, read once and then turned into what it means.
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Entry {
     device_id: str
     name: str
@@ -8,6 +9,7 @@ namespace client.cloud.live
     os: Option<str> = .None
     app_version: Option<str> = .None
     public_key: str
+    server_id: Option<str> = .None
     tunnel: Option<std.json.Value> = .None
     ephemeral: Option<Origin> = .None
     online: bool
@@ -29,7 +31,8 @@ fn Entry.machine(e: Entry, reach: client.workspaces.Reach) -> client.cloud.Machi
         })
     }
     client.cloud.Machine {
-        device: e.device_id.clone(), name: e.name.clone(), icon: e.icon.clone(), system: e.os.clone()
+        device: e.device_id.clone(), server: e.server_id.clone(), name: e.name.clone(), icon: e.icon.clone()
+        system: e.os.clone()
         sandbox, reach: reach.clone(), version: e.app_version.clone()
         changed_key: if reach is .KeyChanged { .Some(e.public_key.clone()) } else { .None }
     }

@@ -1,0 +1,309 @@
+namespace client.desktop
+
+priv fn send(mut s: State, move msg: Msg) {
+    let c = ui.Cmds.new<Msg>()
+    s.on(move msg, mut c)
+}
+
+/// What the view asks for, without the clipboard that it shares by itself.
+priv fn asks(mut s: State) -> Vec<client.desktops.Request> {
+    let all = s.take_requests()
+    all.retain { r => !(r is .ReceiveCopies(_)) }
+    move all
+}
+
+priv fn click(mut s: State, x: f32, y: f32) {
+    let e = ui.InputEvent {
+        kind: .Down { button: .Left, clicks: 1 }, x, y, mods: ui.Mods {}, rect: ui.Rect.zero(), time_ns: 0
+    }
+    send(mut s, .Input(move e, ui.Size { w: 600.0, h: 300.0 }))
+}
+
+test "View only, letterboxes and stale pixels never pass a click to the host" {
+    let s = State.new()
+    let _ = s.take_requests()
+    let image = ui.ImageId.external(ui.ExternalSlot { raw: 1 })
+    send(mut s, .Picture(kit.video.Surface { image, width: 800, height: 600 }, 1))
+    send(mut s, .Connection(.Live { control: .ViewOnly, since_ms: 0, tries: 0 }))
+    click(mut s, 300.0, 150.0)
+    assert s.take_requests().is_empty()
+    send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
+    click(mut s, 15.0, 150.0)
+    assert s.take_requests().is_empty()
+    click(mut s, 300.0, 150.0)
+    let requests = s.take_requests()
+    assert requests.len() == 1 && requests[0] is .Pointer(1, 400, 300)
+    send(mut s, .Clipboard("first"))
+    send(mut s, .Clipboard("second"))
+    assert s.clipboard == .Some("second")
+    send(mut s, .Connection(.Reconnecting { tries: 1, retry_at_ms: 0 }))
+    click(mut s, 300.0, 150.0)
+    assert s.take_requests().is_empty()
+    send(mut s, .Connection(.Failed(.TakenOver(.None))))
+    click(mut s, 300.0, 150.0)
+    send(mut s, .Clipboard("late"))
+    assert s.picture is .None && s.clipboard is .None && s.take_requests().is_empty()
+}
+
+test "retry on another machine preserves the selected Mac display" {
+    let s = State.open(client.workspaces.MachineId { text: "studio" }, .Native("wide"))
+    let _ = s.take_requests()
+    send(mut s, .Connection(.Failed(.NetworkBlocked)))
+    send(mut s, .Connect)
+    let jobs = s.take_requests()
+    assert jobs.len() == 1 && jobs[0] is .Open(machine) && machine.text == "studio"
+    assert s.transport is .Native(id) && id == "wide"
+}
+
+test "only native sessions forward display choice and sound, keeping the confirmed display for Retry" {
+    let vnc = State.new()
+    send(mut vnc, .Mac(.ToggleSound))
+    assert vnc.controls.take_requests().is_empty()
+    let s = State.open(client.workspaces.MachineId { text: "studio" }, .Native(""))
+    let choices: Vec<client.mac_viewer.Display> = [
+        client.mac_viewer.Display { id: "main", name: "Main", width: 800, height: 600 }
+        client.mac_viewer.Display { id: "second", name: "Second", width: 960, height: 720 }
+    ]
+    send(mut s, .Mac(.Update(.Displays { choices: choices.clone(), current: "main" })))
+    send(mut s, .Mac(.Choose("second")))
+    send(mut s, .Mac(.ToggleSound))
+    let jobs = s.controls.take_requests()
+    assert jobs.len() == 2 && jobs[0] is .Choose(id) && id == "second" && jobs[1] is .Sound(0)
+    assert s.transport is .Native(id) && id == "main"
+    send(mut s, .Mac(.Update(.Displays { choices: move choices, current: "second" })))
+    send(mut s, .Connect)
+    assert s.transport is .Native(id) && id == "second"
+}
+
+test "Control Option Escape releases a held key and drag without typing Escape on the remote computer" {
+    let s = State.new()
+    let _ = s.take_requests()
+    let image = ui.ImageId.external(ui.ExternalSlot { raw: 1 })
+    send(mut s, .Picture(kit.video.Surface { image, width: 800, height: 600 }, 1))
+    send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
+    click(mut s, 300.0, 150.0)
+    let room = ui.Size { w: 600.0, h: 300.0 }
+    let e = ui.InputEvent {
+        kind: .Key { key: .Up, repeat: false }, x: 0.0, y: 0.0
+        mods: physical(ui.Mods { ctrl: true, opt: true }, ui.key_style()), rect: ui.Rect.zero(), time_ns: 0
+    }
+    send(mut s, .Input(e.clone(), room))
+    let _ = s.take_requests()
+    e.kind = .Key { key: .Escape, repeat: false }
+    send(mut s, .Input(move e, room))
+    let out = s.take_requests()
+    assert out.len() == 4 && out[0] is .Key(0xff52, false)
+    assert out[1] is .Key(0xffe3, false) && out[2] is .Key(0xffe9, false)
+    assert out[3] is .Pointer(0, 400, 300)
+    assert s.connection.accepts_input()
+}
+
+test "the Mac clipboard only sends on explicit request while control is granted" {
+    let s = State.open(client.workspaces.MachineId { text: "studio" }, .Native(""))
+    let _ = s.take_requests()
+    send(mut s, .Connection(.Live { control: .ViewOnly, since_ms: 0, tries: 0 }))
+    send(mut s, .Send)
+    send(mut s, .Clipboard("ignored"))
+    assert s.take_requests().is_empty() && s.clipboard is .None
+    send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
+    send(mut s, .Send)
+    let jobs = asks(mut s)
+    assert jobs.len() == 1 && jobs[0] is .SendClipboard
+    send(mut s, .Mode(0))
+    let _ = s.take_requests()
+    send(mut s, .Send)
+    assert s.take_requests().is_empty()
+}
+
+test "Cancel ignores a late grant and picture from the closing session" {
+    let s = State.open(client.workspaces.MachineId { text: "studio" }, .Native("wide"))
+    send(mut s, .Stop)
+    send(mut s, .Connection(.Live { since_ms: 10, control: .Granted, tries: 0 }))
+    let image = ui.ImageId.external(ui.ExternalSlot { raw: 41 })
+    send(mut s, .Picture(kit.video.Surface { image, width: 800, height: 600 }, 1))
+    assert s.connection is .Off && s.picture is .None
+}
+
+test "Mac system taps wait for a grant and never survive a lost session or run on VNC" {
+    let vnc = State.new()
+    let _ = vnc.take_requests()
+    send(mut vnc, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
+    send(mut vnc, .System(.Desktop))
+    assert vnc.take_requests().is_empty()
+    let s = State.open(client.workspaces.MachineId { text: "sample" }, .Native(""))
+    let _ = s.take_requests()
+    send(mut s, .Connection(.Live { control: .ViewOnly, since_ms: 0, tries: 0 }))
+    send(mut s, .System(.Apps))
+    let first = asks(mut s)
+    assert first.len() == 1 && first[0] is .Control
+    send(mut s, .Connection(.Live { control: .Requesting, since_ms: 0, tries: 0 }))
+    send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
+    let taps = asks(mut s)
+    assert taps.len() == 1 && taps[0] is .System(.Apps)
+    send(mut s, .Connection(.Live { control: .ViewOnly, since_ms: 0, tries: 0 }))
+    send(mut s, .System(.MissionControl))
+    let _ = s.take_requests()
+    send(mut s, .Connection(.Reconnecting { tries: 1, retry_at_ms: 10 }))
+    send(mut s, .Connection(.Live { control: .Granted, since_ms: 12, tries: 1 }))
+    assert asks(mut s).is_empty()
+}
+
+test "Get Clipboard requests Mac text only with control and has no effect after release" {
+    let s = State.open(client.workspaces.MachineId { text: "studio" }, .Native(""))
+    let _ = s.take_requests()
+    send(mut s, .Connection(.Live { control: .ViewOnly, since_ms: 0, tries: 0 }))
+    send(mut s, .Get)
+    assert s.take_requests().is_empty()
+    send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
+    send(mut s, .Get)
+    let jobs = asks(mut s)
+    assert jobs.len() == 1 && jobs[0] is .ReadClipboard
+    send(mut s, .Mode(0))
+    let _ = s.take_requests()
+    send(mut s, .Get)
+    assert s.take_requests().is_empty()
+}
+
+test "a Mac shares the clipboard with every grant, from what is on it, until the person turns that off" {
+    let s = State.open(client.workspaces.MachineId { text: "studio" }, .Native(""))
+    let _ = s.take_requests()
+    send(mut s, .Connection(.Live { control: .ViewOnly, since_ms: 0, tries: 0 }))
+    assert s.batch().subscription is .Off && s.take_requests().is_empty()
+    for _ in 0..2 {
+        send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
+        let b = s.batch()
+        assert b.subscription is .Watching(0) && b.requests.len() == 1 && b.requests[0] is .ReceiveCopies(true)
+        send(mut s, .Board(.Seen(7)))
+        send(mut s, .Board(.Blur))
+        assert s.batch().subscription is .Watching(7)
+        send(mut s, .Connection(.Reconnecting { tries: 1, retry_at_ms: 10 }))
+        assert s.batch().subscription is .Off
+    }
+    send(mut s, .Connection(.Live { control: .Granted, since_ms: 1, tries: 0 }))
+    let _ = s.batch()
+    send(mut s, .Copies)
+    let off = s.batch()
+    assert off.subscription is .Off && off.requests.len() == 1 && off.requests[0] is .ReceiveCopies(false)
+    assert off.edits.len() == 1 && off.edits[0] is .ShareClipboard(false)
+    send(mut s, .Mode(0))
+    send(mut s, .Connection(.Live { control: .Granted, since_ms: 2, tries: 0 }))
+    assert s.batch().subscription is .Off
+}
+
+test "a host that can't share copies leaves Send and Get" {
+    let s = State.open(client.workspaces.MachineId { text: "studio" }, .Native(""))
+    send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
+    send(mut s, .CopiesUnavailable)
+    let _ = s.take_requests()
+    assert s.batch().subscription is .Off
+    send(mut s, .Send)
+    assert s.take_requests()[0] is .SendClipboard
+}
+
+test "a hidden tab drops queued input and releases held keys and drags before control" {
+    let s = State.new()
+    let _ = s.take_requests()
+    send(mut s, .Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
+    s.held = [97]
+    s.pointer = .Here(20, 40, 1)
+    s.timing.upload(1)
+    send(mut s, .Send)
+    let batch = s.hidden_batch()
+    assert !batch.receipt && batch.requests.len() == 3
+    assert batch.requests[0] is .Key(97, false) && batch.requests[1] is .Pointer(0, 20, 40)
+    assert batch.requests[2] is .Release
+    assert !s.connection.accepts_input() && s.hidden_batch().requests.is_empty()
+    assert s.batch().receipt
+}
+
+test "the saved mode asks for control at the first picture, and again when the connection or the person comes back" {
+    let s = State.open(client.workspaces.MachineId { text: "studio" }, .Native(""))
+    send(mut s, .Restore(Choices { machine: "studio", view_only: .Some(false) }))
+    let _ = s.batch()
+    let view = client.desktops.Connection.Live { control: .ViewOnly, tries: 0, since_ms: 0 }
+    let granted = client.desktops.Connection.Live { control: .Granted, tries: 0, since_ms: 0 }
+    for _ in 0..2 {
+        send(mut s, .Connection(view.clone()))
+        let asks = s.batch().requests
+        assert asks.len() == 1 && asks[0] is .Control && !s.connection.accepts_input()
+        assert s.batch().requests.is_empty()
+        send(mut s, .Connection(granted.clone()))
+        let _ = s.batch()
+        send(mut s, .Connection(.Reconnecting { tries: 1, retry_at_ms: 12 }))
+        assert s.batch().requests.is_empty()
+    }
+    send(mut s, .Connection(granted.clone()))
+    let _ = s.batch()
+    let hidden = s.hidden_batch().requests
+    assert hidden.any({ r => r is .Release }) && s.hidden_batch().requests.is_empty()
+    let back = s.batch().requests
+    assert back.len() == 1 && back[0] is .Control
+    // After a minute out of sight it is another connection, and that one only looks.
+    send(mut s, .Connection(granted.clone()))
+    let _ = s.batch()
+    let _ = s.hidden_batch()
+    send(mut s, .Reopened)
+    send(mut s, .Connection(view.clone()))
+    assert s.batch().requests.is_empty()
+    // Another viewer took it, which is not for this one to undo.
+    send(mut s, .Connection(granted))
+    let _ = s.batch()
+    send(mut s, .Connection(view))
+    assert s.batch().requests.is_empty()
+}
+
+test "a refused control request leaves the previous preference alone" {
+    let s = State.new()
+    let _ = s.take_requests()
+    send(mut s, .Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
+    let _ = s.batch()
+    send(mut s, .Mode(1))
+    send(mut s, .Connection(.Live { control: .Requesting, tries: 0, since_ms: 0 }))
+    send(mut s, .Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
+    assert s.batch().edits.is_empty()
+    send(mut s, .Mode(1))
+    send(mut s, .Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
+    let edits = s.batch().edits
+    assert edits.len() == 1 && edits[0] is .ViewOnly(false)
+}
+
+test "a Linux desktop gets what is copied after the grant, and a copy doesn't go back to where it came from" {
+    let s = State.new()
+    let _ = s.take_requests()
+    send(mut s, .Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
+    let b = s.batch()
+    assert b.subscription is .Baseline && b.requests.is_empty()
+    send(mut s, .Board(.Seen(10)))
+    send(mut s, .Board(.Sending(11, "draft")))
+    send(mut s, .RemoteCopy("draft"))
+    assert s.batch().subscription is .Watching(11)
+    send(mut s, .RemoteCopy("new draft"))
+    assert s.batch().subscription is .Baseline
+    send(mut s, .Board(.Seen(12)))
+    send(mut s, .Board(.Blur))
+    assert s.batch().subscription is .Baseline
+    send(mut s, .Mode(0))
+    send(mut s, .Board(.Seen(13)))
+    assert s.batch().subscription is .Off
+}
+
+test "sharing that was turned off stays off, and a hidden desktop waits for its next grant" {
+    let s = State.new()
+    send(mut s, .Restore(Choices { machine: "local", share_clipboard: false }))
+    send(mut s, .Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
+    assert s.batch().subscription is .Off
+    send(mut s, .Copies)
+    assert s.batch().subscription is .Baseline
+    assert s.hidden_batch().subscription is .Off
+    send(mut s, .Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
+    assert s.batch().subscription is .Baseline
+}
+
+test "the hint about system shortcuts goes with the picture" {
+    let s = State.open(client.workspaces.MachineId { text: "studio" }, .Native(""))
+    send(mut s, .Around(Around { keeps_system_keys: true }))
+    send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
+    assert s.toasts.is_visible("system-keys")
+    send(mut s, .Connection(.Failed(.TakenOver(.Some("Lena's Mac")))))
+    assert !s.toasts.is_visible("system-keys")
+}

@@ -1,4 +1,5 @@
 import type { BackgroundTask, PromptQueueItem } from "@codevisor/api"
+import { commandLine } from "@codevisor/chat-core/sandbox-pause-words"
 
 import type { PauseForMove } from "./paused-turns.js"
 import { run, type CodevisorServerServices } from "./server-context.js"
@@ -54,7 +55,7 @@ export const isRestartNotice = (item: PromptQueueItem): boolean =>
   item.origin === "system" && item.text.startsWith(noticeOpening)
 
 export const taskDescriptions = (tasks: ReadonlyArray<BackgroundTask>): ReadonlyArray<string> =>
-  tasks.map((task) => task.description.replace(/\s+/g, " ").trim())
+  tasks.map(({ description, command }) => commandLine(description, command))
 
 export const sessionTaskDescriptions = async (
   services: CodevisorServerServices,

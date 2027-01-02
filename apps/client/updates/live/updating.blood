@@ -17,19 +17,19 @@ fn update_server(
     state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, own_jobs: std.sync.Sink<Job>
     machine: client.workspaces.MachineId, move start: Start
 ) needs { api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock } {
-    let (info, channel) = worker.shared_lock(state).with { mut l =>
-        let known: Option<api.UpdateInfo> = .None
-        if l.state.index(machine) is .Some(i) { known = l.state.hosts[i].info.clone() }
-        (known, l.state.channel.clone())
-    }
-    let at = match move client.calls.Addresses.address(machine) {
-        .Ok(at) => move at
+    let (host, cloud, channel) = worker.shared_lock(state).with({ mut l =>
+        let i = l.state.index(machine) ?? return Option<(Host, client.workspaces.MachineId, str)>.None
+        .Some((l.state.hosts[i].clone(), l.state.cloud.clone(), l.state.channel.clone()))
+    }) ?? return
+    let info = host.version.info()
+    let place = match move place_of(host.machine, cloud) {
+        .Ok(place) => move place
         .Err(why) => { end_server(state, machine, .Failed(why.message())); return }
     }
-    let before = before_update(at, info)
+    let before = before_update(place.at, info)
     let answer = match move start {
         .Resume(goal) => Answer.Begun(move goal)
-        .Ask(harnesses) => begin_update(at, harnesses, channel, info, before.failed_at)
+        .Ask(harnesses) => begin_update(place, harnesses, channel, info, before.failed_at)
     }
     let goal = match move answer {
         .Begun(goal) => move goal
@@ -43,7 +43,7 @@ fn update_server(
     let f = Following.new(move before, move goal, worker.now_ms())
     let end = loop {
         std.tasks.sleep(std.time.millis(LOOK_EVERY_MS)) ?? return
-        if f.take(look_now(at, channel)) is .Some(end) { break end }
+        if f.take(look_now(place, channel)) is .Some(end) { break end }
         worker.shared_lock(state).with { mut l =>
             l.state.change(machine) { mut h => h.server = .Updating(f.work.clone()) }
             publish(mut l)
@@ -53,7 +53,7 @@ fn update_server(
         .Updated => end_server(state, machine, .Rest)
         .Failed(reason) => {
             // Its chats go on with the version that they have.
-            let _ = api.Transport.send(at, api.delete_restart_drain())
+            let _ = api.Transport.send(place.at, api.delete_restart_drain())
             end_server(state, machine, .Failed(reason))
         }
     }
@@ -68,9 +68,9 @@ priv fn end_server(
         publish(mut l)
     }
 }
-priv fn look_now(at: api.Address, channel: str) -> Look needs { api.Transport, std.sys.Clock } {
-    let update = api.Transport.send(at, update_request(false, channel)).read<api.UpdateInfo>()
-    let health = api.Transport.send(at, api.get_health()).read<api.HealthResponse>()
+priv fn look_now(place: Place, channel: str) -> Look needs { api.Transport, std.sys.Clock } {
+    let update = place.update(false, channel)
+    let health = api.Transport.send(place.at, api.get_health()).read<api.HealthResponse>()
     Look {
         now_ms: worker.now_ms()
         update: match move update { .Ok(info) => .Some(move info), .Err(_) => .None }
@@ -92,14 +92,14 @@ priv fn before_update(at: api.Address, info: Option<api.UpdateInfo>) -> Before n
 }
 
 priv fn begin_update(
-    at: api.Address, harnesses: Vec<str>, channel: str, info: Option<api.UpdateInfo>, failed_at: str
+    place: Place, harnesses: Vec<str>, channel: str, info: Option<api.UpdateInfo>, failed_at: str
 ) -> Answer needs { api.Transport } {
     let answer: Result<api.ServerUpdateAccepted, api.Failure> = .Err(.Refused { status: 404, message: "" })
     if !harnesses.is_empty() {
         let request = api.post_updates_run(api.UpdateRunRequest {
             harness_ids: harnesses.clone(), server_channel: .Some(api.UpdateRunRequestServerChannel.from_text(channel))
         })
-        answer = match move api.Transport.send(at, request).read<api.UpdateRunStarted>() {
+        answer = match move api.Transport.send(place.at, request).read<api.UpdateRunStarted>() {
             .Ok(started) => match started.server {
                 .Some(accepted) => .Ok(accepted.clone()), .None => return .NothingToDo
             }
@@ -108,27 +108,25 @@ priv fn begin_update(
     }
     // Without harnesses, and with a server that can't do both in one run or is at one already.
     if answer is .Err(.Refused { status: 404 | 409, .. }) {
-        let apply = api.post_update_apply()
-        apply.add_query("channel", channel)
-        answer = api.Transport.send(at, apply).read<api.ServerUpdateAccepted>()
+        answer = place.apply(channel)
     }
     match move answer {
         .Ok(a) => if a.accepted { .Begun(Goal { version: a.target_version, build: a.target_build_number }) }
             else { .NothingToDo }
-        .Err(why) => after_no_answer(at, channel, info, failed_at, why)
+        .Err(why) => after_no_answer(place, channel, info, failed_at, why)
     }
 }
 /// The request can have arrived all the same, so the machine says what became of it.
 priv fn after_no_answer(
-    at: api.Address, channel: str, info: Option<api.UpdateInfo>, failed_at: str, why: api.Failure
+    place: Place, channel: str, info: Option<api.UpdateInfo>, failed_at: str, why: api.Failure
 ) -> Answer needs { api.Transport } {
     let may_have_begun = match why {
         .Refused { status, .. } => status == 408 || status == 502 || status == 503 || status == 504
         .Interrupted { .. } | .Unreadable { .. } => true
-        .Unreachable { .. } => false
+        .Unreachable { .. } | .Updating { .. } => false
     }
     if !may_have_begun { return .Refused(why.message()) }
-    if api.Transport.send(at, update_request(false, channel)).read<api.UpdateInfo>() is .Ok(now) {
+    if place.update(false, channel) is .Ok(now) {
         if active_goal(now) is .Some(goal) { return .Begun(goal) }
         if now.last_apply is .Some(r) && r.state is .Failed && r.at != failed_at { return .Refused(reason_of(r)) }
     }
@@ -178,7 +176,7 @@ fn update_all(
         for i in 0..plans.len() { all.push(fork { update_machine(state, own_jobs, plans[i]) }) }
         for one in move all { std.tasks.Task.join_ok(move one) }
     }
-    if plans.any({ p => p.server is .ComesWithApp }) { end_with_app(state, plans) }
+    if plans.any({ p => p.app is .Updates }) { end_with_app(state, plans) }
     worker.shared_lock(state).with { mut l =>
         l.state.all = .Idle
         publish(mut l)
@@ -191,7 +189,9 @@ priv fn end_with_app(
     client.updates.OwnUpdates, api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock
 } {
     let failed = worker.shared_lock(state).with { mut l => l.state.failed_server(plans) }
-    if failed is .None { update_own(state) }
+    // Without an administrator the app stayed as it was, and its row says so.
+    if !worker.shared_lock(state).with({ mut l => l.state.goes_on_with_own() }) { failed = .None }
+    else if failed is .None { update_own(state, .Here) }
     // The app is still here, and the chats waited only for it.
     if server_to_pause() is .Some(at) { let _ = api.Transport.send(at, api.delete_restart_drain()) }
     let .Some(name) = failed else { return }
@@ -203,16 +203,17 @@ priv fn update_machine(
 ) needs {
     client.updates.OwnUpdates, api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock
 } {
-    match p.server {
-        .Updates => update_server(state, own_jobs, p.machine, .Ask(p.harnesses.clone()))
-        .Stays => if !p.harnesses.is_empty() { update_harnesses(state, own_jobs, p.machine, p.harnesses, false) }
-        .ComesWithApp => if !p.harnesses.is_empty() {
-            // The app is fetched before any chat pauses, because that can take long or fail.
-            let is_fetched = fetch_own(state) is .Newer(_)
+    if p.server is .Updates { update_server(state, own_jobs, p.machine, .Ask(p.harnesses.clone())); return }
+    if p.harnesses.is_empty() { return }
+    let pauses_for_app = p.app is .Updates && client.updates.OwnUpdates.brings_server()
+    if pauses_for_app {
+        // The app is fetched before any chat pauses, because that can take long or fail, and so can the question.
+        pauses_for_app = fetch_own(state) is .Newer(release) && may_replace_own(state, release, .Here)
+        if worker.shared_lock(state).with({ mut l => l.state.goes_on_with_own() }) {
             show_own(state, work(WAITING_FOR_OTHERS))
-            update_harnesses(state, own_jobs, p.machine, p.harnesses, is_fetched)
         }
     }
+    update_harnesses(state, own_jobs, p.machine, p.harnesses, pauses_for_app)
 }
 /// In one run, so that a chat pauses only once. With `holds_chats` they stay paused for the update of the app, too.
 priv fn update_harnesses(
@@ -228,7 +229,10 @@ priv fn update_harnesses(
     }
     match move begun {
         .Ok(started) => worker.shared_lock(state).with { mut l =>
-            l.state.change(machine) { mut h => h.run = .Some(started.run.clone()) }
+            l.state.change(machine) { mut h =>
+                let pause: Pause = if h.run is .Some(known) { known.pause } else { .OfAll }
+                h.run = .Some(Run { state: started.run.clone(), pause })
+            }
             publish(mut l)
         }
         .Err(.Refused { status: 404, .. }) => {

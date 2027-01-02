@@ -57,6 +57,7 @@ struct RelayoutOptions {
 /// Lays the rows out again, and lets them slide there. If the row of the keyboard is gone, `fallback` takes its place.
 fn State.relayout(mut s: State, fallback: Option<u64>, move o: RelayoutOptions = RelayoutOptions {}) {
     let RelayoutOptions { turned, now, anchors } = move o
+    if !turned.is_empty() { s.turns += 1 }
     let view = s.rows.viewport_height()
     let turns: Vec<FolderTransition> = []
     if now > 0 && view > 0.0 { for node in turned { if s.transition_of(node, now) is .Some(t) { turns.push(t) } } }

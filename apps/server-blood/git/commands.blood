@@ -56,5 +56,6 @@ priv fn quiet_environment(changes: Vec<(str, str)>) -> server.environment.Enviro
     let environment = server.environment.Environment.inherited()
     for (name, value) in changes { environment.set(name, value) }
     environment.set("GIT_TERMINAL_PROMPT", "0")
+    if std.os.target() == .Windows { environment.let_git_use_long_paths() }
     environment
 }

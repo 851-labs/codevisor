@@ -6,7 +6,7 @@ pub fn Value.to_pretty_json(value: Value) -> str { pretty(value, "") }
 
 priv fn pretty(value: Value, indent: str) -> str {
     let inner = "$indent$STEP"
-    match value.kind {
+    match value.shape {
         .List | .Set => enclosed("[", ["$inner${pretty(item, inner)}" for item in value.items()], "$indent]"),
         .Object => enclosed("{", fields_of(value, inner), "$indent}"),
         _ => value.to_json(),
@@ -17,7 +17,7 @@ priv fn fields_of(value: Value, indent: str) -> Vec<str> {
     let lines: Vec<str> = []
     for at in 0..value.names().len {
         let field = value.items()[at]
-        if field.kind == .Missing { continue }
+        if field.is_missing() { continue }
         lines.push("$indent${text(value.names()[at]).to_json()}: ${pretty(field, indent)}")
     }
     lines

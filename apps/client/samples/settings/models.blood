@@ -14,7 +14,7 @@ pub layer Models: client.models.Models needs { Catalog } {
                 .Fork(machine, chat) => .Forked(machine.clone(), chat.clone(),
                     .Err(.Refused { status: 409, message: "Sample chats can’t be forked" }))
                 .Goal(_, _) => .Goal(.Ok(()))
-                .Skills(_) => .Skills(.Ok(api.ComposerSkills { skills: [
+                .Skills(_) | .Library => .Skills(.Ok(api.ComposerSkills { skills: [
                     api.ComposerSkill { name: "review", description: .Some("Review the current changes"), builtin: false }
                     api.ComposerSkill { name: "test", description: .Some("Check the tests"), builtin: false }
                 ] }))
@@ -60,6 +60,9 @@ pub layer Models: client.models.Models needs { Catalog } {
                         }
                     ]
                 }]))
+                .Absence(harness) => .Absence(.Ok(.Barred(client.models.Obstacle {
+                    harness: harness.clone(), name: "The agent", need: .TurnOn
+                })))
                 .Choose { .. } => .Chosen(.Ok(.Accepted))
             }
             d.events.push(client.models.Event { id, answer: move answer })
@@ -67,5 +70,6 @@ pub layer Models: client.models.Models needs { Catalog } {
         }
     }
     fn take_events() -> Vec<client.models.Event> { desk.with { mut d => std.mem.take(mut d.events) } }
+    fn known(_machine: client.workspaces.MachineId) -> Option<Vec<client.models.Harness>> { .None }
 }
 priv struct ModelDesk { serial: u64 = 0, events: Vec<client.models.Event> = [] }

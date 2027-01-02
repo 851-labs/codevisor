@@ -1,0 +1,8 @@
+/// Model: who rents machines for chats, with which settings, and what the person is changing about that.
+Package {
+    name: "client.providers"
+    caps: []
+    deps: [
+        Dep { name: "api" }, Dep { name: "core" }, Dep { name: "client.remote" }, Dep { name: "client.workspaces" }
+    ]
+}

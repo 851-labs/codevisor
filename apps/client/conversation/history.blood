@@ -20,3 +20,28 @@ priv fn append_prompt(mut entries: Vec<str>, prompt: client.chats.Prompt) {
     if trimmed.is_empty() || !entries.is_empty() && entries[entries.len() - 1] == trimmed { return }
     entries.push(trimmed.clone())
 }
+
+/// Reaching the first row and finding a match can both request the same page in one frame.
+fn State.request_earlier(mut s: State) {
+    if s.original is .Loading(_, _) | .LoadingTool(_, _) { return }
+    if s.earlier is .Resting | .Coming && !s.asks.any({ a => a is .LoadEarlier }) {
+        s.asks.push(.LoadEarlier)
+    }
+}
+/// So many rows over the one that is read, older messages are asked for. It is about four screens.
+priv const ROWS_AHEAD: u64 = 48
+/// Who scrolls back doesn't have to wait at the first message: the ones before it come in time.
+fn State.look_ahead(mut s: State) {
+    if !s.known.has_earlier || !(s.earlier is .Resting) { return }
+    // Find asks for what it needs by itself.
+    if s.search is .Open(r) && r.phase is .Paging(_, _, _) { return }
+    let above = s.transcript.rows_above() ?? return
+    if above >= ROWS_AHEAD { return }
+    s.request_earlier()
+    if s.asks.any({ a => a is .LoadEarlier }) { s.earlier = .Coming }
+}
+/// The page that was asked for got lost with the connection, and its line can still be in sight.
+fn State.retry_earlier(mut s: State, now: u64) {
+    if s.earlier is .Away { s.earlier = .Coming; s.sync_rows(.Items(Set.new()), now) }
+    if s.earlier is .Asked { .. } | .Coming && !s.asks.any({ a => a is .LoadEarlier }) { s.asks.push(.LoadEarlier) }
+}

@@ -114,6 +114,8 @@ static void test_directions(UiText *t) {
     const float hebrew = width(t, HEBREW, 13.0f, 0u), space = width(t, " ", 13.0f, 0u), latin = width(t, "ab", 13.0f, 0u);
     const float first = width(t, "\u05D0", 13.0f, 0u);
     assert(hebrew > first && first > 0.0f);
+    // A bold word takes the bold letters of the other font too. DejaVu has them wider.
+    assert(width(t, HEBREW, 13.0f, 3u) > hebrew);
     float x[6];
     // Alone it starts on the right.
     carets(t, HEBREW, (const uint64_t[]){ 0u, 2u, 6u }, 3u, x);

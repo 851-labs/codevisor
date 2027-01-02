@@ -1,0 +1,37 @@
+namespace server.app
+
+/// Asks the runner for something that starts an agent. One that stayed silent is left alone for a while, so that
+/// nothing that happens by itself starts it again and again.
+pub fn App.ask_agent(app: App, request: server.link.Request) -> server.values.Value needs { AppHost } fails { server.link.Failure } {
+    let harness = request.params.said("harnessId")
+    let account = if request.account is .Some(known) { known.id.clone() } else { "" }
+    let asked = server.text.now_ms()
+    if app.silence.rests(harness, account, asked) is .Some(since) { fail app.silent_failure(request.method, harness, since) }
+    match try app.runner.ask(request) {
+        .Ok(answer) => {
+            if app.silence.end(harness, account) { app.tell_standing(harness) }
+            answer
+        },
+        .Err(failure) => {
+            if !(failure.reason is .StayedSilent) { fail failure.clone() }
+            fail app.silent_failure(request.method, harness, app.note_silence(harness, account, asked))
+        },
+    }
+}
+
+/// Gives since when the agent is silent.
+pub fn App.note_silence(app: App, harness: str, account: str, started: f64) -> f64 needs { AppHost } {
+    let since = app.silence.note(harness, account, started, server.text.now_ms())
+    if since == started { app.tell_standing(harness) }
+    since
+}
+
+priv fn App.silent_failure(app: App, operation: str, harness: str, since: f64) -> server.link.Failure needs { AppHost } {
+    let name = (server.catalog.find(harness) ?? server.values.object()).owned("name") ?? harness
+    server.link.Failure { operation: operation.clone(), message: server.silence.words(name, since, server.text.now_ms()), reason: .StayedSilent }
+}
+
+/// Apps read the list of agents again when they hear this.
+priv fn App.tell_standing(app: App, harness: str) needs { AppHost } {
+    let _ = try app.say("harness.lifecycle.updated", harness, server.values.object().with_text("harnessId", harness))
+}

@@ -31,7 +31,13 @@ pub fn Snapshot.unseen(s: Snapshot, at: ChatPlace) -> Option<Unseen> {
 }
 /// A recovered connection can retry interrupted reads. A gap also invalidates successful reads.
 @derive(Copy) pub enum Recovery { Reconnected, Missed }
-@derive(Copy, Eq) pub enum SessionOrigin { Baseline, Live }
+@derive(Copy, Eq) pub enum SessionOrigin {
+    /// How everything is, for somebody who knew nothing of it.
+    Baseline
+    /// The same after the connection was lost: what differs happened meanwhile.
+    CaughtUp
+    Live
+}
 pub enum MachineUpdate {
     Sessions { machine: MachineId, origin: SessionOrigin, sessions: Vec<api.SessionSummary> }
     /// All machines, in the order in which they show.
@@ -44,6 +50,24 @@ pub enum MachineUpdate {
     /// Events of a machine are lost. Whoever shows something else than its workspaces asks again.
     Missed { machine: MachineId }
 }
+/// The machine whose agents or their accounts are different now, or may be.
+pub fn MachineUpdate.changed_harnesses(u: MachineUpdate) -> Option<MachineId> {
+    match u {
+        .Event { machine, event } => {
+            let is_about_them = event.kind is .HarnessLifecycleUpdated | .HarnessAuthUpdated | .HarnessAccountUpdated
+                || event.kind is .SyncChanged && is_about_harnesses(event.payload)
+            if is_about_them { .Some(machine.clone()) } else { .None }
+        }
+        .Missed { machine } => .Some(machine.clone())
+        .Sessions { .. } | .Machines(_) | .BotSessions { .. } | .Workspaces { .. } => .None
+    }
+}
+/// Somebody turned an agent on or off in the settings, here or on another device, or its program came or went.
+priv fn is_about_harnesses(payload: api.Json) -> bool {
+    // What can't be read is no news about them.
+    let topic = std.json.Cursor.new(payload.text).str_or("namespace", "") ?? ""
+    topic == "harnesses" || topic == "harness-readiness"
+}
 /// Times without a server's answer are from just now.
 priv fn latest_first(a: Option<str>, b: Option<str>) -> std.Ordering {
     match a {
@@ -51,6 +75,8 @@ priv fn latest_first(a: Option<str>, b: Option<str>) -> std.Ordering {
         .None => if b is .Some(_) { .Less } else { .Equal }
     }
 }
+/// Where archived chats are whose machine is gone. It is no machine, and only the archive has workspaces there.
+pub fn saved_chats() -> MachineId { MachineId { text: "saved chats" } }
 /// Takes an update in. What went to the archive last is first there. Gives it back when it is for others.
 pub fn Snapshot.apply(mut s: Snapshot, move update: MachineUpdate) -> Option<MachineUpdate> {
     let relink = !(update is .Sessions { .. })
@@ -109,4 +135,15 @@ test "an update of one machine leaves the others as they were" {
     assert s.workspaces.len() == 2 && s.machines[0].reach == away
     let _ = s.apply(.Machines([sample_machine("b", .Online(.Relay))]))
     assert [w.id.text.clone() for w in s.workspaces] == ["two"]
+}
+
+test "an agent that is turned on or installed is news about the agents, and other settings that sync aren't" {
+    for (topic, expected) in [("harnesses", true), ("harness-readiness", true), ("codevisor-skills", false)] {
+        let event = api.EventEnvelope {
+            id: 1, server_id: "s", kind: .SyncChanged, subject_id: topic.clone(), created_at: ""
+            payload: api.Json { text: "{\"namespace\":\"$topic\",\"entries\":[]}" }
+        }
+        let update = MachineUpdate.Event { machine: MachineId { text: "m" }, event }
+        assert update.changed_harnesses().is_some() == expected
+    }
 }

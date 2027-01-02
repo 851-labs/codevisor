@@ -4,7 +4,7 @@ namespace client.new_chat
 fn State.refresh(mut s: State, now: u64) {
     if s.first.is_some() { s.landing.set_status(.None, now); return }
     let words = match s.progress {
-        .Editing | .NeedsHost(_) => return
+        .Editing => return
         .Sandbox(_, _) | .Unlinked(_, _, _) => { s.landing.set_status(.None, now); return }
         .Installing(_, label) => label.clone()
         .Preparing(_) => "Preparing chat…"
@@ -12,7 +12,9 @@ fn State.refresh(mut s: State, now: u64) {
         .Next(_, .Worktree(_, _)) | .Waiting(_, .Worktree(_, _), _) => "Creating worktree…"
         .Building(_, _, _) | .Next(_, .CheckTree(_, _)) | .Waiting(_, .CheckTree(_, _), _) =>
             "Preparing the checkout…"
-        .SettingUp(_, _) | .Next(_, .Wait(_) | .Retry(_) | .Look(_) | .Rent(_))
+        .Copying(text, _, _) => "Sending ${text_rules.count_text(text.attachments.len(), "file")} to the sandbox…"
+        .SettingUp(_, _) | .Reaching(_, _) | .AgentWaits(_, _, _) | .HandingOver(_, _)
+        | .Next(_, .Wait(_) | .Retry(_) | .Look(_) | .Rent(_))
         | .Waiting(_, .Wait(_) | .Retry(_) | .Look(_) | .Rent(_), _) => "Starting sandbox…"
         .Next(_, _) | .Waiting(_, _, _) | .Checkout(_, _, _) => "Starting chat…"
         .Remote(_, _, _) => "Connecting to the sandbox…"
@@ -34,10 +36,6 @@ fn State.status(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
         if s.installing() {
             kit.button(mut v, "edit", "Edit Message", kit.Button {}, p, .Edit)
             v.key(.Escape, ui.Mods {}, .Edit)
-        }
-        if s.progress is .NeedsHost(_) {
-            note(mut v, "To send these files, choose a machine or remove them before starting a sandbox.", p)
-            kit.button(mut v, "edit", "Edit Message", kit.Button {}, p, .Edit)
         }
         if s.progress is .Disconnected(_, _, _) {
             kit.button(mut v, "edit", "Edit Message", kit.Button {}, p, .Edit)
@@ -108,12 +106,8 @@ fn elapsed(seconds: u64) -> str {
 }
 
 fn State.capacity_notice(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
-    let .Blocked(problem) = s.capacity() else { return }
-    let .Sandbox(id) = s.place else { return }
-    let .Ready(all) = s.profiles else { return }
-    let .Some(choice) = all.find({ item => item.id == id }) else { return }
-    let words = if problem is .Full { "${choice.name} is full. No GPU capacity available." }
-        else { problem.message() }
+    let .Blocked(_, words) = s.capacity() else { return }
+    if !(s.host.profiles is .Ready(_)) { return }
     let style = v.style(ui.Style { bg: .Some(p.orange.with_alpha(0.08)), radius: p.clamped_radius(18.0) })
     let pad = ui.Insets { left: 12.0, right: 6.0 }
     v.row("capacity", ui.Box { style, pad, gap: 8.0, align: .Center, h: .Fixed(37.0) }) { mut v =>
@@ -162,7 +156,7 @@ pub fn State.cancel_setup(mut s: State) {
 pub fn State.installed(mut s: State, move machine: client.workspaces.MachineId, move p: api.Project, now: u64) {
     if !s.installing() { return }
     let .Installing(text, _) = move std.mem.replace(mut s.progress, .Editing) else { return }
-    if s.machine != .Some(machine.clone()) { return }
+    if !s.host.is(machine) { return }
     let .Missing(from) = s.target else { return }
     if from.project.repo_key is .Some(key) && !key.is_empty() && p.repo_key != .Some(key.clone()) { return }
     // A local connection can use an alias while the server reports its durable ID.
@@ -174,12 +168,14 @@ pub fn State.installed(mut s: State, move machine: client.workspaces.MachineId, 
 
 fn State.submitted(s: State) -> Option<view Prompt> {
     match s.progress {
-        .SettingUp(prompt, _) | .Sandbox(prompt, _) | .Remote(prompt, _, _) | .Unlinked(prompt, _, _) => .Some(prompt)
+        .SettingUp(prompt, _) | .Reaching(prompt, _) | .AgentWaits(prompt, _, _)
+        | .Copying(prompt, _, _) | .HandingOver(prompt, _)
+        | .Sandbox(prompt, _) | .Remote(prompt, _, _) | .Unlinked(prompt, _, _) => .Some(prompt)
         .Next(prompt, step) | .Waiting(prompt, step, _) => {
             if step is .Look(_) | .Rent(_) | .Wait(_) | .Retry(_) { return .Some(prompt) }
             .None
         }
-        .Editing | .Installing(_, _) | .NeedsHost(_) | .Preparing(_) | .Building(_, _, _) | .Disconnected(_, _, _)
+        .Editing | .Installing(_, _) | .Preparing(_) | .Building(_, _, _) | .Disconnected(_, _, _)
         | .Checkout(_, _, _) | .Joining(_, _) | .SentToMachine(_, _) | .Halted(_, _, _) | .OpeningBackups(_)
         | .Failed(_, _, _) => .None
     }
@@ -200,7 +196,7 @@ pub fn State.pending_row(s: State) -> Option<client.workspaces.Setup> {
         else if s.progress is .Unlinked(_, _, _) | .Disconnected(_, _, _) { .Disconnected }
         else { .Running }
     let sandbox = "Sandbox"
-    if s.place is .Sandbox(id) && s.profiles is .Ready(all)
+    if s.place is .Sandbox(id) && s.host.profiles is .Ready(all)
         && all.find({ p => p.id == id }) is .Some(profile) { sandbox = profile.name.clone() }
     .Some(client.workspaces.Setup { project, sandbox, phase })
 }

@@ -66,7 +66,7 @@ extension LocalCodevisorServer {
     expectedBootId: String?,
     requiresBundledIdentity: Bool = false,
     initialAttemptLimit: Int? = nil,
-    jobProbe: (@MainActor () async -> Bool?)? = nil,
+    jobProbe: (@MainActor () async -> ServerJobState)? = nil,
     scheduler: LocalServerScheduler = .continuous
   ) async -> LocalCodevisorServerState {
     var watch = StartupHealthWatch(
@@ -165,13 +165,16 @@ extension LocalCodevisorServer {
   }
 
   private func reportProgress(
-    _ watch: inout StartupHealthWatch, jobProbe: (@MainActor () async -> Bool?)?, scheduler: LocalServerScheduler
+    _ watch: inout StartupHealthWatch, jobProbe: (@MainActor () async -> ServerJobState)?,
+    scheduler: LocalServerScheduler
   ) async -> LocalCodevisorServerState? {
     var jobNote = ""
     if let jobProbe {
-      let running = try? await StartupDeadline.run(
-        for: .seconds(5), scheduler: scheduler, operation: { await jobProbe() })
-      let probe = watch.noteJobProbe(running)
+      let job =
+        (try? await StartupDeadline.run(for: .seconds(5), scheduler: scheduler, operation: { await jobProbe() }))
+        ?? .unknown
+      if case let .running(pid) = job, let work = processWork(pid) { watch.noteWork(work, at: scheduler.now()) }
+      let probe = watch.noteJobProbe(job)
       if probe.givesUp {
         startupCanRetry = true
         return fail(watch.jobExitedMessage(logPath: logURL.path))

@@ -1,0 +1,52 @@
+/// A sandbox that only the Cloud can bring to a newer version.
+namespace client.updates.live
+
+priv layer RunnerAndCloud: client.calls.Addresses {
+    fn address(machine: client.workspaces.MachineId) -> Result<api.Address, api.Failure> {
+        .Ok(api.Address { url: "http://${machine.text}" })
+    }
+}
+priv fn box(owner: str) -> client.workspaces.Machine {
+    client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: "cloud:one" }, name: "Small", kind: .Sandbox, reach: .Online(.Relay)
+        sandbox: .Some(client.workspaces.SandboxOrigin { provider: "daytona", owner: owner.clone() })
+    }
+}
+priv fn cloud_info(version: str) -> str {
+    "{\"currentVersion\":\"$version\",\"latestVersion\":\"1.1\",\"updateAvailable\":${version != "1.1"},\"channel\":\"stable\",\"migrationState\":\"idle\"}"
+}
+
+test "the Cloud is asked for a runner, and every other machine itself" {
+    for (list, owner, asks_cloud) in [
+        (r#"[{"id":"box","deviceId":"one","runner":{"projectId":"p"}}]"#, client.workspaces.CLOUD_OWNER, true)
+        (r#"[{"id":"box","deviceId":"one"}]"#, client.workspaces.CLOUD_OWNER, false)
+        (r#"[{"id":"box","deviceId":"two","runner":{"projectId":"p"}}]"#, client.workspaces.CLOUD_OWNER, false)
+        (r#"[{"id":"box","deviceId":"one","runner":{"projectId":"p"}}]"#, "laptop", false)
+    ] {
+        provide { RunnerAndCloud, api.testing.FakeServer } {
+            api.testing.Server.answer(.Get, "/api/sandboxes", list)
+            api.testing.Server.answer(.Post, "/api/sandboxes/box/update", cloud_info("1.0"))
+            api.testing.Server.answer(.Get, "/v1/update", cloud_info("1.1"))
+            let .Ok(place) = place_of(box(owner), the_cloud()) else { return assert false }
+            let .Ok(said) = place.update(true, "stable") else { return assert false }
+            assert said.update_available == asks_cloud && place.at.url == "http://cloud:one"
+            if asks_cloud { assert api.testing.Server.last_body() == r#"{"deviceId":"one","channel":"stable"}"# }
+        }
+    }
+}
+
+test "a runner that is up to date refuses without an error, and one that begins says the version" {
+    for (answer, accepted) in [
+        (r#"{"accepted":false}"#, false)
+        (r#"{"accepted":true,"targetVersion":"1.1","draining":true}"#, true)
+    ] {
+        provide { RunnerAndCloud, api.testing.FakeServer } {
+            let list = r#"[{"id":"box","deviceId":"one","runner":{"projectId":"p"}}]"#
+            api.testing.Server.answer(.Get, "/api/sandboxes", list)
+            api.testing.Server.answer(.Post, "/api/sandboxes/box/update/apply", answer)
+            let .Ok(place) = place_of(box(client.workspaces.CLOUD_OWNER), the_cloud()) else { return assert false }
+            let .Ok(said) = place.apply("stable") else { return assert false }
+            assert said.accepted == accepted && (said.target_version == "1.1") == accepted
+        }
+    }
+}

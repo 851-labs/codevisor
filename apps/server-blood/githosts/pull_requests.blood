@@ -3,11 +3,20 @@ namespace server.githosts
 pub struct PullRequest {
     pub number: u64,
     pub title: str,
-    pub state: str,
+    pub state: PullRequestState,
     pub is_draft: bool,
     pub url: str,
-    pub checks: str,
+    pub checks: Checks,
 }
+
+@derive(Copy, Eq, Show) pub enum PullRequestState { Open, Closed, Merged }
+
+/// What the client calls it.
+pub fn PullRequestState.word(state: PullRequestState) -> str { match state { .Open => "open", .Closed => "closed", .Merged => "merged" } }
+
+@derive(Copy, Eq, Show) pub enum Checks { None, Pending, Passing, Failing }
+
+pub fn Checks.word(checks: Checks) -> str { match checks { .None => "none", .Pending => "pending", .Passing => "passing", .Failing => "failing" } }
 
 pub enum Lookup { Unavailable, Nothing, Found { pull_request: PullRequest } }
 
@@ -29,7 +38,7 @@ pub fn find_pull_request(
     quiet.set("GH_PROMPT_DISABLED", "1")
     quiet.set("NO_COLOR", "1")
     let args: Vec<str> = ["pr", "view", branch.clone(), "--json", FIELDS]
-    let launch = server.processes.Launch { program, args, folder: folder.clone(), env: .Some(quiet), timeout_ns: PATIENCE_NS }
+    let launch = server.processes.Launch { program, args, folder: folder.clone(), env: .Some(quiet), timeout_ns: .Some(PATIENCE_NS) }
     let .Ok(output) = try launch.output() else { return .Unavailable }
     if output.status != .Code(0) { return if says_nothing_found(output.stderr) { .Nothing } else { .Unavailable } }
 
@@ -83,30 +92,27 @@ priv fn pull_request_in(answer: str) -> PullRequest fails { std.json.Bad, std.No
     }
 }
 
-priv fn state_named(state: str) -> Option<str> {
+priv fn state_named(state: str) -> Option<PullRequestState> {
     match state {
-        "OPEN" => .Some("open"),
-        "CLOSED" => .Some("closed"),
-        "MERGED" => .Some("merged"),
+        "OPEN" => .Some(.Open),
+        "CLOSED" => .Some(.Closed),
+        "MERGED" => .Some(.Merged),
         _ => .None,
     }
 }
 
-priv fn checks_in(fields: std.json.Cursor) -> str fails { std.json.Bad } {
-    let .Some(rollup) = fields.opt_field("statusCheckRollup")? else { return "none" }
-    if rollup.kind()? != .Array { return "none" }
+priv fn checks_in(fields: std.json.Cursor) -> Checks fails { std.json.Bad } {
+    let .Some(rollup) = fields.opt_field("statusCheckRollup")? else { return .None }
+    if rollup.kind()? != .Array { return .None }
 
-    let is_empty = true
-    let is_pending = false
+    let checks = Checks.None
     while rollup.next_elem()? is .Some(check) {
-        is_empty = false
         let state = known_text(check, "state")
         let result = known_text(check, "conclusion") ?? state.clone() ?? ""
-        if has_failed(result) { return "failing" }
-        if is_unfinished(known_text(check, "status"), state ?? "") { is_pending = true }
+        if has_failed(result) { return .Failing }
+        if is_unfinished(known_text(check, "status"), state ?? "") { checks = .Pending } else { if checks is .None { checks = .Passing } }
     }
-    if is_empty { return "none" }
-    if is_pending { "pending" } else { "passing" }
+    checks
 }
 
 priv fn known_text(check: std.json.Cursor, name: str) -> Option<str> {

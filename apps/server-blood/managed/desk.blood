@@ -16,6 +16,7 @@ pub linear struct Desk {
     pub navigation: Navigation,
     pub skills: SkillShelf,
     pub plugins: PluginShelf,
+    pub background: Background,
 }
 
 pub fn Desk.new() -> Desk {
@@ -35,6 +36,7 @@ pub fn Desk.new() -> Desk {
         navigation: Navigation.new(),
         skills: SkillShelf.new(),
         plugins: PluginShelf.new(),
+        background: Background.new(),
     }
 }
 
@@ -55,11 +57,12 @@ pub fn Desk.share(desk: Desk) -> Desk {
         navigation: desk.navigation.share(),
         skills: desk.skills.share(),
         plugins: desk.plugins.share(),
+        background: desk.background.share(),
     }
 }
 
 pub fn Desk.release(move desk: Desk) {
-    let Desk { records, keys, first, facts, uploaded, messages, installed, live, uploads, sightings, branches, gate, navigation, skills, plugins } = move desk
+    let Desk { records, keys, first, facts, uploaded, messages, installed, live, uploads, sightings, branches, gate, navigation, skills, plugins, background } = move desk
     Records.release(move records)
     server.app.Notes.release(move keys)
     FirstAnswers.release(move first)
@@ -75,4 +78,5 @@ pub fn Desk.release(move desk: Desk) {
     Navigation.release(move navigation)
     SkillShelf.release(move skills)
     PluginShelf.release(move plugins)
+    Background.release(move background)
 }

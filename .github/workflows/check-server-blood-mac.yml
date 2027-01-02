@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: What it covers. The queue starts the other two on main.
+        description: Leave it. The queue starts the others. On a branch, this asks the queue for a run.
         type: choice
-        options: [all, merges, daily]
+        options: [all, merges, daily, branch]
         default: all
 
 permissions:
@@ -20,11 +20,11 @@ concurrency:
 
 jobs:
   turn:
-    if: inputs.scope == 'all'
+    if: ${{ inputs.scope == 'all' && github.ref == 'refs/heads/main' }}
     uses: ./.github/workflows/_wait-for-macs.yml
   check:
     needs: turn
-    if: ${{ !failure() && !cancelled() }}
+    if: ${{ !failure() && !cancelled() && (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) }}
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -40,6 +40,8 @@ jobs:
       - run: node apps/server-blood/dev.mjs test
       - run: node apps/server-blood/dev.mjs programs
       - run: bunx turbo run build --filter=@codevisor/server
+      - name: Check the files written from TypeScript
+        run: node apps/server-blood/generate.mjs --check
       - name: Confine agents' code
         run: node apps/server-conformance/run.mjs sandbox
       - name: Compare terminals, files and Git with the TypeScript runner
@@ -47,7 +49,7 @@ jobs:
       - name: Serve, stop and restart
         env:
           BLOOD_TEST_TIMEOUT: "30000"
-        run: node apps/server-conformance/run.mjs app serve.test.ts
+        run: node apps/server-conformance/run.mjs app serve.test.ts serve-ending.test.ts
   merges-in-question:
     if: failure() && github.ref == 'refs/heads/main'
     needs: [turn, check]

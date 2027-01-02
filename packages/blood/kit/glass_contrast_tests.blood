@@ -66,6 +66,20 @@ priv fn faces(p: kit.Palette, look: ui.Look, night: bool, pad: f32, grounds: Vec
     out
 }
 
+/// The glass over each of the strong colors. Large glass takes on the color around it, so each color is as tall as three
+/// bands, and the middle one counts. Two colors a window: a GPU without hardware needs seconds for all of them at once.
+priv fn strong_faces(p: kit.Palette, look: ui.Look, night: bool, pad: f32) -> Vec<[f64; 3]> needs { ui.WindowHost } {
+    let out: Vec<[f64; 3]> = []
+    for i in 0..STRONG.len / 2 {
+        let grounds: Vec<ui.Color> = []
+        for rgb in [STRONG[i * 2], STRONG[i * 2 + 1]] { for _ in 0..3 { grounds.push(ui.Color.from_rgb(rgb, 1.0)) } }
+        let got = faces(p, look, night, pad, grounds)
+        out.push(got[1])
+        out.push(got[4])
+    }
+    out
+}
+
 /// The contrast of `ink` on `glass`.
 priv fn contrast(ink: ui.Color, glass: [f64; 3]) -> f64 {
     let a = ink.alpha().to_f64()
@@ -114,19 +128,15 @@ priv fn judged(m: kit.Metrics, dark: bool) -> ui.Look {
 @tag("live") test "Labels on glass have a contrast of 4.5 over any color, and secondary text one of 3" {
     provide { ui.WindowHost, std.sys.SystemStdio } {
         let poor: Vec<str> = []
-        // Large glass takes on the color around it, so each color is as tall as three bands, and the middle one counts.
-        let grounds: Vec<ui.Color> = []
-        for rgb in STRONG { for _ in 0..3 { grounds.push(ui.Color.from_rgb(rgb, 1.0)) } }
         for t in kit.THEMES {
             for dark in [false, true] {
                 let look = judged(t.metrics, dark)
                 let p = t.palette(look)
                 for pad in PADS {
-                    let got = faces(p, look, dark, pad, grounds)
+                    let strong = strong_faces(p, look, dark, pad)
                     for i in 0..STRONG.len {
-                        let face = got[i * 3 + 1]
                         let ink = p.on_glass()
-                        let (first, second) = (contrast(ink.label, face), contrast(ink.secondary, face))
+                        let (first, second) = (contrast(ink.label, strong[i]), contrast(ink.secondary, strong[i]))
                         if first < 4.5 || second < 3.0 {
                             poor.push("${t.name} dark $dark room $pad ground $i: $first $second")
                         }

@@ -48,6 +48,7 @@ import { makeSignInHandoffs } from "./routes/sign-in-handoffs.js"
 import { makeAuthSyncRefreshScheduler, publishMcpChanges } from "./routes/sync-readiness.js"
 import { runBackgroundSyncReconcile } from "./routes/sync-reconcilers.js"
 import { deliverRunnerEvents } from "./runner-event-routes.js"
+import { makeSandboxPauses } from "./sandbox-pause.js"
 import { startServerArchiveRetention } from "./server-archive-retention.js"
 import {
   appendAndPublish,
@@ -114,6 +115,7 @@ export const makeCodevisorServerApp = (
       : makeFilePausedTurnStore(config.pausedTurnsPath),
     publishRestartDrain
   )
+  const sandboxPauses = makeSandboxPauses(config.sandboxPausePath)
   const updateResume = makeUpdateResumer({
     pausedTurns,
     continueSession: (turn) => continueAfterUpdate(services, fanout, routeState, config.id, turn)
@@ -126,6 +128,7 @@ export const makeCodevisorServerApp = (
     pausedTurns,
     redrain: (sessionId) => drainPromptQueue(services, fanout, routeState, config.id, sessionId),
     resumePaused: () => updateResume.resume(pausedTurns.read()),
+    sandboxPauses,
     onChange: publishRestartDrain
   })
   const updateRun = makeServerUpdateRun({
@@ -150,6 +153,7 @@ export const makeCodevisorServerApp = (
     oauthReturns: makeOAuthReturns(),
     signInHandoffs: makeSignInHandoffs(),
     restart,
+    sandboxPauses,
     updateRun,
     storage,
     updateResume

@@ -15,6 +15,8 @@ namespace transcript
     pub style: CardStyle = .Standard
     pub symbol: kit.Symbol
     pub end_symbol: kit.Symbol = .None
+    /// The icon of an app, in place of the symbol of an inline card.
+    pub picture: str = ""
     pub title: str
     pub detail: str
     /// Where it would happen, in a line of its own.
@@ -194,7 +196,7 @@ pub fn State.scroll_to_card(mut s: State, at: ui.Id) -> Option<ui.Id> {
     s.stop_motion()
     s.prepare_nearby_rows()
     for row in s.rows {
-        if row.card is .Some(c) && c.has_actions() { return row.first_button(at.child("transcript").child("rows")) }
+        if row.card is .Some(c) && c.get().has_actions() { return row.first_button(at.child("transcript").child("rows")) }
     }
     .None
 }
@@ -202,7 +204,8 @@ pub fn State.scroll_to_card(mut s: State, at: ui.Id) -> Option<ui.Id> {
 pub fn State.card_focus_id(s: State, at: ui.Id) -> Option<ui.Id> { s.rows[0].first_button(at.child("alone")) }
 /// `rows` is the node with the rows.
 priv fn Row.first_button(r: Row, rows: ui.Id) -> Option<ui.Id> {
-    let .Some(card) = r.card else { return .None }
+    let .Some(boxed) = r.card else { return .None }
+    let card = boxed.get()
     if !card.has_actions() { return .None }
     let which = if card.decline_title.is_empty() || !card.can_decline { "accept" } else { "decline" }
     let all = rows.child(r.id.view_key()).child("card").child("all")
@@ -358,8 +361,16 @@ priv fn draw_inline(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, c: Card,
         }
     }
     v.end(move all)
-    let glyph = kit.Glyph { symbol: c.symbol, side: 40.0, size: 26.0, color: g.p.secondary }
-    glyph.draw(mut v, "icon", 12.0, (h - 40.0) / 2.0)
+    if c.picture.is_empty() {
+        let glyph = kit.Glyph { symbol: c.symbol, side: 40.0, size: 26.0, color: g.p.secondary }
+        glyph.draw(mut v, "icon", 12.0, (h - 40.0) / 2.0)
+    } else {
+        kit.place_at(mut v, "icon", 12.0, (h - 40.0) / 2.0) { mut v =>
+            let style = v.style(ui.Style { radius: 40.0 * 0.224, clip_children: true })
+            v.picture("picture", ui.Size { w: 40.0, h: 40.0 }, ui.Picture { name: c.picture.clone() }, style)
+            v.decorative()
+        }
+    }
     if action is .Elsewhere {
         let device = kit.Glyph { symbol: c.end_symbol, side: 24.0, size: 17.0, color: g.p.secondary }
         device.draw(mut v, "device", w - 36.0, (h - 24.0) / 2.0)

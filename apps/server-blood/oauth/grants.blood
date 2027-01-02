@@ -1,6 +1,8 @@
 namespace server.oauth
 
 priv const TRANSIENT: str = "server_error temporarily_unavailable too_many_requests"
+/// What a provider answers with when it has a code for why it says no.
+priv const BAD_REQUEST: u16 = 400
 
 pub fn bundle_of(kind: str, server_url: str, authority: Authority, tokens: server.values.Value, now: f64) -> server.values.Value {
     let credential = server.values.object()
@@ -43,18 +45,10 @@ priv fn with_tokens(bundle: server.values.Value, tokens: server.values.Value, no
 
 priv fn refresh_refusal(problem: Trouble) -> server.vault.Refusal {
     match problem.cause {
-        .Unsent | .RelayUnsent => unavailable(problem.message),
+        .Unsent | .RelayUnsent => .Unreachable { detail: problem.message.clone() },
         .Interrupted | .Other | .RegistrationRefused => server.vault.refused(.Offline),
-        .Protocol { code } => if std.text.split(TRANSIENT, " ").any({ known => known == code }) { unavailable(code) } else { rejected(code) },
+        .Protocol { code } => if std.text.split(TRANSIENT, " ").any({ known => known == code }) { .Unreachable { detail: code.clone() } } else { rejected(code) },
     }
 }
 
-priv fn rejected(code: str) -> server.vault.Refusal {
-    let refusal = server.vault.refused(.SignInAgain)
-    server.vault.Refusal { reason: .SignInAgain, message: refusal.message.clone(), status: .Some(400), detail: .Some(code.clone()) }
-}
-
-priv fn unavailable(detail: str) -> server.vault.Refusal {
-    let refusal = server.vault.refused(.Offline)
-    server.vault.Refusal { reason: .Offline, message: refusal.message.clone(), detail: .Some(detail.clone()) }
-}
+priv fn rejected(code: str) -> server.vault.Refusal { .Rejected { status: BAD_REQUEST, code: .Some(code.clone()) } }

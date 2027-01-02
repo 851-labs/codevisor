@@ -7,10 +7,16 @@ priv const SHARED: str = "packages/blood"
 priv const SERVERS: [str; 2] = ["apps/server-blood", "apps/updater-blood"]
 /// The finds of `hidden` that wait for their turn.
 const KNOWN_STATES: str = "packages/blood/tools/style/hidden/known.txt"
+/// Where nothing waits any more. There the rule `hidden` counts a suspicion too, and whoever knows better says why in a
+/// comment.
+const CLEAN: [str; 4] = [CLIENT, SHARED, SERVERS[0], SERVERS[1]]
+/// But not here yet. Take out a folder once `./b style --lives` has no line for it.
+const OPEN: [str; 0] = []
 /// What of packages/blood follows others.
 @derive(std.Json) struct Upstream { packages: Vec<str> }
 
 /// All that the rules look at. Paths and folders are as from the root.
+// Not a state: the same files in several forms, read once at the start and then only looked at.
 struct Repo {
     /// The text of our files, and what `split` leaves of it.
     texts: Map<str, str> = Map.new()
@@ -18,6 +24,8 @@ struct Repo {
     prose: Map<str, Set<u64>> = Map.new()
     /// The code that follows others or that a program writes, without its tests.
     followed: Map<str, str> = Map.new()
+    /// The same as it is, with its comments.
+    followed_texts: Map<str, str> = Map.new()
     /// The package.blood of each package, ours and the others.
     manifests: Map<str, str> = Map.new()
     /// The folder of a package by its name.
@@ -64,7 +72,10 @@ fn Repo.new(move files: Vec<(str, str)>, move others: Vec<str>, move upstream: U
         }
         let Split { code, prose } = split(text)
         if r.is_followed(path) || is_generated(path) {
-            if !is_tests(path) { r.followed.insert(path.clone(), code) }
+            if !is_tests(path) {
+                r.followed.insert(path.clone(), code)
+                r.followed_texts.insert(path.clone(), text.clone())
+            }
             continue
         }
         r.add_stateful(path, text, code)
@@ -80,6 +91,16 @@ priv fn Repo.add_servers(mut r: Repo, files: Vec<(str, str)>) {
 priv fn Repo.add_stateful(mut r: Repo, path: str, source: str, code: str) {
     if is_tests(path) || path.ends_with("/package.blood") { return }
     r.stateful.push(tools.style.hidden.File { path: path.clone(), source: source.clone(), code: code.clone() })
+}
+/// The packages that follow others, as the rule `hidden` reads ours.
+fn Repo.followed_files(r: Repo) -> Vec<tools.style.hidden.File> {
+    let out: Vec<tools.style.hidden.File> = []
+    for path in r.followed.keys_view() {
+        if is_generated(path) || path.ends_with("/package.blood") { continue }
+        let (code, source) = (r.followed.get_cloned(path) ?? continue, r.followed_texts.get_cloned(path) ?? continue)
+        out.push(tools.style.hidden.File { path: path.clone(), source, code })
+    }
+    out
 }
 priv fn Repo.is_followed(r: Repo, path: str) -> bool {
     r.upstream.packages.any { name => path.starts_with("$SHARED/$name/") }

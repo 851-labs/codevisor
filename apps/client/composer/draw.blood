@@ -23,6 +23,7 @@ pub struct Layout {
 pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Layout {
     let bot = s.surface is .Bot
     let width = if bot { std.num.max(1.0, w - ATTACH_WIDTH) } else { w }
+    let p = p.on_field()
     let caret = if s.editor.text.is_empty() && !s.composing() { p.accent.with_alpha(0.25) } else { p.accent }
     let look = ui.AreaLook {
         font: p.font(.Body), line_h: p.line_height(.Body), color: p.label, caret, bar: p.ink(0.4)
@@ -77,9 +78,11 @@ priv fn Layout.field_rect(c: Layout, h: f32) -> ui.Rect {
 pub fn Layout.line_height(c: Layout) -> f32 { c.look.line_h }
 pub fn Layout.offset(c: Layout, s: State) -> f32 { s.editor.offset(c.flow, c.text_rect(c.height()).h) }
 
+/// `why` says why nothing can be sent there, when whoever shows the composer knows more than `availability` says.
 pub fn State.draw(
-    s: State, c: Layout, h: f32, availability: Availability, p: kit.Palette, mut v: ui.View<Msg>
+    s: State, c: Layout, h: f32, availability: Availability, p: kit.Palette, mut v: ui.View<Msg>, why: str = ""
 ) {
+    let p = p.on_field()
     // The first one that binds a key has it, so what began last comes first.
     if s.is_dictating() { v.key_first(.Escape, ui.Mods {}, .Dictate(.Cancel)) }
     else if s.editing_goal() && !s.composing() { v.key_first(.Escape, ui.Mods {}, .Goal(.Back)) }
@@ -94,12 +97,12 @@ pub fn State.draw(
             kit.glass_icon_button(mut v, "add", "Attach", client.icons.Icon.Add.symbol(), button, p, .File(.Open))
         }
         kit.place(mut v, "message", ui.Rect.new(ATTACH_WIDTH, 0.0, c.w, h)) { mut v =>
-            s.card(c, h, availability, p, mut v)
+            s.card(c, h, availability, p, mut v, why)
         }
-    } else { s.card(c, h, availability, p, mut v) }
+    } else { s.card(c, h, availability, p, mut v, why) }
 }
 priv fn State.card(
-    s: State, c: Layout, h: f32, availability: Availability, p: kit.Palette, mut v: ui.View<Msg>
+    s: State, c: Layout, h: f32, availability: Availability, p: kit.Palette, mut v: ui.View<Msg>, why: str
 ) {
     let bot = c.surface is .Bot
     let editing = s.purpose is .Queue(_)
@@ -109,7 +112,6 @@ priv fn State.card(
         command_keys(!rows.is_empty(), mut v)
     }
     let glass = p.glass(if bot { p.capsule_radius(MESSAGE_HEIGHT) } else { p.clamped_radius(RADIUS) })
-    if v.drop_over(v.scope_id().child("glass")) { glass.tint = .Some(p.accent.scale_alpha(0.16)) }
     v.glass_box("glass", glass, ui.Box { w: .Fixed(c.w), h: .Fixed(h) }) { mut v =>
         v.stack("inside", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             if s.dictation.refusal() is .Some(_) {
@@ -119,10 +121,10 @@ priv fn State.card(
                         s.dictation.draw_refusal(w, p, mut v)
                     }
                 }
-            } else if s.model_notice() is .Some(model) {
+            } else if s.model_notice() is .Some(why) {
                 let w = c.w - PAD * 2.0
                 kit.place(mut v, "model notice", ui.Rect.new(PAD, PAD + c.notice - 34.0, w, 26.0)) { mut v =>
-                    draw_missing_model(model, w, p, mut v)
+                    draw_model_notice(why, w, p, mut v)
                 }
             }
             let goal = s.goal_height()
@@ -200,7 +202,7 @@ priv fn State.card(
                 }
                 kit.place(mut v, "attach", ui.Rect.new(PAD, y, SIDE, SIDE)) { mut v =>
                     let ink = p
-                    if !p.has_increased_contrast { ink.secondary = p.secondary.scale_alpha(0.8) }
+                    ink.secondary = p.offer()
                     kit.icon_button(mut v, "add", "Attach", client.icons.Icon.Add.symbol(), attach, ink, .File(.Open))
                 }
                 room = std.num.max(0.0, room - SIDE - 4.0)
@@ -234,19 +236,14 @@ priv fn State.card(
             if send {
                 kit.place(mut v, "send", ui.Rect.new(x, y, SIDE, SIDE)) { mut v =>
                     let action = s.submission(availability)
-                    draw_send(action, editing, p, mut v)
-                    let help = if editing && action is .Send { "Save queued message (↩)" } else { action.help() }
+                    let help = if editing && action is .Send { "Save queued message (↩)" }
+                        else if !why.is_empty() && action is .Blocked(_) | .NoProject { why.clone() }
+                        else { action.help() }
+                    draw_send(action, editing, help, p, mut v)
                     kit.tooltip(mut v, "main", s.tips, help) { move t => .Tip(move t) }
                 }
             }
         }
-    }
-    // on_drop belongs to the closed card. The text area gets word drops first.
-    v.on_drop { move event =>
-        if s.host is .Detached || s.editing_goal() { return .Pass }
-        if event.items.any({ item => item.kind is .Words }) { return .Pass }
-        if event.phase is .Land { return .Send(.File(.Dropped(move event.items))) }
-        .Take
     }
 }
 /// What a bot's line leaves free for the buttons in it.
@@ -283,7 +280,7 @@ priv fn draw_stop(p: kit.Palette, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn draw_send(submission: Submission, editing: bool, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn draw_send(submission: Submission, editing: bool, help: str, p: kit.Palette, mut v: ui.View<Msg>) {
     let is_enabled = submission is .Send
     // At once, as in the Swift app. A spring would draw the whole window many times for one letter.
     let fill = if is_enabled { p.accent.scale_alpha(0.9) } else { p.secondary.scale_alpha(0.08) }
@@ -296,7 +293,7 @@ priv fn draw_send(submission: Submission, editing: bool, p: kit.Palette, mut v: 
         let state = kit.ControlState { is_enabled, is_tab_stop: is_enabled }
         let label = if editing { "Save queued message" } else { "Send" }
         kit.hit_area(mut v, label, state, .SendPressed)
-        v.describe_help(label, if editing && is_enabled { "Save queued message (↩)" } else { submission.help() })
+        v.describe_help(label, help)
         let icon = if editing { client.icons.Icon.SaveQueued.symbol() } else { client.icons.Icon.Send.symbol() }
         let white = ui.Color.srgb(255, 255, 255, 1.0)
         let ink = if is_enabled { white } else { p.disabled_label(p.secondary, fill, 0.375) }

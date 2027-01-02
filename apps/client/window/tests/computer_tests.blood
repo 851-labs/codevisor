@@ -1,0 +1,43 @@
+/// The live view in the window, with the app and the pointer that the samples bring.
+namespace client.window
+
+/// Each live view has its two pictures. They are only numbers here.
+priv fn slot(view: u64, layer: client.live_view.Layer) -> ui.ImageId {
+    let raw = view.to_u32() * 2 + match layer { .App => 0, .Pointer => 1 }
+    ui.ImageId.external(ui.ExternalSlot { raw })
+}
+/// What the app does in its turn.
+priv fn bring_previews(mut d: kit.testing.TestWindow<Page, Msg>) needs { client.computer.Preview } {
+    for order in move d.page.state.computer.take_orders() {
+        match order {
+            .Open(view, target, begin) => client.computer.Preview.open(view, target, begin)
+            .Close(view) => client.computer.Preview.close(view)
+        }
+    }
+    for view in 1..9u64 {
+        for update in move client.computer.Preview.take_updates(view) {
+            let m = d.page.state.computer.understand(view, move update) { pixels, layer =>
+                .Some(kit.video.Surface {
+                    image: slot(view, layer), width: pixels.width.to_u64(), height: pixels.height.to_u64()
+                })
+            }
+            if move m is .Some(m) { d.send_msg(.Computer(view, move m)) }
+        }
+    }
+}
+
+test "the agent's pointer lies over its app in the live view, in the size of a pointer" {
+    provide { client.samples.Everything } {
+        let known = client.samples.snapshot()
+        known.workspaces.push(client.samples.preview_workspace())
+        let d = open_window(1280.0, known)
+        open_workspace(mut d, "Check the palette")
+        bring_previews(mut d)
+        rest(mut d)
+        let app = d.picture_rect(slot(1, .App)) ?? return assert false
+        let pointer = d.picture_rect(slot(1, .Pointer)) ?? return assert false
+        let (x, y) = ((pointer.x - app.x) / app.w, (pointer.y - app.y) / app.h)
+        assert x > 0.5 && x < 0.6 && y > 0.3 && y < 0.35
+        assert pointer.h >= 16.0 && pointer.h <= 24.0 && pointer.w < pointer.h
+    }
+}

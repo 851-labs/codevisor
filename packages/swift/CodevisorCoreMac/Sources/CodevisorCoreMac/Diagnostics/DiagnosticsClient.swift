@@ -64,14 +64,14 @@ public final class DiagnosticsClient: DiagnosticsSink {
 
   public func capture(_ error: ReportedError) {
     guard consentGate.isEnabled, sdkIsSetUp else { return }
-    SentrySDK.capture(message: error.title) { scope in
+    SentrySDK.capture(message: DiagnosticsPrivacyFilter.message(error)) { scope in
       scope.setTag(value: error.issue, key: "diagnostic_issue")
       scope.setTag(value: error.component, key: "component")
       scope.setContext(
         value: DiagnosticsPrivacyFilter.reportedContext(error),
         key: DiagnosticsPrivacyFilter.reportedContextKey
       )
-      scope.setFingerprint([error.issue, error.title])
+      scope.setFingerprint([error.issue, error.site.file, error.site.function])
     }
   }
 

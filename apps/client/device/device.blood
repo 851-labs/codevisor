@@ -90,6 +90,7 @@ pub struct Device {
     /// Counts the tasks.
     priv last_id: u64 = 0
 }
+// Independent: `task` is what was asked for, and never changes.
 priv struct Run { id: core.RequestId, task: Task, answer: Answer }
 pub enum Update { Facts(Facts), Answer(core.RequestId, Answer) }
 

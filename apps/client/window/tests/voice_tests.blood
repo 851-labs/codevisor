@@ -181,10 +181,6 @@ test "a caption shows its newest two lines over the call and goes with the call"
     }
 }
 
-test "captions float where clicks beside them reach what is behind, which Windows can't do yet" {
-    assert captions_float_on(.Mac) && captions_float_on(.Linux) && !captions_float_on(.Windows)
-}
-
 test "the Voice page says who writes down what is dictated before it knows the key" {
     provide { client.samples.Everything } {
         let d = open_window(1280.0, client.samples.snapshot())

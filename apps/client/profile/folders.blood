@@ -1,0 +1,14 @@
+/// What macOS lets this app read. It counts for the server too, which belongs to the same app.
+/// Apple has no public function that tells it without asking the person, so `mac/folders.c` uses a private one. A drive
+/// can be removable or in the network, and nobody says which, so both decisions have to agree.
+namespace client.profile
+
+shareable service Folders {
+    /// `folder` is the id that the server gives it: "desktop", "documents", "downloads", or "volume:" and a name.
+    fn decision(folder: str) -> client.launch.Decision
+}
+layer LiveFolders: Folders needs { Defaults } {
+    fn decision(folder: str) -> client.launch.Decision {
+        match Defaults.folder(std.bytes.of_str(folder)) { 1 => .Allowed, 2 => .Denied, _ => .Undecided }
+    }
+}

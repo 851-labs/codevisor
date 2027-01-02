@@ -35,14 +35,23 @@ pub fn State.take_retry(mut s: State) -> bool {
     true
 }
 
-fn footer(known: client.workspaces.Snapshot) -> Footer {
+/// What the line at the bottom goes by, as the account's worker says it.
+enum Cloud { InReach, OutOfReach }
+pub fn State.cut_off(mut s: State, now: bool) -> bool {
+    let was = s.cloud is .OutOfReach
+    s.cloud = if now { .OutOfReach } else { .InReach }
+    was != now
+}
+
+/// Offline is this computer. Another machine that is off says so in its own row.
+fn footer(known: client.workspaces.Snapshot, cloud: Cloud) -> Footer {
     match known.updates {
         .Running => return .Updating
         .Available(n) => return .Available(n)
         .None => {}
     }
+    if cloud is .OutOfReach || known.machines.any({ m => m.id.text == "local" && m.is_away() }) { return .Offline }
     if known.machines.any({ m => m.reach is .Connecting | .CatchingUp }) { return .Syncing }
-    if known.machines.any({ m => m.is_away() }) { return .Offline }
     .Hidden
 }
 /// The line at the bottom without the hairline over it.
@@ -85,9 +94,9 @@ fn Footer.draw(f: Footer, w: f32, y: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     }
 }
 
-test "one machine can retry without losing the online machine" {
+test "offline is this computer and not another machine, and both can be tried again" {
     let known = client.workspaces.Snapshot {}
-    for name in ["First", "Second"] {
+    for name in ["local", "second"] {
         known.machines.push(client.workspaces.Machine {
             id: client.workspaces.MachineId { text: name.clone() }, name: name.clone()
             kind: .Server, reach: .Online(.Relay)
@@ -99,10 +108,17 @@ test "one machine can retry without losing the online machine" {
     assert s.footer is .Hidden
     known.machines[1].reach = .Offline { reason: "Away", last_seen: .None }
     s.show(known, .NewChat, 1)
+    assert s.footer is .Hidden
+    assert s.cut_off(true) && !s.cut_off(true)
+    s.show(known, .NewChat, 1)
+    assert s.footer is .Offline
+    assert s.cut_off(false)
+    known.machines[0].reach = .Offline { reason: "Stopped", last_seen: .None }
+    s.show(known, .NewChat, 1)
     assert s.footer is .Offline
     let _ = s.on(.RetryOffline, known, .NewChat, mut cmds)
     assert s.take_retry() && !s.take_retry()
-    known.machines[1].reach = .CatchingUp
+    known.machines[0].reach = .CatchingUp
     s.show(known, .NewChat, 2)
     assert s.footer is .Syncing
 }

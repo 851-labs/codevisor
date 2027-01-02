@@ -5,22 +5,108 @@ fn State.follow_rentals(mut s: State, now: u64) {
     for id in s.sidebar.archives_on() { s.chosen.rentals.wake_once(id) }
     for m in mut s.known.machines {
         let .Some(box) = m.sandbox else { continue }
-        m.sandbox = .Some(client.workspaces.SandboxOrigin { power: s.chosen.rentals.power(m.id), ..box.clone() })
+        m.sandbox = .Some(client.workspaces.SandboxOrigin {
+            power: s.chosen.rentals.power(m.id), account: s.chosen.account_of(m.id)
+            profile: s.chosen.rentals.profile(m.id), ..box.clone()
+        })
     }
     for page in mut s.pages {
         if s.known.workspace(page.id()) is .Some(w) && s.known.machine(w.machine) is .Some(m) {
             page.rest(m.power(), now)
+            if m.kind is .Sandbox {
+                for chat in page.chats() { page.show_start(chat, s.chosen.start_of(w, chat), now) }
+            }
         }
+        page.show_builds(s.chosen.build_cards(), now)
     }
+}
+priv fn Chosen.account_of(
+    c: Chosen, machine: client.workspaces.MachineId
+) -> Option<client.workspaces.SandboxAccount> {
+    let (id, needs_name) = c.rentals.account(machine)?
+    let name = ""
+    if needs_name {
+        for a in c.providers.accounts() { if a.id == id { name = (a.identity ?? a.label ?? "").clone() } }
+    }
+    .Some(client.workspaces.SandboxAccount { id, name })
+}
+priv fn Chosen.start_of(
+    mut c: Chosen, w: client.workspaces.Workspace, chat: client.workspaces.ChatId
+) -> Option<client.chats.Setup> {
+    let start = c.rentals.start_of(w, chat)?
+    c.rentals.want_start_log(start.box)
+    .Some(client.chats.Setup {
+        id: start.box, kind: .Start, stage: .Done { ms: .Some(start.ms) }, log: .Here(start.log)
+    })
+}
+fn Chosen.build_cards(c: Chosen) -> client.conversation.BuildCards {
+    if c.preferences.is_on(.IosDistribution) { .Shown } else { .Hidden }
 }
 fn State.give_back(mut s: State, move box: str) {
     s.chosen.rentals.release(move box)
     s.chosen.records.disk.changed()
 }
+/// What the next start gives back: a bot that isn't there by then doesn't need its machine.
+fn State.forgotten_boxes(s: State) -> Vec<str> {
+    let all = s.chosen.rentals.unreturned(.Deleted)
+    if s.bots.rented() is .Some(box) { all.push(move box) }
+    all
+}
+priv fn State.owed(s: State) -> u64 {
+    s.chosen.rentals.unreturned().len() + s.chosen.rentals.unreturned(.Deleted).len()
+}
+/// Machines that bots had, or would have had.
+fn State.follow_bots(mut s: State, rented: Option<str>) {
+    if rented != s.bots.rented() { s.chosen.records.disk.changed() }
+    for one in move s.bots.take_leaving() {
+        match move one {
+            .Box(box) => {
+                s.chosen.rentals.release(move box, .Deleted)
+                s.chosen.records.disk.changed()
+            }
+            .Workspace(machine, workspace) => s.chosen.rentals.deleted(machine, workspace)
+        }
+    }
+}
+/// The app ends, and nobody would use the machine that is prepared. Should the server not hear it, the next start
+/// says it again.
+pub fn State.return_prepared(s: State) needs { client.rentals.Rentals } {
+    let box = s.draft.prepared() ?? return
+    let home = s.known.machines.find({ m => m.reach is .Online(_) && !(m.kind is .Sandbox) }) ?? return
+    let _ = client.rentals.Rentals.ask(home.id, .Remove(box, .Saved))
+}
+/// A chat stays where it is while its sandbox gets another machine, and goes on there.
+fn State.hold_moving(mut s: State, mut updates: Vec<client.workspaces.MachineUpdate>) {
+    let all: Vec<client.workspaces.MachineUpdate> = []
+    let roster = s.known.machines.clone()
+    for u in move std.mem.take(mut updates) {
+        if u is .Machines(machines) {
+            roster = machines.clone()
+            s.chosen.rentals.hold(s.known, mut roster)
+            all.push(.Machines(roster.clone()))
+            continue
+        }
+        let gone: Vec<client.workspaces.MachineId> = []
+        if u is .Workspaces { machine, workspaces, .. } {
+            gone = s.chosen.rentals.moved_in(s.known, machine, workspaces)
+        }
+        all.push(move u)
+        if gone.is_empty() { continue }
+        roster.retain { m => !gone.contains(m.id) }
+        all.push(.Machines(roster.clone()))
+    }
+    updates = move all
+}
 fn State.on_rentals(mut s: State, move m: client.rentals.Msg, mut cmds: ui.Cmds<Msg>) {
-    if m is .Event(e) && e.answer is .Removed(_) { s.chosen.records.disk.changed() }
+    let waiting = s.owed()
     cmds.scope({ (move m: client.rentals.Msg) -> Msg => .Rentals(move m) }) { mut c =>
         s.chosen.rentals.on(move m, s.known, mut c)
+    }
+    if waiting != s.owed() { s.chosen.records.disk.changed() }
+    let lost = s.chosen.rentals.lost_moves()
+    if !lost.is_empty() {
+        let rest = [m.clone() for m in s.known.machines if !lost.contains(m.id)]
+        s.hear_machines([.Machines(move rest)], cmds.now())
     }
     s.follow_rentals(cmds.now())
     s.show_children()
@@ -35,7 +121,7 @@ fn State.show_children(mut s: State) {
 /// A message to a machine that may rest. It waits under the chat until the machine is back.
 fn State.wake_for(mut s: State, e: client.chats.ChatEvent) {
     let waits = e.changes.any({ c =>
-        c is .Waiting(all) && all.any({ w => w.stage is .Sending | .Waiting })
+        c is .Waiting(all) && all.any({ w => w.stage is .Sending | .Waiting(_) })
     })
     if !waits { return }
     for w in s.known.workspaces {

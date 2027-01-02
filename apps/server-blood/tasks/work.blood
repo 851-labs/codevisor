@@ -1,0 +1,143 @@
+/// When the background commands here last worked. A sandbox stays awake for work and not for a command that only waits:
+/// one that used the processor noticeably, or wrote output. Nothing is measured until somebody asks, and the cloud asks
+/// every two minutes. The TypeScript server has the same rules in `packages/processes/src/background-work.ts`.
+namespace server.tasks
+
+struct Undertaking { id: str, started_ms: f64, turn_ms: f64, source: Source }
+enum Source {
+    /// Its output goes to a file whose path ends so.
+    Writes { end: str }
+    /// A helper of the agent itself, which ends by itself.
+    Helper
+    /// Whatever this program has started, because it doesn't tell.
+    StartedBy { program: str }
+}
+struct Sighting { id: str, worked_ms: u64, seen_ms: f64, at_work_ms: f64 }
+struct Reading { worked_ms: u64, written_ms: f64 }
+
+priv const MINUTE_MS: f64 = 60000.0
+/// A sandbox pauses after this time without work, unless somebody chose another.
+priv const PAUSE_MS: f64 = 1800000.0
+const LONGEST_MS: f64 = 43200000.0
+priv const NOTICEABLE: f64 = 0.03
+priv const SHORTEST_MS: f64 = 30000.0
+priv const CODEX: str = "codex"
+
+fn Undertaking.sighted(u: Undertaking, earlier: Option<Sighting>, reading: Option<Reading>, now: f64) -> Sighting {
+    let nothing = Sighting { id: u.id.clone(), worked_ms: 0, seen_ms: now, at_work_ms: 0.0 }
+    if u.source is .Helper { return Sighting { at_work_ms: now, ..nothing } }
+    let .Some(read) = reading else { return if u.source is .StartedBy { .. } { nothing } else { Sighting { at_work_ms: u.started_ms, ..nothing } } }
+    let .Some(before) = earlier else {
+        return Sighting { worked_ms: read.worked_ms, at_work_ms: std.f64.max(u.started_ms, read.written_ms), ..nothing }
+    }
+    let at_work = std.f64.max(before.at_work_ms, read.written_ms)
+    let passed = now - before.seen_ms
+    if passed < SHORTEST_MS { return Sighting { at_work_ms: at_work, ..before.clone() } }
+    let computed = read.worked_ms.to_f64() - before.worked_ms.to_f64()
+    let at_work_ms = if computed / passed >= NOTICEABLE { now } else { at_work }
+    Sighting { id: u.id.clone(), worked_ms: read.worked_ms, seen_ms: now, at_work_ms }
+}
+
+/// Twelve hours after the last turn a sandbox pauses anyway, so the last half of an hour isn't told.
+fn Undertaking.last_work(u: Undertaking, sighting: Sighting) -> f64 {
+    std.f64.min(sighting.at_work_ms, u.turn_ms + LONGEST_MS - PAUSE_MS)
+}
+
+pub fn last_worked_at(app: server.app.App) -> Option<str> needs { server.app.AppHost } {
+    let now = server.text.now_ms()
+    let running = app.tasks.running()
+    if running.any({ task => task.command.is_awaited }) { return .Some(server.text.moment_text(now)) }
+    let all: Vec<Undertaking> = [undertaking_of(app, task) for task in running]
+    all.append_move(told_by_agents(app))
+    let table = if all.is_empty() { [] } else { server.processes.list_processes() }
+    let latest = 0.0
+    let sightings: Vec<Sighting> = []
+    for u in all {
+        let sighting = u.sighted(app.tasks.sighting(u.id), reading_of(u.source, table), now)
+        latest = std.f64.max(latest, u.last_work(sighting))
+        sightings.push(sighting)
+    }
+    app.tasks.remember(sightings)
+    if latest == 0.0 { .None } else { .Some(server.text.moment_text(latest)) }
+}
+
+priv fn reading_of(source: Source, table: Vec<server.processes.Process>) -> Option<Reading> needs { server.app.AppHost } {
+    match source {
+        .Helper => .None,
+        .Writes { end } => {
+            let writers = server.processes.writers_to(end)
+            if writers.pids.is_empty() { return .None }
+            .Some(Reading { worked_ms: server.processes.worked_ms(writers.pids, table), written_ms: written_ms(writers.path) })
+        },
+        .StartedBy { program } => {
+            let started = server.processes.started_by(program, table)
+            if started.is_empty() { return .None }
+            .Some(Reading { worked_ms: server.processes.worked_ms(started, table), written_ms: 0.0 })
+        },
+    }
+}
+
+priv fn written_ms(path: Option<str>) -> f64 needs { server.app.AppHost } {
+    let .Some(known) = path else { return 0.0 }
+    match try server.files.item_info(known) { .Ok(info) => server.files.modified_ms(info), .Err(_) => 0.0 }
+}
+
+priv fn undertaking_of(app: server.app.App, task: Task) -> Undertaking needs { server.app.AppHost } {
+    let started_ms = ms_of(task.started_at) ?? 0.0
+    let turn_ms = if task.command.chat is .Some(chat) { turn_of(app, chat) } else { 0.0 }
+    Undertaking {
+        id: task.id.clone(), started_ms, turn_ms: std.f64.max(started_ms, turn_ms)
+        source: .Writes { end: "/${task.id}.log" }
+    }
+}
+
+/// What the agents list themselves, and Codex, which lists nothing. Without the database nothing is known of them.
+priv fn told_by_agents(app: server.app.App) -> Vec<Undertaking> needs { server.app.AppHost } {
+    let all: Vec<Undertaking> = []
+    if server.managed.is_managed(app) {
+        for listed in server.managed.listed_by_agents(app) { all.append_move(listed_work(listed.tasks, listed.turn_ms)) }
+        if server.managed.last_turn_with(app, CODEX) is .Some(codex_ms) { all.push(codex_work(codex_ms)) }
+        return all
+    }
+    let chats: Option<Vec<str>> = try app.reading({ mut db => server.chats.unsettled_sessions(mut db)? })
+    for chat in chats ?? [] {
+        let page = page_of(app, chat)
+        all.append_move(listed_work(page.items_of("backgroundTasks").to_vec(), last_turn_ms(page)))
+    }
+    let sessions: Option<Vec<server.values.Value>> = try server.sessions.all_sessions(app)
+    let codex_ms = 0.0
+    for session in sessions ?? [] {
+        if !session.is_text("harnessId", CODEX) { continue }
+        codex_ms = std.f64.max(codex_ms, ms_of(session.filled("updatedAt") ?? session.said("createdAt")) ?? 0.0)
+    }
+    if codex_ms > 0.0 { all.push(codex_work(codex_ms)) }
+    all
+}
+
+priv fn codex_work(turn_ms: f64) -> Undertaking { Undertaking { id: CODEX, started_ms: turn_ms, turn_ms, source: .StartedBy { program: CODEX } } }
+
+priv fn listed_work(tasks: Vec<server.values.Value>, turn_ms: f64) -> Vec<Undertaking> {
+    let all: Vec<Undertaking> = []
+    for listed in tasks {
+        let started_ms = ms_of(listed.said("startedAt")) ?? turn_ms
+        let source: Source = if listed.is_text("taskType", "subagent") { .Helper } else { .Writes { end: "/${listed.said("id")}.output" } }
+        all.push(Undertaking { id: listed.said("id"), started_ms, turn_ms: std.f64.max(started_ms, turn_ms), source })
+    }
+    all
+}
+
+priv fn turn_of(app: server.app.App, chat: str) -> f64 needs { server.app.AppHost } { if server.managed.is_managed(app) { server.managed.last_turn_of(app, chat) } else { last_turn_ms(page_of(app, chat)) } }
+
+priv fn page_of(app: server.app.App, chat: str) -> server.values.Value needs { server.app.AppHost } {
+    let page: Option<server.values.Value> = try app.with_store({ mut store => server.chats.read_page(mut store.db, chat, server.chats.PageRequest { limit: 1 })? })
+    page ?? server.values.object()
+}
+
+priv fn last_turn_ms(page: server.values.Value) -> f64 {
+    let items = page.items_of("items")
+    if items.len == 0 { return 0.0 }
+    let last = items[items.len - 1]
+    ms_of(last.filled("endedAt") ?? last.said("updatedAt")) ?? 0.0
+}
+
+priv fn ms_of(text: str) -> Option<f64> { .Some((server.text.moment_of(text)?).to_f64()) }

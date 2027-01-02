@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #if defined(__APPLE__)
+#include <libproc.h>
 #include <mach/mach.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
@@ -39,6 +40,12 @@ uint64_t codevisor_machine_model(uint8_t *out, size_t room) {
   size_t length = sizeof(model) - 1;
   if (sysctlbyname("machdep.cpu.brand_string", model, &length, NULL, 0) != 0) return 0;
   return copied(out, room, model);
+}
+
+uint64_t codevisor_machine_own_disk_bytes(void) {
+  struct rusage_info_v2 spent;
+  if (proc_pid_rusage(getpid(), RUSAGE_INFO_V2, (rusage_info_t *)&spent) != 0) return 0;
+  return spent.ri_diskio_bytesread + spent.ri_diskio_byteswritten;
 }
 
 uint64_t codevisor_machine_memory(void) {
@@ -82,6 +89,18 @@ uint64_t codevisor_machine_model(uint8_t *out, size_t room) {
   }
   fclose(file);
   return length;
+}
+
+uint64_t codevisor_machine_own_disk_bytes(void) {
+  FILE *counters = fopen("/proc/self/io", "r");
+  if (counters == NULL) return 0;
+  char line[128];
+  unsigned long long bytes = 0, total = 0;
+  while (fgets(line, sizeof(line), counters) != NULL) {
+    if (sscanf(line, "read_bytes: %llu", &bytes) == 1 || sscanf(line, "write_bytes: %llu", &bytes) == 1) total += bytes;
+  }
+  fclose(counters);
+  return total;
 }
 
 uint64_t codevisor_machine_memory(void) {

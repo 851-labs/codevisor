@@ -11,7 +11,7 @@ priv fn destination(
     hub: Hub, number: u64, ticket: u64
 ) -> Option<(client.workspaces.MachineId, client.workspaces.ChatId, str)> {
     let chat = hub.followed[hub.index_of(number) ?? return .None]
-    let .Some(r) = chat.record else { return .None }
+    let .Kept(r) | .Told(r) = chat.known else { return .None }
     for item in r.items {
         if item is .Turn(turn) && turn.details == .Loading(ticket) {
             return .Some((chat.machine.clone(), chat.chat.clone(), turn.id.clone()))
@@ -22,12 +22,18 @@ priv fn destination(
 
 fn load_details(
     number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>, ticket: u64
-) needs { api.Transport, client.calls.Addresses, worker.Wake } {
+    folder: str
+) needs { api.Transport, client.calls.Addresses, worker.Wake, std.sys.Fs } {
     let place = worker.shared_lock(state).with { l => destination(l.state, number, ticket) }
     let (machine, chat, item) = place ?? return
-    let result = match client.calls.Addresses.address(machine) {
-        .Err(reason) => ChangeOfDetails.Failed(reason.message())
+    let pages = match client.calls.Addresses.address(machine) {
+        .Err(why) => Result<Vec<api.TranscriptItemDetails>, Unread>.Err(.Away(why.message()))
         .Ok(at) => read_details(at, chat.text, item)
+    }
+    if pages is .Ok(all) { write_steps(folder, chat, item, all) }
+    else if pages is .Err(.Away(_)) && read_steps(folder, chat, item) is .Some(before) { pages = .Ok(move before) }
+    let result: ChangeOfDetails = match move pages {
+        .Ok(all) => entries_of(all), .Err(.Away(why) | .Refused(why)) => .Failed(move why)
     }
     worker.shared_lock(state).with { mut l =>
         if destination(l.state, number, ticket) is .Some(_) {
@@ -38,30 +44,41 @@ fn load_details(
 
 priv enum ChangeOfDetails { Start(u64), Failed(str), Ready(i64, Vec<Said>) }
 
-priv fn read_details(at: api.Address, chat: str, item: str) -> ChangeOfDetails needs { api.Transport } {
+/// Why steps didn't come. Only while their machine is away, those from before are as good as any.
+priv enum Unread { Away(str), Refused(str) }
+
+priv fn read_details(
+    at: api.Address, chat: str, item: str
+) -> Result<Vec<api.TranscriptItemDetails>, Unread> needs { api.Transport } {
     let query = api.GetSessionTranscriptDetailsQuery {}
-    let entries: Vec<Said> = []
+    let pages: Vec<api.TranscriptItemDetails> = []
     let seen: Set<str> = Set.new()
-    let cursor: i64 = 0
     loop {
         let request = api.get_session_transcript_details(chat, item, query)
-        let page = match api.Transport.send(at, request).read<api.TranscriptItemDetails>() {
-            .Err(e) => return .Failed(e.message())
+        let page = match move api.Transport.send(at, request).read<api.TranscriptItemDetails>() {
+            .Err(e) => return .Err(if e is .Refused { .. } { .Refused(e.message()) } else { .Away(e.message()) })
             .Ok(page) => move page
         }
-        if page.item_id != item { return .Failed("These steps belong to another turn.") }
-        if query.after is .None { cursor = page.event_cursor }
+        if page.item_id != item { return .Err(.Refused("These steps belong to another turn.")) }
+        let next = page.next_after.clone()
+        pages.push(move page)
+        let .Some(next) = next else { break }
+        if !seen.insert(next.clone()) { return .Err(.Refused("The machine repeated a page of steps.")) }
+        query.after = .Some(move next)
+    }
+    .Ok(move pages)
+}
+priv fn entries_of(pages: Vec<api.TranscriptItemDetails>) -> ChangeOfDetails {
+    let entries: Vec<Said> = []
+    for page in pages {
         for entry in page.entries {
             let said = entry.payload.read<Said>() ?? continue
             said.state_position = .Some(entry.position)
             said.state_revision = .Some(entry.revision)
             entries.push(move said)
         }
-        let .Some(next) = page.next_after else { break }
-        if !seen.insert(next.clone()) { return .Failed("The machine repeated a page of steps.") }
-        query.after = .Some(next.clone())
     }
-    .Ready(cursor, move entries)
+    .Ready(if pages.is_empty() { 0 } else { pages[0].event_cursor }, move entries)
 }
 
 /// Closing and reopening a chat gives it a new number. Refreshing its transcript drops the loading state.
@@ -69,9 +86,8 @@ priv fn apply_details(
     mut l: worker.SharedState<Hub, client.chats.ChatEvent>, number: u64, item: str, move change: ChangeOfDetails
 ) -> bool needs { worker.Wake } {
     let i = l.state.index_of(number) ?? return false
-    let .Some(r) = std.mem.replace(mut l.state.followed[i].record, .None) else { return false }
-    let changed = r.apply_details(item, move change)
-    l.state.followed[i].record = .Some(move r)
+    let changed: Option<client.chats.Item> = .None
+    l.state.followed[i].known.change { mut r => changed = r.apply_details(item, change) }
     if move changed is .Some(next) {
         post(l, l.state.followed[i].chat, [.Item(move next)])
         return true
@@ -79,18 +95,18 @@ priv fn apply_details(
     false
 }
 
-priv fn Record.apply_details(mut r: Record, item: str, move change: ChangeOfDetails) -> Option<client.chats.Item> {
+priv fn Record.apply_details(mut r: Record, item: str, change: ChangeOfDetails) -> Option<client.chats.Item> {
     let i = r.items.find_index({ one => one.id() == item }) ?? return .None
     let .Turn(old) = r.items[i] else { return .None }
     let turn = old.clone()
-    match move change {
+    match change {
         .Start(ticket) => {
             if turn.details is .Loading(_) | .Here { return .None }
             turn.details = .Loading(ticket)
         }
         .Failed(reason) => {
             if !(turn.details is .Loading(_)) { return .None }
-            turn.details = .Failed(move reason)
+            turn.details = .Failed(reason.clone())
         }
         .Ready(cursor, entries) => {
             if !(turn.details is .Loading(_)) { return .None }
@@ -102,7 +118,7 @@ priv fn Record.apply_details(mut r: Record, item: str, move change: ChangeOfDeta
     .Some(r.items[i].clone())
 }
 
-priv fn merge_entries(mut turn: client.chats.Turn, entries: Vec<Said>, newer: bool) {
+fn merge_entries(mut turn: client.chats.Turn, entries: Vec<Said>, newer: bool) {
     // Only the most recent top-level activity of a current page can restore a live indicator.
     if !newer && turn.progress is .Running(.Thinking | .Writing) {
         let i = entries.len()
@@ -121,7 +137,8 @@ priv fn merge_entries(mut turn: client.chats.Turn, entries: Vec<Said>, newer: bo
                 next.boundary = .Revision(n)
                 turn.proposal = .Some(move next)
             }
-            "tool_call" | "tool_call_update" => { let _ = said.apply_tool(mut turn) }
+            "tool_call" | "tool_call_update" => { let _ = said.take_tool(mut turn) }
+            "context_compaction" => if !newer || turn.compaction is .None { turn.compaction = said.compaction() }
             "agent_message_patch" | "agent_message_chunk" => {
                 if said.parent_tool_call_id is .Some(_) {
                     let _ = said.agent_message(mut turn, true)

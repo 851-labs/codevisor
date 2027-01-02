@@ -222,8 +222,13 @@ pub fn post_sandboxes(body: CreateSandboxRequest) -> Request {
 /// GET /v1/sandboxes/:id. Answers Sandbox.
 pub fn get_sandbox(id: str) -> Request { Request.new(.Get, "/v1/sandboxes/${segment(id)}") }
 
+pub struct DeleteSandboxQuery { pub discard_chats: Option<str> = .None }
 /// DELETE /v1/sandboxes/:id. Answers DestroySandboxResponse.
-pub fn delete_sandbox(id: str) -> Request { Request.new(.Delete, "/v1/sandboxes/${segment(id)}") }
+pub fn delete_sandbox(id: str, query: DeleteSandboxQuery) -> Request {
+    let r = Request.new(.Delete, "/v1/sandboxes/${segment(id)}")
+    if query.discard_chats is .Some(it) { r.add_query("discardChats", "$it") }
+    r
+}
 
 pub struct GetSandboxLogQuery { pub last: Option<str> = .None }
 /// GET /v1/sandboxes/:id/log. Answers SandboxSetupLogResponse.

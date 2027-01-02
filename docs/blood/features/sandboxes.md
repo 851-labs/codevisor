@@ -2,39 +2,43 @@
 
 ## Left
 
-Orchard is a simulation. These items stay open until the connected app works and its light and dark pictures match Swift.
+Orchard is the made-up provider of the sample app. These items stay open until the connected app works and its light and dark pictures match Swift.
 
-- [ ] (M) See current availability for my saved provider sizes in New Chat. Live capacity waits for provider access.
-- [ ] (L) Prepare a machine while I write and reuse it only for the same host, project and release channel. Release it when I switch. The Orchard tests cover interrupted preparation and changes of host, project or channel. Verification waits for provider access.
-- [ ] (M) Keep my follow-up draft and selected model when a sandbox opens. Verification waits for provider access.
+- [x] (M) See in New Chat which of my profiles are full or can’t start now, and why.
+- [x] (L) Prepare a machine while I write and reuse it only for the same host, project and release channel. Release it when I switch, when I don’t send for ten minutes and when I quit.
+- [x] (M) Write my next message and choose another model while a sandbox is set up, and keep both when the chat opens.
 - [x] (M) Read the last 2,000 setup log lines and see where a failed clone, missing folder or failed device link stopped.
-- [ ] (M) Retry interrupted setup on the original machine. After a rejected start, send from New Chat to start fresh. Verification waits for provider access.
+- [x] (M) Retry a failed setup on the same machine, or take the message back and start fresh.
 - [x] (M) Check a lost reply, unknown machine, timeout or missing connection without renting twice or sending my first message twice.
+- [x] (M) Send files and pictures with my first message to a sandbox.
+- [x] (S) Hear it where I archive when a sandbox couldn’t be deleted and goes on costing money, and try again.
 - [x] (S) Call off a sandbox that is still being set up, or whose setup failed, and not pay for it.
-- [ ] (M) Keep working in the same chat as the machine appears, moves to a new device or reconnects. Explain why I cannot create a worktree there. Verification waits for Swift pictures and provider access.
+- [x] (M) Go on in the same chat when its machine drops out and comes back, with what I sent meanwhile.
+- [x] (S) Keep the chat in front when its sandbox moves to a new device, and go on with what I wrote meanwhile.
 - [x] (M) Wake a paused machine by hand or by sending. Hold further messages until the same machine reconnects.
-- [ ] (S) Tell whether my machine failed, is being removed, was archived or has an unknown status and show the next safe action. Verification waits for Swift pictures and provider access.
-- [ ] (M) Keep my grouped providers, other profiles and backups across restarts on my host or in Cloud. Account storage waits for provider access.
-- [ ] (S) See what keys and sign-ins Cloud will hold and choose whether to enable sandboxes. Verification waits for Cloud access and a Swift picture.
-- [ ] (M) Add my first provider from empty settings, pick a vendor, sign in and choose an eligible Mac or see why none is available. Sign-in waits for provider access and matching sheet styling from client-look.
-- [ ] (L) Follow each provider’s setup steps, including required and advanced fields, generated values and host limits. Orchard filters the size menu by host. Verification waits for provider access.
-- [ ] (M) See the current hourly price when I save a provider size, including a GPU. Live prices wait for provider access.
-- [ ] (M) Start a chat from my rebuilt image. Verification waits for provider access.
-- [ ] (M) Load or retry integrations, turn them on or off, choose a project and repository and add or replace a GitHub token. Verification waits for provider access.
-- [ ] (L) Connect a bundled plugin or HTTPS MCP server with a label, account and bearer token or OAuth sign-in. Tell me when a plugin is missing. Verification waits for provider access.
-- [ ] (M) Confirm revocation, keep unrelated sign-ins and explain refused integration changes. Verification waits for provider access.
-- [ ] (M) Pick a saved profile for a bot and keep my edits if its machine cannot start.
-- [ ] (M) Check each machine’s version, see partial or missing reports, review update details, apply an update and check again after a failure. Verification waits for provider access.
-- [ ] (M) Retrieve an archived chat from a second authorized device. Verification waits for provider access.
-- [ ] (L) Open a restored chat on a new machine with its messages and model. Verification waits for provider access.
-- [ ] (M) Open an older backup and share a checkpoint with another account device. Tell me which device must open it first.
-- [ ] (M) See affected workspaces before deleting a provider and its profiles, archive them together and block removal of a size still in use. Verification waits for provider access.
-- [ ] (M) Confirm removing a running machine separately from deleting a saved chat and recover if either operation fails. Verification waits for provider access.
+- [x] (S) Tell whether my machine failed, is being removed, was archived or has an unknown status and show the next safe action.
+- [x] (M) Keep my providers and profiles across restarts and on my other devices.
+- [x] (S) Find the chats of archived sandboxes in the archive, by their own names.
+- [x] (S) Read that Cloud keeps my keys and sign-ins, and choose whether to enable sandboxes.
+- [x] (M) Add my first provider from empty settings: pick who it is, sign in, and go on with the first profile.
+- [ ] (S) Choose which of my Macs runs the sandboxes, or see that none can. Needs a real Mac.
+- [x] (L) See what each provider wants to know, with its required and advanced fields, its limits and why it refused.
+- [ ] (S) See what a GPU costs per hour while I choose one. Built, and waits for a trial with a provider that has GPUs.
+- [x] (M) Start a chat from an image of my own.
+- [x] (M) Pick a saved profile for a bot and keep my edits if its machine cannot start.
+- [ ] (M) Check each machine’s version, see partial or missing reports, review update details, apply an update and check again after a failure. Tried with real sandboxes: one with the Cloud’s runner went from one Alpha to the next in about four seconds, and a message that was written right after the click arrived. On Alpha the update is only offered once #3930 is merged.
+- [ ] (S) Update a sandbox while its agent works, and have it finish its answer and then take my waiting message. The update pauses the agent, and the message waits in the queue. Whether the answer goes on afterwards isn’t known: the stand-in agent can’t continue one, so it needs a trial with a real agent.
+- [x] (S) Restore a chat on a second device that was signed in when it was archived.
+- [x] (L) Restore a chat on a new sandbox, with its messages, and go on with it.
+- [x] (S) Hear that this device has no key for a chat, and where to restore it instead.
+- [x] (M) See how many profiles and workspaces go with a provider before I delete it, and what is lost.
 
 ## Configure
 
 - Settings → Sandboxes. Show consent for cloud-held keys and sign-ins, enabling, no providers, vendor chooser, eligible Mac selection or none available. Separate provider account from reusable profiles and running instances. Load vendor-defined steps, required and advanced fields, generated values and host maximums. Show cost including GPU while running, image preinstall instructions and copy. Save, edit, confirm deletion of profile or provider with profiles. Handle in-use constraints and failed changes.
-- Integrations show loading/retry, enabled/disabled, project name and repository, GitHub token add/replace, bundled plugin or HTTPS MCP, label, account, optional bearer or required OAuth fields. Revoke with confirmation. Preserve saved values on unrelated edits. Report failed cloud changes and missing bundled plugins.
+- Integrations have no page on a computer, as in today's Mac app, where only the iPhone has one. The server of the computer uploads its Git sign-ins, projects, plugins and accounts to the Cloud by itself (`environment-upload.ts`), so a sandbox has what the computer has.
+- New Chat and New Bot list machines and sandbox profiles, never a sandbox that is already there, as in today's app. It belongs to the chat or bot that it was made for, so nobody has to read why it can't have a worktree.
+- A running machine has no button of its own to remove it, as in today's app: archiving its chat or deleting its bot ends it, and a card says it when it stays.
 - Check versions per sandbox, distinguish checking, up to date, partial/no version, update available, Details, apply, failed and Check Again. Long lists group by provider with Other Profiles and Chat Backups.
 
 ## Run and restore
@@ -75,7 +79,7 @@ The temporary row disappears when its workspace arrives.
 
 Use Archive Workspace from the menu, sidebar or keyboard. Orchard asks where the backup
 can be saved before offering to end the machine. Cancel keeps the chat open. Confirming
-removes the machine and keeps the backup in Settings → Sandboxes. A local workspace
+removes the machine and keeps the backup. A local workspace
 continues to use the ordinary archive. The extra confirmation explains which work is lost
 without asking someone to leave their chat or guess whether the provider will be removed.
 
@@ -93,9 +97,6 @@ In `./b client --samples`, open the machine menu in New Chat. Orchard is an in-m
 Linux and Private repository prepare when selected. The other sample profiles wait for Send so a test can reach each
 recovery screen directly. Private repository fails during clone, Interrupted setup stops the machine,
 Offline never connects, and Unconfirmed start loses the acknowledgement. Paused waits for Wake.
-For a saved Cloud profile, Advanced reveals the optional custom image. Clear it to go back to
-the provider image. The menu shows CPU, memory, GPU and price before committing a change so
-I can compare sizes without changing the saved profile. A Mac host only offers compatible sizes.
 The Dockerfile sheet copies text. Orchard never runs the installer or builds an image.
 
 A failed private checkout leaves the editor in place while I check repository access or choose a different size.
@@ -117,60 +118,40 @@ After a lost acknowledgement, Check Status reads the existing allocation. Retry 
 Reconnect waits for that machine. Only a rejected request goes back to profile selection.
 Failure opens the log, with the recovery buttons above it so long output cannot hide them.
 
-## Settings in the sample app
+## Settings → Sandboxes
 
-Open Settings → Sandboxes. Orchard keeps its state in memory until the app closes.
-Use only sample values. The generated provider key, GitHub token and plugin credentials are
-stand-ins. The settings page never contacts a provider. The profile chooser in the sample
-client reads back the profiles saved here.
+The list asks the cloud, as the person who is signed in, and the server of this computer for what runs on
+a Mac. What both know is there once. `client.providers` has the model and `client.providers.settings` the pages.
+Which fields there are, their limits and their choices come from the provider's definition in
+`packages/sandboxes`, so a new provider needs no change in the client.
 
-Orchard Cloud accepts a nonblank sample token. Use made-up text. Back and Cancel
-discard the value, and Add Provider checks only that a value was entered. The host
-chooser comes before sign-in so a Mac can be selected without a Cloud token.
+A new provider is asked for its key, and then for its first profile, because nobody can rent without one.
+A change on the page of a profile is saved when the field is left. In a sheet the button saves. A key is
+only in its field until it is sent, and the field says “Saved” afterwards. A refusal stands at its field
+when the server names one, and above the fields otherwise.
 
-Other Profiles lists sizes with no provider. Choose a provider there to recover one.
-Failed backup checks appear in Chat Backups with Check Again. The machine stays
-available until the backup check succeeds and the person confirms Archive.
+Before a provider goes, the app counts its profiles and the workspaces in its machines and says what is
+lost. If a machine can't be deleted, the provider stays and the reason is above the list with Try Again.
+A machine that outlived its archived chat stays in the list under Chat Backups, also with Try Again. The app
+looks for some minutes after archiving, and a card says it when the machine stays.
 
-Open a profile to change its name, image or size. Return or leaving a field saves it.
-Back and Escape return to the list. Choose Edit… under the provider to find Provider
-settings, Integrations, Profile options, running sandboxes and Chat Backups. Profile
-options includes prices, Git preinstallation and sample controls. Keeping those controls
-on the provider page leaves the everyday profile editor as compact as the Swift one.
+In the sample app Orchard takes any key and rents nothing. What is changed there lasts until the app closes.
 
-Editing one provider shows just its running machines. Account backups remain available
-from every provider, and each restore choice names its provider and price. Settings search
-includes profiles that lost their provider.
+## Chats whose sandbox is gone
 
-Orchard accepts made-up values in the masked GitHub and MCP fields. Only the fact that a
-value was added survives submission. Editing the server address or OAuth client clears the
-old sign-in. Duplicate labels require Edit Plugin so adding a connection cannot silently
-replace another account.
+Only the cloud has them. The machine sealed them for the person's computers and apps before it went, so the
+cloud can't read them. `client.saved_chats` lists them in the archive. `client.saved_chats.live` opens them
+with the key of this app to read the name, and hands that key on: to the person's other devices, and to the
+new machine when one is restored. Every look does that again, so a restart of the app in the middle only
+delays it. A restore looks for a machine that was already rented for the chat before it rents one.
 
-While a provider or profile is in use, the page names each workspace and offers Archive.
-Review All Backups checks every machine for a provider and lists the workspaces before
-Archive All. A changed list requires a fresh review. Provider deletion remains separate
-because archiving a chat should not silently delete a reusable configuration. Paused workspaces count too.
-Orchard checks the backup before offering to remove the machine. A late refusal restores
-the previous settings. Removing a machine without a backup and deleting an existing backup
-have separate confirmations, so each can name what is lost.
+A device that wasn't signed in when a chat was archived has no key for it. It shows the name of the sandbox,
+and Restore says where to do it instead. A development app gets a new key at each start.
 
-Use Details to check a version and Update to apply the available release. In Chat Backups,
-a device without a copy sees instructions instead of destructive actions. Restore creates
-a new workspace, leaving the original checkpoint available to its recipients. If Sandboxes is still
-open, the client opens the restored workspace once its machine is online and the chat is present.
+## Pausing
 
-## Pausing a sample chat
-
-Start a sample chat on Linux. In Settings → Sandboxes → Edit…, choose Pause on that workspace.
-The machine stays in the sidebar with a hint to send a message. Wake in Settings
-and sending from the conversation both reconnect the same machine. Messages stay
-in the sending queue until it answers. The first message starts the wake, and
-more messages join the same queue.
-
-Details shows release notes and Update for a running machine or Wake when paused.
-Remove Sandbox is under Details. Keeping permanent removal away from Pause and
-Archive avoids a row of five controls and makes room to explain the missing backup.
+Wake in the chat and sending a message both bring back the same machine. Messages stay in the sending
+queue until it answers. The first message starts the wake, and more messages join the same queue.
 
 ## Bots
 
@@ -181,7 +162,7 @@ mascot available to edit. Connected clients never offer these sample hosts.
 
 ## Reproducing startup failures
 
-In Settings → Sandboxes → Edit…, open a row under Profile options and change Sample startup. Prepare ahead
+Each sample profile is named after what happens when it starts. Linux
 is the normal path. Each failure leaves the message in the draft or on the setup
 screen with a recovery action. The setting is specific to the sample provider.
 
@@ -194,13 +175,6 @@ screen with a recovery action. The setting is specific to the sample provider.
 | Archived                                                                              | Open Sandboxes to find a chat backup.                       |
 | Paused                                                                                | Wake the machine.                                           |
 
-Sample version can start with an incomplete report. Check Again fills in the missing
-parts, then offers the update. Choosing the missing Calendar plugin in Integrations
-simulates a refused save and preserves existing sign-ins.
-
-A client attached to a scratch server starts with consent and an empty simulated
-account. The preconfigured Orchard account is part of the sample app.
-
 When a provider reports success but the workspace has not appeared after 30 seconds,
 New Chat offers Check Connection. It keeps watching for the same workspace and chat
 even if the original host disappears. This avoids starting another machine or sending
@@ -210,7 +184,3 @@ When the original workspace disappears, the client can follow the same chat ID t
 sandbox. Two possible destinations leave it waiting. This avoids opening a different chat
 with the same title or sending the draft again. Removing a machine offers a new profile,
 an archive opens Chat Backups, and an unknown state checks the same allocation.
-
-Adjust the palette is an older mock backup. Restoring it or sharing it with Studio
-upgrades the saved message to a checkpoint. A refused restore leaves the original
-in place. Earlier layout belongs to Studio and must be shared from that device.

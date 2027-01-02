@@ -1,0 +1,25 @@
+namespace client.editor
+
+priv struct Window { state: State }
+impl ui.App<Msg> for Window {
+    fn draw(w: Window, mut v: ui.View<Msg>) {
+        let size = ui.Size { w: v.width(), h: v.height() }
+        w.state.draw(size, kit.palette_of(v.look()), mut v, .Window(0.0))
+    }
+    fn on(mut w: Window, m: Msg, mut cmds: ui.Cmds<Msg>) { w.state.on(m.clone(), mut cmds) }
+}
+test "a page or a model fills its pane, and only code keeps a margin above it" {
+    for name in ["site/index.html", "models/box.fbx"] {
+        let s = State.new(name)
+        s.show_page()
+        let d = kit.testing.TestWindow.open(600.0, 400.0, Window { state: move s })
+        d.send_msg(.Started(core.RequestId.new(1)))
+        let file = client.workspaces.Document { content: "one", version: "base", language: "text" }
+        d.send_msg(.Event(.Read(core.RequestId.new(1), .Ok(.Open(move file)))))
+        let page = ui.key("document").child("site").child("blank")
+        assert d.scene.rect_of(page) == .Some(ui.Rect.new(0.0, 0.0, 600.0, 400.0))
+        d.send_msg(.TogglePreview)
+        assert d.scene.rect_of(page).is_none()
+        assert d.scene.rect_of(ui.key("document").child("source")) is .Some(code) && code.y == 16.0
+    }
+}

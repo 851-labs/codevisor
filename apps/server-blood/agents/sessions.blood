@@ -1,5 +1,6 @@
 namespace server.agents
 
+// Independent: whose account it is says nothing about whether the agent can go on with it.
 @derive(Eq) pub struct LoadedSession { pub session: str, pub harness: str, pub account: Option<str>, pub resumable: bool }
 
 priv linear struct Register { entries: Vec<Entry>, is_shut: bool }

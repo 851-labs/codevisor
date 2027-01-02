@@ -3,9 +3,20 @@ namespace client.web_host
 @derive(std.Json) struct Session { username: str, password: str }
 @derive(std.Json) struct Reason { failure: Option<str> = .None }
 @derive(std.Json) struct Saved { navigation: Option<client.web.Navigation> = .None }
-enum Operation { Session, Diagnose(str), Restore(str), Publish(str, client.web.Navigation) }
+@derive(std.Json) struct Launched { url: str }
+/// Only what an offer needs of a plugin. One that this client can't read whole still offers its pages.
+// Independent: one that is switched off still has its pages.
+@derive(std.Json) struct Plugin { id: str, enabled: bool, capabilities: Option<Capabilities> = .None }
+@derive(std.Json) struct Capabilities { panes: Vec<PluginPane> = [] }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct PluginPane { type_: str, title: str }
+enum Operation {
+    Session, Diagnose(str), Restore(str), Publish(str, client.web.Navigation), Launch(client.web.Launch), Offers
+}
 pub struct Open { priv machine: client.workspaces.MachineId, priv endpoint: str, priv operation: Operation }
-enum Response { Session(Result<Session, api.Failure>), Diagnosis(str), Saved(Option<client.web.Navigation>), Written }
+enum Response {
+    Session(Result<Session, api.Failure>), Diagnosis(str), Saved(Option<client.web.Navigation>), Written
+    Launched(Result<Launched, api.Failure>), Offers(Option<Vec<client.workspaces.PluginPage>>)
+}
 pub struct Answer { priv id: core.RequestId, priv page: Open, priv response: Response }
 
 impl client.calls.Question<Answer> for Open {
@@ -23,6 +34,12 @@ impl client.calls.Question<Answer> for Open {
             std.url.encode_component(mut path, authority)
             return api.Request.new(.Get, path)
         }
+        if q.operation is .Launch(.Pane { plugin, pane }) {
+            let path = "/v1/plugins/${api.segment(plugin)}/panes/${api.segment(pane)}/token"
+            return api.Request.new(.Post, path)
+        }
+        if q.operation is .Launch(.App { view, .. }) { return api.post_plugins_app_token(view) }
+        if q.operation is .Offers { return api.get_mcps() }
         api.Request.new(.Post, "/v1/browser/proxy-session")
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> Answer {
@@ -33,6 +50,8 @@ impl client.calls.Question<Answer> for Open {
             }
             .Publish(_, _) => .Written
             .Session => .Session(reply.read<Session>())
+            .Launch(_) => .Launched(reply.read<Launched>())
+            .Offers => .Offers(if reply.read<Vec<Plugin>>() is .Ok(all) { .Some(offered(all)) } else { .None })
             .Diagnose(_) => {
                 let result = reply.read<Reason>()
                 .Diagnosis(if result is .Ok(reason) { reason.failure.clone() ?? "" } else { "" })
@@ -42,14 +61,51 @@ impl client.calls.Question<Answer> for Open {
     }
 }
 
+priv fn refused(why: api.Failure) -> client.web.Route {
+    if why is .Unreachable { .. } | .Interrupted { .. } { .Offline } else { .Failed }
+}
+/// A plugin that is switched off offers nothing.
+priv fn offered(plugins: Vec<Plugin>) -> Vec<client.workspaces.PluginPage> {
+    let out: Vec<client.workspaces.PluginPage> = []
+    for one in plugins {
+        let .Some(has) = one.capabilities else { continue }
+        if !one.enabled { continue }
+        for p in has.panes {
+            let title = p.title.clone()
+            out.push(client.workspaces.PluginPage { plugin: one.id.clone(), pane: p.type_.clone(), title })
+        }
+    }
+    out
+}
+/// The server says it from its own root.
+priv fn launched(result: Result<Launched, api.Failure>, endpoint: str) -> Result<str, client.web.NoPage> {
+    match result {
+        .Ok(page) => {
+            let root = if endpoint.ends_with("/") { endpoint[..endpoint.len() - 1].clone() } else { endpoint.clone() }
+            let whole = if page.url.starts_with("/") { "$root${page.url}" } else { page.url.clone() }
+            let url = client.web.navigation(whole) ?? return .Err(.Unusable)
+            .Ok(url.text.clone())
+        }
+        .Err(.Unreachable { .. } | .Interrupted { .. }) => .Err(.Offline)
+        .Err(.Updating { reason }) => .Err(.Refused(reason.clone()))
+        .Err(.Refused { status, message }) => .Err(if status == 404 { .Gone } else { .Refused(message.clone()) })
+        .Err(.Unreadable { .. }) => .Err(.Unusable)
+    }
+}
+
 fn route(a: Answer) -> client.web.Route needs { client.calls.Addresses } {
-    let .Ok(endpoint) = client.calls.Addresses.address(a.page.machine) else { return .Offline }
-    if endpoint.url != a.page.endpoint { return .Offline }
+    if a.response is .Offers(pages) { return .Offers(pages.clone()) }
+    let is_launch = a.response is .Launched(_)
+    let .Ok(endpoint) = client.calls.Addresses.address(a.page.machine) else {
+        return if is_launch { .Launched(.Err(.Offline)) } else { .Offline }
+    }
+    if endpoint.url != a.page.endpoint { return if is_launch { .Launched(.Err(.Offline)) } else { .Offline } }
+    if a.response is .Launched(result) { return .Launched(launched(result, endpoint.url)) }
     if a.response is .Saved(previous) { return .Saved(previous.clone()) }
     if a.response is .Diagnosis(reason) { return .Diagnosis(reason.clone()) }
     let .Session(result) = a.response else { return .Failed }
     let session = match result {
-        .Err(e) => return if e is .Unreachable { .. } | .Interrupted { .. } { .Offline } else { .Failed }
+        .Err(e) => return refused(e)
         .Ok(s) => s.clone()
     }
     .Proxy(client.web.Proxy {
@@ -58,19 +114,68 @@ fn route(a: Answer) -> client.web.Route needs { client.calls.Addresses } {
     })
 }
 
-pub layer Live(line: view std.sync.Mutex<client.calls.Line<Open, Answer>>): client.web.Routes
-    needs { client.calls.Addresses } {
+/// The line to a machine as it is now, if there is one.
+priv fn line_to(machine: client.workspaces.MachineId) -> Option<str> needs { client.calls.Addresses } {
+    let .Ok(endpoint) = client.calls.Addresses.address(machine) else { return .None }
+    .Some(endpoint.url.clone())
+}
+
+/// Gives what the pages hear right away.
+priv fn carry_out(
+    move orders: Vec<Order>, line: std.sync.Mutex<client.calls.Line<Open, Answer>>
+    door: worker.ClientEnd<web_door.Job, web_door.News>
+) -> Vec<client.web.Reply> {
+    let replies: Vec<client.web.Reply> = []
+    for order in move orders {
+        match move order {
+            .Ask { machine, line: endpoint } => {
+                let page = Open { machine: machine.clone(), endpoint: move endpoint, operation: .Session }
+                let _ = line.with { mut l => l.ask(machine, move page) }
+            }
+            .Open { machine, line: to, session } => {
+                let theirs = web_door.Key { username: session.username, password: std.Redacted.new(session.password) }
+                door.send_latest(.Open { machine: machine.text, line: to, theirs }, { _ => false })
+            }
+            .Wait { machine } => door.send_latest(.Wait { machine: machine.text }, { _ => false })
+            .Close { machine } => door.send_latest(.Close { machine: machine.text }, { _ => false })
+            .Reply { id, route } => replies.push(client.web.Reply { id, route: move route })
+        }
+    }
+    replies
+}
+
+pub layer Live(
+    line: view std.sync.Mutex<client.calls.Line<Open, Answer>>, door: worker.ClientEnd<web_door.Job, web_door.News>
+): client.web.Routes needs { client.calls.Addresses } {
     let immediate: std.sync.Mutex<Vec<client.web.Reply>> = std.sync.Mutex.new([])
+    let doors: std.sync.Mutex<Doors> = std.sync.Mutex.new(Doors {})
     fn connect(machine: client.workspaces.MachineId) -> core.RequestId {
         let .Ok(endpoint) = client.calls.Addresses.address(machine) else {
             let id = line.with { mut l => l.next_id() }
             immediate.with { mut events => events.push(client.web.Reply { id, route: .Offline }) }
             return id
         }
+        if needs_door(endpoint.url) {
+            let id = line.with { mut l => l.next_id() }
+            let replies = carry_out(doors.with({ mut d => d.connect(machine, endpoint.url, id) }), line, door)
+            immediate.with { mut all => all.append_move(move replies) }
+            return id
+        }
         let page = Open { machine: machine.clone(), endpoint: endpoint.url.clone(), operation: .Session }
         line.with { mut l => l.ask(machine, move page) }
     }
+    fn way(machine: client.workspaces.MachineId) -> Option<u64> {
+        let line = line_to(machine)?
+        let (is_away, returns) = doors.with { d => (d.is_away(machine), d.returns(machine)) }
+        if is_away && needs_door(line) { .None } else { .Some(std.hash.fnv1a("$line $returns")) }
+    }
+    fn keep(machines: Vec<str>) { let _ = carry_out(doors.with({ mut d => d.keep(machines) }), line, door) }
     fn diagnose(machine: client.workspaces.MachineId, authority: str) -> core.RequestId {
+        if doors.with({ d => d.is_away(machine) }) {
+            let id = line.with { mut l => l.next_id() }
+            immediate.with { mut events => events.push(client.web.Reply { id, route: .Diagnosis("machine") }) }
+            return id
+        }
         let endpoint = client.calls.Addresses.address(machine)
         let page = Open {
             machine: machine.clone(), operation: .Diagnose(authority.clone())
@@ -96,12 +201,40 @@ pub layer Live(line: view std.sync.Mutex<client.calls.Line<Open, Answer>>): clie
         }
         let _ = line.with { mut l => l.ask(machine, move page) }
     }
+    fn launch(machine: client.workspaces.MachineId, page: client.web.Launch) -> core.RequestId {
+        let endpoint = client.calls.Addresses.address(machine)
+        let question = Open {
+            machine: machine.clone(), operation: .Launch(page.clone())
+            endpoint: if endpoint is .Ok(e) { e.url.clone() } else { "" }
+        }
+        line.with { mut l => l.ask(machine, move question) }
+    }
+    fn offers(machine: client.workspaces.MachineId) -> core.RequestId {
+        let question = Open { machine: machine.clone(), operation: .Offers, endpoint: "" }
+        line.with { mut l => l.ask(machine, move question) }
+    }
     fn take() -> Vec<client.web.Reply> {
-        let events = immediate.with { mut e => std.mem.take(mut e) }
+        let events = carry_out(doors.with({ mut d => d.follow(line_to) }), line, door)
+        for o in move door.take_events() {
+            match move o {
+                .Opened(one) => events.append_move(carry_out(doors.with({ mut d => d.opened(move one) }), line, door))
+                .Silent { machine, line: over } => doors.with { mut d => d.noticed(machine, over, .Silent) }
+                .Back { machine, line: over } => doors.with { mut d => d.noticed(machine, over, .There) }
+            }
+        }
         for a in move line.with({ mut l => l.take_events() }) {
             if a.response is .Written { continue }
+            if a.response is .Session(result) && needs_door(a.page.endpoint) {
+                let session: Result<Session, client.web.Route> = match result {
+                    .Ok(s) => .Ok(s.clone()), .Err(e) => .Err(refused(e))
+                }
+                let orders = doors.with { mut d => d.answered(a.page.machine, a.page.endpoint, move session) }
+                events.append_move(carry_out(move orders, line, door))
+                continue
+            }
             events.push(client.web.Reply { id: a.id, route: route(a) })
         }
+        events.append_move(immediate.with { mut all => std.mem.take(mut all) })
         move events
     }
 }

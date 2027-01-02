@@ -130,7 +130,7 @@ priv fn make_worktree(app: server.app.App, plan: Plan, setup: Setup, branch: str
 }
 
 priv fn is_taken_branch(failure: server.link.Failure) -> bool {
-    let .Some(thrown) = failure.thrown else { return false }
+    let .Some(thrown) = failure.thrown() else { return false }
     server.checkouts.is_branch_collision(thrown)
 }
 

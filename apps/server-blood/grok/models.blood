@@ -9,6 +9,7 @@ pub struct Model { pub id: str, pub name: str, pub description: Option<str> = .N
 
 pub struct Reasoning { pub current: str, pub options: Vec<Effort> }
 
+// Independent: Grok describes what it wants to, the usual choice or another.
 pub struct Effort { pub id: str, pub value: str, pub name: str, pub description: Option<str> = .None, pub is_default: bool = false }
 
 pub fn Models.options(models: Models) -> server.values.Value {

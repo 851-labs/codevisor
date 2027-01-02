@@ -1,7 +1,7 @@
 namespace server.vnc
 
 fn windows_watcher(app: server.app.App) -> server.processes.Launch {
-    server.processes.Launch { program: server.computer.windows_program(app), args: ["clipboard"], input: .Pipe, timeout_ns: 0 }
+    server.processes.Launch { program: server.computer.windows_program(app), args: ["clipboard"], input: .Pipe, timeout_ns: .None }
 }
 
 fn watch_windows_clipboard(child: server.processes.Child) {

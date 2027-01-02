@@ -3,16 +3,16 @@
 namespace client
 
 @derive(Copy, Eq, Show, std.Variants) enum Picture {
-    Welcome, WelcomeReady, StartupSlow, StartupUpdate, StartupFailure, StartupDamaged, DiskAccess, ConnectChrome
-    Bots, BotInspector, BotCall, BotEditor, BotMascot, BotProjects, SandboxBot
+    Welcome, WelcomeReady, StartupSlow, StartupUpdate, StartupArrival, StartupFailure, StartupDamaged, DiskAccess
+    ConnectChrome, Bots, BotInspector, BotCall, BotEditor, BotMascot, BotProjects, SandboxBot
     ComputerUse, ComputerSetup, BrowserPermission, NewChat, NewChatFiles, ImportChats, SandboxClone, SandboxFull
-    Chat, Links, Tools, SandboxPaused
+    Chat, AnswerFiles, Links, Tools, SandboxPaused
     CloseWindow, Tabs, Nested, Agents, AgentRun, Archived, Split, Floating, Drawer, Palette
     History, Find, Quote, Ordered, Feed, FeedPictures, FeedPost, FeedPostFiles, FeedReply, FeedEmpty, Cards
     Photos, URLs, Activity, OfflineInspector, Harness, Machine, Files, Editor, Review
     Account, AccountEmail, AccountSignedIn, LinkedAccounts, ConnectedAgents, MachineList, MachineEdit
     Settings, Updates, UpdatesUnderWay, ProjectSettings, Appearance, Notifications, Shortcuts, Plugins
-    SandboxSettings, SandboxProfile, SandboxInUse, SandboxEmpty, SandboxEdit, SandboxNew, SandboxVendor
+    SandboxSettings, SandboxEmpty, SandboxEdit, SandboxNew, SandboxVendor
     Skills, Developer
     SettingsSearch
     HarnessList, HarnessesLoading, HarnessesOffline, HarnessPage, HarnessSignIn
@@ -21,8 +21,8 @@ priv fn Picture.name(p: Picture) -> str {
     match p {
         .DiskAccess => "disk-access", .StartupDamaged => "startup-damaged"
         .Welcome => "welcome", .WelcomeReady => "welcome-ready", .StartupFailure => "startup-failure"
-        .StartupSlow => "startup-slow", .StartupUpdate => "startup-update", .ConnectChrome => "connect-chrome"
-        .ComputerUse => "computer-use"
+        .StartupSlow => "startup-slow", .StartupUpdate => "startup-update", .StartupArrival => "startup-arrival"
+        .ComputerUse => "computer-use", .ConnectChrome => "connect-chrome"
         .BrowserPermission => "browser-permission"
         .ComputerSetup => "computer-setup"
         .BotCall => "bot-call", .BotInspector => "bot-inspector"
@@ -52,8 +52,6 @@ priv fn Picture.name(p: Picture) -> str {
         .SandboxNew => "settings-sandbox-new"
         .SandboxVendor => "settings-provider-new"
         .SandboxEdit => "settings-sandbox-profile"
-        .SandboxProfile => "sandbox-profile"
-        .SandboxInUse => "sandbox-in-use"
         .Settings => "settings", .Appearance => "settings-appearance", .Notifications => "settings-notifications"
         .Shortcuts => "settings-shortcuts", .Plugins => "settings-plugins"
         .Skills => "settings-skills", .Developer => "settings-developer"
@@ -63,8 +61,8 @@ priv fn Picture.name(p: Picture) -> str {
         .HarnessPage => "settings-harness", .HarnessSignIn => "settings-harness-sign-in"
         .SandboxClone => "sandbox-clone", .SandboxFull => "sandbox-full", .SandboxPaused => "sandbox-paused"
         .ImportChats => "import-chats"
-        .NewChat => "new-chat", .NewChatFiles => "new-chat-files", .Chat => "chat", .Links => "chat-links"
-        .CloseWindow => "close-window"
+        .NewChat => "new-chat", .NewChatFiles => "new-chat-files", .Chat => "chat"
+        .AnswerFiles => "chat-files", .Links => "chat-links", .CloseWindow => "close-window"
         .Floating => "floating"
         .Nested => "nested", .Tabs => "tabs", .Split => "split", .Drawer => "drawer", .Palette => "palette"
     }
@@ -85,6 +83,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .StartupDamaged => [.Launch(.Begin), .Launch(.Problem(.DamagedData))]
         .StartupSlow => [.Launch(.Begin), .Launch(.Opened(.Returning)), .Launch(.Slow { try_number: 1 })]
         .StartupUpdate => update_steps()
+        .StartupArrival => arrival_steps()
         .Welcome => LaunchSample.Projects.steps()
         .WelcomeReady => LaunchSample.Ready.steps()
         .BotProjects => [
@@ -96,7 +95,8 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         ]
         .SandboxBot => [
             .Run("bot.new"), .Bots(.Editor(.Target(workspaces.MachineId { text: "laptop" })))
-            .Bots(.Host(.Pick(samples.orchard_profiles()[0].clone()))), .Bots(.Editor(.Name("Pebble")))
+            .Bots(.Host(.Pick(sandboxes.ProfileChoice.of(samples.orchard_profiles()[0], .Server))))
+            .Bots(.Editor(.Name("Pebble")))
         ]
         .BotEditor => [
             .Run("bot.new"), .Bots(.Editor(.Target(workspaces.MachineId { text: "laptop" })))
@@ -147,30 +147,29 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
             settings_page(.Updates)
         ]
         .SandboxSettings => [settings_page(.Sandboxes)]
-        .SandboxEmpty | .SandboxEdit => {
-            let id = core.RequestId.new(1)
-            let account = if p is .SandboxEmpty { sandboxes.Account { access: .Enabled } }
-                else { samples.orchard_account() }
-            let steps: Vec<window.Msg> = [
-                settings_page(.Sandboxes)
-                .Learned(.Sandbox(.Started(id, .Load, sandboxes.Account {})))
-                .Learned(.Sandbox(.Answer(sandboxes.Answer { id, reply: .Snapshot(move account) })))
-            ]
-            if p is .SandboxEdit { steps.push(.Settings(.Go(settings.places.Link { place: .SandboxProfile("small") }))) }
-            steps
-        }
-        .SandboxInUse | .SandboxProfile | .SandboxNew | .SandboxVendor => {
-            let id = core.RequestId.new(1)
-            let action: window.Msg = if p is .SandboxInUse {
-                .Settings(.Form(.Send(.Sandbox(.Ask(.Provider("orchard"))), .Press)))
-            } else if p is .SandboxVendor { .Settings(.Form(.Send(.Sandbox(.New), .Press))) }
-            else if p is .SandboxProfile { .Settings(.Form(.Send(.Sandbox(.Profile("orchard", "small")), .Press))) }
-            else { .Settings(.Form(.Send(.Sandbox(.AddProfile("orchard")), .Press))) }
+        .SandboxEdit => [settings_page(.SandboxProfile("small"))]
+        .SandboxEmpty => {
+            let (mine, sizes) = (core.RequestId.new(711), core.RequestId.new(712))
             [
-                settings_page(.Sandboxes)
-                .Learned(.Sandbox(.Started(id, .Load, sandboxes.Account {})))
-                .Learned(.Sandbox(.Answer(sandboxes.Answer { id, reply: .Snapshot(samples.orchard_account()) })))
-                move action
+                settings_page(.Sandboxes), .Learned(.Sandbox(.Sent(.Accounts(.Cloud), mine)))
+                .Learned(.Sandbox(.Sent(.Profiles(.Cloud), sizes)))
+                .Learned(.Sandbox(.Event(providers.Event { id: mine, answer: .Accounts(.Ok([])) })))
+                .Learned(.Sandbox(.Event(providers.Event { id: sizes, answer: .Profiles(.Ok([])) })))
+            ]
+        }
+        .SandboxVendor => [settings_page(.Sandboxes), .Settings(.Form(.Send(.Sandbox(.Act(.Add)), .Press)))]
+        .SandboxNew => {
+            let (mine, offers) = (core.RequestId.new(711), core.RequestId.new(712))
+            [
+                settings_page(.Sandboxes), .Learned(.Sandbox(.Sent(.Accounts(.Cloud), mine)))
+                .Learned(.Sandbox(.Sent(.Vendors, offers)))
+                .Learned(.Sandbox(.Event(providers.Event {
+                    id: mine, answer: .Accounts(.Ok(samples.orchard_accounts()))
+                })))
+                .Learned(.Sandbox(.Event(providers.Event {
+                    id: offers, answer: .Vendors(.Ok(samples.orchard_vendor()))
+                })))
+                .Settings(.Form(.Send(.Sandbox(.Act(.AddProfile("orchard"))), .Press)))
             ]
         }
         .Skills => [settings_page(.Skills)]
@@ -228,6 +227,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         ]
         .Tools => [window.Msg.open(workspaces.WorkspaceId { text: "cache-prompt-prefixes-between-runs" })]
         .Quote | .Links => [window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" })]
+        .AnswerFiles => [window.Msg.open(workspaces.WorkspaceId { text: "redesign-the-pricing-page" })]
         .AgentRun => [window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" })]
         .Agents | .Chat => [window.Msg.open(workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" })]
         .Ordered => [
@@ -336,7 +336,7 @@ fn App.next_picture(
         samples.long_snapshot(1)
     } else if picture is .HarnessesLoading { samples.waiting() } else if picture is .FeedEmpty {
         samples.fresh()
-    } else if picture is .HarnessesOffline {
+    } else if picture is .AnswerFiles { samples.World.Answer.snapshot() } else if picture is .HarnessesOffline {
         samples.offline()
     } else { samples.snapshot() }
     if picture is .AgentRun {

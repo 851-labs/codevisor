@@ -15,7 +15,10 @@
 #include "include/cef_api_hash.h"
 #include "include/cef_sandbox_win.h"
 
-enum { PATH_ROOM = 1024, MOST_ORDER = 1 << 24, MOST_TRIES = 5, RETRY_MS = 100, LONGEST_HAND_OVER_MS = 10000 };
+enum { PATH_ROOM = 1024, MOST_ORDER = 1 << 24, MOST_TRIES = 5, RETRY_MS = 100 };
+// A browser ends within seconds. Beside builds that use every core it took up to half a minute, and who doesn't wait for
+// it is signed out of every page until the next start.
+enum { LONGEST_HAND_OVER_MS = 60000 };
 #define PROFILES L"codevisor-browser-"
 
 bool is_trial;
@@ -129,7 +132,7 @@ static bool is_profile_free(void) {
     }
     return false;
 }
-// The one of the switch, if there is one. The browser of the run before can take a few seconds to end.
+// The one of the switch, if there is one. The browser of the run before can still have it.
 static bool keep_profile(const WCHAR *line) {
     static const WCHAR name[] = L"" PROFILE_SWITCH;
     const size_t length = ARRAYSIZE(name) - 1;
@@ -156,6 +159,14 @@ static bool take_pipes(const WCHAR *line) {
     to_client = (HANDLE)(uintptr_t)to;
     // The other processes of Chromium must not hold them, or the client would never notice an end.
     return SetHandleInformation(from_client, HANDLE_FLAG_INHERIT, 0) && SetHandleInformation(to_client, HANDLE_FLAG_INHERIT, 0);
+}
+static DWORD WINAPI end_then(void *ms) {
+    Sleep((DWORD)(uintptr_t)ms);
+    return !TerminateProcess(GetCurrentProcess(), 1);
+}
+void end_within(int ms) {
+    const HANDLE thread = CreateThread(NULL, 0, end_then, (void *)(uintptr_t)ms, 0, NULL);
+    if (thread) CloseHandle(thread);
 }
 static cef_app_t app = {.base = BASE(cef_app_t)};
 

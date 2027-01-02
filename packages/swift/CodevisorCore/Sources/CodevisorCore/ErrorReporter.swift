@@ -34,8 +34,17 @@ public final class ErrorReporter {
 
   public init() {}
 
-  public func report(_ title: String, message: String? = nil) {
-    present(ReportedError(title: title, detail: message), title: title, message: message)
+  public func report(
+    _ title: String,
+    message: String? = nil,
+    staysUntilDismissed: Bool = false,
+    file: StaticString = #fileID,
+    function: StaticString = #function
+  ) {
+    let site = DiagnosticSite(file: file, function: function)
+    present(
+      ReportedError(site: site, detail: message), title: title, message: message,
+      staysUntilDismissed: staysUntilDismissed)
   }
 
   public func notify(_ title: String, message: String? = nil) {
@@ -49,19 +58,35 @@ public final class ErrorReporter {
   public func report(
     _ issue: DiagnosticIssueName,
     title: String,
-    message: String? = nil
+    message: String? = nil,
+    file: StaticString = #fileID,
+    function: StaticString = #function
   ) {
-    present(ReportedError(title: title, detail: message, issue: issue), title: title, message: message)
+    let site = DiagnosticSite(file: file, function: function)
+    present(ReportedError(site: site, detail: message, issue: issue), title: title, message: message)
   }
 
-  public func report(_ title: String, error: any Error) {
+  public func report(
+    _ title: String,
+    error: any Error,
+    file: StaticString = #fileID,
+    function: StaticString = #function
+  ) {
+    let site = DiagnosticSite(file: file, function: function)
     let message = Self.userFacingMessage(for: error)
-    present(ReportedError(title: title, detail: message, error: error), title: title, message: message)
+    present(ReportedError(site: site, detail: message, error: error), title: title, message: message)
   }
 
-  public func report(_ issue: DiagnosticIssueName, title: String, error: any Error) {
+  public func report(
+    _ issue: DiagnosticIssueName,
+    title: String,
+    error: any Error,
+    file: StaticString = #fileID,
+    function: StaticString = #function
+  ) {
+    let site = DiagnosticSite(file: file, function: function)
     let message = Self.userFacingMessage(for: error)
-    let reported = ReportedError(title: title, detail: message, issue: issue, error: error)
+    let reported = ReportedError(site: site, detail: message, issue: issue, error: error)
     present(reported, title: title, message: message)
   }
 
@@ -77,10 +102,12 @@ public final class ErrorReporter {
     entries = []
   }
 
-  private func present(_ reported: ReportedError, title: String, message: String?) {
+  private func present(
+    _ reported: ReportedError, title: String, message: String?, staysUntilDismissed: Bool = false
+  ) {
     Log.surfaced.error("\(title, privacy: .public)\(message.map { ": \($0)" } ?? "", privacy: .public)")
     if let existing = entries.last, existing.title == title, existing.message == message {
-      scheduleDismissal(of: existing.id)
+      if !staysUntilDismissed { scheduleDismissal(of: existing.id) }
       return
     }
     Diagnostics.capture(reported)
@@ -89,7 +116,7 @@ public final class ErrorReporter {
     while entries.count > maxVisible {
       dismiss(entries[0].id)
     }
-    scheduleDismissal(of: entry.id)
+    if !staysUntilDismissed { scheduleDismissal(of: entry.id) }
   }
 
   private func scheduleDismissal(of id: UUID) {

@@ -7,7 +7,10 @@ namespace client.feed.compose
 pub enum Msg {
     /// The sheet is on screen, with the keyboard for `text`. `back` had it before.
     Shown { back: ui.Id, text: ui.Id, caret: ui.Id, end: ui.Id }
-    Close, Post
+    Close
+    /// Somebody said that what they wrote can go.
+    Discard
+    Post
     /// A press beside the words.
     Press
     Edit(ui.AreaMsg), Suggestions(SuggestionMsg), Files(FileMsg), Speech(client.dictation.field.Msg)
@@ -21,6 +24,7 @@ pub enum SuggestionMsg { Move { back: bool }, Accept, Hide, Pick(u64), Point(u64
 /// Whom something is written to. Each has a draft of its own.
 pub enum Target { Everybody, Reply(client.feed.posts.Post) }
 /// What somebody wants to post. Call `finish` once it is on its way, or `refuse`.
+// Not a state: `text` is what somebody wrote.
 pub struct Written {
     pub to: Target, pub text: str, pub mentions: Vec<client.feed.posts.Person>
     pub files: Vec<client.feed.attached.File>
@@ -52,7 +56,7 @@ struct Sheet {
 }
 pub struct State {
     priv sheet: Option<Sheet> = .None
-    /// What is written in the sheets that are closed.
+    /// What was written and not posted when the app ended, until its sheet opens again.
     priv drafts: std.BTreeMap<str, Draft> = std.BTreeMap.new()
     /// The places whose drafts the store doesn't have yet as they are now.
     priv changed: Vec<str> = []
@@ -233,7 +237,7 @@ priv fn State.on_sheet(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Opt
         .Close => {
             s.speech.end()
             sheet.give_back(mut cmds)
-            if !sheet.draft.is_empty() { let _ = s.drafts.insert(sheet.to.place(), sheet.draft.at_rest()) }
+            s.mark_changed(sheet.to.place())
             return .None
         }
     }
@@ -270,7 +274,16 @@ priv fn Sheet.on(
             }
             .Nothing
         }
-        .Close => .Close
+        // What was written isn't thrown away by a slip.
+        .Close => {
+            if s.draft.is_empty() { return .Close }
+            let question = ui.Alert.new<Msg>("Discard this post?", "What you wrote will be lost.")
+            question.button("Discard", .Destructive, .Discard)
+            question.cancel("Keep Editing")
+            cmds.alert(move question)
+            .Nothing
+        }
+        .Discard => .Close
         .Post => .Post
         .Press => { s.take_keyboard(mut cmds); .Nothing }
         .Edit(m) => s.edit(move m, mut cmds)
@@ -318,14 +331,6 @@ priv fn Sheet.written(s: Sheet, people: Vec<client.feed.posts.Person>) -> Option
     let mentions = mentioned(text, s.draft.picked, people)
     .Some(Written { to: s.to.clone(), text, mentions, files: s.draft.files.clone() })
 }
-/// The draft of a sheet that closed. The keyboard isn't in it any more.
-priv fn Draft.at_rest(d: Draft) -> Draft {
-    let out = Draft { editor: ui.TextArea.of(d.editor.text), picked: d.picked.clone(), files: d.files.clone() }
-    out.editor.anchor = d.editor.head
-    out.editor.head = d.editor.head
-    out
-}
-
 /// The place of the `@` of the handle that is being typed.
 fn Draft.typed_handle(d: Draft) -> Option<u64> {
     let e: view ui.TextArea = d.editor

@@ -54,16 +54,16 @@ priv fn create_document(mut connection: server.http.Connection, path: str) -> se
     server.http.created(shown_document(checked(try server.files.create_document(path, asked.said("content")), document_excuses())?))
 }
 
-priv fn has_text(asked: server.values.Value, name: str) -> bool { if asked.get(name) is .Some(value) { value.kind == .Text } else { false } }
+priv fn has_text(asked: server.values.Value, name: str) -> bool { asked.text_of(name) is .Some(_) }
 
 priv fn shown_document(document: server.files.Document) -> server.values.Value {
     server.values.object()
         .with_text("path", document.path)
-        .with("content", text_or_null(document.content))
+        .with("content", text_or_null(document.content.text()))
         .with_text("version", document.version)
         .with_number("size", document.size)
-        .with_flag("writable", document.writable)
-        .with("reason", text_or_null(document.reason))
+        .with_flag("writable", document.content is .Editable { .. })
+        .with("reason", text_or_null(document.content.reason()))
 }
 
 priv fn shown_entries(entries: Vec<server.files.DocumentEntry>) -> server.values.Value {
@@ -80,6 +80,7 @@ priv fn document_excuses() -> Vec<Excuse> {
     [
         missing("This file has been moved or deleted."),
         excuse(DENIED.to_vec(), 403, "You don’t have permission to access this file.", "permission_denied"),
+        excuse(["EBUSY"], 423, "Another program is using this file.", "file_in_use"),
         excuse(["EEXIST"], 409, "A file already exists at this path.", "file_conflict"),
         excuse(["ENOTDIR"], 400, "This path is not a folder.", "not_a_directory"),
     ]

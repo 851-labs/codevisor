@@ -43,12 +43,38 @@ pub fn State.observe_children(mut s: State, spaces: Vec<client.workspaces.Worksp
             let .Chat { id, .. } = leaf.descriptor else { continue }
             if !(leaf.content is .Chat(_)) { continue }
             let items = children.lookup(id) ?? []
+            let parent = parent_of(spaces, s.machine, id)
             let old = std.mem.replace(mut leaf.content, .Placeholder(.Empty))
             let .Chat(part) = move old else { continue }
-            part.set_children(move items)
+            part.set_children(move items, parent)
             leaf.content = .Chat(move part)
         }
     }
+}
+
+/// The chat that started `chat` of `machine`, if it is known here.
+priv fn parent_of(
+    spaces: Vec<client.workspaces.Workspace>, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId
+) -> Option<client.conversation.Child> {
+    let owner: Option<client.workspaces.ChatId> = .None
+    for w in spaces {
+        for t in w.tabs {
+            if w.machine != machine || !(t.content is .Chat { id, .. } && id == chat) { continue }
+            if t.parent is .Created { chat: by, .. } { owner = .Some(by.clone()) }
+        }
+    }
+    let wanted = owner?
+    for w in spaces {
+        for t in w.tabs {
+            let .Chat { id, attention } = t.content else { continue }
+            if id != wanted { continue }
+            return .Some(client.conversation.Child {
+                server_id: t.server_id.clone(), machine: w.machine.clone(), chat: id.clone(), harness: t.harness.clone()
+                title: if t.title.is_empty() { w.title.clone() } else { t.title.clone() }, attention: attention.clone()
+            })
+        }
+    }
+    .None
 }
 
 pub fn State.observe_arrivals(mut s: State, all: Vec<client.rentals.Arrival>) {

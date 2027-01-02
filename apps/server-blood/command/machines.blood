@@ -1,5 +1,6 @@
 namespace server.command
 
+// Independent: these are what somebody wrote after the command, each or none.
 pub struct Adding { pub ssh: str, pub name: Option<str>, pub ssh_port: Option<u64>, pub has_desktop: bool }
 
 priv const ADD_MS: u64 = 660000

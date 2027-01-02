@@ -31,6 +31,8 @@ pub fn execute(app: server.app.App, body: server.values.Value, is_given_up: () -
         description: body.owned("description") ?? server.text.first_units(text, DESCRIPTION_LIMIT).to_owned(),
         folder: working_folder(app, body.owned("cwd"))?,
         owner: owner_of(app, caller),
+        chat: if server.managed.is_managed(app) || owner_of(app, caller) is .None { caller.clone() } else { .None },
+        is_awaited: !body.is_on("run_in_background"),
     }
     if body.is_on("run_in_background") {
         let task = start(app, command, caller)
@@ -67,9 +69,10 @@ priv fn shown_result(finished: Finished) -> server.values.Value needs { std.sys.
         .with_text("outputPath", finished.task.output_path)
 }
 
-pub fn shown_activity(app: server.app.App) -> server.values.Value {
+pub fn shown_activity(app: server.app.App) -> server.values.Value needs { server.app.AppHost } {
     let activity = app.tasks.activity()
     server.values.object().with_number("running", activity.running).with_some_text("lastActiveAt", activity.last_active_at)
+        .with("lastWorkedAt", if last_worked_at(app) is .Some(at) { server.values.text(at) } else { server.values.null() })
 }
 
 priv fn shown_task(task: Option<Task>) -> server.http.Reply fails { server.http.Refused } {

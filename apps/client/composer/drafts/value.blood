@@ -1,6 +1,7 @@
 /// Values for the shared draft service. No view ids, pending jobs or clipboard handles survive a restart.
 namespace client.composer
 
+// Independent: a draft can have a goal that is being edited, a model and a project, each or none.
 @derive(std.Json) @std.Json(rename_all: "camelCase") pub struct SavedDraft {
     pub text: str
     pub editing_goal: Option<SavedGoal> = .None
@@ -113,6 +114,12 @@ pub fn State.from_draft(move draft: SavedDraft) -> State {
     move s
 }
 
+/// An empty editor for another chat, with the same model. It takes the place of what was written here.
+pub fn State.next_message(s: State) -> State {
+    let next = s.follow_up()
+    next.sync = .Changed
+    move next
+}
 /// Start the next editor with the same model controls, leaving the submitted text and files alone.
 pub fn State.follow_up(s: State) -> State {
     State {

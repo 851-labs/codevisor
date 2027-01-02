@@ -2,13 +2,10 @@ namespace client.samples
 
 pub fn orchard_account() -> client.sandboxes.Account {
     let profiles = [client.sandboxes.Profile {
-        startup: example(p.id)
-        id: p.id.clone(), name: p.name.clone(), size: if p.id == "full" { .Gpu } else { .Small }, image: "Linux 24"
+        id: p.id.clone(), name: p.name.clone(), startup: example(p.id)
     } for p in orchard_profiles()]
     client.sandboxes.Account {
-        access: .Enabled
-        eligible_hosts: ["laptop", "studio"]
-        providers: [client.sandboxes.Provider { id: "orchard", name: "Orchard", host: .Cloud, profiles }]
+        providers: [client.sandboxes.Provider { id: "orchard", profiles }]
         instances: [client.sandboxes.Instance {
             id: "demo", workspace: "Review search results", provider: "orchard", profile: "small"
             version: .Available("1.2", "1.3", "Improves reconnecting after sleep."), power: .Running
@@ -25,52 +22,12 @@ pub fn orchard_account() -> client.sandboxes.Account {
 fn Orchard.change(mut s: Orchard, op: client.sandboxes.Operation) -> client.sandboxes.Reply {
     match op {
         .Load => {}
-        .ReviewGroup(plan) | .ArchiveAll(plan) => return s.archive_group(plan, op)
-        .Save(account) => {
-            for box in s.account.instances {
-                if !account.providers.any({ p => p.id == box.provider
-                    && p.profiles.any({ f => f.id == box.profile }) }) {
-                    return .Failed("Archive or remove ${box.workspace} before deleting its profile or provider.")
-                }
-            }
-            for m in s.machines {
-                if m.use is .Prepare { continue }
-                if !account.providers.any({ p => p.profiles.any({ f => f.id == m.target.profile }) }) {
-                    return .Failed("A sandbox is still starting. Finish setup before deleting this profile.")
-                }
-            }
-            for integration in account.environment.plugins {
-                if integration.plugin is .Bundled(name) && name != "Issues" {
-                    return .Failed("The bundled $name plugin is missing. Choose an installed plugin or use HTTPS MCP.")
-                }
-            }
-            s.account.other_profiles = account.other_profiles.clone()
-            s.account.providers = account.providers.clone()
-            s.account.environment = account.environment.clone()
-            s.account.access = account.access
-        }
         .Pause(id) | .Wake(id) => {
             let i = s.account.instances.find_index({ box => box.id == id }) ?? return .Failed("Sandbox not found.")
             let old = s.account.instances[i].power
             if op is .Pause(_) && old is .Running { s.account.instances[i].power = .Paused }
             else if op is .Wake(_) && old is .Paused { s.account.instances[i].power = .Waking }
             else { return .Failed("Wait for the current power change to finish.") }
-        }
-        .Check(id) | .Apply(id) => {
-            let i = s.account.instances.find_index({ box => box.id == id }) ?? return .Failed("Sandbox not found.")
-            if !(s.account.instances[i].power is .Running) {
-                return .Failed("Wake this sandbox and check again.")
-            }
-            let version = s.account.instances[i].version
-            if op is .Check(_) {
-                s.account.instances[i].version = match version {
-                    .Missing => .Partial("1.2")
-                    .Partial(_) => client.sandboxes.Release.Older.report()
-                    .Current(_) | .Available(_, _, _) => version.clone()
-                }
-            } else if version is .Available(_, to, _) {
-                s.account.instances[i].version = .Current(to.clone())
-            } else { return .Failed("Check the sandbox version again before updating.") }
         }
         .ArchiveCheck(id) | .Archive(id) | .Destroy(id) => {
             let i = s.account.instances.find_index({ box => box.id == id }) ?? return .Failed("Sandbox not found.")

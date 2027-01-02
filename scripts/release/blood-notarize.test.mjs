@@ -135,11 +135,29 @@ test("nothing of the Blood app reaches Apple or the public without the word that
   }
 })
 
-test("no other workflow has both a Blood app and the key for Apple", () => {
+const inheritsAppleKey = (text) => sendsToApple(text.split("\njobs:\n")[0])
+const mentionsBlood = (job) => /blood/i.test(job)
+const buildsBlood = (job) => /\.\/b package|set-up-blood/.test(job)
+const runsOnMac = (job) => /(?:runs-on|runner): .*(?:macos|xcode-\d)/i.test(job)
+const waitsFor = (job) => /^ {4}needs: \[?([^\]\n]*)/m.exec(job)?.[1].split(/, */) ?? []
+
+test("no other workflow can bring a Blood app to Apple", () => {
   const folder = join(import.meta.dirname, "../../.github/workflows")
-  const both = readdirSync(folder).filter((name) => {
-    const text = textOf(name)
-    return sendsToApple(text) && /blood/i.test(text)
-  })
-  assert.deepEqual(both, WORKFLOWS)
+  const others = readdirSync(folder).filter((name) => !WORKFLOWS.includes(name))
+  const withKey = others.filter((name) => sendsToApple(textOf(name)))
+  assert.ok(withKey.includes("release-alpha.yml"))
+
+  for (const name of withKey) {
+    assert.ok(!inheritsAppleKey(textOf(name)), name)
+
+    const jobs = jobsOf(textOf(name))
+    const builders = [...jobs.keys()].filter((job) => buildsBlood(jobs.get(job)))
+    const senders = [...jobs.keys()].filter((job) => sendsToApple(jobs.get(job)))
+    for (const job of builders) assert.ok(!runsOnMac(jobs.get(job)), `${name}: ${job} is on a Mac`)
+    for (const job of senders) {
+      assert.ok(!mentionsBlood(jobs.get(job)), `${name}: ${job} has the key and a Blood app`)
+      const sources = waitsFor(jobs.get(job)).filter((source) => builders.includes(source))
+      assert.deepEqual(sources, [], `${name}: ${job} waits for a Blood app`)
+    }
+  }
 })

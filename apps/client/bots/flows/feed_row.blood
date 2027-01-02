@@ -15,10 +15,7 @@ pub fn State.open_feed(mut s: State, now: u64) {
     if s.new_posts is .None { return }
     s.projects = .Closed
     s.groups.prompt = .Closed
-    match s.editor {
-        .Queued(_) | .Saving(_, _) | .Copying(_, _) => {}
-        .Closed | .Target | .Loading(_) | .Editing(_) | .Confirm(_) | .Failed(_, _) => s.editor = .Closed
-    }
+    if !s.is_busy() { s.editor = .Closed }
     s.selected = .Some(client.filing.FEED_ROW.clone())
     s.list.select(client.filing.FEED_ROW, now)
     s.changed()

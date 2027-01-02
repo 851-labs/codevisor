@@ -2,11 +2,9 @@
 
 ## Left
 
-- [ ] (S) Check a feed attachment arriving from a second machine on a live thread. The scratch feed had no threads.
 - [ ] (S) Check the Mac save panel and Show in Finder on Mac.
-- [ ] (M) Check sharing a remote file on Mac and report failures after choosing a share destination.
-- [ ] (M) Check Quick Look for native documents on Mac and read PDFs on Linux without installing Poppler.
-- [ ] (L) Load a 3D model with its linked resources and motion, move it, capture the chosen view and mark it up. Retry if loading or capture fails.
+- [ ] (M) Check on a Mac that Share… in the lightbox and in File Actions opens the system sheet at the pointer, also for a file of another machine, and say when a chosen destination fails.
+- [ ] (M) Check Quick Look for native documents on Mac.
 
 ## Inspect and annotate
 
@@ -23,11 +21,13 @@ Use Space for playback, Option and the arrow keys to skip five seconds, or comma
 
 Download chooses an unused name and leaves existing files alone. Save As is also in More and on ⌘S. The worker keeps the selected source and representation through a save or retry even if the viewer changes pages. Copy Path copies the full saved location. Save As stages a complete copy in the chosen folder before replacing a destination confirmed in the native chooser. The original itself is protected. If a folder refuses a save, Try Again keeps the folder and proposed filename so the person can change either without starting over.
 
-The document viewer uses Page Up and Page Down within a PDF so the arrow keys keep changing attachments. On Mac, Core Graphics renders the selected page from the PDF, including its crop and rotation. On Windows, the reader that comes with the system does the same. On Linux, the worker uses `pdfinfo` and `pdftoppm` from Poppler. Each bitmap is at most 2048 pixels on its longest side. Download and Save As keep the original PDF. Copy Page and Mark Up use the selected page. If rendering fails you can still save the file. On Mac, More offers Quick Look and Share after preparing a named local copy.
+The document viewer uses Page Up and Page Down within a PDF so the arrow keys keep changing attachments. On Mac, Core Graphics renders the selected page from the PDF, including its crop and rotation. On Windows, the reader that comes with the system does the same. On Linux, PDFium comes with the app and draws in a process of its own, because a PDF can come from anybody. Each bitmap is at most 2048 pixels on its longest side. Download and Save As keep the original PDF. Copy Page and Mark Up use the selected page. If rendering fails you can still save the file. On Mac, More offers Quick Look and Share after preparing a named local copy.
 
 Show Source and Show Preview switch between Markdown and the reader. A Markdown attachment can link to another attachment by name. Images on their own line show a thumbnail that opens the original. The viewer only resolves unique names in the same selection, so a link cannot read unrelated files on the machine. An HTML attachment shows as the page that it is, without other files, because it came alone. Code and notes show their words with colors and say why they can't be changed. Text previews are limited to 1 MiB. Larger files are available to download.
 
 Add to Chat puts the selected file in the composer without sending it. In Mark Up it attaches a new PNG of the picture or selected PDF page. Undo, redo and cancel apply only to that view. If the viewer closes or the chat changes while the worker is preparing the PNG, it cannot attach to the next chat.
+
+A 3D model (glTF, OBJ, STL, PLY, FBX, 3MF and USD) shows in the viewer of the Swift app, which runs as a page here. It gets the textures and materials that lie beside it. Mark Up View takes the picture from the viewer as the person has turned it, offers Retry Capture when none comes within ten seconds, and Cancel goes back to the model as it stood. The viewer needs WebGL, so a computer without a graphics card says that it isn't available: Chromium's software renderer isn't safe for other web pages.
 
 Mark Up Frame pauses the recording. The player invalidates the last picture on seek and waits for a new frame before offering it to the drawing tools. If a frame never arrives, the viewer offers Retry Capture after ten seconds. Cancel returns to the paused recording. The title shows the PNG name, including the page number or whether the frame has marks. More offers the original outside Mark Up.
 

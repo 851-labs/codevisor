@@ -125,6 +125,8 @@ fn envelope(r: Record, b: Build, environment: str, symbol: u32 -> Option<str>) -
     event.push("\"gpu\":{\"name\":\"${GRAPHICS[r.adapter.to_u64()]}\"}},\"breadcrumbs\":[${std.text.join(crumbs, ",")}],")
     // Sentry would otherwise keep the address that the report came from.
     event.push("\"sdk\":{\"name\":\"codevisor.client\",\"version\":\"1\",\"settings\":{\"infer_ip\":\"never\"}},")
+    // It would also look up the town of that address. An empty place doesn't stop it.
+    event.push("\"user\":{\"geo\":{\"region\":\"not recorded\"}},")
     event.push("\"exception\":{\"values\":[{\"type\":\"$kind\",\"stacktrace\":{\"frames\":[${std.text.join(frames, ",")}]}}]}}")
     .Some("$head$event")
 }

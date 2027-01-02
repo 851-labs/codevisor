@@ -84,6 +84,7 @@ export interface CodevisorServerConfig {
   readonly updater?: CodevisorServerUpdater | undefined
   readonly restartSnapshotPath?: string | undefined
   readonly pausedTurnsPath?: string | undefined
+  readonly sandboxPausePath?: string | undefined
   readonly storageMovePath?: string | undefined
   readonly screenSharing?: ((request: ScreenSharingRequest) => Promise<unknown>) | undefined
   readonly desktops?: VNCDesktops | undefined
@@ -205,6 +206,7 @@ export interface CodevisorServerServices {
   readonly sandboxes?: import("./routes/sandboxes.js").SandboxesService
   readonly usageLimits?: UsageLimitsCache
   readonly execTasks?: import("./infra/exec-tasks.js").ExecTasks
+  readonly backgroundWork?: import("@codevisor/processes/background-work").BackgroundWork
   readonly remoteExecTasks?: import("./infra/remote-exec-tasks.js").RemoteExecTasks
   readonly mirrors?: import("@codevisor/files").MirrorStore
   readonly workspaceMirrors?: import("./infra/workspace-mirrors.js").WorkspaceMirrors
@@ -243,6 +245,7 @@ export interface RouteState {
   readonly restart: RestartCoordinator
   readonly updateRun: UpdateRun
   readonly storage: StorageMover
+  readonly sandboxPauses: import("./sandbox-pause.js").SandboxPauses
   readonly updateResume: UpdateResumer
   readonly updateSignature: { value?: string }
   readonly oauthReturns: OAuthReturns

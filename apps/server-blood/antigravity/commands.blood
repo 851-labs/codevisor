@@ -31,7 +31,7 @@ pub fn run(host: server.harness.Host, opening: server.harness.Opening, args: Vec
     let launch = account_launch(opening.launch_env(host.shell_env()))
     let all = launch.args.clone()
     all.append_cloned(args)
-    let asked = server.processes.Launch { program: program_of(host, opening)?, args: all, folder: host.home.clone(), env: .Some(launch.env), timeout_ns: patience_ns }
+    let asked = server.processes.Launch { program: program_of(host, opening)?, args: all, folder: host.home.clone(), env: .Some(launch.env), timeout_ns: .Some(patience_ns) }
     match try asked.asked() {
         .Ok(output) => output.clone(),
         .Err(problem) => fail server.harness.Failure.of(problem),

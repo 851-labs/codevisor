@@ -38,6 +38,8 @@ Everything not listed here should behave the same. If it doesn't, that's a bug.
 - The event journal saves what was confirmed before it deletes the events. Node does it the other way
   around and can lose the mark in a crash.
 - Output from a command stops at 128 MiB per stream. Node stops some commands at 1 MiB.
+- On Windows Git may use paths longer than 260 characters in a worktree. In Node a repository with
+  such a path gets no worktree.
 - Writing an env file through a link that points nowhere fails. Node creates the file it points to,
   which can be outside the project.
 - A repository address with a broken percent escape is read as written. Node throws.
@@ -49,6 +51,8 @@ Everything not listed here should behave the same. If it doesn't, that's a bug.
 - Claude's gateway token isn't on its command line.
 - An agent's process that has died is replaced. Node keeps handing it out for Codex, Pi, Muse and
   pooled OpenCode servers.
+- An agent whose program never says anything is there once, is ended after 60 seconds and then left
+  alone for a while (`harness/README.md`). Node starts one more each time somebody asks, and leaves it.
 - Closing a Pi chat in the middle of a turn ends the turn.
 - Bursts of messages from Grok, Cursor and OpenCode stay in order.
 - `opencode serve` that never prints its address gives up after a while.

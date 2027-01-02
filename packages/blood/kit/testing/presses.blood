@@ -1,0 +1,84 @@
+/// What a hand does to something that can be pressed and dragged, also when it goes wrong. A test says what there is to
+/// see after each step, so a change inside can't change what a person gets.
+///
+///     kit.testing.check_presses(open, spots, ["press: down a, up a", …]) { d => d.page.view.selected_text() }
+namespace kit.testing
+
+/// Places for the hand: where it presses, one within the slop of a click, one where a drag goes, another one there, and
+/// one outside of the view or the window.
+@derive(Copy) pub struct PressSpots {
+    pub from: (f32, f32)
+    pub near: (f32, f32)
+    pub far: (f32, f32)
+    pub other: (f32, f32)
+    pub outside: (f32, f32)
+}
+@derive(Copy, Eq) priv enum Spot { From, Near, Far, Other, Outside }
+@derive(Copy, Eq) priv enum Step {
+    Down, Up, To(Spot), Escape
+    /// The window loses the pointer, as when another app comes to the front.
+    Lost
+    /// The other button, down and up, while the first one is held.
+    OtherButton
+}
+
+priv fn stories() -> Vec<(str, Vec<Step>)> {
+    [
+        ("press", [.Down, .Up])
+        ("move a little", [.Down, .To(.Near), .Up])
+        ("move far", [.Down, .To(.Near), .To(.Far), .Up])
+        ("come back", [.Down, .To(.Far), .To(.From), .Up])
+        ("leave and return", [.Down, .To(.Far), .To(.Outside), .To(.Other), .Up])
+        ("let go outside", [.Down, .To(.Far), .To(.Outside), .Up])
+        ("Escape", [.Down, .To(.Far), .Escape, .To(.Other), .Up])
+        ("Escape before a drag", [.Down, .Escape, .To(.Far), .Up])
+        ("second button", [.Down, .To(.Far), .OtherButton, .To(.Other), .Up])
+        ("press during a drag", [.Down, .To(.Far), .Down, .To(.Other), .Up])
+        ("lost", [.Down, .To(.Far), .Lost, .To(.Other), .Up])
+    ]
+}
+
+/// `expected` has one line for each story: its name, and for each step what `says` tells after it.
+pub fn check_presses<Page: ui.App<Msg> + std.Storable, Msg: std.Clone + std.Storable>(
+    open: () -> TestWindow<Page, Msg>, spots: PressSpots, expected: [str], says: (TestWindow<Page, Msg>) -> str
+) needs { std.test.Asserts } {
+    let out = tell_presses(open, spots, says)
+    for i in 0..std.num.max(out.len(), expected.len()) {
+        let now = if i < out.len() { out[i].clone() } else { "nothing" }
+        if i < expected.len() && expected[i] == now { continue }
+        std.test.fail_msg("now it is\n${std.text.join(out, "\n")}")
+        return
+    }
+}
+priv fn tell_presses<Page: ui.App<Msg> + std.Storable, Msg: std.Clone + std.Storable>(
+    open: () -> TestWindow<Page, Msg>, spots: PressSpots, says: (TestWindow<Page, Msg>) -> str
+) -> Vec<str> {
+    let out: Vec<str> = []
+    for (name, steps) in stories() {
+        let d = open()
+        let at = spots.from
+        d.send_input(.Move { x: at.0, y: at.1 })
+        let told: Vec<str> = []
+        for step in steps {
+            let word = match step {
+                .Down => { d.send_input(.Down { x: at.0, y: at.1 }); "down" }
+                .Up => { d.send_input(.Up { x: at.0, y: at.1 }); "up" }
+                .To(spot) => {
+                    at = match spot {
+                        .From => spots.from, .Near => spots.near, .Far => spots.far, .Other => spots.other
+                        .Outside => spots.outside
+                    }
+                    d.send_input(.Move { x: at.0, y: at.1 })
+                    match spot { .From => "back", .Near => "near", .Far => "far", .Other => "on", .Outside => "out" }
+                }
+                .Escape => { d.key(.Escape); "Escape" }
+                .Lost => { d.send_input(.Cancel); "lost" }
+                .OtherButton => { d.right_click_at(at.0, at.1); "other" }
+            }
+            d.draw_frames(2)
+            told.push("$word ${says(d)}")
+        }
+        out.push("$name: ${std.text.join(told, ", ")}")
+    }
+    out
+}

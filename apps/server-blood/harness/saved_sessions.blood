@@ -9,6 +9,7 @@ pub struct SavedSession { pub id: str, pub folder: str, pub title: Option<str> =
 
 pub struct SavedFile { pub path: str, pub modified_ns: i64 }
 
+// Independent: how many sessions somebody wants says nothing about whether they need the titles.
 pub struct ListOptions { pub limit: Option<u64> = .None, pub wants_titles: bool = true }
 
 pub fn list_options_from(value: Option<server.values.Value>) -> ListOptions {

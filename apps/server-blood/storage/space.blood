@@ -10,6 +10,11 @@ fn space_refusal(disk: Disk, total: u64) -> Option<str> {
     .Some("“${disk.name}” doesn’t have enough space. Your files need ${gigabytes(needed)}, and ${gigabytes(free.to_f64())} is free.")
 }
 
+fn out_of_space(message: str, disk: str) -> Option<str> {
+    if !message.contains("ENOSPC") && !message.contains("EDQUOT") { return .None }
+    .Some("“$disk” ran out of space.")
+}
+
 priv fn gigabytes(bytes: f64) -> str {
     let tenths = (bytes / TENTH_OF_GIGABYTE + 0.5).to_u64()
     "${tenths / 10}.${tenths % 10} GB"

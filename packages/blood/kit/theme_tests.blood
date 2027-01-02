@@ -111,6 +111,12 @@ test "On the Mac a main button that is off loses its color, as AppKit's default 
         for role in [kit.ButtonRole.Primary, .Destructive] {
             assert kit.button_fill(role, f, 0.0, false, p) == kit.button_fill(.Plain, f, 0.0, false, p)
             assert kit.button_fill(role, f, 0.0, true, p) != kit.button_fill(.Plain, f, 0.0, true, p)
+            // On macOS 26 some of it stays, in the window in front.
+            let p = kit.Palette { system: .Mac26, ..p }
+            let plain = kit.button_fill(.Plain, f, 0.0, false, p)
+            assert kit.button_fill(role, f, 0.0, false, p) != plain
+            let behind = kit.Interaction { is_window_active: false, ..f }
+            assert kit.button_fill(role, behind, 0.0, false, p) == plain
         }
     }
 }

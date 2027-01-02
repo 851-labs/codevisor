@@ -17,6 +17,8 @@ pub struct Palette {
     pub dark: bool
     /// Which macOS the window looks like. Ask `floats_sidebar` and its kind, which say what differs.
     pub system: ui.SystemStyle = .Mac27
+    /// The controls of a toolbar lie on the sidebar of macOS 26, which is glass itself, so they have none of their own.
+    pub is_on_panel: bool = false
     /// The person's keyboard, for the labels of shortcuts.
     pub keys: ui.KeyLayout = ui.KeyLayout {}
     /// The color that labels, fills and lines are mixed from, at full strength. See `Palette.ink`.
@@ -58,6 +60,8 @@ pub struct Palette {
     pub on_accent: ui.Color
     /// A selected row in the list that has the keyboard, and in one that doesn't. See `Palette.selection`.
     pub selected: ui.Color
+    /// The same in the list of a pane, which SwiftUI draws in a brighter blue than AppKit does its tables.
+    pub selected_on_pane: ui.Color
     pub on_selected: ui.Color
     pub selected_inactive: ui.Color
     /// Behind selected text, and behind it in a window that doesn't have the keyboard.
@@ -153,6 +157,24 @@ pub fn Palette.on_pane(p: Palette) -> Palette {
         cyan: p.vibrant_on_pane(p.cyan), purple: p.vibrant_on_pane(p.purple), ..p
     }
 }
+/// How much darker the inspector of macOS 26 is than the sidebar, in dark mode in the window in front.
+const INSPECTOR_SHADE: f32 = 0.15
+@budget(max_heap_allocs: 0)
+fn Palette.shades_inspector(p: Palette) -> bool {
+    p.system is .Mac26 && p.dark && p.is_active && !p.is_opaque_on_materials()
+}
+/// For the inspector, whose words are stronger on macOS 26.
+pub fn Palette.on_inspector(p: Palette) -> Palette {
+    let p = p.on_pane()
+    if !(p.system is .Mac26) { return p }
+    if p.shades_inspector() { p.background = p.background.over_srgb(black(1.0), INSPECTOR_SHADE) }
+    if p.dark { p.with_label_alphas(0.95, 0.6, 0.28, 0.19) } else { p.with_label_alphas(1.0, 0.56, 0.3, 0.11) }
+}
+/// A value there that stands for itself, without a name before it. On macOS 26 it is a little weaker than a name.
+@budget(max_heap_allocs: 0)
+pub fn Palette.lone_value(p: Palette) -> ui.Color {
+    if !(p.system is .Mac26) || p.is_opaque_on_materials() { p.label } else { p.ink(if p.dark { 0.9 } else { 0.85 }) }
+}
 /// For a list that AppKit draws on such a pane, as that of the settings: names are a little weaker, and colors stay.
 pub fn Palette.on_quiet_pane(p: Palette) -> Palette {
     let p = Palette { background: p.sidebar_background, ..p }
@@ -195,9 +217,19 @@ priv fn with_pane(c: f32, pane: f32, dark: bool) -> u8 {
 @budget(max_heap_allocs: 0)
 fn Palette.is_opaque_on_materials(p: Palette) -> bool { p.has_increased_contrast || p.reduce_transparency }
 /// For what is on a card of glass that floats in a page, such as a goal over the message field. SwiftUI writes its names
-/// in black or white there, and the rest weaker than on the page.
+/// in black or white there, and the rest weaker than on the page. On macOS 26 the rest is stronger than there.
 pub fn Palette.on_card(p: Palette) -> Palette {
+    if p.system is .Mac26 {
+        return if p.dark { p.with_label_alphas(0.95, 0.6, 0.28, 0.19) } else { p.with_label_alphas(1.0, 0.56, 0.3, 0.11) }
+    }
     if p.dark { p.with_label_alphas(1.0, 0.385, 0.26, 0.19) } else { p.with_label_alphas(1.0, 0.39, 0.285, 0.11) }
+}
+/// For what is in the field for messages. On macOS 27 its words are those of the page, and on macOS 26 those of a card.
+pub fn Palette.on_field(p: Palette) -> Palette { if p.system is .Mac26 { p.on_card() } else { p } }
+/// For a word or symbol there that is only an offer, such as the effort of the model.
+@budget(max_heap_allocs: 0)
+pub fn Palette.offer(p: Palette) -> ui.Color {
+    if p.has_increased_contrast || p.system is .Mac26 { p.secondary } else { p.secondary.scale_alpha(0.8) }
 }
 /// For the title in the title bar. In a window that isn't in front it is weaker than any other word. Details and colors
 /// stay as they are, and so do the names in the sidebar.
@@ -256,6 +288,11 @@ pub fn Palette.selection(p: Palette, focused: bool) -> Selection {
     } else {
         Selection { fill: p.selected_inactive, label: p.label }
     }
+}
+@budget(max_heap_allocs: 0)
+fn Palette.selection_on_pane(p: Palette, focused: bool) -> Selection {
+    let s = p.selection(focused)
+    if focused && p.is_key { Selection { fill: p.selected_on_pane, ..s } } else { s }
 }
 /// The color for something on such a row that is `unselected` elsewhere: a detail, a dot. A name is as bright as in a
 /// menu, and what is fainter than a name elsewhere is so here too, though never hard to read.

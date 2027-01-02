@@ -10,7 +10,7 @@ priv fn with_outgoing(stages: Vec<(str, OutgoingStage)>) -> Hub {
 }
 test "the file has what the machine doesn't, until it has it or the chat is opened again" {
     let h = with_outgoing([
-        ("a", .Unsent), ("b", .Delayed), ("c", .Refused { reason: "No" }), ("d", .Queued), ("e", .Accepted)
+        ("a", .Unsent), ("b", .Delayed(.Updating)), ("c", .Refused { reason: "No" }), ("d", .Queued), ("e", .Accepted)
     ])
     h.saved = h.unsent()
     assert ["${u.id} ${u.refused ?? "-"}" for u in h.saved] == ["a -", "b -", "c No"]
@@ -29,7 +29,7 @@ test "the program can end when nothing is on its way and the rest is saved" {
     let h = with_outgoing([("a", .Unsent)])
     h.saved = h.unsent()
     assert !h.can_end()
-    h.followed[0].outgoing[0].stage = .Delayed
+    h.followed[0].outgoing[0].stage = .Delayed(.Away)
     assert h.can_end()
     h.saving = .Failed("The disk is full.")
     assert !h.can_end()
@@ -75,7 +75,7 @@ priv fn ids_in(folder: str) -> Vec<str> needs { sqlite.Native, std.sys.Fs } {
                 later = client.chats.Chats.queue(chat, "Later", [client.chats.Attachment {
                     file_id: "f", name: "a.png", mime_type: "image/png", size_bytes: 3, kind: .Image
                 }])
-                kept = wait_for(mut shown, { c => c.waiting.any({ w => w.stage is .Waiting }) })
+                kept = wait_for(mut shown, { c => c.waiting.any({ w => w.stage is .Waiting(_) }) })
                 could_end = one.flush(worker.now_ms() + 1000, { id => .Flush(id) })
                 std.tasks.Task.cancel(move work)
                 std.tasks.Task.cancel(move serving)
@@ -109,5 +109,42 @@ priv fn ids_in(folder: str) -> Vec<str> needs { sqlite.Native, std.sys.Fs } {
         let sent = [a.clone() for a in asked if a.starts_with(prompt) && a.contains(later)]
         assert sent.len() >= 2 && sent[0] == sent[sent.len() - 1]
         assert sent[0].contains(r#""delivery":"queue""#) && sent[0].contains(r#""fileId":"f""#)
+    }
+}
+
+@tag("live") test "a message that an update holds back waits for it, and goes out by itself, once" {
+    provide { std.sys.Host, sqlite.Native, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport } {
+        let temp = std.test.TempDir.with_prefix("unsent")?
+        defer std.test.TempDir.close_quiet(move temp)
+        let folder = temp.path()
+        let listener = http_client.testing.listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let (machine, chat) = (client.workspaces.MachineId { text: "m" }, client.workspaces.ChatId { text: "c" })
+        let prompt = "/v1/sessions/c/prompt"
+        let updating = r#"{"error":"Codevisor is updating. Send this again.","code":"updating"}"#
+        let script = std.sync.Mutex.new(http_client.testing.Script.new([
+            ("/v1/sessions/c/transcript", .Json(page(4, [answer("t", "Hi", "")], "")))
+            ("/v1/sessions/c/queue", .Json("[]"))
+            (prompt.clone(), .Refusal(409, updating.clone())), (prompt.clone(), .Refusal(409, updating))
+            (prompt.clone(), .Json(r#"{"accepted":true,"sessionId":"c","delivered":"queued"}"#))
+        ]))
+        let (here, far) = open()
+        let shown = client.chats.Chat {}
+        let (held, sent) = (false, false)
+        provide { LiveChats(here), OneMachine(http_client.testing.url(listener)) } {
+            scope {
+                let serving = fork { http_client.testing.serve(listener, script) }
+                let work = fork { run_worker(far, folder, "") }
+                client.chats.Chats.open(machine, chat)
+                let _ = client.chats.Chats.send(chat, "Hello", [])
+                held = wait_for(mut shown, { c => c.waiting.any({ w => w.stage is .Waiting(.Updating) }) })
+                sent = wait_for(mut shown, { c => c.waiting.any({ w => w.stage is .Queued }) })
+                std.tasks.Task.cancel(move work)
+                std.tasks.Task.cancel(move serving)
+            }
+        }
+        here.close(move far)
+        let asked = [a.clone() for a in std.sync.Mutex.into_inner(move script).asked if a.starts_with(prompt)]
+        assert held && sent && asked.len() == 3 && asked[0] == asked[2]
     }
 }

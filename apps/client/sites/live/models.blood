@@ -1,0 +1,134 @@
+/// The page with the viewer of 3D models, which is the one of the Swift app. The model lies at
+/// `/asset/model.FORMAT`, and what it uses beside it.
+namespace client.sites.live
+
+const VIEWER_PAGE: str = "/viewer/index.html"
+/// So much of a picture is taken, as text.
+priv const MAX_PICTURE_BYTES: u64 = 67_108_864
+/// What a model can use. Nothing else of its folder is anybody's business.
+priv const COMPANIONS: [str; 12] = [
+    "bin", "mtl", "png", "jpg", "jpeg", "webp", "gif", "avif", "bmp", "usd", "usda", "usdc"
+]
+
+/// It comes with the browser that shows it.
+fn viewer_folder() -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    // Without its own path the app says that there is no viewer.
+    let own = std.sys.Process.self_path() ?? return .None
+    let folder = std.path.parent(own) ?? return .None
+    for path in ["$folder/browser/model-viewer", "${std.path.parent(folder) ?? ""}/Resources/model-viewer"] {
+        if (try std.sys.Fs.stat("$path/viewer.js")) is .Ok(_) { return .Some(path.clone()) }
+    }
+    .None
+}
+/// The file beside the model that `path` means, if it can be one that it uses.
+fn companion(path: str, file: client.sites.File) -> Option<str> {
+    let rest = path.strip_prefix("/asset/") ?? return .None
+    let dot = std.text.rfind(rest, ".") ?? return .None
+    let ending = std.text.lower(rest[dot + 1..])
+    if !COMPANIONS.any({ one => one == ending }) || file.machine.is_empty() { return .None }
+    for part in rest.split("/") { if part.is_empty() || part.contains(":") { return .None } }
+    let folder = std.path.parent(file.path) ?? return .None
+    .Some(if folder.ends_with("/") { "$folder$rest" } else { "$folder/$rest" })
+}
+
+fn answer_viewer(
+    peer: std.os.Fd, asked: Asked, file: client.sites.File, format: str, mut body: std.bytes.Bytes, place: Place
+    state: std.sync.Mutex<worker.SharedState<Served, client.sites.Event>>
+) needs { client.calls.Addresses, worker.Wake, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random } {
+    if asked.wants is .Gives(count) { return hear_viewer(peer, asked.path, count, mut body, place, state) }
+    let folder = place.here.viewer ?? return refuse(peer, "404 Not Found")
+    if asked.path == VIEWER_PAGE {
+        worker.shared_lock(state).with { mut l => l.state.begin_page(place.site) }
+        // The page says so if it can't begin.
+        let page = std.sys.Fs.read_text("$folder/index.html") ?? return refuse(peer, "404 Not Found")
+        let ours = page.replace("data-format=\"MODEL_FORMAT\"", "data-format=\"$format\" data-host=\"client\"")
+        return send_text(peer, "text/html; charset=utf-8", ours)
+    }
+    if asked.path == "/viewer/viewer.js" { return send_copy(peer, "$folder/viewer.js", "text/javascript") }
+    let is_model = asked.path == "/asset/model.$format"
+    if is_model && file.text is .Some(words) { return send_text(peer, "text/plain; charset=utf-8", words) }
+    if is_model && file.copy is .Some(path) { return send_copy(peer, path, "application/octet-stream") }
+    let path = if is_model { file.path.clone() } else {
+        companion(asked.path, file) ?? return refuse(peer, "404 Not Found")
+    }
+    let .Ok(at) = move client.calls.Addresses.address(client.workspaces.MachineId { text: file.machine.clone() }) else {
+        return refuse(peer, "503 Service Unavailable")
+    }
+    if !bring(peer, at, path, false, place, state) { refuse(peer, "404 Not Found") }
+}
+priv fn send_text(peer: std.os.Fd, mime: str, words: str) needs { std.sys.Net } {
+    if send(peer, std.bytes.of_str(head("200 OK", mime, .Some(words.len())))) {
+        let _ = send(peer, std.bytes.of_str(words))
+    }
+}
+/// In pieces, for a model can be as large as a film.
+priv fn send_copy(peer: std.os.Fd, path: str, mime: str) needs { std.sys.Fs, std.sys.Net } {
+    // The viewer says that it got nothing.
+    let file = std.sys.Fs.open(path, .Read) ?? return refuse(peer, "404 Not Found")
+    defer std.sys.Fs.close_quiet(move file)
+    // And here it says the same.
+    let count = std.sys.Fs.size(file) ?? return refuse(peer, "404 Not Found")
+    if !send(peer, std.bytes.of_str(head("200 OK", mime, .Some(count)))) { return }
+    let (at, piece): (u64, std.bytes.Bytes) = (0, std.bytes.Bytes.new())
+    while at < count {
+        piece.clear()
+        if (try std.sys.Fs.read_at(file, at, 262_144, mut piece)) is .Err(_) || piece.is_empty() { return }
+        if !send(peer, piece.view_of()) { return }
+        at += piece.len()
+    }
+}
+
+/// What the viewer tells: that the model stands there, or the picture that was asked for.
+priv fn hear_viewer(
+    peer: std.os.Fd, path: str, count: u64, mut body: std.bytes.Bytes, place: Place
+    state: std.sync.Mutex<worker.SharedState<Served, client.sites.Event>>
+) needs { worker.Wake, std.sys.Fs, std.sys.Net, std.sys.Random } {
+    let news: client.sites.News = match path {
+        "/viewer/ready" => .Ready, "/viewer/gone" => .Gone
+        "/viewer/picture" => {
+            if count > MAX_PICTURE_BYTES || !http_client.read_body(peer, count, mut body) { return }
+            kept_picture(body, place.here.cache) ?? .Gone
+        }
+        _ => return refuse(peer, "404 Not Found")
+    }
+    refuse(peer, "204 No Content")
+    post(state, place.site, move news)
+}
+/// Keeps a PNG that comes as `data:image/png;base64,…`.
+priv fn kept_picture(body: std.bytes.Bytes, cache: str) -> Option<client.sites.News> needs {
+    std.sys.Fs, std.sys.Random
+} {
+    if cache.is_empty() { return .None }
+    let text = std.bytes.to_str(body.view_of()) ?? return .None
+    let letters = text.strip_prefix("data:image/png;base64,") ?? return .None
+    let png = std.enc.base64_decode_vec(std.bytes.of_str(letters), .Standard) ?? return .None
+    let (width, height) = png_size(png.view_of()) ?? return .None
+    let id = std.Uuid.v4() ?? return .None
+    let path = "$cache/frames/${std.Uuid.text(id)}.png"
+    // Without room for it the person hears that there is no picture.
+    std.sys.Fs.make_dir_all("$cache/frames") ?? return .None
+    std.sys.Fs.write(path, png) ?? return .None
+    .Some(.Picture { path, width, height })
+}
+/// Its first part has both, with the large end first.
+priv fn png_size(png: [u8]) -> Option<(u64, u64)> {
+    if png.len() < 24 || png[1] != 'P' || png[2] != 'N' || png[3] != 'G' { return .None }
+    let (w, h): (u64, u64) = (0, 0)
+    for i in 16..20 {
+        w = w * 256 + png[i].to_u64()
+        h = h * 256 + png[i + 4].to_u64()
+    }
+    if w == 0 || h == 0 || w > 16384 || h > 16384 { .None } else { .Some((w, h)) }
+}
+
+test "a model gets what it uses beside it, and nothing else of its folder" {
+    let model = client.sites.File {
+        machine: "laptop", path: "/work/car/model.gltf", root: "/work", shows: .Model("gltf")
+    }
+    assert companion("/asset/textures/paint 1.png", model) == .Some("/work/car/textures/paint 1.png")
+    assert companion("/asset/model.bin", model) == .Some("/work/car/model.bin")
+    for bad in ["/asset/.env", "/asset/notes.txt", "/asset//a.png", "/a.png", "/asset/C:/a.png"] {
+        assert companion(bad, model) is .None
+    }
+    assert client.sites.model_format("Car.GLB") == .Some("glb") && client.sites.model_format("car.txt") is .None
+}

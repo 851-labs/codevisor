@@ -1,0 +1,96 @@
+namespace server.telemetry
+
+priv const NOTHING_KNOWN: str = "other"
+priv const MOST_WORDS: u64 = 8
+priv const SYSTEM_ERRORS: [str; 22] = [
+    "EACCES", "EADDRINUSE", "EAGAIN", "EBADF", "EBUSY", "ECONNABORTED", "ECONNREFUSED", "ECONNRESET", "EEXIST", "EHOSTUNREACH", "EINVAL",
+    "EIO", "EMFILE", "ENETUNREACH", "ENOENT", "ENOMEM", "ENOSPC", "ENOTFOUND", "EPERM", "EPIPE", "EROFS", "ETIMEDOUT",
+]
+priv const PROVIDER_ERRORS: [str; 18] = [
+    "api_error", "authentication_error", "billing_error", "context_length_exceeded", "insufficient_quota", "internal_error", "internal_server_error", "invalid_request_error",
+    "model_not_found", "not_found_error", "overloaded_error", "permission_error", "rate_limit_error", "rate_limit_exceeded", "request_too_large", "server_error", "stream_error", "timeout_error",
+]
+priv const PHRASES: [str; 32] = [
+    "bad gateway", "bad request", "broken pipe", "connection closed", "connection refused", "connection reset", "context window", "database is locked",
+    "disk is full", "disk image is malformed", "fetch failed", "gateway timeout", "internal server error", "invalid json", "no space left", "no such file",
+    "not a directory", "not found", "out of memory", "overloaded", "permission denied", "process exited", "protocol", "rate limit",
+    "read-only", "service unavailable", "socket hang up", "stream disconnected", "stream error", "timed out", "too many open files", "unexpected end",
+]
+priv const STATUS: str = r"(?i)\b(?:http|status|status code|api error|error|code)[ :=(]{1,3}([45]\d\d)\b"
+priv const EXIT: str = r"(?i)\bexit(?:ed with)?(?: code| status)?[ :=]{1,3}(\d{1,3})\b"
+
+pub fn known_words(said: str) -> str {
+    let found: Vec<str> = []
+    let low = std.text.lower(said)
+    for word in SYSTEM_ERRORS { if has_word(said, word) { found.push(word.clone()) } }
+    for word in PROVIDER_ERRORS { if has_word(low, word) { found.push(word.clone()) } }
+    for phrase in PHRASES { if low.contains(phrase) { found.push(phrase.clone()) } }
+    if server.text.first_match(said, STATUS) is .Some(status) { found.push("HTTP ${status.said(1)}") }
+    if server.text.first_match(said, EXIT) is .Some(exit) { found.push("exit ${exit.said(1)}") }
+    if found.is_empty() { return NOTHING_KNOWN.clone() }
+    std.text.join(found[..std.num.min(found.len(), MOST_WORDS)].to_vec(), ", ")
+}
+
+priv fn has_word(text: str, word: str) -> bool { server.text.matches(text, "\\b$word\\b") }
+
+priv const TAGS: [str; 15] = [
+    "runtime", "language", "server_version", "os", "os_version", "arch", "feature_flags", "component", "update_channel",
+    "stop_kind", "harness_id", "origin", "route", "held_up", "cause",
+]
+priv const PLAIN_TAG: str = r"^[A-Za-z0-9][A-Za-z0-9 ._,/:-]{0,120}$"
+priv const KERNEL: str = r"^\d+(?:\.\d+){0,2}"
+priv const VERSION: str = r"^\d+\.\d+\.\d+(?:-[a-z]+(?:[.-][a-z0-9]+)*)?$"
+priv const OTHER: str = "other"
+
+fn known_tags(tags: server.values.Value) -> server.values.Value {
+    let safe = server.values.object()
+    for name in TAGS {
+        let said = tags.owned(name) ?? continue
+        safe.put(name, server.values.text(known_tag(name, said)))
+    }
+    if tags.owned("sqlite_code") is .Some(code) { safe.put("sqlite_code", server.values.text(database_code(code))) }
+    for flag in known_flags([item.clone() for item in std.text.split(tags.said("feature_flags"), ",")]) { safe.put("$FLAG_MARK$flag", server.values.text("true")) }
+    safe
+}
+
+fn known_tag(name: str, said: str) -> str {
+    match name {
+        "harness_id" => if server.agents.definition_of(said) is .Some(_) || said == "unknown" { said.clone() } else { "custom" },
+        "feature_flags" => std.text.join(known_flags([item.clone() for item in std.text.split(said, ",")]), ","),
+        "os_version" => if server.text.first_match(said, KERNEL) is .Some(number) { number.said(0) } else { OTHER.clone() },
+        "server_version" => if server.text.matches(said, VERSION) { said.clone() } else { OTHER.clone() },
+        "origin" | "stop_kind" | "held_up" => if server.text.matches(said, r"^[A-Za-z][A-Za-z -]{0,40}$") && is_fixed(said) { said.clone() } else { OTHER.clone() },
+        "cause" => if said == "" { "" } else { database_code(said) },
+        _ => if server.text.matches(said, PLAIN_TAG) || said == "" { said.clone() } else { OTHER.clone() },
+    }
+}
+
+priv const FIXED: [str; 15] = [
+    "trap", "handshake", "harnessFailed", "every-chat", "the-start", "nothing", "chat", "terminal", "request", "event", "startup", "watch", "git", "process", "connection",
+]
+priv fn is_fixed(said: str) -> bool { FIXED.to_vec().contains(said) }
+
+fn known_flags(said: Vec<str>) -> Vec<str> { [flag.id.clone() for flag in server.settings.flags() if said.contains(flag.id)] }
+
+priv fn database_code(said: str) -> str { if server.text.matches(said, r"^SQLITE_[A-Z]+(?:_[A-Z]+){0,3}$") { said.clone() } else { OTHER.clone() } }
+
+priv const TRAP_WORDS: str = r"^([a-z_]{3,40})(?:: (index \d+ out of bounds for len \d+))?"
+pub fn known_trap(said: str) -> str {
+    let trap = server.text.first_match(said, TRAP_WORDS) ?? return OTHER.clone()
+    let detail = trap.said(2)
+    if detail == "" { trap.said(1) } else { "${trap.said(1)}: $detail" }
+}
+
+priv const OUR_FUNCTION: str = r"^(?:server[:_])?(?:server|std|blood|main)[A-Za-z0-9_.:$]{0,160}$"
+priv const OUR_FILE: str = r"^[a-z0-9_]+(?:/[a-z0-9_]+){0,5}\.blood$"
+fn known_frames(frames: Vec<server.values.Value>) -> Vec<server.values.Value> {
+    let kept: Vec<server.values.Value> = []
+    for frame in frames {
+        let function = frame.said("function")
+        if !server.text.matches(function, OUR_FUNCTION) { continue }
+        let safe = server.values.object().with_text("function", function).with_flag("in_app", true)
+        if server.text.matches(frame.said("filename"), OUR_FILE) { safe = safe.with_text("filename", frame.said("filename")).with_copy("lineno", frame) }
+        kept.push(safe)
+    }
+    kept
+}

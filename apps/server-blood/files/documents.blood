@@ -5,13 +5,23 @@ const PERMISSIONS: u32 = 0x1ff
 
 pub struct Document {
     pub path: str,
-    pub content: Option<str>,
     pub version: str,
     pub size: u64,
-    pub writable: bool,
-    pub reason: Option<str>,
+    pub content: DocumentContent,
 }
 
+/// What the editor can do with a file. `reason` is for the person.
+pub enum DocumentContent { Editable { text: str }, ReadOnly { text: str, reason: str }, Unreadable { reason: str } }
+
+pub fn DocumentContent.text(content: DocumentContent) -> Option<str> {
+    match content { .Editable { text } | .ReadOnly { text, .. } => .Some(text.clone()), .Unreadable { .. } => .None }
+}
+
+pub fn DocumentContent.reason(content: DocumentContent) -> Option<str> {
+    match content { .ReadOnly { reason, .. } | .Unreadable { reason } => .Some(reason.clone()), .Editable { .. } => .None }
+}
+
+// Independent: a link can lead to a folder or to a file.
 pub struct DocumentEntry { pub name: str, pub path: str, pub is_folder: bool, pub is_link: bool }
 
 pub fn read_document(path: str) -> Document needs { std.sys.Fs, Access } fails { server.thrown.Thrown } {
@@ -23,41 +33,40 @@ pub fn read_document(path: str) -> Document needs { std.sys.Fs, Access } fails {
     if info.len > TEXT_LIMIT {
         return Document {
             version: "${info.len}:${server.text.number_text(modified_ms(info))}",
-            content: .None,
             size: info.len,
-            writable: false,
-            reason: .Some("This file is too large to edit. The editor supports files up to 4 MB."),
+            content: .Unreadable { reason: "This file is too large to edit. The editor supports files up to 4 MB." },
             path: target,
         }
     }
     let bytes = bytes_of(target)?
-    let content = text_content(bytes.view_of())
+    let content: DocumentContent = match text_content(bytes.view_of()) {
+        .None => .Unreadable { reason: "This file uses a binary or unsupported text format." },
+        .Some(text) => if writable { .Editable { text } } else { .ReadOnly { text, reason: "This file is read-only." } },
+    }
     Document {
         version: revision(bytes.view_of()),
         size: info.len,
-        writable: writable && content is .Some(_),
-        reason: blocked_reason(content is .Some(_), writable),
         content,
         path: target,
     }
 }
 
-pub fn save_document(path: str, content: str, version: str) -> Document needs { std.sys.Fs, std.sys.Random, std.os.Libc, Access } fails { server.thrown.Thrown } {
-    require_editable(content)?
+pub fn save_document(path: str, content: str, version: str) -> Document needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.os.Libc, Access } fails { server.thrown.Thrown } {
+    let _ = editable_bytes(content, .Utf8)?
     let current = read_document(path)?
     if current.version != version {
         fail file_error("This file changed on the machine. Review the changes before saving.", "file_conflict")
     }
-    if current.reason is .Some(reason) { fail file_error(reason.clone(), "permission_denied") }
+    if current.content.reason() is .Some(reason) { fail file_error(reason.clone(), "permission_denied") }
     replace_document(current.path, content, version)?
     read_document(current.path)?
 }
 
 pub fn create_document(path: str, content: str) -> Document needs { std.sys.Fs, Access } fails { server.thrown.Thrown } {
-    require_editable(content)?
+    let bytes = editable_bytes(content, .Utf8)?
     let fd = create_file(path, FILE_MODE)?
     defer std.sys.Fs.close_quiet(move fd)
-    write_all(fd, std.bytes.of_str(content).view_of())?
+    write_all(fd, bytes.view_of())?
     read_document(path)?
 }
 
@@ -80,40 +89,86 @@ pub fn document_entries(path: str, show_hidden: bool) -> Vec<DocumentEntry> need
     folders
 }
 
-priv fn text_content(bytes: [u8]) -> Option<str> {
-    if std.bytes.find_byte(bytes, 0, bytes.len(), 0) < bytes.len() { return .None }
-    try std.bytes.to_str(bytes)
+@derive(Copy, Eq) enum Encoding { Utf8, Utf16LittleEndian, Utf16BigEndian }
+
+fn encoding_by_its_mark(bytes: [u8]) -> Encoding {
+    if bytes.len() < 2 { return .Utf8 }
+    match (bytes[0], bytes[1]) { (0xff, 0xfe) => .Utf16LittleEndian, (0xfe, 0xff) => .Utf16BigEndian, _ => .Utf8 }
+}
+
+fn text_content(bytes: [u8]) -> Option<str> {
+    let encoding = encoding_by_its_mark(bytes)
+    if encoding == .Utf8 {
+        if std.bytes.find_byte(bytes, 0, bytes.len(), 0) < bytes.len() { return .None }
+        return try std.bytes.to_str(bytes)
+    }
+    if bytes.len() % 2 != 0 { return .None }
+    let units: Vec<u16> = []
+    for i in 0..bytes.len() / 2 {
+        let (first, second) = (bytes[2 * i].to_u16(), bytes[2 * i + 1].to_u16())
+        units.push(if encoding == .Utf16LittleEndian { first | second << 8 } else { first << 8 | second })
+    }
+    if units.contains(0) { return .None }
+    try std.sys.utf16_to_utf8(units)
+}
+
+fn encoded(content: str, encoding: Encoding) -> std.bytes.Bytes {
+    if encoding == .Utf8 { return std.bytes.Bytes.from_vec(std.bytes.of_str(content)) }
+    let marked = if content.starts_with("\u{feff}") { content.clone() } else { "\u{feff}$content" }
+    let bytes = std.bytes.Bytes.new()
+    for unit in std.utf16.utf8_to_utf16(marked) {
+        let (high, low) = ((unit >> 8).to_u8(), (unit & 0xff).to_u8())
+        bytes.push_byte(if encoding == .Utf16LittleEndian { low } else { high })
+        bytes.push_byte(if encoding == .Utf16LittleEndian { high } else { low })
+    }
+    bytes
 }
 
 priv fn revision(bytes: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(bytes)) }
 
-priv fn blocked_reason(is_text: bool, writable: bool) -> Option<str> {
-    if !is_text { return .Some("This file uses a binary or unsupported text format.") }
-    if !writable { return .Some("This file is read-only.") }
-    .None
-}
-
-priv fn require_editable(content: str) fails { server.thrown.Thrown } {
-    let bytes = std.bytes.of_str(content)
+priv fn editable_bytes(content: str, encoding: Encoding) -> std.bytes.Bytes fails { server.thrown.Thrown } {
+    let bytes = encoded(content, encoding)
     if bytes.len() > TEXT_LIMIT || text_content(bytes.view_of()) is .None {
-        fail file_error("Save a UTF-8 text file smaller than 4 MB.", "file_too_large")
+        fail file_error("Save a text file smaller than 4 MB.", "file_too_large")
     }
+    bytes
 }
 
-priv fn replace_document(path: str, content: str, version: str) needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { server.thrown.Thrown } {
+priv fn replace_document(path: str, content: str, version: str) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.os.Libc } fails { server.thrown.Thrown } {
     let temporary = join(folder_of(path), ".${name_of(path)}.${unique_name()}.tmp")
     defer remove_quietly(temporary)
-    write_copy(temporary, content, target_info(path)?.mode.to_u32() & PERMISSIONS)?
+    let bytes = editable_bytes(content, encoding_by_its_mark(bytes_of(path)?.view_of()))?
+    write_copy(temporary, bytes.view_of(), target_info(path)?.mode.to_u32() & PERMISSIONS)?
     if revision(bytes_of(path)?.view_of()) != version {
         fail file_error("This file changed while saving. Your edits are still available.", "file_conflict")
     }
-    rename(temporary, path)?
+    rename_over_open_file(temporary, path)?
 }
 
-fn write_copy(path: str, content: str, mode: u32) needs { std.sys.Fs, std.os.Libc } fails { server.thrown.Thrown } {
+priv const TRIES_FOR_PROGRAMS_THAT_LOOK_ONLY_FOR_A_MOMENT: u64 = 5
+
+priv fn rename_over_open_file(from: str, to: str) needs { std.sys.Fs, std.sys.Clock } fails { server.thrown.Thrown } {
+    for _ in 1..TRIES_FOR_PROGRAMS_THAT_LOOK_ONLY_FOR_A_MOMENT {
+        match try rename(from, to) {
+            .Ok(_) => return,
+            .Err(why) => if !windows_says_somebody_has_it(why) { fail why },
+        }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+    if (try rename(from, to)) is .Err(why) {
+        if !windows_says_somebody_has_it(why) { fail why }
+        fail file_error("Another program is using this file. Close it there, then save again.", "file_in_use")
+    }
+}
+
+priv fn windows_says_somebody_has_it(why: server.thrown.Thrown) -> bool {
+    std.os.target() == .Windows && ["EACCES", "EBUSY", "EPERM"].to_vec().contains(why.code() ?? "")
+}
+
+fn write_copy(path: str, content: [u8], mode: u32) needs { std.sys.Fs, std.os.Libc } fails { server.thrown.Thrown } {
     let fd = create_file(path, mode)?
     defer std.sys.Fs.close_quiet(move fd)
-    write_all(fd, std.bytes.of_str(content).view_of())?
+    write_all(fd, content)?
     let _: Option<()> = try std.os.fchmod(fd.borrow().raw_fd(), mode)
     try { std.sys.Fs.sync(fd, .Stable)? } catch {
         std.sys.IoError { kind, .. } => fail server.thrown.Thrown.system(kind, "fsync")

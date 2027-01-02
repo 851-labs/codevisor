@@ -1,6 +1,14 @@
 namespace server.tabs
 
-pub struct Download { pub id: str, pub address: str, pub name: str, pub path: Option<str>, pub state: Option<str> }
+// Independent: Chrome can say where the file goes when the download begins, while it goes on, or never.
+pub struct Download { pub id: str, pub address: str, pub name: str, pub path: Option<str>, pub progress: DownloadProgress }
+
+@derive(Copy, Eq, Show) pub enum DownloadProgress { Announced, Running, Completed, Canceled }
+
+/// Chrome's word for it, once it has said one.
+pub fn DownloadProgress.word(progress: DownloadProgress) -> Option<str> {
+    match progress { .Announced => .None, .Running => .Some("inProgress"), .Completed => .Some("completed"), .Canceled => .Some("canceled") }
+}
 
 priv const UNPRINTABLE: str = r"[\x00-\x1f]"
 priv const PANE_ID: str = r"^[\w-]+$"
@@ -51,13 +59,18 @@ fn State.observe_downloads(mut state: State, event: server.cdp.Event, folder: st
 priv fn State.start_download(mut state: State, params: server.values.Value) needs { std.sys.Random } {
     let id = params.owned("guid") ?? server.db.new_id()
     state.downloads.retain({ download => download.id != id })
-    state.downloads.push(Download { id, address: params.said("url"), name: params.owned("suggestedFilename") ?? "download", path: params.owned("filePath"), state: .None })
+    state.downloads.push(Download { id, address: params.said("url"), name: params.owned("suggestedFilename") ?? "download", path: params.owned("filePath"), progress: .Announced })
 }
 
 priv fn State.progress_download(mut state: State, params: server.values.Value, folder: str) {
     let id = params.said("guid")
     let at = state.downloads.find_index({ download => download.id == id }) ?? return
-    if params.owned("state") is .Some(word) { state.downloads[at].state = .Some(word) }
+    match params.said("state") {
+        "inProgress" => state.downloads[at].progress = .Running,
+        "completed" => state.downloads[at].progress = .Completed,
+        "canceled" => state.downloads[at].progress = .Canceled,
+        _ => {},
+    }
     if params.owned("filePath") is .Some(path) {
         state.downloads[at].path = .Some(path)
         return

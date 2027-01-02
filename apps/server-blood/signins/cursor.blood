@@ -6,7 +6,7 @@ priv const CURSOR_LINK: str = r"https://\S*cursor\.com/\S+"
 priv const NO_LINK: str = "cursor-agent login ended before it produced a sign-in link"
 
 fn cursor_standing(place: Place) -> server.values.Value needs { server.app.AppHost } {
-    let asked = server.processes.Launch { program: place.program.clone(), args: ["status", "--format", "json"], folder: place.folder.clone(), env: .Some(place.env.clone()), timeout_ns: CURSOR_PATIENCE_NS }
+    let asked = server.processes.Launch { program: place.program.clone(), args: ["status", "--format", "json"], folder: place.folder.clone(), env: .Some(place.env.clone()), timeout_ns: .Some(CURSOR_PATIENCE_NS) }
     let .Ok(output) = try asked.asked() else { return signed_out_of_cursor(unknown_standing("Unable to check Cursor sign-in")) }
     let status = server.values.parse_json_text(output.stdout) ?? server.values.object()
     if output.status != .Code(0) {

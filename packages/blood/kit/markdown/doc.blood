@@ -17,6 +17,8 @@ pub struct Piece { pub start: u32, pub end: u32, pub spans: Vec<ui.RichSpan> = [
     Rule
     /// The image that its paragraph was. Its piece is the description.
     Image(kit.images.Image)
+    /// Room for what the app draws there itself, by its number.
+    Slot(u64)
 }
 @derive(Eq) struct Block {
     kind: BlockKind
@@ -88,21 +90,24 @@ struct DocBuilder {
     last_link: Option<u64> = .None
     /// The color of what has none of its own.
     color: TextColor = .Label
+    slots: Vec<SlotPlace> = []
 }
 
-pub fn Doc.from_markdown(source: str, presentation: Presentation = .Document) -> Doc {
-    let d = with_notes(source, presentation)
+pub fn Doc.from_markdown(source: str, presentation: Presentation = .Document, slots: [str] = []) -> Doc {
+    let d = with_notes(source, presentation, slots)
     // An address can be written like a link to a note. One without its note leads nowhere, also once
     // other texts with notes are added.
     for i in 0..d.links.len() { if note_number(d.links[i]) is .Some(n) && n > d.notes.len() { d.links[i] = "note:0" } }
     move d
 }
-priv fn with_notes(source: str, presentation: Presentation) -> Doc {
-    let .Some(ExtractedNotes { text, notes }) = extract_notes(source) else { return read_markdown(source, .Label, presentation) }
-    let d = read_markdown(text, .Label, presentation)
+priv fn with_notes(source: str, presentation: Presentation, slots: [str]) -> Doc {
+    let .Some(ExtractedNotes { text, notes }) = extract_notes(source) else {
+        return read_markdown(source, .Label, presentation, slots)
+    }
+    let d = read_markdown(text, .Label, presentation, slots)
     d.blocks.push(Block { kind: .Rule, first: d.pieces.len(), last: d.pieces.len(), before: BLOCK_GAP })
     for i in 0..notes.len() {
-        let note = read_markdown(notes[i], .Secondary, presentation)
+        let note = read_markdown(notes[i], .Secondary, presentation, [])
         // A rule or the address of a link leaves no words. Such a note shows its source, so each has a piece.
         if note.pieces.is_empty() { note = Doc.status_note(notes[i]) }
         for b in 0..note.blocks.len() {
@@ -125,9 +130,10 @@ priv fn with_notes(source: str, presentation: Presentation) -> Doc {
 /// How far in a footnote is, as in a list with numbers.
 const NOTE_INDENT: f32 = 28.0
 
-priv fn read_markdown(source: str, color: TextColor, presentation: Presentation) -> Doc {
+priv fn read_markdown(source: str, color: TextColor, presentation: Presentation, sources: [str]) -> Doc {
     let parsed = text.MarkdownDocument.parse(source)
-    let r = DocBuilder { units: Utf16Index.of(parsed.text), color }
+    let slots = split_at_slots(mut parsed, sources)
+    let r = DocBuilder { units: Utf16Index.of(parsed.text), color, slots }
     r.doc.presentation = presentation
     r.doc.text = parsed.text.clone()
     let i: u64 = 0
@@ -261,6 +267,10 @@ priv fn DocBuilder.block(mut r: DocBuilder, parsed: text.MarkdownDocument, i: u6
         .Paragraph => {
             block.kind = .Prose(kit.BODY_FONT_SIZE)
             block.image = r.only_image(parsed, source.range)
+            if r.slots.find_index({ s => s.block == i }) is .Some(k) {
+                block.kind = .Slot(r.slots[k].slot)
+                block.image = r.slots[k].source.clone()
+            }
         }
         .Code { language, info } => {
             block.kind = .Code { title: code_title(language), language: language.clone() }

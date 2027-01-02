@@ -261,6 +261,7 @@ static bool hand_over(Window *w, Cargo *cargo, uint32_t ways, DragWay first, con
     // The system has the pointer now, and keeps the release of the button.
     w->held = 0u;
     w->press.state = PRESS_NONE;
+    touch_taken(w);
     input_leave(w);
     return true;
 }

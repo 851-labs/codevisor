@@ -2,6 +2,7 @@ namespace server.storage
 
 pub const HOME: str = "home"
 
+// Not a state: `id` is what the apps pick a disk by. The one with the home folder has a name instead of a path.
 pub struct Disk { pub id: str, pub name: str, pub kind: str, pub folder: str, pub free_bytes: Option<u64> = .None }
 
 pub bundle DiskHost = { std.sys.Fs, std.sys.Process, server.files.Access }
@@ -30,7 +31,7 @@ pub fn disks_for(root: str, table: Table) -> Vec<Disk> needs { DiskHost } {
 }
 
 pub fn disk_holding(place: Place, disks: Vec<Disk>) -> Disk {
-    let known = disks.find { disk => if place.is_linked { disk.folder == place.folder } else { disk.id == HOME } }
+    let known = disks.find { disk => if place.is_linked() { disk.folder == place.folder } else { disk.id == HOME } }
     if known is .Some(disk) { return disk }
     let mount = if server.files.name_of(place.folder) == FOLDER_NAME { server.files.folder_of(place.folder) } else { place.folder.clone() }
     Disk { name: server.files.name_of(mount), id: mount, kind: "external", folder: place.folder.clone() }

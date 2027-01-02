@@ -50,7 +50,7 @@ priv fn hashed_skills(folder: str) -> Vec<Local> needs { std.sys.Fs } fails { se
     let known: Vec<Local> = []
     for skill in server.skills.skills_in(folder) {
         let hash = server.http.allowed(try tree_hash(skill.path))?
-        known.push(Local { folder_name: skill.folder_name.clone(), name: skill.heading.name.clone(), path: skill.path.clone(), hash })
+        known.push(Local { folder_name: skill.folder_name.clone(), name: skill.heading.name(), path: skill.path.clone(), hash })
     }
     known
 }

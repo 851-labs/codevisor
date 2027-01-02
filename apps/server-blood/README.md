@@ -170,7 +170,8 @@ a newer processor.
 ### Generated files
 
 These folders are written by the `generate.mjs` in them, from the TypeScript that both servers share.
-Run it again when its source changes, and commit what it writes.
+When its source changes, build the TypeScript server, run `node generate.mjs` from this folder, which
+runs all of them, and commit what it writes. Build checks on a Mac that nothing is outdated.
 
 | Folder                    | From                                                             |
 | ------------------------- | ---------------------------------------------------------------- |

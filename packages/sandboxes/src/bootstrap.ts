@@ -233,11 +233,13 @@ export const serverUserLines: ReadonlyArray<string> = [
   "fi"
 ]
 
+export const sandboxMark = { CODEVISOR_SANDBOX: "1" }
+
 const serverStartLines = (
   serverEnvironment: Readonly<Record<string, string>> | undefined
 ): ReadonlyArray<string> => [
   ...serverUserLines,
-  `as_server ${environmentAssignments(serverEnvironment)}"$home/.local/bin/codevisor" start </dev/null`,
+  `as_server ${environmentAssignments({ ...sandboxMark, ...serverEnvironment })}"$home/.local/bin/codevisor" start </dev/null`,
   `if [ -x "$home/${APP_LAUNCHER.slice(2)}" ]; then "$home/${APP_LAUNCHER.slice(2)}"; fi`
 ]
 

@@ -1,9 +1,5 @@
 namespace webview
 
-/// Given to `Window.open` in place of a proxy, for a page that shows a file which the client serves itself. It
-/// remembers nothing and stays at its address: what somebody clicks comes as `Change.Link`.
-pub const DOCUMENT: str = "{\"document\":true}"
-
 /// A surface slot stays with the page, even when its pane moves. Never reuse a closed page's id.
 @derive(Copy, Eq, Show) pub struct Page { pub slot: u32 }
 @derive(Eq, Show) pub enum Navigation { Visit(str), Back, Forward, Reload, IgnoreCache, Stop }
@@ -13,12 +9,17 @@ pub const DOCUMENT: str = "{\"document\":true}"
     /// Whether the page has the keyboard of its window.
     Keyboard(bool)
     Mouse(str), Insert(str), Enable(str)
+    /// JavaScript for the page itself, and not for the frames in it. Nobody hears what comes of it.
+    Run(str)
+    /// The same, and the text that it gives comes as `Evaluated`, also later if it gives a promise. Only one waits.
+    Evaluate(str)
     Offer(Page), RequestClose, Fetch(Fetch), DevTools, Resize(Metrics), Check(Check), Freeze, Thaw
     Choose(Choice), GiveFiles(Files)
     Find(str, Step), EndFind, Zoom(Zoom), Answer(Reply), File(u64, FileAction)
 }
 /// `inspected`: also while its Developer Tools are open.
 @derive(Eq, Show, std.Json) pub struct Check { pub id: u64, pub expression: str, pub inspected: bool = false }
+// Not a state: what Chromium is told, as it wants to hear it.
 @derive(Eq, Show, std.Json) pub struct Metrics {
     pub id: u64, pub width: u64, pub height: u64, pub ratio: f64, pub mobile: bool, pub touch: bool
 }
@@ -26,15 +27,22 @@ pub const DOCUMENT: str = "{\"document\":true}"
 @derive(std.Json) pub struct Response { pub id: u64, pub body: str }
 @derive(std.Json) pub struct ResizeResult { pub id: u64, pub ok: bool }
 /// What a check said. A page that couldn't be asked isn't `known`.
+// Not a state: what Chromium says, read once.
 @derive(std.Json) pub struct Activity { pub id: u64, pub safe: bool, pub known: bool = true }
 /// The menu of a place in the page, for where the client draws the page itself. `Command.Choose` answers it, if the
 /// person takes something. `x` and `y` are points of the page from its corner.
 @derive(std.Json) pub struct Menu { pub id: u64, pub x: f32, pub y: f32, pub items: Vec<MenuItem> }
-@derive(std.Json) pub struct MenuItem { pub id: i64, pub kind: ItemKind, pub enabled: bool, pub label: str }
+// Not a state: what Chromium says, read once.
+@derive(std.Json) pub struct MenuItem {
+    pub id: i64, pub kind: ItemKind, pub enabled: bool, pub label: str
+    /// What a submenu has in it.
+    pub items: Option<Vec<MenuItem>> = .None
+}
 @derive(Copy, Eq, Show, std.Json) pub enum ItemKind { Plain, Checked, Line }
 @derive(Copy, Eq, Show, std.Json) pub struct Choice { pub id: u64, pub command: i64 }
 /// The page wants files of the person, or a place to save one. `Command.GiveFiles` always answers it, without any path
 /// if the person wants none.
+// Not a state: what Chromium says, read once.
 @derive(std.Json) pub struct FileQuestion {
     pub id: u64, pub many: bool, pub folder: bool, pub save: bool, pub name: str
 }
@@ -52,7 +60,35 @@ pub const DOCUMENT: str = "{\"document\":true}"
 /// Without a width it says that the page that shows now has none, so far.
 @derive(std.Json) pub struct Icon { pub w: u64, pub h: u64, pub rgba: str }
 
+// Not a state: what Chromium says, read once.
 @derive(std.Json) pub struct Link { pub url: str, pub background: bool, pub popup: Option<u32> = .None }
+
+/// Where a page keeps what it stores, and what it may do.
+@derive(Eq, Show) pub enum Home {
+    /// Nothing is kept.
+    Trial
+    /// A tab of the browser. It goes through the proxy of its machine, which is given as JSON, and every machine has a
+    /// store of its own.
+    Machine(str)
+    /// A file that the client serves itself. It remembers nothing and stays at its address: what somebody clicks comes
+    /// as a `Link`.
+    Document
+    /// The page of a plugin, with a store for each plugin. It stays at the origin that it begins with, and what else
+    /// somebody clicks comes as a `Link`. It opens no window, downloads nothing and asks the person nothing.
+    Plugin(str)
+    /// What a tool of a plugin showed in a chat. It may do as little, and remembers nothing. `script` runs in the page
+    /// and in each frame of it, before they run anything of their own.
+    App { script: str }
+}
+@derive(std.Json) priv struct Guest { guest: str }
+@derive(std.Json) priv struct App { app: bool, script: str }
+fn Home.text(h: Home) -> str {
+    match h {
+        .Trial => "", .Machine(proxy) => proxy.clone()
+        .Document => r#"{"document":true}"#, .Plugin(id) => std.json.encode(Guest { guest: "plugin:$id" })
+        .App { script } => std.json.encode(App { app: true, script: script.clone() })
+    }
+}
 
 pub struct Event { pub page: Page, pub generation: u64, pub change: Change }
 pub enum Change {
@@ -61,8 +97,12 @@ pub enum Change {
     Matches(u64), Index(u64), Percent(u64)
     Fetched(Response), Resized(ResizeResult), Pressure, Activity(Activity)
     Changed, Painted, CaptureFailed, Finished, Failed(i32), Closed
+    /// Nothing if the page went before it was done, or if it gave no text.
+    Evaluated(Option<str>)
     /// What the page says about the place under the pointer, or nothing. Only where the client draws the page itself.
     Hint(str)
+    /// The tools for developers are there, in the slot that was offered for a popup.
+    Tools(u32)
 }
 
 @derive(Copy) pub struct Picture { pub image: ui.ImageId, pub size: ui.Size, pub background: ui.Color }
@@ -70,7 +110,7 @@ pub service Pages {
     fn start() -> bool
     fn stop()
     fn dark(is: bool)
-    fn open(host: u64, page: Page, address: str, proxy: str) -> bool
+    fn open(host: u64, page: Page, address: str, home: Home) -> bool
     fn navigate(page: Page, action: Navigation)
     fn command(page: Page, command: Command)
     fn capture(page: Page)
@@ -83,6 +123,7 @@ pub service Pages {
 }
 
 enum Runtime { Cold, Running, Unavailable, Stopped }
+// Not a state: `wait` is a time. At 0 there is nothing to wait for.
 pub struct Window {
     pub now: u64 = 0
     pub wait: u64 = 0
@@ -94,6 +135,7 @@ pub struct Window {
     priv icons: Vec<(Page, ui.ImageId)> = []
     priv windows: Vec<(ui.Id, u64)> = []
     priv parents: Vec<(Page, u64)> = []
+    priv homes: Vec<(Page, str)> = []
     priv pictures: Vec<(Page, ui.ImageId, u64)> = []
     priv previous: Vec<Page> = []
     priv host: u64 = 0
@@ -112,19 +154,23 @@ pub fn Window.dress(mut w: Window, is_dark: bool) needs { Pages } {
     w.is_dark = is_dark
     Pages.dark(is_dark)
 }
+pub fn Window.is_dark(w: Window) -> bool { w.is_dark }
 /// Start while the first page waits for its route. No page or machine profile is opened here.
 pub fn Window.prepare(mut w: Window) needs { Pages } {
     if w.runtime is .Cold { w.runtime = if Pages.start() { .Running } else { .Unavailable } }
 }
-pub fn Window.open(mut w: Window, address: str, proxy: str = "") -> Option<Page> needs { Pages } {
+pub fn Window.open(mut w: Window, address: str, home: Home = .Trial) -> Option<Page> needs { Pages } {
     w.prepare()
     if !(w.runtime is .Running) { return .None }
     w.serial += 1
     let page = Page { slot: w.serial }
-    if !Pages.open(w.host, page, address, proxy) { return .None }
+    if !Pages.open(w.host, page, address, home) { return .None }
     w.parents.push((page, w.host))
+    if home is .Machine(proxy) { w.homes.push((page, proxy.clone())) }
     .Some(page)
 }
+/// The proxies that open pages use (`Home.Machine`), also in the popups of such pages.
+pub fn Window.proxies(w: Window) -> view Vec<(Page, str)> from { w } { w.homes }
 pub fn Window.keep(mut w: Window, page: Page) { w.current.push(page) }
 pub fn Window.picture(mut w: Window, page: Page) -> Option<Picture> needs { Pages } {
     let index = w.pictures.find_index({ p => p.0 == page })
@@ -165,6 +211,7 @@ pub fn Window.finish(mut w: Window) needs { Pages } {
     w.pictures.retain { pair => w.current.contains(pair.0) }
     for page in w.previous { if !w.current.contains(page) { Pages.close(w.parent(page), page) } }
     w.parents.retain { pair => w.current.contains(pair.0) }
+    w.homes.retain { pair => w.current.contains(pair.0) }
     w.offers.retain { pair => w.current.contains(pair.0) }
 }
 pub fn Window.stop(mut w: Window) needs { Pages } {

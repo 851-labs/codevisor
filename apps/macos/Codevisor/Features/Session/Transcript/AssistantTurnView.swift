@@ -162,7 +162,8 @@ struct AssistantTurnView: View {
         harnessName: transcriptController?.activeHarnessName,
         inBotConversation: transcriptController?.presentsBotConversation == true,
         retry: retryAction,
-        switchAccount: openHarnessAccountSettings
+        switchAccount: openHarnessAccountSettings,
+        openHarnesses: openHarnessSettings
       )
     }
   }
@@ -172,14 +173,15 @@ struct AssistantTurnView: View {
     return { Task { await transcriptController.retryTurn(turnID) } }
   }
 
+  private func openHarnessSettings() {
+    SettingsRouter.shared.showHarnesses()
+    openSettings()
+  }
+
   private func openHarnessAccountSettings() {
     guard let transcriptController,
       let harnessId = transcriptController.activeHarnessId
-    else {
-      SettingsRouter.shared.showHarnesses()
-      openSettings()
-      return
-    }
+    else { return openHarnessSettings() }
     SettingsRouter.shared.showHarnessAccounts(
       machineId: transcriptController.project.serverId,
       harnessId: harnessId

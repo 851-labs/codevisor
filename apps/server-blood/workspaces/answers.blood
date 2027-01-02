@@ -120,6 +120,7 @@ priv fn answer_navigation(mut db: server.db.Database, call: server.db.Call) -> s
         "getNavigationSnapshot" => server.db.found(navigation_snapshot(mut db)?),
         "readSyncBatch" => server.db.found(sync_batch(mut db, call.whole(0), canonical_maybe(call.maybe_text(1)))?),
         "listSessionsRequiringResume" => server.db.found(server.values.texts(sessions_requiring_resume(mut db)?)),
+        "listUnsettledSessions" => server.db.found(server.values.texts(server.chats.unsettled_sessions(mut db)?)),
         "getSessionRuntimeState" => server.db.found(runtime_state(mut db, call.id(0))?),
         "saveSessionRuntimeState" => {
             save_runtime_state(mut db, call.id(0), call.value(1))?

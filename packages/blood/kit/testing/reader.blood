@@ -1,0 +1,40 @@
+/// The cursor of a screen reader, which knows only the tree that it gets: it steps from one element to the next, and
+/// the window hears where it is. What isn't in the tree doesn't exist for it.
+namespace kit.testing
+
+/// An element that the cursor can be on, and the words that say what it is.
+pub struct ReaderStop { pub id: u64, pub name: str }
+
+/// Puts the cursor on `id`.
+pub fn TestWindow.move_reader<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>, id: u64) {
+    d.ask_as_reader(ui.engine.A11Y_ACT_VOICE, id)
+}
+/// One of `ui.engine.A11Y_ACT_*` for `id`, such as a page further in the list that it is in.
+pub fn TestWindow.ask_as_reader<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>, act: u32, id: u64) {
+    d.send_host_event(ui.engine.HostEvent {
+        kind: ui.engine.EV_A11Y_ACTION, mods: act, a: id.to_u32().to_i32(), b: (id >> 32).to_u32().to_i32(), t_ns: 0
+    })
+    d.draw_frames(2)
+}
+/// Steps on from `from` until there is no next one, and gives the words of all that it came to. "LOST" comes last when
+/// the element under the cursor went away. `stops` gives the elements in their order, such as `reader_rows`.
+pub fn TestWindow.walk_reader<Page: ui.App<Msg>, Msg: std.Clone>(
+    mut d: TestWindow<Page, Msg>, from: u64, forward: bool, stops: TestWindow<Page, Msg> -> Vec<ReaderStop>
+) -> Vec<str> {
+    let (said, at): (Vec<str>, u64) = ([], from)
+    for _ in 0..MAX_STEPS {
+        let all = stops(d)
+        let .Some(i) = all.find_index({ one => one.id == at }) else { said.push("LOST"); break }
+        if forward && i + 1 == all.len() || !forward && i == 0 { break }
+        let next: view ReaderStop = all[if forward { i + 1 } else { i - 1 }]
+        at = next.id
+        said.push(next.name.clone())
+        d.move_reader(at)
+    }
+    said
+}
+priv const MAX_STEPS: u64 = 2000
+/// The rows of the lists in the window.
+pub fn TestWindow.reader_rows<Page: ui.App<Msg>, Msg: std.Clone>(d: TestWindow<Page, Msg>) -> Vec<ReaderStop> {
+    [ReaderStop { id: f.id, name: f.name.clone() } for f in d.scene.outline() if f.role is .ListItem]
+}

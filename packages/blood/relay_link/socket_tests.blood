@@ -134,6 +134,7 @@ priv fn masked(socket: std.os.Fd) -> Option<Vec<u8>> needs { std.sys.Net } {
             let start = std.sync.wait_clock_ns()
             // Repeated roster refreshes must not skip the delay.
             for i in 0..6 { let _ = jobs.try_send(.Connect(Plan { login: login.clone(), trusted: [] })) }
+            for i in 0..5 { assert events.recv_timeout(20_000_000_000) is .Ok(.Reached(false)) }
             let closed = events.recv_timeout(20_000_000_000)
             let elapsed = std.sync.wait_clock_ns() - start
             let expired = events.recv_timeout(2_000_000_000)
@@ -143,5 +144,41 @@ priv fn masked(socket: std.os.Fd) -> Option<Vec<u8>> needs { std.sys.Net } {
             assert elapsed >= 7_750_000_000
         }
         assert std.sync.Mutex.into_inner(move script).asked.len() == 6
+    }
+}
+
+@tag("live") test "everyone who is ready gets a turn at once, also beside one that always is" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, relay_channel.Standard, https.Native, https.Live } {
+        let link = Link.new(Plan { login: Login { origin: "", device: "", secret: "", token: "" }, trusted: [] })
+        defer Link.close(move link)
+        let callers = Vec.new_linear<std.os.Fd>()
+        defer std.Vec.drain_with(move callers, { move one => std.sys.Net.close_quiet(move one) })
+        for name in ["busy", "other"] {
+            let ticket = http_client.Ticket.new()?
+            let socket = http_client.testing.listen()?
+            let port = std.sys.Net.local_port(socket) ?? 0
+            link.doors.push_linear(Door {
+                target: Target { id: name.clone(), key: "" }, socket: move socket, url: ticket.url(port), ticket
+            })
+            callers.push_linear(std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?)
+        }
+        let listener = http_client.testing.listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let near = std.sys.Net.connect(std.sys.SocketAddr.localhost(std.sys.Net.local_port(listener)?), .None)?
+        let relay = http_client.WebSocket.channel(move near)?
+        defer http_client.WebSocket.close(move relay)
+        let commands = std.sync.Channel.unbounded<Job>()
+        defer std.sync.Channel.release(move commands)
+        let jobs = commands.with_receiver { r => r.share() }
+        defer std.sync.Receiver.release(move jobs)
+        let all = lookout.Lookout.new()
+        defer lookout.Lookout.close(move all)
+        let soon = std.sync.wait_clock_ns() + 1_000_000_000
+        let now = link.look(mut all, relay, jobs, soon) ?? []
+        assert now.len() == 2 && now[0] is .Open(0) && now[1] is .Open(1)
+        // A command doesn't wait behind them.
+        let _ = commands.try_send(.Disconnect)
+        let next = link.look(mut all, relay, jobs, soon) ?? []
+        assert next.len() == 1 && next[0] is .Command(.Disconnect)
     }
 }

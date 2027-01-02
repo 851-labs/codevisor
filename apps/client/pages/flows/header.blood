@@ -1,8 +1,10 @@
 namespace client.pages
 
+// Not a state: `status` is what a screen reader says after the title.
 struct HeaderIcon { symbol: kit.Symbol, color: ui.Color, size: f32 = 13.0, status: str = "" }
 
-fn Leaf.header_icon(l: Leaf, tabs: Vec<client.workspaces.Tab>, p: kit.Palette) -> HeaderIcon {
+/// `host` is the harness of a bot's conversation, which is no tab of its own.
+fn Leaf.header_icon(l: Leaf, tabs: Vec<client.workspaces.Tab>, host: str, p: kit.Palette) -> HeaderIcon {
     if l.descriptor is .Chat { id, attention } {
         match attention {
             .Working => return HeaderIcon {
@@ -25,6 +27,9 @@ fn Leaf.header_icon(l: Leaf, tabs: Vec<client.workspaces.Tab>, p: kit.Palette) -
                     if tab.content is .Chat { id: other, .. } && other == id && !tab.harness.is_empty() {
                         return HeaderIcon { symbol: client.icons.for_harness(tab.harness), color: p.secondary }
                     }
+                }
+                if l.content is .Placeholder(_) && !host.is_empty() {
+                    return HeaderIcon { symbol: client.icons.for_harness(host), color: p.secondary }
                 }
             }
         }

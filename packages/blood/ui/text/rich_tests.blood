@@ -74,6 +74,14 @@ test "a span with room around it keeps that on both sides of each part where it 
     for l in two.lines { assert l.w <= a.runs[1].x + a.runs[1].w }
 }
 
+test "a span with room only behind it stays where it is and moves what follows" {
+    let font = ui.Font.sized(13.0, ui.FACE_REGULAR)
+    let bare = [ui.RichSpan { end: 1, font }, ui.RichSpan { end: 5, font, mark: 1u32 }]
+    let spaced = [ui.RichSpan { after: 7.0, ..bare[0] }, bare[1]]
+    let (a, b) = (wrapped("+code", bare, 400.0), wrapped("+code", spaced, 400.0))
+    assert b.runs[0] == a.runs[0] && b.runs[1].x == a.runs[1].x + 7.0 && b.lines[0].w == a.lines[0].w + 7.0
+}
+
 test "each part of a long word with room around it has that room, within the width" {
     let value = "abcdefghijklmnopqrstuvwxyz"
     let spans = [ui.RichSpan { pad: 5.0, ..one(value)[0] }]

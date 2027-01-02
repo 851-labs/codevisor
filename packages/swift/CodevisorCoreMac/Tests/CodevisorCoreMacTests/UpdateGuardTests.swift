@@ -59,6 +59,42 @@ struct UpdateGuardTests {
     #expect(databases.map { $0["path"] as? String } == [folders.root.appendingPathComponent("data/server.sqlite").path])
   }
 
+  @Test("The early copy gets the same plan, and leaves the real one alone")
+  func asksForAnEarlyCopy() async throws {
+    let folders = Folders()
+    defer { folders.remove() }
+    try folders.installHelper(#"[ "$1" = keep-early ] && [ "$#" = 2 ] && cp "$2" "$(dirname "$2")/given""#)
+
+    try await folders.updateGuard().keepEarly(from: 1, to: 2, process: 42)
+
+    let given = try Data(contentsOf: folders.home.appendingPathComponent("given"))
+    let plan = try #require(try JSONSerialization.jsonObject(with: given) as? [String: Any])
+    #expect(plan["old_build"] as? Int == 1)
+    #expect(plan["state"] as? String == "prepared")
+    #expect(!FileManager.default.fileExists(atPath: folders.home.appendingPathComponent("plan.json").path))
+  }
+
+  @Test("The page between the two apps stands where the window was")
+  func showsPageBetweenApps() throws {
+    let folders = Folders()
+    defer { folders.remove() }
+    let helper = folders.home.appendingPathComponent("codevisor-update")
+    try FileManager.default.createDirectory(at: folders.home, withIntermediateDirectories: true)
+    try "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/given\"\n"
+      .write(to: helper, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
+    let frame = CGRect(x: -900, y: 12.5, width: 1280, height: 770)
+
+    let page = try folders.updateGuard().showPage(at: frame, isDark: true, process: 42)
+    page.waitUntilExit()
+
+    let given = try String(contentsOf: folders.home.appendingPathComponent("given"), encoding: .utf8)
+      .split(separator: "\n").map(String.init)
+    #expect(given.first == "page")
+    #expect(NSRectFromString(given[1]) == frame)
+    #expect(given.suffix(2) == ["42", "dark"])
+  }
+
   @Test("Without a copy of this version the update stops and says why")
   func stopsWithoutACopy() async throws {
     let folders = Folders()

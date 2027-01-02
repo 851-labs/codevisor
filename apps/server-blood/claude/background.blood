@@ -13,6 +13,7 @@ pub struct Background {
 pub struct BackgroundTask {
     pub id: str,
     pub description: str,
+    // Not a state: it is Claude's word, which the client gets as it is. A task that has ended is taken out.
     pub status: str = "running",
     pub kind: str,
     pub call: Option<str> = .None,
@@ -20,6 +21,7 @@ pub struct BackgroundTask {
     pub command: Option<str> = .None,
 }
 
+// Not a state: it only tells Claude, in its own words, how a task ended that it began.
 pub struct Wake { pub task: str, pub status: str, pub summary: str, pub output: Option<str> = .None }
 
 pub fn State.show_background(state: State) needs { server.harness.EmitHost } {

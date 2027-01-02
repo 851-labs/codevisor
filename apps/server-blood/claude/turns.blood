@@ -21,7 +21,7 @@ pub fn State.startup_error(state: State, cause: Option<str>) -> server.harness.F
     let said = if state.phase is .StartupFailed { reason } { reason.clone() } else { cause.clone() ?? STOPPED.clone() }
     let shown = server.harness.plain_failure_text(said)
     let failure = server.harness.failed(if shown == "" { STOPPED.clone() } else { shown })
-    if server.text.matches(said, MISSING_CONVERSATION) { failure.conversation_missing = true }
+    if server.text.matches(said, MISSING_CONVERSATION) { failure.reason = .ConversationMissing }
     failure
 }
 

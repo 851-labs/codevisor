@@ -9,6 +9,7 @@ pub struct Opening {
     pub options: OpeningOptions = OpeningOptions {},
 }
 
+// Independent: who asks, why, how long it waits and what it goes on with are each chosen without the others.
 pub struct OpeningOptions {
     pub is_bot: bool = false,
     pub is_check: bool = false,
@@ -21,7 +22,8 @@ pub struct OpeningOptions {
 
 pub struct InterruptedTurn { pub mode: str, pub notice: str, pub stopped_tasks: Vec<str> }
 
-pub struct Stopped { pub retires: bool = false, pub resumes_turn: bool = false }
+/// What is left of a session whose turn was stopped. One that retires can still tell how to go on with that turn.
+pub enum Stopped { Reusable, Retires { resumes_turn: bool } }
 
 pub linear struct Gate { priv flag: std.sync.Shared<std.sync.WaitFlag> }
 
@@ -58,8 +60,8 @@ pub fn Opening.launch_env(opening: Opening, move env: server.environment.Environ
 
 pub fn Stopped.to_value(stopped: Stopped) -> server.values.Value {
     server.values.object()
-        .with_text("runtimeState", if stopped.retires { "retire" } else { "reusable" })
-        .with_some_flag("resumesInterruptedTurn", if stopped.resumes_turn { .Some(true) } else { .None })
+        .with_text("runtimeState", match stopped { .Retires { .. } => "retire", .Reusable => "reusable" })
+        .with_some_flag("resumesInterruptedTurn", if stopped is .Retires { resumes_turn: true } { .Some(true) } else { .None })
 }
 
 pub fn Gate.new() -> Gate { Gate { flag: std.sync.Shared.new(std.sync.WaitFlag.new()) } }

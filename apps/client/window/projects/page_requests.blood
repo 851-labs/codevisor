@@ -8,6 +8,11 @@ fn State.run_in_page(mut s: State, i: u64, action: client.pages.Action, mut cmds
     }
     s.on_page_out(i, move out, mut cmds)
 }
+/// Where a person sets up the desktop that a pane wants to show.
+fn State.show_desktop_setup(mut s: State, now: u64) {
+    if s.panes.placement(.Inspector) is .Hidden { s.panes.toggle(.Inspector, now) }
+    s.inspector.show_desktop()
+}
 fn State.preview_files(mut s: State, machine: str, files: Vec<client.chats.PreviewFile>, at: i64,
     me: ui.Id, mut cmds: ui.Cmds<Msg>, host: client.preview.Host = .Main
 ) {
@@ -50,6 +55,7 @@ fn State.on_page_out(
             }
             s.open_settings(.Some(move link), cmds.now())
         }
+        .Some(.AgentSettings(obstacle)) => s.open_agent(obstacle, cmds.now())
         .Some(.Preview(files, at, me)) => {
             let space = s.known.workspace(s.pages[i].id()) ?? return
             let machine = space.machine.text.clone()
@@ -84,6 +90,14 @@ priv fn preview_source(file: client.chats.PreviewFile, machine: str) -> client.m
         .Stored(a) => client.media.Source {
             origin: .Attachment { machines: [machine.clone()], file: a.file_id.clone() }
             name: a.name.clone(), bytes: a.size_bytes, kind: client.media.kind(a.name, a.mime_type)
+        }
+        .OnMachine { chat, path } => {
+            let name = client.conversation.file_name(path)
+            let kind = client.media.kind(name, "")
+            client.media.Source {
+                origin: .Named { machine: machine.clone(), chat: chat.clone(), path: path.clone() }
+                name: move name, kind
+            }
         }
         .Local { path, name } => client.media.Source {
             origin: .Local(path.clone()), name: name.clone(), kind: client.media.kind(name, "")

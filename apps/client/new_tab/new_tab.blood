@@ -26,18 +26,25 @@ fn Choice.content(c: Choice, path: str) -> client.workspaces.TabContent {
     }
 }
 
+/// A page that a plugin has for a tab, with the file of the plugin's icon, or nothing while there is none.
+@derive(Eq, Show) pub struct Offer { pub page: client.workspaces.PluginPage, pub icon: str = "" }
+
+/// What a person can take: one of ours, or a page of a plugin by its place in the list.
+@derive(Copy, Eq, Show) pub enum Row { Ours(Choice), Plugin(u64) }
+
 /// A side chat starts as a new one, so it has the same sign as New chat everywhere else.
 priv fn Choice.symbol(c: Choice) -> kit.Symbol {
     if c is .Chat { client.icons.Icon.NewChat.symbol() } else { client.icons.for_tab(c.content("")) }
 }
 
 pub enum Msg {
-    Mounted(ui.Id), Search(str), Step(bool, ui.Id, ui.Id), Choose(Choice)
+    Mounted(ui.Id), Search(str), Step(bool, ui.Id, ui.Id), Choose(Row)
     Options(client.workspaces.TabOptions)
 }
 @derive(Eq, Show) pub enum Out { Chosen { title: str, content: client.workspaces.TabContent } }
 pub struct State {
     pub options: client.workspaces.TabOptions = client.workspaces.TabOptions {}
+    priv pages: Vec<Offer> = []
     priv query: str = ""
     priv selected: u64 = 0
     priv field: ui.Id = ui.Id.none()
@@ -52,13 +59,30 @@ priv fn State.offers(s: State, choice: Choice) -> bool {
         .Browser | .Terminal | .File | .Changes => true
     }
 }
-fn State.matches(s: State, query: str) -> Vec<Choice> {
+/// What the plugins of the machine have for a tab. Says whether that is something new.
+pub fn State.offer(mut s: State, move pages: Vec<Offer>) -> bool {
+    if s.pages == pages { return false }
+    // Their icons come later, when somebody can be on the way through the list.
+    let same_pages = s.pages.len() == pages.len()
+    for i in 0..pages.len() { if same_pages && s.pages[i].page != pages[i].page { same_pages = false } }
+    if !same_pages { s.selected = 0 }
+    s.pages = move pages
+    true
+}
+fn State.title(s: State, row: Row) -> str {
+    match row { .Ours(c) => c.title(), .Plugin(i) => s.pages[i].page.title.clone() }
+}
+fn State.matches(s: State, query: str) -> Vec<Row> {
     let needle = std.text.lower(std.text.trim(query))
-    let choices = Choice.values()
-    choices.retain { c =>
-        s.offers(c) && (needle.is_empty() || std.text.contains(c.words(), needle))
+    let rows: Vec<Row> = []
+    for c in Choice.values() {
+        if s.offers(c) && (needle.is_empty() || std.text.contains(c.words(), needle)) { rows.push(.Ours(c)) }
     }
-    choices
+    for i in 0..s.pages.len() {
+        let title = std.text.lower(s.pages[i].page.title)
+        if needle.is_empty() || std.text.contains(title, needle) { rows.push(.Plugin(i)) }
+    }
+    rows
 }
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
@@ -79,13 +103,19 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                 let next = (s.selected + if back { count - 1 } else { 1 }) % count
                 if next == 0 { cmds.scroll(scroll, .Start, false) }
                 else if next + 1 == count { cmds.scroll(scroll, .End, false) }
-                else { cmds.scroll(rows.child(choices[next].title()), .Reveal, false) }
+                else { cmds.scroll(rows.child(s.title(choices[next])), .Reveal, false) }
                 s.selected = next
             }
         }
-        .Choose(choice) if !s.offers(choice) => return .None
-        .Choose(.File) => return .Some(.Chosen { title: "Open File", content: .File { path: "/" } })
-        .Choose(c) => return .Some(.Chosen { title: c.title(), content: c.content("") })
+        .Choose(.Plugin(i)) => {
+            if i >= s.pages.len() { return .None }
+            let page = s.pages[i].page
+            let content = client.workspaces.TabContent.Plugin { plugin: page.plugin.clone(), pane: page.pane.clone() }
+            return .Some(.Chosen { title: page.title.clone(), content })
+        }
+        .Choose(.Ours(choice)) if !s.offers(choice) => return .None
+        .Choose(.Ours(.File)) => return .Some(.Chosen { title: "Open File", content: .File { path: "/" } })
+        .Choose(.Ours(c)) => return .Some(.Chosen { title: c.title(), content: c.content("") })
     }
     .None
 }
@@ -95,7 +125,7 @@ priv const ROW: f32 = 24.0
 
 /// Autocomplete.Suggestions keeps the unfiltered list height so typing never moves the field.
 fn State.list_height(s: State) -> f32 {
-    let h = 0.0
+    let h = s.pages.len().to_f32() * ROW
     for c in Choice.values() { if s.offers(c) { h += ROW } }
     h
 }
@@ -133,8 +163,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                         v.key(.Enter, ui.Mods {}, .Choose(choices[s.selected]))
                     }
                     for i in 0..choices.len() {
-                        let c = choices[i]
-                        c.row(keys && i == s.selected, inner, p, mut v)
+                        s.row(choices[i], keys && i == s.selected, inner, p, mut v)
                     }
                 }
             }
@@ -145,7 +174,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
 }
 
 /// Keep the action and its icon together even when the picker is much wider than the title.
-priv fn Choice.row(c: Choice, selected: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn State.row(s: State, row: Row, selected: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let colors = p.ghost_colors(true)
     if selected {
         colors.label = p.on_accent
@@ -155,10 +184,11 @@ priv fn Choice.row(c: Choice, selected: bool, w: f32, p: kit.Palette, mut v: ui.
         colors.pressed_fill = p.accent.mix_srgb(p.label, 0.18)
     } else { colors.label = p.label }
     let h = ROW
-    let title = c.title()
+    let title = s.title(row)
+    let symbol = match row { .Ours(c) => c.symbol(), .Plugin(i) => client.icons.for_plugin(s.pages[i].icon) }
     kit.ghost_button(mut v, title, w, h, colors) { mut v, style =>
         let content = kit.GhostLabel { icon_width: 20.5, leading: 11.0, trailing: 11.0, metrics: p.metrics }
-        content.draw(mut v, c.symbol(), title, w, h, style)
+        content.draw(mut v, symbol, title, w, h, style)
     }
-    kit.ghost_button_action(mut v, title, true, .Choose(c))
+    kit.ghost_button_action(mut v, title, true, .Choose(row))
 }

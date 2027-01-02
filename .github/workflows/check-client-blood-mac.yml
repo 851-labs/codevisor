@@ -5,13 +5,14 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: What it covers. The queue starts the other two on main.
+        description: Leave it. The queue starts the others. On a branch, this asks the queue for a run.
         type: choice
-        options: [all, merges, daily]
+        options: [all, merges, daily, branch]
         default: all
 
 permissions:
   actions: read
+  checks: read
   contents: read
 
 env:
@@ -25,10 +26,12 @@ concurrency:
 
 jobs:
   parts:
+    if: ${{ (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       base: ${{ steps.since.outputs.base }}
+      red-tests: ${{ steps.since.outputs.red-tests }}
       parts: ${{ steps.parts.outputs.parts }}
       runner: ${{ steps.parts.outputs.runner }}
     steps:
@@ -41,11 +44,14 @@ jobs:
         uses: ./.github/actions/merges-since-pass
         with:
           workflow: check-client-blood-mac.yml
+          counts-from: look
       - id: parts
         run: sh packages/blood/scripts/ci.sh plan >> "$GITHUB_OUTPUT"
         env:
           BASE_COMMIT: ${{ steps.since.outputs.base }}
+          RED_TESTS: ${{ steps.since.outputs.red-tests }}
   check:
+    if: ${{ (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) }}
     needs: parts
     strategy:
       fail-fast: false
@@ -57,6 +63,7 @@ jobs:
     with:
       part: ${{ matrix.part }}
       base: ${{ needs.parts.outputs.base }}
+      red-tests: ${{ needs.parts.outputs.red-tests }}
       runner: ${{ needs.parts.outputs.runner }}
       waits: ${{ inputs.scope == 'all' }}
       tests: ${{ inputs.scope == 'merges' && 'live' || 'all' }}

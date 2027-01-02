@@ -12,8 +12,11 @@ pub fn State.build_mode(mut s: State) -> BuildMode {
             return .Failed(move why)
         }
         .Failed(reason) => return .Failed(reason.clone())
+        .Barred(obstacle) => return .Failed("${obstacle.words()}.")
         .Draft(_) => return .Failed("Open the chat before implementing this plan.")
-        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Pending(_, _) | .Saving(_, _, _) => return .Waiting
+        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Absent(_) | .Checking(_) | .Pending(_, _)
+        | .Saving(_, _, _) =>
+            return .Waiting
     }
     for option in h.options {
         if !is_mode(option.id) { continue }
@@ -57,7 +60,9 @@ pub fn State.observe_mode(mut s: State, mode: client.chats.Mode) {
     if s.picker is .Pending(_, pick) | .Saving(_, _, pick) && is_mode(pick.option) { return }
     s.picker = match move std.mem.replace(mut s.picker, .Initial) {
         .NeedCatalog(session) => { read_in_mode(mut session, mode); .NeedCatalog(move session) }
+        .Absent(session) => .Absent(move session)
         .Loading(id, session) => { read_in_mode(mut session, mode); .Loading(id, move session) }
+        .Checking(session) => { read_in_mode(mut session, mode); .Checking(move session) }
         .Ready(h) => { take_mode(mut h, mode); .Ready(move h) }
         .Refused(h, why) => { take_mode(mut h, mode); .Refused(move h, move why) }
         .Pending(h, pick) => { take_mode(mut h, mode); .Pending(move h, move pick) }
@@ -66,6 +71,16 @@ pub fn State.observe_mode(mut s: State, mode: client.chats.Mode) {
         .Initial => .Initial
         .Reading(id) => .Reading(id)
         .Failed(why) => .Failed(move why)
+        .Barred(obstacle) => .Barred(move obstacle)
+    }
+    if s.recheck is .DueFor(_) {
+        let .DueFor(chat) = std.mem.replace(mut s.recheck, .Resting) else { return }
+        read_in_mode(mut chat, mode)
+        s.recheck = .DueFor(move chat)
+    } else if s.recheck is .AskingFor(_, _) {
+        let .AskingFor(id, chat) = std.mem.replace(mut s.recheck, .Resting) else { return }
+        read_in_mode(mut chat, mode)
+        s.recheck = .AskingFor(id, move chat)
     }
     s.picker_title = s.picker.title()
 }

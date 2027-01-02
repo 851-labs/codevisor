@@ -1,0 +1,68 @@
+namespace client.rentals
+
+priv fn id(text: str) -> client.workspaces.MachineId { client.workspaces.MachineId { text: text.clone() } }
+priv fn device(name: str) -> client.workspaces.Machine {
+    client.workspaces.Machine { id: id("cloud:$name"), name: name.clone(), kind: .Sandbox, reach: .Online(.Relay) }
+}
+priv fn chat(on: str) -> client.workspaces.Workspace {
+    client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "chat" }, title: "Chat", machine: id("cloud:$on")
+    }
+}
+priv fn rented(move state: api.SandboxState, on: str) -> api.Sandbox {
+    api.Sandbox {
+        id: "box", name: "Linux", provider: .Daytona, project_id: "", state, created_at: "", device_id: .Some(on.clone())
+        workspace_id: .Some("chat")
+    }
+}
+
+test "a sandbox that gets a new device stays in the list until its workspace is there" {
+    let s = State.new()
+    let known = client.workspaces.Snapshot { machines: [device("old")], workspaces: [chat("old")] }
+    s.learn(rented(.Creating, "old"))
+    let roster: Vec<client.workspaces.Machine> = []
+    s.hold(known, mut roster)
+    assert roster.len() == 1 && roster[0].reach is .Offline { .. } && s.power(id("cloud:old")) is .Waking
+    assert s.lost_moves().is_empty()
+    // The new device has joined, and the chat of before still shows that it is on its way.
+    s.learn(rented(.Ready, "new"))
+    assert s.power(id("cloud:old")) is .Waking && s.power(id("cloud:new")) is .Awake
+    assert s.moved_in(known, id("cloud:old"), [chat("old")]).is_empty()
+    assert s.moved_in(known, id("cloud:new"), [chat("new")]) == [id("cloud:old")]
+    let after: Vec<client.workspaces.Machine> = [device("new")]
+    s.hold(known, mut after)
+    assert after.len() == 1
+}
+
+test "a sandbox that is gone for good isn't held, and nor is one without an open chat" {
+    for state in [api.SandboxState.Archived, .Failed, .Destroying] {
+        let s = State.new()
+        let known = client.workspaces.Snapshot { machines: [device("old")], workspaces: [chat("old")] }
+        s.learn(rented(state.clone(), "old"))
+        let roster: Vec<client.workspaces.Machine> = []
+        s.hold(known, mut roster)
+        assert s.lost_moves() == [id("cloud:old")]
+        let after: Vec<client.workspaces.Machine> = []
+        s.hold(known, mut after)
+        assert after.is_empty()
+    }
+    let s = State.new()
+    s.learn(rented(.Ready, "old"))
+    let roster: Vec<client.workspaces.Machine> = []
+    s.hold(client.workspaces.Snapshot { machines: [device("old")] }, mut roster)
+    assert roster.is_empty()
+}
+
+test "a sandbox that drops out is asked about for some minutes, until its provider says that it rests" {
+    let s = State.new()
+    let known = client.workspaces.Snapshot { machines: [device("old")] }
+    known.machines[0].reach = .Offline { reason: "", last_seen: .None }
+    s.learn(rented(.Ready, "old"))
+    s.follow_silence(known)
+    assert s.silence is .Looking(1)
+    for _ in 0..30 { s.follow_silence(known) }
+    assert s.silence is .Accepted
+    s.learn(api.Sandbox { power: .Some(.Paused), ..rented(.Ready, "old") })
+    s.follow_silence(known)
+    assert s.silence is .None
+}

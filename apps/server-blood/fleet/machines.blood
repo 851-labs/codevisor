@@ -17,18 +17,33 @@ priv const CONNECTED_AGENT: str = "connected-agent:"
 priv const UNAVAILABLE: str = "machine_unavailable"
 
 pub fn peers(app: server.app.App) -> Vec<Peer> {
-    let own = app.cloud.device() ?? ""
+    peers_among(app.cloud.machines() ?? [], app.cloud.device() ?? "", app.settings.id)
+}
+
+priv fn peers_among(presences: [server.values.Value], own_device: str, own_id: str) -> Vec<Peer> {
     let peers: Vec<Peer> = []
-    for presence in app.cloud.machines() ?? [] {
-        if presence.is_text("deviceId", own) || presence.is_text("serverId", app.settings.id) { continue }
+    for presence in presences {
+        if presence.is_text("deviceId", own_device) || presence.is_text("serverId", own_id) { continue }
         let id = presence.owned("serverId") ?? "cloud:${presence.said("deviceId")}"
+        // A machine that has signed in twice has an entry that stays offline.
+        let is_known_online = peers.any({ known => known.id == id && known.presence.is_on("online") })
+        if is_known_online && !presence.is_on("online") { continue }
         peers.retain({ known => known.id != id })
         peers.push(Peer { id, name: presence.said("name"), presence: presence.clone() })
     }
     peers
 }
 
-pub fn own_name(app: server.app.App) -> str { app.cloud.machine_name() ?? app.settings.name }
+test "a machine that has signed in twice is reached by the entry that is online" {
+    let here = server.values.object().with_text("serverId", "m").with_text("deviceId", "now").with_flag("online", true)
+    let before = server.values.object().with_text("serverId", "m").with_text("deviceId", "old").with_flag("online", false)
+    for all in [[here.clone(), before.clone()], [before.clone(), here.clone()]] {
+        let peers = peers_among(all, "own", "self")
+        assert peers.len() == 1 && peers[0].presence.is_text("deviceId", "now")
+    }
+}
+
+pub fn own_name(app: server.app.App) -> str { app.cloud.machine_name() ?? app.settings.machine_name }
 
 pub fn peer_with(app: server.app.App, id: str) -> Option<Peer> {
     for peer in peers(app) { if peer.id == id { return .Some(peer.clone()) } }
@@ -98,10 +113,12 @@ priv fn Peer.answer_in(peer: Peer, exchange: server.relay.Exchange) -> server.va
 
 priv fn Peer.failure_of(peer: Peer, failure: server.relay.ChannelFailure) -> CallTrouble needs { std.sys.Clock } {
     let seen = peer.presence.owned("lastSeenAt")
-    if failure.is_stopped { return .Stopped }
-    if failure.is_sent { return unavailable(peer.id, peer.name, .InFlight, "Lost connection to ${peer.name} mid-call; the tool may or may not have completed", seen) }
-    if failure.close_reason == .Some("unsupported") { return unavailable(peer.id, peer.name, .BeforeSend, "${peer.name} runs a Codevisor version that can't take calls from other machines; update it", seen) }
-    unavailable(peer.id, peer.name, .BeforeSend, "${peer.name} is offline (last seen ${relative_age(seen ?? "")})", seen)
+    match failure {
+        .Stopped => .Stopped,
+        .InFlight { .. } | .Malformed => unavailable(peer.id, peer.name, .InFlight, "Lost connection to ${peer.name} mid-call; the tool may or may not have completed", seen),
+        .Unsupported => unavailable(peer.id, peer.name, .BeforeSend, "${peer.name} runs a Codevisor version that can't take calls from other machines; update it", seen),
+        .NotSent { .. } => unavailable(peer.id, peer.name, .BeforeSend, "${peer.name} is offline (last seen ${relative_age(seen ?? "")})", seen),
+    }
 }
 
 pub fn relative_age(moment: str) -> str needs { std.sys.Clock } {

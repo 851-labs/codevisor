@@ -20,7 +20,7 @@ pub fn fit_for_agents(path: str, output: str) -> Option<str> needs { std.sys.Fs 
 }
 
 pub fn picture_for_agents(program: str, path: str, output: str) -> Option<Fitted> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } {
-    let launch = server.processes.Launch { program: program.clone(), args: [FIT_COMMAND.clone(), path.clone(), output.clone()], timeout_ns: FITTING_PATIENCE_NS }
+    let launch = server.processes.Launch { program: program.clone(), args: [FIT_COMMAND.clone(), path.clone(), output.clone()], timeout_ns: .Some(FITTING_PATIENCE_NS) }
     let said = std.text.trim(launch.answer()?).clone()
     if said == FITS_ALREADY { return .Some(Fitted { mime: "" }) }
     if said == "" { return .None }

@@ -1,0 +1,9 @@
+/// Model: chats whose sandbox is gone. Only the cloud has them, sealed for the devices of the person.
+Package {
+    name: "client.saved_chats"
+    caps: []
+    deps: [
+        Dep { name: "api" }, Dep { name: "core" }, Dep { name: "client.remote" }, Dep { name: "client.workspaces" }
+        Dep { name: "ui", allow_ffi: true }
+    ]
+}

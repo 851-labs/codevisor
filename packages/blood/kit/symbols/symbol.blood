@@ -44,6 +44,8 @@ namespace kit
     Custom { name: str, width: f32 }
     /// A small image owned by the window, such as a site icon.
     Image(ui.ImageId)
+    /// A small picture in a file, such as the icon of a plugin. It has the name that `ui.Picture` knows it by.
+    Picture(str)
     /// The same for one that is drawn on whole pixels at 13 points, such as the logo of a company. Tabs show it at
     /// that size, as they do those with colors.
     Logo { name: str, width: f32 }
@@ -79,7 +81,7 @@ const OWN_ICONS: str = "codevisor."
 priv fn Symbol.info(s: Symbol) -> (view str, f32) from { s } {
     match s {
         .None => ("", 0.0)
-        .Image(_) => ("", 16.0)
+        .Image(_) | .Picture(_) => ("", 16.0)
         .AntennaRadiowavesLeftAndRight => ("antenna.radiowaves.left.and.right", 16.0)
         .Archivebox => ("codevisor.archive", 16.0)
         .ArrowClockwise => ("codevisor.reload", 15.0)
@@ -261,7 +263,7 @@ pub fn Symbol.has_colors(s: Symbol) -> bool {
 /// How large it is in a tab. A small picture fills its square, so 14 points of it look as large as the others.
 @budget(max_heap_allocs: 0)
 pub fn Symbol.tab_size(s: Symbol) -> f32 {
-    if s is .Image(_) | .Multicolor { .. } { return 14.0 * BODY_FONT_SIZE / 16.0 }
+    if s is .Image(_) | .Picture(_) | .Multicolor { .. } { return 14.0 * BODY_FONT_SIZE / 16.0 }
     // One with colors is drawn on a grid that is sharp at the size of controls.
     if s.has_colors() || s is .Logo { .. } { BODY_FONT_SIZE } else { TAB_ICON_SIZE }
 }
@@ -332,13 +334,13 @@ priv fn tinted_at<Msg>(
 ) {
     // Padding can't start left of the group, so near its edge the square is smaller. Above and below it goes past a low
     // group.
-    let side = if symbol is .Image(_) { pt } else { std.num.min(std.num.max(SYMBOL_BOX, symbol.width(pt)), x * 2.0) }
+    let side = if symbol.is_image() { pt } else { std.num.min(std.num.max(SYMBOL_BOX, symbol.width(pt)), x * 2.0) }
     let pad = ui.Insets { left: x - side / 2.0 }
     v.col(key, ui.Box { h: .Fill, justify: .Center, style: v.style(ui.Style { pad }) }) { mut v =>
         v.decorative()
         let style = if fades { v.style(ui.Style { fade_enter: true, fade_exit: true }) } else { ui.StyleId.none() }
         let image_key: view str = if fades { symbol.name() } else { "image" }
-        if symbol is .Image(image) { v.image(image_key, ui.Size { w: side, h: side }, image) }
+        if symbol.is_image() { symbol.draw_image(mut v, image_key, side) }
         else { v.system_symbol_styled(image_key, symbol.name(), side, pt, weight, tint, style) }
     }
 }
@@ -357,6 +359,10 @@ priv fn tinted_at<Msg>(
 }
 /// `draw_symbol` for a symbol that may have colors of its own.
 pub fn draw_icon<Msg>(mut v: ui.View<Msg>, key: str, symbol: Symbol, l: IconStyle, p: Palette) {
+    if l.is_monochrome && symbol is .Multicolor { width, has_light_version, .. } {
+        draw_on_plate(mut v, key, symbol, width, l)
+        return
+    }
     if symbol is .Multicolor { width, .. } {
         let tint = symbol.tint(l.color, l.is_monochrome, l.opacity)
         tinted_at(mut v, key, .Custom { name: symbol.name_on(p.dark), width }, l.x, l.pt, 0, tint)
@@ -376,6 +382,22 @@ pub fn draw_icon<Msg>(mut v: ui.View<Msg>, key: str, symbol: Symbol, l: IconStyl
         return
     }
     tinted_at(mut v, key, symbol, l.x, l.pt, 0, symbol.tint(l.color, l.is_monochrome, l.opacity))
+}
+
+/// A picture in colors of its own on a row filled with the accent color, which would swallow those near it. So it
+/// stands on a light plate there, in the colors that it has on a light ground.
+priv fn draw_on_plate<Msg>(mut v: ui.View<Msg>, key: str, symbol: Symbol, width: f32, l: IconStyle) {
+    let side = std.f32.round(width * l.pt / BODY_FONT_SIZE) + 1.0
+    let all = v.open_stack(key, ui.Box { w: .Fill, h: .Fill })
+    let style = v.style(ui.Style { pad: ui.Insets { left: std.num.max(l.x - side / 2.0, 0.0) } })
+    v.col("under", ui.Box { h: .Fill, justify: .Center, style }) { mut v =>
+        let fill = ui.Color.from_rgb(0xFFFFFF, 0.92 * l.opacity)
+        v.rect("plate", ui.Box { w: .Fixed(side), h: .Fixed(side), style: v.style(ui.Style { bg: .Some(fill), radius: side / 4.0 }) })
+        v.decorative()
+    }
+    let name = symbol.name_on(false)
+    tinted_at(mut v, "picture", .Custom { name, width }, l.x, l.pt * 0.8, 0, symbol.tint(l.color, true, l.opacity))
+    v.end(move all)
 }
 
 /// The symbol for a menu, with its colors for a `dark` one or a light one.

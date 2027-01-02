@@ -16,36 +16,39 @@ priv layer Gone: client.calls.Addresses {
 }
 priv layer NoApps: client.mac_host.AgentApps {
     fn uses_app(_chat: str) -> bool { false }
-    fn pointer(_generation: u64, _chat: str, mut _shape: Vec<u8>) -> u64 { 0 }
+    fn pointer(_chat: str, mut _shape: Vec<u8>) -> u64 { 0 }
 }
 
 /// Asks for the app of another computer, and waits for the first word about it.
-priv fn is_answered(
-    line: worker.ClientEnd<client.computer.Request, client.computer.Event>, generation: u64
-) -> bool needs { std.sys.Clock } {
+priv fn is_answered(sessions: worker.Sessions<Job, client.computer.Update>, view: u64) -> bool needs { std.sys.Clock } {
     let target = client.computer.Target {
         machine: client.workspaces.MachineId { text: "studio" }
         chat: client.workspaces.ChatId { text: "01234567-89ab-cdef-0123-456789abcdef" }
     }
-    line.send_latest(.Retry(move target, generation), { _ => true })
+    sessions.start(view, .Watch(move target, .Now), .Leave)
     for _ in 0..500 {
-        for event in line.take_events() { if event.generation == generation { return true } }
+        if !sessions.take_events_if(view, .Waiting, { _ => true }).is_empty() { return true }
         std.time.sleep(std.time.millis(10))
     }
     false
 }
 
-@tag("live") test "a live view that broke off is looked at again" {
-    let (line, end) = worker.open<client.computer.Request, client.computer.Event>()
+@tag("live") test "a live view that broke off is looked at again, and others go on beside it" {
+    let sessions = worker.open_sessions<Job, client.computer.Update>(client.computer.VIEWS)
     provide {
         std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, api.testing.FakeServer, Gone, NoApps
         screen_media.channel.Native, screen_media.decode.Native
     } {
         scope {
-            let work = fork { run(end) }
-            for generation in 1..4u64 { assert is_answered(line, generation) }
+            let starts = sessions.starts()
+            let work = fork { run(starts) }
+            // As many as there are watchers, all at once.
+            for view in 0..client.computer.VIEWS { assert is_answered(sessions, view) }
+            // Each makes room for the next attempt.
+            for view in 0..client.computer.VIEWS { sessions.end(view, .Leave) }
+            for attempt in 0..3u64 { assert is_answered(sessions, 9) }
             std.tasks.Task.cancel(move work)
         }
     }
-    line.close(move end)
+    worker.Sessions.close(move sessions)
 }

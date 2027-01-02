@@ -45,43 +45,7 @@ extension ComputerUseHands {
     let captureTask = Task {
       defer { semaphore.signal() }
       do {
-        let content = try await SCShareableContent.excludingDesktopWindows(
-          false,
-          onScreenWindowsOnly: false
-        )
-        guard let window = content.windows.first(where: { $0.windowID == windowID }) else {
-          box.fail("The window is no longer shareable.")
-          return
-        }
-        let filter = SCContentFilter(desktopIndependentWindow: window)
-        let configuration = SCStreamConfiguration()
-        let capturedWindowFrame = window.frame
-        let scale = max(1, CGFloat(filter.pointPixelScale))
-        configuration.width = max(2, Int((capturedWindowFrame.width * scale).rounded()))
-        configuration.height = max(2, Int((capturedWindowFrame.height * scale).rounded()))
-        configuration.scalesToFit = true
-        configuration.showsCursor = false
-        configuration.ignoreShadowsSingleWindow = true
-        configuration.ignoreGlobalClipSingleWindow = true
-        let image = try await SCScreenshotManager.captureImage(
-          contentFilter: filter,
-          configuration: configuration
-        )
-        guard
-          let data = NSBitmapImageRep(cgImage: image).representation(
-            using: .png,
-            properties: [:]
-          )
-        else {
-          box.fail("The captured image could not be encoded.")
-          return
-        }
-        box.succeed(
-          ScreenshotCapture(
-            data: data,
-            pixelSize: CGSize(width: image.width, height: image.height),
-            windowFrame: capturedWindowFrame
-          ))
+        box.succeed(try await windowScreenshot(windowID))
       } catch {
         box.fail(error.localizedDescription)
       }
@@ -100,6 +64,28 @@ extension ComputerUseHands {
     return .unavailable(
       "Screen capture failed for the target window: \(result.failure ?? "the capture timed out")."
     )
+  }
+
+  private func windowScreenshot(_ windowID: CGWindowID) async throws -> ScreenshotCapture {
+    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+    guard let window = content.windows.first(where: { $0.windowID == windowID }) else {
+      throw BridgeError("The window is no longer shareable.")
+    }
+    let filter = SCContentFilter(desktopIndependentWindow: window)
+    let configuration = SCStreamConfiguration()
+    let scale = max(1, CGFloat(filter.pointPixelScale))
+    configuration.width = max(2, Int((window.frame.width * scale).rounded()))
+    configuration.height = max(2, Int((window.frame.height * scale).rounded()))
+    configuration.scalesToFit = true
+    configuration.showsCursor = false
+    configuration.ignoreShadowsSingleWindow = true
+    configuration.ignoreGlobalClipSingleWindow = true
+    let image = try await ComputerUseFirstFrame.windowImage(filter: filter, configuration: configuration)
+    guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+      throw BridgeError("The captured image could not be encoded.")
+    }
+    return ScreenshotCapture(
+      data: data, pixelSize: CGSize(width: image.width, height: image.height), windowFrame: window.frame)
   }
 
   private func screenshotRegion(frame: CGRect) -> ScreenshotCapture? {

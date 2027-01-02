@@ -9,7 +9,7 @@ extern bool is_trial;
 extern char profile[]; // Its own folder.
 // An order that only this system has. The page has a browser.
 void obey_here(Page *page, int32_t kind, const uint8_t *bytes, size_t size);
-// What Chromium's tools for developers say to a request of this system's. `json` is NULL if it failed.
+// What Chromium's protocol for developers says to a request of this system's. `json` is NULL if it failed.
 void hear_here(Page *page, int number, const char *json, size_t size);
 
 // ---- Where a page shows. It may have no browser yet, or none any more.
@@ -27,9 +27,14 @@ void forget_place(Page *page);
 // Chromium is about to close it. True if it has to wait until the system took its window away.
 bool clear_place(Page *page);
 double scale_of(const Page *page);
-cef_window_info_t tools_info(void);
+// Chromium's tools for developers: they open, or close if the page has them already and the client shows them.
+void turn_tools(Page *page);
+// Whether they say light or dark for the page, which then doesn't follow the app.
+bool tools_choose_look(const Page *page);
 // The client is done. False if something of the system's own still has to end, which then calls end_if_done().
 bool end_here(void);
+// This program is gone then, whatever Chromium is doing, also when nothing runs its tasks any more.
+void end_within(int ms);
 
 // ---- The keyboard
 

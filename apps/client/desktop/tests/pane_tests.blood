@@ -1,0 +1,51 @@
+namespace client.desktop
+
+priv fn act(mut s: Pane, move m: PaneMsg) {
+    let c = ui.Cmds.new<PaneMsg>()
+    s.on(move m, mut c)
+}
+/// The mode that a desktop has after it heard that the person likes to have control there.
+priv fn mode_of(mut s: Pane) -> ModeIntent {
+    act(mut s, .Start(client.workspaces.MachineId { text: "studio" }))
+    act(mut s, .Viewer(.Restore(Choices { machine: "studio", view_only: .Some(false) })))
+    if s is .Viewing(part) { part.mode } else { .Asking }
+}
+
+test "a desktop that a person sees connects and only looks, and a pressed button brings back control" {
+    let s = Pane.Choose(.Some("wide"))
+    act(mut s, .Seen)
+    assert s is .Choose(_)
+    act(mut s, .Offer(.Mac, .BySight))
+    act(mut s, .Seen)
+    assert s is .Requested(.Native(display), .BySight) && display == "wide"
+    assert mode_of(mut s) is .None
+    assert mode_of(mut Pane.chosen(.Mac, .None)) is .None
+    let pressed = Pane.Offered(.LinuxSetup, .None, .BySight)
+    act(mut pressed, .Linux)
+    assert mode_of(mut pressed) is .RestoreControl
+}
+test "a closed desktop and one that isn't there wait for the person" {
+    for (support, start) in [
+        (client.workspaces.DesktopSupport.Mac, client.workspaces.DesktopStart.ByHand), (.Offline, .BySight)
+    ] {
+        let s = Pane.Offered(support, .None, start)
+        act(mut s, .Seen)
+        assert s is .Offered(_, _, _)
+    }
+    assert Pane.chosen(.Unsupported, .None) is .Offered(.Unsupported, _, _)
+}
+test "what ends a desktop for the rest of the run is a person, not the network" {
+    assert PaneMsg.Viewer(.Stop).wish() == .Some(.Ended) && PaneMsg.Viewer(.Connect).wish() == .Some(.Wanted)
+    for why in [client.desktops.Failure.StoppedOnHost, .TakenOver(.None), .InUse(.Some("iMac")), .SessionSwitched] {
+        assert Msg.Connection(.Failed(why.clone())).wish() == .Some(.Ended)
+    }
+    for why in [client.desktops.Failure.CantReach, .NoVideo, .KeptDropping, .DisplayAsleep] {
+        assert Msg.Connection(.Failed(why.clone())).wish() is .None
+    }
+}
+test "a Linux desktop that isn't running doesn't make its machine look away" {
+    let s = State.open(client.workspaces.MachineId { text: "studio" }, .Vnc)
+    assert s.explain(.CantReach).contains("the desktop on this machine. Check that it’s running")
+    s.transport = .Native("")
+    assert s.explain(.CantReach) == "Can’t reach this machine. Check that it’s awake and online."
+}

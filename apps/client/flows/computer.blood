@@ -1,68 +1,60 @@
+/// The live views in their turn: what they ask of their workers, and what those bring.
 namespace client
 
-priv const PREVIEW_FRAME: u32 = 41
-priv const PREVIEW_POINTER: u32 = 42
+/// A live view has two pictures: the app, and the pointer of the agent.
+priv const FIRST_PREVIEW_SLOT: u32 = 24
+@derive(Copy) struct PreviewSlot { view: u64, frame: ui.ExternalSlot, pointer: ui.ExternalSlot }
+fn PreviewSlot.clear(p: PreviewSlot, mut sh: ui.Window) needs { ui.WindowHost } {
+    sh.clear_external(p.frame)
+    sh.clear_external(p.pointer)
+}
 
 fn App.preview_turn(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>) needs {
     computer.Preview, mac_host.Native, ui.WindowHost
 } {
-    let had_picture = a.window.computer.has_picture()
     a.window.follow_computer()
     match move a.window.computer.take_wish() {
         .Some(.ShowApp(chat)) => mac_host.show_app(chat.text)
         .Some(.OpenDesktop(machine)) => a.window.open_machine_desktop(machine)
         .None => {}
     }
-    for request in move a.window.computer.take_requests() {
-        sh.clear_external(ui.ExternalSlot { raw: PREVIEW_FRAME })
-        sh.clear_external(ui.ExternalSlot { raw: PREVIEW_POINTER })
-        w.invalidate()
-        computer.Preview.send(move request)
-    }
-    for event in move computer.Preview.take_events() {
-        if !a.window.computer.accepts(event.generation) { continue }
-        let m: live_view.Msg = match move event.update {
-            .Waiting => .Waiting
-            .Starting(title) => .Starting(move title)
-            .Desktop(e) => match move e {
-                .Copied(_, _) | .CopiesUnavailable | .Clipboard(_) | .Sizing(_) | .ControlLost(_) => continue
-                .Connection(.Live { .. }) | .Connection(.Connecting { .. }) => continue
-                .Connection(.Reconnecting { .. }) => .Starting("Reconnecting…")
-                .Connection(.Off) => .Ended
-                .Connection(.Failed(reason)) => live_view.failed(reason)
-                .Notice(message) => .Failed(move message)
-                .OffScreen(why) => .OffScreen(why.is_some())
-                .Picture { frame: image, number } => {
-                    if !a.window.computer.expects(number) { continue }
-                    let .Pixels(frame) = move image else { continue }
-                    let slot = ui.ExternalSlot { raw: PREVIEW_FRAME }
-                    let width = frame.width.to_u64()
-                    let height = frame.height.to_u64()
-                    if sh.upload_external(slot, frame.rgba, width, height, .Rgba8) {
-                        .Picture(kit.video.Surface { image: ui.ImageId.external(slot), width, height }, number)
-                    } else { .Failed("Couldn’t display the live view.") }
-                }
-                // A desktop cursor reports the hotspot within its image, not the agent's position.
-                .Cursor { .. } => continue
+    for order in move a.window.computer.take_orders() {
+        match order {
+            .Open(view, target, begin) => {
+                let raw = FIRST_PREVIEW_SLOT
+                while a.previews.any({ one => one.frame.raw == raw }) { raw += 2 }
+                let pointer = ui.ExternalSlot { raw: raw + 1 }
+                a.previews.push(PreviewSlot { view, frame: ui.ExternalSlot { raw }, pointer })
+                computer.Preview.open(view, target, begin)
             }
-            .HidePointer => .Cursor(.None)
-            .Pointer { shape, x, y, hot } => {
-                if !a.window.computer.has_picture() { continue }
-                let slot = ui.ExternalSlot { raw: PREVIEW_POINTER }
-                let width = shape.width.to_u64()
-                let height = shape.height.to_u64()
-                if !sh.upload_external(slot, shape.rgba, width, height, .Rgba8) { continue }
-                .Cursor(.Some(kit.video.Cursor {
-                    shape: kit.video.Surface { image: ui.ImageId.external(slot), width, height }
-                    x: x.to_f32(), y: y.to_f32(), hot_x: hot.to_f32(), hot_y: hot.to_f32()
-                }))
+            .Close(view) => {
+                computer.Preview.close(view)
+                for one in a.previews { if one.view == view { one.clear(mut sh) } }
+                a.previews.retain { one => one.view != view }
             }
         }
-        a.send(.Main, mut w, .Computer(move m))
-    }
-    if had_picture && !a.window.computer.has_picture() {
         w.invalidate()
-        sh.clear_external(ui.ExternalSlot { raw: PREVIEW_FRAME })
-        sh.clear_external(ui.ExternalSlot { raw: PREVIEW_POINTER })
+    }
+    for one in a.previews.clone() { a.update_preview(one, mut sh, mut w) }
+}
+
+priv fn App.update_preview(mut a: App, at: PreviewSlot, mut sh: ui.Window, mut w: ui.Scene<window.Msg>) needs {
+    computer.Preview, ui.WindowHost
+} {
+    let had_picture = a.window.shows_app(at.view)
+    for update in move computer.Preview.take_updates(at.view) {
+        let m = a.window.computer.understand(at.view, move update) { pixels, layer =>
+            let slot = match layer { .App => at.frame, .Pointer => at.pointer }
+            let width = pixels.width.to_u64()
+            let height = pixels.height.to_u64()
+            if !sh.upload_external(slot, pixels.rgba, width, height, .Rgba8) { return .None }
+            .Some(kit.video.Surface { image: ui.ImageId.external(slot), width, height })
+        }
+        let .Some(m) = move m else { continue }
+        a.send(.Main, mut w, .Computer(at.view, move m))
+    }
+    if had_picture && !a.window.shows_app(at.view) {
+        w.invalidate()
+        at.clear(mut sh)
     }
 }

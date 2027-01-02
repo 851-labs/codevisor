@@ -57,6 +57,19 @@ describe("resolveShellEnv", () => {
     expect(resolved.PATH?.split(":")[0]).toBe("/repo/node/bin")
   })
 
+  it("searches only the given path when a trial asks for that", async () => {
+    const runShell = vi.fn(() => Promise.resolve(envOutput("/repo/node/bin")))
+    const resolved = await resolveShellEnv({
+      base: { CODEVISOR_DEV_EXACT_PATH: "1", HOME: "/trial", PATH: "/trial/bin:/bin" },
+      platform: "darwin",
+      executableExists: () => true,
+      listDirectory: () => ["v24.0.0"],
+      runShell
+    })
+    expect(resolved.PATH).toBe("/trial/bin:/bin")
+    expect(runShell).not.toHaveBeenCalled()
+  })
+
   it.each([undefined, ""])("restores HOME when the inherited value is %s", async (home) => {
     const base = Object.freeze({ HOME: home, PATH: "/usr/bin:/bin", SHELL: "/bin/sh" })
     const runShell = vi.fn(() => Promise.resolve(envOutput("/probed")))

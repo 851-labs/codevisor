@@ -2,6 +2,7 @@ namespace server.gateway
 
 pub linear struct Recorder { priv held: std.sync.Shared<std.sync.Mutex<Record>> }
 
+// Independent: who runs the code decides whether the app shows it, and the code describes itself at any time.
 priv struct Record {
     chat: str,
     is_shown: bool,

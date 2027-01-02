@@ -3,12 +3,17 @@ namespace server.harness
 @derive(Show) pub struct Failure {
     pub operation: str = "",
     pub message: str,
-    pub auth_required: bool = false,
-    pub conversation_missing: bool = false,
     pub reason: Reason = .Unnamed,
 }
 
-@derive(Show) pub enum Reason { Unnamed, TimedOut, ModeRefused { offered: server.values.Value } }
+@derive(Show) pub enum Reason {
+    Unnamed,
+    SignedOut,
+    /// The agent doesn't have the conversation any more.
+    ConversationMissing,
+    TimedOut,
+    ModeRefused { offered: server.values.Value },
+}
 
 pub fn failed(move message: str) -> Failure { Failure { message } }
 
@@ -36,19 +41,16 @@ pub fn Failure.at_step(move failure: Failure, operation: str) -> Failure { if fa
 
 pub fn Failure.to_value(failure: Failure, method: str) -> server.values.Value {
     let operation = if failure.operation == "" { method.clone() } else { failure.operation.clone() }
-    let told = server.values.object()
-        .with_text("operation", operation)
-        .with_text("message", failure.message)
-        .with_some_flag("authRequired", when(failure.auth_required))
-        .with_some_flag("conversationMissing", when(failure.conversation_missing))
+    let told = server.values.object().with_text("operation", operation).with_text("message", failure.message)
+    if failure.is_silence() { return told.with_flag("stayedSilent", true) }
     match failure.reason {
         .Unnamed => told,
+        .SignedOut => told.with_flag("authRequired", true),
+        .ConversationMissing => told.with_flag("conversationMissing", true),
         .TimedOut => told.with_flag("timedOut", true),
         .ModeRefused { offered } => told.with_flag("modeUnavailable", true).with_some("modes", if offered.has("availableModes") { .Some(offered.clone()) } else { .None }),
     }
 }
-
-priv fn when(is_true: bool) -> Option<bool> { if is_true { .Some(true) } else { .None } }
 
 pub fn passed<T>(move outcome: Result<T, Failure>) -> T fails { Failure } {
     match move outcome {

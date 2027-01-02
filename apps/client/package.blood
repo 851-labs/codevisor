@@ -6,7 +6,7 @@ Package {
     deps: [
         Dep { name: "local_network", allow_ffi: true }
         Dep { name: "client.web" }, Dep { name: "client.sites" }
-        Dep { name: "client.sites.live", caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "client.sites.live", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "webview", allow_ffi: true }
         Dep { name: "client.account" }, Dep { name: "client.machines" }
         Dep { name: "client.cloud.live", caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Stdio], allow_ffi: true }
@@ -22,7 +22,8 @@ Package {
         Dep { name: "client.sounds", caps: [.Clock, .Fs, .Process], allow_ffi: true }
         Dep { name: "client.erasure", caps: [.Fs], allow_ffi: true }
         Dep { name: "client.screen_host", caps: [.Clock, .Scheduler], allow_ffi: true }
-        Dep { name: "client.web_host", caps: [.Clock, .Scheduler] }
+        Dep { name: "client.web_host", caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "web_door", caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "client.account_sync" }, Dep { name: "client.mac_host", allow_ffi: true }
         Dep { name: "client.computer.host", caps: [.Clock, .Scheduler], allow_ffi: true }
         Dep { name: "client.computer.permissions", allow_ffi: true }
@@ -30,7 +31,13 @@ Package {
         Dep { name: "opener", caps: [.Process], allow_ffi: true }
         Dep { name: "client.launch.live", caps: [.Clock, .Scheduler] }
         Dep { name: "client.launch" }
-        Dep { name: "client.sandboxes" }, Dep { name: "client.rentals" }
+        Dep { name: "client.sandboxes" }, Dep { name: "client.rentals" }, Dep { name: "client.saved_chats" }
+        Dep {
+            name: "client.saved_chats.live", caps: [.Clock, .Fs, .Random, .Scheduler, .Net, .Stdio], allow_ffi: true
+        }, Dep { name: "client.providers" }
+        Dep {
+            name: "client.providers.live", caps: [.Clock, .Fs, .Random, .Scheduler, .Net, .Stdio], allow_ffi: true
+        }
         Dep { name: "client.rentals.live", caps: [.Clock, .Scheduler] }
         Dep { name: "client.control" }
         Dep { name: "client.browser_control" }
@@ -66,7 +73,7 @@ Package {
         Dep { name: "client.dictation.live", allow_ffi: true, caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "client.voice.live", caps: [.Clock, .Scheduler], allow_ffi: true }
         Dep { name: "client.updates" }, Dep { name: "client.updates.live", caps: [.Clock, .Scheduler] }
-        Dep { name: "client.models" }, Dep { name: "client.models.live", caps: [.Clock, .Scheduler] }
+        Dep { name: "client.models" }, Dep { name: "client.models.live", caps: [.Clock, .Fs, .Scheduler], allow_ffi: true }
         Dep { name: "client.inspections" }, Dep { name: "client.inspections.live", caps: [.Clock, .Scheduler] }
         Dep { name: "client.answers" }, Dep { name: "client.answers.live", caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
         Dep { name: "playback", allow_ffi: true }

@@ -1,5 +1,6 @@
 namespace server.plugins.accounts
 
+// Independent: an app can sign in for another device or its own, to a new account or a known one.
 pub struct Begin { pub account: Option<str>, pub label: Option<str>, pub values: server.values.Value, pub app: Option<str>, pub is_cross_device: bool }
 
 priv const FLOW_BYTES: u64 = 24
@@ -118,7 +119,7 @@ priv fn person_behind(oauth: server.values.Value, token: str) -> server.values.V
     let query = oauth.owned("userinfoQuery")
     if query is .Some(_) { headers.push(server.https.Header { name: "content-type", value: "application/json" }) }
     let body = if query is .Some(asked) { server.values.object().with_text("query", asked).to_json() } else { "" }
-    let answer = server.http.allowed(try server.https.Request { url, method: if query is .Some(_) { "POST" } else { "GET" }, headers, body, timeout_ms: IDENTITY_MS, is_web: true, stays_put: true }.send())?
+    let answer = server.http.allowed(try server.https.Request { url, method: if query is .Some(_) { "POST" } else { "GET" }, headers, body: server.https.text_body(body), timeout_ms: IDENTITY_MS, reach: .Web, stays_put: true }.send())?
     if !answer.is_ok() { return server.values.object() }
     let person = server.values.parse_json(answer.body) ?? fail server.http.refused(500, "The provider's account answer can't be read")
     server.values.object()

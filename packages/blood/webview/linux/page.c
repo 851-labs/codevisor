@@ -16,6 +16,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -146,6 +147,7 @@ static bool now_draws(void *guest, bool anew, GuestPicture *out) {
     return true;
 }
 static void now_points(void *guest, const GuestPointer *what) { tell(((Slot *)guest)->slot, ASK_POINTER, what, sizeof *what, NULL, 0); }
+static void now_touches(void *guest, const GuestFinger *what) { tell(((Slot *)guest)->slot, ASK_TOUCH, what, sizeof *what, NULL, 0); }
 static void now_presses(void *guest, const GuestKey *key) { tell(((Slot *)guest)->slot, ASK_KEY, key, sizeof *key, NULL, 0); }
 static void now_types(void *guest, const char *text, size_t size) { tell(((Slot *)guest)->slot, ASK_TYPE, NULL, 0, text, size); }
 static void now_marks(void *guest, const char *text, size_t size, int32_t from, int32_t to) {
@@ -156,12 +158,14 @@ static void now_has_keyboard(void *guest, bool has) {
     const uint8_t is = has;
     tell(((Slot *)guest)->slot, ASK_KEYBOARD, &is, 1, NULL, 0);
 }
-static void now_finds(void *guest, const GuestCopy *copy) {
+static void tell_copy(uint32_t slot, int32_t kind, const GuestCopy *copy) {
     const Copied about = {.text = (uint32_t)copy->text_size, .html = (uint32_t)copy->html_size, .png = (uint32_t)copy->png_size};
-    const Head head = {((Slot *)guest)->slot, ASK_CLIPBOARD, (uint32_t)(sizeof about + copy->text_size + copy->html_size + copy->png_size)};
+    const Head head = {slot, kind, (uint32_t)(sizeof about + copy->text_size + copy->html_size + copy->png_size)};
     if (browser.socket >= 0 && send_all(&head, sizeof head) && send_all(&about, sizeof about) && send_all(copy->text, copy->text_size) &&
         send_all(copy->html, copy->html_size)) send_all(copy->png, copy->png_size);
 }
+static void now_finds(void *guest, const GuestCopy *copy) { tell_copy(((Slot *)guest)->slot, ASK_CLIPBOARD, copy); }
+static void now_pastes(void *guest, const GuestCopy *selected) { tell_copy(((Slot *)guest)->slot, ASK_PASTE, selected); }
 static void now_drags(void *guest, const GuestDrag *over, const GuestLoad *load) {
     GuestLoad l = load ? *load : (GuestLoad){0};
     // The browser takes no longer message, and no page wants so much text.
@@ -177,8 +181,8 @@ static void now_lent(void *guest, uint32_t way, float x, float y) {
     tell(((Slot *)guest)->slot, ASK_LENT, &end, sizeof end, NULL, 0);
 }
 static const GuestCalls calls = {
-    .lies = now_lies, .shows = now_shows, .draws = now_draws, .points = now_points, .presses = now_presses, .types = now_types, .marks = now_marks,
-    .has_keyboard = now_has_keyboard, .finds = now_finds, .drags = now_drags, .lent = now_lent,
+    .lies = now_lies, .shows = now_shows, .draws = now_draws, .points = now_points, .touches = now_touches, .presses = now_presses, .types = now_types, .marks = now_marks,
+    .has_keyboard = now_has_keyboard, .finds = now_finds, .pastes = now_pastes, .drags = now_drags, .lent = now_lent,
 };
 
 // ---- What the browser says
@@ -270,6 +274,7 @@ static void take_message(Head about, const uint8_t *bytes) {
     case SAY_CURSOR: if (about.size == sizeof cursor) guest_points_as(s->slot, (GuestCursor)*(int32_t *)memcpy(&cursor, bytes, sizeof cursor)); break;
     case SAY_TAKES: if (about.size == sizeof way) guest_takes(s->slot, *(uint32_t *)memcpy(&way, bytes, sizeof way)); break;
     case SAY_LENDS: lends(s, bytes, about.size); break;
+    case SAY_SELECTED: guest_selects(s->slot, (const char *)bytes, about.size); break;
     case SAY_CARET: if (about.size == sizeof caret) guest_writes_at(s->slot, memcpy(&caret, bytes, sizeof caret)); break;
     default: break;
     }
@@ -370,6 +375,14 @@ static bool is_scripted(void) {
     for (size_t at = 0; at < size; at += strlen(words + at) + 1) if (!strcmp(words + at, "--headless")) return true;
     return false;
 }
+// Chromium keeps the pictures of the pages in this memory. A container often has 64 MB of it, which a few pages fill, and then
+// a page goes on showing what it showed before. Chromium can use ordinary files for them, which is a little slower.
+enum { LEAST_SHARED_MB = 512 };
+static bool has_shared_memory(void) {
+    struct statvfs room;
+    return statvfs("/dev/shm", &room) == 0 && (uint64_t)room.f_bavail * room.f_frsize >= (uint64_t)LEAST_SHARED_MB << 20;
+}
+static uint8_t is_dark;
 static bool launch(int theirs) {
     static const char name[] = "/" BROWSER_FOLDER "/" BROWSER_PROGRAM;
     char program[PATH_ROOM], number[sizeof SOCKET_SWITCH + 16];
@@ -387,6 +400,14 @@ static bool launch(int theirs) {
     size_t count = 0;
     while (words[count]) count++;
     if (is_scripted()) words[count++] = TRIAL_SWITCH;
+    if (!has_shared_memory()) words[count++] = "--disable-dev-shm-usage";
+    // A page that hears only once it is there what the app looks like is as the desktop for a moment when another one takes
+    // its place, which flashes. So Chromium starts with it if somebody chose something else in the app.
+    if (is_dark != guests_have_dark_desktop()) words[count++] = is_dark ? "--force-dark-mode" : "--force-light-mode";
+    // Many pages look for this before they listen to fingers.
+    if (guests_feel_fingers()) words[count++] = "--touch-events=enabled";
+    // A finger that rests on a link or a picture opens its menu. As a drag it could go nowhere, and then no menu came.
+    words[count++] = "--disable-features=TouchDragAndDrop";
     if (*kept) words[count++] = kept;
     if (*kept_cache) words[count++] = kept_cache;
     posix_spawn_file_actions_t files;
@@ -408,7 +429,6 @@ static bool launch(int theirs) {
     (void)posix_spawn_file_actions_destroy(&files);
     return is_started;
 }
-static uint8_t is_dark;
 static bool start_browser(void) {
     int pair[2];
     if (browser.socket >= 0) return true;

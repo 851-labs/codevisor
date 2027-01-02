@@ -73,3 +73,63 @@ test "a model that couldn't be read is asked for again when the machine is back"
     s.recover()
     assert s.picker is .Ready(_)
 }
+
+test "a harness that gets ready while the models are on their way is asked for again" {
+    let s = State.new()
+    let machine = client.workspaces.MachineId { text: "laptop" }
+    s.picker = .NeedCatalog(client.models.Session { harness_id: "demo" })
+    let early = core.RequestId.new(4)
+    s.asked(early)
+    s.harnesses_changed(machine)
+    // This answer is from before the news.
+    s.hear(client.models.Event { id: early, answer: .Catalog(.Ok([])) })
+    assert s.picker is .NeedCatalog(session) && session.harness_id == "demo"
+    let late = core.RequestId.new(5)
+    s.asked(late)
+    s.hear(client.models.Event { id: late, answer: .Catalog(.Ok([example("demo")])) })
+    assert s.picker is .Ready(h) && h.id == "demo"
+    // A model that shows stays.
+    s.harnesses_changed(machine)
+    assert s.picker is .Ready(_)
+}
+
+test "a chat whose harness is being checked says so, and then shows its model or that it has none" {
+    for is_signed_in in [true, false] {
+        let s = State.new()
+        s.picker = .NeedCatalog(client.models.Session { harness_id: "demo" })
+        let first = core.RequestId.new(1)
+        s.asked(first)
+        let checked = client.models.Harness { id: "demo", title: "Demo", access: .Checking, options: [] }
+        s.hear(client.models.Event { id: first, answer: .Catalog(.Ok([checked.clone()])) })
+        assert s.picker.title() == "Checking sign-in…"
+        s.harnesses_changed(client.workspaces.MachineId { text: "laptop" })
+        // It goes on saying so while it asks.
+        assert s.recheck is .Due(.Known) && s.picker.title() == "Checking sign-in…"
+        let second = core.RequestId.new(2)
+        s.recheck = .Asking(second)
+        let now = if is_signed_in { example("demo") } else { client.models.Harness { access: .SignIn, ..checked.clone() } }
+        s.hear(client.models.Event { id: second, answer: .Catalog(.Ok([now])) })
+        assert s.picker is .Ready(_) == is_signed_in && s.picker is .Barred(_) != is_signed_in
+    }
+}
+
+test "a chat whose harness isn't offered asks why, and tries again after the harnesses changed" {
+    let s = State.new()
+    let (first, second) = (core.RequestId.new(1), core.RequestId.new(2))
+    s.picker = .NeedCatalog(client.models.Session { harness_id: "demo" })
+    s.asked(first)
+    s.hear(client.models.Event { id: first, answer: .Catalog(.Ok([])) })
+    assert s.picker is .Absent(session) && session.harness_id == "demo" && s.picker.title() == "Loading models…"
+    s.asked(second)
+    assert s.accepts(client.models.Event { id: second, answer: .Absence(.Ok(.Unclear(""))) })
+    s.hear(client.models.Event { id: second, answer: .Absence(.Ok(.Barred(client.models.Obstacle {
+        harness: "demo", name: "Demo", need: .TurnOn
+    }))) })
+    assert s.picker.title() == "Demo is turned off · Open Settings"
+    let cmds = ui.Cmds.new<Msg>()
+    // Trying again can't help, so it leads to where that changes, and waits there.
+    let out = s.on(.OpenPicker, .Ready, mut cmds)
+    assert out is .Some(.AgentSettings(one)) && one.harness == "demo" && s.picker is .Barred(_)
+    s.harnesses_changed(client.workspaces.MachineId { text: "laptop" })
+    assert s.picker is .Initial
+}

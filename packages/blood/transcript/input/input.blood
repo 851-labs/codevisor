@@ -58,13 +58,16 @@ fn on_input(
             .Send(.Press { pos: spot.pos, clicks, extend: e.mods.shift, x: e.x, y: e.y })
         }
         .Move => {
-            if s.thumb_drag is .Some((held, _)) && thumb is .Some(t) {
+            if s.hand is .Thumb { at: held, .. } && thumb is .Some(t) {
                 return .Send(.ThumbDragged(std.num.clamp((e.y - held - t.thumb.track.y) / t.travel, 0.0, 1.0)))
             }
-            if s.pressed_at is .Some((x, y)) {
-                let slop = kit.markdown.SELECTION_SLOP
-                if !s.has_dragged && (e.x - x).abs() < slop && (e.y - y).abs() < slop { return .Take }
-                return .Send(.Drag { x: e.x, y: e.y, from: at.anchor, height: h })
+            let slop = kit.markdown.SELECTION_SLOP
+            let past = kit.scroll.past_edge(e.y, s.top, h - at.cover)
+            match s.hand {
+                .Pressed { x, y } => if (e.x - x).abs() < slop && (e.y - y).abs() < slop { return .Take }
+                    else { return .Send(.Drag { x: e.x, y: e.y, from: at.anchor, past }) }
+                .Selects { .. } => return .Send(.Drag { x: e.x, y: e.y, from: at.anchor, past })
+                .Free | .Thumb { .. } => {}
             }
             let on_bar = match thumb { .Some(t) => t.contains(e.x, e.y), .None => false }
             let what = if !on_bar && hit is .Some(spot) { spot.hover } else { Hover.Nothing }

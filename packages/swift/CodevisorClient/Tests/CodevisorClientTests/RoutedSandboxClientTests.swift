@@ -17,6 +17,10 @@ private struct FakeSandboxes: SandboxClienting {
   func sandboxes() async throws -> [ServerSandbox] { listed }
   func sandboxProviders() async throws -> [ServerSandboxProvider] { providers }
 
+  func destroySandbox(id: String, discardingChats: Bool) async throws {
+    await calls.add("\(name) destroy \(id)\(discardingChats ? " with its chats" : "")")
+  }
+
   func wakeSandbox(id: String) async throws -> ServerSandbox {
     await calls.add("\(name) wake \(id)")
     return ServerSandbox(id: id, vendor: "daytona", name: id, state: "ready")
@@ -44,6 +48,25 @@ struct RoutedSandboxClientTests {
     _ = try await routed.wakeSandbox(id: "box")
 
     #expect(await calls.log == ["cloud add daytona", "mac add tart", "cloud wake box"])
+  }
+
+  @Test("Only a deletion that discards the chats says so, also on its way through")
+  func discardsChatsOnlyWhenAsked() async throws {
+    let calls = Calls()
+    let cloud = CloudSandboxClient { method, path, _ in
+      await calls.add("\(method) \(path)")
+      return (Data(), 202)
+    }
+    let routed = RoutedSandboxClient(cloud: nil, machine: FakeSandboxes(name: "mac", calls: calls))
+
+    try await cloud.destroySandbox(id: "box")
+    try await cloud.destroySandbox(id: "box", discardingChats: true)
+    try await routed.destroySandbox(id: "box", discardingChats: true)
+
+    #expect(
+      await calls.log == [
+        "DELETE /api/sandboxes/box", "DELETE /api/sandboxes/box?discardChats=true", "mac destroy box with its chats",
+      ])
   }
 
   @Test("Lists both, without counting a sandbox the Mac passed through twice")

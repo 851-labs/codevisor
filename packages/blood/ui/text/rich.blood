@@ -5,13 +5,23 @@ namespace ui
 
 /// Text up to byte `end` in one font. `mark` is the caller's, to find its colors again.
 /// `pad` is empty room on both sides, also of each part when lines break it. The caller may paint there. No run counts it.
-@derive(Copy, Eq) pub struct RichSpan { pub end: u32, pub font: ui.Font, pub mark: u32 = 0, pub pad: f32 = 0.0 }
+/// `after` is more of it behind the span alone.
+@derive(Copy, Eq) pub struct RichSpan { pub end: u32, pub font: ui.Font, pub mark: u32 = 0, pub pad: f32 = 0.0, pub after: f32 = 0.0 }
 
-/// Bytes `start..end` drawn together. `x` counts from the start of the line.
-@derive(Copy, Eq) pub struct RichRun { pub start: u32, pub end: u32, pub span: u32, pub line: u32, pub x: f32, pub w: f32 }
+/// Bytes `start..end` drawn together. `x` counts from the left end of the line. The runs are in the order of the text;
+/// where a line has Hebrew or Arabic in it, that isn't the one from left to right.
+@derive(Copy, Eq) pub struct RichRun {
+    pub start: u32, pub end: u32, pub span: u32, pub line: u32, pub x: f32, pub w: f32
+    pub way: ui.RichWay = .Right
+}
+/// Which way a run or a line goes.
+@derive(Copy, Eq, Show) pub enum RichWay { Right, Left }
 
-/// One line: its bytes, without the space or newline it broke at, and its runs.
-@derive(Copy, Eq) pub struct RichLine { pub start: u32, pub end: u32, pub first: u32, pub last: u32, pub w: f32 }
+/// One line: its bytes, without the space or newline it broke at, and its runs. `way` is that of its paragraph, which
+/// says at which side it starts.
+@derive(Copy, Eq) pub struct RichLine {
+    pub start: u32, pub end: u32, pub first: u32, pub last: u32, pub w: f32, pub way: ui.RichWay = .Right
+}
 
 pub struct RichText {
     pub runs: Vec<ui.RichRun> = []
@@ -85,6 +95,10 @@ struct RichPen {
     tail: f32 = 0.0
 }
 
+/// The room behind the last of a span.
+@budget(max_heap_allocs: 0)
+priv fn ui.RichSpan.behind(span: ui.RichSpan) -> f32 { span.pad + span.after }
+
 /// The room that the line keeps after what was placed last.
 fn RichPen.leave(mut pen: RichPen, pad: f32) {
     pen.x += pad
@@ -153,6 +167,7 @@ pub fn View.wrap_rich<Msg>(mut v: ui.View<Msg>, text: str, spans: [ui.RichSpan],
         if i > from && pen.first.to_u64() == t.runs.len() { pen.end = i.to_u32() }
     }
     t.close_line(mut pen, b.len.to_u32())
+    if may_go_left(b) { v.order_rich(mut t, b, spans) }
     move t
 }
 priv const SPACE_BYTES: [u8; 1] = [' ']
@@ -193,7 +208,7 @@ priv fn View.word_width<Msg>(mut v: ui.View<Msg>, mut t: ui.RichText, pen: RichP
         let end = std.num.min(to, spans[s].end.to_u64())
         let (w, known) = v.measure_known(b[i..end], spans[s].font)
         if !known { t.exact = false }
-        total += w + spans[s].pad + if i == from { t.lead(pen, spans, s) } else { spans[s].pad }
+        total += w + spans[s].behind() + if i == from { t.lead(pen, spans, s) } else { spans[s].pad }
         i = end
     }
     total
@@ -208,7 +223,7 @@ priv fn View.place_word<Msg>(mut v: ui.View<Msg>, mut t: ui.RichText, mut pen: R
         let w = v.measure_bytes(b[i..end], spans[span].font)
         pen.x += t.lead(pen, spans, span)
         t.place(mut pen, i.to_u32(), end.to_u32(), span.to_u32(), w)
-        if end == spans[span].end.to_u64() { pen.leave(spans[span].pad) } else { pen.tail = spans[span].pad }
+        if end == spans[span].end.to_u64() { pen.leave(spans[span].behind()) } else { pen.tail = spans[span].behind() }
         i = end
     }
 }
@@ -222,7 +237,7 @@ priv fn View.break_word<Msg>(mut v: ui.View<Msg>, mut t: ui.RichText, mut pen: R
         let n = std.num.min(std.text.next_grapheme_bytes(b, i), std.num.min(to, spans[span].end.to_u64())) - i
         let (w, known) = v.measure_known(b[i..i + n], spans[span].font)
         if !known { t.exact = false }
-        let pad = spans[span].pad
+        let pad = spans[span].behind()
         if pen.x > 0.0 && pen.x + t.lead(pen, spans, span) + w + pad > width { t.close_line(mut pen, i.to_u32()) }
         pen.x += t.lead(pen, spans, span)
         t.place(mut pen, i.to_u32(), (i + n).to_u32(), span.to_u32(), w)
@@ -231,49 +246,62 @@ priv fn View.break_word<Msg>(mut v: ui.View<Msg>, mut t: ui.RichText, mut pen: R
     }
 }
 
-/// How far `offset` is from the start of its line, from the widths of single characters fitted to the run.
+/// How far `offset` is from the left end of its line, from the widths of single characters fitted to the run.
 pub fn View.rich_x<Msg>(mut v: ui.View<Msg>, t: ui.RichText, text: str, spans: [ui.RichSpan], line: ui.RichLine, offset: u32) -> f32 {
-    let b: [u8] = text
-    let x: f32 = 0.0
+    let x = if line.way is .Left { line.w } else { 0.0 }
     for r in line.first.to_u64()..line.last.to_u64() {
         let run = t.runs[r]
-        if offset <= run.start { return if offset == run.start { run.x } else { std.f32.min(run.x, x) } }
-        if offset < run.end {
-            let font = spans[run.span.to_u64()].font
-            let part = v.chars_width(b, run.start.to_u64(), offset.to_u64(), font)
-            let all = v.chars_width(b, run.start.to_u64(), run.end.to_u64(), font)
-            return run.x + if all > 0.0 { part * run.w / all } else { 0.0 }
-        }
-        x = run.x + run.w
+        if offset < run.start { return x }
+        if offset < run.end { return v.rich_run_x(run, text, spans, offset) }
+        x = run.end_x()
     }
     // Past the runs there are only spaces.
     x
+}
+/// Where a run ends for who reads it.
+@budget(max_heap_allocs: 0)
+priv fn RichRun.end_x(run: ui.RichRun) -> f32 { if run.way is .Left { run.x } else { run.x + run.w } }
+/// Where `offset` is in this run, also at its end.
+pub fn View.rich_run_x<Msg>(mut v: ui.View<Msg>, run: ui.RichRun, text: str, spans: [ui.RichSpan], offset: u32) -> f32 {
+    if offset >= run.end { return run.end_x() }
+    let along: f32 = 0.0
+    if offset > run.start {
+        let b: [u8] = text
+        let font = spans[run.span.to_u64()].font
+        let part = v.chars_width(b, run.start.to_u64(), offset.to_u64(), font)
+        let all = v.chars_width(b, run.start.to_u64(), run.end.to_u64(), font)
+        along = if all > 0.0 { part * run.w / all } else { 0.0 }
+    }
+    if run.way is .Left { run.x + run.w - along } else { run.x + along }
 }
 
 /// The offset nearest to `x` on `line`.
 pub fn View.rich_offset<Msg>(mut v: ui.View<Msg>, t: ui.RichText, text: str, spans: [ui.RichSpan], line: ui.RichLine, x: f32) -> u32 {
     let b: [u8] = text
-    let before = line.start
+    // The run at `x`, or else the nearest one: the runs can be in any order.
+    let (near, away): (Option<ui.RichRun>, f32) = (.None, std.f32.MAX)
     for r in line.first.to_u64()..line.last.to_u64() {
         let run = t.runs[r]
-        if x < run.x { return if r == line.first.to_u64() { run.start } else { run.start } }
-        if x < run.x + run.w {
-            let font = spans[run.span.to_u64()].font
-            let all = v.chars_width(b, run.start.to_u64(), run.end.to_u64(), font)
-            let fit = if all > 0.0 { run.w / all } else { 1.0 }
-            let at = run.x
-            let i = run.start.to_u64()
-            while i < run.end.to_u64() {
-                let n = std.num.min(std.text.next_grapheme_bytes(b, i), run.end.to_u64()) - i
-                let w = v.measure_bytes(b[i..i + n], font) * fit
-                if x < at + w / 2.0 { return i.to_u32() }
-                at += w
-                i += n
-            }
-        }
-        before = run.end
+        let far = std.num.max(0.0, std.num.max(run.x - x, x - run.x - run.w))
+        if near is .None || far < away { near = .Some(run); away = far }
     }
-    before
+    let .Some(run) = near else { return line.start }
+    let along = if run.way is .Left { run.x + run.w - x } else { x - run.x }
+    if along <= 0.0 { return run.start }
+    if along >= run.w { return run.end }
+    let font = spans[run.span.to_u64()].font
+    let all = v.chars_width(b, run.start.to_u64(), run.end.to_u64(), font)
+    let fit = if all > 0.0 { run.w / all } else { 1.0 }
+    let at: f32 = 0.0
+    let i = run.start.to_u64()
+    while i < run.end.to_u64() {
+        let n = std.num.min(std.text.next_grapheme_bytes(b, i), run.end.to_u64()) - i
+        let w = v.measure_bytes(b[i..i + n], font) * fit
+        if along < at + w / 2.0 { return i.to_u32() }
+        at += w
+        i += n
+    }
+    run.end
 }
 
 priv fn View.chars_width<Msg>(mut v: ui.View<Msg>, b: [u8], from: u64, to: u64, font: ui.Font) -> f32 {

@@ -1,8 +1,16 @@
 namespace server.githosts
 
+// Not a state: `command` is the name of a program, as somebody would type it.
 pub struct Host { pub provider: str, pub command: str, pub cli_name: str, pub releases: str }
 
-pub struct Status { pub has_cli: bool, pub is_signed_in: bool, pub account: Option<str> }
+pub enum Status {
+    NoCli,
+    SignedOut,
+    /// Not every version of the program says as whom.
+    SignedIn { account: Option<str> },
+}
+
+pub fn Status.account(status: Status) -> Option<str> { if status is .SignedIn { account } { account.clone() } else { .None } }
 
 priv const RUN_PATIENCE_NS: u64 = 20000000000
 priv const ACCOUNT: str = r"(?:account|as)\s+([A-Za-z0-9][\w.-]*)"
@@ -28,11 +36,10 @@ pub fn known_name(host: str) -> str { std.text.lower(std.text.trim(host).clone()
 pub fn Host.is_github(host: Host) -> bool { host.command == "gh" }
 
 pub fn Host.status(host: Host, name: str, env: server.environment.Environment, tools: str) -> Status needs { server.environment.EnvironmentHost } {
-    let .Some(program) = locate_cli(host.command, env, tools) else { return Status { has_cli: false, is_signed_in: false, account: .None } }
+    let .Some(program) = locate_cli(host.command, env, tools) else { return .NoCli }
     let answered = try host.launch(program, ["auth", "status", "--hostname", name.clone()], env).output()
-    let is_signed_in = if answered is .Ok(output) { output.status == .Code(0) } else { false }
-    let said = if answered is .Ok(output) { "${output.stdout}${output.stderr}" } else { "" }
-    Status { has_cli: true, is_signed_in, account: if is_signed_in { account_in(said) } else { .None } }
+    let .Ok(output) = answered else { return .SignedOut }
+    if output.status == .Code(0) { .SignedIn { account: account_in("${output.stdout}${output.stderr}") } } else { .SignedOut }
 }
 
 pub fn Host.set_up_credentials(host: Host, name: str, env: server.environment.Environment, tools: str) needs { server.environment.EnvironmentHost } {
@@ -50,7 +57,7 @@ pub fn Host.saved_token(host: Host, name: str, env: server.environment.Environme
 }
 
 fn Host.launch(host: Host, program: str, args: Vec<str>, env: server.environment.Environment) -> server.processes.Launch {
-    server.processes.Launch { program: program.clone(), args: args.clone(), env: .Some(host.quiet(env)), timeout_ns: RUN_PATIENCE_NS }
+    server.processes.Launch { program: program.clone(), args: args.clone(), env: .Some(host.quiet(env)), timeout_ns: .Some(RUN_PATIENCE_NS) }
 }
 
 fn Host.login_args(host: Host, name: str) -> Vec<str> {

@@ -102,10 +102,14 @@ priv fn Said.update_step(s: Said, mut step: client.chats.Step, item: str) -> boo
     if step.kind is .ImageGeneration && s.raw_output is .Some(raw) {
         if (try raw.read<Generation>()) is .Ok(g) {
             if step.stage is .Done { .. } && g.attachment is .Some(file) {
-                step.stage = .Generated(file.clone())
+                step.stage = .Generated(std.Box.new(file.clone()))
                 result = .Some(api.Json.of(file.name))
             } else if g.message is .Some(message) { result = .Some(api.Json.of(message)) }
         }
+    }
+    s.note_gateway(mut step)
+    if !(step.gateway is .Plain) && result is .Some(output) {
+        result = .Some(api.Json.of(step.gateway.output(output.text)))
     }
     if result is .Some(output) { step.output = preview(output) }
     if child_target(step, s.raw_input, result) is .Some(id) { step.child_chat = .Some(move id) }
@@ -116,6 +120,12 @@ priv fn Said.update_step(s: Said, mut step: client.chats.Step, item: str) -> boo
         } for field in resource.fields]
     }
     s.inline_fields(mut step, item, previous, result)
+    if !(step.gateway is .Plain) {
+        // The program is no reading for a person, and a part of its answer is broken.
+        step.bodies.retain { b => b.field == "rawOutput" }
+        if step.bodies.any({ b => b.location is .Pages }) { step.output = "" }
+        step.summary = ""
+    }
     true
 }
 
@@ -148,7 +158,7 @@ test "the image tool keeps the attachment out of the text preview" {
     assert event.apply_tool(mut t)
     assert !event.apply_tool(mut t)
     let .Did(step) = t.parts[0] else { assert false; return }
-    assert step.stage is .Generated(f) && f.file_id == "one" && step.output == "Wave.png"
+    assert step.stage is .Generated(f) && f.get().file_id == "one" && step.output == "Wave.png"
     event.status = .Some("failed")
     event.state_revision = .Some(2)
     assert !event.apply_tool(mut t)
@@ -177,6 +187,7 @@ priv fn cancel_step(mut step: client.chats.Step) {
             let command = step.title["Running ".len()..].clone()
             step.title = move command
         }
+        retitle(mut step)
     }
     for i in 0..step.children.len() { cancel_step(mut step.children[i]) }
 }

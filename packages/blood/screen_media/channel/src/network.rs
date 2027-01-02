@@ -161,6 +161,14 @@ pub async fn current() -> Result<Arc<Network>> {
     Ok(next)
 }
 
+static MIRROR: tokio::sync::OnceCell<Arc<Network>> = tokio::sync::OnceCell::const_new();
+
+/// For a look at what this app shares itself, such as the app that an agent uses on this computer. An endpoint can't
+/// connect to itself, so that viewer has another one, which no relay knows.
+pub async fn mirror() -> Result<Arc<Network>> {
+    MIRROR.get_or_try_init(|| Network::bind(made_up(), config())).await.cloned()
+}
+
 /// Somebody who connected, with the first thing they said.
 pub struct Visitor {
     pub connection: NetConnection,

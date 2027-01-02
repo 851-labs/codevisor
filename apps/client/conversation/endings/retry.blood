@@ -1,4 +1,4 @@
-/// Retry is a fresh send of the original message. A refused outgoing message has its own recovery.
+/// Retry asks for an answer to the same message again, whoever sent it. A refused message has its own recovery.
 namespace client.conversation
 
 priv fn offers_retry(progress: client.chats.Progress) -> bool {
@@ -13,30 +13,25 @@ fn retry_prompt(c: client.chats.Chat, access: Access) -> Option<(transcript.RowI
     let .Turn(turn) = c.items[n - 1] else { return .None }
     if !offers_retry(turn.progress) { return .None }
     let id = row_id(turn.id, "end")
-    let fallback: Option<u64> = .None
     let i = n - 1
     while i > 0 {
         i -= 1
         let .Prompt(p) = c.items[i] else { continue }
         match p.source {
-            .External | .Agent { .. } | .App(_) => return .None
-            .Written => return if p.more is .Some(_) { .None } else { .Some((id, i)) }
-            .Event => if fallback is .None { fallback = .Some(i) }
-            .ForkMarker => {}
+            .ForkMarker => continue
+            .External => return .None
+            .Written | .Event | .Agent { .. } | .App { .. } =>
+                return if p.more is .Some(_) { .None } else { .Some((id, i)) }
         }
     }
-    if fallback is .Some(at) && c.items[at] is .Prompt(p) && p.more is .None { return .Some((id, at)) }
     .None
 }
 
 fn State.retry_answer(mut s: State, row: transcript.RowId) {
-    if !(s.stage is .Open) || s.asks.any({ a => a is .Send { .. } }) { return }
+    if !(s.stage is .Open) || s.asks.any({ a => a is .Send { .. } | .AnswerAgain(_) }) { return }
     let .Some((id, index)) = retry_prompt(s.known, s.access) else { return }
     if row != id { return }
-    let .Prompt(p) = s.known.items[index] else { return }
-    s.asks.push(.Send {
-        delivery: .Automatic, text: p.text.clone(), attachments: p.attachments.clone(), from: .None
-    })
+    if s.known.items[index] is .Prompt(p) { s.asks.push(.AnswerAgain(p.clone())) }
 }
 
 /// Only the last failure can gain or lose a button when a neighbour, the queue or the plan to go on changes.

@@ -9,7 +9,8 @@ struct Chosen {
     projects: client.settings.pages.Projects = client.settings.pages.Projects.new()
     archive: SandboxArchive = .Idle
     rentals: client.rentals.State = client.rentals.State.new()
-    sandboxes: client.settings.pages.Sandboxes = client.settings.pages.Sandboxes.new()
+    saved: client.saved_chats.State = client.saved_chats.State.new()
+    providers: client.providers.State = client.providers.State.new()
     plugins: client.settings.pages.Plugins = client.settings.pages.Plugins.new()
     skills: client.settings.pages.Skills = client.settings.pages.Skills.new()
     preferences: client.preferences.Preferences = client.preferences.Preferences.new()
@@ -22,7 +23,7 @@ fn State.known_to_settings(s: State) -> client.settings.pages.Known from { s } {
     client.settings.pages.Known {
         account: s.chosen.cloud.account, roster: s.chosen.cloud.roster
         voice: s.chosen.voice.options, calling: s.chosen.voice.call.attempt() is .Some(_), writer: s.chosen.writer
-        projects: s.chosen.projects, sandboxes: s.chosen.sandboxes, plugins: s.chosen.plugins
+        projects: s.chosen.projects, providers: s.chosen.providers, plugins: s.chosen.plugins
         preferences: s.chosen.preferences, device: s.chosen.device
         keymap: s.commands.keymap, shortcuts: s.commands.menu_bar.groups
         machines: s.known.machines, workspaces: s.known.workspaces
@@ -69,16 +70,11 @@ fn State.on_settings(mut s: State, move m: client.settings.Msg, mut cmds: ui.Cmd
             }
             .Page(.Project(action)) => {
                 if action is .Run(_) | .Base(_) | .Picked(_) | .Retry(_) { s.chosen.records.disk.changed() }
-                let confirming = action is .Confirm
-                let retry = action is .Retry(_)
+                let deletes = action is .Delete(_, _)
                 s.chosen.projects.on(move action, s.known.machines)
-                if confirming && s.chosen.projects.at_list() {
-                    links.push(client.settings.places.Link { place: .Projects })
-                } else if retry && s.chosen.projects.confirming() is .Some(group) {
-                    links.push(client.settings.places.Link { place: .Project(group.clone()) })
-                }
+                if deletes { links.push(client.settings.places.Link { place: .Projects }) }
             }
-            .Page(.Sandbox(action)) => s.chosen.sandboxes.on(move action)
+            .Page(.Sandbox(action)) => s.chosen.providers.run(action)
             .Page(.Skill(action)) => s.chosen.skills.on(move action)
             .Page(.Begin(.Ask(.FullDiskAccess) | .OpenSystemSettings(.FullDiskAccess))) =>
                 s.handle(.Disk(.Show), mut cmds)
@@ -146,6 +142,7 @@ fn State.apply_preference(mut s: State, setting: client.preferences.Setting) {
         .InspectorPresented => s.panes.restore_inspector(s.chosen.preferences.is_on(setting))
         .InspectorTab => s.inspector.restore_tab(s.chosen.preferences.text(setting))
         .InspectorCollapsed => s.inspector.restore_collapsed(s.chosen.preferences.text(setting))
+        .InspectorFolders => s.inspector.restore_folders(s.chosen.preferences.text(setting))
         .FavoriteModels => s.show_favorites()
         .Appearance => s.appearance = kit.appearance_from_id(s.chosen.preferences.text(.Appearance))
         .Shortcuts => {
@@ -153,24 +150,21 @@ fn State.apply_preference(mut s: State, setting: client.preferences.Setting) {
             let _ = s.commands.keymap.from_text(s.chosen.preferences.text(.Shortcuts))
         }
         .PaletteUsage => s.commands.palette.set_usage(s.chosen.preferences.text(setting))
+        .IosDistribution => for page in mut s.pages { page.show_builds(s.chosen.build_cards(), 0) }
         // Asked for when it matters, or by a part that isn't here yet.
         .AskBeforeQuitting | .AskBeforeClosing | .MenuBarMode | .KeepArchived | .ShareAnalytics | .ShareCrashReports
         | .Notifications | .Banners | .Sounds | .FinishedSound | .QuestionSound | .UpdateChannel | .ConnectedAgents
-        | .DeveloperMode | .Dictation | .IosDistribution | .SentryEvents | .Voice | .CallAnchor | .HarnessNotices => {}
+        | .DeveloperMode | .Dictation | .SentryEvents | .Voice | .CallAnchor | .HarnessNotices => {}
     }
 }
-priv const APPLIED_HERE: [client.preferences.Setting; 19] = [
-    .Appearance, .Shortcuts, .InspectorPresented, .InspectorTab, .InspectorCollapsed,
+priv const APPLIED_HERE: [client.preferences.Setting; 21] = [
+    .Appearance, .Shortcuts, .InspectorPresented, .InspectorTab, .InspectorCollapsed, .InspectorFolders,
     .SidebarBotSections, .SidebarBotArchive,
     .SidebarMode, .SidebarCollapsed, .SidebarSelections, .Feed, .SidebarGroups,
     .SidebarArchive, .SidebarList, .SidebarPinned, .AccountMachines, .FavoriteModels, .OpenProgress, .PaletteUsage
+    .IosDistribution
 ]
 fn State.refresh_settings(mut s: State, now: u64) {
-    let visible = s.settings is .Some(page) && page.place() is .Sandboxes
-    if s.chosen.sandboxes.restored(s.known, visible) is .Some(id) {
-        s.show_window()
-        s.open(id, now)
-    }
     let .Some(settings) = std.mem.take(mut s.settings) else { return }
     settings.refresh(s.known_to_settings(), now)
     s.settings = .Some(move settings)
@@ -182,13 +176,14 @@ pub enum Learned {
     SharingFailed(str)
     ClearTest(client.device.TestReceipt)
     Project(client.settings.pages.ProjectUpdate)
-    Sandbox(client.settings.pages.SandboxUpdate)
+    Sandbox(client.providers.Update), SandboxArchive(client.sandboxes.Answer)
     Plugin(client.settings.pages.PluginUpdate), Skill(client.settings.pages.SkillUpdate)
     Preference(client.preferences.Update), Device(client.device.Update), Harness(client.harnesses.Update)
     Updates(client.updates.News)
     /// What couldn't be deleted before this start, although the person asked for it.
     LeftBehind(Vec<str>)
     Account(client.account.Update), Roster(client.machines.Update), RefreshMachines
+    CutOff(bool)
 }
 fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
     let next: Option<client.settings.places.Link> = .None
@@ -211,7 +206,7 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
         }
         .Project(update) => {
             if update is .Answer(id, .Storage(.Ok(info))) {
-                let delay = if info.move_ is .Some(_) { 1000 } else { 30000 }
+                let delay = if info.move_ is .Some(_) { 1000 } else { 5000 }
                 cmds.after(std.time.millis(delay), .Learned(.Project(.Poll(id))))
             }
             if update is .Answer(_, .Listed(.Ok(_)) | .Updated(_) | .Removed(_)) { s.chosen.records.disk.changed() }
@@ -220,15 +215,8 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
             s.chosen.projects.learn(move update)
             if listed { s.project_headings(cmds.now()) }
         }
-        .Sandbox(update) => {
-            if update is .Answer(a) && a.reply is .Snapshot(_) | .Restored(_, _) { s.draft.reload_sandboxes() }
-            if update is .Answer(a) && s.chosen.archive.receive(a) {
-                if a.reply is .Snapshot(_) {
-                    s.chosen.sandboxes.published()
-                    s.chosen.sandboxes.show_backups()
-                }
-            } else { s.chosen.sandboxes.learn(move update) }
-        }
+        .Sandbox(update) => s.on_providers(move update, mut cmds)
+        .SandboxArchive(answer) => { let _ = s.chosen.archive.receive(answer) }
         .Skill(update) => s.chosen.skills.learn(move update)
         .ClearTest(id) => s.chosen.device.clear_test(id)
         .LeftBehind(paths) => s.tell(kit.Toast {
@@ -244,7 +232,14 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
             if s.chosen.updates.overview().app is .MustEnd { s.on_quitting(.Begin, mut cmds) }
             s.tell_sidebar(cmds.now())
         }
-        .Account(u) => if s.chosen.cloud.account.on(move u) is .Some(url) { s.chosen.device.begin(.OpenWebPage(url)) }
+        .Account(u) => {
+            let before = s.chosen.cloud.account.person()
+            if s.chosen.cloud.account.on(move u) is .Some(url) { s.chosen.device.begin(.OpenWebPage(url)) }
+            if s.chosen.cloud.account.person() != before {
+                s.look_at_providers()
+                s.follow_account(cmds.now())
+            }
+        }
         .Roster(u) => {
             if u is .Event(.Loaded(_, _)) && !s.chosen.cloud.refresh_pending
                 && s.settings is .Some(open) && open.place() is .Machines {
@@ -253,6 +248,7 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
             }
             s.chosen.cloud.roster.on(move u)
         }
+        .CutOff(now) => if s.sidebar.cut_off(now) { s.sidebar.show(s.known, s.shown, cmds.now()) }
         .RefreshMachines => {
             s.chosen.cloud.refresh_pending = false
             if s.settings is .Some(open) && open.place() is .Machines { s.chosen.cloud.roster.open() }

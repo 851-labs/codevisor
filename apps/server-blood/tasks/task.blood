@@ -1,10 +1,15 @@
 namespace server.tasks
 
+// Independent: a chat or another owner can start a command, and wait for its end or not.
 pub struct Command {
     pub text: str,
     pub description: str,
     pub folder: str,
     pub owner: Option<str> = .None,
+    /// The chat here that started it.
+    pub chat: Option<str> = .None,
+    /// Somebody waits for its end.
+    pub is_awaited: bool = false,
 }
 
 pub struct Task {

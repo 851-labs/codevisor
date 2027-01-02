@@ -2,6 +2,7 @@ namespace server.attach
 
 enum StopOn { Signal, SignalOrEof }
 
+// Independent: these are what somebody wrote after the command, each or none.
 struct Options { server: str, session: str, folder: str, shell: Option<str>, client: str, token: Option<str>, only_attaches: bool, stop_on: StopOn }
 
 fn options_in(words: Vec<str>) -> Options needs { std.sys.Random } fails { server.thrown.Thrown } {

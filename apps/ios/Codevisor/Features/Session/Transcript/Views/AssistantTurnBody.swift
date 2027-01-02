@@ -154,7 +154,8 @@ struct AssistantTurnBody: View {
         harnessName: transcriptController?.activeHarnessName,
         inBotConversation: transcriptController?.presentsBotConversation == true,
         retry: retryAction,
-        switchAccount: requestHarnessSignIn
+        switchAccount: requestHarnessSignIn,
+        openHarnesses: openHarnessSettings
       )
     }
   }
@@ -162,6 +163,10 @@ struct AssistantTurnBody: View {
   private var retryAction: (() -> Void)? {
     guard let transcriptController, transcriptController.canRetryTurn(turnId) else { return nil }
     return { Task { await transcriptController.retryTurn(turnId) } }
+  }
+
+  private func openHarnessSettings() {
+    NotificationCenter.default.post(name: .codevisorOpenSettings, object: SettingsDestination.section("agents"))
   }
 
   private func requestHarnessSignIn() {

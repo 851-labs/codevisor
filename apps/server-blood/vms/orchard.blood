@@ -42,10 +42,10 @@ fn Orchard.run(orchard: Orchard, app: server.app.App, name: str, script: Script,
 
 fn Orchard.standing(orchard: Orchard, name: str) -> Standing needs { server.https.Https } fails { server.thrown.Thrown } {
     let .Some(vm) = orchard.vm(name)? else { return .Gone }
-    match vm.status {
-        "pending" => .Starting,
-        "running" => .Running,
-        _ => .Stopped,
+    match vm.phase {
+        .Pending => .Starting,
+        .Running => .Running,
+        .Failed | .Stopped => .Stopped,
     }
 }
 
@@ -86,8 +86,8 @@ priv fn Orchard.wait_until_running(orchard: Orchard, app: server.app.App, name: 
     let reported = ""
     loop {
         let vm = orchard.vm(name)? ?? fail trouble("Orchard VM $name disappeared")
-        if vm.status == "running" { return }
-        if vm.status == "failed" { fail trouble("Orchard VM $name failed: ${if vm.message == "" { "no reason given" } else { vm.message.clone() }}") }
+        if vm.phase == .Running { return }
+        if vm.phase == .Failed { fail trouble("Orchard VM $name failed: ${if vm.message == "" { "no reason given" } else { vm.message.clone() }}") }
         let line = pending_line(vm)
         if line != reported { say(tell, line) }
         reported = line

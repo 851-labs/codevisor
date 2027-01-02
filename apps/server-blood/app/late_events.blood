@@ -115,7 +115,7 @@ priv fn App.rest_after(app: App, failures: u64) needs { std.sys.Clock } {
     while !app.is_closing() && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.millis(SLICE_MS.to_i64())) }
 }
 
-priv fn App.report_late(app: App, message: str, tags: server.values.Value) needs { AppHost } { server.telemetry.report(app, server.telemetry.Fault { component: "runner-events", kind: "Error", message: message.clone(), tags: tags.clone() }) }
+priv fn App.report_late(app: App, message: str, tags: server.values.Value) needs { AppHost } { server.telemetry.report(app, server.telemetry.Fault { component: "runner-events", kind: "Error", sentence: message.clone(), tags: tags.clone() }) }
 
 priv fn App.late_folder(app: App) -> str { server.files.join(app.settings.data, FOLDER) }
 

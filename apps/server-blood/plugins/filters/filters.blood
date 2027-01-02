@@ -30,13 +30,13 @@ priv fn checked(text: str, scope: server.cel.Scope) -> server.cel.Program fails 
 
 priv fn described(problem: server.cel.Problem, text: str, names: Vec<str>) -> str {
     let located = "${problem.message}${place_of(problem, text)}."
-    if problem.is_unknown_name { "$located Fields: ${std.text.join(names, ", ")}." } else { located }
+    if problem.about is .UnknownName { .. } { "$located Fields: ${std.text.join(names, ", ")}." } else { located }
 }
 
 priv fn place_of(problem: server.cel.Problem, text: str) -> str {
-    if !problem.has_place { return "" }
-    let start = std.text.floor_char_boundary(text, problem.start)
-    let snippet = std.text.trim(text[start..end_of_letter(text, std.num.max(start, problem.end))])
+    let .Some(place) = problem.place() else { return "" }
+    let start = std.text.floor_char_boundary(text, place.start)
+    let snippet = std.text.trim(text[start..end_of_letter(text, std.num.max(start, place.end))])
     if snippet == "" { return " at character ${server.text.unit_length(text[..start]) + 1}" }
     " in \"$snippet\""
 }

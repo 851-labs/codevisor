@@ -52,6 +52,20 @@ priv const SEEK_FRAME_ROUNDS: u64 = 40
 @derive(Copy, Eq, Show) pub enum Direction { Previous, Next }
 @derive(Copy) pub enum Target { Time(f64), Frame(Direction) }
 enum Scrub { Released, Hold, Resume }
+/// How long the video is.
+@derive(Copy, Eq) priv enum Length {
+    /// The Mac hasn't said so yet. Until then a place is the part of it that was asked for.
+    Unknown { asked: Option<f32> }
+    Known(f64)
+}
+/// Whether the window looks for a frame that it doesn't have.
+@derive(Copy, Eq) priv enum Look {
+    Rests
+    /// The Mac is on its way to a place, and the frame of it can take so many rounds more after that.
+    Seeks { rounds: u64 }
+    /// It is there, and its frame comes within so many rounds.
+    Arrives { rounds: u64 }
+}
 
 pub struct Player {
     priv path: str = ""
@@ -59,7 +73,7 @@ pub struct Player {
     priv view: ui.Id = ui.Id.none()
     priv phase: Phase = .Paused
     priv seconds: f64 = 0.0
-    priv duration: f64 = 0.0
+    priv length: Length = .Unknown { asked: .None }
     priv is_muted: bool = false
     priv has_frame: bool = false
     /// The size of its picture as the Mac has it, 0 until it knows.
@@ -67,12 +81,7 @@ pub struct Player {
     /// The newest place that was asked for, and how many that were so far.
     priv seek: Option<(u64, Target)> = .None
     priv seek_count: u64 = 0
-    /// Asked for before the video said how long it is.
-    priv early_seek: Option<f32> = .None
-    /// The Mac is on its way to a place.
-    priv is_seeking: bool = false
-    /// The window looks for the frame of a new place for so many rounds more.
-    priv frame_rounds: u64 = 0
+    priv look: Look = .Rests
     /// A thumb is held, and whether it played before.
     priv scrub: Scrub = .Released
     /// When the pointer moved for the last time, and how often the controls were shown.
@@ -107,15 +116,23 @@ pub fn Player.requested_seek(s: Player) -> Option<(u64, f64)> {
     .None
 }
 pub fn Player.target(s: Player) -> Option<(u64, Target)> { s.seek }
+/// How long the open video is, or 0 before that is known.
+@budget(max_heap_allocs: 0)
+fn Player.duration(s: Player) -> f64 { match s.length { .Known(seconds) => seconds, .Unknown { .. } => 0.0 } }
+/// The window looks for the frame of a new place.
+priv fn Player.expect_frame(mut s: Player) {
+    let rounds = SEEK_FRAME_ROUNDS
+    s.look = if s.look is .Seeks { .. } { .Seeks { rounds } } else { .Arrives { rounds } }
+}
 fn Player.can_step(s: Player, way: Direction) -> bool {
-    if !s.has_frame || s.duration <= 0.0 || s.is_seeking || !(s.scrub is .Released) { return false }
+    if !s.has_frame || s.duration() <= 0.0 || s.look is .Seeks { .. } || !(s.scrub is .Released) { return false }
     if s.phase is .Loading | .Failed { return false }
-    if way is .Next { s.seconds < s.duration } else { s.seconds > 0.0 }
+    if way is .Next { s.seconds < s.duration() } else { s.seconds > 0.0 }
 }
 /// Whether the window has to look again soon: while it plays, loads or goes to another place. A paused video costs
 /// nothing.
 pub fn Player.is_busy(s: Player) -> bool {
-    !s.path.is_empty() && (s.phase is .Playing | .Loading || s.is_seeking || s.frame_rounds > 0)
+    !s.path.is_empty() && (s.phase is .Playing | .Loading || s.look != .Rests)
 }
 
 /// Closes the video, such as when the page that shows it goes away.
@@ -154,7 +171,7 @@ pub fn Player.on<Msg>(mut s: Player, msg: VideoMsg, mut c: ui.Cmds<Msg>, send: (
             match s.phase {
                 .Playing | .Loading => {
                     // Pausing before the decoder opens still owes the window its first picture.
-                    if !s.has_frame { s.frame_rounds = SEEK_FRAME_ROUNDS }
+                    if !s.has_frame { s.expect_frame() }
                     s.phase = .Paused
                 }
                 .Paused => { s.phase = .Playing }
@@ -180,12 +197,12 @@ pub fn Player.on<Msg>(mut s: Player, msg: VideoMsg, mut c: ui.Cmds<Msg>, send: (
         .EndScrub => {
             if std.mem.replace(mut s.scrub, .Released) is .Resume && s.phase is .Paused { s.phase = .Playing }
         }
-        .Skip(seconds) => if s.duration > 0.0 { s.seek_to(s.seconds + seconds) }
+        .Skip(seconds) => if s.duration() > 0.0 { s.seek_to(s.seconds + seconds) }
         .Frame(way) => if s.can_step(way) {
             s.phase = .Paused
             s.seek_count += 1
             s.seek = .Some((s.seek_count, .Frame(way)))
-            s.frame_rounds = SEEK_FRAME_ROUNDS
+            s.expect_frame()
         }
         .ToggleSound => { s.is_muted = !s.is_muted }
         .ToggleSize(_, _) => {}
@@ -194,15 +211,18 @@ pub fn Player.on<Msg>(mut s: Player, msg: VideoMsg, mut c: ui.Cmds<Msg>, send: (
     }
 }
 priv fn Player.seek_to_part(mut s: Player, to: f32) {
-    if s.duration > 0.0 { s.seek_to(to.to_f64() * s.duration) } else { s.early_seek = .Some(to) }
+    match s.length {
+        .Known(seconds) => s.seek_to(to.to_f64() * seconds)
+        .Unknown { .. } => s.length = .Unknown { asked: .Some(to) }
+    }
 }
 priv fn Player.seek_to(mut s: Player, seconds: f64) {
-    let to = std.num.clamp(seconds, 0.0, s.duration)
+    let to = std.num.clamp(seconds, 0.0, s.duration())
     s.seek_count += 1
     s.seek = .Some((s.seek_count, .Time(to)))
     s.seconds = to
-    s.frame_rounds = SEEK_FRAME_ROUNDS
-    if s.phase is .Ended && to < s.duration { s.phase = .Paused }
+    s.expect_frame()
+    if s.phase is .Ended && to < s.duration() { s.phase = .Paused }
 }
 
 /// True if something of it shows.
@@ -214,54 +234,55 @@ pub fn Player.receive_status(mut s: Player, t: PlayerStatus) -> bool {
     }
     if !t.is_ready { return false }
     // The frames draw it again while it plays. Without them, the time does each second.
-    let before = (s.phase, s.seconds.to_u64(), s.duration, s.film_size)
-    s.duration = t.duration
-    s.is_seeking = t.is_seeking
+    let before = (s.phase, s.seconds.to_u64(), s.duration(), s.film_size)
+    let asked: Option<f32> = if s.length is .Unknown { asked } { asked } else { .None }
+    s.length = if t.duration > 0.0 { .Known(t.duration) } else { .Unknown { asked: .None } }
+    let rounds = match s.look { .Rests => 0, .Seeks { rounds } | .Arrives { rounds } => rounds }
+    s.look = if t.is_seeking { .Seeks { rounds } } else if rounds > 0 { .Arrives { rounds } } else { .Rests }
     if t.width > 0.0 && t.height > 0.0 { s.film_size = ui.Size { w: t.width.to_f32(), h: t.height.to_f32() } }
     if s.phase is .Loading { s.phase = .Playing }
-    if std.mem.replace(mut s.early_seek, .None) is .Some(to) {
-        s.seek_to(to.to_f64() * s.duration)
+    if asked is .Some(to) {
+        s.seek_to(to.to_f64() * s.duration())
     } else if !t.is_seeking {
-        if s.frame_rounds > 0 { s.frame_rounds -= 1 }
+        s.look = if rounds > 1 { .Arrives { rounds: rounds - 1 } } else { .Rests }
         // While a thumb is held, it stays where the person put it.
-        if s.scrub is .Released { s.seconds = std.num.clamp(t.seconds, 0.0, s.duration) }
-        if s.phase is .Playing && s.duration > 0.0 && s.seconds >= s.duration - END_SECONDS {
+        if s.scrub is .Released { s.seconds = std.num.clamp(t.seconds, 0.0, s.duration()) }
+        if s.phase is .Playing && s.length is .Known(end) && s.seconds >= end - END_SECONDS {
             s.phase = .Ended
-            s.seconds = s.duration
+            s.seconds = end
         }
     }
-    before != (s.phase, s.seconds.to_u64(), s.duration, s.film_size)
+    before != (s.phase, s.seconds.to_u64(), s.duration(), s.film_size)
 }
 /// The player stops a little before the length that the file has.
 priv const END_SECONDS: f64 = 0.02
 /// The window has a new frame of it.
 pub fn Player.receive_frame(mut s: Player) {
     s.has_frame = true
-    if !s.is_seeking { s.frame_rounds = 0 }
+    s.look = if s.look is .Seeks { .. } { s.look } else { .Rests }
 }
 /// It can't be played.
 pub fn Player.fail(mut s: Player) {
     s.phase = .Failed
     s.has_frame = false
-    s.is_seeking = false
-    s.frame_rounds = 0
+    s.look = .Rests
 }
 
 /// How far along it is, between 0 and 1.
 @budget(max_heap_allocs: 0)
 pub fn Player.progress(s: Player) -> f32 {
-    if s.duration > 0.0 { ui.clamp01((s.seconds / s.duration).to_f32()) } else { 0.0 }
+    if s.length is .Known(end) { ui.clamp01((s.seconds / end).to_f32()) } else { 0.0 }
 }
 /// The time gone, "0:04".
 fn Player.elapsed_label(s: Player) -> str { clock_text(s.seconds) }
 /// The time left, "-0:17". With the time gone it makes the whole length, as in QuickTime Player.
 fn Player.remaining_label(s: Player) -> str {
-    let whole = (std.num.max(s.duration, 0.0) + 0.5).to_u64()
+    let whole = (std.num.max(s.duration(), 0.0) + 0.5).to_u64()
     let gone = std.num.max(s.seconds, 0.0).to_u64()
     "-${clock_text((whole - std.num.min(gone, whole)).to_f64())}"
 }
 /// What VoiceOver says of the bar: "0:04 of 0:21".
-fn Player.position_text(s: Player) -> str { "${clock_text(s.seconds)} of ${clock_text(s.duration)}" }
+fn Player.position_text(s: Player) -> str { "${clock_text(s.seconds)} of ${clock_text(s.duration())}" }
 priv fn clock_text(seconds: f64) -> str {
     let all = std.num.max(seconds, 0.0).to_u64()
     let (hours, minutes, rest) = (all / 3600, all / 60 % 60, all % 60)
@@ -278,6 +299,6 @@ test "Times read like a clock" {
 pub fn Player.pause_for_capture(mut s: Player) {
     if s.phase is .Playing {
         s.phase = .Paused
-        if !s.has_frame { s.frame_rounds = SEEK_FRAME_ROUNDS }
+        if !s.has_frame { s.expect_frame() }
     }
 }

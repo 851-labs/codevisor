@@ -1,5 +1,6 @@
 namespace server.consoles
 
+// Independent: what an app can read and whether the terminal still sends are two sides of it.
 linear struct Screen { terminal: str, is_modern: bool, frames: Option<server.link.Frames>, sent_seq: u64, sent_bytes: u64, size: str, pace_ns: u64, batch: Batch }
 
 enum Batch {

@@ -163,7 +163,8 @@ fn State.can_run(s: State, c: Command) -> bool {
     if c is .ArchiveWorkspace { return s.side is .Code && s.shown is .Workspace(_) }
     if c is .PinWorkspace | .RenameWorkspace {
         let .Some(id) = s.workspace_in_front() else { return false }
-        return if c is .PinWorkspace { s.sidebar.can_pin(id) } else { s.sidebar.can_rename(id) }
+        return if c is .PinWorkspace { s.sidebar.can_pin(id) }
+            else { s.start_in_front().is_none() && s.sidebar.can_rename(id) }
     }
     if c is .ToggleDebugOverlay { return s.chosen.preferences.is_on(.DeveloperMode) }
     // `for_settings` has it while it can be done.
@@ -373,6 +374,7 @@ fn State.places(s: State) -> Vec<str> {
     if s.front() is .Settings { return ["settings", "navigation"] }
     if s.inspector.reading() { return ["navigation"] }
     if s.side is .Bots { return ["navigation", "bots"] }
+    if s.start_in_front().is_some() { return ["navigation", "workspace"] }
     let i = s.page_index() ?? return ["navigation"]
     match s.pages[i].place() {
         .Chat => ["chat", "navigation", "workspace"]

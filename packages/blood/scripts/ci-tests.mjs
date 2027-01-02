@@ -10,15 +10,14 @@ const FEW_TESTS = 350
 const MOST_TESTS_TOGETHER = 300
 const CLIENT_PARTS = 2
 const IS_LIVE_ONLY = process.env.CLIENT_TESTS === "live"
+const RED_TESTS = (process.env.RED_TESTS ?? "").split("\n").filter(Boolean)
 const TEST = /^ *(?:@.*\) *)?test "/gm
-const LIVE_TEST = /^ *@.*tag\("live"\).*\btest "/gm
+const LIVE_TEST = /^ *@.*tag\("live"\).*\btest "([^"]*)/gm
 const CHANGES_EVERYTHING = [
-  /^b$/,
   /^workspace\.blood$/,
   /^package\.lock$/,
-  /^packages\/blood\/scripts\/(ci-tests\.mjs|ci\.sh|compiler\.sh|own-tests\.sh|test\.sh|test-groups\.mjs)$/,
-  /^packages\/devtools\/src\/blood-(artifact|release)\.ts$/,
-  new RegExp(`^\\.github/(actions/(check-client-blood|set-up-blood-linux)/|workflows/_?check-client-blood-${SYSTEM})`)
+  /^packages\/blood\/scripts\/(compiler\.sh|own-tests\.sh|test\.sh|test-groups\.mjs)$/,
+  /^packages\/devtools\/src\/blood-(artifact|release)\.ts$/
 ]
 const DIFFERS_BY_SYSTEM = [
   new RegExp(`/${SYSTEM}/`),
@@ -57,9 +56,10 @@ function chosenTests() {
   const affected = affectedPackages()
   if (!IS_LIVE_ONLY) return inParts(testsIn(files, TEST, affected), "test", PARTS)
   const live = inParts(testsIn(files, LIVE_TEST, affected), "test", PARTS)
-  if (!differsHere()) return live
-  const client = files.filter((file) => file.startsWith("apps/client/"))
-  return [...live, ...inParts(testsIn(client, TEST, affected), "client", CLIENT_PARTS)]
+  const red = redPackages(RED_TESTS.filter((test) => !isLive(test)))
+  if (red.size === 0) return live
+  const again = testsIn(files, TEST, red.has(undefined) ? undefined : red)
+  return [...live, ...inParts(again, "client", CLIENT_PARTS)]
 }
 
 function testsIn(places, kind, affected) {
@@ -73,7 +73,17 @@ function inParts(tests, name, parts) {
   return tests.map(({ file }) => ({ file, part: isFew ? `${name}-few` : `${name}-${(crc32(togetherWith(file, tests)) % parts) + 1}` }))
 }
 
+function isLive(failure) {
+  return files.some((file) => [...readFileSync(file, "utf8").matchAll(LIVE_TEST)].some(([, name]) => failure.includes(`.${name}: `)))
+}
+
+function redPackages(tests = RED_TESTS) {
+  const names = [...packages.values()].map(({ name }) => name).toSorted((one, other) => other.length - one.length)
+  return new Set(tests.map((test) => names.find((name) => test.startsWith(`${name}.`))))
+}
+
 function differsHere() {
+  if (RED_TESTS.length > 0) return true
   const changed = changedFiles()
   return changed === undefined || changed.some((file) => isIn(file) && DIFFERS_BY_SYSTEM.some((rule) => rule.test(file)))
 }
@@ -86,8 +96,9 @@ function togetherWith(file, tests) {
 
 function affectedPackages() {
   const changed = changedFiles()
-  if (changed === undefined) return undefined
-  const affected = new Set()
+  const red = redPackages()
+  if (changed === undefined || red.has(undefined)) return undefined
+  const affected = new Set(red)
   const ahead = []
   for (const file of changed.filter((path) => isIn(path) && !CHANGES_NO_TEST.some((rule) => rule.test(path)))) {
     const name = packageOf(file)

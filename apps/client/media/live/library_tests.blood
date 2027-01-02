@@ -49,6 +49,8 @@ test "missing previews and disconnected machines explain different failures" {
 test "a workspace path is an encoded query and cannot add parameters" {
     let q = workspace_request("/demo/x&y#1.png")
     assert q.method is .Get && q.path == "/v1/fs/file?path=%2Fdemo%2Fx%26y%231.png"
+    assert named_request("a b", "out/1.png", .Full).path == "/v1/fs/file?path=out%2F1.png&sessionId=a%20b"
+    assert named_request("a", "1.png", .Small).path == "/v1/fs/file?path=1.png&sessionId=a&preview=1"
 }
 
 @tag("live") test "reading a Markdown attachment preserves the bytes and leaves the original available" {
@@ -159,5 +161,29 @@ test "a short read is accepted only at the end of the original" {
             assert std.sys.Fs.read(a)? == std.sys.Fs.read(b)?
         } else { assert false }
         assert document(path, .Pdf, .Page(4), .Some(folder.path())).document is .Unavailable(_)
+    }
+}
+
+@tag("live") test "an icon that changed takes another path, and the one from before is good for a day" {
+    provide { std.sys.Host } {
+        let folder = std.test.TempDir.with_prefix("icons")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let path = "${folder.path()}/board.png"
+        let (one, two, three): (Vec<u8>, Vec<u8>, Vec<u8>) = ([1], [2], [3])
+        assert IconCopy.last(path) is .None
+        assert keep_icon(path, .None, one.view_of(), false) is .Some(first) && first == path
+        let old = std.sys.Clock.wall()
+        old.ns -= ICON_AGE_NS + 1
+        std.sys.Fs.set_times(path, .At(old), .At(old))?
+        assert IconCopy.last(path) is .Some(copy) && !copy.is_good(std.sys.Clock.wall().ns)
+        assert keep_icon(path, IconCopy.last(path), one.view_of(), true) is .Some(_)
+        assert IconCopy.last(path) is .Some(copy) && !copy.is_good(std.sys.Clock.wall().ns)
+        assert keep_icon(path, IconCopy.last(path), one.view_of(), false) is .Some(same) && same == path
+        assert IconCopy.last(path) is .Some(copy) && copy.is_good(std.sys.Clock.wall().ns)
+        std.sys.Fs.set_times(path, .At(old), .At(old))?
+        let second = other_place(path)
+        assert keep_icon(path, IconCopy.last(path), two.view_of(), false) is .Some(place) && place == second
+        assert IconCopy.last(path) is .Some(copy) && copy.path == second
+        assert keep_icon(path, IconCopy.last(path), three.view_of(), false) is .Some(third) && third == path
     }
 }

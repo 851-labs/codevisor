@@ -10,7 +10,9 @@ fn prompt_source(
         .Some(.Unrecognized(_)) | .None => {}
     }
     if agent is .Some(chat) && !chat.is_empty() { return .Agent { chat: chat.clone(), machine: machine.clone() } }
-    if attribution is .Some(app) && !app.plugin.is_empty() { return .App(app.plugin.clone()) }
+    if attribution is .Some(app) && !app.plugin.is_empty() {
+        return .App { plugin: app.plugin.clone(), view: app.view_id.clone() }
+    }
     .Written
 }
 /// Who sent a message that waits on the machine. The queue calls an event one of the system.
@@ -29,3 +31,5 @@ fn history_source(i: api.TranscriptItem) -> client.chats.PromptSource {
     }
     .Written
 }
+/// A message of an agent that gives no ids has that of its turn, until an event names it.
+fn message_id(i: api.TranscriptItem) -> str { (i.message_id ?? i.id).clone() }

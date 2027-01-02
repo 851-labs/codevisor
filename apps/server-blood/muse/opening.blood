@@ -34,7 +34,7 @@ priv fn Session.prepare(session: Session, opening: server.harness.Opening, folde
     session.change { mut state =>
         state.attachment.identify(key)
         state.mapper.scope = key.clone()
-        if state.choices.model is .None || started.owned("modelId") is .Some(_) { state.choices.model = started.owned("modelId") }
+        if started.owned("modelId") is .Some(model) { state.choices.name_model(model) }
     }
     let listed = try session.client.request("model/list", server.values.object().with_text("sessionId", key))
     if listed is .Ok(answer) { session.change { mut state => state.choices.take_models(models_from(answer)) } }
@@ -75,8 +75,9 @@ priv fn Session.ask_to_resume(session: Session, id: str, more: server.values.Val
 
 priv fn Choices.take_models(mut choices: Choices, move models: Vec<Model>) {
     choices.models = models
-    if choices.model is .Some(_) { return }
-    for model in choices.models { if model.is_active { choices.model = .Some(model.id.clone()); break } }
+    if choices.choice is .Model { .. } { return }
+    let at = choices.models.find_index({ model => model.is_active }) ?? return
+    choices.name_model(choices.models[at].id.clone())
 }
 
 priv fn gateway_config(gateway: Option<server.harness.ToolGateway>) -> server.values.Value {

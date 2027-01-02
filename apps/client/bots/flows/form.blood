@@ -5,11 +5,12 @@ fn State.sheet_on(mut s: State, m: kit.DialogMsg, known: client.workspaces.Snaps
         let _ = s.groups.on_prompt(m, mut cmds)
         return s.rebuild(known, cmds.now())
     }
-    if s.editor is .Closed | .Queued(_) | .Saving(_, _) { return }
+    if s.editor is .Closed | .Saving(_, _) | .Linking(_) { return }
+    if s.editor is .Queued(f) && !(f.is_renting() && m is .Close(.Cancel)) { return }
     match m {
         .Shown { .. } => { let _ = s.sheet.on(m, mut cmds) }
         .Close(.Confirm) => {
-            if s.editor is .Failed(_, _) { s.edit(.Retry, mut cmds) }
+            if s.editor is .Failed(_, _) | .Unlinked(_, _) { s.edit(.Retry, mut cmds) }
             else if s.editor is .Loading(_) { s.edit(.Retry, mut cmds) }
             else { s.edit(.Save, mut cmds) }
             if s.editor is .Queued(_) { s.rebuild(known, cmds.now()) }
@@ -25,17 +26,17 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
         .Closed | .Copying(_, _) => return
         .Target => { o.text = "No machines available"; o.can_confirm = false }
         .Loading(f) => {
-            o.title = f.action.title()
+            o.title = f.errand.action().title()
             o.confirm_title = "Try Again"
             if f.options is .Failed(reason) { o.text = reason.clone() }
             else if f.models is .Failed(reason) { o.text = reason.clone() }
             else { o.status = "Checking availability…"; o.can_confirm = false }
         }
         .Editing(f) => {
-            o.title = f.action.title()
-            o.confirm_title = if f.action is .Fork { "Fork" } else if f.action is .New { "Create" } else { "Save" }
-            o.can_confirm = f.valid() && !s.projects.changing()
-            if f.action is .Edit && known.machine(f.machine) is .Some(machine) {
+            o.title = f.errand.action().title()
+            o.confirm_title = if f.errand is .Fork(_) { "Fork" } else if f.errand is .New(_) { "Create" } else { "Save" }
+            o.can_confirm = f.valid() && s.has_room(f) && !s.projects.changing()
+            if f.errand is .Edit(_) && known.machine(f.machine) is .Some(machine) {
                 let name = std.text.trim(f.name)
                 o.title = if name.is_empty() { "New Bot" } else { name.clone() }
                 let n = s.projects.count()
@@ -47,39 +48,45 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
         .Confirm(f) => {
             o.title = "Delete ${f.name}?"
             o.text = "Its chat and worktrees will be removed. Unpushed work will be lost."
-            o.confirm_title = f.action.title()
+            o.confirm_title = f.errand.action().title()
             o.header = .Leading
             o.is_destructive = true
         }
-        .Queued(f) | .Saving(_, f) => {
-            o.title = f.action.title()
-            o.status = if f.host is .Sandbox(_) { "Starting sandbox…" } else { "Saving…" }
+        .Queued(f) | .Saving(_, f) | .Linking(f) => {
+            o.title = f.errand.action().title()
+            o.status = f.status()
             o.can_confirm = false
             o.confirm_title = ""
-            o.cancel_title = ""
+            if !(s.editor is .Queued(_) && f.is_renting()) { o.cancel_title = "" }
+        }
+        .Unlinked(f, reason) => {
+            o.title = f.errand.action().title()
+            o.text = "The bot was created. Retry to link its workspace. $reason"
+            o.confirm_title = "Retry"
         }
         .Failed(f, reason) => {
-            o.title = "${f.action.title()} failed"
+            o.title = "${f.errand.action().title()} failed"
             o.text = reason.clone()
             o.confirm_title = "Try Again"
-            if !(f.action is .Delete) { o.can_confirm = f.valid() && !s.projects.changing() }
+            if !(f.errand is .Delete(_)) { o.can_confirm = f.valid() && !s.projects.changing() }
         }
     }
-    if s.editor is .Loading(f) | .Editing(f) && f.action is .New {
+    if s.editor is .Loading(f) | .Editing(f) && f.errand is .New(_) {
         o.focus = ["setup", "identity", "rows", "name", "line", "trailing", "value", "field"]
     }
     let side = match s.editor {
         .Editing(f) | .Loading(f) => 72.0
-        .Failed(f, _) => if f.action is .Delete { 0.0 } else { 72.0 }
-        .Closed | .Target | .Confirm(_) | .Queued(_) | .Saving(_, _) | .Copying(_, _) => 0.0
+        .Failed(f, _) => if f.errand is .Delete(_) { 0.0 } else { 72.0 }
+        .Closed | .Target | .Confirm(_) | .Queued(_) | .Saving(_, _) | .Copying(_, _)
+        | .Linking(_) | .Unlinked(_, _) => 0.0
     }
     kit.dialog_with_icon(mut v, "editor", s.sheet, o, p, { m => .Sheet(m) }, side, { mut v, size =>
         if s.editor is .Editing(f) | .Loading(f) | .Failed(f, _) && side > 0.0 { f.portrait(size, p, mut v) }
     }) { mut v, w =>
         if s.editor is .Loading(f) { s.identity(f, known, w, p, mut v) }
-        if s.editor is .Failed(f, _) && !(f.action is .Delete) { s.identity(f, known, w, p, mut v) }
+        if s.editor is .Failed(f, _) && !(f.errand is .Delete(_)) { s.identity(f, known, w, p, mut v) }
         if s.editor is .Editing(f) {
-            if f.action is .Edit {
+            if f.errand is .Edit(_) {
                 v.col("settings", ui.Box { w: .Fixed(w), h: .Hug, gap: 20.0 }) { mut v =>
                     s.identity(f, known, w, p, mut v)
                     v.scope("attached", { (move m: client.bot_projects.Msg) -> Msg => .Project(move m) }) { mut v =>
@@ -93,8 +100,10 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
         }
     }
 }
+/// Whether all is there that a person can choose from.
+fn Form.is_ready(f: Form) -> bool { f.options is .Ready(_) && (f.errand is .Edit(_) || f.models is .Ready(_)) }
 priv fn Form.portrait(f: Form, size: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let ready = f.options is .Ready(_) && (f.action is .Edit || f.models is .Ready(_))
+    let ready = f.is_ready()
     let state = kit.ControlState { is_enabled: ready }
     let preview = kit.ChoiceTile { side: size, radius: size / 2.0, inset: 0.0, role: .Button, state }
     kit.choice_tile(mut v, "portrait", "Edit Mascot", false, preview, p, .Editor(.Customize)) { mut v, side =>
@@ -104,12 +113,12 @@ priv fn Form.portrait(f: Form, size: f32, p: kit.Palette, mut v: ui.View<Msg>) {
 priv fn State.identity(
     s: State, f: Form, known: client.workspaces.Snapshot, w: f32, p: kit.Palette, mut v: ui.View<Msg>
 ) {
-    let can_move = f.action is .New | .Fork
+    let can_move = f.can_move()
     let target = f.target()
     let machine = if f.host is .Sandbox(profile) { "Sandbox · ${profile.name}" }
         else if known.machine(target) is .Some(m) { m.name.clone() } else { "Machine unavailable" }
     v.col("setup", ui.Box { h: .Hug, align: .Center, gap: kit.FORM_GAP }) { mut v =>
-        kit.form_group(mut v, "identity", "", "", w, p) { mut v =>
+        kit.form_group(mut v, "identity", "", s.host_note(f), w, p) { mut v =>
             let first = kit.FormRow { title: "Name", is_read_by_control: true, is_first: true, w }
             kit.form_row(mut v, "name", first, p) { mut v =>
                 let field = kit.TextField { w: kit.max_form_control_width(w), prompt: "Bot name", is_plain: true }
@@ -138,20 +147,20 @@ priv fn State.identity(
                 }
             } else { kit.form_value(mut v, "machine", row, machine, p) }
         }
-        if !(f.action is .Edit) && f.models is .Ready(_) {
+        if !(f.errand is .Edit(_)) && f.models is .Ready(_) {
             kit.form_group(mut v, "model", "Model", "", w, p) { mut v => f.model_picker(w, p, mut v) }
         }
-        if f.action is .Fork {
+        if f.errand is .Fork(fork) {
             let source = if s.find(f.key()) is .Some(b) { b.name.clone() } else { "this bot" }
             let typed = std.text.trim(f.name)
             let name = if typed.is_empty() { "the new bot" } else { typed.clone() }
-            let detail = if f.transfer { "All agents belonging to $source will be transferred to $name." }
+            let detail = if fork.transfer { "All agents belonging to $source will be transferred to $name." }
                 else { "All agents will stay with $source." }
             kit.form_group(mut v, "agents", "Agents", detail, w, p) { mut v =>
                 let label = "Transfer All Agents"
                 let line = kit.FormRow { title: label.clone(), is_read_by_control: true, w, is_first: true }
                 kit.form_row(mut v, "line", line, p) { mut v =>
-                    kit.switch(mut v, "transfer", label, f.transfer, kit.Switch {}, p) { on => .Editor(.Transfer(on)) }
+                    kit.switch(mut v, "transfer", label, fork.transfer, kit.Switch {}, p) { on => .Editor(.Transfer(on)) }
                 }
             }
         }
@@ -159,15 +168,16 @@ priv fn State.identity(
 }
 priv fn Form.model_picker(f: Form, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let .Ready(models) = f.models else { return }
+    let model = models.now()
     let row = kit.FormRow { title: "Model", is_read_by_control: true, w, is_first: true }
     kit.form_row(mut v, "model", row, p) { mut v =>
-        let look = picker(mut v, models[f.model].title, w, p)
-        kit.pop_up_button(mut v, "pick", "Model", models[f.model].title, look, p, .Editor(.PickModel))
+        let look = picker(mut v, model.title, w, p)
+        kit.pop_up_button(mut v, "pick", "Model", model.title, look, p, .Editor(.PickModel))
     }
-    let params = models[f.model].parameters
+    let params = model.parameters
     for i in 0..params.len() {
         let param = params[i]
-        let value = f.value(param)
+        let value = models.value(param)
         let choice = param.choices.find({ c => c.value == value }) ?? continue
         let row = kit.FormRow { title: param.title.clone(), is_read_by_control: true, w }
         kit.form_row(mut v, "param-$i", row, p) { mut v =>
@@ -183,11 +193,11 @@ priv fn picker(mut v: ui.View<Msg>, value: str, w: f32, p: kit.Palette) -> kit.P
     move look
 }
 
-fn Form.key(f: Form) -> str { "bot:${f.machine.text}:${f.id}" }
+fn Form.key(f: Form) -> str { "bot:${f.machine.text}:${f.id()}" }
 
 pub fn State.ask_model(s: State) -> Option<Msg> needs { client.models.Models } {
     let .Editing(f) = s.editor else { return .None }
-    if !(f.action is .Edit) { return .None }
+    if !(f.errand is .Edit(_)) { return .None }
     let key = f.key()
     let m = s.pages.ask_model(key) ?? return .None
     .Some(.Talk(move key, move m))

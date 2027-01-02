@@ -1,6 +1,7 @@
 namespace server.managed
 
-pub struct Update { pub stage: str, pub device: str, pub allows_idle: bool, pub version: str }
+/// `staged` is the folder with the new runner.
+pub struct Update { pub staged: str, pub device: str, pub allows_idle: bool, pub version: str }
 
 struct Places { data: str, runner: str, pending: str, previous: str }
 
@@ -9,15 +10,15 @@ priv const MARKER: str = "RUNNER_UPDATE"
 pub fn activate(data: str, update: Update) -> bool needs { server.app.AppHost } fails { Trouble } {
     let root = server.files.folder_of(data)
     let places = Places { data: data.clone(), runner: server.files.join(root, "runner"), pending: server.files.join(root, "runner.pending"), previous: server.files.join(root, "runner.previous") }
-    if server.files.exists_itself(places.pending) { fail trouble(0, "A previous update needs recovery") }
-    if (stored_assignment(data) ?? server.values.missing()).said("deviceId") != update.device { fail trouble(0, "Sandbox changed") }
-    if !is_wanted_build(update) { fail trouble(0, "The runner archive does not match the requested release") }
+    if server.files.exists_itself(places.pending) { fail broken("A previous update needs recovery") }
+    if (stored_assignment(data) ?? server.values.missing()).said("deviceId") != update.device { fail broken("Sandbox changed") }
+    if !is_wanted_build(update) { fail broken("The runner archive does not match the requested release") }
 
-    checked(try server.files.write_text(server.files.join(update.stage, "VERSION"), "${update.version}\n"))?
+    checked(try server.files.write_text(server.files.join(update.staged, "VERSION"), "${update.version}\n"))?
     server.files.remove_tree_quietly(places.previous)
     if !has_stopped(places, update.allows_idle)? { return false }
-    if (try places.swap(update.stage)) is .Err(problem) {
-        places.restore(update.stage)
+    if (try places.swap(update.staged)) is .Err(problem) {
+        places.restore(update.staged)
         launch_again(places)
         fail problem
     }
@@ -25,7 +26,7 @@ pub fn activate(data: str, update: Update) -> bool needs { server.app.AppHost } 
 }
 
 priv fn is_wanted_build(update: Update) -> bool needs { std.sys.Fs } {
-    let text = server.files.text_of(server.files.join(update.stage, "BUILD.json")) ?? ""
+    let text = server.files.text_of(server.files.join(update.staged, "BUILD.json")) ?? ""
     let build = server.values.parse_json_text(text) ?? server.values.missing()
     let pair: Option<std.text.Pair> = try std.text.split_once(update.version, "-alpha.")
     let .Some(parts) = pair else { return build.said("version") == update.version }
@@ -39,7 +40,7 @@ priv fn has_stopped(places: Places, allows_idle: bool) -> bool needs { server.ap
 }
 
 priv fn has_drained(data: str) -> bool needs { server.app.AppHost } fails { Trouble } {
-    let .Ok(line) = move try std.os.unix_connect(server.files.join(data, UPDATE_SOCKET)) else { fail trouble(0, "The running sandbox can't be reached") }
+    let .Ok(line) = move try std.os.unix_connect(server.files.join(data, UPDATE_SOCKET)) else { fail broken("The running sandbox can't be reached") }
     defer std.os.close_quiet(move line)
     if !say_to(line, PAUSE) { return false }
     let _ = try std.sys.Net.shutdown_write(line)

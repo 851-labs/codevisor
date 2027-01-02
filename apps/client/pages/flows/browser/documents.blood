@@ -13,10 +13,7 @@ pub fn State.documents_turn(
         for leaf in mut s.tabs[i].leaves {
             if !(leaf.content is .Editor(e) && e.has_page()) { continue }
             let .Editor(part) = std.mem.replace(mut leaf.content, .Placeholder(.Empty)) else { continue }
-            let outside: Option<ui.Id> = .None
-            for card in s.cards {
-                if card.tab == tab && card.pane == leaf.pane && card.frame is .Window(key, _) { outside = .Some(key) }
-            }
+            let outside = card_window(s.cards, tab, leaf.pane)
             let visible = outside.is_some() || shown && s.selected == i
             let (is_new, all) = part.page_turn(mut window, visible, of, news, outside)
             if is_new { changed = true }

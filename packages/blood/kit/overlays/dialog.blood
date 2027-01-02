@@ -110,6 +110,10 @@ pub struct Dialog {
     pub is_destructive: bool = false
     /// Whether it can be confirmed now, for a form that isn't complete.
     pub can_confirm: bool = true
+    /// The same for the other buttons. In a setup they stay in their places while an answer is on its way.
+    pub can_cancel: bool = true, pub can_alternate: bool = true
+    /// Dots between the buttons of a setup that asks one question after the other.
+    pub steps: DialogSteps = DialogSteps {}
     pub position: DialogPosition = .Center
     pub w: f32 = 420.0
     /// What takes the keyboard first: a path of keys in the body, such as `["name", "field"]`. Without one it
@@ -117,10 +121,13 @@ pub struct Dialog {
     pub focus: Vec<str> = []
 }
 
+/// The question `at`, from 0 on, of `count`. A single one shows nothing.
+@derive(Copy, Eq, Show) pub struct DialogSteps { pub at: u64 = 0, pub count: u64 = 0 }
+
 /// The room a dialog keeps to the edges of its window.
 priv const DIALOG_MARGIN: f32 = SPACE_XL
-priv const DIALOG_PADDING: f32 = 20.0
-priv const MIN_DIALOG_BUTTON_WIDTH: f32 = 84.0
+const DIALOG_PADDING: f32 = 20.0
+const MIN_DIALOG_BUTTON_WIDTH: f32 = 84.0
 priv const DIALOG_SYMBOL_SIZE: f32 = 20.0
 /// The body keeps this much in a window too low for it.
 priv const MIN_DIALOG_BODY_HEIGHT: f32 = 40.0
@@ -296,7 +303,7 @@ priv fn dialog_title<Msg>(mut v: ui.View<Msg>, o: Dialog, w: f32, p: Palette) ->
 priv fn title_bar<Msg>(mut v: ui.View<Msg>, title: str, p: Palette) -> f32 {
     let font = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
     v.stack("head", ui.Box { h: .Fixed(SHEET_BAR_HEIGHT + SPACE_M) }) { mut v =>
-        let radius = p.clamped_radius(SHEET_RADIUS)
+        let radius = p.sheet_radius()
         let bar = ui.Style {
             radii: .Some(ui.CornerRadii.new(radius, radius, 0.0, 0.0)), bg: .Some(p.ink(if p.dark { 0.025 } else { 0.0 }))
         }
@@ -362,7 +369,7 @@ pub fn sidebar_sheet<Msg: std.Clone>(
     let panel = v.open_stack("panel", ui.Box { w: .Fixed(at.w), h: .Fixed(h), style: v.style(dialog_motion(o, p)) })
     sheet_surface(mut v, p)
     let columns = v.open_row("columns", ui.Box { h: .Fill })
-    let radius = p.clamped_radius(SHEET_RADIUS)
+    let radius = p.sheet_radius()
     // The sidebar sits on the opaque sheet. Window sidebar material would show the scrim through it.
     let sidebar_fill = ui.Color.mix_srgb(p.content_background, p.foreground, if p.dark { 0.18 } else { 0.086 })
     let look = ui.Style { bg: .Some(sidebar_fill), radii: .Some(ui.CornerRadii.new(radius, 0.0, 0.0, radius)) }

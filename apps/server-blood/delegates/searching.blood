@@ -33,11 +33,18 @@ pub fn search(app: server.app.App, chat: str, wanted: Search) -> server.values.V
 }
 
 pub fn agent_item(app: server.app.App, chat: str, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
-    let before: Option<f64> = .None
+    let place = place_above(app, chat, id)?
+    let before = place
     loop {
-        let page = records_before(app, chat, before)?
-        for record in page.records { if record.id == id { return shown_item(with_full_bodies(app, chat, record)?) } }
-        let .Some(older) = page.older else { fail server.http.not_found("Item not found: $id") }
+        let page = transcript_page(app, chat, before)?
+        for item in page.items_of("items") {
+            let holder = item.said("id")
+            if id != holder && !id.starts_with("$holder:") { continue }
+            for record in records_of(app, chat, item)? { if record.id == id { return shown_item(with_full_bodies(app, chat, record)?) } }
+            fail server.http.not_found("Item not found: $id")
+        }
+        if place is .Some(_) { fail server.http.not_found("Item not found: $id") }
+        let .Some(older) = older_than_page(page) else { fail server.http.not_found("Item not found: $id") }
         before = .Some(older)
     }
 }
@@ -57,7 +64,7 @@ priv fn filters_of(wanted: Search) -> Filters fails { server.http.Refused } {
 priv fn matching(app: server.app.App, chat: str, records: Vec<Record>, filters: Filters) -> Vec<Record> needs { server.app.AppHost } fails { server.http.Refused } {
     let found: Vec<Record> = []
     for record in records {
-        if (filters.kinds.len() > 0 && !filters.kinds.contains(record.kind)) || !is_by_tool(record, filters.tool) { continue }
+        if (filters.kinds.len() > 0 && !filters.kinds.contains(record.source.kind())) || !is_by_tool(record, filters.tool) { continue }
         let searched = if holds_text(record.text, filters.query) { record.clone() } else { with_full_bodies(app, chat, record)? }
         if holds_text(searched.text, filters.query) { found.push(searched) }
     }
@@ -66,7 +73,7 @@ priv fn matching(app: server.app.App, chat: str, records: Vec<Record>, filters: 
 
 priv fn is_by_tool(record: Record, tool: Option<str>) -> bool {
     if tool is .None { return true }
-    let .Some(name) = record.tool else { return false }
+    let .Some(name) = record.source.tool() else { return false }
     holds_text("$name ${record.payload.owned("kind") ?? ""}", tool)
 }
 
@@ -75,8 +82,8 @@ priv fn holds_text(text: str, wanted: Option<str>) -> bool { if wanted is .Some(
 priv fn hit(record: Record, query: Option<str>) -> server.values.Value {
     server.values.object()
         .with_text("itemId", record.id)
-        .with_text("kind", record.kind)
-        .with_some_text("tool", record.tool)
+        .with_text("kind", record.source.kind())
+        .with_some_text("tool", record.source.tool())
         .with_text("at", record.at)
         .with_text("snippet", snippet(record.text, query))
 }
@@ -97,8 +104,8 @@ priv fn boundary(text: str, at: u64) -> u64 {
 }
 
 priv fn shown_item(record: Record) -> server.values.Value {
-    let shown = server.values.object().with_text("itemId", record.id).with_text("kind", record.kind).with_text("at", record.at)
-    if record.kind != "tool" { return shown.with_text("text", shown_as_text(record.payload.get("text"))) }
+    let shown = server.values.object().with_text("itemId", record.id).with_text("kind", record.source.kind()).with_text("at", record.at)
+    if !(record.source is .Tool { .. }) { return shown.with_text("text", shown_as_text(record.payload.get("text"))) }
     let payload = record.payload
     shown.with_some_text("tool", payload.owned("title")).with_some_text("status", payload.owned("status")).with_copy_as("input", payload, "rawInput").with_copy_as("output", payload, "rawOutput")
 }

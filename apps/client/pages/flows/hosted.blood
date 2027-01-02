@@ -9,13 +9,15 @@ pub fn State.hosted(w: client.workspaces.Workspace, title: str, chat: client.wor
     tab.leaves[0].content = .Placeholder(move content)
     let s = State {
         id: w.id.clone(), machine: w.machine.clone(), main_chat: .Some(chat.clone()), tabs: [move tab], remote: []
+        host_harness: w.harness.clone()
     }
     s.refresh_strip()
     s
 }
 
 /// Renaming the host leaves the draft, focus and the other panes intact.
-pub fn State.rename_host(mut s: State, title: str) {
+pub fn State.rename_host(mut s: State, title: str, harness: str) {
+    s.host_harness = harness.clone()
     for i in 0..s.tabs.len() {
         let j = s.tabs[i].leaves.find_index({ l => l.is_main(s.main_chat) }) ?? continue
         s.tabs[i].leaves[j].title = title.clone()
@@ -56,7 +58,7 @@ pub fn State.draw_hosted<M: std.Storable>(
             }
         } else {
             v.scope("part", { (move m: Msg) -> M => send(move m) }) { mut v =>
-                tab.draw_leaf(one, .Pane, s, keys, p, mut v)
+                tab.draw_leaf(one, client.contents.PaneLayout {}, s, keys, p, mut v)
             }
         }
     }
@@ -72,8 +74,13 @@ pub fn State.has_split(s: State) -> bool { s.tabs[s.selected].leaves.len() > 1 }
 /// Shared bot panes are siblings of the conversation. Receiving one never moves the keyboard.
 pub fn State.reconcile_hosted(mut s: State, w: client.workspaces.Workspace, now: u64) {
     s.reconcile(w, now)
+    s.fold_hosted()
+}
+/// A bot has no tabs. What somebody opened in one stands beside the rest, with the keyboard.
+pub fn State.fold_hosted(mut s: State) {
     if s.tabs.len() < 2 { return }
-    let home = s.index_of("bot:${w.id.text}") ?? return
+    let home = s.index_of("bot:${s.id.text}") ?? return
+    let opened = if s.selected == home { "" } else { s.selected_id().to_owned() }
     s.tabs.swap(0, home)
     let focused = s.tabs[0].panes.focused()
     let last = focused
@@ -81,6 +88,7 @@ pub fn State.reconcile_hosted(mut s: State, w: client.workspaces.Workspace, now:
         if s.tabs[1].leaves.len() != 1 { break }
         let id = s.tabs[1].id.text.clone()
         let pane = s.tabs[0].panes.tree.split(last, .Right) ?? break
+        if id == opened { focused = pane }
         let tab = s.tabs.remove(1) catch { std.NotFound => break }
         let leaf = tab.leaves.remove(0) catch { std.NotFound => break }
         s.receive(id, move leaf, 0, pane)
@@ -92,19 +100,28 @@ pub fn State.reconcile_hosted(mut s: State, w: client.workspaces.Workspace, now:
 }
 
 /// Only the page tree comes back from disk. The bot retains its own live conversation and draft.
-pub fn State.restore_hosted(mut s: State, w: client.workspaces.Workspace, layouts: Layouts) {
-    if !(s.device is .Off) { return }
-    let .Loaded(rows) = layouts.rows else { return }
+/// Says whether it goes on with the closes that the machine hasn't heard.
+pub fn State.restore_hosted(mut s: State, mounted: client.workspaces.Workspace, layouts: Layouts) -> bool {
+    if !(s.device is .Off) { return false }
+    let .Loaded(rows) = layouts.rows else { return false }
+    let w = layouts.without_closes(mounted)
     s.device = .Changed(.New)
-    let text = rows.lookup(layout_key(w.id)) ?? return
-    let restored = State.from_layout(w, text)
-    let home = restored.index_of("bot:${w.id.text}") ?? return
-    let j = restored.tabs[home].leaves.find_index({ leaf => leaf.is_main(w.main_chat) }) ?? return
+    let own = rows.lookup(layout_key(w.id))
+    let restored = if own is .Some(text) { State.from_layout(w, text) } else {
+        let raw = layouts.legacy.lookup(std.text.lower(w.id.text)) ?? return false
+        State.restore(w, import_swift(w, raw, layouts.legacy_cards, w.main_chat.clone()) ?? return false)
+    }
+    let home = restored.index_of("bot:${w.id.text}") ?? return false
+    let j = restored.tabs[home].leaves.find_index({ leaf => leaf.is_main(w.main_chat) }) ?? return false
     let chat = restored.tabs[home].leaves[j].descriptor.clone()
     restored.tabs[home].leaves[j].content = .Placeholder(move chat)
     restored.tabs[home].leaves[j].title = w.title.clone()
-    restored.device = .Ready(.Saved(text.clone()))
+    restored.device = if own is .Some(text) { .Ready(.Saved(text.clone())) } else { .Changed(.New) }
+    restored.host_harness = w.harness.clone()
     restored.reconcile_hosted(w, 0)
     restored.refresh_strip()
+    let resumes = layouts.has_closes(w)
+    if resumes { restored.resume_closes(mounted, layouts.waiting) }
     s = move restored
+    resumes
 }

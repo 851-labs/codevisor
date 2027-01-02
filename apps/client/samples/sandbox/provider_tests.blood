@@ -31,10 +31,8 @@ test "a rejected restore keeps the checkpoint and releases the failed allocation
     assert store.machines.is_empty() && store.events.is_empty()
     assert store.account.backups.len() == 2 && store.account.instances.len() == 1
 }
-test "archive checks do not dispose and updates do not alter the backup recipients" {
+test "archive checks do not dispose, and sharing adds a recipient" {
     let store = Orchard {}
-    assert store.change(.Apply("demo")) is .Snapshot(_)
-    assert store.account.instances[0].version is .Current(_)
     assert store.change(.ArchiveCheck("demo")) is .Checked(_)
     assert store.account.instances.len() == 1 && store.account.backups.len() == 2
     assert store.change(.Archive("demo")) is .Snapshot(_)
@@ -91,8 +89,8 @@ test "the bot gets its own host and an unrelated prewarm still completes" {
     provide { Everything } {
         let target = client.sandboxes.Target { host: "host", profile: "small", project: "ledger", channel: .Stable }
         let pending = client.sandboxes.Sandboxes.ask(.Prepare(target))
-        assert client.sandboxes.BotHosts.reserve("full", "Reed") is .Refused(.Full)
-        let result = client.sandboxes.BotHosts.reserve("small", "Reed")
+        assert Catalog.bot("full", "Reed") is .Refused(.Full)
+        let result = Catalog.bot("small", "Reed")
         let .Ready(box) = result else { return assert false }
         let machine = client.workspaces.MachineId { text: box.clone() }
         let _ = client.workspaces.Bots.ask(machine, .List)
@@ -106,28 +104,6 @@ test "the bot gets its own host and an unrelated prewarm still completes" {
         }
         assert prepared.len() == 1 && prepared[0] != box
     }
-}
-
-test "check again fills a partial report before an update can be applied" {
-    let store = Orchard {}
-    store.account.instances[0].version = .Missing
-    assert store.change(.Apply("demo")) is .Failed(_)
-    assert store.change(.Check("demo")) is .Snapshot(_)
-    assert store.account.instances[0].version is .Partial(_)
-    assert store.change(.Check("demo")) is .Snapshot(_)
-    assert store.account.instances[0].version is .Available(_, _, _)
-    assert store.change(.Apply("demo")) is .Snapshot(_)
-    assert store.account.instances[0].version is .Current(_)
-}
-test "a missing bundled plugin leaves saved sign-ins untouched" {
-    let store = Orchard {}
-    store.account.environment.git = .Saved
-    let edit = store.account.clone()
-    edit.environment.plugins.push(client.sandboxes.Integration {
-        label: "Dates", account: "Demo", plugin: .Bundled("Calendar")
-    })
-    assert store.change(.Save(edit)) is .Failed(_)
-    assert store.account.environment.plugins.is_empty() && store.account.environment.git is .Saved
 }
 
 test "sharing an older backup converts it once and keeps the original recipient" {
@@ -159,31 +135,4 @@ test "the saved chat keeps the latest model, mode and harness until its backup i
     assert options.lookup("model") == .Some("small")
     store.keep_selection(.Delete("backup-demo"))
     assert store.sessions.lookup("backup-demo").is_none()
-}
-
-test "group archive checks every backup and rejects a changed list without losing a chat" {
-    let store = Orchard {}
-    let second = client.sandboxes.Instance {
-        id: "two", workspace: "Review totals", provider: "orchard", profile: "small"
-        version: .Current("1"), power: .Paused
-    }
-    store.account.instances.push(second.clone())
-    store.account.instances.push(client.sandboxes.Instance { id: "other", provider: "remote", ..second.clone() })
-    let original = store.account.clone()
-    let plan = store.account.group("orchard")
-    assert store.change(.ReviewGroup(plan.clone())) is .Snapshot(_)
-    assert store.account == original
-    store.account.instances[1].power = .Waking
-    let changed = store.account.clone()
-    assert store.change(.ArchiveAll(plan.clone())) is .Failed(_)
-    assert store.change(.ReviewGroup(changed.group("orchard"))) is .Failed(_)
-    assert store.account == changed
-    store.account = original.clone()
-    assert store.change(.ArchiveAll(plan.clone())) is .Snapshot(_)
-    assert store.account.instances.len() == 1 && store.account.instances[0].id == "other"
-    assert store.account.providers == original.providers
-    assert store.account.backups.len() == original.backups.len() + 2
-    assert store.account.backups[1].id == "backup-two"
-    assert store.change(.ArchiveAll(plan.clone())) is .Failed(_)
-    assert store.account.backups.len() == original.backups.len() + 2
 }

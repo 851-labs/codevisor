@@ -1,0 +1,201 @@
+/// The rows of a form: what a provider wants to know, in the order that it gives.
+namespace client.providers.settings
+
+/// The page of one profile. Each change is saved by itself.
+pub fn profile(id: str, s: client.providers.State) -> client.settings.rows.Page<Msg> {
+    let .Some(f) = s.page(id) else {
+        if !s.is_loaded() { return client.settings.rows.Page { body: .Loading("Loading sandbox profile…") } }
+        return client.settings.rows.Page { body: .Empty(client.settings.rows.EmptyPage {
+            icon: .Sandbox, title: "Profile unavailable", text: "Go back to Sandboxes and choose another profile."
+        }) }
+    }
+    let remove = client.settings.rows.Button.destructive(
+        "Delete…", Msg.AskRemoveProfile { id: id.clone(), name: f.name.clone() }
+    )
+    let accounts = s.accounts()
+    let title = if accounts.find({ a => f.account() == .Some(a.id.clone()) }) is .Some(a) { s.title(a) }
+        else { f.vendor.display_name.clone() }
+    let out = client.settings.rows.Page.new(sections(f, .Page(id.clone()), title))
+    if out.body is .Sections(all) && !all.is_empty() {
+        let changed = all.clone()
+        changed[changed.len() - 1].buttons.push(move remove)
+        out.body = .Sections(move changed)
+    }
+    if f.problem() is .Some((why, .None)) {
+        out.notices.push(client.settings.rows.Notice { id: "profile", kind: .Error, title: "This wasn’t saved", text: why })
+    }
+    if f.account() is .None {
+        out.notices.push(client.settings.rows.Notice {
+            id: "alone", kind: .Warning, title: "This profile has no provider"
+            text: "Its provider was deleted, so no chat can start with it."
+        })
+    }
+    out
+}
+
+/// What is open over the list. `typed` has what is in its fields and wasn’t sent yet.
+pub fn sheet(
+    s: client.providers.State, typed: client.settings.rows.Typed
+) -> Option<client.settings.rows.Sheet<Msg>> {
+    if s.open is .Vendors {
+        let rows = [
+            client.settings.rows.Row.open(
+                "vendor-${v.id.text()}", v.display_name, .Quiet, Msg.Act(.Choose(v.id.text()))
+            ).with_quiet_icon(client.icons.for_sandbox(v.id.text())) for v in s.vendors()
+        ]
+        if rows.is_empty() { rows.push(.sentence("none", "No provider can be reached now. Try again in a moment.")) }
+        let page = client.settings.rows.Page.new([client.settings.rows.Section.new("", move rows)])
+        page.row_height = .Some(40.0)
+        return .Some(client.settings.rows.Sheet {
+            id: "vendors", page, confirm: Msg.Act(.Close), cancel: Msg.Act(.Close)
+            look: kit.Dialog {
+                header: .Setup, title: "Choose a Sandbox Vendor", w: kit.SETUP_WIDTH, confirm_title: "", can_confirm: false
+            }
+        })
+    }
+    let f = s.sheet()?
+    // The rows keep what was sent: a field that already has the typed text in its row would forget it.
+    let ahead = f.clone()
+    for (row, text) in typed.fields {
+        if (try row.strip_prefix(FIELD)) is .Ok(key) { ahead = ahead.written(key, text) }
+    }
+    let (title, action) = match f.subject {
+        .NewAccount => ("Set Up ${f.vendor.display_name}", "Add Provider")
+        .Account { .. } => ("Edit ${f.vendor.display_name}", "Save")
+        .NewProfile { .. } | .Profile { .. } => ("New Profile", "Add Profile")
+    }
+    let heading = ""
+    if f.is_profile() {
+        let accounts = s.accounts()
+        if accounts.find({ a => f.account() == .Some(a.id.clone()) }) is .Some(a) { heading = s.title(a) }
+    }
+    let saving = f.is_saving()
+    let look = kit.Dialog {
+        header: .Setup, title, w: kit.SETUP_WIDTH, confirm_title: action.clone()
+        can_confirm: !saving && ahead.is_complete({ key => typed.length("$FIELD$key") })
+    }
+    if saving { look.status = "One moment…" }
+    let back: Option<Msg> = .None
+    if f.subject is .NewAccount { look.back_title = "Back"; back = .Some(.Act(.Back)) }
+    let page = client.settings.rows.Page.new(sections(f, .Sheet, heading))
+    if f.problem() is .Some((why, .None)) {
+        page.notices.push(client.settings.rows.Notice { id: "form", kind: .Error, text: why })
+    }
+    .Some(client.settings.rows.Sheet {
+        id: "set up ${f.vendor.id.text()} $action", look, page, confirm: Msg.Act(.Save), cancel: Msg.Act(.Close), back
+    })
+}
+/// The rows of fields start with it, and the window finds secrets by it.
+pub const FIELD: str = "field-"
+
+priv fn sections(
+    f: client.providers.Form, spot: client.providers.Spot, title: str
+) -> Vec<client.settings.rows.Section<Msg>> {
+    let shown = f.shown()
+    shown.retain { s => !s.is_replaced }
+    let first: Vec<client.settings.rows.Row<Msg>> = []
+    if f.is_profile() {
+        let name = client.settings.rows.Row.field<Msg>(
+            "$FIELD${client.providers.NAME}", "Profile name", f.name, .Write(spot.clone(), client.providers.NAME.clone())
+        )
+        if std.text.trim(f.name).is_empty() { name = name.in_state(missing("Enter a name.")) }
+        first.push(move name)
+    }
+    let pausing: Vec<client.settings.rows.Row<Msg>> = []
+    let more: Vec<client.settings.rows.Row<Msg>> = []
+    let (notes, changed): (Vec<str>, Vec<str>) = ([], [])
+    let has_guide = false
+    for s in shown {
+        let r = row(s, f, spot)
+        match s.field.section {
+            .Some(.Advanced) => {
+                more.push(move r)
+                if s.is_custom() { changed.push(s.field.label.clone()) }
+                if s.field.supports_image_install == .Some(true) { has_guide = true }
+            }
+            .Some(.Lifecycle) => {
+                pausing.push(move r)
+                if s.field.description is .Some(text) { notes.push(text.clone()) }
+            }
+            .Some(.Unrecognized(_)) | .None => first.push(move r)
+        }
+    }
+    if hourly(shown) is .Some(rate) {
+        first.push(.value("cost", "GPU cost while running", "$$${std.text.fmt_f64_fixed(rate, 2)}/hr"))
+    }
+    let main = client.settings.rows.Section.new<Msg>(title, move first)
+    if !title.is_empty() { main.symbol = client.icons.for_sandbox(f.vendor.id.text()) }
+    let out: Vec<client.settings.rows.Section<Msg>> = [move main]
+    if !pausing.is_empty() {
+        out.push(client.settings.rows.Section.new("", move pausing).noted(std.text.join(notes, " ")))
+    }
+    let help = if f.is_profile() { "" } else { instructions(f.vendor) }
+    if !more.is_empty() {
+        let is_open = f.has_open_folds()
+        let wanted: client.providers.Folds = if is_open { .Closed } else { .Open }
+        let fold = client.settings.rows.Row.open<Msg>(
+            "advanced", "Advanced", if is_open { .Quiet } else { .Words(std.text.join(changed, ", ")) }
+            .Act(.Fold(spot.clone(), wanted))
+        ).with_fold(is_open)
+        let rows: Vec<client.settings.rows.Row<Msg>> = [move fold]
+        if is_open {
+            rows.append_move(move more)
+            if has_guide {
+                rows.push(.button("guide", "Start sandboxes faster", .new("Preinstall Codevisor…", .ShowImageGuide)))
+            }
+        }
+        out.push(client.settings.rows.Section.new("", move rows).noted(help))
+    } else if !help.is_empty() { out[out.len() - 1].note = help }
+    out
+}
+priv fn instructions(v: api.SandboxProviderInfo) -> str {
+    if v.setup_instructions is .Some(text) { return text.clone() }
+    let secret = v.account_fields.find({ f => f.type_ is .Secret }) ?? return ""
+    secret.help.clone() ?? ""
+}
+priv fn missing(words: str) -> client.settings.rows.RowState<Msg> { .Failed { reason: words.clone(), again: .None } }
+
+priv fn row(
+    s: client.providers.Shown, f: client.providers.Form, spot: client.providers.Spot
+) -> client.settings.rows.Row<Msg> {
+    let (key, msg) = (s.field.key.clone(), Msg.Write(spot.clone(), s.field.key.clone()))
+    let control: client.settings.rows.Control<Msg> = match s.input {
+        .Text => .Field { value: s.value.clone(), prompt: s.prompt(), msg }
+        // The button of the sheet sends it with the rest.
+        .Secret { .. } => .Secret { status: .Quiet, prompt: s.prompt(), done: "", msg }
+        .Switch => .Switch { is_on: s.value == "true", size: .Mini, msg }
+        .Menu(all) => .Choice {
+            options: [choice(c) for c in all], selected: s.value.clone(), msg, more: []
+            // Only this one has room for a price beside each.
+            picker: if all.any({ c => c.hourly_rate_usd is .Some(_) }) { .Search("Search") } else { .PopUp }
+        }
+        .Mac(all) => .Choice {
+            options: [client.settings.rows.Choice.new(h.server, h.name) for h in all]
+            selected: if s.value.is_empty() { "Choose a Mac" } else { s.value.clone() }, msg, more: [], picker: .PopUp
+        }
+    }
+    let about = if s.field.section is .Some(.Lifecycle) { "" } else { s.field.description.clone() ?? "" }
+    if s.input is .Mac(all) && all.is_empty() { about = "None of your connected Macs can run this" }
+    let out = client.settings.rows.Row.new("$FIELD$key", s.field.label, move control).about(about)
+    if s.is_advanced() { out.indent = 0.0 }
+    if f.problem() is .Some((why, .Some(of))) && of == key { return out.in_state(missing(why)) }
+    if spot is .Page(_) && !s.is_complete(0) { return out.in_state(missing("This is still missing.")) }
+    out
+}
+priv fn choice(c: api.SandboxAccountMaximumsResponseChoice) -> client.settings.rows.Choice {
+    let out = client.settings.rows.Choice.new(c.value, c.label)
+    if c.hourly_rate_usd is .Some(rate) { out.menu_detail = "$$${std.text.fmt_f64_fixed(rate, 2)}/hr" }
+    out
+}
+/// What the chosen GPUs cost together, where the provider says what one does.
+priv fn hourly(all: Vec<client.providers.Shown>) -> Option<f64> {
+    for s in all {
+        let .Menu(choices) = s.input else { continue }
+        let .Some(c) = choices.find({ c => c.value == s.value }) else { continue }
+        let .Some(rate) = c.hourly_rate_usd else { continue }
+        let count: f64 = 1.0
+        for other in all { if other.field.key == "${s.field.key}Count" { count = std.num.parse_f64(other.value) ?? 1.0 } }
+        return .Some(rate * count)
+    }
+    .None
+}

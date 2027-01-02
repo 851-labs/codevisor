@@ -9,8 +9,11 @@ pub struct Patience {
     /// How long a new version has to appear among the programs that run. macOS checks a new app before its first start,
     /// and a large one takes a while.
     pub appearing_ms: i64 = 20_000
-    /// How long a new version may say nothing. One that reads all of its data says so several times a second.
+    /// How long a new version may say nothing. What it says only counts when something has moved, so this is no limit for
+    /// the whole start: with much data on a slow disk it takes as long as it takes.
     pub silence_ms: i64 = 60_000
+    /// The same while it works on its data. A single write to a slow disk can take minutes, and nobody sees it move.
+    pub working_ms: i64 = 600_000
     /// How long the old version has to run before the guard leaves it alone. A server that finds its database in use
     /// takes a few seconds to end.
     pub staying_ms: i64 = 10_000
@@ -49,8 +52,10 @@ pub fn Attempt.guard(
     move attempt: Attempt, record: str, patience: Patience = Patience {}
 ) -> Attempt needs { Machine, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     let attempt = move attempt
+    if attempt.state is .AwaitingRights { .. } { attempt.move_on(.AskedAgain, record) }
+    if attempt.rights() == .Administrator { Machine.hold_root_mode(attempt.change()) }
     let watch = Watch.begin()
-    while !attempt.state.is_final() && !attempt.was_replaced(record) {
+    while !attempt.state.is_over() && !attempt.was_replaced(record) {
         watch.listen(attempt)
         if attempt.was_closed(watch) { break }
         let .Some(event) = attempt.next_event(watch, patience) else {
@@ -111,7 +116,7 @@ priv fn Attempt.next_event(
         .Starting { .. } => attempt.judge(watch, patience)
         .Restoring { why } => .Some(attempt.restore(why))
         .Reopening { .. } => .Some(attempt.reopen())
-        .Healthy | .NotInstalled { .. } | .Restored { .. } | .RestoreFailed { .. } => .None
+        .Healthy | .NotInstalled { .. } | .Restored { .. } | .RestoreFailed { .. } | .AwaitingRights { .. } => .None
     }
 }
 
@@ -204,7 +209,8 @@ priv fn Attempt.start_new(attempt: Attempt) -> Option<Event> needs { Machine, st
 priv fn Attempt.judge(
     attempt: Attempt, watch: Watch, patience: Patience
 ) -> Option<Event> needs { Machine, std.sys.Fs } {
-    let is_silent = watch.silent_ms >= patience.silence_ms
+    let limit_ms = if watch.heard is .Some(Report { progress: .Checking, .. }) { patience.working_ms } else { patience.silence_ms }
+    let is_silent = watch.silent_ms >= limit_ms
     // One that never said anything perhaps never started.
     let .Some(report) = watch.heard else {
         if attempt.never_ran(watch, patience) { return .Some(Event.NewVersionEnded { why: .Crashed }) }
@@ -233,6 +239,10 @@ priv fn Attempt.never_ran(attempt: Attempt, watch: Watch, patience: Patience) ->
 }
 
 priv fn Attempt.restore(attempt: Attempt, why: Reason) -> Event needs { Machine, std.sys.Fs } {
+    if attempt.rights() == .Administrator && !attempt.gain_rights() {
+        attempt.start_current()
+        return .RightsRefused
+    }
     if (try attempt.bring_back(why == .DamagedData)) is .Ok(_) { return .OldVersionBack }
     // Whatever is in place now has to run again.
     attempt.start_current()

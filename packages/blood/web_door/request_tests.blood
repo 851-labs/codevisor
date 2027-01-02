@@ -1,0 +1,69 @@
+namespace web_door
+
+priv fn said(text: str) -> Verdict { look(std.bytes.of_str(text), basic("browser", "right"), basic("machine", "other")) }
+priv fn key() -> str { "Proxy-Authorization: ${basic("browser", "right")}\r\n" }
+priv fn refuses(text: str, why: Refusal) -> bool { said(text) is .Refuse(r) && r == why }
+
+test "a tunnel and a page by its whole address pass, with the password of the machine instead of ours" {
+    let asked = "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n${key()}User-Agent: a\r\n\r\n"
+    assert said("${asked}rest") is .Pass { head, size, wish: .Tunnel } && size == asked.len
+        && head.to_str()? == "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nUser-Agent: a\r\nProxy-Authorization: ${basic("machine", "other")}\r\n\r\n"
+    let sends = "POST http://localhost:3000/a?b=1 HTTP/1.1\r\n${key()}content-length: 12\r\n\r\n"
+    assert said(sends) is .Pass { wish: .Body(12), .. }
+    assert said("GET http://localhost:3000/ HTTP/1.1\r\n${key()}\r\n") is .Pass { wish: .Body(0), .. }
+}
+
+test "a WebSocket without a tunnel passes too, and neither has a length" {
+    assert said("GET http://a/ HTTP/1.1\r\n${key()}Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n") is .Pass { wish: .Upgrade, .. }
+    assert refuses("GET http://a/ HTTP/1.1\r\n${key()}Upgrade: websocket\r\nContent-Length: 0\r\n\r\n", .Malformed)
+    assert refuses("CONNECT a:443 HTTP/1.1\r\n${key()}Content-Length: 5\r\n\r\n", .Malformed)
+}
+
+test "a status counts only when nobody can read it otherwise" {
+    for (line, status) in [("HTTP/1.1 200 OK", 200u64), ("HTTP/1.0 407 No", 407), ("HTTP/1.1 407\r\n\r\n", 407), ("HTTP/1.1 101 S", 101)] {
+        assert status_of(std.bytes.of_str(line)) == .Some(status)
+    }
+    for line in [
+        "HTTP/1.1  407 No", "HTTP/1.1   407 No", " HTTP/1.1 407 No", "xxHTTP/1.1 407 No", "\r\nHTTP/1.1 407 No", "HTTP/1.1\t407 No"
+        "HTTP/1.1 4070 No", "HTTP/1.1 40 7 No", "HTTP/1.1 +407 No", "HTTP/2 407 No now", "http/1.1 407 No", "ICY 407 No now", "HTTP/1.1 407", ""
+    ] { assert status_of(std.bytes.of_str(line)).is_none() }
+}
+
+test "without the password everything gets the same no" {
+    let wrong = "Proxy-Authorization: ${basic("browser", "wrong")}\r\n"
+    for start in ["CONNECT a:443", "GET http://a/", "GET /v1/info", "OPTIONS *", "nonsense", ""] {
+        for shown in ["", wrong.clone(), "Proxy-Authorization: right\r\n", "Authorization: ${basic("browser", "right")}\r\n"] {
+            assert refuses("$start HTTP/1.1\r\n$shown\r\n", .Password)
+        }
+    }
+    assert refuses("GET http://a/ HTTP/1.1\r\n${key()}$wrong\r\n", .Password)
+    assert refuses("GET http://a/ HTTP/1.1\r\n${key()}${key()}\r\n", .Password)
+    let endless = std.bytes.Bytes.new()
+    while endless.len() < LONGEST_HEAD { endless.push_str("x") }
+    assert look(endless.view_of(), "a", "b") is .Refuse(.Password)
+}
+
+test "a page that writes the words of a proxy into what it sends is still only a page" {
+    let words = "CONNECT localhost:4310 HTTP/1.1\r\n${key()}\r\n"
+    assert refuses("POST / HTTP/1.1\r\nHost: 127.0.0.1:5000\r\nOrigin: https://a.example\r\nContent-Length: ${words.len}\r\n\r\n$words", .Password)
+    assert refuses("POST / HTTP/1.1\r\nX: a\r\n$words\r\n", .NotForWeb)
+}
+
+test "the password doesn't open the machine's own server" {
+    for target in ["/v1/info", "*", "https://a/", "ws://a/", "a:80"] {
+        assert refuses("GET $target HTTP/1.1\r\n${key()}\r\n", .NotForWeb)
+    }
+    for target in ["/v1/info", "a", "http://a:80/"] { assert refuses("CONNECT $target HTTP/1.1\r\n${key()}\r\n", .NotForWeb) }
+}
+
+test "a head that two readers could end in different places is refused" {
+    let start = "POST http://a/ HTTP/1.1\r\n${key()}"
+    for line in [
+        "Content-Length: 1\r\nContent-Length: 2\r\n", "Content-Length: +1\r\n", "Content-Length: 1, 1\r\n", "Content-Length:\r\n"
+        "Transfer-Encoding: chunked\r\n", " folded: a\r\n", "Name : a\r\n", "no colon\r\n", "A: b\nC: d\r\n", "A: b\rC: d\r\n", ": a\r\n"
+    ] { assert refuses("$start$line\r\n", .Malformed) }
+    for first in ["GET  http://a/ HTTP/1.1", "GET http://a/ HTTP/1.0", "GET http://a/", "GET http://a/ b HTTP/1.1"] {
+        assert refuses("$first\r\n${key()}\r\n", .Malformed)
+    }
+    assert said("$start") is .More
+}

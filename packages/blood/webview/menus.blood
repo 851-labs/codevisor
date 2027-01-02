@@ -1,0 +1,20 @@
+namespace webview
+
+/// For where the client shows the menu of a page itself. `Command.Choose` tells the page what somebody took.
+pub fn Menu.choices(m: Menu) -> ui.Menu<Choice> {
+    let menu = ui.Menu.new<Choice>()
+    menu.put_items(m.id, m.items)
+    menu
+}
+priv fn ui.Menu.put_items(mut menu: ui.Menu<Choice>, id: u64, items: Vec<MenuItem>) {
+    for item in items {
+        if item.kind is .Line { menu.line(); continue }
+        if item.items is .Some(inside) {
+            menu.menu(item.label) { mut all => all.put_items(id, inside) }
+            continue
+        }
+        menu.item(item.label, Choice { id, command: item.id })
+        menu.enabled(item.enabled)
+        if item.kind is .Checked { menu.checked(true) }
+    }
+}

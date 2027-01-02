@@ -1,6 +1,7 @@
 namespace server.desktops
 
-struct Scraper { program: str, has_control_socket: bool, too_old: Option<str> }
+/// The program that shares a screen. An older wayvnc is there, but can't do what it takes.
+enum Scraper { X11 { program: str }, Wayvnc { has_control_socket: bool }, OldWayvnc { version: str } }
 
 struct Shown { is_x11: bool, shows: str, env: Vec<(str, str)> }
 
@@ -17,30 +18,38 @@ fn shown_from(session: Session) -> Option<Shown> {
 
 fn Machine.scraper_for(machine: Machine, is_x11: bool) -> Option<Scraper> needs { std.sys.Process } {
     if is_x11 {
-        for program in ["X0tigervnc", "x0vncserver"] { if machine.has_program(program) { return .Some(Scraper { program: program.clone(), has_control_socket: false, too_old: .None }) } }
+        for program in ["X0tigervnc", "x0vncserver"] { if machine.has_program(program) { return .Some(.X11 { program: program.clone() }) } }
         return .None
     }
     if !machine.has_program("wayvnc") { return .None }
-    let too_old = old_version_in(machine.run("wayvnc", ["--version"]))
-    if too_old is .Some(_) { return .Some(Scraper { program: "wayvnc", has_control_socket: false, too_old }) }
+    if old_version_in(machine.run("wayvnc", ["--version"])) is .Some(version) { return .Some(.OldWayvnc { version: version.clone() }) }
     let help = machine.run("wayvnc", ["--help"])
-    .Some(Scraper { program: "wayvnc", has_control_socket: help.code == 0 && help.output.contains("--socket"), too_old: .None })
+    .Some(.Wayvnc { has_control_socket: help.code == 0 && help.output.contains("--socket") })
 }
 
-fn Scraper.shown_name(scraper: Scraper) -> str { if scraper.program == "X0tigervnc" { "x0vncserver" } else { scraper.program.clone() } }
+fn Scraper.shown_name(scraper: Scraper) -> str {
+    match scraper {
+        .X11 { program } => if program == "X0tigervnc" { "x0vncserver" } else { program.clone() },
+        .Wayvnc { .. } | .OldWayvnc { .. } => "wayvnc",
+    }
+}
 
 fn Scraper.old_text(scraper: Scraper) -> Option<str> {
-    let version = scraper.too_old ?? return .None
-    .Some("${scraper.program} $version is too old; 0.5 or newer is needed")
+    let .OldWayvnc { version } = scraper else { return .None }
+    .Some("wayvnc $version is too old; 0.5 or newer is needed")
 }
 
 fn Scraper.words(scraper: Scraper, shown: Shown, socket: str) -> Vec<str> {
     let env = ["$name=$value" for (name, value) in shown.env]
-    if scraper.program == "wayvnc" { return wayland_words(env, socket, scraper.has_control_socket) }
+    let program = match scraper {
+        .X11 { program } => program.clone(),
+        .Wayvnc { has_control_socket } => return wayland_words(env, socket, has_control_socket),
+        .OldWayvnc { .. } => return wayland_words(env, socket, false),
+    }
     let words: Vec<str> = ["env"]
     words.append_cloned(env)
     words.append_cloned([
-        scraper.program.clone(), "-display", shown.shows.clone(), "-rfbunixpath", socket.clone(), "-rfbunixmode", "0600", "-rfbport", "-1", "-localhost", "-SecurityTypes", "None", "-AcceptSetDesktopSize=0",
+        program, "-display", shown.shows.clone(), "-rfbunixpath", socket.clone(), "-rfbunixmode", "0600", "-rfbport", "-1", "-localhost", "-SecurityTypes", "None", "-AcceptSetDesktopSize=0",
     ].to_vec())
     words
 }

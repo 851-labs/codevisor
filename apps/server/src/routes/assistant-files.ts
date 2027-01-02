@@ -3,6 +3,7 @@ import { basename } from "node:path"
 
 import type { AttachmentRef } from "@codevisor/api"
 import { attachmentRef } from "@codevisor/chat-core"
+import { mediaSizeIfShown } from "@codevisor/files"
 import { filesystemMimeType } from "@codevisor/machine-routes"
 
 import { run, type CodevisorServerServices } from "../server-context.js"
@@ -32,17 +33,17 @@ export const captureAssistantFile = async (
   }
   const name = "path" in input ? basename(input.path) : input.name
   const mimeType = "path" in input ? filesystemMimeType(input.path) : input.mimeType
-  return attachmentRef(
-    await run(
-      services.db.createDiskFile({
-        id: fileId,
-        name,
-        mimeType,
-        sizeBytes: stored.sizeBytes,
-        sha256: stored.sha256,
-        kind: mimeType.startsWith("image/") ? "image" : "file",
-        createdAt: new Date().toISOString()
-      })
-    )
+  const file = await run(
+    services.db.createDiskFile({
+      id: fileId,
+      name,
+      mimeType,
+      sizeBytes: stored.sizeBytes,
+      sha256: stored.sha256,
+      kind: mimeType.startsWith("image/") ? "image" : "file",
+      createdAt: new Date().toISOString()
+    })
   )
+  const size = await mediaSizeIfShown(services.attachments.objectPath(stored.sha256), mimeType)
+  return { ...attachmentRef(file), ...size }
 }

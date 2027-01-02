@@ -1,0 +1,59 @@
+/// Files that are dropped somewhere in the window.
+namespace client.window
+
+priv fn hold(mut d: kit.testing.TestWindow<Page, Msg>, phase: u32, x: f32, y: f32) {
+    d.scene.carry([ui.Parcel { source: "file:example.txt", name: "example.txt", kind: .Text }])
+    d.send_host_event(ui.engine.HostEvent {
+        kind: ui.engine.EV_DROP, mods: phase, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: 0
+    })
+    d.advance_ms(200)
+}
+priv const SIGN: str = "Drop to attach"
+
+test "New Chat takes a file wherever it is dropped on it" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        press(mut d, .NewChat)
+        turn(mut d, 8)
+        hold(mut d, ui.engine.DROP_OVER, 900.0, 760.0)
+        assert d.shows(SIGN)
+        // The sidebar isn't part of it.
+        hold(mut d, ui.engine.DROP_OVER, 100.0, 500.0)
+        assert !d.shows(SIGN)
+        hold(mut d, ui.engine.DROP_OVER, 900.0, 760.0)
+        hold(mut d, ui.engine.DROP_LAND, 900.0, 760.0)
+        turn(mut d, 4)
+        assert !d.shows(SIGN) && d.says("example.txt")
+    }
+}
+test "in a split only the pane under the pointer takes a file, also a side chat" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        open_workspace(mut d, "Chart token spend per model")
+        turn(mut d, 8)
+        press(mut d, .SplitRight)
+        rest(mut d)
+        let other = d.rect_of("Side Chat")
+        hold(mut d, ui.engine.DROP_OVER, 400.0, 200.0)
+        assert d.shows(SIGN) && d.rect_of(SIGN).right() < other.x
+        hold(mut d, ui.engine.DROP_OVER, other.x + 4.0, other.y + 4.0)
+        assert !d.shows(SIGN)
+        d.click("Side Chat")
+        turn(mut d, 8)
+        rest(mut d)
+        hold(mut d, ui.engine.DROP_OVER, other.x + 4.0, 200.0)
+        assert d.shows(SIGN) && d.rect_of(SIGN).x > 400.0
+    }
+}
+test "the conversation with a bot takes a file wherever it is dropped on it" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        press(mut d, .Bots)
+        deliver_bots(mut d)
+        d.click("Reed, No messages yet")
+        turn(mut d, 8)
+        rest(mut d)
+        hold(mut d, ui.engine.DROP_OVER, 800.0, 300.0)
+        assert d.shows(SIGN)
+    }
+}

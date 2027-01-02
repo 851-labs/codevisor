@@ -1,9 +1,12 @@
 /// Adapter: browser proxy sessions on the workspace machine.
 Package {
     name: "client.web_host"
-    caps: [.Clock, .Scheduler]
+    caps: [.Clock, .Net, .Random, .Scheduler]
     deps: [
         Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
+        Dep { name: "http_client", caps: [.Net, .Random, .Scheduler] }
+        Dep { name: "web_door", caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "worker", caps: [.Clock] }
         Dep { name: "api" }, Dep { name: "core" }, Dep { name: "client.workspaces" }, Dep { name: "client.web" }
     ]
 }

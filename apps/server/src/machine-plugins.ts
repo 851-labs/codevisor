@@ -47,7 +47,7 @@ interface ManagedPluginPlatform extends PluginPlatform {
 interface ServerPluginOptions
   extends
     Omit<ManagedPluginOptions, "skills">,
-    Pick<McpManagerConfig, "ios" | "launchEnvironment" | "makeComputerProvider"> {
+    Pick<McpManagerConfig, "ios" | "launchEnvironment" | "makeComputerProvider" | "tellBrowsers"> {
   readonly skills: SkillStore | undefined
   readonly serverKind: "local" | "remote"
   readonly port: number
@@ -123,6 +123,7 @@ const preparePlugins = (options: ServerPluginOptions, catalog: PluginCatalog) =>
       ...(skills === undefined ? {} : { skillSource: skills }),
       serverKind: options.serverKind,
       makeComputerProvider: options.makeComputerProvider,
+      tellBrowsers: options.tellBrowsers,
       ...(options.launchEnvironment === undefined
         ? {}
         : { launchEnvironment: options.launchEnvironment })

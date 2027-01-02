@@ -271,3 +271,62 @@ test "retry touches only the failed part and preserves an in-flight reading and 
     assert r.git is .Loading(current) && current == id
     assert r.activity.children is .Needed && r.size is .Ready(_, _)
 }
+
+test "another branch or checkout is read at once, and the same one waits for its turn" {
+    let space = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "w" }, title: "Work", root: .Some("/a")
+        machine: client.workspaces.MachineId { text: "m" }, git: client.workspaces.Decoration { branch: "main" }
+    }
+    let id = core.RequestId.new(1)
+    let r = Readings {}
+    r.follow(space, .None)
+    r.git = .Ready(id, api.WorkspaceGit { branch: .Some("main") })
+    r.size = .Ready(id, api.WorkspaceSize { bytes: .Some(100) })
+    r.follow(space, .None)
+    assert r.git is .Ready(_, _) && r.size is .Ready(_, _)
+    space.git.branch = "feature"
+    space.git.pull = .Some(client.workspaces.Pull { number: 42, title: "New" })
+    r.follow(space, .None)
+    assert r.git is .Due(_) && r.size is .Ready(_, _) && r.pull() is .None
+    // The answer still has the time before the pull request.
+    r.git = .Ready(id, api.WorkspaceGit { branch: .Some("feature"), pull_request: .Some(.None) })
+    assert r.pull() is .Some(pr) && pr.number == 42
+    space.root = .Some("/b")
+    r.follow(space, .None)
+    assert r.git is .Due(_) && r.size is .Due(_)
+}
+
+test "limits and context are read again when a turn of the focused chat begins or ends" {
+    let chat = client.workspaces.ChatId { text: "c" }
+    let other = client.workspaces.ChatId { text: "o" }
+    let space = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "w" }, title: "Work"
+        machine: client.workspaces.MachineId { text: "m" }
+        tabs: [
+            client.workspaces.Tab {
+                id: client.workspaces.TabId { text: "a" }, title: "One"
+                content: .Chat { id: chat.clone(), attention: .None }
+            }
+            client.workspaces.Tab {
+                id: client.workspaces.TabId { text: "b" }, title: "Two"
+                content: .Chat { id: other.clone(), attention: .None }
+            }
+        ]
+    }
+    let id = core.RequestId.new(1)
+    let r = Readings {}
+    r.follow(space, .Some(chat))
+    for attention in [client.workspaces.Attention.Working, .LimitReached] {
+        r.limits = .Ready(id, api.HarnessUsageLimits {
+            state: .Available, harness_id: "codex", windows: [], fetched_at: ""
+        })
+        r.context = .Ready(id, .None)
+        r.git = .Ready(id, api.WorkspaceGit { branch: .None })
+        space.tabs[1].content = .Chat { id: other.clone(), attention: attention.clone() }
+        r.follow(space, .Some(chat))
+        assert r.limits is .Ready(_, _) && r.context is .Ready(_, _)
+        space.tabs[0].content = .Chat { id: chat.clone(), attention: attention.clone() }
+        r.follow(space, .Some(chat))
+        assert r.limits is .Due(_) && r.context is .Due(_) && r.git is .Ready(_, _)
+    }
+}

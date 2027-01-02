@@ -10,15 +10,14 @@ priv const EXHAUSTED_PERCENT: f64 = 100.0
 
 fn limit_state(limits: server.values.Value, now: f64) -> LimitState {
     if !limits.is_text("state", "available") { return .Clear }
-    let is_exhausted = false
-    let latest: Option<f64> = .None
+    let state: LimitState = .Clear
     for window in limits.items_of("windows") {
         if (window.number_of("usedPercent") ?? 0.0) < EXHAUSTED_PERCENT { continue }
-        is_exhausted = true
-        if future_reset(window.owned("resetsAt"), now) is .Some(at) { latest = .Some(std.num.max(at, latest ?? at)) }
+        let latest: Option<f64> = if state is .Blocked { resets_at } { .Some(resets_at) } else { .None }
+        let next = future_reset(window.owned("resetsAt"), now)
+        state = if (if next is .Some(_) { next } else { latest }) is .Some(at) { .Blocked { resets_at: std.num.max(at, latest ?? at) } } else { .BlockedWithoutReset }
     }
-    if !is_exhausted { return .Clear }
-    if latest is .Some(resets_at) { .Blocked { resets_at } } else { .BlockedWithoutReset }
+    state
 }
 
 fn future_reset(resets_at: Option<str>, now: f64) -> Option<f64> {
@@ -32,4 +31,17 @@ fn check_after_backoff(checks: f64, now: f64) -> f64 {
     let wait = FIRST_BACKOFF_MS
     for _ in 0..checks.to_u64() { wait = std.num.min(wait * 2.0, LONGEST_BACKOFF_MS) }
     now + wait
+}
+
+test "the latest reset of what is used up counts, and one without a time still holds the chat" {
+    let window = server.values.object().with_real("usedPercent", 100.0)
+    let soon = window.clone().with_text("resetsAt", "2027-01-01T01:00:00.000Z")
+    let later = window.clone().with_text("resetsAt", "2027-01-01T02:00:00.000Z")
+    let fine = server.values.object().with_real("usedPercent", 50.0).with_text("resetsAt", "2027-01-01T09:00:00.000Z")
+    let now = time_of("2027-01-01T00:00:00.000Z") ?? 0.0
+    let all: Vec<Vec<server.values.Value>> = [[fine], [window.clone()], [soon.clone(), window.clone()], [window, later, soon]]
+    let state_of: Vec<LimitState> = [limit_state(server.values.object().with_text("state", "available").with("windows", server.values.list(windows.clone())), now) for windows in all]
+    assert state_of[0] is .Clear && state_of[1] is .BlockedWithoutReset
+    assert state_of[2] is .Blocked { resets_at } && resets_at == (time_of("2027-01-01T01:00:00.000Z") ?? 0.0)
+    assert state_of[3] is .Blocked { resets_at } && resets_at == (time_of("2027-01-01T02:00:00.000Z") ?? 0.0)
 }

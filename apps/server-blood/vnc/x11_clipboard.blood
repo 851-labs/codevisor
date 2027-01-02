@@ -30,7 +30,7 @@ priv const WRITES: [(str, str); 6] = [
 
 fn x11_watcher(x11: Vec<(str, str)>) -> Option<server.processes.Launch> needs { std.sys.Process, std.sys.ProcSys } {
     if xclip(x11, ["-version"]) is .None { return .None }
-    .Some(server.processes.Launch { program: "python3", args: ["-c", WATCHER.clone()], folder: "/", env: .Some(x11_environment(x11)), input: .Pipe, timeout_ns: 0 })
+    .Some(server.processes.Launch { program: "python3", args: ["-c", WATCHER.clone()], folder: "/", env: .Some(x11_environment(x11)), input: .Pipe, timeout_ns: .None })
 }
 
 fn start_work(app: server.app.App, x11: Vec<(str, str)>, wish: Wish, move news: std.sync.Sink<News>, outbox: server.http.Outbox) needs { server.app.AppHost } {
@@ -62,7 +62,7 @@ priv fn Work.tell(work: Work, news: News) {
 
 priv fn Work.place(work: Work, id: str, items: Vec<Vec<Copied>>) needs { server.app.AppHost } {
     let Some((copied, target)) = best_for_x11(items) else { return work.tell(.Placed { id: id.clone(), items: [], error: .Some(CANNOT_HOLD.clone()) }) }
-    let launch = xclip_launch(work.x11, ["-t", target, "-verbose"], .Pipe, 0)
+    let launch = xclip_launch(work.x11, ["-t", target, "-verbose"], .Pipe, .None)
     let said: str = ""
     let is_placed = false
     let answered = launch.converse(copied.data, { voice, bytes =>
@@ -108,12 +108,12 @@ priv fn best_for_x11(items: Vec<Vec<Copied>>) -> Option<(Copied, str)> {
 }
 
 priv fn xclip(x11: Vec<(str, str)>, words: Vec<str>) -> Option<Vec<u8>> needs { std.sys.Process, std.sys.ProcSys } {
-    let output = xclip_launch(x11, words, .Pipe, XCLIP_NS).exchange([]) ?? return .None
+    let output = xclip_launch(x11, words, .Pipe, .Some(XCLIP_NS)).exchange([]) ?? return .None
     if !(output.status is .Code { code: 0 }) || output.stdout.len() > MOST_COPIED_BYTES { return .None }
     .Some(output.stdout.view_of().to_vec())
 }
 
-priv fn xclip_launch(x11: Vec<(str, str)>, words: Vec<str>, input: std.sys.StdinMode, timeout_ns: u64) -> server.processes.Launch needs { std.sys.ProcSys } {
+priv fn xclip_launch(x11: Vec<(str, str)>, words: Vec<str>, input: std.sys.StdinMode, timeout_ns: Option<u64>) -> server.processes.Launch needs { std.sys.ProcSys } {
     let args: Vec<str> = ["-selection", "clipboard"]
     args.append_cloned(words)
     server.processes.Launch { program: "xclip", args, folder: "/", env: .Some(x11_environment(x11)), input, timeout_ns }

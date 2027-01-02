@@ -20,7 +20,12 @@ struct Seat<R> { route: R, showing: Showing, news: Vec<News> = [] }
 enum Controller<R> { Nobody, Asked(R), Holding(R) }
 /// After a failure that can pass by itself it goes on trying, less and less often. The views see why it failed until it
 /// works again. `Away` waits for the machine itself to answer the app.
-enum Retrying { No, Waiting { tries: u64, at_ms: u64 }, Away { tries: u64 }, Trying { tries: u64 } }
+enum Retry { Waiting { tries: u64, at_ms: u64 }, Away { tries: u64 }, Trying { tries: u64 } }
+enum Line { Once(client.desktops.Connection), Again { why: client.desktops.Failure, retry: Retry } }
+fn Line.connection(l: Line) -> client.desktops.Connection {
+    match l { .Once(now) => now.clone(), .Again { why, .. } => .Failed(why.clone()) }
+}
+fn Line.has_ended(l: Line) -> bool { l is .Once(.Off | .Failed(_)) | .Again { .. } }
 priv const RETRY_MS: [u64; 5] = [15_000, 30_000, 60_000, 120_000, 300_000]
 /// Nobody has looked at the clock yet.
 priv const UNSET: u64 = 0
@@ -30,6 +35,7 @@ enum Lost { No, Because(str), Again }
 priv const RETAKES_A_MINUTE: u64 = 3
 enum Presence { Seen, Unseen { since_ms: u64 }, Parked }
 
+// Independent: why control was lost is told before the connection says that it is.
 pub struct Desk<R> {
     pub id: u64
     pub machine: client.workspaces.MachineId
@@ -37,9 +43,8 @@ pub struct Desk<R> {
     pub transport: Transport
     priv seats: Vec<Seat<R>> = []
     priv controller: Controller<R> = .Nobody
-    priv connection: client.desktops.Connection = .Off
+    priv line: Line = .Once(.Off)
     priv presence: Presence = .Seen
-    priv retrying: Retrying = .No
     priv lost: Lost = .No
     /// When it asked for control again, within the last minute.
     priv retakes: Vec<u64> = []
@@ -66,10 +71,10 @@ priv fn Desk.is_led_by<R: std.Eq>(d: Desk<R>, route: R) -> bool {
 }
 /// The connection in the eyes of one view. For every other view than the one in control it is view only.
 priv fn Desk.seen_by<R: std.Eq>(d: Desk<R>, route: R) -> client.desktops.Connection {
-    if d.connection is .Live { since_ms, tries, .. } && !d.is_led_by(route) {
+    if d.line is .Once(.Live { since_ms, tries, .. }) && !d.is_led_by(route) {
         return .Live { control: .ViewOnly, since_ms, tries }
     }
-    d.connection.clone()
+    d.line.connection()
 }
 priv fn Desk.tell<R: std.Eq>(mut d: Desk<R>, i: u64) {
     let seen = d.seen_by(d.seats[i].route)
@@ -77,11 +82,10 @@ priv fn Desk.tell<R: std.Eq>(mut d: Desk<R>, i: u64) {
 }
 priv fn Desk.open<R: std.Eq>(mut d: Desk<R>, mut out: Vec<Order>) {
     d.controller = .Nobody
-    d.retrying = .No
     d.lost = .No
     d.heard = 100
     d.sizing = .Possible
-    d.connection = .Connecting { stage: .ReachingHost, since_ms: 0 }
+    d.line = .Once(.Connecting { stage: .ReachingHost, since_ms: 0 })
     out.push(.Open(if d.transport is .Native(display) { display.clone() } else { "" }))
     for i in 0..d.seats.len() { d.tell(i) }
 }
@@ -94,7 +98,7 @@ pub fn Desk.join<R: std.Eq + std.Clone>(mut d: Desk<R>, route: R, showing: Showi
     }
     d.presence = .Seen
     if d.displays is .Some(known) { d.seats[i].news.push(.Tell(.Mac(.Update(known.clone())))) }
-    if d.connection is .Off | .Failed(_) { d.open(mut out); return }
+    if d.line.has_ended() { d.open(mut out); return }
     if d.sizing is .Refused(_) { d.seats[i].news.push(.Tell(.Sizing(d.sizing.clone()))) }
     d.tell(i)
 }
@@ -134,7 +138,7 @@ pub fn Desk.set_volume<R>(mut d: Desk<R>, volume: u8, mut out: Vec<Order>) {
     d.sound(mut out)
 }
 priv fn Desk.sound<R>(mut d: Desk<R>, mut out: Vec<Order>) {
-    if d.transport is .Vnc || d.connection is .Off | .Failed(_) { return }
+    if d.transport is .Vnc || d.line.has_ended() { return }
     let now: u8 = if d.seats.any({ s => s.showing is .Visible }) { d.volume } else { 0 }
     if now == d.heard { return }
     d.heard = now
@@ -151,7 +155,10 @@ pub fn Desk.rest<R: std.Eq>(mut d: Desk<R>, now_ms: u64, mut out: Vec<Order>) ->
         out.push(.Send(.Control))
     }
     if d.seats.any({ s => !(s.showing is .Hidden) }) {
-        if d.presence is .Parked && d.connection is .Off { d.open(mut out) }
+        if d.presence is .Parked && d.line is .Once(.Off) {
+            for s in mut d.seats { s.news.push(.Tell(.Reopened)) }
+            d.open(mut out)
+        }
         d.presence = .Seen
         d.sound(mut out)
         return d.retry(now_ms, mut out)
@@ -159,36 +166,36 @@ pub fn Desk.rest<R: std.Eq>(mut d: Desk<R>, now_ms: u64, mut out: Vec<Order>) ->
     d.sound(mut out)
     if d.presence is .Seen { d.presence = .Unseen { since_ms: now_ms } }
     let .Unseen { since_ms } = d.presence else { return 0 }
-    let has_ended = d.connection is .Off | .Failed(_)
+    let has_ended = d.line.has_ended()
     let until = since_ms + if has_ended { 0 } else if d.seats.is_empty() { CLOSING_MS } else { LINGER_MS }
     if now_ms < until { return until - now_ms }
     d.presence = .Parked
     // Why the other side ended it stays there to read. Anything else is tried again when a view is back.
-    if d.connection is .Failed(why) && !passes(why) && !d.seats.is_empty() { return 0 }
-    d.retrying = .No
-    d.connection = .Off
+    if d.line.connection() is .Failed(why) && !passes(why) && !d.seats.is_empty() { return 0 }
+    d.line = .Once(.Off)
     d.controller = .Nobody
     out.push(.End)
     0
 }
 priv fn Desk.retry<R>(mut d: Desk<R>, now_ms: u64, mut out: Vec<Order>) -> u64 {
-    let .Waiting { tries, at_ms } = d.retrying else { return 0 }
+    let .Again { why, retry: .Waiting { tries, at_ms } } = d.line.clone() else { return 0 }
     if at_ms == UNSET {
         at_ms = now_ms + RETRY_MS[std.num.min(tries, RETRY_MS.len() - 1)]
-        d.retrying = .Waiting { tries, at_ms }
+        d.line = .Again { why: why.clone(), retry: .Waiting { tries, at_ms } }
     }
     if now_ms < at_ms { return at_ms - now_ms }
-    d.retrying = .Trying { tries }
+    d.line = .Again { why, retry: .Trying { tries } }
     d.heard = 100
     out.push(.Open(if d.transport is .Native(display) { display.clone() } else { "" }))
     0
 }
 /// Whether the rest of the app has an answer from the machine.
 pub fn Desk.reach<R>(mut d: Desk<R>, is_reached: bool) {
-    match d.retrying {
-        .Waiting { tries, .. } if !is_reached => d.retrying = .Away { tries }
-        .Away { tries } if is_reached => d.retrying = .Waiting { tries, at_ms: UNSET + 1 }
-        .No | .Waiting { .. } | .Away { .. } | .Trying { .. } => {}
+    let .Again { why, retry } = d.line.clone() else { return }
+    match retry {
+        .Waiting { tries, .. } if !is_reached => d.line = .Again { why, retry: .Away { tries } }
+        .Away { tries } if is_reached => d.line = .Again { why, retry: .Waiting { tries, at_ms: UNSET + 1 } }
+        .Waiting { .. } | .Away { .. } | .Trying { .. } => {}
     }
 }
 /// What goes wrong on the way, or when the host has trouble. What the other side decided is for the person.
@@ -231,17 +238,19 @@ priv fn Desk.retake<R: std.Eq + std.Clone + std.Storable>(
     }
     d.lost = .Again
     d.controller = .Asked(route.clone())
-    d.connection = next.clone()
+    d.line = .Once(next.clone())
     d.seats[i].news.push(.Tell(.Connection(.Live { control: .Requesting, since_ms, tries })))
     true
 }
 pub fn Desk.hear_connection<R: std.Eq + std.Clone + std.Storable>(mut d: Desk<R>, next: client.desktops.Connection) {
-    if d.retrying is .Trying { tries } {
+    let tries: u64 = if d.line is .Again { retry: .Trying { tries: before }, .. } {
         if next is .Connecting { .. } | .Off { return }
-        d.retrying = if next is .Failed(why) && passes(why) { .Waiting { tries: tries + 1, at_ms: UNSET } } else { .No }
-    } else if next is .Failed(why) && passes(why) { d.retrying = .Waiting { tries: 0, at_ms: UNSET } }
+        before + 1
+    } else { 0 }
     if d.retake(next) { return }
-    d.connection = next.clone()
+    d.line = if next is .Failed(why) && passes(why) {
+        .Again { why: why.clone(), retry: .Waiting { tries, at_ms: UNSET } }
+    } else { .Once(next.clone()) }
     // Control goes from one view to another by way of nobody. The one that asked hears only what came of it.
     let waits = d.controller is .Asked(_) && next is .Live { control: .ViewOnly, .. }
     if !waits {

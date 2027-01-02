@@ -12,6 +12,7 @@ priv enum TaskPhase {
 
 priv enum TaskEvent { Spawn, Tool { source: server.values.Value } }
 
+// Independent: Cursor fills in what it knows of a task, in any order.
 priv struct TaskInput {
     description: Option<str> = .None,
     prompt: Option<str> = .None,

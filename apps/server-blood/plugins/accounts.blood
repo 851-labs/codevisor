@@ -12,7 +12,7 @@ pub fn account_context(app: server.app.App, id: str, account: str) -> Option<ser
 
 pub fn whole_account_context(app: server.app.App, id: str, account: Option<str>) -> Option<server.values.Value> needs { server.app.AppHost } {
     try { server.plugins.accounts.chosen_context(app, id, account)? } catch {
-        server.vault.Refusal { .. } => .None,
+        server.vault.Refusal.Denied { .. } | server.vault.Refusal.Rejected { .. } | server.vault.Refusal.Unreachable { .. } | server.vault.Refusal.Outage { .. } => .None,
         server.db.Failure { .. } => .None,
     }
 }

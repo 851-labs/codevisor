@@ -1,0 +1,44 @@
+/// What the worker of a live view brings, as the window understands it.
+namespace client.live_view
+
+/// Which of the two pictures of a live view some pixels are for.
+@derive(Copy, Eq) pub enum Layer { App, Pointer }
+
+/// For the live view of this number. Nothing for what it has no use for. `show` puts pixels where the window draws
+/// from.
+pub fn State.understand(
+    s: State, number: u64, move update: client.computer.Update
+    show: (rfb.Bitmap, Layer) -> Option<kit.video.Surface>
+) -> Option<Msg> {
+    let one = s.view(number)?
+    let news: News = match move update {
+        .Waiting => .Waiting
+        .Starting(title) => .Starting(move title), .Renamed(title) => .Renamed(move title)
+        .HidePointer => .Cursor(.None)
+        .Pointer { shape, x, y, hot } => {
+            if !one.has_picture() { return .None }
+            let shape = show(shape, .Pointer) ?? return .None
+            .Cursor(.Some(kit.video.Cursor {
+                shape, x: x.to_f32(), y: y.to_f32(), hot_x: hot.to_f32(), hot_y: hot.to_f32()
+            }))
+        }
+        .Desktop(event) => match move event {
+            .Copied(_, _) | .CopiesUnavailable | .Clipboard(_) | .Sizing(_) | .ControlLost(_) => return .None
+            .Connection(.Live { .. }) | .Connection(.Connecting { .. }) => return .None
+            .Connection(.Reconnecting { .. }) => .Starting("Reconnecting…")
+            .Connection(.Off) => .Ended
+            .Connection(.Failed(reason)) => failed(reason)
+            .Notice(message) => .Failed(move message)
+            .OffScreen(why) => .OffScreen(why.is_some())
+            .Picture { frame, number: frame_number } => {
+                if !one.expects(frame_number) { return .None }
+                let .Pixels(pixels) = frame else { return .None }
+                if show(pixels, .App) is .Some(surface) { .Picture(surface, frame_number) }
+                else { .Failed("Couldn’t display the live view.") }
+            }
+            // A desktop cursor reports the hotspot within its image, not the agent's position.
+            .Cursor { .. } => return .None
+        }
+    }
+    .Some(.Heard(move news))
+}

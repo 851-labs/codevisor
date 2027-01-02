@@ -40,8 +40,8 @@ export function copyWindowsRuntime(bin) {
 }
 
 export async function windowsEnvironment(repo, output, blooded) {
-  const ghostty = await ghosttyLibrary(repo, output)
   const net = await netLibrary(repo, output)
+  const ghostty = await ghosttyLibrary(repo, output)
   const native = await windowsLibrary(repo, output, ghostty, net)
   const libraries = [native, ghostty, net, process.env.LIB]
   return { ...process.env, ...blooded, LIB: libraries.filter(Boolean).join(";") }
@@ -59,6 +59,7 @@ async function windowsLibrary(repo, output, ghostty, net) {
     join(native, "windows/confinement.c"),
     join(native, "windows/container.c"),
     join(sqlite.folder, "sqlite3.c"),
+    join(native, "process_usage.c"),
     join(native, "sqlite_host.c"),
     join(native, "screen_host.c"),
     join(native, "preview_host.c"),

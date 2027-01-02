@@ -48,7 +48,7 @@ The native permission worker reads the operating system again after each action 
 
 A request from another machine tells the person where to enable access. Opening local System Settings there would grant access on the wrong computer. On an unsupported local system the sheet explains why Continue is unavailable and leaves Not Now available.
 
-macOS asks for more than a click. System Settings wants the password of an administrator, or Touch ID, before it lets an app into Accessibility, and again for Screen Recording. That question comes from System Settings and not from Codevisor. Neither app prepares people for it on this sheet; the Swift app says it only for Full Disk Access. Screen Recording counts after a restart of the app, and later macOS asks once more whether the app may "bypass the system private window picker". Questions of macOS wait behind each other, so a second Allow while one is open brings that one to the front.
+macOS asks for more than a click. System Settings wants the password of an administrator, or Touch ID, before it lets an app into Accessibility, and again for Screen Recording. That question comes from System Settings and not from Codevisor. Our sheet says so as long as one of the two is still to be switched on. The Swift app says it only for Full Disk Access. Screen Recording counts after a restart of the app, and later macOS asks once more whether the app may "bypass the system private window picker". Questions of macOS wait behind each other, so a second Allow while one is open brings that one to the front.
 
 Allow leaves macOS's own question alone. System Settings opens only when macOS has nothing to ask, which is so after somebody has answered once. The Swift app opens it two seconds after the question, over it.
 
@@ -87,6 +87,8 @@ On macOS, `./b client` and `./b package` stage the same in-process CodevisorMacH
 
 The local package uses an ad hoc signature and a development bundle identifier. On a release Mac with `APPLE_CODESIGN_IDENTITY` set to the authorized Developer ID certificate, `./b package --sign` signs both native libraries and the app. It verifies the package against the Swift app's designated requirement before archiving. A signed update from the last Swift version preserved both Accessibility and Screen Recording access without another prompt.
 
+The releases are built with Xcode 27. With Xcode 26, Swift 6.3 leaves out the type of a task-local value that is an optional closure, in optimized builds only. The first action of an agent ended the app with it, and neither the tests nor a release showed it. So such a closure is in a type of its own, as in `ComputerUseConsent`.
+
 ### One set of hands for both apps
 
 `packages/swift/ComputerUse` reads other apps and operates them: the Accessibility tree, screenshots, clicks, keys, menus, windows, and the lock that keeps an agent off the keyboard while a person types. The Swift app uses it as a target of its own package, and our client through `CodevisorMacHost`. An agent gets the same answer from both, letter by letter, and a repair counts for both. When the Swift app goes, nothing here has to move.
@@ -97,11 +99,19 @@ The package asks one thing of its app, `ComputerUseWatcher`: may this chat still
 
 Stop, the end of the chat and a permission that was taken away count at once, also in the middle of a long text or a drag. Keys and buttons that are down are let go.
 
+A mouse down lifts the window of its app over all others, whoever sent the click, and nothing in the event prevents it. So the hands put the others back: first the front window of the active app, and then the rest from the back to the front, each once macOS has placed the one before. A raised window of an app in the background goes right below the front window of the active one.
+
+macOS refuses the single picture of a full-screen window whose Space doesn't show. The first frame of a stream works, so the hands take that one then.
+
 An agent's app believes that it is in front while a turn lasts, so menus and shortcuts work in the background. It is told otherwise when the turn or the connection ends. Nothing of this changes what the person has in front.
 
 ### The live view
 
 The client publishes the window of each chat, `AppPreviews` in the Mac library films it once somebody watches, and not before. Another window takes the place of the old one in the same stream. Up to four viewers can watch. Somebody who watches keeps the app in the menu.
+
+Every chat that can be seen in the window has a live view of its own, whichever of them has the keyboard: chats beside each other, and one that floats. There are up to four at once. Its place and size count for its chat. A chat that had none yet begins with the size that was chosen last, as in the Swift app.
+
+On one's own Mac the app is host and viewer at once. An endpoint can't connect to itself, so that viewer has another one with a key of its own, which no relay knows.
 
 It belongs to its chat and stands at the top right of it, above the composer and inside the split. It shows while there is a picture and goes with the app, with a window that is minimized, hidden or on another Space, and at once when somebody presses Stop. A click brings the app to the front on this computer. For an agent on another one it opens that machine's desktop.
 
@@ -139,12 +149,14 @@ The local preview samples a 64-pixel crop of that same pointer with its tip at t
 - [x] An agent that wants the foreground is refused as soon as somebody types, and nothing is sent. An app that doesn't answer any more gives a clear message after eight seconds, and the others go on meanwhile.
 - [x] With a split beside the chat, the live view stays while the keyboard is in the other one.
 - [x] Record a window with 10 frames a second and at most 640 points, and a display with its own time limit. Both files have that size and length. Two targets, none, a missing one and a second recording at once are refused. When the window disappears or the chat is archived, no file stays behind. Stop Recording in the menu bar ends only the recording.
+- [x] The sheet says that System Settings asks for an administrator’s password or Touch ID, until both permissions are there.
+- [x] Click by position in an app behind four other windows of three apps, in full and partly covered: every window is back in its place afterwards, with the client, another app and an app beside it as the active one.
+- [x] See a full-screen window from another Space, and a window behind a full-screen app.
+- [x] Two chats side by side each show the app of their agent, with its pointer: [live-view-two-chats.png](screens/live-view-two-chats.png). Moving, closing or clicking one leaves the other alone.
+- [x] A click on the live view brings the app to the front, above all others, and the menu calls it by its name, also after the agent went on to another app.
 
 ## Left
 
-- [ ] (M) Watch an agent that uses an app on another computer, with its pointer, and open that desktop from the live view. Simulated answers work.
-- [ ] (M) Two chats side by side each show the app of their agent. Now only the one that had the keyboard last does.
-- [ ] (S) Keep an app behind every window of mine while an agent clicks in it by position. Now only the window I work in comes back on top, in both apps.
-- [ ] (S) Show an agent a window on another Space, or behind a full-screen app. macOS refuses the single picture of it that `get_app_state` asks for, in both apps, but a recording of it works.
-- [ ] (S) Open a recording from the chat where the agent put it, with a real agent. The practice agent can't write its own answers.
-- [ ] (S) Say on the sheet that macOS asks for an administrator's password or Touch ID. Neither app does.
+- [ ] (M) Watch an agent that uses an app on another computer, with its pointer, and open that desktop from the live view. Simulated answers work. The pointer isn't sent yet: the host films the window alone, in both apps.
+- [ ] (S) Keep the order of the windows after a click by position when the active app has no window at all, such as the Finder after a click on the desktop. macOS then puts the others below the clicked one, in both apps.
+- [ ] (S) Show a recording in the chat where the agent put it. The tool gives the agent a picture in Markdown that names the video. A practice agent that answered with exactly that got only its alternative text, and no video.

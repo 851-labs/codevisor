@@ -15,8 +15,14 @@
 ///              All of it is an enum, or an Option. What isn't a state says why in the comment above it, `// Not a
 ///              state: …`. The finds from before the rule are in hidden/known.txt, which only gets shorter: take out
 ///              the line of what you correct. `./b style --suspects` lists what only a person can judge, with its
-///              place: `flags`, `options`, `texts`, `zero` and `sets`. `--known` lists the finds that wait, and
-///              `--server` says only what is about the server and its updater.
+///              place: `flags`, `options`, `texts`, `zero` and `sets`. That is a find as well, but for the
+///              folders that `OPEN` names in repository.blood. `--known` lists the finds that wait, and `--server`
+///              says only what is about the server and its updater.
+///              `--lives` puts all of it together: one line for each type or function whose fields may be one life in
+///              several places, the worst first, with a count for each area. Beside the above it reads `together` and
+///              `asked`, what functions change and ask side by side, `tied` and `exclusive`, what the places that make
+///              a value tell of it, `handle`, `named`, `empty` and `locals`. With `--upstream` it reads the packages
+///              that follow Miso and Blood. `--excused` lists what a comment excuses, with the reason.
 ///   icons      a case of kit.Symbol outside of apps/client/icons, which can switch the whole set.
 ///   platform   C, Objective-C or C++ in apps/client that isn't in a folder called mac, linux or windows.
 ///   kinds      a package in apps/client whose package.blood doesn't begin with its kind, as in `/// Part: …`, or that
@@ -55,7 +61,22 @@ pub fn main() -> u8 {
         let asked = tools.common.args()
         if asked.contains("--suspects") || asked.contains("--known") {
             let weight: tools.style.hidden.Weight = if asked.contains("--known") { .Sure } else { .Suspect }
-            for f in tools.style.hidden.find(repo.stateful) { if f.weight == weight { print_line(f.message()) } }
+            for f in tools.style.hidden.find(repo.stateful) { if f.sign.weight() == weight { print_line(f.message()) } }
+            return 0
+        }
+        if asked.contains("--lives") {
+            let is_upstream = asked.contains("--upstream")
+            let files = if is_upstream { repo.followed_files() } else { repo.stateful }
+            let tops: Vec<str> = if is_upstream { ["$SHARED/$name" for name in repo.upstream.packages] } else {
+                [CLIENT, SHARED, SERVERS[0], SERVERS[1]]
+            }
+            let all = tools.style.hidden.lives(tools.style.hidden.find(files))
+            for line in tools.style.hidden.counts(all, tops) { print_line(line) }
+            for l in all { print_line(l.message()) }
+            return 0
+        }
+        if asked.contains("--excused") {
+            for line in tools.style.hidden.excused(repo.stateful) { print_line(line) }
             return 0
         }
         let only_server = asked.contains("--server")

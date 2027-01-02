@@ -107,7 +107,7 @@ extension LocalCodevisorServerTests {
     )
     server.configureManagedService(
       LocalCodevisorManagedService(
-        start: { starts += 1 }, stop: { stops += 1 }, isJobRunning: { true }
+        start: { starts += 1 }, stop: { stops += 1 }, jobState: { .running(pid: 123) }
       ))
     guard case .unavailable = await server.ensureRunning() else {
       Issue.record("Expected a stalled start to fail")
@@ -141,7 +141,7 @@ extension LocalCodevisorServerTests {
       LocalCodevisorManagedService(
         start: {},
         stop: { stops += 1 },
-        isJobRunning: { false }
+        jobState: { .stopped }
       )
     )
 
@@ -182,13 +182,38 @@ extension LocalCodevisorServerTests {
         start: {
           starts += 1
           if starts == 2 { #expect(verified) }
-        }, stop: { stops += 1 }, isJobRunning: { true }))
+        }, stop: { stops += 1 }, jobState: { .running(pid: 123) }))
     #expect(await server.ensureRunning() == .started)
     #expect(starts == 2)
     #expect(stops == 1)
     let diagnostics = try FileManager.default.contentsOfDirectory(atPath: directory.path)
       .filter { $0.hasPrefix("startup-failure-") }
     #expect(diagnostics.count == 1)
+  }
+
+  @Test("Takes the service away first, and asks only a server that is still there", arguments: [0, 1])
+  func stopsServiceFirst(requestsNeeded: Int) async throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let client = FakeLocalServerClient(healthResults: [])
+    var stops = 0
+    let server = LocalCodevisorServer(
+      client: client, databasePath: directory.appendingPathComponent("db.sqlite").path,
+      logURL: directory.appendingPathComponent("server.log"),
+      shutdownProbe: { stops == 1 && client.shutdownRequests == requestsNeeded }
+    )
+    server.startupScheduler = AdvancingLocalServerScheduler().scheduler
+    server.configureManagedService(
+      LocalCodevisorManagedService(
+        start: {},
+        stop: {
+          #expect(client.shutdownRequests == 0)
+          stops += 1
+        }))
+
+    #expect(await server.shutdown())
+    #expect(stops == 1)
+    #expect(client.shutdownRequests == requestsNeeded)
   }
 
   @Test("A registration failure is reported, not worked around")

@@ -1,0 +1,33 @@
+namespace client.saved_chats.live
+
+/// Sealed by packages/cloud-crypto for a device with the secret that is 32 times 2.
+const SEALED: str = """
+{
+"version": 1,
+"sender": "pOCSkrZRwni5dyxWn1-puxPZBrRqtoyd-dwrRAn4ogk",
+"recipients": [
+{
+"deviceId": "me",
+"ephemeralPublicKey": "H3qkqaa8tfU_-vUx40pUdauxC-kd8elm3P_hRAX3Xns",
+"key": "KLQB0bjulQ3hjlSujPHpwxsv6HYbWgwySPM3h36pZcKrTTLBJowVoNqiJSYGGA9m"
+}
+],
+"nonce": "iD8AqMexdOHFOQaZ",
+"body": "hVhPtvI3NxqsV8-kZ3klhgLO0R_FhOf0ZhqsNjh7H9Iugi7Sj59BlT-2sR_HjoDcC2mZahIffxDMs-fOZg"
+}
+"""
+priv fn secret(byte: u8) -> str { relay_channel.encoded(Vec.filled(32, byte)) }
+
+test "what the server sealed opens here, and a device that gets the key from us opens it too" {
+    provide { relay_channel.Standard, std.sys.Random.Fixed } {
+        let p = std.json.decode<Package>(SEALED)?
+        assert std.json.Cursor.new(p.open(secret(2), "me")?).str_or("workspaceName", "")? == "Sort the fruit"
+        assert (try p.open(secret(2), "other")) is .Err(_) && (try p.open(secret(4), "me")) is .Err(_)
+        let other = Device { id: "other", public_key: relay_channel.public_key_for(secret(3))? }
+        let more = p.share(secret(2), "me", [other.clone(), Device { id: "me", public_key: other.public_key.clone() }])?
+        assert more.len() == 1 && more[0].device_id == "other"
+        assert (try p.share(secret(4), "me", [other])) is .Err(_)
+        p.recipients.append_move(move more)
+        assert p.open(secret(3), "other")? == p.open(secret(2), "me")?
+    }
+}

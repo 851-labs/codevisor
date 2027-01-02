@@ -46,13 +46,37 @@ pub fn Reach.label(r: Reach) -> str {
     Missing, Offline, Unsupported, ThisMac, LinuxSetup, Vnc, Mac
 }
 pub fn DesktopSupport.available(s: DesktopSupport) -> bool { s is .LinuxSetup | .Vnc | .Mac }
+/// How a desktop begins to show. By hand for the rest of this run after somebody closed or refused the connection.
+@derive(Copy, Eq, Show) pub enum DesktopStart { BySight, ByHand }
 @derive(Copy, Eq, Show) pub enum TabMode { Workspace, Bot }
 @derive(Copy, Eq, Show) pub struct TabOptions {
     pub mode: TabMode = .Workspace, pub desktop: DesktopSupport = .Missing
     pub simulators: SimulatorSupport = .Unavailable
+    pub desktop_start: DesktopStart = .BySight
 }
 /// Who made a machine that goes away again. `owner` is the device that did, or the Cloud.
-@derive(Eq, Show) pub struct SandboxOrigin { pub provider: str, pub owner: str, pub power: Power = .Awake }
+@derive(Eq, Show) pub struct SandboxOrigin {
+    pub provider: str, pub owner: str, pub power: Power = .Awake
+    /// Which of the person's accounts there pays for it, once the provider's list has said so.
+    pub account: Option<SandboxAccount> = .None
+    /// Nothing until its provider's list is there.
+    pub profile: Option<SandboxProfile> = .None
+}
+/// It has a name only where the person has several at one provider.
+@derive(Eq, Show) pub struct SandboxAccount { pub id: str, pub name: str = "" }
+/// What people call who runs it.
+pub fn SandboxOrigin.provider_name(o: SandboxOrigin) -> str {
+    match o.provider {
+        "e2b" => "E2B", "modal" => "Modal", "daytona" => "Daytona", "vercel" => "Vercel Sandbox"
+        "instabox" => "InstaBox", "runpod" => "Runpod", "tart" => "Tart", "tart-orchard" => "Tart Orchard"
+        "apple-container" => "Apple Containers"
+        _ => o.provider.clone()
+    }
+}
+/// What a machine was rented with. Several have the same one.
+@derive(Eq, Show) pub struct SandboxProfile { pub id: str, pub name: str, pub vendor: str }
+/// The `owner` of what the Cloud rents by itself.
+pub const CLOUD_OWNER: str = "codevisor-cloud"
 /// A rented machine pauses by itself while nobody works on it, and says nothing then. That is no lost connection.
 @derive(Eq, Show) pub enum Power {
     Awake, Waking
@@ -60,8 +84,14 @@ pub fn DesktopSupport.available(s: DesktopSupport) -> bool { s is .LinuxSetup | 
     Paused(str)
 }
 pub fn Machine.power(m: Machine) -> Power { if m.sandbox is .Some(box) { box.power.clone() } else { .Awake } }
+pub fn Machine.profile(m: Machine) -> Option<view SandboxProfile> {
+    if m.sandbox is .Some(box) && box.profile is .Some(one) { .Some(one) } else { .None }
+}
+/// A sandbox belongs to the chat or the bot that it was made for, so nothing new is begun on it.
+pub fn Machine.takes_new_work(m: Machine) -> bool { !(m.kind is .Sandbox) }
 /// Somebody would expect an answer, and there is none.
 pub fn Machine.is_away(m: Machine) -> bool { m.reach is .Offline { .. } && m.power() is .Awake }
+// Independent: a rented machine is reached or not like any other, and every kind can have a limit for files.
 @derive(Eq, Show) pub struct Machine {
     pub id: MachineId, pub name: str, pub kind: MachineKind, pub reach: Reach
     /// What its server calls itself, and what the other machines of the person know it by. Empty until it has answered.
@@ -111,6 +141,10 @@ pub fn Attention.failure(a: Attention) -> Option<str> {
     Browser { address: str }
     File { path: str }
     Changes
+    /// A page that a plugin of the machine has for a tab.
+    Plugin { plugin: str, pane: str }
+    /// What a tool of a plugin showed in a chat, in a tab. `record` is what every app keeps about it, as it is.
+    App { view: str, record: str }
 }
 /// Only work created by an agent is quiet. Forks remain visible.
 @derive(Eq, Show) pub enum Parent {
@@ -148,11 +182,11 @@ pub fn Attention.failure(a: Attention) -> Option<str> {
 @derive(Copy, Eq, Show) pub enum Checks { None, Running, Passed, Failed }
 /// The pull request of a branch. Its checks are known in every state.
 @derive(Eq, Show) pub struct Pull {
-    pub number: i64, pub title: str, pub state: PullState = .Open, pub checks: Checks = .None
+    pub number: i64, pub title: str, pub state: PullState = .Open, pub checks: Checks = .None, pub url: str = ""
 }
 pub fn Pull.of(pr: api.GitPullRequest) -> Pull {
     Pull {
-        number: pr.number, title: pr.title.clone()
+        number: pr.number, title: pr.title.clone(), url: pr.url.clone()
         state: match pr.state {
             .Merged => .Merged, .Closed => .Closed
             .Open | .Unrecognized(_) => if pr.is_draft { .Draft } else { .Open }
@@ -182,6 +216,7 @@ pub fn Decoration.of(git: api.WorkspaceGit) -> Decoration {
 }
 
 /// `project` is the name of its repository or folder, or empty when it has none.
+// Independent: a machine leaves out what it doesn't know, and only a list has those that are starting.
 @derive(Eq, Show) pub struct Workspace {
     pub id: WorkspaceId
     pub title: str
@@ -194,12 +229,16 @@ pub fn Decoration.of(git: api.WorkspaceGit) -> Decoration {
     pub root: Option<str> = .None
     pub project: str = ""
     pub project_id: str = ""
+    /// The branch that its project starts from, such as origin/main, if one was chosen.
+    pub base: Option<str> = .None
     pub repository: Option<str> = .None
     pub harness: str = ""
     pub main_chat: Option<ChatId> = .None
     /// When it went to the archive, as the server writes it. The server hasn't said it yet for the last ones.
     pub archived_at: Option<str> = .None
     pub tabs: Vec<Tab> = []
+    /// Its first chat is on the way to the machine, which knows nothing of it yet.
+    pub is_starting: bool = false
 }
 /// The most urgent of what its chats need. The order of urgency is that of `Attention.urgency`.
 pub fn Workspace.attention(w: Workspace) -> Attention {
@@ -218,10 +257,13 @@ priv fn Attention.urgency(a: Attention) -> u8 {
 @derive(Copy, Eq) pub enum Updates { None, Available(u64), Running }
 
 /// All that is known, in the order in which it shows.
+// Independent: a workspace is in one of the two lists, and `apply_change` moves it. The machine says in which.
 @derive(Eq) pub struct Snapshot {
     pub archived: Vec<Workspace> = []
     pub updates: Updates = .None
     pub sessions: Vec<BotSession> = [], pub machines: Vec<Machine> = [], pub workspaces: Vec<Workspace> = []
+    /// The machines whose desktop doesn't come back by itself in this run.
+    pub ended_desktops: Vec<MachineId> = []
 }
 pub fn Snapshot.workspace(s: Snapshot, id: WorkspaceId) -> Option<view Workspace> {
     for w in s.workspaces { if w.id == id { return .Some(w) } }
@@ -231,6 +273,8 @@ pub fn Snapshot.machine(s: Snapshot, id: MachineId) -> Option<view Machine> {
     for m in s.machines { if m.id == id { return .Some(m) } }
     .None
 }
+/// How many machines a new chat or bot can be made on.
+pub fn Snapshot.host_count(s: Snapshot) -> u64 { s.machines.count({ m => m.takes_new_work() }) }
 /// Whether it hasn't answered since the start, so that what it says next is from before.
 pub fn Snapshot.is_connecting(s: Snapshot, id: MachineId) -> bool {
     s.machine(id) is .Some(m) && m.reach is .Connecting
@@ -288,7 +332,15 @@ pub service Filing {
 pub fn Snapshot.tab_options(s: Snapshot, machine: MachineId, mode: TabMode) -> TabOptions {
     let host = s.machine(machine) ?? return TabOptions { mode }
     if !(host.reach is .Online(_)) { return TabOptions { mode, desktop: .Offline } }
-    TabOptions { mode, desktop: host.desktop, simulators: host.simulators }
+    TabOptions { mode, desktop: host.desktop, simulators: host.simulators, desktop_start: s.desktop_start(machine) }
+}
+priv fn Snapshot.desktop_start(s: Snapshot, machine: MachineId) -> DesktopStart {
+    if s.ended_desktops.contains(machine) { .ByHand } else { .BySight }
+}
+/// Somebody ended the connection to the desktop of a machine, here or over there, or opens it again.
+pub fn Snapshot.end_desktop(mut s: Snapshot, machine: MachineId, is_ended: bool) {
+    s.ended_desktops.retain { id => id != machine }
+    if is_ended { s.ended_desktops.push(machine.clone()) }
 }
 
 /// What kind of machine a server says it runs on. It says so with the name of an Apple symbol, from before there were

@@ -46,13 +46,13 @@ fn KeychainItem.remove(item: KeychainItem) -> bool needs { std.sys.Process } fai
 
 fn KeychainItem.save(item: KeychainItem, document: server.values.Value) needs { std.sys.Process } fails { server.vault.Refusal } {
     let secret = std.enc.hex_str(std.bytes.of_str(document.to_json()))
-    let launch = server.processes.Launch { program: SECURITY.clone(), args: ["-i"], timeout_ns: PATIENCE_NS, input: .Pipe }
+    let launch = server.processes.Launch { program: SECURITY.clone(), args: ["-i"], timeout_ns: .Some(PATIENCE_NS), input: .Pipe }
     let output = server.vault.checked(try launch.exchange(std.bytes.of_str("add-generic-password -U -a \"${item.account}\" -s \"${item.service}\" -X \"$secret\"\n")))?
     if output.status != .Code(0) { fail server.vault.outage("The Keychain item could not be saved") }
 }
 
 priv fn KeychainItem.asked(item: KeychainItem, args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { server.vault.Refusal } {
-    let launch = server.processes.Launch { program: SECURITY.clone(), args: args.clone(), timeout_ns: PATIENCE_NS }
+    let launch = server.processes.Launch { program: SECURITY.clone(), args: args.clone(), timeout_ns: .Some(PATIENCE_NS) }
     server.vault.checked(try launch.output())?
 }
 

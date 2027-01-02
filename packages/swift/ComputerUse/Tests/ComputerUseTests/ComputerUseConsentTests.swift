@@ -8,7 +8,7 @@ struct ComputerUseConsentTests {
   func typingEnds() {
     let hands = ComputerUseHands(watcher: Watcher())
     #expect(throws: BridgeError.self) {
-      try ComputerUseConsent.$renew.withValue({ throw BridgeError("stopped") }) {
+      try ComputerUseConsent.$current.withValue(ComputerUseConsent { throw BridgeError("stopped") }) {
         try hands.typeText("Lemon", pid: 0)
       }
     }

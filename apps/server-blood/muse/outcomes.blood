@@ -38,7 +38,7 @@ pub fn outcome_of(event: server.values.Value) -> Outcome {
 pub fn refusal_outcome(refusal: server.harness.Refusal) -> Outcome { if refusal_kind(refusal) == AUTH_REQUIRED { .SignedOut } else { .Failed { detail: refusal.message.clone() } } }
 
 pub fn problem_of(refusal: server.harness.Refusal) -> server.harness.Failure {
-    server.harness.Failure { message: refusal.message.clone(), auth_required: refusal.code == .Some(SIGN_IN_CODE) }
+    server.harness.Failure { message: refusal.message.clone(), reason: if refusal.code == .Some(SIGN_IN_CODE) { .SignedOut } else { .Unnamed } }
 }
 
 priv fn refusal_kind(refusal: server.harness.Refusal) -> str {

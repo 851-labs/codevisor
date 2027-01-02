@@ -11,11 +11,14 @@ const UNIT: str = "codevisor-server.service"
     pid: i64 = 0
     /// Servers in TypeScript don't say it.
     build: u64 = 0
+    stage: str = ""
     state: str = ""
     code: str = ""
     work: Option<Work> = .None
+    /// Grows with everything that the server got done. Older ones don't say it.
+    step: u64 = 0
 }
-@derive(Eq, std.Json) struct Work { id: str }
+@derive(Eq, std.Json) struct Work { id: str, completed: f64 = 0.0 }
 
 fn ServerStart.read(app: App) -> ServerStart needs { std.sys.Fs } {
     let text = (try std.sys.Fs.read_text("${app.data()}/server-startup.json")).ok() ?? return ServerStart {}
@@ -26,7 +29,7 @@ fn ServerStart.progress(s: ServerStart) -> Progress {
         "ready" => .Healthy
         "failed" if s.code == "SQLITE_CORRUPT" || s.code == "SQLITE_NOTADB" => .DamagedData
         "failed" => .Failed
-        _ => if s.work is .Some(Work { id: "check-data" }) { .Checking } else { .Starting }
+        _ => if s.stage == "openingDatabase" { .Checking } else { .Starting }
     }
 }
 
@@ -53,11 +56,36 @@ pub fn Launch.run(l: Launch) needs { Computer, std.tasks.Tasks, std.sys.Fs, std.
     l.say(end)
 }
 
-/// Passes on every step of the server. One that stands still gets no more time from the guard.
+/// How often the app looks at the server from outside. Its own words are read more often.
+priv const WORK_EVERY_LOOKS: u64 = 40
+/// A check by macOS that takes longer than this counts as standing still. 10 minutes.
+priv const LONGEST_CHECK_LOOKS: u64 = 12_000
+
+/// What the server has done so far, for one that says nothing.
+priv struct Watch { looks: u64 = 0, most: i64 = 0 }
+/// Whether it has done more than ever before. One that crashes over and over does the same each time.
+priv fn Watch.has_moved(mut w: Watch, has_spoken: bool) -> bool needs { Computer } {
+    w.looks += 1
+    if w.looks % WORK_EVERY_LOOKS != 0 { return false }
+    match Computer.server_work() {
+        .Unknown => false
+        .Checked => !has_spoken && w.looks < LONGEST_CHECK_LOOKS
+        .Done(work) => {
+            if work <= w.most { return false }
+            w.most = work
+            true
+        }
+    }
+}
+
+/// Passes on everything that moves in the server, however long it takes. One that stands still gets no more time from
+/// the guard.
 priv fn Launch.await_server(
     l: Launch, before: ServerStart, is_running: bool
 ) -> Option<Progress> needs { Computer, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } {
     let last = if is_running { ServerStart {} } else { before.clone() }
+    let watch = Watch {}
+    let passed_on: Option<Progress> = .None
     loop {
         if !is_running {
             match Computer.agent_answer() {
@@ -74,8 +102,9 @@ priv fn Launch.await_server(
             let progress = start.progress()
             if progress.is_over() { return .Some(progress) }
             l.say(progress)
+            passed_on = .Some(progress)
             last = move start
-        }
+        } else if watch.has_moved(passed_on is .Some(_)) { l.say(passed_on ?? .Starting) }
         std.tasks.sleep(std.time.millis(LOOK_EVERY_MS.to_i64())) ?? return .None
     }
 }

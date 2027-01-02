@@ -7,12 +7,15 @@ pub enum Copying { Done, NoRoom, Failed }
 /// What stays free after a real copy. The Blood server leaves as much when it copies its database.
 priv const SPARE_BYTES: u64 = 1_000_000_000
 
+/// An app has tens of thousands of files, and a slow disk needs minutes for them.
+priv const COPYING_MS: u64 = 3_600_000
+
 /// A clone where the disk can do that. It takes no room until one of the two changes.
 pub fn copy_tree(from: str, to: str) -> Copying needs { Native, std.sys.Fs, std.sys.Process } {
     let is_cloned = match std.os.target_os() {
-        1 => tool("/bin/cp", ["-cRp", from.clone(), to.clone()], LONG_MS) is .Some(_)
+        1 => tool("/bin/cp", ["-cRp", from.clone(), to.clone()], COPYING_MS) is .Some(_)
         2 => false
-        _ => tool("cp", ["-a", "--reflink=always", "--", from.clone(), to.clone()], LONG_MS) is .Some(_)
+        _ => tool("cp", ["-a", "--reflink=always", "--", from.clone(), to.clone()], COPYING_MS) is .Some(_)
     }
     if is_cloned { return .Done }
     if std.os.target_os() == 1 { return .Failed }
@@ -21,7 +24,7 @@ pub fn copy_tree(from: str, to: str) -> Copying needs { Native, std.sys.Fs, std.
     let _ = try std.sys.Fs.remove(to)
     let _ = try std.sys.Fs.remove_tree(to)
     let is_copied = if std.os.target_os() == 2 { copy_on_windows(from, to) } else {
-        tool("cp", ["-a", "--reflink=never", "--", from.clone(), to.clone()], LONG_MS) is .Some(_)
+        tool("cp", ["-a", "--reflink=never", "--", from.clone(), to.clone()], COPYING_MS) is .Some(_)
     }
     if is_copied { .Done } else { .Failed }
 }
@@ -65,15 +68,18 @@ pub fn is_ours(folder: str) -> bool needs { std.sys.Fs, std.sys.Process } {
     tool("/usr/bin/codesign", args, LONG_MS) is .Some(_)
 }
 
-/// Nothing depends on it, so nobody hears whether it worked.
+/// Long enough for an app of a gigabyte on a slow disk.
+priv const SCANNING_MS: u64 = 1_800_000
+
+/// Nothing depends on it, so nobody hears whether it worked. It says its progress thousands of times.
 pub fn scan_app(folder: str) needs { std.sys.Fs, std.sys.Process } {
     if std.sys.Fs.exists("$folder/Contents/Info.plist") ?? false {
-        let _ = launch("/usr/bin/gktool", ["scan", folder.clone()])
+        let _ = tool("/bin/sh", ["-c", "exec /usr/bin/gktool scan \"$$0\" >/dev/null 2>&1", folder.clone()], SCANNING_MS)
     }
 }
 
 /// The same rule that macOS keeps permissions and Keychain items by.
-priv const SIGNED_BY_US: str = "anchor apple generic and identifier \"com.851labs.HerdMan\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"C4M7D4G7LG\""
+const SIGNED_BY_US: str = "anchor apple generic and identifier \"com.851labs.HerdMan\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"C4M7D4G7LG\""
 
 pub fn start_version(folder: str, runs: updater.Runs) -> bool needs { std.sys.Process } {
     match runs {

@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "a11y.h"
 #include "tray.h"
+#include <malloc.h>
 #include <errno.h>
 #include <math.h>
 #include <poll.h>
@@ -234,7 +235,15 @@ static WindowRole role_of(uint64_t kind) {
     }
 }
 
+// A large block goes back to the system as soon as it is free. By itself glibc stops doing so once it has seen a few of
+// them, and a long list that grew leaves all its earlier sizes behind. No frame takes a block of this size.
+static void return_large_blocks(void) {
+#ifdef M_MMAP_THRESHOLD
+    (void)mallopt(M_MMAP_THRESHOLD, 1 << 20);
+#endif
+}
 uint64_t blood_ui_open(uint64_t w_pt, uint64_t h_pt, const uint8_t *title, uint64_t title_len, uint64_t kind) {
+    return_large_blocks();
     const bool headless = kind & UI_WINDOW_HEADLESS_DAEMON;
     Window *w = calloc(1, sizeof *w);
     if (!w) return 0;

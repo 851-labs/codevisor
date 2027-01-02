@@ -35,3 +35,22 @@ fn scratch_login(
     let data = std.json.decode<AuthReply>(answer.body) ?? return .Err(invalid())
     accept(store, data.token ?? "")
 }
+
+/// Stands for the cloud where a machine is meant. No machine has this name.
+priv const CLOUD: str = "codevisor cloud"
+pub fn cloud() -> client.workspaces.MachineId { client.workspaces.MachineId { text: CLOUD.clone() } }
+
+/// The cloud knows a person by the session of this app. The token stays on this side of the window.
+pub layer Places(mode: Mode): client.calls.Addresses needs {
+    client.cloud.vault.Items, client.calls.Addresses
+} {
+    fn address(machine: client.workspaces.MachineId) -> Result<api.Address, api.Failure> {
+        if machine.text != CLOUD { return client.calls.Addresses.address(machine) }
+        let (scope, origin) = mode.home()
+        let nobody = api.Failure.Refused { status: 401, message: "Sign in to Codevisor Cloud to use sandboxes." }
+        if origin.is_empty() { return .Err(nobody) }
+        let saved = scope.read(.Session) ?? return .Err(.Unreachable { reason: "Codevisor can’t read its sign-in." })
+        let .Some(token) = saved else { return .Err(nobody) }
+        .Ok(api.Address { url: origin, token: .Some(token) })
+    }
+}

@@ -9,6 +9,7 @@ priv const SUBAGENT_TOOLS: str = "Agent,Task,ListAgents,SendMessage,Workflow"
 priv const PLAN_MODE_TOOLS: str = "EnterPlanMode,ExitPlanMode"
 priv const RESUME_REASON: str = "host_draining"
 
+// Independent: whose chat it is decides one, and what the installed version can do the other.
 pub struct Recipe {
     pub program: str,
     pub folder: str,

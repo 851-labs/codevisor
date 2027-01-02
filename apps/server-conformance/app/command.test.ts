@@ -1,91 +1,17 @@
-import { spawn, type ChildProcess } from "node:child_process"
-import { mkdirSync, readFileSync } from "node:fs"
-import { createServer } from "node:http"
-import { join, resolve } from "node:path"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { createInterface } from "node:readline"
 
 import { jsonRequest, makeServices, startWithApp } from "@codevisor/server/src/test-support.js"
 import { expect, onTestFinished, test, vi } from "vitest"
 
+import { answering, codevisor, homeWithTmp, open } from "./command-line.js"
 import { type JsonFields, parsed } from "./reading.js"
 import { openCloud, SESSION_TOKEN } from "./stand-in-cloud.js"
-import { setForTest, temporaryHome } from "./stand-in-server.js"
+import { setForTest } from "./stand-in-server.js"
 import { startMachine } from "./tool-machine.js"
 
-const binary = process.env["CODEVISOR_BLOOD_SERVER"] ?? ""
-const runner = process.env["CODEVISOR_BLOOD_RUNNER"] ?? ""
-const resources = resolve(import.meta.dirname, "../../../packages/terminal/resources")
 const PATIENCE = { interval: 25, timeout: 15_000 }
-
-interface Ran {
-  readonly code: number | null
-  readonly out: string
-  readonly err: string
-}
-
-const homeWithTmp = (): string => {
-  const home = temporaryHome()
-  mkdirSync(join(home, "tmp"))
-  return home
-}
-
-const open = (
-  words: ReadonlyArray<string>,
-  home: string,
-  env: Readonly<Record<string, string>> = {}
-): ChildProcess =>
-  spawn(binary, ["cli", ...words], {
-    env: {
-      PATH: "/usr/bin:/bin",
-      HOME: home,
-      SHELL: "/bin/sh",
-      TMPDIR: join(home, "tmp"),
-      CODEVISOR_BLOOD_RUNNER: runner,
-      CODEVISOR_TERMINAL_RESOURCES: resources,
-      CODEVISOR_VERSION: "3.2.1",
-      ...env
-    },
-    stdio: ["pipe", "pipe", "pipe"]
-  })
-
-const codevisor = (
-  words: ReadonlyArray<string>,
-  {
-    home = homeWithTmp(),
-    env = {},
-    input = ""
-  }: { home?: string; env?: Record<string, string>; input?: string } = {}
-): Promise<Ran> =>
-  new Promise((done) => {
-    const child = open(words, home, env)
-    const said = { out: "", err: "" }
-    child.stdout?.on("data", (chunk: Buffer) => (said.out += chunk.toString()))
-    child.stderr?.on("data", (chunk: Buffer) => (said.err += chunk.toString()))
-    child.once("close", (code) => done({ code, ...said }))
-    child.stdin?.on("error", () => undefined)
-    child.stdin?.end(input)
-  })
-
-const answering = async (answers: Record<string, { status: number; body: unknown }>) => {
-  const asked: Array<{ route: string; body: unknown }> = []
-  const server = createServer((request, response) => {
-    const chunks: Buffer[] = []
-    request.on("data", (chunk: Buffer) => chunks.push(chunk))
-    request.on("end", () => {
-      const route = `${request.method} ${request.url}`
-      const text = Buffer.concat(chunks).toString()
-      asked.push({ route, body: text === "" ? undefined : JSON.parse(text) })
-      const answer = answers[route] ?? { status: 404, body: { error: "Nothing here" } }
-      response
-        .writeHead(answer.status, { "content-type": "application/json" })
-        .end(JSON.stringify(answer.body))
-    })
-  })
-  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready))
-  onTestFinished(() => void server.close())
-  const address = server.address()
-  return { asked, port: String(typeof address === "object" && address !== null ? address.port : 0) }
-}
 
 test("explains itself and refuses words it doesn't know", async () => {
   const help = await codevisor([])

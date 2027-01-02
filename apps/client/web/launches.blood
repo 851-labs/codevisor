@@ -1,0 +1,77 @@
+/// The pages of plugins. They come from the machine itself, and look like a part of the app.
+namespace client.web
+
+@derive(Eq, Show) pub enum Launch {
+    /// What a plugin offers for a tab.
+    Pane { plugin: str, pane: str }
+    /// What a tool of it showed in a chat.
+    App { plugin: str, view: str }
+}
+pub fn Launch.plugin(l: Launch) -> view str from { l } {
+    match l { .Pane { plugin, .. } | .App { plugin, .. } => plugin }
+}
+
+/// Why there is no page to open.
+@derive(Eq, Show) pub enum NoPage {
+    /// The machine doesn't answer.
+    Offline
+    /// The machine has no such plugin, or the plugin has no such page any more.
+    Gone
+    /// The machine said no, and why.
+    Refused(str)
+    /// What it gave isn't an address.
+    Unusable
+}
+
+/// The ways to show an app, by the words of the MCP Apps protocol: in the chat, in a small picture over it, or in a tab
+/// or beside the chat.
+@derive(Copy, Eq, Show, std.Variants) pub enum DisplayMode { Inline, Pip, Fullscreen }
+pub fn DisplayMode.name(m: DisplayMode) -> str { match m { .Inline => "inline", .Pip => "pip", .Fullscreen => "fullscreen" } }
+pub fn DisplayMode.named(name: str) -> Option<DisplayMode> {
+    for m in DisplayMode.values() { if m.name() == name { return .Some(m) } }
+    .None
+}
+// Independent: how the app looks, and how much room a chat has for it.
+/// How a page begins. `modes` are those that the client offers to an app, and nobody offers any to the page of a tab.
+@derive(Eq, Show) pub struct Display {
+    pub is_dark: bool, pub mode: DisplayMode = .Fullscreen, pub modes: Vec<DisplayMode> = []
+    /// For an app, whose place in a chat is as tall as the app wants up to here.
+    pub max_height: Option<u64> = .None
+}
+pub fn shown_as(address: str, display: Display) -> Option<str> {
+    let url = navigation(address) ?? return .None
+    let start = if url.query is .None { "?" } else { "&" }
+    let theme = if display.is_dark { "dark" } else { "light" }
+    let text = "${url.text}${start}theme=$theme&platform=desktop&displayMode=${display.mode.name()}"
+    if !display.modes.is_empty() { text.push("&modes=${std.text.join([m.name() for m in display.modes], ",")}") }
+    if display.max_height is .Some(h) { text.push("&maxHeight=$h") }
+    .Some(move text)
+}
+
+/// Where a page may lead: the web and mail, which both open outside of the app. Nothing else of this computer.
+pub fn outside(address: str) -> Option<str> {
+    let text = std.text.trim(address)
+    let scheme = std.text.lower(text)
+    if scheme.starts_with("https://") || scheme.starts_with("http://") || scheme.starts_with("mailto:") {
+        return .Some(text.clone())
+    }
+    .None
+}
+
+test "a page is told how the app looks" {
+    assert shown_as("http://127.0.0.1:4000/v1/plugins/panes/a.b/", Display { is_dark: true })
+        == .Some("http://127.0.0.1:4000/v1/plugins/panes/a.b/?theme=dark&platform=desktop&displayMode=fullscreen")
+    let inline = Display { is_dark: false, mode: .Inline, modes: [.Inline, .Fullscreen], max_height: .Some(720) }
+    let how = "theme=light&platform=desktop&displayMode=inline&modes=inline,fullscreen&maxHeight=720"
+    assert shown_as("http://127.0.0.1:4000/app?token=a.b", inline) == .Some("http://127.0.0.1:4000/app?token=a.b&$how")
+    assert shown_as("file:///etc/hosts", inline) == .None
+}
+
+test "a page leads only to the web and to mail" {
+    for url in ["https://example.org/a", "http://example.org", "mailto:somebody@example.org", "HTTPS://example.org"] {
+        assert outside(url) == .Some(url.clone())
+    }
+    for url in ["file:///etc/hosts", "data:text/html,a", "codevisor://settings", "javascript:alert(1)", "about:blank"] {
+        assert outside(url) == .None
+    }
+}

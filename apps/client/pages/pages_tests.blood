@@ -42,19 +42,22 @@ test "splitting to the left and above gives the new leaf focus and closing colla
     assert s.tabs[0].panes.focused() == left
 }
 
-test "the chat that was watched goes on being it while the keyboard is in a split beside it" {
+test "every chat beside the others can be seen, until one covers them or another tab is in front" {
     let s = workspace()
     let cmds = ui.Cmds.new<Msg>()
-    let chat = client.workspaces.ChatId { text: "one" }
-    assert s.watched_chat(.None) is .None
-    s.tabs[0].leaves[0].descriptor = .Chat { id: chat.clone(), attention: .None }
-    assert s.watched_chat(.None) is .Some((_, id)) && id == chat
+    assert s.shown_chats().is_empty()
+    s.tabs[0].leaves[0].descriptor = .Chat { id: client.workspaces.ChatId { text: "one" }, attention: .None }
     let _ = s.run(.SplitRight, mut cmds)
+    // The keyboard is in the new pane, which is no chat yet.
     assert s.visible_chat() is .None
-    assert s.watched_chat(.Some(chat.clone())) is .Some((_, id)) && id == chat
-    assert s.watched_chat(.Some(client.workspaces.ChatId { text: "gone" })) is .Some((_, id)) && id == chat
+    assert [id.text.clone() for (_, id) in s.shown_chats()] == ["one"]
+    s.tabs[0].leaves[1].descriptor = .Chat { id: client.workspaces.ChatId { text: "two" }, attention: .None }
+    assert [id.text.clone() for (_, id) in s.shown_chats()] == ["one", "two"]
+    let two = s.tabs[0].panes.focused()
+    s.tabs[0].panes.tree.toggle_zoom(two)
+    assert [id.text.clone() for (_, id) in s.shown_chats()] == ["two"]
     let _ = s.run(.NewTab, mut cmds)
-    assert s.watched_chat(.Some(chat)) is .None
+    assert s.shown_chats().is_empty()
 }
 
 test "a blank is skipped and reopening restores the original position under a fresh identity" {
@@ -532,15 +535,15 @@ test "the split header follows the matching chat through unread, waiting and idl
     }
     let s = State.new(w)
     let p = kit.standard_palette(false)
-    let unread = s.tabs[0].leaves[0].header_icon(s.remote, p)
+    let unread = s.tabs[0].leaves[0].header_icon(s.remote, s.host_harness, p)
     assert unread.color == p.blue && unread.status == ", unread"
     w.tabs[0].content = .Chat { id: chat.clone(), attention: .Approval }
     s.reconcile(w, 1)
-    let waiting = s.tabs[0].leaves[0].header_icon(s.remote, p)
+    let waiting = s.tabs[0].leaves[0].header_icon(s.remote, s.host_harness, p)
     assert waiting.color == p.red && waiting.status == ", waiting for approval"
     w.tabs[0].content = .Chat { id: chat.clone(), attention: .None }
     s.reconcile(w, 2)
-    let idle = s.tabs[0].leaves[0].header_icon(s.remote, p)
+    let idle = s.tabs[0].leaves[0].header_icon(s.remote, s.host_harness, p)
     assert idle.status.is_empty() && idle.symbol == client.icons.for_harness("codex")
 }
 
@@ -654,7 +657,7 @@ test "the hosted layout restores focus and shares without starting a second conv
     let chat = client.workspaces.ChatId { text: "bot" }
     let w = client.workspaces.Workspace {
         id: client.workspaces.WorkspaceId { text: "space" }, title: "Scratch"
-        machine: client.workspaces.MachineId { text: "local" }, main_chat: .Some(chat.clone())
+        machine: client.workspaces.MachineId { text: "local" }, main_chat: .Some(chat.clone()), harness: "codex"
         tabs: [remote_tab("review")]
     }
     let s = State.hosted(w, w.title, chat)
@@ -673,6 +676,60 @@ test "the hosted layout restores focus and shares without starting a second conv
     assert after.tabs.len() == 1 && after.tabs[0].splits[0].fractions[0] > 0.59
     assert after.tabs[0].active_leaf_id == before.tabs[0].active_leaf_id
     assert restored.tabs[0].leaves[0].content is .Placeholder(.Chat { .. }) && restored.next_write is .Idle
+    // Its header has the icon of the agent, also after somebody gave the bot another one.
+    let p = kit.standard_palette(false)
+    let home = restored.tabs[0].leaves[0].header_icon(restored.remote, restored.host_harness, p)
+    assert home.symbol == client.icons.for_harness("codex")
+    restored.rename_host("Scratch", "claude-code")
+    let changed = restored.tabs[0].leaves[0].header_icon(restored.remote, restored.host_harness, p)
+    assert changed.symbol == client.icons.for_harness("claude-code")
+}
+
+test "what opens from a pane beside a bot stands beside the conversation, with the keyboard" {
+    let chat = client.workspaces.ChatId { text: "bot" }
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "space" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }, main_chat: .Some(chat.clone())
+        tabs: [remote_tab("review")]
+    }
+    let s = State.hosted(w, w.title, chat)
+    s.reconcile_hosted(w, 0)
+    s.open_file("notes.md", false)
+    s.fold_hosted()
+    assert s.tabs.len() == 1 && s.tabs[0].leaves.len() == 3 && s.focused_file() is .Some(path) && path == "notes.md"
+    assert s.tabs[0].leaves[0].content is .Placeholder(.Chat { .. })
+    // One that somebody else opens doesn't take it.
+    w.tabs.push(remote_tab("other"))
+    s.reconcile_hosted(w, 1)
+    assert s.tabs[0].leaves.len() == 4 && s.focused_file() is .Some(path) && path == "notes.md"
+}
+
+test "a pane beside a bot that was closed while its machine was away stays closed, and is closed there later" {
+    let chat = client.workspaces.ChatId { text: "bot" }
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "space" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }, main_chat: .Some(chat.clone())
+        tabs: [remote_tab("review"), remote_tab("notes")]
+    }
+    let s = State.hosted(w, w.title, chat)
+    s.reconcile_hosted(w, 0)
+    assert !s.restore_hosted(w, Layouts.read([], .None))
+    let saved = s.take_layout_write(core.RequestId.new(1)) ?? return assert false
+    let layouts = Layouts.read([(saved.key, saved.json)], .None)
+    layouts.waiting = [PendingClose {
+        machine: w.machine.clone(), workspace: w.id.clone(), pane: "review", index: 1
+    }]
+    let again = State.hosted(w, w.title, chat)
+    again.reconcile_hosted(w, 0)
+    assert again.restore_hosted(w, layouts) && again.locate("review").is_none() && again.locate("notes").is_some()
+    layouts.resumed(w)
+    assert layouts.waiting.is_empty()
+    // The list of the machine still has it.
+    again.reconcile_hosted(w, 1)
+    assert again.locate("review").is_none() && !(again.next_write is .Idle)
+    let rows: Vec<PendingClose> = []
+    again.collect_closes(mut rows)
+    assert rows.len() == 1 && rows[0].pane == "review"
 }
 
 test "background browser links follow the source and a closed opener cannot insert a tab" {

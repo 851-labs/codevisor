@@ -23,6 +23,7 @@ fn State.ask_to_leave(mut s: State, i: u64, target: Close, confirmed: Vec<client
 pub fn State.take_closes(mut s: State) -> Vec<Msg> {
     let actions: Vec<Msg> = []
     for answer in move std.mem.take(mut s.accepted) { actions.push(.Confirm(move answer)) }
+    for one in move s.app_moves.take_wanted() { actions.push(.App(move one)) }
     move actions
 }
 

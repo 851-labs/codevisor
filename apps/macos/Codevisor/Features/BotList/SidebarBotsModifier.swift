@@ -24,13 +24,6 @@ struct SidebarBotsModifier: ViewModifier {
     if selection == .bot(serverId: bot.serverId, id: bot.id) {
       selection = .newChat(nil)
     }
-    Task {
-      do {
-        try await environment.bots.delete(bot)
-        environment.botSections.forget(bot.id)
-      } catch {
-        ErrorReporter.shared.report("Couldn't delete bot", error: error)
-      }
-    }
+    Task { await environment.deleteBot(bot) }
   }
 }

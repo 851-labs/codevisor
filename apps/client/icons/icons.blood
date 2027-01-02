@@ -38,7 +38,7 @@ pub fn app_symbol() -> kit.Symbol { .Custom { name: MARK, width: ICON_SIDE } }
     ChangedFiles, SplitDiff, UnifiedDiff, NextChange, PreviousChange, Viewed, Unviewed, Expand, Collapse
     ShowUnchanged, Upload
     PullRequest, DraftPullRequest, ChecksRunning, ChecksPassed, ChecksFailed, MergedPullRequest, ClosedPullRequest
-    Code, Image, Media, Scope, Comment, Function, Dismiss, Send, Stop, Failed, Waiting, LimitReached
+    Compacted, Code, Image, Media, Scope, Comment, Function, Dismiss, Send, Stop, Failed, Waiting, LimitReached
     Goal, Queued, SendNow, SaveQueued
     VideoFile, AudioFile, FileMenu, ShowPreview, ShowEditor
     PreviousItem, NextItem, Markup, UndoMark, RedoMark, CopyOriginal, Download
@@ -107,7 +107,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .EmptyTab => .TabEmpty, .Chat => .Chat, .Terminal => .Terminal, .Browser => .Web, .File => .FileText
         .Model => .Model3d
         .Changes => .Changes, .Desktop => .Desktop
-        .AppWindow => .Window, .OpenDesktop => .Fullscreen, .MoveTo => .Move, .UsualSize => .FullscreenExit
+        .AppWindow => .Window, .OpenDesktop => .Fullscreen, .MoveTo => .Move, .UsualSize | .Compacted => .FullscreenExit
         .CornerTopLeft => .CornerTopLeft, .CornerTopRight => .CornerTopRight
         .CornerBottomLeft => .CornerBottomLeft, .CornerBottomRight => .CornerBottomRight
         .ViewDesktop => .Preview, .ControlDesktop => .Click, .DesktopApps => .Apps, .DesktopWindows => .Grouping
@@ -222,6 +222,10 @@ pub fn for_tree() -> kit.tree.IconProvider {
         }
     }
 }
+/// `picture` is the file with the icon of the plugin, or empty while there is none.
+pub fn for_plugin(picture: str) -> kit.Symbol {
+    if picture.is_empty() { Icon.Plugins.symbol() } else { .Picture(picture.clone()) }
+}
 /// A chat has the logo of its harness.
 pub fn for_tab(content: client.workspaces.TabContent, harness: str = "") -> kit.Symbol {
     let icon: Icon = match content {
@@ -230,6 +234,7 @@ pub fn for_tab(content: client.workspaces.TabContent, harness: str = "") -> kit.
         .Empty => .EmptyTab, .NewChat | .Chat { .. } | .Run { .. } => .Chat
         .Terminal => .Terminal, .Browser { .. } => .Browser
         .Desktop { .. } => .Desktop, .Changes => .Changes, .Simulator { .. } => .Simulator
+        .Plugin { .. } | .App { .. } => .Plugins
     }
     icon.symbol()
 }

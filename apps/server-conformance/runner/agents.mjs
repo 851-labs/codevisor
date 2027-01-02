@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { Effect } from "effect"
 
 import { startBloodRunner, startNodeRunner } from "./blood-runner.mjs"
+import { isAnyPlaying } from "./playing.mjs"
 import { windowsAgents } from "./windows-agents.mjs"
 
 const patience = 20_000
@@ -133,7 +134,7 @@ const openSide = (name, harness, script) => {
       return runner.agents
     },
     log: () => {
-      const path = join(base, "log.jsonl")
+      const path = place.env.FAKE_AGENT_LOG
       if (!fs.existsSync(path)) return []
       return fs
         .readFileSync(path, "utf8")
@@ -142,6 +143,7 @@ const openSide = (name, harness, script) => {
         .filter((line) => line !== "")
         .map((line) => JSON.parse(line))
     },
+    heardAndSaid: () => events.length + side.log().length,
     ask: (effect) =>
       Effect.runPromise(Effect.result(effect)).then((result) =>
         settled(
@@ -169,8 +171,8 @@ const openSide = (name, harness, script) => {
       ),
     untilQuiet: async () => {
       let seen = -1
-      while (seen !== events.length + side.log().length) {
-        seen = events.length + side.log().length
+      while (seen !== side.heardAndSaid() || isAnyPlaying(place.env.FAKE_AGENT_LOG)) {
+        seen = side.heardAndSaid()
         await sleep(quietFor)
       }
     },
@@ -222,16 +224,20 @@ const inTime = async (name, work, side) => {
   }
 }
 
-const playSide = async (name, harness, script, act) => {
-  const side = openSide(name, harness, script)
-  try {
-    const outcome = await inTime(name, act(side), side)
-    await side.untilQuiet()
-    const asked = plain(side, side.log().map(withoutDetail).map(orderedKeys))
-    return { ...plain(side, { outcome, events: side.events }), asked: sorted(asked) }
-  } finally {
-    await side.close()
-  }
+const playSide = async (side, act) => {
+  const outcome = await inTime(side.name, act(side), side)
+  await side.untilQuiet()
+  return outcome
+}
+
+const untilLevel = async ([one, other]) => {
+  const giveUpAt = Date.now() + patience / 4
+  while (one.heardAndSaid() !== other.heardAndSaid() && Date.now() < giveUpAt) await sleep(5)
+}
+
+const recordOf = (side, outcome) => {
+  const asked = plain(side, side.log().map(withoutDetail).map(orderedKeys))
+  return { ...plain(side, { outcome, events: side.events }), asked: sorted(asked) }
 }
 
 const withoutDetail = (entry) => {
@@ -261,12 +267,17 @@ const dumpFor = (harness, sides) => {
 }
 
 export const sameOnBoth = async (harness, script, act) => {
-  const [node, blood] = await Promise.all(
-    ["node", "blood"].map((name) => playSide(name, harness, script, act))
-  )
-  dumpFor(harness, { node, blood })
-  assert.deepEqual(blood.outcome, node.outcome)
-  assert.deepEqual(blood.events, node.events)
-  assert.deepEqual(blood.asked, node.asked)
-  return node
+  const sides = ["node", "blood"].map((name) => openSide(name, harness, script))
+  try {
+    const outcomes = await Promise.all(sides.map((side) => playSide(side, act)))
+    await untilLevel(sides)
+    const [node, blood] = sides.map((side, at) => recordOf(side, outcomes[at]))
+    dumpFor(harness, { node, blood })
+    assert.deepEqual(blood.outcome, node.outcome)
+    assert.deepEqual(blood.events, node.events)
+    assert.deepEqual(blood.asked, node.asked)
+    return node
+  } finally {
+    await Promise.all(sides.map((side) => side.close()))
+  }
 }

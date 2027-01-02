@@ -1,0 +1,98 @@
+/// The icons of the apps and sites that steps used. The machine of the chat knows where to get them.
+namespace client.conversation
+
+struct SignPicture { sign: client.chats.Sign, stage: Thumbnail, ink: client.media.Ink = .Any }
+/// What the steps show besides words: the icons, and the pictures that open workflows made.
+struct Art {
+    dark: bool = false, signs: Vec<SignPicture> = [], shots: Vec<Shot> = []
+    builds: BuildCards = .Hidden, build_icons: Vec<BuildIcon> = []
+    hosts_apps: HostsApps = .No
+}
+/// What iPhone apps an answer built shows only to those who turned iOS Distribution on.
+@derive(Copy, Eq) pub enum BuildCards { Hidden, Shown }
+struct BuildIcon { build: str, png: str, stage: Thumbnail }
+
+fn sign_icon(sign: Option<client.chats.Sign>) -> client.icons.Icon {
+    match sign {
+        .None | .Some(.Integration | .Plugin { .. }) => .Plugins
+        .Some(.Site(_) | .Browser) => .Browser, .Some(.App { .. } | .Computer) => .Desktop
+        .Some(.Codevisor) => .Workspace
+    }
+}
+fn step_picture(sign: Option<client.chats.Sign>, art: Art) -> Option<transcript.StepPicture> {
+    let wanted = sign?
+    let one = art.signs.find({ s => s.sign == wanted })?
+    let .Ready(image) = one.stage else { return .None }
+    let shape: transcript.PictureShape = if wanted is .App { .. } { .App } else { .Tile }
+    .Some(transcript.StepPicture { source: image.source.clone(), shape, has_plate: art.dark && one.ink is .Dark })
+}
+
+priv fn add_sign(step: client.chats.Step, mut out: Vec<client.chats.Sign>) {
+    if step.gateway.sign(step.stage) is .Some(sign) && sign is .Site(_) | .Plugin { .. } | .App { .. }
+        && !out.contains(sign) { out.push(sign.clone()) }
+    for child in step.children { add_sign(child, mut out) }
+}
+priv fn signs_of(t: client.chats.Turn) -> Vec<client.chats.Sign> {
+    let out: Vec<client.chats.Sign> = []
+    for part in t.parts { if part is .Did(step) { add_sign(step, mut out) } }
+    out
+}
+/// A chat has few of them, and its folded work brings none before somebody opens it.
+fn State.want_signs(mut s: State) {
+    let wanted: Vec<SignPicture> = []
+    for item in s.known.items {
+        let .Turn(t) = item else { continue }
+        for sign in move signs_of(t) {
+            if s.art.signs.any({ old => old.sign == sign }) || wanted.any({ old => old.sign == sign }) { continue }
+            wanted.push(SignPicture { sign: move sign, stage: .Requested })
+        }
+    }
+    s.art.signs.append_move(move wanted)
+    s.want_build_icons()
+}
+/// What the machine couldn't give while it was away.
+fn State.retry_signs(mut s: State) {
+    for one in mut s.art.signs { if one.stage is .Failed(_) { one.stage = .Requested } }
+    for one in mut s.art.shots { if one.stage is .Failed(_) { one.stage = .Requested } }
+}
+/// Some icons have another drawing for dark windows.
+fn State.show_signs_for(mut s: State, dark: bool, now: u64) {
+    if s.art.dark == dark { return }
+    s.art.dark = dark
+    if s.art.signs.is_empty() { return }
+    s.art.signs.clear()
+    s.want_signs()
+    s.sync_rows(.All, now)
+}
+fn State.ask_sign(s: State, machine: client.workspaces.MachineId) -> Option<Msg> needs { client.media.Library } {
+    let i = s.art.signs.find_index({ one => one.stage is .Requested })?
+    let (host, dark) = (machine.text.clone(), s.art.dark)
+    let origin: client.media.Origin = match s.art.signs[i].sign {
+        .Site(origin) => .SiteIcon { machine: move host, origin: origin.clone(), dark }
+        .Plugin { id, host: site } => .PluginIcon { machine: move host, plugin: id.clone(), host: site.clone(), dark }
+        .App { bundle, path } => .AppIcon { machine: move host, bundle: bundle.clone(), path: path.clone() }
+        .Browser | .Computer | .Codevisor | .Integration => return .None
+    }
+    let id = client.media.Library.load(client.media.Source { origin: move origin, name: "Icon", kind: .Picture }, .Small)
+    .Some(.LoadingSign(s.art.signs[i].sign.clone(), id))
+}
+fn State.loading_sign(mut s: State, sign: client.chats.Sign, id: core.RequestId) {
+    for one in mut s.art.signs { if one.sign == sign && one.stage is .Requested { one.stage = .Loading(id); return } }
+}
+fn State.awaits_sign(s: State, id: core.RequestId) -> bool {
+    s.art.signs.any({ one => one.stage is .Loading(ticket) && ticket == id })
+}
+/// One that isn't there keeps the symbol.
+fn State.sign_arrived(mut s: State, move e: client.media.Event, now: u64) {
+    let at = s.art.signs.find_index({ one => one.stage is .Loading(ticket) && ticket == e.id }) ?? return
+    if e.state is .Ready(copy) { s.art.signs[at].ink = copy.ink }
+    s.art.signs[at].stage = match move e.state {
+        .Waiting | .Loading { .. } | .Stream(_) => return
+        .Ready(copy) => .Ready(kit.images.Image {
+            name: "Icon", source: "file:${copy.path}", width: copy.width, height: copy.height
+        })
+        .Failed(reason) => .Failed(move reason)
+    }
+    let sign = s.art.signs[at].sign.clone()
+    s.repaint({ t => signs_of(t).contains(sign) }, now)
+}

@@ -224,6 +224,28 @@ describe("agent debug paging and errors", () => {
     })
   })
 
+  it("opens only the message that holds the item", async () => {
+    const { db, agentId } = await historyOf(20)
+    const [tool] = (
+      await searchAgentTranscript(db, agentId, { ...allFilters, kinds: new Set(["tool"] as const) })
+    ).items
+    const opened: Array<string> = []
+    const watched = {
+      ...db,
+      getTranscriptItemDetails: (...args: Parameters<typeof db.getTranscriptItemDetails>) => {
+        opened.push(args[1])
+        return db.getTranscriptItemDetails(...args)
+      }
+    }
+
+    await expect(readAgentItem(watched, agentId, "missing-item")).rejects.toMatchObject({
+      status: 404
+    })
+    expect(opened).toEqual([])
+    expect(await readAgentItem(watched, agentId, tool!.itemId)).toMatchObject({ kind: "tool" })
+    expect(opened).toEqual([tool!.itemId.split(":")[0]])
+  })
+
   it("rejects a forged cursor and unknown items", async () => {
     const { db, agentId } = await seededAgent()
     const forged = Buffer.from(JSON.stringify({ skip: -1 })).toString("base64url")

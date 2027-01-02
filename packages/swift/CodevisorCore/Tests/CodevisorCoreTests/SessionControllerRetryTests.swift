@@ -8,9 +8,11 @@ import Testing
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct SessionControllerRetryTests {
-  @Test("An error without a stop kind after an event-only turn still offers a Retry that resends the event")
-  func errorWithoutStopKindRetriesTheEvent() async throws {
-    let fixture = try Fixture()
+  @Test(
+    "An error without a stop kind offers a Retry that resends the event before it, also after an older message of mine",
+    arguments: [false, true])
+  func errorWithoutStopKindRetriesTheEvent(afterMyMessage: Bool) async throws {
+    let fixture = try Fixture(afterMyMessage: afterMyMessage)
     defer { fixture.tearDown() }
     _ = try await fixture.controller.connect(harnessId: "claude-code")
 
@@ -39,12 +41,13 @@ struct SessionControllerRetryTests {
     let client: FakeSessionServerClient
     let controller: SessionController
 
-    init() throws {
+    init(afterMyMessage: Bool) throws {
       let project = Project.fromFolder(URL(fileURLWithPath: "/fixture/bot"), serverId: "local")
       client = FakeSessionServerClient(sessionId: sessionId)
       client.openSessionResponse = try JSONDecoder().decode(
         ServerSessionOpenResponse.self,
-        from: Self.openResponse(sessionId: sessionId, eventId: eventId, project: project))
+        from: Self.openResponse(
+          sessionId: sessionId, eventId: eventId, project: project, afterMyMessage: afterMyMessage))
       controller = SessionController(
         project: project, configCache: ConfigOptionCache(store: InMemoryStore()), serverClient: client)
       controller.configureExistingSession(
@@ -64,8 +67,16 @@ struct SessionControllerRetryTests {
       controller.model?.shutdown()
     }
 
-    static func openResponse(sessionId: UUID, eventId: UUID, project: Project) -> Data {
-      Data(
+    static func openResponse(sessionId: UUID, eventId: UUID, project: Project, afterMyMessage: Bool) -> Data {
+      let mine =
+        """
+        {
+          "id": "\(UUID().uuidString)", "sessionId": "\(sessionId.uuidString)", "sequence": 0, "role": "user",
+          "messageId": "\(UUID().uuidString)", "text": "Build it", "createdAt": "2026-10-30T16:40:00.000Z",
+          "updatedAt": "2026-10-30T16:40:00.000Z", "isGenerating": false, "hasDetails": false, "revision": 1
+        },
+        """
+      return Data(
         """
         {
           "session": {
@@ -75,15 +86,16 @@ struct SessionControllerRetryTests {
           },
           "transcript": {
             "items": [
+              \(afterMyMessage ? mine : "")
               {
-                "id": "\(UUID().uuidString)", "sessionId": "\(sessionId.uuidString)", "sequence": 0,
+                "id": "\(UUID().uuidString)", "sessionId": "\(sessionId.uuidString)", "sequence": 1,
                 "role": "user", "messageId": "\(eventId.uuidString.lowercased())", "origin": "event",
                 "text": "<codevisor-event type=\\"session.errored\\">Sub-agent stopped</codevisor-event>",
                 "createdAt": "2026-10-30T16:41:00.000Z", "updatedAt": "2026-10-30T16:41:00.000Z",
                 "isGenerating": false, "hasDetails": false, "revision": 1
               },
               {
-                "id": "\(UUID().uuidString)", "sessionId": "\(sessionId.uuidString)", "sequence": 1,
+                "id": "\(UUID().uuidString)", "sessionId": "\(sessionId.uuidString)", "sequence": 2,
                 "role": "assistant", "text": "On it.", "stopReason": "end_turn",
                 "createdAt": "2026-10-30T16:41:01.000Z", "updatedAt": "2026-10-30T16:41:05.000Z",
                 "isGenerating": false, "hasDetails": false, "revision": 1

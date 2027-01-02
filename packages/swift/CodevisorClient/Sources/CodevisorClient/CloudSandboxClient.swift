@@ -74,8 +74,9 @@ public struct CloudSandboxClient: SandboxClienting {
     _ = try await perform("POST", "/api/sandboxes/\(component(id))/archive-check", JSONEncoder().encode(body))
   }
 
-  public func destroySandbox(id: String) async throws {
-    _ = try await perform("DELETE", "/api/sandboxes/\(component(id))", nil)
+  public func destroySandbox(id: String, discardingChats: Bool) async throws {
+    let query = discardingChats ? "?discardChats=true" : ""
+    _ = try await perform("DELETE", "/api/sandboxes/\(component(id))\(query)", nil)
   }
 
   public func runnerUpdateInfo(

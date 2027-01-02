@@ -29,8 +29,7 @@ struct Workers {
     priv frames_end: std.sync.Channel<worker.WorkerEnd<simulators.drawing.Job, simulators.drawing.Drawn>>
     priv local_end: std.sync.Channel<worker.WorkerEnd<profile.Job, launch.Change>>
     priv saves_end: std.sync.Channel<worker.WorkerEnd<saving.Job, media.Saved>>
-    previews: worker.ClientEnd<computer.Request, computer.Event>
-    priv preview_end: std.sync.Channel<worker.WorkerEnd<computer.Request, computer.Event>>
+    previews: worker.Sessions<computer.live.Job, computer.Update>
     control_line: worker.ClientEnd<control.live.Answer, control.live.Pending>
     priv control_end: std.sync.Channel<worker.WorkerEnd<control.live.Answer, control.live.Pending>>
     macs: worker.Sessions<mac_viewer.live.Job, mac_viewer.live.Output>
@@ -49,7 +48,7 @@ struct Workers {
     answers: std.sync.Mutex<calls.Line<answers.live.Question, answers.Event>>
     priv answers_end: std.sync.Channel<worker.WorkerEnd<calls.Job<answers.live.Question>, answers.Event>>
     agents: std.sync.Mutex<calls.Line<harnesses.live.Operation, harnesses.Event>>
-    models: std.sync.Mutex<calls.Line<models.live.Question, models.Event>>
+    models: std.sync.Mutex<calls.Line<models.live.Question, models.live.Told>>
     phone: std.sync.Mutex<calls.Line<voice.live.Question, voice.Event>>
     priv phone_end: std.sync.Channel<worker.WorkerEnd<calls.Job<voice.live.Question>, voice.Event>>
     sound: worker.ClientEnd<voice.Job, voice.Event>
@@ -63,12 +62,18 @@ struct Workers {
     devices: std.sync.Mutex<calls.Line<simulators.live.Question, simulators.Event>>
     starts: std.sync.Mutex<calls.Line<projects.live.Question, projects.Event>>
     feed: std.sync.Mutex<calls.Line<feed.live.Question, feed.posts.FeedEvent>>
+    providers: std.sync.Mutex<calls.Line<providers.live.Question, providers.Event>>
+    /// Its worker needs the sign-in, so it runs beside that of the account.
+    providers_end: std.sync.Channel<worker.WorkerEnd<calls.Job<providers.live.Question>, providers.Event>>
+    saved_chats: std.sync.Mutex<calls.Line<saved_chats.live.Question, saved_chats.Event>>
+    /// The same.
+    saved_end: std.sync.Channel<worker.WorkerEnd<calls.Job<saved_chats.live.Question>, saved_chats.Event>>
     rentals: std.sync.Mutex<calls.Line<rentals.live.Question, rentals.Event>>
     priv rentals_end: std.sync.Channel<worker.WorkerEnd<calls.Job<rentals.live.Question>, rentals.Event>>
     priv plugins_end: std.sync.Channel<worker.WorkerEnd<calls.Job<library.PluginQuestion>, workspaces.PluginEvent>>
     priv bodies_end: std.sync.Channel<worker.WorkerEnd<calls.Job<chats.live.BodyQuestion>, chats.BodyEvent>>
     priv agents_end: std.sync.Channel<worker.WorkerEnd<calls.Job<harnesses.live.Operation>, harnesses.Event>>
-    priv models_end: std.sync.Channel<worker.WorkerEnd<calls.Job<models.live.Question>, models.Event>>
+    priv models_end: std.sync.Channel<worker.WorkerEnd<calls.Job<models.live.Question>, models.live.Told>>
     priv inspections_end: std.sync.Channel<worker.WorkerEnd<calls.Job<inspections.live.Question>, inspections.Event>>
     priv skills_end: std.sync.Channel<worker.WorkerEnd<calls.Job<library.Question>, workspaces.SkillEvent>>
     priv devices_end: std.sync.Channel<worker.WorkerEnd<calls.Job<simulators.live.Question>, simulators.Event>>
@@ -91,6 +96,8 @@ struct Workers {
     sites: worker.ClientEnd<sites.live.Job, sites.Event>
     priv sites_end: std.sync.Channel<worker.WorkerEnd<sites.live.Job, sites.Event>>
     priv files_end: std.sync.Channel<worker.WorkerEnd<calls.Job<checkout.FileQuestion>, workspaces.FileEvent>>
+    door: worker.ClientEnd<web_door.Job, web_door.News>
+    priv door_end: std.sync.Channel<worker.WorkerEnd<web_door.Job, web_door.News>>
     priv web_end: std.sync.Channel<worker.WorkerEnd<calls.Job<web_host.Open>, web_host.Answer>>
     machines: worker.ClientEnd<connection.Job, workspaces.MachineUpdate>
     fleet: worker.ClientEnd<fleet_sync.Job, ()>
@@ -118,6 +125,7 @@ fn Workers.open() -> Workers {
     let (machines, machines_end) = connection.open()
     let (fleet, fleet_end) = worker.open<fleet_sync.Job, ()>()
     let (files, files_end) = calls.Line.open<checkout.FileQuestion, workspaces.FileEvent>()
+    let (door, door_end) = worker.open<web_door.Job, web_door.News>()
     let (web, web_end) = calls.Line.open<web_host.Open, web_host.Answer>()
     let (sites, sites_end) = worker.open<sites.live.Job, sites.Event>()
     let (archives, archives_end) = worker.open<answers.live.Job, answers.Download>()
@@ -132,7 +140,7 @@ fn Workers.open() -> Workers {
     let (setup, setup_end) = calls.Line.open<desktop_setup.live.Question, desktop_setup.Event>()
     let (answers, answers_end) = calls.Line.open<answers.live.Question, answers.Event>()
     let (agents, agents_end) = calls.Line.open<harnesses.live.Operation, harnesses.Event>()
-    let (models, models_end) = calls.Line.open<models.live.Question, models.Event>()
+    let (models, models_end) = calls.Line.open<models.live.Question, models.live.Told>()
     let (phone, phone_end) = calls.Line.open<voice.live.Question, voice.Event>()
     let (sound, sound_end) = worker.open<voice.Job, voice.Event>()
     let (dictation, dictation_end) = worker.open<dictation.live.Job, dictation.Event>()
@@ -141,10 +149,11 @@ fn Workers.open() -> Workers {
     let (devices, devices_end) = calls.Line.open<simulators.live.Question, simulators.Event>()
     let (feed, feed_end) = calls.Line.open<feed.live.Question, feed.posts.FeedEvent>()
     let (starts, starts_end) = calls.Line.open<projects.live.Question, projects.Event>()
+    let (providers, providers_end) = calls.Line.open<providers.live.Question, providers.Event>()
+    let (saved_chats, saved_end) = calls.Line.open<saved_chats.live.Question, saved_chats.Event>()
     let (rentals, rentals_end) = calls.Line.open<rentals.live.Question, rentals.Event>()
     let (review, review_end) = calls.Line.open<checkout.ReviewQuestion, workspaces.ReviewEvent>()
     let documents = checkout.DocumentLines.open()
-    let (previews, preview_end) = worker.open<computer.Request, computer.Event>()
     let (control_line, control_end) = worker.open<control.live.Answer, control.live.Pending>()
     let (terminals, terminal_end) = worker.open<console.Job, workspaces.TerminalEvent>()
     let (chats, chats_end) = chats.live.open()
@@ -156,7 +165,8 @@ fn Workers.open() -> Workers {
         downloads: move downloads, downloads_end: move downloads_end
         records: move records, records_end: move records_end, saves: move saves, saves_end: move saves_end
         frames: move frames, frames_end: move frames_end
-        shots: move shots, shots_end: move shots_end, previews: move previews, preview_end: move preview_end
+        shots: move shots, shots_end: move shots_end
+        previews: worker.open_sessions<computer.live.Job, computer.Update>(computer.VIEWS)
         control_line: move control_line, control_end: move control_end
         macs: worker.open_sessions<mac_viewer.live.Job, mac_viewer.live.Output>(16)
         desktops: worker.open_sessions<desktops.Request, desktops.Event>(16)
@@ -180,6 +190,8 @@ fn Workers.open() -> Workers {
         video_link: std.sync.Mutex.new([])
         devices: std.sync.Mutex.new(move devices), devices_end: move devices_end
         starts: std.sync.Mutex.new(move starts), starts_end: move starts_end
+        providers: std.sync.Mutex.new(move providers), providers_end: move providers_end
+        saved_chats: std.sync.Mutex.new(move saved_chats), saved_end: move saved_end
         rentals: std.sync.Mutex.new(move rentals), rentals_end: move rentals_end
         feed: std.sync.Mutex.new(move feed), feed_end: move feed_end
         review: std.sync.Mutex.new(move review), review_end: move review_end
@@ -189,7 +201,28 @@ fn Workers.open() -> Workers {
         fleet: move fleet, fleet_end: move fleet_end
         files: std.sync.Mutex.new(move files), files_end: move files_end
         web: std.sync.Mutex.new(move web), web_end: move web_end
+        door: move door, door_end: move door_end
         sites: move sites, sites_end: move sites_end
         chats: move chats, chats_end: move chats_end, updates: move updates, updates_end: move updates_end
     }
+}
+/// What the account says to the machines goes to them, and the rest is for the window.
+fn Workers.account_news(w: Workers, account: worker.ClientEnd<cloud.live.Job, cloud.live.Event>) -> Vec<window.Msg> {
+    let out: Vec<window.Msg> = []
+    for e in move account.take_events_if({ e => e is .Peers(_, _) | .CutOff(_) }) {
+        match move e {
+            .Peers(rows, count) => {
+                w.machines.send_latest(.Roster(rows), { j => j is .Roster(_) })
+                if count is .Some(n) { out.push(window.Msg.count_machines(n)) }
+            }
+            .CutOff(now) => out.push(window.Msg.cut_off(now))
+            .Account(_) | .Machine(_) | .Cached(_) => {}
+        }
+    }
+    move out
+}
+
+/// The models that every machine offered last, read before the first frame.
+fn last_offers(folder: str) -> models.live.Shelf needs { sqlite.Native, std.sys.Fs } {
+    models.live.Shelf.read(profile.swift_value(folder, models.live.PLACE))
 }

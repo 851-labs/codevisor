@@ -1,0 +1,28 @@
+namespace client.plugin_page
+
+/// Why nothing shows.
+@derive(Eq, Show) enum Trouble {
+    /// The tab doesn't say of which plugin it is.
+    Unnamed
+    NoPage(client.web.NoPage)
+    /// Chromium's number for it, or that of the server, which is 400 or more.
+    Unloaded(i32)
+    /// Our server's page is there, and the app in it isn't.
+    Empty
+}
+fn Trouble.text(t: Trouble, launch: client.web.Launch) -> str {
+    match t {
+        .NoPage(.Gone) if launch is .App { .. } => "This app is no longer available, or its machine is away."
+        .Unnamed => "This tab’s plugin information is missing."
+        .NoPage(.Offline) => "This machine can’t be reached. Try again once it reconnects."
+        .NoPage(.Gone) => "This plugin is no longer installed, or it no longer has this page."
+        .NoPage(.Refused(why)) => if why.is_empty() { "The machine couldn’t open it." } else { why.clone() }
+        .NoPage(.Unusable) => "The server returned an unusable address."
+        .Empty => "The app couldn’t load."
+        .Unloaded(401) => "The link to this page has expired."
+        .Unloaded(-1000) => "The page stopped unexpectedly."
+        .Unloaded(-1001) => "Web pages can’t run safely on this computer."
+        .Unloaded(-7 | -102 | -105 | -109 | -118) => "This machine didn’t answer."
+        .Unloaded(code) => if code >= 400 { "The page couldn’t load (HTTP $code)." } else { "The page couldn’t load." }
+    }
+}

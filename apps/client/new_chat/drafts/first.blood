@@ -5,17 +5,17 @@ fn State.plan(s: State, prompt: Prompt, host: client.workspaces.Machine) -> Opti
     needs { client.projects.Projects } {
     let target = s.remembered()?
     let project = target.project.clone() ?? ""
-    let tree: Option<str> = .None
-    if s.target is .Project { location: .Worktree, .. } && !(host.kind is .Sandbox) && s.place is .Host {
-        tree = .Some(client.projects.Projects.identity() ?? return .Some(.Failed("Couldn’t create a worktree ID.")))
-    }
+    let makes_tree = s.target is .Project { location: .Worktree, .. } && !(host.kind is .Sandbox) && s.place is .Host
+    let tree: Option<str> = if makes_tree {
+        .Some(client.projects.Projects.identity() ?? return .Some(.Failed("Couldn’t create a worktree ID.")))
+    } else { .None }
     let step = start(prompt.text, project, .None, s.composer.selection()?)
         ?? return .Some(.Failed("Couldn’t create a chat ID."))
     let .Start(session) = move step else { return .None }
-    let rental: Option<api.CreateSandboxRequest> = .None
-    if s.place is .Sandbox(profile) {
-        rental = .Some(s.rental(profile, prompt.text) ?? return .Some(.Failed("Couldn’t create a sandbox ID.")))
-    }
+    let rental: Option<api.CreateSandboxRequest> = if s.place is .Sandbox(profile) {
+        .Some(s.take_rental(profile) ?? return .Some(.Failed("Couldn’t create a sandbox ID.")))
+    } else { .None }
+    if rental is .Some(r) { session.body.project_id = r.project_id.clone() }
     .Some(.Plan(client.projects.FirstMessage {
         target: move target, body: move session.body, mode: move session.mode, checkout: move tree
         text: prompt.text.clone(), attachments: prompt.attachments.clone(), rental: move rental
@@ -26,8 +26,7 @@ pub fn State.first_message(s: State) -> Option<client.projects.FirstMessage> {
     let saved = s.first?.intent.clone()
     // The machine can be there already, so what it costs must not be forgotten.
     if saved.rental is .Some(_) { return .Some(move saved) }
-    if s.progress is .Failed(_, .Worktree(_, _), why) { saved.checkout_error = .Some(why.clone()) }
-    else if s.progress is .Failed(_, _, _) { return .None }
+    saved.failure = s.failure()
     .Some(move saved)
 }
 /// Where the message stays when its chat opens.
@@ -38,6 +37,8 @@ fn State.use_chat_column(mut s: State) {
     s.landing.bottom_margin = 0.0
 }
 fn State.resume_first(mut s: State, move saved: client.projects.FirstMessage) {
+    // From now on it belongs to the message.
+    if s.prepared().is_some() && saved.rental is .Some(r) && r.id == s.prepared() { s.ahead = .None }
     let .Some(chat) = saved.body.id else { return }
     let .Some(space) = saved.body.workspace_id else { return }
     s.use_chat_column()
@@ -51,11 +52,11 @@ fn State.resume_first(mut s: State, move saved: client.projects.FirstMessage) {
             body: saved.body.clone(), mode: saved.mode.clone()
         }) }
     let prompt = Prompt { text: saved.text.clone(), attachments: saved.attachments.clone() }
-    if move saved.checkout_error is .Some(why) {
+    if move saved.failure is .Some(why) {
         s.progress = .Failed(move prompt, move step, move why)
         s.disclosure = .Open
     } else { s.progress = .Next(move prompt, move step) }
-    saved.checkout_error = .None
+    saved.failure = .None
     if move std.mem.replace(mut s.first, .None) is .Some(next) {
         next.intent = move saved
         s.first = .Some(move next)

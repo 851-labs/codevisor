@@ -30,7 +30,40 @@ fn State.entered_page(mut s: State, place: client.settings.places.Place) {
             s.chosen.cloud.account.open()
             s.chosen.cloud.roster.open()
         }
-        .Projects | .Sandboxes | .General | .Updates | .Notifications | .Shortcuts | .Appearance | .Harnesses | .Plugins
-        | .Skills | .Voice | .Developer | .Harness(_) | .SandboxProfile(_) | .Project(_) => {}
+        .Sandboxes => s.chosen.providers.look()
+        .SandboxProfile(id) => {
+            if !s.chosen.providers.is_loaded() { s.chosen.providers.look() }
+            s.chosen.providers.look_at_profile(id)
+        }
+        // Only then do their groups need the name of an account.
+        .Updates => if s.chosen.rentals.has_several_accounts() { s.chosen.providers.look() }
+        .Projects | .General | .Notifications | .Shortcuts | .Appearance | .Harnesses | .Plugins
+        | .Skills | .Voice | .Developer | .Harness(_) | .Project(_) => {}
     }
+}
+/// The providers of sandboxes are asked for while their pages show. A key goes from its field straight to the service.
+fn State.ask_providers(mut s: State, mut out: Vec<Msg>) needs { client.providers.Providers } {
+    s.chosen.providers.follow(s.known.machines)
+    let secrets: Vec<(str, str)> = []
+    if s.settings is .Some(page) && s.chosen.providers.sheet() is .Some(form) && form.is_saving() {
+        for key in form.secrets() {
+            secrets.push((key.clone(), page.sheet_secret("${client.providers.settings.FIELD}$key")))
+        }
+    }
+    for u in move s.chosen.providers.take_updates(secrets) { out.push(.Learned(.Sandbox(move u))) }
+}
+fn State.on_providers(mut s: State, move update: client.providers.Update, mut cmds: ui.Cmds<Msg>) {
+    match move s.chosen.providers.on(update) {
+        .Some(.ProfilesChanged) => s.draft.reload_sandboxes()
+        .Some(.LookSoon) => cmds.after(std.time.millis(2_000), .Learned(.Sandbox(.LookAgain)))
+        // The question belongs to the window of the settings, which takes it in its own turn.
+        .Some(.Confirm(loss)) => s.tell_settings(.Form(.Send(.Sandbox(.AskRemove(loss)), .Press)))
+        .None => {}
+    }
+    // The groups of sandboxes on the updates page have the names of their accounts.
+    s.follow_rentals(cmds.now())
+}
+/// Somebody else may have changed them, or another person is signed in.
+fn State.look_at_providers(mut s: State) {
+    if s.settings is .Some(page) && page.place().in_list() is .Sandboxes { s.chosen.providers.look() }
 }

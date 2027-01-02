@@ -9,10 +9,10 @@ pub extern service Native {
     /// release always has the folder of the Swift app, and not yet on Windows.
     fn keep(profile: [u8], cache: [u8]) = "web_keep"
     fn start() -> i32 = "web_start"
-    /// Whether pages that can be either are dark. Not yet on a Mac.
+    /// Whether pages that can be either are dark.
     fn dark(is: i32) = "web_dark"
-    /// `proxy` is the way to a machine as JSON, nothing for none, or `{"document":true}` for a page that shows a file.
-    fn open(slot: u32, address: [u8], proxy: [u8]) -> u64 = "web_open"
+    /// `home` is `Home` in the words of the native side.
+    fn open(slot: u32, address: [u8], home: [u8]) -> u64 = "web_open"
     fn release(handle: u64) = "web_release"
     fn action(slot: u32, action: i32, url: [u8]) = "web_action"
     fn take(slot: u32, mut out: [u8]) -> u64 = "web_take"
@@ -21,14 +21,17 @@ pub extern service Native {
     fn stop() = "web_stop"
 }
 
+@derive(std.Json) priv struct Evaluated { text: Option<str> = .None }
 @derive(std.Json) struct Update {
     response: Option<Response> = .None
     resize: Option<ResizeResult> = .None
     pressure: Option<bool> = .None
     activity: Option<Activity> = .None
+    evaluated: Option<Evaluated> = .None
     downloads: Option<Vec<Download>> = .None
     dialog: Option<Question> = .None
     dismissed: Option<u64> = .None
+    tools: Option<u32> = .None
     links: Option<Vec<Link>> = .None
     menu: Option<Menu> = .None
     files: Option<FileQuestion> = .None
@@ -70,8 +73,8 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
     fn start() -> bool { Native.start() == 1 }
     fn stop() { Native.stop() }
     fn dark(is: bool) { Native.dark(if is { 1 } else { 0 }) }
-    fn open(host: u64, page: Page, address: str, proxy: str) -> bool {
-        let view = Native.open(page.slot, address, proxy)
+    fn open(host: u64, page: Page, address: str, home: Home) -> bool {
+        let view = Native.open(page.slot, address, home.text())
         if view == 0 { return false }
         let attached = Native.attach(host, page.slot, view) == 1
         Native.release(view)
@@ -124,6 +127,8 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
             .Mouse(params) => Native.action(page.slot, 30, params)
             .Insert(text) => Native.action(page.slot, 31, text)
             .Enable(domain) => Native.action(page.slot, 32, domain)
+            .Run(script) => Native.action(page.slot, 36, script)
+            .Evaluate(script) => Native.action(page.slot, 37, script)
             .Choose(choice) => Native.action(page.slot, 33, std.json.encode(choice))
             .GiveFiles(files) => Native.action(page.slot, 34, std.json.encode(files))
             .Offer(child) => Native.action(page.slot, 29, "${child.slot}")
@@ -193,6 +198,9 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
             events.push(Event { page, generation: current, change: .Resized(r.clone()) })
         }
         if update.pressure == .Some(true) { events.push(Event { page, generation: current, change: .Pressure }) }
+        if update.evaluated is .Some(e) {
+            events.push(Event { page, generation: current, change: .Evaluated(e.text.clone()) })
+        }
         if update.activity is .Some(a) {
             events.push(Event { page, generation: current, change: .Activity(a.clone()) })
         }
@@ -203,6 +211,7 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
             events.push(Event { page, generation: current, change: .Question(q.clone()) })
         }
         if update.dismissed is .Some(id) { events.push(Event { page, generation: current, change: .Dismissed(id) }) }
+        if update.tools is .Some(slot) { events.push(Event { page, generation: current, change: .Tools(slot) }) }
         if update.links is .Some(links) {
             for link in links { events.push(Event { page, generation: current, change: .Link(link.clone()) }) }
         }

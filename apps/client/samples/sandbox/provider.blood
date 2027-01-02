@@ -3,6 +3,8 @@ namespace client.samples
 
 pub service Catalog {
     fn profiles() -> Vec<api.SandboxProfile>
+    fn keep(profile: api.SandboxProfile)
+    fn drop(profile: str)
     fn session(chat: str) -> Option<client.models.Session>
     fn select(chat: str, option: client.models.OptionId, value: str)
     fn bot(profile: str, title: str) -> client.sandboxes.Reservation
@@ -23,19 +25,10 @@ pub layer Sandboxes:
         store.with { mut s => s.select(chat, option, value) }
     }
     fn profiles() -> Vec<api.SandboxProfile> {
-        store.with { mut s =>
-            let out: Vec<api.SandboxProfile> = []
-            for p in s.account.providers {
-                for f in p.profiles {
-                    out.push(api.SandboxProfile {
-                        id: f.id.clone(), name: f.name.clone(), provider: .Unrecognized("Orchard")
-                        values: Map.new(), created_at: ""
-                    })
-                }
-            }
-            out
-        }
+        store.with { mut s => s.profiles.clone() }
     }
+    fn keep(profile: api.SandboxProfile) { store.with { mut s => s.keep(profile) } }
+    fn drop(profile: str) { store.with { mut s => s.drop(profile) } }
     fn bot(profile: str, title: str) -> client.sandboxes.Reservation {
         let updates: Vec<client.workspaces.MachineUpdate> = []
         let result = store.with { mut s => s.reserve(profile, title, mut updates) }
@@ -61,7 +54,6 @@ pub layer Sandboxes:
             if initial is .Some(account) { s.account = account.clone() }
             let reply = s.change(operation)
             if reply is .Snapshot(_) { s.keep_selection(operation) }
-            if operation is .ArchiveAll(_) && reply is .Snapshot(_) { updates.push(s.roster()) }
             if operation is .Pause(_) | .Wake(_) && reply is .Snapshot(_) { updates.push(s.roster()) }
             if operation is .Delete(key) && reply is .Snapshot(_) { removed.push(key.clone()) }
             if operation is .Restore(key, _) | .Share(key, _) && reply is .Snapshot(_) {
@@ -85,9 +77,6 @@ pub layer Sandboxes:
         for key in removed { SandboxPrompts.forget(key) }
         if !updates.is_empty() {
             if operation is .Pause(box) { SandboxPrompts.pause(box) }
-            if operation is .ArchiveAll(plan) {
-                for m in plan.machines { SandboxPrompts.checkpoint("chat-${m.id}", "backup-${m.id}") }
-            }
             if operation is .Archive(box) { SandboxPrompts.checkpoint("chat-$box", "backup-$box") }
             if operation is .Destroy(box) { SandboxPrompts.forget("chat-$box") }
         }
@@ -153,6 +142,7 @@ pub layer Sandboxes:
 
 struct Orchard {
     account: client.sandboxes.Account = orchard_account()
+    profiles: Vec<api.SandboxProfile> = orchard_profiles()
     answers: Vec<client.sandboxes.Answer> = []
     serial: u64 = 0
     events: Vec<client.sandboxes.Event> = []
@@ -201,15 +191,9 @@ fn Orchard.allocate(mut s: Orchard, id: core.RequestId, target: client.sandboxes
     let startup = s.startup(target.profile)
     if startup is .Refuse(why) { s.emit(id, .Failed(box, why)); return }
     s.machines.push(Instance { id: box.clone(), request: id, target: target.clone(), use: use.clone() })
-    let boot = "Started the system image"
-    for p in s.account.providers {
-        if p.profiles.find({ f => f.id == target.profile }) is .Some(f) && f.custom is .Custom(name) {
-            boot = "Started custom image $name"
-        }
-    }
     let stages = [
         (client.sandboxes.Stage.Create, "Allocated a Linux machine on Orchard")
-        (.Boot, move boot), (.Install, "Installed Codevisor")
+        (.Boot, "Started the system image"), (.Install, "Installed Codevisor")
         (.Sync, "Synced project settings"), (.Clone, "Cloning the project repository")
     ]
     for (stage, line) in stages { s.emit(id, .Progress(box.clone(), stage, line.clone())) }
@@ -254,6 +238,7 @@ pub fn orchard_profiles() -> Vec<api.SandboxProfile> {
     ]
     [api.SandboxProfile {
         id: id.clone(), name: name.clone(), provider: .Unrecognized("Orchard"), values: Map.new(), created_at: ""
+        account_id: .Some("orchard")
     } for (id, name) in names]
 }
 fn Orchard.publish(

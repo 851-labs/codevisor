@@ -8,20 +8,26 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <winternl.h>
+#include <winhttp.h>
+#include <shlwapi.h>
 #include <schannel.h>
 #include <security.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
-enum { RECORD_BYTES = 16384 + 2048, KEEPALIVE_S = 30, LONGEST_HOST = 255, FOREVER = -1 };
+enum { RECORD_BYTES = 16384 + 2048, KEEPALIVE_S = 30, LONGEST_HOST = 255, LONGEST_ADDRESS = LONGEST_HOST + 20, FOREVER = -1 };
 
 typedef struct { uint8_t bytes[2 * RECORD_BYTES]; size_t start, end; bool is_over; } Way;
+typedef struct { char host[LONGEST_HOST + 1], port[6]; } Address;
 typedef struct {
     SOCKET near_end, far_end;
-    char host[LONGEST_HOST + 1], port[6];
+    Address server;
     bool is_local, has_credentials, has_context;
+    uint64_t patience_ms;
     ULONGLONG until;
     CredHandle credentials;
     CtxtHandle context;
@@ -35,6 +41,86 @@ static void move_to_front(Way *way) {
     memmove(way->bytes, way->bytes + way->start, size_of(way));
     way->end -= way->start;
     way->start = 0;
+}
+
+// `https://host`, `http://host:port` or the same without a scheme.
+static bool read_address(const char *at, size_t length, const char *usual_port, Address *out) {
+    const char *end = at + length;
+    for (const char *slash = memchr(at, '/', length); slash && slash[1] == '/'; slash = NULL) at = slash + 2;
+    while (end > at && end[-1] == '/') end--;
+    const char *port = end;
+    while (port > at && port[-1] >= '0' && port[-1] <= '9') port--;
+    const bool has_port = port > at && port[-1] == ':' && port < end && end - port < (ptrdiff_t)sizeof out->port;
+    const char *host_end = has_port ? port - 1 : end;
+    if (host_end - at > 2 && *at == '[' && host_end[-1] == ']') { at++; host_end--; }
+    const size_t size = (size_t)(host_end - at);
+    if (!size || size > LONGEST_HOST) return false;
+    *out = (Address){0};
+    memcpy(out->host, at, size);
+    if (has_port) memcpy(out->port, port, (size_t)(end - port));
+    else strcpy_s(out->port, sizeof out->port, usual_port);
+    return true;
+}
+
+// ---- The proxy that Windows has for the server
+
+// The parts of a list with `;` or spaces between them.
+static bool next_part(const WCHAR **list, WCHAR part[LONGEST_ADDRESS]) {
+    while (*list && **list) {
+        const WCHAR *at = *list;
+        const size_t size = wcscspn(at, L"; ");
+        *list = at + size + (at[size] != 0);
+        if (!size || size >= LONGEST_ADDRESS) continue;
+        wmemcpy(part, at, size);
+        part[size] = 0;
+        return true;
+    }
+    return false;
+}
+// `one:8080`, or `http=one:8080;https=two:8080` with one for each kind.
+static bool pick_proxy(const WCHAR *list, Address *out) {
+    WCHAR part[LONGEST_ADDRESS];
+    char text[LONGEST_ADDRESS];
+    while (next_part(&list, part)) {
+        const WCHAR *kind = wcschr(part, L'=');
+        if (kind && _wcsnicmp(part, L"https=", 6)) continue;
+        const int size = WideCharToMultiByte(CP_UTF8, 0, kind ? kind + 1 : part, -1, text, sizeof text, NULL, NULL);
+        if (size > 1 && read_address(text, (size_t)size - 1, "80", out)) return true;
+    }
+    return false;
+}
+static bool goes_direct(const WCHAR *list, const WCHAR *host) {
+    WCHAR part[LONGEST_ADDRESS];
+    while (next_part(&list, part))
+        if (_wcsicmp(part, L"<local>") ? PathMatchSpecW(host, part) : !wcschr(host, L'.')) return true;
+    return false;
+}
+static void drop(WCHAR *text) { if (text) GlobalFree(text); }
+static bool find_proxy(const Address *server, Address *out) {
+    WINHTTP_CURRENT_USER_IE_PROXY_CONFIG own = {0};
+    WCHAR host[LONGEST_HOST + 1], page[LONGEST_ADDRESS];
+    if (!MultiByteToWideChar(CP_UTF8, 0, server->host, -1, host, ARRAYSIZE(host)) || !WinHttpGetIEProxyConfigForCurrentUser(&own)) return false;
+    swprintf_s(page, ARRAYSIZE(page), wcschr(host, L':') ? L"https://[%s]:%hs/" : L"https://%s:%hs/", host, server->port);
+    bool is_told = false, is_found = false;
+    if (own.fAutoDetect || own.lpszAutoConfigUrl) {
+        WINHTTP_AUTOPROXY_OPTIONS how = {
+            .dwFlags = (own.fAutoDetect ? WINHTTP_AUTOPROXY_AUTO_DETECT : 0) | (own.lpszAutoConfigUrl ? WINHTTP_AUTOPROXY_CONFIG_URL : 0),
+            .dwAutoDetectFlags = own.fAutoDetect ? WINHTTP_AUTO_DETECT_TYPE_DHCP | WINHTTP_AUTO_DETECT_TYPE_DNS_A : 0,
+            .lpszAutoConfigUrl = own.lpszAutoConfigUrl, .fAutoLogonIfChallenged = TRUE,
+        };
+        WINHTTP_PROXY_INFO said = {0};
+        const HINTERNET session = WinHttpOpen(NULL, WINHTTP_ACCESS_TYPE_NO_PROXY, NULL, NULL, 0);
+        is_told = session && WinHttpGetProxyForUrl(session, page, &how, &said);
+        is_found = is_told && said.dwAccessType == WINHTTP_ACCESS_TYPE_NAMED_PROXY && pick_proxy(said.lpszProxy, out);
+        drop(said.lpszProxy);
+        drop(said.lpszProxyBypass);
+        if (session) WinHttpCloseHandle(session);
+    }
+    if (!is_told && !goes_direct(own.lpszProxyBypass, host)) is_found = pick_proxy(own.lpszProxy, out);
+    drop(own.lpszAutoConfigUrl);
+    drop(own.lpszProxy);
+    drop(own.lpszProxyBypass);
+    return is_found;
 }
 
 // ---- The line
@@ -60,12 +146,12 @@ static SOCKET reach(const ADDRINFOA *at, ULONGLONG until) {
     return INVALID_SOCKET;
 }
 // One address after the other. Each has its share of the time that is left, as one can be dead.
-static bool reach_any(Call *call) {
+static bool reach_any(Call *call, const Address *there) {
     const ADDRINFOA wanted = {.ai_socktype = SOCK_STREAM, .ai_protocol = IPPROTO_TCP};
     ADDRINFOA *all = NULL;
     size_t count = 0;
     call->far_end = INVALID_SOCKET;
-    if (getaddrinfo(call->host, call->port, &wanted, &all)) return false;
+    if (getaddrinfo(there->host, there->port, &wanted, &all)) return false;
     for (const ADDRINFOA *at = all; at; at = at->ai_next) count++;
     for (const ADDRINFOA *at = all; at && call->far_end == INVALID_SOCKET; at = at->ai_next, count--) {
         const ULONGLONG now = GetTickCount64();
@@ -94,6 +180,33 @@ static bool take_raw(Call *call) {
     return count > 0;
 }
 
+// The proxy carries everything after its answer. It can't ask for a password here.
+static bool ask_proxy(Call *call) {
+    Way *raw = &call->raw;
+    char asked[2 * LONGEST_ADDRESS + 40];
+    const char *form = strchr(call->server.host, ':') ? "[%s]:%s" : "%s:%s";
+    char server[LONGEST_ADDRESS];
+    sprintf_s(server, sizeof server, form, call->server.host, call->server.port);
+    const int size = sprintf_s(asked, sizeof asked, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", server, server);
+    if (size < 0 || !send_whole(call, (const uint8_t *)asked, (size_t)size)) return false;
+    for (;;) {
+        if (!is_ready(call->far_end, POLLIN, call->until) || !take_raw(call)) return false;
+        for (size_t i = raw->start; i + 4 <= raw->end; i++) {
+            if (memcmp(raw->bytes + i, "\r\n\r\n", 4)) continue;
+            const char *line = (const char *)raw->bytes + raw->start;
+            const bool is_open = i - raw->start >= 12 && !memcmp(line, "HTTP/1.", 7) && !memcmp(line + 8, " 2", 2);
+            raw->start = i + 4;
+            return is_open;
+        }
+    }
+}
+static bool reach_server(Call *call) {
+    Address proxy;
+    const bool has_proxy = !call->is_local && find_proxy(&call->server, &proxy);
+    call->until = GetTickCount64() + call->patience_ms;
+    return reach_any(call, has_proxy ? &proxy : &call->server) && (!has_proxy || ask_proxy(call));
+}
+
 // ---- The encryption
 
 static bool shake_hands(Call *call) {
@@ -109,7 +222,7 @@ static bool shake_hands(Call *call) {
         SecBuffer goes[1] = {{0, SECBUFFER_TOKEN, NULL}};
         SecBufferDesc from = {SECBUFFER_VERSION, 2, came}, to = {SECBUFFER_VERSION, 1, goes};
         ULONG got = 0;
-        const SECURITY_STATUS said = InitializeSecurityContextA(&call->credentials, call->has_context ? &call->context : NULL, call->host, wanted, 0, 0,
+        const SECURITY_STATUS said = InitializeSecurityContextA(&call->credentials, call->has_context ? &call->context : NULL, call->server.host, wanted, 0, 0,
                                                                 call->has_context ? &from : NULL, 0, &call->context, &to, &got, NULL);
         if (SUCCEEDED(said)) call->has_context = true;
         if (said != SEC_E_INCOMPLETE_MESSAGE) {
@@ -207,28 +320,12 @@ static void release(Call *call) {
 }
 static DWORD WINAPI run(void *context) {
     Call *call = context;
-    if (reach_any(call) && (call->is_local || shake_hands(call))) carry(call);
+    if (reach_server(call) && (call->is_local || shake_hands(call))) carry(call);
     shutdown(call->near_end, SD_BOTH);
     release(call);
     return 0;
 }
 
-// `https://host` or `http://host:port`, as dial.blood lets it through.
-static bool take_address(Call *call, const uint8_t *address, size_t length) {
-    const char *at = (const char *)address, *end = at + length;
-    for (const char *slash = memchr(at, '/', length); slash && slash[1] == '/'; slash = NULL) at = slash + 2;
-    const char *port = end;
-    while (port > at && port[-1] >= '0' && port[-1] <= '9') port--;
-    const bool has_port = port > at && port[-1] == ':' && port < end && end - port < (ptrdiff_t)sizeof call->port;
-    const char *host_end = has_port ? port - 1 : end;
-    if (host_end - at > 2 && *at == '[' && host_end[-1] == ']') { at++; host_end--; }
-    const size_t size = (size_t)(host_end - at);
-    if (!size || size > LONGEST_HOST) return false;
-    memcpy(call->host, at, size);
-    if (has_port) memcpy(call->port, port, (size_t)(end - port));
-    else strcpy_s(call->port, sizeof call->port, call->is_local ? "80" : "443");
-    return true;
-}
 // `near_end` is one end of a pair of loopback sockets, and the other one has `port`. The thread has a copy of its own.
 int32_t codevisor_dial_bridge(SOCKET near_end, uint16_t port, const uint8_t *address, uint64_t length, int32_t is_local, uint64_t patience_ms) {
     SOCKADDR_IN other;
@@ -241,10 +338,10 @@ int32_t codevisor_dial_bridge(SOCKET near_end, uint16_t port, const uint8_t *add
     Call *call = calloc(1, sizeof *call);
     if (!call) return -1;
     call->is_local = is_local != 0;
-    call->until = GetTickCount64() + patience_ms;
+    call->patience_ms = patience_ms;
     call->far_end = INVALID_SOCKET;
     call->near_end = WSASocketW(FROM_PROTOCOL_INFO, FROM_PROTOCOL_INFO, FROM_PROTOCOL_INFO, &about, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
-    const bool is_fine = call->near_end != INVALID_SOCKET && !ioctlsocket(call->near_end, FIONBIO, &on) && take_address(call, address, length);
+    const bool is_fine = call->near_end != INVALID_SOCKET && !ioctlsocket(call->near_end, FIONBIO, &on) && read_address((const char *)address, length, call->is_local ? "80" : "443", &call->server);
     const HANDLE thread = is_fine ? CreateThread(NULL, 0, run, call, 0, NULL) : NULL;
     if (!thread) { release(call); return -1; }
     CloseHandle(thread);

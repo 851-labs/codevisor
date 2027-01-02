@@ -1,4 +1,4 @@
-import { environmentAssignments, shellQuote } from "./bootstrap.js"
+import { environmentAssignments, sandboxMark, shellQuote } from "./bootstrap.js"
 
 const retrySeconds = 5
 
@@ -24,7 +24,7 @@ const supervise = [
 ].join("\n")
 
 export const superviseRunner = (env?: Readonly<Record<string, string>>) => [
-  `as_runner ${environmentAssignments(env)}sh -ec ${shellQuote(
+  `as_runner ${environmentAssignments({ ...sandboxMark, ...env })}sh -ec ${shellQuote(
     [
       "umask 077",
       'test -f "$2/runner.json"',

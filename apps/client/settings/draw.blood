@@ -64,9 +64,9 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             s.form.draw_picker(s.page, p, mut v)
         }
         s.sheet.draw(p, mut v)
-        s.sandbox.draw_sheet(s.form, s.page, p, mut v)
         s.skill.draw_sheet(s.form, s.page, p, mut v)
         s.account.draw_sheet(s.form, s.page, p, mut v)
+        s.guide.draw(p, mut v)
         kit.tooltip_layer(mut v, s.tooltips, p) { move m => .Tooltip(move m) }
     }
 }
@@ -137,8 +137,7 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
                 let look = p
                 if s.place is .Projects { look.metrics.form_row_height = 38.0 }
                 if s.page.row_height is .Some(height) { look.metrics.form_row_height = height }
-                if s.sandbox is .Sheet(_, _, background, form) { form.draw(background, room, look, mut v) }
-                else if s.account is .Sheet(_, _, background, form) { form.draw(background, room, look, mut v) }
+                if s.account is .Sheet(_, _, background, form) { form.draw(background, room, look, mut v) }
                 else if s.skill is .Sheet(_, _, background, form) {
                     if background.row_height is .Some(height) { look.metrics.form_row_height = height }
                     form.draw(background, room, look, mut v)
@@ -153,8 +152,11 @@ priv fn State.draw_bar(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     // The list is wide enough for the buttons of the window on the other side.
     let (_, buttons) = v.look().caption_insets()
     let end = std.num.max(PAGE_PADDING, buttons + kit.SPACE_S)
-    let look = ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: BAR_PADDING, right: end } }
-    let line = ui.Box { h: .Fixed(kit.TOOLBAR_HEIGHT), align: .Center, gap: TITLE_GAP, style: v.style(look) }
+    // Beside the floating sidebar the buttons stand a point further in, and the title stays where it is.
+    let further: f32 = if p.floats_sidebar() { 1.0 } else { 0.0 }
+    let left = BAR_PADDING + further
+    let look = ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left, right: end } }
+    let line = ui.Box { h: .Fixed(kit.TOOLBAR_HEIGHT), align: .Center, gap: TITLE_GAP - further, style: v.style(look) }
     v.row("bar", line) { mut v =>
         let h = p.metrics.toolbar_control_height
         v.stack("history", ui.Box { w: .Fixed(kit.HISTORY_WIDTH), h: .Fixed(h) }) { mut v =>

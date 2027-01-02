@@ -12,5 +12,6 @@ Package {
         Dep { name: "relay_stream", caps: [.Random] }
         Dep { name: "https", allow_ffi: true }
         Dep { name: "http_client", caps: [.Net, .Random, .Scheduler] }
+        Dep { name: "lookout", caps: [.Scheduler] }
     ]
 }

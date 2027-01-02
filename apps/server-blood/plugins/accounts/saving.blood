@@ -59,7 +59,7 @@ fn plugin_entry(app: server.app.App, id: str) -> server.values.Value needs { ser
     match try server.upstream.record_of(app, id) {
         .Ok(entry) => entry.clone(),
         .Err(problem) => {
-            if problem.message.starts_with(server.upstream.MISSING_SERVER) { fail server.http.not_found("Plugin not found: $id") }
+            if problem.cause is .Missing { fail server.http.not_found("Plugin not found: $id") }
             fail problem.refused()
         },
     }

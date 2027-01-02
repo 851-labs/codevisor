@@ -1,3 +1,4 @@
+import CodevisorCore
 import Foundation
 import Testing
 import CodevisorTestSupport
@@ -138,26 +139,17 @@ struct ProcessCommandRunnerTests {
 struct LaunchctlPrintOutputTests {
   @Test("Only confirmed missing or stopped jobs count as stopped")
   func classifiesJobState() {
-    #expect(
-      LaunchctlPrintOutput.isRunning(CommandResult(standardOutput: "pid = 123", standardError: "", exitCode: 0)) == true
-    )
-    #expect(
-      LaunchctlPrintOutput.isRunning(
-        CommandResult(standardOutput: "state = not running", standardError: "", exitCode: 0)) == false)
-    #expect(
-      LaunchctlPrintOutput.isRunning(CommandResult(standardOutput: "state = waiting", standardError: "", exitCode: 0))
-        == false)
-    #expect(
-      LaunchctlPrintOutput.isRunning(CommandResult(standardOutput: "", standardError: "missing", exitCode: 113))
-        == false)
-    #expect(
-      LaunchctlPrintOutput.isRunning(CommandResult(standardOutput: "", standardError: "missing", exitCode: 3)) == false)
-    #expect(
-      LaunchctlPrintOutput.isRunning(CommandResult(standardOutput: "", standardError: "permission denied", exitCode: 5))
-        == nil)
-    #expect(
-      LaunchctlPrintOutput.isRunning(CommandResult(standardOutput: "unreadable", standardError: "", exitCode: 0)) == nil
-    )
+    func state(_ output: String, exitCode: Int32 = 0) -> ServerJobState {
+      LaunchctlPrintOutput.jobState(CommandResult(standardOutput: output, standardError: "", exitCode: exitCode))
+    }
+
+    #expect(state("pid = 123") == .running(pid: 123))
+    #expect(state("state = not running") == .stopped)
+    #expect(state("state = waiting") == .stopped)
+    #expect(state("", exitCode: 113) == .stopped)
+    #expect(state("", exitCode: 3) == .stopped)
+    #expect(state("", exitCode: 5) == .unknown)
+    #expect(state("unreadable") == .unknown)
   }
 
   @Test("Finds the job's live pid")

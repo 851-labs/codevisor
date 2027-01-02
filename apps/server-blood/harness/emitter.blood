@@ -19,6 +19,7 @@ pub linear struct Adoption {
     pub mode_wishes: Option<std.sync.Sink<str>>,
 }
 
+// Independent: the guard holds for as long as the chat of a bot is open, and `awaited` only until the next turn.
 priv linear struct Stream {
     route: Option<str>,
     session: str,

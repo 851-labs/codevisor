@@ -60,17 +60,17 @@ pub fn respond(ticket: u64, move reply: Reply) -> bool needs { Native } {
 pub shareable service AgentApps {
     /// Whether an agent uses an app in this chat now.
     fn uses_app(chat: str) -> bool
-    /// Where the agent's pointer is in the picture that `viewer` has, and its `shape`: 0 when there is nothing to say,
+    /// Where the agent's pointer is in the picture of the app, and its `shape`: 0 when there is nothing to say,
     /// 1 when it is hidden, and otherwise 2 and the place.
-    fn pointer(viewer: u64, chat: str, mut shape: Vec<u8>) -> u64
+    fn pointer(chat: str, mut shape: Vec<u8>) -> u64
 }
 pub layer ThisMac: AgentApps needs { Native } {
     fn uses_app(chat: str) -> bool {
         let empty: Vec<u8> = []
         Native.call(120, 0, std.bytes.of_str(chat), mut empty) == 1
     }
-    fn pointer(viewer: u64, chat: str, mut shape: Vec<u8>) -> u64 {
-        Native.call(115, viewer, std.bytes.of_str(chat), mut shape)
+    fn pointer(chat: str, mut shape: Vec<u8>) -> u64 {
+        Native.call(115, 0, std.bytes.of_str(chat), mut shape)
     }
 }
 /// Brings the app to the front that an agent uses in this chat.

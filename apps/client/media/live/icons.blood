@@ -1,0 +1,124 @@
+/// Pictures that come with what was said, and only need a file to be drawn from.
+namespace client.media.live
+
+fn build_icon(build: str, png: str, folder: Option<str>) -> client.media.State needs {
+    client.saving.Image, std.sys.Fs, std.sys.Process, std.sys.Random
+} {
+    let .Some(dir) = folder else { return .Failed("No room for a local copy.") }
+    let path = "$dir/build-${std.hash.fnv1a_from(std.hash.fnv1a_from(std.hash.FNV_BASIS, build), png)}.png"
+    if (try std.sys.Fs.stat(path)) is .Err(_) {
+        let bytes = std.enc.base64_decode_vec(std.bytes.of_str(png).view_of(), .Standard) ?? {
+            return .Failed("The icon can’t be read.")
+        }
+        let id = std.Uuid.v4() ?? return .Failed("Couldn’t create a local copy.")
+        let temp = "$dir/${std.Uuid.text(id)}.part"
+        if (try store(temp, bytes)) is .Err(_) || (try std.sys.Fs.rename(temp, path)) is .Err(_) {
+            return .Failed("Couldn’t create a local copy.")
+        }
+    }
+    ready(path, .Picture, .Small, folder)
+}
+
+/// As long as its server says that an icon is good for.
+priv const ICON_AGE_NS: i64 = 86_400_000_000_000
+/// The icon of a plugin, a site or an app, which can become another one. The copy from before stays until then, and
+/// while the machine is away.
+fn icon(
+    job: Download, machine: str, query: api.Request, path: str, folder: Option<str>
+) -> client.media.State needs {
+    client.calls.Addresses, client.saving.Image
+    std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random
+} {
+    let is_due = job.source.origin is .PluginIcon { is_due: true, .. }
+    let old = IconCopy.last(path)
+    if old is .Some(copy) && !is_due && copy.is_good(std.sys.Clock.wall().ns) {
+        let kept = ready(copy.path, .Picture, .Small, folder)
+        if kept is .Ready(_) { return move kept }
+    }
+    let why = match move fetched(machine, query) {
+        .Err(reason) => unavailable(job.source.origin, reason, .Small)
+        .Ok(bytes) => match move keep_icon(path, old, bytes.view_of(), is_due) {
+            .None => client.media.State.Failed("Couldn’t save the local copy.")
+            .Some(kept) => {
+                let fresh = ready(kept, .Picture, .Small, folder)
+                if fresh is .Ready(_) { return move fresh }
+                move fresh
+            }
+        }
+    }
+    if old is .Some(copy) {
+        let kept = ready(copy.path, .Picture, .Small, folder)
+        if kept is .Ready(_) { return move kept }
+    }
+    move why
+}
+priv fn fetched(machine: str, query: api.Request) -> Result<std.bytes.Bytes, api.Failure> needs {
+    client.calls.Addresses, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random
+} {
+    let at = client.calls.Addresses.address(client.workspaces.MachineId { text: machine.clone() })?
+    api.live.transfer(at, query, [])
+}
+struct IconCopy { path: str, from_ns: i64 }
+fn IconCopy.is_good(c: IconCopy, now_ns: i64) -> bool { now_ns - c.from_ns < ICON_AGE_NS }
+/// An icon has two places, and the one that was written last counts. What draws pictures knows them by their path, so
+/// another picture takes the other place.
+fn IconCopy.last(path: str) -> Option<IconCopy> needs { std.sys.Fs } {
+    let out: Option<IconCopy> = .None
+    for place in [path.clone(), other_place(path)] {
+        // No copy there yet.
+        let .Ok(about) = try std.sys.Fs.stat(place) else { continue }
+        if out is .Some(copy) && copy.from_ns >= about.modified.ns { continue }
+        out = .Some(IconCopy { path: place.clone(), from_ns: about.modified.ns })
+    }
+    out
+}
+priv fn other_place(path: str) -> str { "${path[..path.len() - ".png".len()]}.b.png" }
+/// Where the picture is now: still in its place when it is the one from before. That one is good for another day then,
+/// but not when its plugin `changed`: a server answers with what it has and looks for the new one meanwhile.
+fn keep_icon(path: str, old: Option<IconCopy>, bytes: view [u8], changed: bool) -> Option<str> needs {
+    std.sys.Clock, std.sys.Fs, std.sys.Random
+} {
+    let next = path.clone()
+    if old is .Some(copy) {
+        if (try std.sys.Fs.read(copy.path)) is .Ok(before) && before.view_of() == bytes {
+            if changed { return .Some(copy.path.clone()) }
+            let now = std.sys.Clock.wall()
+            // Without its new time it is only asked for again earlier.
+            let _ = try std.sys.Fs.set_times(copy.path, .At(now), .At(now))
+            return .Some(copy.path.clone())
+        }
+        if copy.path == path { next = other_place(path) }
+    }
+    let id = std.Uuid.v4() ?? return .None
+    let temp = "$path.${std.Uuid.text(id)}.part"
+    if (try store(temp, bytes)) is .Ok(_) && (try std.sys.Fs.rename(temp, next)) is .Ok(_) {
+        return .Some(move next)
+    }
+    .None
+}
+
+priv const SAMPLES: u64 = 16
+/// What an icon is drawn in, from a few points of it. Only one that stands on nothing can be too dark to see.
+fn ink_of(w: u64, h: u64, pixel: (u64, u64) -> u32) -> client.media.Ink {
+    if w == 0 || h == 0 { return .Any }
+    let (seen, clear): (u64, u64) = (0, 0)
+    let light: f64 = 0.0
+    for j in 0..SAMPLES {
+        for i in 0..SAMPLES {
+            let c = pixel((i * 2 + 1) * w / (SAMPLES * 2), (j * 2 + 1) * h / (SAMPLES * 2))
+            if (c >> 24) < 128 { clear += 1; continue }
+            seen += 1
+            let (r, g, b) = ((c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff)
+            light += (0.2126 * r.to_f64() + 0.7152 * g.to_f64() + 0.0722 * b.to_f64()) / 255.0
+        }
+    }
+    if seen > 0 && clear > SAMPLES * SAMPLES / 8 && light / seen.to_f64() < 0.3 { .Dark } else { .Any }
+}
+
+priv fn ring(x: u64, y: u64, ink: u32) -> u32 { if (x / 8 + y / 8) % 2 == 0 { ink } else { 0 } }
+test "only dark lines on nothing count as dark ink" {
+    assert ink_of(32, 32) { x, y => ring(x, y, 0xff181717u32) } is .Dark
+    assert ink_of(32, 32) { x, y => ring(x, y, 0xfff0f0f0u32) } is .Any
+    assert ink_of(32, 32) { _, _ => 0xff000000u32 } is .Any
+    assert ink_of(0, 0) { _, _ => 0u32 } is .Any
+}

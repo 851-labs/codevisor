@@ -8,9 +8,9 @@ test "the first line supplies the title and a multibyte character stays whole" {
 }
 test "a reply for a previous machine cannot replace the selected project" {
     let s = State.new()
-    s.catalog = .Loading(core.RequestId.new(2))
+    s.host.catalog = .Loading(core.RequestId.new(2))
     s.hear(client.projects.Event { id: core.RequestId.new(1), answer: .Listed(.Ok([])) })
-    assert s.catalog is .Loading(_)
+    assert s.host.catalog is .Loading(_)
 }
 test "failed setup keeps the prompt and the exact operation that needs a retry" {
     let s = State.new()
@@ -56,7 +56,7 @@ test "after session confirmation send once while waiting for the matching pane" 
 
 test "the chosen checkout changes immediately and a refusal restores the old choice" {
     let s = State.new()
-    s.machine = .Some(client.workspaces.MachineId { text: "laptop" })
+    s.host.machine = .Some(client.workspaces.MachineId { text: "laptop" })
     s.target = .Project { id: "ledger", location: .Directory }
     s.pick(.Worktree)
     assert s.target is .Project { location: .Worktree, .. }
@@ -101,7 +101,7 @@ test "the remembered project is never replaced by the first one if it was remove
     let s = State.new()
     s.restore(choice.clone())
     assert s.remembered() == .Some(choice.clone())
-    s.catalog = .Loading(core.RequestId.new(1))
+    s.host.catalog = .Loading(core.RequestId.new(1))
     s.progress = .Preparing(Prompt { text: "Start here" })
     let replacement = api.Project { id: "other", name: "ledger", origin: .Codevisor, created_at: "", locations: [] }
     s.hear(client.projects.Event { id: core.RequestId.new(1), answer: .Listed(.Ok([replacement])) })
@@ -115,20 +115,20 @@ test "a heading replaces the destination only while editing and ignores an earli
     let a = client.workspaces.MachineId { text: "laptop" }
     let b = client.workspaces.MachineId { text: "studio" }
     s.seed(a.clone(), "ledger")
-    s.catalog = .Loading(core.RequestId.new(1))
+    s.host.catalog = .Loading(core.RequestId.new(1))
     s.place = .Sandbox("test")
     s.seed(b.clone(), "website")
     s.hear(client.projects.Event { id: core.RequestId.new(1), answer: .Listed(.Ok([])) })
-    assert s.machine == .Some(b.clone()) && s.catalog is .Initial && s.place is .Host
+    assert s.host.machine == .Some(b.clone()) && s.host.catalog is .Initial && s.place is .Host
     assert s.target is .Remembered(id) && id == "website"
     s.progress = .Preparing(Prompt { text: "Check the website" })
     s.seed(move a, "ledger")
-    assert s.machine == .Some(b.clone()) && s.target is .Remembered(id) && id == "website"
+    assert s.host.machine == .Some(b.clone()) && s.target is .Remembered(id) && id == "website"
 }
 
 test "reversing a pending preference waits for its answer before writing again" {
     let s = State.new()
-    s.machine = .Some(client.workspaces.MachineId { text: "laptop" })
+    s.host.machine = .Some(client.workspaces.MachineId { text: "laptop" })
     s.target = .Project { id: "ledger", location: .Directory }
     s.pick(.Worktree)
     let id = core.RequestId.new(5)
@@ -172,8 +172,8 @@ test "the first project lookup cannot undo a folder added in the same turn" {
 test "Target with a project uses the server ID and no project clears the checkout" {
     let s = State.new()
     let machine = client.workspaces.MachineId { text: "laptop" }
-    s.machine = .Some(machine.clone())
-    s.catalog = .Ready([api.Project {
+    s.host.machine = .Some(machine.clone())
+    s.host.catalog = .Ready([api.Project {
         id: "p1", name: "ledger", origin: .Codevisor, created_at: "", locations: []
     }])
     s.target_host(machine.clone(), .Some("p1"))
@@ -185,7 +185,7 @@ test "Target with a project uses the server ID and no project clears the checkou
     s.progress = .Preparing(Prompt { text: "Keep typing" })
     s.target_host(move machine, .Some("p1"))
     s.target_host(client.workspaces.MachineId { text: "studio" }, .None)
-    assert s.machine is .Some(m) && m.text == "laptop" && s.target is .Scratch
+    assert s.host.machine is .Some(m) && m.text == "laptop" && s.target is .Scratch
     assert s.progress is .Preparing(prompt) && prompt.text == "Keep typing"
 }
 
@@ -222,7 +222,7 @@ test "waiting for a reported workspace follows only its own chat after the sourc
     let w = known.workspaces[0].id.clone()
     let .Chat { id, .. } = known.workspaces[0].tabs[0].content else { return assert false }
     let chat = id.clone()
-    s.machine = .Some(client.workspaces.MachineId { text: "removed" })
+    s.host.machine = .Some(client.workspaces.MachineId { text: "removed" })
     provide { client.samples.Everything } {
         s.progress = .Remote(Prompt { text: "Hello" }, w.clone(), client.workspaces.ChatId { text: "other" })
         assert s.ask(known, true) is .None
@@ -251,7 +251,7 @@ test "a pending reversal remembers the last click when the window closes" {
 test "only an explicit No project clears the destination when a menu row disappears" {
     let s = State.new()
     let p = api.Project { id: "local", name: "ledger", locations: [], created_at: "", origin: .Codevisor }
-    s.catalog = .Ready([p])
+    s.host.catalog = .Ready([p])
     s.choose("local")
     s.choose("gone")
     assert s.target is .Project { id, .. } && id == "local"
@@ -266,7 +266,7 @@ test "the picker prefers local repositories and keeps distinct projects with the
     let p = api.Project {
         id: "local", name: "ledger", repo_key: .Some("first"), locations: [], created_at: "", origin: .Codevisor
     }
-    s.catalog = .Ready([p.clone()])
+    s.host.catalog = .Ready([p.clone()])
     let host = client.workspaces.MachineId { text: "studio" }
     let copy = client.projects.Candidate {
         machine: host.clone(), name: "Studio", project: api.Project { id: "copy", ..p.clone() }
@@ -287,14 +287,14 @@ test "reconnecting shows cached rows but cannot send to another checkout with th
     let s = State.new()
     s.added(host.clone(), project.clone())
     s.observe(.Missed { machine: host.clone() })
-    assert s.catalog is .Stale(_)
+    assert s.host.catalog is .Stale(_)
     assert s.project_menu(true, []).options.any({ o => o.id == "original" })
-    assert s.availability(client.samples.snapshot()) == .Unavailable
+    assert s.availability(client.samples.snapshot()) == .Blocked(.Connecting)
     let first = core.RequestId.new(5)
     s.loading(host.clone(), first)
     s.observe(.Missed { machine: host.clone() })
     s.hear(client.projects.Event { id: first, answer: .Listed(.Ok([project.clone()])) })
-    assert s.catalog is .Stale(_)
+    assert s.host.catalog is .Stale(_)
     let second = core.RequestId.new(6)
     s.loading(host.clone(), second)
     let other = api.Project { id: "replacement", ..project }
@@ -318,7 +318,7 @@ test "a pending worktree belongs to the matching Git copy, never the source or a
     let host = client.workspaces.MachineId { text: "second" }
     for p in [copy.clone(), api.Project { repo_key: .None, ..copy.clone() }, api.Project { locations: [], ..copy }] {
         let s = State.new()
-        s.machine = .Some(host.clone())
+        s.host.machine = .Some(host.clone())
         s.target = .Missing(Source {
             machine: client.workspaces.MachineId { text: "first" }, project: source.clone()
         })
@@ -420,8 +420,8 @@ test "a pending prompt waits for the selected repository on the chosen machine" 
     }
     let copy = api.Project { id: "copy", locations: [move folder], ..original.clone() }
     let s = State.new()
-    s.catalog = .Ready([])
-    s.machine = .Some(to.clone())
+    s.host.catalog = .Ready([])
+    s.host.machine = .Some(to.clone())
     s.target = .Missing(Source { machine: from.clone(), project: original.clone() })
     assert s.availability(known) is .Ready
     s.pick(.Worktree)
@@ -437,4 +437,29 @@ test "a pending prompt waits for the selected repository on the chosen machine" 
     assert s.target is .Project { id, location: .Worktree } && id == "copy"
     s.installed(to, copy, 3)
     assert s.progress is .Preparing(_)
+}
+
+test "Send says why it waits, in the words of the machine, the sandbox or the project" {
+    let host = client.workspaces.MachineId { text: "laptop" }
+    let s = State.new()
+    s.added(host.clone(), api.Project { id: "one", name: "ledger", locations: [], created_at: "", origin: .Codevisor })
+    let known = client.samples.snapshot()
+    assert s.refusal(known).is_empty() && s.availability(known) is .Ready
+    let ways: [(client.workspaces.Reach, str, client.composer.Availability); 3] = [
+        (.Offline { reason: "It sleeps.", last_seen: .None }, "It sleeps.", .Unavailable)
+        (.Updating, "is updating. You can send once that is done.", .Blocked(.Connecting))
+        (.UpdateNeeded, "needs an update first.", .Unavailable)
+    ]
+    for (reach, words, availability) in ways {
+        for m in mut known.machines { if m.id == host { m.reach = reach.clone() } }
+        assert s.refusal(known).ends_with(words) && s.availability(known) == availability
+    }
+    for m in mut known.machines { if m.id == host { m.reach = .Online(.Relay) } }
+    s.target = .Remembered("gone")
+    assert s.refusal(known).contains("no longer here") && s.availability(known) == .Unavailable
+    s.place = .Sandbox("small")
+    s.host.profiles = .Ready([client.sandboxes.ProfileChoice {
+        id: "small", name: "Small", provider: "daytona", capacity: .Blocked(.Full, "Small is full. Two at once.")
+    }])
+    assert s.refusal(known) == "Small is full. Two at once."
 }

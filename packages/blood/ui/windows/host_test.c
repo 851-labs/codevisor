@@ -3,17 +3,19 @@
 #include <objbase.h>
 #include <commctrl.h>
 #include <shlobj.h>
+#include <dwmapi.h>
 #include <stdio.h>
 #include <assert.h>
 #include "ui_win.h"
 extern uint64_t blood_ui_private_board(const uint8_t *, uint64_t, const uint8_t *, uint64_t, uint64_t);
 extern void blood_windows_wake(void);
+extern uint64_t blood_ui_content_size(uint64_t host);
 extern uint64_t blood_win_surface_view(uint64_t host, uint64_t slot, uint64_t window);
 
 #include "files_win.h"
 #include "caret_win.h"
 
-#include "touch_win.h"
+#include "../touch.h"
 // What ui.KeyLayout hears of a German keyboard, in this thread alone.
 static void test_key_layout(uint64_t host) {
     HKL before = GetKeyboardLayout(0), german = LoadKeyboardLayoutW(L"00000407", KLF_NOTELLSHELL);
@@ -62,25 +64,7 @@ static void test_layout_text(uint64_t host, HWND hwnd) {
     assert(typed == 2 && released == 2);
 }
 
-static void test_touch(void) {
-    WinTouch t = {0};
-    Contact at = {1, 16, 32}, moved = {1, 16, 192};
-    move_touch(&t, WM_POINTERDOWN, at, 0, 1);
-    TouchEvents tap = move_touch(&t, WM_POINTERUP, at, 0, 2);
-    assert(tap.count == 2 && tap.events[0].kind == UI_INBOX_EV_DOWN && tap.events[1].kind == UI_INBOX_EV_UP);
-    move_touch(&t, WM_POINTERDOWN, at, 0, 1);
-    TouchEvents pan = move_touch(&t, WM_POINTERUPDATE, moved, 0, 2);
-    assert(pan.count == 1 && pan.events[0].kind == UI_INBOX_EV_SCROLL && pan.events[0].b == 160);
-    move_touch(&t, WM_POINTERDOWN, (Contact){2, 16, 352}, 0, 3);
-    TouchEvents zoom = move_touch(&t, WM_POINTERUPDATE, (Contact){2, 16, 432}, 0, 4);
-    assert(zoom.count == 2 && zoom.events[1].kind == UI_EV_PINCH && zoom.events[1].a == 32768);
-    move_touch(&t, WM_POINTERUP, moved, 0, 5);
-    assert(!move_touch(&t, WM_POINTERUP, (Contact){2}, 0, 6).count && t.kind == NO_TOUCH);
-    move_touch(&t, WM_POINTERDOWN, at, 0, 1);
-    assert(move_touch(&t, WM_TIMER, at, 0, 2).events[0].kind == UI_INBOX_EV_DOWN);
-    assert(move_touch(&t, WM_POINTERUPDATE, moved, 0, 3).events[0].kind == UI_INBOX_EV_MOVE);
-    assert(move_touch(&t, WM_POINTERCAPTURECHANGED, moved, 0, 4).events[0].kind == UI_INBOX_EV_UP);
-    assert(t.kind == NO_TOUCH);
+static void test_characters(void) {
     assert(!ui_win_mapvk_char_to_scalar(0x80000000u | '~'));
     assert(ui_win_should_accept_char(UI_MOD_CMD | UI_MOD_OPT, true));
     assert(!ui_win_should_accept_char(UI_MOD_CMD | UI_MOD_OPT, false));
@@ -192,6 +176,7 @@ static void test_file_drop(uint64_t host) {
 }
 
 #include "given_test.inc"
+#include "../touch_test.inc"
 
 #define __UIA_OtherConstants_MODULE_DEFINED__
 #include <uiautomationcore.h>
@@ -225,6 +210,9 @@ static void test_provider(uint64_t host) {
     assert(SUCCEEDED(IInvokeProvider_Invoke((IInvokeProvider *)invoke)));
     IUnknown_Release(invoke);
     IUnknown *pattern = NULL;
+    assert(SUCCEEDED(IRawElementProviderSimple_GetPatternProvider(item, 10017, &pattern)) && pattern);
+    assert(SUCCEEDED(IScrollItemProvider_ScrollIntoView((IScrollItemProvider *)pattern)));
+    IUnknown_Release(pattern);
     assert(SUCCEEDED(IRawElementProviderSimple_GetPatternProvider(item, 10010, &pattern)) && !pattern);
     node.role = UI_A11Y_ROLE_RADIO;
     node.flags = UI_A11Y_FLAG_CHECKED;
@@ -403,6 +391,137 @@ static void test_places(void) {
     SendMessageW(hwnd, WM_DISPLAYCHANGE, 32, MAKELPARAM(room.right, room.bottom));
     GetWindowRect(hwnd, &r);
     assert(r.right <= room.right && r.top == room.top + 50);
+    blood_ui_close(host);
+}
+
+static bool lets_through(HWND hwnd) { return GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT; }
+static LRESULT press_at(HWND hwnd, float x, float y) {
+    const float scale = GetDpiForWindow(hwnd) / 96.f;
+    POINT p = {lroundf(x * scale), lroundf(y * scale)};
+    ClientToScreen(hwnd, &p);
+    return SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(p.x, p.y));
+}
+// A panel of two parts takes presses on them, and lets through those beside them until the pointer is gone.
+static void test_panel_parts(void) {
+    static const float both[] = {20, 85, 160, 50, 25, 20, 20, 160, 50, 16};
+    const uint64_t host = blood_ui_open(200, 150, (void *)"Parts", 5, UI_WINDOW_FLOATING_PANEL | UI_WINDOW_IN_PARTS);
+    const HWND hwnd = ui_win_hwnd_for_host(host);
+    SetWindowPos(hwnd, NULL, 100, 100, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    ShowWindow(hwnd, SW_SHOWNA);
+    // All of it takes presses as long as nobody says what it is made of.
+    assert(press_at(hwnd, 5, 5) == HTCLIENT && blood_ui_set_panel_parts(host, both, 10));
+    assert(!blood_ui_set_panel_parts(host, both, 7) && !blood_ui_set_panel_parts(host, both, 1000));
+    assert(press_at(hwnd, 100, 40) == HTCLIENT && press_at(hwnd, 100, 110) == HTCLIENT && !lets_through(hwnd));
+    SetCursorPos(0, 0);
+    static const float beside[][2] = {{100, 75}, {22, 87}, {5, 110}, {100, 145}}; // Between them, a corner and two shadows.
+    for (int i = 0; i < 4; i++) {
+        assert(press_at(hwnd, beside[i][0], beside[i][1]) == HTTRANSPARENT && lets_through(hwnd));
+        // The pointer isn't there any more.
+        for (int wait = 0; wait < 100 && lets_through(hwnd); wait++) {
+            MSG m;
+            while (PeekMessageW(&m, hwnd, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+            Sleep(5);
+        }
+        assert(!lets_through(hwnd) && press_at(hwnd, 100, 110) == HTCLIENT);
+    }
+    // A caption that goes leaves nothing behind.
+    assert(blood_ui_set_panel_parts(host, both, 5) && press_at(hwnd, 100, 40) == HTTRANSPARENT);
+    blood_ui_close(host);
+}
+
+// A press on a panel moves it, wherever it is, and it follows the pointer.
+static void test_panel_drag(void) {
+    const uint64_t host = blood_ui_open(200, 80, (void *)"Drag", 4, UI_WINDOW_FLOATING_PANEL | UI_WINDOW_IN_PARTS);
+    const HWND hwnd = ui_win_hwnd_for_host(host);
+    BYTE before[256], held[256];
+    MSG m;
+    GetKeyboardState(before);
+    memcpy(held, before, sizeof held);
+    held[VK_LBUTTON] = 0;
+    SetKeyboardState(held);
+    assert(!blood_ui_move_window(host) && !PeekMessageW(&m, hwnd, WM_NCLBUTTONDOWN, WM_NCLBUTTONDOWN, PM_REMOVE));
+    held[VK_LBUTTON] = 0x80;
+    SetKeyboardState(held);
+    assert(blood_ui_move_window(host));
+    SetKeyboardState(before);
+    assert(PeekMessageW(&m, hwnd, WM_NCLBUTTONDOWN, WM_NCLBUTTONDOWN, PM_REMOVE) && m.wParam == HTCAPTION);
+    RECT to = {140, 160, 340, 240}, r;
+    SendMessageW(hwnd, WM_MOVING, 0, (LPARAM)&to);
+    GetWindowRect(hwnd, &r);
+    assert(r.left == 140 && r.top == 160);
+    blood_ui_close(host);
+}
+
+// What is behind a panel shows through where it draws nothing, in both themes, also after it got larger.
+static COLORREF shown_at(HWND hwnd, int x, int y) {
+    POINT p = {x, y};
+    ClientToScreen(hwnd, &p);
+    const HDC screen = GetDC(NULL);
+    const COLORREF color = GetPixel(screen, p.x, p.y);
+    ReleaseDC(NULL, screen);
+    return color;
+}
+static void test_clear_panel(void) {
+    const HWND behind = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"Static", L"", WS_POPUP, 50, 50, 600, 500, NULL, NULL, NULL, NULL);
+    ShowWindow(behind, SW_SHOWNA);
+    const HDC dc = GetDC(behind);
+    const HBRUSH red = CreateSolidBrush(RGB(255, 0, 0));
+    for (int light = 0; light < 2; light++) {
+        const uint64_t host = blood_ui_open(200, 150, (void *)"Clear", 5, UI_WINDOW_START_HIDDEN | UI_WINDOW_FLOATING_PANEL | UI_WINDOW_IN_PARTS | (light ? UI_WINDOW_LIGHT : 0));
+        const HWND hwnd = ui_win_hwnd_for_host(host);
+        SetWindowPos(hwnd, HWND_TOPMOST, 100, 100, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        ShowWindow(hwnd, SW_SHOWNA);
+        blood_ui_set_theme(host, light);
+        for (int larger = 0; larger < 2; larger++) {
+            RECT r;
+            GetClientRect(hwnd, &r);
+            if (larger) SetWindowPos(hwnd, NULL, 0, 0, r.right + 100, r.bottom + 50, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            GetClientRect(hwnd, &r);
+            COLORREF corner = 0, middle = 0, edge = 0;
+            for (int wait = 0; wait < 100 && (corner != RGB(0, 255, 0) || middle != RGB(255, 0, 0) || edge != RGB(255, 0, 0)); wait++) {
+                FillRect(dc, &(RECT){0, 0, 600, 500}, red);
+                GdiFlush();
+                assert(blood_ui_present_frame(host, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, 0));
+                MSG m;
+                while (PeekMessageW(&m, hwnd, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+                DwmFlush();
+                corner = shown_at(hwnd, 4, 4), middle = shown_at(hwnd, r.right / 2, r.bottom / 2), edge = shown_at(hwnd, r.right - 1, r.bottom / 2);
+            }
+            printf("clear panel: corner %06lx, middle %06lx, edge %06lx\n", corner, middle, edge);
+            assert(corner == RGB(0, 255, 0) && middle == RGB(255, 0, 0) && edge == RGB(255, 0, 0));
+        }
+        blood_ui_close(host);
+    }
+    DeleteObject(red);
+    ReleaseDC(behind, dc);
+    DestroyWindow(behind);
+}
+
+// On a display with another scale a panel has other pixels and the same points, whatever Windows suggests.
+static void test_panel_scale(void) {
+    const uint64_t host = blood_ui_open(200, 150, (void *)"Scale", 5, UI_WINDOW_FLOATING_PANEL | UI_WINDOW_IN_PARTS);
+    const HWND hwnd = ui_win_hwnd_for_host(host);
+    RECT at, r;
+    GetWindowRect(hwnd, &at);
+    static const int dpis[] = {192, 144, 96};
+    for (int i = 0; i < 3; i++) {
+        SendMessageW(hwnd, WM_DPICHANGED, MAKEWPARAM(dpis[i], dpis[i]), (LPARAM)&at);
+        GetClientRect(hwnd, &r);
+        assert(r.right == MulDiv(200, dpis[i], 96) && r.bottom == MulDiv(150, dpis[i], 96));
+        assert(blood_ui_content_size(host) == (200ull << 32 | 150));
+    }
+    // It has the scale of another display, and nobody tells it. The next frame is right again.
+    const int real = (int)GetDpiForWindow(hwnd);
+    for (int i = 0; i < 2; i++) {
+        const int wrong = i ? real * 2 : real * 3 / 2;
+        SendMessageW(hwnd, WM_DPICHANGED, MAKEWPARAM(wrong, wrong), (LPARAM)&at);
+        GetClientRect(hwnd, &r);
+        assert(r.right == MulDiv(200, wrong, 96));
+        assert(blood_ui_present_frame(host, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, 0));
+        GetClientRect(hwnd, &r);
+        assert(r.right == MulDiv(200, real, 96) && r.bottom == MulDiv(150, real, 96));
+        assert(blood_ui_content_size(host) == (200ull << 32 | 150));
+    }
     blood_ui_close(host);
 }
 
@@ -638,7 +757,8 @@ static void test_copies(uint64_t host) {
 int main(int count, char **words) {
     if (count == 4 && !strcmp(words[1], "COPY")) return (int)claim(words[2], words[3], 200);
     test_caret();
-    test_touch();
+    test_gestures();
+    test_characters();
     test_first_theme();
     uint64_t host = blood_ui_open(640, 400, (void *)"Window", 6, UI_WINDOW_HEADLESS_DAEMON | UI_WINDOW_SCALE_1X);
     assert(host);
@@ -723,7 +843,7 @@ int main(int count, char **words) {
     int n = blood_ui_poll(host, 0, ev, 32);
     blood_ui_stop_clock(0);
     int timed = 0;
-    int presses = 0;
+    int presses = 0, shown = 0;
     bool typed = false, moved = false, refreshed = false, asked_for_menu = false;
     for (int i = 0; i < n; i++) {
         if (ev[i].t_ns == 123456789 && (ev[i].kind == UI_INBOX_EV_MENU || ev[i].kind == UI_INBOX_EV_TEXT))
@@ -732,6 +852,8 @@ int main(int count, char **words) {
             refreshed = true;
         if (ev[i].kind == UI_EV_A11Y_ACTION && ev[i].mods == UI_A11Y_ACT_PRESS && ev[i].a == 42)
             ++presses;
+        if (ev[i].kind == UI_EV_A11Y_ACTION && ev[i].mods == UI_A11Y_ACT_VOICE && ev[i].a == 42)
+            ++shown;
         if (ev[i].kind == 8 && ev[i].b == 0xe9)
             typed = true;
         if (ev[i].kind == UI_INBOX_EV_KEY && ev[i].a == UI_KEY_F10 && ev[i].mods == UI_MOD_SHIFT)
@@ -741,6 +863,7 @@ int main(int count, char **words) {
     }
     assert(timed == 2);
     assert(presses == 3); // Invoke, Select and Expand. No press for a no-op, disabled or stale item.
+    assert(shown == 1);   // ScrollIntoView.
     assert(typed && moved && refreshed && asked_for_menu);
     test_layout_text(host, hwnd);
     test_key_layout(host);
@@ -761,6 +884,10 @@ int main(int count, char **words) {
 
     test_alert(host, hwnd);
     test_places();
+    test_panel_parts();
+    test_panel_drag();
+    test_clear_panel();
+    test_panel_scale();
     test_surfaces();
     test_ticks(host);
     test_menu_places();

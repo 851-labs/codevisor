@@ -31,36 +31,37 @@ fn with_table(content: str, parent: str, name: str, fragment: server.values.Valu
     after
 }
 
+/// Where a walk over the lines is, seen from the table that goes.
+@derive(Eq, Copy) priv enum Spot { Before, Inside, Past }
+
 priv fn excised(content: str, parent: str, name: str) -> str fails { Refused } {
     let own = server.text.escaped_pattern(name)
     let header = "^\\s*\\[${server.text.escaped_pattern(parent)}\\.(?:$own|\"$own\")(?:\\.[^\\]]+)?\\]\\s*(?:#.*)?$$"
     let lines = std.text.split(content, "\n")
     let kept: Vec<str> = []
     let held: Vec<str> = []
-    let is_inside = false
-    let has_excised = false
+    let place = Spot.Before
     for line in lines {
         if server.text.matches(line, header) {
-            is_inside = true
-            has_excised = true
+            place = .Inside
             kept.append_cloned(held)
             held.truncate(0)
             continue
         }
-        if is_inside && !server.text.matches(line, ANY_HEADER) {
+        if place == .Inside && !server.text.matches(line, ANY_HEADER) {
             let trimmed = std.text.trim(line)
             if trimmed == "" || trimmed.starts_with("#") { held.push(line.clone()) } else { held.truncate(0) }
             continue
         }
-        if is_inside {
+        if place == .Inside {
             kept.append_cloned(held)
             held.truncate(0)
-            is_inside = false
+            place = .Past
         }
         kept.push(line.clone())
     }
     kept.append_cloned(held)
-    if !has_excised { fail unsupported("$name is not defined as a standard [$parent.$name] table $UNSAFE") }
+    if place == .Before { fail unsupported("$name is not defined as a standard [$parent.$name] table $UNSAFE") }
     std.text.join(kept, "\n")
 }
 

@@ -83,7 +83,10 @@ fn State.card(
         }
         if !(a is .Window) { s.go_to_pane(i, pane, mut cmds) }
     } else {
+        let is_new = s.tabs[i].panes.focused() != pane
         let _ = s.tabs[i].panes.tree.focus_on(pane)
+        // Its bar takes no keyboard. What had it in the card last gets it.
+        if is_new { s.go_to_pane(i, pane, mut cmds) }
     }
     s.refresh_strip()
 }
@@ -150,7 +153,10 @@ fn Frame.drag(mut f: Frame, handle: Handle, size: ui.Size, event: ui.DragEvent) 
     f = if end { .Rest(current) } else { .Drag { start, current } }
 }
 
-fn State.draw_cards(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+fn State.draw_cards(
+    s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>
+    live: client.live_view.State = client.live_view.State.new()
+) {
     for c in s.cards {
         if c.frame is .Window(_, _) || c.tab != s.selected_id() { continue }
         let tab = s.tabs[s.selected]
@@ -171,7 +177,7 @@ fn State.draw_cards(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.P
                         tab: c.tab.clone(), pane: c.pane, msg: move m
                     } }) { mut v =>
                         let body = ui.Size { w: r.w, h: std.num.max(1.0, r.h - CARD_BAR) }
-                        leaf.content.draw(leaf.title, keys, body, p, mut v)
+                        leaf.content.draw(leaf.title, keys, body, p, mut v, client.contents.PaneLayout {}, live)
                     }
                 }
             }
@@ -226,6 +232,8 @@ priv fn Card.grip(c: Card, handle: Handle, size: ui.Size, mut v: ui.View<Msg>) {
     for (key, dx, dy) in steps {
         v.on_key(key, ui.Mods {}, .Card(c.tab.clone(), c.pane, .Step(handle, size, dx, dy)))
     }
+    // With the mouse it only moves the card, so somebody can go on writing in it.
+    v.keep_focus()
 }
 
 priv const CARD_BAR: f32 = 40.0

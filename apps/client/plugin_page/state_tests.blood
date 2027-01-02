@@ -1,0 +1,226 @@
+namespace client.plugin_page
+
+priv const PAGE: webview.Page = webview.Page { slot: 1025 }
+priv struct Seen {
+    opened: Vec<(str, webview.Home)> = [], commands: Vec<webview.Command> = [], captures: u64 = 0, closed: u64 = 0
+    news: Vec<webview.Change> = [], has_picture: bool = true
+}
+priv service World {
+    fn say(move change: webview.Change)
+    fn blind()
+    fn seen() -> Seen
+}
+priv layer Chromium: webview.Pages, World {
+    let all: std.sync.Mutex<Seen> = std.sync.Mutex.new(Seen {})
+    fn say(move change: webview.Change) { all.with { mut s => s.news.push(move change) } }
+    fn blind() { all.with { mut s => s.has_picture = false } }
+    fn seen() -> Seen {
+        all.with { mut s => Seen {
+            opened: s.opened.clone(), commands: s.commands.clone(), captures: s.captures, closed: s.closed
+        } }
+    }
+    fn start() -> bool { true }
+    fn stop() {}
+    fn dark(is: bool) {}
+    fn open(host: u64, page: webview.Page, address: str, home: webview.Home) -> bool {
+        all.with { mut s => s.opened.push((address.clone(), home.clone())) }
+        page == PAGE || page.slot > PAGE.slot
+    }
+    fn navigate(page: webview.Page, action: webview.Navigation) {}
+    fn command(page: webview.Page, command: webview.Command) { all.with { mut s => s.commands.push(command.clone()) } }
+    fn capture(page: webview.Page) { all.with { mut s => s.captures += 1 } }
+    fn picture(host: u64, page: webview.Page, old: ui.ImageId) -> Option<webview.Picture> {
+        if !all.with({ mut s => s.has_picture }) { return .None }
+        let size = ui.Size { w: 600.0, h: 400.0 }
+        .Some(webview.Picture { image: ui.ImageId { raw: 7 }, size, background: ui.Color.clear() })
+    }
+    fn icon(host: u64, icon: webview.Icon, old: ui.ImageId) -> ui.ImageId { ui.ImageId.none() }
+    fn release(host: u64, image: ui.ImageId) {}
+    fn transfer(page: webview.Page, from: u64, to: u64) -> bool { true }
+    fn close(host: u64, page: webview.Page) { all.with { mut s => s.closed += 1 } }
+    fn take(page: webview.Page, generation: u64, address: str) -> Vec<webview.Event> {
+        let news = all.with { mut s => std.mem.take(mut s.news) }
+        let events: Vec<webview.Event> = []
+        for change in move news { events.push(webview.Event { page, generation, change: move change }) }
+        events
+    }
+}
+priv service Asked {
+    fn launches() -> Vec<client.web.Launch>
+    fn machines() -> Vec<str>
+}
+priv layer Server: client.web.Routes, Asked {
+    let asked: std.sync.Mutex<Vec<client.web.Launch>> = std.sync.Mutex.new([])
+    let hosts: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
+    fn launches() -> Vec<client.web.Launch> { asked.with { mut all => all.clone() } }
+    fn machines() -> Vec<str> { hosts.with { mut all => all.clone() } }
+    fn connect(machine: client.workspaces.MachineId) -> core.RequestId { core.RequestId.new(9) }
+    fn diagnose(machine: client.workspaces.MachineId, authority: str) -> core.RequestId { core.RequestId.new(9) }
+    fn restore(machine: client.workspaces.MachineId, pane: str) -> core.RequestId { core.RequestId.new(9) }
+    fn publish(machine: client.workspaces.MachineId, pane: str, navigation: client.web.Navigation) {}
+    fn launch(machine: client.workspaces.MachineId, page: client.web.Launch) -> core.RequestId {
+        hosts.with { mut all => all.push(machine.text.clone()) }
+        asked.with { mut all => all.push(page.clone()); core.RequestId.new(all.len()) }
+    }
+    fn offers(machine: client.workspaces.MachineId) -> core.RequestId { core.RequestId.new(9) }
+    fn way(machine: client.workspaces.MachineId) -> Option<u64> { .None }
+    fn keep(_machines: Vec<str>) {}
+    fn take() -> Vec<client.web.Reply> { [] }
+}
+
+priv struct Pane { state: State, window: webview.Window }
+priv fn Pane.new() -> Pane needs { webview.Pages } {
+    let state = State.new(.Pane { plugin: "test-events", pane: "events" })
+    Pane { state, window: webview.Window.new() }
+}
+priv fn Pane.turn(mut p: Pane, visible: bool, move replies: Vec<client.web.Reply>) -> bool needs {
+    webview.Pages, client.web.Routes
+} {
+    p.window.begin(1)
+    let changed = p.state.turn(mut p.window, visible, client.workspaces.MachineId { text: "m" }, replies, .None)
+    p.window.finish()
+    changed
+}
+priv fn answer(n: u64, move page: Result<str, client.web.NoPage>) -> Vec<client.web.Reply> {
+    [client.web.Reply { id: core.RequestId.new(n), route: .Launched(move page) }]
+}
+priv const ADDRESS: str = "http://127.0.0.1:4000/v1/plugins/panes/a.b/"
+
+test "a page opens when somebody sees it, and shows once it has loaded and was painted" {
+    provide { Chromium, Server } {
+        let p = Pane.new()
+        assert !p.turn(false, []) && Asked.launches().is_empty()
+        assert p.turn(true, []) && p.state.load is .Asking(_)
+        assert Asked.launches() == [.Pane { plugin: "test-events", pane: "events" }]
+        // The answer to somebody else's question.
+        assert !p.turn(true, answer(8, .Ok("http://127.0.0.1:1/")))
+        p.turn(true, answer(1, .Ok(ADDRESS.clone())))
+        let (address, home) = World.seen().opened[0]
+        assert address == "$ADDRESS?theme=light&platform=desktop&displayMode=fullscreen"
+        assert home == .Plugin("test-events")
+        World.say(.Finished)
+        p.turn(true, [])
+        assert p.state.load is .Loaded(_) && World.seen().captures == 1
+        World.say(.Painted)
+        p.turn(true, [])
+        assert p.state.load is .Ready(_) && p.state.snapshot is .Ready { .. }
+        // It goes on in a tab that nobody looks at, but no picture is taken of it.
+        World.say(.Changed)
+        p.turn(false, [])
+        assert p.state.load is .Ready(_) && World.seen().captures == 1 && World.seen().closed == 0
+    }
+}
+
+test "what a tool showed comes from the machine of the tab, or from the one that the tab names" {
+    provide { Chromium, Server } {
+        let about = client.workspaces.app_view(r#"{"viewId":"v-1","machineId":"studio","serverId":"notes"}"#)
+        let p = Pane { state: State.app("v-1", about), window: webview.Window.new() }
+        p.turn(true, [])
+        assert Asked.launches() == [.App { plugin: "notes", view: "v-1" }]
+        p.turn(true, answer(1, .Err(.Gone)))
+        assert Asked.machines() == ["m", "studio"] && p.state.load is .Asking(_)
+        // The name of that machine may be one that this app doesn't know.
+        p.turn(true, answer(2, .Err(.Offline)))
+        let .Failed(why) = p.state.load else { return assert false }
+        assert why.text(p.state.launch) == "This app is no longer available, or its machine is away."
+        assert State.app("v-1", .None).load is .Failed(.Unnamed)
+    }
+}
+
+test "what it leads to opens outside, and only the web and mail do" {
+    provide { Chromium, Server } {
+        let p = Pane.new()
+        p.turn(true, [])
+        p.turn(true, answer(1, .Ok(ADDRESS.clone())))
+        for url in ["https://example.org/", "file:///etc/hosts", "mailto:a@example.org", "codevisor://settings"] {
+            World.say(.Link(webview.Link { url: url.clone(), background: false }))
+        }
+        p.turn(true, [])
+        assert p.state.take_links() == ["https://example.org/", "mailto:a@example.org"]
+        assert p.state.take_links().is_empty()
+    }
+}
+
+test "a page that is open hears of a new look and keeps what is in it" {
+    provide { Chromium, Server } {
+        let p = Pane.new()
+        p.turn(true, [])
+        p.turn(true, answer(1, .Ok(ADDRESS.clone())))
+        p.window.dress(true)
+        p.turn(true, [])
+        assert World.seen().commands.is_empty()
+        World.say(.Finished)
+        World.say(.Painted)
+        p.turn(true, [])
+        assert World.seen().commands == [.Run(Look { is_dark: true }.script())] && World.seen().captures == 1
+        let cmds = ui.Cmds.new<Msg>()
+        p.state.on(.Behind(Paper { r: 30, g: 31, b: 32 }), mut cmds)
+        p.turn(true, [])
+        p.turn(true, [])
+        let .Run(script) = World.seen().commands[1] else { return assert false }
+        assert script.contains("page.colorScheme = 'dark'; page.background = 'rgb(30, 31, 32)'")
+        assert script.contains("setTheme('dark')") && World.seen().commands.len() == 2
+        assert World.seen().opened.len() == 1 && World.seen().captures == 2
+    }
+}
+
+test "every failure says why, closes the page and can be tried again with a new address" {
+    provide { Chromium, Server } {
+        let p = Pane.new()
+        p.turn(true, [])
+        p.turn(true, answer(1, .Err(.Gone)))
+        assert p.state.load == Load.Failed(.NoPage(.Gone))
+        let cmds = ui.Cmds.new<Msg>()
+        p.state.on(.Retry, mut cmds)
+        p.turn(true, [])
+        p.turn(true, answer(2, .Ok(ADDRESS.clone())))
+        World.say(.Failed(401))
+        p.turn(true, [])
+        assert p.state.load == Load.Failed(.Unloaded(401)) && World.seen().closed == 1
+        // What changes on the machine doesn't help a page that the machine had.
+        p.state.recover()
+        assert p.state.load is .Failed(_)
+        p.state.on(.Retry, mut cmds)
+        p.turn(true, [])
+        p.turn(true, answer(3, .Ok(ADDRESS.clone())))
+        World.blind()
+        World.say(.Finished)
+        World.say(.Painted)
+        p.turn(true, [])
+        assert p.state.load is .Failed(.Unloaded(_)) && World.seen().closed == 2
+    }
+}
+
+test "a machine that is back is asked again by itself" {
+    provide { Chromium, Server } {
+        let p = Pane.new()
+        p.turn(true, [])
+        p.turn(true, answer(1, .Err(.Offline)))
+        assert !p.turn(true, [])
+        p.state.recover()
+        assert p.turn(true, []) && Asked.launches().len() == 2
+    }
+}
+
+test "a tab without a plugin says so and asks nobody" {
+    provide { Chromium, Server } {
+        let p = Pane { state: State.new(.Pane { plugin: "", pane: "events" }), window: webview.Window.new() }
+        assert !p.turn(true, []) && Asked.launches().is_empty()
+        assert p.state.load == Load.Failed(.Unnamed)
+    }
+}
+
+priv struct Shown { state: State }
+impl ui.App<Msg> for Shown {
+    fn draw(a: Shown, mut v: ui.View<Msg>) { a.state.draw("Test events", kit.standard_palette(false), mut v) }
+    fn on(mut a: Shown, m: Msg, mut cmds: ui.Cmds<Msg>) { a.state.on(m.clone(), mut cmds) }
+}
+test "a failed page offers to try again, with the mouse and the keyboard" {
+    let state = State.new(.Pane { plugin: "test-events", pane: "events" })
+    state.load = .Failed(.NoPage(.Offline))
+    let d = kit.testing.TestWindow.open(620.0, 400.0, Shown { state })
+    assert d.shows("Couldn’t load this plugin’s page")
+    assert d.shows("This machine can’t be reached. Try again once it reconnects.")
+    d.click("Try Again")
+    assert d.page.state.load is .Unopened && !d.shows("Try Again")
+}

@@ -53,5 +53,5 @@ priv fn last_seen(app: server.app.App) -> Option<u64> needs { server.app.AppHost
 
 priv fn virtual_display(machine: Machine) -> Option<str> needs { std.sys.Fs } {
     let display = machine.display() ?? return .None
-    .Some(":${display.number ?? return .None}")
+    .Some(":${display.number() ?? return .None}")
 }

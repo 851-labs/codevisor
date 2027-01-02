@@ -60,6 +60,19 @@ fn go_back(
 } {
     // The server of this computer may have given it up since the last look, and then no chat has to pause.
     if client.updates.OwnUpdates.kept() is .Nothing { return show_return(state, .Failed { reason: GONE }) }
+    match client.updates.OwnUpdates.rights(.Return) {
+        .Enough => {}
+        .Impossible(why) => return show_return(state, .Failed { reason: why })
+        .NeedsAdmin => {
+            show_return(state, .Working(work(ASKING)))
+            std.tasks.sleep(BEFORE_ASKING) ?? return
+            match client.updates.OwnUpdates.ask_admin(.Return) {
+                .Given => {}
+                .Cancelled => return show_return(state, .Offered)
+                .Refused(why) => return show_return(state, .Failed { reason: why })
+            }
+        }
+    }
     let server = server_to_pause()
     let refusal = pause_chats(state, server, .Return)
     if refusal is .None {

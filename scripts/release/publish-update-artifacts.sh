@@ -29,6 +29,16 @@ bucket="${R2_BUCKET:-herdman}"
 origin="${CODEVISOR_UPDATE_ORIGIN:-https://updates.codevisor.dev}"
 prefix="updates/$tag"
 repository="${GITHUB_REPOSITORY:-851-labs/codevisor}"
+aws() {
+  local attempt
+  for attempt in 1 2 3; do
+    if command aws "$@"; then return; fi
+    echo "aws $1 $2 failed (attempt $attempt of 3)" >&2
+    if ((attempt < 3)); then sleep "${CODEVISOR_UPLOAD_PAUSE:-5}"; fi
+  done
+  return 1
+}
+
 work_dir="$(mktemp -d)"
 trap 'rm -rf "$work_dir"' EXIT
 sparkle_public_key="${CODEVISOR_SPARKLE_PUBLIC_KEY:-1FsNm9QTvUciP2sETZFfeTkWHCPjRNU6mEQ1wzqQz2k=}"
@@ -174,7 +184,14 @@ for system in ${BLOOD_SYSTEMS:-}; do
     *-server) name="codevisor-server-${system%-server}.tar.gz" ;;
     *) echo "BLOOD_SYSTEMS names an unknown system: $system" >&2; exit 1 ;;
   esac
+  [[ -f "$artifact_dir/$name" ]] || { echo "Missing $artifact_dir/$name for $system" >&2; exit 1; }
   blood_packages+=(--package "$system=$artifact_dir/$name=$origin/$prefix/$name")
+  if [[ "$system" == linux-*-app || "$system" == windows-*-app ]]; then
+    aws s3 cp "$artifact_dir/$name" "s3://$bucket/$prefix/$name" \
+      --endpoint-url "$R2_S3_API_ENDPOINT" \
+      --content-type application/gzip \
+      --cache-control "public, max-age=31536000, immutable"
+  fi
 done
 if [[ "${#blood_packages[@]}" -gt 0 ]]; then
   node scripts/release/blood-app/update-feed.mjs --output "$work_dir/blood-$channel.json" \

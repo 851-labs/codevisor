@@ -1,0 +1,83 @@
+/// A rented machine that is set up becomes the machine of the chat. What the person chose goes there as it is.
+namespace client.new_chat
+
+struct Handover { box: str, machine: client.workspaces.MachineId, project: str }
+
+fn handover(box: api.Sandbox) -> Option<Handover> {
+    .Some(Handover {
+        box: box.id.clone(), machine: client.workspaces.MachineId { text: "cloud:${box.device_id.clone()?}" }
+        project: box.remote_project_id.clone()?
+    })
+}
+/// The workspace is the machine's from now on, and the machine goes away with it.
+fn State.claimed(mut s: State, text: Prompt, h: Handover) {
+    let .Some(page) = move std.mem.replace(mut s.first, .None) else { return }
+    page.there = .Some(h.machine.clone())
+    s.first = .Some(move page)
+    s.progress = .Next(text.clone(), .Agent(h.clone()))
+}
+/// From here on it is a first message like any other, on that machine.
+fn State.hand_over(s: State, h: Handover) -> Option<client.projects.FirstMessage> {
+    let next = s.first?.intent.clone()
+    next.rental = .None
+    next.target.machine = h.machine.text.clone()
+    next.target.sandbox = .None
+    next.target.project = .Some(h.project.clone())
+    next.body.project_id = h.project.clone()
+    if s.progress is .HandingOver(text, _) { next.attachments = text.attachments.clone() }
+    // What was chosen for the next message while the machine was set up counts from the start, as in the Swift app.
+    if s.first?.editor.selection() is .Some(pick) && pick.harness_id == next.body.harness_id {
+        next.body.config_selections = .Some(pick.picks())
+        next.mode = pick.mode_id.clone()
+    }
+    // The accounts of that machine have their own ids.
+    next.body.harness_account_id = .None
+    .Some(move next)
+}
+fn agent_answer(text: Prompt, h: Handover, asked: core.RequestId, answer: client.projects.AgentAnswer) -> Progress {
+    match answer {
+        .Ready => if text.attachments.is_empty() { .HandingOver(text.clone(), h.clone()) }
+            else { .Copying(text.clone(), h.clone(), Copies {}) }
+        .Waiting(why) => .AgentWaits(text.clone(), h.clone(), why.clone())
+        .Unknown(why) => if why.is_for_later() { .Disconnected(text.clone(), .Agent(h.clone()), asked) }
+            else { .Failed(text.clone(), .Agent(h.clone()), why.message()) }
+    }
+}
+
+/// The files of the message, one after the other. `there` are those that the new machine has by now.
+struct Copies { there: Vec<client.chats.Attachment> = [], ask: CopyAsk = .Wanted }
+enum CopyAsk { Wanted, Asked(core.RequestId) }
+
+fn State.ask_copy(s: State, known: client.workspaces.Snapshot) -> Option<Msg> needs { client.uploads.Uploads } {
+    let .Copying(text, h, copies) = s.progress else { return .None }
+    if !(copies.ask is .Wanted) { return .None }
+    for id in [s.first?.intent.target.machine.clone(), h.machine.text.clone()] {
+        let m = known.machine(client.workspaces.MachineId { text: id.clone() })?
+        if !(m.reach is .Online(_)) { return .None }
+    }
+    let from = client.workspaces.MachineId { text: s.first?.intent.target.machine.clone() }
+    .Some(.CopyAsked(client.uploads.Uploads.copy(from, text.attachments[copies.there.len()], h.machine)))
+}
+fn State.copying(mut s: State, id: core.RequestId) {
+    let .Copying(text, h, copies) = s.progress else { return }
+    s.progress = .Copying(text.clone(), h.clone(), Copies { there: copies.there.clone(), ask: .Asked(id) })
+}
+fn State.takes_copy(s: State, e: client.uploads.Event) -> bool {
+    s.progress is .Copying(_, _, copies) && copies.ask is .Asked(id) && id == e.id
+}
+fn State.copied(mut s: State, e: client.uploads.Event) {
+    let .Copying(text, h, copies) = s.progress else { return }
+    let .Done(result) = e.news else { return }
+    s.progress = match result {
+        .Ok(file) => {
+            let there = copies.there.clone()
+            there.push(file.clone())
+            if there.len() < text.attachments.len() { .Copying(text.clone(), h.clone(), Copies { there }) }
+            else { .HandingOver(Prompt { text: text.text.clone(), attachments: there }, h.clone()) }
+        }
+        // Trying again looks at the agent once more and sends all of them.
+        .Err(why) => .Failed(
+            text.clone(), .Agent(h.clone()), "“${text.attachments[copies.there.len()].name}” couldn’t be sent. ${why.message()}"
+        )
+    }
+}

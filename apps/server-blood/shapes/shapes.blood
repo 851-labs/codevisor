@@ -32,9 +32,9 @@ priv fn fits(shape: server.values.Value, value: server.values.Value) -> bool {
 
 priv fn fits_simple(simple: str, value: server.values.Value) -> bool {
     match simple.clone() {
-        "s" => value.kind == .Text,
-        "n" => value.kind == .Number,
-        "b" => value.kind == .Flag,
+        "s" => value.as_text() is .Some(_),
+        "n" => value.as_number() is .Some(_),
+        "b" => value.as_flag() is .Some(_),
         "0" => value.is_null(),
         "?" => true,
         _ => simple.starts_with("@") && fits(named(simple[1..]), value),

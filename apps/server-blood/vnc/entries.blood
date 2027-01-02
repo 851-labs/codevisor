@@ -41,13 +41,20 @@ priv fn written(text: str, move entries: Vec<server.values.Value>) -> str {
     "${config.with("displays", server.values.list(entries)).to_pretty_json()}\n"
 }
 
-priv fn rank_of(id: str) -> i64 {
-    let at = ORDER.to_vec().find_index({ known => known == id }) ?? return -1
-    at.to_i64()
+/// What isn't ours comes first, in the order that it has.
+priv fn rank_of(id: str) -> u64 {
+    let at = ORDER.to_vec().find_index({ known => known == id }) ?? return 0
+    at + 1
 }
 
 priv fn object_in(text: str) -> server.values.Value {
     let config = server.values.parse_json_text(text) ?? return server.values.object()
     if !config.is_object() { return server.values.object() }
     config
+}
+
+test "the desktop and the screen come after what Codevisor doesn't know" {
+    let text = ""
+    for id in ["screen", "other", "desktop"] { text = with_entry(text, server.values.object().with_text("id", id)) }
+    assert [entry.said("id") for entry in entries_in(text)] == ["other", "desktop", "screen"]
 }

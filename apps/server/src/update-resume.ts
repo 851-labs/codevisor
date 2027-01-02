@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 
 import type { EventEnvelope } from "@codevisor/api"
+import { sandboxPauseNotice } from "@codevisor/chat-core/sandbox-pause-words"
 
 import type { PausedTurn, PausedTurnStore } from "./paused-turns.js"
 import { queueRestartResumeOnce, updateResumeNotice } from "./restart-notice.js"
@@ -89,13 +90,24 @@ export const continueAfterUpdate = async (
   forgetUpdatePause(services, sessionId)
   if (!(await canContinue(services, sessionId))) return
   if (await waitsForAnswer(services, turn)) return
-  if (await resumedNatively(services, fanout, serverId, turn)) {
+  const notice = noticeFor(routeState, turn)
+  routeState.sandboxPauses.tell(sessionId)
+  if (await resumedNatively(services, fanout, serverId, turn, notice)) {
     void drainPromptQueue(services, fanout, routeState, serverId, sessionId).catch(swallowError)
     return
   }
 
-  await queueResumeFirst(services, turn)
+  await queueRestartResumeOnce(services, sessionId, notice)
   void drainPromptQueue(services, fanout, routeState, serverId, sessionId).catch(swallowError)
+}
+
+const noticeFor = (
+  { sandboxPauses }: RouteState,
+  { pausedAt, stoppedTasks = [], move }: PausedTurn
+): string => {
+  const pause = sandboxPauses.during(pausedAt)
+  if (pause === undefined) return updateResumeNotice(stoppedTasks, move)
+  return sandboxPauseNotice(pause, stoppedTasks)
 }
 
 const canContinue = async (
@@ -117,13 +129,13 @@ const resumedNatively = async (
   services: CodevisorServerServices,
   fanout: EventFanout,
   serverId: string,
-  { sessionId, stoppedTasks = [], resumesInterruptedTurn, move }: PausedTurn
+  { sessionId, stoppedTasks = [], resumesInterruptedTurn }: PausedTurn,
+  notice: string
 ): Promise<boolean> => {
   if (resumesInterruptedTurn !== true || (await agentSessionLoaded(services, sessionId))) {
     return false
   }
 
-  const notice = updateResumeNotice(stoppedTasks, move)
   const started = watchTurnStart(fanout, sessionId)
   try {
     await ensureAgentSessionFor(services, fanout, serverId, sessionId, {
@@ -193,10 +205,3 @@ const isTurnStart = (event: EventEnvelope, sessionId: string): boolean =>
   event.subjectId === sessionId &&
   isRecord(event.payload) &&
   event.payload.turnState === "started"
-
-const queueResumeFirst = async (
-  services: CodevisorServerServices,
-  { sessionId, stoppedTasks = [], move }: PausedTurn
-): Promise<void> => {
-  await queueRestartResumeOnce(services, sessionId, updateResumeNotice(stoppedTasks, move))
-}

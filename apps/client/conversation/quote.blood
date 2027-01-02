@@ -1,7 +1,13 @@
 namespace client.conversation
 
 /// The machine is back after it was away.
-pub fn State.recover(mut s: State) { s.composer.recover() }
+pub fn State.recover(mut s: State) {
+    s.composer.recover()
+    s.apps.recover()
+}
+pub fn State.harnesses_changed(mut s: State, machine: client.workspaces.MachineId) {
+    s.composer.harnesses_changed(machine)
+}
 /// A selection across replies names the first selected message, as on the Mac.
 pub fn State.can_quote(s: State) -> bool { s.transcript.first_selected_message() is .Some(_) }
 
@@ -63,7 +69,7 @@ fn State.source_row(s: State, id: str) -> Option<u64> {
 
 fn State.reveal(mut s: State, move q: Source) {
     s.search = .Closed
-    s.transcript.top = s.pane_header
+    s.transcript.top = s.pane_header.h
     s.transcript.highlight = .None
     s.transcript.clear_selection()
     if s.source_row(q.item_id) is .Some(i) { s.original = .Requested(move q, i) }
@@ -165,9 +171,10 @@ fn State.draw_original(s: State, x: f32, bottom: f32, w: f32, p: kit.Palette, mu
 }
 
 /// A tool can move inside a folded turn between selecting a task and seeing it.
+// Independent: each of these is about another turn of the chat.
 fn State.show_tool(mut s: State, id: str) {
     s.search = .Closed
-    s.transcript.top = s.pane_header
+    s.transcript.top = s.pane_header.h
     s.transcript.highlight = .None
     s.transcript.clear_selection()
     let loading = false

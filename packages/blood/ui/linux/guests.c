@@ -38,6 +38,7 @@ struct WindowGuests {
     float *places;
     uint64_t place_count;
     Guest *over, *holds; // `holds` has the pointer until every button is up.
+    Guest *touched; // Has the fingers until the last one is gone.
     uint32_t buttons;
     struct { uint32_t button, count; float x, y; uint64_t ns; } click;
     Guest *keyed; // Has the keyboard, if any.
@@ -110,22 +111,35 @@ UiImeCursor window_caret(const Window *w) {
 static uint32_t held_of(uint32_t mods, uint32_t buttons) {
     return (mods & UI_MOD_SHIFT ? HELD_SHIFT : 0u) | (mods & UI_MOD_CMD ? HELD_CONTROL : 0u) | (mods & UI_MOD_OPT ? HELD_ALT : 0u) | (mods & UI_MOD_CTRL ? HELD_LOGO : 0u) | buttons;
 }
-static uint64_t given; // The revision of the clipboard that the guests know. They share one.
-static void give_clipboard(Window *w, Guest *g) {
-    const uint64_t now = blood_ui_clipboard_revision(w->handle);
-    if (now && now == given) return;
-    given = now;
-    const Source from = board_source(w, BOARD_CLIPBOARD);
+// What the guests have as the clipboard. They share one.
+static struct {
+    enum { GIVEN_NOTHING, GIVEN_CLIPBOARD, GIVEN_SELECTED } what;
+    uint64_t revision; // GIVEN_CLIPBOARD
+} given;
+static void have_given(Window *w) { given = (typeof(given)){ GIVEN_CLIPBOARD, blood_ui_clipboard_revision(w->handle) }; }
+static void give(Window *w, Guest *g, Board board, void (*to)(void *guest, const GuestCopy *copy)) {
+    const Source from = board_source(w, board);
     GuestCopy copy = { 0 };
     uint8_t *text = source_text(from, &copy.text_size), *html = source_offered(from, "text/html", &copy.html_size), *png = source_offered(from, TYPE_PNG, &copy.png_size);
     if (ui_utf8_clamp(html, copy.html_size, copy.html_size) != copy.html_size) copy.html_size = 0u;
     copy.text = text;
     copy.html = html;
     copy.png = png;
-    g->calls->finds(g->self, &copy);
+    if (board == BOARD_CLIPBOARD || copy.text_size || copy.html_size || copy.png_size) to(g->self, &copy);
     free(text);
     free(html);
     free(png);
+}
+static void give_clipboard(Window *w, Guest *g) {
+    if (given.what == GIVEN_CLIPBOARD && given.revision && given.revision == blood_ui_clipboard_revision(w->handle)) return;
+    have_given(w);
+    give(w, g, BOARD_CLIPBOARD, g->calls->finds);
+}
+// A link has another use for the middle button.
+static void give_selected(Window *w, Guest *g) {
+    if (settings()->middle_in_text != MIDDLE_PASTES || g->cursor == GUEST_HAND) return;
+    given.what = GIVEN_SELECTED;
+    give(w, g, BOARD_SELECTION, g->calls->pastes);
 }
 bool guests_press(Window *w, Key key) {
     Guest *g = typed_into(w);
@@ -219,6 +233,13 @@ static uint32_t count_click(Window *w, uint32_t button) {
     *c = (typeof(*c)){ .button = button, .count = again ? c->count % 3u + 1u : 1u, .x = w->at_x, .y = w->at_y, .ns = now };
     return c->count;
 }
+// The app has to know, as after a click beside a field: that field lets go, and the pane of the guest is the chosen one.
+// With any button, or the app wouldn't take the keyboard back for the menu of the page.
+static void tell_pressed(Window *w, float x, float y) {
+    tell_app(w, UI_INBOX_EV_DOWN, UI_BUTTON_LEFT << UI_BUTTON_SHIFT, x, y);
+    tell_app(w, UI_INBOX_EV_UP, UI_BUTTON_LEFT << UI_BUTTON_SHIFT, x, y);
+    tell_app(w, UI_INBOX_EV_MOVE, UI_MOVE_FREE, -1.0f, -1.0f);
+}
 bool guests_button(Window *w, uint32_t button, bool down) {
     static const struct { uint32_t is, held; } buttons[] = {
         [UI_BUTTON_LEFT] = { GUEST_LEFT, HELD_LEFT }, [UI_BUTTON_RIGHT] = { GUEST_RIGHT, HELD_RIGHT }, [UI_BUTTON_MIDDLE] = { GUEST_MIDDLE, HELD_MIDDLE },
@@ -230,7 +251,9 @@ bool guests_button(Window *w, uint32_t button, bool down) {
     if (down) {
         all->holds = g;
         keys_to(w, g);
-        if (button == UI_BUTTON_RIGHT) give_clipboard(w, g);
+        if (button == UI_BUTTON_MIDDLE) give_selected(w, g);
+        // A page can have a button of its own that pastes.
+        else if (button == UI_BUTTON_RIGHT || given.what == GIVEN_SELECTED) give_clipboard(w, g);
     }
     GuestPointer to = pointer_of(w, g, down ? GUEST_DOWN : GUEST_UP);
     to.button = buttons[button].is;
@@ -238,12 +261,7 @@ bool guests_button(Window *w, uint32_t button, bool down) {
     all->buttons = down ? all->buttons | buttons[button].held : all->buttons & ~buttons[button].held;
     if (!all->buttons) all->holds = NULL;
     g->calls->points(g->self, &to);
-    // The app has to know, as after a click beside a field: that field lets go, and the pane of the guest is the chosen one.
-    if (down && button == UI_BUTTON_LEFT) {
-        tell_app(w, UI_INBOX_EV_DOWN, UI_BUTTON_LEFT << UI_BUTTON_SHIFT, w->at_x, w->at_y);
-        tell_app(w, UI_INBOX_EV_UP, UI_BUTTON_LEFT << UI_BUTTON_SHIFT, w->at_x, w->at_y);
-        tell_app(w, UI_INBOX_EV_MOVE, UI_MOVE_FREE, -1.0f, -1.0f);
-    }
+    if (down) tell_pressed(w, w->at_x, w->at_y);
     return true;
 }
 void guests_turn(Window *w, bool forward) {
@@ -263,6 +281,28 @@ bool guests_scroll(Window *w, bool precise, float dx, float dy) {
     by.precise = precise;
     if (dx != 0.0f || dy != 0.0f) g->calls->points(g->self, &by);
     return true;
+}
+
+// ---- Fingers
+
+bool guests_have_fingers(const Window *w) { return w->guests && w->guests->touched; }
+bool guests_take_fingers(Window *w, float x, float y) {
+    if (!w->guests) return false;
+    w->guests->touched = frame_at(w, x, y).part == PART_APP ? guest_at(w, x, y) : NULL;
+    return w->guests->touched;
+}
+void guests_lose_fingers(Window *w) { if (w->guests) w->guests->touched = NULL; }
+void guests_touch(Window *w, GuestFingerAct act, uint32_t id, float x, float y) {
+    Guest *g = w->guests ? w->guests->touched : NULL;
+    if (!g) return;
+    const float zoom = window_zoom(w);
+    const GuestFinger what = { .act = act, .id = id, .held = held_of(keys_mods(), 0u), .x = (x - g->at[0]) * zoom, .y = (y - g->at[1]) * zoom };
+    g->calls->touches(g->self, &what);
+}
+void guests_greet(Window *w, float x, float y) {
+    keys_to(w, w->guests->touched);
+    give_clipboard(w, w->guests->touched);
+    tell_pressed(w, x, y);
 }
 
 // ---- Drags over them
@@ -502,6 +542,7 @@ static void let_go(Guest *g) {
     if (w->guests->keyed == g) keys_to(w, NULL);
     if (w->guests->over == g) w->guests->over = NULL;
     if (w->guests->holds == g) w->guests->holds = NULL;
+    if (w->guests->touched == g) touch_forget(w);
     if (dragged.guest == g) dragged.guest = NULL;
     if (w->canvas) ui_renderer_release(ui_canvas_renderer(w->canvas), (UiTextureKey){ UI_EXTERNAL, g->image });
     g->is_drawn = false;
@@ -518,7 +559,7 @@ bool guest_arrives(uint64_t host, uint32_t slot, const GuestCalls *calls, void *
     if (!g->slot) {
         *g = (Guest){ .next = guests, .slot = slot, .image = image, .calls = calls, .self = self, .shows = true };
         guests = g;
-        given = 0u;
+        given.what = GIVEN_NOTHING;
     }
     g->host = host;
     g->told = (typeof(g->told)){ 0 };
@@ -589,7 +630,12 @@ void guest_copies(uint32_t slot, const GuestCopy *copy) {
     const bool has = (!copy->text_size || cargo_add(cargo, TYPE_TEXT, copy->text, copy->text_size)) &&
         (!copy->html_size || cargo_add(cargo, "text/html", copy->html, copy->html_size)) && (!copy->png_size || cargo_add(cargo, TYPE_PNG, copy->png, copy->png_size));
     if (!has || !cargo->count) cargo_free(cargo);
-    else if (board_write(w, BOARD_CLIPBOARD, cargo)) given = blood_ui_clipboard_revision(w->handle);
+    else if (board_write(w, BOARD_CLIPBOARD, cargo)) have_given(w);
+}
+
+void guest_selects(uint32_t slot, const char *text, size_t size) {
+    const Guest *g = guest_in(slot);
+    if (g) (void)blood_ui_selected_write(g->host, (const uint8_t *)text, size);
 }
 
 static struct { int file; void (*ready)(void); } listens = { .file = -1 };
@@ -597,3 +643,5 @@ void guests_listen(int file, void (*ready)(void)) { listens = (typeof(listens)){
 int guests_file(void) { return listens.file; }
 void guests_ready(void) { if (listens.ready) listens.ready(); }
 void guests_wake(void) { blood_linux_wake(); }
+bool guests_have_dark_desktop(void) { return settings()->scheme == SCHEME_DARK; }
+bool guests_feel_fingers(void) { return touch_works(); }

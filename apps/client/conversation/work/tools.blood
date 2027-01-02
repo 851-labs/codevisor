@@ -1,7 +1,10 @@
 /// A tool has the same disclosure before and after the turn folds.
 namespace client.conversation
 
-fn tool_step(turn: str, step: client.chats.Step, bodies: Vec<Reading>) -> transcript.WorkStep {
+fn tool_step(
+    turn: str, step: client.chats.Step, bodies: Vec<Reading>, art: Art = Art {}
+) -> transcript.WorkStep {
+    if !(step.gateway is .Plain) { return gateway_step(turn, step, bodies, art) }
     let icon: client.icons.Icon = if step.child_chat is .Some(_) { .Chat } else { tool_icon(step.kind) }
     let file = if step.kind is .ReadFile(path) && step.stage is .Done { .. } {
         let assets = kit.markdown.Assets { workspace_files: true }
@@ -36,7 +39,7 @@ fn tool_step(turn: str, step: client.chats.Step, bodies: Vec<Reading>) -> transc
         let start = match source.field { "rawInput" => summary, "rawOutput" => output, _ => "" }
         children.push(body_step(source, bodies, start, step.kind))
     }
-    for child in step.children { children.push(tool_step(turn, child, bodies)) }
+    for child in step.children { children.push(tool_step(turn, child, bodies, art)) }
     let output_style: transcript.OutputStyle = if step.kind is .Command { .Terminal(summary.len().to_u32()) }
         else if !file.is_empty() { .Source } else { .Plain }
     let subagent: Option<transcript.SubagentLink> = if step.child_chat is .Some(chat) {
@@ -53,12 +56,29 @@ fn tool_step(turn: str, step: client.chats.Step, bodies: Vec<Reading>) -> transc
         })
     } else { .None }
     transcript.WorkStep {
-        caption: if step.kind is .Command && step.title != title { step.title.clone() } else { "" }
+        // An exit code is a detail for the tooltip. That a command never ran isn't.
+        caption: if step.kind is .Command && step.stage is .Done { .. } | .Failed { .. } && step.title != title {
+            step.title.clone()
+        } else { "" }
+        is_running: step.stage is .Running | .Waiting
         subagent, id: .Some(row_id(turn, "tool ${step.id}")), symbol: icon.symbol(), title, detail, file
         output_style
         patch: step.patch.clone()
         children: move children
     }
+}
+
+/// A step of a turn. Once that has ended nothing in it goes on, even if the agent never said how a step went.
+fn turn_step(
+    t: client.chats.Turn, step: client.chats.Step, bodies: Vec<Reading>, art: Art = Art {}
+) -> transcript.WorkStep {
+    let out = tool_step(t.id, step, bodies, art)
+    if !(t.progress is .Running(_)) { rest(mut out) }
+    out
+}
+priv fn rest(mut step: transcript.WorkStep) {
+    step.is_running = false
+    for child in mut step.children { rest(mut child) }
 }
 
 /// Keep the disclosure in reach, even when the server preview is many short lines.

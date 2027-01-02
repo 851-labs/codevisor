@@ -10,70 +10,118 @@ priv fn frame() -> kit.video.Surface {
     kit.video.Surface { width: 800, height: 500, image: ui.ImageId.external(ui.ExternalSlot { raw: 43 }) }
 }
 
-priv fn tell(mut s: State, move m: Msg) {
+priv fn number(s: State, chat: str) -> u64 {
+    if s.of(client.workspaces.ChatId { text: chat.clone() }) is .Some(v) { v.number() ?? 0 } else { 0 }
+}
+priv fn tell_in(mut s: State, chat: str, move m: Msg) {
     let cmds = ui.Cmds.new<Msg>()
-    s.on(move m, mut cmds)
+    s.on(number(s, chat), move m, mut cmds)
+}
+priv fn tell(mut s: State, move m: Msg) { tell_in(mut s, "one", move m) }
+priv fn at(s: State, chat: str) -> u64 { s.views.find_index({ v => v.is_on() && v.target.chat.text == chat }) ?? 9 }
+/// Somebody sees the app that the agent of this chat uses.
+priv fn show(mut s: State, chat: str) {
+    tell_in(mut s, chat, .Heard(.Starting("Sketch")))
+    tell_in(mut s, chat, .Heard(.Picture(frame(), 1)))
 }
 
 test "late frames cannot cross a chat switch or resurrect a dismissed view" {
     let s = State.new()
-    s.follow(.Some(target("one")))
-    tell(mut s, .Starting("Sketch"))
-    tell(mut s, .Picture(frame(), 1))
-    assert s.has_picture() && s.accepts(1)
-    s.follow(.Some(target("two")))
-    assert !s.accepts(1) && !s.has_picture()
-    tell(mut s, .Picture(frame(), 2))
-    assert !s.has_picture()
+    s.follow([target("one")])
+    show(mut s, "one")
+    let old = number(s, "one")
+    assert s.views[at(s, "one")].has_picture()
+    s.follow([target("two")])
+    let cmds = ui.Cmds.new<Msg>()
+    s.on(old, .Heard(.Picture(frame(), 2)), mut cmds)
+    assert s.view(old) is .None && !s.views[at(s, "two")].has_picture()
+    let second = number(s, "two")
+    tell_in(mut s, "two", .Dismiss)
+    s.on(second, .Heard(.Starting("Sketch")), mut cmds)
+    assert !s.views[at(s, "two")].visible()
+    let orders = s.take_orders()
+    assert orders.len() == 5 && orders[0] is .Open(1, _, .Announced) && orders[1] is .Close(1)
+    assert orders[2] is .Open(2, _, .Announced) && orders[3] is .Close(2) && orders[4] is .Open(3, _, .AfterPause)
+}
+
+test "two chats beside each other each show their own app, and what one does leaves the other alone" {
+    let s = State.new()
+    s.follow([target("one"), target("two")])
+    show(mut s, "one")
+    show(mut s, "two")
+    assert s.views[at(s, "one")].visible() && s.views[at(s, "two")].visible()
+    let _ = s.take_orders()
+    // The keyboard goes from one to the other.
+    s.follow([target("two"), target("one")])
+    assert s.take_orders().is_empty()
+    tell_in(mut s, "two", .Move(.BottomLeft))
+    assert s.views[at(s, "one")].placement.corner() == .TopRight && s.views[at(s, "two")].placement.corner() == .BottomLeft
+    tell_in(mut s, "two", .Press)
+    assert s.take_wish() is .Some(.ShowApp(chat)) && chat.text == "two"
     tell(mut s, .Dismiss)
-    assert !s.accepts(2) && !s.has_picture()
-    let requests = s.take_requests()
-    assert requests.len() == 3 && requests[2] is .Rest(_, 3)
+    assert !s.views[at(s, "one")].visible() && s.views[at(s, "two")].visible()
+    s.follow([target("two")])
+    assert s.of(client.workspaces.ChatId { text: "one" }) is .None && s.views[at(s, "two")].has_picture()
+}
+
+test "the last of too many chats goes without, and gets its live view once there is room" {
+    let s = State.new()
+    let all: Vec<client.computer.Target> = []
+    for i in 0..client.computer.VIEWS + 1 { all.push(target("$i")) }
+    s.follow(all)
+    let last = client.workspaces.ChatId { text: "${client.computer.VIEWS}" }
+    assert s.take_orders().len() == client.computer.VIEWS && s.of(last) is .None
+    all.retain { t => t.chat.text != "1" }
+    s.follow(all)
+    let orders = s.take_orders()
+    // The old one makes room first.
+    assert orders.len() == 2 && orders[0] is .Close(2) && orders[1] is .Open(_, t, _) && t.chat == last
 }
 
 test "a closed live view stays closed in its chat, until the agent uses an app anew" {
     let s = State.new()
-    s.follow(.Some(target("one")))
-    tell(mut s, .Starting("Sketch"))
-    tell(mut s, .Picture(frame(), 1))
+    s.follow([target("one")])
+    show(mut s, "one")
     tell(mut s, .Dismiss)
-    tell(mut s, .Picture(frame(), 2))
-    assert !s.visible()
-    s.follow(.Some(target("two")))
-    s.follow(.Some(target("one")))
-    let requests = s.take_requests()
-    assert requests[requests.len() - 1] is .Rest(_, _)
-    tell(mut s, .Starting("Notes"))
-    tell(mut s, .Picture(frame(), 1))
-    assert s.visible()
-    s.follow(.Some(target("two")))
-    s.follow(.Some(target("one")))
-    requests = s.take_requests()
-    assert requests[requests.len() - 1] is .Follow(_, _)
+    tell(mut s, .Heard(.Picture(frame(), 2)))
+    assert !s.views[at(s, "one")].visible()
+    s.follow([target("two")])
+    s.follow([target("one")])
+    let orders = s.take_orders()
+    assert orders[orders.len() - 1] is .Open(_, _, .AfterPause)
+    tell(mut s, .Heard(.Starting("Notes")))
+    tell(mut s, .Heard(.Picture(frame(), 1)))
+    assert s.views[at(s, "one")].visible()
+    s.follow([target("two")])
+    s.follow([target("one")])
+    orders = s.take_orders()
+    assert orders[orders.len() - 1] is .Open(_, _, .Announced)
 }
 
 test "it breaks off only for somebody who was watching, and the picture comes back in its place" {
     let s = State.new()
-    s.follow(.Some(target("one")))
-    tell(mut s, .Failed("Allow Screen Recording on the host."))
-    tell(mut s, .Starting("Notes"))
-    assert !s.visible()
-    tell(mut s, .Picture(frame(), 1))
-    tell(mut s, .Starting("Sketch"))
-    assert !s.has_picture() && !s.visible()
-    tell(mut s, .Picture(frame(), 2))
-    tell(mut s, .Failed("Connection lost"))
-    assert !s.has_picture() && s.visible()
+    s.follow([target("one")])
+    tell(mut s, .Heard(.Failed("Allow Screen Recording on the host.")))
+    tell(mut s, .Heard(.Starting("Notes")))
+    assert !s.views[at(s, "one")].visible()
+    show(mut s, "one")
+    tell(mut s, .Heard(.Starting("Sketch")))
+    assert !s.views[at(s, "one")].has_picture() && !s.views[at(s, "one")].visible()
+    tell(mut s, .Heard(.Picture(frame(), 2)))
+    tell(mut s, .Heard(.Failed("Connection lost")))
+    assert !s.views[at(s, "one")].has_picture() && s.views[at(s, "one")].visible()
     // It tries again by itself, and says the same until that worked.
-    tell(mut s, .Starting("Sketch"))
-    assert s.session is .Following(_, .Lost { reason: "Connection lost", .. })
+    tell(mut s, .Heard(.Starting("Sketch")))
+    assert s.views[at(s, "one")].session is .Following(_, .Lost { reason: "Connection lost", .. })
+    let old = number(s, "one")
     tell(mut s, .Retry)
-    assert !s.accepts(1) && s.accepts(2) && s.visible()
-    assert s.take_requests().any({ r => r is .Retry(_, 2) })
-    tell(mut s, .Picture(frame(), 1))
-    assert s.has_picture()
-    tell(mut s, .Ended)
-    assert !s.has_picture() && !s.visible()
+    assert s.view(old) is .None && s.views[at(s, "one")].visible()
+    let orders = s.take_orders()
+    assert orders[orders.len() - 1] is .Open(2, _, .Now)
+    tell(mut s, .Heard(.Picture(frame(), 1)))
+    assert s.views[at(s, "one")].has_picture()
+    tell(mut s, .Heard(.Ended))
+    assert !s.views[at(s, "one")].has_picture() && !s.views[at(s, "one")].visible()
 }
 
 test "preview preserves the source aspect and four inset corners" {
@@ -86,14 +134,14 @@ test "preview preserves the source aspect and four inset corners" {
 
 test "the host can hide its cursor without ending the picture" {
     let s = State.new()
-    s.follow(.Some(target("one")))
-    tell(mut s, .Starting("Sketch"))
-    tell(mut s, .Picture(frame(), 1))
-    tell(mut s, .Cursor(.Some(kit.video.Cursor { shape: frame(), x: 30.0, y: 40.0 })))
-    assert s.session is .Following(_, .Live { cursor, .. }) && cursor is .Some(_)
-    tell(mut s, .Cursor(.None))
-    assert s.session is .Following(_, .Live { cursor, .. }) && cursor is .None
-    assert s.has_picture()
+    s.follow([target("one")])
+    tell(mut s, .Heard(.Starting("Sketch")))
+    tell(mut s, .Heard(.Picture(frame(), 1)))
+    tell(mut s, .Heard(.Cursor(.Some(kit.video.Cursor { shape: frame(), x: 30.0, y: 40.0 }))))
+    assert s.views[at(s, "one")].session is .Following(_, .Live { cursor, .. }) && cursor is .Some(_)
+    tell(mut s, .Heard(.Cursor(.None)))
+    assert s.views[at(s, "one")].session is .Following(_, .Live { cursor, .. }) && cursor is .None
+    assert s.views[at(s, "one")].has_picture()
 }
 
 test "the larger change at a corner resizes the preview from the starting frame and cancel restores it" {
@@ -130,45 +178,75 @@ test "a portrait preview keeps its chosen area when the next frame changes shape
 
 test "a window that nobody at its Mac can see leaves the live view too" {
     let s = State.new()
-    s.follow(.Some(target("one")))
-    tell(mut s, .Waiting)
-    tell(mut s, .Starting("Sketch"))
-    assert !s.visible()
-    tell(mut s, .Picture(frame(), 1))
-    assert s.visible()
-    tell(mut s, .OffScreen(true))
-    tell(mut s, .Picture(frame(), 2))
-    assert !s.visible() && s.has_picture()
-    tell(mut s, .OffScreen(false))
-    assert s.visible()
+    s.follow([target("one")])
+    tell(mut s, .Heard(.Waiting))
+    tell(mut s, .Heard(.Starting("Sketch")))
+    assert !s.views[at(s, "one")].visible()
+    tell(mut s, .Heard(.Picture(frame(), 1)))
+    assert s.views[at(s, "one")].visible()
+    tell(mut s, .Heard(.OffScreen(true)))
+    tell(mut s, .Heard(.Picture(frame(), 2)))
+    assert !s.views[at(s, "one")].visible() && s.views[at(s, "one")].has_picture()
+    tell(mut s, .Heard(.OffScreen(false)))
+    assert s.views[at(s, "one")].visible()
 }
 
 test "a click shows the app that is on this computer, and opens the desktop of another one" {
     let s = State.new()
-    s.follow(.Some(target("one")))
-    tell(mut s, .Starting("Sketch"))
-    tell(mut s, .Picture(frame(), 1))
+    s.follow([target("one")])
+    tell(mut s, .Heard(.Starting("Sketch")))
+    tell(mut s, .Heard(.Picture(frame(), 1)))
     tell(mut s, .Press)
     assert s.take_wish() is .Some(.ShowApp(chat)) && chat.text == "one"
     assert s.take_wish() is .None
     let far = target("one")
     far.machine.text = "studio"
-    s.follow(.Some(far))
-    tell(mut s, .Starting("Sketch"))
-    tell(mut s, .Picture(frame(), 1))
+    s.follow([far])
+    tell(mut s, .Heard(.Starting("Sketch")))
+    tell(mut s, .Heard(.Picture(frame(), 1)))
     tell(mut s, .Press)
     assert s.take_wish() is .Some(.OpenDesktop(machine)) && machine.text == "studio"
 }
 
+test "a click of the mouse counts as one, and moving the card doesn't" {
+    let s = State.new()
+    s.follow([target("one")])
+    show(mut s, "one")
+    let room = ui.Size { w: 940.0, h: 700.0 }
+    let card = ui.Rect.new(608.0, 12.0, 320.0, 200.0)
+    let e = ui.DragEvent {
+        kind: .Start, x: 700.0, y: 100.0, start_x: 700.0, start_y: 100.0, dx: 0.0, dy: 0.0, rect: card
+    }
+    tell(mut s, .Drag(e, card, room))
+    assert s.take_wish() is .None
+    tell(mut s, .Drag(ui.DragEvent { kind: .End, ..e }, card, room))
+    assert s.take_wish() is .Some(.ShowApp(chat)) && chat.text == "one"
+    assert s.views[at(s, "one")].placement is .Card(.TopRight)
+    tell(mut s, .Drag(e, card, room))
+    tell(mut s, .Drag(ui.DragEvent { kind: .End, dx: -600.0, strayed: 600.0, ..e }, card, room))
+    assert s.take_wish() is .None && s.views[at(s, "one")].placement.corner() == .TopLeft
+}
+
+test "the name follows the agent to its next app while the picture stays" {
+    let s = State.new()
+    s.follow([target("one")])
+    tell(mut s, .Heard(.Renamed("Notes")))
+    assert !s.views[at(s, "one")].visible()
+    show(mut s, "one")
+    tell(mut s, .Heard(.Renamed("Notes")))
+    assert s.views[at(s, "one")].session is .Following(_, .Live { title: "Notes", number: 1, .. })
+}
+
 test "the menu moves it, and the keyboard makes it larger" {
     let s = State.new()
-    s.follow(.Some(target("one")))
-    tell(mut s, .Starting("Sketch"))
-    tell(mut s, .Picture(frame(), 1))
-    assert s.placement.corner() == .TopRight
+    s.follow([target("one")])
+    tell(mut s, .Heard(.Starting("Sketch")))
+    tell(mut s, .Heard(.Picture(frame(), 1)))
+    assert s.views[at(s, "one")].placement.corner() == .TopRight
     tell(mut s, .Move(.BottomLeft))
     tell(mut s, .Grow(1.25))
-    assert s.placement.corner() == .BottomLeft && s.sizing.area().width(1.6).round() == 400.0
+    assert s.views[at(s, "one")].placement.corner() == .BottomLeft
+    assert s.views[at(s, "one")].sizing.area().width(1.6).round() == 400.0
     tell(mut s, .ResetSize)
-    assert s.sizing.area() is .Automatic
+    assert s.views[at(s, "one")].sizing.area() is .Automatic
 }

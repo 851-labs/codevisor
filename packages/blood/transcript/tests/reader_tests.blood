@@ -1,0 +1,110 @@
+/// A screen reader goes through a whole chat. Its cursor steps from one element to the next, and what isn't an element
+/// yet doesn't exist for it.
+namespace transcript
+
+/// What the cursor stops at, in order. What is in a block of code is read only by somebody who goes in.
+priv fn stops(d: kit.testing.TestWindow<Talk, Msg>) -> Vec<kit.testing.ReaderStop> {
+    let out: Vec<kit.testing.ReaderStop> = []
+    let inside: Option<u64> = .None
+    for f in d.scene.outline() {
+        if inside is .Some(depth) { if f.depth > depth { continue } else { inside = .None } }
+        let is_code = f.role is .Group && f.name.starts_with("Code")
+        if is_code { inside = .Some(f.depth) }
+        let is_question = f.role is .ListItem && f.name == "You"
+        if is_question {
+            out.push(kit.testing.ReaderStop { id: f.id, name: "${f.name}: ${f.value}" })
+        } else if is_code || f.role is .Label | .Heading | .Button | .Link | .Image {
+            out.push(kit.testing.ReaderStop { id: f.id, name: f.name.clone() })
+        }
+    }
+    out
+}
+priv fn chat_with_long_code() -> State {
+    let s = State {}
+    for i in 0..30u64 {
+        s.push(Row.prompt("Question $i"))
+        if i == 15 {
+            let code: Vec<str> = ["let value$n = \"Line $n\"" for n in 0..300u64]
+            s.push(Row.reply("Before the code.\n\n```swift\n${std.text.join(code, "\n")}\n```\n\nAfter the code."))
+        } else { s.push(Row.reply("Answer $i has **some** words.\n\nAnd a second paragraph.")) }
+    }
+    s.prepare_at_end()
+    move s
+}
+
+test "the cursor of a screen reader comes to every message and past a long block of code, both ways" {
+    let d = desk_of(chat_with_long_code())
+    d.draw_frames(3)
+    let last = stops(d)[stops(d).len() - 1].id
+    d.move_reader(last)
+    let back = d.walk_reader(last, false) { d => stops(d) }
+    for w in ["Question 29", "After the code.", "Code, swift, 300 lines", "Before the code.", "Question 0"] {
+        assert back.any({ t => t.contains(w) })
+    }
+    assert !back.contains("LOST") && back.filter({ t => t.contains("Question") }).len() == 30
+    let first = stops(d)[0].id
+    let on = d.walk_reader(first, true) { d => stops(d) }
+    assert !on.contains("LOST") && on.filter({ t => t.contains("Question") }).len() == 29
+    // The code is one stop on the way.
+    assert on.filter({ t => t.starts_with("Code") }).len() == 1 && on.any({ t => t.contains("After the code.") })
+}
+
+/// The lines in the block of code, as far as they are elements.
+priv fn code_lines(d: kit.testing.TestWindow<Talk, Msg>) -> Vec<kit.testing.ReaderStop> {
+    let out: Vec<kit.testing.ReaderStop> = []
+    let inside: Option<u64> = .None
+    for f in d.scene.outline() {
+        if inside is .Some(depth) && f.depth <= depth { inside = .None }
+        let is_line = inside is .Some(_) && f.role is .Label
+        if is_line { out.push(kit.testing.ReaderStop { id: f.id, name: f.name.clone() }) }
+        if f.role is .Group && f.name.starts_with("Code") { inside = .Some(f.depth) }
+    }
+    out
+}
+test "a long block of code is read line by line by somebody who goes into it, and the chat follows" {
+    let d = desk_of(chat_with_long_code())
+    d.draw_frames(3)
+    let last = stops(d)[stops(d).len() - 1].id
+    d.move_reader(last)
+    // Up to the block, and then in at its first line.
+    let at = last
+    while !stops(d).any({ one => one.id == at && one.name.starts_with("Code") }) {
+        let all = stops(d)
+        at = all[(all.find_index({ one => one.id == at }) ?? 1) - 1].id
+        d.move_reader(at)
+    }
+    let said: Vec<str> = []
+    let here = code_lines(d)[0].id
+    for _ in 0..400 {
+        let all = code_lines(d)
+        let .Some(i) = all.find_index({ one => one.id == here }) else { said.push("LOST"); break }
+        said.push(all[i].name.clone())
+        if i + 1 == all.len() { break }
+        here = all[i + 1].id
+        d.move_reader(here)
+    }
+    assert said.len() == 300 && said[0] == "let value0 = \"Line 0\"" && said[299] == "let value299 = \"Line 299\""
+}
+
+test "an answer is read in its order: a heading, its text, a link, code and its buttons, and what follows" {
+    let s = State {}
+    s.push(Row.reply(
+        "# First\n\nRead [the plan](https://example.com).\n\n```ts\nlet a = 1\n```\n\n## Second\n\nThe end."
+    ))
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    d.draw_frames(3)
+    let words = [one.name.clone() for one in stops(d)]
+    let order = [words.find_index({ t => t.starts_with(w) }) ?? 99 for w in [
+        "First", "Read the plan", "the plan", "Code: let a = 1", "Copy code", "Second", "The end."
+    ]]
+    for i in 1..order.len() { assert order[i - 1] < order[i] }
+}
+
+test "only a window with a screen reader has more than what is in sight" {
+    let d = desk_of(chat_with_long_code())
+    d.draw_frames(3)
+    let few = stops(d).len()
+    d.move_reader(stops(d)[few - 1].id)
+    assert stops(d).len() > few + 4
+}

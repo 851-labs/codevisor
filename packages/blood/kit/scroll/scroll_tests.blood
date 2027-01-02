@@ -362,6 +362,36 @@ test "a press on a scroller counts even when it brings the window forward" {
     assert top(r) > 700.0
 }
 
+/// A page of `tall` points in an area 200 by 300 that gives room to its scroller only if it has to.
+priv struct Fitting { tall: f32 = 100.0 }
+impl ui.App<u8> for Fitting {
+    fn draw(m: Fitting, mut v: ui.View<u8>) {
+        v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let spec = ScrollAreaStyle { pad: ui.Insets { left: 10.0, top: 20.0, right: 10.0 } }
+            let size = ui.Size { w: 200.0, h: 300.0 }
+            area_if_needed(mut v, "page", kit.standard_palette(true), size, spec) { mut v, w =>
+                v.rect("block", ui.Box { w: .Fixed(w), h: .Fixed(m.tall) })
+                v.describe_name("Block")
+            }
+        }
+    }
+    fn on(mut m: Fitting, msg: u8, mut _c: ui.Cmds<u8>) { m.tall = msg.to_f32() * 10.0 }
+}
+test "a page that fits keeps its whole width, and one that doesn't gives some to a scroller that always shows" {
+    for (always, narrow) in [(true, 180.0 - ui.engine.BAR_ZONE), (false, 180.0f32)] {
+        let d = kit.testing.TestWindow.open(400.0, 400.0, Fitting {})
+        d.scene.prefer_scrollers(always, false)
+        d.draw_frames(4)
+        assert d.rect_of("Block").w == 180.0 && d.rect_of("Block").y == 20.0
+        // 280 is just all there is under the padding.
+        for (tens, w) in [(28u8, 180.0f32), (29, narrow), (90, narrow), (10, 180.0)] {
+            d.send_msg(tens)
+            d.draw_frames(4)
+            assert d.rect_of("Block").w == w
+        }
+    }
+}
+
 test "content stays out from under scrollers with room of their own" {
     let r = rig(App { axes: .Both })
     r.scene.prefer_scrollers(true, false)

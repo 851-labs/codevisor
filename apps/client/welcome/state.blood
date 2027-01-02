@@ -8,6 +8,7 @@ pub struct State {
     pub chrome: client.chrome_setup.State = client.chrome_setup.State.new()
     pub disk: Disk = Disk.new()
     pub help: client.launch.Help = .Idle
+    priv arrival: client.launch.Arrival = .Usual
     priv patience: client.launch.Patience = .Unseen
     /// Counts how often it was opened.
     pub tries: u64 = 0
@@ -27,6 +28,15 @@ pub fn State.waits_for_data(s: State) -> bool {
 pub fn State.pause_ms(s: State) -> i64 {
     if s.gate is .Health(_, .Git(_), _) { return 2000 }
     if s.gate is .Health(_, .Upgrade(_), _) { 500 } else { 100 }
+}
+/// How long until an ordinary start shows a sign of work, and the first one of a version says what it does.
+pub fn State.quiet_ms(s: State) -> i64 { if s.arrival is .NewVersion(_) { 1000 } else { 2000 } }
+/// The version that starts for the first time, once somebody has waited for it. Only its first try is right after the
+/// update.
+fn State.new_version(s: State) -> Option<str> {
+    let .NewVersion(version) = s.arrival else { return .None }
+    let is_starting = s.gate is .Opening | .Reading | .Server(_, .Starting | .Slow | .Late) | .Health(_, .Starting, _)
+    if s.tries <= 1 && is_starting && s.patience is .Waiting | .Slow { .Some(version.clone()) } else { .None }
 }
 /// Whether the page says that it takes a while: the server of this computer doesn't answer, or it says for a long
 /// time that it is busy, and not with what.
@@ -56,7 +66,7 @@ priv fn complete(names: Vec<str>) -> client.launch.Step {
     if names.is_empty() { .Skipped } else { .Done(names.clone()) }
 }
 priv fn progress(status: api.FirstRunStatus, catalog: client.launch.Step) -> client.launch.Progress {
-    let p = client.launch.Progress {}
+    let p = client.launch.Progress { folders: if status.folders is .Some(all) { all.len() } else { 0 } }
     let final = status.state is .Done | .Failed
     p.harnesses = match status.harnesses {
         .Some(items) => complete([item.name.clone() for item in items])
@@ -73,12 +83,12 @@ priv fn progress(status: api.FirstRunStatus, catalog: client.launch.Step) -> cli
     p
 }
 priv fn prompt(status: api.FirstRunStatus) -> client.launch.Prompt {
-    if status.folders is .Some(folders) && !folders.is_empty() { return .Folders(folders[0].clone()) }
+    if status.folders is .Some(folders) && !folders.is_empty() { return .Found(folders[0].clone()) }
     if status.claude_code_login is .Some(login) { return .Login(login.clone()) }
     .None
 }
 priv fn same_question(next: client.launch.Prompt, q: client.launch.Choice) -> bool {
-    (next is .Folders(folder) && q is .Folder(old, _) && folder.id == old.id)
+    (next is .Found(folder) && q is .Folder(old, _) | .Decided(old, _) && folder.id == old.id)
         || (next is .Login(login) && q is .Login(old, _) && login == old)
 }
 priv fn State.status(mut s: State, status: api.FirstRunStatus) -> Out {
@@ -103,6 +113,10 @@ priv fn State.status(mut s: State, status: api.FirstRunStatus) -> Out {
             }
             if current is .Waiting(_, _) { s.answered.push(q.clone()) }
         }
+        if current is .LookingUp(old) | .Folders(old) && next is .Found(folder) && folder.id == old.id {
+            s.gate = .Setup(progress(status, step), current.clone())
+            return .None
+        }
     }
     s.gate = .Setup(progress(status, step), move next)
     .None
@@ -114,6 +128,7 @@ pub fn State.on(mut s: State, move m: client.launch.Msg) -> Out {
 }
 priv fn State.advance(mut s: State, move m: client.launch.Msg) -> Out {
     match move m {
+        .Arrived(arrival) => s.arrival = move arrival
         .Begin => {
             if !(s.gate is .Ready) { return .None }
             s.answered = []
@@ -214,7 +229,17 @@ priv fn State.advance(mut s: State, move m: client.launch.Msg) -> Out {
                 s.gate = .Setup(move update, ask.clone())
             }
         }
-        .Allow(access) => if s.gate is .Setup(p, .Folders(folder) | .Refused(.Folder(folder, _), _)) {
+        .LookedUp { folder: id, decision } => if s.gate is .Setup(p, .Found(folder) | .LookingUp(folder))
+            && folder.id == id {
+            let ask: client.launch.Prompt = match decision {
+                .Undecided => .Folders(folder.clone())
+                .Allowed => .Sending(.Decided(folder.clone(), .Allow))
+                .Denied => .Sending(.Decided(folder.clone(), .Decline))
+            }
+            s.gate = .Setup(p.clone(), move ask)
+        }
+        .Allow(access) => if s.gate is .Setup(p, .Folders(folder)
+            | .Refused(.Folder(folder, _) | .Decided(folder, _), _)) {
             s.gate = .Setup(p.clone(), .Sending(.Folder(folder.clone(), move access)))
         }
         .Login(choice) => if s.gate is .Setup(p, .Login(login) | .Refused(.Login(login, _), _)) {
@@ -271,10 +296,16 @@ pub fn State.poll(mut s: State) needs { client.launch.Local, client.launch.Setup
         .Health(_, _, _) => {}
         .Opening => { s.gate = .Reading; client.launch.Local.send(.Open) }
         .Saving => { s.gate = .Writing; client.launch.Local.send(.Finish) }
-        .Setup(p, _) => if p.models is .Running(_) && s.catalog is .Idle {
-            let machine = client.workspaces.MachineId { text: "local" }
-            let id = client.models.Models.ask(machine, .Catalog { harness: .None, cwd: .None, check: .Recent })
-            s.catalog = .Waiting(id)
+        .Setup(p, ask) => {
+            if p.models is .Running(_) && s.catalog is .Idle {
+                let machine = client.workspaces.MachineId { text: "local" }
+                let id = client.models.Models.ask(machine, .Catalog { harness: .None, cwd: .None, check: .Recent })
+                s.catalog = .Waiting(id)
+            }
+            if ask is .Found(folder) {
+                client.launch.Local.send(.LookUp { folder: folder.id.clone() })
+                s.gate = .Setup(p.clone(), .LookingUp(folder.clone()))
+            }
         }
         .Ready | .Reading | .Server(_, _) | .Checking | .Asking(_) | .Writing | .Problem(_) => {}
     }

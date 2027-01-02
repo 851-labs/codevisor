@@ -27,9 +27,11 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     }
     s.follow_computer()
     s.settle_feed(cmds.now())
+    s.bring_back(mut cmds)
     s.settle_cards(mut cmds)
     s.draft.workspace_draft(s.known, mut s.history.kept.unsent)
     s.follow_bot(cmds.now())
+    for one in mut s.chosen.records.starts { one.page.keep_follow_up(mut s.history.kept.unsent) }
     if s.page_index() is .Some(i) {
         s.pages[i].chat_drafts(mut s.history.kept.unsent, s.chosen.preferences)
         let page = s.pages[i]
@@ -44,7 +46,8 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
 }
 fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let now = cmds.now()
-    if live_message(m) is .Some(live) { return s.handle(.Computer(live.clone()), mut cmds) }
+    s.hear_desktop(m)
+    if move live_message(m) is .Some(live) { return s.handle(move live, mut cmds) }
     match move m {
         .ArchiveChild(child) => s.request_archive(move child, mut cmds)
         .LayoutReadFailed(reason) => s.say_layouts_failed(move reason, mut cmds)
@@ -64,8 +67,10 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 .Changed(_) | .Writing(_) => {}
             }
         }
-        .Computer(m) => cmds.scope({ (move m: client.live_view.Msg) -> Msg => .Computer(move m) }) { mut c =>
-            s.computer.on(move m, mut c)
+        .Computer(view, m) => {
+            cmds.scope({ (move m: client.live_view.Msg) -> Msg => .Computer(view, move m) }) { mut c =>
+                s.computer.on(view, move m, mut c)
+            }
         }
         .ChromeSetup(m) => {
             let target = s.computer_target()
@@ -78,6 +83,10 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .BrowserCommand(command) => s.browser_command(move command, mut cmds)
         // Refresh the sidebar after a page event without moving the keyboard out of the address field.
         .BrowserChanged => s.on_browser_changed(mut cmds)
+        .PluginIcon(e) => {
+            s.history.plugin_icons.receive(e)
+            s.show_plugin_icons(cmds.now())
+        }
         // So that the menus follow the device. It comes with every picture, so the keyboard stays where it is.
         .SimulatorChanged => {}
         .Start => s.go_to(.Page, mut cmds)
@@ -85,6 +94,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.launch.disk.on(m, mut s.chosen.device, mut c)
         }
         .SandboxArchive(m) => s.chosen.archive.on(m, mut cmds)
+        .Saved(m) => s.on_saved(move m, mut cmds)
         .LaunchSheet(m) => if move s.launch.answer(m, mut cmds) is .Some(answer) {
             s.handle(.Launch(move answer), mut cmds)
         }
@@ -103,44 +113,44 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.run(.NewChat, mut cmds)
         }
         .Viewer(id, action) => s.viewer_action(id, move action, mut cmds)
-        .Simulator(m) => if move std.mem.take(mut s.simulator) is .Some(part) {
+        .Simulator(m) => if s.alone is .Simulator(_) && move std.mem.replace(mut s.alone, .No) is .Simulator(part) {
             cmds.scope({ (move m: client.simulator.Msg) -> Msg => .Simulator(move m) }) { mut c =>
                 part.on(move m, mut c)
             }
-            s.simulator = .Some(move part)
+            s.alone = .Simulator(move part)
         } else if s.page_index() is .Some(i) {
             let action = s.pages[i].simulator_action(move m) ?? return
             let id = s.pages[i].id().to_owned()
             s.handle(.Page(move id, move action), mut cmds)
         }
-        .Desktop(m) => if s.desktop is .Some(.Viewing(_)) {
-            let .Some(.Viewing(part)) = move std.mem.take(mut s.desktop) else { return }
+        .Desktop(m) => if s.alone is .Desktop(.Viewing(_)) {
+            let .Desktop(.Viewing(part)) = move std.mem.replace(mut s.alone, .No) else { return }
             if m is .Stop && part.transport is .Vnc {
                 let setup = client.desktop_setup.flow.State { machine: part.machine.clone() }
-                s.desktop = .Some(.Managing(move setup, []))
+                s.alone = .Desktop(.Managing(move setup, []))
                 return
             }
             cmds.scope({ (move m: client.desktop.Msg) -> Msg => .Desktop(move m) }) { mut c => part.on(move m, mut c) }
-            s.desktop = .Some(.Viewing(move part))
+            s.alone = .Desktop(.Viewing(move part))
         }
-        .SetupChanged => if s.desktop is .Some(.Managing(setup, _)) && setup.phase is .Waiting(_) {
+        .SetupChanged => if s.alone is .Desktop(.Managing(setup, _)) && setup.phase is .Waiting(_) {
             cmds.after(std.time.millis(1000), .PollSetup)
         }
-        .PollSetup => if s.desktop is .Some(.Managing(setup, _)) && setup.phase is .Waiting(_) {
+        .PollSetup => if s.alone is .Desktop(.Managing(setup, _)) && setup.phase is .Waiting(_) {
             s.handle(.Setup(.Setup(.Check)), mut cmds)
         }
-        .Setup(m) => if s.desktop is .Some(.Managing(_, _)) {
-            let .Some(.Managing(setup, queue)) = move std.mem.take(mut s.desktop) else { return }
+        .Setup(m) => if s.alone is .Desktop(.Managing(_, _)) {
+            let .Desktop(.Managing(setup, queue)) = move std.mem.replace(mut s.alone, .No) else { return }
             match move m {
                 .Setup(action) => queue.push(move action)
                 .Terminal => {}
                 .CopyCommand(command) => cmds.copy_text(move command)
                 .Open => if setup.phase is .Ready(_) {
-                    s.desktop = .Some(.Viewing(client.desktop.State.open(setup.machine.clone(), .Vnc)))
+                    s.alone = .Desktop(.Viewing(client.desktop.State.open(setup.machine.clone(), .Vnc)))
                     return
                 }
             }
-            s.desktop = .Some(.Managing(move setup, move queue))
+            s.alone = .Desktop(.Managing(move setup, move queue))
         }
         .OpenAlert(target) => s.open_alert(target, mut cmds)
         .Import(m) => s.imports.on(move m)
@@ -160,16 +170,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             let out = s.on_draft(move m, mut cmds)
             if s.side is .Code && s.shown is .NewChat {
                 match move out {
-                    .Some(.Open(space, chat, choice)) => {
-                        s.panes.reveal_page(now)
-                        s.open(space, now)
-                        if s.page_index() is .Some(i) {
-                            let next = client.contents.Msg.Chat(.FromDraft(move choice))
-                            if move s.pages[i].chat_message(chat, move next) is .Some(m) {
-                                s.handle(.Page(move space, move m), mut cmds)
-                            }
-                        }
-                    }
+                    .Some(.Open(space, chat, choice)) => s.open_sent(space, chat, move choice, mut cmds)
                     .Some(.Preview(g)) => s.preview_files(g.machine.text, g.files, g.index, g.focus, mut cmds)
                     .Some(.AddProject) => s.run(.NewProject, mut cmds)
                     .Some(.ManageProjects(group)) => s.manage_projects(move group, mut cmds)
@@ -190,6 +191,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 }
             }
         }
+        .Starting(id, m) => s.on_start(id, move m, mut cmds)
         .FileOffer(m) => s.offer_event(move m, mut cmds)
         .Preview(.Saved(e)) if s.commands.offer is .Writing(id, _) && id == e.id => {
             s.offer_event(.Finished(move e), mut cmds)
@@ -219,12 +221,13 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.sidebar.on(move m, s.known, s.shown, mut c, visible)
             }
             s.review_archive(now)
+            for change in move s.sidebar.take_forgotten() { s.withdraw(change) }
             if revision != s.sidebar.revision { s.project_navigation(now) }
             if out is .Some(.Disclosures) { s.remember_groups(); return }
             let old = s.destination()
             let goes_in = out is .Some(.GoIn(_))
             // That is a command, which records where it came from itself.
-            let is_recorded = out is .Some(.NewChatIn { .. })
+            let is_recorded = out is .Some(.NewChatIn { .. } | .NewChatOn { .. })
             if move out is .Some(what) { s.visit(move what, mut cmds) }
             if !is_recorded { s.record(old) }
             if goes_in { s.go_in(mut cmds) }
@@ -232,19 +235,22 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .MoveCall(e, rect, size) => s.move_call(e, rect, size, mut cmds)
         .Voice(m) => s.voice_update(move m, cmds.now())
         .Bots(.Talk(_, .Preview(machine, files, at, focus))) => s.preview_files(machine, files, at, focus, mut cmds)
+        .Bots(.Talk(_, .AgentSettings(obstacle))) => s.open_agent(obstacle, now)
+        .Bots(.Talk(_, .WentIn)) => s.go_to(.Page, mut cmds)
         .Bots(.Call) => s.dial(cmds.now())
         .Bots(.Transcript(bot)) => s.open_transcript(bot, cmds.now())
         .CloseTranscript(id) => s.close_transcript(id)
         .Bots(.Mark(change)) => s.handle(.Sidebar(.Edit(move change)), mut cmds)
         .Bots(m) => {
+            if m is .Talk(_, .Dock(.Content { msg: .Desktop(.Setup), .. })) { s.show_desktop_setup(now) }
             if m.opens_menu() { s.bots.know_archive_key(s.first_chord(.ArchiveBot)) }
             if m is .Answers(_) { s.feed.people_changed() }
-            let old = s.destination()
-            let setup = s.bots.setup_for(m)
+            let (old, rented, setup) = (s.destination(), s.bots.rented(), s.bots.setup_for(m))
             let projects = if m is .Project(.Pick) { s.bot_project_sources() } else { [] }
             let goes_in = cmds.scope({ (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut c =>
                 s.bots.on(move m, s.known, mut c, projects)
             }
+            s.follow_bots(rented)
             if setup is .Some(one) { s.set_up_for_bot(one, mut cmds) }
             s.record(old)
             if goes_in { s.go_in(mut cmds) }
@@ -274,10 +280,8 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.pages[i].open_desktop(target.clone())
                 s.go_to(.Page, mut cmds)
             }
-            if choice && previous != s.inspector.tab() { s.choose(.InspectorTab, .Text(s.inspector.tab())) }
-            if choice && folded != s.inspector.collapsed() {
-                s.choose(.InspectorCollapsed, .Text(s.inspector.collapsed()))
-            }
+            if choice { s.keep_inspector(previous, folded) }
+            if s.inspector.take_folders() is .Some(text) { s.choose(.InspectorFolders, .Text(text)) }
             if out is .Some(.Tool(machine, chat, tool)) {
                 s.open_alert(client.notifications.Target { machine: machine.clone(), chat: chat.clone() }, mut cmds)
                 let reveal = client.contents.Msg.Chat(.ShowTool(tool.clone()))
@@ -338,8 +342,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.install_pressed(i, chat, previous)
             }
             if m is .Content { msg: .Desktop(.Setup), .. } && s.page_index() == .Some(i) {
-                if s.panes.placement(.Inspector) is .Hidden { s.panes.toggle(.Inspector, now) }
-                s.inspector.show_desktop()
+                s.show_desktop_setup(now)
             }
             let background = s.page_index() != .Some(i) && !(m is .Content { .. } | .Drag(_) | .Panes(_))
             let out = cmds.scope({ (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut c =>
@@ -353,6 +356,9 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             s.on_page_out(i, move out, mut cmds, host)
             if child is .Some(target) && s.page_index() == .Some(i) { s.visit_child(target, mut cmds) }
+        } else if s.bots.dock_owner(id) is .Some(key) {
+            // A desktop or a simulator beside a bot knows only the workspace that it is in.
+            s.handle(.Bots(.Talk(key, .Dock(move m))), mut cmds)
         }
         .Native(id, m) => s.overlays.natives.on(id, move m, mut cmds)
         .Tooltip(m) => s.overlays.tooltips.on(move m, mut cmds) { move m => .Tooltip(move m) }
@@ -380,9 +386,9 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                     s.handle(move m, mut cmds)
                 }
             }
-            if what is .Preference(.Changed(.DesktopChoices, _)) && s.desktop is .Some(.Restoring(target)) {
+            if what is .Preference(.Changed(.DesktopChoices, _)) && s.alone is .Desktop(.Restoring(target)) {
                 let machine = client.workspaces.MachineId { text: "local" }
-                s.desktop = .Some(.Viewing(client.desktop.State.open(move machine, target.clone())))
+                s.alone = .Desktop(.Viewing(client.desktop.State.open(move machine, target.clone())))
             }
             s.learn(move what, mut cmds)
         }

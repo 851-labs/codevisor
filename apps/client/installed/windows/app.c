@@ -49,6 +49,8 @@ static BOOL CALLBACK look_at_window(HWND window, LPARAM shows) {
 }
 
 int64_t installed_lacks_mark(const uint8_t *path, size_t length) { (void)path; (void)length; return 0; }
+int64_t installed_server_work(void) { return 0; }
+
 int64_t installed_has_window(void) {
     bool shows = false;
     EnumWindows(look_at_window, (LPARAM)&shows);
@@ -64,5 +66,9 @@ void installed_crash_as_usual(void) { SetErrorMode(g_errors); }
 
 int64_t installed_claim(const uint8_t *path, size_t length) { (void)path; (void)length; return 1; }
 int64_t installed_can_replace(const uint8_t *path, size_t length) { (void)path; (void)length; return 1; }
+int64_t installed_run_as_admin(const uint8_t *command, size_t length, const uint8_t *words, size_t count, uint8_t *out, size_t room) {
+    (void)command; (void)length; (void)words; (void)count; (void)out; (void)room;
+    return 2;
+}
 int64_t installed_runs_in(const uint8_t *unit, size_t length) { (void)unit; (void)length; return 0; }
 void installed_quit_without_asking(void) {}

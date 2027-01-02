@@ -38,17 +38,18 @@ priv fn serve(starts: std.sync.Channel<worker.Start<client.desktops.Request, cli
 priv enum Turn { Request(client.desktops.Request), Read, End }
 
 /// Wait for input and video together. Never wait for the next picture to send a key.
-priv fn wait(v: Viewer, jobs: std.sync.Receiver<client.desktops.Request>) -> Turn needs { std.sys.Poll } {
-    let slot = std.sync.IoSlot.new()
-    // The slot owns only the watches. The viewer closes the socket independently.
-    defer { let _ = try std.sync.IoSlot.close(move slot) }
-    let stream = v.socket.watch(mut slot) ?? return .End
-    let channel = slot.chan(jobs)
-    let selected = std.sync.wait_any(mut slot, [stream, channel.source()], .None) ?? .None
-    if move slot.remove_chan(move channel) is .Some(job) { return .Request(move job) }
-    if selected is .Some(0) { return .Read }
-    let job = jobs.recv() ?? return .End
-    .Request(move job)
+priv fn wait(
+    v: Viewer, mut all: lookout.Lookout, jobs: std.sync.Receiver<client.desktops.Request>
+) -> Turn needs { std.sys.Poll } {
+    loop {
+        v.socket.watch(mut all) ?? return .End
+        match move all.wait(jobs, .None) {
+            .Job(job) => return .Request(move job)
+            .Ready(_) => return .Read
+            .Nothing => {}
+            .Closed => return .End
+        }
+    }
 }
 
 priv fn view_desktop(end: std.sync.Channel<worker.WorkerEnd<client.desktops.Request, client.desktops.Event>>) needs {
@@ -104,8 +105,10 @@ priv fn Viewer.follow(
     let number = 0u64
     let size = (0u16, 0u16)
     line.post(.Connection(v.connection.clone()))
+    let all = lookout.Lookout.new()
+    defer all.close()
     loop {
-        let turn = if number == 0 { Turn.Read } else { wait(v, jobs) }
+        let turn = if number == 0 { Turn.Read } else { wait(v, mut all, jobs) }
         match move turn {
             .End | .Request(.Close) => return
             .Request(job) => {
@@ -128,28 +131,35 @@ priv fn Viewer.follow(
                 }
                 if job is .Control | .Release { line.post(.Connection(v.connection.clone())) }
             }
-            .Read => loop {
-                let update = try v.next(if number == 0 { 10000 } else { 2 })
-                match move update {
-                    .Err(.TimedOut) if number > 0 => break
-                    .Err(reason) => fail move reason
-                    .Ok(.Control) => line.post(.Connection(v.connection.clone()))
-                    .Ok(.Picture) => {
-                        number += 1
-                        if number == 1 {
-                            line.post(.Connection(v.connection.clone()))
-                            size = (v.decoder.picture.width, v.decoder.picture.height)
+            .Read => {
+                if number > 0 { v.socket.receive() ?? fail End.Interrupted }
+                loop {
+                    // Until the first picture there is nothing else to do. Later only what is here counts, or a key
+                    // would wait.
+                    let update = try v.next(if number == 0 { 10000 } else { 0 })
+                    match move update {
+                        .Err(.TimedOut) if number > 0 => break
+                        .Err(reason) => fail move reason
+                        .Ok(.Control) => line.post(.Connection(v.connection.clone()))
+                        .Ok(.Picture) => {
+                            number += 1
+                            if number == 1 {
+                                line.post(.Connection(v.connection.clone()))
+                                size = (v.decoder.picture.width, v.decoder.picture.height)
+                            }
+                            let frame = client.desktops.Frame.Pixels(v.decoder.picture.clone())
+                            let picture = client.desktops.Event.Picture { frame, number }
+                            line.post_latest(move picture, { old => old is .Picture { .. } })
                         }
-                        let frame = client.desktops.Frame.Pixels(v.decoder.picture.clone())
-                        let picture = client.desktops.Event.Picture { frame, number }
-                        line.post_latest(move picture, { old => old is .Picture { .. } })
+                        .Ok(.Cursor(x, y, shape)) => {
+                            line.post_latest(.Cursor { x, y, shape: move shape }, { old => old is .Cursor { .. } })
+                        }
+                        .Ok(.Clipboard(text)) => {
+                            line.post_latest(.Clipboard(move text), { old => old is .Clipboard(_) })
+                        }
+                        .Ok(.ResizeRefused(_)) => line.post(.Sizing(.Refused(.None)))
+                        .Ok(.Bell) => {}
                     }
-                    .Ok(.Cursor(x, y, shape)) => {
-                        line.post_latest(.Cursor { x, y, shape: move shape }, { old => old is .Cursor { .. } })
-                    }
-                    .Ok(.Clipboard(text)) => line.post_latest(.Clipboard(move text), { old => old is .Clipboard(_) })
-                    .Ok(.ResizeRefused(_)) => line.post(.Sizing(.Refused(.None)))
-                    .Ok(.Bell) => {}
                 }
             }
         }

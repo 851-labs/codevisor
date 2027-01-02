@@ -4,6 +4,8 @@ namespace client.window
 @derive(Copy, Eq) pub enum WindowId { Main, Settings, Call, Viewer(u64), Transcript(u64), Pane(ui.Id) }
 
 @derive(Copy, Eq) enum Side { Code, Bots }
+/// What the window shows in place of the app, when the command line says so.
+pub enum Alone { No, Simulator(client.simulator.State), Desktop(Desktop) }
 pub enum Desktop {
     Restoring(client.desktop.Transport)
     Viewing(client.desktop.State)
@@ -46,7 +48,7 @@ pub enum Msg {
     Recorded(client.projects.Receipt)
     Launch(client.launch.Msg)
     LaunchSheet(kit.DialogMsg)
-    SandboxArchive(kit.DialogMsg)
+    SandboxArchive(kit.DialogMsg), Saved(client.saved_chats.Msg)
     Disk(client.welcome.DiskMsg)
     Arrange(str, client.workspaces.WorkspaceId, client.pages.LayoutAction, bool)
     ArrangeBot(client.control.Ticket, client.workspaces.WorkspaceId, client.pages.LayoutAction, bool)
@@ -55,7 +57,7 @@ pub enum Msg {
     Viewer(u64, ViewerAction), CloseTranscript(u64)
     Simulator(client.simulator.Msg)
     Setup(client.desktop_setup.pane.Msg), SetupChanged, PollSetup
-    Computer(client.live_view.Msg)
+    Computer(u64, client.live_view.Msg)
     ChromeSetup(client.chrome_setup.Msg)
     ComputerSetup(client.computer_setup.Msg)
     BrowserConsent(u64, kit.DialogMsg)
@@ -63,12 +65,12 @@ pub enum Msg {
     Desktop(client.desktop.Msg)
     AddProject(client.add_project.Msg)
     Import(client.add_project.ImportMsg)
-    Draft(client.new_chat.Msg)
+    Draft(client.new_chat.Msg), Starting(client.workspaces.WorkspaceId, client.new_chat.Msg)
     Bots(client.bots.Msg)
     Voice(client.voice.line.Msg)
     MoveCall(ui.DragEvent, ui.Rect, ui.Size)
     /// The window is there.
-    Start, BrowserChanged, SimulatorChanged
+    Start, BrowserChanged, PluginIcon(client.media.Event), SimulatorChanged
     /// Something is different on the machines.
     Machines(Vec<client.workspaces.MachineUpdate>), Rentals(client.rentals.Msg)
     OpenAlert(client.notifications.Target)
@@ -112,20 +114,21 @@ struct Overlays {
     cards: Cards = Cards {}
 }
 /// Registration can still be pending when a link arrives at launch.
+// Independent: a link can be followed before the app is registered for them, or after.
 struct DesktopShell {
     browser_replies: Vec<client.browser_control.Reply> = []
     event: Option<client.workspaces.DesktopEvent> = .Some(.Register)
     requested: Option<client.workspaces.WorkspaceId> = .None
 }
+// Independent: the settings are a window of their own, and the start and a preview lie over this one.
 pub struct State {
     pub launch: client.welcome.State = client.welcome.State.new()
     priv receipt: Receipt = .None
     /// Those of panes belong to their pages.
     priv windows: Windows = Windows {}
-    pub simulator: Option<client.simulator.State> = .None
+    pub alone: Alone = .No
     pub computer: client.live_view.State = client.live_view.State.new()
     pub computer_setup: client.computer_setup.State = client.computer_setup.State.new()
-    pub desktop: Option<Desktop> = .None
     priv adding: client.add_project.Dialog = client.add_project.Dialog.new()
     priv imports: client.add_project.Imports = client.add_project.Imports.new()
     priv draft: client.new_chat.State = client.new_chat.State.new()
@@ -181,17 +184,20 @@ fn State.show_window(mut s: State) {
 pub fn State.is_open(s: State) -> bool { !(s.windows.main is .Closed) }
 /// The account said how many machines it has.
 pub fn Msg.count_machines(n: u64) -> Msg { .Learned(.Shared(.AccountMachines, .Text("$n"))) }
+/// Whether the account's cloud is out of reach.
+pub fn Msg.cut_off(now: bool) -> Msg { .Learned(.CutOff(now)) }
 pub fn Msg.show_window() -> Msg { .Run(Command.ShowWindow.id()) }
 /// What the window is called.
 pub fn State.title(s: State) -> str {
-    if s.simulator is .Some(_) { return "Simulator" }
-    if s.desktop is .Some(_) { return "Desktop" }
+    if s.alone is .Simulator(_) { return "Simulator" }
+    if s.alone is .Desktop(_) { return "Desktop" }
     if s.page_index() is .Some(i) { return s.pages[i].title().to_owned() }
+    if s.start_in_front() is .Some(i) { return s.chosen.records.starts[i].row.title.clone() }
     if s.shows_feed() { "Feed" } else { "Codevisor" }
 }
 /// Shows a workspace, with the tabs as they were left.
 pub fn State.open(mut s: State, id: client.workspaces.WorkspaceId, now: u64) {
-    let _ = s.ensure_page(id) ?? return
+    if s.chosen.records.start(id).is_none() { let _ = s.ensure_page(id) ?? return }
     s.side = .Code
     s.show(.Workspace(id.clone()), now)
 }
@@ -199,12 +205,14 @@ pub fn State.open(mut s: State, id: client.workspaces.WorkspaceId, now: u64) {
 pub fn State.workspace_page(s: State, w: client.workspaces.Workspace) -> client.pages.State {
     let page = s.history.kept.layouts.open(w)
     if s.known.machine(w.machine) is .Some(m) { page.rest(m.power(), 0) }
+    page.show_builds(s.chosen.build_cards(), 0)
     page
 }
 
 /// Sidebar actions can edit a tab without navigating away from the visible workspace.
 priv fn State.ensure_page(mut s: State, id: client.workspaces.WorkspaceId) -> Option<u64> {
     let workspace = s.known.workspace(id) ?? return .None
+    if workspace.is_starting { return .None }
     if s.pages.find_index({ page => page.id() == id }) is .Some(i) { return .Some(i) }
     let page = s.workspace_page(workspace)
     s.pages.push(move page)
@@ -216,7 +224,7 @@ fn State.show(mut s: State, move what: client.sidebar.Selection, now: u64) {
     if s.shown != what { s.inspector.change_workspace() }
     s.shown = move what
     s.show_children()
-    s.panes.show_page(s.shown is .Workspace(_))
+    s.panes.show_page(s.shown is .Workspace(id) && s.chosen.records.start(id).is_none())
     s.sidebar.select(s.known, s.shown, now)
 }
 priv fn State.edit_tab(
@@ -309,16 +317,27 @@ pub fn State.restore_projects(mut s: State, move record: client.projects.Checkpo
     if move record.sending is .Some(all) {
         for saved in move all { s.chosen.records.sending.push(.Restoring(move saved)) }
     }
-    if move record.returns is .Some(all) { for box in move all { s.chosen.rentals.release(move box) } }
-    if move record.first is .Some(first) {
-        s.draft.restore_first(move first)
-        if s.draft.has_first() && s.shell.requested.is_none() { s.show(.NewChat, 0) }
+    if move record.prepared is .Some(box)
+        && !(record.first is .Some(first) && first.rental is .Some(r) && r.id == .Some(box.clone())) {
+        s.chosen.rentals.release(move box)
     }
+    if move record.returns is .Some(all) { for box in move all { s.chosen.rentals.release(move box) } }
+    if move record.discards is .Some(all) { for box in move all { s.chosen.rentals.release(move box, .Deleted) } }
+    if move record.withdrawn is .Some(all) { s.chosen.records.withdrawn = move all }
+    let starting = (move record.starting) ?? []
+    if move record.first is .Some(first) {
+        if first.rental is .Some(_) {
+            s.draft.restore_first(move first)
+            if s.draft.has_first() && s.shell.requested.is_none() { s.show(.NewChat, 0) }
+        } else { starting.push(move first) }
+    }
+    s.restore_starts(move starting)
 }
 pub fn State.advance_movie(mut s: State, mut output: playback.Output, mut sh: ui.Window, mut w: ui.Scene<Msg>)
     -> bool needs { playback.Native, ui.WindowHost, ui.MacUnsafeHost, ui.MacPanelHost } {
     let (changed, busy) = s.preview.advance(mut output, mut sh, s.tools.headless.is_on)
-    if changed { w.invalidate() }
+    let shared = s.commands.offer.present(sh.host_handle())
+    if changed || shared { w.invalidate() }
     busy
 }
 
@@ -343,6 +362,9 @@ fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<
             }
         }
         .Saved(change) => {
+            let gone = change.edit is .Archive && s.shown == .Workspace(change.workspace.clone())
+            let next = if gone { s.sidebar.next_after(change.workspace, s.known) }
+                else { client.sidebar.Selection.NewChat }
             client.sidebar.apply_change(mut s.known, change)
             s.feed.people_changed()
             s.sidebar.show(s.known, s.shown, now)
@@ -351,7 +373,7 @@ fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<
             }
             if change.edit is .Archive {
                 s.pages.retain { page => page.id() != change.workspace }
-                if s.shown == .Workspace(change.workspace.clone()) { s.show(.NewChat, now) }
+                if gone { s.show_instead(next, now) }
             }
         }
         .Show(.Tab(tab)) | .GoIn(.Tab(tab)) => {
@@ -363,6 +385,11 @@ fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<
         .Disclosures => s.remember_groups()
         .Updates => s.open_settings(.Some(client.settings.places.Link { place: .Updates }), now)
         .NewChatIn { machine, project } => s.handle(.Target(move machine, move project), mut cmds)
+        .NewChatOn { host, profile } => {
+            s.draft.target_sandbox(move host, move profile)
+            s.chosen.records.disk.changed()
+            s.run(.NewChat, mut cmds)
+        }
         .Tab(tab, action) => s.edit_tab(tab, move action, mut cmds)
     }
 }

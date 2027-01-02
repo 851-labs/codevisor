@@ -109,6 +109,22 @@ test "every post can be reached, opened, liked and left with keys" {
         assert d.page.state.shows_thread()
     }
 }
+/// The posts that a screen reader gets, those of `post` among them.
+priv fn posts_to_read(d: kit.testing.TestWindow<Reader, Msg>) -> Vec<kit.testing.ReaderStop> {
+    [kit.testing.ReaderStop { id: f.id, name: f.name.clone() } for f in d.scene.outline()
+        if f.role is .Group && f.name.starts_with("Bot more")]
+}
+test "the cursor of a screen reader comes to every post, also past one that is taller than the window" {
+    provide { Samples } {
+        let d = open_feed()
+        for i in 0..20u64 { post(mut d, "more$i", "Something new\n\n${"a line\n\n".repeat(40 * (i % 2))}", 2) }
+        let down = d.walk_reader(posts_to_read(d)[0].id, true) { d => posts_to_read(d) }
+        assert down.len() == 19 && down[18].starts_with("Bot more0,")
+        let posts = posts_to_read(d)
+        let up = d.walk_reader(posts[posts.len() - 1].id, false) { d => posts_to_read(d) }
+        assert up.len() == 19 && up[18].starts_with("Bot more19,")
+    }
+}
 test "a click on words waits for a second one, and that selects a word instead" {
     provide { Samples } {
         let d = open_feed()

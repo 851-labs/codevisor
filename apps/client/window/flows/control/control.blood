@@ -7,7 +7,7 @@ pub fn State.direct(s: State, request: client.control.Request) -> Vec<Msg> fails
     if s.launch.covered() { fail refused("Complete onboarding first") }
     if s.overlays.browser_consent is .Asking(_, _) { fail refused("Dismiss the browser permission sheet first") }
     if s.settings is .Some(settings) {
-        let sheet = (settings.place() is .Sandboxes && s.chosen.sandboxes.dialog() is .Some(_))
+        let sheet = (settings.place() is .Sandboxes && !(s.chosen.providers.open is .Nothing))
             || (settings.place() is .Skills && s.chosen.skills.dialog() is .Some(_))
         if sheet { fail refused("Dismiss the Settings sheet first") }
     }

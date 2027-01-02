@@ -5,7 +5,7 @@ pub struct Publication { pub url: str, pub is_new: bool }
 pub fn publish(git: server.git.Git, publication: Publication, at: server.git.Place) needs { server.git.GitHost } fails { server.thrown.Thrown } {
     let env = at.env.clone() ?? server.environment.Environment.inherited()
     let probe = probe_remote(git, publication.url, env, PROBE_PATIENCE_MS, { => false })
-    if !probe.is_ok { fail clone_error(probe.message, probe.code) }
+    if probe is .Failed { code, message } { fail clone_error(message, code) }
 
     let quiet = server.git.Place { folder: at.folder.clone(), env: .Some(without_questions(env)) }
     if publication.is_new { commit_everything(git, quiet)? }

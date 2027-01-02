@@ -6,7 +6,7 @@ fn title(gate: client.launch.Gate) -> str {
         .Ready => ""
         .Opening | .Reading | .Server(_, .Starting) | .Health(_, .Starting, _) => "Starting Codevisor"
         .Server(_, .Slow | .Late) => TAKES_A_WHILE
-        .Health(_, .Upgrade(_), _) => "Updating Codevisor"
+        .Health(_, .Upgrade(_), _) => UPDATING
         .Health(_, .Git(_), _) => if std.os.target_os() == 1 {
             "Codevisor Needs Apple’s Developer Tools"
         } else { "Codevisor Needs Git" }
@@ -27,6 +27,7 @@ priv const TAKES_A_WHILE: str = "Codevisor is taking a while to start…"
 pub fn draw(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
     // From here on somebody waits, however the start began.
     if s.patience is .Unseen && s.covered() { v.tell(.Shown) }
+    if s.new_version() is .Some(version) { return s.draw_arrival(version, p, mut v) }
     match s.gate {
         .Ready => {}
         .Opening | .Reading | .Server(_, .Starting | .Slow | .Late) | .Health(_, .Starting, _) => s.draw_start(p, mut v)
@@ -64,6 +65,40 @@ priv fn plain_mark(p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
 }
 /// In the middle of the window: the steps of an update, or what went wrong.
 priv fn State.draw_message(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    message_page(title(s.gate), p, mut v) { w, h, mut v =>
+        plain_mark(p, mut v)
+        heading(title(s.gate), p, mut v)
+        if s.gate is .Health(_, .Upgrade(steps), _) { upgrades(steps, w, p, mut v); return }
+        // A long error scrolls by itself, so what can be done about it stays in sight.
+        let room = ui.Box { w: .Fixed(w), h: .Hug, max_h: std.num.max(96.0, h - 330.0) }
+        kit.scroll.area(mut v, "error", p, room, kit.scroll.ScrollAreaStyle {}) { mut v =>
+            note(s.what_went_wrong(), p, mut v)
+        }
+        recovery(s, p, mut v)
+    }
+}
+/// The first start of a version goes on where the page of the update before it ended, with the same look and steps.
+priv fn State.draw_arrival(s: State, version: str, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    message_page(UPDATING, p, mut v) { w, _, mut v =>
+        app_tile(p, mut v)
+        heading(UPDATING, p, mut v)
+        let done = [
+            "Downloading the update", "Preparing the update", "Stopping the server", "Installing Codevisor $version"
+        ]
+        card(done.len() + 1, w, p, mut v) { mut v =>
+            for name in done { step_row(name, .Done([]), "", p, mut v) }
+            step_row("Getting your chats ready", .Running([]), "", p, mut v)
+        }
+        if s.is_slow() {
+            kit.button(mut v, "continue", "Continue Anyway", kit.Button { help: WITHOUT_SERVER }, p, .Continue)
+        }
+    }
+}
+priv const UPDATING: str = "Updating Codevisor"
+priv fn message_page(
+    name: str, p: kit.Palette, mut v: ui.View<client.launch.Msg>
+    draw: (f32, f32, mut ui.View<client.launch.Msg>) -> ()
+) {
     let (w, h) = (std.num.clamp(v.width() - 64.0, 0.0, 440.0), v.height())
     let bg = v.style(ui.Style { bg: .Some(p.window_background) })
     let pad = ui.Insets { top: 32.0, bottom: 32.0 }
@@ -71,17 +106,27 @@ priv fn State.draw_message(s: State, p: kit.Palette, mut v: ui.View<client.launc
         let box = ui.Box { h: .Hug, min_h: std.num.max(0.0, h - 64.0), gap: 22.0, align: .Center, justify: .Center }
         v.col("page", box) { mut v =>
             v.describe_dialog()
-            v.describe_name(title(s.gate))
-            plain_mark(p, mut v)
-            heading(title(s.gate), p, mut v)
-            if s.gate is .Health(_, .Upgrade(steps), _) { upgrades(steps, w, p, mut v); return }
-            // A long error scrolls by itself, so what can be done about it stays in sight.
-            let room = ui.Box { w: .Fixed(w), h: .Hug, max_h: std.num.max(96.0, h - 330.0) }
-            kit.scroll.area(mut v, "error", p, room, kit.scroll.ScrollAreaStyle {}) { mut v =>
-                note(s.what_went_wrong(), p, mut v)
-            }
-            recovery(s, p, mut v)
+            v.describe_name(name)
+            draw(w, h, mut v)
         }
+    }
+}
+/// The mark as the icon in the Dock shows it.
+priv fn app_tile(p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    let black = ui.Gradient {
+        from: ui.Color.from_rgb(0x3A3A3A, 1.0), to: ui.Color.from_rgb(0x141414, 1.0), vertical: true
+    }
+    tile(black, p, mut v)
+}
+priv fn tile(gradient: ui.Gradient, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    let logo = v.style(ui.Style {
+        gradient: .Some(gradient), radius: 15.0
+        border: .Some(kit.white(0.16)), border_w: 0.75
+        shadow_blur: 16.0, shadow_dy: 5.0, shadow_alpha: p.shadow(0.18)
+    })
+    v.stack("logo", ui.Box { w: .Fixed(58.0), h: .Fixed(58.0), style: logo }) { mut v =>
+        v.decorative()
+        v.system_symbol("mark", client.icons.MARK, 58.0, 39.0, ui.SYMBOL_REGULAR, .Color { color: kit.white(0.94) })
     }
 }
 priv fn heading(text: str, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
@@ -125,15 +170,7 @@ priv fn State.draw_setup(s: State, p: kit.Palette, mut v: ui.View<client.launch.
             let blue = ui.Gradient {
                 from: ui.Color.from_rgb(0x009AFF, 1.0), to: ui.Color.from_rgb(0x007FFF, 1.0), vertical: true
             }
-            let logo = v.style(ui.Style {
-                gradient: .Some(blue), radius: 15.0
-                border: .Some(kit.white(0.16)), border_w: 0.75
-                shadow_blur: 16.0, shadow_dy: 5.0, shadow_alpha: p.shadow(0.18)
-            })
-            v.stack("logo", ui.Box { w: .Fixed(58.0), h: .Fixed(58.0), style: logo }) { mut v =>
-                let ink = kit.white(0.94)
-                v.system_symbol("mark", client.icons.MARK, 58.0, 39.0, ui.SYMBOL_REGULAR, .Color { color: ink })
-            }
+            tile(blue, p, mut v)
             heading(title, p, mut v)
             if s.gate is .Setup(progress, ask) {
                 card(3, w, p, mut v) { mut v =>
@@ -243,7 +280,7 @@ priv fn question(ask: client.launch.Prompt, finished: bool, p: kit.Palette, mut 
             v.key(.Enter, ui.Mods {}, .Start)
             kit.button(mut v, "start", "Get Started", primary, p, .Start)
         }
-        .Folders(_) | .Login(_) | .Sending(_) | .Waiting(_, _) | .Refused(_, _) => {}
+        .Found(_) | .LookingUp(_) | .Folders(_) | .Login(_) | .Sending(_) | .Waiting(_, _) | .Refused(_, _) => {}
     }
 }
 

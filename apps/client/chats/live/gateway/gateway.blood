@@ -1,0 +1,148 @@
+/// Recognizes the calls of Codevisor's own tools by their wire names, and by what the server adds to them.
+namespace client.chats.live
+
+priv const PREFIXES: [str; 7] = [
+    "mcp__codevisor__", "codevisor__", "codevisor.", "codevisor_", "mcp__herdman__", "herdman.", "herdman_"
+]
+@derive(std.Json) priv struct GatewayMeta {
+    @std.Json(rename: "codevisorExecution") execution: Option<Execution> = .None
+    @std.Json(rename: "codevisorSkill") skill: Option<SkillRead> = .None
+}
+@derive(std.Json) priv struct SkillRead { name: Option<str> = .None, ok: Option<bool> = .None }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Execution {
+    state: Option<str> = .None
+    description: Option<str> = .None
+    status: Option<str> = .None
+    error: Option<str> = .None
+    calls: Option<Vec<ExecutionCall>> = .None
+    icon: Option<SignName> = .None
+    active_icon: Option<SignName> = .None
+}
+@derive(std.Json) priv struct ExecutionCall { files: Option<Vec<ExecutionFile>> = .None }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct ExecutionFile {
+    file_id: str = "", name: Option<str> = .None, mime_type: Option<str> = .None
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct SignName {
+    kind: str = "", origin: str = "", server_id: str = "", host: Option<str> = .None
+    bundle_id: str = "", path: Option<str> = .None, id: str = ""
+}
+priv fn SignName.sign(s: SignName) -> Option<client.chats.Sign> {
+    match s.kind {
+        "site" if !s.origin.is_empty() => .Some(.Site(s.origin.clone()))
+        "mcp" if !s.server_id.is_empty() => .Some(.Plugin { id: s.server_id.clone(), host: s.host.clone() ?? "" })
+        "app" if !s.bundle_id.is_empty() => .Some(.App { bundle: s.bundle_id.clone(), path: s.path.clone() ?? "" })
+        "builtin" => .Some(match s.id {
+            "browser" => .Browser, "computer" => .Computer, "codevisor" => .Codevisor, _ => .Integration
+        })
+        _ => .None
+    }
+}
+
+priv enum Operation { Execute, Skills, Search }
+priv fn operation(title: str, meta: GatewayMeta) -> Option<Operation> {
+    let name = std.text.lower(title.trim())
+    if name.replace("_", "") == "toolsearch" { return .Some(.Search) }
+    for prefix in PREFIXES {
+        match name.strip_prefix(prefix) ?? continue {
+            "execute" => return .Some(.Execute), "skills" => return .Some(.Skills), _ => {}
+        }
+    }
+    if name == "execute" && meta.execution.is_some() { return .Some(.Execute) }
+    if meta.skill.is_some() { .Some(.Skills) } else { .None }
+}
+
+/// Once a call is known to be one of these it stays so. Later events can leave its name out.
+fn Said.note_gateway(s: Said, mut step: client.chats.Step) {
+    let meta = GatewayMeta {}
+    if s.meta is .Some(json) && (try json.read<GatewayMeta>()) is .Ok(read) { meta = read.clone() }
+    if step.gateway is .Plain {
+        let what = operation(s.title ?? "", meta) ?? return
+        step.gateway = match what {
+            .Search => .Discovery, .Skills => .Skill { name: "", outcome: .Found }
+            .Execute => .Workflow(std.Box.new(client.chats.Workflow {}))
+        }
+    }
+    step.gateway = match step.gateway {
+        .Plain => return
+        .Discovery => .Discovery
+        .Skill { name, outcome } => {
+            let (next, found) = (name.clone(), outcome)
+            if meta.skill is .Some(read) {
+                if read.name is .Some(said) { next = said.trim().clone() }
+                found = if read.ok == .Some(false) { .Missing } else { .Found }
+            }
+            if s.argument("name") is .Some(said) { next = said.trim().clone() }
+            .Skill { name: move next, outcome: found }
+        }
+        .Workflow(w) => {
+            let next = w.get().clone()
+            if meta.execution is .Some(read) { read.update(mut next) }
+            if s.argument("description") is .Some(said) { next.description = one_line(said) }
+            .Workflow(std.Box.new(move next))
+        }
+    }
+    retitle(mut step)
+}
+fn retitle(mut step: client.chats.Step) {
+    if step.gateway.title(step.stage) is .Some(title) { step.title = title.clone() }
+}
+priv fn one_line(text: str) -> str { client.chats.shortened(text[..text.find("\n") ?? text.len()].trim().clone()) }
+priv fn Said.argument(s: Said, key: str) -> Option<str> {
+    let input = s.raw_input.clone()?
+    let text = std.json.Cursor.new(input.text).str_or(key, "") ?? ""
+    if text.trim().is_empty() { .None } else { .Some(text.trim().clone()) }
+}
+priv fn Execution.update(e: Execution, mut w: client.chats.Workflow) {
+    if e.description is .Some(text) && w.description.is_empty() { w.description = one_line(text) }
+    w.status = (e.status.clone() ?? "").trim().clone()
+    w.end = match e.state.clone() ?? "" {
+        "failed" => .Failed(e.error.clone() ?? ""), "completed" => .Finished, _ => .Open
+    }
+    w.sign = if e.icon is .Some(name) { name.sign() } else { .None }
+    w.live_sign = if e.active_icon is .Some(name) { name.sign() } else { .None }
+    w.files = []
+    for call in e.calls.clone() ?? [] {
+        for f in call.files.clone() ?? [] {
+            if f.file_id.is_empty() || w.files.any({ old => old.file_id == f.file_id }) { continue }
+            let mime_type = f.mime_type.clone() ?? "application/octet-stream"
+            w.files.push(client.chats.Attachment {
+                kind: if mime_type.starts_with("image/") { .Image } else { .File }
+                file_id: f.file_id.clone(), name: f.name.clone() ?? "File", mime_type, size_bytes: 0
+            })
+        }
+    }
+}
+
+test "a workflow is known by its wire name and keeps its title, sign and reason through later events" {
+    let turn = client.chats.Turn { id: "t", progress: .Running(.Thinking) }
+    let said = Said {
+        tool_call_id: .Some("w"), title: .Some("mcp__codevisor__execute"), kind: .Some("other")
+        raw_input: .Some(api.Json { text: r#"{"description":"Check the page","code":"x"}"# })
+    }
+    assert said.apply_tool(mut turn)
+    assert turn.parts[0] is .Did(step) && step.title == "Check the page" && step.gateway.sign(step.stage) is .None
+    let live = r#"{"codevisorExecution":{"state":"running","status":"Opening","calls":[],"icon":{"kind":"builtin","id":"browser"},"activeIcon":{"kind":"site","origin":"https://example.org"}}}"#
+    let next = Said { tool_call_id: .Some("w"), meta: .Some(api.Json { text: live }) }
+    assert next.apply_tool(mut turn)
+    assert turn.parts[0] is .Did(step) && step.title == "Opening"
+        && step.gateway.sign(step.stage) is .Some(.Site(origin)) && origin == "https://example.org"
+    let call = r#"{"files":[{"fileId":"f","name":"shot.png","mimeType":"image/png"}],"path":"a","ok":true,"ms":1}"#
+    let end = r#"{"codevisorExecution":{"state":"failed","error":"No such tab","calls":[CALL,CALL]}}"#
+    let last = Said {
+        tool_call_id: .Some("w"), status: .Some("failed")
+        meta: .Some(api.Json { text: end.replace("CALL", call) })
+    }
+    assert last.apply_tool(mut turn)
+    let .Did(step) = turn.parts[0] else { assert false; return }
+    assert step.title == "Check the page — failed: No such tab"
+    assert step.gateway is .Workflow(w) && w.get().files.len() == 1 && w.get().files[0].kind is .Image
+}
+test "a skill is known by what the server read" {
+    let turn = client.chats.Turn { id: "t", progress: .Running(.Thinking) }
+    let said = Said {
+        tool_call_id: .Some("s"), title: .Some("Skill"), status: .Some("completed")
+        meta: .Some(api.Json { text: r#"{"codevisorSkill":{"name":"browser-use","ok":true}}"# })
+    }
+    assert said.apply_tool(mut turn)
+    assert turn.parts[0] is .Did(step) && step.title == "Read the browser-use skill"
+}

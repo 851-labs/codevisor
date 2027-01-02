@@ -65,7 +65,7 @@ pub fn plane_named(name: str) -> Option<Plane> {
 
 priv fn exchanged_servers(app: server.app.App) -> Outcome needs { server.app.AppHost } fails { server.upstream.Problem } {
     try { reconcile_servers(app)? } catch {
-        server.upstream.Problem { message, reason, .. } => fail server.upstream.Problem { message, reason },
+        server.upstream.Problem { message, cause } => fail server.upstream.Problem { message, cause },
         server.db.Failure { message, .. } => fail server.upstream.problem(message),
     }
 }

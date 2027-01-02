@@ -134,7 +134,27 @@ test "branch search discards an old list and Return compares against the chosen 
     s.on(.FilterBranches("RELEASE"), mut c)
     s.on(.BranchRow(.Rows(.Key { key: .Enter, mods: ui.Mods {} })), mut c)
     assert s.branches is .Closed
-    assert s.base() == .Some("origin/release") && s.request() is .Some(.Branch)
+    assert s.base(checkout(.Some("origin/main"))) == .Some("origin/release") && s.request() is .Some(.Branch)
+}
+priv fn checkout(base: Option<str>) -> client.workspaces.Workspace {
+    client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "w" }, title: "Work", base: base.clone()
+        machine: client.workspaces.MachineId { text: "m" }
+    }
+}
+test "the base of the project counts until somebody chooses one, and only a choice is kept" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(1)
+    assert s.base(checkout(.None)) is .None
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Loaded(id, .Ok(.Compared(.Some("origin/main"), [], .Complete, "1")))), mut c)
+    assert s.base_name() == .Some("origin/main") && s.settings().base is .None
+    // The project starts from another branch now, or the checkout belongs to another project.
+    assert s.base(checkout(.Some("origin/release"))) == .Some("origin/release")
+    let saved = s.settings()
+    saved.base = .Some("origin/work")
+    assert State.restored(saved).base(checkout(.Some("origin/release"))) == .Some("origin/work")
 }
 
 test "a missing branch and a missing turn give distinct ways out" {
@@ -172,14 +192,14 @@ test "refresh checks the same revision once and a late answer cannot replace a d
     assert s.known_revision() == .Some("old..new")
     s.on(.Started(b), mut c)
     assert s.request().is_none() && s.files.len() == 2
-    s.on(.Event(.Loaded(b, .Ok(.Unchanged))), mut c)
-    assert s.viewed.len() == 1 && s.files.len() == 2
+    s.on(.Event(.Loaded(b, .Ok(.Unchanged(.Some("release"))))), mut c)
+    assert s.viewed.len() == 1 && s.files.len() == 2 && s.base_name() == .Some("release")
     s.on(.Poll(a), mut c)
     assert s.request().is_none()
     s.on(.Poll(b), mut c)
     s.on(.Started(d), mut c)
     s.on(.Compare(.Staged), mut c)
-    s.on(.Event(.Loaded(d, .Ok(.Unchanged))), mut c)
+    s.on(.Event(.Loaded(d, .Ok(.Unchanged(.Some("release"))))), mut c)
     assert s.request() is .Some(.Staged) && s.known_revision().is_none()
 }
 

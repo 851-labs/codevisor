@@ -1,0 +1,71 @@
+namespace updater
+
+/// A disk that lets nobody copy a version.
+priv layer Uncopied(version: str): Machine needs { Machine } {
+    fn build_in(path: str) -> Option<u64> { Machine.build_in(path) }
+    fn is_genuine(path: str) -> bool { Machine.is_genuine(path) }
+    fn introduce(path: str) { Machine.introduce(path) }
+    fn exchange(path: str, other: str) fails { Refusal } { Machine.exchange(path, other)? }
+    fn move_folder(from: str, to: str) fails { Refusal } { Machine.move_folder(from, to)? }
+    fn rights_for(folder: str) -> Rights { Machine.rights_for(folder) }
+    fn has_root_mode(change: str) -> bool { Machine.has_root_mode(change) }
+    fn hold_root_mode(change: str) { Machine.hold_root_mode(change) }
+    fn put_in_place(change: str, version: Waiting) fails { Refusal } { Machine.put_in_place(change, version)? }
+    fn ask_for_rights(change: str, command: str, words: str) -> Permission { Machine.ask_for_rights(change, command, words) }
+    fn end_root_mode(change: str) { Machine.end_root_mode(change) }
+    fn copy(from: str, to: str) fails { Refusal } {
+        if from == version { fail Refusal { what: "Everybody would wait for this copy" } }
+        Machine.copy(from, to)?
+    }
+    fn remove(path: str) { Machine.remove(path) }
+    fn settle() { Machine.settle() }
+    fn free_bytes(path: str) -> Option<u64> { Machine.free_bytes(path) }
+    fn is_running(process: u64) -> bool { Machine.is_running(process) }
+    fn runs_from(path: str) -> bool { Machine.runs_from(path) }
+    fn start(path: str, runs: Runs) fails { Refusal } { Machine.start(path, runs)? }
+    fn stop(path: str, runs: Runs) fails { Refusal } { Machine.stop(path, runs)? }
+}
+
+priv fn made_up(root: str) -> Attempt needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$root/app")?
+    std.sys.write_text("$root/app/BUILD.json", "{\"version\":\"1.0.0\",\"buildNumber\":1}")?
+    std.sys.write_text("$root/data", "precious")?
+    Attempt {
+        old_build: 1, new_build: 2, place: .Folder { path: "$root/app" }, staged: "", kept: "$root/kept"
+        databases: [KeptDatabase { path: "$root/data", copy: "$root/data.kept", existed: false }]
+        report: "$root/report", runs: .App { agent: "nobody" }, old_process: 0, state: .Prepared, begun_ms: 1, since_ms: 0
+    }
+}
+
+test "a version that was kept early isn't copied again while everybody waits" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        let dir = std.r#test.TempDir.with_prefix("updater-early")?
+        defer dir.close_quiet()
+        let attempt = made_up(dir.path())?
+        provide { Uncopied("${dir.path()}/app") } { assert (try attempt.keep()) is .Err(_) }
+        attempt.keep_early()?
+        assert Machine.build_in(attempt.early_copy()) == .Some(1) && Machine.build_in(attempt.kept) is .None
+        provide { Uncopied("${dir.path()}/app") } { attempt.keep()? }
+        assert Machine.build_in(attempt.kept) == .Some(1) && Machine.build_in(attempt.early_copy()) is .None
+        assert std.sys.Fs.read_text("${dir.path()}/data.kept")? == "precious"
+    }
+}
+
+test "an early copy of another version doesn't count, and a copy costs no way back" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        let dir = std.r#test.TempDir.with_prefix("updater-early")?
+        defer dir.close_quiet()
+        let root = dir.path()
+        let attempt = made_up(root)?
+        std.sys.Fs.make_dir_all("$root/kept")?
+        std.sys.write_text("$root/kept/BUILD.json", "{\"version\":\"0.9.0\",\"buildNumber\":0}")?
+        attempt.keep_early()?
+        assert Machine.build_in(attempt.kept) == .Some(0)
+        // Another way brought a newer version meanwhile.
+        std.sys.write_text("$root/app/BUILD.json", "{\"version\":\"1.0.1\",\"buildNumber\":3}")?
+        assert (try attempt.keep_early()) is .Err(_)
+        attempt.old_build = 3
+        attempt.keep()?
+        assert Machine.build_in(attempt.kept) == .Some(3) && Machine.build_in(attempt.early_copy()) is .None
+    }
+}

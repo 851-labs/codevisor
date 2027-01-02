@@ -7,18 +7,18 @@ fn State.mount(mut s: State, b: api.Bot) {
     s.created_at = b.created_at.clone()
     if b.workspace_id.is_empty() || b.is_archived { s.deck = .Cached; return }
     let id = client.workspaces.WorkspaceId { text: std.text.lower(b.workspace_id) }
-    if s.deck is .Mounted(old, _) && old.id == id && old.title == b.name { return }
+    if s.deck is .Mounted(old, _) && old.id == id && old.title == b.name && old.harness == b.harness_id { return }
+    let chat = client.workspaces.ChatId { text: std.text.lower(s.session) }
     let w = client.workspaces.Workspace {
         id, machine: s.machine.clone(), title: b.name.clone(), project_id: b.project_id.clone()
+        harness: b.harness_id.clone(), main_chat: .Some(chat.clone())
         root: if b.root_path.is_empty() { .None } else { .Some(b.root_path.clone()) }
     }
     if move std.mem.replace(mut s.deck, .Cached) is .Mounted(old, page) && old.id == w.id {
-        page.rename_host(b.name)
+        page.rename_host(b.name, b.harness_id)
         s.deck = .Mounted(move w, move page)
         return
     }
-    let chat = client.workspaces.ChatId { text: std.text.lower(s.session) }
-    w.main_chat = .Some(chat.clone())
     let page = client.pages.State.hosted(w, b.name, chat)
     s.deck = .Mounted(move w, move page)
 }
@@ -42,8 +42,12 @@ fn State.on_dock(mut s: State, move m: client.pages.Msg, mut cmds: ui.Cmds<Msg>)
     let out = cmds.scope({ (move x: client.pages.Msg) -> Msg => .Dock(move x) }) { mut c =>
         page.on(move m, mut c)
     }
-    if move out is .Some(.Preview(files, at, focus)) {
-        cmds.send(.Preview(s.machine.text.clone(), move files, at, focus))
+    page.fold_hosted()
+    match move out {
+        .Some(.WentIn) => cmds.send(.WentIn)
+        .Some(.Preview(files, at, focus)) => cmds.send(.Preview(s.machine.text.clone(), move files, at, focus))
+        .Some(.AgentSettings(obstacle)) => cmds.send(.AgentSettings(move obstacle))
+        _ => {}
     }
     s.deck = .Mounted(move w, move page)
 }
@@ -80,9 +84,18 @@ pub fn Pages.focus_toward(mut p: Pages, key: str, side: kit.dock.Side, mut cmds:
     went
 }
 
-pub fn Pages.ask_docks(mut p: Pages, selected: Option<str>, known: client.workspaces.Snapshot)
+pub fn Pages.ask_docks(
+    mut p: Pages, selected: Option<str>, known: client.workspaces.Snapshot, builds: client.conversation.BuildCards
+)
     -> Vec<(str, Msg)> needs { client.pages.Services, client.media.Library, client.pane_sync.Panes } {
     let out: Vec<(str, Msg)> = []
+    for item in mut p.pages {
+        for pane in mut item.state.panes { pane.chat.show_builds(builds, 0) }
+        if !(item.state.deck is .Mounted(_, _)) { continue }
+        let .Mounted(w, page) = move std.mem.replace(mut item.state.deck, .Cached) else { continue }
+        page.show_builds(builds, 0)
+        item.state.deck = .Mounted(move w, move page)
+    }
     if selected is .Some(key) && p.current(key) is .Some(state) {
         for pane in state.panes {
             if pane.page != state.page { continue }
@@ -96,6 +109,7 @@ pub fn Pages.ask_docks(mut p: Pages, selected: Option<str>, known: client.worksp
         if item.state.deck is .Mounted(_, dock) && move dock.publish(known) is .Some(m) {
             out.push((item.key.clone(), .Dock(move m)))
         }
+        if item.state.deck is .Mounted(_, dock) && dock.stop_closed() { out.push((item.key.clone(), .Dock(.Stopped))) }
         if !shows && !(item.state.deck is .Mounted(_, d) && d.pending_content()) { continue }
         let .Mounted(w, page) = move std.mem.replace(mut item.state.deck, .Cached) else { continue }
         if shows {
@@ -118,15 +132,60 @@ pub fn Pages.documents_turn(
         if !(item.state.deck is .Mounted(_, _)) { continue }
         let .Mounted(w, page) = move std.mem.replace(mut item.state.deck, .Cached) else { continue }
         if page.documents_turn(mut window, shows, news) { changed = true }
+        // A link in an article opens another file.
+        page.fold_hosted()
         item.state.deck = .Mounted(move w, move page)
     }
     changed
+}
+pub fn Pages.browser_turn(
+    mut p: Pages, mut window: webview.Window, selected: Option<str>, replies: Vec<client.web.Reply>
+    mut visits: client.web.History, mut icons: client.media.PluginIcons
+) -> bool needs { client.web.Routes, webview.Pages, client.links.Browser } {
+    let changed = false
+    for item in mut p.pages {
+        let shows = selected is .Some(key) && item.key == key && item.state.home()
+        if !(item.state.deck is .Mounted(_, _)) { continue }
+        let .Mounted(w, page) = move std.mem.replace(mut item.state.deck, .Cached) else { continue }
+        if page.browser_turn(mut window, shows, replies, mut visits, mut icons) { changed = true }
+        item.state.deck = .Mounted(move w, move page)
+    }
+    changed
+}
+/// The pages that agreed to close since the last turn.
+pub fn Pages.take_closes(mut p: Pages) -> Vec<(str, Msg)> {
+    let out: Vec<(str, Msg)> = []
+    for item in mut p.pages {
+        if !(item.state.deck is .Mounted(_, _)) { continue }
+        let .Mounted(w, page) = move std.mem.replace(mut item.state.deck, .Cached) else { continue }
+        for m in move page.take_closes() { out.push((item.key.clone(), .Dock(move m))) }
+        item.state.deck = .Mounted(move w, move page)
+    }
+    out
 }
 pub fn Pages.sites(p: Pages, selected: Option<str>) -> Vec<(client.sites.Site, bool)> {
     let out: Vec<(client.sites.Site, bool)> = []
     for item in p.pages {
         let shows = selected is .Some(key) && item.key == key && item.state.home()
         if item.state.deck is .Mounted(_, page) { for one in move page.sites(shows) { out.push(one) } }
+    }
+    out
+}
+
+/// The workspace whose panes stand beside the conversation in front.
+pub fn Pages.front_dock(p: Pages, selected: Option<str>) -> Option<client.workspaces.WorkspaceId> {
+    let .Some(key) = selected else { return .None }
+    for item in p.pages {
+        if item.key == key && item.state.home() && item.state.deck is .Mounted(w, _) { return .Some(w.id.clone()) }
+    }
+    .None
+}
+/// Every pane beside a conversation that shows a desktop.
+pub fn Pages.desktops(p: Pages) -> Vec<(client.workspaces.WorkspaceId, str, kit.dock.PaneId)> {
+    let out: Vec<(client.workspaces.WorkspaceId, str, kit.dock.PaneId)> = []
+    for item in p.pages {
+        let .Mounted(w, page) = item.state.deck else { continue }
+        for (tab, pane, _) in move page.desktops() { out.push((w.id.clone(), move tab, pane)) }
     }
     out
 }
@@ -153,6 +212,7 @@ pub fn Pages.deliver_docks(p: Pages, mut events: Vec<client.contents.PaneEvent>)
     out
 }
 
+pub fn State.machine(s: State) -> view client.workspaces.MachineId { s.machine }
 pub fn State.has_dock(s: State) -> bool { s.home() && s.deck is .Mounted(_, _) }
 pub fn State.split_open(s: State) -> bool {
     s.home() && s.deck is .Mounted(_, page) && page.has_split()

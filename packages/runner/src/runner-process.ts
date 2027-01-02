@@ -17,6 +17,7 @@ import { makeLocalCheckouts, useGitEnvironment } from "@codevisor/worktrees"
 import { Effect } from "effect"
 
 import { openEventJournal } from "./event-journal.js"
+import { exitWithoutWaitingForTerminalThreads } from "./exiting.js"
 import type { RunnerTransport } from "./protocol.js"
 import { agentProviderFactories } from "./providers.js"
 import { acceptChannels } from "./resumable-channel.js"
@@ -46,7 +47,7 @@ export const runRunnerProcess = async (
   }
   channels.accept(transport)
   transport.onClose(stop)
-  reportFaults(runner, (code) => process.exit(code))
+  reportFaults(runner, exitWithoutWaitingForTerminalThreads)
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     process.on(signal, () => {
       runner.services()?.saveTerminals()

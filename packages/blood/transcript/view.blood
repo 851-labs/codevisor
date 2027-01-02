@@ -4,6 +4,11 @@ namespace transcript
 /// How long another conversation takes to fade in.
 priv const FADE_IN_NS: u64 = 160_000_000
 
+/// The bar over the top of a conversation, `h` tall. Nothing of the messages shows through that of a pane in a split. They
+/// fade out under the title bar of a window, also where Find is over them.
+@derive(Copy, Eq, Show) pub enum HeaderKind { Pane, Window }
+@derive(Copy, Eq, Show) pub struct Header { pub h: f32 = 0.0, pub kind: HeaderKind = .Pane }
+
 /// Draws it in the open container, which has to be a stack `w` by `h`.
 pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32) {
     let scroller = s.draw_under_bars(p, mut v, w, h, s.bottom)
@@ -16,7 +21,7 @@ pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32)
 /// the films of the rows.
 pub fn State.draw_under_bars(
     s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32, cover: f32, hover: f32 = 0.0
-    player: kit.video.Player = kit.video.Player.new(), tools: SelectionTools = .Copy, header: f32 = 0.0
+    player: kit.video.Player = kit.video.Player.new(), tools: SelectionTools = .Copy, header: Header = Header {}
 ) -> Option<Thumb> {
     let (thumb, _) = s.draw_with_end(p, mut v, w, h, cover, hover, player, tools, header)
     thumb
@@ -25,7 +30,7 @@ pub fn State.draw_under_bars(
 /// A host can put a question after the last visible row without measuring the transcript twice.
 pub fn State.draw_with_end(
     s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32, cover: f32, hover: f32 = 0.0
-    player: kit.video.Player = kit.video.Player.new(), tools: SelectionTools = .Copy, header: f32 = 0.0
+    player: kit.video.Player = kit.video.Player.new(), tools: SelectionTools = .Copy, header: Header = Header {}
 ) -> (Option<Thumb>, Option<f32>) {
     s.paint(p, mut v, w, h, cover, hover, player, tools, header) { mut v, a, side =>
         kit.avatar(mut v, "author", kit.Person { name: a.name.clone() }, kit.Avatar { side }, p)
@@ -36,18 +41,18 @@ pub fn State.draw_with_end(
 pub fn State.draw_authored(
     s: State, p: kit.Palette, mut v: ui.View<Msg>, size: ui.Size, portrait: (mut ui.View<Msg>, Author, f32) -> ()
 ) {
-    let (thumb, _) = s.paint(p, mut v, size.w, size.h, s.bottom, 0.0, kit.video.Player.new(), .Copy, 0.0, portrait)
+    let (thumb, _) = s.paint(p, mut v, size.w, size.h, s.bottom, 0.0, kit.video.Player.new(), .Copy, Header {}, portrait)
     s.draw_scroller(thumb, p, mut v)
 }
 
 priv fn State.paint(
     s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32, cover: f32, hover: f32
-    player: kit.video.Player, tools: SelectionTools, header: f32, portrait: (mut ui.View<Msg>, Author, f32) -> ()
+    player: kit.video.Player, tools: SelectionTools, header: Header, portrait: (mut ui.View<Msg>, Author, f32) -> ()
 ) -> (Option<Thumb>, Option<f32>) {
     let plan = FrameLayout.new(mut v, s, w, h, cover, p.metrics)
     // A split's Find capsule can span the whole reading column. Clip the list below it,
     // keeping the scroll thumb and the input coordinates relative to the full pane.
-    let clear = if header > 0.0 && s.top > header { s.top } else { 0.0 }
+    let clear = if header.kind is .Pane && header.h > 0.0 && s.top > header.h { s.top } else { 0.0 }
     let selection = live_selection(plan, mut v, s, h)
     plan.refresh_link(mut v, s)
     let g = DrawContext {
@@ -55,7 +60,7 @@ priv fn State.paint(
         selection_color: p.selected_text_background(
             s.focused
         )
-        player
+        player, clear_top: std.num.max(s.top, header.h), clear_bottom: h - cover
     }
     draw_send_animations(mut v, g)
     let style = v.style(ui.Style { clip_children: true, opacity: s.page_opacity(mut v) })
@@ -65,15 +70,19 @@ priv fn State.paint(
                 kit.place_at(mut v, "below find", 0.0, clear) { mut v => draw_rows(mut v, g, portrait, clear) }
             } else { draw_rows(mut v, g, portrait, 0.0) }
         }
-        if header > 0.0 {
-            kit.scroll.top_edge_effect(mut v, "top edge", header, plan.hidden_above, p, hover)
+        if header.h > 0.0 {
+            match header.kind {
+                .Pane => kit.scroll.top_edge_effect(mut v, "top edge", header.h, plan.hidden_above, p, hover)
+                .Window => kit.scroll.title_edge_effect(mut v, "top edge", header.h, plan.hidden_above, p)
+            }
         } else if s.assets.presentation is .Conversation && plan.hidden_above > 0.0 {
             kit.scroll.top_rule(mut v, plan.hidden_above, p)
         }
         draw_scroll_to_end(mut v, g)
         if tools is .Quote { draw_quote(mut v, g) }
     }
-    let thumb = plan.thumb(s, v.now_ns, v.scrollers_take_room)
+    // Its bar is always the thin one that fades, also where the Mac keeps the others in sight, as in the Swift app.
+    let thumb = plan.thumb(s, v.now_ns, false)
     let (hit, place, keys) = (
         plan.hit_for_input(mut v, s, clear), plan.scroll_position(), plan.selection_key_message(mut v, s)
     )
@@ -85,20 +94,23 @@ priv fn State.paint(
     v.always_tab()
     if s.has_window_page_keys { page_keys(mut v, s, place) }
     // Rows that fold or a long line that unwraps can bring the end back, and then the page follows it again.
-    let free = s.pressed_at is .None && s.thumb_drag is .None && !plan.is_busy()
+    let free = s.hand is .Free && !plan.is_busy()
     if s.anchor is .End && s.holds_end() && free && place.anchor is .Row { .. } {
         v.tell(.HoldSelection(place.anchor))
     }
     if s.anchor is .Row { .. } && plan.final_room_below < 0.5 && free && !s.holds_end() { v.tell(.ReachedEnd) }
+    if s.anchor is .End && s.hand is .Free && plan.loses_reader(s) { v.tell(.HoldReader(place.anchor)) }
     if free && !s.is_moving(v.now_ns) && s.overscroll == 0.0 { plan.remember_line(s, mut v) }
     // A selection can start beside the words.
-    if s.drag is .Some(_) { v.cursor(.Text) }
+    if s.hand is .Selects { .. } { v.cursor(.Text) }
     let heard = match s.speaking {
         .Nothing => true
         .Row(id) => plan.rows.any({ shown => s.rows[shown.row].id == id })
         .PreviousConversation => false
     }
     if !heard { v.tell(.SpeechLeft) }
+    let apps = plan.apps_in_sight(s, h)
+    if apps != s.apps_in_sight { v.tell(.AppsInSight(move apps)) }
     if plan.has_finished_removal(s, v.now_ns) { v.tell(.RemovalDone(plan.final_anchor(s))) }
     if s.footnote_target is .Some(pos) {
         v.tell(.FootnoteLocated(plan.scroll_to_show(mut v, s, kit.markdown.Caret { pos })))
@@ -154,7 +166,7 @@ pub fn State.draw_tooltips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
 fn live_selection(plan: FrameLayout, mut v: ui.View<Msg>, s: State, h: f32) -> Option<kit.markdown.Selection> {
     let .Some(chosen) = s.selection else { return .None }
     let now = chosen
-    if s.drag is .Some((x, y)) && s.has_dragged {
+    if s.hand is .Selects { x, y, .. } {
         if plan.hit(mut v, s, x, std.num.clamp(y, 0.0, h)) is .Some(hit) {
             for shown in plan.rows {
                 if shown.row == hit.pos.text_index {
@@ -171,14 +183,20 @@ priv fn draw_rows(
     mut v: ui.View<Msg>, g: DrawContext, portrait: (mut ui.View<Msg>, Author, f32) -> (), clear: f32
 ) {
     let rows = g.plan.rows.view_of()
-    let first = rows[0].row
+    let topmost: view RowLayout = if !g.plan.landmarks.is_empty() && g.plan.landmarks[0].row < rows[0].row {
+        g.plan.landmarks[0]
+    } else { rows[0] }
+    let (first, count) = (topmost.row, rows.len() + g.plan.landmarks.len())
     let shown = ui.ListAt {
-        first, end: first + rows.len(), anchor: first, top: rows[0].y - clear, sticky: .None, count: g.s.rows.len()
+        first, end: first + count, anchor: first, top: topmost.y - clear, sticky: .None, count: g.s.rows.len()
     }
     v.list("rows", ui.Box { w: .Fill, h: .Fill }, shown) { mut v =>
+        for shown in g.plan.landmarks { if shown.row < rows[0].row { draw_entry(mut v, g, shown, portrait) } }
         for shown in rows { draw_entry(mut v, g, shown, portrait) }
+        for shown in g.plan.landmarks { if shown.row > rows[0].row { draw_entry(mut v, g, shown, portrait) } }
     }
     v.describe_name("Messages")
+    v.on_reader { at => .ReaderMoved(g.plan.reader_move(g.s, at.y + clear, at.h)) }
 }
 
 fn draw_row(mut v: ui.View<Msg>, g: DrawContext, shown: RowLayout) {
@@ -205,9 +223,10 @@ priv fn draw_entry(
     }
     // What of the row is in the window, from its own top.
     let low = 0.0 - shown.y
+    let reach = if g.plan.is_landmark(shown.row) { 1.0e9 } else { g.plan.reach }
     let r = RowDrawing {
-        row, shown, doc: shown.doc(g.s), x: g.plan.page_size.x, y: shown.gap_above, visible_top: low
-        visible_bottom: low + g.plan.page_size.h
+        row, shown, doc: shown.doc(g.s), x: g.plan.page_size.x, y: shown.gap_above, visible_top: low - reach
+        visible_bottom: low + g.plan.page_size.h + reach
     }
     let group = v.open_stack(row.id.view_key(), ui.Box { w: .Fill, h: .Fixed(shown.h), style })
     v.describe_name(row.accessibility_name())
@@ -233,9 +252,21 @@ priv fn draw_entry(
                     kit.spinner(mut v, "spinner", "Loading older messages", 16.0, g.p)
                 }
             }
+            .History(.Away) => {
+                let words = row.text.clone()
+                let font = g.p.font(.Callout)
+                let w = std.num.min(v.measure_text(words, font).ceil(), g.plan.page_size.column)
+                let x = r.x + (g.plan.page_size.column - w) / 2.0
+                kit.place(mut v, "older", ui.Rect.new(x, r.y + (HISTORY_HEIGHT - 16.0) / 2.0, w, 16.0)) { mut v =>
+                    v.text("away", kit.truncate(mut v, words, font, w, .Tail), v.style(ui.Style {
+                        color: .Some(g.p.secondary), font
+                    }))
+                }
+            }
             .Status => if alpha > 0.0 { draw_status(mut v, g, r) }
             .Delivery => draw_delivery(mut v, g, r)
-            .Card => if row.card is .Some(card) { draw_card(mut v, g, r, card) }
+            .Card => if row.card is .Some(card) { draw_card(mut v, g, r, card.get()) }
+            .App => if row.app is .Some(app) { draw_app(mut v, g, r, app) }
         }
     }
     if row.style is .Direct(.Some(time)) { draw_stamp(mut v, g, r, time, 9.0) }
@@ -271,7 +302,6 @@ priv fn paint_message(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, matche
     let a = g.text_drawing(r, matches)
     if r.row.outgoing() { a.p.foreground = g.p.on_accent }
     a.paint(mut v)
-    if r.row.shape is .Reply { a.describe_texts(mut v) }
     if r.row.reply_style is .Proposal { proposal_icon(mut v, g, r) }
     draw_quotes(mut v, g, r)
     if r.row.delivery is .Sending(since) {
@@ -288,7 +318,10 @@ priv fn paint_message(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, matche
             text_tooltip(mut v, g, "name", title)
         }
     }
-    if a.has_controls() { a.draw_controls(mut v) { move act => g.text_message(r.row.id, move act) } }
+    let says = r.row.shape is .Reply
+    if a.has_controls() {
+        a.draw_controls(mut v, says) { move act => g.text_message(r.row.id, move act) }
+    } else if says { a.describe_texts(mut v) }
 }
 
 /// What a screen reader calls a row, before what it says.
@@ -298,16 +331,17 @@ fn Row.accessibility_name(r: Row) -> str {
     if r.reply_style is .Proposal { return "Proposed Plan" }
     // It says itself what it is, such as "Worked for 9s".
     if r.shape is .Note && !r.text.is_empty() { return accessibility_excerpt(r.text).to_owned() }
-    if r.card is .Some(c) && c.style is .Inline(action) {
+    if r.card is .Some(boxed) && boxed.get().style is .Inline(action) {
+        let c = boxed.get()
         if action is .SetUp | .Declined || !c.decline_title.is_empty() { return c.title.clone() }
         return "Plugin"
     }
-    if r.card is .Some(c) && !c.has_actions() { return "Notice" }
+    if r.card is .Some(c) && !c.get().has_actions() { return "Notice" }
     match r.shape {
         .Prompt => "You", .Reply => "Answer", .Work => "Work", .Actions => "Answer actions", .Status => "Status"
         .History(_) => "History"
         .Generation(_) => "Image generation"
-        .Note => "Note", .Delivery => "Delivery", .Code => "File", .Card => "Needs an answer"
+        .Note => "Note", .Delivery => "Delivery", .Code => "File", .Card => "Needs an answer", .App => r.text.clone()
     }
 }
 /// What a screen reader says for the row. The lines of work and their text have elements of their own.
@@ -316,18 +350,8 @@ priv fn accessibility_text(row: Row, doc: kit.markdown.Doc) -> view str {
         .Note if !row.text.is_empty() => ""
         .Prompt | .Reply | .Note | .Code => accessibility_excerpt(doc.text)
         .Actions => "Answer actions"
-        .History(_) | .Work | .Status | .Generation(_) | .Delivery | .Card => row.text[0..]
+        .History(_) | .Work | .Status | .Generation(_) | .Delivery | .Card | .App => row.text[0..]
     }
-}
-/// What the last answer says, for a screen reader.
-pub fn State.last_answer(s: State) -> str {
-    for i in 0..s.rows.len() {
-        let row: view Row = s.rows[s.rows.len() - 1 - i]
-        if row.shape is .Reply {
-            return row.with_document(s.assets) { doc => accessibility_excerpt(doc.text).to_owned() }
-        }
-    }
-    ""
 }
 /// A very long text is cut for the screen reader.
 priv fn accessibility_excerpt(value: str) -> view str {

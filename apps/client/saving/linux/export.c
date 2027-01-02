@@ -68,6 +68,13 @@ uint64_t cv_markup_save(uint64_t handle, const uint8_t *bytes, uint64_t count) {
     return saved;
 }
 
+uint32_t cv_markup_pixel(uint64_t handle, uint64_t x, uint64_t y) {
+    const Raster *d = (const Raster *)(uintptr_t)handle;
+    if (!d || x >= d->w || y >= d->h) return 0;
+    const uint8_t *p = d->pixels + (y * d->w + x) * 4;
+    return (uint32_t)p[3] << 24 | (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
+}
+
 uint64_t cv_markup_width(uint64_t handle) {
     return ((Raster *)(uintptr_t)handle)->w;
 }
@@ -91,8 +98,4 @@ uint64_t cv_markup_frame(uint64_t w, uint64_t h, const uint8_t *bgra, uint64_t l
         d->pixels[i + 3] = 255;
     }
     return (uintptr_t)d;
-}
-
-uint64_t cv_markup_pdf(const uint8_t *path, uint64_t len, uint64_t page, const uint8_t *out, uint64_t size) {
-    return 0;
 }

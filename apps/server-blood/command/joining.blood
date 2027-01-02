@@ -152,11 +152,11 @@ priv fn polled(grant: Grant) -> Poll needs { server.https.Https } fails { Troubl
 priv fn refusal_of(message: str, answer: Answer) -> Trouble { Trouble { message: "$message (status ${answer.status})" } }
 
 priv fn sent(address: str, path: str, body: Option<server.values.Value>) -> Answer needs { server.https.Https } fails { Trouble } {
-    let request = server.https.Request { url: "$address$path", headers: [], timeout_ms: SLOW_MS, is_local: server.cloud.is_plain(address) }
+    let request = server.https.Request { url: "$address$path", headers: [], timeout_ms: SLOW_MS, reach: server.https.plain_or_secure(server.cloud.is_plain(address)) }
     if body is .Some(value) {
         request.method = "POST"
         request.headers.push(server.https.Header { name: "content-type", value: "application/json" })
-        request.body = value.to_json()
+        request.body = server.https.text_body(value.to_json())
     }
     match try request.send() {
         .Ok(answer) => Answer { status: answer.status, body: server.values.parse_json(answer.body) ?? server.values.object() },

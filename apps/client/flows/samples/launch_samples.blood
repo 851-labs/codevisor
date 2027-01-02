@@ -39,7 +39,7 @@ fn LaunchSample.steps(stage: LaunchSample) -> Vec<window.Msg> {
         })
         .Folder => status.folders = .Some([api.FirstRunFolder {
             id: "documents", name: "Documents", path: "/sample/Documents", projects: ["ledger", "emojis"]
-        }])
+        }, api.FirstRunFolder { id: "desktop", name: "Desktop", path: "/sample/Desktop", projects: ["website"] }])
         .Harnesses | .Projects | .Models | .Ready => {}
     }
     let events: Vec<window.Msg> = [
@@ -49,11 +49,20 @@ fn LaunchSample.steps(stage: LaunchSample) -> Vec<window.Msg> {
         .Launch(.Updated(move status))
     ]
     match stage {
-        .Harnesses | .Projects | .Account | .Folder | .Git => {}
+        .Harnesses | .Projects | .Account | .Git => {}
+        .Folder => events.push(.Launch(.LookedUp { folder: "documents", decision: .Undecided }))
         .Models => events.push(.Launch(.Catalog(.Running([]))))
         .Ready => events.push(.Launch(.Catalog(.Done(["4 models"]))))
     }
     move events
+}
+
+/// The first start of a new version, after somebody has waited for a second.
+fn arrival_steps() -> Vec<window.Msg> {
+    [
+        .Launch(.Arrived(.NewVersion("1.0.0"))), .Launch(.Begin), .Launch(.Opened(.Returning)), .Launch(.Shown)
+        .Launch(.Waiting)
+    ]
 }
 
 /// The first start of a new version, in the middle of bringing the data along.

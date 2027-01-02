@@ -1,0 +1,70 @@
+namespace client.desktop
+
+test "A skipped update counts once and a key waits for a new picture" {
+    let t = Timing {}
+    t.upload(1)
+    t.key_down(10000000)
+    t.submit(13000000)
+    assert t.last_ms() is .None
+    t.upload(2)
+    t.upload(4)
+    assert t.dropped() == 2
+    t.submit(34000000)
+    assert t.last_ms() == .Some(24) && t.submitted == 2
+    t.submit(36000000)
+    assert t.dropped() == 2
+    t.upload(1)
+    assert t.dropped() == 0 && t.last_ms() is .None
+}
+
+test "Key samples keep the oldest outstanding key and only the last 120 completed timings" {
+    let t = Timing {}
+    for i in 1..123 {
+        t.key_down(1000000)
+        t.key_down(2000000)
+        t.upload(i)
+        t.submit((i + 1) * 1000000)
+    }
+    assert t.samples.len() == 120 && t.samples[0] == 3 && t.samples[119] == 122
+    assert t.dropped() == 0
+    t.upload(1)
+    assert t.samples.is_empty()
+}
+
+test "Presented rate counts submissions and ignores intervening skipped pictures" {
+    let t = Timing {}
+    t.rate(1000000000)
+    t.upload(1)
+    t.upload(3)
+    t.submit(1200000000)
+    t.rate(1500000000)
+    assert t.fps() == .Some(2) && t.dropped() == 2
+    t.rate(2500000000)
+    assert t.fps() == .Some(0)
+}
+
+test "a sharper copy of the same frame shows without counting, and keeps what was counted" {
+    let t = Timing {}
+    for i in 1..4 {
+        t.upload(i)
+        t.submit(i * 1000000)
+    }
+    t.key_down(5000000)
+    t.upload(3)
+    t.submit(6000000)
+    assert t.received == 3 && t.submitted == 3 && t.dropped() == 0 && t.last_ms() is .None
+    t.upload(4)
+    t.submit(9000000)
+    assert t.submitted == 4 && t.last_ms() == .Some(4)
+}
+
+test "a view that joins a desktop in the middle has skipped nothing" {
+    let t = Timing {}
+    t.upload(474)
+    assert t.dropped() == 0
+    t.submit(1)
+    t.upload(475)
+    t.upload(476)
+    t.submit(2)
+    assert t.dropped() == 1
+}

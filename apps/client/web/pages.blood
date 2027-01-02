@@ -2,14 +2,27 @@ namespace client.web
 
 @derive(std.Json) pub struct Proxy { pub machine: str, pub endpoint: str, pub username: str, pub password: str }
 @derive(std.Json, Eq) pub struct Navigation { pub url: str, pub title: str }
-pub enum Route { Fixture, Proxy(Proxy), Offline, Failed, Diagnosis(str), Saved(Option<Navigation>) }
+pub enum Route {
+    Fixture, Proxy(Proxy), Offline, Failed, Diagnosis(str), Saved(Option<Navigation>)
+    /// The address of a plugin's page.
+    Launched(Result<str, NoPage>)
+    /// What the plugins of a machine have for a tab, or nothing if it didn't say.
+    Offers(Option<Vec<client.workspaces.PluginPage>>)
+}
 pub struct Reply { pub id: core.RequestId, pub route: Route }
 
 /// Bind each session to the connection that issued it. Only samples may skip the proxy.
 pub service Routes {
     fn connect(machine: client.workspaces.MachineId) -> core.RequestId
+    /// Another number once another way leads to the machine, as after it was gone. None while it can't be reached.
+    fn way(machine: client.workspaces.MachineId) -> Option<u64>
+    /// What has to stay for pages that are open on these machines. It is said after each turn of the pages.
+    fn keep(machines: Vec<str>)
     fn diagnose(machine: client.workspaces.MachineId, authority: str) -> core.RequestId
     fn restore(machine: client.workspaces.MachineId, pane: str) -> core.RequestId
     fn publish(machine: client.workspaces.MachineId, pane: str, navigation: Navigation)
+    /// Where the page of a plugin is. The address works for a few minutes, so ask again each time that one opens.
+    fn launch(machine: client.workspaces.MachineId, page: Launch) -> core.RequestId
+    fn offers(machine: client.workspaces.MachineId) -> core.RequestId
     fn take() -> Vec<Reply>
 }

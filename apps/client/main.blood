@@ -58,6 +58,7 @@ pub fn main() -> u8 {
             return dev_tools.start.print_start_error("client", reason)
         }
         if !left.is_empty() { a.first.push(.Learned(.LeftBehind(move left))) }
+        if own.is_arrival() { a.first.push(.Launch(.Arrived(.NewVersion(installed.version())))) }
         // The viewers of desktops and simulators have a process of their own beside the app.
         if a.source is .Machines(folders) && a.window.controls_workspace()
             && profile.starts_in_menu_bar(folders.profile) { a.window.start_in_menu_bar() }
@@ -105,14 +106,17 @@ pub fn main() -> u8 {
                 defer account_line.close(move account_end)
                 let layouts = storage.Line.new(1, workers.storage)
                 let choices = storage.Line.new(2, workers.storage)
-                if a.window.desktop is .Some(.Restoring(_)) {
+                let offered = storage.Line.new(3, workers.storage)
+                let shelf = std.sync.Mutex.new(last_offers(folders.profile))
+                defer { let _ = std.sync.Mutex.into_inner(move shelf) }
+                if a.window.alone is .Desktop(.Restoring(_)) {
                     workers.local.send_latest(.Viewer, { _ => false })
                 }
                 provide {
                     std.tasks.PoolTasks, window_wake.Native, window_wake.WindowWake, api.live.HttpTransport
                     cloud.live.Account(account_line), cloud.live.Machines(account_line)
                     network.Native, SystemPath, local_network.Lan
-                    web_host.Live(workers.web), sites.live.Live(workers.sites)
+                    web_host.Live(workers.web, workers.door), sites.live.Live(workers.sites)
                     connection.KnownAddresses, connection.LiveMachines(workers.machines, workers.fleet)
                     sidebar_server.Live(workers.filing)
                     launch.live.Live(workers.startup)
@@ -131,16 +135,16 @@ pub fn main() -> u8 {
                     console.LiveTerminals(workers.terminals)
                     computer.live.Live(workers.previews)
                     control.live.Live(workers.control_line)
-                    models.live.Live(workers.models)
+                    models.live.Live(workers.models, shelf, offered)
                     voice.live.Live(workers.phone, workers.sound)
-                    answers.live.Live(workers.answers)
-                    answers.live.Archives(workers.archives)
+                    answers.live.Live(workers.answers), answers.live.Archives(workers.archives)
                     uploads.live.Live(workers.uploads, folders.profile.clone())
                     dictation.live.Live(workers.dictation)
                     inspections.live.Live(workers.inspections)
                     library.LiveSkills(workers.skills)
                     projects.storage.Disk, projects.storage.Live(workers.records)
                     projects.live.Live(workers.starts), rentals.live.Live(workers.rentals)
+                    providers.live.Live(workers.providers), saved_chats.live.Live(workers.saved_chats)
                     library.LivePlugins(workers.plugins), cloud.live.Consents(account_line)
                     chats.live.LiveChats(workers.chats)
                     find.live.Live(workers.search)
@@ -166,7 +170,9 @@ pub fn main() -> u8 {
                                 if enabled { browser_control.live.run(end, folders.profile) }
                             }
                             defer std.tasks.Task.cancel(move host)
-                            let cloud_task = fork { run_cloud(account_end, mode, folders.profile) }
+                            let cloud_task = fork {
+                                run_cloud(account_end, workers, mode, folders.profile)
+                            }
                             defer std.tasks.Task.cancel(move cloud_task)
                             while r.next(mut a, windows, { id, a, mut v =>
                                 if a.recorder is .Recording(_) { errors.live.Native.busy(1) }
@@ -192,12 +198,7 @@ pub fn main() -> u8 {
                                     let refresh = a.window.computer_setup.take_refresh()
                                     open_callbacks(account_line)
                                     let resumed = active && a.activation is .Away
-                                    for e in move account_line.take_events_if({ e => e is .Peers(_, _) }) {
-                                        if move e is .Peers(rows, count) {
-                                            workers.machines.send_latest(.Roster(move rows), { j => j is .Roster(_) })
-                                            if count is .Some(n) { a.send(id, mut w, window.Msg.count_machines(n)) }
-                                        }
-                                    }
+                                    for m in workers.account_news(account_line) { a.send(id, mut w, m.clone()) }
                                     if resumed { account_line.send_latest(.Resume, { job => job is .Resume }) }
                                     // Somebody can come back from the system's settings. On Linux there are none.
                                     if (refresh || resumed) && std.os.target() != .Linux {
@@ -250,6 +251,7 @@ pub fn main() -> u8 {
                             record_choices(mut a.window, choices)
                             a.window.record_drafts(true)
                             a.window.record_projects()
+                            a.window.return_prepared()
                         }
                     }
                 }
@@ -274,6 +276,7 @@ pub fn main() -> u8 {
 /// Which window of the app looks active. None does while another app is in front.
 @derive(Copy, Eq) enum Activation { Active(window.WindowId), Away }
 /// The window, and the pictures of it that are still to take.
+// Independent: the recorder only looks at the window.
 struct App {
     recorder: Recorder = .Waiting
     report_server: u64 = 0
@@ -282,6 +285,7 @@ struct App {
     browser_host: browser_control.live.Window = browser_control.live.Window.new()
     browser: webview.Window = webview.Window.new()
     devices: Devices = Devices {}
+    previews: Vec<PreviewSlot> = []
     output: playback.Output = playback.Output.new()
     transition: Transition = .Idle
     window: window.State

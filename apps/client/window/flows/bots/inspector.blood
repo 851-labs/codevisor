@@ -29,10 +29,16 @@ fn State.ask_inspector(mut s: State, space: client.workspaces.Workspace, now_ms:
 } {
     let .Some(host) = s.known.machine(space.machine) else { return }
     if s.inspector.reading() || s.panes.placement(.Inspector) is .Hidden || !(host.reach is .Online(_)) { return }
-    if s.desktop is .None && s.inspector.poll_desktop(host) { out.push(.Inspector(.Desktop(.Changed))) }
+    if !(s.alone is .Desktop(_)) && s.inspector.poll_desktop(host) { out.push(.Inspector(.Desktop(.Changed))) }
     for m in move s.inspector.thumbnails(space) { out.push(.Inspector(move m)) }
     s.inspector.poll_activity(space, now_ms)
+    s.inspector.stands_at(space)
     for m in move s.inspector.measure(space) { out.push(.Inspector(move m)) }
+}
+/// Keeps the section and the folded cards for the next start, where somebody has chosen others than these.
+fn State.keep_inspector(mut s: State, section: str, folded: str) {
+    if section != s.inspector.tab() { s.choose(.InspectorTab, .Text(s.inspector.tab())) }
+    if folded != s.inspector.collapsed() { s.choose(.InspectorCollapsed, .Text(s.inspector.collapsed())) }
 }
 fn State.bot_card(s: State) -> client.inspector.BotCard {
     client.inspector.BotCard { threads: s.bots.jump_label(), is_developer: s.chosen.preferences.is_on(.DeveloperMode) }
@@ -58,7 +64,8 @@ fn State.on_bot_inspector(mut s: State, out: client.inspector.Out, mut cmds: ui.
         .Bot(.Threads) => s.handle(.Bots(.Pick), mut cmds)
         .Bot(.More) => s.handle(.Bots(.More), mut cmds)
         .Visit(_, _) | .Preview(_, _, _) | .RemoveArrival(_) => return false
-        .Attach | .Copies(_, _) | .Terminal(_) | .Renamed(_, _) => {}
+        .Renamed(old, next) => s.bots.docks { w, mut page => if w.id == space.id { page.renamed(old, next) } }
+        .Attach | .Copies(_, _) | .Terminal(_) => {}
     }
     true
 }

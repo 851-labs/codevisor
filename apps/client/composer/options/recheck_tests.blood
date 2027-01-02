@@ -12,7 +12,7 @@ test "opening the menu asks for newer models once and keeps what is chosen" {
     s.pick_draft(.Harness("right"))
     s.pick_draft(.Parameter(.Config("model"), "b"))
     s.recheck_models()
-    assert s.recheck is .Due
+    assert s.recheck is .Due(.Recent)
 
     let next = core.RequestId.new(2)
     s.recheck = .Asking(next)
@@ -71,11 +71,117 @@ test "a vanished model blocks a silent switch even after dismissing the notice a
         s.hear(client.models.Event { id: next, answer: .Catalog(.Ok([fewer.clone()])) })
         assert s.selection() is .None && s.submission(.Ready) is .SelectModel
         if i == 2 {
-            assert s.model_notice() == .Some("b")
+            assert s.model_notice() == .Some("b is no longer available. Select another model.")
             let _ = s.on(.DismissModel, .Ready, mut c)
         }
         assert s.model_notice() is .None && s.text() == "Keep this"
     }
     s.choose(.Config("model"), "a")
     assert s.submission(.Ready) is .Send && s.selection() is .Some(_)
+}
+
+test "a change on the machine keeps the menu and the choice, and is asked about once more if an answer is on its way" {
+    let machine = client.workspaces.MachineId { text: "laptop" }
+    let s = State.new()
+    let id = core.RequestId.new(1)
+    s.start_draft(Target { machine: machine.clone() }, id)
+    s.hear(client.models.Event { id, answer: .Catalog(.Ok([example("left"), example("right")])) })
+    s.pick_draft(.Harness("right"))
+    s.harnesses_changed(client.workspaces.MachineId { text: "other" })
+    assert s.recheck is .Resting
+    s.harnesses_changed(machine)
+    assert s.recheck is .Due(.Known) && s.selection() is .Some(still) && still.harness_id == "right"
+    let early = core.RequestId.new(2)
+    s.recheck = .Asking(early)
+    s.harnesses_changed(machine)
+    s.hear(client.models.Event { id: early, answer: .Catalog(.Ok([example("left")])) })
+    assert s.recheck is .Due(.Known) && s.selection() is .Some(kept) && kept.harness_id == "right"
+    // In a chat it waits for a choice that is on its way.
+    s.picker = .Ready(example("left"))
+    s.recheck = .Resting
+    s.choose(.Config("model"), "b")
+    s.harnesses_changed(machine)
+    assert s.recheck is .Due(.Known) && s.picker is .Pending(_, _)
+}
+
+test "a refused choice says why over the message until it is dismissed or another is made" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    s.picker = .Ready(example("left"))
+    for turn in 1u64..3 {
+        s.choose(.Config("model"), "b")
+        let id = core.RequestId.new(turn)
+        s.asked(id)
+        assert s.model_notice() is .None
+        s.hear(client.models.Event { id, answer: .Chosen(.Err(.Refused { status: 409, message: "It needs a larger plan" })) })
+        assert s.model_notice() is .Some(why) && why.contains("It needs a larger plan")
+    }
+    let _ = s.on(.DismissModel, .Ready, mut c)
+    assert s.model_notice() is .None && s.picker is .Ready(_)
+}
+
+test "the models of the last time can be used at once, and the answer corrects them behind the choice" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    s.editor.reset("Good morning")
+    let target = Target { machine: client.workspaces.MachineId { text: "laptop" } }
+    let _ = s.on(.DraftKnown(target, [example("left"), example("right")]), .Ready, mut c)
+    let saved = r#"{"version":7,"machines":{"laptop":{"lastHarnessId":"right"}},"harnesses":{"right":{"values":{"model":"b"}}}}"#
+    s.use_defaults(Defaults.read(.Some(saved)), true)
+    let first = s.selection() ?? return assert false
+    assert first.harness_id == "right" && first.config_selections.get("model")? == "b"
+    assert s.submission(.Ready) is .Send && s.recheck is .Due(.Known)
+    let id = core.RequestId.new(1)
+    let _ = s.on(.Rechecking(id), .Ready, mut c)
+    let newer = example("right")
+    newer.options[0].choices.push(client.models.Choice { value: "c", title: "C" })
+    s.hear(client.models.Event { id, answer: .Catalog(.Ok([example("new"), move newer])) })
+    let then = s.selection() ?? return assert false
+    assert then.harness_id == "right" && then.config_selections.get("model")? == "b" && s.recheck is .Resting
+    assert s.picker is .Draft(d) && d.catalog is .Ready { all, selected } && all[selected].options[0].choices.len() == 3
+}
+
+test "nobody is moved to another harness when theirs is gone" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    let target = Target { machine: client.workspaces.MachineId { text: "laptop" } }
+    let _ = s.on(.DraftKnown(target, [example("left"), example("right")]), .Ready, mut c)
+    s.editor.reset("Good morning")
+    s.pick_draft(.Harness("right"))
+    for i in 1u64..3 {
+        s.recheck = .Asking(core.RequestId.new(i))
+        s.hear(client.models.Event { id: core.RequestId.new(i), answer: .Catalog(.Ok([example("left")])) })
+        assert s.selection() is .None && s.submission(.Ready) is .SelectModel
+        assert s.model_notice() == .Some("a is no longer available. Select another model.")
+    }
+    // Only what can be used is in the menu.
+    assert s.picker.choices(.Config("model")) is .Some((_, menu)) && menu.options.len() == 2
+    s.pick_draft(.Harness("left"))
+    assert s.selection() is .Some(now) && now.harness_id == "left" && s.model_notice() is .None
+    assert s.picker is .Draft(d) && d.catalog is .Ready { all, .. } && all.len() == 1
+}
+
+test "an open chat shows its harness of the last time, and the answer makes it anew" {
+    for chooses in [false, true] {
+        let s = State.new()
+        let c = ui.Cmds.new<Msg>()
+        let chat = client.models.Session { harness_id: "demo" }
+        let values = Map.new<str, str>()
+        let _ = values.insert("model", "b")
+        chat.config_selections = .Some(move values)
+        s.picker = .NeedCatalog(move chat)
+        let _ = s.on(.HarnessKnown(example("demo")), .Ready, mut c)
+        assert s.picker is .Ready(h) && h.options[0].current == "b" && h.steering is .Unavailable
+        let id = core.RequestId.new(1)
+        let _ = s.on(.Rechecking(id), .Ready, mut c)
+        assert s.recheck is .AskingFor(_, _)
+        if chooses {
+            s.choose(.Config("model"), "a")
+            assert s.recheck is .Due(.Known)
+        }
+        let newer = client.models.Harness { steering: .Supported, ..example("demo") }
+        s.hear(client.models.Event { id, answer: .Catalog(.Ok([newer])) })
+        if chooses { assert s.picker is .Pending(h, _) && h.options[0].current == "a" }
+        else { assert s.picker is .Ready(h) && h.options[0].current == "b" && h.steering is .Supported }
+    }
 }

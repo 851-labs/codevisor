@@ -1,5 +1,6 @@
 namespace server.app
 
+// Independent: each is one thing that the program was started with and never changes. Any of them can be had without any other.
 pub struct Settings {
     pub id: str,
     pub name: str,
@@ -50,6 +51,9 @@ pub struct Settings {
     pub sandboxes_every_ms: f64,
     pub restart_snapshot: Option<str>,
     pub paused_turns: Option<str>,
+    pub sandbox_pause: Option<str>,
+    /// A pause of the machine ends what runs here.
+    pub is_in_sandbox: bool,
     pub storage_move: Option<str>,
     pub mounts: Option<str>,
     pub updater: Option<server.values.Value>,
@@ -61,6 +65,7 @@ pub struct Settings {
     pub worktrees: str,
     pub repositories: str,
     pub hostname: str,
+    pub machine_name: str,
     pub video_tool: str,
     pub sandbox: Option<server.managed.Assignment>,
     pub awaits_commit: bool,
@@ -121,6 +126,8 @@ pub fn settings_in(given: server.values.Value) -> Settings needs { std.sys.Clock
         sandboxes_every_ms: given.number_of("sandboxesEveryMs") ?? SANDBOXES_EVERY_MS,
         restart_snapshot: given.owned("restartSnapshotPath"),
         paused_turns: given.owned("pausedTurnsPath"),
+        sandbox_pause: given.owned("sandboxPausePath"),
+        is_in_sandbox: given.is_on("isInSandbox"),
         storage_move: given.owned("storageMovePath"),
         mounts: given.owned("mountTable"),
         updater: if given.object_of("updater") is .Some(_) { .Some(given.record("updater")) } else { .None },
@@ -132,6 +139,7 @@ pub fn settings_in(given: server.values.Value) -> Settings needs { std.sys.Clock
         worktrees: given.said("worktreesRoot"),
         repositories: given.owned("repositoriesRoot") ?? server.files.join(given.said("worktreesRoot"), "repos"),
         hostname: given.said("hostname"),
+        machine_name: given.owned("machineName") ?? given.owned("name") ?? "Local Codevisor",
         video_tool: given.said("videoTool"),
         sandbox: if given.object_of("sandbox") is .Some(_) { server.managed.assignment_in(given.record("sandbox")) } else { .None },
         awaits_commit: given.is_on("awaitsCommit"),
@@ -147,6 +155,9 @@ pub fn Settings.sign_in_address(settings: Settings, address: str) -> str {
 }
 
 pub fn Settings.has_browser(settings: Settings) -> bool { settings.has_tools && settings.sandbox is .None }
+
+/// Whether this is a sandbox of the Cloud, which the Cloud looks after.
+pub fn Settings.is_cloud_sandbox(settings: Settings) -> bool { settings.signs_in_from_cloud && settings.joins_cloud }
 
 pub fn Settings.hosts_sandboxes(settings: Settings) -> bool { settings.joins_cloud && settings.sandbox is .None }
 

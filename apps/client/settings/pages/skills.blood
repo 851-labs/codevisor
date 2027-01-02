@@ -1,5 +1,6 @@
 namespace client.settings.pages
 
+// Independent: a skill can be written while the list is looked up, and stays open when that fails.
 pub struct Skills {
     priv items: Vec<api.Skill> = []
     priv load: Transfer = .Needed

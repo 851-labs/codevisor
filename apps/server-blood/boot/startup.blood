@@ -2,56 +2,112 @@ namespace server.boot
 
 @derive(Copy, Eq) pub enum Stage { LoadingRuntime, AcquiringDatabase, OpeningDatabase, RestoringTerminals, InitializingServices, CheckingHealth, Ready }
 
-pub struct Startup { priv path: str, priv boot_id: str, priv build: Option<f64>, priv started_ms: f64, priv stage: Stage, priv first: Option<FirstStart> }
+/// What the start says about itself, to the app and to the guard of an update. The thread that opens the data and the one
+/// that waits for it both speak.
+pub linear struct Startup {
+    priv path: str, priv boot_id: str, priv build: Option<f64>, priv started_ms: f64, priv first: Option<FirstStart>
+    priv known: std.sync.Shared<std.sync.Mutex<Known>>
+}
+
+/// `step` grows with everything that got done, and never just because time passes. A guard takes one that stands still
+/// for a version that hangs, and waits for one that moves, however long that takes.
+priv struct Known { stage: Stage, work: Option<server.values.Value>, moved: u64, step: u64 }
 
 priv const FORMAT: u64 = 1
 priv const MILESTONES: u64 = 7
+/// The report itself is written to the disk too, and must not count as work.
+priv const COUNTED_BYTES: u64 = 1_048_576
 
 pub fn Startup.new(path: str, boot_id: str, build: server.values.Value, move first: Option<FirstStart>) -> Startup needs { std.sys.Clock } {
-    Startup { path: path.clone(), boot_id: boot_id.clone(), build: build.number_of("buildNumber"), started_ms: server.text.now_ms(), stage: .LoadingRuntime, first }
+    let known = std.sync.Shared.new_mutex(Known { stage: .LoadingRuntime, work: .None, moved: 0, step: 0 })
+    Startup { path: path.clone(), boot_id: boot_id.clone(), build: build.number_of("buildNumber"), started_ms: server.text.now_ms(), first, known: move known }
 }
 
-pub fn Startup.reach(mut startup: Startup, stage: Stage) needs { server.app.AppHost } {
-    startup.stage = stage
-    startup.tell(if stage == .Ready { .Healthy } else { .Starting })
+fn Startup.share(startup: Startup) -> Startup {
+    Startup { path: startup.path.clone(), boot_id: startup.boot_id.clone(), build: startup.build, started_ms: startup.started_ms, first: startup.first.clone(), known: startup.known.share() }
+}
+
+fn Startup.release(move startup: Startup) {
+    let Startup { path, boot_id, build, started_ms, first, known } = move startup
+    std.sync.Shared.release_mutex(move known)
+}
+
+pub fn Startup.reach(startup: Startup, stage: Stage) needs { server.app.AppHost } {
     let state = if stage == .Ready { "ready" } else { "starting" }
+    startup.known.with_mutex({ mut known =>
+        known.stage = stage
+        known.work = .None
+        known.step += 1
+        startup.say(known, state)
+    })
     startup.log(state, "")
-    startup.write(startup.told(state))
 }
 
 pub fn Startup.work(startup: Startup, id: str, name: str, completed: f64, total: f64) needs { server.app.AppHost } {
     let work = server.values.object().with_text("id", id).with_text("name", name).with_real("completed", completed).with_real("total", total)
-    startup.write(startup.told("starting").with("work", work))
-    startup.tell(.Starting)
+    startup.known.with_mutex({ mut known =>
+        if known.work is .Some(last) && last.to_json() == work.to_json() { return }
+        known.work = .Some(work.clone())
+        known.step += 1
+        startup.say(known, "starting")
+    })
 }
 
-/// Reading a large database takes a while, and the guard waits longer for that.
+/// Reading a large database takes a while. How much is done shows only after each table, and how it moves in between
+/// says `look`.
 fn Startup.check(startup: Startup, completed: u64, total: u64) needs { server.app.AppHost } {
     startup.work("check-data", "Checking your data", completed.to_f64(), total.to_f64())
-    startup.tell(.Checking)
+}
+
+/// Speaks only if something has moved since the last time.
+fn Startup.look(startup: Startup) needs { server.app.AppHost } {
+    let moved = server.sqlite.Engine.ticks() + server.gauges.Machine.own_disk_bytes() / COUNTED_BYTES
+    startup.known.with_mutex({ mut known =>
+        if known.moved == moved { return }
+        known.moved = moved
+        known.step += 1
+        startup.say(known, "starting")
+    })
 }
 
 pub fn Startup.fail(startup: Startup, thrown: server.thrown.Thrown) needs { server.app.AppHost } {
     startup.log("failed", ": ${thrown.message}")
-    // The Mac app reports for its server, and has to know whether the data is damaged.
-    startup.write(startup.told("failed").with_text("error", thrown.message).with_text("code", thrown.code() ?? ""))
-    startup.tell(if is_damage_code(thrown.code() ?? "") { .DamagedData } else { .Failed })
+    startup.known.with_mutex({ mut known =>
+        known.step += 1
+        // The Mac app reports for its server, and has to know whether the data is damaged.
+        startup.write(startup.told(known, "failed").with_text("error", thrown.message).with_text("code", thrown.code() ?? ""))
+        startup.tell(known, if is_damage_code(thrown.code() ?? "") { .DamagedData } else { .Failed })
+    })
 }
 
 /// Somebody stopped the server. That says nothing about this version.
-pub fn Startup.stopped(startup: Startup) needs { server.app.AppHost } { if startup.stage != .Ready { startup.tell(.Closed) } }
+pub fn Startup.stopped(startup: Startup) needs { server.app.AppHost } {
+    startup.known.with_mutex({ mut known =>
+        known.step += 1
+        if known.stage != .Ready { startup.tell(known, .Closed) }
+    })
+}
 
 /// Whether an update waits to hear how this start goes, from this server or from its app.
 fn Startup.is_guarded(startup: Startup) -> bool { startup.first is .Some(_) }
 
 fn Startup.kept_copy(startup: Startup, database: str) -> Option<str> { if startup.first is .Some(first) { first.kept_copy(database) } else { .None } }
 
-priv fn Startup.tell(startup: Startup, progress: Progress) needs { server.app.AppHost } {
-    if startup.first is .Some(first) { first.tell(progress, startup.elapsed_ms().to_u64()) }
+priv fn Startup.say(startup: Startup, known: Known, state: str) needs { server.app.AppHost } {
+    startup.write(startup.told(known, state))
+    startup.tell(known, match known.stage {
+        .Ready => .Healthy
+        .OpeningDatabase => .Checking
+        .LoadingRuntime | .AcquiringDatabase | .RestoringTerminals | .InitializingServices | .CheckingHealth => .Starting
+    })
 }
 
-priv fn Startup.told(startup: Startup, state: str) -> server.values.Value needs { server.app.AppHost } {
-    server.values.object()
+priv fn Startup.tell(startup: Startup, known: Known, progress: Progress) needs { server.app.AppHost } {
+    if startup.first is .Some(first) { first.tell(progress, known.step) }
+}
+
+priv fn Startup.told(startup: Startup, known: Known, state: str) -> server.values.Value needs { server.app.AppHost } {
+    let told = server.values.object()
         .with_number("version", FORMAT)
         .with_text("bootId", startup.boot_id)
         // The app replaces a server of another version, which can still run out of a folder that is gone.
@@ -60,16 +116,20 @@ priv fn Startup.told(startup: Startup, state: str) -> server.values.Value needs 
         .with_text("startedAt", server.text.moment_text(startup.started_ms))
         .with_text("updatedAt", server.text.moment_text(server.text.now_ms()))
         .with_real("elapsedMs", startup.elapsed_ms())
-        .with_text("stage", startup.stage.name())
-        .with_number("completed", startup.stage.milestone())
+        .with_text("stage", known.stage.name())
+        .with_number("completed", known.stage.milestone())
         .with_number("total", MILESTONES)
+        // The app passes this on to the guard.
+        .with_number("step", known.step)
         .with_text("state", state)
+    if known.work is .Some(work) { told.with("work", work.clone()) } else { told }
 }
 
 priv fn Startup.elapsed_ms(startup: Startup) -> f64 needs { std.sys.Clock } { std.num.max(server.text.now_ms() - startup.started_ms, 0.0) }
 
 priv fn Startup.log(startup: Startup, state: str, detail: str) needs { std.sys.Stdio, std.sys.Clock } {
-    std.sys.Stdio.eprintln("[startup ${startup.boot_id}] ${startup.stage.name()} $state (${startup.elapsed_ms().to_u64()} ms)$detail")
+    let stage = startup.known.with_mutex({ mut known => known.stage })
+    std.sys.Stdio.eprintln("[startup ${startup.boot_id}] ${stage.name()} $state (${startup.elapsed_ms().to_u64()} ms)$detail")
 }
 
 priv fn Startup.write(startup: Startup, told: server.values.Value) needs { server.app.AppHost } {

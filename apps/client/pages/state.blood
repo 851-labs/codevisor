@@ -28,6 +28,7 @@ pub enum Msg {
     Tab(TabAction), ClosePane(str, kit.dock.PaneId), Confirm(Confirmation), Stopped
     MoveTabIntoSplit(str, kit.dock.Side)
     Drag(kit.reorder.DragMsg), Panes(kit.dock.Msg)
+    App(client.chat_apps.Move)
     Content { tab: str, pane: kit.dock.PaneId, msg: client.contents.Msg }
 }
 /// A delayed answer belongs to this tab or split even if selection changes.
@@ -48,11 +49,15 @@ pub enum Msg {
     TurnSetup(client.chats.SetupChoice), Wake
     PluginSettings(client.workspaces.PluginLink)
     AccountSettings(client.workspaces.ChatId, client.chats.AccountIssue)
+    AgentSettings(client.models.Obstacle)
     Progress(client.workspaces.ChatId, client.conversation.ProgressPanel)
 }
 
 /// What is in one pane.
 enum DraftSource { Local, Swift(str) }
+// Independent: `address` is where a pane was when its content began, whatever that is. `terminal_resource` is what the
+// machine calls a shell, which stays the same in every place. `content` is `descriptor` at work, and can be put aside
+// while it is drawn or closed.
 struct Leaf {
     draft_source: DraftSource = .Local
     // A terminal stream and delayed commands retain their original address across transfers.
@@ -62,6 +67,8 @@ struct Leaf {
     origin: Origin = .Local
     pane: kit.dock.PaneId, title: str, content: client.contents.State
     descriptor: client.workspaces.TabContent = .Empty
+    /// What a web page called itself when the pane took its title. While they are the same, nobody renamed it.
+    page_title: str = "Browser"
 }
 enum Kept { Descriptor, Controller(client.contents.State, Option<str>) }
 struct Recent {
@@ -89,11 +96,16 @@ pub struct State {
     /// The tabs as the sidebar shows them, made again when one changes.
     priv strip: Vec<client.side_tabs.SideTab> = []
     // Rebuilt with the rows so a browser turn skips all the unrelated tabs.
+    /// Those with a web page, which is one of the browser or of a plugin.
     priv browser_tabs: Vec<u64> = []
+    priv offers: Offers = .Due([])
     priv leaving: Vec<ClosingPage> = []
     priv accepted: Vec<Confirmation> = []
+    priv app_moves: client.chat_apps.Moves = client.chat_apps.Moves.new()
     priv grants: Vec<client.web.Channel> = []
     priv browser_serial: u64 = 0
+    /// Links out of pages beside a bot. It has no tabs, so they open in the browser of this computer.
+    priv outside: Vec<str> = []
     /// The two most recently selected tabs, so the active one can move beside its predecessor.
     priv visits: Vec<str> = []
     priv drag: kit.reorder.DragSession = kit.reorder.DragSession.new()
@@ -104,6 +116,8 @@ pub struct State {
     priv stopping: Vec<client.workspaces.ChatId> = []
     priv closing_shells: Vec<(client.workspaces.Target, str)> = []
     priv main_chat: Option<client.workspaces.ChatId>
+    /// Of the conversation that the panes stand beside, if this is the dock of a bot.
+    priv host_harness: str = ""
     priv remote: Vec<client.workspaces.Tab>
     priv edits: client.pane_sync.Edits = client.pane_sync.Edits.new()
     priv next_write: NextWrite = .Idle
@@ -133,6 +147,7 @@ pub fn State.new(w: client.workspaces.Workspace) -> State {
     s
 }
 pub fn State.id(s: State) -> view client.workspaces.WorkspaceId { s.id }
+pub fn State.machine(s: State) -> view client.workspaces.MachineId { s.machine }
 priv const NEW_TAB_TITLE: str = "New Tab"
 /// Opens one at the end, where the machine puts it too, and selects it.
 fn State.open_tab(mut s: State) {
@@ -160,7 +175,7 @@ fn State.refresh_strip(mut s: State) {
     s.next_write = s.next_change()
     s.browser_tabs.clear()
     for i in 0..s.tabs.len() {
-        if s.tabs[i].leaves.any({ l => l.content is .Browser(_) }) { s.browser_tabs.push(i) }
+        if s.tabs[i].leaves.any({ l => l.content.has_web_page() }) { s.browser_tabs.push(i) }
     }
     s.strip = [{
         let leaf = t.leaves[t.focused_leaf()]
@@ -177,8 +192,13 @@ pub fn State.strip(s: State) -> view Vec<client.side_tabs.SideTab> { s.strip }
 pub fn State.strip_for_tests(s: State) -> view Vec<client.side_tabs.SideTab> { s.strip }
 /// What the page is called: the title of the pane with the keyboard.
 pub fn State.title(s: State) -> view str { s.strip[s.selected].title }
+fn Leaf.has_own_title(l: Leaf) -> bool { l.title == l.page_title }
 priv fn Leaf.tab_title(l: Leaf, name: Option<str>) -> str {
     let title: view str = if name is .Some(value) { value } else { l.title }
+    // Many pages count in their title what is new.
+    if name is .None && l.has_own_title() && l.content is .Browser(page) && page.title is .Some(now) {
+        return now.clone()
+    }
     if l.content.has_edits() { "•  ${title}" } else { title.to_owned() }
 }
 /// What the pane with the keyboard is, for the keys that count there.
@@ -194,7 +214,7 @@ pub fn State.place(s: State) -> Place {
         .Shell(_) => .Shell, .Editor(_) => .Editor, .Review(_) => .Review
         .Run(_) => .Other
         .Chat(_) => .Chat, .Browser(_) => .Browser
-        .Side(_) | .Picker(_) | .NewTab(_) | .Placeholder(_) | .Desktop(_) | .Simulator(_) => .Other
+        .Side(_) | .Picker(_) | .NewTab(_) | .Placeholder(_) | .Desktop(_) | .Simulator(_) | .Plugin(_) => .Other
     }
 }
 /// The chats that a person can read in the workspace now, one in each pane at most.
@@ -242,22 +262,18 @@ pub fn State.visible_chat(s: State) -> Option<(client.workspaces.MachineId, clie
     }
     .None
 }
-/// The chat whose agent is watched: the one with the keyboard. While that is in a terminal or a file beside it, the
-/// chat that was watched `before` goes on being it for as long as it can be seen.
-pub fn State.watched_chat(
-    s: State, before: Option<client.workspaces.ChatId>
-) -> Option<(client.workspaces.MachineId, client.workspaces.ChatId)> {
-    if s.visible_chat() is .Some(now) { return .Some(now) }
+/// The chats that can be seen in this window now, beside each other or floating over the rest.
+pub fn State.shown_chats(s: State) -> Vec<(client.workspaces.MachineId, client.workspaces.ChatId)> {
+    let out: Vec<(client.workspaces.MachineId, client.workspaces.ChatId)> = []
     let tab = s.tabs[s.selected]
-    let first: Option<client.workspaces.ChatId> = .None
+    let tree = tab.panes.tree
     for leaf in tab.leaves {
         let .Chat { id, .. } = leaf.descriptor else { continue }
-        let tree = tab.panes.tree
-        if tree.is_hidden(leaf.pane) || (tree.zoomed() ?? leaf.pane) != leaf.pane { continue }
-        if before is .Some(one) && one == id { return .Some((s.machine.clone(), id.clone())) }
-        if first.is_none() { first = .Some(id.clone()) }
+        let is_covered = !tree.is_hidden(leaf.pane) && (tree.zoomed() ?? leaf.pane) != leaf.pane
+        if is_covered || s.window_of(tab.id.text, leaf.pane).is_some() { continue }
+        out.push((s.machine.clone(), id.clone()))
     }
-    .Some((s.machine.clone(), first?))
+    move out
 }
 pub fn State.locate_chat(s: State, chat: client.workspaces.ChatId) -> Option<(str, kit.dock.PaneId)> {
     for tab in s.tabs {

@@ -32,9 +32,7 @@ priv fn with_answer(mut db: server.db.Database, item: str, entry: Entry, fields:
 
 fn latest_answer(mut db: server.db.Database, chat: str, item: str) -> Option<Entry> needs { server.db.Host } fails { server.db.Failure } {
     let entries = [entry.clone() for entry in text_entries(mut db, item, "")? if entry.text_length > 0]
-    let has_commentary = false
-    for entry in entries { if entry.is_commentary() { has_commentary = true } }
-    let hides_commentary = has_commentary && is_streaming(mut db, chat, item)?
+    let hides_commentary = entries.any({ entry => entry.is_commentary() }) && is_streaming(mut db, chat, item)?
     let latest: Option<Entry> = .None
     for entry in entries {
         if hides_commentary && entry.is_commentary() { continue }

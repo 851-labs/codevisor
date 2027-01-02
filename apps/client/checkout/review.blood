@@ -49,7 +49,7 @@ priv fn patch(f: api.GitDiffFile) -> client.workspaces.Patch {
 }
 priv fn changes(reply: api.Reply) -> Result<client.workspaces.Diff, api.Failure> {
     let result = match move reply.read<api.GitDiff>() { .Ok(v) => move v, .Err(e) => return .Err(move e) }
-    if result.unchanged is .Some(true) { return .Ok(.Unchanged) }
+    if result.unchanged is .Some(true) { return .Ok(.Unchanged(result.base.clone())) }
     let files: Vec<client.workspaces.Change> = []
     for file in result.files {
         files.push(client.workspaces.Change {

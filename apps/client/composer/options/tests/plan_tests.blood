@@ -57,7 +57,7 @@ test "a mode changed in another window shows here, unless somebody is choosing o
     assert s.picker_title == "Codex · plan"
     assert s.build_mode() is .Waiting && s.picker is .Pending(_, pick) && pick.value == "read-only"
     s.observe_mode(client.chats.Mode { now: "agent" })
-    assert s.picker is .Pending(_, same) && same.value == "read-only" && s.picker.title() == "Codex · read-only…"
+    assert s.picker is .Pending(_, same) && same.value == "read-only" && s.picker.title() == "Codex · read-only"
 }
 
 test "a chat in a mode that its harness no longer offers shows that one, and every other can be chosen" {

@@ -23,7 +23,10 @@
 
 #include "include/cef_api_hash.h"
 
-enum { PATH_ROOM = 4096, MOST_ORDER = 1 << 26, MOST_TRIES = 5, RETRY_MS = 100, LONGEST_HAND_OVER_MS = 10000, MOST_OPEN = 16 };
+enum { PATH_ROOM = 4096, MOST_ORDER = 1 << 26, MOST_TRIES = 5, RETRY_MS = 100, MOST_OPEN = 16 };
+// A browser ends within seconds. Beside builds that use every core it can take up to half a minute, and who doesn't wait
+// for it is signed out of every page until the next start.
+enum { LONGEST_HAND_OVER_MS = 60000 };
 #define PROFILES "browser-"
 
 bool is_trial;
@@ -89,6 +92,7 @@ static void *hear(void *unused) {
 
 void obey_here(Page *page, int32_t kind, const uint8_t *bytes, size_t size) {
     GuestPointer to;
+    GuestFinger finger;
     GuestKey key;
     // What is pasted has to be there first.
     if (kind >= ASK_POINTER && kind <= ASK_KEYBOARD && wait_for_clipboard(page->slot, kind, bytes, size)) return;
@@ -100,6 +104,9 @@ void obey_here(Page *page, int32_t kind, const uint8_t *bytes, size_t size) {
     case ASK_POINTER:
         if (size == sizeof to) point(page, memcpy(&to, bytes, sizeof to));
         break;
+    case ASK_TOUCH:
+        if (size == sizeof finger) touch(page, memcpy(&finger, bytes, sizeof finger));
+        break;
     case ASK_KEY:
         if (size == sizeof key) press(page, memcpy(&key, bytes, sizeof key));
         break;
@@ -109,18 +116,12 @@ void obey_here(Page *page, int32_t kind, const uint8_t *bytes, size_t size) {
     case ASK_CLIPBOARD: give_clipboard(bytes, size); break;
     case ASK_DRAG: drag(page, bytes, size); break;
     case ASK_LENT: lent(bytes, size); break;
+    case ASK_PASTE: paste_selected(page, bytes, size); break;
     case ASK_SEEN: see_page(page, size && *bytes); break;
     default: break;
     }
     RELEASE(host);
 }
-void hear_here(Page *page, int number, const char *json, size_t size) {
-    (void)page;
-    (void)number;
-    (void)json;
-    (void)size;
-}
-cef_window_info_t tools_info(void) { return (cef_window_info_t){.size = sizeof(cef_window_info_t), .windowless_rendering_enabled = 1, .runtime_style = CEF_RUNTIME_STYLE_ALLOY}; }
 
 // ---- Files
 
@@ -211,7 +212,7 @@ static int make_profile(void) {
 static int keep_profile(const char *folder) {
     if (snprintf(cache, PATH_ROOM, "%s/Chromium-v2", folder) >= PATH_ROOM || !make_folder(folder) || !make_folder(cache)) return -1;
     strcpy(profile, folder);
-    // The browser of the run before can take a few seconds to end.
+    // The browser of the run before can still have it.
     const int held = hold(profile, O_CREAT, LONGEST_HAND_OVER_MS);
     if (held < 0) return -1;
     // One that couldn't end well left its marks. If this computer has another name since then, Chromium would believe
@@ -264,7 +265,8 @@ static cef_render_handler_t *CEF_CALLBACK get_rendering(cef_client_t *self) { (v
 static cef_context_menu_handler_t *CEF_CALLBACK get_menus(cef_client_t *self) { (void)self; return &menus; }
 static cef_dialog_handler_t *CEF_CALLBACK get_choosers(cef_client_t *self) { (void)self; return &choosers; }
 static cef_frame_handler_t *CEF_CALLBACK get_frames(cef_client_t *self) { (void)self; return &frames; }
-static cef_app_t app = {.base = BASE(cef_app_t)};
+static cef_render_process_handler_t *CEF_CALLBACK get_in_page(cef_app_t *self) { (void)self; return &in_page; }
+static cef_app_t app = {.base = BASE(cef_app_t), .get_render_process_handler = get_in_page};
 
 static const char *switch_of(int count, char **words, const char *name) {
     for (int i = 1; i < count; i++) if (!strncmp(words[i], name, strlen(name))) return words[i] + strlen(name);
@@ -276,6 +278,7 @@ static void end_well(int signal) {
     (void)signal;
     shutdown(client_socket, SHUT_RDWR);
 }
+void end_within(int ms) { alarm((unsigned)(ms + 999) / 1000); }
 static int run(const cef_main_args_t *args) {
     const char *number = switch_of(args->argc, args->argv, SOCKET_SWITCH);
     is_trial = switch_of(args->argc, args->argv, TRIAL_SWITCH) != NULL;
@@ -298,6 +301,7 @@ static int run(const cef_main_args_t *args) {
     client.get_render_handler = get_rendering;
     client.get_context_menu_handler = get_menus;
     client.get_dialog_handler = get_choosers;
+    client.on_process_message_received = page_answered;
     cef_settings_t settings = {.size = sizeof settings, .log_severity = LOGSEVERITY_WARNING, .windowless_rendering_enabled = 1, .no_sandbox = is_open};
     char log[PATH_ROOM + 16];
     snprintf(log, sizeof log, "%s/chromium.log", profile);

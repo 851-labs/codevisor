@@ -11,6 +11,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
     // A machine switch can require another upload in the same turn as Return.
     if m is .Compose(.File(_)) && s.progress is .Preparing(_) { s.progress = .Editing }
     if s.installing() && m is .Machine(_) | .Project(_) | .Location(_) | .Setup { return .None }
+    if m is .Compose(.Uploaded(e)) && s.takes_copy(e) { s.copied(e); s.refresh(c.now()); return .None }
     if s.first.is_some() && m is .Compose(.Model(_) | .Uploaded(_) | .FileNews(.Picture(_))) {
         if move m is .Compose(reply) { return s.on_follow_up(move reply, mut c) }
         return .None
@@ -33,7 +34,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
         }
         .Checked(id, answers) => s.checked(id, answers)
         .ManageSizes => return .Some(.ManageSandboxes)
-        .ReloadProfiles => s.profiles = .Initial
+        .ReloadProfiles => s.host.profiles = .Initial
         .Monitoring(request, box) => {
             if s.setup.run is .Starting(id, .Connect) && request == id {
                 c.after(std.time.millis(30000), .SetupLimit(request, move box))
@@ -81,8 +82,10 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             s.progress = .Remote(text.clone(), client.workspaces.WorkspaceId { text: move space.workspace },
                 client.workspaces.ChatId { text: move space.chat })
         }
-        .Profiles(id) => s.profiles = .Loading(id)
-        .Setup => if s.target is .Missing(source) && s.machine is .Some(machine)
+        .Profiles(id) => s.host.profiles = .Loading(id)
+        .Room(id) => s.room = .Asked(id)
+        .CopyAsked(id) => s.copying(id)
+        .Setup => if s.target is .Missing(source) && s.host.machine is .Some(machine)
             && known.machine(source.machine) is .Some(m) && m.reach is .Online(_) {
             return .Some(.Setup(machine.clone(), source.clone()))
         }
@@ -90,13 +93,16 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             s.choices[i].save = .Saving(id, before, to)
         }
         .Compose(m) => if s.progress is .Editing
-            || s.progress is .Preparing(_) && m is .Model(_) | .DraftStarted(_, _) | .FileNews(_) {
-            if m is .DraftStarted(_, _) { s.lookup = .Pending }
+            || s.progress is .Preparing(_) && m is .Model(_) | .DraftStarted(_, _) | .DraftKnown(_, _)
+                | .FileNews(_) {
+            if m is .DraftStarted(_, _) | .DraftKnown(_, _) { s.lookup = .Pending }
             if m is .Model(e) && s.accepts(e) { s.lookup = .Answered }
             let available = s.availability(known)
+            let edited: Option<str> = if m is .Edit(_) { .Some(s.composer.text()) } else { .None }
             let text = c.scope({ (move m: client.composer.Msg) -> Msg => .Compose(move m) }) { mut cmds =>
                 s.composer.on(move m, available, mut cmds)
             }
+            if edited is .Some(before) && s.composer.text() != before { s.activity = .Active }
             if text is .Some(.Preview(g)) { return .Some(.Preview(g.clone())) }
             if move text is .Some(.Submit(words, attachments)) {
                 s.landing = transcript.State.new()
@@ -107,14 +113,12 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
                 s.landing.sync([.Changed(move row)], c.now())
                 if s.typed is .Some(from) { s.landing.animate_send(words, from, c.now()) }
                 let prompt = Prompt { text: move words, attachments: move attachments }
-                if s.target is .Missing(source) && s.machine is .Some(destination) {
+                if s.target is .Missing(source) && s.host.machine is .Some(destination) {
                     s.progress = .Installing(move prompt, "Setting up ${source.project.name}…")
                     s.refresh(c.now())
                     return .Some(.Setup(destination.clone(), source.clone()))
                 }
-                s.progress = if s.place is .Sandbox(_) && !prompt.attachments.is_empty() {
-                    .NeedsHost(move prompt)
-                } else if s.preview(known) is .Some(_) { .Sandbox(move prompt, .Send) }
+                s.progress = if s.preview(known) is .Some(_) { .Sandbox(move prompt, .Send) }
                 else { .Preparing(move prompt) }
                 if s.progress is .Sandbox(_, _) { s.use_chat_column() }
                 s.refresh(c.now())
@@ -122,9 +126,9 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
         }
         .Machine(m) => {
             let menu = s.machine_menu(known)
-            if s.favorite_action(.Machine(known.machines.len()), m, menu, mut c) { return .None }
+            if s.favorite_action(.Machine(known.host_count()), m, menu, mut c) { return .None }
             if s.machines.on(move m, menu, mut c) is .Some(pick) {
-                if pick.id == menu.selected && !(s.capacity() is .Blocked(_)) { return .None }
+                if pick.id == menu.selected && !(s.capacity() is .Blocked(_, _)) { return .None }
                 if pick.id == ":machines" { return .Some(.ManageMachines) }
                 if pick.id == ":sandboxes" { return .Some(.ManageSandboxes) }
                 s.pick_host(pick.id, known)
@@ -162,7 +166,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             }
         }
         .Loading(machine, id) => s.loading(move machine, id)
-        .Reload => s.catalog = .Initial
+        .Reload => s.host.catalog = .Initial
         .Event(e) => {
             let reply = e.id
             s.hear(move e)
@@ -175,6 +179,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
                 c.after(std.time.millis(1200), .Resume(request))
             }
             if s.progress is .Building(_, _, id) { c.after(std.time.millis(350), .CheckTree(id.clone())) }
+            if s.progress is .AgentWaits(_, h, _) { c.after(std.time.millis(2000), .LookAgain(h.box.clone())) }
             if s.progress is .SettingUp(_, id) { c.after(std.time.millis(1000), .LookAgain(id.clone())) }
         }
         .Resume(request) => if s.progress is .Disconnected(_, _, active) && active == request {
@@ -186,7 +191,15 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             s.progress = .Disconnected(text.clone(), step.clone(), nobody)
             c.after(std.time.millis(1500), .Resume(nobody))
         }
-        .LookAgain(id) => if s.progress is .SettingUp(text, box) && box == id {
+        .Ahead(m) => return s.on_ahead(move m, mut c)
+        .Reached => if s.progress is .Reaching(text, h) {
+            let other = s.first is .Some(page) && page.box is .Some(box)
+                && box.harness_id != .Some(page.intent.body.harness_id.clone())
+            s.progress = .Next(text.clone(), if other { .Choose(h.clone()) } else { .Claim(h.clone()) })
+        }
+        .LookAgain(id) => if s.progress is .AgentWaits(text, h, _) && h.box == id {
+            s.progress = .Next(text.clone(), .Agent(h.clone()))
+        } else if s.progress is .SettingUp(text, box) && box == id {
             s.progress = .Next(text.clone(), .Wait(move id))
         }
         .CheckTree(id) => if s.progress is .Building(text, project, active) && active == id {
@@ -198,7 +211,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             s.pick(.Directory)
             s.focus(mut c)
         }
-        .Plan(saved) => if s.progress is .Preparing(_) | .Checkout(_, _, _) {
+        .Plan(saved) => if s.progress is .Preparing(_) | .Checkout(_, _, _) | .HandingOver(_, _) {
             s.resume_first(move saved)
         }
         .Asked(step, id) => if s.progress is .Preparing(text) | .Next(text, _) | .Checkout(text, _, _) {
@@ -214,7 +227,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             else if s.progress is .Halted(text, _, .Archived) { s.progress = .OpeningBackups(text.clone()) }
             else if s.progress is .Halted(text, box, .Unknown) { s.progress = .Next(text.clone(), .Wait(box.clone())) }
         }
-        .Failed(reason) => { s.progress = .Editing; s.catalog = .Failed(move reason) }
+        .Failed(reason) => { s.progress = .Editing; s.host.catalog = .Failed(move reason) }
         .Edit | .Backups => {
             if s.progress is .Sandbox(_, _) | .Halted(_, _, _) | .OpeningBackups(_) {
                 s.place = .Host
@@ -257,17 +270,12 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
 }
 
 fn State.hear(mut s: State, move e: client.projects.Event) {
-    if s.profiles is .Loading(request) && request == e.id && e.answer is .Profiles(result) {
-        s.profiles = match result {
-            .Ok(page) => .Checking(request, page.profiles.clone())
-            .Err(why) => .Failed(why.message())
-        }
-        return
-    }
+    if s.hear_profiles(e) { return }
     if e.answer is .Saved(result) { s.saved(e.id, result); return }
     if s.take_log(e.id, e.answer) { return }
+    if e.answer is .Sandbox(result) && s.take_ahead(e.id, result) { return }
     if e.answer is .Sandbox(.Ok(box)) { s.saw_box(box) }
-    if s.catalog is .Loading(id) | .Refreshing(id, _) && id == e.id {
+    if s.host.catalog is .Loading(id) | .Refreshing(id, _) && id == e.id {
         match move e.answer {
             .Listed(.Ok(all)) => {
                 all.retain { p => !(p.is_bot ?? false) && !(p.is_scratch ?? false) }
@@ -275,11 +283,11 @@ fn State.hear(mut s: State, move e: client.projects.Event) {
                     s.target = .Remembered(id.clone())
                 }
                 let first = s.resolve(all)
-                s.catalog = .Ready(move all)
+                s.host.catalog = .Ready(move all)
                 if first is .Some(id) { s.choose(id) }
                 else { s.progress = .Editing }
             }
-            .Listed(.Err(why)) => { s.catalog = .Failed(why.message()); s.progress = .Editing }
+            .Listed(.Err(why)) => { s.host.catalog = .Failed(why.message()); s.progress = .Editing }
             _ => {}
         }
         return
@@ -294,15 +302,27 @@ fn State.hear(mut s: State, move e: client.projects.Event) {
         return
     }
     s.progress = match move e.answer {
-        .Sandbox(result) => s.rented(text, step, id, result)
-        .Profiles(_) => return
+        .Sandbox(result) => {
+            if result is .Ok(_) && step is .Claim(h) {
+                let (words, there) = (text.clone(), h.clone())
+                s.claimed(words, there)
+                return
+            }
+            if step is .Choose(h) {
+                s.progress = .Next(text.clone(), .Claim(h.clone()))
+                return
+            }
+            s.rented(text, step, id, result)
+        }
+        .Agent(answer) => if step is .Agent(h) { agent_answer(text, h, id, answer) } else { return }
+        .Profiles(_) | .Room(_) => return
         .Scratch(.Ok(p)) => .Checkout(text.clone(), move p.id, .None)
         .Worktree(.Ok(w)) => checkout(text, step, w)
         .Worktree(.Err(why)) => {
             let retry: Step = match step {
                 .CheckTree(p, id) => .Worktree(p.clone(), id.clone())
-                .Worktree(_, _) | .Scratch | .Start(_) | .Mode(_, _) | .Look(_) | .Rent(_)
-                | .Wait(_) | .Retry(_) => step.clone()
+                .Worktree(_, _) | .Scratch | .Start(_) | .Mode(_, _) | .Look(_) | .Rent(_) | .Claim(_)
+                | .Agent(_) | .Choose(_) | .Wait(_) | .Retry(_) => step.clone()
             }
             .Failed(text.clone(), retry, checkout_error(why.message()))
         }
@@ -323,21 +343,20 @@ fn State.hear(mut s: State, move e: client.projects.Event) {
 
 pub fn State.added(mut s: State, move machine: client.workspaces.MachineId, move project: api.Project) {
     if !(s.progress is .Editing) { return }
-    if s.machine != .Some(machine.clone()) {
+    if !s.host.is(machine) {
         s.leaving()
         s.place = .Host
-        s.profiles = .Initial
+        s.host.go_to(machine)
     }
     let id = project.id.clone()
-    let old = std.mem.replace(mut s.catalog, .Initial)
+    let old = std.mem.replace(mut s.host.catalog, .Initial)
     let all: Vec<api.Project> = []
-    if s.machine == .Some(machine.clone()) && move old is .Ready(items) | .Stale(items) | .Refreshing(_, items) {
+    if move old is .Ready(items) | .Stale(items) | .Refreshing(_, items) {
         all = move items
     }
     all.retain { p => p.id != id }
     all.push(move project)
-    s.machine = .Some(move machine)
-    s.catalog = .Ready(move all)
+    s.host.catalog = .Ready(move all)
     s.choose(id)
 }
 
@@ -362,11 +381,11 @@ fn State.resolve(s: State, all: Vec<api.Project>) -> Option<str> {
 
 /// Add Project can select the new folder in the same turn that issued the initial list request.
 fn State.loading(mut s: State, move machine: client.workspaces.MachineId, id: core.RequestId) {
-    if !(s.catalog is .Initial) && !(s.catalog is .Stale(_)) { return }
-    if s.machine is .Some(selected) && selected != machine { return }
-    s.machine = .Some(move machine)
-    let prior = std.mem.replace(mut s.catalog, .Loading(id))
-    if move prior is .Stale(all) { s.catalog = .Refreshing(id, move all) }
+    if !(s.host.catalog is .Initial) && !(s.host.catalog is .Stale(_)) { return }
+    if s.host.machine is .Some(selected) && selected != machine { return }
+    s.host.go_to(machine)
+    let prior = std.mem.replace(mut s.host.catalog, .Loading(id))
+    if move prior is .Stale(all) { s.host.catalog = .Refreshing(id, move all) }
 }
 
 fn State.sent_to_machine(mut s: State) {

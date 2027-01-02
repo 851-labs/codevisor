@@ -92,7 +92,7 @@ pub fn Arrivals.remove(mut a: Arrivals, one: Arrival) { if a.removal is .None { 
 pub fn Arrivals.ask(a: Arrivals, known: client.workspaces.Snapshot) -> Vec<Msg> needs { Rentals } {
     let out: Vec<Msg> = []
     if a.removal is .Wanted(one) {
-        out.push(.Arrival(.Removing(Rentals.ask(one.host, .Remove(one.sandbox.clone())))))
+        out.push(.Arrival(.Removing(Rentals.ask(one.host, .Remove(one.sandbox.clone(), .Saved)))))
     }
     for h in a.hosts {
         if !(h.list is .Wanted) { continue }
@@ -138,6 +138,6 @@ fn Arrivals.hear(mut a: Arrivals, e: Event, mut cmds: ui.Cmds<Msg>) -> bool {
             }
             true
         }
-        .Woken(_, _) => false
+        .Woken(_, _) | .Logged(_) => false
     }
 }

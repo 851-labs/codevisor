@@ -31,7 +31,18 @@ final class SyncFakeServerClient: CodevisorServerClienting, @unchecked Sendable 
 
   func sandboxProfiles() async throws -> [ServerSandboxProfile] { sandboxProfilesList }
   func sandboxAvailability() async throws -> [ServerSandboxAvailability] { sandboxAvailabilityList }
-  func sandboxes() async throws -> [ServerSandbox] { lock.withLock { sandboxRecords } }
+  func sandboxes() async throws -> [ServerSandbox] {
+    lock.withLock {
+      defer {
+        for index in sandboxRecords.indices {
+          guard let refusal = refusalsToTell.removeValue(forKey: sandboxRecords[index].id) else { continue }
+          sandboxRecords[index].state = "ready"
+          sandboxRecords[index].backupError = refusal
+        }
+      }
+      return sandboxRecords
+    }
+  }
 
   func createSandbox(_ request: ServerSandboxRequest) async throws -> ServerSandbox {
     guard let sandboxCreateHandler else { throw CodevisorServerClientError.invalidResponse }
@@ -45,8 +56,23 @@ final class SyncFakeServerClient: CodevisorServerClienting, @unchecked Sendable 
     return try await sandboxClaimHandler(id, workspaceId)
   }
 
-  func destroySandbox(id: String) async throws {
-    lock.withLock { sandboxRecords.removeAll { $0.id == id } }
+  var sandboxDestroyError: (any Error)?
+  var sandboxRefusal: String?
+  private var refusalsToTell: [String: String] = [:]
+  private(set) var sandboxesDestroyedWithChats: [String] = []
+
+  func destroySandbox(id: String, discardingChats: Bool) async throws {
+    if let sandboxDestroyError { throw sandboxDestroyError }
+    lock.withLock {
+      if discardingChats { sandboxesDestroyedWithChats.append(id) }
+      guard let sandboxRefusal, let index = sandboxRecords.firstIndex(where: { $0.id == id }) else {
+        sandboxRecords.removeAll { $0.id == id }
+        return
+      }
+      sandboxRecords[index].state = "destroying"
+      sandboxRecords[index].backupError = "An older refusal"
+      refusalsToTell[id] = sandboxRefusal
+    }
   }
 
   var botCreateHandler: (@Sendable (ServerCreateBotRequest) async throws -> ServerBot)?

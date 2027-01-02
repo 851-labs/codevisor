@@ -22,11 +22,13 @@ fn repository(p: api.Project) -> Option<str> {
         && !key.contains("#") { return .Some(key.clone()) }
     .None
 }
-priv fn unavailable_project() -> client.settings.rows.Section<Msg> {
+priv fn unavailable_project() -> client.settings.rows.Page<Msg> {
     let back = Msg.Go(client.settings.places.Link { place: .Projects })
     let button = client.settings.rows.Button.new("Back to Projects", move back)
-    let missing = project_row("missing", "Project Unavailable", [move button])
-    section("", [missing.with_quiet_icon(client.icons.Icon.Project.solid()).about("This project may have been removed.")])
+    client.settings.rows.Page { body: .Empty(client.settings.rows.EmptyPage {
+        icon: .Project, title: "Project Unavailable", text: "This project may have been removed."
+        button: .Some(move button)
+    }) }
 }
 fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
     let s = k.projects
@@ -42,9 +44,8 @@ fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
         if h.catalog is .Failed(why, _) {
             notices.push(project_row("retry-$id", h.name, [action("Try Again", .Refresh)]).about(why))
         }
-        let reviewing = screen is .Confirm(plan, _) && plan.targets.any({ t => t.machine == h.machine })
-        if !reviewing && h.change is .Failed(_, why) {
-            let retry = action("Try Again", .Retry(h.machine.clone()))
+        if h.change is .Failed(_, why) {
+            let retry = action("Try Again", s.retry(h))
             retry.is_enabled = project_online(k.machines, h.machine)
             notices.push(project_row("failed-$id", h.name, [move retry]).about(why))
         }
@@ -79,8 +80,6 @@ fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
             sections.push(section("", move list))
             if move s.storage_rows(k.machines) is .Some(storage) { sections.push(move storage) }
         }
-        .Remove(plan) => sections.push(s.deletion_rows(plan, .Choose, k.machines))
-        .Confirm(plan, scope) => sections.push(s.deletion_rows(plan, .Final(scope), k.machines))
         .Detail(group, branches) => {
             let copies: Vec<client.settings.rows.Row<Msg>> = []
             let buttons: Vec<client.settings.rows.Button<Msg>> = []
@@ -96,9 +95,12 @@ fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
                         }
                     }
                     let online = project_online(k.machines, h.machine)
-                    let button = action("Delete…", .Remove(h.machine.clone(), p.id.clone()))
-                    button.kind = .Removal
-                    button.is_enabled = online && !h.busy()
+                    if s.deletion(group, .One(h.machine.clone(), p.id.clone())) is .Some(plan) {
+                        let button = action("Delete from ${h.name}…", .Offer(plan))
+                        button.kind = .Removal
+                        button.is_enabled = online && !h.busy()
+                        buttons.push(move button)
+                    }
                     let path = location(p)
                     let detail = if online { path.clone() } else { "Offline · $path" }
                     let id = "${h.machine.text}-${p.id}"
@@ -110,12 +112,9 @@ fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
                     if k.machines.find({ m => m.id == h.machine }) is .Some(m) {
                         copies.push(item.with_icon(client.icons.for_machine(m.kind)).with_close_icon())
                     } else { copies.push(move item) }
-                    buttons.push(move button)
                 }
             }
-            if copies.is_empty() {
-                sections.push(unavailable_project())
-            } else {
+            if copies.is_empty() { return unavailable_project() } else {
                 for h in s.hosts {
                     let p = h.items().find({ p => project_group(p) == group && project_git(p) }) ?? continue
                     let online = s.hosts.any({ host => project_online(k.machines, host.machine)
@@ -128,13 +127,11 @@ fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
                     break
                 }
                 if !info.rows.is_empty() { sections.push(move info) }
-                if s.deletion(group, .All) is .Some(_) {
-                    let all = action("Delete…", .RemoveAll)
+                if s.deletion(group, .All) is .Some(plan) {
+                    let all = action("Delete…", .Offer(plan))
                     all.kind = .Removal
                     all.is_enabled = buttons.any({ b => b.is_enabled })
                     buttons = [move all]
-                } else {
-                    for i in 0..copies.len() { buttons[i].title = "Delete from ${copies[i].title}…" }
                 }
                 let places = section(if copies.len() > 1 { "Machines" } else { "Location" }, move copies)
                 places.button_pad = ui.Insets { top: kit.SPACE_S, right: 10.0 }

@@ -1,0 +1,161 @@
+/// Chats that were sent and that their machines don't have yet. Each has a row in the sidebar and a page of its own.
+namespace client.window
+
+struct Start { row: client.workspaces.Workspace, page: client.new_chat.State }
+
+fn Records.start(r: Records, id: client.workspaces.WorkspaceId) -> Option<u64> {
+    r.starts.find_index({ one => one.row.id == id })
+}
+/// The one whose page shows.
+fn State.start_in_front(s: State) -> Option<u64> {
+    if s.side is .Code && s.shown is .Workspace(id) { s.chosen.records.start(id) } else { .None }
+}
+
+/// Once the first message has its identities, its chat leaves New Chat.
+fn State.let_start(mut s: State, now: u64) {
+    let .Some((row, page)) = move s.draft.depart() else { return }
+    let id = row.id.clone()
+    kit.reorder.insert_item(mut s.chosen.records.starts, 0, Start { row: move row, page: move page })
+    s.project_navigation(now)
+    if s.side is .Code && s.shown is .NewChat { s.show(.Workspace(move id), now) }
+}
+
+/// The rows of these chats, until their machines list them. Whether that changed the list.
+fn State.project_starts(mut s: State) -> bool {
+    let old = [w.clone() for w in s.known.workspaces if w.is_starting]
+    s.known.workspaces.retain { w => !w.is_starting }
+    let gone: Vec<client.workspaces.WorkspaceChange> = []
+    for w in s.known.workspaces {
+        if s.chosen.records.withdrawn.any({ one => one.workspace == w.id.text && one.machine == w.machine.text }) {
+            gone.push(client.sidebar.edit(w, .Archive))
+        }
+    }
+    for change in move gone {
+        s.chosen.records.withdrawn.retain { one => one.workspace != change.workspace.text }
+        s.chosen.records.disk.changed()
+        s.sidebar.archive_late(s.known, move change)
+    }
+    let before = s.chosen.records.starts.len()
+    s.chosen.records.starts.retain { one => client.sidebar.archived(s.known, one.row.id).is_none() }
+    if before != s.chosen.records.starts.len() { s.chosen.records.disk.changed() }
+    let copies = s.chosen.projects.copies()
+    for i in 0..s.chosen.records.starts.len() {
+        let w = s.chosen.records.starts[i].starting_row(copies)
+        if s.known.workspace(w.id).is_none() { s.known.workspaces.push(move w) }
+    }
+    old != [w.clone() for w in s.known.workspaces if w.is_starting]
+}
+priv fn Start.starting_row(one: Start, copies: Vec<client.projects.Inventory>) -> client.workspaces.Workspace {
+    let w = one.row.clone()
+    if one.page.failure() is .Some(reason) {
+        for tab in mut w.tabs {
+            let .Chat { id, .. } = tab.content else { continue }
+            tab.content = .Chat { id: id.clone(), attention: .Failed { reason: reason.clone() } }
+        }
+    }
+    let .Some(m) = one.page.first_message() else { return move w }
+    let .Some(project) = m.target.project else { return move w }
+    w.project_id = project.clone()
+    if copies.find({ c => c.machine == w.machine.text }) is .Some(copy)
+        && copy.projects.find({ p => p.id == project }) is .Some(p) {
+        w.project = p.name.clone()
+        w.repository = p.repo_key.clone()
+    }
+    move w
+}
+
+fn State.on_start(
+    mut s: State, id: client.workspaces.WorkspaceId, move m: client.new_chat.Msg, mut cmds: ui.Cmds<Msg>
+) {
+    let i = s.chosen.records.start(id) ?? return
+    let before = s.chosen.records.starts[i].page.delivery()
+    let changes = m is .Plan(_)
+    if m is .Sent(_, _) && move s.chosen.records.starts[i].page.first_message() is .Some(saved) {
+        s.chosen.records.sending.push(.Following(move saved))
+    }
+    let key = id.clone()
+    let out = cmds.scope({ (move m: client.new_chat.Msg) -> Msg => .Starting(key.clone(), move m) }) { mut c =>
+        s.chosen.records.starts[i].page.on(move m, s.known, [], mut c)
+    }
+    let after = s.chosen.records.starts[i].page.delivery()
+    if changes || before != after { s.chosen.records.disk.changed() }
+    if out is .Some(.Open(space, chat, choice)) {
+        let _ = s.chosen.records.starts.remove(i) catch { std.NotFound => return }
+        if s.side is .Code && s.shown == .Workspace(id.clone()) { s.open_sent(space, chat, choice.clone(), mut cmds) }
+        return
+    }
+    if move out is .Some(.Preview(g)) { s.preview_files(g.machine.text, g.files, g.index, g.focus, mut cmds) }
+    if s.chosen.records.starts[i].page.is_editing() {
+        let one = s.chosen.records.starts.remove(i) catch { std.NotFound => return }
+        s.draft.take_back(move one.page)
+        let was_open = s.side is .Code && s.shown == .Workspace(id.clone())
+        s.project_navigation(cmds.now())
+        if was_open { s.run(.NewChat, mut cmds) }
+        return
+    }
+    if before != after { s.project_navigation(cmds.now()) }
+}
+/// The machine has the chat. Its page takes over, with what was written below the first message.
+fn State.open_sent(
+    mut s: State, space: client.workspaces.WorkspaceId, chat: client.workspaces.ChatId
+    move choice: Option<client.models.Selection>, mut cmds: ui.Cmds<Msg>
+) {
+    s.panes.reveal_page(cmds.now())
+    s.open(space, cmds.now())
+    let i = s.page_index() ?? return
+    let next = client.contents.Msg.Chat(.FromDraft(move choice))
+    if move s.pages[i].chat_message(chat, move next) is .Some(m) { s.handle(.Page(space.clone(), move m), mut cmds) }
+}
+
+/// Archiving one only forgets it. If its machine should have made it after all, it goes to the archive there.
+fn State.withdraw(mut s: State, change: client.workspaces.WorkspaceChange) {
+    let i = s.chosen.records.start(change.workspace) ?? return
+    let one = s.chosen.records.starts.remove(i) catch { std.NotFound => return }
+    if one.page.may_exist() {
+        s.chosen.records.withdrawn.push(client.projects.Withdrawn {
+            machine: change.machine.text.clone(), workspace: change.workspace.text.clone()
+        })
+    }
+    s.chosen.records.disk.changed()
+}
+
+fn State.start_news(mut s: State, mut out: Vec<Msg>) needs {
+    client.projects.Projects, client.chats.Chats, client.models.Models, client.dictation.Dictation
+    client.uploads.Uploads, client.media.Library
+} {
+    let stored = s.chosen.records.disk is .Saved(_)
+    let front = s.start_in_front()
+    for i in 0..s.chosen.records.starts.len() {
+        let page = s.chosen.records.starts[i].page
+        let id = s.chosen.records.starts[i].row.id
+        if move page.models(s.known, front == .Some(i)) is .Some(m) { out.push(.Starting(id.clone(), move m)) }
+        else if move page.ask_upload(s.known) is .Some(m) { out.push(.Starting(id.clone(), move m)) }
+        else if move page.ask(s.known, false, stored) is .Some(m) { out.push(.Starting(id.clone(), move m)) }
+    }
+}
+/// What was asked for one of these chats goes back to its page, and everything else to New Chat.
+fn State.project_answer(s: State, move e: client.projects.Event) -> Msg {
+    if s.bots.awaits_host(e.id) { return .Bots(.Host(.Answer(move e))) }
+    if s.chosen.records.starts.find({ one => one.page.awaits(e.id) }) is .Some(one) {
+        let id = one.row.id.clone()
+        return .Starting(move id, .Event(move e))
+    }
+    .Draft(.Event(move e))
+}
+fn State.starting_messages(s: State) -> Vec<client.projects.FirstMessage> {
+    let all: Vec<client.projects.FirstMessage> = []
+    for one in s.chosen.records.starts { if move one.page.first_message() is .Some(m) { all.push(move m) } }
+    all
+}
+/// The chat whose next message waits for this answer.
+fn State.start_id(s: State, i: u64) -> client.workspaces.WorkspaceId { s.chosen.records.starts[i].row.id.clone() }
+
+fn State.restore_starts(mut s: State, move all: Vec<client.projects.FirstMessage>) {
+    for m in move all {
+        let row = client.new_chat.starting_workspace(m) ?? continue
+        let page = client.new_chat.State.new()
+        page.restore_first(move m)
+        if page.has_first() { s.chosen.records.starts.push(Start { row: move row, page: move page }) }
+    }
+    s.project_navigation(0)
+}

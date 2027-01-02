@@ -23,7 +23,10 @@ pub fn fingerprint(value: Option<str>) -> str {
 }
 
 priv fn Refusal.shown_outcome(refusal: Refusal) -> str {
-    if refusal.status is .Some(status) { return "rejected HTTP $status ${refusal.detail ?? "without an error code"}" }
-    if refusal.detail is .Some(detail) { return "unavailable ($detail)" }
-    "failed (${refusal.reason})"
+    match refusal {
+        .Rejected { status, code } => "rejected HTTP $status ${code ?? "without an error code"}",
+        .Unreachable { detail } => "unavailable ($detail)",
+        .Outage { message } => "unavailable ($message)",
+        .Denied { reason } => "failed ($reason)",
+    }
 }

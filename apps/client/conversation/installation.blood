@@ -19,7 +19,8 @@ fn State.draw_install(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
         .Available { name, .. } => "Install $name on this machine"
         .Installing(name) => "Installing $name…"
         .Installed(name) => "$name is installed. Send your message again."
-        .Failed { reason, .. } | .LookupFailed(reason) => reason.clone()
+        .Failed { name, reason, .. } => client.chats.install_problem(name, reason)
+        .LookupFailed(reason) => reason.clone()
     }
     let label = match s.install {
         .Available { .. } => "Install"

@@ -22,8 +22,7 @@ fn State.record(mut s: State, index: u64, from: str, move leaf: Leaf, move spot:
     }
     if s.remove_shared(index, leaf) {
         let at = s.removals.len() - 1
-        s.removals[at].spot = .Some(move spot)
-        s.removals[at].shell = move shell
+        s.removals[at].closed = .Some(ClosedPane { spot, shell })
     } else if move shell is .Some(one) { s.closing_shells.push(move one) }
     if leaf.descriptor is .Empty { return }
     if s.recent.len() == 20 { let _ = s.recent.remove(0) catch { std.NotFound => return } }

@@ -1,9 +1,11 @@
 #define COBJMACROS
 #include <windows.h>
+#include <dxgi.h>
 #include "ui_win.h"
 #include "../ui_renderer.h"
 
 #include "pictures.inc"
+#include "clear_surface.inc"
 
 struct UiGpu {
     UiPictures *pictures;
@@ -14,6 +16,7 @@ struct UiGpu {
     UiExtent extent;
     UiText *text;
     uint32_t background;
+    ClearSurface *clear; // Of a window that is clear where nothing is drawn.
     // A bit for each number in use, from 1 on.
     uint64_t images[UI_MAX_IMAGES / 64];
 };
@@ -21,7 +24,7 @@ struct UiGpu {
 static UiExtent extent(uint32_t w, uint32_t h, float scale) {
     return (UiExtent){(uint32_t)roundf(w * scale), (uint32_t)roundf(h * scale), scale};
 }
-void ui_gpu_set_theme(UiGpu *g, bool light) { g->background = light ? 0xfafafaff : 0x191919ff; }
+void ui_gpu_set_theme(UiGpu *g, bool light) { g->background = g->clear ? 0 : light ? 0xfafafaff : 0x191919ff; }
 UiGpu *ui_gpu_create(const UiWinSurface *native, uint32_t w, uint32_t h, float scale) {
     UiGpu *g = calloc(1, sizeof(*g));
     if (!g)
@@ -31,9 +34,16 @@ UiGpu *ui_gpu_create(const UiWinSurface *native, uint32_t w, uint32_t h, float s
         surface.kind = UI_WIN32;
         surface.win32.instance = GetModuleHandleW(NULL);
         surface.win32.hwnd = native->hwnd;
+        if (native->is_clear) surface.win32.panel = g->clear = clear_surface_create(native->hwnd);
     }
     g->extent = extent(w, h, scale);
     g->renderer = ui_renderer_create(&surface, g->extent);
+    if (!g->renderer && g->clear) {
+        // Without Direct3D 12 nothing can be clear, and an opaque window is better than none.
+        clear_surface_destroy(g->clear);
+        surface.win32.panel = g->clear = NULL;
+        g->renderer = ui_renderer_create(&surface, g->extent);
+    }
     g->text = ui_text_create(scale);
     g->delivery = native->hwnd ? UI_PICTURES_LATER : UI_PICTURES_AT_ONCE;
     g->pictures = ui_pictures_create(g->renderer, picture_arrived, native->hwnd);
@@ -51,6 +61,8 @@ void ui_gpu_destroy(UiGpu *g) {
     _aligned_free(g->resolved);
     if (g->renderer)
         ui_renderer_destroy(g->renderer);
+    if (g->clear)
+        clear_surface_destroy(g->clear);
     if (g->text)
         ui_text_destroy(g->text);
     free(g);

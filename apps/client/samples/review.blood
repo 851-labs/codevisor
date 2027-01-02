@@ -2,7 +2,7 @@ namespace client.samples
 
 priv enum ReviewQuestion {
     Branches(core.RequestId)
-    Unchanged(core.RequestId)
+    Unchanged(core.RequestId, Option<str>)
     Loaded(core.RequestId, client.workspaces.Compare, Option<str>)
 }
 priv struct ReviewQueue { serial: u64 = 0, pending: Vec<ReviewQuestion> = [] }
@@ -21,7 +21,7 @@ pub layer Review: client.workspaces.Review {
         queue.with { mut q =>
             q.serial += 1
             let request = core.RequestId.new(q.serial)
-            if revision.is_some() { q.pending.push(.Unchanged(request)) }
+            if revision.is_some() { q.pending.push(.Unchanged(request, .Some(base.clone() ?? "main"))) }
             else { q.pending.push(.Loaded(request, mode, base.clone())) }
             request
         }
@@ -39,7 +39,7 @@ pub layer Review: client.workspaces.Review {
                         api.GitRefBranch { name: "origin/main", remote: true }
                     ]
                 })))
-                .Unchanged(id) => out.push(.Loaded(id, .Ok(.Unchanged)))
+                .Unchanged(id, base) => out.push(.Loaded(id, .Ok(.Unchanged(base.clone()))))
                 .Loaded(id, mode, base) => {
                     let diff = match move sample_diff(mode) {
                         .Files(files) if mode is .Branch => client.workspaces.Diff.Compared(

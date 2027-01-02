@@ -187,6 +187,7 @@ const entry = (move, viewCursor) => ({
 const page = (moves, nextCursor) => ({
   result: { events: moves.map((move, at) => entry(move, `v${at + 1}`)), nextCursor }
 })
+const looksAt = (id) => ({ until: `view/page ${id}` })
 const following = (id, more = {}) => agent({ childSessionId: id, ...more })
 
 const pages = {
@@ -222,9 +223,10 @@ conversation(
       "": [
         begun,
         starts("subagent", "a1", following("child-1")),
-        { wait: 30 },
+        looksAt("child-1"),
         completes("subagent", "a1", following("child-1", { result: { text: "Found" } })),
-        { wait: 200 },
+        looksAt("child-2"),
+        { wait: 100 },
         ends()
       ]
     }
@@ -260,7 +262,9 @@ conversation(
       "": [
         begun,
         starts("subagent", "a1", following("child-1")),
-        { wait: 4500 },
+        looksAt("child-1"),
+        looksAt("child-1"),
+        looksAt("child-1"),
         completes("subagent", "a1", following("child-1")),
         { wait: 100 },
         ends()

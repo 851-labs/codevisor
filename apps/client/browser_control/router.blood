@@ -6,6 +6,7 @@ struct Pending { ticket: u64, id: api.Json }
 struct Waiting { call: Call, id: api.Json }
 enum Stage { Opening, Ready, Asking(Vec<Waiting>), Connected(Vec<Pending>), Denied }
 @derive(Eq, Show) pub enum Decision { Allow(Scope), Deny(Scope) }
+// Independent: `scope` is whose it is, and never changes.
 struct Channel { scope: Scope, link: Link, stage: Stage = .Opening }
 pub struct Router {
     priv channels: Vec<Channel> = []

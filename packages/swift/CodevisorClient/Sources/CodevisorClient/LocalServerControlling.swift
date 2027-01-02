@@ -49,22 +49,28 @@ public struct LocalDataUpgradeProgress: Codable, Equatable, Sendable {
   }
 }
 
+public enum ServerJobState: Equatable, Sendable {
+  case unknown
+  case stopped
+  case running(pid: Int32)
+}
+
 public struct LocalCodevisorManagedService {
   public var prepare: @MainActor () async throws -> Void
   public var start: @MainActor () async throws -> Void
   public var stop: @MainActor () async throws -> Void
-  public var isJobRunning: @MainActor () async -> Bool?
+  public var jobState: @MainActor () async -> ServerJobState
 
   public init(
     prepare: @escaping @MainActor () async throws -> Void = {},
     start: @escaping @MainActor () async throws -> Void,
     stop: @escaping @MainActor () async throws -> Void,
-    isJobRunning: @escaping @MainActor () async -> Bool? = { nil }
+    jobState: @escaping @MainActor () async -> ServerJobState = { .unknown }
   ) {
     self.prepare = prepare
     self.start = start
     self.stop = stop
-    self.isJobRunning = isJobRunning
+    self.jobState = jobState
   }
 }
 

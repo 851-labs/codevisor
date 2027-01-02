@@ -16,17 +16,27 @@ pub fn State.opening(s: State, id: core.RequestId) -> bool {
     s.shown is .Some(g) && g.stage is .Reading(doc) && doc.link is .Opening(sent) && sent == id
 }
 
-fn Reading.open(path: str, words: str, items: [client.media.Source], at: u64) -> Reading {
+fn Reading.open(path_here: str, words: str, items: [client.media.Source], at: u64) -> Reading {
+    if items[at].kind is .Model {
+        let name = items[at].name
+        let path = if items[at].origin is .Workspace { path, .. } { path.clone() } else { "/${name.replace("/", "-")}" }
+        // A name without an ending says nothing, and then it is mostly this one.
+        let format = client.sites.model_format(name) ?? "glb"
+        return Reading {
+            path: path_here.clone(), text: "", page: kit.markdown.State.code("", "")
+            format: .Page(client.html.State.model(path, format, .None, .Some(path_here.clone())))
+        }
+    }
     if items[at].kind is .Html {
         return Reading {
-            path: path.clone(), text: words.clone(), page: kit.markdown.State.code(words, "html")
+            path: path_here.clone(), text: words.clone(), page: kit.markdown.State.code(words, "html")
             format: .Page(html_page(items[at].name, words))
         }
     }
     if items[at].kind is .Other {
         let language = text.Language.of_file(items[at].name).name()
         return Reading {
-            path: path.clone(), text: words.clone(), format: .Source(.Text)
+            path: path_here.clone(), text: words.clone(), format: .Source(.Text)
             page: kit.markdown.State.code(words, language)
         }
     }
@@ -36,7 +46,7 @@ fn Reading.open(path: str, words: str, items: [client.media.Source], at: u64) ->
         let i = sibling(items, at, name) ?? continue
         if items[i].kind is .Picture { pictures.push(Illustration { link, at: i }) }
     }
-    Reading { path: path.clone(), text: words.clone(), format: .Markdown, page, pictures }
+    Reading { path: path_here.clone(), text: words.clone(), format: .Markdown, page, pictures }
 }
 
 /// It came alone, so there is no checkout where it could find other files.
@@ -75,7 +85,9 @@ fn Gallery.read(mut g: Gallery, move m: Msg, mut c: ui.Cmds<Msg>) {
 
 fn Gallery.document_controls(g: Gallery, p: kit.Palette, mut v: ui.View<Msg>) {
     let small = kit.Button { role: .Ghost, size: .Small }
-    if g.stage is .Reading(doc) && !(doc.format is .Source(.Text)) {
+    if g.stage is .Reading(doc) && g.items[g.at].kind is .Model {
+        g.camera_tools(doc, p, mut v)
+    } else if g.stage is .Reading(doc) && !(doc.format is .Source(.Text)) {
         let title = if doc.format is .Source(_) { "Show Preview" } else { "Show Source" }
         kit.button(mut v, "source", title, small, p, .Source)
     }
@@ -100,14 +112,19 @@ fn Gallery.on_page(mut g: Gallery, move m: client.html.Msg, mut c: ui.Cmds<Msg>)
 pub fn State.page_turn(mut s: State, mut window: webview.Window, news: Vec<client.sites.Event>) -> bool needs {
     client.sites.Sites, client.web.Routes, webview.Pages
 } {
-    if !(s.shown is .Some(g) && g.stage is .Reading(doc) && doc.format is .Page(_)) { return false }
+    if !(s.shown is .Some(g) && g.stage.has_page()) { return false }
     let outside = s.pane()
     let .Some(g) = std.mem.take(mut s.shown) else { return false }
     let changed = false
-    if move std.mem.replace(mut g.stage, .Request) is .Reading(doc) {
+    let shows = g.stage is .Reading(_)
+    let g_machine: Option<str> = if g.items[g.at].origin is .Workspace { machine, .. } { .Some(machine.clone()) }
+        else { .None }
+    g.stage.with_reading { mut doc =>
         if move std.mem.replace(mut doc.format, .Markdown) is .Page(site) {
-            let nowhere = client.html.Checkout { machine: client.workspaces.MachineId { text: "" }, root: "" }
-            changed = site.turn(mut window, true, nowhere, news, outside)
+            // Only a model of a checkout finds other files there.
+            let machine = if g_machine is .Some(one) { one.clone() } else { "" }
+            let of = client.html.Checkout { machine: client.workspaces.MachineId { text: machine }, root: "" }
+            changed = site.turn(mut window, shows, of, news, outside)
             for target in move site.take_targets() {
                 match move target {
                     .File { path, .. } => doc.link = .Visit(std.path.file_name(path) ?? "")
@@ -117,8 +134,8 @@ pub fn State.page_turn(mut s: State, mut window: webview.Window, news: Vec<clien
             }
             doc.format = .Page(move site)
         }
-        g.stage = .Reading(move doc)
     }
+    if g.take_model_picture() { changed = true }
     s.visit(mut g)
     s.shown = .Some(move g)
     changed
@@ -135,8 +152,7 @@ fn State.visit(mut s: State, mut g: Gallery) {
     g.swipe = .Rest
 }
 pub fn State.site(s: State) -> Option<client.sites.Site> {
-    if s.shown is .Some(g) && g.stage is .Reading(doc) && doc.format is .Page(site) { return site.site() }
-    .None
+    if s.shown is .Some(g) { g.stage.site() } else { .None }
 }
 
 /// Somebody who reads the words of an attachment may want to change them.
@@ -144,7 +160,8 @@ fn why_read_only(item: client.media.Source) -> view str {
     match item.origin {
         .Local(_) => "This file has not been sent yet and is read-only."
         .Attachment { .. } | .Post { .. } => "This attachment is a saved copy and is read-only."
-        .Workspace { .. } | .LinkPreview { .. } | .PluginIcon { .. } | .SiteIcon { .. } => ""
+        .Workspace { .. } | .Named { .. } | .LinkPreview { .. } | .PluginIcon { .. } | .SiteIcon { .. }
+        | .AppIcon { .. } | .BuildIcon { .. } => ""
     }
 }
 fn Reading.draw(doc: Reading, reason: str, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {

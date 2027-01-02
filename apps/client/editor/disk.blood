@@ -44,3 +44,24 @@ fn State.retry_later(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.sync = .Offline
     cmds.after(std.time.millis(3000), .Poll(s.epoch))
 }
+
+pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
+    if s.sync is .OpenOffline(_) { s.sync = .Opening }
+    if s.sync is .Offline { s.sync = .CheckDisk(.Resume) }
+    if why is .Missed {
+        if s.sync is .Unavailable(_) | .Reading(_) | .ReadOnly { s.sync = .Opening }
+        if s.sync is .Checking(reason, _) { s.sync = .CheckDisk(reason) }
+        if s.sync is .Current | .Draft | .Conflict(_) | .Inspecting(_, _) {
+            s.sync = .CheckDisk(.Missed)
+        }
+    }
+}
+
+pub fn State.has_edits(s: State) -> bool {
+    if s.sync is .Vanished | .CheckDisk(.Missed | .Reload | .Follow) | .Checking(.Missed | .Reload | .Follow, _) {
+        return s.history.is_changed()
+    }
+    s.sync is .Removed | .Restoring | .Draft | .Saving(_) | .Writing(_, _) | .Failed(_) | .Offline
+        | .Conflict(_) | .Inspecting(_, _)
+        | .CheckDisk(_) | .Checking(_, _)
+}

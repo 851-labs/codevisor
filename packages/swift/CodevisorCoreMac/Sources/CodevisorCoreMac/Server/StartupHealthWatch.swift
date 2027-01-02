@@ -1,3 +1,4 @@
+import CodevisorCore
 import Foundation
 
 nonisolated struct StartupHealthWatch: Equatable {
@@ -5,9 +6,11 @@ nonisolated struct StartupHealthWatch: Equatable {
 
   static let deadJobProbeThreshold = 3
   static let reportEvery = 8
+  static let longestLaunchCheck: Duration = .seconds(10 * 60)
 
   let expectedBootId: String?
   let requiresBundledIdentity: Bool
+  let startedAt: Instant
   let deadline: Instant
   let stallTimeout: Duration
   let progressAttemptLimit: Int
@@ -16,6 +19,7 @@ nonisolated struct StartupHealthWatch: Equatable {
   private(set) var attemptLimit: Int
   private(set) var lastProbeError = "none"
   private(set) var deadJobProbes = 0
+  private var countedWork: ServerProcessWork?
 
   init(
     expectedBootId: String?,
@@ -29,6 +33,7 @@ nonisolated struct StartupHealthWatch: Equatable {
     self.expectedBootId = expectedBootId
     self.requiresBundledIdentity = requiresBundledIdentity
     self.deadline = deadline
+    self.startedAt = lastProgressAt
     self.lastProgressAt = lastProgressAt
     self.stallTimeout = stallTimeout
     self.attemptLimit = attemptLimit
@@ -49,7 +54,7 @@ nonisolated struct StartupHealthWatch: Equatable {
 
   mutating func noteProgress(at now: Instant) {
     lastProgressAt = now
-    attemptLimit = max(attemptLimit, progressAttemptLimit)
+    attemptLimit = max(attemptLimit, attempt + progressAttemptLimit)
   }
 
   func isPastDeadline(at now: Instant) -> Bool {
@@ -64,18 +69,25 @@ nonisolated struct StartupHealthWatch: Equatable {
     lastProbeError = reason
   }
 
-  mutating func noteJobProbe(_ running: Bool?) -> JobProbeNote {
-    switch running {
-    case true?:
+  mutating func noteWork(_ work: ServerProcessWork, at now: Instant) {
+    let isBeingChecked = work.isHeldByLaunchCheck && now - startedAt < Self.longestLaunchCheck
+    let isMoving = isBeingChecked || countedWork.map(work.isAhead(of:)) == true
+    if isMoving { noteProgress(at: now) }
+    if isMoving || countedWork?.pid != work.pid { countedWork = work }
+  }
+
+  mutating func noteJobProbe(_ state: ServerJobState) -> JobProbeNote {
+    switch state {
+    case .running:
       deadJobProbes = 0
       return JobProbeNote(text: ", launchd job running", givesUp: false)
-    case false?:
+    case .stopped:
       deadJobProbes += 1
       return JobProbeNote(
         text: ", launchd job has no process (\(deadJobProbes)/\(Self.deadJobProbeThreshold))",
         givesUp: deadJobProbes >= Self.deadJobProbeThreshold
       )
-    case nil:
+    case .unknown:
       return JobProbeNote(text: ", launchd job state unknown", givesUp: false)
     }
   }

@@ -98,7 +98,7 @@ priv fn look_twice(
     let hub = Hub {}
     let number = hub.open(client.workspaces.MachineId { text: "m" }, chat) ?? return []
     let shown = first.words([])
-    hub.followed[0].record = .Some(first.clone())
+    hub.followed[0].known = .Told(first.clone())
     let (jobs, state) = worker.WorkerEnd.split(worker_end.recv() ?? return [], move hub)
     let all: Vec<str> = []
     for _ in 0..2 {

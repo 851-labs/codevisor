@@ -12,7 +12,7 @@ import { feedEnabled } from "./feed-gate.js"
 import {
   BUILTIN_CAPABILITIES,
   FEED_CAPABILITY,
-  pluginInstructions
+  gatewayInstructions
 } from "./gateway-descriptions.js"
 import { searchGatewayCatalog } from "./gateway-search.js"
 import { automationSkills } from "./mcp-automation-builtins.js"
@@ -69,7 +69,7 @@ export const makeGatewayCatalog = (deps: GatewayCatalogDeps) => {
     sessionId?: string
   ): Promise<GatewayInventory> => {
     const { enabled, hasFeed, skills, plugins } = await sessionCatalog(projectId, sessionId)
-    const instructions = pluginInstructions(plugins.map((skill) => skill.name))
+    const instructions = gatewayInstructions(plugins.map((skill) => skill.name))
     const description = integrationDescription(enabled, hasFeed, instructions)
     return { description, instructions, skillsDescription: skillsToolDescription(skills) }
   }

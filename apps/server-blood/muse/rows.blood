@@ -2,7 +2,10 @@ namespace server.muse
 
 @derive(Eq, Copy) pub enum Edge { Started, Updated, Completed }
 
-pub struct Item { pub value: server.values.Value, pub id: str, pub kind: str, pub status: str, pub revision: f64 }
+/// Whatever else Muse says of one that has ended means that it didn't work.
+@derive(Copy, Eq) pub enum ItemProgress { Running, Completed, Failed }
+
+pub struct Item { pub value: server.values.Value, pub id: str, pub kind: str, pub progress: ItemProgress, pub revision: f64 }
 
 pub fn edge_of(method: str) -> Option<Edge> {
     match method {
@@ -17,7 +20,7 @@ pub fn item_from(value: server.values.Value) -> Option<Item> {
     .Some(Item {
         id: value.owned("itemId")?,
         kind: value.owned("kind") ?? "",
-        status: value.owned("status") ?? "",
+        progress: match value.said("status") { "inProgress" => .Running, "completed" => .Completed, _ => .Failed },
         revision: value.number_of("revision") ?? 0.0,
         value: value.clone(),
     })
@@ -27,17 +30,9 @@ pub fn Item.said(item: Item, name: str) -> Option<str> { item.value.owned(name) 
 
 pub fn Item.filled(item: Item, name: str) -> Option<str> { item.value.filled(name) }
 
-pub fn Item.is_running(item: Item) -> bool { item.status == "inProgress" }
+pub fn Item.is_running(item: Item) -> bool { item.progress == .Running }
 
-pub fn Item.shown_status(item: Item) -> str { tool_status(item.status) }
-
-pub fn tool_status(status: str) -> str {
-    match status {
-        "inProgress" => "in_progress",
-        "completed" => "completed",
-        _ => "failed",
-    }
-}
+pub fn Item.shown_status(item: Item) -> str { match item.progress { .Running => "in_progress", .Completed => "completed", .Failed => "failed" } }
 
 pub fn arguments_in(text: Option<str>) -> server.values.Value {
     let .Some(parsed) = server.values.parse_json_text(text ?? "") else { return server.values.object() }

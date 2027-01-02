@@ -3,6 +3,8 @@ namespace server.command
 priv const ATTEMPTS: u64 = 60
 priv const STOP_ATTEMPTS: u64 = 20
 priv const PID_FILE: str = "server.pid"
+/// `starter.c` of the app on Linux gives it to this command.
+priv const APP_STARTER: str = "CODEVISOR_APP_STARTER"
 
 priv fn startup_attempts() -> u64 { if std.os.target() == .Windows { WINDOWS_START_ATTEMPTS } else { ATTEMPTS } }
 
@@ -34,8 +36,11 @@ pub fn stop(desk: Desk, given: Option<u64>) -> u8 needs { server.app.AppHost } {
         say("Codevisor server is not running")
         return OK
     }
+    let last = server.boot.last_process(desk.data, port)
     let _ = ask(port, Question { path: "/v1/shutdown", method: "POST" })
     if !waited_for(STOP_ATTEMPTS, { => !is_answering(port) }) { return refuse("Server is still answering after the shutdown request") }
+    // It still saves and closes. Who starts one now would find it there and start none.
+    if last is .Some(pid) && !waited_for(STOP_ATTEMPTS, { => !server.processes.is_running(pid) }) { return refuse("Server (pid $pid) did not exit after the stop request") }
     say("Codevisor server stopped")
     OK
 }
@@ -73,15 +78,31 @@ priv fn start_own(desk: Desk, pinned: Option<u64>) -> u8 needs { server.app.AppH
 priv fn start_detached(desk: Desk, pinned: Option<u64>) -> u64 needs { server.app.AppHost } fails { server.thrown.Thrown } {
     server.files.create_folders(desk.logs)?
     server.files.create_folders(desk.data)?
-    let command = std.sys.command(desk.program)
-    command.args = ["serve", "--host", "0.0.0.0"]
-    if pinned is .Some(port) { command.args.append_cloned(["--port", "$port"]) }
-    command.args.append_cloned(["--auth", "token", "--db", server.files.join(desk.data, server.boot.DATABASE)])
-    command.env = .Some(desk.env.entries())
+    let command = server_command(desk, pinned)
     let log = std.sys.Stream.File { path: log_file(desk), append: true }
     let pid = server.processes.leave_running(command, log)?
     server.files.write_text(pid_file(desk), "$pid\n")?
     pid
+}
+
+/// An installed app has a program of its own that starts its server. Started differently, that server would replace itself
+/// instead of leaving updates to the app.
+priv fn server_command(desk: Desk, pinned: Option<u64>) -> std.sys.Command {
+    let env = desk.env.clone()
+    env.remove(APP_STARTER)
+    if desk.env.filled(APP_STARTER) is .Some(starter) {
+        if pinned is .Some(port) { env.set("CODEVISOR_PORT", "$port") }
+        let command = std.sys.command(starter)
+        command.args = ["--server"]
+        command.env = .Some(env.entries())
+        return command
+    }
+    let command = std.sys.command(desk.program)
+    command.args = ["serve", "--host", "0.0.0.0"]
+    if pinned is .Some(port) { command.args.append_cloned(["--port", "$port"]) }
+    command.args.append_cloned(["--auth", "token", "--db", server.files.join(desk.data, server.boot.DATABASE)])
+    command.env = .Some(env.entries())
+    command
 }
 
 priv fn stop_process(desk: Desk, pid: u64, port: u64) -> u8 needs { server.app.AppHost } {

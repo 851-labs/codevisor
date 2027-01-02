@@ -13,7 +13,7 @@ fn Media.ask_size(mut m: Media, message: str) needs { screen_media.channel.Nativ
 }
 priv fn Media.send_size(m: Media) needs { screen_media.channel.Native } {
     let .Some(message) = m.size else { return }
-    let _ = screen_media.channel.call(m.handle, 14, std.bytes.of_str("{\"version\":1,\"message\":{$message}}"))
+    let _ = screen_media.channel.call(m.handle(), 14, std.bytes.of_str("{\"version\":1,\"message\":{$message}}"))
 }
 
 fn Media.sizing(mut m: Media, text: str) needs { screen_media.channel.Native } {

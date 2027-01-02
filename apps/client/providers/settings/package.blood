@@ -1,0 +1,10 @@
+/// Part: the pages of the settings about sandboxes: the providers, one profile, and setting either up.
+Package {
+    name: "client.providers.settings"
+    caps: []
+    deps: [
+        Dep { name: "api" }, Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
+        Dep { name: "client.providers" }, Dep { name: "client.icons", allow_ffi: true }, Dep { name: "client.remote" }
+        Dep { name: "client.settings.rows", allow_ffi: true }
+    ]
+}

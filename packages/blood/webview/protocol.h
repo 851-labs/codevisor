@@ -16,7 +16,7 @@ enum {
     ACTION_ZOOM_OUT, ACTION_ZOOM_RESET, ACTION_ANSWER, ACTION_CANCEL_FILE, ACTION_OPEN_FILE, ACTION_REVEAL_FILE,
     ACTION_CLEAR_FILE, ACTION_TOOLS, ACTION_CHECK, ACTION_FREEZE, ACTION_THAW, ACTION_DEVICE, ACTION_FETCH,
     ACTION_ASK_CLOSE, ACTION_OFFER, ACTION_MOUSE, ACTION_INSERT, ACTION_ENABLE, ACTION_CHOOSE, ACTION_GIVE_FILES,
-    ACTION_LEAVE,
+    ACTION_LEAVE, ACTION_RUN, ACTION_EVALUATE,
     // `Opening`, then the address, then the session of a proxy as JSON.
     ASK_OPEN = 100,
     // `Place`: the client has taken the page that a popup already has.
@@ -33,6 +33,8 @@ enum {
     // ---- Only on Linux, as ../ui/linux/guests.h says them
     // `GuestPointer`
     ASK_POINTER = 200,
+    // `GuestFinger`
+    ASK_TOUCH,
     // `GuestKey`
     ASK_KEY,
     // `Marked`, then text that an input method hasn't decided yet.
@@ -48,6 +50,8 @@ enum {
     ASK_DRAG,
     // `LentEnd`: what the page lent isn't on its way any more.
     ASK_LENT,
+    // The same as ASK_CLIPBOARD, but of what somebody selected last in any program. The middle button goes down next.
+    ASK_PASTE,
 };
 // From the browser.
 enum {
@@ -77,6 +81,8 @@ enum {
     SAY_TAKES,
     // `Lending`, then its parts. ASK_LENT answers it, sooner or later.
     SAY_LENDS,
+    // Text that somebody selected in the page.
+    SAY_SELECTED,
 };
 // `window` only on Windows. Pixels for each point, and how often in a second the screen shows something new, only on Linux.
 typedef struct { uint64_t window; int32_t width, height; float scale, each_second; } Place;

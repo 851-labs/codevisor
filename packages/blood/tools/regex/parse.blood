@@ -6,13 +6,17 @@ struct CharSet {
     low: u64 = 0
     high: u64 = 0
     ranges: Vec<(u32, u32)> = []
-    words: bool = false
-    spaces: bool = false
-    /// What isn't a word, a space or a digit: so nearly everything above 128.
-    not_words: bool = false
-    not_spaces: bool = false
-    not_digits: bool = false
+    classes: Vec<Class> = []
     negated: bool = false
+}
+/// What `\w` and the like stand for from 128 on, where no character is a digit.
+@derive(Copy, Eq) enum Class { Word, NotWord, Space, NotSpace, NotDigit }
+priv fn Class.has(k: Class, c: std.text.Char) -> bool {
+    match k {
+        .Word => is_word(c), .NotWord => !is_word(c)
+        .Space => std.text.is_whitespace(c), .NotSpace => !std.text.is_whitespace(c)
+        .NotDigit => true
+    }
 }
 @derive(Copy) enum Assertion { LineStart, LineEnd, TextStart, TextEnd, LastLineEnd, WordBoundary, NotWordBoundary }
 enum Node {
@@ -50,28 +54,24 @@ priv fn is_in_class(c: std.text.Char, letter: u32) -> bool {
 /// Adds what `\w` and the like stand for, and says whether it is one of them.
 priv fn CharSet.add_class(mut s: CharSet, letter: u32) -> bool {
     for c in 0u32..128 { if is_in_class(std.text.Char(c), letter) { s.add(c, c) } }
-    match letter {
-        'w' => { s.words = true }
-        'W' => { s.not_words = true }
-        's' => { s.spaces = true }
-        'S' => { s.not_spaces = true }
-        'D' => { s.not_digits = true }
-        'd' => {}
+    let class: Class = match letter {
+        'w' => .Word, 'W' => .NotWord, 's' => .Space, 'S' => .NotSpace, 'D' => .NotDigit
+        'd' => return true
         _ => return false
     }
+    s.classes.push(class)
     true
 }
 /// Whether a character from 128 on is in it.
 fn CharSet.has_non_ascii(s: CharSet, c: std.text.Char) -> bool {
-    let is_in = s.not_digits || s.words && is_word(c) || s.not_words && !is_word(c)
-        || s.spaces && std.text.is_whitespace(c) || s.not_spaces && !std.text.is_whitespace(c)
-    (is_in || s.ranges.any({ r => c >= r.0 && c <= r.1 })) != s.negated
+    (s.classes.any({ k => k.has(c) }) || s.ranges.any({ r => c >= r.0 && c <= r.1 })) != s.negated
 }
 fn CharSet.may_have_non_ascii(s: CharSet) -> bool {
-    s.negated || s.words || s.not_words || s.spaces || s.not_spaces || s.not_digits || !s.ranges.is_empty()
+    s.negated || !s.classes.is_empty() || !s.ranges.is_empty()
 }
 
 /// `groups` counts the whole match too. `starts_at_line` and `dot_all` are what `(?m)` and `(?s)` say.
+// Independent: a pattern can ask for either, for both or for neither.
 struct Parser { text: Vec<u32>, at: u64, sets: Vec<CharSet>, groups: u64, by_line: bool, dot_all: bool }
 
 fn Parser.new(text: str) -> Parser {

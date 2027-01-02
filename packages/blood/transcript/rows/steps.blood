@@ -14,6 +14,8 @@ pub struct WorkStep {
     /// Short visible name when the full title includes a status for the tooltip and screen reader.
     pub caption: str = ""
     pub symbol: kit.Symbol = .None
+    /// The icon of the app or site that it used, in place of the symbol.
+    pub picture: Option<StepPicture> = .None
     /// The file it read. Its line then says "Read" and the name of the file, which is a link. Give it a
     /// `title` that says the same, for a screen reader.
     pub file: str = ""
@@ -26,8 +28,31 @@ pub struct WorkStep {
     pub opens_message: bool = false
     /// Its arrow comes first and its title is as strong as a label.
     pub has_leading_arrow: bool = false
+    /// Something went wrong that the person has to know.
+    pub is_warning: bool = false
+    /// It goes on at the moment: a light passes over its title. For a group, while one of its steps does.
+    pub is_running: bool = false
+    /// It happened between the messages: its words stand in the middle, between two rules.
+    pub divider: Option<Divider> = .None
     pub open: bool = false
     pub children: Vec<WorkStep> = []
+}
+
+/// What a divider says. The name of whoever did it is stronger than the rest. `title` has the same for a screen reader.
+@derive(Eq) pub struct Divider {
+    pub name: str = "", pub words: str, pub has_name_last: bool = false
+    /// What it still waits for.
+    pub aside: str = ""
+    /// Whether its words show now.
+    pub is_open: bool = false
+}
+
+/// The icon of an app has its own shape and some room around it. That of a site is a small tile.
+@derive(Copy, Eq) pub enum PictureShape { Tile, App }
+@derive(Eq) pub struct StepPicture {
+    pub source: str, pub shape: PictureShape
+    /// A light plate under dark lines, which a dark page would swallow.
+    pub has_plate: bool = false
 }
 
 /// A subagent, by the harness's name for it.
@@ -56,6 +81,14 @@ fn Line.link_text(l: Line) -> Option<LinkText> {
 @derive(Copy, Eq) enum Placement { Plain, Header, Entry, Thinking, RunChip }
 /// Byte length of the command before the output, in the same selectable block.
 @derive(Copy, Eq) pub enum OutputStyle { Plain, Terminal(u32), Source, Patch }
+/// The type of everything that is in a card.
+priv fn printed_font() -> ui.Font { ui.Font.sized(10.0, ui.FACE_MONO) }
+/// Sets what was added to `doc` last in that type.
+fn set_printed_font(mut doc: kit.markdown.Doc) {
+    let last = doc.pieces.len() - 1
+    for i in 0..doc.pieces[last].spans.len() { doc.pieces[last].spans[i].font = printed_font() }
+    doc.pieces[last].hash = std.hash.mix64(doc.pieces[last].hash ^ 10)
+}
 /// One line of work. Its children follow it, up to `children_end`.
 struct Line {
     edits: Option<EditCount> = .None
@@ -65,6 +98,7 @@ struct Line {
     title: str
     caption: str = ""
     symbol: kit.Symbol = .None
+    picture: Option<StepPicture> = .None
     file: str = ""
     subagent: Option<SubagentLink> = .None
     open: bool = false
@@ -78,6 +112,9 @@ struct Line {
     images: Vec<kit.images.Image> = []
     opens_message: bool = false
     has_leading_arrow: bool = false
+    is_warning: bool = false
+    is_running: bool = false
+    divider: Option<Divider> = .None
     /// Its title on the way from another one.
     text_change: Option<kit.TextTransition> = .None
     /// When it came to a section that was there already.
@@ -97,12 +134,17 @@ fn Line.key(l: Line, row: RowId, index: u64) -> u64 {
 }
 fn Row.line_id(row: Row, index: u64) -> LineId { LineId { row: row.id, key: row.lines[index].key(row.id, index) } }
 fn Line.is_text(l: Line) -> bool { l.blocks_end > l.first_block }
+/// What a step printed or changed, in a card of its own.
+@budget(max_heap_allocs: 0)
+fn Line.is_card(l: Line) -> bool { !(l.output_style is .Plain) }
 @budget(max_heap_allocs: 0)
 fn Line.is_strip(l: Line) -> bool { !l.images.is_empty() }
 fn Line.has_same_content(a: Line, b: Line) -> bool {
     a.output_style == b.output_style && a.edits == b.edits
         && a.caption == b.caption
         && a.placement == b.placement && a.id == b.id && a.title == b.title && a.symbol == b.symbol && a.file == b.file
+        && a.picture == b.picture && a.divider == b.divider
+        && a.is_warning == b.is_warning && a.is_running == b.is_running
         && a.subagent == b.subagent && a.children_end == b.children_end
         && a.is_in_group == b.is_in_group && a.first_block == b.first_block && a.blocks_end == b.blocks_end
         && a.opens_message == b.opens_message
@@ -136,7 +178,8 @@ priv fn add_step(
             placement, opens_message: step.opens_message
             caption: step.caption.clone()
             id: step.id, has_leading_arrow: step.has_leading_arrow, title: step.title.clone()
-            symbol: step.symbol.clone()
+            symbol: step.symbol.clone(), picture: step.picture.clone(), divider: step.divider.clone()
+            is_warning: step.is_warning, is_running: step.is_running
             file: step.file.clone(), subagent: step.subagent.clone(), open: step.open, is_in_group: child
         })
     }
@@ -158,6 +201,7 @@ priv fn add_step(
             code.blocks[0].kind = .ToolOutput
             doc.add(move code)
         }
+        if !(step.output_style is .Plain) { set_printed_font(mut doc) }
         let leads = step.has_leading_arrow || led
         lines.push(
             Line {

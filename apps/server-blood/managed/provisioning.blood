@@ -6,17 +6,17 @@ priv const SETUP_MS: u64 = 30000
 priv const ENROLLMENT: [str; 3] = ["sandboxId", "inviteCode", "name"]
 
 pub fn provision(data: str, home: str, input: str) needs { server.app.AppHost } fails { Trouble } {
-    if server.files.exists_itself(assignment_path(data)) { fail trouble(0, "This machine already has a sandbox assignment") }
+    if server.files.exists_itself(assignment_path(data)) { fail broken("This machine already has a sandbox assignment") }
     let wanted = server.values.parse_json_text(input) ?? server.values.missing()
-    for name in ENROLLMENT { if wanted.filled(name) is .None { fail trouble(0, "The sandbox setup needs $name") } }
+    for name in ENROLLMENT { if wanted.filled(name) is .None { fail broken("The sandbox setup needs $name") } }
     let sandbox = wanted.said("sandboxId")
 
     checked(try server.files.create_private_folder(data))?
-    let identity = server.cloud.redeem(data, wanted.said("inviteCode"), wanted.said("name")) catch { failure => fail trouble(0, failure.message) }
+    let identity = server.cloud.redeem(data, wanted.said("inviteCode"), wanted.said("name")) catch { failure => fail broken(failure.message) }
     server.cloud.refresh_endpoints(data, identity.address)
     let path = "/api/machine/sandboxes/${server.text.uri_component(sandbox)}/runner-setup"
     let answer = asked_cloud(data, identity, path, SETUP_MS)?
-    if !answer.is_ok() { fail trouble(0, "Cloud refused runner setup (${answer.status})") }
+    if !answer.is_ok() { fail broken("Cloud refused runner setup (${answer.status})") }
     let setup = setup_in(answer)?
 
     let base = server.files.join(home, PROJECT_FOLDER)
@@ -29,14 +29,14 @@ pub fn provision(data: str, home: str, input: str) needs { server.app.AppHost } 
 
 fn asked_cloud(data: str, identity: server.cloud.Identity, path: str, timeout_ms: u64) -> server.https.Answer needs { server.app.AppHost } fails { Trouble } {
     let headers: Vec<server.https.Header> = [server.https.Header { name: "x-api-key", value: identity.api_key.clone() }]
-    let request = server.https.Request { url: server.cloud.api_url(data, identity.address, path), method: "POST", headers, timeout_ms, is_local: server.cloud.is_plain(identity.address), stays_put: true }
+    let request = server.https.Request { url: server.cloud.api_url(data, identity.address, path), method: "POST", headers, timeout_ms, reach: server.https.plain_or_secure(server.cloud.is_plain(identity.address)), stays_put: true }
     answer_unless(request, { => false })?
 }
 
 priv fn setup_in(answer: server.https.Answer) -> server.values.Value fails { Trouble } {
-    let setup = server.shapes.trimmed("ManagedRunnerSetup", server.values.parse_json(answer.body) ?? server.values.missing()) ?? fail trouble(0, "Invalid runner setup")
+    let setup = server.shapes.trimmed("ManagedRunnerSetup", server.values.parse_json(answer.body) ?? server.values.missing()) ?? fail broken("Invalid runner setup")
     let key = std.enc.base64_decode_vec_with(std.bytes.of_str(setup.said("chatKey")), .UrlNoPad, .Lenient) ?? []
-    if key.len() != CHAT_KEY_BYTES { fail trouble(0, "Invalid runner chat key") }
+    if key.len() != CHAT_KEY_BYTES { fail broken("Invalid runner chat key") }
     setup
 }
 
@@ -45,7 +45,7 @@ priv fn prepare_checkout(data: str, setup: server.values.Value, folder: str) nee
         clone_managed_repository(data, folder, url, setup.owned("gitToken"))?
         return with_own_git({ git => checked(try server.checkouts.checkout_new_branch(git, "codevisor/${setup.said("projectId")}", .None, own_place(folder)))? })?
     }
-    if server.files.exists_itself(folder) { fail trouble(0, "$folder already exists") }
+    if server.files.exists_itself(folder) { fail broken("$folder already exists") }
     checked(try server.files.create_private_folder(folder))?
     with_own_git({ git =>
         checked(try git.do_it("init", ["init", "-b", "main"], own_place(folder)))?

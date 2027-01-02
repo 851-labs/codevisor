@@ -1,25 +1,64 @@
 namespace client.desktop
 
-/// Restoring a workspace never starts screen capture or asks for control.
+/// A desktop connects by itself as soon as a person sees it, also after a restart. A tab that nobody looks at never
+/// starts a picture: not the restored workspace, not a tab behind another one, only what shows in a window in front.
+/// `Desk` lets go of one that was out of sight for long. Nothing of this takes control. After somebody closed or
+/// refused the connection it doesn't come back by itself in this run. The button stays for that.
 pub enum Pane {
     Choose(Option<str>)
-    Offered(client.workspaces.DesktopSupport, Option<str>)
-    Requested(Transport)
+    Offered(client.workspaces.DesktopSupport, Option<str>, client.workspaces.DesktopStart)
+    Requested(Transport, client.workspaces.DesktopStart)
     Viewing(State)
 }
 pub enum PaneMsg {
-    Offer(client.workspaces.DesktopSupport)
+    Offer(client.workspaces.DesktopSupport, client.workspaces.DesktopStart)
+    /// A person looks at it.
+    Seen
     Linux, Mac, Setup, Start(client.workspaces.MachineId), Detach, Viewer(Msg)
+}
+
+/// What a message says about the connection to a machine: that somebody ended it, or that a person wants it.
+@derive(Copy, Eq) pub enum Wish { Ended, Wanted }
+pub fn Msg.wish(m: Msg) -> Option<Wish> {
+    if m is .Connect { return .Some(.Wanted) }
+    let refused = m is .Connection(.Failed(.TakenOver(_) | .InUse(_) | .StoppedOnHost | .SessionSwitched))
+    if refused || m is .Stop { .Some(.Ended) } else { .None }
+}
+pub fn PaneMsg.wish(m: PaneMsg) -> Option<Wish> {
+    match m {
+        .Setup | .Detach => .Some(.Ended), .Linux | .Mac => .Some(.Wanted)
+        .Viewer(m) => m.wish(), .Offer(_, _) | .Seen | .Start(_) => .None
+    }
+}
+
+/// For a person who has just chosen it, so it doesn't ask again. It only looks, as one that connects by itself.
+pub fn Pane.chosen(support: client.workspaces.DesktopSupport, display: Option<str>) -> Pane {
+    if target(support, display) is .Some(to) { return .Requested(to, .BySight) }
+    .Offered(support, display.clone(), .ByHand)
+}
+priv fn target(support: client.workspaces.DesktopSupport, display: Option<str>) -> Option<Transport> {
+    match support {
+        .LinuxSetup | .Vnc => .Some(.Vnc), .Mac => .Some(.Native(display.clone() ?? ""))
+        .Missing | .Offline | .Unsupported | .ThisMac => .None
+    }
 }
 
 pub fn Pane.on(mut s: Pane, move m: PaneMsg, mut c: ui.Cmds<PaneMsg>) {
     match move m {
-        .Offer(support) => if s is .Choose(display) | .Offered(_, display) {
-            s = .Offered(support, display.clone())
+        .Offer(support, start) => if s is .Choose(display) | .Offered(_, display, _) {
+            s = .Offered(support, display.clone(), start)
         }
-        .Linux => if s is .Offered(.LinuxSetup, _) | .Offered(.Vnc, _) { s = .Requested(.Vnc) }
-        .Mac => if s is .Offered(.Mac, display) { s = .Requested(.Native(display.clone() ?? "")) }
-        .Start(machine) => if s is .Requested(target) { s = .Viewing(State.open(machine.clone(), target.clone())) }
+        .Seen => if s is .Offered(support, display, .BySight) && target(support, display) is .Some(to) {
+            s = .Requested(to, .BySight)
+        }
+        .Linux | .Mac => if s is .Offered(support, display, _) && target(support, display) is .Some(to) {
+            s = .Requested(to, .ByHand)
+        }
+        .Start(machine) => if s is .Requested(target, start) {
+            let part = State.open(machine.clone(), target.clone())
+            if start is .BySight { part.only_look() }
+            s = .Viewing(move part)
+        }
         .Setup | .Detach | .Viewer(.Stop) => if s is .Viewing(part) {
             let display: Option<str> = if part.transport is .Native(id) && !id.is_empty() { .Some(id.clone()) }
                 else { .None }
@@ -39,6 +78,12 @@ pub fn Pane.toolbar(s: Pane, size: ui.Size, p: kit.Palette, mut v: ui.View<PaneM
     v.scope("viewer", { (move m: Msg) -> PaneMsg => .Viewer(move m) }) { mut v => part.toolbar(size, p, mut v) }
 }
 
+/// The details and the settings that open from the controls, over everything else of the window.
+pub fn Pane.draw_tips(s: Pane, p: kit.Palette, mut v: ui.View<PaneMsg>) {
+    let .Viewing(part) = s else { return }
+    v.scope("viewer", { (move m: Msg) -> PaneMsg => .Viewer(move m) }) { mut v => part.draw_tips(p, mut v) }
+}
+
 pub fn Pane.draw(s: Pane, size: ui.Size, controls: Controls, p: kit.Palette, mut v: ui.View<PaneMsg>) {
     if s is .Viewing(part) {
         let setup = part.transport is .Vnc && part.connection is .Failed(_)
@@ -51,12 +96,13 @@ pub fn Pane.draw(s: Pane, size: ui.Size, controls: Controls, p: kit.Palette, mut
     }
     v.col("choice", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_M }) { mut v =>
         v.describe_name("Desktop")
-        if s is .Requested(_) { kit.spinner(mut v, "opening", "Opening desktop", 16.0, p); return }
+        if s is .Requested(_, _) { kit.spinner(mut v, "opening", "Opening desktop", 16.0, p); return }
         let label = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
-        let .Offered(support, _) = s else {
+        let .Offered(support, _, start) = s else {
             kit.spinner(mut v, "checking", "Checking desktop", 16.0, p)
             return
         }
+        if start is .BySight && support.available() && v.look().active { v.tell_first(.Seen) }
         let title = match support {
             .Missing => "This machine is no longer available."
             .Offline => "This machine is offline."
@@ -67,9 +113,13 @@ pub fn Pane.draw(s: Pane, size: ui.Size, controls: Controls, p: kit.Palette, mut
         v.text("title", title, label)
         if support is .LinuxSetup | .Vnc {
             kit.button(mut v, "linux", "Open Linux Desktop", kit.Button {}, p, .Linux)
+            v.main_stop()
         }
         if support is .LinuxSetup { kit.button(mut v, "setup", "Desktop Setup", kit.Button {}, p, .Setup) }
-        if support is .Mac { kit.button(mut v, "mac", "View Mac Display", kit.Button {}, p, .Mac) }
+        if support is .Mac {
+            kit.button(mut v, "mac", "View Mac Display", kit.Button {}, p, .Mac)
+            v.main_stop()
+        }
     }
 }
 
@@ -132,7 +182,7 @@ pub fn State.preview_status(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg
     v.col("status", box) { mut v =>
         match s.connection {
             .Failed(reason) => {
-                v.text_box("reason", sentence(reason, name), .Fill, .Hug, quiet)
+                v.text_box("reason", s.explain(reason), .Fill, .Hug, quiet)
                 kit.button(mut v, "retry", retry_title(reason), small, p, .Connect)
             }
             .Off => kit.button(mut v, "open", "Connect", small, p, .Connect)

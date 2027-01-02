@@ -70,7 +70,7 @@ priv fn is_cancelled(app: server.app.App, key: str) -> bool {
 
 priv fn cancelled() -> server.link.Failure {
     let thrown = server.checkouts.clone_cancelled()
-    server.link.Failure { operation: "clone", message: thrown.message.clone(), thrown: .Some(thrown) }
+    server.link.Failure { operation: "clone", message: thrown.message.clone(), reason: .Thrown { thrown } }
 }
 
 struct ExistingProject { project: server.values.Value, folder: str }
@@ -108,8 +108,8 @@ priv fn clone_new(app: server.app.App, clone: Clone, key: str, env: server.value
             abandon(app, clone, message, .None, made)?
             fail server.db.Failure { message, code, missing }
         },
-        server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, thrown } => {
-            let failure = server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, thrown }
+        server.link.Failure { operation, message, reason } => {
+            let failure = server.link.Failure { operation, message, reason }
             abandon(app, clone, failure.message, if failure.is_named("CloneError") { failure.code() } else { .None }, made)?
             fail failure
         },
@@ -139,9 +139,10 @@ priv fn clone_into_place(app: server.app.App, clone: Clone, key: str, env: serve
     let url = clone.url.clone()
     if !destination.is_on("adopt") {
         tell_stage(app, clone, "connecting")?
-        let reached = reach(app, clone.url, env, { => is_cancelled(app, key) })?
-        if !reached.is_ok { fail unreached(reached) }
-        url = reached.url.clone()
+        url = match reach(app, clone.url, env, { => is_cancelled(app, key) })? {
+            .Ok { url: works } => works.clone(),
+            .Failed { code, message } => fail unreached(code, message),
+        }
         let _ = app.runner.checkouts("createDirectory", [server.values.text(server.files.folder_of(folder))])?
         made = .Some(folder.clone())
         fetch(app, clone, url, folder, key, env)?
@@ -159,8 +160,8 @@ priv fn clone_into_place(app: server.app.App, clone: Clone, key: str, env: serve
     project
 }
 
-priv fn unreached(reached: Reached) -> server.link.Failure {
-    server.link.Failure { operation: "clone", message: reached.message.clone(), thrown: .Some(server.checkouts.clone_error(reached.message, reached.code)) }
+priv fn unreached(code: Option<str>, message: str) -> server.link.Failure {
+    server.link.Failure { operation: "clone", message: message.clone(), reason: .Thrown { thrown: server.checkouts.clone_error(message, code) } }
 }
 
 priv fn saved_project(app: server.app.App, clone: Clone, folder: str, url: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {

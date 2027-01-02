@@ -25,3 +25,36 @@ for (const broken of [CLIENT, ENGINE, null]) {
     assert.match(run.stdout, new RegExp(`test ${CLIENT} .*\n.*test ${ENGINE} `))
   })
 }
+
+const RED = "client.window.a test that was red: assert failed"
+function chosen(what, env) {
+  const program = join(import.meta.dirname, "ci-tests.mjs")
+  const from = { ...process.env, BASE_COMMIT: "HEAD", CLIENT_SYSTEM: "mac", CLIENT_TESTS: "live", RED_TESTS: "", ...env }
+  const run = spawnSync("node", [program, what], { cwd: join(import.meta.dirname, "../../.."), env: from, encoding: "utf8" })
+  assert.equal(run.status, 0, run.stderr)
+  return run.stdout.trim()
+}
+
+test("after a merge a Mac runs the client's ordinary tests only where one was red", () => {
+  assert.equal(chosen("parts", {}), "[]")
+  assert.equal(chosen("parts", { RED_TESTS: RED }), '["client-few","test-few"]')
+  assert.match(chosen("client-few", { RED_TESTS: RED }), /^(?:apps\/client\/window\/\S+\n?)+$/)
+  const all = JSON.parse(chosen("parts", { BASE_COMMIT: "" }))
+  assert.ok(all.length > 1 && all.every((part) => part.startsWith("test-")))
+})
+
+test("a red live test runs again without the ordinary tests of its package", () => {
+  const red = "kit.glass_contrast_tests.Labels on glass have a contrast of 4.5 over any color, and secondary text one of 3: no"
+  assert.equal(chosen("parts", { RED_TESTS: red }), '["test-few"]')
+  assert.match(chosen("test-few", { RED_TESTS: red }), /kit\/glass_contrast_tests\.blood/)
+})
+
+test("a red test of an unknown package brings all tests back", () => {
+  const all = JSON.parse(chosen("parts", { RED_TESTS: "nobody.knows this: no" }))
+  assert.ok(all.some((part) => part.startsWith("client-")) && all.some((part) => part.startsWith("test-")))
+})
+
+test("Windows runs the client's tests again while one of them is red", () => {
+  assert.equal(chosen("differs", { CLIENT_SYSTEM: "windows" }), "false")
+  assert.equal(chosen("differs", { CLIENT_SYSTEM: "windows", RED_TESTS: RED }), "true")
+})

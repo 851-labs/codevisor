@@ -6,7 +6,7 @@ priv const DISCOVERY_PATH: str = "/.well-known/codevisor"
 
 pub fn refresh_endpoints(data: str, address: str) needs { std.sys.Fs, server.files.Access, std.sys.Random, std.os.Libc, server.https.Https } {
     let origin = without_slashes(address)
-    let answer: Option<server.https.Answer> = try server.https.Request { url: "$origin$DISCOVERY_PATH", timeout_ms: DISCOVERY_MS, most_bytes: DISCOVERY_BYTES, is_local: is_plain(origin) }.send()
+    let answer: Option<server.https.Answer> = try server.https.Request { url: "$origin$DISCOVERY_PATH", timeout_ms: DISCOVERY_MS, most_bytes: DISCOVERY_BYTES, reach: server.https.plain_or_secure(is_plain(origin)) }.send()
     let .Some(known) = answer else { return }
     if known.status < 200 || known.status >= 300 { return }
     let .Some(body) = server.values.parse_json(known.body) else { return }

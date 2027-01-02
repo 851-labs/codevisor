@@ -52,6 +52,10 @@ pub fn State.draw(
     v.end(move g)
 
     let (from, to) = shown
+    if v.has_reader() {
+        from = std.num.max(t.first(), from.saturating_sub(READER_LINES))
+        to = std.num.min(t.end(), to + READER_LINES)
+    }
     v.describe(0, t.text_between(terminal.Place { line: from, col: 0 }, terminal.Place { line: to, col: 0 }))
     v.describe_role(.TextArea)
     v.describe_name(name)
@@ -332,10 +336,11 @@ priv fn State.reply(s: State, move e: ui.InputEvent, f: Frame) -> ui.Reply<Msg> 
                 let moved = s.reported_cell != .Some((col, row))
                 return if moved { .Send(.Mouse { kind: .Move(.Some(b)), col, row, mods }) } else { .Take }
             }
-            if s.selection_drag.pressed is .Some(from) {
-                let pull = if e.y < f.top { e.y - f.top } else if e.y > f.top + f.h { e.y - f.top - f.h } else { 0.0 }
-                if spot == from && pull == 0.0 && !s.selection_drag.has_moved { return .Take }
-                return .Send(.Drag { spot, overshoot: pull })
+            let pull = s.selection_drag.pull(spot, e.y, f.top, f.top + f.h)
+            match s.selection_drag.hold(spot, pull) {
+                .Free => {}
+                .Rests => return .Take
+                .Drags => return .Send(.Drag { spot, overshoot: pull })
             }
             if theirs && t.modes().mouse == .Moves && s.reported_cell != .Some((col, row)) {
                 return .Send(.Mouse { kind: .Move(.None), col, row, mods })

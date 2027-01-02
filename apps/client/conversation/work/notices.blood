@@ -18,134 +18,89 @@ pub fn creation_prompt(id: str, at: str) -> client.chats.Prompt {
 }
 
 fn is_notice(p: client.chats.Prompt) -> bool {
-    p.source is .Agent { .. } | .App(_) | .Event | .ForkMarker
+    p.source is .Agent { .. } | .App { .. } | .Event | .ForkMarker
 }
 
 /// Who a message in the queue is from, and what an event says. Empty for what a person wrote.
 fn notice_title(p: client.chats.Prompt, senders: Vec<Child>) -> str {
     match p.source {
         .Written | .External => ""
-        .Event => event_step(p.text, p.id, senders).title
+        .Event => event_step(p.text, senders).title
         .ForkMarker => "Chat forked"
-        .Agent { chat, machine } => sender_name(senders, chat, machine)
-        .App(plugin) => plugin.clone()
+        .Agent { chat, machine } => by_agent(chat, machine.clone(), "", senders, "").name
+        .App { plugin, .. } => plugin.clone()
     }
 }
 
-fn notice_row(p: client.chats.Prompt, text: str, senders: Vec<Child>) -> Option<transcript.Row> {
+/// `waits` says what it still waits for while it is on its way to the agent.
+fn notice_row(
+    p: client.chats.Prompt, text: str, senders: Vec<Child>, waits: str = "", is_open: bool = false
+) -> Option<transcript.Row> {
     let id = row_id(p.id, "prompt")
     let step = match p.source {
         .Written | .External => return .None
-        .Event => event_step(text, p.id, senders)
-        .ForkMarker => transcript.WorkStep {
-            title: "Chat forked", symbol: client.icons.Icon.Chat.symbol(), detail: text.clone()
-        }
-        .Agent { chat, machine } => {
-            let from = sender_name(senders, chat, machine)
-            transcript.WorkStep {
-                title: "$from sent a message", symbol: client.icons.Icon.Chat.symbol(), note: text.clone()
-            }
-        }
-        .App(plugin) => transcript.WorkStep {
-            title: "$plugin sent a message", symbol: client.icons.Icon.Chat.symbol(), note: text.clone()
+        .Event => event_step(text, senders)
+        .ForkMarker => transcript.WorkStep { title: text.clone(), symbol: client.icons.Icon.Branch.symbol() }
+        .Agent { chat, machine } => by_agent(chat, machine.clone(), "", senders, "sent a message").step()
+        .App { plugin, .. } => transcript.WorkStep {
+            title: "$plugin sent a message", symbol: client.icons.Icon.Chat.symbol(), note: with_quotes(text)
         }
     }
     if p.source is .Event && p.style is .Direct(.Some(time)) {
         return .Some(transcript.Row.marker(.Sparkles, step.title, time).with_id(id))
     }
+    if step.divider is .Some(words) {
+        step.divider = .Some(transcript.Divider { aside: waits.clone(), is_open, ..words.clone() })
+    }
     step.id = .Some(id)
-    .Some(transcript.Row.work(step).with_id(id))
+    let assets = kit.markdown.Assets { workspace_files: true, presentation: .Conversation }
+    .Some(transcript.Row.work_with_assets(step, assets).with_id(id))
 }
 
-priv fn sender_name(senders: Vec<Child>, chat: str, machine: Option<str>) -> str {
-    let title = ""
+/// The words of a message with what it quotes as quotations, and not as the tags that they travel in.
+fn with_quotes(text: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let offset = text[at..].find("<codevisor-quote") ?? break
+        out.push(text[at..at + offset])
+        at += offset
+        let .Some((_, words, count, _)) = transcript.quote_tag(text[at..]) else {
+            out.push("<")
+            at += 1
+            continue
+        }
+        if !out.is_empty() && !out.ends_with("\n\n") { out.push(if out.ends_with("\n") { "\n" } else { "\n\n" }) }
+        out.push("> ${words.trim().replace("\n", "\n> ")}\n\n")
+        at += count
+        while at < text.len() && text.byte(at) <= ' ' { at += 1 }
+    }
+    out.push(text[at..])
+    out
+}
+
+/// None when nobody has this id, or more than one does.
+fn sender(senders: Vec<Child>, chat: str, machine: Option<str>) -> Option<Child> {
+    let found: Option<Child> = .None
     for child in senders {
         if child.chat.text != chat { continue }
         if machine is .Some(host) && host != child.machine.text && host != child.server_id { continue }
-        if !title.is_empty() { return "Agent" }
-        title = child.title.clone()
+        if found.is_some() { return .None }
+        found = .Some(child.clone())
     }
-    if title.is_empty() { "Agent" } else { title }
+    found
 }
 
-priv const OPEN_EVENT: str = "<codevisor-event "
-priv const END_EVENT: str = "</codevisor-event>"
-
-/// A single wake can report several independent tasks. Each detail has a stable disclosure.
-fn event_step(text: str, owner: str, senders: Vec<Child>) -> transcript.WorkStep {
-    let items: Vec<transcript.WorkStep> = []
-    let pos: u64 = 0
-    while pos < text.len() {
-        let start = text[pos..].find(OPEN_EVENT) ?? break
-        pos += start + OPEN_EVENT.len()
-        let stop = text[pos..].find(">") ?? break
-        let header = text[pos..pos + stop]
-        let body = pos + stop + 1
-        let end = text[body..].find(END_EVENT) ?? break
-        let (title, icon) = event_title(header, senders)
-        items.push(transcript.WorkStep {
-            id: .Some(row_id(owner, "event ${items.len()}")), title, symbol: icon.symbol()
-            detail: text[body..body + end].trim().clone()
-        })
-        pos = body + end + END_EVENT.len()
-    }
-    if items.is_empty() {
-        return transcript.WorkStep { title: "Update", detail: text.clone(), symbol: client.icons.Icon.Chat.symbol() }
-    }
-    if items.len() == 1 { return items.try_remove(0) ?? transcript.WorkStep {} }
-    transcript.WorkStep {
-        title: "${items[0].title} and ${items.len() - 1} more", symbol: items[0].symbol.clone(), children: move items
-    }
-}
-
-priv fn attribute(header: str, key: str) -> str {
-    let start: u64 = 0
-    while start < header.len() {
-        let eq = header[start..].find("=\"") ?? break
-        let name = header[start..start + eq].trim()
-        let body = start + eq + 2
-        let n = header[body..].find("\"") ?? break
-        if name == key {
-            let raw = header[body..body + n].clone()
-            return raw.replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
-        }
-        start = body + n + 1
-    }
-    ""
-}
-
-priv fn event_title(header: str, senders: Vec<Child>) -> (str, client.icons.Icon) {
-    let kind = attribute(header, "type")
-    let failed = attribute(header, "status") == "failed" || attribute(header, "state") == "failed"
-    match kind {
-        "execution.job_finished" => (if failed { "Job failed" } else { "Job finished" }, .Terminal)
-        "exec.task_finished" | "harness.task_finished" => {
-            (if failed { "Background task failed" } else { "Background task finished" }, .Terminal)
-        }
-        "session.message" => {
-            let from = sender_name(senders, attribute(header, "fromAgentId"), .None)
-            ("$from sent a message", .Chat)
-        }
-        "session.turn_ended" => ("Agent finished", .Done)
-        "session.errored" => ("Agent hit an error", .Failed)
-        "session.waiting_for_user" => ("Agent asked a question", .NeedsAnswer)
-        "session.restarted" => ("Codevisor restarted", .Again)
-        "session.usage_limit_reset" => ("Usage limit reset", .Waiting)
-        "question.answered" => ("Answer delivered", .NeedsAnswer)
-        "bot.created" => ("Bot created", .Chat)
-        "thread.message" => ("Thread reply", .BotThreads)
-        "feed.post" => ("Feed post", .Chat)
-        "plugin.event" => {
-            let label = attribute(header, "label")
-            let title = if label.is_empty() { attribute(header, "eventTitle") } else { label }
-            (if title.is_empty() { "Plugin event" } else { title }, .Chat)
-        }
-        _ => ("Update", .Chat)
-    }
+/// The mark comes once the turn is over. Until then the line of activity says it.
+fn shows_compaction(t: client.chats.Turn) -> bool { t.compaction is .Done && !(t.progress is .Running(_)) }
+fn compaction_row(t: client.chats.Turn) -> transcript.Row {
+    let symbol = client.icons.Icon.Compacted.symbol()
+    transcript.Row.work(transcript.WorkStep { title: "Context compacted", symbol }).with_id(row_id(t.id, "compaction"))
 }
 
 fn State.surroundings(s: State) -> Surroundings {
     Surroundings {
-        access: s.access, senders: s.children.items.clone(), clock: s.resume_clock.clone(), power: s.power.clone()
+        access: s.access, senders: s.senders(), clock: s.resume_clock.clone(), power: s.power.clone()
+        art: s.art.clone(), words: s.words.row(), start: s.start.clone()
     }
 }

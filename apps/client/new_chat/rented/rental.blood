@@ -5,7 +5,7 @@ namespace client.new_chat
 priv const MOST_TRIES: u64 = 5
 enum SetupLog { Resting, Wanted, Reading(core.RequestId) }
 
-priv fn looks_again(why: api.Failure) -> bool { why.is_for_later() || why is .Unreadable { .. } }
+fn looks_again(why: api.Failure) -> bool { why.is_for_later() || why is .Unreadable { .. } }
 
 fn State.rented(s: State, text: Prompt, step: Step, asked: core.RequestId, result: Result<api.Sandbox, api.Failure>)
     -> Progress {
@@ -37,13 +37,16 @@ fn State.rented(s: State, text: Prompt, step: Step, asked: core.RequestId, resul
                 return .Failed(text.clone(), again, "The sandbox was removed before it was ready.")
             }
         }
-        .Scratch | .Worktree(_, _) | .CheckTree(_, _) | .Start(_) | .Mode(_, _) => {}
+        .Claim(_) => if why.is_for_later() { return .Disconnected(text.clone(), step.clone(), asked) }
+        .Scratch | .Worktree(_, _) | .CheckTree(_, _) | .Start(_) | .Mode(_, _) | .Agent(_) | .Choose(_) => {}
     }
     .Failed(text.clone(), step.clone(), why.message())
 }
 
 fn State.rental_id(s: State) -> Option<str> {
-    if s.first is .Some(page) && page.intent.rental is .Some(r) { r.id.clone() } else { .None }
+    let page = s.first?
+    if page.intent.rental is .Some(r) { return r.id.clone() }
+    if page.there is .Some(_) && page.box is .Some(box) { .Some(box.id.clone()) } else { .None }
 }
 fn State.want_log(mut s: State) {
     if s.first is .Some(page) && page.log is .Resting && page.box is .Some(_) { s.set_log(.Wanted) }
@@ -64,7 +67,7 @@ fn State.take_log(mut s: State, id: core.RequestId, answer: client.projects.Answ
     if !(s.first is .Some(page) && page.log is .Reading(active) && active == id) { return true }
     s.set_log(.Resting)
     let .Ok(all) = result else { return true }
-    let lines = log_text(all)
+    let lines = client.rentals.log_text(all)
     let body = std.text.join(lines, "\n")
     s.lines = kit.terminal.LogState.new()
     s.line_count = lines.len()
@@ -100,9 +103,10 @@ fn State.draw_setup_line(s: State, title: str, p: kit.Palette, mut v: ui.View<Ms
 fn State.draw_rental(s: State, size: ui.Size, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let failed = s.progress is .Failed(_, _, _) | .Halted(_, _, _)
     s.draw_setup_line(if failed { "Sandbox failed" } else { "Starting sandbox…" }, p, mut v, .CheckoutDetails)
+    if s.progress is .AgentWaits(_, _, why) { note(mut v, why, p) }
     if !(s.disclosure is .Open) { return }
     s.draw_log(w, size.h, p, mut v)
-    if s.progress is .Next(_, _) | .Waiting(_, _, _) | .SettingUp(_, _) {
+    if s.progress is .Next(_, _) | .Waiting(_, _, _) | .SettingUp(_, _) | .Reaching(_, _) | .AgentWaits(_, _, _) {
         kit.button(mut v, "edit", "Edit Message", kit.Button {}, p, .Edit)
     }
 }
@@ -123,24 +127,6 @@ fn State.draw_log(s: State, w: f32, room: f32, p: kit.Palette, mut v: ui.View<Ms
         v.scope("lines", { (move m: kit.terminal.LogMsg) -> Msg => .LogList(move m) }) { mut v =>
             s.lines.draw(p, mut v, "Sandbox setup log", w, height)
         }
-    }
-}
-/// A Cloud's log doesn't say which step a line is from, and then a heading would be wrong.
-priv fn log_text(all: Vec<api.SandboxSetupLog>) -> Vec<str> {
-    let steps = !all.is_empty() && all.any({ one => one.stage != all[0].stage })
-    let out: Vec<str> = []
-    for i in 0..all.len() {
-        if steps && (i == 0 || all[i].stage != all[i - 1].stage) { out.push("==> ${step_title(all[i].stage)}") }
-        out.push(all[i].line.clone())
-    }
-    out
-}
-priv fn step_title(stage: api.SandboxSetupStage) -> str {
-    match stage {
-        .Tart => "Installing Tart", .Container => "Installing Apple’s container tool", .Image => "Setting up the image"
-        .Create => "Creating sandbox", .Boot => "Booting sandbox", .Install => "Installing Codevisor"
-        .SignIn => "Signing in to Codevisor", .Sync => "Syncing your setup", .Clone => "Preparing the folder"
-        .Unrecognized(text) => text.clone()
     }
 }
 /// What stops a machine that is there, and the next safe step.

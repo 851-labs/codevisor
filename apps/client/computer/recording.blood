@@ -10,6 +10,7 @@ pub struct Refusal { pub message: str }
     pub cursor: bool = true
 }
 
+// Independent: an agent names what to record, and whether with the cursor.
 pub fn Recording.read(text: str) -> Recording fails { Refusal } {
     let doc = std.json.Doc.parse(text) ?? fail Refusal { message: "Invalid recording arguments." }
     let root = doc.root()

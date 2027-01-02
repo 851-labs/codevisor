@@ -35,7 +35,7 @@ pub fn Session.cancel(session: Session) -> server.harness.Stopped needs { server
         let stop = server.values.object().with_text("stopReason", "cancelled")
         state.emitter.relay(server.acp.turn_event(state.id, server.harness.new_id(), "ended", stop))
     }
-    server.harness.Stopped {}
+    .Reusable
 }
 
 pub fn Session.end_run(session: Session, input: str, terminal: Terminal) needs { server.harness.HarnessHost } {

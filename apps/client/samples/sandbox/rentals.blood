@@ -7,7 +7,8 @@ pub layer Rentals: client.rentals.Rentals needs { Catalog } {
         let answer: client.rentals.Answer = match task {
             .List => .Listed(.Ok(Catalog.boxes()))
             .Wake(box) => .Woken(box.clone(), Catalog.start(box))
-            .Remove(_) => .Removed(.Ok(()))
+            .Remove(_, _) => .Removed(.Ok(()))
+            .Log(_) => .Logged(.Ok(api.SandboxSetupLogResponse { lines: [] }))
         }
         queue.with { mut q =>
             q.serial += 1

@@ -111,7 +111,7 @@ priv fn Link.open_gate(link: Link, outgoing: server.wire.Outgoing) needs { std.s
 
 priv fn Link.tell(link: Link, move news: News) { let _ = link.news.send(move news) }
 
-priv fn Link.hear_response(link: Link, message: server.values.Value) {
+fn Link.hear_response(link: Link, message: server.values.Value) {
     link.state.with_mutex({ mut state =>
         let .Some(at) = state.position_of(whole_of(message, "id")) else { return }
         if message.object_of("error") is .Some(error) { return state.pending[at].settle(.Failed { failure: failure_from(error) }) }
@@ -132,18 +132,20 @@ priv fn State.adopt(mut state: State, at: u64, result: server.values.Value) {
     }
     if session.is_empty() { return }
     let refs = state.session_accounts.lookup(session) ?? []
+    if refs.contains(ref) { return }
     refs.push(ref)
     state.session_accounts.insert(session, refs)
 }
 
-priv fn Link.keep_loaded(link: Link, sessions: [server.values.Value]) {
+fn Link.keep_loaded(link: Link, sessions: [server.values.Value]) {
     link.state.with_mutex({ mut state =>
         state.loaded = sessions.to_vec()
         let kept = [session.said("sessionId") for session in sessions]
         for session in [known.clone() for known in state.session_accounts.keys_view()] {
             if kept.contains(session) { continue }
-            for ref in state.session_accounts.lookup(session) ?? [] { let _ = state.accounts.remove(ref) }
+            let refs = state.session_accounts.lookup(session) ?? []
             let _ = state.session_accounts.remove(session)
+            for ref in refs { state.let_go_of(ref) }
         }
     })
     link.tell(.Loaded)

@@ -1,0 +1,92 @@
+/// The exchange of an app that only an administrator may replace, such as one in /Applications for somebody who isn't
+/// one. Only that step needs more rights, so only that step gets them: a second `codevisor-update`, the root mode, makes
+/// the exchange when the guard asks for it. See `updater.live.Order`.
+namespace updater
+
+/// What an app has to do before it may `prepare` a change. `codevisor-update rights` says it in one line of JSON. The app
+/// makes the command for the question by itself: this program is a file that the person's programs could have changed.
+@derive(std.Json, std.Eq, std.Show)
+pub enum RightsAnswer {
+    /// Nobody has to be asked, or somebody has allowed this change already.
+    @std.Json(rename_all: "snake_case") None
+    /// An administrator has to allow it.
+    Ask
+    Impossible { why: str }
+}
+
+/// The only place that root may change. Nobody but root can make that folder lead elsewhere, and the plan that names the
+/// place is a file that every program of the person can write.
+pub fn is_in_applications(path: str) -> bool {
+    let parts = std.text.split(path, "/")
+    parts.len() == 3 && parts[0].is_empty() && parts[1] == "Applications" && parts[2].ends_with(".app")
+}
+
+pub fn Attempt.rights(attempt: Attempt) -> Rights needs { Machine } {
+    if attempt.place is .Folder { path } { Machine.rights_for(path) } else { .Own }
+}
+/// Nobody sees anything of it.
+pub fn Attempt.rights_answer(attempt: Attempt) -> RightsAnswer needs { Machine } {
+    match attempt.rights() {
+        .Own => .None
+        .Nobody => .Impossible { why: CANT_BE_REPLACED }
+        .Administrator => if attempt.has_root_mode() { .None } else { .Ask }
+    }
+}
+pub const CANT_BE_REPLACED: str = "Codevisor can’t be replaced where it is. Move it to the Applications folder in your home folder and open it there."
+
+/// One change and its way back. A root mode can do nothing else.
+pub fn Attempt.change(attempt: Attempt) -> str { change_between(attempt.old_build, attempt.new_build) }
+pub fn change_between(old_build: u64, new_build: u64) -> str { "$old_build-$new_build" }
+pub fn Attempt.has_root_mode(attempt: Attempt) -> bool needs { Machine } { Machine.has_root_mode(attempt.change()) }
+
+/// The folder of a root mode. Only root can write there, and nothing stays there when the computer starts again.
+pub fn root_home(uid: u32, change: str) -> str { "/var/run/codevisor-update-$uid-$change" }
+pub const PROGRAM: str = "codevisor-update"
+
+/// Root runs nothing that another program could have changed, and the person's programs can change the app. So this copies
+/// the updater from the app to a folder of root, has macOS check who signed the copy, and starts only that. The first shell
+/// does nothing but start another one without the environment of the person. The app has the same in
+/// `apps/client/installed/root_command.blood`.
+fn Attempt.rights_command(attempt: Attempt, uid: u32) -> str {
+    let place = if attempt.place is .Folder { path } { path.clone() } else { "" }
+    let home = root_home(uid, attempt.change())
+    let program = "$home/$PROGRAM"
+    let words: Vec<str> = [
+        program.clone(), "serve-for", "$uid", place.clone(), attempt.staged.clone(), attempt.kept.clone()
+        "${attempt.old_build}", "${attempt.new_build}"
+    ]
+    let steps: Vec<str> = [
+        line(["/bin/rm", "-rf", home.clone()])
+        line(["/bin/mkdir", "-m", "0700", home.clone()])
+        line(["/bin/cp", "-X", "$place/Contents/Helpers/$PROGRAM", program.clone()])
+        line(["/usr/bin/codesign", "--verify", "--strict", "-R=$OUR_UPDATER", program.clone()])
+        "{ ${line(words)} >/dev/null 2>&1 </dev/null & }"
+    ]
+    // The system shows what a command says when it fails.
+    let whole = "{ ${std.text.join(steps, " && ")}; } 2>/dev/null || { ${steps[0]}; '/bin/echo' ${quote(NOT_BEGUN)} >&2; exit 1; }"
+    "exec ${line(["/usr/bin/env", "-i", "/bin/sh", "-c", whole])}"
+}
+priv const NOT_BEGUN: str = "Codevisor’s updater isn’t whole, so nothing was changed. Download Codevisor again and put it in the place of this one."
+/// The rule for `updater.live.is_ours`, for this program.
+priv const OUR_UPDATER: str = "anchor apple generic and identifier \"com.851labs.HerdMan.update\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"C4M7D4G7LG\""
+
+priv fn line(words: [str]) -> str {
+    let quoted: Vec<str> = [quote(word) for word in words]
+    std.text.join(quoted, " ")
+}
+/// For a shell, which takes everything between two of these signs as it is.
+priv fn quote(word: str) -> str { "'${word.replace("'", "'\\''")}'" }
+
+/// Gets the right for the exchange and for the way back, with one question of this program. Nobody is asked where the
+/// person may do it.
+pub fn Attempt.allow(attempt: Attempt, words: str) -> Permission needs { Machine } {
+    match attempt.rights_answer() {
+        .None => .Given
+        .Impossible { .. } => .Failed
+        .Ask => Machine.ask_for_rights(attempt.change(), attempt.rights_command(std.os.current_euid() ?? return .Failed), words)
+    }
+}
+/// Before going back. Somebody has allowed it with the change already, unless the computer was started again in the middle
+/// of it.
+fn Attempt.gain_rights(attempt: Attempt) -> bool needs { Machine } { attempt.allow(GOING_BACK) == .Given }
+priv const GOING_BACK: str = "The new version of Codevisor doesn’t work on this Mac. An administrator has to allow the version before it to come back."

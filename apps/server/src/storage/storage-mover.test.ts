@@ -79,7 +79,19 @@ const makeMachine = (overrides: Partial<StorageMoverDeps> = {}, freeBytes = plen
     await resumed.promise
     await mover.close()
   }
-  return { root, usb, mover, journal, steps, explanations, settled, failed: failed.promise }
+  return { root, usb, disks, mover, journal, steps, explanations, settled, failed: failed.promise }
+}
+
+const makeFailingMachine = (message: string, beforeFailing: () => void = () => undefined) => {
+  const { root, disks } = makeMachine()
+  const files = {
+    ...makeStorageFiles(root, runCopyJob),
+    copy: () => {
+      beforeFailing()
+      return Promise.reject(new Error(message))
+    }
+  }
+  return { ...makeMachine({ files }), files, disks }
 }
 
 const contents = (path: string): string => readFileSync(path, "utf8")
@@ -220,6 +232,57 @@ describe("moving storage", () => {
 
     const { failure } = await machine.mover.state()
     expect(failure).toContain("“USB” doesn’t have enough space")
+  })
+
+  it("says in plain words that the disk filled up while copying", async () => {
+    const machine = makeFailingMachine("ENOSPC: no space left on device, copyfile '/a' -> '/b'")
+
+    await machine.mover.move("usb")
+    await machine.failed
+    await machine.mover.close()
+
+    expect(await machine.mover.state()).toMatchObject({
+      diskId: "home",
+      failure: "“USB” ran out of space."
+    })
+  })
+
+  it("says that the disk was pulled while copying", async () => {
+    let isPlugged = true
+    const machine = makeFailingMachine("ENOENT: no such file or directory, open '/b'", () => {
+      isPlugged = false
+    })
+    const unplugged = makeMachine({
+      files: machine.files,
+      disks: () => Promise.resolve(machine.disks.filter(({ id }) => isPlugged || id === "home"))
+    })
+
+    await unplugged.mover.move("usb")
+    await unplugged.failed
+    await unplugged.mover.close()
+
+    expect((await unplugged.mover.state()).failure).toBe("“USB” was disconnected.")
+  })
+
+  it("never switches to the folder a pulled disk leaves behind", async () => {
+    let isPlugged = true
+    const { disks } = makeMachine()
+    const machine = makeMachine({
+      disks: () => Promise.resolve(disks.filter(({ id }) => isPlugged || id === "home")),
+      untilQuiet: () => {
+        isPlugged = false
+        return Promise.resolve()
+      }
+    })
+
+    await machine.mover.move("usb")
+    await machine.failed
+    await machine.mover.close()
+
+    expect((await machine.mover.state()).failure).toBe("“USB” was disconnected.")
+    expect(storagePlace(machine.root)).toMatchObject({ linked: false })
+    expect(contents(join(machine.root, "repos/readme"))).toBe("first")
+    expect(existsSync(incomingFolder(machine.usb))).toBe(false)
   })
 
   it("won't take over a folder it didn't make", async () => {

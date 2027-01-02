@@ -32,6 +32,7 @@ fn State.navigation_write(mut s: State, batch: core.RequestId) -> Option<client.
         page.collect_closes(mut closes)
         page.collect_fields(mut fields)
     }
+    s.bots.docks { _, mut page => page.collect_closes(mut closes) }
     let version = s.sidebar.serial() + s.history.kept.account.revision
     if !s.history.kept.layouts.navigation_needed(batch, version, closes.clone(), fields.clone()) { return .None }
     let json = std.json.encode(Journal {
@@ -45,7 +46,8 @@ fn State.navigation_write(mut s: State, batch: core.RequestId) -> Option<client.
 fn State.project_navigation(mut s: State, now: u64) {
     s.resume_tabs(now)
     s.outline_tabs()
-    if !s.sidebar.project(mut s.known) { return }
+    let moved = s.project_starts()
+    if !s.sidebar.project(mut s.known) && !moved { return }
     for page in mut s.pages {
         if s.known.workspace(page.id()) is .Some(w) { page.reconcile(w, now) }
     }

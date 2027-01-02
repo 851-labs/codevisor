@@ -9,12 +9,24 @@ priv const SYMBOL_MARGIN: f32 = SPACE_XS
 pub struct Glyph {
     pub symbol: view kit.Symbol, pub side: f32 = 16.0, pub size: f32 = kit.BODY_FONT_SIZE, pub color: ui.Color
 }
-/// `x` and `y` are where the square starts, at least `SYMBOL_MARGIN` from the edges of what is open.
+/// `x` and `y` are where the square starts. Nearer than `SYMBOL_MARGIN` to the edge of what is open, its margins are
+/// that much smaller, so that it stays in its place.
 pub fn Glyph.draw<Msg>(g: Glyph, mut v: ui.View<Msg>, key: str, x: f32, y: f32) {
-    let box = g.side + SYMBOL_MARGIN * 2.0
-    let at = kit.open_place_at(mut v, key, x - SYMBOL_MARGIN, y - SYMBOL_MARGIN)
+    let margin = std.num.clamp(std.num.min(x, y), 0.0, SYMBOL_MARGIN)
+    let box = g.side + margin * 2.0
+    let at = kit.open_place_at(mut v, key, x - margin, y - margin)
     let style = v.style(ui.Style { color: .Some(g.color) })
     v.system_symbol_styled("image", g.symbol.name(), box, g.size, 0, .StyleInk, style)
     v.decorative()
     v.end(move at)
+}
+
+/// Whether it is an image that fills its square, and no outline with a margin.
+@budget(max_heap_allocs: 0)
+pub fn Symbol.is_image(s: Symbol) -> bool { s is .Image(_) | .Picture(_) }
+/// One that `is_image`, in a square `side` wide.
+pub fn Symbol.draw_image<Msg>(s: Symbol, mut v: ui.View<Msg>, key: str, side: f32) {
+    let size = ui.Size { w: side, h: side }
+    if s is .Image(image) { v.image(key, size, image) }
+    if s is .Picture(name) { v.picture(key, size, ui.Picture { name: name.clone(), fits: true }, ui.StyleId.none()) }
 }

@@ -34,9 +34,9 @@ Today's Blood client uses other ids (`com.851labs.Codevisor.Blood`). It stays a 
 ## The crossing, step by step
 
 1. Sparkle finds the Blood version in the appcast. `sparkle:minimumUpdateVersion` is the build of the last Swift version, so older apps update to that one first.
-2. It downloads and checks the Ed25519 signature and Apple's signature.
-3. The app pauses running chats and stops the server, as in every update today. _New:_ it clones what the way back needs and starts the guard.
-4. Sparkle swaps the app and opens the new one. It then deletes the old app, which is why the clone is needed.
+2. It downloads and checks the Ed25519 signature and Apple's signature. _New:_ meanwhile the app has its guard clone the version that runs (`keep-early`), and lets macOS look at the clone.
+3. The app pauses running chats and stops the server, as in every update today. _New:_ it clones the databases and starts the guard.
+4. Sparkle swaps the app and opens the new one. It then deletes the old app, which is why the clone is needed. _New:_ neither app has a window in between, so the guard shows the last page of the update in the same place (`page`), until the new app has a window.
 5. The Blood app does its first launch (below) and reports `healthy`.
 6. The guard writes `healthy` and ends.
 
@@ -58,14 +58,15 @@ waiting_for_exit ─▶ keeping_data ─▶ swapping ─▶ installed ─▶ sta
 - `prepared` is for Sparkle, which swaps the app itself. `waiting_for_exit` and `swapping` are for our own updater.
 - `keeping_data` copies the databases once more, after the old version has ended and before the new one opens them. See below.
 - `not_installed`: the old app is still there. The guard opens it.
-- `starting` turns into `restoring` when the app ends twice, reports `failed` or `damaged_data`, or shows no progress for 60 seconds. A server that checks its data shows some several times a second. One that never said anything in that time gets a second start too. The guard counts its own waiting, so sleep doesn't count.
+- `awaiting_rights`: the old app can come back, but only an administrator may replace the app, and nobody has allowed it yet. What is in place runs until then, and the next start asks again. See [below](#where-only-an-administrator-may-replace-the-app).
+- `starting` turns into `restoring` when the app ends twice, reports `failed` or `damaged_data`, or stands still. Time alone is never a reason, because people have slow disks and large folders. The server counts what really moves, which are the steps of its database and its own bytes on the disk, and the app passes that on. As long as the number grows, the guard waits. One that stands still gets 60 seconds, and 10 minutes while it works on its data, where a single write can take long and nobody sees it move. One that never said anything in that time gets a second start too. The guard counts its own waiting, so sleep doesn't count.
 - Quitting by hand isn't a failure. The app reports `closed`, and the next launch continues in `starting`.
 - After the change the guard stays 10 seconds with an old server that it started, and starts it again if it ends, at most four times. Nobody else would. This is no part of the change: the record is final and the guard's lock is free before it begins.
 - **The version changes last.** Databases go back first, then the app, in one step. If the power goes in between, the new version still starts and brings the guard back. The old one couldn't.
 
 **The last copy of the data.** The first copy is made while the old version still runs, and it can write for minutes after that. So `keeping_data` makes a second one under another name. The record then names it in the same step that ends the state, and only after that the first one goes. If the second one fails, for example because the disk is full, the first one counts and `copies` in the record says why. Once the new version can have opened the data, it is never copied again, also after a power cut.
 
-**On the Mac the new version waits for it.** Sparkle opens the new app itself, so the guard has no moment of its own. The first start therefore says `waiting`, and opens no database until the record has left `prepared` and `keeping_data`. It could have made the copy itself instead. We chose waiting because two programs open databases there, the app and its server, and macOS can start the server first. One program that copies and two that only look at the record can't get in each other's way, and the rules for a full disk and a power cut stay in one place. Without a guard the start goes on after 30 seconds, and the guard sees in the report that it is too late for a copy.
+**On the Mac the new version waits for it.** Sparkle opens the new app itself, so the guard has no moment of its own. The first start therefore says `waiting`, and opens no database until the record has left `prepared` and `keeping_data`. It could have made the copy itself instead. We chose waiting because two programs open databases there, the app and its server, and macOS can start the server first. One program that copies and two that only look at the record can't get in each other's way, and the rules for a full disk and a power cut stay in one place. It waits for as long as a guard holds its lock, because a disk that can't clone needs minutes. Without a guard the start goes on after 30 seconds, and the guard sees in the report that it is too late for a copy.
 
 Only the guard writes this record. The app writes its own report, `first-launch.json`. No file has two writers.
 
@@ -101,13 +102,13 @@ Values in `client.sqlite` are Swift `JSONEncoder` output. Dates are seconds sinc
 For everyone building the client. `apps/client/installed` does steps 1, 2, 4, 7, 9 and 10 today, and its tests show how. [What is missing](#what-the-client-doesnt-do-yet) is below. In this order:
 
 1. **Take the lock** `Runtime/app-instance-<hash>.lock` as `AppInstanceLease.swift` does. The hand-over releases it when the installed build number is the new one. If another copy runs, show it and quit.
-2. **Report `waiting`** in `~/.codevisor/update/first-launch.json` with the build number and the process, before anything else. Then, if `update.json` isn't in a final state, start `~/.codevisor/update/codevisor-update resume <record>`. After a power cut nobody else brings the guard back. **Open no database** while the state is `prepared` or `keeping_data`, for at most 30 seconds. Then report `starting`, and again at each step below with a higher `step`. The server starts the guard and waits in the same way.
+2. **Report `waiting`** in `~/.codevisor/update/first-launch.json` with the build number and the process, before anything else. Then, if `update.json` isn't in a final state, start `~/.codevisor/update/codevisor-update resume <record>`. After a power cut nobody else brings the guard back. **Open no database** while the state is `prepared` or `keeping_data` and a guard holds `update.json.lock`, or for 30 seconds without one. Then report `starting`, and again at each step below with a higher `step`. The server starts the guard and waits in the same way.
    Until `healthy`, catch a crash yourself: write its stack to `crash.txt` beside the report and end at once. Otherwise macOS puts "quit unexpectedly" in front of the old app, which is back by then. Error reports may put their own handler in place only after that, and can send `crash.txt` later.
 3. **Check the data's age.** Every Swift version that has the guard in it writes its build number into `client_metadata` in `client.sqlite`, as `update_guard.opened_by_build`. If the file exists without it, the person skipped that version (Homebrew, disk image). Install the last Swift version, which upgrades the data and crosses over by itself. Never guess at older formats. [How](#when-somebody-skipped-the-last-swift-version) is below. The Blood app leaves the same mark in a file that it makes itself.
 4. **Open `client.sqlite`.** Don't change its tables. Read all of it once with `quick_check` and say `checking` meanwhile. If it is damaged and the kept copy isn't, report `damaged_data`. If it can't be read for another reason, report `failed`. Touch nothing in both cases.
 5. **Read preferences and the Keychain** in the main program, without showing a prompt. A refused item means "sign in again" for that item only. Never delete it.
 6. **Start as before**: menu bar mode without a window if it was on, otherwise the main window at its old place with its tabs, selection and drafts.
-7. **Register the server agent**, start the server and wait until it says `ready` with this version's `build`. A server of the old version can still be running out of a folder that is gone, so replace it. The guard only hears the app, so pass on what the server writes to `server-startup.json`: every step as `starting`, the work `check-data` as `checking`, and a failure with the code `SQLITE_CORRUPT` or `SQLITE_NOTADB` as `damaged_data`. After a failure, end without "Quit Codevisor?" when the guard asks: it waits 10 seconds for an answer.
+7. **Register the server agent**, start the server and wait until it says `ready` with this version's `build`. A server of the old version can still be running out of a folder that is gone, so replace it. The guard only hears the app, so pass on what the server writes to `server-startup.json`: everything with a new `step` as `starting`, or as `checking` in the stage `openingDatabase`, and a failure with the code `SQLITE_CORRUPT` or `SQLITE_NOTADB` as `damaged_data`. After a failure, end without "Quit Codevisor?" when the guard asks: it waits 10 seconds for an answer.
 8. **Let paused chats continue.** The server does this. The client only shows it.
 9. **Report `healthy`** when the database is open, the server answers and the window or menu bar icon is there. Nothing optional, such as network or sign-in, may delay it.
 10. **Then clean up**: remove `app-update-status.json`. Keep the way back. The server looks every hour whether its time is over.
@@ -130,11 +131,10 @@ If the download fails, the window says why and offers to try again. A power cut 
 
 ### What the client doesn't do yet
 
-Settings, sign-in, this device's key, machines, tabs, splits, the open chat and drafts come across, and are there again after going back. These are still missing:
+Settings, sign-in, this device's key, machines, tabs, splits, the open chat, drafts and the pages of plugins come across, and are there again after going back. What is left:
 
-| Missing      | Where it stands                                                                                                                                                                                                                                                                                                | Who builds it, in [the areas](features/README.md) |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| Plugin panes | The client doesn't show them yet. A tab with one stays on the server and is there after going back. What the page stored is in WebKit, in a store of its own for each plugin: `WKWebsiteDataStore(forIdentifier:)` with the first 16 bytes of the SHA-256 of the plugin's id. In Chromium it would start empty | [Plugin panes](features/plugin-panes.md)          |
+- **Apps that a tool shows inside a chat** don't show there yet, and can't be moved beside it. In a tab they open. See [plugin panes](features/plugin-panes.md).
+- **What the page of a self-made plugin remembered** in the browser storage starts empty. It is still there after going back. No plugin of ours has a page.
 
 ### What is taken over more than once
 
@@ -166,7 +166,9 @@ A clone takes no space at first. After the swap the old app takes about 1 GB, an
 
 **How it goes back.** The guard stops the new app and its server, swaps the old app back in one step and opens it. This happens by itself after a failed first launch. Later the person can do it in Settings, on the page Updates, which names the version and the last day for it. The app then pauses the chats, calls `codevisor-update go-back`, and ends.
 
-**macOS looks at the old app before.** It checks an app at the first start of each copy, and shows “Verifying “Codevisor”…” for that long: about 16 seconds for the large Swift app. So the guard lets it do that as soon as an update has gone well, with `gktool scan`. macOS keeps the result for these files, also when their folder moves. A downloaded version gets the same before anybody installs it.
+**The old app is cloned while the new one is downloaded.** The Swift app has 38,000 files, and cloning them takes 4 seconds on a fast Mac. Nobody should wait for that with all chats paused. If the early clone is missing or belongs to another build, `prepare` makes one.
+
+**macOS looks at the old app before.** It checks an app at the first start of each copy, and shows “Verifying “Codevisor”…” for that long: about 16 seconds for the large Swift app. So the guard lets it do that in advance, with `gktool scan`: with the early clone, and once more when an update has gone well. macOS keeps the result for these files, also when their folder moves. A downloaded version gets the same before anybody installs it.
 
 **Which data the old app gets.** The current data, with all new chats. Messages that weren't sent are in a place of their own in the Blood app, so it puts them where the Swift app looks before it ends. The database clones are only used if the current file is damaged.
 
@@ -175,6 +177,23 @@ A clone takes no space at first. After the swap the old app takes about 1 GB, an
 **What people see.** The old app says once that the update didn't work and that their version is back.
 
 **No loop.** The old app reads the guard's record and refuses the build that came back, with a message. A higher build is offered as usual.
+
+### Where only an administrator may replace the app
+
+Somebody who isn't an administrator, or whose app belongs to root, can't exchange anything in /Applications. The guard stays a program of the person. Only the exchange gets more rights, in a mode of `codevisor-update` that runs as root:
+
+- **It is asked for once, before any chat pauses.** macOS puts the name of the program that asks on top of its question, so the app asks by itself when `rights <plan>` says so. It also makes the command by itself, because the updater inside the app is a file that the person's programs could have changed. Cancelling leaves everything as it was. Without the right `prepare` refuses with 77. For going back later, `rights` and `go-back` do the same with the record.
+- **Root starts only a copy that it has checked.** The app can belong to the person, or to an administrator whose programs could change it. So the command copies the updater from the app into a folder that only root can write, has macOS check that we signed the copy, and starts that one.
+- **It knows one place and two versions** from its first moment on, and only the user who started it may speak to it. Root can answer the guard, and nobody else.
+- **It believes neither folder.** It copies the version into that folder of root, takes away every right that came along, gives it the owner of the app in place, and installs it only if it is a whole app with our signature and the build from the question. Nothing but the app itself may say its build. It touches nothing but an app directly in /Applications, because the plan that names the place is a file that the person's programs can write, and it leaves another app alone that somebody put there meanwhile.
+- **The old app stays with root until the guard is done.** So going back is one exchange, also when the guard's own copy is damaged.
+- **One limit is known and accepted.** Going back has to work after a restart too, so the answer to one question also allows the version before. With it a program of the person could have an older Codevisor put back. It can only be one that we signed, and the next update replaces it.
+- **Root starts every updater that we ever signed,** also an old one. If a version of it should have a hole, a repair alone doesn't help where the app belongs to the person: a program could put the old one back. Then the repaired one needs a new identifier, and the command has to ask for that one.
+- **It ends with the guard.** So going back after a failed first start needs no second question. It waits two hours for the first guard, because other updates can come before, and one minute for the next one. Only after a restart of the computer in the middle of the change it is gone, and then the guard asks by itself.
+
+**The change from Swift isn't offered there.** Sparkle asks for an administrator on its own, and its root program ends with the exchange, so the guard could not go back. The last Swift version has to look before it offers the change, and say to move Codevisor to the person's own Applications folder first. That look isn't on main yet.
+
+**When somebody ends it in the middle.** A server that opens its data ends at once when a person logs out, the computer shuts down or the guard asks for it. A change of the data is one transaction, so the data is as before or as after, and the next start goes on. The old version can read both, because a new version only adds to the data while the way back is open.
 
 **When it ends.** After 7 days, or as soon as less than 20 GB of the disk is free. From then on Blood may change formats.
 
@@ -194,7 +213,7 @@ A clone takes no space at first. After the swap the old app takes about 1 GB, an
 
 Machines cross at different times, so both clients must work with both servers.
 
-**Each system crosses once its Blood build exists.** The signed feed lists one package per system. A system without a package stays where it is. `publish-update-artifacts.sh` writes that feed only for the systems named in `BLOOD_SYSTEMS`, and nothing sets it yet.
+**Each system crosses once its Blood build exists.** The signed feed lists one package per system. A system without a package stays where it is. `publish-update-artifacts.sh` writes that feed only for the systems named in `BLOOD_SYSTEMS`, a variable of the repository that nobody has set yet. With a Linux app in it, `release-alpha.yml` builds that app too.
 
 **The app on Windows** is new, so nobody crosses to it. Its installer lays it out so that the first update finds what the guard expects:
 
@@ -218,6 +237,8 @@ Machines cross at different times, so both clients must work with both servers.
 - Record, report, copies and guard are in `~/.codevisor/update`, as on the Mac. Both programs are found and ended by their folder. `runs` is a `desktop`: it starts `bin/codevisor-app`, and the new app starts its server. `server_unit` is `codevisor-server.service` where systemd runs our server, and nothing where it doesn't or where the person has a server of their own. The guard stops that unit first. Otherwise systemd would start the server again in the middle of the change.
 - With a unit the guard runs in a service of its own, and it takes the names of the screen along, because systemd often doesn't know them. So only the app brings the guard back after a power cut, never the server.
 - In the feed: `linux-x64-app` and `linux-arm64-app`, as `Codevisor-Linux-x64.tar.gz` and `Codevisor-Linux-arm64.tar.gz`, each with one folder.
+
+When the package is removed, `versions/linux-<build>`, `linux-build` and `fetch` go with it, for every person the computer knows. Debian and Fedora want packages to leave home folders alone, because what is in them is the person's. These are our programs, and nobody would find them. So each is deleted with the rights of its person, never with those of root, and a home on a network stays as it is, as another computer may use it.
 
 An update through apt, dnf or pacman has no guard: no way back and no copy of the databases.
 
@@ -263,23 +284,46 @@ Today's appcast and server feeds stay as long as anyone runs a Swift or TypeScri
 | The Mac shuts down in the second in which the new version opens its window      | macOS can end it there, which looks like a crash, and the guard brings the old version back before the power is off. Seen once. Nothing was lost, but that build isn't offered again. The next one is                                                                                                                                                                                                                                                                                          |
 | Blood misreads a stored value and writes back less                              | Tests with files from the last Swift version. Unknown fields are kept. Clones exist                                                                                                                                                                                                                                                                                                                                                                                                            |
 | Blood app starts but is unusable, and reports `healthy`                         | "Go back" in Settings, and Alpha first                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| The app folder belongs to an administrator                                      | Sparkle asks for the password today. The guard needs the same, or says before the update that there is no way back                                                                                                                                                                                                                                                                                                                                                                             |
+| The app folder belongs to an administrator                                      | Sparkle asks for the password today. The guard needs the same, once for both ways. See [above](#where-only-an-administrator-may-replace-the-app)                                                                                                                                                                                                                                                                                                                                               |
 | Homebrew, disk image and `install.sh` skip the last Swift version and its guard | Step 3 of the first launch                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | A database of many GB makes the crossing slow                                   | Clones, never byte copies. On a disk without clones, only copy if there is room, otherwise don't cross                                                                                                                                                                                                                                                                                                                                                                                         |
 | The new app and an old server, or the reverse, share one data folder            | The database lease both servers use. The guard waits until it is free                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 ## Before the switch
 
-- [ ] The Blood client covers [every area](features/README.md), and passes the first-launch list with realistic data
-- [ ] The Blood server passes the conformance suite with no open entry under "Missing" that a Mac user would notice
-- [x] The rehearsal passes with the last Swift version's own hook, including failures, a power cut and a way back
-- [x] The rehearsal passes with the real Blood server, also without the app on Mac, Linux and Windows
-- [x] The real Blood client crosses and comes back in every case of the rehearsal
-- [ ] Nothing is left of [what the client doesn't do yet](#what-the-client-doesnt-do-yet)
-- [ ] The Blood app is notarized and stapled, and Gatekeeper accepts it on a Mac that never saw Codevisor
-- [ ] The last Swift version is out on Stable with the guard switched on, and stays in the feed for good
-- [ ] Alpha has crossed first, without lost data or restores we can't explain
-- [ ] Someone decided what happens to Intel Mac servers
+What stands between us and offering the new app to people on a Mac, as of January 2, 2027. The way there and back is tried in every case of the [rehearsal](#the-rehearsal), with a large folder and the packaged app. Linux, Windows and servers without the app can follow later, each by itself.
+
+**Decisions of the owner**
+
+| What                                                              | What we recommend                                                                                                                   |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| May a test build go to Apple for notarization?                    | Yes, soon. It is the one step that nobody could try yet. Nothing is published with it                                               |
+| Which of the [open points](features/README.md) have to be done?   | About 110 are open and 320 done. Most are checks or rare cases. The owner should see the list of those that a Mac user would notice |
+| Which version is the last Swift one?                              | The first after 0.1.122 that has the three points of today's app below                                                              |
+| How long does Alpha use the new app before Stable gets it?        | At least two weeks                                                                                                                  |
+| Below how much free space does the way back end early?            | 5 GB, and 1 GB on the first day. Today it is 20 GB, so on a Mac with less than that the way back is open for one minute             |
+| What happens to servers on Intel Macs?                            | They keep the TypeScript server                                                                                                     |
+| Is a version that somebody left on purpose offered to them again? | Yes, when they ask for updates. Today it is refused like one that crashed                                                           |
+
+**Work that is left**
+
+| What                                                                                                                       | Who or what it waits for                                  |
+| -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| Today's app doesn't offer the new one where the guard couldn't bring it back, and says what helps                          | Ready on a branch. Merging is open again after 0.1.122    |
+| Today's app tells us when the new one didn't work and it is back. Now only the person hears it, so we couldn't judge Alpha | The updater's agent, for 0.1.123                          |
+| The guard goes into the release of the last Swift version (`CODEVISOR_UPDATE_GUARD`), which today's releases leave out     | The releases' agent, once the owner has named the version |
+| The new app shows the apps of plugins inside a chat                                                                        | [Plugin panes](features/plugin-panes.md)                  |
+| What the owner picks from the open points                                                                                  | The owner of each [area](features/README.md)              |
+
+**Then, in this order**
+
+- [ ] A notarized build opens on a Mac that never saw Codevisor, and Gatekeeper has no complaint
+- [ ] The last Swift version is on Alpha, and its published file crosses and comes back on a rented Mac
+- [ ] It is on Stable and stays in the feed for good, also as `last-swift.json` for those who skip it
+- [ ] Alpha gets the new app. Every version that came back is explained, and no data was lost
+- [ ] Stable gets the new app
+
+Taking the new app out of the feed stops further crossings at any time.
 
 ## The rehearsal
 
@@ -332,20 +376,33 @@ Before and after are compared by database rows, stored values, preferences, file
 | The last Swift version was skipped                                                  | The whole way without a click in two minutes, most of it for the download of 350 MB                                                                              |
 | Log-out, restart and log-in, with “Open at login”                                   | The app ends at once. After the log-in it opens by itself, with the same chat at the same place                                                                  |
 
+**The packaged app with a large folder:** 3.7 GB, 1,836 chats, 657,178 chat events, on a rented Mac with 14 GB free. The last Swift version was the published Alpha 5015, with the guard.
+
+| After the click | What a person sees                                                                        |
+| --------------- | ----------------------------------------------------------------------------------------- |
+| 0 s             | Today's update page. Chats go on                                                          |
+| 5.6 s           | “Stopping the server”. Chats pause, and the server has ended after half a second          |
+| 7 s             | The guard's page in the same place, until the new app has a window. No moment without one |
+| 8 s             | “Getting your chats ready” in the new app. It looks for damage for 4 of these seconds     |
+| 13 s            | New chat. The chats paused for 7 seconds, and the guard says `healthy`                    |
+
+Going back took 1.1 seconds, and the old server answered after 7.8. Every row was the same after both ways. The change needed about 1 GB of free space. Two runs from Alpha 5012, which has no such page, took 21 and 25 seconds, 3 to 4 of them without a window.
+
 **From one Blood version to the next**, with the app's own updater. Nothing was lost here either.
 
-| Case                                                                                                  | What happened                                                                                                                                                                                                                                                |
-| ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Works                                                                                                 | Healthy 6 to 8 seconds after clicking Update. About one second of them without a window                                                                                                                                                                      |
-| A chat works meanwhile                                                                                | The page says “Pausing 1 chat for the update…”. Afterwards the same chat is open and has gone on by itself                                                                                                                                                   |
-| Menu bar mode                                                                                         | The same, without a window before and after                                                                                                                                                                                                                  |
-| Another device asks for it                                                                            | The same, and it can read how far the update is                                                                                                                                                                                                              |
-| Crashes                                                                                               | The version before is back one second later and says so once                                                                                                                                                                                                 |
-| Crashes before it can say anything                                                                    | Back after 46 seconds and two starts. Only here macOS shows “quit unexpectedly”: nothing can catch a crash in the first instant                                                                                                                              |
-| Hangs                                                                                                 | Back after 65 seconds                                                                                                                                                                                                                                        |
-| Damage to the server's database or to what the app itself keeps                                       | Back 1 to 3 seconds later                                                                                                                                                                                                                                    |
-| Going back from a healthy version                                                                     | Back after one second. In Settings with a question before it, also to the Swift version: a file tab, the open chat and the account were there. The first start of the large Swift app then waits some seconds for macOS, which says “Verifying “Codevisor”…” |
-| With Settings open, after Settings was closed, or with “Are you sure you want to quit?” on the screen | The app ends at once in each case, for an update and for going back                                                                                                                                                                                          |
+| Case                                                                                                  | What happened                                                                                                                                                                                                                                                                                                                       |
+| ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Works                                                                                                 | Healthy 6 to 8 seconds after clicking Update. About one second of them without a window                                                                                                                                                                                                                                             |
+| A chat works meanwhile                                                                                | The page says “Pausing 1 chat for the update…”. Afterwards the same chat is open and has gone on by itself                                                                                                                                                                                                                          |
+| Menu bar mode                                                                                         | The same, without a window before and after                                                                                                                                                                                                                                                                                         |
+| Another device asks for it                                                                            | The same, and it can read how far the update is                                                                                                                                                                                                                                                                                     |
+| Crashes                                                                                               | The version before is back one second later and says so once                                                                                                                                                                                                                                                                        |
+| A standard account, and an app that belongs to an administrator                                       | One question before the chats pause. Healthy 10 seconds after it. A version that crashes or hangs gives its place back without a second question, half a second after the crash, and going back from Settings asks once. Root refuses every version that isn't a whole app of ours, tried with seven kinds. The app keeps its owner |
+| Crashes before it can say anything                                                                    | Back after 46 seconds and two starts. Only here macOS shows “quit unexpectedly”: nothing can catch a crash in the first instant                                                                                                                                                                                                     |
+| Hangs                                                                                                 | Back after 65 seconds                                                                                                                                                                                                                                                                                                               |
+| Damage to the server's database or to what the app itself keeps                                       | Back 1 to 3 seconds later                                                                                                                                                                                                                                                                                                           |
+| Going back from a healthy version                                                                     | Back after one second. In Settings with a question before it, also to the Swift version: a file tab, the open chat and the account were there. The first start of the large Swift app then waits some seconds for macOS, which says “Verifying “Codevisor”…”                                                                        |
+| With Settings open, after Settings was closed, or with “Are you sure you want to quit?” on the screen | The app ends at once in each case, for an update and for going back                                                                                                                                                                                                                                                                 |
 
 Used from the Blood side without a question: Accessibility, Screen Recording, Full Disk Access, the Desktop and Documents folders, microphone, notifications, local network, the Keychain items of the browser, the sign-in and the device, login item, server agent.
 

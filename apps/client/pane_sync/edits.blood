@@ -6,6 +6,7 @@ namespace client.pane_sync
     Browser(str, str), File(str, str), Name(str), Position(str), Simulator(Option<str>)
 }
 enum Progress { Queued, Sending(core.RequestId), Waiting(core.RequestId), Accepted }
+// Independent: `edit` is what is to be written, and never changes.
 struct Entry { pane: str, edit: Edit, progress: Progress }
 pub struct Edits { priv entries: Vec<Entry> = [] }
 pub fn Edits.new() -> Edits { Edits {} }

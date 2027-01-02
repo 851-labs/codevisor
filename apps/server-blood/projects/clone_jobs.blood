@@ -23,8 +23,8 @@ pub fn finish_clone(app: server.app.App, payload: server.values.Value) needs { s
         server.http.Refused { status, message, code, .. } => failed_job(status, message, code),
         server.http.Gone {} => failed_job(500, "The connection closed", .None),
         server.db.Failure { message, .. } => failed_job(500, message, .None),
-        server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, thrown } => {
-            let failure = server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, thrown }
+        server.link.Failure { operation, message, reason } => {
+            let failure = server.link.Failure { operation, message, reason }
             failed_job(if failure.is_named("CloneError") || failure.is_named("GitError") { 422 } else { 500 }, failure.message, failure.code())
         },
     }

@@ -14,9 +14,9 @@ priv fn installation(
     all: client.harnesses.Harnesses, machine: client.workspaces.MachineId, id: str
 ) -> client.chats.Installation {
     if all.deed_on(machine, id) is .Some((.Install(method), ask)) {
-        if ask is .Failed(why) { return .Failed { reason: why.message(), method: method.clone() } }
-        if all.on_machine(machine, id) is .Some(h) { return .Installing(h.name.clone()) }
-        return .Installing(id.clone())
+        let name = if all.on_machine(machine, id) is .Some(h) { h.name.clone() } else { id.clone() }
+        if ask is .Failed(why) { return .Failed { name: move name, reason: why.message(), method: method.clone() } }
+        return .Installing(move name)
     }
     let .Some(load) = all.machines.load_of(machine) else { return .Checking }
     if load.ask() is .Failed(why) { return .LookupFailed(why.message()) }
@@ -24,13 +24,14 @@ priv fn installation(
     let .Some(h) = all.on_machine(machine, id) else { return .Unavailable }
     match h.program {
         .Missing { ways } => {
-            if ways.is_empty() { return .Unavailable }
+            // The ways that work here come first. Without one, the settings say what to do by hand.
+            if ways.is_empty() || !ways[0].available { return .Unavailable }
             .Available { name: h.name.clone(), method: ways[0].id.clone() }
         }
         .Working(.Installing) => .Installing(h.name.clone())
         .Installed { .. } => .Installed(h.name.clone())
         .Failed { work: .Installing, reason, again: .Install(method) } => .Failed {
-            reason: reason.clone(), method: method.clone()
+            name: h.name.clone(), reason: reason.clone(), method: method.clone()
         }
         .Working(_) | .Failed { .. } | .Broken { .. } => .Unavailable
     }

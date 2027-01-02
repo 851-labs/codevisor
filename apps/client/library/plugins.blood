@@ -168,6 +168,7 @@ pub layer LivePlugins(
 }
 
 /// The browser routes aren't in the generated API yet. Only the offer leaves the worker.
+// Not a state: what a server says, read once and then turned into what it means.
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct ChromeConfiguration {
     chrome_available: bool, chrome_connected: bool
     @std.Json(omit_empty: true) extension_flow_supported: Option<bool> = .None

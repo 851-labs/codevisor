@@ -21,29 +21,35 @@
 - [x] View and control a real Mac from Linux, tried over the Atlantic with a round trip of 100 ms. Scrolling text shows 56 new pictures a second with the software decoder for HEVC, and a client without HEVC gets H.264. Letters, capitals, signs, arrows and shortcuts arrive in order from an American and a German keyboard.
 - [x] Reach a shared Mac when nothing direct gets through, over the relays of Codevisor Cloud and encrypted from end to end. The relay lets a signed-in client in by the key that the cloud knows.
 
+## When a desktop connects
+
+A Desktop tab connects by itself, view only, as soon as a person sees it, also after a restart, as in Swift. A tab that nobody looks at never starts a picture: not the restored workspace, not a tab behind another one, and not a window behind another app's. After 60 seconds out of sight it lets go. Control is never taken by itself, also when the last choice on that machine was to have it. Coming back within those 60 seconds or after a gap in the network gives back the control that the person had. After somebody closed the connection, on either side, or another device took it, no tab for that machine connects by itself until the app ends or the person presses the button. A network that failed doesn't count as that.
+
 ## Left
 
 - [ ] (M) Match Swift’s pictures for a running Linux desktop opened from New Tab and in a split, including when I come back from another tab. waits for swift-reference
 - [ ] (M) Match Swift’s live remote preview in the Machine card and the separate viewer window in light and dark. waits for swift-reference
 - [ ] (M) Check the messages on a missing or unsupported machine, a Linux machine without a desktop and this Mac itself. The live Mac check waits for client-mac
 - [ ] (L) View a real Mac from Windows. Check the first picture, cursor position, sharp text and smooth updates with HEVC and H.264. Explain what an older Mac needs if I cannot decode HEVC. From Linux and a Mac it works. waits for client-windows
-- [ ] (M) Take control of a Mac, click, drag, scroll, type and release keys without leaving keys or buttons held when I switch displays, lose control or return to View Only. waits for client-mac
+- [x] (M) Take control of a Mac, click, drag, scroll, type and release keys without leaving keys or buttons held when I switch displays, lose control or return to View Only. A held button went up with the press on View Only, and when the display menu opened.
 - [x] (M) Select a Mac display, see progress, dismiss a failed switch and keep my preferred display when it is unplugged. Restore the right display in each pane. Checked with a virtual second display that disappeared while it was shown: the main display came back by itself, and a new viewer opened the chosen one again.
 - [x] (M) Hear the Mac, mute it and restore the right volume next time without interrupting video. Measured at what the viewing Mac plays: a tone arrives at its full and at half volume, and not at all when muted.
 - [ ] (M) View two different Macs side by side. Every desktop has a connection of its own now, which the tests cover. Live check waits for a third Mac
 - [x] (S) Check remembered display and volume choices after reopening a real Mac session.
 - [ ] (S) From Mac and Windows, check that only new public text reaches a focused Linux desktop and that sharing stops when I release control. waits for client-mac and client-windows
-- [ ] (M) Send and get text by hand between separate machines, including older hosts limited to 64 KiB. Explain denied, unavailable, oversized, interrupted or canceled transfers. waits for client-mac
+- [x] Send and get text by hand between separate machines. Tried between Linux and a Mac in both directions, also with 900 KB.
+- [ ] (S) Send and get text by hand with an older host limited to 64 KiB. Look at the words for denied, unavailable, oversized, interrupted or canceled transfers.
 - [ ] (S) Look at the words for a Mac that refuses a size, in its settings and as a notice. waits for client-mac
 - [ ] (S) Check changed screenshot shortcuts on a Mac, and the ones of Windows. waits for client-windows
-- [ ] (M) Set up Xfce and TigerVNC on a clean Linux machine, follow the install in its terminal, retry a failed step, start the desktop and open it. waits for a disposable Linux VM
-- [ ] (M) See why a connection is slow or failed, including waiting for the decoder, a busy viewer, missing permission, a sleeping or missing display, a changed session, an update, blocked network, no frames or repeated drops. Check the messages and retry actions with real connections. waits for client-mac
+- [x] (M) Set up Xfce and TigerVNC on a clean Linux machine, retry a failed step, start the desktop and open it. Tried on a fresh Ubuntu 24.04 whose package manager failed at first: after Try Again it took 25 seconds to install and the desktop opened.
+- [x] See why a connection is slow or failed, each with the right button: still connecting, unreachable, in use elsewhere, taken over, stopped on the other Mac, no permission to record the screen, a sleeping display and no picture. All of them seen with a real Mac.
+- [ ] (S) Look at the words for a changed session, a host that needs an update and a blocked network with a real Mac.
 - [x] (M) Reconnect to a Mac after a network loss without typing into a stale picture. Stay disconnected after the host stops sharing or withdraws access. Tried on a line that stood still for up to 20 seconds again and again: what was typed meanwhile never arrived late.
 - [x] (M) See who is viewing this Mac, which display they see and whether they control it. Stop sharing from the menu bar even if the viewer stops responding.
 - [x] (M) Share this Mac only with the approved session. Refuse an invalid request before capture and let only one viewer control it.
-- [ ] (M) Replace an outdated Linux desktop after seeing which programs close. Check both confirmation and cancellation. waits for a disposable Linux VM
+- [x] (M) Replace an outdated Linux desktop after seeing which programs close. Cancel leaves it and its terminal alone. Replace asks once, removes it and starts the new one.
 - [x] (M) Take over a Mac while another viewer switches displays. Release the first viewer’s input, explain the takeover and update the host indicator.
-- [ ] (L) Share a Retina or temporary Mac display at the requested size, follow attached displays and recover if capture stalls. Check the cursor and sound after recovery. waits for client-mac
+- [ ] (M) Share a Retina display, follow attached displays and recover if capture stalls. Check the cursor and sound after recovery. A temporary display at the size of the window works: after the viewer was killed it was gone in 24 seconds and the Mac had its own size again.
 - [x] (M) After a stop, crash or replacement, release held input, stop sound and capture, remove temporary displays and let the Mac sleep again. A viewer was killed while it held the mouse button: that was let go after 3 seconds and everything else after 22.
 
 ## Desktop lifecycle
@@ -100,6 +106,26 @@ Related Swift tests include [ScreenSharingConnectionRecovery](../../../packages/
 - `packages/swift/CodevisorClient/Sources/CodevisorClient` — [CodevisorServerClient+Desktop.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Desktop.swift)
 
 [All areas](README.md)
+
+## Measured beside the Swift app
+
+`CodevisorBench` (`apps/screen-sharing-bench`) has the host and the viewer of the Swift app. Its scene of scrolling text ran on a virtual display of 2560 × 1440, and its observer read what reached the real display, with the Swift pair and with ours on the same virtual Mac with 7 cores, while nothing else ran.
+
+|                                    | Swift app, 2 runs | This client, 4 runs |
+| ---------------------------------- | ----------------- | ------------------- |
+| New pictures a second, of 60       | 47, 47            | 60, 60, 60, 60      |
+| Age of a picture, median and worst | 83 and 100 ms     | 83 and 100 ms       |
+| Longest gap                        | 33 ms             | 33 ms               |
+| CPU of the host, of one core       | 15, 19 %          | 32 to 40 %          |
+| CPU of the viewer, of one core     | 15, 18 %          | 39 to 50 %          |
+
+Sound runs along here and not in the benchmark. In a sample of our viewer the network took 13 % of a core, decoding about 7 % and the window 5 %. One thread for the network instead of two made no clear difference. With other builds on the same cores the Swift app fell to 34 to 43 new pictures and ours to 40 to 59.
+
+Between two Macs with a round trip of 20 ms the shortest way from a key or click to its picture was 71 ms in the Swift app and 74 ms here. The line between them stood still too often for a median of both.
+
+On one rented Mac whose disk hardly answered, a host that macOS had allowed to record the screen was told that it may not, until it was started anew. Starting it while the Mac is locked wasn't the reason: a program that did so was allowed at once.
+
+A full-screen scene alone on a display of a virtual Mac can't be captured, also not by macOS itself (`screencapture` says "could not create image from display"). Any small window over it helps.
 
 ## Linux viewer checks
 

@@ -8,7 +8,7 @@ struct Trial {
     attempt: Attempt
 }
 
-const QUICK: Patience = Patience { exit_ms: 1_500, appearing_ms: 3_000, placing_ms: 1_500, silence_ms: 3_000, poll_ms: 20 }
+const QUICK: Patience = Patience { exit_ms: 1_500, appearing_ms: 3_000, placing_ms: 1_500, silence_ms: 3_000, working_ms: 5_000, poll_ms: 20 }
 
 /// What a made-up version does after it started.
 @derive(Copy, std.Eq)
@@ -18,6 +18,8 @@ enum Act {
     Wait
     /// Reads its data for longer than it may be silent otherwise.
     Read
+    /// Writes its data with one call that lasts longer than it may be silent otherwise.
+    Write
     Idle
     End
     Damage
@@ -29,6 +31,8 @@ priv const STARTS: Act = Act.Say { what: .Starting }
 const WORKS: Vec<Act> = [STARTS, Act.Say { what: .Healthy }, Act.Idle]
 const CRASHES: Vec<Act> = [STARTS, Act.End]
 priv const READS_LONG: Vec<Act> = [STARTS, Act.Read, Act.Say { what: .Healthy }, Act.Idle]
+priv const WRITES_LONG: Vec<Act> = [STARTS, Act.Say { what: .Checking }, Act.Write, Act.Say { what: .Healthy }, Act.Idle]
+priv const STANDS_STILL: Vec<Act> = [STARTS, Act.Say { what: .Checking }, Act.Idle]
 const HANGS: Vec<Act> = [STARTS, Act.Idle]
 priv const ENDS_AT_ONCE: Vec<Act> = [Act.End]
 priv const SAYS_NOTHING: Vec<Act> = [Act.Idle]
@@ -59,6 +63,7 @@ priv fn shell_script(build: u64, does: Vec<Act>) -> str {
             .Say { what } => "say '${std.json.encode(what)}' $step"
             .Wait => "say '${std.json.encode(Progress.Waiting)}' $step; while grep -qE '\"state\":(\"prepared\"|.\"keeping_data\")' \"$$root/update.json\"; do sleep 0.05; done"
             .Read => "for part in 1 2 3 4 5; do say '${std.json.encode(Progress.Checking)}' $step$$part; sleep 1; done"
+            .Write => "sleep 3.6"
             .Idle => "while :; do sleep 0.2; done"
             .End => "exit 1"
             .Damage => "echo broken > \"$$root/data\"; echo stale > \"$$root/data-wal\""
@@ -81,6 +86,7 @@ priv fn node_script(build: u64, does: Vec<Act>) -> str {
             .Say { what } => "say(${std.json.encode(what)}, $step)"
             .Wait => ""
             .Read => "for (let part = 1; part <= 5; part++) { say(${std.json.encode(Progress.Checking)}, $step * 10 + part); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000) }"
+            .Write => "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3600)"
             .Idle => "setInterval(() => {}, 1000)"
             .End => "process.exit(1)"
             .Damage => "fs.writeFileSync(root + '/data', 'broken'); fs.writeFileSync(root + '/data-wal', 'stale')"
@@ -313,6 +319,20 @@ test "a version that reads a lot of data has the time for it while it says so" {
     }
 }
 
+test "a version that writes its data with one long call isn't taken for one that hangs" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        let end = outcome(WRITES_LONG, .Beside)?
+        assert end.state == .Healthy
+        assert end.starts == "2"
+    }
+}
+
+test "a version whose work on its data stands still gives its place back" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        assert outcome(STANDS_STILL, .Beside)?.state == State.Restored { why: .Silent }
+    }
+}
+
 test "a version that hangs gives its place back" {
     provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
         for layout in layouts() {
@@ -427,6 +447,12 @@ priv layer Cramped: Machine needs { Machine } {
     fn introduce(path: str) { Machine.introduce(path) }
     fn exchange(path: str, other: str) fails { Refusal } { Machine.exchange(path, other)? }
     fn move_folder(from: str, to: str) fails { Refusal } { Machine.move_folder(from, to)? }
+    fn rights_for(folder: str) -> Rights { Machine.rights_for(folder) }
+    fn has_root_mode(change: str) -> bool { Machine.has_root_mode(change) }
+    fn hold_root_mode(change: str) { Machine.hold_root_mode(change) }
+    fn put_in_place(change: str, version: Waiting) fails { Refusal } { Machine.put_in_place(change, version)? }
+    fn ask_for_rights(change: str, command: str, words: str) -> Permission { Machine.ask_for_rights(change, command, words) }
+    fn end_root_mode(change: str) { Machine.end_root_mode(change) }
     fn copy(from: str, to: str) fails { Refusal } {
         if to.contains(AGAIN) { fail Refusal { what: "The disk is too full" } }
         Machine.copy(from, to)?

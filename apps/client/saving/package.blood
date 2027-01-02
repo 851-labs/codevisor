@@ -16,7 +16,7 @@ Package {
             frameworks: ["AVFoundation", "CoreGraphics", "CoreMedia", "ImageIO", "Foundation"]
         }
         linux: Link {
-            c_sources: ["linux/export.c", "linux/video.c"]
+            c_sources: ["linux/export.c", "linux/pdf.c", "linux/video.c"]
             c_flags: ["-std=c23"]
             libs: ["m", "dl", "pthread"]
         }

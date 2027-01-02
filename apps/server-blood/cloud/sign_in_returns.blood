@@ -2,6 +2,7 @@ namespace server.cloud
 
 pub struct ManagedClient { pub id: str, pub has_cloud_return: bool }
 
+// Not a state: OAuth calls the random text so that ties the answer to the question.
 pub struct ReturnRequest { pub state: str, pub app: Option<str> = .None, pub accepted: Option<Vec<str>> = .None }
 
 priv const RETURN_PATHS: [str; 2] = ["/oauth/callback", "/oauth/plugins/callback"]

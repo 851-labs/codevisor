@@ -1,0 +1,30 @@
+namespace client.conversation
+
+priv fn hold(
+    mut d: kit.testing.TestWindow<Page, Msg>, phase: u32, item: ui.Parcel, x: f32, y: f32
+) {
+    d.scene.carry([item.clone()])
+    d.send_host_event(ui.engine.HostEvent {
+        kind: ui.engine.EV_DROP, mods: phase, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: 0
+    })
+    d.advance_ms(200)
+}
+test "a file can be dropped anywhere in the chat, which says so, and words only into the message" {
+    provide { client.samples.Chats, client.samples.Uploads, client.samples.Media } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let file = ui.Parcel { source: "file:example.txt", name: "example.txt", kind: .Text }
+        // Nobody takes it before the chat has its machine.
+        hold(mut d, ui.engine.DROP_OVER, file, 300.0, 120.0)
+        assert !d.shows("Drop to attach")
+        d.send_msg(.Composer(.File(.Connect(client.workspaces.MachineId { text: "laptop" }))))
+        hold(mut d, ui.engine.DROP_OVER, file, 300.0, 120.0)
+        assert d.shows("Drop to attach")
+        hold(mut d, ui.engine.DROP_LAND, file, 300.0, 120.0)
+        assert !d.shows("Drop to attach")
+        d.advance_ms(600)
+        assert d.says("example.txt")
+        let words = ui.Parcel { source: "words", name: "", kind: .Words }
+        hold(mut d, ui.engine.DROP_OVER, words, 300.0, 120.0)
+        assert !d.shows("Drop to attach")
+    }
+}

@@ -6,9 +6,9 @@ priv const COMPOSER_BOTTOM: f32 = kit.SPACE_L
 priv const GAP: f32 = kit.SPACE_L + 1.0
 priv const FADE_HEIGHT: f32 = 24.0
 
-/// `live` shows the app that the agent of this chat uses, over the transcript.
+/// One of the `live` views shows the app that the agent of this chat uses, over the transcript.
 pub fn State.draw(
-    s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, header: f32 = 0.0
+    s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, header: transcript.Header = transcript.Header {}
     live: client.live_view.State = client.live_view.State.new()
 ) {
     if s.pane_header != header { v.tell_first(.PaneHeader(header)) }
@@ -17,6 +17,10 @@ pub fn State.draw(
     let c = client.composer.Layout.new(s.composer, column, p, mut v)
     let refused = s.refused_files()
     if refused is .Some(_) { c.reserve_notice() }
+    if s.art.dark != p.dark { v.tell(.DarkSigns(p.dark)) }
+    if s.unsaid is .Some(_) && v.has_reader() { v.tell(.SayAnswer) }
+    let ground = client.chat_apps.Ground { framed: transcript.app_fill(p), plain: p.content_background }
+    if s.runs_apps() && s.apps.ground() != .Some(ground) { v.tell(.Apps(.StandOn(ground))) }
     let n = s.known.items.len()
     let proposal = n > 0 && s.known.items[n - 1] is .Turn(t) && t.proposal is .Some(_)
     let ask = s.questions.height(proposal)
@@ -59,30 +63,38 @@ pub fn State.draw(
         v.key(.Escape, ui.Mods {}, .Composer(.StopPressed))
     }
 
+    let pane = v.scope_id().child("chat")
+    let has_field = false
     v.stack("chat", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
-        if s.draw_notice(p, mut v) { return }
+        let below = v.open_stack("notice", ui.Box { h: .Fill, pad: ui.Insets { top: header.h } })
+        let has_notice = s.draw_notice(p, mut v)
+        v.end(move below)
+        if has_notice { return }
         s.watch_first(mut v)
         let recovery = s.connection_position(column, p, mut v)
-        let extra = if recovery is .Above { 36.0 } else { 0.0 }
-        let scroller: Option<transcript.Thumb> = .None
-        let end: Option<f32> = .None
+        let extra: f32 = if recovery is .Above { 36.0 } else { 0.0 }
+        // A line of words has no ground of its own, so over it the chat has faded out already.
+        let has_line = s.known.gate is .Some(_) || s.install_notice()
+        let line_on_top = s.known.problem is .Some(_) && progress <= 0.0 || has_line && above == 32.0
+        if line_on_top && !accessory && extra == 0.0 { extra = FADE_HEIGHT }
+        // The thumb, and where the last words end.
+        let ends: (Option<transcript.Thumb>, Option<f32>) = (.None, .None)
         v.scope("said", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
-            let (thumb, bottom) = s.transcript.draw_with_end(
+            ends = s.transcript.draw_with_end(
                 p, mut v, size.w, size.h, h + above + extra + COMPOSER_BOTTOM + GAP, 0.0
                 kit.video.Player.new(), .Quote, header
             )
-            scroller = move thumb
-            end = bottom
         }
         draw_fade(y - above - extra, size, p, mut v)
-        if live.visible() {
-            let room = ui.Size { w: size.w, h: std.num.max(0.0, y - above - extra - header) }
-            kit.place(mut v, "live", ui.Rect.new(0.0, header, room.w, room.h)) { mut v =>
-                v.scope("view", { (move m: client.live_view.Msg) -> Msg => .Live(move m) }) { mut v =>
-                    live.draw(room, p, mut v)
+        if live.of(s.chat) is .Some(one) && one.visible() && one.number() is .Some(number) {
+            let room = ui.Size { w: size.w, h: std.num.max(0.0, y - above - extra - header.h) }
+            kit.place(mut v, "live", ui.Rect.new(0.0, header.h, room.w, room.h)) { mut v =>
+                v.scope("view", { (move m: client.live_view.Msg) -> Msg => .Live(number, move m) }) { mut v =>
+                    one.draw(room, p, mut v)
                 }
             }
         }
+        s.draw_offline(ui.Rect.new(x, header.h, column, std.num.max(0.0, y - above - header.h)), p, mut v)
         match recovery {
             .Hidden => {}
             .Above => s.draw_connection(x, y - above, column, p, mut v)
@@ -93,6 +105,7 @@ pub fn State.draw(
         if s.known.gate is .Some(gate) {
             let text = match gate {
                 .Installing(name) => "Installing $name…", .Updating(name) => "Updating $name…"
+                .Preparing(name) => "Getting $name ready…"
             }
             kit.place(mut v, "gate", ui.Rect.new(x, y - 32.0, column, 24.0)) { mut v =>
                 let short = kit.truncate(mut v, text, p.font(.Body), column, .Tail)
@@ -137,8 +150,8 @@ pub fn State.draw(
             let width = if inline { std.num.min(column, 620.0) } else { column }
             let top = y - above_questions + if inline { 0.0 } else { goal + strip }
             // The answer stays reachable when reading earlier messages or when there are other controls.
-            if inline && s.transcript.is_at_end() && above == ask + 8.0 && end is .Some(last) {
-                top = std.num.min(top, std.num.max(header, last + 30.0))
+            if inline && s.transcript.is_at_end() && above == ask + 8.0 && ends.1 is .Some(last) {
+                top = std.num.min(top, std.num.max(header.h, last + 30.0))
             }
             let revision = s.questions.revision()
             v.scope("request", { (move m: client.questions.Msg) -> Msg => .CardInput(revision, move m) }) { mut v =>
@@ -174,15 +187,23 @@ pub fn State.draw(
         }
         // The scroller runs down past the composer, over what covers the transcript.
         v.scope("said", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
-            s.transcript.draw_scroller(scroller, p, mut v)
+            s.transcript.draw_scroller(ends.0, p, mut v)
         }
         s.draw_find(size.w, p, mut v)
         if accessory { s.children.draw_panel(p, mut v) }
+        s.draw_words(size, p, mut v)
+        has_field = !replacing && s.access is .Interactive
+        if has_field { client.composer.draw_drop_sign(pane, size, p, mut v, header.h) }
+    }
+    if !has_field { return }
+    v.on_drop { move event =>
+        if !s.composer.can_take(event) { return .Pass }
+        if event.phase is .Land { .Send(.Composer(.File(.Dropped(move event.items)))) } else { .Take }
     }
 }
 /// Tells when the person gets to the first item that is known, and when they leave it.
 priv fn State.watch_first(s: State, mut v: ui.View<Msg>) {
-    if !s.known.has_earlier { return }
+    if !s.known.has_earlier || s.earlier is .Away { return }
     // The path of its row in `transcript`.
     let first = v.scope_id().child("said").child("transcript").child("rows").child(earlier_row_id().view_key())
     if v.place_of(first) is .Some(at) && at.is_seen() {
@@ -201,7 +222,9 @@ priv fn State.draw_notice(s: State, p: kit.Palette, mut v: ui.View<Msg>, reset: 
         return true
     }
     if !s.known.items.is_empty() || !s.known.waiting.is_empty() { return false }
+    // Who can write here keeps the field, and State.draw_offline says it over that.
     if s.connection is .Offline {
+        if s.access is .Interactive { return false }
         let offline = kit.EmptyState { symbol: client.icons.Icon.Disconnected.symbol(), title: "Machine offline" }
         kit.empty_state(mut v, "offline", offline, p, .None, .None)
         return true

@@ -23,7 +23,7 @@ Package {
         common: Link { include_dirs: ["."] }
         linux: Link {
             c_sources: [
-                "linux/host.c", "linux/desktop.c", "linux/wayland.c", "linux/wayland_boards.c", "linux/protocols.c", "linux/x11.c", "linux/x11_boards.c", "linux/x11_drags.c", "linux/frame.c", "linux/guests.c", "linux/behind.c", "linux/input.c", "linux/keys.c"
+                "linux/host.c", "linux/desktop.c", "linux/wayland.c", "linux/wayland_boards.c", "linux/protocols.c", "linux/x11.c", "linux/x11_boards.c", "linux/x11_drags.c", "linux/frame.c", "linux/guests.c", "linux/behind.c", "linux/input.c", "linux/touch.c", "linux/keys.c"
                 "linux/look.c", "linux/settings.c", "linux/bus.c", "linux/copies.c", "linux/tray.c", "linux/tray_menu.c", "linux/portal.c", "linux/sound.c", "linux/probe.c", "linux/watch.c", "linux/board.c", "linux/drag.c", "linux/parcels.c", "linux/cargo.c", "linux/wire.c", "linux/absent.c", "linux/wayland_stubs.c", "linux/canvas.c", "linux/pictures.c", "linux/picture_files.c", "linux/raster.c"
                 "linux/text.c", "linux/directions.c", "linux/faces.c", "linux/ibus.c", "linux/icons.c", "linux/symbols.c", "linux/offers.c", "linux/outside.c", "linux/tree.c", "linux/a11y.c", "linux/a11y_calls.c", "linux/a11y_text.c", "renderer/renderer.c"
             ]
@@ -36,7 +36,7 @@ Package {
             c_sources: ["linux/wayland_stubs.c", "windows/shell_win.c", "windows/uia_win.c", "windows/text_win.c", "windows/surface.c", "renderer/renderer.c"]
             include_dirs: ["windows"]
             c_flags: ["-std=c23"]
-            libs: ["runtimeobject", "winmm", "d3d11", "dxgi", "dxguid", "dwrite", "dwmapi", "imm32", "ole32", "oleaut32", "gdi32", "user32", "shell32", "uuid", "advapi32", "windowscodecs", "wgpu_native", "userenv", "ws2_32", "ntdll"]
+            libs: ["runtimeobject", "winmm", "d3d11", "dxgi", "dxguid", "dwrite", "dcomp", "dwmapi", "imm32", "ole32", "oleaut32", "gdi32", "user32", "shell32", "uuid", "advapi32", "windowscodecs", "wgpu_native", "userenv", "ws2_32", "ntdll"]
         }
         macos: Link {
             c_sources: ["linux/wayland_stubs.c", "mac/shell_mac.m", "mac/stacks_mac.c", "mac/metal_mac.m", "mac/a11y_mac.m", "mac/probe_mac.m"]

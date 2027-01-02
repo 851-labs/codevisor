@@ -34,10 +34,10 @@ pub fn command_id(command: server.values.Value) -> str {
 
 priv fn unwrapped_key(app: server.app.App, chat: str, raw: str) -> str needs { server.app.AppHost } fails { Trouble } {
     let assignment = assignment_of(app)
-    let text = opened_package(assignment, raw) catch { broken => fail trouble(0, broken.message) }
+    let text = opened_package(assignment, raw) catch { damaged => fail broken(damaged.message) }
     let saved = server.values.parse_json(text) ?? server.values.object()
-    if !saved.is_text("chatId", chat) { fail trouble(0, "This key belongs to another chat") }
-    saved.owned("key") ?? fail trouble(0, "This sealed package has no key")
+    if !saved.is_text("chatId", chat) { fail broken("This key belongs to another chat") }
+    saved.owned("key") ?? fail broken("This sealed package has no key")
 }
 
 priv fn opened_package(assignment: Assignment, raw: str) -> Vec<u8> needs { relay_channel.Locks } fails { relay_channel.Broken } {

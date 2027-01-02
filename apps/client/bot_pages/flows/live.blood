@@ -5,12 +5,16 @@ fn State.is_back(mut s: State) {
     if s.list is .Failed(_) { s.list = .Needed }
     s.history.ask_again()
     for t in mut s.visited { t.history.ask_again() }
+    for pane in mut s.panes { if pane.machine == s.machine { pane.chat.recover() } }
 }
 pub fn State.hear(mut s: State, update: client.workspaces.MachineUpdate, now: u64) {
     if update is .Missed { machine } && machine == s.machine {
         s.list = .Needed
         s.history.read = .Queued(.Latest)
         for t in mut s.visited { t.history.read = .Queued(.Latest) }
+    }
+    if update.changed_harnesses() is .Some(machine) {
+        for pane in mut s.panes { if pane.machine == machine { pane.chat.harnesses_changed(machine) } }
     }
     let .Event { machine, event } = update else { return }
     if machine != s.machine { return }

@@ -10,7 +10,7 @@ pub struct Known {
     /// What the account says of the machines in `machines`.
     pub roster: view client.machines.Machines
     pub projects: view Projects
-    pub sandboxes: view Sandboxes
+    pub providers: view client.providers.State
     pub plugins: view Plugins
     pub preferences: view client.preferences.Preferences
     pub device: view client.device.Device
@@ -39,7 +39,7 @@ pub enum ShortcutRow {
     Account(client.account.settings.Msg), Machines(client.machines.settings.Msg)
     Voice(client.voice.line.Choice)
     Project(ProjectAction)
-    Plugin(PluginAction), Skill(SkillAction), Sandbox(SandboxAction)
+    Plugin(PluginAction), Skill(SkillAction), Sandbox(client.providers.settings.Msg)
     /// Changes a setting to what the control gave.
     Choose(client.preferences.Setting)
     Retry(client.preferences.Setting)
@@ -64,7 +64,7 @@ pub enum ShortcutRow {
     Account(client.account.Act), Machines(client.machines.Act)
     Voice(client.voice.line.Choice)
     Project(ProjectAction)
-    Plugin(PluginAction), Skill(SkillAction), Sandbox(SandboxAction)
+    Plugin(PluginAction), Skill(SkillAction), Sandbox(client.providers.Act)
     Choose(client.preferences.Setting, client.preferences.Value)
     Retry(client.preferences.Setting)
     Begin(client.device.Task)
@@ -92,8 +92,9 @@ priv fn page_at(place: client.settings.places.Place, known: Known) -> client.set
         .Projects => projects(known, .List)
         .Project(group) => if known.projects.showing(group) { projects(known, known.projects.screen) }
             else { projects(known, .Detail(group.clone(), .Initial)) }
-        .Sandboxes => sandboxes(known)
-        .SandboxProfile(id) => known.sandboxes.profile_page(id)
+        .Sandboxes => client.providers.settings.page(known.providers).map({ move m => Msg.Sandbox(move m) })
+        .SandboxProfile(id) =>
+            client.providers.settings.profile(id, known.providers).map({ move m => Msg.Sandbox(move m) })
         .Plugins => plugins(known), .Skills => skills(known)
         .Shortcuts => shortcuts(known), .Developer => developer(known)
         .Harnesses => client.harnesses.settings.list(known.for_harnesses()).map({ move m => Msg.Harness(move m) })
@@ -119,7 +120,10 @@ priv fn sheet_at(
         .Harnesses => .Some(
             client.harnesses.settings.sheet(known.for_harnesses())?.map({ move m => Msg.Harness(move m) })
         )
-        .Projects | .Sandboxes | .General | .Updates | .Notifications | .Shortcuts | .Appearance | .Plugins
+        .Sandboxes => .Some(
+            client.providers.settings.sheet(known.providers, typed)?.map({ move m => Msg.Sandbox(move m) })
+        )
+        .Projects | .General | .Updates | .Notifications | .Shortcuts | .Appearance | .Plugins
         | .Skills | .Voice | .Developer | .Harness(_) | .SandboxProfile(_) | .Project(_) | .LinkedAccounts
         | .ConnectedAgents => .None
     }
@@ -130,10 +134,7 @@ pub fn title(place: client.settings.places.Place, known: Known) -> str {
     if place is .Project(group) { return known.projects.detail_title(group) }
     if place is .Harness(id) && known.harnesses.any_of(id) is .Some(one) { return one.name.clone() }
     if place is .SandboxProfile(id) {
-        if known.sandboxes.account.other_profiles.find({ f => f.id == id }) is .Some(f) { return f.name.clone() }
-        for p in known.sandboxes.account.providers {
-            if p.profiles.find({ f => f.id == id }) is .Some(f) { return f.name.clone() }
-        }
+        for p in known.providers.profiles() { if p.id == id { return p.name.clone() } }
     }
     place.title()
 }
@@ -150,10 +151,7 @@ pub fn all(known: Known) -> Vec<client.settings.places.Place> {
             }
             if place is .Projects { known.projects.add_places(mut out) }
             if place is .Sandboxes {
-                for f in known.sandboxes.account.other_profiles { out.push(.SandboxProfile(f.id.clone())) }
-                for p in known.sandboxes.account.providers {
-                    for f in p.profiles { out.push(.SandboxProfile(f.id.clone())) }
-                }
+                for p in known.providers.profiles() { out.push(.SandboxProfile(p.id.clone())) }
             }
             if place is .Harnesses { for (id, _) in known.harnesses.all() { out.push(.Harness(id.clone())) } }
         }
@@ -206,22 +204,19 @@ pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>
             if action is .Disk(machine, .Pick) && given is .Choice(id) {
                 return [.Project(.Disk(machine.clone(), .Choose(id.clone())))]
             }
+            if action is .Offer(plan) { plan.ask(mut cmds); return [] }
             if action is .PickBranch && given is .Choice(id) { return [.Project(.Picked(id.clone()))] }
             return [.Project(move action)]
         }
-        .Sandbox(action) => {
-            if action is .Git | .Secret && std.text.trim(given.text()).is_empty() {
-                return [.Sandbox(.BlankSecret)]
+        .Sandbox(m) => {
+            let all = cmds.scope({ (move m: client.providers.settings.Msg) -> Msg => .Sandbox(move m) }) { mut c =>
+                client.providers.settings.on(move m, given, mut c)
             }
-            if action is .EditField(id, field) { return [.Sandbox(.Commit(id.clone(), field, given.text()))] }
-            if action is .RemoveProfile(provider, id) {
-                return [
-                    .Sandbox(.Ask(.Profile(provider.clone(), id.clone())))
-                    .Go(client.settings.places.Link { place: .Sandboxes })
-                ]
-            }
-            if action is .Field(field) { return [.Sandbox(.Input(field, given.text()))] }
-            return [.Sandbox(move action)]
+            return [match move one {
+                .Act(act) => Out.Sandbox(move act)
+                .OpenProfile(id) => .Go(client.settings.places.Link { place: .SandboxProfile(move id) })
+                .ShowList => .Go(client.settings.places.Link { place: .Sandboxes })
+            } for one in move all]
         }
         .Plugin(action) => return plugin_action(action, given, mut cmds)
         .Skill(action) => return skill_action(move action, given, mut cmds)

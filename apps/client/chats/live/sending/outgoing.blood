@@ -4,8 +4,8 @@ namespace client.chats.live
 /// Where one is. Those that are `Unsent` or `Delayed` are sent.
 @derive(Eq) enum OutgoingStage {
     Unsent
-    /// The machine didn't answer, and it is tried again.
-    Delayed
+    /// The machine didn't take it, and it is tried again.
+    Delayed(client.chats.Delay)
     /// The machine has it, and its turn begins any moment.
     Accepted
     /// The agent takes it at its next step.
@@ -15,21 +15,31 @@ namespace client.chats.live
     LeftQueue
     Refused { reason: str }
 }
-fn OutgoingStage.is_unsent(s: OutgoingStage) -> bool { s is .Unsent | .Delayed }
-@derive(Eq) struct Outgoing { prompt: client.chats.Prompt, stage: OutgoingStage, sent_at_ms: i64 = 0 }
+fn OutgoingStage.is_unsent(s: OutgoingStage) -> bool { s is .Unsent | .Delayed(_) }
+@derive(Eq) struct Outgoing {
+    prompt: client.chats.Prompt
+    stage: OutgoingStage
+    sent_at_ms: i64 = 0
+    /// What the machine knows this request by, when the message was sent before. Otherwise it is the message's id.
+    action: Option<str> = .None
+}
 
 fn words_of(all: Vec<Outgoing>) -> Vec<client.chats.WaitingPrompt> {
     [client.chats.WaitingPrompt { prompt: o.prompt.clone(), stage: match o.stage {
-        .Unsent => .Sending, .Delayed => .Waiting, .Accepted | .LeftQueue => .Accepted
+        .Unsent => .Sending, .Delayed(why) => .Waiting(why), .Accepted | .LeftQueue => .Accepted
         .AwaitingStep => .AwaitingStep, .Queued => .Queued
         .Refused { reason } => .Refused { reason: reason.clone() }
     } } for o in all]
 }
 fn index_in(all: Vec<Outgoing>, prompt: str) -> Option<u64> { all.find_index({ o => o.prompt.id == prompt }) }
-/// The machine doesn't answer, so none gets there for now. Whether that is news.
-fn note_delay(mut all: Vec<Outgoing>) -> bool {
-    let is_news = all.any({ o => o.stage is .Unsent })
-    for o in mut all { if o.stage is .Unsent { o.stage = .Delayed } }
+/// None gets there for now. Whether that is news. During an update the machine is away for a while too, which isn't.
+fn note_delay(mut all: Vec<Outgoing>, why: client.chats.Delay) -> bool {
+    let is_news = false
+    for o in mut all {
+        if !(o.stage is .Unsent) && !(o.stage is .Delayed(.Away) && why is .Updating) { continue }
+        o.stage = .Delayed(why)
+        is_news = true
+    }
     is_news
 }
 /// The machine took one, or said no.
@@ -41,6 +51,11 @@ fn note_answer(mut all: Vec<Outgoing>, prompt: str, answer: Result<api.PromptAcc
         .Ok(_) => if all[i].stage.is_unsent() { .Accepted } else { return }
         .Err(why) => .Refused { reason: why.message() }
     }
+}
+/// The agent has one now, also one that the chat had before and that is to be answered again.
+fn note_taken(mut all: Vec<Outgoing>, prompt: str, mut changes: Vec<client.chats.Change>) {
+    let _ = all.try_remove(index_in(all, prompt) ?? return)
+    changes.push(.Waiting(words_of(all)))
 }
 /// Takes in what the machine has in its queue now.
 fn note_queue(mut all: Vec<Outgoing>, queue: Vec<api.PromptQueueItem>) {
@@ -61,14 +76,16 @@ fn note_queue(mut all: Vec<Outgoing>, queue: Vec<api.PromptQueueItem>) {
     for o in move before {
         if all.any({ q => q.prompt.id == o.prompt.id }) { continue }
         let stage: OutgoingStage = if o.stage is .Queued | .AwaitingStep { .LeftQueue } else { o.stage.clone() }
-        all.push(Outgoing { prompt: o.prompt.clone(), stage })
+        all.push(Outgoing { stage, ..o.clone() })
     }
 }
 /// Everything up to now was heard, so one that left the queue without a turn was taken away.
 fn note_caught_up(mut all: Vec<Outgoing>) { all.retain { o => !(o.stage is .LeftQueue) } }
 
 priv fn stages(all: Vec<Outgoing>) -> Vec<str> {
-    ["${w.prompt.id} ${w.stage}".replace("Stage.", "") for w in words_of(all)]
+    ["${w.prompt.id} ${match w.stage {
+        .Waiting(.Away) => "Away", .Waiting(.Updating) => "Updating", other => "$other".replace("Stage.", "")
+    }}" for w in words_of(all)]
 }
 priv fn queued(id: str) -> api.PromptQueueItem {
     api.PromptQueueItem { id: id.clone(), session_id: "s", text: id.clone(), created_at: "", updated_at: "" }
@@ -80,14 +97,15 @@ test "a prompt shows from when it is sent until its turn begins, also while it w
     let all = [Outgoing {
         prompt: client.chats.Prompt { id: id.clone(), text: id.clone() }, stage: .Unsent
     } for id in ["a", "b", "c"]]
-    assert note_delay(mut all) && !note_delay(mut all)
-    assert stages(all) == ["a Waiting", "b Waiting", "c Waiting"]
+    assert note_delay(mut all, .Away) && !note_delay(mut all, .Away)
+    assert stages(all) == ["a Away", "b Away", "c Away"]
+    assert note_delay(mut all, .Updating) && !note_delay(mut all, .Updating) && !note_delay(mut all, .Away)
     note_answer(mut all, "a", accepted(.Queued))
     note_answer(mut all, "b", .Err(.Refused { status: 409, message: "No" }))
     note_answer(mut all, "gone", accepted(.Sent))
-    assert stages(all) == ["a Queued", "b Refused { reason: No }", "c Waiting"]
+    assert stages(all) == ["a Queued", "b Refused { reason: No }", "c Updating"]
     note_queue(mut all, [queued("other"), queued("a")])
-    assert stages(all) == ["other Queued", "a Queued", "b Refused { reason: No }", "c Waiting"]
+    assert stages(all) == ["other Queued", "a Queued", "b Refused { reason: No }", "c Updating"]
     note_queue(mut all, [])
     note_answer(mut all, "c", accepted(.Sent))
     assert stages(all) == ["other Accepted", "a Accepted", "b Refused { reason: No }", "c Accepted"]
@@ -142,10 +160,23 @@ test "who sent a message is known from the first moment, also when it waits and 
     let all: Vec<Outgoing> = []
     note_queue(mut all, [from, event, app, mine])
     let wanted: Vec<client.chats.PromptSource> = [
-        .Agent { chat: "totals", machine: .Some("studio") }, .Event, .App("Checklist"), .Written
+        .Agent { chat: "totals", machine: .Some("studio") }, .Event, .App { plugin: "Checklist", view: "view" }, .Written
     ]
     assert [w.prompt.source.clone() for w in words_of(all)] == wanted
     // Between the queue and its turn.
     note_queue(mut all, [])
     assert stages(all)[0] == "agent Accepted" && [w.prompt.source.clone() for w in words_of(all)] == wanted
+}
+
+test "a message that is to be answered again is asked for by an id of its own, and goes once the agent has it" {
+    let old = client.chats.Prompt { id: "event", text: "Build failed", source: .Event }
+    let all: Vec<Outgoing> = [Outgoing { prompt: old.clone(), stage: .Unsent, action: .Some("again") }]
+    note_answer(mut all, "event", accepted(.Queued))
+    let waits = queued("event")
+    waits.origin = .Some(.System)
+    note_queue(mut all, [waits])
+    assert words_of(all)[0].prompt.source == .Event
+    let changes: Vec<client.chats.Change> = []
+    note_taken(mut all, "event", mut changes)
+    assert all.is_empty() && changes.len() == 1
 }

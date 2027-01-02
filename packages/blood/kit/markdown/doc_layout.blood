@@ -26,6 +26,10 @@ pub struct LaidText {
     pub tall_lines: u64 = 0
     pub extra_height: f32 = 0.0
     pub align: f32 = 0.0
+    /// Lines of Hebrew or Arabic start at the right, as in a text view. Code and what a command printed never do.
+    pub starts_at_its_side: bool = false
+    /// An item of a list or a quote that starts at the right. `marker_x` and `margin_x` are right ends then.
+    is_mirrored: bool = false
     /// How much further in the lines after the first one are.
     pub hanging_indent: f32 = 0.0
     /// How many of its lines are written so far.
@@ -40,8 +44,10 @@ pub fn LaidText.spans(b: LaidText, piece: Piece) -> view Vec<ui.RichSpan> from {
     if b.theme_spans.is_empty() { piece.spans } else { b.theme_spans }
 }
 @budget(max_heap_allocs: 0)
-fn LaidText.line_inset(b: LaidText, l: u64) -> f32 {
-    if l > 0 { b.hanging_indent } else { 0.0 } + (b.w - b.text.lines[l].w) * b.align
+pub fn LaidText.line_inset(b: LaidText, l: u64) -> f32 {
+    let line = b.text.lines[l]
+    let align = if b.starts_at_its_side && line.way is .Left { 1.0 - b.align } else { b.align }
+    if l > 0 { b.hanging_indent } else { 0.0 } + (b.w - line.w) * align
 }
 @budget(max_heap_allocs: 0)
 pub fn LaidText.height(b: LaidText) -> f32 { b.line_top(b.visible_lines) }
@@ -74,6 +80,7 @@ pub struct DocLayout {
     pub panels: Vec<CodePanel> = []
     pub tables: Vec<ScrollingTable> = []
     pub images: Vec<ImageFrame> = []
+    pub slots: Vec<SlotFrame> = []
     pub rules: Vec<Rule> = []
     frames: Vec<TableFrame> = []
     /// Something in it is on its way to another height.

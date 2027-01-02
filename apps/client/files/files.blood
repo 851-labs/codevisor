@@ -13,9 +13,14 @@ enum Transfer {
     /// Downloads, by their paths here.
     Arrived(Vec<str>)
 }
+// Independent: the folder and what was found in it are two lists, which show the same jobs. What has changed is asked
+// for by itself.
 pub struct State {
     priv marks: Marks = .Needed
     priv generation: u64 = 0
+    /// When the last question for a folder went out, and how long those of this round have taken, in nanoseconds.
+    priv asked_ns: u64 = 0
+    priv round_ns: u64 = 0
     priv active: Active = .None
     priv tree: kit.tree.State
     priv matches: kit.tree.State
@@ -27,6 +32,8 @@ pub struct State {
     priv carried: Carried = .Nothing
     priv query: str = ""
     priv reopen: Vec<str> = []
+    /// Folders that were open when the person was here last, until their parents are listed.
+    priv remembered: Vec<str> = []
 }
 pub enum Msg {
     Attach, Preparing(core.RequestId), Received(client.media.Event), NoFolder
@@ -52,6 +59,19 @@ pub fn State.new() -> State {
         })
     }
 }
+/// The folders that are open, for the next visit.
+pub fn State.open_folders(s: State) -> Vec<str> {
+    let out = s.tree.open_folders()
+    for folder in s.remembered { if !out.contains(folder) { out.push(folder.clone()) } }
+    out
+}
+/// Another number when `open_folders` can have changed.
+pub fn State.turns(s: State) -> u64 { s.tree.turns() }
+/// Opens these again as soon as they are listed. Only for a list that hasn't asked for anything yet.
+pub fn State.remember(mut s: State, move folders: Vec<str>) {
+    s.remembered = folders.clone()
+    s.reopen_in_turn(move folders)
+}
 pub fn State.awaits_listing(s: State, id: core.RequestId) -> bool {
     s.load is .Loading(_, wait) && wait.id() == id
 }
@@ -64,6 +84,14 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg> ne
         return .Some(.Checking(client.workspaces.Files.changes(space.machine, space.id)))
     }
     .None
+}
+/// How long until the open folders are looked at again. A hundred thousand files, or a slow line, get more rest: the
+/// looks take a twentieth of the time at most.
+priv fn pause_ms(round_ns: u64) -> i64 {
+    std.num.clamp(round_ns / 1_000_000 * 20, 5000, 120_000).to_i64()
+}
+test "a folder that takes long to list is looked at less often" {
+    assert pause_ms(20_000_000) == 5000 && pause_ms(1_500_000_000) == 30_000 && pause_ms(60_000_000_000) == 120_000
 }
 fn State.visible(s: State) -> view kit.tree.State {
     if s.query.is_empty() { s.tree } else { s.matches }
@@ -101,7 +129,12 @@ fn State.listed(
             if directory {
                 while !s.reopen.is_empty() {
                     let folder = s.reopen.pop() catch { std.NotFound => break }
-                    if !s.tree.is_folder(folder) { continue }
+                    if !s.tree.is_folder(folder) {
+                        if s.is_gone(folder) { s.remembered.retain { one => one != folder } }
+                        continue
+                    }
+                    if s.remembered.contains(folder) { s.tree.set_open(folder, true) }
+                    s.remembered.retain { one => one != folder }
                     if !s.tree.is_open(folder) { s.tree.cancel_load(folder); continue }
                     s.load = .Waiting(.Directory(.Some(move folder)))
                     break
@@ -169,6 +202,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         .Listing(id) => if s.load is .Waiting(what) {
             s.load = .Loading(what.clone(), .Quiet(id))
+            s.asked_ns = cmds.now()
             cmds.after(std.time.millis(100), .Slow(id))
         }
         .Sending(id) => s.begin_job(id, mut cmds)
@@ -177,10 +211,12 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.show_job(id)
         }
         .Event(.Listed(id, answer)) => if s.awaits_listing(id) {
+            s.round_ns += cmds.now().saturating_sub(s.asked_ns)
             s.listed(id, move answer, cmds.now())
             if s.load is .Ready(_) && s.query.is_empty() {
                 s.generation += 1
-                cmds.after(std.time.millis(5000), .Poll(s.generation))
+                cmds.after(std.time.millis(pause_ms(s.round_ns)), .Poll(s.generation))
+                s.round_ns = 0
             }
         }
         .Poll(generation) => if generation == s.generation && s.load is .Ready(_) && s.query.is_empty() {
@@ -257,39 +293,36 @@ fn Load.status(load: Load) -> str {
         .Ready(.Limited) => "Result limit reached", .Ready(.PartialLimited) => "Folders skipped · limit reached"
     }
 }
+priv fn State.shows_list(s: State) -> bool {
+    s.query.is_empty() && s.tree.has_rows() || s.load is .Ready(_)
+        | .Failed(.Directory(.Some(_)), _) | .Offline(.Directory(.Some(_)), _)
+        | .Waiting(.Directory(.Some(_))) | .Loading(.Directory(.Some(_)), _)
+}
 pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let look = kit.SearchField { w: std.num.max(60.0, w - 34.0), prompt: "Find files" }
     let small = kit.Button { size: .Small }
     let browser = v.scope_id().child("browser")
     let controls = v.hover_within(browser) || v.focus_within(browser) || !s.query.is_empty()
+    let status = s.status()
+    if s.marks is .Known(changes) && changes.truncated && s.load is .Ready(_) {
+        if !status.is_empty() { status.push(" · ") }
+        status.push("Some Git changes hidden")
+    }
+    let extra = if status.is_empty() { 0.0 } else { kit.LIST_ROW_HEIGHT }
+    if s.load is .Failed(_, _) | .Offline(_, _) { extra += p.height(.Small) + kit.SPACE_S }
+    let below = if s.status_height() > 0.0 { s.status_height() + kit.SPACE_S } else { 0.0 }
+    let footer = if controls { p.height(.Large) + kit.SPACE_S } else { 0.0 }
+    let room = std.num.max(1.0, h - extra - below - footer)
+    let shows_list = s.shows_list()
     v.col("browser", ui.Box { h: .Fill, gap: kit.SPACE_S }) { mut v =>
-        let status = s.status()
-        if s.marks is .Known(changes) && changes.truncated && s.load is .Ready(_) {
-            if !status.is_empty() { status.push(" · ") }
-            status.push("Some Git changes hidden")
-        }
         let style = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
         if !status.is_empty() { v.text("status", status, style) }
         if s.load is .Failed(_, _) | .Offline(_, _) { kit.button(mut v, "retry", "Try Again", small, p, .Refresh) }
-        let extra = if status.is_empty() { 0.0 } else { kit.LIST_ROW_HEIGHT }
-        if s.load is .Failed(_, _) | .Offline(_, _) { extra += p.height(.Small) + kit.SPACE_S }
-        let below = if s.status_height() > 0.0 { s.status_height() + kit.SPACE_S } else { 0.0 }
-        let footer = if controls { p.height(.Large) + kit.SPACE_S } else { 0.0 }
-        let room = std.num.max(1.0, h - extra - below - footer)
-        if s.query.is_empty() && s.tree.has_rows() || s.load is .Ready(_)
-            | .Failed(.Directory(.Some(_)), _) | .Offline(.Directory(.Some(_)), _)
-            | .Waiting(.Directory(.Some(_))) | .Loading(.Directory(.Some(_)), _) {
+        if shows_list {
             v.stack("list", ui.Box { w: .Fill, h: .Fixed(room) }) { mut v =>
                 v.scope("tree", { (move m: kit.tree.Msg) -> Msg => .Tree(move m) }) { mut v =>
                     s.visible().draw_with(icons(), s.drag, p, mut v, w, room)
                     v.main_stop()
-                }
-            }
-            v.on_file_drop { move e =>
-                match e.phase {
-                    .Enter | .Move => (.Copy, .Send(.Hover(.Some(e.y))))
-                    .Leave => (.Copy, .Send(.Hover(.None)))
-                    .Land => (.Copy, .Send(.Drop(e.y, move e.paths, e.own)))
                 }
             }
         } else { v.spacer("space", .Fill, .Fixed(room)) }
@@ -299,6 +332,16 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
             kit.search_field(mut v, "query", s.query, look, p, { move q => .Search(move q) })
             let button = kit.IconButton { role: .Ghost }
             kit.icon_button(mut v, "upload", "Upload", client.icons.Icon.Upload.symbol(), button, p, .Upload)
+        }
+    }
+    // The whole pane takes files: a hand that goes to its edge ends over what is around the list, such as the search
+    // field. That counts as the end of the list beside it, which scrolls then.
+    if shows_list {
+        v.on_file_drop { move e =>
+            let y = std.num.clamp(e.y - extra, 0.0, room - 1.0)
+            (.Copy, .Send(match e.phase {
+                .Enter | .Move => .Hover(.Some(y)), .Leave => .Hover(.None), .Land => .Drop(y, move e.paths, e.own)
+            }))
         }
     }
     if v.is_focused(s.visible().focus_id()) {

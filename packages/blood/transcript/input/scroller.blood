@@ -30,7 +30,7 @@ fn FrameLayout.thumb(plan: FrameLayout, s: State, now: u64, always: bool) -> Opt
         std.num.max(0.0, plan.page_size.h - s.top - ui.engine.CORNER_CLEAR)
     )
     // While it is dragged it stays under the pointer. Pulled past an end it gets shorter.
-    let at = if s.thumb_drag is .Some((_, held)) { held * (all - h) } else { before - plan.overscroll }
+    let at = if s.hand is .Thumb { share: held, .. } { held * (all - h) } else { before - plan.overscroll }
     let knob = kit.scroll.ScrollerFrame.of(
         s.scrollbar, zone, kit.scroll.ScrollExtent { viewport_len: h, content_len: all, offset: at }, now, always
     ) ?? return .None
@@ -45,7 +45,7 @@ pub fn State.draw_scroller(s: State, thumb: Option<Thumb>, p: kit.Palette, mut v
     let .Some(t) = thumb else { return }
     let now = v.now_ns
     // It waits, fades and widens by itself. Under the pointer it rests.
-    if !v.scrollers_take_room && s.scrollbar is .Some(b) && (
+    if s.scrollbar is .Some(b) && (
         b.leave_ns != 0 || b.busy(now) || s.height_change.is_active(now)
     ) {
         v.keep_moving()

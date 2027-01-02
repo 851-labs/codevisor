@@ -2,6 +2,7 @@ namespace server.boot
 
 priv const CLOUD_SIGN_INS: str = "cloud-sign-ins"
 
+// Independent: the app can own the server with or without a service that keeps it running.
 pub struct Given { pub flags: Flags, pub env: server.environment.Environment, pub places: Places, pub modes: Modes, pub runtime: Runtime, pub host: str, pub boot_id: str, pub is_app_owned: bool, pub is_service_managed: bool, pub hostname: str }
 
 pub fn Given.identity(given: Given) -> server.values.Value needs { std.sys.Process } {
@@ -29,6 +30,7 @@ pub fn Given.configuration(given: Given, id: str, plan: Plan, port: u16) -> serv
         .with("auth", auth)
         .with_text("icon", machine_icon())
         .with_text("hostname", given.hostname)
+        .with_text("machineName", given.flags.get("name") ?? given.hostname)
         .with_text("dataDirectory", data)
         .with_text("databasePath", given.places.database)
         .with_text("homeDirectory", given.places.home)
@@ -45,6 +47,8 @@ pub fn Given.configuration(given: Given, id: str, plan: Plan, port: u16) -> serv
         .with_text("sharedFilesFolder", server.files.join(data, "sync-blobs"))
         .with_text("restartSnapshotPath", server.files.join(data, "restart-resume.json"))
         .with_text("pausedTurnsPath", server.files.join(data, "paused-for-update.json"))
+        .with_text("sandboxPausePath", server.files.join(data, "sandbox-pause.json"))
+        .with_flag("isInSandbox", (given.env.get("CODEVISOR_SANDBOX") ?? "") == "1")
         .with_text("storageMovePath", storage_journal(data))
         .with_flag("sharesCredentials", true)
         .with_flag("sharesAccounts", true)

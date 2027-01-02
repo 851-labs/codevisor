@@ -40,7 +40,7 @@ export const codevisorMachineApiTools: ReadonlyArray<CodevisorApiToolSpec> = [
   ),
   apiTool(
     "shell.activity",
-    "How busy this machine's shell commands are: { running, lastActiveAt? }, where running counts background commands still going and lastActiveAt is when one last finished.",
+    "How busy this machine's shell commands are: { running, lastActiveAt?, lastWorkedAt }, where running counts commands still going, lastActiveAt is when one last finished, and lastWorkedAt is when a background command of an agent here last used the processor noticeably or wrote output (null if none runs).",
     "GET",
     "/v1/exec/activity"
   ),

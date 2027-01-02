@@ -9,6 +9,7 @@ namespace client.updates
     pub notice: Notice = .None
     pub way_back: Option<WayBack> = .None
     pub machines: Vec<OnMachine> = []
+    pub sandboxes: Vec<SandboxGroup> = []
 }
 /// Times are in milliseconds since 1970.
 @derive(Copy, Eq, Show) pub enum Check {
@@ -40,10 +41,12 @@ namespace client.updates
 @derive(Eq, Show) pub struct OnMachine {
     pub id: client.workspaces.MachineId, pub name: str
     pub codevisor: Option<Component> = .None
+    /// On this computer, where the person installed a server themselves. The app leaves that one alone.
+    pub server: Option<Component> = .None
     /// Those that have something to say.
     pub harnesses: Vec<Component> = []
 }
-@derive(Eq, Show) pub enum Subject { Codevisor, Harness(str) }
+@derive(Eq, Show) pub enum Subject { Codevisor, Server, Harness(str) }
 @derive(Eq, Show) pub struct Component {
     pub subject: Subject, pub name: str
     /// Empty while nobody knows.
@@ -53,6 +56,8 @@ namespace client.updates
     pub state: State = .Current
 }
 @derive(Eq, Show) pub enum State {
+    /// It was never asked, or is being asked for the first time.
+    Unasked
     Current
     Available { version: str }
     /// Its version couldn't be read.
@@ -69,6 +74,8 @@ namespace client.updates
     Check
     /// Also once more, after it failed.
     Update(Target)
+    /// All of a group that are behind, and asking those that haven't said what they have.
+    UpdateSandboxes(SandboxGroupId), CheckSandboxes(SandboxGroupId)
     Cancel(Target)
     UpdateAll
     /// To the version of this app from before the last update.
@@ -89,15 +96,24 @@ pub fn Component.is_offered(c: Component) -> bool { c.state is .Available { .. }
 /// Also while it is updated, and after that failed.
 pub fn Component.is_behind(c: Component) -> bool { c.state is .Available { .. } | .Working(_) | .Failed { .. } }
 pub fn Component.is_working(c: Component) -> bool { c.state is .Working(_) }
+/// Whether the other one of an app and a server that the person installed beside it changes now. They go one by one.
+pub fn OnMachine.has_to_wait(m: OnMachine, subject: Subject) -> bool {
+    let other: view Option<Component> = match subject {
+        .Codevisor => m.server, .Server => m.codevisor, .Harness(_) => return false
+    }
+    other is .Some(c) && c.is_working()
+}
 pub fn OnMachine.each(m: OnMachine) -> Vec<Component> {
     let out: Vec<Component> = []
     if m.codevisor is .Some(c) { out.push(c.clone()) }
+    if m.server is .Some(c) { out.push(c.clone()) }
     out.append_cloned(m.harnesses)
     out
 }
 pub fn Overview.count(o: Overview) -> u64 {
     let n = 0u64
     for m in o.machines { for c in m.each() { if c.is_behind() { n += 1 } } }
+    for g in o.sandboxes { if g.behind().len() > 0 { n += 1 } }
     n
 }
 /// Whether the Swift app is opened as soon as this one has ended.
@@ -108,7 +124,7 @@ pub fn WayBack.is_taken(w: WayBack) -> bool { w.going is .Working(_) | .Leaving 
 /// Whether something is being updated or taken back, so that nothing else may begin.
 pub fn Overview.is_busy(o: Overview) -> bool {
     o.all is .Running || o.way_back is .Some(w) && w.is_taken()
-        || o.machines.any({ m => m.each().any({ c => c.is_working() }) })
+        || o.machines.any({ m => m.each().any({ c => c.is_working() }) }) || o.sandboxes.any({ g => g.is_working() })
 }
 pub fn Overview.find(o: Overview, target: Target) -> Option<Component> {
     for m in o.machines {
@@ -122,8 +138,9 @@ pub fn Overview.title(o: Overview) -> str {
     if o.all is .Running { return "Updating…" }
     if o.check is .First { return "Checking for updates…" }
     match o.count() {
-        0 => if o.machines.any({ m => m.codevisor is .Some(c) && c.state is .Unchecked { .. } }) { "No updates found" }
-            else { "Everything is up to date" }
+        0 => if o.sandboxes.any({ g => g.unchecked().len() > 0 }) || o.machines.any({ m =>
+            m.each().any({ c => c.state is .Unchecked { .. } })
+        }) { "No updates found" } else { "Everything is up to date" }
         1 => "1 update available"
         n => "$n updates available"
     }
@@ -131,6 +148,7 @@ pub fn Overview.title(o: Overview) -> str {
 /// What stands under its name.
 pub fn Component.detail(c: Component) -> str {
     match c.state {
+        .Unasked => "Checking for updates…"
         .Current => if c.installed.is_empty() { "Up to date" } else { c.installed.clone() }
         .Available { version } => if c.installed.is_empty() { "$version available" } else { "${c.installed} → $version" }
         .Unchecked { reason } => reason.clone()

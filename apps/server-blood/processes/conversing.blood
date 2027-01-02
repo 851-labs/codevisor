@@ -29,7 +29,7 @@ pub fn Launch.converse(launch: Launch, input: [u8], on_bytes: (Voice, [u8]) -> (
 
 priv fn Launch.converse_directly(launch: Launch, input: [u8], on_bytes: (Voice, [u8]) -> (), is_cancelled: () -> bool) -> Answered needs { std.sys.Process, std.sys.Clock } {
     let untimed = launch.clone()
-    untimed.timeout_ns = 0
+    untimed.timeout_ns = .None
     untimed.input = .Pipe
     let child = match move try untimed.start() {
         .Ok(started) => move started,
@@ -38,7 +38,7 @@ priv fn Launch.converse_directly(launch: Launch, input: [u8], on_bytes: (Voice, 
     let _ = try child.write_all(input)
     child.close_stdin()
 
-    let until = if launch.timeout_ns == 0 { std.u64.MAX } else { std.sys.Clock.now().saturating_add(launch.timeout_ns) }
+    let until = launch.deadline()
     let stdout = Tail { bytes: std.bytes.Bytes.new() }
     let stderr = Tail { bytes: std.bytes.Bytes.new() }
     let chunk = std.bytes.Bytes.new()

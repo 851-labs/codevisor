@@ -33,20 +33,17 @@ pub fn State.verify(s: State) -> Option<Msg> needs { client.links.Browser } {
 pub fn State.accepts(s: State, e: client.links.Answer) -> bool {
     s is .Open(_, .Git(.Authorizing(_, login))) && login.browser is .Opening(id) && id == e.id()
 }
-fn Login.draw(s: Login, p: kit.Palette, mut v: ui.View<Msg>) {
-    note(mut v, "Waiting for sign-in…", p)
-    if s.flow.user_code is .Some(code) {
-        let font = p.font_with_face(.Title, ui.FACE_SEMIBOLD)
-        v.row("verification", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: kit.SPACE_M }) { mut v =>
-            v.text("code", code, v.style(ui.Style { font, color: .Some(p.label) }))
-            kit.button(mut v, "copy", "Copy Code", kit.Button {}, p, .Git(.Copy))
+fn Login.draw(s: Login, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    kit.form_group(mut v, "verification", "", "", w, p) { mut v =>
+        let box = ui.Box { w: .Fixed(w), h: .Hug, align: .Center, gap: kit.SPACE_S, pad: ui.Insets.xy(12.0, 14.0) }
+        v.col("code", box) { mut v =>
+            if s.flow.user_code is .Some(code) {
+                let font = p.font_with_face(.Title2, ui.FACE_SEMIBOLD)
+                v.text("digits", code, v.style(ui.Style { font, color: .Some(p.label) }))
+                kit.button(mut v, "copy", "Copy Code", kit.Button {}, p, .Git(.Copy))
+            }
+            if s.page() is .Some(url) { note(mut v, url, p) }
+            if s.browser is .Failed { note(mut v, "Couldn’t open the browser. Visit the address above.", p) }
         }
-    }
-    if s.page() is .Some(url) {
-        note(mut v, url, p)
-        let opening = s.browser is .Requested | .Opening(_)
-        let label = if opening { "Opening…" } else if s.browser is .Open { "Open Again" } else { "Open in Browser" }
-        primary(mut v, label, !opening, p, .Git(.Verify(.Open)))
-        if s.browser is .Failed { note(mut v, "Couldn’t open the browser. Visit the address above.", p) }
     }
 }

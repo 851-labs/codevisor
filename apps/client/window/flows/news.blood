@@ -5,21 +5,22 @@ pub fn State.remember_bots(mut s: State) needs { client.workspaces.MachineServic
 /// The services that the window hears from.
 pub bundle News = {
     client.launch.Setup, client.launch.Local
-    client.computer.Preview, client.control.Control, client.sandboxes.BotHosts
+    client.computer.Preview, client.control.Control
     client.simulators.Simulators, client.simulators.Video, client.simulators.Screenshots
     client.simulators.Frames
     client.desktop_setup.Setup
-    client.projects.ProjectStore
-    client.projects.Projects, client.rentals.Rentals, client.sandboxes.Sandboxes, client.sandboxes.SandboxSettings
+    client.projects.ProjectStore, client.projects.Projects, client.rentals.Rentals, client.saved_chats.SavedChats
+    client.sandboxes.Sandboxes, client.sandboxes.SandboxSettings
     client.workspaces.MachineService, client.workspaces.Documents, client.workspaces.Files, client.workspaces.Review
     client.workspaces.Filing, client.pane_sync.Panes
     client.workspaces.Bots, client.workspaces.Terminals, client.workspaces.Skills, client.workspaces.Plugins
     client.workspaces.PluginConsents, client.find.Search, client.links.Browser, client.chats.Chats
-    client.media.Library, client.media.Exports, client.preferences.Store, client.device.Host, client.voice.Voice
-    client.models.Models, client.chats.Bodies, client.inspections.Inspections, client.dictation.Dictation
-    client.uploads.Uploads, client.answers.Answers, client.answers.Archives, client.harnesses.HarnessService
-    client.feed.posts.FeedService, client.local_time.LocalTime, client.updates.Updates
-    client.account.AccountService, client.machines.MachineSettingsService
+    client.media.Library, client.media.Exports, client.preferences.Store, client.device.Host
+    client.voice.Voice, client.dictation.Dictation, client.answers.Answers, client.answers.Archives
+    client.models.Models, client.chats.Bodies, client.inspections.Inspections, client.uploads.Uploads
+    client.harnesses.HarnessService, client.feed.posts.FeedService, client.local_time.LocalTime
+    client.updates.Updates, client.account.AccountService, client.machines.MachineSettingsService
+    client.providers.Providers
 }
 /// An immediate echo may be ready after its request ID reaches the pane. Take it before submitting the next frame.
 pub fn State.echo(s: State) -> Vec<Msg> needs { client.workspaces.Terminals } {
@@ -63,18 +64,21 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
         }
     }
     let retry = s.chosen.cloud.roster.take_retry()
-    if s.sidebar.take_retry() || retry { client.workspaces.MachineService.retry_offline() }
+    if s.sidebar.take_retry() || retry {
+        client.machines.MachineSettingsService.reach_cloud()
+        client.workspaces.MachineService.retry_offline()
+    }
     let updates = client.workspaces.MachineService.take_updates()
     for update in updates { s.history.kept.account.hear(update) }
     // Register no new request against a pane that is about to discard its previous read.
     if updates.any({ u => u is .Missed { .. } }) { out.push(.Machines(move updates)); return out }
-    if s.desktop is .Some(.Managing(_, _)) {
-        let .Some(.Managing(setup, queue)) = move std.mem.take(mut s.desktop) else { return [] }
+    if s.alone is .Desktop(.Managing(_, _)) {
+        let .Desktop(.Managing(setup, queue)) = move std.mem.replace(mut s.alone, .No) else { return [] }
         if setup.phase is .Checking { queue.push(.Check) }
         for e in move client.desktop_setup.Setup.take_events() { queue.push(.Answer(move e)) }
         if !queue.is_empty() { out.push(.SetupChanged) }
         for action in move queue { setup.on(move action) }
-        s.desktop = .Some(.Managing(move setup, []))
+        s.alone = .Desktop(.Managing(move setup, []))
     }
     if !updates.is_empty() { out.push(.Machines(move updates)) }
     for e in move client.projects.Projects.take_events() {
@@ -86,7 +90,10 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
         else if e.answer is .Git(_) | .Recent(_) | .Folder(_) | .Created(_) | .Added(_) {
             out.push(.AddProject(.Event(move e)))
         }
-        else { out.push(.Draft(.Event(move e))) }
+        else {
+            if e.answer is .Sandbox(.Ok(box)) { s.chosen.rentals.learn(box) }
+            out.push(s.project_answer(move e))
+        }
     }
     s.imports.ask()
     if move s.adding.state.ask() is .Some(m) { out.push(.AddProject(move m)) }
@@ -94,6 +101,9 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
     let events: Vec<client.contents.PaneEvent> = []
     for e in move client.find.Search.take_events() { events.push(.Found(move e)) }
     for e in move client.chats.Bodies.take_events() { events.push(.Body(move e)) }
+    s.bots.docks { _, mut page =>
+        for url in move page.take_outside() { let _ = client.links.Browser.open(url) }
+    }
     for e in move client.links.Browser.take_events() {
         if s.preview.opening(e.id()) { out.push(.Preview(.Answer(e))) }
         else if s.inspector.awaits_browser(e) { out.push(.Inspector(.Gallery(.Answer(e)))) }
@@ -105,6 +115,9 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
     if move s.adding.state.verify() is .Some(m) { out.push(.AddProject(move m)) }
     for e in move client.uploads.Uploads.take_events() {
         if s.draft.accepts_upload(e) { out.push(.Draft(.Compose(.Uploaded(move e)))) }
+        else if s.chosen.records.starts.find_index({ one => one.page.accepts_upload(e) }) is .Some(i) {
+            out.push(.Starting(s.start_id(i), .FollowUp(.Uploaded(move e))))
+        }
         else if move s.bots.uploaded(e) is .Some(m) { out.push(.Bots(move m)) }
         else if s.feed.expects_file(e) { out.push(.Feed(.Uploaded(move e))) }
         else { events.push(.Upload(move e)) }
@@ -131,6 +144,9 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
         if move s.launch.models(e) is .Some(m) { out.push(.Launch(move m)); continue }
         if move s.bots.model_event(e) is .Some(m) { out.push(.Bots(move m)); continue }
         if s.draft.accepts(e) { out.push(.Draft(.Compose(.Model(move e)))) }
+        else if s.chosen.records.starts.find_index({ one => one.page.accepts(e) }) is .Some(i) {
+            out.push(.Starting(s.start_id(i), .FollowUp(.Model(move e))))
+        }
         else { events.push(.Model(move e)) }
     }
     if move s.ready_fork() is .Some(m) { out.push(move m) }
@@ -155,9 +171,7 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
     let visible = s.side is .Code && s.shown is .NewChat
     let channel = s.chosen.preferences.text(.UpdateChannel)
     if move s.draft.sandbox_news(s.known, visible, channel) is .Some(m) {
-        if m is .Connected(_) { s.chosen.sandboxes.published() }
         if m is .Backups {
-            s.chosen.sandboxes.show_backups()
             out.push(.OpenSettings(client.settings.places.Link { place: .Sandboxes }))
         }
         out.push(.Draft(move m))
@@ -168,9 +182,13 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
         out.push(.Draft(move m))
     }
     if visible && move s.draft.profiles(s.known) is .Some(m) { out.push(.Draft(move m)) }
+    for id in s.sidebar.archives_on() {
+        if s.known.machine(id) is .Some(m) && m.kind is .Sandbox { s.chosen.rentals.leaves(id) }
+    }
     for e in move client.rentals.Rentals.take_events() { out.push(.Rentals(.Event(move e))) }
     if move s.chosen.rentals.ask(s.known) is .Some(m) { out.push(.Rentals(move m)) }
     for m in move s.chosen.rentals.arrivals.ask(s.known) { out.push(.Rentals(move m)) }
+    s.start_news(mut out)
     for e in move client.workspaces.Documents.take_events() { events.push(.Document(move e)) }
     for e in move client.workspaces.Review.take_events() { events.push(.Review(move e)) }
     for e in move client.workspaces.Terminals.take_events() { events.push(.Terminal(move e)) }
@@ -198,11 +216,11 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
     if s.side is .Code && move s.sidebar.ask_reader() is .Some(m) { out.push(.Sidebar(move m)) }
     let bots = client.workspaces.Bots.take_events()
     if !bots.is_empty() { out.push(.Bots(.Answers(move bots))) }
-    if move s.bots.sandbox_news() is .Some(m) { out.push(.Bots(move m)) }
+    if move s.bots.ask_rental(s.known, s.chosen.records.disk is .Saved(_)) is .Some(m) { out.push(.Bots(move m)) }
     if move s.bots.ask_composer() is .Some(m) { out.push(.Bots(move m)) }
     if move s.bots.ask_model() is .Some(m) { out.push(.Bots(move m)) }
     for m in move s.bots.ask(s.known, s.side is .Bots, s.read_transcripts()) { out.push(.Bots(move m)) }
-    for m in move s.bots.ask_docks(s.side is .Bots, s.known) { out.push(.Bots(move m)) }
+    for m in move s.bots.ask_docks(s.side is .Bots, s.known, s.chosen.build_cards()) { out.push(.Bots(move m)) }
     if s.has_feed() { for m in move s.feed.ask() { out.push(.Feed(move m)) } }
     s.deliver(mut events, mut out)
     for page in s.pages { if page.stop_closed() { out.push(.Page(page.id().to_owned(), .Stopped)) } }
@@ -229,9 +247,11 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
         out.push(.Preview(.Close))
     } else { for m in move s.preview.ask() { out.push(.Preview(move m)) } }
     out.append_move(s.learned())
-    let boxes = s.settings is .Some(page) && page.place().in_list() is .Sandboxes
+    s.ask_providers(mut out)
+    for e in move client.saved_chats.SavedChats.take_events() { out.push(.Saved(.Event(move e))) }
+    if move s.chosen.saved.ask() is .Some(m) { out.push(.Saved(move m)) }
     s.chosen.archive.poll()
-    for u in move s.chosen.sandboxes.news(boxes) { out.push(.Learned(.Sandbox(move u))) }
+    for a in move client.sandboxes.SandboxSettings.answers() { out.push(.Learned(.SandboxArchive(move a))) }
     out
 }
 fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>, mut out: Vec<Msg>) {
@@ -242,6 +262,7 @@ fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>, mut out: 
     }
 }
 fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.MachineUpdate>, now: u64) {
+    s.hold_moving(mut updates)
     let answered = s.history.restore is .Waiting(id, _) && updates.any({ u =>
         u is .Workspaces { machine, .. } && machine == id
     })
@@ -274,10 +295,21 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
         s.adding.state.observe(update)
         if s.draft.installing() && s.adding.state.automatic() is .Some(stage) { s.draft.stage(stage, now) }
         s.draft.observe(update)
+        if update.changed_harnesses() is .Some(machine) {
+            for page in mut s.pages {
+                if s.known.workspace(page.id()) is .Some(w) && w.machine == machine { page.harnesses_changed(machine) }
+            }
+        }
+        for one in mut s.chosen.records.starts { one.page.observe(update) }
         s.sidebar.hear(update, s.known)
         s.chosen.skills.observe(update)
         s.voice_changed(update)
         s.chosen.plugins.observe(update)
+        if update is .Event { machine, event } && event.kind is .McpUpdated {
+            for page in mut s.pages { if page.machine() == machine { page.plugins_changed() } }
+            s.bots.docks { _, mut page => if page.machine() == machine { page.plugins_changed() } }
+            s.history.plugin_icons.changed(machine.text)
+        }
         s.chosen.updates.hear(update)
         s.bots.hear(update, s.known, now)
         if update is .Machines(machines) {
@@ -285,6 +317,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
                 if !(machine.reach is .Online(_)) { continue }
                 if s.known.machine(machine.id) is .Some(old) && old.reach is .Online(_) { continue }
                 s.recover(machine.id, .Reconnected)
+                s.history.plugin_icons.look_again(machine.id.text)
                 // Its harnesses can have said something while nobody was connected.
                 back.push(machine.id.clone())
             }
@@ -307,9 +340,10 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
             .Some(.Event { machine, event }) => s.hear_feed(event, machine, now)
             _ => {}
         }
+        if !to_ask.is_empty() { s.look_at_providers() }
         for one in move to_ask { s.chosen.harnesses.machines.want(.Some(one)) }
     }
-    if rows { s.follow_rentals(now); s.project_navigation(now) }
+    if rows { s.follow_saved(machines, now); s.follow_rentals(now); s.project_navigation(now) }
     if machines {
         s.chosen.harnesses.follow(s.known.machines)
         s.chosen.rentals.arrivals.follow(s.known.machines)
@@ -340,6 +374,7 @@ priv fn State.recover(mut s: State, machine: client.workspaces.MachineId, why: c
     for page in mut s.pages {
         if s.known.workspace(page.id()) is .Some(w) && w.machine == machine { page.recover(why) }
     }
+    s.bots.docks { w, mut page => if w.machine == machine { page.recover(why) } }
 }
 
 fn State.shows_code_sidebar(s: State) -> bool {

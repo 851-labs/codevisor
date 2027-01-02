@@ -1,0 +1,21 @@
+/// Where somebody was in a part, and where its file is now.
+namespace client.contents
+
+pub fn State.terminal_bookmark(s: State) -> Option<client.workspaces.TerminalBookmark> {
+    if s is .Shell(part) { return part.bookmark() }
+    .None
+}
+pub fn State.restore_terminal(mut s: State, saved: client.workspaces.TerminalBookmark) {
+    if !(s is .Shell(_)) { return }
+    let .Shell(part) = move std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
+    part.restore(saved)
+    s = .Shell(move part)
+}
+
+pub fn State.relocated(mut s: State, path: str) {
+    if s is .Editor(_) {
+        let .Editor(e) = std.mem.replace(mut s, .Placeholder(.Empty)) else { return }
+        e.relocated(path)
+        s = .Editor(move e)
+    }
+}

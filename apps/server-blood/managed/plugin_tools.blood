@@ -33,7 +33,7 @@ priv fn plugin_place(path: str) -> Option<PluginPlace> {
 }
 
 priv fn ask_plugins(run: server.gateway.Run, order: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
-    let chat = if run.remote is .None { run.door.chat.clone() } else { for_tool(try main_chat(run.app))? }
+    let chat = if run.caller_origin() is .None { run.door.chat.clone() } else { for_tool(try main_chat(run.app))? }
     for_tool(try ask_session(run.app, chat, "plugins", "", .Some(order.clone()), { => run.is_stopped() }))?
 }
 
@@ -60,7 +60,7 @@ priv fn settled_plugin(run: server.gateway.Run, plugin: server.values.Value) -> 
 
 priv fn local_plugin(run: server.gateway.Run, name: str, catalog: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
     for_tool(try refresh_plugins(run.app))?
-    let chat = if run.remote is .None { Option<str>.Some(run.door.chat.clone()) } else { Option<str>.None }
+    let chat = if run.caller_origin() is .None { Option<str>.Some(run.door.chat.clone()) } else { Option<str>.None }
     let known = server.gateway.servers_on(run.app, .Some(assignment_of(run.app).project.id), chat)?
     let found = [entry.clone() for entry in known if entry.is_text("transport", "stdio") && entry.said("name") == name && entry.owned("catalogId") == catalog]
     if found.len() != 1 { fail refused_call(404, "Plugin unavailable on this sandbox") }

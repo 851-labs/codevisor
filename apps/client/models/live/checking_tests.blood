@@ -1,0 +1,12 @@
+namespace client.models.live
+
+priv fn harness(id: str, state: str) -> str {
+    let auth = "{\"state\":\"$state\",\"accounts\":[],\"loginMethods\":[],\"supportsMultipleAccounts\":true}"
+    let facts = "\"id\":\"$id\",\"name\":\"$id\",\"symbolName\":\"\",\"source\":\"path\",\"launchKind\":\"executable\""
+    "{\"harness\":{$facts,\"enabled\":false,\"readiness\":{\"state\":\"ready\"},\"auth\":$auth},\"configOptions\":[]}"
+}
+test "nobody is asked to sign in before the machine has checked who is" {
+    let body = "{\"harnesses\":[${harness("one", "checking")},${harness("two", "unauthenticated")},${harness("three", "expired")}]}"
+    let all = harnesses_of(std.json.decode<api.ServerCapabilities>(body)?)
+    assert all.len() == 3 && all[0].access is .Checking && all[1].access is .SignIn && all[2].access is .SignIn
+}

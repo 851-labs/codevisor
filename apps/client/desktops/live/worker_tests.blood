@@ -1,0 +1,91 @@
+/// The worker against a made-up desktop that never stands still.
+namespace client.desktops.live
+
+priv const TEXT: u8 = 0x81
+priv const BINARY: u8 = 0x82
+
+priv layer OneDesktop(url: str): client.calls.Addresses {
+    fn address(machine: client.workspaces.MachineId) -> Result<api.Address, api.Failure> {
+        .Ok(api.Address { url: url.clone() })
+    }
+}
+priv fn say(socket: std.os.Fd, kind: u8, bytes: [u8]) -> Option<()> needs { std.sys.Net } {
+    let frame = std.bytes.Bytes.new()
+    frame.push_byte(kind)
+    frame.push_byte(bytes.len().to_u8())
+    frame.push_bytes(bytes)
+    (try std.sys.Net.send(socket, frame.view_of())).ok()
+}
+priv fn read(socket: std.os.Fd, size: u64) -> Option<Vec<u8>> needs { std.sys.Net } {
+    let buffer = std.bytes.Bytes.new()
+    while buffer.len() < size {
+        let left = size - buffer.len()
+        if (std.sys.Net.recv_upto(socket, mut buffer, left) ?? 0) == 0 { return .None }
+    }
+    .Some(buffer.view_of().to_vec())
+}
+/// The next message of the app, which is a short one.
+priv fn hear(socket: std.os.Fd) -> Option<(u8, Vec<u8>)> needs { std.sys.Net } {
+    let header = read(socket, 2)?
+    let mask = read(socket, 4)?
+    let data = read(socket, (header[1] & 127).to_u64())?
+    for i in 0..data.len() { data[i] = data[i] ^ mask[i % 4] }
+    .Some((header[0], data))
+}
+/// Every word of the app brings a new picture. Who asks has control at once, and a key comes back as the clipboard.
+priv fn desktop(listener: std.os.Fd) -> Option<()> needs { std.sys.Net } {
+    let .Ok(socket) = move try std.sys.Net.accept(listener) else { return .None }
+    defer std.sys.Net.close_quiet(move socket)
+    if !http_client.testing.upgrade(socket) { return .None }
+    let size: Vec<u8> = [0, 2, 0, 1]
+    for _ in 0..20 { size.push(0) }
+    for step in [std.bytes.of_str("RFB 003.008\n"), [1, 1], [0, 0, 0, 0], size] {
+        say(socket, BINARY, step)?
+        let _ = hear(socket)?
+    }
+    let shade = 0u8
+    loop {
+        shade = if shade == 200 { 0 } else { shade + 1 }
+        say(socket, BINARY, [0, 0, 0, 1, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0, 0, shade, 0, 0, 0, shade, 0, 0, 0])?
+        let (kind, data) = hear(socket)?
+        if kind == TEXT { say(socket, TEXT, std.bytes.of_str(r#"{"type":"granted"}"#))? }
+        if data[0] == 4 { say(socket, BINARY, [3, 0, 0, 0, 0, 0, 0, 1, data[7]])? }
+    }
+}
+
+@tag("live") test "a key reaches a desktop whose picture never stands still" {
+    provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent } {
+        let listener = http_client.testing.listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let url = http_client.testing.url(listener)
+        let sessions = worker.open_sessions<client.desktops.Request, client.desktops.Event>(1)
+        provide { OneDesktop(url) } {
+            scope {
+                let there = fork { desktop(listener) }
+                let here = fork { run(sessions.starts()) }
+                sessions.start(1, .Open(client.workspaces.MachineId { text: "box" }), .Close)
+                let (pictures, clip) = (0u64, "")
+                let until = now() + 10000
+                while clip.is_empty() && now() < until {
+                    for event in sessions.take_events_if(1, .Connection(.Off), { _ => true }) {
+                        match event {
+                            .Picture { .. } => {
+                                pictures += 1
+                                if pictures == 3 { sessions.send(1, .Control, { _ => false }) }
+                            }
+                            .Connection(c) if c.accepts_input() => sessions.send(1, .Key(97, true), { _ => false })
+                            .Clipboard(text) => clip = text.clone()
+                            _ => {}
+                        }
+                    }
+                    std.sys.Clock.sleep(std.time.millis(1))
+                }
+                sessions.end(1, .Close)
+                std.tasks.Task.cancel(move here)
+                std.tasks.Task.cancel(move there)
+                assert pictures >= 3 && clip == "a"
+            }
+        }
+        sessions.close()
+    }
+}

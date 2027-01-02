@@ -5,7 +5,7 @@ priv const TRY_AGAIN: str = "Try again in a moment."
 pub fn restart_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     if request.path.starts_with("/v1/update") { return update_reply(app, request, mut connection)? }
     if request.id_at("POST", "/v1/harnesses/:id/update")? is .Some(harness) { return .Some(update_harness(app, harness)?) }
-    if request.path == "/v1/restart/drain" { return drain_reply(app, request.method)? }
+    if request.path == "/v1/restart/drain" { return drain_reply(app, request.method, mut connection)? }
     if request.is("POST", "/v1/shutdown") {
         app.ask_to_stop()
         return .Some(server.http.json(202, server.values.object().with_flag("ok", true)))
@@ -44,11 +44,12 @@ priv fn update_harness(app: server.app.App, harness: str) -> server.http.Reply n
     server.http.json(202, server.values.object().with_flag("accepted", true).with_flag("queued", false).with("lifecycle", lifecycle))
 }
 
-priv fn drain_reply(app: server.app.App, method: str) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+priv fn drain_reply(app: server.app.App, method: str, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     match method {
         "GET" => .Some(server.http.ok(drain_state(app)?)),
         "POST" => {
             server.storage.refuse_while_moving(app, TRY_AGAIN)?
+            if connection.shaped("RestartDrainRequest")?.is_text("reason", "sandboxPause") { note_pause_beginning(app) }
             begin_in_background(app, all_chats())
             .Some(server.http.json(202, drain_state(app)?))
         },

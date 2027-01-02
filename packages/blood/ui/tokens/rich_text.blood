@@ -147,6 +147,10 @@ pub struct RichDoc {
     pub items: Vec<RichItem>
 }
 
+/// What a run shows: some bytes of the text, the atom of its item, or the mark where the text was cut.
+@derive(Copy, Eq, Hash, Show)
+pub enum RunKind { Text, Atom, Ellipsis }
+
 /// One positioned output fragment in raw `Pt64` units (`Copy`, 48 B).
 /// `y` is the top edge of the run's box (for text runs, `y == line.baseline_y - eff_ascent`;
 /// for `AtomAlign.Baseline` atoms, `y == line.baseline_y - clamped_baseline`).
@@ -159,10 +163,8 @@ pub struct PositionedRun {
     pub item_ix: u32 = 0
     pub byte_start: u32 = 0
     pub byte_len: u32 = 0
-    pub atom_id: u32 = 0
     pub style_ix: u16 = 0
-    pub is_atom: bool = false
-    pub is_ellipsis: bool = false
+    pub kind: RunKind = .Text
 }
 
 /// Metrics and run slice for one laid-out line in raw `Pt64` units (`Copy`, 64 B: six `i64`
@@ -578,7 +580,7 @@ priv fn append_text_run<M: RichMeasurer>(
     if run_n > st.line_run_start {
         let last: PositionedRun = out.runs[run_n - 1u64]
         let last_end: u64 = last.byte_start.to_u64() + last.byte_len.to_u64()
-        if !last.is_atom && !last.is_ellipsis
+        if last.kind is .Text
             && last.item_ix == item_ix
             && last.style_ix == style_ix
             && last_end == start {
@@ -619,9 +621,8 @@ priv fn append_atom_run(mut out: RichLayout, mut st: LayoutState, item_ix: u32, 
         width: w,
         line: line_ix,
         item_ix,
-        atom_id: atom.id,
         style_ix: atom.style_ix,
-        is_atom: true,
+        kind: .Atom,
     })
     st.cur_w = std.i64.saturating_add(st.cur_w, w)
     st.line_has_content = true
@@ -636,7 +637,7 @@ priv fn append_scratch_run<M: RichMeasurer>(
     mut st: LayoutState,
     r: PositionedRun,
 ) {
-    if r.is_atom {
+    if r.kind is .Atom {
         let w: i64 = clamp_nonneg(r.width)
         let line_ix: u32 = out.lines.len().to_u32()
         out.runs.push(PositionedRun { line: line_ix, width: w, ..r })
@@ -670,7 +671,7 @@ priv fn preview_pending_width<M: RichMeasurer>(
     let run_n: u64 = out.runs.len()
     if run_n > st.line_run_start {
         let last: PositionedRun = out.runs[run_n - 1u64]
-        if !last.is_atom && !last.is_ellipsis {
+        if last.kind is .Text {
             has_last = true
             sim_item = last.item_ix
             sim_style = last.style_ix
@@ -689,7 +690,7 @@ priv fn preview_pending_width<M: RichMeasurer>(
         }
         let rs: u64 = r.byte_start.to_u64()
         let re: u64 = rs + r.byte_len.to_u64()
-        if !r.is_atom && has_last && sim_item == r.item_ix && sim_style == r.style_ix && sim_end == rs {
+        if !(r.kind is .Atom) && has_last && sim_item == r.item_ix && sim_style == r.style_ix && sim_end == rs {
             let nw: i64 = measure_slice(measurer, doc.text, sim_start, re, doc.styles[sim_style.to_u64()])
             total = total.saturating_sub(sim_w).saturating_add(nw)
             sim_end = re
@@ -697,7 +698,7 @@ priv fn preview_pending_width<M: RichMeasurer>(
         } else {
             let rw: i64 = clamp_nonneg(r.width)
             total = std.i64.saturating_add(total, rw)
-            if !r.is_atom {
+            if !(r.kind is .Atom) {
                 has_last = true
                 sim_item = r.item_ix
                 sim_style = r.style_ix
@@ -745,7 +746,7 @@ priv fn position_line<M: RichMeasurer>(
         for i in run_start..run_end {
             let r: PositionedRun = out.runs[i]
             line_w = std.i64.saturating_add(line_w, clamp_nonneg(r.width))
-            if r.is_atom {
+            if r.kind is .Atom {
                 match doc.items[r.item_ix.to_u64()] {
                     RichItem.Atom { atom } => {
                         let h: i64 = clamp_nonneg(atom.height)
@@ -789,7 +790,7 @@ priv fn position_line<M: RichMeasurer>(
     let cx: i64 = start_x
     for i in run_start..run_end {
         let r: PositionedRun = out.runs[i]
-        let ry: i64 = if r.is_atom {
+        let ry: i64 = if r.kind is .Atom {
             match doc.items[r.item_ix.to_u64()] {
                 RichItem.Atom { atom } => {
                     let h: i64 = clamp_nonneg(atom.height)
@@ -853,7 +854,7 @@ priv fn collect_trunc_edge<M: RichMeasurer>(
             out.scratch_trunc.push(r)
             used = std.i64.saturating_add(used, rw)
             stop_ix = if side is .Prefix { i + 1u64 } else { i }
-        } else if !r.is_atom && !r.is_ellipsis {
+        } else if r.kind is .Text {
             let rs: u64 = r.byte_start.to_u64()
             let re: u64 = rs + r.byte_len.to_u64()
             let st_r = doc.styles[r.style_ix.to_u64()]
@@ -909,7 +910,7 @@ priv fn truncate_tail_runs<M: RichMeasurer>(
         width: el_w,
         line: line_ix,
         style_ix: 0u16,
-        is_ellipsis: true,
+        kind: .Ellipsis,
     }
     match base_style.overflow {
         TextOverflow.Clip | TextOverflow.FadeEnd { .. } | TextOverflow.EllipsisEnd => {
@@ -957,7 +958,7 @@ priv fn truncate_tail_runs<M: RichMeasurer>(
                         if i == tail_stop_ix && tail_stop_byte is .None { break }
                         let r: PositionedRun = out.runs[i]
                         let rw: i64 = clamp_nonneg(r.width)
-                        if !r.is_atom && !r.is_ellipsis {
+                        if r.kind is .Text {
                             let rs: u64 = r.byte_start.to_u64()
                             let raw_end: u64 = rs + r.byte_len.to_u64()
                             let max_byte: u64 = if i == tail_stop_ix && tail_stop_byte is .Some(sb) && sb < raw_end {
@@ -1093,7 +1094,7 @@ priv fn place_text_anywhere<M: RichMeasurer>(
         let (fit_end, fit_w): (u64, i64) = if run_n > st.line_run_start {
             let last: PositionedRun = out.runs[run_n - 1u64]
             let last_end: u64 = last.byte_start.to_u64() + last.byte_len.to_u64()
-            if !last.is_atom && !last.is_ellipsis && last.item_ix == item_ix && last.style_ix == style_ix && last_end == pos {
+            if last.kind is .Text && last.item_ix == item_ix && last.style_ix == style_ix && last_end == pos {
                 let ls: u64 = last.byte_start.to_u64()
                 let join_budget: i64 = std.i64.saturating_add(last.width, rem)
                 let (je, jw) = fit_text_edge(
@@ -1330,7 +1331,7 @@ priv fn reorder_all_lines_rtl<M: RichMeasurer>(
         out.scratch_levels.clear()
         for ri in old_start..old_end {
             let r: PositionedRun = out.runs[ri]
-            if r.is_atom || r.is_ellipsis || r.byte_len == 0u32 {
+            if !(r.kind is .Text) || r.byte_len == 0u32 {
                 out.scratch_bidi.push(r)
                 out.scratch_levels.push(BIDI_ON)
                 continue

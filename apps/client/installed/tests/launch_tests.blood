@@ -1,0 +1,223 @@
+namespace client.installed
+
+priv const BUILD: u64 = 900
+priv const OWN_PROCESS: i64 = 7
+
+/// A made-up Mac. The app asks about the agent each time it looks for the server, and then the server goes on.
+priv struct Mac {
+    says: Vec<str>, answer: AgentAnswer = .Started, has_own_server: bool = false, calls: Vec<str> = []
+    turns_without_window: i64 = 2, damaged: Vec<str> = [], work: Vec<ServerWork> = []
+}
+priv layer FakeMac(mac: std.sync.Shared<std.sync.Mutex<Mac>>, data: str): Computer needs { std.sys.Fs } {
+    fn build() -> Option<u64> { .Some(BUILD) }
+    fn claim(_lock: str) -> bool { true }
+    fn has_own_server(_data: str) -> bool { mac.with_mutex { m => m.has_own_server } }
+    fn info(name: str) -> str { "the $name of this app" }
+    fn can_replace(_folder: str) -> bool { true }
+    fn run_as_admin(_command: str, _words: str) -> AdminAnswer { .Failed("") }
+    fn is_own(process: i64) -> bool { process == OWN_PROCESS }
+    fn start_agent(_name: str) { mac.with_mutex { mut m => m.calls.push("start") } }
+    fn agent_answer() -> AgentAnswer {
+        let text = mac.with_mutex { mut m => m.says.remove(0) ?? "" }
+        if !text.is_empty() { let _ = try std.sys.write_text("$data/server-startup.json", text) }
+        mac.with_mutex { m => m.answer }
+    }
+    fn runs_in(_unit: str) -> bool { false }
+    fn look_at_data(path: str) -> Data {
+        let is_damaged = mac.with_mutex { m => m.damaged.any({ p => p == path }) }
+        if is_damaged { .Damaged } else { .Whole }
+    }
+    fn lacks_mark(_path: str) -> bool { false }
+    fn has_window() -> bool { mac.with_mutex { mut m => m.turns_without_window -= 1; m.turns_without_window < 0 } }
+    fn server_work() -> ServerWork { mac.with_mutex { mut m => m.work.remove(0) ?? .Unknown } }
+    fn crash_quietly(_path: str) { mac.with_mutex { mut m => m.calls.push("quiet") } }
+    fn crash_as_usual() { mac.with_mutex { mut m => m.calls.push("loud") } }
+    fn quit_without_asking() { mac.with_mutex { mut m => m.calls.push("unasked") } }
+}
+
+priv fn app() -> App {
+    let places = Places { data: "/me/data", own: "/me/own", cache: "/me/cache", runtime: "/me/runtime" }
+    App { build: BUILD, home: "/me", places: move places }
+}
+priv fn said(state: str, more: str = "") -> str { "{\"pid\":7,\"build\":$BUILD,\"state\":\"$state\"$more}" }
+priv fn damaged(code: str) -> str { said("failed", ",\"code\":\"$code\"") }
+/// A server in TypeScript doesn't say which build it is.
+priv const OLD: str = "{\"pid\":7,\"state\":\"ready\"}"
+priv fn record(state: str) -> str { "{\"new_build\":$BUILD,\"state\":$state}" }
+
+/// One start, with what the guard wrote before it. Gives what the app said last.
+priv fn start(change: str, old_server: str) -> str needs {
+    Computer, std.tasks.Tasks, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio
+} {
+    for folder in [app().data(), app().update("")] { let _ = try std.sys.Fs.make_dir_all(folder) }
+    if !change.is_empty() { let _ = try std.sys.write_text(app().update(RECORD), change) }
+    if !old_server.is_empty() { let _ = try std.sys.write_text("${app().data()}/server-startup.json", old_server) }
+    if move Launch.begin(.Some(app())) is .Some(launch) {
+        launch.run()
+        launch.close()
+    }
+    (try std.sys.Fs.read_text(app().update(REPORT))).ok() ?? ""
+}
+priv fn calls(move mac: std.sync.Shared<std.sync.Mutex<Mac>>) -> Vec<str> {
+    let calls = mac.with_mutex { m => m.calls.clone() }
+    std.sync.Shared.release_mutex(move mac)
+    calls
+}
+priv const STARTING: str = "{\"new_build\":900,\"state\":{\"starting\":{\"starts\":1}}}"
+priv fn ends_with(report: str, progress: Progress, step: u64) -> bool {
+    report.contains("\"progress\":\"${progress.word()}\"") && report.contains("\"step\":$step")
+}
+
+test "an ordinary start only starts the server, and tells nobody" {
+    let mac = std.sync.Shared.new_mutex(Mac { says: [] })
+    provide {
+        std.sys.MemFs, std.sys.Clock.Test, std.sys.Process.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic
+        FakeMac(mac, app().data())
+    } {
+        for change in [
+            "", record("\"healthy\""), record("{\"restored\":{\"why\":\"crashed\"}}"), "{\"new_build\":1,\"state\":\"prepared\"}"
+        ] { assert start(change, "") == "" }
+    }
+    assert calls(move mac) == ["start", "start", "start", "start"]
+}
+test "after an update the guard hears that the server and the window are there" {
+    let says: Vec<str> = [said("starting"), said("starting", ",\"work\":{\"id\":\"check-data\"}"), said("ready")]
+    let mac = std.sync.Shared.new_mutex(Mac { says: move says })
+    provide {
+        std.sys.MemFs, std.sys.Clock.Test, std.sys.Process.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic
+        FakeMac(mac, app().data())
+    } {
+        // Waiting, checking, starting, the two steps of the server, healthy.
+        assert ends_with(start(STARTING, ""), .Healthy, 6)
+    }
+    assert calls(move mac) == ["quiet", "start", "loud"]
+}
+priv fn opening(step: u64) -> str { said("starting", ",\"stage\":\"openingDatabase\",\"step\":$step") }
+test "whatever moves in the server is passed on, and nothing while it stands still" {
+    let says: Vec<str> = [opening(4), opening(5), opening(5), opening(5), said("ready", ",\"step\":5")]
+    let mac = std.sync.Shared.new_mutex(Mac { says: move says })
+    provide {
+        std.sys.MemFs, std.sys.Clock.Test, std.sys.Process.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic
+        FakeMac(mac, app().data())
+    } {
+        // Waiting, checking, starting, the steps four and five of the server, healthy.
+        assert ends_with(start(STARTING, ""), .Healthy, 6)
+    }
+    let _ = calls(move mac)
+}
+test "a server that says nothing is passed on while it works, and not while it repeats itself" {
+    // The app looks at its work every 40 turns.
+    let says: Vec<str> = ["" for _ in 0..40 * 6]
+    says.push(said("ready"))
+    let work: Vec<ServerWork> = [.Checked, .Done(3), .Unknown, .Done(2), .Done(3), .Done(5)]
+    let mac = std.sync.Shared.new_mutex(Mac { says: move says, work: move work })
+    provide {
+        std.sys.MemFs, std.sys.Clock.Test, std.sys.Process.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic
+        FakeMac(mac, app().data())
+    } {
+        // Waiting, checking, starting, three times that it got further, healthy.
+        assert ends_with(start(STARTING, OLD), .Healthy, 7)
+    }
+    let _ = calls(move mac)
+}
+test "a server that macOS has started already is left alone" {
+    let mac = std.sync.Shared.new_mutex(Mac { says: [] })
+    provide {
+        std.sys.MemFs, std.sys.Clock.Test, std.sys.Process.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic
+        FakeMac(mac, app().data())
+    } {
+        assert ends_with(start(STARTING, said("ready")), .Healthy, 4)
+    }
+    assert calls(move mac) == ["quiet", "loud"]
+}
+test "what the server of the old version said doesn't count" {
+    let mac = std.sync.Shared.new_mutex(Mac { says: [OLD.clone(), said("failed", ",\"code\":\"SQLITE_BUSY\"")] })
+    provide {
+        std.sys.MemFs, std.sys.Clock.Test, std.sys.Process.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic
+        FakeMac(mac, app().data())
+    } {
+        assert ends_with(start(STARTING, OLD), .Failed, 4)
+    }
+    assert calls(move mac) == ["quiet", "start", "unasked"]
+}
+test "damaged data has its own word, because then the kept copy comes back" {
+    let mac = std.sync.Shared.new_mutex(Mac { says: [damaged("SQLITE_CORRUPT"), damaged("SQLITE_NOTADB")] })
+    provide {
+        std.sys.MemFs, std.sys.Clock.Test, std.sys.Process.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic
+        FakeMac(mac, app().data())
+    } {
+        for _ in 0..2 { assert ends_with(start(STARTING, ""), .DamagedData, 4) }
+    }
+    let _ = calls(move mac)
+}
+/// A change whose guard has kept what the app itself stores.
+priv const WITH_COPY: str = "{\"new_build\":900,\"state\":{\"starting\":{\"starts\":1}},\"databases\":[{\"path\":\"/me/own/client.sqlite\",\"copy\":\"/copy\",\"existed\":true}]}"
+
+test "damage in what the app itself keeps ends this version before anybody opens it" {
+    let mac = std.sync.Shared.new_mutex(Mac { says: [said("ready")], damaged: [app().own_data()] })
+    provide {
+        std.sys.MemFs, std.sys.Clock.Test, std.sys.Process.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic
+        FakeMac(mac, app().data())
+    } {
+        assert ends_with(start(WITH_COPY, ""), .DamagedData, 3)
+    }
+    assert calls(move mac) == ["quiet"]
+}
+test "damage that the kept copy has too is older than the update, so this version goes on" {
+    let mac = std.sync.Shared.new_mutex(Mac { says: [said("ready")], damaged: [app().own_data(), "/copy"] })
+    provide {
+        std.sys.MemFs, std.sys.Clock.Test, std.sys.Process.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic
+        FakeMac(mac, app().data())
+    } {
+        assert ends_with(start(WITH_COPY, ""), .Healthy, 4)
+    }
+    let _ = calls(move mac)
+}
+test "a server that the person runs themselves says nothing about this version" {
+    let mac = std.sync.Shared.new_mutex(Mac { says: [], has_own_server: true })
+    provide {
+        std.sys.MemFs, std.sys.Clock.Test, std.sys.Process.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic
+        FakeMac(mac, app().data())
+    } {
+        assert ends_with(start(STARTING, ""), .Healthy, 4)
+    }
+    let _ = calls(move mac)
+}
+test "a server that the person turned off says nothing about this version" {
+    let mac = std.sync.Shared.new_mutex(Mac { says: [], answer: .TurnedOff })
+    provide {
+        std.sys.MemFs, std.sys.Clock.Test, std.sys.Process.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic
+        FakeMac(mac, app().data())
+    } {
+        assert ends_with(start(STARTING, ""), .Healthy, 4)
+    }
+    let _ = calls(move mac)
+}
+test "a server that macOS refuses to run is a failure" {
+    let mac = std.sync.Shared.new_mutex(Mac { says: [], answer: .Refused })
+    provide {
+        std.sys.MemFs, std.sys.Clock.Test, std.sys.Process.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic
+        FakeMac(mac, app().data())
+    } {
+        assert ends_with(start(STARTING, ""), .Failed, 4)
+    }
+    let _ = calls(move mac)
+}
+test "somebody who closes it early isn't a failure" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        let launch = Launch.new(app(), .Watched)
+        let _ = try std.sys.Fs.make_dir_all(app().update(""))
+        launch.close()
+        assert ends_with((try std.sys.Fs.read_text(app().update(REPORT))).ok() ?? "", .Closed, 1)
+    }
+}
+test "nobody opens the data while the guard copies it" {
+    for state in ["\"prepared\"", "{\"keeping_data\":{\"placed_by\":\"sparkle\"}}"] {
+        let change = (try std.json.decode<Change>(record(state))).ok() ?? Change {}
+        assert change.is_copying() && change.is_open_for(BUILD)
+    }
+    for state in ["{\"starting\":{\"starts\":2}}", "{\"restoring\":{\"why\":\"crashed\"}}"] {
+        let change = (try std.json.decode<Change>(record(state))).ok() ?? Change {}
+        assert !change.is_copying() && change.is_open_for(BUILD)
+    }
+}

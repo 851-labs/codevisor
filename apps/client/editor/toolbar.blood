@@ -12,7 +12,9 @@ priv fn State.media_preview(s: State) -> bool {
 pub fn State.controls(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     let actions: Vec<kit.ToolbarAction> = []
     let media = s.media_preview()
-    if media || s.can_preview() {
+    // The numbers of a model that no editor can show stay out of sight.
+    let has_words = !(s.sync is .Unavailable(_))
+    if media || has_words && s.can_preview() {
         let preview = s.panel is .Preview(_) | .Page(_)
         let icon = if preview { client.icons.Icon.ShowEditor } else { client.icons.Icon.ShowPreview }
         let label = if preview { "Show Editor" } else { "Show Preview" }
@@ -99,5 +101,6 @@ priv fn transfers(mut menu: ui.Menu<Msg>) {
     menu.item("Download", .Offer(.Download))
     menu.item("Save As…", .Offer(.SaveAs))
     menu.item("Copy File", .Offer(.Copy))
+    if std.os.target_os() == 1 { menu.item("Share…", .Offer(.Share)) }
     menu.line()
 }

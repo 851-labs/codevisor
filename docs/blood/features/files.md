@@ -2,7 +2,7 @@
 
 ## Left
 
-- [ ] (M) Match Open File in light and dark while browsing a folder and searching. waits for client-look to publish Open File.
+- [ ] (M) Match Open File in light and dark while browsing a folder and searching. waits for a picture of it from the Swift app on a Mac. The steps to it are in reference.json.
 - [ ] (S) Check on Mac and Windows that several files can be copied and dragged into other apps.
 
 ## Browse and move
@@ -15,6 +15,8 @@
 Uploads, renames and deletions wait in one line, and the one that runs shows under the list with how much of it is done. What fails stays there with its reason and Try Again, which sends only what hasn't arrived: a folder that is there already is filled up, not made a second time. Dropped files light up the folder they will go into, and a closed one opens after a moment. Links in a dropped folder stay behind, because they can lead out of it or in circles. On this computer ⌘Delete moves to the Trash (Delete on Linux and Windows, where it is the Recycle Bin), and a disk without one says so instead of deleting for good.
 
 Copy, Download and a drag take all that is selected, folders too. What another machine has comes here first, and a folder comes as one archive. Downloads get a name that nothing in the folder has, and the line under the list opens that folder. A drag of remote files begins once they are here, if the button is still down then. Let go where they came from, nothing is doubled.
+
+A folder with a hundred thousand files lists in about a second, which is mostly the server, and scrolls in under a millisecond a frame. The open folders are looked at again every five seconds, and less often when that takes long. Each workspace keeps the folders that are open in it, also after a restart.
 
 ## State and service
 

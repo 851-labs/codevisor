@@ -8,6 +8,34 @@ namespace client.chats
     Available { name: str, method: str }
     Installing(str)
     Installed(str)
-    Failed { reason: str, method: str }
+    Failed { name: str, reason: str, method: str }
     LookupFailed(str)
+}
+
+/// What went wrong, in one line. An installer's last words come after "Exited with status 1", and the first of them
+/// that names an error says more than the lines around it.
+pub fn install_problem(name: str, reason: str) -> str {
+    let lines: Vec<str> = [std.text.trim(line).clone() for line in reason.split("\n") if !std.text.trim(line).is_empty()]
+    if lines.is_empty() { return "Couldn’t install $name" }
+    let at: u64 = 0
+    if lines[0].starts_with("Exited with status") {
+        at = lines.len() - 1
+        for i in 1..lines.len() { if std.text.lower(lines[i]).contains("error") { at = i; break } }
+    }
+    let cause = lines[at].clone()
+    let start: u64 = if cause.starts_with("Error: ") || cause.starts_with("error: ") { 7 } else { 0 }
+    "Couldn’t install $name: ${cause[start..]}"
+}
+
+test "a failed install says in one line what went wrong" {
+    let brew = "Exited with status 1\nFetching demo\nError: the download was cut off\n"
+    assert install_problem("Demo", brew) == "Couldn’t install Demo: the download was cut off"
+    let npm = "Exited with status 1\nnpm error code ENOTFOUND\nnpm error A complete log is in a file"
+    assert install_problem("Demo", npm) == "Couldn’t install Demo: npm error code ENOTFOUND"
+    let curl = "Exited with status 6\n\ncurl: (6) Could not resolve host"
+    assert install_problem("Demo", curl) == "Couldn’t install Demo: curl: (6) Could not resolve host"
+    let late = "Timed out after 10 minutes\nStill fetching"
+    assert install_problem("Demo", late) == "Couldn’t install Demo: Timed out after 10 minutes"
+    assert install_problem("Demo", "Exited with status 7") == "Couldn’t install Demo: Exited with status 7"
+    assert install_problem("Demo", "") == "Couldn’t install Demo"
 }

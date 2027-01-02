@@ -1,0 +1,38 @@
+/// What a hand can do to an item that can be dragged.
+namespace kit.reorder
+
+test "an item under every kind of press" {
+    let spots = kit.testing.PressSpots {
+        from: (10.0, 10.0), near: (12.0, 12.0), far: (190.0, 5.0), other: (12.0, 52.0), outside: (-30.0, 420.0)
+    }
+    kit.testing.check_presses(page, spots, [
+        "press: down - abc/d, up - abc/d opened"
+        "move a little: down - abc/d, near - abc/d, up - abc/d opened"
+        "move far: down - abc/d, near - abc/d, far a abc/d, up - bc/ad"
+        "come back: down - abc/d, far a abc/d, back a abc/d, up - abc/d"
+        "leave and return: down - abc/d, far a abc/d, out a abc/d, on a abc/d, up - bca/d"
+        "let go outside: down - abc/d, far a abc/d, out a abc/d, up - abc/d lost"
+        "Escape: down - abc/d, far a abc/d, Escape - abc/d, on - abc/d, up - abc/d"
+        "Escape before a drag: down - abc/d, Escape - abc/d, far a abc/d, up - bc/ad"
+        "second button: down - abc/d, far a abc/d, other a abc/d, on a abc/d, up - bca/d"
+        "press during a drag: down - abc/d, far a abc/d, down - abc/d, on d abc/d, up - abcd/"
+        "lost: down - abc/d, far a abc/d, lost - abc/d, on - abc/d, up - abc/d"
+    ]) { d =>
+        let held = if d.page.carry.item() is .Some(h) { h.id.clone() } else { "-" }
+        let lists = "${std.text.join(d.page.lists.0, "")}/${std.text.join(d.page.lists.1, "")}"
+        "$held $lists${if d.page.opened.is_empty() { "" } else { " opened" }}${if d.page.lost.is_empty() { "" } else { " lost" }}"
+    }
+}
+
+test "a list that still asks to scroll after the drop or Escape changes nothing" {
+    for (last, is_held) in [(DragMsg.Drop { x: 9.0, y: 9.0 }, true), (DragMsg.Revert, false)] {
+        let (c, cmds) = (DragSession.new(), ui.Cmds.new<bool>())
+        let (from, node) = (ui.Rect.new(0.0, 0.0, 9.0, 9.0), ui.NO_KEY)
+        c.on(.Start { id: "a", node, from, start_x: 1.0, start_y: 1.0, x: 8.0, y: 8.0 }, mut cmds)
+        c.on(last.clone(), mut cmds)
+        c.on(.AutoScroll { scroll: ui.Id.none(), axis: .Vertical, offset: 0.0, speed: 9.0, now: 5 }, mut cmds)
+        c.on(.Move { x: 90.0, y: 90.0 }, mut cmds)
+        assert (c.item() is .Some(h) && h.x == 9.0) == is_held
+        assert c.was_cancelled("a") != is_held
+    }
+}

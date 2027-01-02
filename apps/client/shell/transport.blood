@@ -5,6 +5,8 @@ priv const UNACKNOWLEDGED_BYTES: u64 = 262144
 const OUTPUT_BYTES: u64 = 4194304
 struct Frame { serial: u64, data: str }
 enum Flight { Ready, Pending(core.RequestId) }
+// Independent: `sent` is what the host hasn't confirmed yet, and `commands` what it hasn't been told. `id` and `client`
+// are names.
 struct Session {
     flight: Flight = .Ready
     client: str = "", id: str, sequence: u64, next: u64

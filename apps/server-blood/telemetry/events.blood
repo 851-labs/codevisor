@@ -15,7 +15,6 @@ fn address_in(whole: str) -> Option<Address> {
 
 fn event_for(app: server.app.App, about: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
     let component = about.said("component")
-    let group = about.said("group")
     let settings = app.settings
     let event = server.values.object()
         .with_text("event_id", std.text.replace(server.db.new_id(), "-", ""))
@@ -24,11 +23,20 @@ fn event_for(app: server.app.App, about: server.values.Value) -> server.values.V
         .with_text("level", "error")
         .with_text("release", "codevisor-server@${settings.version}")
         .with_text("environment", settings.reporting.stage.environment())
-        .with("tags", tags_for(app, about))
-        .with("fingerprint", server.values.texts(if group == "" { ["{{ default }}", component] } else { [component, group] }))
+        .with("tags", known_tags(tags_for(app, about)))
+        .with("sdk", server.values.object().with_text("name", "codevisor.server").with_text("version", "1").with("settings", server.values.object().with_text("infer_ip", "never")))
+        // Sentry would otherwise look up the town of the address that the report came from.
+        .with("user", server.values.object().with("geo", server.values.object().with_text("region", "not recorded")))
+        .with("fingerprint", server.values.texts(fingerprint(component, about)))
         .with("exception", server.values.object().with("values", server.values.list([exception_of(about)])))
     if settings.build_number is .Some(n) { return event.with_text("dist", "${n.to_u64()}") }
     event
+}
+
+priv fn fingerprint(component: str, about: server.values.Value) -> Vec<str> {
+    let parts: Vec<str> = if about.items_of("frames").to_vec().is_empty() { [component.clone()] } else { ["{{ default }}", component.clone()] }
+    if parts.len() == 1 { parts.append_cloned(details_of(about)) }
+    parts
 }
 
 fn send_event(address: Address, event: server.values.Value) needs { server.app.AppHost } {
@@ -38,7 +46,7 @@ fn send_event(address: Address, event: server.values.Value) needs { server.app.A
         server.https.Header { name: "Content-Type", value: "application/x-sentry-envelope" },
         server.https.Header { name: "X-Sentry-Auth", value: "Sentry sentry_version=7, sentry_key=${address.key}, sentry_client=$CLIENT" },
     ]
-    let _ = try server.https.Request { url: address.envelope.clone(), method: "POST", headers, body: "${head.to_json()}\n${kind.to_json()}\n${event.to_json()}", timeout_ms: SENDING_MS, is_local: is_here(address.envelope) }.send()
+    let _ = try server.https.Request { url: address.envelope.clone(), method: "POST", headers, body: server.https.text_body("${head.to_json()}\n${kind.to_json()}\n${event.to_json()}"), timeout_ms: SENDING_MS, reach: server.https.plain_or_secure(is_here(address.envelope)) }.send()
 }
 
 priv fn tags_for(app: server.app.App, about: server.values.Value) -> server.values.Value needs { server.app.AppHost } {

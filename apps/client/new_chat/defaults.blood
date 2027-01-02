@@ -19,11 +19,11 @@ fn Save.location(save: Save) -> Location {
     }
 }
 fn State.choice(s: State, project: str) -> Option<u64> {
-    let machine = s.machine?
+    let machine = s.host.machine?
     s.choices.find_index({ one => one.machine == machine && one.project == project })
 }
 fn State.pick(mut s: State, to: Location) {
-    let .Some(machine) = s.machine else { return }
+    let .Some(machine) = s.host.machine else { return }
     if s.target is .Missing(source) {
         // There is no checkout to update yet. Keep this choice with the setup request.
         s.target = .Missing(Source { location: .Picked(to), ..source.clone() })
@@ -72,7 +72,7 @@ fn State.saved(mut s: State, id: core.RequestId, result: Result<(), api.Failure>
 }
 
 pub fn State.remembered(s: State) -> Option<client.projects.LastTarget> {
-    let machine = s.machine?
+    let machine = s.host.machine?
     let project: Option<str> = match s.target {
         .Scratch => .None
         .Project { id, .. } | .Remembered(id) => .Some(id.clone())
@@ -102,7 +102,7 @@ fn State.last_on(s: State, machine: str) -> Target {
 
 pub fn State.restore(mut s: State, move choice: client.projects.LastTarget) {
     s.place = if move choice.sandbox is .Some(id) { .Sandbox(move id) } else { .Host }
-    s.machine = .Some(client.workspaces.MachineId { text: move choice.machine })
+    s.host.go_to(client.workspaces.MachineId { text: move choice.machine })
     s.target = if move choice.project is .Some(id) { .Remembered(move id) } else { .Scratch }
 }
 
@@ -110,23 +110,23 @@ pub fn State.restore(mut s: State, move choice: client.projects.LastTarget) {
 pub fn State.seed(mut s: State, move machine: client.workspaces.MachineId, move project: str) {
     if !(s.progress is .Editing) || project.is_empty() { return }
     s.select_host()
-    if s.machine == .Some(machine.clone()) {
-        if s.catalog is .Ready(all) && all.any({ item => item.id == project }) {
+    if s.host.is(machine) {
+        if s.host.catalog is .Ready(all) && all.any({ item => item.id == project }) {
             s.choose(project)
             return
         }
-    } else { s.leaving(); s.profiles = .Initial }
-    s.machine = .Some(move machine)
+    } else { s.leaving() }
+    s.host.go_to(machine)
     s.target = .Remembered(move project)
-    s.catalog = .Initial
+    s.host.catalog = .Initial
 }
 
 /// Only an idle draft can change destination. A project may have no open workspace yet.
 pub fn State.target_problem(s: State, machine: client.workspaces.MachineId, project: Option<str>) -> Option<str> {
     if !(s.progress is .Editing) { return .Some("New Chat is already starting a conversation") }
     let .Some(id) = project else { return .None }
-    if s.machine != .Some(machine.clone()) { return .Some("Projects are still loading on this machine") }
-    match s.catalog {
+    if !s.host.is(machine) { return .Some("Projects are still loading on this machine") }
+    match s.host.catalog {
         .Ready(all) => if all.any({ item => item.id == id }) { .None }
             else { .Some("Project is unavailable on this machine") }
         .Failed(reason) => .Some(reason.clone())
@@ -144,26 +144,38 @@ priv fn State.select_host(mut s: State) {
 pub fn State.target_host(mut s: State, move machine: client.workspaces.MachineId, move project: Option<str>) {
     if !(s.progress is .Editing) { return }
     if move project is .Some(id) { return s.seed(move machine, move id) }
-    if s.machine != .Some(machine.clone()) {
+    if !s.host.is(machine) {
         s.leaving()
-        s.profiles = .Initial
-        s.catalog = .Initial
+        s.host.go_to(machine)
         s.lookup = .Pending
     }
-    s.machine = .Some(move machine)
     s.select_host()
     s.target = .Scratch
+}
+
+/// For a chat on a new machine with this profile, which `host` rents. What was chosen as the project stays.
+pub fn State.target_sandbox(mut s: State, move host: client.workspaces.MachineId, move profile: str) {
+    if !(s.progress is .Editing) { return }
+    if !s.host.is(host) {
+        s.leaving()
+        s.host.go_to(host)
+    }
+    s.select_host()
+    s.place = .Sandbox(move profile)
 }
 
 pub fn State.reload_projects(mut s: State) {
     if !(s.progress is .Editing) { return }
     if s.target is .Project { id, .. } { s.target = .Remembered(id.clone()) }
     s.choices.retain { one => one.save is .Changed(_, _) | .Saving(_, _, _) | .Reverting(_, _, _) }
-    s.catalog = .Initial
+    s.host.catalog = .Initial
 }
 
 pub fn State.listing(s: State, id: core.RequestId) -> Option<client.workspaces.MachineId> {
-    if s.catalog is .Loading(active) | .Refreshing(active, _) && active == id { s.machine.clone() } else { .None }
+    match s.host.catalog {
+        .Loading(active) | .Refreshing(active, _) => if active == id { s.host.machine.clone() } else { .None }
+        .Initial | .Failed(_) | .Ready(_) | .Stale(_) => .None
+    }
 }
 pub fn State.saving(s: State, id: core.RequestId) -> Option<client.projects.DefaultChange> {
     for one in s.choices {

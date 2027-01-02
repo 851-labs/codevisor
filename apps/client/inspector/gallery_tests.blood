@@ -118,3 +118,39 @@ test "themed site icons share an origin without path, credentials or query" {
     assert site_key("file:///example", false).is_none()
     assert site_key("https:///page", false).is_none()
 }
+
+priv fn space(id: str) -> client.workspaces.Workspace {
+    client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: id.clone() }, title: id.clone()
+        machine: client.workspaces.MachineId { text: "local" }
+    }
+}
+test "each workspace keeps the folders that are open in it" {
+    let s = State.new()
+    s.stands_at(space("one"))
+    s.files.remember(["src"])
+    s.change_workspace()
+    s.stands_at(space("two"))
+    assert s.files.open_folders().is_empty()
+    s.change_workspace()
+    s.stands_at(space("one"))
+    assert s.files.open_folders() == ["src"]
+}
+test "the folders of each workspace are open again after a restart" {
+    let old = State.new()
+    old.stands_at(space("one"))
+    old.files.remember(["src/deep", "src"])
+    old.change_workspace()
+    old.stands_at(space("two"))
+    old.files.remember(["docs"])
+    old.note_folders()
+    let text = std.json.encode(old.visits)
+    for is_late in [false, true] {
+        let new = State.new()
+        if !is_late { new.restore_folders(text) }
+        new.stands_at(space("one"))
+        if is_late { new.restore_folders(text) }
+        assert new.files.open_folders() == ["src", "src/deep"]
+        assert new.take_folders().is_none()
+    }
+}

@@ -23,6 +23,9 @@ typedef enum { GUEST_LEFT, GUEST_MIDDLE, GUEST_RIGHT, GUEST_BACK, GUEST_FORWARD 
 // `x` and `y` from the corner of its place, and how far it scrolls, all in points of the desktop. `clicks` counts those
 // that came soon after each other, and a wheel isn't `precise`.
 typedef struct { uint32_t act, button, clicks, held, precise; float x, y, across, down; } GuestPointer;
+// A finger on a screen that feels them. Each has a number of its own while it is there.
+typedef enum { GUEST_FINGER_DOWN, GUEST_FINGER_MOVES, GUEST_FINGER_UP, GUEST_FINGER_LOST } GuestFingerAct;
+typedef struct { uint32_t act, id, held; float x, y; } GuestFinger;
 // `code` counts as X11 does. `sym` is what the key means with what is held, as xkbcommon names it, `plain` what it is in
 // a shortcut, and `text` what it types, or 0.
 typedef struct { uint32_t down, repeats, code, sym, plain, text, held; } GuestKey;
@@ -59,6 +62,7 @@ typedef struct {
     // The newest picture, or false when it is the one from before. With `anew` always the newest that there is.
     bool (*draws)(void *guest, bool anew, GuestPicture *out);
     void (*points)(void *guest, const GuestPointer *what);
+    void (*touches)(void *guest, const GuestFinger *what);
     void (*presses)(void *guest, const GuestKey *key);
     // An input method typed this, or shows this while it isn't sure yet, with what is being chosen in bytes.
     void (*types)(void *guest, const char *text, size_t size);
@@ -66,6 +70,8 @@ typedef struct {
     void (*has_keyboard)(void *guest, bool has);
     // The clipboard has something else since the last time. This comes right before what could paste it.
     void (*finds)(void *guest, const GuestCopy *copy);
+    // The middle button goes down right after this, and pastes where it points what somebody selected last in any program.
+    void (*pastes)(void *guest, const GuestCopy *selected);
     // Somebody drags something over it, and says with guest_takes() how it would take that. `load` only as it comes, and
     // never for what a guest lent itself.
     void (*drags)(void *guest, const GuestDrag *over, const GuestLoad *load);
@@ -94,6 +100,8 @@ typedef enum {
 void guest_points_as(uint32_t slot, GuestCursor cursor);
 void guest_writes_at(uint32_t slot, const GuestCaret *caret);
 void guest_copies(uint32_t slot, const GuestCopy *copy);
+// Somebody selected this in it, for the middle button to paste elsewhere.
+void guest_selects(uint32_t slot, const char *text, size_t size);
 void guest_takes(uint32_t slot, uint32_t way);
 // Somebody drags this out of it with the press that it has. False if that is over already, and then `lent` doesn't come.
 bool guest_lends(uint32_t slot, const GuestLoan *loan);
@@ -101,3 +109,7 @@ bool guest_lends(uint32_t slot, const GuestLoan *loan);
 void guests_listen(int file, void (*ready)(void));
 // The app looks for news, as after an event.
 void guests_wake(void);
+// Whether the desktop asks for dark, which the program of a guest hears from it too. The app can look another way.
+bool guests_have_dark_desktop(void);
+// Whether a finger can touch them. The program of a guest has no display to find out from.
+bool guests_feel_fingers(void);

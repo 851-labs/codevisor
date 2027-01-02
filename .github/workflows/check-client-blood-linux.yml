@@ -5,13 +5,14 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: What it covers. The queue starts the other two on main.
+        description: Leave it. The queue starts the others. On a branch, this asks the queue for a run.
         type: choice
-        options: [all, merges, daily]
+        options: [all, merges, daily, branch]
         default: all
 
 permissions:
   actions: read
+  checks: read
   contents: read
 
 concurrency:
@@ -24,10 +25,12 @@ env:
 
 jobs:
   parts:
+    if: ${{ (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       base: ${{ steps.since.outputs.base }}
+      red-tests: ${{ steps.since.outputs.red-tests }}
       parts: ${{ steps.parts.outputs.parts }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -39,13 +42,15 @@ jobs:
         uses: ./.github/actions/merges-since-pass
         with:
           workflow: check-client-blood-linux.yml
+          counts-from: look
       - id: parts
         run: sh packages/blood/scripts/ci.sh plan >> "$GITHUB_OUTPUT"
         env:
           BASE_COMMIT: ${{ steps.since.outputs.base }}
+          RED_TESTS: ${{ steps.since.outputs.red-tests }}
   test:
     needs: parts
-    if: needs.parts.outputs.parts != '[]'
+    if: ${{ needs.parts.outputs.parts != '[]' && (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -55,6 +60,7 @@ jobs:
     timeout-minutes: 60
     env:
       BASE_COMMIT: ${{ needs.parts.outputs.base }}
+      RED_TESTS: ${{ needs.parts.outputs.red-tests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -68,6 +74,7 @@ jobs:
         env:
           PART: ${{ matrix.part }}
   check:
+    if: ${{ (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -121,7 +128,7 @@ jobs:
           key: ${{ steps.restored.outputs.key }}
   install:
     needs: check
-    if: success() || failure()
+    if: ${{ (success() || failure()) && (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -187,7 +194,7 @@ jobs:
           retention-days: 7
   service:
     needs: check
-    if: success() || failure()
+    if: ${{ (success() || failure()) && (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) }}
     name: The server as a service of systemd, and web pages in their sandbox
     runs-on: ubuntu-24.04
     timeout-minutes: 20

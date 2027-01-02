@@ -31,7 +31,7 @@ test "an event that arrives is handed out by its route and then confirmed" {
     let first = inbox.next_event("chat") ?? arrival("nothing", 0)
     assert first.seq == 1
     assert inbox.next_event("chat") is .None
-    assert inbox.done(first).acked == .Some(1)
+    assert inbox.done(first) == .Settled { through: 1, is_caught_up: true }
 }
 
 test "several events of a route are handed out together, up to one that ends a turn" {

@@ -8,7 +8,7 @@ pub fn preview_of(app: server.app.App, path: str, mime: str, version: str) -> Ve
 }
 
 priv fn preview_refusal(failure: server.link.Failure) -> server.http.Refused {
-    if failure.thrown is .Some(thrown) {
+    if failure.thrown() is .Some(thrown) {
         if thrown.name == "MediaPreviewBusy" { return server.http.coded(503, thrown.message, "preview_busy") }
         if thrown.code() is .Some(_) { return server.http.refused(500, thrown.message) }
     }

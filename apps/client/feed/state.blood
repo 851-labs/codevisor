@@ -85,8 +85,8 @@ priv struct Traffic {
     /// Taken out, sent elsewhere or there. Of one that is there nobody has to hear, and it does no harm.
     unwanted: Vec<core.RequestId> = []
 }
+// Independent: words stay selected while the pointer is on a link of another post, and the id is for the next post.
 pub struct State {
-    // Independent: words stay selected while the pointer is on a link of another post.
     priv timeline: timeline.Timeline = timeline.Timeline.new()
     /// The timeline, and what was opened from it. The last one shows.
     priv pages: Vec<Page> = [Page { place: .Timeline, list: List {} }]
@@ -97,9 +97,7 @@ pub struct State {
     priv texts: std.BTreeMap<u64, post.PostText> = std.BTreeMap.new()
     priv text_tools: post.TextTools = post.TextTools.new()
     priv images: images.Images = images.Images.new()
-    priv press: Press = .None
-    /// The words of one post that are selected.
-    priv chosen: Option<Chosen> = .None
+    priv touch: Touch = .None
     /// The link under the pointer, and the row that it is in.
     priv hovered_link: Option<(u64, u32)> = .None
     priv web_page: WebPage = .None
@@ -187,7 +185,7 @@ fn State.attend(mut s: State, is_there: bool) {
 pub fn State.leave(mut s: State) {
     if !s.is_open() { return }
     s.presence = .Away
-    s.press = .None
+    s.touch = s.touch.let_go()
     s.timeline.leave()
 }
 /// What gets the keyboard when the page does.
@@ -276,8 +274,8 @@ priv fn State.prepare_texts(mut s: State, rows: Vec<Row>, extent: post.Extent) {
 
 /// Whether somebody is in the middle of something that new posts would take away from under them.
 priv fn State.is_reading(s: State) -> bool {
-    s.shows_thread() || !s.list().column.is_at_top() || s.list().at is .Some(_) || s.chosen is .Some(_)
-        || !(s.press is .None) || s.compose.is_open() && !s.timeline.is_filling()
+    s.shows_thread() || !s.list().column.is_at_top() || s.list().at is .Some(_)
+        || !(s.touch is .None) || s.compose.is_open() && !s.timeline.is_filling()
 }
 /// After anything happened: holds the timeline while somebody reads, and lets it go on when they are back at its top.
 /// What shows then has been seen.

@@ -1,5 +1,6 @@
 namespace server.command.tools
 
+// Independent: a server names a session only if it keeps one, and its version comes in the answer to another message.
 struct Gateway { url: str, token: str, session: Option<str> = .None, protocol: Option<str> = .None }
 
 struct Trouble { message: str, is_gone: bool = false }
@@ -45,7 +46,7 @@ fn Gateway.leave(gateway: Gateway) needs { server.https.Https } {
 priv fn Gateway.tell(gateway: Gateway, message: server.values.Value) needs { server.https.Https } {
     let request = gateway.request("POST", "$JSON, $EVENTS")
     request.headers.push(server.https.Header { name: "content-type", value: JSON })
-    request.body = message.to_json()
+    request.body = server.https.text_body(message.to_json())
     request.timeout_ms = 5000
     let _ = try request.send()
 }
@@ -54,7 +55,7 @@ priv fn Gateway.request(gateway: Gateway, method: str, accept: str) -> server.ht
     let headers: Vec<server.https.Header> = [server.https.Header { name: "authorization", value: "Bearer ${gateway.token}" }, server.https.Header { name: "accept", value: accept.clone() }]
     if gateway.session is .Some(session) { headers.push(server.https.Header { name: "mcp-session-id", value: session.clone() }) }
     if gateway.protocol is .Some(protocol) { headers.push(server.https.Header { name: "mcp-protocol-version", value: protocol.clone() }) }
-    server.https.Request { url: gateway.url.clone(), method: method.clone(), headers, timeout_ms: 0, is_local: true }
+    server.https.Request { url: gateway.url.clone(), method: method.clone(), headers, timeout_ms: 0, reach: .ThisMachine }
 }
 
 priv fn asking(id: str, method: str, params: server.values.Value) -> server.values.Value {
@@ -64,7 +65,7 @@ priv fn asking(id: str, method: str, params: server.values.Value) -> server.valu
 priv fn exchanged(request: server.https.Request, message: server.values.Value, move hearing: Hearing, is_stopped: () -> bool, on_open: (server.https.Stream) -> ()) -> server.values.Value needs { server.https.Https } fails { Trouble } {
     let sending = request.clone()
     sending.headers.push(server.https.Header { name: "content-type", value: JSON })
-    sending.body = message.to_json()
+    sending.body = server.https.text_body(message.to_json())
     let stream = match move try sending.open() {
         .Ok(opened) => move opened,
         .Err(thrown) => fail unreachable(thrown.message),

@@ -3,7 +3,7 @@ namespace client.window
 
 fn State.on_launch(mut s: State, move m: client.launch.Msg, mut cmds: ui.Cmds<Msg>) {
     let probes = m is .Health(_, _)
-    if m is .Shown { cmds.after(std.time.millis(2000), .Launch(.Waiting)) }
+    if m is .Shown { cmds.after(std.time.millis(s.launch.quiet_ms()), .Launch(.Waiting)) }
     if m is .Opened(_) {
         let try_number = s.launch.tries
         cmds.after(std.time.millis(6000), .Launch(.Slow { try_number }))

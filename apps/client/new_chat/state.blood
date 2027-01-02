@@ -15,6 +15,17 @@ fn Catalog.items(c: Catalog) -> Option<view Vec<api.Project>> {
         .Initial | .Loading(_) | .Failed(_) => .None
     }
 }
+/// The machine that a chat starts on, and what is known of it. Before one is chosen there is nothing to know.
+struct Host {
+    machine: Option<client.workspaces.MachineId> = .None
+    catalog: Catalog = .Initial
+    profiles: Profiles = .Initial
+}
+fn Host.is(h: Host, machine: client.workspaces.MachineId) -> bool { h.machine is .Some(here) && here == machine }
+/// What was known of another machine goes with it.
+fn Host.go_to(mut h: Host, machine: client.workspaces.MachineId) {
+    if !h.is(machine) { h = Host { machine: .Some(machine.clone()) } }
+}
 @derive(Copy, Eq) enum Location { Directory, Worktree }
 enum Target { Default, Remembered(str), Scratch, Project { id: str, location: Location }, Missing(Source) }
 @derive(Copy) enum SetupLocation { Inherited(Location), Picked(Location) }
@@ -30,6 +41,10 @@ pub enum Step {
     Scratch, Worktree(str, str), CheckTree(str, str), Start(client.projects.Start), Mode(client.projects.Start, str)
     /// Look comes before Rent: the machine can be there from an answer that got lost, or from before a restart.
     Look(Rental), Rent(Rental), Wait(str), Retry(str)
+    /// Both after the machine is set up: the workspace is its own, and then its agent has to be ready.
+    Claim(Handover), Agent(Handover)
+    /// It was prepared for another agent than the one that is chosen now.
+    Choose(Handover)
 }
 struct Rental {
     request: api.CreateSandboxRequest
@@ -43,13 +58,18 @@ struct Prompt {
 }
 enum Progress {
     Editing
-    NeedsHost(Prompt)
     Sandbox(Prompt, Action)
     Installing(Prompt, str)
     Preparing(Prompt)
     Building(Prompt, str, str)
     /// The rented machine is being set up, until it is time to look again.
     SettingUp(Prompt, str)
+    /// It is set up, and this computer isn’t connected to it yet.
+    Reaching(Prompt, Handover)
+    AgentWaits(Prompt, Handover, str)
+    /// Its agent is ready. What goes along is still on the machine where it was written.
+    Copying(Prompt, Handover, Copies)
+    HandingOver(Prompt, Handover)
     Disconnected(Prompt, Step, core.RequestId)
     Checkout(Prompt, str, Option<str>), Next(Prompt, Step)
     Waiting(Prompt, Step, core.RequestId)
@@ -60,14 +80,15 @@ enum Progress {
     Halted(Prompt, str, client.sandboxes.Problem), OpeningBackups(Prompt)
     Failed(Prompt, Step, str)
 }
+// Independent: where the words stand is measured with every frame. A machine prepared `ahead` is for what is being
+// written, and `first` is what was sent. Who sends takes the one that fits, and another is given back.
 pub struct State {
     priv writing: Writing = .First
     priv landing: transcript.State = transcript.State.new()
     priv typed: Option<transcript.TypedPosition> = .None
     priv lookup: ModelLookup = .Pending
     priv composer: client.composer.State = client.composer.State.new()
-    priv machine: Option<client.workspaces.MachineId> = .None
-    priv catalog: Catalog = .Initial
+    priv host: Host = Host {}
     priv target: Target = .Default
     priv choices: Vec<Choice> = []
     priv stars: client.projects.Favorites = client.projects.Favorites {}
@@ -75,9 +96,11 @@ pub struct State {
     priv setup: client.sandbox_setup.State = client.sandbox_setup.State.new()
     priv lines: kit.terminal.LogState = kit.terminal.LogState.new()
     priv line_count: u64 = 0
+    priv ahead: Option<Ahead> = .None
+    priv activity: Activity = .Untouched
     priv timing: SetupClock = .Stopped
     priv disclosure: Disclosure = .Closed
-    priv profiles: Profiles = .Initial
+    priv room: client.sandboxes.RoomCheck = .None
     priv place: Place = .Host
     priv first: Option<StartingChat> = .None
     priv sandbox_reply: client.composer.State = client.composer.State.new()
@@ -97,7 +120,8 @@ pub enum Out {
 }
 pub enum Msg {
     Transcript(transcript.Msg), Typed(transcript.TypedPosition)
-    Profiles(core.RequestId), ReloadProfiles, ManageSizes, Checked(core.RequestId, Vec<(str, client.sandboxes.Startup)>)
+    CopyAsked(core.RequestId), Profiles(core.RequestId), Room(core.RequestId), ReloadProfiles, ManageSizes
+    Checked(core.RequestId, Vec<(str, client.sandboxes.Startup)>)
     ConnectionLimit(client.workspaces.WorkspaceId, client.workspaces.ChatId), Reconnect
     Backups, SandboxChanged, SandboxAction(Action), Logs, LogList(kit.terminal.LogMsg)
     Connected(client.sandboxes.Workspace)
@@ -108,25 +132,29 @@ pub enum Msg {
     Machine(kit.ComboMsg), Project(kit.ComboMsg), Location(kit.ComboMsg)
     Loading(client.workspaces.MachineId, core.RequestId), Event(client.projects.Event)
     FollowUp(client.composer.Msg), CheckoutDetails
-    ReadingLog(core.RequestId), LookAgain(str), HostAway
+    ReadingLog(core.RequestId), LookAgain(str), HostAway, Reached, Ahead(AheadMsg)
     Plan(client.projects.FirstMessage)
     Asked(Step, core.RequestId), Sent(client.workspaces.WorkspaceId, client.workspaces.ChatId)
     SentToMachine, CheckTree(str), Resume(core.RequestId), Folder, Retry, Edit, Reload, Failed(str)
 }
 fn State.host(s: State, known: client.workspaces.Snapshot) -> Option<view client.workspaces.Machine> {
-    if s.machine is .Some(id) { return known.machine(id) }
-    for m in known.machines { if m.reach is .Online(_) { return .Some(m) } }
+    if s.first is .Some(page) && page.there is .Some(id) { return known.machine(id) }
+    if s.host.machine is .Some(id) {
+        let chosen = known.machine(id)?
+        if chosen.takes_new_work() { return .Some(chosen) }
+    }
+    for m in known.machines { if m.reach is .Online(_) && m.takes_new_work() { return .Some(m) } }
     .None
 }
 fn State.project(s: State) -> Option<view api.Project> {
     let .Project { id, .. } = s.target else { return .None }
-    let all = s.catalog.items()?
+    let all = s.host.catalog.items()?
     for one in all { if one.id == id { return .Some(one) } }
     .None
 }
 fn State.choose(mut s: State, id: str) {
     if id.is_empty() { s.target = .Scratch; return }
-    if s.catalog.items() is .Some(all) {
+    if s.host.catalog.items() is .Some(all) {
         for one in all {
             if one.id != id { continue }
             let git = one.locations.any({ l => l.is_git_repository ?? false })
@@ -184,8 +212,12 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool, sto
         let current = destination(known, space, chat)?
         return .Some(.Sent(move current, chat.clone()))
     }
+    if s.progress is .Reaching(_, h) {
+        return if known.machine(h.machine) is .Some(m) && m.reach is .Online(_) { .Some(.Reached) } else { .None }
+    }
+    if s.progress is .HandingOver(_, h) { return .Some(.Plan(s.hand_over(h)?)) }
     let host = s.host(known)?
-    if s.first.is_none() && s.catalog is .Initial | .Stale(_) && host.reach is .Online(_)
+    if s.first.is_none() && s.host.catalog is .Initial | .Stale(_) && host.reach is .Online(_)
         && (visible || s.progress is .Preparing(_)) {
         return .Some(.Loading(host.id.clone(), client.projects.Projects.ask(host.id, .List)))
     }
@@ -194,9 +226,10 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool, sto
     }
     if s.first is .Some(_) && !stored { return .None }
     if move s.ask_log(host.id) is .Some(m) { return .Some(move m) }
+    if host.reach is .Online(_) && move s.ask_ahead(host.id, visible, stored) is .Some(m) { return .Some(move m) }
     let step: Step = match s.progress {
         .Preparing(text) => {
-            if !(s.catalog is .Ready(_)) || s.lookup is .Pending { return .None }
+            if !(s.host.catalog is .Ready(_)) || s.lookup is .Pending { return .None }
             if s.composer.selection() is .None { return .Some(.Edit) }
             if s.target is .Default | .Remembered(_) | .Missing(_) { return .None }
             return s.plan(text, host)
@@ -231,12 +264,18 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool, sto
             client.chats.Chats.open(host.id, session.chat)
             return .Some(.Sent(session.workspace.clone(), session.chat.clone()))
         }
-        .Editing | .Installing(_, _) | .Building(_, _, _) | .SettingUp(_, _) | .Sandbox(_, _) | .NeedsHost(_)
+        .Editing | .Installing(_, _) | .Building(_, _, _) | .SettingUp(_, _) | .Reaching(_, _)
+        | .AgentWaits(_, _, _) | .HandingOver(_, _) | .Sandbox(_, _) | .Copying(_, _, _)
         | .Waiting(_, _, _) | .Disconnected(_, _, _) | .Failed(_, _, _) => return .None
     }
     let request: client.projects.Request = match step {
         .Mode(session, mode) => .Mode(session.chat.text.clone(), mode.clone())
         .Look(r) => .Look(r.request.id.clone() ?? ""), .Rent(r) => .Sandbox(r.request.clone())
+        .Claim(h) => .Claim(h.box.clone(), client.workspaces.WorkspaceId {
+            text: s.first?.intent.body.workspace_id.clone()?
+        })
+        .Choose(h) => .Choose(h.box.clone(), s.first?.intent.body.harness_id.clone())
+        .Agent(_) => .Agent(s.first?.intent.body.harness_id.clone())
         .Wait(id) => .Look(id.clone()), .Retry(id) => .Retry(id.clone())
         .Scratch => .Scratch, .Worktree(p, id) => .Worktree(p.clone(), id.clone())
         .CheckTree(p, id) => .CheckTree(p.clone(), id.clone())
@@ -247,27 +286,51 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool, sto
 fn State.availability(s: State, known: client.workspaces.Snapshot) -> client.composer.Availability {
     match s.capacity() {
         .Checking => return .Blocked(.CheckingSandbox)
-        .Blocked(.Full) => return .Blocked(.Full)
-        .Blocked(.NoHost) => return .Blocked(.NoHost)
-        .Blocked(_) => return .Blocked(.Unavailable)
+        .Blocked(.Full, _) => return .Blocked(.Full)
+        .Blocked(.NoHost, _) => return .Blocked(.NoHost)
+        .Blocked(_, _) => return .Blocked(.Unavailable)
         .Available | .Server => {}
     }
-    if s.catalog is .Failed(_) | .Stale(_) | .Refreshing(_, _) { return .Unavailable }
+    if s.host.catalog is .Failed(_) { return .Unavailable }
     if s.target is .Missing(source) {
-        if !(s.place is .Host) || !(s.catalog is .Ready(_)) { return .Unavailable }
+        if !(s.place is .Host) || !(s.host.catalog is .Ready(_)) { return .Unavailable }
         if !(known.machine(source.machine) is .Some(from) && from.reach is .Online(_)) { return .Unavailable }
     }
-    if s.target is .Remembered(_) && s.catalog is .Ready(_) { return .Unavailable }
+    if s.target is .Remembered(_) && s.host.catalog is .Ready(_) { return .Unavailable }
     let .Some(m) = s.host(known) else { return .Unavailable }
     match m.reach {
-        .Online(_) => .Ready
+        // What it has now isn't known yet after it was away.
+        .Online(_) => if s.host.catalog is .Stale(_) | .Refreshing(_, _) { .Blocked(.Connecting) } else { .Ready }
         .Starting | .Updating | .Restarting | .Connecting | .CatchingUp => .Blocked(.Connecting)
         .KeyChanged | .UpdateNeeded | .Offline { .. } => .Unavailable
+    }
+}
+/// Why nothing can be sent, when more is known than `availability` says. Empty otherwise.
+fn State.refusal(s: State, known: client.workspaces.Snapshot) -> str {
+    if s.capacity() is .Blocked(_, words) { return words.clone() }
+    if s.host.catalog is .Failed(reason) { return reason.clone() }
+    if s.host(known) is .Some(m) {
+        match m.reach {
+            .Updating => return "${m.name} is updating. You can send once that is done."
+            .Starting | .Restarting => return "${m.name} is starting. You can send once it’s ready."
+            .Offline { reason, .. } => return reason.clone()
+            .UpdateNeeded => return "${m.name} needs an update first."
+            .KeyChanged => return "${m.name} has another key than before. Check it in Settings first."
+            .Online(_) | .Connecting | .CatchingUp => {}
+        }
+    }
+    if !(s.host.catalog is .Ready(_)) { return "" }
+    match s.target {
+        .Remembered(_) => "The previous project is no longer here. Choose another project."
+        .Missing(source) => if s.place is .Host {
+            "Reconnect the machine with ${source.project.name} to set it up here."
+        } else { "${source.project.name} isn’t on this machine." }
+        .Default | .Scratch | .Project { .. } => ""
     }
 }
 
 priv fn ready(known: client.workspaces.Snapshot, machine: client.workspaces.MachineId, session: client.projects.Start)
     -> bool {
     let .Some(w) = known.workspace(session.workspace) else { return false }
-    w.machine == machine && w.tabs.any({ t => t.content is .Chat { id, .. } && id == session.chat })
+    !w.is_starting && w.machine == machine && w.tabs.any({ t => t.content is .Chat { id, .. } && id == session.chat })
 }

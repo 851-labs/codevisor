@@ -1,5 +1,6 @@
 namespace server.providers
 
+// Independent: `is_current` is about the version of OpenCode, and `root` a folder made for one sign-in with either.
 struct OpenPlace { account: str, program: str, folder: str, env: server.environment.Environment, is_current: bool, root: Option<str> = .None }
 
 priv const OPENCODE: str = "opencode"

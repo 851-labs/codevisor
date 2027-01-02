@@ -61,6 +61,12 @@ fn State.completed_search(mut s: State, result: webview.Response) {
     s.suggestions = .Results(move choices, selected)
 }
 
+/// What the page is called, also before it says so.
+pub fn State.name(s: State) -> view str from { s } {
+    if s.title is .Some(title) { return title }
+    "Browser"
+}
+
 /// Only a completed navigation can replace the last page saved for this pane.
 pub fn State.completed_visit(s: State) -> Option<view client.web.Visit> {
     if s.visit is .Some(v) { return .Some(v) }

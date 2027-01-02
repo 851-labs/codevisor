@@ -12,15 +12,12 @@ pub fn steer_one(app: server.app.App, chat: str, id: str) -> bool needs { server
 
 pub fn steer_through(app: server.app.App, chat: str, id: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
     app.in_lane(steer_lane(chat), { =>
-        let is_sent = true
-        let is_found = false
         for queued in queue_of(app, chat)? {
-            if is_found || !is_sent { break }
             if is_event(queued) { continue }
-            is_found = queued.said("id") == id
-            is_sent = claim_and_steer(app, chat, queued.said("id"))?
+            if !claim_and_steer(app, chat, queued.said("id"))? { return false }
+            if queued.said("id") == id { return true }
         }
-        is_sent && is_found
+        false
     })?
 }
 

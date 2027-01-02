@@ -3,18 +3,20 @@ namespace client.new_tab
 test "a bot cannot create a side chat and stale machine choices do nothing" {
     let s = State.new()
     let cmds = ui.Cmds.new<Msg>()
-    assert s.matches("") == [.Chat, .Browser, .Terminal, .File, .Changes]
+    assert s.matches("") == [.Ours(.Chat), .Ours(.Browser), .Ours(.Terminal), .Ours(.File), .Ours(.Changes)]
     let _ = s.on(.Options(client.workspaces.TabOptions {
         mode: .Bot, desktop: .LinuxSetup, simulators: .Available
     }), mut cmds)
-    assert s.matches("") == [.Browser, .Terminal, .File, .Changes, .Desktop, .Simulator]
-    assert s.on(.Choose(.Chat), mut cmds).is_none()
+    assert s.matches("") == [
+        .Ours(.Browser), .Ours(.Terminal), .Ours(.File), .Ours(.Changes), .Ours(.Desktop), .Ours(.Simulator)
+    ]
+    assert s.on(.Choose(.Ours(.Chat)), mut cmds).is_none()
     let _ = s.on(.Step(true, ui.Id.none(), ui.Id.none()), mut cmds)
     assert s.selected == 5
     let _ = s.on(.Options(client.workspaces.TabOptions { mode: .Bot }), mut cmds)
     assert s.selected == 0
-    assert s.on(.Choose(.Desktop), mut cmds).is_none()
-    assert s.on(.Choose(.Simulator), mut cmds).is_none()
+    assert s.on(.Choose(.Ours(.Desktop)), mut cmds).is_none()
+    assert s.on(.Choose(.Ours(.Simulator)), mut cmds).is_none()
     assert s.matches("screen").is_empty()
 }
 
@@ -23,10 +25,29 @@ test "typing and wrapping in the short picker keep the field in place" {
     let cmds = ui.Cmds.new<Msg>()
     assert s.list_height() == 120.0
     let _ = s.on(.Step(true, ui.Id.none(), ui.Id.none()), mut cmds)
-    assert s.matches("")[s.selected] is .Changes
+    assert s.matches("")[s.selected] is .Ours(.Changes)
     let _ = s.on(.Search("no such choice"), mut cmds)
     assert s.matches(s.query).is_empty() && s.list_height() == 120.0
     let _ = s.on(.Options(client.workspaces.TabOptions { desktop: .LinuxSetup, simulators: .Available }), mut cmds)
     assert s.list_height() == 168.0
-    assert s.matches("Open Desktop") == [.Desktop] && s.matches("Open Simulator") == [.Simulator]
+    assert s.matches("Open Desktop") == [.Ours(.Desktop)] && s.matches("Open Simulator") == [.Ours(.Simulator)]
+}
+
+test "a page of a plugin stands after ours, is found by its name and opens as its own kind of tab" {
+    let s = State.new()
+    let cmds = ui.Cmds.new<Msg>()
+    let pages: Vec<Offer> = [
+        Offer { page: client.workspaces.PluginPage { plugin: "test-events", pane: "events", title: "Test events" } }
+        Offer { page: client.workspaces.PluginPage { plugin: "board", pane: "main", title: "Board" } }
+    ]
+    assert s.offer(pages.clone()) && !s.offer(pages.clone()) && s.list_height() == 168.0
+    assert s.matches("")[5] is .Plugin(0) && s.matches("EVENTS") == [.Plugin(0)]
+    let content = client.workspaces.TabContent.Plugin { plugin: "test-events", pane: "events" }
+    assert s.on(.Choose(.Plugin(0)), mut cmds) == .Some(.Chosen { title: "Test events", content })
+    // Its icon comes later, and somebody is on the way to it.
+    let _ = s.on(.Step(true, ui.Id.none(), ui.Id.none()), mut cmds)
+    pages[1].icon = "file:/board.png"
+    assert s.offer(move pages) && s.matches("")[s.selected] is .Plugin(1)
+    // It was removed while the list still showed it.
+    assert s.offer([]) && s.on(.Choose(.Plugin(0)), mut cmds).is_none()
 }

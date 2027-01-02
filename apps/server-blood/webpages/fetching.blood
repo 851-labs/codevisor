@@ -8,7 +8,7 @@ priv const HEAD_END: str = "(?i)</head\\s*>|<body[\\s>]"
 priv const TAIL_BYTES: u64 = 4096
 
 fn Wanted.fetch(wanted: Wanted) -> Option<Page> needs { server.https.Https } {
-    let request = server.https.Request { url: wanted.url.clone(), headers: [server.https.Header { name: "Accept", value: wanted.accept.clone() }], timeout_ms: wanted.timeout_ms, is_web: true }
+    let request = server.https.Request { url: wanted.url.clone(), headers: [server.https.Header { name: "Accept", value: wanted.accept.clone() }], timeout_ms: wanted.timeout_ms, reach: .Web }
     let .Ok(stream) = try request.open() else { return .None }
     defer server.https.Stream.release(move stream)
     let bytes: Vec<u8> = []

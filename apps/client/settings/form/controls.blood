@@ -75,13 +75,15 @@ fn State.draw_control<M: std.Clone + std.Storable>(
         }
         .Buttons { status, buttons } => {
             let w: ui.Sizing = if r.is_led_by_control { .Fill } else { .Hug }
-            v.row(key, ui.Box { w, h: .Hug, align: .Center, gap: END_GAP }) { mut v =>
+            v.row(key, ui.Box { w, h: .Hug, align: .Center, gap: r.button_gap }) { mut v =>
                 let is_small = r.lead is .Tile(_)
                 let is_after = r.indent > 0.0 || r.is_led_by_control
                 if is_small && status is .Done(words) { draw_done(words, p, mut v) }
                 else if !is_after { draw_status(status, widest, p, mut v) }
                 for k in 0..buttons.len() {
-                    s.draw_button("button $k", buttons[k], place.is_enabled, p, mut v, is_small, r.title)
+                    let key = "button $k"
+                    if buttons[k].opens is .Some(_) { draw_reading_button(key, r.id, k, buttons[k], p, mut v) }
+                    else { s.draw_button(key, buttons[k], place.is_enabled, p, mut v, is_small, r.title) }
                 }
                 if r.is_led_by_control { v.spacer("between", .Fill, .Fixed(1.0)) }
                 if is_after { draw_status(status, widest, p, mut v) }
@@ -173,7 +175,8 @@ fn State.draw_button<M: std.Clone + std.Storable>(
     }
     let .Some(icon) = b.icon else {
         let size: kit.Size = if is_small { .Small } else { .Regular }
-        kit.button(mut v, key, b.title, kit.Button { role, size, state, help: about.clone() }, p, move send)
+        let look = kit.Button { role, size, state, is_busy: b.is_busy, help: about.clone() }
+        kit.button(mut v, key, b.title, look, p, move send)
         return
     }
     // A circle with a triangle in it needs more room than a sign.
@@ -220,6 +223,14 @@ priv fn draw_status<Msg>(status: client.settings.rows.Status, w: f32, p: kit.Pal
         .Value(words) => (words.clone(), Option.None, p.label)
         .Words(words) | .Busy(words) => (words.clone(), Option.None, p.secondary)
         .Done(words) => (words.clone(), .Some(.Done), p.green)
+        .Current(words) => {
+            v.stack("current", ui.Box { w: .Fixed(END_COLUMN), h: .Fixed(p.line_height(.Body)) }) { mut v =>
+                let sign = client.icons.Icon.Done.symbol()
+                kit.draw_symbol(mut v, "image", sign, END_COLUMN / 2.0, STATUS_SIDE, 0, p.secondary)
+                kit.set_accessibility_label(mut v, words)
+            }
+            return
+        }
         .Warning(words) => (words.clone(), .Some(.Warning), p.orange)
     }
     if status is .Busy(_) { kit.spinner(mut v, "busy", words, STATUS_SIDE, p) }

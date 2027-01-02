@@ -50,6 +50,20 @@ test "a row says how far its update is, offers Cancel only where that works, and
         assert d.shows("Updating…") && !d.shows("Update failed: No space left on the disk")
     }
 }
+test "sandboxes are together by provider, and a failure shows all that it said" {
+    let d = open_updates(client.samples.STILL_CHANNEL)
+    provide { client.samples.Updates } {
+        turns(mut d, 1)
+        for text in [
+            "Sandboxes", "E2B", "2 running · 0.1.108 available", "Modal", "2 running · 1 unchecked", "1 running · Up to date"
+        ] { assert d.shows(text) }
+        d.click("Details…")
+        d.advance_ms(300)
+        assert d.shows("Codex couldn’t update") && d.says("npm ERR! code ENOSPC")
+        d.click("Copy")
+        assert d.scene.clipboard.contains("npm ERR! syscall write")
+    }
+}
 test "the foot of the sidebar counts the updates, and opens the page" {
     let d = open_window(1280.0, client.samples.snapshot())
     d.send_msg(.Learned(.Preference(.Changed(.UpdateChannel, .Text("stable")))))

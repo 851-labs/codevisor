@@ -18,10 +18,15 @@ Items checked only with sample data stay here until they work against a real ser
 - [x] (S) Hide Machine while a sandbox target is pending or starting and return to Info if necessary.
 - [x] (S) Open the bot’s full transcript from Debug when Developer Mode is on.
 - [x] (M) Slide from tab to tab with a click, with two fingers on a trackpad, or by dragging the pill.
-- [ ] (L) On a phone, drag the page and pill together, pause halfway, reverse direction and land by swipe speed and distance with resistance at either end. waits for the phone client
-- [ ] (M) On a phone, tap a far tab and see only the neighboring transition. With Reduce Motion, fade the page and pill on tap but still follow my finger on a drag. waits for the phone client
-- [ ] (L) On a phone, use row actions, vertical scrolling and the folder or chat back gesture without accidentally switching pages. Stop a coasting list before swiping to another tab. waits for the phone client
-- [ ] (L) On a phone, return to each page’s scroll position and header, have neighboring pages ready and stop hidden pages from checking for updates or showing a desktop. waits for the phone client
+
+## Later, with the iPhone app
+
+The iPhone app isn’t part of the switch from Swift, so nothing here is open for it.
+
+- (L) On a phone, drag the page and pill together, pause halfway, reverse direction and land by swipe speed and distance with resistance at either end.
+- (M) On a phone, tap a far tab and see only the neighboring transition. With Reduce Motion, fade the page and pill on tap but still follow my finger on a drag.
+- (L) On a phone, use row actions, vertical scrolling and the folder or chat back gesture without accidentally switching pages. Stop a coasting list before swiping to another tab.
+- (L) On a phone, return to each page’s scroll position and header, have neighboring pages ready and stop hidden pages from checking for updates or showing a desktop.
 
 ## Inspect the active workspace
 

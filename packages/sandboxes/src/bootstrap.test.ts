@@ -117,7 +117,7 @@ describe("bootstrapMachine", () => {
 
     const lines = script.split("\n")
     expect(lines.find((line) => line.includes(" start "))).toBe(
-      `as_server CODEVISOR_NET_CA_PEM='-----BEGIN-----' "$home/.local/bin/codevisor" start </dev/null`
+      `as_server CODEVISOR_SANDBOX='1' CODEVISOR_NET_CA_PEM='-----BEGIN-----' "$home/.local/bin/codevisor" start </dev/null`
     )
     expect(lines.find((line) => line.endsWith('sh "$installer"'))).toBe(
       `CODEVISOR_SERVER_ARCHIVE_BASE='http://192.168.64.1:4000' sh "$installer"`
@@ -147,11 +147,13 @@ describe("startServerScript", () => {
     const script = startServerScript({ CODEVISOR_NET_CA_PEM: "pem" })
 
     expect(script).toContain(
-      `as_server CODEVISOR_NET_CA_PEM='pem' "$home/.local/bin/codevisor" start`
+      `as_server CODEVISOR_SANDBOX='1' CODEVISOR_NET_CA_PEM='pem' "$home/.local/bin/codevisor" start`
     )
     expect(script).not.toContain("curl")
     expect(script).not.toContain("auth login")
-    expect(startServerScript()).toContain('as_server "$home/.local/bin/codevisor" start')
+    expect(startServerScript()).toContain(
+      `as_server CODEVISOR_SANDBOX='1' "$home/.local/bin/codevisor" start`
+    )
   })
 
   it("opens the app after starting the server when the machine has one", () => {

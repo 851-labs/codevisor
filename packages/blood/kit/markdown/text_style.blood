@@ -30,8 +30,7 @@ fn link_of(mark: u32) -> Option<u32> { if mark >= MARK_LINK { .Some((mark >> 8) 
 @budget(max_heap_allocs: 0)
 pub fn TextColor.color(i: TextColor, p: kit.Palette) -> ui.Color {
     match i {
-        // Reading text is the full text color, a little stronger than labels.
-        .Label | .Code | .Variable => p.ink(1.0)
+        .Label | .Code | .Variable => p.label
         .Secondary | .Comment => p.mixed_ink(if p.dark { 0.55 } else { 0.5 })
         .Link => p.link
         .Keyword | .Tag => p.code.keyword

@@ -2,6 +2,7 @@
 #include "linux.h"
 
 #include <math.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
@@ -36,9 +37,12 @@ static void click(Page *page, cef_browser_host_t *host, const cef_mouse_event_t 
         begin_clipboard();
         drop_menus(page);
     }
+    if (to->button == GUEST_LEFT && to->act == GUEST_DOWN) select_by_pointer(page, true);
     if (to->button < COUNT_OF(buttons)) host->send_mouse_click_event(host, at, buttons[to->button], to->act == GUEST_UP, (int)to->clicks);
     else if (to->act == GUEST_DOWN && to->button == GUEST_BACK) page->browser->go_back(page->browser);
     else if (to->act == GUEST_DOWN) page->browser->go_forward(page->browser);
+    if (to->button == GUEST_LEFT && to->act == GUEST_UP) select_by_pointer(page, false);
+    if (to->button == GUEST_MIDDLE && to->act == GUEST_UP) release_middle(page, at);
 }
 void point(Page *page, const GuestPointer *to) {
     const Corner corner = corner_of(page);
@@ -54,6 +58,28 @@ void point(Page *page, const GuestPointer *to) {
     }
     RELEASE(host);
     if (to->act == GUEST_UP || to->act == GUEST_SCROLLS) touch_page(page);
+}
+// Chromium makes a tap, a scroll, a zoom or a menu of it, if the page has no use for it.
+void touch(Page *page, const GuestFinger *is) {
+    static const cef_touch_event_type_t types[] = {
+        [GUEST_FINGER_DOWN] = CEF_TET_PRESSED, [GUEST_FINGER_MOVES] = CEF_TET_MOVED, [GUEST_FINGER_UP] = CEF_TET_RELEASED, [GUEST_FINGER_LOST] = CEF_TET_CANCELLED,
+    };
+    if (is->act >= COUNT_OF(types)) return;
+    const Corner corner = corner_of(page);
+    const float scale = (float)scale_of(page);
+    const cef_touch_event_t event = {
+        .id = (int)(is->id & INT32_MAX), .x = is->x - (float)corner.x / scale, .y = is->y - (float)corner.y / scale, .type = types[is->act], .modifiers = flags_of(is->held),
+        .pointer_type = CEF_POINTER_TYPE_TOUCH,
+    };
+    if (is->act == GUEST_FINGER_DOWN) {
+        hide_hint(page);
+        begin_clipboard();
+        drop_menus(page);
+    }
+    cef_browser_host_t *host = page->browser->get_host(page->browser);
+    host->send_touch_event(host, &event);
+    RELEASE(host);
+    if (is->act != GUEST_FINGER_DOWN) touch_page(page);
 }
 
 int CEF_CALLBACK cursor_changed(cef_display_handler_t *self, cef_browser_t *browser, cef_cursor_handle_t handle, cef_cursor_type_t type, const cef_cursor_info_t *own) {
@@ -107,6 +133,7 @@ static uint32_t key_flags(const GuestKey *key) {
 enum { MOST_CODES = 256, TAB_CODE = 23 };
 static GuestKey pressed[MOST_CODES]; // By its code, for one that comes back.
 void press(Page *page, const GuestKey *key) {
+    select_by_key(page);
     if (key->down) {
         begin_clipboard();
         drop_menus(page);
@@ -160,6 +187,8 @@ static void CEF_CALLBACK main_frame_changed(cef_frame_handler_t *self, cef_brows
     (void)self;
     const Page *page = page_of(browser);
     if (now && page && page->browser && page->slot == keyed) set_focus(page, true);
+    // What the new one selects is its own doing, also right after a click on a link.
+    if (now && page) drop_selected(page);
     if (before) RELEASE(before);
     if (now) RELEASE(now);
     RELEASE(browser);
@@ -217,9 +246,12 @@ static void say_caret(const Page *page, GuestCaret caret) {
 void CEF_CALLBACK writing_changed(cef_render_handler_t *self, cef_browser_t *browser, cef_text_input_mode_t mode) {
     (void)self;
     const Page *page = page_of(browser);
-    if (page) say_caret(page, (GuestCaret){.writing = mode == CEF_TEXT_INPUT_MODE_NONE ? GUEST_WRITES_NOTHING : GUEST_WRITES});
+    if (page && mode == CEF_TEXT_INPUT_MODE_NONE) say_caret(page, (GuestCaret){.writing = GUEST_WRITES_NOTHING});
+    else if (page) ask_page(page, PAGE_WRITES);
     RELEASE(browser);
 }
+// An input method learns what somebody writes, so it has to know a password.
+void writes_there(const Page *page, bool is_secret) { say_caret(page, (GuestCaret){.writing = is_secret ? GUEST_WRITES_SECRETS : GUEST_WRITES}); }
 void CEF_CALLBACK composition_moved(cef_render_handler_t *self, cef_browser_t *browser, const cef_range_t *selected, size_t count, const cef_rect_t *places) {
     (void)self;
     (void)selected;

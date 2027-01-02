@@ -1,5 +1,6 @@
 namespace server.providers
 
+// Not a state: OAuth calls the random text so that ties the answer to the question.
 struct Callback { port: u16, path: str, state: str, mismatch: str, success: str, ends_on_error: bool = false, error_title: str = "" }
 
 linear struct Door { callback: Callback, listener: Option<server.http.Listener> }

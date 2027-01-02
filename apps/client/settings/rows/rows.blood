@@ -8,6 +8,7 @@
 namespace client.settings.rows
 
 /// What a page shows now. It is made again after everything that happens, and drawn as often as needed.
+// Independent: a page can have higher rows, a button to add something, both or neither.
 pub struct Page<M> {
     /// Over the sections: what is true for all of them, such as that a machine doesn’t answer.
     pub notices: Vec<Notice<M>> = []
@@ -68,6 +69,7 @@ pub fn Section.new<M>(title: str, move rows: Vec<Row<M>>) -> Section<M> { Sectio
 /// Short lists use a native menu. Long lists can put a search field above the choices.
 @derive(Eq) pub enum Picker { PopUp, Segments, Search(str) }
 pub enum EditorLayout { Below, Document(f32), Inline(u64) }
+// Independent: a plugin has a picture, a website, both or neither.
 pub struct CatalogTile<M> {
     pub image: Option<str> = .None
     pub website: Option<M> = .None
@@ -101,6 +103,8 @@ pub struct Row<M> {
     pub indent: f32 = 0.0
     /// Its buttons are at the front and say all, so its title is only for the search. What came of them is at the end.
     pub is_led_by_control: bool = false
+    /// Between its buttons.
+    pub button_gap: f32 = 10.0
     pub accessory: Option<Button<M>> = .None
     pub submit: SubmitPlacement = .Beside
     pub state: RowState<M> = .Ready
@@ -165,6 +169,8 @@ pub fn Choice.new(id: str, title: str) -> Choice { Choice { id: id.clone(), titl
     /// A green or a gray dot and quiet words: whether something can be reached.
     Online(str), Offline(str)
     Done(str)
+    /// There is nothing to do. Only a quiet sign shows, and a screen reader says the words.
+    Current(str)
     Warning(str)
     Busy(str)
     /// A bar, or a spinner while nobody knows how far it is. The row says the words, so only a screen reader hears them
@@ -174,12 +180,13 @@ pub fn Choice.new(id: str, title: str) -> Choice { Choice { id: id.clone(), titl
 pub fn Status.words(s: Status) -> str {
     match s {
         .Quiet => ""
-        .Value(text) | .Words(text) | .Online(text) | .Offline(text) | .Done(text) | .Warning(text) | .Busy(text)
+        .Value(text) | .Words(text) | .Online(text) | .Offline(text) | .Done(text) | .Current(text)
+        | .Warning(text) | .Busy(text)
         | .Progress { words: text, .. } => text.clone()
     }
 }
 @derive(Copy, Eq, Show) pub enum ButtonKind { Toggle(bool), Plain, Link, Primary, Destructive, Removal }
-/// Independent: how it is drawn, and whether it does something now.
+/// Independent: how it is drawn, whether it does something now, and whether what it began goes on.
 pub struct Button<M> {
     pub title: str, pub msg: M, pub kind: ButtonKind = .Plain
     /// Only this is drawn, and the title is what a screen reader and the tooltip say.
@@ -188,7 +195,13 @@ pub struct Button<M> {
     /// Its icon is gray and ends with the row, where others are strong and stand in a column of their own.
     pub is_quiet: bool = false
     pub is_enabled: bool = true
+    /// What it began goes on: a spinner stands where its title was.
+    pub is_busy: bool = false
+    /// It opens a panel with this beside it, and sends nothing.
+    pub opens: Option<Reading> = .None
 }
+/// A longer text to read and to copy, such as all that a failed command said.
+@derive(Eq) pub struct Reading { pub title: str, pub about: str, pub text: str }
 pub fn Button.new<M>(title: str, move msg: M) -> Button<M> { Button { title: title.clone(), msg } }
 pub fn Button.with_icon<M>(title: str, icon: client.icons.Icon, move msg: M) -> Button<M> {
     Button { title: title.clone(), msg, icon: .Some(icon) }

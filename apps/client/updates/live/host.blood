@@ -4,20 +4,36 @@ namespace client.updates.live
 struct Host {
     machine: client.workspaces.Machine
     look: Looking = .Rest
-    info: Option<api.UpdateInfo> = .None
-    /// Why its version couldn't be read when that was asked for last, or empty.
-    trouble: str = ""
+    version: Version = .Unasked
     server: Server = .Rest
-    /// The app on this computer, which its server belongs to.
+    /// The app on this computer.
     own: Own = .Elsewhere
+    brings: Brings = .Nothing
     harnesses: Vec<api.Harness> = []
-    run: Option<api.UpdateRunState> = .None
-    pause: Pause = .OfAll
+    run: Option<Run> = .None
     /// The harnesses that somebody began to update here, until the machine reports it.
     begun: Vec<(str, Begun)> = []
     /// Failures from before the person looked again.
     dismissed: Vec<(str, api.HarnessLifecycleState)> = []
+    /// Of the app on this computer.
+    app_version: str = ""
 }
+/// What an update of the app brings along. A server that the person installed beside it is updated by itself.
+@derive(Copy, Eq) enum Brings { Nothing, Server }
+/// What the machine says of its version and of a newer one.
+enum Version {
+    Unasked, Read(api.UpdateInfo)
+    /// It gave no answer that counts when it was asked last. Before that it may have.
+    Unread(Option<api.UpdateInfo>)
+}
+fn Version.info(v: Version) -> Option<api.UpdateInfo> {
+    match v {
+        .Read(info) | .Unread(.Some(info)) => .Some(info.clone())
+        .Unasked | .Unread(.None) => .None
+    }
+}
+/// An update of several harnesses, one after another.
+struct Run { state: api.UpdateRunState, pause: Pause }
 /// Whether somebody is asking the machine right now.
 enum Looking {
     Rest, Running
@@ -27,8 +43,9 @@ enum Looking {
 @derive(Eq) enum Server { Rest, Updating(client.updates.Work), Failed(str) }
 enum Begun { Waiting, Refused(str) }
 /// Chats that wait only for a harness can go on with the version that they have.
-enum Pause { OfAll, OfHarnesses }
+@derive(Copy) enum Pause { OfAll, OfHarnesses }
 
+fn Host.is_sandbox(h: Host) -> bool { h.machine.kind is .Sandbox }
 fn Host.is_online(h: Host) -> bool { h.machine.reach is .Online(_) | .CatchingUp }
 priv fn Host.begun_with(h: Host, harness: str) -> Option<view Begun> {
     let i = h.begun.find_index({ one => one.0 == harness }) ?? return .None
@@ -53,24 +70,41 @@ fn Host.overview(h: Host, channel: str) -> client.updates.OnMachine {
     let harnesses: Vec<client.updates.Component> = []
     for one in h.harnesses { if h.harness(one) is .Some(c) { harnesses.push(move c) } }
     client.updates.OnMachine {
-        id: h.machine.id.clone(), name: h.machine.name.clone(), codevisor: h.codevisor(channel), harnesses
+        id: h.machine.id.clone(), name: h.machine.name.clone(), harnesses
+        codevisor: if h.own.is_here() { h.app(channel) } else { h.server_row(.Codevisor, "Codevisor") }
+        server: if h.own.is_here() && h.brings is .Nothing { h.server_row(.Server, "Codevisor server") } else { .None }
     }
 }
-priv fn Host.codevisor(h: Host, channel: str) -> Option<client.updates.Component> {
-    let state: client.updates.State = if h.own.is_here() { h.own.state(channel) } else { h.server_state() }
-    if h.info is .None && state is .Current { return .None }
-    let installed = if h.info is .Some(info) { installed_version(info) } else { "" }
+/// The server comes with the app, so it says what is installed of both.
+priv fn Host.app(h: Host, channel: str) -> Option<client.updates.Component> {
+    let state = h.own.state(channel)
+    let installed = match h.brings {
+        .Server => if h.version.info() is .Some(info) { installed_version(info) } else { "" }
+        .Nothing => h.app_version.clone()
+    }
+    if installed.is_empty() && state is .Current { return .None }
     .Some(client.updates.Component { subject: .Codevisor, name: "Codevisor", installed, state })
+}
+priv fn Host.server_row(h: Host, subject: client.updates.Subject, name: str) -> Option<client.updates.Component> {
+    let c = h.server_component(subject, name)
+    if c.state is .Unasked || h.version.info() is .None && c.state is .Current { .None } else { .Some(move c) }
+}
+fn Host.server_component(h: Host, subject: client.updates.Subject, name: str) -> client.updates.Component {
+    client.updates.Component {
+        subject: subject.clone(), name: name.clone(), state: h.server_state()
+        installed: if h.version.info() is .Some(info) { installed_version(info) } else { "" }
+    }
 }
 priv fn Host.server_state(h: Host) -> client.updates.State {
     match h.server {
         .Updating(work) => .Working(work.clone())
         .Failed(reason) => .Failed { reason: reason.clone() }
-        .Rest => if !h.trouble.is_empty() { .Unchecked { reason: h.trouble.clone() } }
-            else if h.info is .Some(info) && info.update_available {
-                .Available { version: info.latest_version.clone() }
-            }
-            else { .Current }
+        .Rest => match h.version {
+            .Unread(_) => .Unchecked { reason: "Couldn’t check for updates." }
+            .Read(info) => if info.update_available { .Available { version: info.latest_version.clone() } }
+                else { .Current }
+            .Unasked => .Unasked
+        }
     }
 }
 /// Nothing for one that is current, as there are many.
@@ -100,10 +134,10 @@ priv fn Host.failure_of(h: Host, one: api.Harness) -> Option<str> {
 /// What the machine does with it now. An update of several goes through them one after another.
 priv fn Host.work_on(h: Host, one: api.Harness) -> Option<client.updates.Work> {
     let is_changing = one.lifecycle is .Some(l) && l.phase is .Installing | .Updating
-    if h.run is .Some(run) && run.harness_ids.any({ id => id == one.id }) {
+    if h.run is .Some(Run { state: run, pause }) && run.harness_ids.any({ id => id == one.id }) {
         match run.state {
             .Pausing => return .Some(client.updates.Work {
-                can_cancel: h.pause is .OfHarnesses, ..work(pausing_words(run.pausing))
+                can_cancel: pause is .OfHarnesses, ..work(pausing_words(run.pausing))
             })
             .Updating => if is_changing && run.current_harness_id != .Some(one.id.clone()) {
                 return .Some(work("Waiting to update…"))
@@ -121,28 +155,29 @@ priv fn pausing_words(chats: i64) -> str {
 }
 fn Host.is_running(h: Host) -> bool {
     let run = h.run ?? return false
-    match run.state {
+    match run.state.state {
         .Idle | .Holding | .Unrecognized(_) => false
         .Pausing | .Updating | .Restarting | .Continuing => true
     }
 }
 
 /// Everything that Update All does on one machine.
-struct Plan { machine: client.workspaces.MachineId, harnesses: Vec<str>, server: ServerPart }
-/// The app comes after everything else, because it ends then.
-@derive(Copy, Eq) enum ServerPart { Stays, Updates, ComesWithApp }
+// Independent: a server that the person installed beside the app is updated whether the app is or not.
+struct Plan { machine: client.workspaces.MachineId, harnesses: Vec<str>, server: Part = .Stays, app: Part = .Stays }
+@derive(Copy, Eq) enum Part { Stays, Updates }
 /// Nothing if all of it is current. What a person has to know something about stays out.
 fn Host.plan(h: Host) -> Option<Plan> {
     if !h.is_online() && !h.own.is_here() { return .None }
     let harnesses: Vec<str> = []
-    let server: ServerPart = .Stays
+    let (server, app): (Part, Part) = (.Stays, .Stays)
     for c in h.overview("").each() {
         if c.is_working() || !c.is_behind() || !c.warning.is_empty() { continue }
         match c.subject {
-            .Codevisor => server = if h.own.is_here() { .ComesWithApp } else { .Updates }
+            .Codevisor => if h.own.is_here() { app = .Updates } else { server = .Updates }
+            .Server => server = .Updates
             .Harness(id) => if h.is_online() { harnesses.push(id.clone()) }
         }
     }
-    if harnesses.is_empty() && server is .Stays { return .None }
-    .Some(Plan { machine: h.machine.id.clone(), harnesses, server })
+    if harnesses.is_empty() && server is .Stays && app is .Stays { return .None }
+    .Some(Plan { machine: h.machine.id.clone(), harnesses, server, app })
 }

@@ -6,17 +6,51 @@ enum Stage {
 }
 /// The checkout that a file is in.
 @derive(Eq) pub struct Checkout { pub machine: client.workspaces.MachineId, pub root: str }
+/// Of a model: whether it stands there, and a picture of how the person turned it.
+enum View { Blank, Ready, Taking, Failed, Taken(Snapshot) }
+@derive(Eq) pub struct Snapshot { pub path: str, pub width: u64, pub height: u64 }
+// Independent: the page tells of its model, and can have shown it before or lost it since.
 pub struct State {
     /// Below the checkout, or whole.
     priv path: str
     /// What the page is instead of its file, such as edits that aren't saved yet.
     priv text: Option<str>
+    /// The same bytes on this computer, if they are here.
+    priv copy: Option<str> = .None
+    priv shows: client.sites.Shows = .Page
+    priv view: View = .Blank
     priv stage: Stage = .Wanted
     priv targets: Vec<client.sites.Target> = []
 }
 pub enum Msg { Page(client.browser.Msg), Retry }
 
 pub fn State.new(move path: str, move text: Option<str>) -> State { State { path: move path, text: move text } }
+/// A 3D model, which a person can turn. `copy` is a file on this computer with the same bytes.
+pub fn State.model(move path: str, format: str, move text: Option<str>, move copy: Option<str>) -> State {
+    State { path: move path, text: move text, copy: move copy, shows: .Model(format.clone()) }
+}
+/// Whether the client can get a picture of it. `Waits` is while one is on its way.
+@derive(Copy, Eq) pub enum Camera { None, Ready, Waits, Failed }
+pub fn State.camera(s: State) -> Camera {
+    match s.view { .Blank => .None, .Ready | .Taken(_) => .Ready, .Taking => .Waits, .Failed => .Failed }
+}
+/// Asks for a picture of it as it is turned now. `take_snapshot` has it in a moment.
+pub fn State.photograph(mut s: State) {
+    if s.view is .Blank | .Taking || !(s.stage is .Shown(_, _)) { return }
+    let .Shown(site, page) = std.mem.replace(mut s.stage, .Wanted) else { return }
+    page.run("sendModel(4000)")
+    s.stage = .Shown(site, move page)
+    s.view = .Taking
+}
+/// Nothing came, or nobody wants it any more.
+pub fn State.end_photograph(mut s: State, failed: bool) {
+    if s.view is .Taking { s.view = if failed { .Failed } else { .Ready } }
+}
+pub fn State.take_snapshot(mut s: State) -> Option<Snapshot> {
+    if !(s.view is .Taken(_)) { return .None }
+    let .Taken(one) = std.mem.replace(mut s.view, .Ready) else { return .None }
+    .Some(move one)
+}
 pub fn State.site(s: State) -> Option<client.sites.Site> {
     match s.stage { .Opening(site) | .Shown(site, _) => .Some(site), .Wanted | .Failed(_) => .None }
 }
@@ -41,6 +75,7 @@ pub fn State.turn(
         if !is_whole { path = "$folder$path" }
         let file = client.sites.File {
             machine: of.machine.text.clone(), path: move path, root: move root, text: s.text.clone()
+            copy: s.copy.clone(), shows: s.shows.clone()
         }
         s.stage = .Opening(client.sites.Sites.open(file))
         // The browser begins meanwhile.
@@ -55,12 +90,17 @@ pub fn State.turn(
     s.stage = .Shown(site, move page)
     changed
 }
-priv fn State.hear(mut s: State, news: client.sites.News) {
+fn State.hear(mut s: State, news: client.sites.News) {
     match news {
         .Opened(address) => if s.stage is .Opening(site) {
             s.stage = .Shown(site, client.browser.State.document(address))
         }
         .Failed(reason) => s.stage = .Failed(reason.clone())
+        .Ready => s.view = .Ready
+        .Gone => s.view = if s.view is .Taking { .Failed } else { .Blank }
+        .Picture { path, width, height } => if s.view is .Taking {
+            s.view = .Taken(Snapshot { path: path.clone(), width, height })
+        }
         // Chromium scrolls back to where it was.
         .Changed => if s.stage is .Shown(_, _) {
             let .Shown(site, page) = std.mem.replace(mut s.stage, .Wanted) else { return }

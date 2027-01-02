@@ -38,7 +38,7 @@ pub fn Git.query_unless(git: Git, operation: str, args: Vec<str>, at: Place, pri
 
 pub fn Git.launch(git: Git, args: Vec<str>, at: Place, priority: Priority = .Normal) -> server.processes.Launch needs { GitHost } fails { server.thrown.Thrown } {
     let (program, words) = prioritized(git.executable(at.env)?, args, priority)
-    server.processes.Launch { program, args: words, folder: at.folder.clone(), env: at.env.clone() }
+    server.processes.Launch { program, args: words, folder: at.folder.clone(), env: at.environment() }
 }
 
 pub fn lines_of(output: str) -> Vec<str> {

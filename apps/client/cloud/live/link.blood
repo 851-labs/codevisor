@@ -4,7 +4,7 @@ namespace client.cloud.live
 priv fn State.targets(s: State) -> Vec<relay_link.Target> {
     let trusted: Vec<relay_link.Target> = []
     for m in s.account.machines {
-        if m.device == here().text || s.device is .Some(id) && m.device == id { continue }
+        if m.device == here().text || s.own.device() == .Some(m.device.clone()) { continue }
         if m.trusted_key is .Some(key) && m.reach is .Connecting {
             trusted.push(relay_link.Target { id: m.device.clone(), key: key.clone() })
         }
@@ -25,9 +25,11 @@ priv fn State.plan(s: State) -> Option<relay_link.Plan> needs { client.cloud.vau
 
 priv fn State.peers(s: State) -> Vec<client.connection.Remote> {
     let local = client.workspaces.Machine { id: here(), name: "", kind: .IMac, reach: .Connecting }
-    let list = s.account.roster(local, s.device, .NotSetUp, client.workspaces.reported_kind)
+    let list = s.account.roster(local, s.own.device(), .NotSetUp, client.workspaces.reported_kind)
     let rows: Vec<client.connection.Remote> = []
-    for row in list.all {
+    let names = client.machines.names_apart([row.machine.clone() for row in list.all])
+    for i in 0..list.all.len() {
+        let row = list.all[i]
         if row.origin is .ThisComputer {
             if !row.machine.name.is_empty() {
                 rows.push(client.connection.Remote { machine: row.machine.clone(), route: .ThisComputer })
@@ -52,9 +54,14 @@ priv fn State.peers(s: State) -> Vec<client.connection.Remote> {
                 }
             }
         }
-        rows.push(client.connection.Remote { machine: m.clone(), endpoint, route: via })
+        let machine = client.workspaces.Machine { name: names[i].clone(), ..m.clone() }
+        rows.push(client.connection.Remote { machine: move machine, endpoint, route: via })
     }
     move rows
+}
+
+priv fn State.post_peers(s: State, end: worker.WorkerEnd<Job, Event>) needs { worker.Wake } {
+    end.post_latest(.Peers(s.peers(), s.account.count(s.own.device())), { e => e is .Peers(_, _) })
 }
 
 fn State.listen(mut s: State, end: worker.WorkerEnd<Job, Event>) needs {
@@ -83,6 +90,7 @@ fn State.listen(mut s: State, end: worker.WorkerEnd<Job, Event>) needs {
     }
 }
 
+// Independent: each is something that the next turn has to do, and every kind of news can ask for any of them.
 priv fn State.follow(
     mut s: State, end: worker.WorkerEnd<Job, Event>, jobs: std.sync.Channel<relay_link.Job>
     events: std.sync.Channel<relay_link.Notice>, pairs: std.sync.Channel<client.cloud.paired.Plan>
@@ -104,6 +112,8 @@ priv fn State.follow(
         let next = worker.now_ms() + 5000
         let publish = false
         let notice: Option<relay_link.Notice> = .None
+        let is_reached = true
+        let contact: Contact = .Fine
         loop {
             if move notice.take() is .Some(event) {
                 match move event {
@@ -126,7 +136,7 @@ priv fn State.follow(
                                     url: move at, tunnel: .Some(choice.tunnel.clone())
                                 })
                             }
-                            end.post_latest(.Peers(s.peers(), s.account.count(s.device)), { e => e is .Peers(_, _) })
+                            s.post_peers(end)
                         }
                     }
                     // The key goes from here into the library that uses it, and nowhere else.
@@ -135,6 +145,7 @@ priv fn State.follow(
                         screen_media.channel.identify(identity)
                     }
                     .Refresh | .Expired => refresh = true
+                    .Reached(now) => is_reached = now
                 }
             }
             let current = client.connection.Path.generation()
@@ -148,18 +159,23 @@ priv fn State.follow(
                 path = current
             }
             let now = worker.now_ms()
-            let retry = now >= next && (s.account.session is .Offline(_) || s.device is .None)
+            let retry = now >= next && (s.account.session is .Offline(_) || !s.own.is_confirmed())
             if (refresh && now >= s.fresh_until_ms || retry) && s.account.session is .SignedIn(_) | .Offline(_) {
                 refresh = false
                 s.update(.None)
-                next = worker.now_ms() + 10000
+                // A single request that failed isn't worth telling, so the next one comes soon.
+                let soon = s.account.session is .Offline(_) && !(contact is .Told)
+                next = worker.now_ms() + if soon { 2000 } else { 10000 }
                 changed(end)
             }
+            let was_told = contact is .Told
+            contact = contact.after(s.is_out(is_reached), worker.now_ms())
+            if (contact is .Told) != was_told { end.post(.CutOff(!was_told)) }
             if applied != s.revision {
                 // Show an offline launch immediately. A later cloud outage must not withdraw working streams.
                 if applied == 0 { publish = true }
                 applied = s.revision
-                if s.account.session is .SignedIn(_) && s.device is .Some(id)
+                if s.account.session is .SignedIn(_) && s.own is .Confirmed(id)
                     && client.calls.Addresses.address(here()) is .Ok(at) {
                     let members = [m.device.clone() for m in s.account.machines if !(m.reach is .KeyChanged)]
                     let _ = pairs.try_send(client.cloud.paired.Plan {
@@ -196,7 +212,7 @@ priv fn State.follow(
                     let task = fork { try_local(id, pending, events) }
                     running.push_linear(Trying { dial: d.clone(), task: move task })
                 }
-                end.post_latest(.Peers(s.peers(), s.account.count(s.device)), { e => e is .Peers(_, _) })
+                s.post_peers(end)
             }
             publish = false
             let delay: Option<u64> = if s.account.session is .SignedIn(_) | .Offline(_) {
@@ -207,10 +223,45 @@ priv fn State.follow(
             match move work {
                 .Closed => return
                 .TimedOut => {}
-                .Job(job) => s.handle(end, job)
+                .Job(job) => {
+                    // Somebody who asks doesn't wait for the next attempt.
+                    if contact is .Told && job is .Resume { let _ = jobs.try_send(.Wake) }
+                    s.handle(end, job)
+                }
             }
         }
     }
+}
+
+priv const PATIENCE_MS: u64 = 5000
+/// Whether the cloud can be reached. Nobody is told of a gap before it lasts a while, as in Swift.
+priv enum Contact { Fine, Out(u64), Told }
+priv fn Contact.after(c: Contact, is_out: bool, now: u64) -> Contact {
+    if !is_out { return .Fine }
+    match c {
+        .Fine => .Out(now)
+        .Out(since) => if now >= since + PATIENCE_MS { .Told } else { .Out(since) }
+        .Told => .Told
+    }
+}
+/// The relay counts only for somebody who is signed in.
+priv fn State.is_out(s: State, is_reached: bool) -> bool {
+    match s.account.session {
+        .Offline(_) => true, .SignedIn(_) => !is_reached
+        .Checking | .SignedOut | .Expired(_) | .Locked => false
+    }
+}
+test "a gap is told once it has lasted, and its end at once" {
+    let c = Contact.Fine.after(true, 1000)
+    assert c is .Out(1000) && c.after(true, 5999) is .Out(1000) && c.after(false, 5999) is .Fine
+    let told = c.after(true, 6000)
+    assert told is .Told && told.after(true, 9000) is .Told && told.after(false, 9000) is .Fine
+    let s = State { store: .Development("test"), origin: "test", folder: "" }
+    assert !s.is_out(false)
+    s.account.session = .Offline(.None)
+    assert s.is_out(true)
+    s.account.session = .SignedIn(client.cloud.User { id: "one" })
+    assert s.is_out(false) && !s.is_out(true)
 }
 
 /// A simultaneous update and request must both survive removal of the watches.
@@ -239,7 +290,7 @@ priv fn wait(
 
 test "a delayed route cannot bypass a key change and a local device has no remote target" {
     let state = State {
-        store: .Development("test"), origin: "test", folder: "", device: .Some("here")
+        store: .Development("test"), origin: "test", folder: "", own: .Confirmed("here")
         routes: [relay_link.Route { id: "away", key: "old", url: "test" }]
     }
     let machine = client.cloud.Machine {

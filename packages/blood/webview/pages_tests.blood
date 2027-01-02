@@ -10,7 +10,7 @@ priv layer Mock: Pages, Recorder {
     fn start() -> bool { calls.with { mut s => s.starts += 1 }; true }
     fn stop() { calls.with { mut s => s.stops += 1 } }
     fn dark(is: bool) { calls.with { mut s => s.looks.push(is) } }
-    fn open(host: u64, page: Page, address: str, proxy: str) -> bool {
+    fn open(host: u64, page: Page, address: str, home: Home) -> bool {
         calls.with { mut s => s.opened.push(page) }
         true
     }

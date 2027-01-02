@@ -1,0 +1,99 @@
+/// A screen reader jumps through a whole chat by headings and links, and stays where it reads while an answer grows.
+namespace transcript
+
+priv fn of_role(d: kit.testing.TestWindow<Talk, Msg>, role: ui.engine.Role) -> Vec<kit.testing.ReaderStop> {
+    [kit.testing.ReaderStop { id: f.id, name: f.name.clone() } for f in d.scene.outline() if f.role == role]
+}
+/// Jumps from `at`, or from the end, and answers where the cursor is then. What it comes to is in the window.
+priv fn jump(
+    mut d: kit.testing.TestWindow<Talk, Msg>, role: ui.engine.Role, at: Option<u64>, forward: bool
+) -> kit.testing.ReaderStop {
+    let all = of_role(d, role)
+    let i = match at { .Some(id) => all.find_index({ one => one.id == id }) ?? 999, .None => all.len() }
+    let to = all[if forward { i + 1 } else { i - 1 }].clone()
+    d.move_reader(to.id)
+    let y = d.scene.rect_of(ui.Id { bits: to.id }) ?? ui.Rect.zero()
+    assert y.y > 0.0 && y.bottom() < H
+    to
+}
+/// A part begins in every hundredth answer, and the others only look as if they had one.
+priv fn chat_in_parts() -> State {
+    let s = State {}
+    for i in 0..400u64 {
+        s.push(Row.prompt("Question $i"))
+        s.push(Row.reply(if i % 100 == 50 {
+            "Before it.\n\n# Part $i\n\nSee [plan $i](https://example.com/$i)."
+        } else { "Answer $i.\n\n```sh\n# no heading, and [no](link)\n```" }))
+    }
+    s.prepare_at_end()
+    move s
+}
+
+test "the cursor of a screen reader jumps from heading to heading and from link to link, however far apart" {
+    for (role, word) in [(ui.engine.Role.Heading, "Part"), (.Link, "plan")] {
+        let d = desk_of(chat_in_parts())
+        d.draw_frames(3)
+        let all = stops(d)
+        d.move_reader(all[all.len() - 1].id)
+        let at: Option<u64> = .None
+        for n in [350u64, 250, 150, 50] {
+            let to = jump(mut d, role, at, false)
+            assert to.name == "$word $n"
+            at = .Some(to.id)
+        }
+        for n in [150u64, 250, 350] {
+            let to = jump(mut d, role, at, true)
+            assert to.name == "$word $n"
+            at = .Some(to.id)
+        }
+        // From there it goes on step by step, and leaves nothing out.
+        let on = d.walk_reader(at ?? 0, true) { d => stops(d) }
+        assert !on.contains("LOST") && on.filter({ t => t.contains("Question") }).len() == 49
+    }
+}
+
+priv fn growing(parts: Vec<str>) -> Vec<RowUpdate> {
+    [
+        .Changed(Row.prompt("Tell me").with_id(.from_key(1)))
+        .Changed(Row.reply(std.text.join(parts, "\n\n")).streaming().with_id(.from_key(2)))
+    ]
+}
+priv fn top(d: kit.testing.TestWindow<Talk, Msg>, id: u64) -> f32 {
+    (d.scene.rect_of(ui.Id { bits: id }) ?? ui.Rect.zero()).y
+}
+test "the page follows an answer until what a screen reader is on would leave the window" {
+    let parts: Vec<str> = ["The first line."]
+    let s = State {}
+    s.sync(growing(parts), 0)
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    d.draw_frames(3)
+    let at = [one.id for one in stops(d) if one.name == "The first line."][0]
+    d.move_reader(at)
+    for i in 0..80u64 {
+        parts.push("Line $i.")
+        d.page.view.sync(growing(parts), d.scene.now_ns)
+        d.redraw()
+        d.advance_ms(50)
+    }
+    // It is still in the window, and the cursor goes on from it to the end.
+    assert top(d, at) > 0.0 && top(d, at) < H / 2.0
+    let said = d.walk_reader(at, true) { d => stops(d) }
+    assert said[0] == "Line 0." && said[79] == "Line 79." && !said.contains("LOST")
+}
+
+test "the keys of a screen reader turn pages, and its cursor finds its place again" {
+    let d = desk_of(chat_in_parts())
+    d.draw_frames(3)
+    let all = stops(d)
+    let at = all[all.len() - 1].id
+    d.move_reader(at)
+    let before = top(d, at)
+    d.ask_as_reader(ui.engine.A11Y_ACT_PAGE_UP, at)
+    assert (top(d, at) - before - H * 0.8).abs() < 1.0
+    d.ask_as_reader(ui.engine.A11Y_ACT_PAGE_DOWN, at)
+    assert (top(d, at) - before).abs() < 1.0
+    d.ask_as_reader(ui.engine.A11Y_ACT_PAGE_UP, at)
+    d.move_reader(at)
+    assert top(d, at) < H
+}

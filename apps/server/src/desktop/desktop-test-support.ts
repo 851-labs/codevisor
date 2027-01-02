@@ -12,6 +12,7 @@ export interface FakeMachineOptions {
   readonly uid?: number
   readonly env?: Record<string, string | undefined>
   readonly socketAppearsAfterPolls?: number
+  readonly folderIsOpenToOthers?: string
   readonly socketVanishesAfterPolls?: number
   readonly alive?: ReadonlyArray<number>
   readonly ignoresSigterm?: ReadonlyArray<number>
@@ -164,6 +165,8 @@ export const fakeMachine = (options: FakeMachineOptions = {}): FakeMachine => {
   }
 
   const locate = (configured: string): PrivateSocket => {
+    if (options.folderIsOpenToOthers !== undefined && files.has(CONFIG))
+      return { problem: "exposed", detail: options.folderIsOpenToOthers }
     polls += 1
     if (socketIsUp()) return { path: configured }
 

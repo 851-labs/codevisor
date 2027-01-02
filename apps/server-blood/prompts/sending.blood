@@ -24,15 +24,24 @@ priv fn offer_prompt(app: server.app.App, chat: str, payload: server.values.Valu
     if bot is .Some(known) { refuse_agent(known, new, chat)? }
     let _ = app.prompt_actions.add(key)
     errdefer app.prompt_actions.drop(key)
-    let item = app.with_store({ mut store => server.chats.queue_prompt(mut store.db, new)? })?
+    let repeated = repeated_message(app, chat, new)?
+    let is_new = repeated is .None
+    let item = repeated ?? app.with_store({ mut store => server.chats.queue_prompt(mut store.db, new)? })?
+    if new.sender is .None { app.silence.try_again(session.said("harnessId")) }
     if new.sender is .None { let _ = app.with_store({ mut store => server.workspaces.cancel_archives_for(mut store.db, chat)? })? }
-    if bot is .Some(_) { post_to_bot(app, chat, item, payload)? }
+    if bot is .Some(_) && is_new { post_to_bot(app, chat, item, payload)? }
     reply_to_parked_question(app, chat)?
     let id = item.said("id")
     let result = accepted(chat, id, deliver(app, chat, id, payload.owned("delivery") ?? DEFAULT_DELIVERY.clone(), new.sender is .Some(_))?)
     if action is .Some(known) { app.with_store({ mut store => server.chats.save_action(mut store.db, chat, known, "prompt", result)? })? }
     app.later(.DrainQueue, server.values.object().with_text("id", chat).with_text("action", key))
     result
+}
+
+/// An id that the chat already has asks for an answer to that message again, whoever sent it.
+priv fn repeated_message(app: server.app.App, chat: str, new: server.chats.NewPrompt) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let message = new.id.clone() ?? return .None
+    app.with_store({ mut store => server.chats.repeat_prompt(mut store.db, chat, message, new.client)? })?
 }
 
 priv fn new_prompt(app: server.app.App, chat: str, payload: server.values.Value, caller: Option<server.chats.AgentRef>) -> server.chats.NewPrompt needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {

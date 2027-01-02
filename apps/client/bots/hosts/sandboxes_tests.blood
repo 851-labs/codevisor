@@ -1,19 +1,232 @@
 namespace client.bots
 
-test "a rejected sandbox reservation keeps the new bot editable and never changes its host" {
-    let s = State.new()
-    let profile = api.SandboxProfile {
-        id: "full", name: "GPU", provider: .Unrecognized("Orchard"), values: Map.new(), created_at: ""
-    }
-    let draft = Form {
-        action: .New, machine: client.workspaces.MachineId { text: "host" }, name: "Reed"
+priv fn laptop() -> client.workspaces.MachineId { client.workspaces.MachineId { text: "laptop" } }
+priv fn form(model: str = "quick") -> Form {
+    let one = client.workspaces.BotModel { harness: "codex", option: "model", value: model.clone(), title: "Quick" }
+    Form {
+        errand: .New(.Unnamed), machine: laptop(), name: "Reed"
         look: api.BotMascot { color: "sunny", hat: "none", eyewear: "none" }
+        models: .Ready(Models { all: [move one], at: 0 })
     }
-    s.editor = .Editing(draft)
-    s.host_changed(.Pick(profile))
+}
+priv fn small() -> client.sandboxes.ProfileChoice {
+    client.sandboxes.ProfileChoice { id: "small", name: "Small", provider: "daytona", capacity: .Server }
+}
+/// A bot that is saved with this profile.
+priv fn queued(model: str = "quick") -> State {
+    let s = State.new()
+    s.hosts.profiles = .Ready([small()], .None)
+    s.editor = .Editing(form(model))
+    let c = ui.Cmds.new<Msg>()
+    s.host_changed(.Pick(small()), mut c)
+    s.edit(.Save, mut c)
+    s
+}
+/// What the provider and the new machine are asked. Each test gives the answers itself.
+priv service Desk {
+    fn note(text: str) -> core.RequestId
+    fn requests() -> Vec<str>
+    fn last() -> core.RequestId
+}
+priv struct Notes { serial: u64 = 100, asked: Vec<str> = [] }
+priv layer Paper: Desk {
+    let desk: std.sync.Mutex<Notes> = std.sync.Mutex.new(Notes {})
+    fn requests() -> Vec<str> { desk.with { mut d => std.mem.take(mut d.asked) } }
+    fn last() -> core.RequestId { desk.with { mut d => core.RequestId.new(d.serial) } }
+    fn note(text: str) -> core.RequestId {
+        desk.with { mut d => d.serial += 1; d.asked.push(text.clone()); core.RequestId.new(d.serial) }
+    }
+}
+priv layer Provider: client.projects.Projects needs { Desk } {
+    fn identity() -> Option<str> { .Some("id") }
+    fn ask(machine: client.workspaces.MachineId, request: client.projects.Request) -> core.RequestId {
+        Desk.note(match request {
+            .Sandbox(body) => "rent ${body.profile_id} on ${machine.text}", .Look(_) => "look"
+            .Agent(harness) => "agent $harness on ${machine.text}", .Claim(_, space) => "link ${space.text}", _ => "other"
+        })
+    }
+    fn take_events() -> Vec<client.projects.Event> { [] }
+}
+priv layer Machines: client.workspaces.Bots needs { Desk } {
+    fn stamp() -> (str, i64) { ("box", 0) }
+    fn ask(machine: client.workspaces.MachineId, question: client.workspaces.BotRequest) -> core.RequestId {
+        Desk.note(match question { .Models => "models", .Create(_) => "create on ${machine.text}", _ => "other" })
+    }
+    fn take_events() -> Vec<client.workspaces.BotEvent> { [] }
+}
+priv fn known(move reach: client.workspaces.Reach = .Online(.Relay)) -> client.workspaces.Snapshot {
+    let desk = client.workspaces.Machine { id: laptop(), name: "Desk", kind: .Laptop, reach: .Online(.ThisComputer) }
+    let box = client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: "cloud:one" }, name: "Linux", kind: .Sandbox, reach
+    }
+    client.workspaces.Snapshot { machines: [move desk, move box] }
+}
+/// Asks until nothing more can be asked now, and gives the questions with the id of the last.
+priv fn turns(mut s: State, world: client.workspaces.Snapshot, stored: bool = true) -> (str, core.RequestId)
+    needs { client.projects.Projects, client.workspaces.Bots, Desk } {
+    let c = ui.Cmds.new<Msg>()
+    s.show(world, 0)
+    for _ in 0..12 {
+        let asks: Vec<Msg> = []
+        s.ask_editor(world, mut asks)
+        if move s.ask_rental(world, stored) is .Some(m) { asks.push(move m) }
+        for m in move asks { let _ = s.on(move m, world, mut c) }
+        if s.editor is .Queued(f) | .Linking(f) && f.host is .Rented(_) {
+            // A second goes by.
+            let _ = s.on(.Host(.Rental(.Again("box"))), world, mut c)
+        }
+    }
+    let all = Desk.requests()
+    (std.text.join(all, ", "), Desk.last())
+}
+priv fn State.hears(mut s: State, id: core.RequestId, move answer: client.projects.Answer) {
+    assert s.awaits_host(id)
+    let c = ui.Cmds.new<Msg>()
+    let _ = s.on(.Host(.Answer(client.projects.Event { id, answer: move answer })), known(), mut c)
+}
+priv fn State.answers(mut s: State, id: core.RequestId, move answer: client.workspaces.BotAnswer) {
+    let c = ui.Cmds.new<Msg>()
+    let _ = s.on(.Answers([client.workspaces.BotEvent { id, answer: move answer }]), known(), mut c)
+}
+priv fn box(move state: api.SandboxState) -> client.projects.Answer {
+    .Sandbox(.Ok(api.Sandbox {
+        id: "box", name: "Linux", provider: .Daytona, project_id: "", state, created_at: "", device_id: .Some("one")
+    }))
+}
+priv fn offers(model: str) -> client.workspaces.BotAnswer {
+    .Models(.Ok(.Listed([client.workspaces.BotModel {
+        harness: "codex", option: "model", value: model.clone(), title: model.clone()
+    }])))
+}
+priv fn made() -> api.Bot {
+    api.Bot {
+        id: "box", name: "Reed", session_id: "chat", server_id: "one", workspace_id: "space", project_id: "", root_path: ""
+        symbol_name: "", harness_id: "", projects: [], created_at: "", is_archived: false
+        mascot: api.BotMascot { color: "sunny", hat: "none", eyewear: "none" }
+    }
+}
+/// Rents and sets up, until the new machine says what it can think with.
+priv fn until_models(mut s: State) -> core.RequestId
+    needs { client.projects.Projects, client.workspaces.Bots, Desk } {
+    let (words, rent) = turns(mut s, known(.Connecting))
+    assert words == "rent small on laptop"
+    s.hears(rent, box(.Creating))
+    let (words, look) = turns(mut s, known(.Connecting))
+    assert words == "look"
+    s.hears(look, box(.Ready))
+    // It has to connect first.
+    let (words, _) = turns(mut s, known(.Connecting))
+    assert words.is_empty() && s.editor is .Queued(f) && f.status() == "Connecting to Small…"
+    let (words, agent) = turns(mut s, known())
+    assert words == "agent codex on cloud:one"
+    s.hears(agent, .Agent(.Waiting("Waiting for Codex to be installed")))
+    assert s.editor is .Queued(f) && f.status() == "Waiting for Codex to be installed…"
+    let (_, agent) = turns(mut s, known())
+    s.hears(agent, .Agent(.Ready))
+    let (words, models) = turns(mut s, known())
+    assert words == "models"
+    models
+}
+priv fn State.left(mut s: State) -> Vec<str> {
+    [if one is .Box(id) { id.clone() } else { "workspace" } for one in s.take_leaving()]
+}
+
+test "a bot goes to a machine of its own, which then belongs to its workspace" {
+    provide { Paper, Provider, Machines } {
+        let s = queued()
+        let models = until_models(mut s)
+        assert s.rented() == .Some("box")
+        s.answers(models, offers("quick"))
+        let (words, save) = turns(mut s, known())
+        assert words == "create on cloud:one"
+        s.answers(save, .Saved(.Ok(made())))
+        // The bot is there, so a crash from here on must not take its machine away.
+        assert s.editor is .Linking(_) && s.rented().is_none()
+        let (words, link) = turns(mut s, known())
+        assert words == "link space"
+        s.hears(link, .Sandbox(.Err(.Refused { status: 409, message: "Busy." })))
+        assert s.editor is .Unlinked(_, why) && why == "Busy."
+        let c = ui.Cmds.new<Msg>()
+        s.edit(.Retry, mut c)
+        let (words, link) = turns(mut s, known())
+        assert words == "link space"
+        s.hears(link, box(.Ready))
+        assert s.editor is .Closed && s.selected == .Some("bot:cloud:one:box") && s.left().is_empty()
+    }
+}
+
+test "nothing is rented before it is written down, and a lost answer never rents twice" {
+    provide { Paper, Provider, Machines } {
+        let s = queued()
+        let (words, _) = turns(mut s, known(.Connecting), false)
+        assert words.is_empty() && s.rented() == .Some("box")
+        let (_, rent) = turns(mut s, known(.Connecting))
+        s.hears(rent, .Sandbox(.Err(.Unreachable { reason: "Away" })))
+        let (words, look) = turns(mut s, known(.Connecting))
+        assert words == "look"
+        s.hears(look, .Sandbox(.Err(.Refused { status: 404, message: "No" })))
+        let (words, _) = turns(mut s, known(.Connecting))
+        assert words == "rent small on laptop" && s.rented() == .Some("box")
+    }
+}
+
+priv enum End { Stops, Refused, NoModel, NoBot }
+test "whoever stops waiting or hears a no has the form back, and the machine goes away" {
+    provide { Paper, Provider, Machines } {
+        for end in [End.Stops, .Refused, .NoModel, .NoBot] {
+            let s = queued()
+            let c = ui.Cmds.new<Msg>()
+            if end is .Stops {
+                let _ = turns(mut s, known(.Connecting))
+                s.edit(.Cancel, mut c)
+                assert s.editor is .Editing(_)
+            } else if end is .Refused {
+                let (_, rent) = turns(mut s, known(.Connecting))
+                s.hears(rent, .Sandbox(.Err(.Refused { status: 403, message: "Your plan is full." })))
+                assert s.editor is .Failed(_, why) && why == "Your plan is full."
+            } else {
+                let models = until_models(mut s)
+                s.answers(models, offers(if end is .NoModel { "other" } else { "quick" }))
+                if end is .NoBot {
+                    let (_, save) = turns(mut s, known())
+                    s.answers(save, .Saved(.Err(.Refused { status: 409, message: "Name taken." })))
+                }
+                assert s.editor is .Failed(_, _)
+            }
+            assert s.editor is .Editing(f) | .Failed(f, _) && f.host is .Sandbox(p) && p.id == "small"
+                && f.name == "Reed" && f.machine == laptop() && f.made().is_none()
+            assert s.left() == ["box"] && s.rented().is_none()
+        }
+    }
+}
+
+test "a profile without room can't be saved and says why" {
+    let s = State.new()
+    let full = small()
+    full.capacity = .Blocked(.Full, "Small is full. Your plan allows 2.")
+    s.hosts.profiles = .Ready([full.clone()], .None)
+    s.editor = .Editing(form())
+    let c = ui.Cmds.new<Msg>()
+    s.host_changed(.Pick(small()), mut c)
     let .Editing(f) = s.editor else { return assert false }
-    assert f.host is .Sandbox(p) && p.id == "full"
-    s.editor = .Queued(f.clone())
-    s.host_changed(.Reserved(.Refused(.Full)))
-    assert s.editor is .Failed(saved, _) && saved.name == "Reed" && saved.machine.text == "host"
+    assert s.host_note(f) == "Small is full. Your plan allows 2."
+    s.edit(.Save, mut c)
+    assert s.editor is .Editing(_)
+}
+
+test "the machine of a deleted bot is told of, also when the bot went from the list first" {
+    provide { Paper, Provider, Machines } {
+        let s = State.new()
+        s.directories = [Directory { machine: laptop(), records: [made()], load: .Ready }]
+        s.show(known(), 0)
+        s.selected = .Some("bot:laptop:box")
+        s.begin(.Delete)
+        let c = ui.Cmds.new<Msg>()
+        s.edit(.Save, mut c)
+        let (_, id) = turns(mut s, known())
+        s.directories[0].records = []
+        s.show(known(), 0)
+        s.answers(id, .Deleted(.Ok(())))
+        assert s.editor is .Closed && s.take_leaving()[0] is .Workspace(m, space) && m == laptop() && space == "space"
+    }
 }

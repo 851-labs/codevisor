@@ -77,17 +77,15 @@ The progress card uses Swift’s 440-point maximum width and 18-point indicators
 
 Chrome and Full Disk Access use the shared solid setup sheet and card. Chrome keeps the successful Opened step visible across connection checks. Done requires confirmation from the requesting machine. A folder action gives keyboard users an alternative to dragging the archive. Where the app cannot drag a file out, Set Up opens both locations for Load unpacked.
 
-Use `./b drive start --samples --open check-the-picker-in-chrome` to exercise this sheet without installing anything. The sample simulates the connection. Native Chrome installation and the packaged Mac permission guide remain unverified.
+Use `./b drive start --samples --open check-the-picker-in-chrome` to exercise this sheet without installing anything. The sample simulates the connection.
 
 A successful recent-project scan with no results shows a checkmark and “None found”. An empty circle next to “You’re all set” looked like unfinished work. A scan that is still running or failed keeps its own progress or error.
 
 ## Left
 
-- [ ] (M) Wait for a macOS folder prompt and retry after macOS denies access. The development server already had access. (waits for client-mac)
-- [ ] (S) Press Report Issue… again after the browser didn’t open. So far only with made-up data.
 - [ ] (M) Complete a real Claude Code transfer or sign in from the harness page without being asked twice. (waits for client-settings)
 - [ ] (M) Install Apple developer tools on Mac, see installer failure or waiting and continue when Git becomes available. (waits for client-mac)
-- [ ] (M) Connect Chrome from the requesting chat, open Extensions, drag or load the extension, replace an old copy or use the store and see connection confirmed on the right machine. (waits for client-mac)
+- [ ] (S) Connect Chrome without the store: open Extensions, drag or load the extension, and replace an old copy. The way through the store works.
 
 ## Parity check
 
@@ -118,8 +116,16 @@ The installed Mac server uses the Swift application support folder. An explicit 
 
 Show Data Folder opens the active client profile. Report Issue opens an editable draft with what happened and the versions of Codevisor and the system. The Swift report includes the error description. Blood leaves that text for the person to review and enter because it can contain file paths or private server details. Neither action posts an issue. An unsuccessful handoff stays on the failure screen and allows another attempt.
 
+The questions about folders were tried on macOS 26 with the app in Applications and made-up projects on the Desktop and in Documents. After Allow, macOS asks in the name of Codevisor. Nobody answered for more than four minutes, and the sheet went on waiting. Yes added the projects, and No went on to the next folder without them. In Files & Folders of System Settings the person can change their mind, and the server reads the folder at once, although macOS says that the app has to quit first.
+
+Before it asks, the app looks whether macOS has decided already, as after installing it again or with Full Disk Access. Then nobody is asked: what is allowed is added, and what is denied is left out. Dots between the buttons say which question of how many it is, as in Swift.
+
+Report Issue… can be pressed again after the browser didn’t open. That was tried with a browser that stayed blocked.
+
 The Full Disk Access sheet waits for the Mac to report a grant. Its floating icon can be dragged into System Settings. The sheet also describes how to add the application with the keyboard. Blood uses the same system preflight as Swift. To avoid opening private files as a test, it offers a restart when the grant changed during this process. Development executables outside an application bundle and non-Mac hosts omit the permission.
 
 Chrome setup follows the requesting chat. The setup sheet only appears for a visible chat and disappears when the server withdraws that request. Open Extensions, Show Folder and Open Web Store address the same machine as the request. Opening a destination leaves the question pending. A separate status check keeps the controls in place while waiting for a connection.
 
 For unpacked extensions, the Mac can drag a downloaded archive from the sheet. Set Up also opens both the extension folder and the extensions page on the requesting machine. That gives people using the keyboard a path through Load unpacked. Codevisor never installs or removes a browser extension on its own.
+
+The way through the store was tried by hand with the signed Mac app, a made-up agent that asked for Chrome, and a Chrome that had been installed after Codevisor started. Open Web Store opened the extension’s page in Chrome. After Add to Chrome and Add extension the sheet and the chat said within seconds that Chrome is connected, and the agent got its answer.

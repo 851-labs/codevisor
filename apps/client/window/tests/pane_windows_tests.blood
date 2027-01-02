@@ -26,9 +26,10 @@ test "a new window draws only the moved controller and closes back into the work
     let other = kit.testing.TestWindow.open(820.0, 680.0, move part)
     other.advance_ms(400)
     assert other.shows("Search new tab options") && !other.shows("Message")
-    assert other.shows("Close Pane") && other.shows("Return to Workspace")
     let (_, controls) = other.scene.slab.v.look.caption_insets()
-    assert other.rect_of("Close Pane").right() <= 820.0 - controls
+    assert other.rect_of("Return to Workspace").right() <= 820.0 - controls
+    // Beside the cross of the window there is no second one.
+    assert other.shows("Close Pane") == (controls <= 0.0)
     assert other.focused_name().starts_with("Search new tab options")
     other.click("Return to Workspace")
     assert other.page.state.pages[i].windows().is_empty()
@@ -212,6 +213,13 @@ test "a floating card belongs to its tab and returns to its slot without allowin
     rest(mut d)
     assert d.shows("Floating pane actions") && d.shows("Move Floating Pane")
     assert d.focused_name().starts_with("Search new tab options")
+    // Its bar is there to move it. The keyboard stays in the card, or comes into it.
+    for from in ["Search new tab options", "Message"] {
+        d.click(from)
+        d.click("Move Floating Pane")
+        rest(mut d)
+        assert d.focused_name().starts_with("Search new tab options")
+    }
     press(mut d, .NextTab)
     rest(mut d)
     assert !d.shows("Floating pane actions") && !d.shows("Move Floating Pane")

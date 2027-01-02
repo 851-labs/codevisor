@@ -84,7 +84,7 @@ pub fn Attempt.save(attempt: Attempt, path: str) needs { std.sys.Fs } fails { st
 /// done.
 pub fn Attempt.rules_out(attempt: Attempt, build: u64) -> bool {
     let comes_back = match attempt.state {
-        .Restoring { .. } | .Reopening { .. } | .Restored { .. } | .RestoreFailed { .. } => true
+        .Restoring { .. } | .Reopening { .. } | .Restored { .. } | .RestoreFailed { .. } | .AwaitingRights { .. } => true
         .Prepared | .WaitingForExit | .KeepingData { .. } | .Swapping | .Installed { .. } | .Starting { .. } | .Healthy | .NotInstalled { .. } => false
     }
     comes_back && attempt.new_build == build

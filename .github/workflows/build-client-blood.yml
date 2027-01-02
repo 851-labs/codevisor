@@ -1,13 +1,18 @@
 name: Build the Blood app
-run-name: Build the Blood app (${{ inputs.scope }})
+run-name: "Build the Blood app${{ inputs.system != 'all' && format(': {0}', inputs.system) || '' }} (${{ inputs.scope }})"
 
 on:
   workflow_dispatch:
     inputs:
       scope:
-        description: What it covers. The queue starts the other two on main.
+        description: Leave it. The queue starts the others. On a branch, this asks the queue for a run.
         type: choice
-        options: [all, merges, daily]
+        options: [all, merges, daily, branch]
+        default: all
+      system:
+        description: One system instead of all three
+        type: choice
+        options: [all, linux, mac, windows]
         default: all
 
 permissions:
@@ -15,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-client-blood-${{ github.ref }}-${{ inputs.scope }}
+  group: build-client-blood-${{ github.ref }}-${{ inputs.scope }}-${{ inputs.system }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
@@ -25,11 +30,11 @@ env:
 
 jobs:
   turn:
-    if: inputs.scope == 'all'
+    if: ${{ inputs.scope == 'all' && github.ref == 'refs/heads/main' && (inputs.system == 'all' || inputs.system == 'mac') }}
     uses: ./.github/workflows/_wait-for-macs.yml
   mac:
     needs: turn
-    if: ${{ !failure() && !cancelled() && github.ref == 'refs/heads/main' }}
+    if: ${{ !failure() && !cancelled() && github.ref == 'refs/heads/main' && (inputs.system == 'all' || inputs.system == 'mac') }}
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -85,6 +90,7 @@ jobs:
           compression-level: 0
           retention-days: 1
   windows:
+    if: ${{ (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) && (inputs.system == 'all' || inputs.system == 'windows') }}
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -94,6 +100,11 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version-file: .node-version
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - name: Install what the viewer of 3D models is bundled from
+        run: bun install --frozen-lockfile --ignore-scripts
       - uses: ./.github/actions/setup-rust
       - name: Build the app
         shell: cmd
@@ -117,6 +128,7 @@ jobs:
           compression-level: 0
           retention-days: 3
   linux:
+    if: ${{ (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) && (inputs.system == 'all' || inputs.system == 'linux') }}
     strategy:
       fail-fast: false
       matrix:
@@ -144,6 +156,7 @@ jobs:
         run: |
           dpkg-deb -x build/packages/*.deb "$RUNNER_TEMP/package"
           node packages/blood/scripts/try-reports.mjs "$RUNNER_TEMP/package/usr/lib/codevisor/app/bin/codevisor-app"
+          env -u CODEVISOR_DEV_INSTANCE_ID node packages/blood/scripts/try-server-reports.mjs --app "$RUNNER_TEMP/package/usr/lib/codevisor/app"
       - name: Install one on a fresh system and use it
         env:
           SYSTEM: ${{ matrix.system }}
@@ -163,6 +176,7 @@ jobs:
             build/packages/*.deb
             build/packages/*.rpm
             build/packages/*.pkg.tar.zst
+            build/packages/Codevisor-Linux-*.tar.gz
           if-no-files-found: error
           compression-level: 0
           retention-days: 3

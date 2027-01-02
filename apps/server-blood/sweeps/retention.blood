@@ -16,6 +16,7 @@ pub fn sweep_archives(app: server.app.App) needs { server.app.AppHost } {
     if !app.rounds.add(ARCHIVES_ROUND) { return }
     defer { let _ = app.rounds.drop(ARCHIVES_ROUND) }
     finish_erasures(app)
+    server.archives.finish_archives(app)
     log_trouble("clean up old archives", try { expire_all(app)?
         Option<str>.None
     } catch {

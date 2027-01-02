@@ -34,7 +34,8 @@ const PendingDeletion = Schema.Union([
     retryAt: Schema.Number,
     savedAt: Schema.Number,
     hasSavedChats: Schema.Boolean,
-    hasSavedWork: Schema.Boolean
+    hasSavedWork: Schema.Boolean,
+    asked: Schema.optionalKey(Schema.Literal(true))
   }),
   Schema.Struct({ state: Schema.Literal("woken"), until: Schema.Number })
 ])
@@ -45,6 +46,7 @@ const StoredSandbox = Schema.Struct({
   deletion: Schema.optional(PendingDeletion),
   madeIn: Schema.optional(Schema.String),
   unseenDeleteAskedAt: Schema.optional(Schema.Number),
+  discardsChats: Schema.optional(Schema.Literal(true)),
   undeletedFor: Schema.optional(Schema.Literals(["workspace", "explicit"])),
   runner: Schema.optional(
     Schema.Struct({

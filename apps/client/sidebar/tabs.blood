@@ -48,7 +48,7 @@ fn State.append_workspace(
             let t = data.items[i]
             let at = shown_in(w, t)
             let symbol = t.symbol.clone()
-            if !data.is_open && at is .Some(k) { s.add_browser_icon(w, w.tabs[k], mut symbol) }
+            if !data.is_open && at is .Some(k) { s.add_icon(w, w.tabs[k], mut symbol) }
             let side = nested(w.id, t.id, t.title, symbol, owner, indentation, t.can_close)
             if t.is_preview {
                 side.is_preview = true
@@ -64,7 +64,7 @@ fn State.append_workspace(
             if i == main { continue }
             let t = w.tabs[i]
             let symbol = client.icons.for_tab(t.content, t.harness)
-            s.add_browser_icon(w, t, mut symbol)
+            s.add_icon(w, t, mut symbol)
             let side = nested(w.id, t.id.text, t.title, symbol, owner, indentation, true)
             show_state(mut side, t)
             rows.push(move side)
@@ -73,9 +73,14 @@ fn State.append_workspace(
 }
 
 /// A page that isn't open yet doesn't know its icon.
-priv fn State.add_browser_icon(
+priv fn State.add_icon(
     s: State, w: client.workspaces.Workspace, t: client.workspaces.Tab, mut symbol: kit.Symbol
 ) {
+    if t.content.plugin() is .Some(plugin) {
+        for i in s.plugin_icons {
+            if i.machine == w.machine.text && i.plugin == plugin { symbol = client.icons.for_plugin(i.picture) }
+        }
+    }
     let .Browser { address } = t.content else { return }
     for (machine, url, icon) in s.browser_icons {
         if machine == w.machine.text && url == address { symbol = .Image(icon); return }
@@ -214,10 +219,19 @@ test "the first restored strip hides panes closed while away even on an unselect
     assert s.list.item(extra).is_none()
 }
 
-pub fn State.take_icon_sources(mut s: State) -> Option<Vec<(str, str)>> { std.mem.take(mut s.icon_sources) }
+/// What the tabs of unopened workspaces show, each with its machine: the addresses of sites, and the names of plugins.
+@derive(Eq, Show) pub struct IconSources { pub sites: Vec<(str, str)> = [], pub plugins: Vec<(str, str)> = [] }
+/// The icon of a plugin. `picture` is its file.
+@derive(Eq, Show) pub struct PluginIcon { pub machine: str, pub plugin: str, pub picture: str }
+pub fn State.take_icon_sources(mut s: State) -> Option<IconSources> { std.mem.take(mut s.icon_sources) }
 
 pub fn State.show_browser_icons(mut s: State, move icons: Vec<(str, str, ui.ImageId)>) -> bool {
     if icons == s.browser_icons { return false }
     s.browser_icons = move icons
+    true
+}
+pub fn State.show_plugin_icons(mut s: State, move icons: Vec<PluginIcon>) -> bool {
+    if icons == s.plugin_icons { return false }
+    s.plugin_icons = move icons
     true
 }

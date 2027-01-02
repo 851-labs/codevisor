@@ -14,12 +14,12 @@ Voice choice and credential state come from `voice` sync. Swift uses `voice.call
 
 ## Left
 
-- [ ] (M) Switch default CoreAudio input and output during an active call and again while muted. Check both audio directions, mute and elapsed time. The virtual Mac reported no devices even with the virtual drivers installed.
-- [ ] (M) Keep hearing a call when changing audio devices on Windows.
+- [ ] (M) Change and lose a device during a whole call on a Mac, also while muted, and check mute and elapsed time. The states and the device were each tried alone, the device with virtual cables.
+- [ ] (L) Call with a combined sound device on a Mac, such as a multi-output device as the speaker. It needs an echo canceller of our own, which today's app has. The Mac's refuses such a device, and the real one inside it too.
+- [ ] (M) Plug a headset in and out during a call on Windows. The shared part handles it and the Windows part reports it, but nobody has tried: none of the machines has one.
 - [ ] (M) Dictate with the real OpenAI service. So far a stand-in on this computer answered, because nobody has given a key for it.
-- [ ] (M) Dictate on a Mac with its own recognisers, also in German, with a microphone that was refused and with a language that has to be downloaded first.
 - [ ] (M) Dictate on Windows. The microphone opens together with the speakers there, as for a call, and nobody has tried it.
-- [ ] (M) Let clicks beside the call panel reach the window behind it on Windows. Today its clear margin takes them. Captions in the floating panel stay off there until this works.
+- [ ] (S) Dictate into the field on a Mac with a microphone that was refused, and in German.
 - [ ] (S) Look at the floating panel with a caption on a Mac in dark. In light on macOS 26 it looks right.
 
 ## Parity check
@@ -49,13 +49,43 @@ For the remaining checks a separate developer package replaced hardware I/O with
 - [x] Before the panel left the keyboard to the main window, tab to [End call](screens/voice-mac-keyboard.png), Shift-Tab back to the microphone and press Return to unmute. The peer measured input peaks above 12,000 before mute, 1 during mute and above 12,000 after unmuting. Generated audio from the peer continued reaching the client while muted. Tabbing back to End call and pressing Return hung up.
 - [x] Drag the call to a temporary second display and remove that display. The panel returned to the original display with the timer running. Hang up and start a new call. It opened at the recovered position.
 
+## How a Mac writes down speech
+
+The Swift library of the client has the microphone, the language and both recognisers, in `packages/swift/CodevisorMacHost/Sources/CodevisorMacHost/Dictation`. It needs macOS 26. `DictationStage` is the whole of what a dictation can be: asking, preparing, opening, listening, finishing or over. Everything that happens goes through it in one line, so nothing opens the microphone before the press, the permission and the language, and every end closes it.
+
+**Two recognisers, two analyzers.** `DictationTranscriber` has the live words and `SpeechTranscriber` the better text, which comes a sentence at a time, mostly after 3 to 8 seconds and in one long sentence after 13. In one analyzer the better text was whole up to 2.8 s after the end of somebody who speaks without a pause, and in two of them after 0.1 to 0.6 s. When a better piece arrives, only the live one is asked to settle what it has. Asked of both, the better text got dots and wrong words in place of what was said. What was said after that piece stays, cut by the time of each word. The live one settles everything up to the present, which cut the word being spoken in two. So it is asked in the next quiet tenth of a second. Speech without pauses had one every 2.5 s at the latest, and in a room that is never quiet it is asked after 3 s.
+
+**Language.** It is the first of the person's preferred languages that the Mac can write down. A Mac keeps five languages for one app at most, so the app gives back the ones it no longer needs. The system said nothing about the progress of a download on macOS 26.6: it stayed at 0 for 55 to 82 s. After a download the recogniser gets ready before the microphone opens, because its first words came up to half a minute late otherwise.
+
+**From sound files**, with synthetic voices:
+
+| Mac                                 | Language                | First word after the microphone | Whole after the end |
+| ----------------------------------- | ----------------------- | ------------------------------- | ------------------- |
+| Apple silicon, macOS 27             | English, both           | 0.6 s                           | 0.04 to 0.14 s      |
+| Apple silicon, macOS 27             | English, the first only | 0.6 s                           | 0.03 to 0.6 s       |
+| Virtual, macOS 26.6, the first only | Italian                 | 0.6 s                           | not measured        |
+| Virtual, macOS 26.6, the first only | English                 | 5.5 s on a busy Mac             | 0.1 s               |
+
+Ten seconds of speech took about 0.15 s of the app's own processor time and 19 MB. The system's own process does the rest.
+
+**With a microphone**, on the virtual Mac with macOS 26.6, whose microphone is a virtual cable that the same recording was played into:
+
+- macOS asks for the microphone only, and for no permission to recognise speech. The app needs no `NSSpeechRecognitionUsageDescription`.
+- The microphone runs 0.2 s after the start, and up to 1 s on a busy Mac.
+- After finishing, the last words came within 0.08 s. After cancelling, the microphone was off within 0.03 s and no more words came.
+- Refused, a dictation ends with `microphone-denied`. So does the next one, without asking again.
+- In the message field of the packaged app the first word came 0.5 to 0.7 s after the wave began to move, in eight sentences read from a film. Once, in the first dictation after the start, it took 1 s.
+- The real output of both recognisers, recorded on another Mac and played into the field, replaced three passages of 80 to 200 characters. The caret stayed at the end and no line jumped.
+
+Not tried: a real voice, in a real room and with a real microphone. Nor what happens when a headset is taken off while somebody speaks. The next microphone should take over then.
+
 ## Blood implementation and differences from Swift
 
 The call stays with its bot session and host when the window changes pages. Opening Voice settings or playing a preview never starts capture. The audio worker sleeps until a job arrives. A call uses the same native channel and Opus build as screen sharing. The voice worker opens VoiceProcessingIO on macOS, a communications stream on Windows, or PipeWire’s echo canceller through the Pulse protocol on Linux. A missing echo filter fails the call before it sends microphone audio.
 
 A desktop call gets a single floating capsule, as in Swift. Drag the name to move it or click to return to the bot. The main window keeps retry and dismissal after failure. Headless previews show the pill in the main window so it is still visible in a single screenshot. Their relative anchor is independent of the desktop position.
 
-On X11 the panel starts near the bottom of the display under the pointer. The next call reuses its position, constrained to an available work area. Wayland placement and stacking belong to the compositor. Mac uses the kit’s native panel placement. Windows remembers only the corner under the current user’s panel settings and fits it to the nearest work area.
+On X11 the panel starts near the bottom of the display under the pointer. The next call reuses its position, constrained to an available work area. Wayland placement and stacking belong to the compositor. Mac uses the kit’s native panel placement. On Windows all of the panel that takes no press itself moves it, its margin shows the desktop, and it keeps its size in points when the scale changes. Windows remembers only the corner under the current user’s panel settings and fits it to the nearest work area.
 
 The peer’s close reason decides whether to show a failure. A normal close can also mean another device took over. The existing API does not identify that device.
 
@@ -71,7 +101,7 @@ The speaker monitor received decoded audio. With synthetic input connected to th
 
 The summary takes a click back to the original machine and bot. As in the Swift handle, a movement of up to three points still counts as a click. Dragging farther only moves the controls, even if the pointer returns to the start. Keyboard activation opens the bot directly. A call stays muted and keeps its start time through these moves.
 
-Captions float above the controls in the same glass. They show the newest two lines, and go five seconds after the last word. The window keeps room for them during the whole call, so the controls don't move when somebody speaks. On the Mac, X11 and Wayland only the capsule and the caption take the pointer, and a press beside them goes to the window below. On the Mac a press on the panel leaves the keyboard with the window that has it, as in the Swift app, so Tab no longer reaches the panel there. On Windows the whole panel takes it, and has no captions yet, see Left.
+Captions float above the controls in the same glass. They show the newest two lines, and go five seconds after the last word. The window keeps room for them during the whole call, so the controls don't move when somebody speaks. Only the capsule and the caption take the pointer, and a press beside them goes to the window below. On the Mac a press on the panel leaves the keyboard with the window that has it, as in the Swift app, so Tab no longer reaches the panel there. On Windows the panel lets everything through from the moment that the pointer is beside its parts until it isn't any more. A region would do the same and cut off the soft shadows. A finger beside the parts is still taken there.
 
 The Linux checks use an isolated server, two scratch profiles, a local WebRTC peer and virtual sound devices. They cover a delayed answer after cancellation, switching bots and a second client calling the same bot. The first client releases its input when the server closes its line. A peer lost without a normal close can only be described as a lost connection. No account or provider credential is needed.
 
@@ -79,7 +109,17 @@ The Linux checks use an isolated server, two scratch profiles, a local WebRTC pe
 
 Retry checks the bot's machine before requesting audio. A normal hangup releases the line. A lost connection, an expired call and a provider refusal have separate advice. After a denial the microphone button opens the operating system's privacy settings on Mac and Windows. Returning to the app leaves retry up to the caller.
 
-When the system changes the default device, reopen the local audio stream and echo canceller, keeping the peer, mute choice and clock. Previews only open output. On Linux the synthetic tone moved from the first virtual speaker to the second during one call. The local provider exercised expiry, refusal and disconnect in both appearances. A window test covers retry while offline.
+When the system changes the default device, reopen the local audio stream and echo canceller, keeping the peer, mute choice and clock. `voice/live/route.blood` has the states: opening, ready, switching and gone. Without any device the line stays and hears silence, the panel says "No device", and the app tries again every second. After a minute the call ends, because it costs money and nobody can say a word. What the bot says meanwhile isn't kept. A device that is missing when the call begins still ends it at once. The tests play a computer whose devices change.
+
+After a change the app waits a quarter of a second before it opens the new devices. An echo canceller that takes speakers while they wake up hears nothing for as long as it is open.
+
+On Linux the stream for the speakers must not ask the sound server to adapt its latency. With two devices that run on clocks of their own, as a headset’s microphone and a screen’s speakers do, the server’s echo canceller then dropped three quarters of what somebody said. `device/linux/test.sh` counts the frames while something talks. A whole call was tried with a local WebRTC peer that measured each second: another microphone, other speakers, both while muted, and the sound server gone and back, with 50 frames a second all the way.
+
+On a Mac the system tells when it chose another microphone or speaker, and the app hears of it at once. The echo canceller doesn't count as a new device. A device that says nothing for two seconds counts as broken, because one that is pulled out need not give an error. A preview follows another speaker by itself. `voice/device/mac/test.sh` changes the devices under an open call. It needs a Mac with two virtual cables, such as BlackHole 2ch and 16ch, and somebody who allows the microphone on its screen, and it refuses to listen to a real microphone. Speech came in again after each change, 1.3 to 1.9 s after it on a virtual Mac with macOS 26.6. With both cables pulled out the device said at once that there is none, and a call that opened after they were back heard speech.
+
+While a combined device is the default, macOS makes its echo canceller useless from the start, and it refuses the real device as well. The call says so, and its button opens Sound in System Settings. Previews play on such a device. To make the real device the default for a moment works, but it changes the sound of the whole Mac for up to two seconds, so the app doesn't do it.
+
+On Linux our own echo canceller can become the default microphone. The app remembers the defaults from before it and ignores its own, or it would start over forever. Previews only open output. On Linux the synthetic tone moved from the first virtual speaker to the second during one call. The local provider exercised expiry, refusal and disconnect in both appearances. A window test covers retry while offline.
 
 ### Settings and panel checks
 

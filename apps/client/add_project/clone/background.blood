@@ -1,9 +1,11 @@
 namespace client.add_project
 
 pub fn State.modal(s: State) -> bool { s is .Choosing | .Open(_, _) }
-fn State.cloning(s: State) -> bool {
-    s is .Open(_, .Git(.Copying(_, _, _) | .Interrupted(_, _) |
-        .Queued(_, .Clone(_) | .Check(_)) | .Waiting(_, .Clone(_) | .Check(_), _)))
+fn State.cloning(s: State) -> bool { s is .Open(_, .Git(clone)) && clone.runs() }
+/// Whether the machine may be at it, so that it goes on without the sheet.
+fn Clone.runs(s: Clone) -> bool {
+    s is .Copying(_, _, _) | .Interrupted(_, _) | .Queued(_, .Clone(_) | .Check(_))
+        | .Waiting(_, .Clone(_) | .Check(_), _)
 }
 fn State.hide(mut s: State) {
     if move std.mem.replace(mut s, .Closed) is .Open(machine, .Git(clone)) {
@@ -22,7 +24,7 @@ fn State.badge(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         else if s is .Background(_, .Failed(_, _) | .Interrupted(_, _)) { "Check clone" }
         else if s is .Background(_, .Copying(_, _, .Some(progress))) && progress.percent is .Some(n) {
             "Cloning · $n%"
-        } else { "Cloning repository…" }
+        } else if s is .Background(_, clone) { "Cloning ${clone.repository().title()}…" } else { "" }
     let box = ui.Box {
         h: .Fill, align: .End, justify: .End, pad: ui.Insets { right: 20.0, bottom: 20.0 }
         style: v.style(ui.Style { overlay: true, blocks_input: false })

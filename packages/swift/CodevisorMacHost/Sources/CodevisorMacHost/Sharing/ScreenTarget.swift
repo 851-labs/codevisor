@@ -178,7 +178,7 @@ final class ScreenTarget {
     try await startStream()
   }
 
-  private func removeTemporary() {
+  func removeTemporary() {
     temporary?.release()
     temporary = nil
     display.virtualDisplayID = nil
@@ -191,6 +191,5 @@ final class ScreenTarget {
     transition?.cancel()
     resize?.cancel()
     refresh?.cancel()
-    removeTemporary()
   }
 }

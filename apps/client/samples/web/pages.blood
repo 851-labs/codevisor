@@ -11,6 +11,8 @@ pub layer Pages: client.web.Routes {
             id
         }
     }
+    fn way(_machine: client.workspaces.MachineId) -> Option<u64> { .None }
+    fn keep(_machines: Vec<str>) {}
     fn diagnose(machine: client.workspaces.MachineId, authority: str) -> core.RequestId {
         queue.with { mut s =>
             s.count += 1
@@ -24,6 +26,22 @@ pub layer Pages: client.web.Routes {
             s.count += 1
             let id = core.RequestId.new(s.count)
             s.pending.push(client.web.Reply { id, route: .Saved(.None) })
+            id
+        }
+    }
+    fn launch(machine: client.workspaces.MachineId, page: client.web.Launch) -> core.RequestId {
+        queue.with { mut s =>
+            s.count += 1
+            let id = core.RequestId.new(s.count)
+            s.pending.push(client.web.Reply { id, route: .Launched(.Ok("http://127.0.0.1:4000/v1/plugins/panes/sample/")) })
+            id
+        }
+    }
+    fn offers(machine: client.workspaces.MachineId) -> core.RequestId {
+        queue.with { mut s =>
+            s.count += 1
+            let id = core.RequestId.new(s.count)
+            s.pending.push(client.web.Reply { id, route: .Offers(.Some([])) })
             id
         }
     }

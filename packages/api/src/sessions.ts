@@ -169,7 +169,9 @@ export const AttachmentRef = Schema.Struct({
   name: Schema.String,
   mimeType: Schema.String,
   sizeBytes: Schema.Number,
-  kind: AttachmentKind
+  kind: AttachmentKind,
+  width: Schema.optional(Schema.Number),
+  height: Schema.optional(Schema.Number)
 })
 export type AttachmentRef = typeof AttachmentRef.Type
 

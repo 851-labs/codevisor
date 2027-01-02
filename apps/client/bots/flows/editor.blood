@@ -15,51 +15,74 @@ enum Editor {
     /// The sheet that adds projects has the turn, for this project of the bot.
     Copying(Form, str)
     Saving(core.RequestId, Form), Failed(Form, str)
+    /// The bot is there, and its rented machine has to learn that it belongs to it.
+    Linking(Form), Unlinked(Form, str)
 }
-enum Catalog<T> { Needed, Waiting(core.RequestId), Ready(T), Failed(str) }
+/// `Checking` until the machine knows who is signed in and says so.
+enum Catalog<T> { Needed, Waiting(core.RequestId), Checking, Ready(T), Failed(str) }
 @derive(Copy, Eq, std.Variants) pub enum Category { Color, Headwear, Eyewear }
 /// A new bot has its id before its machine hears of it, and keeps it through every try. The machine answers an id that
 /// it knows with the bot it made, so a lost answer never leaves two of them.
 enum Identity { Unnamed, Chosen(str) }
-/// Where a fork goes. Its machine is asked for it in both cases.
-enum Destination { Home, Machine(client.workspaces.MachineId) }
+/// Where a fork goes. Its machine is asked for it in both cases. Another one may lack repositories.
+enum Destination { Home, Machine(client.workspaces.MachineId, Copies) }
+/// What the sheet is for, with all that only this needs.
+enum Errand { New(Identity), Edit(str), Fork(Forking), Delete(Doomed) }
+/// Its workspace is known here, because the machine can say that the bot is gone before it answers.
+struct Doomed { id: str, workspace: str }
+struct Forking {
+    /// The bot that is forked.
+    id: str
+    to: Destination = .Home
+    made: Identity = .Unnamed
+    /// Whether its agents go along.
+    transfer: bool = true
+}
+fn Errand.action(e: Errand) -> Action {
+    match e { .New(_) => .New, .Edit(_) => .Edit, .Fork(_) => .Fork, .Delete(_) => .Delete }
+}
+/// The models of a machine and the one that is chosen of them.
+struct Models { all: Vec<client.workspaces.BotModel>, at: u64, selections: Map<str, str> = Map.new<str, str>() }
+fn Models.now(m: Models) -> view client.workspaces.BotModel from { m } { m.all[m.at] }
 enum Appearance { Opening, Identity, Customizing(api.BotMascot, Category) }
+// Independent: a new bot and a copy can both be made on a machine or on a rented one.
 struct Form {
+    errand: Errand
     host: BotHost = .Machine
     appearance: Appearance = .Identity
-    action: Action
     /// The one of the bot, and for a new bot the one that it is made on.
     machine: client.workspaces.MachineId
-    to: Destination = .Home
-    copies: Copies = Copies {}
-    /// The bot that is edited, forked or deleted.
-    id: str = ""
-    made: Identity = .Unnamed
     name: str = ""
     look: api.BotMascot
     options: Catalog<api.BotMascotOptions> = .Needed
-    models: Catalog<Vec<client.workspaces.BotModel>> = .Needed
-    model: u64 = 0
-    selections: Map<str, str> = Map.new<str, str>()
-    transfer: bool = true
+    /// Not for an edit. That changes the model of the running chat.
+    models: Catalog<Models> = .Needed
 }
 fn Action.title(a: Action) -> str {
     match a {
         .New => "New Bot", .Edit => "Edit Bot", .Fork => "Fork Bot", .Delete => "Delete Bot"
     }
 }
+/// Whether something is on its way that the person waits for.
+fn State.is_busy(s: State) -> bool { s.editor is .Queued(_) | .Saving(_, _) | .Copying(_, _) | .Linking(_) }
 pub fn State.begin(mut s: State, action: Action) {
-    if s.editor is .Queued(_) | .Saving(_, _) | .Copying(_, _) { return }
+    if s.is_busy() { return }
     s.sheet.open()
     s.projects = .Closed
     s.groups.prompt = .Closed
-    if action is .New { s.profiles = .Needed; s.editor = .Target; return }
+    s.hosts.profiles = .Needed
+    if action is .New { s.editor = .Target; return }
     let key = s.selected.clone() ?? return
     let (i, j) = s.index.lookup(key) ?? return
     let b = s.directories[i].records[j]
     if action is .Edit { s.projects = client.bot_projects.State.open(s.directories[i].machine, b) }
+    let errand: Errand = match action {
+        .New => .New(.Unnamed), .Edit => .Edit(b.id.clone())
+        .Delete => .Delete(Doomed { id: b.id.clone(), workspace: b.workspace_id.clone() })
+        .Fork => .Fork(Forking { id: b.id.clone() })
+    }
     let f = Form {
-        action, machine: s.directories[i].machine.clone(), id: b.id.clone(), look: b.mascot.clone()
+        errand, machine: s.directories[i].machine.clone(), look: b.mascot.clone()
         name: if action is .Fork { "${b.name} (fork)" } else { b.name.clone() }
     }
     s.editor = if action is .Delete { .Confirm(move f) } else { .Loading(move f) }
@@ -68,25 +91,28 @@ pub fn State.new_bot(mut s: State, known: client.workspaces.Snapshot) {
     s.begin(.New)
     if !(s.editor is .Target) { return }
     for m in known.machines {
-        if m.reach is .Online(_) { s.target(m.id); return }
+        if m.reach is .Online(_) && m.takes_new_work() { s.target(m.id); return }
     }
 }
 priv fn State.target(mut s: State, machine: client.workspaces.MachineId) {
     s.editor = .Loading(Form {
-        action: .New, machine: machine.clone(), appearance: .Opening
+        errand: .New(.Unnamed), machine: machine.clone(), appearance: .Opening
         look: api.BotMascot { color: "sunny", hat: "none", eyewear: "none" }
     })
 }
 fn State.edit(mut s: State, move e: Edit, mut cmds: ui.Cmds<Msg>) {
-    if s.editor is .Saving(_, _) | .Copying(_, _) { return }
+    if s.editor is .Saving(_, _) | .Copying(_, _) | .Linking(_) { return }
     let is_step = e is .Identified(_) | .SetUp(_)
-    if s.editor is .Queued(_) && !is_step { return }
+    if s.editor is .Queued(_) && !is_step {
+        if e is .Cancel { s.stop_renting() }
+        return
+    }
     let changes_form = match e {
         .Begin(_) | .Cancel | .Machines | .Identified(_) | .SetUp(_) => false
         .Target(_) | .Name(_) | .PickModel | .Choose(_, _) | .Customize | .Category(_) | .Transfer(_) | .Save | .Retry
         | .PickParameter(_) | .SetParameter(_, _) => true
     }
-    if s.editor is .Failed(f, _) && f.action is .New | .Edit | .Fork && changes_form {
+    if s.editor is .Failed(f, _) && f.errand is .New(_) | .Edit(_) | .Fork(_) && changes_form {
         let form = f.clone()
         if e is .Retry && form.valid() { s.editor = .Queued(move form); return }
         s.editor = .Editing(move form)
@@ -129,18 +155,19 @@ fn State.edit(mut s: State, move e: Edit, mut cmds: ui.Cmds<Msg>) {
         s.editor = .Editing(move form)
         return
     }
-    if s.editor is .Editing(f) | .Loading(f) && f.action is .New | .Fork && e is .Target(id) {
+    if s.editor is .Editing(f) | .Loading(f) && f.can_move() && e is .Target(id) {
         if f.target() == id && f.host is .Machine { return }
         let form = f.clone()
-        if f.action is .New { form.machine = id.clone() }
-        else { form.to = if f.machine == id { .Home } else { .Machine(id.clone()) } }
-        form.made = .Unnamed
-        form.copies = Copies {}
         form.host = .Machine
+        if f.errand is .Fork(old) {
+            let to: Destination = if f.machine == id { .Home } else { .Machine(id.clone(), Copies {}) }
+            form.errand = .Fork(Forking { to, made: .Unnamed, ..old.clone() })
+        } else {
+            form.errand = .New(.Unnamed)
+            form.machine = id.clone()
+        }
         form.options = .Needed
         form.models = .Needed
-        form.model = 0
-        form.selections = Map.new<str, str>()
         s.editor = .Loading(move form)
         return
     }
@@ -150,7 +177,7 @@ fn State.edit(mut s: State, move e: Edit, mut cmds: ui.Cmds<Msg>) {
     }
     if s.editor is .Queued(f) && e is .Identified(id) {
         let form = f.clone()
-        form.made = .Chosen(id.clone())
+        form.identify(id)
         s.editor = .Queued(move form)
         return
     }
@@ -164,12 +191,14 @@ fn State.edit(mut s: State, move e: Edit, mut cmds: ui.Cmds<Msg>) {
         let .Editing(f) = move std.mem.replace(mut s.editor, .Closed) else { return }
         match move e {
             .Name(name) => f.name = move name
-            .Transfer(value) => f.transfer = value
+            .Transfer(value) => if f.errand is .Fork(old) {
+                f.errand = .Fork(Forking { transfer: value, ..old.clone() })
+            }
             .PickModel => f.model_menu(mut cmds)
             .PickParameter(i) => f.parameter_menu(i, mut cmds)
             .SetParameter(i, n) => f.select_parameter(i, n)
             .Choose(field, id) => f.choose(field, id)
-            .Save => if f.valid() { s.editor = .Queued(move f); return }
+            .Save => if f.valid() && s.has_room(f) { s.editor = .Queued(move f); return }
             .Machines | .Customize | .Category(_) | .Retry | .Begin(_) | .Target(_) | .Cancel
             | .Identified(_) | .SetUp(_) => {}
         }
@@ -194,6 +223,8 @@ fn State.edit(mut s: State, move e: Edit, mut cmds: ui.Cmds<Msg>) {
             .Queued(f) => s.editor = .Queued(move f)
             .Saving(id, f) => s.editor = .Saving(id, move f)
             .Copying(f, id) => s.editor = .Copying(move f, move id)
+            .Linking(f) => s.editor = .Linking(move f)
+            .Unlinked(f, _) => s.link_again(move f)
         }
         .Machines | .Customize | .Category(_) | .Name(_) | .Transfer(_)
         | .PickModel | .Choose(_, _) | .PickParameter(_) | .SetParameter(_, _) | .Save
@@ -203,11 +234,30 @@ fn State.edit(mut s: State, move e: Edit, mut cmds: ui.Cmds<Msg>) {
 fn Identity.id(i: Identity) -> Option<str> { if i is .Chosen(id) { .Some(id.clone()) } else { .None } }
 fn Form.valid(f: Form) -> bool {
     if std.text.trim(f.name).is_empty() { return false }
-    f.action is .Edit || f.models is .Ready(models) && f.model < models.len()
+    f.errand is .Edit(_) || f.models is .Ready(m) && m.at < m.all.len()
+}
+fn Form.can_move(f: Form) -> bool { f.errand is .New(_) | .Fork(_) }
+/// The bot that this is about. A new one has none yet.
+fn Form.id(f: Form) -> str {
+    match f.errand {
+        .New(_) => "", .Edit(id) => id.clone(), .Delete(d) => d.id.clone()
+        .Fork(fork) => fork.id.clone()
+    }
+}
+/// The id of the bot that this makes, once it has one.
+fn Form.made(f: Form) -> Option<str> {
+    match f.errand {
+        .New(made) => made.id(), .Fork(fork) => fork.made.id()
+        .Edit(_) | .Delete(_) => .None
+    }
+}
+fn Form.identify(mut f: Form, id: str) {
+    if f.errand is .New(_) { f.errand = .New(.Chosen(id.clone())); return }
+    if f.errand is .Fork(old) { f.errand = .Fork(Forking { made: .Chosen(id.clone()), ..old.clone() }) }
 }
 /// Where the bot is once this is done.
 fn Form.target(f: Form) -> client.workspaces.MachineId {
-    match f.to { .Machine(id) => id.clone(), .Home => f.machine.clone() }
+    if f.errand is .Fork(Forking { to: .Machine(id, _), .. }) { id.clone() } else { f.machine.clone() }
 }
 /// `to_machine` is what the machine of the bot calls the one that the fork goes to.
 fn Form.request(f: Form, to_machine: Option<str> = .None) -> client.workspaces.BotRequest {
@@ -216,26 +266,26 @@ fn Form.request(f: Form, to_machine: Option<str> = .None) -> client.workspaces.B
         color: .Some(f.look.color.clone()), hat: .Some(f.look.hat.clone()), eyewear: .Some(f.look.eyewear.clone())
         hat_color: f.look.hat_color.clone(), eyewear_color: f.look.eyewear_color.clone()
     }
-    match f.action {
-        .Delete => return .Delete(f.id.clone())
-        .Edit => return .Update(f.id.clone(), api.UpdateBotRequest { name: .Some(name), mascot: .Some(mascot) })
-        .New | .Fork => {}
+    match f.errand {
+        .Delete(d) => return .Delete(d.id.clone())
+        .Edit(id) => return .Update(id.clone(), api.UpdateBotRequest { name: .Some(name), mascot: .Some(mascot) })
+        .New(_) | .Fork(_) => {}
     }
     let harness = ""
     let config = Map.new<str, str>()
-    if f.models is .Ready(models) {
-        let model = models[f.model]
+    if f.models is .Ready(m) {
+        let model = m.now()
         harness = model.harness.clone()
         let _ = config.insert(model.option.clone(), model.value.clone())
         for param in model.parameters {
-            let _ = config.insert(param.id.clone(), f.value(param))
+            let _ = config.insert(param.id.clone(), m.value(param))
         }
     }
-    let id = f.made.id()
-    if f.action is .Fork {
-        return .Fork(f.id.clone(), api.ForkBotRequest {
+    let id = f.made()
+    if f.errand is .Fork(fork) {
+        return .Fork(fork.id.clone(), api.ForkBotRequest {
             id, name: .Some(name), mascot: .Some(mascot), harness_id: harness
-            config_selections: .Some(config), move_agents: .Some(f.transfer), to_machine: to_machine.clone()
+            config_selections: .Some(config), move_agents: .Some(fork.transfer), to_machine: to_machine.clone()
         })
     }
     .Create(api.CreateBotRequest {

@@ -38,13 +38,14 @@ fn State.observe(mut s: State, chat: client.workspaces.ChatId, mut request: Opti
 }
 pub fn State.receive(mut s: State, mut e: client.chats.ChatEvent) {
     for change in mut e.changes {
+        if change is .EarlierAway { continue }
         if change is .Earlier { .. } | .Goal(_) | .Context(_) | .Todo(_) | .Waiting(_) | .Item(_) { continue }
         change = match move std.mem.replace(mut change, .Closed) {
             .Whole(chat) => { s.observe(e.chat, mut chat.request); .Whole(move chat) }
             .Request(request) => { s.observe(e.chat, mut request); .Request(move request) }
             .Closed => { s.prompts.retain { x => x.chat != e.chat }; .Closed }
             .Failed { reason } => { s.prompts.retain { x => x.chat != e.chat }; .Failed { reason } }
-            .Item(item) => .Item(move item)
+            .Item(item) => .Item(move item), .EarlierAway => .EarlierAway
             .Earlier { items, has_earlier } => .Earlier { items: move items, has_earlier }
             .Waiting(waiting) => .Waiting(move waiting)
             .Todo(tasks) => .Todo(move tasks)

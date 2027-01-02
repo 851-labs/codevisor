@@ -13,6 +13,7 @@ vi.mock("node:fs", async (original) => {
     fsyncSync: vi.fn(actual.fsyncSync),
     closeSync: vi.fn(actual.closeSync),
     realpathSync: vi.fn(actual.realpathSync),
+    renameSync: vi.fn(actual.renameSync),
     statSync: vi.fn(actual.statSync)
   }
 })
@@ -21,7 +22,9 @@ let root: string
 beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "codevisor-document-boundaries-")))
 })
+const platform = process.platform
 afterEach(() => {
+  Object.defineProperty(process, "platform", { value: platform })
   vi.resetAllMocks()
   fs.rmSync(root, { recursive: true, force: true })
 })
@@ -70,6 +73,49 @@ it("marks invalid UTF-8, oversized files, and hard-linked files as uneditable", 
   await expect(saveDocument(path, "edit", loaded.version)).rejects.toMatchObject({
     code: "permission_denied"
   })
+})
+
+it.each(["little", "big"])("keeps the %s-endian UTF-16 that PowerShell writes", async (order) => {
+  const utf16 = (text: string) => {
+    const bytes = Buffer.from(text, "utf16le")
+    return order === "little" ? bytes : bytes.swap16()
+  }
+  const path = create(utf16("\ufeffGrüße 🎉\r\n"))
+  const loaded = await readDocument(path)
+  expect(loaded).toMatchObject({ content: "\ufeffGrüße 🎉\r\n", writable: true, reason: null })
+  const saved = await saveDocument(path, "ohne Marke\r\n", loaded.version)
+  expect(saved.content).toBe("\ufeffohne Marke\r\n")
+  expect(fs.readFileSync(path)).toEqual(utf16("\ufeffohne Marke\r\n"))
+})
+
+it.each([
+  [0xff, 0xfe, 0x41],
+  [0xff, 0xfe, 0x00, 0xd8],
+  [0xff, 0xfe, 0x00, 0x00, 0x41, 0x00]
+])("takes no other bytes for UTF-16 %#", async (...bytes) => {
+  expect(await readDocument(create(Buffer.from(bytes)))).toMatchObject({ content: null })
+})
+
+const held = () => {
+  throw Object.assign(new Error("held"), { code: "EPERM" })
+}
+
+it("waits for a program that looks at the file, and names one that keeps it", async () => {
+  const path = create()
+  const { version } = await readDocument(path)
+  Object.defineProperty(process, "platform", { value: "win32" })
+  vi.mocked(fs.renameSync).mockImplementationOnce(held).mockImplementationOnce(held)
+  const saved = await saveDocument(path, "my edit", version)
+  expect(saved.content).toBe("my edit")
+  for (let i = 0; i < 5; i++) vi.mocked(fs.renameSync).mockImplementationOnce(held)
+  await expect(saveDocument(path, "again", saved.version)).rejects.toMatchObject({
+    code: "file_in_use"
+  })
+  Object.defineProperty(process, "platform", { value: "linux" })
+  vi.mocked(fs.renameSync).mockImplementationOnce(held)
+  await expect(saveDocument(path, "again", saved.version)).rejects.toMatchObject({ code: "EPERM" })
+  expect(fs.readdirSync(root)).toEqual(["file.txt"])
+  expect(fs.readFileSync(path, "utf8")).toBe("my edit")
 })
 
 it("refuses a save over a version that changed on the machine", async () => {

@@ -21,7 +21,7 @@ pub fn crash_in_log(logs: str, program: str) -> Option<Crash> needs { std.sys.Fs
 }
 
 pub fn report_crash(app: server.app.App, crash: Crash) needs { server.app.AppHost } {
-    report(app, Fault { component: "process", kind: "BloodTrap", message: crash.message.clone(), tags: server.values.object().with_text("origin", "trap"), frames: crash.frames.clone() })
+    report(app, Fault { component: "process", kind: "BloodTrap", sentence: known_trap(crash.message), tags: server.values.object().with_text("origin", "trap"), frames: crash.frames.clone() })
 }
 
 fn crash_in(log: str) -> Option<Crash> {

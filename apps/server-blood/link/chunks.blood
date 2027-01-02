@@ -17,13 +17,13 @@ priv fn Call.pour(call: Call, mut into: server.attachments.Intake) needs { std.s
             .Chunk { bytes, .. } => {
                 if (try into.take(bytes.view_of())) is .Err(thrown) {
                     call.stop_reading(stream)
-                    fail Failure { operation: "readBytes", message: thrown.message.clone(), thrown: .Some(thrown) }
+                    fail Failure { operation: "readBytes", message: thrown.message.clone(), reason: .Thrown { thrown } }
                 }
                 call.grant(stream, bytes.len())
             },
             .Ended { error, .. } => {
                 let .Some(thrown) = error else { return }
-                fail Failure { operation: "readBytes", message: thrown.message.clone(), thrown: .Some(thrown) }
+                fail Failure { operation: "readBytes", message: thrown.message.clone(), reason: .Thrown { thrown } }
             },
             .Failed { failure } => fail failure,
             _ => {},

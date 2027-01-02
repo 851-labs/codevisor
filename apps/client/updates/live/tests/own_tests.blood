@@ -9,9 +9,11 @@ struct Script {
     refusal: Option<str> = .None, outcome: client.updates.Outcome = .Nothing, calls: Vec<str> = []
     /// Whether another device asks for the update, and what it heard last.
     is_asked: bool = false, said: str = ""
+    rights: client.updates.Rights = .Enough, permission: client.updates.Permission = .Given
 }
 layer Scripted(script: std.sync.Shared<std.sync.Mutex<Script>>): client.updates.OwnUpdates {
     fn is_possible() -> bool { script.with_mutex { s => s.is_possible } }
+    fn version() -> str { "1.0" }
     fn brings_server() -> bool { script.with_mutex { s => s.brings_server } }
     fn follow(channel: str) { script.with_mutex { mut s => s.calls.push("follow $channel") } }
     fn look(channel: str) -> client.updates.Found {
@@ -19,6 +21,11 @@ layer Scripted(script: std.sync.Shared<std.sync.Mutex<Script>>): client.updates.
     }
     fn fetch(channel: str) -> client.updates.Found {
         script.with_mutex { mut s => s.calls.push("fetch $channel"); s.fetched.clone() }
+    }
+    fn rights(_wanted: client.updates.Exchange) -> client.updates.Rights { script.with_mutex { s => s.rights.clone() } }
+    fn ask_admin(wanted: client.updates.Exchange) -> client.updates.Permission {
+        let call = match wanted { .Update(release) => "ask ${release.build}", .Return => "ask to go back" }
+        script.with_mutex { mut s => s.calls.push(move call); s.permission.clone() }
     }
     fn prepare(release: client.updates.Release) -> Option<str> {
         script.with_mutex { mut s => s.calls.push("prepare ${release.build}"); s.refusal.clone() }
@@ -54,6 +61,7 @@ priv fn this_mac() -> client.workspaces.Machine {
     }
 }
 priv const OF_THIS_SERVER: str = r#"{"currentVersion":"1.0","latestVersion":"9.9","updateAvailable":true,"channel":"stable","migrationState":"idle","lastApply":{"state":"installing","at":"x"}}"#
+priv const CURRENT_SERVER: str = r#"{"currentVersion":"9.9","latestVersion":"9.9","updateAvailable":false,"channel":"stable","migrationState":"idle"}"#
 priv fn drain_json(state: str, remaining: u64) -> str {
     "{\"state\":\"$state\",\"remaining\":$remaining,\"startedAt\":\"\",\"pausedSessionIds\":[]}"
 }
@@ -106,7 +114,7 @@ test "a failure stays until the person looks again or something newer is out" {
         api.testing.Server.answer(.Post, "/v1/restart/drain", drain_json("draining", 2))
         api.testing.Server.answer(.Get, "/v1/restart/drain", drain_json("draining", 1))
         scope {
-            let work = fork { run_worker(worker_end) }
+            let work = fork { run_worker(worker_end, the_cloud()) }
             client.updates.Updates.follow([this_mac()], "stable")
             let offered = "1 update available | This Mac: Codevisor 1.0 → 1.1"
             assert wait_for(offered) == offered
@@ -143,7 +151,7 @@ test "a failure stays until the person looks again or something newer is out" {
         answer_as_this_mac()
         api.testing.Server.answer(.Post, "/v1/restart/drain", drain_json("drained", 0))
         scope {
-            let work = fork { run_worker(worker_end) }
+            let work = fork { run_worker(worker_end, the_cloud()) }
             client.updates.Updates.follow([this_mac()], "alpha")
             let offered = "1 update available | This Mac: Codevisor 1.0 → 1.1-alpha.1 | came back"
             assert wait_for(offered) == offered
@@ -170,13 +178,14 @@ test "a failure stays until the person looks again or something newer is out" {
         LiveUpdates(client_end), Scripted(script)
     } {
         answer_as_this_mac()
+        api.testing.Server.answer(.Get, "/v1/update", CURRENT_SERVER)
         scope {
-            let work = fork { run_worker(worker_end) }
+            let work = fork { run_worker(worker_end, the_cloud()) }
             client.updates.Updates.follow([this_mac()], "stable")
-            let offered = "1 update available | This Mac: Codevisor 1.0 → 1.1"
+            let offered = "1 update available | This Mac: Codevisor 1.0 → 1.1 | This Mac: Codevisor server 9.9"
             assert wait_for(offered) == offered
             update_this_app()
-            let leaving = "1 update available | This Mac: Codevisor Restarting… | ends"
+            let leaving = "1 update available | This Mac: Codevisor Restarting… | This Mac: Codevisor server 9.9 | ends"
             assert wait_for(leaving) == leaving
             std.tasks.Task.cancel(move work)
             assert !api.testing.Server.asked().any({ one => one.contains("drain") })
@@ -196,7 +205,7 @@ test "a failure stays until the person looks again or something newer is out" {
         api.testing.Server.answer(.Get, "/v1/harnesses", harnesses_json(""))
         api.testing.Server.answer(.Post, "/v1/updates/run", "{\"run\":$AT_REST}")
         scope {
-            let work = fork { run_worker(worker_end) }
+            let work = fork { run_worker(worker_end, the_cloud()) }
             client.updates.Updates.follow([this_mac()], "stable")
             let offered = "2 updates available | This Mac: Codevisor 1.0 → 1.1 | This Mac: Codex 0.40.0 → 0.41.0"
             assert wait_for(offered) == offered
@@ -216,6 +225,43 @@ test "a failure stays until the person looks again or something newer is out" {
             std.tasks.Task.cancel(move work)
             assert api.testing.Server.bodies().any({ body => body.contains("\"holdForAppUpdate\":true") })
             assert api.testing.Server.asked().count({ one => one == "DELETE /v1/restart/drain" }) >= 2
+        }
+    }
+    std.sync.Shared.release_mutex(move script)
+    client_end.close(move worker_end)
+}
+@tag("live") test "an administrator is asked before a chat pauses, and cancelling leaves the update on offer" {
+    let (client_end, worker_end) = worker.open<Job, client.updates.Overview>()
+    let script = scripted(Script {
+        found: .Newer(newer(1)), fetched: .Newer(newer(1)), rights: .NeedsAdmin, permission: .Cancelled
+    })
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, OnlyThisMac, api.testing.FakeServer
+        LiveUpdates(client_end), Scripted(script)
+    } {
+        answer_as_this_mac()
+        api.testing.Server.answer(.Post, "/v1/restart/drain", drain_json("drained", 0))
+        scope {
+            let work = fork { run_worker(worker_end, the_cloud()) }
+            client.updates.Updates.follow([this_mac()], "stable")
+            let offered = "1 update available | This Mac: Codevisor 1.0 → 1.1"
+            assert wait_for(offered) == offered
+            update_this_app()
+            assert wait_for(offered) == offered
+            // Nobody is at this computer when another device asks.
+            script.with_mutex { mut s => s.is_asked = true }
+            let elsewhere = "1 update available | This Mac: Codevisor Update failed: An administrator has to allow the update. Start it in Codevisor on that computer."
+            assert wait_for(elsewhere) == elsewhere
+            let calls = script.with_mutex({ s => s.calls.clone() })
+            assert calls.contains("ask 1") && !calls.any({ c => c.starts_with("prepare") })
+            assert !api.testing.Server.asked().any({ one => one.contains("drain") })
+
+            script.with_mutex { mut s => s.permission = .Given }
+            update_this_app()
+            let leaving = "1 update available | This Mac: Codevisor Restarting… | ends"
+            assert wait_for(leaving) == leaving
+            std.tasks.Task.cancel(move work)
+            assert script.with_mutex({ s => s.calls.clone() }).contains("prepare 1")
         }
     }
     std.sync.Shared.release_mutex(move script)

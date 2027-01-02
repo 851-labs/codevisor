@@ -56,9 +56,10 @@ priv fn layout_section<Msg>(
         let line = row.lines[i]
         if line.is_text() {
             if !(c.doc.blocks[line.first_block].kind is .ToolOutput) { y += line.gap_above(above) }
-            if line.output_style is .Patch { y += 2.0 } else if !(line.output_style is .Plain) { y += 6.0 }
+            if line.is_card() { y += 2.0 }
             // What follows words in the timeline is a point closer to them than they are to what is above.
             y += layout_text(mut v, s, mut shown, c, i, y, top) - if line.placement is .Entry { 1.0 } else { 0.0 }
+            if line.is_card() && line.is_in_group { y += 4.0 }
             above = .Line(if line.is_in_group { 1.0 } else { 0.0 })
         } else if line.is_strip() {
             y += line.gap_above(above)
@@ -75,10 +76,10 @@ priv fn layout_section<Msg>(
             let share = line.appear_progress(mut v)
             y += line.gap_above(above) * share
             let run = line.subagent is .Some(agent) && agent.kind is .Run(_)
-            // The first command abuts the disclosure. Its shorter hit area leaves the
-            // two buttons disjoint. Later commands keep their 24-point pitch.
+            // The first command abuts the disclosure. Its shorter hit area leaves the two buttons disjoint. Its words
+            // are 20 points below those of the title, and later ones 24 below each other.
             let first = line.is_in_group && above is .Title && !line.has_leading_arrow && !run
-            let ordinary: f32 = if line.has_leading_arrow { 26.0 } else if first { 18.0 }
+            let ordinary: f32 = if line.has_leading_arrow { 26.0 } else if first { 17.0 }
                 else if line.is_in_group { 24.0 } else { 23.0 }
             let h = c.theme.size(if line.placement is .RunChip { 23.0 } else if run { 46.0 } else { ordinary })
             let open = expansion(mut v, s, mut shown, i, c.theme.metrics)
@@ -102,7 +103,7 @@ priv fn layout_section<Msg>(
                     if shown.text_layout.texts[k].clip_bottom > until { shown.text_layout.texts[k].clip_bottom = until }
                 }
                 y += inside
-                if line.placement is .Entry && row.lines[i + 1].is_in_group { y += 8.0 * open }
+                if line.placement is .Entry && row.lines[i + 1].is_in_group { y += 4.0 * open }
                 if row.lines[line.children_end - 1].is_in_group { beside = open }
             }
             above = .Line(if line.is_in_group { 1.0 } else { beside })
@@ -126,6 +127,15 @@ priv fn expansion<Msg>(mut v: ui.View<Msg>, s: State, mut shown: RowLayout, i: u
     open
 }
 
+/// Over and under what was printed, in its card.
+const PRINTED_PADDING: f32 = 6.0
+/// Puts the lines of a card closer together than those of other code, as its letters are smaller. Gives their height.
+@budget(max_heap_allocs: 0)
+priv fn set_printed(mut body: kit.markdown.LaidText, theme: kit.markdown.TextTheme) -> f32 {
+    body.line_height = theme.size(14.0)
+    body.baseline = theme.size(12.0)
+    body.line_height * body.visible_lines.to_f32()
+}
 /// Lays out line `i`, which is text, `y` below the `top` of its section, and answers how tall it is.
 priv fn layout_text<Msg>(
     mut v: ui.View<Msg>, s: State, mut shown: RowLayout, c: kit.markdown.TextColumn, i: u64, y: f32, top: f32,
@@ -146,13 +156,13 @@ priv fn layout_text<Msg>(
         let digits = if line.patch_lines < 100 { 2 } else { "${line.patch_lines}".len() }
         PATCH_GUTTER + (digits.to_f32() - 2.0) * 14.0
     } else { 0.0 }
-    let place = kit.markdown.TextColumn { x: x + inset + gutter, w: c.w - x - 2.0 * inset - gutter, ..c }
+    let place = kit.markdown.TextColumn { x: x + inset + gutter, w: c.w - x - 2.0 * inset - gutter, slots: [], ..c }
     let set = kit.markdown.TextOptions { tables: .Shrink, ..s.text_options(s.rows[shown.row], v.now_ns) }
     let body = line.first_block
     let at = top + y + lead
     if line.output_style is .Patch {
         let room = std.num.max(1.0, c.w - x - PATCH_INSET - PATCH_TOTAL)
-        let header = kit.markdown.TextColumn { x: x + PATCH_INSET, w: room, ..c }
+        let header = kit.markdown.TextColumn { x: x + PATCH_INSET, w: room, slots: [], ..c }
         let _ = kit.markdown.layout_blocks(mut v, set, mut shown.text_layout, header, body, body + 1, at)
         shown.text_layout.texts[first].visible_lines = std.num.min(1, shown.text_layout.texts[first].visible_lines)
         at += shown.text_layout.texts[first].height() + 2.0
@@ -162,13 +172,11 @@ priv fn layout_text<Msg>(
         kit.markdown.layout_blocks(mut v, set, mut shown.text_layout, place, body, line.blocks_end, at)
     }
     if line.output_style is .Patch && body < line.blocks_end {
-        let index = first + 1
-        let body_height = shown.text_layout.texts[index].visible_lines.to_f32()
-        let pitch = c.theme.size(14.0)
-        end = at + pitch * body_height + c.theme.size(16.0)
-        shown.text_layout.texts[index].line_height = pitch
-        shown.text_layout.texts[index].baseline = c.theme.size(12.0)
-        shown.text_layout.texts[index].y += c.theme.size(6.0)
+        end = at + set_printed(mut shown.text_layout.texts[first + 1], c.theme) + c.theme.size(16.0)
+        shown.text_layout.texts[first + 1].y += c.theme.size(PRINTED_PADDING)
+    } else if line.is_card() && first < shown.text_layout.texts.len() {
+        end = at + set_printed(mut shown.text_layout.texts[first], c.theme) + c.theme.size(2.0 * PRINTED_PADDING)
+        shown.text_layout.texts[first].y = at + c.theme.size(PRINTED_PADDING)
     }
     let h = std.f32.ceil(end - top - y - trim - 0.01)
     shown.lines.push(LineLayout { line: i, y, h, gutter, first_body: first, bodies_end: shown.text_layout.texts.len() })

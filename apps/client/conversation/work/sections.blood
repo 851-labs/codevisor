@@ -47,6 +47,7 @@ fn implementation_seconds(t: client.chats.Turn, total: u64) -> u64 {
 
 fn split_rows(
     mut out: Vec<transcript.RowUpdate>, t: client.chats.Turn, cut: u64, fresh: bool, bodies: Vec<Reading>
+    art: Art
 ) {
     let .Some(plan) = t.proposal else { return }
     let end = split_end(t)
@@ -54,7 +55,7 @@ fn split_rows(
         .Unknown => .None, .Proposed(n) | .Resumed { planning: n, .. } => .Some(n)
     }
     if cut > 0 {
-        settled_section(mut out, t, fresh, bodies, 0, cut, "work", before)
+        settled_section(mut out, t, fresh, bodies, (0, cut), "work", before, art)
     }
     if fresh {
         let rows: Vec<transcript.Row> = []
@@ -66,19 +67,19 @@ fn split_rows(
         let after: Option<u64> = if plan.timing is .Resumed { .. } {
             .Some(implementation_seconds(t, seconds))
         } else { .None }
-        settled_section(mut out, t, fresh, bodies, cut, end, "implementation", after)
-    } else if fresh { out.push(.Changed(working_row(t, end, bodies, cut))) }
+        settled_section(mut out, t, fresh, bodies, (cut, end), "implementation", after, art)
+    } else if fresh { out.push(.Changed(working_row(t, end, bodies, cut, art))) }
     else { out.push(.Unchanged(working_id(t))) }
 }
 
 priv fn settled_section(
     mut out: Vec<transcript.RowUpdate>, t: client.chats.Turn, fresh: bool, bodies: Vec<Reading>
-    start: u64, end: u64, key: str, duration: Option<u64>
+    parts: (u64, u64), key: str, duration: Option<u64>, art: Art
 ) {
     let id = row_id(t.id, key)
     if !fresh { out.push(.Unchanged(id)); return }
     let notes: Vec<transcript.WorkStep> = []
-    add_steps(mut notes, t, end, bodies, start)
+    add_steps(mut notes, t, parts.1, bodies, parts.0, art)
     let title = match duration {
         .None => "Worked", .Some(0) => "Worked for a moment", .Some(n) => "Worked for ${transcript.work_duration(n)}"
     }

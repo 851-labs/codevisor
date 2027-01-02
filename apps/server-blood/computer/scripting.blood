@@ -19,12 +19,12 @@ fn run_script(run: server.gateway.Run, args: server.values.Value) -> server.valu
     let code = args.owned("code") ?? fail refusal("code is required")
     let finished = server.repls.run_cell(run, .Computer, code)
     let blocks = server.repls.content_of(finished)
-    if finished.error is .Some(error) {
+    if finished.result.error() is .Some(error) {
         let shown = [text_block(server.text.replaced(std.text.split(error, "\n")[0], ERROR_NAMES, { _ => "" }))].to_vec()
         shown.append_cloned(blocks)
         return told_with(shown).with_flag("isError", true)
     }
-    if finished.value is .Some(value) { blocks.append_cloned(shown_value(value)) }
+    if finished.result is .Returned { value: .Some(value) } { blocks.append_cloned(shown_value(value)) }
     told_with(blocks)
 }
 

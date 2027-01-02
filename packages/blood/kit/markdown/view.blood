@@ -11,15 +11,15 @@ namespace kit.markdown
 /// The pointer moves this far before a press selects text.
 pub const SELECTION_SLOP: f32 = 3.0
 
+/// The left button: up, down where a press began, or dragging the end of the selection.
+@derive(Copy) enum PressState { Up, Down { x: f32, y: f32 }, Drags }
 pub struct State {
     priv doc: Doc = Doc {}
     priv assets: Assets = Assets {}
     /// Whether it was Markdown, or words as they are.
     priv source_kind: CopyKind = .Text
     priv selection: Option<Selection> = .None
-    /// Where a press began, and whether it has become a drag.
-    priv pressed: Option<(f32, f32)> = .None
-    priv is_dragging: bool = false
+    priv press: PressState = .Up
     priv hover: HoverTarget = .Nothing
     priv is_focused: bool = false
     priv wrapped: Set<u64> = Set.new()
@@ -88,26 +88,25 @@ priv fn State.selected_as(s: State, kind: CopyKind) -> str {
 pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<MarkdownOut> {
     match move msg {
         .Press { byte: at, clicks, extend, x, y } => {
-            s.pressed = .Some((x, y))
-            s.press(at, clicks, extend)
+            s.press = .Down { x, y }
+            s.select_at(at, clicks, extend)
         }
         .Drag(at) => {
-            s.is_dragging = true
+            s.press = .Drags
             s.hover = .Text
             if s.selection is .Some(chosen) {
                 s.selection = .Some(chosen.extended_to(s.doc.text, Pos { text_index: 0, byte: at }))
             }
         }
         .Release { link, root } => {
-            let click = !s.is_dragging
-            s.cancel_press()
+            let click = !(std.mem.replace(mut s.press, .Up) is .Drags)
             cmds.select_text { => s.selected_text() }
             if click && link is .Some(i) && i.to_u64() < s.doc.links.len() {
                 let to = s.doc.links[i.to_u64()]
                 return s.open_link(to, note_id(root, s.doc.note_at(to)), mut cmds)
             }
         }
-        .CancelPress => s.cancel_press()
+        .CancelPress => s.press = .Up
         .Hover(what) => { s.hover = what }
         .Focus(on) => { s.is_focused = on }
         .Extend(selection) => {
@@ -129,7 +128,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<M
         .Menu { byte: at, link } => {
             // A right click outside the selection takes the word under it.
             let kept = s.selection is .Some(chosen) && chosen.contains(Pos { text_index: 0, byte: at })
-            if !kept { s.press(at, 2, false) }
+            if !kept { s.select_at(at, 2, false) }
             cmds.context_menu(s.menu(link))
         }
         .CopyLink(to) => cmds.copy_text(move to)
@@ -145,7 +144,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<M
     }
     .None
 }
-priv fn State.press(mut s: State, at: u32, clicks: u32, extend: bool) {
+priv fn State.select_at(mut s: State, at: u32, clicks: u32, extend: bool) {
     let pos = Pos { text_index: 0, byte: at }
     s.is_focused = true
     s.selection = .Some(if extend && s.selection is .Some(chosen) {
@@ -153,10 +152,6 @@ priv fn State.press(mut s: State, at: u32, clicks: u32, extend: bool) {
     } else {
         Selection.from_click(s.doc.text, pos, clicks)
     })
-}
-priv fn State.cancel_press(mut s: State) {
-    s.pressed = .None
-    s.is_dragging = false
 }
 /// Follows a link. One to a note scrolls to `me`, which is the note.
 priv fn State.open_link(s: State, link: str, me: ui.Id, mut cmds: ui.Cmds<Msg>) -> Option<MarkdownOut> {
@@ -246,7 +241,7 @@ pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>, name: str, w: f
     a.paint(mut v)
     if a.has_controls() {
         root = v.scope_id()
-        a.draw_controls(mut v) { move act => .Action(move act) }
+        a.draw_controls(mut v, false) { move act => .Action(move act) }
         for panel in layout.panels { describe_panel(mut v, a, panel) }
     }
     v.end(move box)
@@ -257,7 +252,7 @@ pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>, name: str, w: f
     v.on_input { move e => s.reply(e, on, moving, keys, root) }
     v.always_tab()
     // A selection can start beside the words.
-    if s.is_dragging { v.cursor(.Text) }
+    if s.press is .Drags { v.cursor(.Text) }
     layout.recycle(mut v)
     h
 }
@@ -316,14 +311,12 @@ priv fn State.reply(
             .Send(.Press { byte: t.byte, clicks, extend: e.mods.shift, x: e.x, y: e.y })
         }
         .Move => {
-            if s.pressed is .Some((x, from)) {
-                let .Some(t) = on else { return .Take }
-                if !s.is_dragging && (e.x - x).abs() < SELECTION_SLOP && (e.y - from).abs() < SELECTION_SLOP {
-                    return .Take
-                }
-                return .Send(.Drag(t.byte))
+            let is_drag = match s.press {
+                .Down { x, y } => (e.x - x).abs() >= SELECTION_SLOP || (e.y - y).abs() >= SELECTION_SLOP
+                .Drags => true
+                .Up => return if over == s.hover { .Take } else { .Send(.Hover(over)) }
             }
-            if over == s.hover { .Take } else { .Send(.Hover(over)) }
+            if on is .Some(t) && is_drag { .Send(.Drag(t.byte)) } else { .Take }
         }
         .Up { .. } => .Send(.Release { link, root })
         .Cancel => .Send(.CancelPress)

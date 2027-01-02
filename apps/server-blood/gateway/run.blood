@@ -1,5 +1,7 @@
 namespace server.gateway
 
+pub struct Caller { pub origin: server.values.Value, pub ticket: Option<str> }
+
 pub linear struct Run {
     pub app: server.app.App,
     pub door: Door,
@@ -7,13 +9,14 @@ pub linear struct Run {
     pub recorder: Recorder,
     pub collector: Collector,
     pub client: Option<str>,
-    pub remote: Option<server.values.Value>,
-    pub ticket: Option<str>,
+    /// The agent on another machine that it runs for.
+    pub caller: Option<Caller>,
     priv surface: std.sync.Shared<std.sync.Mutex<Surface>>,
 }
 
 priv struct Surface { browser: BrowserUse = .Unused, app: Option<server.values.Value> = .None }
 
+// Independent: a call of Codevisor's own can go to another machine as well.
 pub struct StepCall { pub path: str, pub is_internal: bool, pub machine: Option<server.values.Value> }
 
 pub fn Run.new(app: server.app.App, door: Door, job: str, args: server.values.Value) -> Run {
@@ -25,8 +28,7 @@ pub fn Run.new(app: server.app.App, door: Door, job: str, args: server.values.Va
         recorder: Recorder.new(door, args, door.client is .None && !server.managed.is_managed(app)),
         collector: Collector.new(),
         client,
-        remote: .None,
-        ticket: .None,
+        caller: .None,
         surface: std.sync.Shared.new_mutex(Surface {}),
     }
 }
@@ -34,12 +36,14 @@ pub fn Run.new(app: server.app.App, door: Door, job: str, args: server.values.Va
 pub fn Run.for_machine(app: server.app.App, origin: server.values.Value, ticket: Option<str>, job: str) -> Run {
     let door = Door { id: "", chat: remote_key(origin.said("machineId"), origin.owned("sessionId")), client: .Some(origin.said("machineName")), inventory: Inventory {} }
     let run = Run.new(app, door, job, server.values.object())
-    run.remote = .Some(origin.clone())
-    run.ticket = ticket.clone()
+    run.caller = .Some(Caller { origin: origin.clone(), ticket: ticket.clone() })
     move run
 }
 
-pub fn Run.catalog_chat(run: Run) -> Option<str> { if run.remote is .Some(_) { .None } else { .Some(run.door.chat.clone()) } }
+/// The agent on another machine that it runs for, as that machine describes it.
+pub fn Run.caller_origin(run: Run) -> Option<server.values.Value> { if run.caller is .Some(caller) { .Some(caller.origin.clone()) } else { .None } }
+
+pub fn Run.catalog_chat(run: Run) -> Option<str> { if run.caller is .Some(_) { .None } else { .Some(run.door.chat.clone()) } }
 
 pub fn Run.share(run: Run) -> Run {
     Run {
@@ -49,14 +53,13 @@ pub fn Run.share(run: Run) -> Run {
         recorder: run.recorder.share(),
         collector: run.collector.share(),
         client: run.client.clone(),
-        remote: run.remote.clone(),
-        ticket: run.ticket.clone(),
+        caller: run.caller.clone(),
         surface: run.surface.share(),
     }
 }
 
 pub fn Run.release(move run: Run) needs { server.app.Parting } {
-    let Run { app, door, job, recorder, collector, client, remote, ticket, surface } = move run
+    let Run { app, door, job, recorder, collector, client, caller, surface } = move run
     server.app.App.release(move app)
     Recorder.release(move recorder)
     Collector.release(move collector)

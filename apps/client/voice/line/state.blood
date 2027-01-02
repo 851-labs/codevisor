@@ -7,6 +7,7 @@ pub struct Conversation {
     pub line: Line, pub since: u64
     pub mic: Mic = .Open
     pub local: f32 = 0.0, pub remote: f32 = 0.0
+    pub route: client.voice.Route = .Ready
     pub caption: Option<Caption> = .None
 }
 /// What was said last, and when its newest word came.
@@ -17,7 +18,7 @@ pub enum Call {
     Idle, Acquiring(Attempt), Dialing(Attempt), Connecting(Line), Live(Conversation)
     Failed(client.voice.Bot, client.voice.Failure)
 }
-pub enum Msg { Start(client.voice.Bot), Permissions, Retry, ToggleMute, Stop, Event(client.voice.Event) }
+pub enum Msg { Start(client.voice.Bot), OpenSettings, Retry, ToggleMute, Stop, Event(client.voice.Event) }
 pub enum Effect { Ask(client.voice.Request), Send(client.voice.Job) }
 pub enum VoiceFlag { Unknown, Reading, Current, Writing(core.RequestId) }
 @derive(Copy) pub enum Anchor { Resting, Moving(f32, f32, f32, f32) }
@@ -75,7 +76,11 @@ pub fn State.on(mut s: State, move m: Msg, now: u64) {
     match move m {
         .Start(bot) => s.begin(move bot)
         .Stop => s.end()
-        .Permissions => if s.call is .Failed(_, .MicrophoneDenied) { s.send(s.serial, .Permissions) }
+        .OpenSettings => match s.call {
+            .Failed(_, .MicrophoneDenied) => s.send(s.serial, .Permissions)
+            .Failed(_, .CombinedDevice) => s.send(s.serial, .SoundSettings)
+            _ => {}
+        }
         .Retry => if s.call is .Failed(bot, _) { s.begin(bot.clone()) }
         .ToggleMute => if s.call is .Live(chat) {
             let c = chat.clone()
@@ -97,7 +102,7 @@ pub fn State.on(mut s: State, move m: Msg, now: u64) {
                             .Unreachable { .. } => .Offline
                             .Interrupted { .. } => .Disconnected
                             .Refused { status: 408 | 504, .. } => .Timeout
-                            .Refused { .. } => .Provider(error.message())
+                            .Refused { .. } | .Updating { .. } => .Provider(error.message())
                             .Unreadable { .. } => .Provider("The server couldn’t start this call. Try again.")
                         })
                     }
@@ -135,6 +140,11 @@ priv fn State.audio(mut s: State, move sound: client.voice.Sound, now: u64) {
             c.local = if c.mic is .Muted { 0.0 } else { local }
             c.remote = remote
             if c.caption is .Some(said) && now >= said.at + CAPTION_REST_NS { c.caption = .None }
+            s.call = .Live(move c)
+        }
+        .Route(route) => if s.call is .Live(chat) {
+            let c = chat.clone()
+            c.route = route
             s.call = .Live(move c)
         }
         .Caption(text) => if s.call is .Live(chat) && !std.text.trim(text).is_empty() {

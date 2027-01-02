@@ -106,7 +106,7 @@ pub struct Asked { priv id: core.RequestId, priv machine: client.workspaces.Mach
 /// Asks the machines for what is wanted. `take_asked` takes in what this gives.
 pub fn Timeline.ask(t: Timeline) -> Vec<Asked> needs { client.feed.posts.FeedService } {
     let out: Vec<Asked> = []
-    if t.seen.marks is .None { return out }
+    if t.seen.read is .None { return out }
     for s in t.sources {
         if !s.is_online() { continue }
         let .Wanted(question) = s.load else { continue }
@@ -165,7 +165,7 @@ pub fn Timeline.take_page(
             let has_met = !(was is .Nothing) && cursor.at_ms <= known_ms
             if has_met { return t.sources[waiting].rest(was.clone()) }
             // The first time, all that wasn't read is worth a few pages.
-            let read_ms = if t.seen.marks is .Some(marks) { marks.until_ms } else { 0 }
+            let read_ms = if t.seen.read is .Some(read) { read.marks.until_ms } else { 0 }
             let goal = if was is .Nothing { read_ms } else { known_ms }
             let goes_on = goal > 0 && cursor.at_ms > goal && pages + 1 < MAX_CATCH_UP_PAGES
             if !goes_on { return t.sources[waiting].rest(move depth) }

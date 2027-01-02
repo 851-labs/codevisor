@@ -73,9 +73,9 @@ pub struct State {
     /// The old content of rows that changed, until the new one has faded in.
     priv fading_items: Vec<Item> = []
     priv fade_start_ns: u64 = 0
-    priv drag: Option<DragState> = .None
-    /// Escape ended a drag, and the button is still down.
-    priv is_drag_cancelled: bool = false
+    priv drag: Drag = .None
+    /// So many times the list began to scroll under a row, which tells the last timer from those before.
+    priv autoscroll_count: u64 = 0
     priv rename: Option<Rename> = .None
     /// The node around everything.
     priv box: ui.Id = ui.Id.none()
@@ -262,7 +262,7 @@ priv fn State.change(
             }
         }
         if s.transition is .None && s.scroll.is_at_rest(now) { s.scroll.jump_to(at) }
-        if s.drag is .Some(d) && !s.layout.index.contains(d.id) { s.drag = .None }
+        if s.drag.card() is .Some(c) && !s.layout.index.contains(c.id) { s.drag.lose_card() }
         if s.is_dragging() { s.update_drop(now) }
         if s.rename is .Some(r) && !s.layout.index.contains(r.id) { s.rename = .None }
     } else if pace is .Instant { s.finish() }

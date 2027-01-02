@@ -10,6 +10,7 @@ final class ScreenBroadcast {
   private let display: ScreenSharingSharedDisplay
   private let activity = ScreenSharingHostActivity.shared.claim()
   private let capture = ScreenSharingCapture()
+  private let endings: ScreenCaptureEndings
   private let peer: ScreenSharingV2HostLink
   private let connection: ScreenConnection
   private let token = ScreenSharingHostChallenges.randomHex()
@@ -22,8 +23,9 @@ final class ScreenBroadcast {
   private var assertion: ScreenSharingDisplaySleepAssertion?
   private var task: Task<Void, Never>?
 
-  init(ticket: UInt64, start: ScreenDevices.Start) throws {
+  init(ticket: UInt64, start: ScreenDevices.Start, endings: ScreenCaptureEndings) throws {
     self.ticket = ticket
+    self.endings = endings
     self.start = start
     guard let uuid = CFUUIDCreateFromString(nil, start.display.id as CFString) else { throw CancellationError() }
     let id = CGDisplayGetDisplayIDFromUUID(uuid)
@@ -80,6 +82,8 @@ final class ScreenBroadcast {
           ScreenSharingHostChallenges.token(token, matches: candidate) ? nil : "Screen sharing ended."
         }
         try Task.checkCancellation()
+        await endings.settled()
+        try Task.checkCancellation()
         capture.pixelFormat = peer.sourcePixelFormat
         try await target.begin()
         try Task.checkCancellation()
@@ -121,8 +125,9 @@ final class ScreenBroadcast {
     task.cancel()
     for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
     observers.removeAll()
+    let target = target
     target?.stop()
-    target = nil
+    self.target = nil
     input?.stop()
     input = nil
     sound?.detachCapture()
@@ -134,7 +139,10 @@ final class ScreenBroadcast {
     cursor = nil
     peer.close()
     connection.close()
-    Task { [capture] in try? await capture.stop() }
+    endings.add { [capture] in
+      _ = await ScreenSharingCaptureStallRecovery.stop { try await capture.stop() }
+      target?.removeTemporary()
+    }
     ScreenEvents.send(.init(ticket: ticket, kind: reason))
   }
 }

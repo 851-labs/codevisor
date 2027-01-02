@@ -60,6 +60,7 @@ priv fn cancel_for(app: server.app.App, why: Cancellation) needs { server.app.Ap
     app.restarts.become_idle(server.db.now())
     tell_change(app)
     app.pausing.clear()
+    call_pause_off(app)
     let _ = take_snapshot(app)
     resume_paused(app)
     release_held(app)

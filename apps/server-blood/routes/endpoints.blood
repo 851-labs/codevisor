@@ -55,7 +55,7 @@ priv fn server_info(app: server.app.App) -> server.values.Value needs { server.a
 priv fn screen_features(app: server.app.App) -> Vec<str> needs { server.app.AppHost } {
     if server.companion.shares_screen(app) { return ["screen-sharing-v1", "computer-use-stream-v1"] }
     let offer = server.vnc.offer_of(app) ?? return []
-    if std.os.target() == .Windows || offer.displays.any({ display => !display.is_screen }) { return ["screen-sharing-v1", "computer-use-stream-v1"] }
+    if std.os.target() == .Windows || offer.displays.any({ display => !display.is_screen() }) { return ["screen-sharing-v1", "computer-use-stream-v1"] }
     ["screen-sharing-v1"]
 }
 
@@ -63,8 +63,8 @@ priv fn features(app: server.app.App) -> Vec<str> needs { server.app.AppHost } {
     let known = [name.clone() for name in FEATURES.split(" ")]
     known.append_cloned(screen_features(app))
     if server.desktops.can_set_up(app) { known.push("desktop-setup-v1".clone()) }
-    known.push("canonical-chat-v1".clone())
     if app.settings.has_tools { known.append_cloned(["live-preview-v1", "browser-host-v1"]) }
+    known.push("canonical-chat-v1".clone())
     if app.settings.watches_git { known.push("workspace-git-v1".clone()) }
     for name in CHAT_FEATURES.split(" ") { known.push(name.clone()) }
     if app.settings.has_tools { known.push("plugins-v2".clone()) }

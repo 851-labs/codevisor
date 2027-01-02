@@ -1,0 +1,106 @@
+/// What the sheet says at each step, and what can be done then.
+namespace client.add_project
+
+/// The names of the machine that gets the project, and of the one that has it.
+struct Places { target: str, source: str = "" }
+struct Words { icon: client.icons.Icon, title: str, message: str }
+struct Action { title: str, msg: Msg }
+
+fn Clone.repository(s: Clone) -> Repository {
+    match s {
+        .Editing(r) | .Queued(r, _) | .Waiting(r, _, _) | .SignIn(r, _) | .Authorizing(r, _) | .Copying(r, _, _)
+        | .Interrupted(r, _) | .Failed(r, _) => r.clone()
+    }
+}
+fn Repository.title(r: Repository) -> str {
+    if r.source is .Inspect(_, p) | .Copy(_, p, _, _) { return p.name.clone() }
+    let name = r.folder()
+    if name.is_empty() { "repository" } else { name }
+}
+fn Clone.words(s: Clone, at: Places) -> Words {
+    let r = s.repository()
+    let name = r.title()
+    let site: Option<str> = match s {
+        .SignIn(_, host) => .Some(host.clone()), .Authorizing(_, login) => .Some(login.flow.host.clone())
+        .Editing(_) | .Queued(_, _) | .Waiting(_, _, _) | .Copying(_, _, _) | .Interrupted(_, _) | .Failed(_, _) =>
+            .None
+    }
+    if site is .Some(host) {
+        let service = service_name(host)
+        let machine = if r.publishing() { at.source } else { at.target }
+        return Words {
+            icon: .Key, title: "Sign In to $service"
+            message: "$machine needs to sign in to $service to continue with $name."
+        }
+    }
+    if r.publishing() {
+        return Words {
+            icon: .Upload, title: "Add a remote for $name"
+            message: "To use $name on ${at.target}, it needs a Git remote to clone from."
+        }
+    }
+    let done = s is .Queued(_, _) | .Waiting(_, _, _) | .Copying(_, _, _) | .Interrupted(_, _)
+    Words {
+        icon: .Download, title: if done { "Clone $name to ${at.target}" } else { "Clone $name to ${at.target}?" }
+        message: if r.source is .New { std.text.trim(r.url).clone() }
+            else { "$name isn’t on ${at.target} yet. We’ll clone it there so you can use it." }
+    }
+}
+fn service_name(host: str) -> str {
+    match host {
+        "github.com" => "GitHub", "gitlab.com" => "GitLab", "bitbucket.org" => "Bitbucket", _ => host.clone()
+    }
+}
+fn Clone.activity(s: Clone) -> Option<str> {
+    match s {
+        .Queued(_, task) | .Waiting(_, task, _) => .Some(stage(task))
+        .Copying(_, _, progress) => {
+            let .Some(now) = progress else { return .Some("Cloning repository…") }
+            let percent = if now.percent is .Some(n) { " $n%" } else { "" }
+            .Some("Cloning · ${now.stage.text()}$percent")
+        }
+        .Authorizing(_, _) => .Some("Waiting for sign-in…")
+        .Editing(_) | .Failed(_, _) | .Interrupted(_, _) | .SignIn(_, _) => .None
+    }
+}
+/// The last one is what Return does.
+fn Clone.actions(s: Clone) -> Vec<Action> {
+    match s {
+        .Editing(r) => {
+            let .Copy(_, project, source, _) = r.source else { return [action("Clone", .Git(.Start))] }
+            if project.repo_url is .Some(_) { return [action("Clone Project", .Git(.Start))] }
+            let first = source.needs_initial_commit
+            [action(if first { "Create Initial Commit and Publish" } else { "Publish" }, .Git(.Publish))]
+        }
+        .SignIn(r, _) => r.edit_or(action("Sign In", .Git(.Login)))
+        .Authorizing(_, login) => {
+            if login.page() is .None { return [] }
+            let opened = login.browser is .Open
+            let site = service_name(login.flow.host)
+            [action(if opened { "Open $site Again" } else { "Open $site" }, .Git(.Verify(.Open)))]
+        }
+        .Interrupted(_, _) => [action("Check Progress", .Git(.Start))]
+        .Failed(r, _) => {
+            if !r.publishing() { return r.edit_or(action("Try Again", .Git(.Start))) }
+            if host(r.url) is .None { return [action("Review Remote", .Git(.Edit))] }
+            [action("Check Git Sign-In", .Git(.CheckAccess)), action("Review Remote", .Git(.Edit))]
+        }
+        .Queued(_, _) | .Waiting(_, _, _) | .Copying(_, _, _) => []
+    }
+}
+/// A project of another machine has nothing to edit, unless it has files to choose.
+priv fn Repository.edit_or(r: Repository, move next: Action) -> Vec<Action> {
+    let can = match r.source {
+        .New => true, .Inspect(_, _) => false, .Copy(_, _, source, _) => r.publishing() || !source.env_files.is_empty()
+    }
+    if can { [action("Edit", .Git(.Edit)), move next] } else { [move next] }
+}
+priv fn action(title: str, msg: Msg) -> Action { Action { title: title.clone(), msg: msg.clone() } }
+fn Clone.can_go_on(s: Clone) -> bool {
+    match s {
+        .Editing(r) => if r.publishing() { !std.text.trim(r.url).is_empty() } else { host(r.url) is .Some(_) }
+        .Authorizing(_, login) => login.browser is .Closed | .Open | .Failed
+        .SignIn(_, _) | .Interrupted(_, _) | .Failed(_, _) => true
+        .Queued(_, _) | .Waiting(_, _, _) | .Copying(_, _, _) => false
+    }
+}

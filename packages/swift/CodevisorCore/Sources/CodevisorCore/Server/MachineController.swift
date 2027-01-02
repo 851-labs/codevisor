@@ -26,6 +26,7 @@ public final class MachineController {
   let requestGate: ServerRequestGate
   let fileCache: (any ServerFileCaching)?
   private let key = "machines"
+  @ObservationIgnored var sandboxDeletionLooks = SandboxDeletion.looks
   let updatePollInterval: Duration
   let updatePollAttempts: Int
   let updateScheduler: ServerUpdateScheduler

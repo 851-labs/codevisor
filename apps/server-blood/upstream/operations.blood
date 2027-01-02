@@ -1,5 +1,6 @@
 namespace server.upstream
 
+// Independent: a server with a sign-in and one without can both be connected now or later.
 pub struct Making { pub credential: Option<server.values.Value> = .None, pub in_background: bool = false }
 
 priv const LIVE_STATES: str = "connected connecting"
@@ -65,9 +66,8 @@ pub fn update_server(app: server.app.App, id: str, request: server.values.Value,
 
     let before = secrets_of(app, current)?
     let after = with_credential(updated_secrets(before, request), credential)
-    let has_new_credential = !part_of(before.record("oauth"), "credential").same_as(part_of(after.record("oauth"), "credential"))
-    let next = Edit { current, request: request.clone(), url, command, before, after, credential: credential.clone(), has_new_credential }
-    if has_new_credential { app.upstreams.end_session(id) }
+    let next = Edit { current, request: request.clone(), url, command, before, after, credential: credential.clone() }
+    if next.has_new_credential() { app.upstreams.end_session(id) }
     if next.changes_definition() || !next.is_on() { app.upstreams.close(app, id) }
     let patch = next.patch()
     let saved = if next.before.same_as(next.after) { save_record(app, id, patch)? } else { replace_secrets(app, id, patch, { latest => with_credential(updated_secrets(latest, request), credential) })? }
@@ -129,7 +129,6 @@ priv struct Edit {
     before: server.values.Value,
     after: server.values.Value,
     credential: Option<server.values.Value>,
-    has_new_credential: bool,
 }
 
 priv fn Edit.chosen(edit: Edit, name: str) -> Option<server.values.Value> {
@@ -143,11 +142,13 @@ priv fn Edit.auth(edit: Edit) -> str { edit.request.owned("authType") ?? edit.cu
 
 priv fn Edit.waits_for_sign_in(edit: Edit) -> bool { edit.auth() == "oauth" && !has_sign_in(edit.after) }
 
+priv fn Edit.has_new_credential(edit: Edit) -> bool { !part_of(edit.before.record("oauth"), "credential").same_as(part_of(edit.after.record("oauth"), "credential")) }
+
 priv fn Edit.changes_definition(edit: Edit) -> bool {
     let current = edit.current
     let has_new_args = !(edit.chosen("args") ?? server.values.missing()).same_as(part_of(current, "args"))
     let has_new_scope = edit.request.owned("oauthScope") is .Some(_) && edit.request.owned("oauthScope") != current.owned("oauthScope")
-    edit.has_new_credential || edit.url != current.owned("url") || edit.command != current.owned("command") || has_new_args || has_new_scope || edit.auth() != current.said("authType") || !has_same_connection(edit.before, edit.after)
+    edit.has_new_credential() || edit.url != current.owned("url") || edit.command != current.owned("command") || has_new_args || has_new_scope || edit.auth() != current.said("authType") || !has_same_connection(edit.before, edit.after)
 }
 
 priv fn Edit.patch(edit: Edit) -> server.values.Value {
@@ -166,7 +167,7 @@ priv fn Edit.patch(edit: Edit) -> server.values.Value {
         patch.put("connectionState", server.values.text(if edit.waits_for_sign_in() { "needsAuthorization" } else { DISCONNECTED }))
         patch.put("toolCount", server.values.number(0))
     } else if current.owned("detail") is .Some(detail) { patch.put("detail", server.values.text(detail)) }
-    if edit.has_new_credential && edit.credential is .Some(given) {
+    if edit.has_new_credential() && edit.credential is .Some(given) {
         if given.is_null() { patch.put("detail", server.values.text("${current.said("name")} was signed out on another of your machines. Authorize it again.")) }
     }
     patch

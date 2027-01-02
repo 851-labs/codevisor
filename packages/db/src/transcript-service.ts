@@ -7,7 +7,7 @@ import { idRows } from "./common-rows.js"
 import { attempt } from "./errors.js"
 import { canonicalUuid } from "./ids.js"
 import { listPromptQueueSync } from "./row-mappers.js"
-import { rowReader, text as textColumn } from "./row-reader.js"
+import { integer, rowReader, text as textColumn } from "./row-reader.js"
 import { sessionActionRows } from "./rows.js"
 import type { ServiceContext } from "./service-context.js"
 import type { CodevisorDatabaseService } from "./service.js"
@@ -23,6 +23,7 @@ export const makeTranscriptService = (
   | "getSessionDetail"
   | "getTranscriptPage"
   | "getTranscriptItemDetails"
+  | "getTranscriptRecordPosition"
   | "getTranscriptBodyPage"
   | "appendConversationItem"
   | "hasConversationMessage"
@@ -39,6 +40,7 @@ export const makeTranscriptService = (
     | "getSessionDetail"
     | "getTranscriptPage"
     | "getTranscriptItemDetails"
+    | "getTranscriptRecordPosition"
     | "getTranscriptBodyPage"
     | "appendConversationItem"
     | "hasConversationMessage"
@@ -71,6 +73,13 @@ export const makeTranscriptService = (
           return readTranscriptPage(sqlite, sessionId, session, rawBefore, limit, forward)
         })()
       ),
+    getTranscriptRecordPosition: (rawSessionId, recordId) =>
+      attempt("getTranscriptRecordPosition", () => {
+        const sessionId = canonicalUuid(rawSessionId)
+        getSession(sessionId)
+        const row = sqlite.prepare(chatItemSql.holderPosition).get(sessionId, recordId, recordId)
+        return row === undefined ? undefined : positionRows.one(row).position
+      }),
     getTranscriptItemDetails: (rawSessionId, itemId, after) =>
       attempt("getTranscriptItemDetails", () =>
         readTranscriptStatePage(sqlite, canonicalUuid(rawSessionId), itemId, after)
@@ -226,6 +235,8 @@ const touchSession = (sqlite: ServiceContext["sqlite"], sessionId: string, now: 
   sqlite.prepare(touchSessionSql).run(now, sessionId)
 }
 
+const positionRows = rowReader({ position: integer })
+
 const hasMessage = (
   sqlite: ServiceContext["sqlite"],
   rawSessionId: string,
@@ -282,6 +293,8 @@ const chatItemSql = {
   latest: "select id from chat_items where session_id = ? order by position desc limit 1",
   setStatus:
     "update chat_items set status = ?, updated_at = ?, revision = revision + 1 where id = ?",
+  holderPosition: `select position from chat_items
+               where session_id = ? and (id = ? or instr(?, id || ':') = 1)`,
   hasMessage: "select 1 from chat_items where session_id = ? and message_id = ? limit 1",
   answerAfterMessage: `select 1
                from chat_items as input

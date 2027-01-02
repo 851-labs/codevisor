@@ -17,7 +17,7 @@ The trials ran on Ubuntu 24.04 in a container with an NVIDIA GPU and without a s
 - [x] Hebrew and Arabic, alone and in one line with English: names, buttons, fields, the caret and the selection.
 - [x] Pictures, links and words from Chrome and Firefox, dragged or copied into a message, and words from a field into a page. Files to and from file managers.
 - [x] Links, folders and saved files open in the apps of the system, which come to the front, also when the browser was open already. On small desktops such as sway, where a link's program is the browser itself, a second link opens too.
-- [x] Web pages in a pane, on Wayland and X11, at 100, 150 and 200 %: links, new tabs, pop-ups, forms, menus, tooltips, the questions of a page, downloads, files for a page, full screen, copy and paste with other programs, files, words and pictures dragged into a page and out of it, and Chinese with an input method. The app's shortcuts work in a page, and Tab goes into it and out again. The package brings Chromium with its sandbox. Pages that can be dark are so while the app is. `browser.md` says how it works.
+- [x] Web pages in a pane, on Wayland and X11, at 100, 150 and 200 %: links, new tabs, pop-ups, forms, menus, tooltips, the questions of a page, downloads, files for a page, full screen, copy and paste with other programs, files, words and pictures dragged into a page and out of it, Chinese with an input method, and the tools for developers. The app's shortcuts work in a page, and Tab goes into it and out again. The package brings Chromium with its sandbox. Pages that can be dark are so while the app is. `browser.md` says how it works.
 - [x] Who signs in on a web page stays signed in after a restart of the app, a logout and a crash, separately for each machine. Settings → Delete app data removes it too. Only the installed app keeps anything, and a trial begins empty each time.
 - [x] Sign in to the Codevisor account in the browser of the system, which opens the app again with the answer. The sign-in stays after a restart, in files that only this person can read, and signing out takes it away. Tried with a made-up cloud.
 - [x] Emoji in color, from a font of pictures as in Ubuntu and from one of shapes as in Fedora.
@@ -33,17 +33,24 @@ What people see every day comes first.
 - [ ] (M) Web pages with a screen reader. It reads the buttons around a page, and nothing in it.
 - [ ] (S) The suggestions of a field in a page (`<datalist>`). Chromium doesn't give them to us without a window.
 - [ ] (S) Upload a whole folder to a page. The page gets its files without the folder's names, and a folder with a single file gives it nothing. Chromium asks in a window of its own first, and ends when it can't open one.
-- [ ] (S) The tools for developers, which open where nobody sees them, printing, touch, and pasting with the middle button in web pages.
+- [x] The middle button in web pages: it pastes what was selected last in any program, and what somebody selects in a page can be pasted elsewhere the same way, but never a password. On a link it opens a tab.
+- [x] (M) Use the whole app with a finger on a touchscreen, on Wayland. A tap is a click, a second one close to it a double click. Moving scrolls and glides on, and two fingers zoom. Resting and letting go opens the menu, and resting and then moving drags or selects. The window moves by its toolbar and grows at its edges. Web pages get the fingers themselves. Hold a word there to copy it, a link for its menu, or a field to paste. Before, no finger did anything, in the app or in a page.
+- [x] (S) Use the window on a tablet without a keyboard. It looked inactive there, and its rows took no click.
+- [ ] (S) The same touch on X11. There a finger is a mouse, so it selects where it should scroll.
+- [ ] (S) Handles at both ends of a selection in a web page, to make it longer with a finger.
+- [ ] (S) Printing in web pages.
 - [ ] (M) A real screen with 120 Hz, and one with 240. A frame takes about 2 ms with an NVIDIA card and 20 to 35 without one, but nobody has seen it on such a screen.
-- [ ] (M) Messages in Hebrew and Arabic: their bold words, code and links stand from the left to the right, and so does a wrapped line that starts with an English word. `ui/text/rich.blood` puts a line together without a direction, so it is the same on a Mac.
+- [x] Messages in Hebrew and Arabic, on every system: bold words, code, links, lists and wrapped lines are in the order in which people read them, in the transcript, the message field and the sidebar, with selection and caret.
 - [ ] (S) Scroll with a real touchpad on X11. It is smooth and glides there, and a finger should move the page as far as on Wayland, but no machine here has one.
 - [ ] (M) Present on Wayland with NVIDIA's driver. The trial machine's driver couldn't, so there the client used software. X11 works with it.
 - [ ] (S) Compare text and glass with the Mac at 200 %. So far that was done at 100 % only. The size of emoji above 13 pt is an assumption.
 - [ ] (S) Measure the start and the memory again once glass is compiled ahead. Before: 315 ms to the window and 392 to the first picture with a GPU, 359 and 385 without, and 74 and 131 MB of its own.
-- [ ] (S) A window without any keyboard attached looks inactive, because only the keyboard's focus tells the client that it is active.
 - [ ] (S) Save a speed baseline for a Linux machine, so that `./b speed` can tell when something gets slower.
-- [ ] (M) Packages from our own feed for apt and dnf, or from the distributions. Until then a person downloads the first one.
-- [ ] (S) Remove the newer versions in `~/.codevisor/versions` when the package goes. A package can't touch home folders, so they stay and take about 800 MB each.
-- [ ] (S) Build the packages and the archive of the feed in the release job. So far `./b package` makes the packages by hand, and nothing is published.
-- [ ] (S) The command `codevisor` in the package, for people who use it in a terminal. `install.sh` gives it to servers.
-- [ ] (S) Share the small wgpu as a finished library, so that a checkout without Rust gets it too.
+- [ ] (M) Packages from our own feed for apt and dnf, or from the distributions. Until then a person downloads the first one. [The plan](../LINUX-FEED.md)
+- [x] (S) Remove the newer versions in `~/.codevisor/versions`, about 800 MB each, when the package goes. The person's data and a server of `install.sh` stay.
+- [ ] (S) Build the packages and the archive of the feed in the release job. So far `./b package` makes the packages by hand, and nothing is published. [The plan](../LINUX-FEED.md)
+- [x] (S) The command `codevisor` in the package, for people who use it in a terminal. `install.sh` gives it to servers.
+
+## Later
+
+- [ ] (S) Build the client on Linux without Rust. It needs two finished libraries, the small wgpu and the networking library: the release job could upload them beside GhosttyKit under `dev-artifacts`, named by the hash of what they are made from, and only a checkout without Rust would take them. For now `./b` says in one sentence how to install Rust, because that is one command and no user of the app notices the difference.

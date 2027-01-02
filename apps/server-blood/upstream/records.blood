@@ -1,13 +1,12 @@
 namespace server.upstream
 
-pub const MISSING_SERVER: str = "MCP server not found: "
 priv const HIDDEN: str = "updatedAt createdAt secretCipher"
 
 priv struct Change { before: server.values.Value, after: server.values.Value }
 
 pub fn record_of(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
     let known = stored(try app.with_store({ mut store => server.mcp.server_with(mut store.db, id)? }))?
-    known ?? fail problem("$MISSING_SERVER$id")
+    known ?? fail missing(id)
 }
 
 pub fn all_records(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { Problem } {
@@ -15,7 +14,7 @@ pub fn all_records(app: server.app.App) -> Vec<server.values.Value> needs { serv
 }
 
 pub fn save_record(app: server.app.App, id: str, patch: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
-    let change = stored(try app.with_store({ mut store => changed(mut store, id, patch)? }))? ?? fail problem("$MISSING_SERVER$id")
+    let change = stored(try app.with_store({ mut store => changed(mut store, id, patch)? }))? ?? fail missing(id)
     announce(app, change)
     change.after.clone()
 }

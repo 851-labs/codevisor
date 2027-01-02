@@ -15,7 +15,8 @@ static int g_asked;
     else if (events.firstObject.keyCode == kVK_Return) {
         if (client.hasMarkedText) [client insertText:@"한" replacementRange:all];
         [client doCommandBySelector:@selector(insertNewline:)];
-    } else [client doCommandBySelector:@selector(moveToBeginningOfParagraph:)];
+    } else if (events.firstObject.keyCode == kVK_DownArrow) [client insertText:@"\037" replacementRange:all];
+    else [client doCommandBySelector:@selector(moveToBeginningOfParagraph:)];
 }
 @end
 
@@ -40,12 +41,19 @@ int main(void) {
         uint8_t text[16] = { 0 };
         CHECK(blood_ui_ime_preedit(g_host, text, sizeof text) == 3u && strcmp((char *)text, "カ") == 0);
 
+        // An arrow that comes back as its old character isn't text, and what is being composed stays.
+        take(GOT_KEY);
+        press(@"\uF701", kVK_DownArrow, 0);
+        CHECK(g_count == 0u, "%llu", g_count);
+        CHECK(blood_ui_ime_commit(g_host, text, sizeof text) == 0u);
+        CHECK(blood_ui_ime_preedit(g_host, text, sizeof text) == 3u && strcmp((char *)text, "カ") == 0);
+
         // What the input method has no use for still arrives.
         press(@"a", kVK_ANSI_A, CTRL);
-        CHECK(g_asked == 2 && g_count == 1u && g_got[0].a == 'a' && g_got[0].mods == CTRL);
+        CHECK(g_asked == 3 && g_count == 1u && g_got[0].a == 'a' && g_got[0].mods == CTRL);
         // Command chords belong to the menu bar and the app.
         press(@"y", kVK_ANSI_Y, CMD);
-        CHECK(g_asked == 2 && g_count == 1u && g_got[0].a == 'y');
+        CHECK(g_asked == 3 && g_count == 1u && g_got[0].a == 'y');
 
         // The same Return can commit the last Hangul syllable and come back as a command.
         [view setMarkedText:@"한" selectedRange:NSMakeRange(1, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
@@ -55,6 +63,10 @@ int main(void) {
         CHECK(g_count == 1u && g_got[0].a == 13 && g_got[0].mods == UI_MOD_CONFIRMED);
         press(@"\r", kVK_Return, 0);
         CHECK(g_count == 1u && g_got[0].a == 13 && g_got[0].mods == 0u);
+        // With nothing composed, the app gets the arrow itself.
+        press(@"\uF701", kVK_DownArrow, 0);
+        CHECK(blood_ui_ime_commit(g_host, text, sizeof text) == 0u);
+        CHECK(g_count == 1u && g_got[0].kind == GOT_KEY && g_got[0].a == 0xF701);
         blood_ui_close(g_host);
         puts("ok");
     }

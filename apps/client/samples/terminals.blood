@@ -24,6 +24,7 @@ priv struct Question {
     id: core.RequestId, target: client.workspaces.Target, request: client.workspaces.TerminalRequest
 }
 priv struct Bank { serial: u64 = 0, pending: Vec<Question> = [], shells: Vec<Shell> = [], next: u64 = 0 }
+// Not a state: `command` is what somebody typed in a sample.
 priv struct Shell {
     target: client.workspaces.Target, session: str, grid: client.workspaces.Grid
     output: str, sequence: u64 = 1, wire: u64 = 0, acknowledged: u64 = 0, command: str = ""

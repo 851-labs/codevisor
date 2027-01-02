@@ -5,6 +5,7 @@ struct BotManagementModifier: ViewModifier {
   @Environment(AppEnvironment.self) private var environment
   @Binding var editing: BotEditorTarget?
   @Binding var deleting: Bot?
+  @Binding var failure: BotActionFailure?
   var onCreated: (Bot) -> Void = { _ in }
   var onArchive: (Bot) -> Void = { _ in }
   var onDeleted: (Bot) -> Void = { _ in }
@@ -24,17 +25,21 @@ struct BotManagementModifier: ViewModifier {
       } message: { bot in
         Text(Bot.deletionMessage)
       }
+      .alert(
+        failure?.title ?? "",
+        isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }),
+        presenting: failure
+      ) { _ in
+        Button("OK", role: .cancel) {}
+      } message: { failure in
+        Text(failure.message)
+      }
   }
 
   private func delete(_ bot: Bot) {
     onDeleted(bot)
     Task {
-      do {
-        try await environment.bots.delete(bot)
-        environment.botSections.forget(bot.id)
-      } catch {
-        ErrorReporter.shared.report("Couldn't delete bot", error: error)
-      }
+      if let failed = await environment.deleteBot(bot) { failure = failed }
     }
   }
 }
@@ -43,12 +48,14 @@ extension View {
   func botManagement(
     editing: Binding<BotEditorTarget?>,
     deleting: Binding<Bot?>,
+    failure: Binding<BotActionFailure?>,
     onCreated: @escaping (Bot) -> Void = { _ in },
     onArchive: @escaping (Bot) -> Void = { _ in },
     onDeleted: @escaping (Bot) -> Void = { _ in }
   ) -> some View {
     modifier(
       BotManagementModifier(
-        editing: editing, deleting: deleting, onCreated: onCreated, onArchive: onArchive, onDeleted: onDeleted))
+        editing: editing, deleting: deleting, failure: failure, onCreated: onCreated, onArchive: onArchive,
+        onDeleted: onDeleted))
   }
 }

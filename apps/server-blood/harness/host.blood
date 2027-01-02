@@ -8,6 +8,7 @@ pub linear struct Host {
     pub environments: server.environment.Environments,
     pub trees: server.processes.Trees,
     pub crew: server.processes.Crew,
+    pub starts: Starts,
     pub callbacks: Callbacks,
     pub flags: FlagSupport,
     pub memory: Memory,
@@ -33,6 +34,7 @@ pub fn Host.new(
         environments: environments.share(),
         trees: trees.share(),
         crew: server.processes.Crew.new(),
+        starts: Starts.new(),
         callbacks: move callbacks,
         flags: FlagSupport.new(),
         memory: Memory.new(),
@@ -49,6 +51,7 @@ pub fn Host.share(host: Host) -> Host {
         environments: host.environments.share(),
         trees: host.trees.share(),
         crew: host.crew.share(),
+        starts: host.starts.share(),
         callbacks: host.callbacks.share(),
         flags: host.flags.share(),
         memory: host.memory.share(),
@@ -61,10 +64,11 @@ pub fn Host.share(host: Host) -> Host {
 }
 
 pub fn Host.release(move host: Host) needs { std.sys.Fs } {
-    let Host { environments, trees, crew, callbacks, flags, memory, opencode, journal, home, data, folder } = move host
+    let Host { environments, trees, crew, starts, callbacks, flags, memory, opencode, journal, home, data, folder } = move host
     server.environment.Environments.release(move environments)
     server.processes.Trees.release(move trees)
     server.processes.Crew.release(move crew)
+    Starts.release(move starts)
     Callbacks.release(move callbacks)
     FlagSupport.release(move flags)
     Memory.release(move memory)

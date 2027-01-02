@@ -21,7 +21,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .ArchiveChild(_) | .RemoveArrival(_) => s.children.panel = .Closed
         .Children(event) => s.children.panel.on(event, mut cmds)
         .VisitChild(_, _) => s.children.panel = .Closed
-        .InstallPressed(_, _) | .Live(_) => {}
+        .InstallPressed(_, _) | .Live(_, _) => {}
         .ShowTool(id) => s.show_tool(id)
         .AddToChat => s.add_quote(mut cmds)
         .Locating(id) => if s.original is .Requested(q, _) { s.original = .Looking(id, q.clone()) }
@@ -50,6 +50,13 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         .Reading(line, id) => s.reading(line, id)
         .LoadingImage(file, id) => s.loading_image(file, id)
+        .LoadingSign(sign, id) => s.loading_sign(sign, id)
+        .LoadingShot(file, id) => s.loading_shot(file, id)
+        .LoadingBuildIcon(build, id) => s.loading_build_icon(build, id)
+        .Words(m) => s.on_words(m, mut cmds)
+        .WordsText(m) => return s.on_words_text(move m, mut cmds)
+        .Apps(m) => s.on_app(move m, mut cmds)
+        .DarkSigns(dark) => s.show_signs_for(dark, now)
         .Image(event) => s.image_arrived(move event, now)
         .Body(event) => s.receive_body(event, now)
         .BrowserStarted(id) => if s.browser is .Requested(url) { s.browser = .Opening(id, url.clone()) }
@@ -63,11 +70,16 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         .Event(event) => {
             let connection = event.connection.clone()
+            let before = s.running_turn()
             if !event.changes.is_empty() { s.hear(move event, now) }
+            s.note_end(move before, now)
             if connection is .Some(next) { s.connection_changed(next, mut cmds) }
             if s.stage is .Closed | .Failed { .. } { s.connection = .Hidden }
         }
-        .Opening => {
+        .SayAnswer => s.say_answer(mut cmds)
+        .Moved(machine) => s.home = .Some(move machine)
+        .Opening(machine) => {
+            s.home = .Some(move machine)
             s.stage = .Opening
             cmds.after(SLOW_AFTER, .Slow)
         }
@@ -102,6 +114,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.advance_plan()
             match move out {
                 .Some(.Preview(g)) => return .Some(.Preview(move g.files, g.index, g.focus))
+                .Some(.AgentSettings(obstacle)) => return .Some(.AgentSettings(move obstacle))
                 .Some(.RevealQuote { item_id, text }) => s.reveal(Source { item_id, text })
                 .Some(.Compact) => s.asks.push(.Send {
                     delivery: .Queue, text: "/compact", attachments: [], from: .None
@@ -136,22 +149,24 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             if !(s.search is .Open(r) && r.phase is .Paging(_, _, _)) { s.request_earlier() }
             s.earlier = .Asked { height }
         }
-        .LeftFirst => if s.earlier is .Asked { .. } { s.earlier = .Resting }
+        .LeftFirst => if s.earlier is .Asked { .. } { s.earlier = .Coming }
         .ToggleProgress => if has_tasks(s.known) {
             s.progress_panel = match s.progress_panel { .Collapsed => .Expanded, .Expanded => .Collapsed }
             return .Some(.Progress(s.chat.clone(), s.progress_panel))
         }
-        .PaneHeader(height) => {
-            s.transcript.top = s.transcript.top - s.pane_header + height
-            s.pane_header = height
+        .PaneHeader(header) => {
+            s.transcript.top = s.transcript.top - s.pane_header.h + header.h
+            s.pane_header = header
         }
         .TypedAt(at) => s.typed = .Some(at)
+        .Transcript(.OpenDivider { row, me }) => s.open_words(row, me, mut cmds)
         .Transcript(.OpenAttachment { row, index, me }) => return s.preview(row, index, me)
         .Transcript(m) => {
             let toggle: Option<transcript.LineId> = if m is .ToggleStep { line, .. } { .Some(line) } else { .None }
             let out = cmds.scope({ (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut c =>
                 s.transcript.on(move m, mut c)
             }
+            s.look_ahead()
             if toggle is .Some(line) && s.transcript.opened_step(line) is .Some(id) {
                 if s.known.request is .Some(.Question(q)) {
                     for item in s.known.items {
@@ -166,6 +181,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                     }
                 }
                 s.open_body(id)
+                s.want_shots(id, now)
                 for item in s.known.items {
                     if item is .Turn(t) && t.details is .OnServer | .Failed(_) && row_id(t.id, "work") == id {
                         s.asks.push(.Details(t.id.clone()))
@@ -175,6 +191,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             }
             if toggle is .Some(_) { s.drop_hidden(now) }
             if out is .Some(.AddToChat) { s.add_quote(mut cmds); return .None }
+            if s.app_said(out, mut cmds) { return .None }
             if s.agent_action(out, mut cmds) { return .None }
             return s.on_transcript(move out, now)
         }
@@ -184,9 +201,10 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
 fn State.on_transcript(mut s: State, move out: Option<transcript.Out>, now: u64) -> Option<Out> {
     match move out {
         .Some(.RevealQuote { item_id, text }) => s.reveal(Source { item_id, text })
+        .Some(.OpenImage(source)) => return s.open_shot(source)
         .Some(.LoadAttachment(file)) => s.want_image(file, now)
         .Some(.OpenFile(path)) => return .Some(.OpenFile(path))
-        .Some(.OpenLink(to)) => if kit.is_web_url(to) { s.browser = .Requested(to) }
+        .Some(.OpenLink(to)) => return s.follow_link(to)
         .Some(.AccountSettings(row)) => if s.access is .Interactive && s.stage is .Open {
             for item in s.known.items {
                 if item is .Turn(t) && t.progress is .Account(issue, _) && row == row_id(t.id, "end") {
@@ -249,6 +267,7 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
         s.transcript.clear_rows()
         s.transcript.has_browser_tab = false
         s.tiles.clear()
+        s.art = Art { dark: s.art.dark, builds: s.art.builds }
         s.bodies.clear()
         s.stage = .Closed
         return
@@ -276,8 +295,10 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
                 s.earlier = if has_earlier { .Resting } else { .Complete }
                 for i in items { let _ = ids.insert(i.id().to_owned()) }
             }
+            .EarlierAway => if s.earlier is .Asked { .. } | .Coming { s.earlier = .Away }
             .Item(item) => {
                 if item is .Prompt(p) && p.source is .Written | .External { s.composer.sent() }
+                if item is .Turn(t) { s.keep_work_open(t) }
                 let _ = ids.insert(item.id().to_owned())
             }
             .Failed { reason } => s.stage = .Failed { reason: reason.clone() }
@@ -295,6 +316,7 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
     let paging = event.changes.any({ c => c is .Earlier { .. } })
     for change in move event.changes { s.known.apply(move change) }
     mark_failure(s.known, mut ids)
+    s.want_signs()
     let has_news = limited_turn(s.known) != limited || s.known.resume != planned || open_builds(s.known) != offered
     if has_news { s.note_resume() }
     let changed: Changed = if whole { .All } else { .Items(move ids) }
@@ -303,29 +325,17 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
     if paging {
         let rows = rows_of(s.known, changed, s.bodies, s.tiles, s.install, s.earlier, now, s.surroundings())
         s.transcript.sync_history(move rows, earlier_row_id(), now)
+        s.dress_apps()
         s.prepend_find()
     } else { s.sync_rows(changed, now) }
     s.drop_hidden(now)
     s.recheck_original(paging || whole)
 }
-/// Whether all that is new in a turn is more text at its end, as for nearly every event while an answer comes in.
-priv fn State.only_grew(s: State, t: client.chats.Turn) -> bool {
-    let n = s.known.items.len()
-    if n == 0 || t.parts.is_empty() { return false }
-    let .Turn(before) = s.known.items[n - 1] else { return false }
-    if before.id != t.id || before.parts.len() != t.parts.len() || before.details != t.details { return false }
-    if before.proposal != t.proposal { return false }
-    let last = t.parts.len() - 1
-    let .Said(old) = before.parts[last] else { return false }
-    let .Said(next) = t.parts[last] else { return false }
-    if old.id != next.id || old.more != next.more || old.attachments != next.attachments { return false }
-    for i in 0..last { if before.parts[i] != t.parts[i] { return false } }
-    before.progress is .Running(.Writing) && t.progress is .Running(.Writing)
-}
 /// Makes the rows those of the chat. Only the items in `changed` are made again.
 fn State.sync_rows(mut s: State, changed: Changed, now: u64) {
     let rows = rows_of(s.known, changed, s.bodies, s.tiles, s.install, s.earlier, now, s.surroundings())
     s.transcript.sync(move rows, now)
+    s.dress_apps()
     s.observe_timer(now)
     s.refresh_find(0)
 }
@@ -387,12 +397,4 @@ priv fn State.advance_plan(mut s: State) {
 priv fn bot_question(request: Option<client.chats.Request>) -> Option<client.chats.Request> {
     if request is .Some(.Question(q)) { return .Some(.Question(q.clone())) }
     .None
-}
-
-/// Reaching the first row and finding a match can both request the same page in one frame.
-fn State.request_earlier(mut s: State) {
-    if s.original is .Loading(_, _) | .LoadingTool(_, _) { return }
-    if s.earlier == .Resting && !s.asks.any({ a => a is .LoadEarlier }) {
-        s.asks.push(.LoadEarlier)
-    }
 }

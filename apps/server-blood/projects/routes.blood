@@ -4,7 +4,9 @@ pub fn project_reply(app: server.app.App, request: server.http.Request, mut conn
     if server.welcome.suggestion_reply(app, request)? is .Some(reply) { return .Some(reply) }
     if request.is("GET", "/v1/projects") { return .Some(server.http.ok(listed_projects(app)?)) }
     if request.is("POST", "/v1/projects") {
-        return .Some(server.http.created(probed(app, add_project(app, connection.shaped("CreateProjectRequest")?)?)?))
+        let wanted = connection.shaped("CreateProjectRequest")?
+        require_readable(wanted.said("folderPath"))?
+        return .Some(server.http.created(probed(app, add_project(app, wanted)?)?))
     }
     if request.is("POST", "/v1/projects/scratch") { return .Some(scratch_reply(app, connection.shaped("CreateScratchProjectRequest")?)?) }
     if request.path.starts_with("/v1/projects/from-git") || request.path.starts_with("/v1/projects/clone-") { return cloning_reply(app, request, mut connection)? }

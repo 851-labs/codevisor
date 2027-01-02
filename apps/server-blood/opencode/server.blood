@@ -57,7 +57,7 @@ pub fn Server.ask(engine: Server, ask: Ask) -> server.values.Value needs { serve
     let request = engine.request_to("${ask.path}${ask.place()}")
     request.method = ask.method.clone()
     if ask.body is .Some(body) {
-        request.body = body.to_json()
+        request.body = server.https.text_body(body.to_json())
         request.headers.push(server.https.Header { name: "content-type", value: "application/json" })
     }
     match try request.send() {
@@ -105,7 +105,7 @@ priv fn Server.request_to(engine: Server, path: str) -> server.https.Request {
         url: "${engine.url}$path",
         headers: [server.https.Header { name: "authorization", value: "Basic ${engine.token}" }],
         timeout_ms: ANSWER_PATIENCE_MS,
-        is_local: true,
+        reach: .ThisMachine,
     }
 }
 

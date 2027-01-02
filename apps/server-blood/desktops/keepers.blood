@@ -2,17 +2,16 @@ namespace server.desktops
 
 pub enum Keeper { Systemd { through: Vec<str> }, Process }
 
-pub struct Keepers { pub current: Keeper, pub other: Keeper }
-
 pub const COMMAND: str = "cli"
 
 priv const LOG_LINES: u64 = 15
 priv const STOP_MS: u64 = 5000
 
-fn Machine.keepers(machine: Machine) -> Keepers needs { MachineHost } {
-    if machine.user_systemd() is .Some(through) { return Keepers { current: .Systemd { through: through.clone() }, other: .Process } }
-    Keepers { current: .Process, other: .Systemd { through: [] } }
-}
+/// Keeps what is set up on this machine now.
+fn Machine.keeper(machine: Machine) -> Keeper needs { MachineHost } { if machine.user_systemd() is .Some(through) { .Systemd { through: through.clone() } } else { .Process } }
+
+/// The one that an earlier setup of the same machine can have used.
+fn Keeper.other(keeper: Keeper) -> Keeper { if keeper is .Process { .Systemd { through: [] } } else { .Process } }
 
 fn Keeper.kind(keeper: Keeper) -> str { if keeper is .Process { "process" } else { "systemd-user" } }
 

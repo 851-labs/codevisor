@@ -13,6 +13,7 @@
 #endif
 #define STARTER INSTALLED "/codevisor-app"
 #define SERVER_NAME "codevisor-server"
+#define COMMAND_NAME "codevisor"
 
 enum Holder { Nobody, OurServer, PersonsServer };
 

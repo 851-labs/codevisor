@@ -5,8 +5,13 @@ pub enum Msg {
     Dismiss, Retry, Move(Corner), Grow(f32), ResetSize, Drag(ui.DragEvent, ui.Rect, ui.Size)
     /// What a click does: the app comes to the front on this computer. For another one its desktop opens.
     Press, Menu
-    Resize(ui.DragEvent, f32, f32, i32, i32)
+    Resize(ui.DragEvent, f32, f32, i32, i32), Heard(News)
+}
+/// What its worker says.
+pub enum News {
     Waiting, Starting(str), Ended, Failed(str), OffScreen(bool)
+    /// The agent went on to another app.
+    Renamed(str)
     Picture(kit.video.Surface, u64), Cursor(Option<kit.video.Cursor>)
 }
 
@@ -24,97 +29,146 @@ enum Playback {
 @derive(Copy, Eq) enum Sight { OnScreen, OffScreen }
 /// What the live view asks of the app around it.
 pub enum Wish { ShowApp(client.workspaces.ChatId), OpenDesktop(client.workspaces.MachineId) }
-enum Session { Away, Following(client.computer.Target, Playback), Dismissed(client.computer.Target) }
-pub struct State {
-    priv session: Session = .Away
-    priv generation: u64 = 0
+/// What the live views ask of the worker that brings their pictures.
+pub enum Order { Open(u64, client.computer.Target, client.computer.Begin), Close(u64) }
+/// One that is on has a number. Retry and Close give it another, and nothing of the old one counts any more.
+enum Session {
+    /// Its chat can't be seen. With how it starts once it can.
+    Away(client.computer.Begin)
+    Following(u64, Playback)
+    /// Somebody closed it. It comes back once the agent has paused and then uses an app anew.
+    Dismissed(u64)
+}
+/// The live view of one chat. Its place and size stay while somebody looks into another one.
+pub struct View {
+    priv target: client.computer.Target
+    priv session: Session = .Away(.Announced)
     priv placement: Placement = .Card(.TopRight)
     priv sizing: Sizing = .Rest(.Automatic)
-    priv pending: Vec<client.computer.Request> = []
-    /// Where it was closed. It stays closed while somebody looks into another chat.
-    priv closed: Vec<client.computer.Target> = []
+}
+/// The live views of a window: one for each chat that it has shown.
+pub struct State {
+    priv views: Vec<View> = []
+    priv last: u64 = 0
+    /// The size that somebody chose last. A chat that is new here begins with it.
+    priv area: Area = .Automatic
+    priv orders: Vec<Order> = []
     priv wish: Option<Wish> = .None
 }
 
 pub fn State.new() -> State { State {} }
 pub fn State.take_wish(mut s: State) -> Option<Wish> { std.mem.replace(mut s.wish, .None) }
-pub fn State.take_requests(mut s: State) -> Vec<client.computer.Request> { std.mem.take(mut s.pending) }
-pub fn State.accepts(s: State, generation: u64) -> bool {
-    generation == s.generation && !(s.session is .Away)
+pub fn State.take_orders(mut s: State) -> Vec<Order> { std.mem.take(mut s.orders) }
+pub fn View.number(v: View) -> Option<u64> {
+    match v.session { .Following(n, _) | .Dismissed(n) => .Some(n), .Away(_) => .None }
 }
-/// Only that chat draws it.
-pub fn State.is_about(s: State, chat: client.workspaces.ChatId) -> bool {
-    match s.session { .Following(t, _) | .Dismissed(t) => t.chat == chat, .Away => false }
+/// The one that the worker knows by this number.
+pub fn State.view(s: State, number: u64) -> Option<view View> {
+    for v in s.views { if v.number() == .Some(number) { return .Some(v) } }
+    .None
 }
-pub fn State.chat(s: State) -> Option<client.workspaces.ChatId> {
-    match s.session { .Following(t, _) | .Dismissed(t) => .Some(t.chat.clone()), .Away => .None }
+/// The one that this chat draws.
+pub fn State.of(s: State, chat: client.workspaces.ChatId) -> Option<view View> {
+    for v in s.views { if v.target.chat == chat && v.is_on() { return .Some(v) } }
+    .None
 }
-pub fn State.has_picture(s: State) -> bool { s.session is .Following(_, .Live { .. }) }
-pub fn State.follow(mut s: State, target: Option<client.computer.Target>) {
-    match target {
-        .None => {
-            if s.session is .Away { return }
-            s.session = .Away
-            s.pending.push(.Leave)
+fn View.is_on(v: View) -> bool { !(v.session is .Away(_)) }
+pub fn View.has_picture(v: View) -> bool { v.session is .Following(_, .Live { .. }) }
+
+/// The chats that can be seen now, in the order in which they matter. More than `VIEWS` don't get one.
+pub fn State.follow(mut s: State, targets: Vec<client.computer.Target>) {
+    let count = std.num.min(targets.len(), client.computer.VIEWS)
+    for v in mut s.views {
+        let is_seen = false
+        for i in 0..count { if targets[i] == v.target { is_seen = true } }
+        if is_seen { continue }
+        let (number, next) = match v.session {
+            .Away(_) => continue, .Following(n, _) => (n, client.computer.Begin.Announced)
+            .Dismissed(n) => (n, client.computer.Begin.AfterPause)
         }
-        .Some(next) => {
-            if s.session is .Following(current, _) && current == next { return }
-            if s.session is .Dismissed(current) && current == next { return }
-            s.start(next)
-        }
+        s.orders.push(.Close(number))
+        v.session = .Away(next)
+    }
+    for i in 0..count {
+        let known = s.views.find_index({ v => v.target == targets[i] })
+        if known is .None { s.views.push(View { target: targets[i].clone(), sizing: .Rest(s.area) }) }
+        let at = known ?? s.views.len() - 1
+        if s.views[at].session is .Away(begin) { s.start(at, begin) }
     }
 }
 
-fn State.start(mut s: State, t: client.computer.Target) {
-    s.generation += 1
-    if s.closed.contains(t) {
-        s.session = .Dismissed(t.clone())
-        s.pending.push(.Rest(t.clone(), s.generation))
-        return
-    }
-    s.session = .Following(t.clone(), .Nothing)
-    s.pending.push(.Follow(t.clone(), s.generation))
+fn State.start(mut s: State, at: u64, begin: client.computer.Begin) {
+    s.last += 1
+    s.orders.push(.Open(s.last, s.views[at].target.clone(), begin))
+    s.views[at].session = if begin is .AfterPause { .Dismissed(s.last) } else { .Following(s.last, .Nothing) }
 }
 
-pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
-    if s.session is .Dismissed(t) && m is .Starting(title) {
+/// Something that somebody did with the live view of this number, or that came of it.
+pub fn State.on(mut s: State, number: u64, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+    let at = s.views.find_index({ v => v.number() == .Some(number) }) ?? return
+    if s.views[at].session is .Dismissed(_) {
         // The agent had paused, and uses an app again.
-        let t = t.clone()
-        s.closed.retain { one => one != t }
-        s.session = .Following(move t, .Coming(title.clone()))
-    }
-    if !(s.session is .Following(_, _)) { return }
-    let .Following(t, playback) = move std.mem.replace(mut s.session, .Away) else {
+        if m is .Heard(.Starting(title)) { s.views[at].session = .Following(number, .Coming(title.clone())) }
         return
     }
-    let next: Playback = match move m {
+    match move m {
         .Dismiss => {
-            s.closed.push(t.clone())
-            s.start(t)
-            return
+            s.orders.push(.Close(number))
+            s.start(at, .AfterPause)
         }
         .Retry => {
-            s.generation += 1
-            s.pending.push(.Retry(t.clone(), s.generation))
-            move playback
+            let .Following(_, playback) = move std.mem.replace(mut s.views[at].session, .Away(.Now)) else { return }
+            s.orders.push(.Close(number))
+            s.start(at, .Now)
+            // The picture belongs to the old attempt. What went wrong stays until the new one has a picture.
+            let next: Playback = match move playback {
+                .Live { title, .. } | .Coming(title) => .Coming(move title), .Nothing => .Nothing
+                .Lost { title, reason } => .Lost { title: move title, reason: move reason }
+            }
+            s.views[at].session = .Following(s.last, move next)
         }
-        .Press => {
-            s.wish = .Some(if t.is_here() { .ShowApp(t.chat.clone()) } else { .OpenDesktop(t.machine.clone()) })
-            move playback
+        .Press => s.press(at)
+        .Menu => cmds.context_menu(s.views[at].menu())
+        .Move(corner) => s.views[at].placement = .Card(corner)
+        .Drag(e, r, room) => {
+            s.views[at].placement.drag(e, r, room)
+            // The engine leaves the click of what can be dragged to the drag.
+            if kit.images.gesture_of(e) is .Some(.Press) { s.press(at) }
         }
-        .Menu => { cmds.context_menu(s.menu(t, playback)); move playback }
-        .Move(corner) => { s.placement = .Card(corner); move playback }
-        .Grow(by) => { s.sizing.grow(by, playback.aspect()); move playback }
-        .ResetSize => { s.sizing = .Rest(.Automatic); move playback }
-        .Resize(e, width, aspect, x, y) => {
-            if s.placement is .Card(_) { s.sizing.resize(e, width, aspect, x, y) }
-            move playback
+        .Grow(by) => {
+            let aspect = s.views[at].aspect()
+            s.views[at].sizing.grow(by, aspect)
+            s.area = s.views[at].sizing.area()
         }
-        .Drag(e, r, room) => { s.placement.drag(e, r, room); move playback }
+        .ResetSize => {
+            s.views[at].sizing = .Rest(.Automatic)
+            s.area = .Automatic
+        }
+        .Resize(e, width, aspect, x, y) => if s.views[at].placement is .Card(_) {
+            s.views[at].sizing.resize(e, width, aspect, x, y)
+            if s.views[at].sizing is .Rest(area) { s.area = area }
+        }
+        .Heard(news) => s.views[at].hear(move news)
+    }
+}
+priv fn State.press(mut s: State, at: u64) {
+    let t = s.views[at].target
+    s.wish = .Some(if t.is_here() { .ShowApp(t.chat.clone()) } else { .OpenDesktop(t.machine.clone()) })
+}
+fn View.aspect(v: View) -> f32 { if v.session is .Following(_, play) { play.aspect() } else { 1.6 } }
+
+fn View.hear(mut v: View, move news: News) {
+    let .Following(number, playback) = move std.mem.replace(mut v.session, .Away(.Announced)) else { return }
+    let next: Playback = match move news {
         .Waiting | .Ended => .Nothing
         .Starting(title) => match move playback {
             .Lost { reason, .. } => .Lost { title: move title, reason: move reason }
             .Nothing | .Coming(_) | .Live { .. } => .Coming(move title)
+        }
+        .Renamed(name) => match move playback {
+            .Live { surface, number, cursor, sight, .. } => .Live { title: move name, surface, number, cursor, sight }
+            .Lost { reason, .. } => .Lost { title: move name, reason: move reason }
+            .Coming(_) => .Coming(move name), .Nothing => .Nothing
         }
         .Failed(reason) => match move playback {
             .Live { title, .. } | .Lost { title, .. } => .Lost { title: move title, reason: move reason }
@@ -145,10 +199,10 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             .Lost { title, reason } => .Lost { title: move title, reason: move reason }
         }
     }
-    s.session = .Following(move t, move next)
+    v.session = .Following(number, move next)
 }
 
-pub fn failed(why: client.desktops.Failure) -> Msg {
+fn failed(why: client.desktops.Failure) -> News {
     match why {
         .NothingToView(_) => .Waiting
         .StoppedOnHost | .SessionSwitched | .TakenOver(_) => .Ended
@@ -162,10 +216,10 @@ pub fn failed(why: client.desktops.Failure) -> Msg {
     }
 }
 
-pub fn State.expects(s: State, number: u64) -> bool {
-    match s.session {
+fn View.expects(v: View, number: u64) -> bool {
+    match v.session {
         .Following(_, .Coming(_)) | .Following(_, .Lost { .. }) => true
         .Following(_, .Live { number: last, .. }) => number > last
-        .Following(_, .Nothing) | .Dismissed(_) | .Away => false
+        .Following(_, .Nothing) | .Dismissed(_) | .Away(_) => false
     }
 }

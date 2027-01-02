@@ -12,7 +12,10 @@ pub struct Spec {
     pub files_from: Option<server.values.Value>,
 }
 
-priv struct Made { slug: str, checkouts: Vec<Checkout>, project: Option<str>, chat: Option<server.values.Value> }
+priv struct Made { slug: str, checkouts: Vec<Checkout>, home: Home }
+
+/// The home of a bot is made step by step: its chat belongs to its project.
+priv enum Home { Nothing, Project { id: str }, Inhabited { project: str, chat: server.values.Value } }
 
 priv const GREETING: str = "<codevisor-event type=\"bot.created\">\nThe user just created you and hasn't written to you yet. Introduce yourself now: send a short hello, then a second message that asks what they'd like you to do.\n</codevisor-event>"
 
@@ -39,7 +42,7 @@ pub fn build_bot(app: server.app.App, spec: Spec) -> server.values.Value needs {
     let name = std.text.trim(spec.name).clone()
     if name == "" { fail server.http.refused(422, "A bot needs a name") }
     let sources = sources_of(app, spec.projects)?
-    let made = Made { slug: claimed_slug(app, name)?, checkouts: [], project: .None, chat: .None }
+    let made = Made { slug: claimed_slug(app, name)?, checkouts: [], home: .Nothing }
     let built = try assemble(app, spec, name, sources, mut made)
     match built {
         .Ok(bot) => bot,
@@ -57,7 +60,7 @@ priv fn assemble(app: server.app.App, spec: Spec, name: str, sources: Vec<Source
         server.http.Refused { status, message, code, details } => fail server.http.Refused { status, message, code, details },
         server.http.Gone {} => fail server.http.refused(500, "The connection closed"),
         server.db.Failure { message, code, missing } => fail server.app.database_refusal(server.db.Failure { message, code, missing }),
-        server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, thrown } => fail server.app.runner_refusal(server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, thrown }),
+        server.link.Failure { operation, message, reason } => fail server.app.runner_refusal(server.link.Failure { operation, message, reason }),
     }
 }
 
@@ -69,7 +72,7 @@ priv fn put_together(app: server.app.App, spec: Spec, name: str, sources: Vec<So
 
     let home = app.with_store({ mut store => server.workspaces.create_project(mut store.db, server.values.object().with_text("folderPath", root).with_text("name", name))? })?
     let project = home.said("id")
-    made.project = .Some(project.clone())
+    made.home = .Project { id: project.clone() }
     let _ = app.say("project.created", project, server.projects.project_or_fail(app, project)?)?
 
     let workspace = server.db.new_id()
@@ -81,7 +84,7 @@ priv fn put_together(app: server.app.App, spec: Spec, name: str, sources: Vec<So
         .with_text("title", name)
     let chat = server.sessions.create_if_missing(app, wanted)?.session
     let _ = server.sessions.apply_update(app, chat.said("id"), server.values.object().with_text("title", name).with_text("titleIntent", "rename"))?
-    made.chat = .Some(chat.clone())
+    made.home = .Inhabited { project: project.clone(), chat: chat.clone() }
 
     let record = server.values.object()
         .with_text("id", spec.id)
@@ -115,8 +118,14 @@ priv fn claimed_slug(app: server.app.App, name: str) -> str needs { server.app.A
 }
 
 priv fn Made.undo(made: Made, app: server.app.App) needs { server.app.AppHost } {
-    if made.chat is .Some(chat) { let _ = try server.archives.retire_chat(app, chat) }
-    if made.project is .Some(project) { forget_home(app, project, made.chat) }
+    match made.home {
+        .Nothing => {},
+        .Project { id } => forget_home(app, id, .None),
+        .Inhabited { project, chat } => {
+            let _ = try server.archives.retire_chat(app, chat)
+            forget_home(app, project, .Some(chat.clone()))
+        },
+    }
     for back in 1..=made.checkouts.len() { made.checkouts[made.checkouts.len() - back].undo(app) }
     let options = server.values.object().with_text("trashRoot", app.settings.trash_root()).with_text("id", "bot-${made.slug}")
     let _ = try app.runner.checkouts("trashDirectory", [server.values.text(app.settings.places().bot(made.slug)), options])

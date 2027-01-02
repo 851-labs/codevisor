@@ -20,7 +20,7 @@ struct Take {
     /// What was said is at `at` in the text, and `len` long. Its last `unsure` bytes may still change.
     at: u64
     len: u64 = 0
-    unsure: u64 = 0
+    unsure: Option<u64> = .None
     /// The newest last.
     levels: Vec<f32> = []
 }
@@ -182,7 +182,8 @@ priv fn Take.write(mut t: Take, mut editor: ui.TextArea, settled: str, unsure: s
     let before = std.text.from_utf8_lossy(std.bytes.of_str(editor.text)[..t.at])
     let now = "$lead${fit_case(before, text)}"
     let end = t.at + t.len
-    t.unsure = std.num.min(std.text.trim(unsure).len, now.len)
+    let unsure = std.num.min(std.text.trim(unsure).len, now.len)
+    t.unsure = if unsure > 0 { .Some(unsure) } else { .None }
     if t.len == 0 && end < editor.text.len && !is_space(editor.text, end) {
         editor.stream(end, end, " ")
         editor.anchor = end
@@ -204,7 +205,7 @@ priv fn common_start(a: str, b: str) -> u64 {
     n
 }
 priv fn Take.settle(mut t: Take, mut editor: ui.TextArea) {
-    t.unsure = 0
+    t.unsure = .None
     // Nothing was said: not even a selection is gone.
     if t.len == 0 {
         let before = t.before.clone()
@@ -219,7 +220,7 @@ priv fn is_space(text: str, at: u64) -> bool {
 /// The words that may still change, in the text.
 pub fn State.unsure(s: State) -> Option<(u64, u64)> {
     let take = s.take() ?? return .None
-    if take.unsure == 0 { return .None }
+    let unsure = take.unsure ?? return .None
     let end = take.at + take.len
-    .Some((end - take.unsure, end))
+    .Some((end - unsure, end))
 }

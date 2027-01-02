@@ -15,6 +15,8 @@ pub service Setup {
 
 pub enum Action {
     Open, Finish, Install, ShowData
+    /// What the system has already decided about a folder, by its id. It never asks the person.
+    LookUp { folder: str }
     /// A new issue in the browser, which the person completes and posts.
     Report { title: str }
 }

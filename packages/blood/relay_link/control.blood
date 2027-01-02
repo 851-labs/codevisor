@@ -1,5 +1,6 @@
 namespace relay_link
 
+// Not a state: what the relay says of a machine, read once.
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Presence {
     device_id: str, public_key: str, online: bool, tunnel: Option<Tunnel> = .None
 }
@@ -46,6 +47,7 @@ fn Link.welcome(mut l: Link, frame: Control, notices: std.sync.Channel<Notice>) 
     note("relay welcome with ${machines.len()} machines")
     l.machines = move machines
     l.sync(notices)
+    let _ = notices.try_send(.Reached(true))
     let _ = notices.try_send(.Relays(frame.relays.clone() ?? []))
     let _ = notices.try_send(.Refresh)
     true

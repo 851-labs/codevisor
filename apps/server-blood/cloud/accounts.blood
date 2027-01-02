@@ -112,7 +112,7 @@ priv fn send(data: str, address: str, method: str, path: str, proof: Option<serv
     if body is .Some(_) { headers.push(server.https.Header { name: "content-type", value: "application/json" }) }
     let url = api_url(data, address, path)
     let text = if body is .Some(value) { value.to_json() } else { "" }
-    let answer = server.https.Request { url, method: method.clone(), headers, body: text, timeout_ms, most_bytes: API_BYTES, is_local: is_plain(address) }.send() catch { thrown => fail ApiFailure { message: thrown.message, status: 0 } }
+    let answer = server.https.Request { url, method: method.clone(), headers, body: server.https.text_body(text), timeout_ms, most_bytes: API_BYTES, reach: server.https.plain_or_secure(is_plain(address)) }.send() catch { thrown => fail ApiFailure { message: thrown.message, status: 0 } }
     Heard { status: answer.status, text: std.text.from_utf8_lossy(answer.body) }
 }
 

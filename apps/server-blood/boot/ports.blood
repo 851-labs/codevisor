@@ -53,6 +53,13 @@ pub fn last_port(data: str) -> Option<u16> needs { std.sys.Fs } {
     if is_port(port, 1) { .Some(port.to_u16()) } else { .None }
 }
 
+/// The server that took this port last.
+pub fn last_process(data: str, port: u64) -> Option<u64> needs { std.sys.Fs } {
+    let state = read_state(server.files.join(data, PORT_FILE))?
+    let pid = state.number_of("pid")?
+    if state.number_of("port") == .Some(port.to_f64()) && pid > 1.0 && pid.floor() == pid { .Some(pid.to_u64()) } else { .None }
+}
+
 pub fn remember_port(data: str, port: u16, boot_id: str) needs { server.app.AppHost } {
     let record = server.values.object().with_number("port", port.to_u64()).with_number("pid", std.sys.Process.pid().to_u64()).with_text("bootId", boot_id)
     if (try write_state(server.files.join(data, PORT_FILE), record)) is .Err(thrown) { std.sys.Stdio.eprintln("Could not record the listening port: ${thrown.message}") }

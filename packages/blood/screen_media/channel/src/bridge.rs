@@ -24,6 +24,9 @@ impl Bridge {
             1 => Ok(serde_json::to_vec(&app(&self.network))?),
             2 => {
                 let args = serde_json::from_slice(bytes)?;
+                if self.network.endpoint.endpoint_id().eq_ignore_ascii_case(field(&args, "hostKey")?) {
+                    self.network = runtime().block_on(network::mirror())?;
+                }
                 let here = runtime().block_on(self.network.address());
                 let body = start(&self.network, &here, &args)?;
                 self.state = State::Offered(field(&args, "hostKey")?.into());
@@ -200,4 +203,42 @@ unsafe extern "C" fn cv_media_v1(
         }
     })
     .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_app_can_look_at_what_it_shares_itself() -> Result<()> {
+        let host = runtime().block_on(network::current())?;
+        let own = host.endpoint.endpoint_id();
+        let mut viewer = Bridge::new()?;
+        let offer = viewer.call(2, &serde_json::to_vec(&serde_json::json!({
+            "hostKey": own, "nonce": "a".repeat(64),
+            "viewerId": "12345678-1234-1234-1234-123456789abc", "displayId": ""
+        }))?)?;
+        let offer: Value = serde_json::from_slice(&offer)?;
+        let key = field(&offer["app"], "key")?;
+        ensure!(key != own && offer["media"]["endpointId"] == key);
+
+        let visitor = network::expect(key, "scratch");
+        let shares = runtime().spawn(async move {
+            let network::Visitor { connection, control, .. } = visitor.await?;
+            control.send(MessageKind::Binary, &[1]).await?;
+            for _ in 2..=8 {
+                connection.accept_message_stream().await?.recv().await?;
+            }
+            connection.closed().await;
+            Ok::<_, anyhow::Error>(())
+        });
+        let addr = runtime().block_on(host.address());
+        let grant = serde_json::json!({
+            "endpointId": addr.endpoint_id, "directAddrs": addr.direct_addrs, "token": "scratch"
+        });
+        viewer.call(3, &serde_json::to_vec(&grant)?)?;
+        ensure!(matches!(viewer.state, State::Watching(_)));
+        drop(shares);
+        Ok(())
+    }
 }

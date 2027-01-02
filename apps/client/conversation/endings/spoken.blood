@@ -1,0 +1,58 @@
+/// An answer that arrives is said to somebody with a screen reader, whose cursor stays where it reads.
+namespace client.conversation
+
+/// Of a long answer only the beginning is said, which tells whether one wants to go there.
+priv const MOST_SAID: u64 = 300
+/// What was finished while the chat wasn't on screen isn't news when somebody opens it.
+priv const NEWS_FOR_NS: u64 = 3_000_000_000
+
+/// An answer that is done and not said yet.
+@derive(Eq) struct Unsaid { turn: str, since: u64 }
+
+fn State.running_turn(s: State) -> Option<str> {
+    if !s.known.is_running() { return .None }
+    .Some(s.known.items[s.known.items.len() - 1].id().to_owned())
+}
+/// `before` is the turn that ran before the last news.
+fn State.note_end(mut s: State, move before: Option<str>, now: u64) {
+    let .Some(turn) = move before else { return }
+    if s.running_turn() != .Some(turn.clone()) { s.unsaid = .Some(Unsaid { turn: move turn, since: now }) }
+}
+fn State.say_answer(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let .Some(answer) = std.mem.replace(mut s.unsaid, .None) else { return }
+    if cmds.now() > answer.since + NEWS_FOR_NS { return }
+    for item in s.known.items {
+        // A question, a limit or a failure says itself.
+        let .Turn(t) = item else { continue }
+        if t.id != answer.turn || !(t.progress is .Ended { .. }) { continue }
+        let text = ""
+        for part in t.parts { if part is .Said(message) { text = message.text.clone() } }
+        let words = beginning(kit.markdown.Doc.from_markdown(text).text)
+        if !words.is_empty() { cmds.announce("Answer: $words") }
+    }
+}
+/// The sentences and lines that fit, or else the words that do.
+priv fn beginning(text: str) -> str {
+    let all = std.text.trim(text)
+    if all.len() <= MOST_SAID { return all.clone() }
+    let most = all.floor_char_boundary(MOST_SAID)
+    let (sentence, word): (u64, u64) = (0, 0)
+    for i in 1..most {
+        let at = all.byte(i)
+        if at != ' ' && at != '\n' { continue }
+        word = i
+        let last = all.byte(i - 1)
+        if at == '\n' || last == '.' || last == '!' || last == '?' { sentence = i }
+    }
+    let end = if sentence > 0 { sentence } else if word > 0 { word } else { most }
+    "${std.text.trim(all[0..end])} …"
+}
+
+test "a long answer is said up to the end of a sentence" {
+    assert beginning(" Done. ") == "Done."
+    let long = "The first sentence. ${"more words ".repeat(40)}"
+    assert beginning(long) == "The first sentence. …"
+    let words = beginning("more words ".repeat(40))
+    assert words.len() <= MOST_SAID + 5 && words.ends_with("words …") || words.ends_with("more …")
+    assert beginning("ä".repeat(400)).len() <= MOST_SAID + 5
+}

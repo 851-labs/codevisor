@@ -21,7 +21,7 @@ final class MainWindowOpener {
     window.makeKeyAndOrderFront(nil)
   }
 
-  private static func openMainWindow() -> NSWindow? {
+  static func openMainWindow() -> NSWindow? {
     NSApp.windows.first { window in
       (window.isVisible || window.isMiniaturized) && window.identifier?.rawValue.hasPrefix(MainWindowScene.id) == true
     }

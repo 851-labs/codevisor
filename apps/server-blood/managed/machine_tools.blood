@@ -24,7 +24,7 @@ fn machine_answer(run: server.gateway.Run, path: str, args: server.values.Value)
     if agent_request(run, tool, args)? is .Some(answer) { return answer }
     if tool_named(own_tools(app, true), tool) is .None { fail refused_call(UNKNOWN, "Unknown machine operation") }
 
-    let is_local = run.remote is .None
+    let is_local = run.caller_origin() is .None
     if !is_local && needs_local_chat(tool) { fail refused_call(FORBIDDEN, "This operation requires a local chat") }
     if CHILD_EVENTS.to_vec().contains(tool) { return child_event(run, tool, args)? }
     server.gateway.built_in_answer(run, tool, args)?
@@ -64,7 +64,7 @@ fn main_chat(app: server.app.App) -> str needs { server.app.AppHost } fails { Tr
     fail trouble(UNKNOWN, "No active chat for this workspace")
 }
 
-fn offers_feed(run: server.gateway.Run) -> bool needs { server.app.AppHost } { run.remote is .None && server.feeddesk.is_on(run.app) }
+fn offers_feed(run: server.gateway.Run) -> bool needs { server.app.AppHost } { run.caller_origin() is .None && server.feeddesk.is_on(run.app) }
 
 fn own_tools(app: server.app.App, has_feed: bool) -> Vec<server.values.Value> {
     let tools = app.toolbox.codevisor_tools()
@@ -83,7 +83,7 @@ priv fn started_from_main(run: server.gateway.Run, args: server.values.Value) ->
 }
 
 priv fn child_event(run: server.gateway.Run, tool: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
-    if run.remote is .Some(_) { fail refused_call(FORBIDDEN, "This operation requires the parent chat") }
+    if run.caller_origin() is .Some(_) { fail refused_call(FORBIDDEN, "This operation requires the parent chat") }
     let action = server.files.name_of(tool.replace(".", "/"))
     for_tool(try act_on_session(run.app, run.door.chat, "child-events", args.clone().with_text("action", action)))?
 }

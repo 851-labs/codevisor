@@ -25,6 +25,7 @@ const OWN_SOURCES = [
   "pty_host.c",
   "child_host.c",
   "process_table.c",
+  "process_usage.c",
   "screen_host.c",
   "preview_host.c",
   "disk.c",
@@ -34,6 +35,7 @@ const OWN_SOURCES = [
   process.platform === "darwin" ? "confinement_macos.c" : "confinement_linux.c",
   "seal.c"
 ]
+const PROGRESS_LEFT_OUT = "SQLITE_OMIT_PROGRESS_CALLBACK"
 const OWN_HEADERS = ["confinement.h", "engine_host.h", "launching.h"]
 
 const run = promisify(execFile)
@@ -74,9 +76,8 @@ export function sqliteSources(repo) {
   const db = createRequire(join(repo, "packages/db/package.json"))
   const root = dirname(db.resolve("better-sqlite3/package.json"))
   const defines = readFileSync(join(root, "deps/defines.gypi"), "utf8")
-  const flags = [...defines.matchAll(/^\s+'((?:HAVE|SQLITE)_[^']+)',$/gm)].map(
-    ([, name]) => `-D${name}`
-  )
+  const options = [...defines.matchAll(/^\s+'((?:HAVE|SQLITE)_[^']+)',$/gm)].map(([, name]) => name)
+  const flags = options.filter((name) => name !== PROGRESS_LEFT_OUT).map((name) => `-D${name}`)
   if (!flags.includes("-DSQLITE_DQS=0")) throw new Error("SQLite build options not found")
   return { folder: join(root, "deps/sqlite3"), flags }
 }

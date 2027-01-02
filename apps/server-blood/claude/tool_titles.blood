@@ -74,28 +74,21 @@ priv fn source_from(hit: server.values.Value) -> Option<server.values.Value> {
 priv fn list_end(text: str, start: u64) -> Option<u64> {
     let depth: u64 = 0
     let is_quoted = false
-    let is_escaped = false
     let bytes = std.bytes.of_str(text)
-    for at in start..text.len {
-        let byte = bytes[at]
-        if is_escaped {
-            is_escaped = false
-            continue
+    let at = start
+    while at < text.len {
+        match bytes[at] {
+            // Whatever comes after it is a letter like any other.
+            '\\' => at += 1,
+            '"' => is_quoted = !is_quoted,
+            '[' => if !is_quoted { depth += 1 },
+            ']' => if !is_quoted {
+                depth -= 1
+                if depth == 0 { return .Some(at + 1) }
+            },
+            _ => {},
         }
-        if byte == '\\' {
-            is_escaped = true
-            continue
-        }
-        if byte == '"' {
-            is_quoted = !is_quoted
-            continue
-        }
-        if is_quoted { continue }
-        if byte == '[' { depth += 1 }
-        if byte == ']' {
-            depth -= 1
-            if depth == 0 { return .Some(at + 1) }
-        }
+        at += 1
     }
     .None
 }
@@ -126,4 +119,10 @@ priv fn file_name(path: str) -> str {
         .Ok(at) => path[at + 1..].clone(),
         .Err(_) => path.clone(),
     }
+}
+
+test "a list ends at its own bracket, whatever its words have in them" {
+    assert list_end("x [1, [2]] y", 2) == .Some(10)
+    assert list_end("[\"]\", \"a\\\"]\"] z", 0) == .Some(13)
+    assert list_end("[\"never\"", 0) is .None
 }

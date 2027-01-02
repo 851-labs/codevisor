@@ -2,24 +2,75 @@
 /// arrive behind it and keep what is chosen.
 namespace client.composer
 
-enum Recheck { Resting, Due, Asking(core.RequestId) }
+enum Recheck {
+    Resting, Due(client.models.Check), Asking(core.RequestId)
+    /// A chat shows what its harness offered last. The answer makes it anew, unless somebody has chosen something.
+    DueFor(client.models.Session), AskingFor(core.RequestId, client.models.Session)
+}
+fn Recheck.awaits(r: Recheck, id: core.RequestId) -> bool { r is .Asking(own) | .AskingFor(own, _) && own == id }
 
 fn State.recheck_models(mut s: State) {
-    if s.recheck is .Asking(_) { return }
-    if s.picker is .Ready(_) || s.picker is .Draft(d) && d.catalog is .Ready { .. } { s.recheck = .Due }
+    if s.recheck is .Asking(_) | .DueFor(_) | .AskingFor(_, _) { return }
+    if s.picker is .Ready(_) || s.picker is .Draft(d) && d.catalog is .Ready { .. } | .Checking { .. } {
+        s.recheck = .Due(.Recent)
+    }
+}
+/// An agent was installed or removed on this machine, or an account came or went. What shows stays until the answer
+/// is here, and so does what was chosen. An answer that is on its way can be from before, so it is asked for again.
+pub fn State.harnesses_changed(mut s: State, machine: client.workspaces.MachineId) {
+    if s.recheck is .Due(_) | .DueFor(_) { return }
+    if s.recheck is .AskingFor(_, chat) { s.recheck = .DueFor(chat.clone()); return }
+    match s.picker {
+        // Asked as soon as no choice is on its way.
+        .Ready(_) | .Pending(_, _) | .Saving(_, _, _) | .Refused(_, _) | .Checking(_) => s.recheck = .Due(.Known)
+        .Draft(d) if d.target.machine == machine => {
+            if d.catalog is .Ready { .. } | .Checking { .. } { s.recheck = .Due(.Known) } else { s.refresh_draft() }
+        }
+        // A chat can open before the first check of its agent has ended.
+        .Failed(_) | .Barred(_) => s.picker = .Initial
+        .Loading(_, session) => s.picker = .NeedCatalog(session.clone())
+        .Draft(_) | .Initial | .Reading(_) | .NeedCatalog(_) => {}
+        .Absent(session) => s.picker = .NeedCatalog(session.clone())
+    }
 }
 
 fn State.ask_again(
     s: State, machine: client.workspaces.MachineId, harness: Option<str>, cwd: Option<str>
 ) -> Option<Msg> needs { client.models.Models } {
-    if !(s.recheck is .Due) { return .None }
-    let request = client.models.Request.Catalog { harness: harness.clone(), cwd: cwd.clone(), check: .Recent }
+    let check: client.models.Check = match s.recheck {
+        .Due(check) => check, .DueFor(_) => .Known, .Resting | .Asking(_) | .AskingFor(_, _) => return .None
+    }
+    let request = client.models.Request.Catalog { harness: harness.clone(), cwd: cwd.clone(), check }
     .Some(.Rechecking(client.models.Models.ask(machine, request)))
 }
 
+/// What the harness of a chat offered last, until the machine says what it offers now.
+fn State.show_known_harness(mut s: State, move h: client.models.Harness) {
+    let .NeedCatalog(chat) = move s.picker.clone() else { return }
+    s.find_harness(chat.clone(), [move h])
+    s.recheck = .DueFor(move chat)
+}
+/// The mode can be from New Chat. Then nobody but this chat knows it.
+priv fn State.correct(mut s: State, move chat: client.models.Session, move all: Vec<client.models.Harness>) {
+    let .Ready(shown) = std.mem.replace(mut s.picker, .Initial) else { return }
+    s.find_harness(move chat, move all)
+    let mode = shown.options.find({ opt => opt.id is .Mode }) ?? return
+    if !(s.picker is .Ready(_)) { return }
+    let .Ready(h) = std.mem.replace(mut s.picker, .Initial) else { return }
+    for opt in mut h.options {
+        if !(opt.id is .Mode) || !offers(opt, mode.current) { continue }
+        opt.current = mode.current.clone()
+        opt.before_plan = mode.before_plan.clone()
+    }
+    s.picker = .Ready(move h)
+}
+
 fn State.rechecked(mut s: State, id: core.RequestId, move answer: client.models.Answer) {
+    let chat: Option<client.models.Session> = if s.recheck is .AskingFor(_, one) { .Some(one.clone()) } else { .None }
     s.recheck = .Resting
-    let .Catalog(.Ok(all)) = move answer else { return }
+    let .Catalog(result) = move answer else { return }
+    let all = match move result { .Ok(found) => move found, .Err(why) => { s.stop_waiting(why.message()); return } }
+    if move chat is .Some(one) && s.picker is .Ready(_) { s.correct(move one, move all); return }
     if s.picker is .Draft(_) {
         let chosen: Option<client.models.Selection> = if s.remembered_selection() is .Some(saved) {
             .Some(saved.choice.clone())
@@ -31,18 +82,44 @@ fn State.rechecked(mut s: State, id: core.RequestId, move answer: client.models.
         let .Ready(h) = std.mem.replace(mut s.picker, .Initial) else { return }
         h.update_models(all)
         s.picker = .Ready(move h)
+    } else if s.picker is .Checking(_) {
+        let .Checking(session) = std.mem.replace(mut s.picker, .Initial) else { return }
+        s.find_harness(move session, move all)
+    }
+}
+/// A list that shows stays when a newer one can't be read. Who waits for a check has none.
+priv fn State.stop_waiting(mut s: State, why: str) {
+    if s.picker is .Checking(_) { s.picker = .Failed(why.clone()) }
+    if s.picker is .Draft(draft) && draft.catalog is .Checking { .. } {
+        let .Draft(d) = std.mem.replace(mut s.picker, .Initial) else { return }
+        let .Checking { last, .. } = std.mem.replace(mut d.catalog, .Empty) else { return }
+        d.catalog = .Failed(why.clone(), move last)
+        s.picker = .Draft(move d)
     }
 }
 
 priv fn Draft.update(mut d: Draft, id: core.RequestId, move all: Vec<client.models.Harness>,
     move chosen: Option<client.models.Selection>
 ) {
-    let .Ready { all: earlier, .. } = d.catalog else { return }
-    for newer in mut all {
-        if earlier.find_index({ h => h.id == newer.id }) is .Some(at) { newer.keep_choices(earlier[at]) }
+    let shown: Option<client.models.Harness> = .None
+    if d.catalog is .Ready { all: earlier, selected } {
+        for newer in mut all {
+            if earlier.find_index({ h => h.id == newer.id }) is .Some(at) { newer.keep_choices(earlier[at]) }
+        }
+        shown = .Some(earlier[selected].clone())
     }
     d.catalog = .Loading(id, move chosen)
     d.receive(move all)
+    if move shown is .Some(h) { d.keep_gone(move h) }
+}
+/// The harness that was chosen can't be used any more. Nobody is moved to another one without a word.
+fn Draft.keep_gone(mut d: Draft, move shown: client.models.Harness) {
+    let .Ready { all, .. } = d.catalog else { return }
+    if all.any({ h => h.id == shown.id }) { return }
+    let next = all.clone()
+    shown.access = .SignIn
+    next.push(move shown)
+    d.catalog = .Ready { selected: next.len() - 1, all: move next }
 }
 
 priv fn client.models.Harness.update_models(mut h: client.models.Harness, all: Vec<client.models.Harness>) {
@@ -64,8 +141,9 @@ priv fn client.models.Harness.keep_choices(mut newer: client.models.Harness, ear
     }
 }
 
-/// Only an explicit selection missing from a populated catalog is a disappeared model.
+/// Only an explicit selection missing from a populated catalog is a disappeared model. The harness can be gone too.
 fn missing_model(h: client.models.Harness) -> Option<ModelKey> {
+    if !(h.access is .Available) { return .Some(model_key(h)) }
     for opt in h.options {
         if opt.id is .Config("model") && !opt.current.is_empty() && !opt.choices.is_empty() && !offers(opt, opt.current) {
             return .Some(model_key(h))
@@ -78,13 +156,18 @@ fn State.unavailable(s: State) -> Option<ModelKey> {
     if s.picker is .Draft(d) && d.catalog is .Ready { all, selected } { return missing_model(all[selected]) }
     .None
 }
+/// What stands over the message: why a choice wasn't taken, or that the chosen model is gone.
 fn State.model_notice(s: State) -> Option<str> {
+    if s.picker is .Refused(_, why) { return .Some(why.clone()) }
     let key = s.unavailable()?
     if s.dismissed_model is .Some(old) && old == key { return .None }
-    .Some(key.model.clone())
+    let name = if key.model.is_empty() { key.harness } else { key.model }
+    .Some("$name is no longer available. Select another model.")
 }
-fn draw_missing_model(model: str, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let message = "$model is no longer available. Select another model."
+fn State.dismiss_model_notice(mut s: State) {
+    if s.picker is .Refused(h, _) { s.picker = .Ready(h.clone()) } else { s.dismissed_model = s.unavailable() }
+}
+fn draw_model_notice(message: str, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     v.row("warning", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 4.0 }) { mut v =>
         let font = p.font(.Callout)
         let short = kit.truncate(mut v, message, font, std.num.max(0.0, w - 30.0), .Tail)

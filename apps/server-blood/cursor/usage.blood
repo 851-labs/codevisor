@@ -84,7 +84,7 @@ priv fn ask_dashboard(token: str, method: str) -> Reported needs { server.https.
             server.https.Header { name: "content-type", value: "application/json" },
             server.https.Header { name: "connect-protocol-version", value: "1" },
         ],
-        body: "{}",
+        body: server.https.text_body("{}"),
         timeout_ms: PATIENCE_MS,
     }
     let .Ok(answer) = try request.send() else { return .Failed }

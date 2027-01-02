@@ -7,6 +7,8 @@ struct StartingChat {
     /// The rented machine as it was seen last, and what it wrote while it was set up.
     box: Option<api.Sandbox> = .None
     log: SetupLog = .Resting
+    /// The rented machine, once the chat belongs there.
+    there: Option<client.workspaces.MachineId> = .None
 }
 
 
@@ -112,17 +114,4 @@ priv fn State.checkout_details(s: State, page: StartingChat, p: kit.Palette, mut
 
 priv fn edit_title(editor: client.composer.State) -> str {
     if editor.text().is_empty() { "Edit Message" } else { "Edit Both Messages" }
-}
-
-/// Leaving checkout abandons the provisional chat ID. Put both messages back in the editable draft.
-fn State.return_to_editor(mut s: State) {
-    let .Some(page) = s.first else { return }
-    let next = page.editor.snapshot()
-    if next.text.is_empty() && next.files.is_empty() { return }
-    let draft = s.composer.snapshot()
-    if !draft.text.is_empty() && !next.text.is_empty() { draft.text.push("\n\n") }
-    draft.text.push(next.text)
-    draft.files.append_move(move next.files)
-    s.composer = client.composer.State.from_draft(move draft)
-    s.composer.project_changed()
 }

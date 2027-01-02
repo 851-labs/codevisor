@@ -23,11 +23,7 @@ extension HomeView {
   func setBotArchived(_ bot: Bot, _ isArchived: Bool) {
     if isArchived { closeBot(bot) }
     Task {
-      do {
-        try await environment.bots.setArchived(bot, isArchived)
-      } catch {
-        ErrorReporter.shared.report(isArchived ? "Couldn't archive bot" : "Couldn't unarchive bot", error: error)
-      }
+      if let failed = await environment.setBotArchived(bot, isArchived) { botFailure = failed }
     }
   }
 

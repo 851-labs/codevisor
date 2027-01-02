@@ -25,17 +25,12 @@ enum SimulatorCall: UInt64 {
     case .wait: return pane.wait(milliseconds: Self.longestWait).rawValue
     case .picture:
       return pane.takePicture().map { UInt64(UInt(bitPattern: Unmanaged.passRetained($0).toOpaque())) } ?? 0
-    case .state: return Self.hand(pane.takeState(ofSize: size), to: output)
-    case .end: return Self.hand(pane.takeEnd(ofSize: size), to: output)
+    case .state: return output.hand(pane.takeState(ofSize: size))
+    case .end: return output.hand(pane.takeEnd(ofSize: size))
     case .send:
       guard let message = try? ScreenSharingSimulatorMessage.decode(input) else { return 0 }
       panes.send(number, message)
       return 1
     }
-  }
-
-  private static func hand(_ data: Data, to output: UnsafeMutableRawBufferPointer) -> UInt64 {
-    if output.count == data.count { data.copyBytes(to: output) }
-    return UInt64(data.count)
   }
 }

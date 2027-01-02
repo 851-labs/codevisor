@@ -13,7 +13,7 @@ import type { RestartCoordinator } from "../restart-drain.js"
 import { failureMessage, HttpFailure } from "../server-http.js"
 import type { StorageFiles } from "./storage-files.js"
 import type { StorageJournal, StorageMoveRecord } from "./storage-journal.js"
-import { notEnoughSpace } from "./storage-space.js"
+import { notEnoughSpace, outOfSpace } from "./storage-space.js"
 
 export interface StorageMover {
   readonly state: () => Promise<MachineStorage>
@@ -57,6 +57,8 @@ const moveRecord = (disk: StorageDisk, previous: string): StorageMoveRecord => (
   destination: disk.folder,
   previous
 })
+
+const disconnected = (record: StorageMoveRecord): string => `“${record.diskName}” was disconnected.`
 
 const moveOf = (state: MoverState): StorageMove | undefined => {
   if (state.kind === "idle") return undefined
@@ -106,8 +108,22 @@ export const makeStorageMover = (deps: StorageMoverDeps): StorageMover => {
     } catch (cause) {
       if (signal.reason === "closing") return
       if (hasArrived(record)) return clean(record)
-      await giveUp(record, signal.aborted ? undefined : failureMessage(cause))
+      if (signal.aborted) return giveUp(record, undefined)
+      await giveUp(record, await reasonFor(record, cause))
     }
+  }
+
+  const reasonFor = async (record: StorageMoveRecord, cause: unknown): Promise<string> => {
+    log(`Moving files to ${record.destination} failed: ${failureMessage(cause)}`)
+    if (!(await isPlugged(record))) return disconnected(record)
+    return outOfSpace(cause, record.diskName) ?? failureMessage(cause)
+  }
+
+  const isPlugged = async (record: StorageMoveRecord): Promise<boolean> =>
+    (await deps.disks()).some((disk) => disk.id === record.diskId)
+
+  const assertPlugged = async (record: StorageMoveRecord): Promise<void> => {
+    if (!(await isPlugged(record))) throw new Error(disconnected(record))
   }
 
   const copyAhead = async (record: StorageMoveRecord, signal: AbortSignal): Promise<number> => {
@@ -122,10 +138,12 @@ export const makeStorageMover = (deps: StorageMoverDeps): StorageMover => {
       signal,
       onBytes: progressed
     })
+    await assertPlugged(record)
 
     const secondMark = await files.mark()
     journal.write({ ...record, trustBefore: firstMark })
     await files.copy({ destination: record.destination, trustBefore: firstMark, signal })
+    await assertPlugged(record)
     return secondMark
   }
 
@@ -142,7 +160,7 @@ export const makeStorageMover = (deps: StorageMoverDeps): StorageMover => {
     if (state.kind === "copying") state = { ...state, totalBytes }
 
     const disk = (await deps.disks()).find((candidate) => candidate.id === record.diskId)
-    if (disk === undefined) throw new Error(`“${record.diskName}” was disconnected.`)
+    if (disk === undefined) throw new Error(disconnected(record))
     if (record.trustBefore !== undefined) return
 
     await files.discard(record.destination)
@@ -169,7 +187,9 @@ export const makeStorageMover = (deps: StorageMoverDeps): StorageMover => {
     try {
       const paused = await restart.begin()
       if (paused.state !== "drained") throw new Error("Your chats couldn’t be paused. Try again.")
-      await deps.whileRunnerStopped(() => files.switchTo(record.destination, trustBefore))
+      await deps.whileRunnerStopped(() =>
+        files.switchTo(record.destination, trustBefore, () => assertPlugged(record))
+      )
     } finally {
       clearInterval(grace)
       const to = record.destination
@@ -191,7 +211,6 @@ export const makeStorageMover = (deps: StorageMoverDeps): StorageMover => {
   }
 
   const giveUp = async (record: StorageMoveRecord, failure: string | undefined): Promise<void> => {
-    if (failure !== undefined) log(`Moving files to ${record.destination} failed: ${failure}`)
     await files.discard(record.destination).catch(() => undefined)
     journal.clear()
     state = { kind: "idle", ...(failure === undefined ? {} : { failure }) }

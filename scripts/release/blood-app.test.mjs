@@ -93,8 +93,10 @@ test("macOS still asks for permissions with a reason", onMac, (t) => {
   const info = plist(join(bundled(t), "Info.plist"))
   const today = plist(join(import.meta.dirname, "../../apps/macos/Info.plist"))
   const reasons = Object.keys(today).filter((key) => key.endsWith("UsageDescription"))
-  assert.ok(reasons.length > 0)
-  for (const key of reasons) assert.equal(info[key], today[key])
+  const kept = reasons.filter((key) => key !== "NSMicrophoneUsageDescription")
+  assert.ok(kept.length > 0)
+  for (const key of kept) assert.equal(info[key], today[key])
+  assert.match(info.NSMicrophoneUsageDescription, /call and dictate/)
 })
 
 test("the server's agent finds everything where it was", onMac, (t) => {

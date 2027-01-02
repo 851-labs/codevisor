@@ -62,6 +62,7 @@ On Linux no window of another program can lie in ours on Wayland, so Chromium dr
 - **Input methods, the clipboard and the cursor** are those of the window.
 - **Dragging.** Files, words and pictures go from other programs and from the app into a page, and from a page to both. The page answers for the place under the pointer, so the pointer shows whether it takes them. A picture leaves as a file, which is written only when somebody asks for it. A file dropped where the page wants none changes nothing, and the page stays.
 - **Menus, questions, files and hints.** Without a window Chromium shows none of its own. The client shows them as its own menus, dialogs and tooltips.
+- **The tools for developers** open with F12 or Ctrl+Shift+I, or with Inspect in the menu of a place, beside the page or under it in a narrow pane. Chromium opens them only in a window of its own, so the client loads them as another page, and the browser program passes on what they and the page say to each other (`webview/linux/browser/tools.c`). No other program can listen. They close with the page, and a script that they hold goes on when they close.
 - **What pages keep,** such as sign-ins, is in `~/.codevisor/data/client/browser`, and what they can load again in `~/.cache/codevisor/browser`. Only the installed app keeps them. Nobody else can open the folder. Cookies aren't in the system's keyring, which could ask for a password with each start.
   On Windows the two are `%LOCALAPPDATA%\Codevisor\App\browser` and `…\Codevisor\Cache\browser`, and Chromium encrypts the cookies with a key of the Windows account. A browser that was killed leaves processes that hold these files a moment longer, so the next one waits until Windows lets it move the folder.
 - **The sandbox** stays on. Some systems, such as Ubuntu since 23.10, allow it only with a small helper that belongs to root, which the package brings. Without either way pages don't open, and the client says so.
@@ -132,6 +133,20 @@ The same ad hoc signed Blood test executable in a minimal bundle measured 13.5 M
 The window owns `webview.Pages`. Open a browser profile or a plugin instance with a server-issued grant. Return a stable page ID immediately. Place that ID as hidden or visible with window, rectangle and scale. Focus, navigate and close by ID. Route events once per window turn by ID and navigation generation. Closing is terminal. A late callback cannot target another pane. Keep proxy sessions, downloads and profile grants in services. A plugin cannot choose the browser profile.
 
 Give each plugin installation and account its own isolated request context and storage. Resolve approved origins from the server grant. Enforce them in the host on initial navigation, redirects, frames, subresources, workers and popups. Deny by default on a missing or revoked grant. No ambient browser cookies, native bridge, downloads or automation rights. Sign-in has a separate short-lived context with a scoped callback. Keep provider flows that require a system browser external.
+
+### Pages of a machine behind the relay
+
+Chromium reaches a machine through the proxy of its server, which also decides what may be reached. To a machine on this computer or on the same network that is an address. Over the relay and the direct path the client has a line of its own, which Chromium can't use. `web_door` stands before such a line: a proxy on the loopback that asks for a password.
+
+Everybody on the computer can reach a port of the loopback, also a page in any browser. So the door says no to everything without the password, always the same 407, and ends the connection. What a page sends behind its own request is never read, even if it has the words of a proxy in it. With the password only a tunnel and a page by its whole address pass, and never a request for the machine's own server. The door puts the password of the machine's proxy in place of its own, and that proxy takes it out before a site hears anything. Both passwords stay in memory and in the pipe to the browser program.
+
+A site can answer 407 itself. Chromium would take that for its own proxy and forget the password, so the door makes a 502 of it, and of every answer whose first line could be read in two ways. To know where an answer begins it takes one request at a time on a connection, as Chromium does anyway.
+
+Each machine has a door of its own with a port that the system picks and a new password each time. `client.web_host` has one state for it: shut, waiting, refused, asking, opening or open. It opens with the first page and shuts with the last one. In between it keeps its port and its password, also when its line ends. It then waits for another one and answers 502 at once, and only where it leads changes. So a page that is open gets its WebSocket back with its own next try, as hot reload does, and one that couldn't open tries again by itself.
+
+A machine that stops without a word is noticed by the relay only after a minute or more. So when a page has waited for five seconds and nothing at all has come from the machine meanwhile, the door asks its server for `/v1/health` over the same line. If that isn't answered within ten seconds either, whoever waits hears that the machine is away, and the door goes on asking until it is back. A page that takes two minutes on a machine that answers still loads.
+
+Bytes wait in the network while the other side is slow, so the client holds at most a few pieces of a download.
 
 ### Mac packaging and profile migration
 

@@ -12,6 +12,7 @@ struct State {
     snapshot: Vec<str>,
     run: Run,
     told_update: str,
+    sandbox: SandboxPause,
 }
 
 enum Joining { Later, Settled, Follow { drain: u64 }, Start { drain: u64, generation: u64, scope: Scope } }
@@ -31,6 +32,7 @@ pub fn Board.new() -> Board {
         snapshot: [],
         run: Run.idle(""),
         told_update: "",
+        sandbox: .Unknown,
     }
     Board { state: std.sync.Shared.new_mutex(move state), held: server.app.Notes.new() }
 }
