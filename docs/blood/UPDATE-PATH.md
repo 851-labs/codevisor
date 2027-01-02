@@ -238,6 +238,8 @@ Machines cross at different times, so both clients must work with both servers.
 - With a unit the guard runs in a service of its own, and it takes the names of the screen along, because systemd often doesn't know them. So only the app brings the guard back after a power cut, never the server.
 - In the feed: `linux-x64-app` and `linux-arm64-app`, as `Codevisor-Linux-x64.tar.gz` and `Codevisor-Linux-arm64.tar.gz`, each with one folder.
 
+When the package is removed, `versions/linux-<build>`, `linux-build` and `fetch` go with it, for every person the computer knows. Debian and Fedora want packages to leave home folders alone, because what is in them is the person's. These are our programs, and nobody would find them. So each is deleted with the rights of its person, never with those of root, and a home on a network stays as it is, as another computer may use it.
+
 An update through apt, dnf or pacman has no guard: no way back and no copy of the databases.
 
 `packages/blood/scripts/linux/try-update.mjs` goes through it with the installed package, which takes a version that works and one that crashes from a signed feed that is made up. `App.linux_setup` in `apps/client/installed/setup.blood` has the values of the plan. The app reads the key of the feed from `updateKey` in its `BUILD.json`, and a package without that key doesn't update itself. A person's own server stays as it is: the guard neither copies its database nor ends it, and its chats don't pause.

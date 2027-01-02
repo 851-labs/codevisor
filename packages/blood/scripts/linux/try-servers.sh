@@ -3,8 +3,9 @@
 # first window, outlives it, and goes with the package. Ben runs a server of his own, which nobody may touch. Dora's app
 # takes a newer version from a made-up feed and leaves it again, as in Settings. Then it takes the next one, and one that
 # crashes, which gives its place back. Ben's app takes one too, beside his server, and then that server takes one and
-# comes back from one that crashes. The package gets the made-up key of that feed first. With systemd there is Cleo too,
-# whose own server is a unit that isn't running. It is updated the same way.
+# comes back from one that crashes. The versions that the apps took go with the package. The package gets the made-up key
+# of that feed first. With systemd there is Cleo too, whose own server is a unit that isn't running. It is updated the
+# same way.
 #
 # Needs root, the package, openssl, a screen in DISPLAY, and a computer where nobody has these names. try-server.mjs and
 # try-update.mjs have the steps.
@@ -56,6 +57,8 @@ elif command -v zypper >/dev/null; then zypper -qn remove codevisor >/dev/null
 else pacman -R --noconfirm --noprogressbar codevisor >/dev/null; fi
 
 step removed ann
+step forgotten dora
+step forgotten ben
 step kept ben
 if [ -n "$systemd" ]; then step kept cleo; fi
 rm -rf "$tools"

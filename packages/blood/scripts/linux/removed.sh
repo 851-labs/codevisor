@@ -26,5 +26,7 @@ upgrade | failed-upgrade | 1) ;;
         sleep 1
     done
     end KILL
+    # Debian may only set the package aside for a moment.
+    if [ "${1:-}" != deconfigure ]; then forget_versions; fi
     ;;
 esac

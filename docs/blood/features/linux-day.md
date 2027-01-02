@@ -47,7 +47,7 @@ What people see every day comes first.
 - [ ] (S) Measure the start and the memory again once glass is compiled ahead. Before: 315 ms to the window and 392 to the first picture with a GPU, 359 and 385 without, and 74 and 131 MB of its own.
 - [ ] (S) Save a speed baseline for a Linux machine, so that `./b speed` can tell when something gets slower.
 - [ ] (M) Packages from our own feed for apt and dnf, or from the distributions. Until then a person downloads the first one. [The plan](../LINUX-FEED.md)
-- [ ] (S) Remove the newer versions in `~/.codevisor/versions` when the package goes. A package can't touch home folders, so they stay and take about 800 MB each.
+- [x] (S) Remove the newer versions in `~/.codevisor/versions`, about 800 MB each, when the package goes. The person's data and a server of `install.sh` stay.
 - [ ] (S) Build the packages and the archive of the feed in the release job. So far `./b package` makes the packages by hand, and nothing is published. [The plan](../LINUX-FEED.md)
 - [ ] (S) The command `codevisor` in the package, for people who use it in a terminal. `install.sh` gives it to servers.
 

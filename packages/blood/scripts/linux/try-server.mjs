@@ -8,7 +8,7 @@ import { PACKAGED, UNIT, closeApp, connected, data, hasSystemd, health, healthyS
 const step = process.argv[2]
 const note = join(home, "trial.json")
 
-const steps = { first, again, own, unit, removed, kept }
+const steps = { first, again, own, unit, removed, forgotten, kept }
 await steps[step]()
 console.log(`try-server: ${username}: ${step} works`)
 
@@ -72,6 +72,12 @@ async function removed() {
   const leftBehind = filesIn("/usr/lib/codevisor").join(", ")
   assert.ok(!existsSync("/usr/lib/codevisor"), `left behind: ${leftBehind}`)
   if (hasSystemd) assert.notEqual(systemctl("is-enabled", UNIT), "enabled")
+}
+
+async function forgotten() {
+  const folder = join(home, ".codevisor")
+  for (const program of ["versions", "fetch", "linux-build"]) assert.ok(!existsSync(join(folder, program)), `${program} stays without the package`)
+  assert.ok(existsSync(join(data, "codevisor-server.sqlite")), "the person's data is gone")
 }
 
 function filesIn(folder) {
