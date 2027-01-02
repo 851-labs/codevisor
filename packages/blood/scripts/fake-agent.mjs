@@ -165,6 +165,15 @@ const script = {
   title: [],
   responses: {
     "account/read": { result: { account, requiresOpenaiAuth: true } },
+    "thread/compact/start": {
+      after: [
+        notify("turn/started", { turn: { id: "compacting" } }),
+        startedItem(compaction),
+        { wait: 1500 },
+        completedItem(compaction),
+        done({ id: "compacting" })
+      ]
+    },
     "turn/interrupt": { after: [done({ status: "interrupted" })] }
   }
 }
