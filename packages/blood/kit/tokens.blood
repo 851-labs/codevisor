@@ -167,9 +167,18 @@ pub fn Palette.on_quiet_pane(p: Palette) -> Palette {
 /// A selected row whose list doesn't have the keyboard.
 priv const PANE_SELECTION: f32 = 0.118
 priv const PANE_SELECTION_DARK: f32 = 0.124
+/// The standard blue shows the lighter selection through it on a dark material.
+pub fn Palette.selected_pane_accent(p: Palette) -> ui.Color {
+    if p.dark && !p.is_opaque_on_materials() && p.sidebar_symbol == ui.Color.from_rgb(0x0091FF, 1.0) {
+        return ui.Color.from_rgb(0x31C0FF, 1.0)
+    }
+    p.vibrant_on_pane(p.sidebar_symbol)
+}
 /// What `c` becomes there: within 6 levels of 255 of a real pane.
 pub fn Palette.vibrant_on_pane(p: Palette, c: ui.Color) -> ui.Color {
     if p.is_opaque_on_materials() { return c }
+    // The system orange gains more green and less blue than the general material blend.
+    if p.dark && c == ui.Color.from_rgb(0xFF9230, 1.0) { return ui.Color.from_rgb(0xFFB54A, 1.0) }
     let under = p.sidebar_background
     ui.Color.srgb(
         with_pane(c.r, under.r, p.dark), with_pane(c.g, under.g, p.dark), with_pane(c.b, under.b, p.dark), c.alpha()

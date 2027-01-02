@@ -75,6 +75,9 @@ fn State.draw_content(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle
 
     if end == k.end { end -= item.trailing_gap }
     let room = end - start - kit.TEXT_FIELD_INSET
+    let title_room = if trails && !indicates && item.detail.is_empty() {
+        room + TRAILING_STEP - END_SYMBOL - item.title_symbol_gap
+    } else { room }
     let tall: f32 = if heading { SMALL_LINE_HEIGHT } else { 16.0 }
     let title = TextLine {
         x: start + kit.TEXT_FIELD_INSET, y: line - tall / 2.0 - l.metrics.subtitle * 8.0 - if heading {
@@ -87,8 +90,8 @@ fn State.draw_content(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle
     }
     // A heading has to be legible in the first frame.
     let turned = !heading && was.title != item.title
-    title.faded(if turned { t } else { 1.0 }).write(mut v, item.title, room, item.cut())
-    if turned { title.faded(1.0 - t).write(mut v, was.title, room, was.cut()) }
+    title.faded(if turned { t } else { 1.0 }).write(mut v, item.title, title_room, item.cut())
+    if turned { title.faded(1.0 - t).write(mut v, was.title, title_room, was.cut()) }
     if l.metrics.subtitle > 0.0 {
         let caption = if item.is_emphasized { small } else { p.font(s.subtitle_style) }
         let mixes = was.subtitle != item.subtitle && !was.subtitle.is_empty() && !item.subtitle.is_empty()
@@ -134,7 +137,11 @@ fn State.draw_content(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle
             kit.tile(mut v, "tile", item.symbol, color, SECTION_TILE, p)
         }
     } else if !item.symbol.is_none() && !(opens && item.role is .Group) {
-        let own = if item.symbol_tint is .Accent { p.sidebar_symbol } else { item.symbol_tint.color(p) }
+        let own = match item.symbol_tint {
+            .Accent => p.sidebar_symbol
+            .VibrantAccent if l.is_selected => p.selected_pane_accent()
+            _ => item.symbol_tint.color(p)
+        }
         let rest = item.symbol_color ?? item.symbol.color(own, p)
         let ink = if l.is_selected && !(s.style is .Menu) { p.selected_symbol_color(l.is_list_focused, rest) } else {
             s.content_color(p, l, rest)

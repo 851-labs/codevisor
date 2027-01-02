@@ -57,6 +57,7 @@ fn State.workspace_row(
     let title = if w.title.is_empty() { "Workspace" } else { w.title.clone() }
     let row = kit.navigation.Item.new(Selection.Workspace(w.id.clone()).row_id(), title, .None)
     row.trailing_gap = 7.0
+    row.title_symbol_gap = 2.0
     row.parent = move parent
     row.truncates_middle = false
     let sign = s.sign(w)

@@ -2,7 +2,8 @@
 
 ## Left
 
-- [ ] (S) Tell which side chat or terminal agent is working, needs an answer, failed or has unread messages. Only made-up tabs have shown all these signs together. waits for Swift pictures of tab states
+- [ ] (S) Tell which side chat or terminal agent is working, needs an answer, failed or has unread messages. Checked on a side chat against a scratch server. Terminal agents still need a live check. waits for Swift pictures of tab states
+- [ ] (S) Keep my folded bot sections and open bot archive when I restart or switch from Swift.
 - [ ] (M) See the split symbol on a side tab as soon as I reopen the app, before opening that workspace. waits for client-layout
 - [ ] (S) See the list group itself by machine when I connect a second computer and keep my own grouping choice after I restart. waits for a test account with two machines
 - [ ] (S) Start a chat from a shared project on my preferred computer, then on another copy when that computer is offline. Only sample projects cover this switch.
