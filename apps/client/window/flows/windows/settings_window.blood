@@ -98,6 +98,7 @@ fn State.open_settings(mut s: State, link: Option<client.settings.places.Link>, 
 }
 fn State.close_settings(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.settings = .None
+    s.chosen.harnesses.settings_closed()
     s.windows.give_keys(.Main)
     s.windows.between.later.retain { one => one.0 != .Settings }
     if s.adds_in(.Settings) { s.handle(.AddProject(.Cancel), mut cmds) }

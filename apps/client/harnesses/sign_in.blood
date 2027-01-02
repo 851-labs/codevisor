@@ -5,6 +5,9 @@ namespace client.harnesses
 /// Only accounts created by this window, until a sign-in finishes or the user removes them.
 struct Unfinished { machine: client.workspaces.MachineId, harness: str, account: str }
 
+/// A sign-in that waits for the first word of the machine about its harness.
+@derive(Eq) struct Wish { machine: client.workspaces.MachineId, harness: str }
+
 /// Of one harness on one machine there is one at a time.
 pub struct SignInRun { pub machine: client.workspaces.MachineId, pub harness: str, pub stage: Stage }
 pub enum Stage {
@@ -45,6 +48,31 @@ fn Harnesses.sign_in(mut h: Harnesses, machine: client.workspaces.MachineId, har
         .Choosing { account: move target, methods }
     }
     h.sign_ins.push(SignInRun { machine: machine.clone(), harness: harness.clone(), stage: move stage })
+}
+fn Harnesses.grant_wishes(mut h: Harnesses) {
+    for wish in std.mem.take(mut h.wishes) {
+        let .Some(one) = h.on_machine(wish.machine, wish.harness) else { h.wishes.push(wish.clone()); continue }
+        match one.sign_in {
+            // Another list follows when the check has ended.
+            .Checking => h.wishes.push(wish.clone())
+            .SignedIn | .NotNeeded => {}
+            .SignedOut | .Expired | .Unclear(_) => {
+                let account = one.account_to_sign_in()
+                if h.sign_in_of(wish.machine, wish.harness).is_none() { h.sign_in(wish.machine, wish.harness, account) }
+            }
+        }
+    }
+}
+/// The settings are closed. What has shown no page yet ends, as a browser that opens later would only surprise. Who is
+/// in the browser already can come back to it.
+pub fn Harnesses.settings_closed(mut h: Harnesses) {
+    h.wishes.clear()
+    h.sign_ins.retain { run => run.stage is .Open(_, _, _) | .Unconfirmed(_, _) | .Answering { .. } }
+}
+/// The one that signs in again, instead of one more.
+pub fn Harness.account_to_sign_in(one: Harness) -> Option<str> {
+    let found = one.accounts.find({ a => !(a.sign_in is .SignedIn) })?
+    .Some(found.id.clone())
 }
 priv fn begin_with(account: Option<str>, method: Method) -> Stage {
     match method.kind {

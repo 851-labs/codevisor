@@ -6,6 +6,7 @@ pub struct Harnesses {
     priv deeds: client.remote.Deeds<Target> = client.remote.no_deeds()
     priv unfinished: Vec<Unfinished> = []
     priv sign_ins: Vec<SignInRun> = []
+    priv wishes: Vec<Wish> = []
     pub providers: Providers = .Closed
     priv provider_cancels: Vec<(Site, str)> = []
     pub files: client.remote.Load<Vec<SharedFile>> = .First(.Rest)
@@ -42,6 +43,9 @@ pub enum Question {
     Files, Rescan
     Begin(Target)
     SignIn { machine: client.workspaces.MachineId, harness: str, account: Option<str> }
+    /// From outside of the settings, where somebody has already said that they want it. It begins as soon as the
+    /// machine has said how the harness is.
+    WishSignIn { machine: client.workspaces.MachineId, harness: str }
     ChooseMethod { machine: client.workspaces.MachineId, harness: str, method: Method }
     /// A key, or the code that the page gave.
     Give { machine: client.workspaces.MachineId, harness: str, text: str }
@@ -124,6 +128,10 @@ pub fn Harnesses.run(mut h: Harnesses, move act: Act) {
             h.inspection = .Closed
             h.sign_in(machine, harness, account)
         }
+        .WishSignIn { machine, harness } => {
+            h.wishes.push(Wish { machine, harness })
+            h.grant_wishes()
+        }
         .ChooseMethod { machine, harness, method } => h.choose_method(machine, harness, method)
         .Give { machine, harness, text } => h.give(machine, harness, text)
         .SignInAgain { machine, harness } => h.set_sign_in_ask(machine, harness, .Wanted)
@@ -192,7 +200,10 @@ pub fn Harnesses.on(mut h: Harnesses, move u: Update) -> Option<Turn> {
         .Poll => h.poll()
         .Event(.Listed(id, answer)) => {
             if answer is .Ok(all) { for one in all { if one.notice is .Some(said) { h.say(said.clone()) } } }
-            if h.machines.take(id, move answer) { h.end_finished_sign_ins() }
+            if h.machines.take(id, move answer) {
+                h.end_finished_sign_ins()
+                h.grant_wishes()
+            }
         }
         .Event(.Done(id, answer)) => match h.deeds.take(id, answer) {
             .Some(.Want { harness, wanted, .. }) => h.apply_choice(harness, wanted)

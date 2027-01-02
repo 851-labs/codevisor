@@ -121,7 +121,7 @@ priv fn Known.installed(
     if !one.origin.is_empty() { out.detail = "${out.detail} · ${one.origin}" }
     if (one.id == "pi" || one.id == "opencode") && !(one.sign_in is .Unclear(_)) { return out }
     let sign_in = client.harnesses.Act.SignIn {
-        machine: machine.clone(), harness: one.id.clone(), account: first_account(one)
+        machine: machine.clone(), harness: one.id.clone(), account: one.account_to_sign_in()
     }
     let is_shared = one.accounts_count_for is .AllMachines
     match one.sign_in {
@@ -149,9 +149,4 @@ priv fn Known.installed(
     // Somebody is at it, right below.
     if k.harnesses.sign_in_of(machine, one.id) is .Some(_) { out.buttons = [] }
     out
-}
-/// The one that signs in again, instead of one more.
-priv fn first_account(one: client.harnesses.Harness) -> Option<str> {
-    let found = one.accounts.find({ a => !(a.sign_in is .SignedIn) })?
-    .Some(found.id.clone())
 }
