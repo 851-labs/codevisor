@@ -24,6 +24,10 @@ enum Retrying { No, Waiting { tries: u64, at_ms: u64 }, Away { tries: u64 }, Try
 priv const RETRY_MS: [u64; 5] = [15_000, 30_000, 60_000, 120_000, 300_000]
 /// Nobody has looked at the clock yet.
 priv const UNSET: u64 = 0
+/// The host takes control back when nothing came from here for a few seconds, such as after a gap in the network.
+/// `Again` asks for it once more, which the person only sees as a moment without control.
+enum Lost { No, Because(str), Again }
+priv const RETAKES_A_MINUTE: u64 = 3
 enum Presence { Seen, Unseen { since_ms: u64 }, Parked }
 
 pub struct Desk<R> {
@@ -36,6 +40,9 @@ pub struct Desk<R> {
     priv connection: client.desktops.Connection = .Off
     priv presence: Presence = .Seen
     priv retrying: Retrying = .No
+    priv lost: Lost = .No
+    /// When it asked for control again, within the last minute.
+    priv retakes: Vec<u64> = []
     priv displays: Option<client.mac_viewer.Update> = .None
     priv sizing: client.desktops.Sizing = .Possible
     /// As the person set it, and as the connection has it: a desktop that only a preview shows is silent.
@@ -71,6 +78,7 @@ priv fn Desk.tell<R: std.Eq>(mut d: Desk<R>, i: u64) {
 priv fn Desk.open<R: std.Eq>(mut d: Desk<R>, mut out: Vec<Order>) {
     d.controller = .Nobody
     d.retrying = .No
+    d.lost = .No
     d.heard = 100
     d.sizing = .Possible
     d.connection = .Connecting { stage: .ReachingHost, since_ms: 0 }
@@ -136,6 +144,12 @@ priv fn Desk.sound<R>(mut d: Desk<R>, mut out: Vec<Order>) {
 /// Ends a connection that nothing shows, after a while, and brings it back when a view is seen again. Returns in how
 /// many milliseconds it wants to be asked the next time, or 0.
 pub fn Desk.rest<R: std.Eq>(mut d: Desk<R>, now_ms: u64, mut out: Vec<Order>) -> u64 {
+    d.retakes.retain { at => now_ms < at + 60_000 }
+    if d.lost is .Again {
+        d.lost = .No
+        d.retakes.push(now_ms)
+        out.push(.Send(.Control))
+    }
     if d.seats.any({ s => !(s.showing is .Hidden) }) {
         if d.presence is .Parked && d.connection is .Off { d.open(mut out) }
         d.presence = .Seen
@@ -201,11 +215,32 @@ pub fn Desk.hear_sizing<R>(mut d: Desk<R>, sizing: client.desktops.Sizing) {
     d.sizing = sizing.clone()
     for s in mut d.seats { s.news.push(.Tell(.Sizing(sizing.clone()))) }
 }
+/// `hear_connection` comes next.
+pub fn Desk.lose_control<R>(mut d: Desk<R>, move why: str) { d.lost = .Because(move why) }
+/// Whether the view in control gets it back without doing anything.
+priv fn Desk.retake<R: std.Eq + std.Clone + std.Storable>(
+    mut d: Desk<R>, next: client.desktops.Connection
+) -> bool {
+    let .Because(why) = move std.mem.replace(mut d.lost, .No) else { return false }
+    let .Holding(route) = d.controller else { return false }
+    let .Live { since_ms, tries, .. } = next else { return false }
+    let i = d.seats.find_index({ s => s.route == route }) ?? return false
+    if d.retakes.len() >= RETAKES_A_MINUTE {
+        d.seats[i].news.push(.Tell(.Notice(move why)))
+        return false
+    }
+    d.lost = .Again
+    d.controller = .Asked(route.clone())
+    d.connection = next.clone()
+    d.seats[i].news.push(.Tell(.Connection(.Live { control: .Requesting, since_ms, tries })))
+    true
+}
 pub fn Desk.hear_connection<R: std.Eq + std.Clone + std.Storable>(mut d: Desk<R>, next: client.desktops.Connection) {
     if d.retrying is .Trying { tries } {
         if next is .Connecting { .. } | .Off { return }
         d.retrying = if next is .Failed(why) && passes(why) { .Waiting { tries: tries + 1, at_ms: UNSET } } else { .No }
     } else if next is .Failed(why) && passes(why) { d.retrying = .Waiting { tries: 0, at_ms: UNSET } }
+    if d.retake(next) { return }
     d.connection = next.clone()
     // Control goes from one view to another by way of nobody. The one that asked hears only what came of it.
     let waits = d.controller is .Asked(_) && next is .Live { control: .ViewOnly, .. }

@@ -141,3 +141,30 @@ test "only a tab or a window makes a Mac heard" {
     d.set_volume(70, mut out)
     assert out[out.len() - 1] is .Sound(70)
 }
+
+test "control that the host took back is asked for again, but not for ever" {
+    let d = studio()
+    let out: Vec<Order> = []
+    d.join("tab", .Visible, mut out)
+    d.hear_connection(live(.ViewOnly))
+    d.ask("tab", .Control, mut out)
+    d.hear_connection(live(.Granted))
+    let _ = d.take_news("tab")
+    for n in 1..5 {
+        out.clear()
+        d.lose_control("Control timed out.")
+        d.hear_connection(live(.ViewOnly))
+        let _ = d.rest(n * 1000, mut out)
+        let asks = out.any({ o => o is .Send(.Control) })
+        assert asks == (n < 4)
+        let news = d.take_news("tab")
+        if !asks {
+            assert news[0] is .Tell(.Notice("Control timed out."))
+            assert news[1] is .Tell(.Connection(.Live { control: .ViewOnly, .. }))
+            return
+        }
+        assert news.len() == 1 && news[0] is .Tell(.Connection(.Live { control: .Requesting, .. }))
+        d.hear_connection(live(.Granted))
+        assert d.controls("tab") == [.Granted]
+    }
+}

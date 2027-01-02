@@ -77,6 +77,7 @@ priv fn LiveDesk.listen(mut d: LiveDesk) needs {
             }
             .Cursor { shape, x, y } => { d.pointer = .Some(Pointer { shape: move shape, x, y }); d.pointers += 1 }
             .Sizing(sizing) => d.desk.hear_sizing(sizing)
+            .ControlLost(why) => d.desk.lose_control(move why)
             .CopiesUnavailable => d.desk.hear(.Tell(.CopiesUnavailable))
             .Notice(text) => d.desk.hear(.Tell(.Notice(move text)))
             .Copied(copy, purpose) => d.desk.hear(.Copied(move copy, purpose))

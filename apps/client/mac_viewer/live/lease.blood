@@ -43,7 +43,7 @@ fn Media.verdict(mut m: Media, payload: str, now: u64) {
             m.control(.ViewOnly, now)
         }
     } else if m.lease is .Granted(input) && message.revoked is .Some(r) && r.lease == input.lease {
-        m.events.push(.Desktop(.Notice(r.reason.clone())))
+        m.events.push(.Desktop(.ControlLost(r.reason.clone())))
         m.control(.ViewOnly, now)
     }
 }

@@ -47,6 +47,8 @@ pub enum Frame {
 }
 pub enum Event {
     Sizing(Sizing)
+    /// The host took control back, in its words. The connection says so right after.
+    ControlLost(str)
     Connection(Connection)
     Picture { frame: Frame, number: u64 }
     Cursor { shape: rfb.Bitmap, x: u16, y: u16 }
