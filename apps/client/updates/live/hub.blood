@@ -29,12 +29,14 @@ enum Order {
     Harness { machine: client.workspaces.MachineId, id: str }
     Cancel(client.workspaces.MachineId)
     /// The app on this computer.
-    Own
+    Own(Asker)
     LookAtKept
     /// To the version of this app from before.
     Return
     All(Vec<Plan>)
 }
+/// Who wants the update of this app. The system's question for an administrator needs somebody at this computer.
+@derive(Copy, Eq) enum Asker { Here, Elsewhere }
 /// A look at all machines. What the person asks for is a new look, and the others take what the machines know.
 enum Round { Rest, Known, New, KnownThenNew }
 
@@ -111,7 +113,7 @@ fn Hub.begin(mut h: Hub, move job: Job) -> Vec<Order> {
         .Do(.Check) => if h.begin_round(true) { [.LookAround] } else { [] }
         .Resume { machine, version, build } => h.begin_server(machine, .Resume(Goal { version, build }))
         .Do(.Update(client.updates.Target { machine, subject })) => match subject {
-            .Codevisor => if h.index(machine) is .Some(i) && h.hosts[i].own.is_here() { h.begin_own(i) }
+            .Codevisor => if h.index(machine) is .Some(i) && h.hosts[i].own.is_here() { h.begin_own(i, .Here) }
                 else { h.begin_server(machine, .Ask([])) }
             .Server => h.begin_server(machine, .Ask([]))
             .Harness(id) => {
@@ -119,6 +121,8 @@ fn Hub.begin(mut h: Hub, move job: Job) -> Vec<Order> {
                 [.Harness { machine, id }]
             }
         }
+        .Requested => if h.hosts.find_index({ one => one.own.is_here() }) is .Some(i) { h.begin_own(i, .Elsewhere) }
+            else { [] }
         .Do(.UpdateSandboxes(id)) => {
             if h.overview().is_busy() { return [] }
             let out: Vec<Order> = []
@@ -144,11 +148,11 @@ priv fn Hub.begin_server(mut h: Hub, move machine: client.workspaces.MachineId, 
     h.hosts[i].server = .Updating(work("Updating…"))
     [.Server { machine, start }]
 }
-priv fn Hub.begin_own(mut h: Hub, i: u64) -> Vec<Order> {
+priv fn Hub.begin_own(mut h: Hub, i: u64, asker: Asker) -> Vec<Order> {
     if h.hosts[i].own.is_busy() || h.hosts[i].server is .Updating(_) { return [] }
     if h.way_back is .Some(w) && w.is_taken() { return [] }
     h.hosts[i].own.begin(LOOKING)
-    [.Own]
+    [.Own(asker)]
 }
 priv fn Hub.begin_all(mut h: Hub) -> Vec<Order> {
     if h.overview().is_busy() { return [] }
@@ -206,3 +210,5 @@ fn publish(mut l: worker.SharedState<Hub, client.updates.Overview>) needs { work
     l.state.told = now.clone()
     l.post_merged(move now, { _, mut _ => true })
 }
+/// Whether the update of this app still goes on, after the person was asked about it.
+fn Hub.goes_on_with_own(h: Hub) -> bool { h.this_computer() is .Some(host) && host.own.is_busy() }

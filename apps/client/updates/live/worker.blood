@@ -57,7 +57,7 @@ priv fn carry_out(
         .Sandboxes(machines) => look_at_sandboxes(state, own_jobs, machines)
         .Harness { machine, id } => update_harness(state, own_jobs, machine, id)
         .Cancel(machine) => cancel(state, own_jobs, machine)
-        .Own => update_own(state)
+        .Own(asker) => update_own(state, asker)
         .LookAtKept => look_at_kept(state)
         .Return => go_back(state)
         .All(plans) => update_all(state, own_jobs, plans)

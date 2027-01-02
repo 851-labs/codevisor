@@ -55,6 +55,11 @@ pub fn Trouble.reason(why: Trouble) -> str {
     Version { version: str, until_ms: i64, app: KeptApp }
 }
 
+/// Whether this account may put a newer version in the place of the app.
+@derive(Eq, Show) pub enum Rights { Enough, NeedsAdmin, Impossible(str) }
+/// What an administrator said. After `Cancelled` and `Refused` nothing has changed.
+@derive(Eq, Show) pub enum Permission { Given, Cancelled, Refused(str) }
+
 /// What another device hears about the update of this app, which its server passes on.
 @derive(Eq, Show) pub enum Report { Installing(Work), Failed { reason: str } }
 
@@ -72,6 +77,10 @@ pub shareable service OwnUpdates {
     /// Whether there is a newer version in this channel.
     fn look(channel: str) -> Found
     fn fetch(channel: str) -> Found
+    /// For a version that was fetched. It shows nothing.
+    fn rights(release: Release) -> Rights
+    /// Has the system ask for an administrator, and returns when the person has answered.
+    fn ask_admin(release: Release) -> Permission
     /// Keeps this version and leaves the guard behind, which puts the new one in place as soon as the app has ended. If
     /// that fails nothing changes, and it says why.
     fn prepare(release: Release) -> Option<str>

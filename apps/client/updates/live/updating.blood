@@ -191,7 +191,9 @@ priv fn end_with_app(
     client.updates.OwnUpdates, api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock
 } {
     let failed = worker.shared_lock(state).with { mut l => l.state.failed_server(plans) }
-    if failed is .None { update_own(state) }
+    // Without an administrator the app stayed as it was, and its row says so.
+    if !worker.shared_lock(state).with({ mut l => l.state.goes_on_with_own() }) { failed = .None }
+    else if failed is .None { update_own(state, .Here) }
     // The app is still here, and the chats waited only for it.
     if server_to_pause() is .Some(at) { let _ = api.Transport.send(at, api.delete_restart_drain()) }
     let .Some(name) = failed else { return }
@@ -207,9 +209,11 @@ priv fn update_machine(
     if p.harnesses.is_empty() { return }
     let pauses_for_app = p.app is .Updates && client.updates.OwnUpdates.brings_server()
     if pauses_for_app {
-        // The app is fetched before any chat pauses, because that can take long or fail.
-        pauses_for_app = fetch_own(state) is .Newer(_)
-        show_own(state, work(WAITING_FOR_OTHERS))
+        // The app is fetched before any chat pauses, because that can take long or fail, and so can the question.
+        pauses_for_app = fetch_own(state) is .Newer(release) && may_replace_own(state, release, .Here)
+        if worker.shared_lock(state).with({ mut l => l.state.goes_on_with_own() }) {
+            show_own(state, work(WAITING_FOR_OTHERS))
+        }
     }
     update_harnesses(state, own_jobs, p.machine, p.harnesses, pauses_for_app)
 }

@@ -14,6 +14,7 @@ priv layer FakeMac(mac: std.sync.Shared<std.sync.Mutex<Mac>>, data: str): Comput
     fn has_own_server(_data: str) -> bool { mac.with_mutex { m => m.has_own_server } }
     fn info(name: str) -> str { "the $name of this app" }
     fn can_replace(_folder: str) -> bool { true }
+    fn run_as_admin(_command: str, _words: str) -> AdminAnswer { .Failed }
     fn is_own(process: i64) -> bool { process == OWN_PROCESS }
     fn start_agent(_name: str) { mac.with_mutex { mut m => m.calls.push("start") } }
     fn agent_answer() -> AgentAnswer {

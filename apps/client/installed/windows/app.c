@@ -66,5 +66,9 @@ void installed_crash_as_usual(void) { SetErrorMode(g_errors); }
 
 int64_t installed_claim(const uint8_t *path, size_t length) { (void)path; (void)length; return 1; }
 int64_t installed_can_replace(const uint8_t *path, size_t length) { (void)path; (void)length; return 1; }
+int64_t installed_run_as_admin(const uint8_t *command, size_t length, const uint8_t *words, size_t count) {
+    (void)command; (void)length; (void)words; (void)count;
+    return 2;
+}
 int64_t installed_runs_in(const uint8_t *unit, size_t length) { (void)unit; (void)length; return 0; }
 void installed_quit_without_asking(void) {}
