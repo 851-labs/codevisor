@@ -266,6 +266,20 @@ static void test_fingers(uint64_t host) {
     xcb_configure_window(x11.c, id, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, (const uint32_t[]){ 100u, 80u });
     assert(has_rect(host, 100, 80, 300, 200));
 
+    // The pointer goes along with a finger, and the window hears only of the finger.
+    enum { TOUCHSCREEN = 77 };
+    x11.pointers[x11.pointer_count++] = (Pointer){ TOUCHSCREEN, DEVICE_TOUCHSCREEN };
+    for (uint16_t device = TOUCHSCREEN - 1; device <= TOUCHSCREEN; device++) {
+        const xcb_input_motion_event_t e = {
+            .response_type = XCB_GE_GENERIC, .extension = x11.xinput, .event_type = XCB_INPUT_MOTION, .event = id, .sourceid = device,
+            .event_x = device << 16, .event_y = 90 << 16,
+        };
+        x11_handle((const void *)&e);
+        BORROW(w, host);
+        assert(w->at_x == TOUCHSCREEN - 1);
+    }
+    x11.pointer_count--;
+
     finger(id, BEGIN, 1u, 250, 100);
     finger(id, MOVES, 1u, 256, 100);
     assert(blood_ui_move_window(host) == 1u);

@@ -596,6 +596,8 @@ static void pressed(Window *w, const xcb_input_button_press_event_t *e, bool dow
     const float by = (e->detail % 2u ? -NOTCH : NOTCH) / window_zoom(w);
     input_scroll(w, SCROLL_WHEEL, e->detail > 5u ? by : 0.0f, e->detail > 5u ? 0.0f : by);
 }
+// The pointer jumps to a finger before the window hears of that, but it isn't what the person moves.
+static bool is_finger(uint16_t source) { return x11.finger_events && kind_of(source) == DEVICE_TOUCHSCREEN; }
 static void forget_axes(void) { for (uint32_t i = 0; i < x11.axis_count; i++) x11.axes[i].is = LAST_UNKNOWN; }
 
 static void pointer_event(const xcb_ge_generic_event_t *g) {
@@ -615,18 +617,18 @@ static void pointer_event(const xcb_ge_generic_event_t *g) {
     x11.time = e->time;
     switch (g->event_type) {
         case XCB_INPUT_MOTION:
+            if (is_finger(e->sourceid)) return;
             input_move(w, app_points(w, e->event_x), app_points(w, e->event_y));
             scrolled(w, (const void *)g);
             return;
-        case XCB_INPUT_BUTTON_PRESS: pressed(w, e, true); return;
-        case XCB_INPUT_BUTTON_RELEASE: pressed(w, e, false); return;
+        case XCB_INPUT_BUTTON_PRESS: case XCB_INPUT_BUTTON_RELEASE:
+            if (!is_finger(e->sourceid)) pressed(w, e, g->event_type == XCB_INPUT_BUTTON_PRESS);
+            return;
         case XCB_INPUT_ENTER: case XCB_INPUT_LEAVE: {
             const xcb_input_enter_event_t *at = (const void *)g;
             // Another window may have scrolled on since.
             forget_axes();
-            // The pointer jumps to a finger, but it isn't what the person moves.
-            if (x11.finger_events && kind_of(at->sourceid) == DEVICE_TOUCHSCREEN) return;
-            if (at->mode == XCB_INPUT_NOTIFY_MODE_GRAB || at->mode == XCB_INPUT_NOTIFY_MODE_PASSIVE_GRAB) return;
+            if (is_finger(at->sourceid) || at->mode == XCB_INPUT_NOTIFY_MODE_GRAB || at->mode == XCB_INPUT_NOTIFY_MODE_PASSIVE_GRAB) return;
             if (g->event_type == XCB_INPUT_LEAVE) input_leave(w);
             else input_move(w, app_points(w, at->event_x), app_points(w, at->event_y));
             return;
