@@ -3,7 +3,6 @@
 ## Left
 
 - [ ] (S) See the list group itself by machine when I connect a second computer and keep my own grouping choice after I restart. waits for a test account with two machines
-- [ ] (S) Start a chat from a shared project on my preferred computer, then on another copy when that computer is offline. Only sample projects cover this switch.
 - [ ] (S) Use the Mac’s row menus to mark a chat read, move it to a section or close a tab. waits for client-mac
 - [ ] (S) Drag a workspace with its tabs, move a tab or reorder a section while scrolling with the trackpad. Check the moving card and drop line against Swift. waits for client-mac
 - [ ] (S) See a sandbox being set up, paused or failing in the list. waits for client-sandboxes and provider access
