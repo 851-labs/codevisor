@@ -180,3 +180,7 @@ test "a caption shows its newest two lines over the call and goes with the call"
         assert !d.shows(caption)
     }
 }
+
+test "captions don't float on Windows until the margin of their panel is clear" {
+    assert captions_float_on(.Mac) && captions_float_on(.Linux) && !captions_float_on(.Windows)
+}
