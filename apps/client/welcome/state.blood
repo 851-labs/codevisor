@@ -1,6 +1,6 @@
 namespace client.welcome
 
-pub enum Out { None, Open, Check, Save, Reveal, SignIn }
+pub enum Out { None, StartFresh, Open, Check, Save, Reveal, SignIn }
 priv enum Catalog { Idle, Waiting(core.RequestId), Loaded(client.launch.Step) }
 priv const LONGEST_SILENCE_MS: i64 = 20_000
 pub struct State {
@@ -21,7 +21,7 @@ pub fn State.new() -> State { State {} }
 pub fn State.covered(s: State) -> bool { !(s.gate is .Ready) }
 /// Whether what the app keeps on this computer, such as the settings, can't be read yet.
 pub fn State.waits_for_data(s: State) -> bool {
-    s.gate is .Opening | .Reading | .Problem(.LocalData(_) | .Upgrade(_))
+    s.gate is .Opening | .Reading | .Problem(.LocalData(_) | .DamagedData | .Upgrade(_))
 }
 /// How long until the server is asked again. An ordinary start isn't held up by it, and Apple's tools take minutes.
 pub fn State.pause_ms(s: State) -> i64 {
@@ -37,9 +37,12 @@ fn State.is_slow(s: State) -> bool {
 fn State.can_continue(s: State) -> bool {
     s.is_slow() || s.gate is .Server(_, .Offline(_)) | .Problem(.Server(_) | .Upgrade(_))
 }
+priv const DAMAGED: str = "The file with your settings and drafts on this computer is damaged. Codevisor can start with a new one and keeps the damaged file beside it. Your chats and projects aren’t in there."
+fn State.can_start_fresh(s: State) -> bool { s.gate is .Problem(.DamagedData) }
 fn State.what_went_wrong(s: State) -> str {
     if s.gate is .Problem(.LocalData(why) | .Upgrade(why) | .Server(why) | .FirstRun(why) | .Save(why))
         | .Server(_, .Offline(why)) { return why.clone() }
+    if s.gate is .Problem(.DamagedData) { return DAMAGED }
     ""
 }
 pub fn State.question(s: State) -> Option<client.launch.Question> {
@@ -241,6 +244,7 @@ priv fn State.advance(mut s: State, move m: client.launch.Msg) -> Out {
             s.gate = .Ready
             return .Reveal
         }
+        .StartFresh => if s.can_start_fresh() { return .StartFresh }
         .Start => if s.gate is .Setup(p, .None) && p.finished() {
             s.gate = .Saving
             return .Save

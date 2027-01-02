@@ -20,6 +20,7 @@ priv layer Asking(first: u64): client.feed.posts.FeedService {
 }
 priv layer Store(all: view std.sync.Mutex<Vec<client.drafts.Draft>>): client.drafts.Drafts {
     fn save(draft: client.drafts.Draft) { all.with { mut all => client.drafts.put(mut all, draft) } }
+    fn save_again() {}
 }
 priv fn laptop() -> client.workspaces.MachineId { client.workspaces.MachineId { text: "laptop" } }
 priv fn note(id: str) -> client.feed.posts.Post {

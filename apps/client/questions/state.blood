@@ -7,6 +7,7 @@ pub struct State {
     priv revision: u64 = 0
     /// The revision that a screen reader was told about.
     priv told: u64 = 0
+    priv keeping: Keeping = .Settled
 }
 pub fn State.revision(s: State) -> u64 { s.revision }
 pub fn State.new() -> State { State {} }
@@ -49,6 +50,7 @@ pub fn State.observe(mut s: State, request: Option<client.chats.Request>, plan: 
         let f = Form.plan(document)
         f.placement = plan.clone()
         s.state = .Editing(move f)
+        s.keeping = .Fresh
         return
     }
     let .Some(.Question(q)) = request else {
@@ -58,8 +60,10 @@ pub fn State.observe(mut s: State, request: Option<client.chats.Request>, plan: 
         }
         // The socket may report the cleared plan before the DELETE returns.
         if s.state is .Waiting(f, _) && f.purpose is .Plan(_, _) { return }
-        if s.state is .Continue(_) | .Answered(_) { return }
+        if s.state is .Continue(_) | .Answered(_) | .Idle { return }
         s.state = .Idle
+        // Somebody answered it elsewhere, or the agent went on without an answer.
+        s.keeping = .Changed
         return
     }
     if q.questions.is_empty() { s.state = .Idle; return }
@@ -71,6 +75,7 @@ pub fn State.observe(mut s: State, request: Option<client.chats.Request>, plan: 
     }
     s.revision += 1
     s.state = .Editing(Form.of(q))
+    s.keeping = .Fresh
 }
 pub fn State.ask(s: State, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId) -> Option<Msg>
     needs { client.answers.Answers } {
@@ -101,6 +106,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     }
     if m is .Finished(e) {
         if s.state is .Waiting(f, id) && e.id == id {
+            s.keeping = .Changed
             s.revision += 1
             if e.result is .Err(why) { c.announce(why.message()) }
             s.state = match e.result {
@@ -138,6 +144,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             && form.pages[page].highlight == row && form.pages[page].picked.contains(row) { m = .Next }
         else { return }
     }
+    s.keeping = .Changed
     let failure: Option<str> = if s.state is .Failed(_, reason) { .Some(reason.clone()) } else { .None }
     let editing = m is .Type(_) | .Choose(_) | .Secure(.Insert(_) | .Erase(_, _))
     let f = match move std.mem.replace(mut s.state, .Idle) {

@@ -83,10 +83,17 @@ pub fn main() -> u8 {
                 let record = projects.storage.read(folders.project_folder()) ?? projects.Checkpoint {
                     target: projects.live.last(folders.cache), copies: projects.live.copies(folders.cache)
                 }
-                restore_layouts(mut a.window, folders.profile) catch { storage.Problem { reason } => {
-                    a.window.skip_layout_writes()
-                    a.first.push(.LayoutReadFailed(move reason))
-                } }
+                if storage.start_fresh_if_asked(folders.profile) is .Some(name) {
+                    profile.begin_again(folders.profile)
+                    a.first.push(.StartedFresh(name))
+                }
+                match move (try restore_layouts(mut a.window, folders.profile)) {
+                    .Ok(is_damaged) => if is_damaged { a.first.push(.DataSetAside) }
+                    .Err(why) => {
+                        a.window.skip_layout_writes()
+                        a.first.push(.LayoutReadFailed(why.reason.clone()))
+                    }
+                }
                 a.window.open_initial_workspace()
                 a.window.restore_projects(move record)
                 import_composers(folders.profile)

@@ -5,7 +5,7 @@ pub enum Job {
     Viewer
     Local(client.launch.Action)
     Choose(core.RequestId, client.preferences.Setting, client.preferences.Value)
-    Draft(client.drafts.Draft)
+    Draft(client.drafts.Draft), KeepDrafts
     Flush(u64)
 }
 pub layer Local(line: view worker.ClientEnd<Job, client.launch.Change>): client.launch.Local {
@@ -58,20 +58,29 @@ priv fn work(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>,
         match move job {
             .Viewer => line.post(.Preference(.Changed(.DesktopChoices, viewer_choices(mut file, folder))))
             .Flush(id) => {
-                let waiting = std.mem.take(mut unsaved)
-                for draft in move waiting { if !keep_draft(mut file, folder, draft) { unsaved.push(move draft) } }
+                keep_drafts(mut file, folder, mut unsaved)
                 line.mark_flushed(id)
             }
+            .KeepDrafts => {
+                keep_drafts(mut file, folder, mut unsaved)
+                line.post(.Drafts(if unsaved.is_empty() { .Kept } else { .Lost }))
+            }
             .Draft(draft) => {
+                let had_all = unsaved.is_empty()
                 unsaved.retain { old => old.place != draft.place }
-                if !keep_draft(mut file, folder, draft) { unsaved.push(move draft) }
+                if keep_draft(mut file, folder, draft) { keep_drafts(mut file, folder, mut unsaved) }
+                else { unsaved.push(move draft) }
+                if had_all != unsaved.is_empty() { line.post(.Drafts(if had_all { .Lost } else { .Kept })) }
             }
             .Local(.Open) => match try load(mut file, folder) {
-                .Err(why) => line.post(.Launch(.Problem(.LocalData(why.reason.clone()))))
+                .Err(why) => line.post(.Launch(.Problem(match why.kind {
+                    .Damaged => .DamagedData, .Other => .LocalData(why.reason.clone())
+                })))
                 .Ok(all) => {
                     line.post(.Preference(.Loaded(all.settings.clone())))
-                    let found: client.launch.Profile = if all.has_finished_welcome { .Returning } else { .Fresh }
+                    let found: client.launch.Profile = if all.before != .NoWelcome { .Returning } else { .Fresh }
                     line.post(.Launch(.Opened(move found)))
+                    if all.before == .Damaged { line.post(.SetAside) }
                 }
             }
             .Local(.Install) => line.post(.Launch(.Installer(install())))
@@ -99,9 +108,9 @@ fn load(
     mut file: Option<client.storage.Database>, folder: str
 ) -> Kept needs { sqlite.Native, SystemDefaults, std.sys.Fs } fails { client.storage.Problem } {
     let all = read(mut file, folder) catch {
-        client.storage.Problem { reason } => {
+        client.storage.Problem { reason, kind } => {
             purge_reports(folder)
-            fail client.storage.Problem { reason }
+            fail client.storage.Problem { reason, kind }
         }
     }
     if !all.settings.contains((.ShareCrashReports, .On(true))) || revoked(folder) {
@@ -141,6 +150,7 @@ priv fn read(
 ) -> Kept needs { sqlite.Native, SystemDefaults, std.sys.Fs } fails { client.storage.Problem } {
     client.storage.open_once(mut file, folder)?
     let .Some(database) = file else { return Kept {} }
+    database.check()?
     kept(database)?
 }
 fn save(

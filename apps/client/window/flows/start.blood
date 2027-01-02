@@ -13,6 +13,7 @@ fn State.on_launch(mut s: State, move m: client.launch.Msg, mut cmds: ui.Cmds<Ms
     if probes { cmds.after(std.time.millis(s.launch.pause_ms()), .Launch(.Probe)) }
     match out {
         .SignIn => s.handle(.OpenSettings(client.settings.pages.sign_in_row("claude-code")), mut cmds)
+        .StartFresh => s.chosen.device.begin(.StartFresh)
         .Reveal => if s.front() is .Main { s.go_to(.Page, mut cmds) }
         .None | .Open | .Check | .Save => {}
     }
@@ -22,9 +23,19 @@ fn State.on_launch(mut s: State, move m: client.launch.Msg, mut cmds: ui.Cmds<Ms
         }
     }
 }
+/// Only the Mac opens the app again by itself. Elsewhere, and when the disk is full, somebody has to hear of it.
+fn State.say_if_not_fresh(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if !(s.launch.gate is .Problem(.DamagedData)) { return }
+    let .Some(.Failed(why)) = s.chosen.device.progress(.StartFresh) else { return }
+    s.chosen.device.forget(.StartFresh)
+    let alert = ui.Alert.new<Msg>("Codevisor Has to Open Again", why)
+    alert.button("Quit", .Normal, .Quitting(.Begin))
+    alert.cancel("Cancel")
+    cmds.alert(move alert)
+}
 /// The layouts are in the same file as the rest of the data, and the page of the start says what is wrong with that.
 fn State.say_layouts_failed(s: State, move reason: str, mut cmds: ui.Cmds<Msg>) {
-    if s.launch.gate is .Problem(.LocalData(_)) { return }
+    if s.launch.gate is .Problem(.LocalData(_) | .DamagedData) { return }
     if s.launch.waits_for_data() { cmds.after(std.time.millis(500), .LayoutReadFailed(move reason)); return }
     let alert = ui.Alert.new<Msg>("Could not load your workspace layouts", reason)
     alert.cancel("OK")

@@ -1,0 +1,112 @@
+/// What somebody has answered so far, for the next start. A secret answer is never part of it.
+namespace client.questions
+
+@derive(std.Json) struct KeptPage { picked: Vec<u64> = [], text: str = "" }
+@derive(std.Json) struct KeptAnswer { question: str, page: u64 = 0, pages: Vec<KeptPage> = [] }
+
+enum Keeping {
+    Settled
+    /// The card has just appeared. What the last start left for it may be waiting.
+    Fresh
+    Changed
+}
+
+pub fn State.needs_keeping(s: State) -> bool { !(s.keeping is .Settled) }
+/// `kept` is what is stored for this chat. Gives what has to be stored instead, or nothing if it can stay.
+pub fn State.keep(mut s: State, kept: str) -> Option<str> {
+    let before = std.mem.replace(mut s.keeping, .Settled)
+    match before {
+        .Settled => .None
+        .Changed => .Some(s.to_keep())
+        .Fresh => if kept.is_empty() || s.restore(kept) { .None } else { .Some("") }
+    }
+}
+
+/// A plan has no id of its own.
+priv fn Form.name(f: Form) -> str {
+    match f.purpose { .Question => f.request.id.clone(), .Plan(document, _) => "plan $document" }
+}
+/// Until the machine has the answer, it can still be refused or get lost.
+priv fn State.to_keep(s: State) -> str {
+    let .Editing(f) | .Failed(f, _) | .Sending(f, _) | .Waiting(f, _) = s.state else { return "" }
+    let pages = [p.to_keep() for p in f.pages]
+    if !pages.any({ p => !p.picked.is_empty() || !p.text.is_empty() }) { return "" }
+    std.json.encode(KeptAnswer { question: f.name(), page: f.page, pages })
+}
+priv fn Page.to_keep(p: Page) -> KeptPage {
+    let picked = [row for row in 0..p.count() if p.picked.contains(row)]
+    KeptPage { picked, text: match p.input { .Plain(text) => text.clone(), .Secret(_) => "" } }
+}
+/// Whether it belongs to the question that shows now.
+priv fn State.restore(mut s: State, kept: str) -> bool {
+    let saved = std.json.decode<KeptAnswer>(kept) ?? return false
+    let .Editing(f) = s.state else { return false }
+    if f.name() != saved.question || f.pages.len() != saved.pages.len() { return false }
+    let form = f.clone()
+    for i in 0..form.pages.len() { form.pages[i].restore(saved.pages[i]) }
+    form.page = std.num.min(saved.page, form.pages.len() - 1)
+    s.revision += 1
+    s.state = .Editing(move form)
+    true
+}
+priv fn Page.restore(mut p: Page, saved: KeptPage) {
+    p.picked = Set.new()
+    for row in saved.picked {
+        if row >= p.count() { continue }
+        let _ = p.picked.insert(row)
+        p.highlight = row
+    }
+    if !p.spec.secret { p.input = .Plain(saved.text.clone()) }
+}
+
+priv fn asked(id: str, secret: bool = false) -> Option<client.chats.Request> {
+    let choices: Vec<client.chats.AnswerOption> = [
+        client.chats.AnswerOption { label: "Blue" }, client.chats.AnswerOption { label: "Gold" }
+    ]
+    .Some(.Question(client.chats.Questionnaire { id: id.clone(), questions: [
+        client.chats.Question { id: "first", title: "Pick a color", options: choices }
+        client.chats.Question { id: "then", title: "Why?", options: [], secret }
+    ] }))
+}
+priv fn half_answered(secret: bool) -> State {
+    let (s, c) = (State.new(), ui.Cmds.new<Msg>())
+    s.observe(asked("one", secret))
+    assert s.keep("") is .None
+    s.on(.Choose(1), mut c)
+    s.on(.Next, mut c)
+    if secret { s.on(.Secure(.Insert("hunter2")), mut c) } else { s.on(.Type("It is brighter"), mut c) }
+    s
+}
+
+test "a half-written answer is there again after a restart, on the same page" {
+    let first = half_answered(false)
+    let .Some(kept) = first.keep("") else { return assert false }
+    assert first.keep(kept) is .None
+    let next = State.new()
+    // The chat is read after the window opens. Until then nobody knows of a question, and nothing is thrown away.
+    next.observe(.None)
+    assert next.keep(kept) is .None
+    next.observe(asked("one"))
+    assert next.keep(kept) is .None
+    let .Editing(f) = next.state else { return assert false }
+    assert f.page == 1 && f.pages[0].picked.contains(1) && f.pages[1].input is .Plain("It is brighter")
+}
+test "an answer goes once the machine has it, and never to another question" {
+    let (s, c) = (half_answered(false), ui.Cmds.new<Msg>())
+    let .Some(kept) = s.keep("") else { return assert false }
+    s.on(.Submit, mut c)
+    s.on(.Sent(core.RequestId.new(1)), mut c)
+    // It can still get lost.
+    assert s.keep(kept) == .Some(kept.clone())
+    s.on(.Finished(client.answers.Event { id: core.RequestId.new(1), result: .Ok(.Sent) }), mut c)
+    assert s.keep(kept) == .Some("")
+    let other = State.new()
+    other.observe(asked("two"))
+    assert other.keep(kept) == .Some("")
+    assert other.state is .Editing(f) && f.page == 0 && f.pages[0].picked.is_empty()
+}
+test "a secret answer is never stored" {
+    let s = half_answered(true)
+    let .Some(kept) = s.keep("") else { return assert false }
+    assert !kept.contains("hunter2") && kept.contains("\"picked\":[1]")
+}

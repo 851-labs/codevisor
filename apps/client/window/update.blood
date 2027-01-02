@@ -47,23 +47,14 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     match move m {
         .ArchiveChild(child) => s.request_archive(move child, mut cmds)
         .LayoutReadFailed(reason) => s.say_layouts_failed(move reason, mut cmds)
-        .ChoicesFailed(why) => {
-            let alert = ui.Alert.new<Msg>("Could not save your New Chat choices", why)
-            alert.button("Try Again", .Normal, .RetryChoices)
-            alert.cancel("Keep Open")
-            cmds.alert(move alert)
-        }
-        .RetryChoices => s.history.kept.choices.current.retry()
-        .LayoutFailed(reason) => {
-            let alert = ui.Alert.new<Msg>("Could not save your workspace layout", reason)
-            alert.button("Try Again", .Normal, .RetryLayouts)
-            alert.cancel("Keep Open")
-            cmds.alert(move alert)
-        }
-        .RetryLayouts => {
-            for page in mut s.pages { page.retry_layout() }
-            s.bots.docks { _, mut page => page.retry_layout() }
-        }
+        .ChoicesKept(is_kept) => s.follow_disk(.NewChat, is_kept, mut cmds)
+        .LayoutsKept(is_kept) => s.follow_disk(.Layouts, is_kept, mut cmds)
+        .DataSetAside => s.tell_set_aside(mut cmds)
+        .StartedFresh(name) => s.tell(kit.Toast {
+            id: "started-fresh", is_persistent: true, text: "Codevisor Started Fresh"
+            detail: "Your settings are back to their defaults. The damaged file is “$name” in the data folder."
+        }, mut cmds)
+        .DraftsKept(now) => s.follow_disk(.Drafts, now == .Kept, mut cmds)
         .SaveDrafts(revision) => s.history.kept.unsent.elapsed(revision)
         .Recorded(receipt) => {
             s.chosen.records.disk.receive(receipt)

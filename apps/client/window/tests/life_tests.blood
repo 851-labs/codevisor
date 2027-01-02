@@ -222,6 +222,28 @@ test "damaged data is said once, on the page of the start" {
     assert d.alert() is .None && d.shows("Codevisor Couldn’t Open Its Data")
 }
 
+test "a damaged file can be replaced from the page of the start, and the next start says so" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.Launch(.Begin))
+    d.send_msg(.Launch(.Problem(.LocalData("Another program is using the file."))))
+    d.draw_frames(2)
+    assert !d.shows("Start Fresh")
+    d.send_msg(.Launch(.Retry))
+    d.send_msg(.Launch(.Problem(.DamagedData)))
+    d.draw_frames(2)
+    d.click("Start Fresh")
+    let failed = client.device.Update.Answer(core.RequestId.new(1), .Failed("Quit Codevisor and open it again."))
+    d.send_msg(.Learned(.Device(move failed)))
+    let .Some(.Alert { text, .. }) = d.alert() else { return assert false }
+    assert text == "Quit Codevisor and open it again."
+    d.answer_alert("Quit")
+    assert d.scene.is_quitting()
+    let next = open_window(1280.0, client.samples.snapshot())
+    next.send_msg(.StartedFresh("client.damaged-1.sqlite"))
+    rest(mut next)
+    assert cards(next).shown.is_visible("started-fresh")
+}
+
 test "however long an error is, Try Again stays in sight" {
     let d = open_window(1280.0, client.samples.snapshot())
     d.send_msg(.Launch(.Begin))

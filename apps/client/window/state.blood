@@ -36,7 +36,13 @@ struct Between {
 pub enum Msg {
     ArchiveChild(client.conversation.Child)
     SaveDrafts(u64)
-    LayoutReadFailed(str), LayoutFailed(str), RetryLayouts, ChoicesFailed(str), RetryChoices
+    LayoutReadFailed(str)
+    /// What the disk has taken, or not.
+    LayoutsKept(bool), ChoicesKept(bool), DraftsKept(client.drafts.Keeping)
+    /// A part of what the app keeps couldn't be read, and the app went on without it.
+    DataSetAside
+    /// A new file took the place of the damaged one, which has this name now.
+    StartedFresh(str)
     Recorded(client.projects.Receipt)
     Launch(client.launch.Msg)
     LaunchSheet(kit.DialogMsg)

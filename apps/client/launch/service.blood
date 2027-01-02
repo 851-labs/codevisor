@@ -18,7 +18,11 @@ pub enum Action {
     /// A new issue in the browser, which the person completes and posts.
     Report { title: str }
 }
-pub enum Change { Launch(Msg), Preference(client.preferences.Update) }
+pub enum Change {
+    Launch(Msg), Preference(client.preferences.Update), Drafts(client.drafts.Keeping)
+    /// A part of what was kept couldn't be read, and is out of the way now.
+    SetAside
+}
 pub service Local {
     fn send(action: Action)
     fn take_events() -> Vec<Change>

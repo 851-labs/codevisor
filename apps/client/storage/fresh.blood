@@ -1,0 +1,27 @@
+/// A new file in the place of a damaged one, which stays beside it. Several workers have the file open, so the next
+/// start does it, before any of them.
+namespace client.storage
+
+priv const MARKER: str = ".start-fresh"
+
+pub fn ask_for_fresh_file(folder: str) needs { std.sys.Fs } fails { Problem } {
+    if (try std.sys.Fs.write("$folder/$MARKER", [])) is .Err(_) {
+        fail Problem { reason: "Nothing was changed. Check that your disk isn’t full." }
+    }
+}
+/// Gives the new name of the damaged file, if somebody asked for a fresh one.
+pub fn start_fresh_if_asked(folder: str) -> Option<str> needs { std.sys.Clock, std.sys.Fs } {
+    // Where nobody can look, nothing was asked for either.
+    if !(std.sys.Fs.exists("$folder/$MARKER") ?? false) { return .None }
+    // One that stays would do the same at every start.
+    std.sys.Fs.remove("$folder/$MARKER") catch { _ => return .None }
+    let name = "client.damaged-${std.sys.Clock.wall().ns / 1_000_000}.sqlite"
+    std.sys.Fs.rename("$folder/$FILE_NAME", "$folder/$name") catch { _ => return .None }
+    for end in ["-wal", "-shm"] {
+        // Often there is none. What belongs to the old file must not get into the new one.
+        if (try std.sys.Fs.rename("$folder/$FILE_NAME$end", "$folder/$name$end")) is .Err(_) {
+            let _ = try std.sys.Fs.remove("$folder/$FILE_NAME$end")
+        }
+    }
+    .Some(name)
+}

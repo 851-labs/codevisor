@@ -212,9 +212,11 @@ pub fn State.ask_answer(s: State, machine: client.workspaces.MachineId) -> Optio
 }
 pub fn State.accepts_answer(s: State, e: client.answers.Event) -> bool { s.questions.accepts(e) }
 
-pub fn State.needs_draft(s: State) -> bool { s.composer.needs_draft() }
+pub fn State.needs_draft(s: State) -> bool { s.composer.needs_draft() || s.questions.needs_keeping() }
 pub fn State.chat_draft(mut s: State, machine: str, mut book: client.composer.DraftBook) {
     s.composer.chat_draft(machine, s.chat.text, mut book)
+    let place = client.composer.Place.Answer(machine.clone(), s.chat.text.clone())
+    if s.questions.keep(book.text_at(place)) is .Some(text) { book.keep_text(place, text.clone()) }
 }
 
 /// The draft stays with the controller in Reopen Closed Tab. The query and quoted source belong to its view.
