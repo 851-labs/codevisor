@@ -449,10 +449,6 @@ static void stay_a_guest(int port) {
         "\"changed\":true");
     click(8, GUEST_LEFT);
     assert(hears(8, "\"title\":\"no choice\"") && !strstr(said, "\"files\""));
-    // Without a color of its own it has that of the client.
-    run(8, "document.documentElement.style = document.head.innerHTML = document.body.innerHTML = ''; document.title = 'bare'", "\"title\":\"bare\"");
-    act(8, ACTION_PAPER, "{\"color\":{\"r\":30,\"g\":31,\"b\":32}}");
-    assert(shows(8, 0x1e1f20));
     // Nobody can go back in it, or print it.
     run(8, "document.body.innerHTML = '<p style=\"font-size:200px\">words words words</p>'", "\"changed\":true");
     run(8, "getSelection().selectAllChildren(document.body); document.title = 'chosen'", "\"title\":\"chosen\"");

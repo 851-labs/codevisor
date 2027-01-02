@@ -255,13 +255,6 @@ static void run_script(Page *page, const Order *order) {
     cef_string_clear(&script);
     RELEASE(frame);
 }
-static void set_paper(Page *page, const Order *order) {
-    cef_browser_host_t *host = page->browser->get_host(page->browser);
-    char *color = text_of(order->bytes, order->about.size);
-    send_method(host, next_number(), "Emulation.setDefaultBackgroundColorOverride", color);
-    free(color);
-    RELEASE(host);
-}
 static void search(Page *page, const Order *order) {
     cef_browser_host_t *host = page->browser->get_host(page->browser);
     const int action = order->about.kind;
@@ -340,7 +333,6 @@ static void act(Page *page, const Order *order) {
     switch (order->about.kind) {
     case ACTION_VISIT: visit(page, order); break;
     case ACTION_RUN: run_script(page, order); break;
-    case ACTION_PAPER: set_paper(page, order); break;
     case ACTION_BACK: b->go_back(b); break;
     case ACTION_FORWARD: b->go_forward(b); break;
     case ACTION_RELOAD: b->reload(b); break;

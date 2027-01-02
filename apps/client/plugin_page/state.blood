@@ -22,10 +22,9 @@ pub struct State {
     priv load: Load = .Unopened
     priv snapshot: kit.web.Snapshot = .Waiting
     priv surface: kit.web.Control = .Undrawn
-    /// How it was told that the app looks.
-    priv is_dark: bool = false
-    /// What the app has behind the page, once it was drawn.
-    priv paper: Option<webview.Rgb> = .None
+    /// How the app looks, and how it did when the page was told last.
+    priv look: Look = Look {}
+    priv worn: Look = Look {}
     priv commands: Vec<webview.Command> = []
     priv menus: Vec<webview.Menu> = []
     priv hint: str = ""
@@ -35,7 +34,7 @@ pub struct State {
 }
 pub enum Msg {
     PageAt(ui.Id), Keyboard(bool), PutMenus, Chose(webview.Choice), Retry, Tip(kit.TooltipMsg)
-    Paper(webview.Rgb)
+    Behind(Paper)
 }
 
 pub fn State.new(launch: client.web.Launch) -> State {
@@ -70,11 +69,12 @@ pub fn State.turn(
         if s.load is .Ready(_) { webview.Pages.capture(page) }
         changed = true
     }
-    if s.load is .Ready(_) { s.dress(window.is_dark()) }
+    s.look.is_dark = window.is_dark()
     for command in move std.mem.take(mut s.commands) { webview.Pages.command(page, command) }
+    if s.load is .Loaded(_) | .Ready(_) && s.worn != s.look { s.dress(page) }
     for event in move webview.Pages.take(page, 0, "") {
-        let shows = visible && s.load is .Ready(_) && event.change is .Changed
-        if shows || event.change is .Finished && s.load is .Loading(_) { webview.Pages.capture(page) }
+        if event.change is .Finished && s.load is .Loading(_) { s.dress(page) }
+        else if visible && s.load is .Ready(_) && event.change is .Changed { webview.Pages.capture(page) }
         if event.change is .Painted {
             s.painted(window.picture(page))
         } else { s.receive(move event.change) }
@@ -89,8 +89,7 @@ priv fn State.open(mut s: State, route: client.web.Route, mut window: webview.Wi
     s.hint = ""
     s.load = match route {
         .Launched(.Ok(address)) => {
-            s.is_dark = window.is_dark()
-            let .Some(url) = client.web.shown_as(address, s.is_dark) else {
+            let .Some(url) = client.web.shown_as(address, window.is_dark()) else {
                 s.load = .Failed(.NoPage(.Unusable))
                 return
             }
@@ -101,16 +100,15 @@ priv fn State.open(mut s: State, route: client.web.Route, mut window: webview.Wi
         .Fixture | .Proxy(_) | .Offline | .Failed | .Diagnosis(_) | .Saved(_) | .Offers(_) => .Failed(.NoPage(.Offline))
     }
     if !(s.load is .Loading(_)) { return }
-    if s.paper is .Some(color) { s.commands.push(.Paper(color)) }
     if s.surface is .Typed(_) { s.commands.push(.Keyboard(true)) }
 }
 
-/// A page that is there already hears of it, so that it keeps what somebody did in it.
-priv fn State.dress(mut s: State, is_dark: bool) {
-    if s.is_dark == is_dark { return }
-    s.is_dark = is_dark
-    let theme = if is_dark { "dark" } else { "light" }
-    s.commands.push(.Run("window.codevisorHost?.setTheme('$theme')"))
+/// A page that is there already hears of it, so that it keeps what somebody did in it. Its edge has the color of its
+/// last picture, so there is a new one.
+priv fn State.dress(mut s: State, page: webview.Page) needs { webview.Pages } {
+    s.worn = s.look
+    webview.Pages.command(page, .Run(s.look.script()))
+    webview.Pages.capture(page)
 }
 
 fn State.painted(mut s: State, picture: Option<webview.Picture>) {
@@ -151,10 +149,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Chose(choice) => s.commands.push(.Choose(choice))
         .Retry => s.load = .Unopened
-        .Paper(color) => {
-            s.paper = .Some(color)
-            if s.load.page().is_some() { s.commands.push(.Paper(color)) }
-        }
+        .Behind(paper) => s.look.paper = .Some(paper)
         .Tip(m) => s.tips.on(m, mut cmds) { move t => .Tip(move t) }
     }
 }

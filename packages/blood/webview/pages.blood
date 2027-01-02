@@ -11,17 +11,10 @@ namespace webview
     Mouse(str), Insert(str), Enable(str)
     /// JavaScript for the page itself, and not for the frames in it. Nobody hears what comes of it.
     Run(str)
-    /// What shows where the page has no color of its own.
-    Paper(Rgb)
     Offer(Page), RequestClose, Fetch(Fetch), DevTools, Resize(Metrics), Check(Check), Freeze, Thaw
     Choose(Choice), GiveFiles(Files)
     Find(str, Step), EndFind, Zoom(Zoom), Answer(Reply), File(u64, FileAction)
 }
-@derive(Copy, Eq, Show, std.Json) pub struct Rgb { pub r: u8, pub g: u8, pub b: u8 }
-pub fn Rgb.of(c: ui.Color) -> Rgb {
-    Rgb { r: ui.linear_to_srgb_u8(c.r), g: ui.linear_to_srgb_u8(c.g), b: ui.linear_to_srgb_u8(c.b) }
-}
-@derive(std.Json) struct Paper { color: Rgb }
 /// `inspected`: also while its Developer Tools are open.
 @derive(Eq, Show, std.Json) pub struct Check { pub id: u64, pub expression: str, pub inspected: bool = false }
 @derive(Eq, Show, std.Json) pub struct Metrics {

@@ -9,7 +9,7 @@ pub extern service Native {
     /// release always has the folder of the Swift app, and not yet on Windows.
     fn keep(profile: [u8], cache: [u8]) = "web_keep"
     fn start() -> i32 = "web_start"
-    /// Whether pages that can be either are dark. Not yet on a Mac.
+    /// Whether pages that can be either are dark.
     fn dark(is: i32) = "web_dark"
     /// `home` is `Home` in the words of the native side.
     fn open(slot: u32, address: [u8], home: [u8]) -> u64 = "web_open"
@@ -126,7 +126,6 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
             .Insert(text) => Native.action(page.slot, 31, text)
             .Enable(domain) => Native.action(page.slot, 32, domain)
             .Run(script) => Native.action(page.slot, 36, script)
-            .Paper(color) => Native.action(page.slot, 37, std.json.encode(Paper { color }))
             .Choose(choice) => Native.action(page.slot, 33, std.json.encode(choice))
             .GiveFiles(files) => Native.action(page.slot, 34, std.json.encode(files))
             .Offer(child) => Native.action(page.slot, 29, "${child.slot}")
