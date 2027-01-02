@@ -6,6 +6,7 @@ import { shellText } from "@codevisor/server/src/desktop/desktop-packages.js"
 import { packageFamilies } from "@codevisor/server/src/desktop/package-managers.js"
 import { describe, expect, it } from "vitest"
 
+import { writeStart } from "./command-line.js"
 import { account, linuxMachine, startOnLinux } from "./linux-machine.js"
 import { setForTest } from "./stand-in-server.js"
 
@@ -19,8 +20,11 @@ const RELEASES = {
 
 const commandFor =
   (port: number, data: string) =>
-  (...words: ReadonlyArray<string>): Promise<{ code: number | null; out: string; err: string }> =>
-    new Promise((done) => {
+  async (
+    ...words: ReadonlyArray<string>
+  ): Promise<{ code: number | null; out: string; err: string }> => {
+    await writeStart(port, data)
+    return new Promise((done) => {
       const child = spawn(binary, ["cli", "desktop", ...words, "--port", String(port)], {
         env: { ...process.env, CODEVISOR_DATA_DIR: data },
         stdio: ["ignore", "pipe", "pipe"]
@@ -30,6 +34,7 @@ const commandFor =
       child.stderr.on("data", (chunk: Buffer) => (said.err += chunk.toString()))
       child.once("close", (code) => done({ code, ...said }))
     })
+  }
 
 const asked = (commands: ReadonlyArray<ReadonlyArray<string>>, rerun: string): string =>
   [

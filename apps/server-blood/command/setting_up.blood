@@ -15,20 +15,20 @@ pub fn set_up(desk: Desk, given: Option<u64>, name: str) -> u8 needs { server.ap
     let started = start(desk, given)
     if started != OK { return started }
 
-    let port = port_of(desk, given)
+    let .Some(port) = own_port(desk, given) else { return refuse(NOT_RUNNING) }
     let read = try registration(port)
     if read is .Err(trouble) { return refuse(trouble.message) }
     if read is .Ok(answer) && answer is .Some(known) && known.device is .Some(_) {
         say("✓ This machine is already connected to your ${known.address} account.")
         say("Check its connection any time with: codevisor auth status")
-        offer_desktop(desk, given)
+        offer_desktop(desk, port)
         return OK
     }
     if log_in(desk, .Some(port), Login { name: name.clone() }) != OK {
         complain("Setup didn't finish: this machine is not connected to your account yet.")
         return refuse("Retry with: codevisor auth login")
     }
-    offer_desktop(desk, given)
+    offer_desktop(desk, port)
     say("\n✓ Setup complete. This machine appears in every Codevisor app signed in to\n  your account.")
     OK
 }

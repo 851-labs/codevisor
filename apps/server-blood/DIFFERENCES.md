@@ -129,4 +129,6 @@ Everything not listed here should behave the same. If it doesn't, that's a bug.
 ## The `codevisor` command
 
 - A flag without its value and an extra word are refused. Node starts with a default instead.
+- The command only speaks to the server that runs with this person's data, and never guesses a port. `--port` with
+  another one says that Codevisor isn't running, and `status --json` names no port then.
 - `--log-level` is gone. Yes or no questions take a typed answer.

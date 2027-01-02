@@ -17,15 +17,15 @@ priv const NS_IN_SECOND: f64 = 1000000000.0
 priv const EXPIRED_TEXT: str = "The code expired before it was approved. Run `codevisor auth login` again."
 
 pub fn log_in(desk: Desk, given: Option<u64>, login: Login) -> u8 needs { server.app.AppHost } {
-    let port = port_of(desk, given)
-    match try joined(desk, port, login) {
+    match try joined(desk, given, login) {
         .Ok(code) => code,
         .Err(trouble) => refuse("Cloud login failed: ${trouble.message}"),
     }
 }
 
-priv fn joined(desk: Desk, port: u64, login: Login) -> u8 needs { server.app.AppHost } fails { Trouble } {
-    let known = registration_of_started(desk, port)?
+priv fn joined(desk: Desk, given: Option<u64>, login: Login) -> u8 needs { server.app.AppHost } fails { Trouble } {
+    let port = started_port(desk, given)?
+    let known = known_registration(port)?
     if known.device is .Some(device) {
         await_connection(port, device)?
         say("This machine is already connected to ${known.address}.")

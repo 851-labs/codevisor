@@ -3,8 +3,8 @@ namespace server.command
 priv const SHARE_SCREEN: str = "codevisor desktop setup --screen"
 priv const TOO_OLD: str = "Codevisor on this machine is too old to share its screen. Update it, then run this again."
 
-fn set_up_screen(desk: Desk, port: Option<u64>) -> u8 needs { server.app.AppHost } {
-    let at = DesktopServer { port: port_of(desk, port) }
+fn set_up_screen(desk: Desk, port: u64) -> u8 needs { server.app.AppHost } {
+    let at = DesktopServer { port }
     let machine = machine_of(desk)
     say("==> Checking this machine")
     let found = at.told("GET", "?screen=1", DESKTOP_QUICK_MS) ?? return FAILED
@@ -18,8 +18,8 @@ fn set_up_screen(desk: Desk, port: Option<u64>) -> u8 needs { server.app.AppHost
     share_screen(at)
 }
 
-fn remove_screen(desk: Desk, port: Option<u64>) -> u8 needs { server.app.AppHost } {
-    let at = DesktopServer { port: port_of(desk, port) }
+fn remove_screen(desk: Desk, port: u64) -> u8 needs { server.app.AppHost } {
+    let at = DesktopServer { port }
     let found = at.told("GET", "", DESKTOP_QUICK_MS) ?? return FAILED
     if found.object_of("screen") is .None || found.record("screen").is_text("state", "none") {
         say("This machine's screen isn't shared.")

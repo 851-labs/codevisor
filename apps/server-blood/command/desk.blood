@@ -55,7 +55,7 @@ pub fn Answer.trouble(answer: Answer) -> str { answer.body.owned("error") ?? "th
 
 fn trouble_with(answer: Option<Answer>, port: u64) -> str {
     if answer is .Some(heard) { return heard.trouble() }
-    "Codevisor server is not running on port $port; start it with: codevisor start"
+    NOT_RUNNING
 }
 
 fn heard_as(answer: Option<Answer>, status: u64) -> Option<server.values.Value> {

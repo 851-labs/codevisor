@@ -3,17 +3,16 @@ namespace server.command
 priv const UPDATE_ATTEMPTS: u64 = 240
 priv const LINES_SHOWN: str = "100"
 
-pub fn token(desk: Desk, given: Option<u64>, is_rotating: bool) -> u8 needs { server.app.AppHost } {
-    let port = port_of(desk, given)
+pub fn token(desk: Desk, port: u64, is_rotating: bool) -> u8 needs { server.app.AppHost } {
     let answer = if is_rotating { heard_as(ask(port, Question { path: "/v1/auth/connection-token/rotate", method: "POST" }), 201) } else { heard_as(ask(port, Question { path: "/v1/auth/connection-token" }), 200) }
-    let .Some(body) = answer else { return refuse("Codevisor server is not running on port $port; start it first: codevisor start") }
+    let .Some(body) = answer else { return refuse(NOT_RUNNING) }
     let .Some(shown) = body.owned("token") else { return refuse("Server did not return a token") }
     say(shown)
     OK
 }
 
 pub fn logs(desk: Desk, is_following: bool) -> u8 needs { server.app.AppHost } {
-    let service = found_service()
+    let service = found_service(desk)
     let args: Vec<str> = ["-n", LINES_SHOWN.clone()]
     if is_following { args.push("-f") }
     if service.keeper != .PidFile {
@@ -28,12 +27,10 @@ pub fn logs(desk: Desk, is_following: bool) -> u8 needs { server.app.AppHost } {
     become(desk, "tail", args)
 }
 
-pub fn update(desk: Desk, given: Option<u64>, takes_alpha: bool) -> u8 needs { server.app.AppHost } {
-    let port = port_of(desk, given)
+pub fn update(desk: Desk, port: u64, takes_alpha: bool) -> u8 needs { server.app.AppHost } {
     let look = "/v1/update?refresh=1${if takes_alpha { "&channel=alpha" } else { "" }}"
     let .Some(offer) = heard_as(ask(port, Question { path: look.clone() }), 200) else {
-        complain("Codevisor server is not running on port $port.")
-        return refuse("Start it (codevisor start) or re-run the install script to update in place.")
+        return refuse(NOT_RUNNING)
     }
     if !offer.is_on("updateAvailable") {
         say("Already up to date (${offer.owned("currentVersion") ?? "unknown version"})")

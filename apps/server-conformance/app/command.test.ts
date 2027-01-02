@@ -5,8 +5,9 @@ import { createInterface } from "node:readline"
 import { jsonRequest, makeServices, startWithApp } from "@codevisor/server/src/test-support.js"
 import { expect, onTestFinished, test, vi } from "vitest"
 
-import { answering, codevisor, homeWithTmp, open } from "./command-line.js"
+import { answering, codevisor, homeOfServer, homeWithTmp, open } from "./command-line.js"
 import { type JsonFields, parsed } from "./reading.js"
+import { freePort } from "./served.js"
 import { openCloud, SESSION_TOKEN } from "./stand-in-cloud.js"
 import { setForTest } from "./stand-in-server.js"
 import { startMachine } from "./tool-machine.js"
@@ -64,8 +65,9 @@ test("reports a running server, as text and as JSON", async () => {
     }
   })
 
-  const text = await codevisor(["status"], { env: { CODEVISOR_PORT: port } })
-  const json = await codevisor(["status", `--port=${port}`, "--json"])
+  const home = await homeOfServer(port)
+  const text = await codevisor(["status"], { home })
+  const json = await codevisor(["status", `--port=${port}`, "--json"], { home })
 
   expect(text.out).toBe(
     [
@@ -96,27 +98,38 @@ test("reports a running server, as text and as JSON", async () => {
   })
 })
 
-test("says so when no server answers", async () => {
-  const { port } = await answering({})
-  const env = { CODEVISOR_PORT: port }
+test("says so when the person has no server, whatever else answers on this computer", async () => {
+  const { asked, port } = await answering({ "GET /v1/info": { status: 200, body: {} } })
+  const absent = "Codevisor isn't running for you. Start it with: codevisor start\n"
 
-  expect(await codevisor(["status", "--json"], { env })).toEqual({
+  expect(await codevisor(["status", "--json"])).toEqual({
     code: 1,
-    out: `{"running":false,"port":${port},"installedVersion":"3.2.1"}\n`,
+    out: '{"running":false,"installedVersion":"3.2.1"}\n',
     err: ""
   })
-  expect(await codevisor(["flags", "enable", "web view"], { env })).toMatchObject({
-    code: 1,
-    err: "Couldn't turn web view on: Nothing here\n"
+  for (const words of [["token"], ["update"], ["machines", "list"], ["flags", "list"]]) {
+    expect(await codevisor([...words, "--port", port])).toEqual({ code: 1, out: "", err: absent })
+  }
+  expect(await codevisor(["stop", "--port", port])).toEqual({
+    code: 0,
+    out: "Codevisor isn't running for you\n",
+    err: ""
   })
-  expect(await codevisor(["token"], { env })).toMatchObject({ code: 1 })
-  expect(await codevisor(["logs"], { env })).toMatchObject({
+  expect(await codevisor(["logs"])).toMatchObject({
     code: 1,
     err: expect.stringContaining("No log file at ")
   })
-  expect((await codevisor(["machines", "list"], { env: { CODEVISOR_PORT: "9" } })).err).toBe(
-    "Couldn't list machines: Codevisor server is not running on port 9; start it with: codevisor start\n"
-  )
+  expect(asked).toEqual([])
+})
+
+test("says what the server refuses", async () => {
+  const { port } = await answering({})
+  const home = await homeOfServer(port)
+  expect(await codevisor(["flags", "enable", "web view"], { home })).toMatchObject({
+    code: 1,
+    err: "Couldn't turn web view on: Nothing here\n"
+  })
+  expect(await codevisor(["token"], { home })).toMatchObject({ code: 1 })
 })
 
 test("lists machines and flags, and adds a machine", async () => {
@@ -148,17 +161,18 @@ test("lists machines and flags, and adds a machine", async () => {
       }
     }
   })
-  const env = { CODEVISOR_PORT: port }
+  const home = await homeOfServer(port)
 
-  expect((await codevisor(["machines", "list"], { env })).out).toBe(
+  expect((await codevisor(["machines", "list"], { home })).out).toBe(
     "Studio  (this machine)  macOS  a\nBox  offline  added by Studio  b\n"
   )
-  expect((await codevisor(["machines", "invite"], { env })).out).toBe("cvi1.x.y\n")
-  expect((await codevisor(["flags", "list"], { env })).out).toBe(
+  expect((await codevisor(["machines", "invite"], { home })).out).toBe("cvi1.x.y\n")
+  expect((await codevisor(["flags", "list"], { home })).out).toBe(
     "web         on   Web things\nvoice-chat  off  Talk\n"
   )
   expect(
-    (await codevisor(["machines", "add", "me@box", "--ssh-port", "2222", "--desktop"], { env })).out
+    (await codevisor(["machines", "add", "me@box", "--ssh-port", "2222", "--desktop"], { home }))
+      .out
   ).toContain("✓ Box is on your account (online).\n  Its desktop wasn't set up.")
   expect(asked.find(({ route }) => route === "POST /v1/machines/add")?.body).toEqual({
     ssh: "me@box",
@@ -176,8 +190,7 @@ test("starts, restarts and stops a server of its own", async () => {
     }>(readFileSync(join(home, ".codevisor/data/server-port.json"), "utf8"))
   onTestFinished(async () => void (await run("stop")))
 
-  const free = await answering({})
-  const started = await codevisor(["start", "--port", String(Number(free.port) + 1)], { home })
+  const started = await codevisor(["start", "--port", String(await freePort())], { home })
   const { port } = portFile()
   const again = await run("start")
   const token = await run("token")
@@ -201,7 +214,7 @@ test("starts, restarts and stops a server of its own", async () => {
   })
   expect(newPid).not.toBe(pid)
   expect(stopped.out).toBe("Codevisor server stopped\n")
-  expect((await run("stop")).out).toBe("Codevisor server is not running\n")
+  expect((await run("stop")).out).toBe("Codevisor isn't running for you\n")
 })
 
 const joinable = async (answers: Parameters<typeof openCloud>[0] = {}) => {
@@ -209,12 +222,13 @@ const joinable = async (answers: Parameters<typeof openCloud>[0] = {}) => {
   const cloud = await openCloud(answers)
   const { services } = await makeServices("server-a")
   const server = await startWithApp(services)
-  const env = { CODEVISOR_PORT: new URL(server.url).port, CODEVISOR_CLOUD_URL: `${cloud.url}/` }
-  return { cloud, server, env }
+  const env = { CODEVISOR_CLOUD_URL: `${cloud.url}/` }
+  const home = await homeOfServer(new URL(server.url).port)
+  return { cloud, server, env, home }
 }
 
 test("logs in with a code approved on another device, then logs out", async () => {
-  const { cloud, server, env } = await joinable()
+  const { cloud, server, env, home } = await joinable()
   const polls = [
     { status: 400, value: { error: "authorization_pending" } },
     { status: 200, value: { access_token: SESSION_TOKEN } }
@@ -244,11 +258,11 @@ test("logs in with a code approved on another device, then logs out", async () =
     return undefined
   })
 
-  const login = await codevisor(["auth", "login", "--name", "Studio"], { env })
-  const again = await codevisor(["auth", "login"], { env })
-  const status = await codevisor(["auth", "status"], { env })
-  const logout = await codevisor(["auth", "logout"], { env })
-  const after = await codevisor(["auth", "status"], { env })
+  const login = await codevisor(["auth", "login", "--name", "Studio"], { env, home })
+  const again = await codevisor(["auth", "login"], { env, home })
+  const status = await codevisor(["auth", "status"], { env, home })
+  const logout = await codevisor(["auth", "logout"], { env, home })
+  const after = await codevisor(["auth", "status"], { env, home })
 
   expect(login).toMatchObject({ code: 0, err: "" })
   expect(login.out).toContain(`Logging this machine in to Stand-in (${cloud.url})`)
@@ -273,7 +287,7 @@ test("logs in with a code approved on another device, then logs out", async () =
 })
 
 test("stops logging in when the code is denied", async () => {
-  const { cloud, env } = await joinable()
+  const { cloud, env, home } = await joinable()
   cloud.answers.push(({ path }) => {
     if (path === "/.well-known/codevisor")
       return {
@@ -298,20 +312,20 @@ test("stops logging in when the code is denied", async () => {
     return undefined
   })
 
-  expect(await codevisor(["auth", "login"], { env })).toMatchObject({
+  expect(await codevisor(["auth", "login"], { env, home })).toMatchObject({
     code: 1,
     err: "The request was denied.\n"
   })
   expect(
-    await codevisor(["auth", "login", "--invite", "-"], { env, input: "nonsense\n" })
+    await codevisor(["auth", "login", "--invite", "-"], { env, home, input: "nonsense\n" })
   ).toMatchObject({
     code: 1,
     err: "That isn't a Codevisor machine invite. Create one with: codevisor machines invite\n"
   })
 })
 
-const openTools = (port: string, words: ReadonlyArray<string> = []) => {
-  const child = open(["mcp", ...words], homeWithTmp(), { CODEVISOR_PORT: port })
+const openTools = (home: string, words: ReadonlyArray<string> = []) => {
+  const child = open(["mcp", ...words], home)
   const heard: Array<JsonFields> = []
   createInterface({ input: child.stdout! }).on("line", (line) => void heard.push(JSON.parse(line)))
   const exit = new Promise<number | null>((done) => child.once("exit", done))
@@ -337,7 +351,7 @@ const openTools = (port: string, words: ReadonlyArray<string> = []) => {
 
 test("serves this machine's tools over stdio", async () => {
   const machine = await startMachine()
-  const tools = openTools(new URL(machine.server.url).port)
+  const tools = openTools(await homeOfServer(new URL(machine.server.url).port))
 
   const greeting = await tools.greet()
   tools.send({ method: "notifications/initialized" })
@@ -369,8 +383,8 @@ test("answers a tool call with why Codevisor couldn't be reached", async () => {
     }
   })
   const call = { name: "execute", arguments: { description: "Where am I", code: "async () => 1" } }
-  const away = openTools("9")
-  const refused = openTools(refusing.port, ["--project", "gadget"])
+  const away = openTools(homeWithTmp())
+  const refused = openTools(await homeOfServer(refusing.port), ["--project", "gadget"])
 
   await Promise.all([away.greet(), refused.greet()])
 
@@ -379,7 +393,7 @@ test("answers a tool call with why Codevisor couldn't be reached", async () => {
     content: [
       {
         type: "text",
-        text: "Codevisor isn't running on this machine (nothing answered on port 9). Open the Codevisor app or run codevisor start, then try again."
+        text: "Codevisor isn't running for you. Open the Codevisor app or run codevisor start, then try again."
       }
     ]
   })

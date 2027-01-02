@@ -1,0 +1,24 @@
+/// Which server this command speaks to: the one that says it has this person's data. The server writes its port and the
+/// ID of its start into the folder of its data, and says the same ID when it is asked. Nothing is ever guessed.
+namespace server.command
+
+const NOT_RUNNING: str = "Codevisor isn't running for you. Start it with: codevisor start"
+priv const STARTING_ATTEMPTS: u64 = 60
+
+/// Nothing when a port was asked for and the person's server has another one.
+pub fn own_port(desk: Desk, given: Option<u64>) -> Option<u64> needs { server.app.AppHost } {
+    let start = server.boot.last_start(desk.data)?
+    if wanted_port(desk, given) is .Some(port) && port != start.port { return .None }
+    let health = heard_as(ask(start.port, Question { path: "/v1/health" }), 200)?
+    if health.is_on("ok") && health.is_text("bootId", start.boot_id) { .Some(start.port) } else { .None }
+}
+
+/// One that starts can read all of its data first, so this waits for it.
+fn own_port_soon(desk: Desk, given: Option<u64>) -> Option<u64> needs { server.app.AppHost } {
+    if server.boot.starting_process(desk.data) is .Some(pid) && server.processes.is_running(pid) {
+        let _ = waited_for(STARTING_ATTEMPTS, { => own_port(desk, given) is .Some(_) || !server.processes.is_running(pid) })
+    }
+    own_port(desk, given)
+}
+
+fn wanted_port(desk: Desk, given: Option<u64>) -> Option<u64> { if given is .Some(port) { .Some(port) } else { port_in(desk.env.get("CODEVISOR_PORT")) } }

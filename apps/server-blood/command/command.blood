@@ -23,23 +23,33 @@ priv fn shown(text: str) -> u8 needs { std.sys.Stdio } {
 priv fn carry_out(chosen: Chosen) -> u8 needs { server.app.AppHost, std.sys.Env, std.sys.Signals } {
     if chosen.name() == "serve" { return server.boot.run(serve_words(chosen)) }
     let desk = open_desk()
-    let port = chosen.number("port")
+    let given = chosen.number("port")
     match chosen.name() {
-        "setup" => set_up(desk, port, own_name()),
-        "start" => start(desk, port),
-        "stop" => stop(desk, port),
-        "restart" => restart(desk, port),
+        "setup" => return set_up(desk, given, own_name()),
+        "start" => return start(desk, given),
+        "stop" => return stop(desk, given),
+        "restart" => return restart(desk, given),
+        "status" => if own_port(desk, given) is .None { return say_absent(desk, chosen.is_on("json")) },
+        "logs" => return logs(desk, chosen.is_on("follow")),
+        "auth login" => return log_in(desk, given, login_in(chosen)),
+        "auth logout" => return log_out(desk, given),
+        "mcp" => {
+            server.command.tools.serve(desk, given, chosen.text("project"))
+            return OK
+        },
+        "desktop run" => return server.desktops.run_desktop(chosen.text("data-dir") ?? desk.data),
+        _ => {},
+    }
+    let .Some(port) = own_port(desk, given) else { return refuse(NOT_RUNNING) }
+    ask_server(desk, port, chosen)
+}
+
+priv fn ask_server(desk: Desk, port: u64, chosen: Chosen) -> u8 needs { server.app.AppHost } {
+    match chosen.name() {
         "status" => status(desk, port, chosen.is_on("json")),
         "token" => token(desk, port, chosen.is_on("rotate")),
         "update" => update(desk, port, chosen.is_on("alpha")),
-        "mcp" => {
-            server.command.tools.serve(port_of(desk, port), chosen.text("project"), desk.version ?? "0.0.0-dev")
-            OK
-        },
-        "logs" => logs(desk, chosen.is_on("follow")),
-        "auth login" => log_in(desk, port, login_in(chosen)),
         "auth status" => cloud_status(desk, port),
-        "auth logout" => log_out(desk, port),
         "machines list" => list_machines(desk, port),
         "machines invite" => invite_machine(desk, port),
         "machines add" => add_machine(desk, port, Adding { ssh: chosen.argument.clone(), name: chosen.text("name"), ssh_port: chosen.number("ssh-port"), has_desktop: chosen.is_on("desktop") }),
@@ -50,7 +60,6 @@ priv fn carry_out(chosen: Chosen) -> u8 needs { server.app.AppHost, std.sys.Env,
         "desktop setup" => if chosen.is_on("screen") { set_up_screen(desk, port) } else { set_up_desktop(desk, port, chosen.is_on("yes")) },
         "desktop status" => desktop_status(desk, port),
         "desktop remove" => if chosen.is_on("screen") { remove_screen(desk, port) } else { remove_desktop(desk, port, chosen.is_on("yes")) },
-        "desktop run" => server.desktops.run_desktop(chosen.text("data-dir") ?? desk.data),
         other => refuse("codevisor $other isn't available on this machine"),
     }
 }
