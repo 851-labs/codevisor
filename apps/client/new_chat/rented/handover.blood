@@ -1,0 +1,38 @@
+/// A rented machine that is set up becomes the machine of the chat. What the person chose goes there as it is.
+namespace client.new_chat
+
+struct Handover { box: str, machine: client.workspaces.MachineId, project: str }
+
+fn handover(box: api.Sandbox) -> Option<Handover> {
+    .Some(Handover {
+        box: box.id.clone(), machine: client.workspaces.MachineId { text: "cloud:${box.device_id.clone()?}" }
+        project: box.remote_project_id.clone()?
+    })
+}
+/// The workspace is the machine's from now on, and the machine goes away with it.
+fn State.claimed(mut s: State, text: Prompt, h: Handover) {
+    let .Some(page) = move std.mem.replace(mut s.first, .None) else { return }
+    page.there = .Some(h.machine.clone())
+    s.first = .Some(move page)
+    s.progress = .Next(text.clone(), .Agent(h.clone()))
+}
+/// From here on it is a first message like any other, on that machine.
+fn State.hand_over(s: State, h: Handover) -> Option<client.projects.FirstMessage> {
+    let next = s.first?.intent.clone()
+    next.rental = .None
+    next.target.machine = h.machine.text.clone()
+    next.target.sandbox = .None
+    next.target.project = .Some(h.project.clone())
+    next.body.project_id = h.project.clone()
+    // The accounts of that machine have their own ids.
+    next.body.harness_account_id = .None
+    .Some(move next)
+}
+fn agent_answer(text: Prompt, h: Handover, asked: core.RequestId, answer: client.projects.AgentAnswer) -> Progress {
+    match answer {
+        .Ready => .HandingOver(text.clone(), h.clone())
+        .Waiting(why) => .AgentWaits(text.clone(), h.clone(), why.clone())
+        .Unknown(why) => if why.is_for_later() { .Disconnected(text.clone(), .Agent(h.clone()), asked) }
+            else { .Failed(text.clone(), .Agent(h.clone()), why.message()) }
+    }
+}

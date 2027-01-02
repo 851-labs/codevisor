@@ -28,6 +28,7 @@ pub fn State.record_projects(mut s: State) needs { client.projects.ProjectStore 
         sending: .Some([d.message().to_owned() for d in s.chosen.records.sending])
         favorites: .Some(s.draft.favorites()), first: s.draft.first_message()
         add_machine: s.adding.last_machine.clone(), returns: .Some(s.chosen.rentals.unreturned())
+        prepared: s.draft.prepared()
     }
     client.projects.ProjectStore.put(serial, move record)
     s.chosen.records.disk = .Writing(serial)
@@ -57,7 +58,7 @@ fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<M
     let switching = m is .Compose(.DraftStarted(target, _)) && s.draft.switching(target)
     let picked = m is .Compose(.DraftPick(_)) | .Compose(.Pick(_, _))
         | .Compose(.Search(.Panel(.Choose))) | .Compose(.Search(.Panel(.Pick(_))))
-    let plan = m is .Plan(_)
+    let plan = m is .Plan(_) | .Ahead(.Plan(_) | .Drop | .Expire(_))
     let pending = s.draft.delivery()
     if m is .Sent(space, chat) && s.known.workspace(space) is .Some(w) {
         s.draft.save_reply(w.machine, chat, mut s.history.kept.unsent)

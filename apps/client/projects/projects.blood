@@ -10,6 +10,7 @@ pub enum Request {
     Manage(Manage)
     History(History)
     Profiles, Sandbox(api.CreateSandboxRequest), Look(str), Retry(str), Log(str)
+    Claim(str, client.workspaces.WorkspaceId), Agent(str), Choose(str, str)
     Default(str, api.ProjectRunLocation)
     Git(Git)
     List, Scratch, Worktree(str, str), CheckTree(str, str), Start(Start), Mode(str, str)
@@ -21,6 +22,7 @@ pub enum Answer {
     Profiles(Result<api.SandboxProfilesResponse, api.Failure>)
     Sandbox(Result<api.Sandbox, api.Failure>)
     Log(Result<Vec<api.SandboxSetupLog>, api.Failure>)
+    Agent(AgentAnswer)
     Saved(Result<(), api.Failure>)
     Git(GitAnswer)
     Recent(Result<Vec<api.ProjectRecommendation>, api.Failure>)
@@ -32,6 +34,8 @@ pub enum Answer {
     Worktree(Result<api.WorktreeSetupStatus, api.Failure>)
     Started(Result<(), api.Failure>)
 }
+/// Whether an agent can start there. A new machine installs it and brings its sign-in.
+pub enum AgentAnswer { Ready, Waiting(str), Unknown(api.Failure) }
 pub struct Event { pub id: core.RequestId, pub answer: Answer }
 pub service Projects {
     fn identity() -> Option<str>

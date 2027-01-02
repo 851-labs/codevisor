@@ -1,0 +1,96 @@
+/// A machine that is prepared while the person still writes. Sending asks for it by its ID and finds it, and whoever
+/// chooses something else gives it back.
+namespace client.new_chat
+
+struct Ahead { request: api.CreateSandboxRequest, phase: AheadPhase }
+enum AheadPhase {
+    /// It is on its way to the disk. Nobody asks for a machine that a crash could make everybody forget.
+    Planned
+    Asked(core.RequestId)
+    There
+    /// Sending says why. Until something else is chosen nobody asks again.
+    Refused
+}
+pub enum AheadMsg { Plan(api.CreateSandboxRequest), Asked(core.RequestId), Drop, Expire(str) }
+/// Longer than somebody writes, and much shorter than it takes to forget about it.
+priv const KEEP_MS: i64 = 10 * 60 * 1000
+priv const CLOUD_HOSTED: [str; 6] = ["daytona", "e2b", "instabox", "runpod", "vercel", "modal"]
+
+/// Whoever hosts it in the Cloud needs no folder on this machine for a chat without a project.
+fn State.makes_own_folder(s: State) -> bool {
+    let .Sandbox(id) = s.place else { return false }
+    s.profiles is .Ready(all) && all.any({ p => p.id == id && CLOUD_HOSTED.to_vec().contains(p.provider) })
+}
+/// Whether what is chosen now would be this machine.
+priv fn State.wants(s: State, r: api.CreateSandboxRequest, profile: str) -> bool {
+    if r.profile_id != profile { return false }
+    if s.project() is .Some(p) { r.project_id == p.id } else { r.project_name.is_none() && s.target is .Scratch }
+}
+fn State.ask_ahead(s: State, host: client.workspaces.MachineId, visible: bool, stored: bool) -> Option<Msg>
+    needs { client.projects.Projects } {
+    if s.ahead is .Some(a) {
+        // A message that is on its way has taken the one it wants.
+        if s.first.is_some() { return .Some(.Ahead(.Drop)) }
+        if !(s.progress is .Editing) { return .None }
+        if !(s.place is .Sandbox(profile) && s.wants(a.request, profile)) { return .Some(.Ahead(.Drop)) }
+        if !(a.phase is .Planned) || !stored { return .None }
+        return .Some(.Ahead(.Asked(client.projects.Projects.ask(host, .Sandbox(a.request.clone())))))
+    }
+    if !visible || !(s.progress is .Editing) { return .None }
+    let .Sandbox(profile) = s.place else { return .None }
+    if !(s.capacity() is .Server) || waits_for_send(s) is .UntilSent { return .None }
+    if s.project().is_none() && !(s.target is .Scratch && s.makes_own_folder()) { return .None }
+    if std.text.trim(s.composer.text()).is_empty() { return .None }
+    .Some(.Ahead(.Plan(s.rental(profile)?)))
+}
+priv enum Waits { No, UntilSent }
+/// Runpod rents by the minute from the first second, so it isn't made before it is needed.
+priv fn waits_for_send(s: State) -> Waits {
+    let .Sandbox(id) = s.place else { return .No }
+    if s.profiles is .Ready(all) && all.any({ p => p.id == id && p.provider == "runpod" }) { .UntilSent } else { .No }
+}
+fn State.on_ahead(mut s: State, move m: AheadMsg, mut c: ui.Cmds<Msg>) -> Option<Out> {
+    match move m {
+        .Plan(request) => {
+            c.after(std.time.millis(KEEP_MS), .Ahead(.Expire(request.id.clone() ?? "")))
+            s.ahead = .Some(Ahead { request: move request, phase: .Planned })
+            .None
+        }
+        .Asked(id) => { s.ahead_is(.Asked(id)); .None }
+        .Drop => s.give_back_ahead()
+        .Expire(box) => {
+            if !(s.ahead is .Some(a) && a.request.id == .Some(box.clone())) { return .None }
+            if s.progress is .Editing && !s.composer.text().is_empty() {
+                c.after(std.time.millis(KEEP_MS), .Ahead(.Expire(move box)))
+                return .None
+            }
+            s.give_back_ahead()
+        }
+    }
+}
+priv fn State.ahead_is(mut s: State, move phase: AheadPhase) {
+    let .Some(a) = move std.mem.replace(mut s.ahead, .None) else { return }
+    s.ahead = .Some(Ahead { request: move a.request, phase: move phase })
+}
+priv fn State.give_back_ahead(mut s: State) -> Option<Out> {
+    let .Some(a) = move std.mem.replace(mut s.ahead, .None) else { return .None }
+    if a.phase is .Planned | .Refused { return .None }
+    .Some(.Release(move a.request.id ?? return .None))
+}
+/// Whether it was the answer for the prepared machine. An answer that got lost is found out when it is needed.
+fn State.take_ahead(mut s: State, id: core.RequestId, result: Result<api.Sandbox, api.Failure>) -> bool {
+    if !(s.ahead is .Some(a) && a.phase is .Asked(asked) && asked == id) { return false }
+    s.ahead_is(if result is .Err(why) && !looks_again(why) { .Refused } else { .There })
+    true
+}
+/// What the message rents: the prepared machine, when it is still the right one.
+fn State.take_rental(s: State, profile: str) -> Option<api.CreateSandboxRequest> needs { client.projects.Projects } {
+    let wanted = s.rental(profile)?
+    if s.ahead is .Some(a) && s.wants(a.request, profile) && !(a.phase is .Refused) {
+        wanted.id = a.request.id.clone()
+        wanted.project_id = a.request.project_id.clone()
+    }
+    .Some(move wanted)
+}
+/// The machine that waits for a message that may never come, for the next start.
+pub fn State.prepared(s: State) -> Option<str> { if s.ahead is .Some(a) { a.request.id.clone() } else { .None } }

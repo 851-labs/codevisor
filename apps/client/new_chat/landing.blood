@@ -12,7 +12,8 @@ fn State.refresh(mut s: State, now: u64) {
         .Next(_, .Worktree(_, _)) | .Waiting(_, .Worktree(_, _), _) => "Creating worktree…"
         .Building(_, _, _) | .Next(_, .CheckTree(_, _)) | .Waiting(_, .CheckTree(_, _), _) =>
             "Preparing the checkout…"
-        .SettingUp(_, _) | .Next(_, .Wait(_) | .Retry(_) | .Look(_) | .Rent(_))
+        .SettingUp(_, _) | .Reaching(_, _) | .AgentWaits(_, _, _) | .HandingOver(_, _)
+        | .Next(_, .Wait(_) | .Retry(_) | .Look(_) | .Rent(_))
         | .Waiting(_, .Wait(_) | .Retry(_) | .Look(_) | .Rent(_), _) => "Starting sandbox…"
         .Next(_, _) | .Waiting(_, _, _) | .Checkout(_, _, _) => "Starting chat…"
         .Remote(_, _, _) => "Connecting to the sandbox…"
@@ -174,7 +175,8 @@ pub fn State.installed(mut s: State, move machine: client.workspaces.MachineId, 
 
 fn State.submitted(s: State) -> Option<view Prompt> {
     match s.progress {
-        .SettingUp(prompt, _) | .Sandbox(prompt, _) | .Remote(prompt, _, _) | .Unlinked(prompt, _, _) => .Some(prompt)
+        .SettingUp(prompt, _) | .Reaching(prompt, _) | .AgentWaits(prompt, _, _) | .HandingOver(prompt, _)
+        | .Sandbox(prompt, _) | .Remote(prompt, _, _) | .Unlinked(prompt, _, _) => .Some(prompt)
         .Next(prompt, step) | .Waiting(prompt, step, _) => {
             if step is .Look(_) | .Rent(_) | .Wait(_) | .Retry(_) { return .Some(prompt) }
             .None

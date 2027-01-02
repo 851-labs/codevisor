@@ -13,6 +13,13 @@ impl client.calls.Question<client.projects.Event> for Question {
             .Sandbox(body) => api.post_sandboxes(body)
             .Retry(id) => api.post_sandbox_retry(id)
             .Look(id) => api.get_sandbox(id)
+            .Choose(id, harness) => api.put_sandbox_harness(id, api.ChooseSandboxHarnessRequest {
+                harness_id: harness.clone()
+            })
+            .Claim(id, space) => api.post_sandbox_workspace(id, api.ClaimSandboxWorkspaceRequest {
+                workspace_id: space.text.clone()
+            })
+            .Agent(harness) => api.get_capabilities(api.GetCapabilitiesQuery { harness_id: .Some(harness.clone()) })
             .Log(id) => api.get_sandbox_log(id, api.GetSandboxLogQuery { last: .Some("2000") })
             .Git(g) => git_request(g)
             .List => api.get_projects()
@@ -44,7 +51,8 @@ impl client.calls.Question<client.projects.Event> for Question {
             .History(task) => .History(history_answer(task, reply))
             .Default(_, _) => .Saved(reply.done())
             .Profiles => .Profiles(reply.read())
-            .Sandbox(_) | .Look(_) | .Retry(_) => .Sandbox(reply.read())
+            .Agent(harness) => .Agent(readiness(harness, reply.read()))
+            .Sandbox(_) | .Look(_) | .Retry(_) | .Claim(_, _) | .Choose(_, _) => .Sandbox(reply.read())
             .Log(_) => .Log(match move reply.read<api.SandboxSetupLogResponse>() {
                 .Ok(all) => .Ok(move all.lines), .Err(why) => .Err(move why)
             })
@@ -66,6 +74,42 @@ impl client.calls.Question<client.projects.Event> for Question {
         client.projects.Event { id, answer }
     }
 }
+priv fn readiness(id: str, reply: Result<api.ServerCapabilities, api.Failure>) -> client.projects.AgentAnswer {
+    let all = match reply { .Ok(all) => all, .Err(why) => return .Unknown(why.clone()) }
+    let .Some(one) = all.harnesses.find({ h => h.harness.id == id }) else { return .Waiting("Waiting for the agent") }
+    let h = one.harness
+    if !(h.readiness.state is .Ready) { return .Waiting("Waiting for ${h.name} to be installed") }
+    if h.auth is .Some(auth) {
+        match auth.state {
+            .Unauthenticated | .Expired => return .Waiting("${h.name} isn’t signed in on this sandbox yet")
+            .Checking => return .Waiting("Checking the sign-in of ${h.name}")
+            .Authenticated | .NotRequired | .Unavailable | .Error | .Unrecognized(_) => {}
+        }
+    }
+    if h.enabled { .Ready } else { .Waiting("${h.name} isn’t enabled on this sandbox") }
+}
+
+priv fn said(h: api.Harness) -> client.projects.AgentAnswer {
+    let one = api.HarnessCapability { harness: h.clone(), config_options: [] }
+    readiness("codex", .Ok(api.ServerCapabilities { harnesses: [one] }))
+}
+test "an agent is ready once it is there, signed in and enabled" {
+    let h = api.Harness {
+        id: "codex", name: "Codex", symbol_name: "", source: "", launch_kind: .Executable, enabled: false
+        readiness: api.HarnessReadiness { state: .Unavailable }
+    }
+    assert said(h) is .Waiting(why) && why == "Waiting for Codex to be installed"
+    h.readiness.state = .Ready
+    h.auth = .Some(api.HarnessAuth {
+        state: .Unauthenticated, accounts: [], login_methods: [], supports_multiple_accounts: false
+    })
+    assert said(h) is .Waiting(why) && why.contains("signed in")
+    h.auth = .None
+    assert said(h) is .Waiting(_)
+    h.enabled = true
+    assert said(h) is .Ready
+}
+
 priv fn started(s: client.projects.Start, reply: api.Reply) -> Result<(), api.Failure> {
     let result: Result<api.SessionSummary, api.Failure> = reply.read()
     match move result {

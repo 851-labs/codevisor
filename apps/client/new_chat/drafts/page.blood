@@ -7,6 +7,8 @@ struct StartingChat {
     /// The rented machine as it was seen last, and what it wrote while it was set up.
     box: Option<api.Sandbox> = .None
     log: SetupLog = .Resting
+    /// The rented machine, once the chat belongs there.
+    there: Option<client.workspaces.MachineId> = .None
 }
 
 
