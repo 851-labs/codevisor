@@ -14,7 +14,7 @@ pub bundle News = {
     client.workspaces.MachineService, client.workspaces.Documents, client.workspaces.Files, client.workspaces.Review
     client.workspaces.Filing, client.pane_sync.Panes
     client.workspaces.Bots, client.workspaces.Terminals, client.workspaces.Skills, client.workspaces.Plugins
-    client.find.Search, client.links.Browser, client.chats.Chats
+    client.workspaces.PluginConsents, client.find.Search, client.links.Browser, client.chats.Chats
     client.media.Library, client.media.Exports, client.preferences.Store, client.device.Host
     client.voice.Voice
     client.models.Models, client.chats.Bodies, client.inspections.Inspections, client.uploads.Uploads

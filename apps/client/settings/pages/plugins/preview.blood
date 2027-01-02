@@ -7,10 +7,101 @@ fn Preview.title(page: Preview) -> str {
         .Summary => "Capabilities", .Tools => "Tools", .Skills => "Skills", .Events => "Events", .Panes => "Panes"
     }
 }
-fn Plugins.preview(mut p: Plugins, page: Preview) {
-    if p.screen is .Entry(item, .Inspect(_)) { p.screen = .Entry(item.clone(), .Inspect(page)) }
+/// A plugin of the catalog that somebody thinks about adding.
+struct Offer {
+    item: api.PluginCatalogEntry
+    /// The search and the list it was found in, to go back to.
+    from: Option<(str, Vec<api.PluginCatalogEntry>)> = .None
+    login: CatalogLogin
+    /// What it has to know to run, such as an address or a key.
+    setup: AccountDraft
 }
-fn capability_links(caps: api.PluginCapabilities) -> client.settings.rows.Section<Msg> {
+enum CatalogLogin { Asking, Known(api.PluginCatalogSignInOauth) }
+
+fn Plugins.show_offer(mut p: Plugins, item: api.PluginCatalogEntry) {
+    if p.servers.find({ s => s.catalog_id == .Some(item.id.clone()) }) is .Some(server) {
+        return p.on(.Open(server.id.clone()))
+    }
+    let fields: Vec<api.ConfigField> = match item.install {
+        .Package(way) => way.fields.clone(), .Remote(way) => way.fields.clone(), .Bundled(_) | .Unrecognized(_) => []
+    }
+    // One with accounts signs in once it is there.
+    let asks = item.accounts is .None && item.transport is .Http
+    let offer = Offer {
+        item: item.clone(), login: if asks { .Asking } else { .Known(.None) }
+        setup: account_draft("", .New([]), api.PluginAccountSpec { label: "", fields })
+    }
+    if p.screen is .Catalog(query, items) { offer.from = .Some((query.clone(), items.clone())) }
+    p.screen = .Entry(offer, .Inspect(.Summary))
+    p.task = if asks { .Queued(.SignInOptions(item.id.clone())) } else { .Ready }
+}
+/// Without an answer it installs, and the plugin itself says if it needs a sign-in.
+fn Plugins.learn_login(mut p: Plugins, login: api.PluginCatalogSignInOauth) {
+    if p.screen is .Entry(offer, choice) {
+        p.screen = .Entry(Offer { login: .Known(login.clone()), ..offer.clone() }, choice.clone())
+    }
+}
+fn Plugins.decline(mut p: Plugins) {
+    if p.screen is .Entry(offer, _) && offer.from is .Some((query, items)) {
+        p.screen = .Catalog(query.clone(), items.clone())
+    } else { p.on(.Home) }
+}
+fn Offer.install(o: Offer, entered: Vec<str>, skips_login: bool) -> PluginTask {
+    if o.login is .Asking { return .Ready }
+    let setup = o.setup.clone()
+    let checked = setup.submit_with(entered)
+    let .Queued(.SaveAccount(_, _, body)) = checked else { return checked }
+    let auth: client.workspaces.Authentication = if !(o.login is .Known(.Optional | .Required)) { .Automatic }
+        else if skips_login { .None } else { .OAuth }
+    .Queued(.Install(o.item.id.clone(), auth, body.values.clone()))
+}
+fn Offer.dialog(
+    o: Offer, p: Plugins, choice: InstallChoice, pending: Option<(str, str)>, entered: Vec<str>
+) -> AccountDialog {
+    let .Inspect(page) = choice else { return .Waiting }
+    if !(page is .Summary) { return .Reading(page.title()) }
+    if p.task is .Queued(q) | .Waiting(_, q) && !(q is .SignInOptions(_)) { return .Waiting }
+    let icon = kit.ConnectionIcon { name: o.item.name.clone(), partner: .Some(client.icons.MARK) }
+    for (id, logo) in p.images.entries {
+        if id == o.item.id && logo is .Ready(path) { icon.image = .Some(path.clone()) }
+    }
+    let typed = o.clone()
+    if pending is .Some((key, value)) { typed.setup.answers.set(key, value) }
+    let action = if o.item.accounts is .Some(spec) { add_title(spec) } else {
+        match o.login {
+            .Asking => "Checking sign-in…"
+            .Known(.Optional | .Required) => "Sign in with ${o.item.name}"
+            .Known(.None | .Unrecognized(_)) => "Install"
+        }
+    }
+    .Install {
+        icon: move icon, title: o.item.name.clone(), detail: o.item.description.clone(), action
+        complete: typed.install(entered, false) is .Queued(_)
+        skip: if o.login is .Known(.Optional) { "Use Without Signing In" } else { "" }
+    }
+}
+fn offer_page(o: Offer, choice: InstallChoice) -> client.settings.rows.Page<Msg> {
+    if choice is .Inspect(page) && !(page is .Summary) {
+        return page_of([section("", details(o.item.capabilities, page))])
+    }
+    let groups: Vec<client.settings.rows.Section<Msg>> = []
+    let links = capability_links(o.item.capabilities)
+    if !links.rows.is_empty() { groups.push(move links) }
+    let fields = o.setup.field_rows()
+    if !fields.is_empty() { groups.push(section("Configuration", move fields)) }
+    page_of(move groups)
+}
+/// Whether a browser has to open once this is done.
+fn opens_browser(q: client.workspaces.PluginRequest, s: api.McpServer) -> bool {
+    let waits = s.connection_state is .NeedsAuthorization
+    if q is .Install(_, .OAuth, _) { return true }
+    if q is .Install(_, .Automatic, _) { return waits && s.transport is .Http }
+    q is .Update(_, _) | .Create(_) && waits && s.auth_type is .Oauth
+}
+fn Plugins.preview(mut p: Plugins, page: Preview) {
+    if p.screen is .Entry(offer, .Inspect(_)) { p.screen = .Entry(offer.clone(), .Inspect(page)) }
+}
+priv fn capability_links(caps: api.PluginCapabilities) -> client.settings.rows.Section<Msg> {
     section("Capabilities", capability_rows(caps, { page => .Preview(page) }))
 }
 fn capability_rows(caps: api.PluginCapabilities, open: Preview -> PluginAction) -> Vec<client.settings.rows.Row<Msg>> {
@@ -25,11 +116,6 @@ fn capability_rows(caps: api.PluginCapabilities, open: Preview -> PluginAction) 
         rows.push(client.settings.rows.Row.open("list-$name", name, .Value("$count"), Msg.Plugin(open(page))))
     }
     rows
-}
-fn preview_page(item: api.PluginCatalogEntry, page: Preview, in_sheet: bool) -> client.settings.rows.Page<Msg> {
-    let group = section(if in_sheet { "" } else { page.title() }, details(item.capabilities, page))
-    if !in_sheet { group.buttons = [plug_button("Back", .Preview(.Summary))] }
-    page_of([group])
 }
 fn details(caps: api.PluginCapabilities, page: Preview) -> Vec<client.settings.rows.Row<Msg>> {
     let items: Vec<client.settings.rows.Row<Msg>> = []
@@ -63,4 +149,32 @@ test "capability counts keep the Swift order and omit empty lists" {
     assert group.rows[0].control is .Open { status: .Value("2"), msg: .Plugin(.Preview(.Tools)) }
     assert group.rows[1].title == "Events"
     assert group.rows[2].title == "Panes"
+}
+
+test "an offer waits for what it needs, lets somebody go without signing in and leads back to the search" {
+    let key = api.ConfigField { key: "key", type_: .Secret, label: "API key", required: true }
+    let place = api.ConfigField { key: "place", type_: .String, label: "Place", required: true }
+    let item = api.PluginCatalogEntry {
+        id: "maps", name: "Maps", description: "", publisher: "", version: "1", source: .Popular, transport: .Http
+        install: .Remote(api.PluginInstallSpecRemote { url: "https://maps.example.com", fields: [place, key] })
+        capabilities: api.PluginCapabilities { tools: [], events: [], skills: [], panes: [], ingress: [] }
+    }
+    let p = Plugins.new()
+    p.screen = .Catalog("map", [item.clone()])
+    p.show_offer(item)
+    assert p.task is .Queued(.SignInOptions("maps"))
+    assert p.account_dialog(.None, []) is .Some(.Install { complete: false, action, .. }) && action.contains("Checking")
+    p.learn_login(.Optional)
+    p.task = .Ready
+    let typed: Option<(str, str)> = .Some(("place", "Harbour"))
+    assert p.account_dialog(typed, []) is .Some(.Install { complete: false, .. })
+    assert p.account_dialog(typed, ["credential-key"]) is .Some(.Install { complete: true, action, skip, .. })
+        && action == "Sign in with Maps" && !skip.is_empty()
+    p.on(.Write("place", "Harbour"))
+    let back = p.clone()
+    p.act(.Skip, ["credential-key"])
+    assert p.task is .Queued(.Install("maps", .None, values)) && values.len() == 1
+    assert p.ready_to_send([]) == false && p.collecting() && p.keeps_field("credential-key")
+    back.on(.Decline)
+    assert back.screen is .Catalog("map", list) && list.len() == 1
 }

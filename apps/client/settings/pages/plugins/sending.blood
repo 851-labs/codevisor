@@ -1,11 +1,80 @@
-/// When what somebody typed is taken from the fields.
+/// What goes to the machine, and when what somebody typed is taken from the fields for it.
 namespace client.settings.pages
 
+pub fn Plugins.news(
+    p: Plugins, open: bool, machines: Vec<client.workspaces.Machine>, move fields: Vec<(str, str)>
+) -> Vec<PluginUpdate> needs {
+    client.workspaces.Plugins, client.workspaces.PluginConsents
+} {
+    let out = [PluginUpdate.Answer(move e) for e in move client.workspaces.Plugins.take_events()]
+    if !open && p.collecting() && p.task is .Queued(_) {
+        out.push(.FormClosed)
+        return out
+    }
+    let machine = p.machine(machines) ?? return out
+    if open {
+        p.look_up(machine.id, mut out)
+        p.read_lists(machine.id, machines, mut out)
+        p.read_peers(machine.id, machines, mut out)
+        p.ask_automations(machine.id, mut out)
+        p.ask_accounts(machine.id, mut out)
+    }
+    if open && p.task is .Ready && p.screen is .Accounts(id, _, hooks) {
+        hooks.ask(machine.id, id, mut out)
+    }
+    let q: client.workspaces.PluginRequest = match p.task {
+        .Needed => if open { .Servers } else { return out }
+        .Queued(q) => q.clone()
+        .Waiting(_, _) | .Failed(_, _) | .Invalid(_) | .Ready => return out
+    }
+    if p.screen is .Account(d) {
+        fields.retain { pair => d.accepts_secret(pair.0) }
+    } else if p.screen is .Entry(offer, _) {
+        fields.retain { pair => offer.setup.accepts_secret(pair.0) }
+    } else if p.screen is .Add(d) {
+        fields = server_values(p.folds.effective(d), move fields)
+    }
+    if p.consent(q) is .Some(consent) { client.workspaces.PluginConsents.agree(consent) }
+    out.push(.Started(client.workspaces.Plugins.ask(machine.id, q, fields), move q))
+    out
+}
 pub fn Plugins.collecting(p: Plugins) -> bool {
     if p.task is .Queued(.Accounts(_)) { return false }
+    if p.screen is .Entry(offer, _) { return !offer.setup.spec.fields.is_empty() }
     p.screen is .Account(_) | .Add(_)
 }
 pub fn Plugins.ready_to_send(p: Plugins, machines: Vec<client.workspaces.Machine>) -> bool {
     if p.machine(machines) is .None { return false }
-    p.task is .Queued(.SaveAccount(_, _, _)) | .Queued(.SignIn(_, _)) | .Queued(.Create(_)) | .Queued(.Update(_, _))
+    p.task is .Queued(.SaveAccount(_, _, _)) | .Queued(.SignIn(_, _)) | .Queued(.Create(_))
+        | .Queued(.Update(_, _)) | .Queued(.Install(_, _, _))
+}
+/// What somebody agrees to by adding this, or by sending a server of their own to another address.
+fn Plugins.consent(p: Plugins, q: client.workspaces.PluginRequest) -> Option<client.workspaces.PluginConsent> {
+    if q is .Install(id, _, _) && p.screen is .Entry(offer, _) && offer.item.id == id {
+        return .Some(client.workspaces.PluginConsent.to_listed(offer.item))
+    }
+    if q is .Create(d) { return client.workspaces.PluginConsent.to_own(d.name, d.target) }
+    let .Update(_, patch) = q else { return .None }
+    let .Add(d) = p.screen else { return .None }
+    if patch.url is .None && patch.command is .None && patch.args is .None { return .None }
+    client.workspaces.PluginConsent.to_own(d.name, d.target)
+}
+
+test "installing says what was agreed to, and only another address of an own server asks again" {
+    let item = api.PluginCatalogEntry {
+        id: "Dev.Example/lamp", name: "Lamp", description: "", publisher: "Example", version: "2"
+        source: .FirstParty, transport: .Stdio, install: .Bundled(api.PluginInstallSpecBundled {})
+        capabilities: api.PluginCapabilities { tools: [], events: [], skills: [], panes: [], ingress: [] }
+    }
+    let p = Plugins.new()
+    let install = client.workspaces.PluginRequest.Install(item.id.clone(), .Automatic, std.Map.new())
+    p.show_offer(item)
+    let .Some(one) = p.consent(install) else { return assert false }
+    assert one.metadata.publisher == "dev.example" && p.consent(.Catalog) is .None
+    item.version = "3"
+    p.show_offer(item)
+    assert p.consent(install) is .Some(two) && two.consent_key != one.consent_key
+    p.screen = .Add(client.workspaces.ServerDraft { name: "Notes", target: .Http("https://notes.example.com", .None) })
+    assert p.consent(.Update("a", api.UpdateMcpServerRequest { oauth_scope: .Some("read") })) is .None
+    assert p.consent(.Update("a", api.UpdateMcpServerRequest { url: .Some("https://notes.example.com") })) is .Some(_)
 }

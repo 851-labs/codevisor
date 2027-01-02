@@ -102,6 +102,8 @@ pub struct Dialog {
     pub alternate_role: ButtonRole = .Plain
     /// Goes a step back in a setup, which answers `.Back`.
     pub back_title: str = ""
+    /// Under the main button of a `.Connect`: goes on without it. That header has no step back, so it answers `.Back`.
+    pub skip_title: str = ""
     /// What a setup waits for, beside a spinner: "Waiting for sign-in…".
     pub status: str = ""
     /// Confirming loses something. The button is red, and Return doesn't press it unless it has the keyboard.

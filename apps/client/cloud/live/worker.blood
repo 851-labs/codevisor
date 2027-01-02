@@ -13,6 +13,8 @@ struct State {
     locals: Vec<relay_link.Route> = []
     revision: u64 = 1
     fresh_until_ms: u64 = 0
+    /// What the person agreed to and the account doesn't have yet.
+    agreed: client.cloud.outbox.Outbox = client.cloud.outbox.Outbox.new()
 }
 pub bundle Host = {
     api.Transport, client.calls.Addresses, https.Client, client.cloud.vault.Items
@@ -55,6 +57,16 @@ fn State.update(mut s: State, decision: Option<(str, str)>) needs { Web, Host } 
     if s.account.session is .SignedIn(_) && (try s.store.ensure_identity()) is .Err(_) {
         s.account = client.cloud.Account { session: .Locked }
     } else { s.register() }
+    s.send_agreed()
+}
+/// Who is signed in, if the cloud confirmed it.
+priv fn State.owner(s: State) -> Option<client.cloud.outbox.Account> needs { client.cloud.vault.Items } {
+    let .SignedIn(user) = s.account.session else { return .None }
+    let .Ok(token) = s.token() else { return .None }
+    .Some(client.cloud.outbox.Account { origin: s.origin.clone(), user: user.id.clone(), token })
+}
+priv fn State.send_agreed(mut s: State) needs { Host } {
+    if s.owner() is .Some(account) { s.agreed.send(account, s.folder) }
 }
 
 priv fn State.roster(mut s: State) -> client.machines.Roster needs { Host } {
@@ -105,6 +117,10 @@ fn State.handle(mut s: State, end: worker.WorkerEnd<Job, Event>, job: Job) needs
             if signed { s.update(.None); changed(end) }
         }
         .Cancel => s.pending = .None
+        .Agree(consent) => {
+            s.agreed.agree(consent, s.owner(), s.folder)
+            s.send_agreed()
+        }
         .Callback(url) => {
             let active = s.pending.clone() ?? return
             let reply = client.cloud.browser.take(mut s.pending, url) ?? return
@@ -176,6 +192,7 @@ pub fn run(
         }
         .Local => State { store: .Development("local"), origin: "", folder: folder.clone() }
     }
+    s.agreed = client.cloud.outbox.read(s.folder)
     s.scheme = match mode {
         .Installed => "codevisor"
         .Scratch { instance, .. } => "codevisor-dev-$instance"

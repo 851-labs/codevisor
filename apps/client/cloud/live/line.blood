@@ -12,6 +12,7 @@ pub enum Job {
     Refresh(core.RequestId)
     SetLan(core.RequestId, bool)
     Change(core.RequestId, client.workspaces.MachineId, client.machines.Deed)
+    Agree(client.workspaces.PluginConsent)
 }
 pub enum Event {
     Account(client.account.Event), Machine(client.machines.Event), Cached(client.account.Person)
@@ -64,6 +65,10 @@ pub layer Account(line: worker.ClientEnd<Job, Event>): client.account.AccountSer
         }
         move out
     }
+}
+
+pub layer Consents(line: worker.ClientEnd<Job, Event>): client.workspaces.PluginConsents {
+    fn agree(consent: client.workspaces.PluginConsent) { line.send_latest(.Agree(consent.clone()), { _ => false }) }
 }
 
 pub layer Machines(line: worker.ClientEnd<Job, Event>): client.machines.MachineSettingsService {

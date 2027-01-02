@@ -124,7 +124,7 @@ priv fn PluginQueue.answer(
             return .Ok(.Details(entry.clone()))
         }
         .SignInOptions(_) => return .Ok(.Options(api.PluginCatalogSignIn { oauth: .Optional }))
-        .Install(id, _) => if p.entries.find({ e => e.id == id }) is .Some(entry) {
+        .Install(id, _, _) => if p.entries.find({ e => e.id == id }) is .Some(entry) {
             let item = server(id, entry.name, .Managed)
             p.items.push(item.clone())
             return .Ok(.Changed(item))
@@ -229,6 +229,8 @@ priv fn PluginQueue.answer(
     }
     .Err(.Refused { status: 404, message: "No longer available." })
 }
+/// Nobody records it.
+pub layer PluginConsents: client.workspaces.PluginConsents { fn agree(_consent: client.workspaces.PluginConsent) {} }
 pub layer Plugins: client.workspaces.Plugins {
     let queue: std.sync.Mutex<PluginQueue> = std.sync.Mutex.new(PluginQueue {})
     fn ask(

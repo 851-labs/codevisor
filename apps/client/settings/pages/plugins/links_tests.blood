@@ -28,9 +28,9 @@ test "account setup after install snapshots restored accounts before direct OAut
         capabilities: api.PluginCapabilities { tools: [], events: [], skills: [], panes: [], ingress: [] }
         accounts: .Some(spec)
     }
-    p.screen = .Entry(entry, .Inspect(.Summary))
+    p.show_offer(entry)
     let id = core.RequestId.new(2)
-    p.learn(.Started(id, .Install("notes", .Automatic)))
+    p.learn(.Started(id, .Install("notes", .Automatic, std.Map.new())))
     p.learn(.Answer(client.workspaces.PluginEvent { id, answer: .Ok(.Changed(custom_server())) }))
     assert p.task is .Queued(.Status("scratch"))
     let status = core.RequestId.new(4)

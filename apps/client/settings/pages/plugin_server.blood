@@ -154,11 +154,9 @@ fn server_values(d: client.workspaces.ServerDraft, move fields: Vec<(str, str)>)
 }
 
 pub fn Plugins.keeps_field(p: Plugins, key: str) -> bool {
-    match p.screen {
-        .Account(d) => d.accepts_secret(key)
-        .Add(d) => destination(p.folds.effective(d), key) is .Some(_)
-        _ => false
-    }
+    if p.screen is .Account(d) { return d.accepts_secret(key) }
+    if p.screen is .Entry(offer, _) { return offer.setup.accepts_secret(key) }
+    p.screen is .Add(d) && destination(p.folds.effective(d), key) is .Some(_)
 }
 
 /// Each machine has its own ID for a server. Resolve that ID there before reading or changing its override.

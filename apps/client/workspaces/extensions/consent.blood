@@ -1,0 +1,85 @@
+/// What the account remembers of a plugin that a person agreed to: which one and in what state they saw it. Nothing
+/// that somebody typed into a form belongs here.
+namespace client.workspaces
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginConsent {
+    pub plugin_id: str
+    /// Another version asks again.
+    pub consent_key: str
+    pub metadata: ConsentMetadata
+    pub notice_version: u64 = 1
+}
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ConsentMetadata {
+    pub name: str
+    pub version: str
+    pub publisher: str
+    @std.Json(omit_empty: true) pub description: Option<str> = .None
+    @std.Json(omit_empty: true) pub age_rating: Option<api.Json> = .None
+    @std.Json(omit_empty: true) pub capabilities: Option<ConsentCounts> = .None
+}
+@derive(Eq, std.Json) pub struct ConsentCounts {
+    pub tools: u64, pub events: u64, pub skills: u64, pub panes: u64, pub ingress: u64
+}
+/// Keeps it until the account has it, also over the end of the app.
+pub service PluginConsents {
+    fn agree(consent: PluginConsent)
+}
+
+pub fn PluginConsent.to_listed(e: api.PluginCatalogEntry) -> PluginConsent {
+    let owner = std.text.split(e.id, "/")[0].clone()
+    let c = e.capabilities
+    PluginConsent {
+        plugin_id: e.id.clone(), consent_key: key_of(e.id, e.version)
+        metadata: ConsentMetadata {
+            name: e.name.clone(), version: e.version.clone(), publisher: std.text.lower(owner)
+            description: .Some(e.description.clone()), age_rating: e.age_rating.clone()
+            capabilities: .Some(ConsentCounts {
+                tools: c.tools.len(), events: c.events.len(), skills: c.skills.len()
+                panes: c.panes.len(), ingress: c.ingress.len()
+            })
+        }
+    }
+}
+/// A server of their own is known by its host only, and a local one by its program. The account doesn't take one with
+/// arguments, and they could hold a secret, so they never leave this computer.
+pub fn PluginConsent.to_own(name: str, target: McpTarget) -> Option<PluginConsent> {
+    let (place, publisher) = match target {
+        .Http(url, _) => { let host = host_of(url)?; (host.clone(), host) }
+        .Local(command, args) => {
+            let program = std.text.trim(command)
+            if program.is_empty() || std.text.contains(program, " ") || !std.text.trim(args).is_empty() { return .None }
+            (program.clone(), std.text.lower(tail(program, "/")))
+        }
+    }
+    let id = "custom:$place"
+    .Some(PluginConsent {
+        consent_key: key_of(id, place), plugin_id: id
+        metadata: ConsentMetadata { name: name.clone(), version: "custom", publisher }
+    })
+}
+priv fn key_of(id: str, revision: str) -> str { std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("$id|$revision"))) }
+priv fn tail(s: str, mark: str) -> str {
+    let parts = std.text.split(s, mark)
+    parts[parts.len() - 1].clone()
+}
+priv fn host_of(url: str) -> Option<str> {
+    let after = std.text.split(url, "://")
+    if after.len() != 2 { return .None }
+    let rest = after[1].clone()
+    for end in ["/", "?", "#"] { rest = std.text.split(rest, end)[0].clone() }
+    rest = tail(rest, "@")
+    if rest.starts_with("[") { rest = std.text.split(rest.replace("[", ""), "]")[0].clone() }
+    else { rest = std.text.split(rest, ":")[0].clone() }
+    if rest.is_empty() { .None } else { .Some(std.text.lower(rest)) }
+}
+
+test "a server of one's own is known by its host, and arguments stay on this computer" {
+    let .Some(far) = PluginConsent.to_own("Notes", .Http("https://Notes.Example.com:8443/mcp?key=probe", .Automatic))
+        else { return assert false }
+    assert far.plugin_id == "custom:notes.example.com" && far.metadata.publisher == "notes.example.com"
+    assert !std.json.encode(far).contains("probe")
+    assert PluginConsent.to_own("Files", .Local("/opt/tools/Files", "")) is .Some(near)
+        && near.plugin_id == "custom:/opt/tools/Files" && near.metadata.publisher == "files"
+    assert PluginConsent.to_own("Files", .Local("files", "--key\nprobe")) is .None
+    assert PluginConsent.to_own("Files", .Http("nowhere", .Automatic)) is .None
+}

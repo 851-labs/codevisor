@@ -9,7 +9,10 @@ priv fn open_updates(channel: str) -> kit.testing.TestWindow<Page, Msg> {
 }
 /// Turns of the made-up world, each of which brings an update further.
 priv fn turns(mut d: kit.testing.TestWindow<Page, Msg>, count: u64) needs { client.updates.Updates } {
-    provide { client.samples.Computer, client.samples.Skills, client.samples.Plugins, client.samples.Harnesses } {
+    provide {
+        client.samples.Computer, client.samples.Skills, client.samples.Plugins, client.samples.PluginConsents
+        client.samples.Harnesses
+    } {
         provide {
             client.samples.Preferences, client.samples.SampleTime, client.samples.AccountService
             client.samples.MachineSettingsService

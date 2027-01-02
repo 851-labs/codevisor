@@ -170,9 +170,10 @@ test "connection sheets keep the main action full width and navigation in the to
     assert d.page.log == [kit.DialogResult.Cancel]
     let install = opened(kit.Dialog {
         header: .Connect, title: "Notes", w: kit.SETUP_WIDTH, confirm_title: "Add Account", cancel_title: ""
-        alternate_title: "Terms", status: "See the"
+        alternate_title: "Terms", status: "See the", skip_title: "Use Without"
     })
     assert install.rect_of("Terms").y > install.rect_of("Add Account").bottom()
+    assert install.rect_of("Add Account").bottom() + 10.0 == install.rect_of("Use Without").y
     install.click("Terms")
     assert install.page.log == [kit.DialogResult.Alternate]
 }

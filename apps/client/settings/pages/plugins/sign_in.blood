@@ -1,6 +1,6 @@
 namespace client.settings.pages
 
-enum InstallChoice { Inspect(Preview), Choose(api.PluginCatalogSignInOauth), StartingAccount(str) }
+enum InstallChoice { Inspect(Preview), StartingAccount(str) }
 enum Resume { Browser, Form(AccountDraft) }
 enum Progress { Waiting(core.RequestId), Pending(core.RequestId), Expired, Mismatch(str, str) }
 
