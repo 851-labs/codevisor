@@ -4,6 +4,7 @@ import { copyFileSync, cpSync, existsSync, readdirSync, readFileSync, rmSync } f
 import { join, relative } from "node:path"
 
 import { sharedNativeLibrary } from "../../../packages/devtools/src/native-library-store.ts"
+import { requireRust } from "../../../packages/devtools/src/rust.ts"
 import { OLDEST_MACOS } from "./macos.mjs"
 import { ARCH, MACHINE } from "./target.mjs"
 
@@ -16,7 +17,10 @@ export async function netLibrary(repo, output, compiler) {
   return sharedNativeLibrary({
     name: "net",
     key: keyOf(repo, root, compiler),
-    build: (folder) => buildInto(folder, root, join(output, "net-target"), compiler)
+    build: async (folder) => {
+      await requireRust(repo)
+      await buildInto(folder, root, join(output, "net-target"), compiler)
+    }
   })
 }
 

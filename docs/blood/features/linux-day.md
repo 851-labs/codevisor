@@ -50,4 +50,7 @@ What people see every day comes first.
 - [ ] (S) Remove the newer versions in `~/.codevisor/versions` when the package goes. A package can't touch home folders, so they stay and take about 800 MB each.
 - [ ] (S) Build the packages and the archive of the feed in the release job. So far `./b package` makes the packages by hand, and nothing is published. [The plan](../LINUX-FEED.md)
 - [ ] (S) The command `codevisor` in the package, for people who use it in a terminal. `install.sh` gives it to servers.
-- [ ] (S) Share the small wgpu as a finished library, so that a checkout without Rust gets it too.
+
+## Later
+
+- [ ] (S) Build the client on Linux without Rust. It needs two finished libraries, the small wgpu and the networking library: the release job could upload them beside GhosttyKit under `dev-artifacts`, named by the hash of what they are made from, and only a checkout without Rust would take them. For now `./b` says in one sentence how to install Rust, because that is one command and no user of the app notices the difference.
