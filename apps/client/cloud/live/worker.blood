@@ -8,7 +8,7 @@ struct State {
     scheme: str = ""
     pending: Option<client.cloud.browser.Attempt> = .None
     account: client.cloud.Account = client.cloud.Account {}
-    device: Option<str> = .None
+    own: Own = .Unknown
     routes: Vec<relay_link.Route> = []
     locals: Vec<relay_link.Route> = []
     revision: u64 = 1
@@ -80,8 +80,8 @@ priv fn State.roster(mut s: State) -> client.machines.Roster needs { Host } {
         version = info.version.clone()
         system = info.platform.clone()
     }
-    if s.device is .None { s.register() }
-    let list = s.account.roster(home, s.device, lan(s.folder), client.workspaces.reported_kind)
+    if !s.own.is_confirmed() { s.register() }
+    let list = s.account.roster(home, s.own.device(), lan(s.folder), client.workspaces.reported_kind)
     list.all[0].version = move version
     list.all[0].system = move system
     list.read_at_ms = std.sys.Clock.wall().ns / 1_000_000
@@ -193,6 +193,7 @@ pub fn run(
         .Local => State { store: .Development("local"), origin: "", folder: folder.clone() }
     }
     s.agreed = client.cloud.outbox.read(s.folder)
+    s.own = remembered(s.folder)
     s.scheme = match mode {
         .Installed => "codevisor"
         .Scratch { instance, .. } => "codevisor-dev-$instance"

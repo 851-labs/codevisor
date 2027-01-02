@@ -30,6 +30,24 @@ test "machines are counted once the account has answered, without those made for
     assert a.count(.None) == .Some(1)
 }
 
+priv fn entry(device: str, name: str, online: bool) -> client.cloud.Machine {
+    let reach: client.workspaces.Reach = if online { .Connecting } else { .Offline { reason: "", last_seen: .None } }
+    client.cloud.Machine { device: device.clone(), name: name.clone(), reach: move reach }
+}
+priv fn shown(a: client.cloud.Account, device: Option<str>) -> Vec<str> {
+    // The worker for the connections doesn't know the name that the server gave this computer, only its entry.
+    let local = client.workspaces.Machine { id: here(), name: "", kind: .IMac, reach: .Connecting }
+    [one.machine.id.text.clone() for one in a.roster(local, device, .Off, { _ => .IMac }).all]
+}
+test "what is left of this computer from an earlier sign-in is not shown, and other machines are" {
+    let a = client.cloud.Account { session: .Checking, machines: [
+        entry("now", "Desk", true), entry("before", "Desk", false), entry("namesake", "Desk", true)
+        entry("box", "Box", false)
+    ] }
+    assert shown(a, .Some("now")) == [here().text, "cloud:namesake", "cloud:box"]
+    assert shown(a, .None).len() == 5
+}
+
 priv const ROW: str = r#"{"deviceId":"one","name":"Box","publicKey":"first","online":true,"lastSeenAt":"","ephemeral":{"provider":"trial","ownerDeviceId":"two"}}"#
 priv layer Replies: Web {
     fn get(path: str, token: str) -> Answer fails { https.Problem } {

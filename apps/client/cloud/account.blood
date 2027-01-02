@@ -60,6 +60,8 @@ pub fn Account.roster(
     kind: Option<str> -> client.workspaces.MachineKind
 ) -> client.machines.Roster {
     let all: Vec<client.machines.Details> = [client.machines.Details { machine: local.clone(), origin: .ThisComputer }]
+    let names: Vec<str> = [local.name.clone()]
+    for m in a.machines { if device == .Some(m.device.clone()) { names.push(m.name.clone()) } }
     for m in a.machines {
         if device is .Some(id) && m.device == id {
             if !m.name.is_empty() { all[0].machine.name = m.name.clone() }
@@ -69,6 +71,8 @@ pub fn Account.roster(
             continue
         }
         if m.device == local.id.text { continue }
+        // What is left of this computer from before it was signed in anew. It never comes back.
+        if m.sandbox is .None && m.reach is .Offline { .. } && !m.name.is_empty() && names.contains(m.name) { continue }
         let origin: client.machines.Origin = if m.sandbox is .Some(box) { .Sandbox(box.clone()) } else { .Account }
         let machine = client.workspaces.Machine {
             id: machine_id(m.device), name: m.name.clone()

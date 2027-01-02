@@ -4,7 +4,7 @@ namespace client.cloud.live
 priv fn State.targets(s: State) -> Vec<relay_link.Target> {
     let trusted: Vec<relay_link.Target> = []
     for m in s.account.machines {
-        if m.device == here().text || s.device is .Some(id) && m.device == id { continue }
+        if m.device == here().text || s.own.device() == .Some(m.device.clone()) { continue }
         if m.trusted_key is .Some(key) && m.reach is .Connecting {
             trusted.push(relay_link.Target { id: m.device.clone(), key: key.clone() })
         }
@@ -25,7 +25,7 @@ priv fn State.plan(s: State) -> Option<relay_link.Plan> needs { client.cloud.vau
 
 priv fn State.peers(s: State) -> Vec<client.connection.Remote> {
     let local = client.workspaces.Machine { id: here(), name: "", kind: .IMac, reach: .Connecting }
-    let list = s.account.roster(local, s.device, .NotSetUp, client.workspaces.reported_kind)
+    let list = s.account.roster(local, s.own.device(), .NotSetUp, client.workspaces.reported_kind)
     let rows: Vec<client.connection.Remote> = []
     for row in list.all {
         if row.origin is .ThisComputer {
@@ -55,6 +55,10 @@ priv fn State.peers(s: State) -> Vec<client.connection.Remote> {
         rows.push(client.connection.Remote { machine: m.clone(), endpoint, route: via })
     }
     move rows
+}
+
+priv fn State.post_peers(s: State, end: worker.WorkerEnd<Job, Event>) needs { worker.Wake } {
+    end.post_latest(.Peers(s.peers(), s.account.count(s.own.device())), { e => e is .Peers(_, _) })
 }
 
 fn State.listen(mut s: State, end: worker.WorkerEnd<Job, Event>) needs {
@@ -126,7 +130,7 @@ priv fn State.follow(
                                     url: move at, tunnel: .Some(choice.tunnel.clone())
                                 })
                             }
-                            end.post_latest(.Peers(s.peers(), s.account.count(s.device)), { e => e is .Peers(_, _) })
+                            s.post_peers(end)
                         }
                     }
                     // The key goes from here into the library that uses it, and nowhere else.
@@ -148,7 +152,7 @@ priv fn State.follow(
                 path = current
             }
             let now = worker.now_ms()
-            let retry = now >= next && (s.account.session is .Offline(_) || s.device is .None)
+            let retry = now >= next && (s.account.session is .Offline(_) || !s.own.is_confirmed())
             if (refresh && now >= s.fresh_until_ms || retry) && s.account.session is .SignedIn(_) | .Offline(_) {
                 refresh = false
                 s.update(.None)
@@ -159,7 +163,7 @@ priv fn State.follow(
                 // Show an offline launch immediately. A later cloud outage must not withdraw working streams.
                 if applied == 0 { publish = true }
                 applied = s.revision
-                if s.account.session is .SignedIn(_) && s.device is .Some(id)
+                if s.account.session is .SignedIn(_) && s.own is .Confirmed(id)
                     && client.calls.Addresses.address(here()) is .Ok(at) {
                     let members = [m.device.clone() for m in s.account.machines if !(m.reach is .KeyChanged)]
                     let _ = pairs.try_send(client.cloud.paired.Plan {
@@ -196,7 +200,7 @@ priv fn State.follow(
                     let task = fork { try_local(id, pending, events) }
                     running.push_linear(Trying { dial: d.clone(), task: move task })
                 }
-                end.post_latest(.Peers(s.peers(), s.account.count(s.device)), { e => e is .Peers(_, _) })
+                s.post_peers(end)
             }
             publish = false
             let delay: Option<u64> = if s.account.session is .SignedIn(_) | .Offline(_) {
@@ -239,7 +243,7 @@ priv fn wait(
 
 test "a delayed route cannot bypass a key change and a local device has no remote target" {
     let state = State {
-        store: .Development("test"), origin: "test", folder: "", device: .Some("here")
+        store: .Development("test"), origin: "test", folder: "", own: .Confirmed("here")
         routes: [relay_link.Route { id: "away", key: "old", url: "test" }]
     }
     let machine = client.cloud.Machine {
