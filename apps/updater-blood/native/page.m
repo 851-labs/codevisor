@@ -1,5 +1,3 @@
-// The page of an update, for the moment in which neither app has a window: the old one has ended, and the new one
-// isn't there yet. It looks like the last page of the old app and stands in the same place.
 #import <AppKit/AppKit.h>
 #include <libproc.h>
 #include <signal.h>
@@ -9,10 +7,8 @@
 
 static const NSTimeInterval LookEvery = 0.05;
 static const NSTimeInterval LongestWait = 120;
-/// The old app should have ended by then. If it hasn't, its own page is the one that counts.
-static const NSTimeInterval LongestEnd = 20;
-/// The new window is drawn by then.
-static const NSTimeInterval UntilDrawn = 0.15;
+static const NSTimeInterval LongestEndOfOldApp = 20;
+static const NSTimeInterval UntilNewWindowIsDrawn = 0.15;
 static const CGFloat SmallestWindow = 200;
 
 typedef enum { RowDone, RowBusy } RowState;
@@ -102,7 +98,6 @@ static bool runs_in(pid_t process, NSString *app) {
     return proc_pidpath(process, path, sizeof path) > 0 && [@(path) hasPrefix:[app stringByAppendingString:@"/"]];
 }
 
-/// Whether the app shows a window that isn't the old one's.
 static bool has_new_window(NSString *app, pid_t old) {
     CGWindowListOption shown = kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements;
     NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(shown, kCGNullWindowID));
@@ -120,7 +115,6 @@ static NSString *text_of(const uint8_t *bytes, size_t length) {
     return [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding] ?: @"";
 }
 
-/// Returns once the new app has a window, the person has closed the page, or nothing more comes.
 int64_t codevisor_show_page(
     const uint8_t *frame_text, size_t frame_length, const uint8_t *app_text, size_t app_length, int64_t old,
     const uint8_t *icon_text, size_t icon_length, const uint8_t *look_text, size_t look_length
@@ -140,10 +134,10 @@ int64_t codevisor_show_page(
             for (NSEvent *event; (event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES]);)
                 [NSApp sendEvent:event];
             if (has_new_window(app, (pid_t)old)) {
-                [NSThread sleepForTimeInterval:UntilDrawn];
+                [NSThread sleepForTimeInterval:UntilNewWindowIsDrawn];
                 break;
             }
-            if (kill((pid_t)old, 0) == 0 && -begin.timeIntervalSinceNow > LongestEnd) break;
+            if (kill((pid_t)old, 0) == 0 && -begin.timeIntervalSinceNow > LongestEndOfOldApp) break;
         }
         [window orderOut:nil];
         return 0;
