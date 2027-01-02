@@ -28,7 +28,7 @@ pub fn peers(app: server.app.App) -> Vec<Peer> {
     peers
 }
 
-pub fn own_name(app: server.app.App) -> str { app.cloud.machine_name() ?? app.settings.name }
+pub fn own_name(app: server.app.App) -> str { app.cloud.machine_name() ?? app.settings.machine_name }
 
 pub fn peer_with(app: server.app.App, id: str) -> Option<Peer> {
     for peer in peers(app) { if peer.id == id { return .Some(peer.clone()) } }

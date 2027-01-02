@@ -7,19 +7,19 @@ priv const LANE: str = "cloud"
 pub fn open_cloud(app: server.app.App, port: u16) needs { server.app.AppHost } {
     app.cloud.open(port)
     if !app.settings.joins_cloud { return }
-    if usable_identity(app.settings.data) is .Some(identity) && (!is_development() || server.managed.is_managed(app)) { return enter(app, identity, identity.name ?? app.settings.name) }
+    if usable_identity(app.settings.data) is .Some(identity) && (!is_development() || server.managed.is_managed(app)) { return enter(app, identity, identity.name ?? app.settings.machine_name) }
     app.later(.JoinCloud, server.values.object())
 }
 
 pub fn join_when_told(app: server.app.App) needs { server.app.AppHost } {
     let stored = usable_identity(app.settings.data)
     if stored is .Some(identity) {
-        let name = identity.name ?? app.settings.name
+        let name = identity.name ?? app.settings.machine_name
         if !is_key_refused(app.settings.data, identity) { return enter(app, identity, name) }
         log("Cloud: stored dev credentials are stale (cloud reset?); re-provisioning.")
         return enter(app, provisioned_for_development(app) ?? identity.clone(), name)
     }
-    if provisioned_for_development(app) is .Some(identity) { enter(app, identity, app.settings.name) }
+    if provisioned_for_development(app) is .Some(identity) { enter(app, identity, app.settings.machine_name) }
 }
 
 pub fn join(app: server.app.App, grant: Grant, is_managed_by_app: bool, name: Option<str>) -> str needs { server.app.AppHost } fails { ApiFailure } {
@@ -28,7 +28,7 @@ pub fn join(app: server.app.App, grant: Grant, is_managed_by_app: bool, name: Op
         let address = grant.address()
         let env = server.environment.Environment.inherited()
         if address is .Some(known) && !is_allowed_origin(known, env) { fail ApiFailure { message: refusal_of(known, env), status: 0 } }
-        let shown = shown_name(app, name ?? app.settings.name)
+        let shown = shown_name(app, name ?? app.settings.machine_name)
         let identity = match grant {
             .Session { address, token } => provision(app.settings.data, address, token, shown)?,
             .Invite { code } => redeem(app.settings.data, code, shown)?,
@@ -83,7 +83,7 @@ priv fn provisioned_for_development(app: server.app.App) -> Option<Identity> nee
     let env = server.environment.Environment.inherited()
     let address = env.get("CODEVISOR_DEV_CLOUD_URL")?
     let token = env.filled("CODEVISOR_DEV_CLOUD_TOKEN")?
-    let made = try provision(app.settings.data, without_slashes(address), token, app.settings.name)
+    let made = try provision(app.settings.data, without_slashes(address), token, app.settings.machine_name)
     match made {
         .Ok(identity) => {
             if (try identity.save(app.settings.data)) is .Err(thrown) { log("Cloud dev auto-provision failed: ${thrown.message}") }
