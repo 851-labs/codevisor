@@ -14,7 +14,7 @@ priv const MAY_BE_CHECKED: str = " macOS may still be checking the program."
 pub linear struct Starts { priv silent: std.sync.Shared<std.sync.Mutex<Vec<Silent>>> }
 
 /// One start, from its launch to the program's first word or its end.
-pub linear struct Start { priv program: str, priv starts: Starts, priv over: Gate }
+pub linear struct Start { priv program: str, priv starts: Starts, priv over: Gate, priv given_up: Gate }
 
 priv linear struct Silent { program: str, over: Gate }
 
@@ -46,18 +46,19 @@ fn Starts.enter(starts: Starts, program: str, patience_ns: u64) -> Start needs {
             fail stayed_silent()
         }
     }
-    Start { program: program.clone(), starts: starts.share(), over: move over }
+    Start { program: program.clone(), starts: starts.share(), over: move over, given_up: Gate.new() }
 }
 
 /// A program that nobody else waits for.
-fn Start.alone(program: str) -> Start { Start { program: program.clone(), starts: Starts.new(), over: Gate.new() } }
+fn Start.alone(program: str) -> Start { Start { program: program.clone(), starts: Starts.new(), over: Gate.new(), given_up: Gate.new() } }
 
-fn Start.share(start: Start) -> Start { Start { program: start.program.clone(), starts: start.starts.share(), over: start.over.share() } }
+fn Start.share(start: Start) -> Start { Start { program: start.program.clone(), starts: start.starts.share(), over: start.over.share(), given_up: start.given_up.share() } }
 
 fn Start.release(move start: Start) {
-    let Start { program, starts, over } = move start
+    let Start { program, starts, over, given_up } = move start
     Starts.release(move starts)
     Gate.release(move over)
+    Gate.release(move given_up)
 }
 
 /// The program has said something, or is gone. Either way the next start may begin.
@@ -78,6 +79,9 @@ fn Start.settle_after_exit(start: Start, child: server.processes.Child) {
     let _ = child.wait_exit(FOREVER_NS)
     start.settle()
 }
+
+/// The program was ended because it never said anything.
+fn Start.was_given_up(start: Start) -> bool { start.given_up.is_open() }
 
 /// Ends the program with everything below it when it was asked something and stays silent.
 fn Start.watch(start: Start, client: Client, crew: server.processes.Crew) needs { HarnessHost } {
@@ -112,6 +116,7 @@ priv fn Watch.run(watch: Watch) needs { HarnessHost } {
     watch.start.over.wait_within(silence_ns())
     if watch.start.over.is_open() { return }
     if !watch.client.awaits_reply() { return watch.start.settle() }
+    watch.start.given_up.open()
     watch.client.give_up(stayed_silent().message)
     watch.client.child.stop_with(ENDING)
 }

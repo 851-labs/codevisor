@@ -140,7 +140,10 @@ test.skipIf(process.platform === "win32")(
   async () => {
     const { ask, home } = await open()
     writeFileSync(join(home, "bin/claude"), CLAUDE_FALLS_SILENT, { mode: 0o755 })
-    await ask("/v1/harnesses/auth/refresh", {})
+    const accounts = "/v1/harnesses/claude-code/accounts"
+    const { id: account } = shaped<Harness>(await ask(accounts, { label: "Test" }))
+    await ask(`${accounts}/${account}/auth/probe`, {})
+    await ask(`${accounts}/${account}/activate`, {})
     await ask("/v1/projects", { id: "project", folderPath: join(home, "project") })
     await ask("/v1/sessions", { id: CHAT, projectId: "project", harnessId: "claude-code" })
     await ask(`/v1/sessions/${CHAT}/prompt`, { text: "hello" })
