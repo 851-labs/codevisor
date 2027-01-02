@@ -37,6 +37,10 @@ fn setup_in(home: str) -> Setup {
 }
 priv const OFFER: str = r#"{"version":"2.0.0","build":6,"package":{"system":"s","url":"u","bytes":4,"sha256":""}}"#
 
+test "the update channel is written for our own server, and never for one the person runs" {
+    provide { OwnerOf(Owner {}) } { assert writes_channel(app_in("/me")) }
+    provide { OwnerOf(Owner { has_server: true }) } { assert !writes_channel(app_in("/me")) }
+}
 test "the updater is told the feeds of the channel, and never to fetch what is no newer" {
     let (app, setup) = (app_in("/me"), setup_in("/me"))
     assert std.json.encode(app.source(setup, "stable")) == "{\"feeds\":[\"https://updates.codevisor.dev/blood/stable.json\"],\"key\":\"the key\",\"system\":\"macos-arm64-app\",\"build\":5,\"folder\":\"/me/fetched\",\"record\":\"/me/.codevisor/update/update.json\"}"
