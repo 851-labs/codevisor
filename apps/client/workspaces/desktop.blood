@@ -6,33 +6,3 @@ pub service Desktop {
     fn publish(event: DesktopEvent)
     fn take_workspace() -> Option<WorkspaceId>
 }
-
-/// Whether one of these waits for an answer or an approval and didn't before. What is seen for the first time is quiet,
-/// and so is a question that was there before the connection was lost.
-pub fn Snapshot.has_new_question(before: Snapshot, workspaces: Vec<Workspace>) -> bool {
-    let waiting: Set<WorkspaceId> = Set.new()
-    for w in workspaces { if w.attention() is .Question | .Approval { let _ = waiting.insert(w.id.clone()) } }
-    if waiting.is_empty() { return false }
-    before.workspaces.any { w => waiting.contains(w.id) && !(w.attention() is .Question | .Approval) }
-}
-
-test "only a new question in a known workspace asks for attention" {
-    let waiting = Snapshot { workspaces: [Workspace {
-        id: WorkspaceId { text: "w" }, title: "w", machine: MachineId { text: "m" }
-        tabs: [Tab { id: TabId { text: "t" }, title: "t", content: .Chat {
-            id: ChatId { text: "c" }, attention: .Question
-        } }]
-    }] }
-    let working = waiting.clone()
-    working.workspaces[0].tabs[0].content = .Chat {
-        id: ChatId { text: "c" }, attention: .Working
-    }
-    assert working.has_new_question(waiting.workspaces)
-    assert !waiting.has_new_question(waiting.workspaces) && !Snapshot {}.has_new_question(waiting.workspaces)
-    assert !waiting.has_new_question(working.workspaces)
-    let approving = waiting.clone()
-    approving.workspaces[0].tabs[0].content = .Chat {
-        id: ChatId { text: "c" }, attention: .Approval
-    }
-    assert working.has_new_question(approving.workspaces) && !waiting.has_new_question(approving.workspaces)
-}

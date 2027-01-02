@@ -26,19 +26,6 @@ pub fn for_machines<M: std.Clone + std.Storable>(
         }
     }
 }
-/// The same for something that one place knows, such as the account.
-pub fn for_one<T: std.Storable, M: std.Clone + std.Storable>(
-    about: About, load: client.remote.Load<T>, again: M
-) -> Option<client.settings.rows.Body<M>> {
-    if load.value() is .Some(_) { return .None }
-    let .Some(problem) = load.problem() else { return .Some(.Loading("Loading your ${about.things}…")) }
-    let (title, text) = match problem {
-        .Offline(_) => ("You are offline", "Your ${about.things} show once there is a connection.")
-        .SignedOut => ("You are signed out", "Sign in to see your ${about.things}.")
-        .Other(reason) => ("Your ${about.things} can’t be shown", reason.clone())
-    }
-    .Some(stopped(title, text, again))
-}
 priv fn stopped<M: std.Clone + std.Storable>(title: str, text: str, again: M) -> client.settings.rows.Body<M> {
     .Empty(client.settings.rows.EmptyPage {
         icon: .Disconnected, title: title.clone(), text: text.clone(), button: .Some(.new("Try Again", again.clone()))

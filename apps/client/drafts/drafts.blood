@@ -27,11 +27,6 @@ pub service Drafts {
 }
 /// Whether the disk has every draft.
 @derive(Copy, Eq, Show) pub enum Keeping { Kept, Lost }
-/// Keeps nothing, for made-up screens.
-pub layer Nowhere: Drafts {
-    fn save(draft: Draft) { let _ = draft }
-    fn save_again() {}
-}
 
 /// The draft of a place, out of all that were kept.
 pub fn find(all: Vec<Draft>, place: DraftPlace) -> Option<Draft> {

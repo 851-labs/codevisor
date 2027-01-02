@@ -56,7 +56,6 @@ pub fn State.command(move command: str) -> State {
     move s
 }
 pub fn State.showing(s: State) -> bool { !(s.presence is .Hidden) }
-pub fn State.title(s: State) -> str { s.title.clone() }
 pub fn State.accepts(s: State, event: client.workspaces.TerminalEvent) -> bool {
     match event {
         .Stream { session, .. } => s.connection is .Live(v) && v.id == session

@@ -86,10 +86,6 @@ fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command 
     let command = kit.commands.Command.new(id, title).keys_in(place, usual)
     if in_shell.is_empty() { command } else { command.keys_first_in("shell", in_shell) }
 }
-/// Whether it goes to another part of the window, or to another split.
-priv fn Command.moves_keyboard(c: Command) -> bool {
-    c is .NextRegion | .PreviousRegion | .FocusLeft | .FocusRight | .FocusUp | .FocusDown
-}
 fn Command.id(c: Command) -> str { c.for_kit().id }
 fn command_named(id: str) -> Option<Command> { Command.values().find({ c => c.id() == id }) }
 /// Those that a page does by itself.

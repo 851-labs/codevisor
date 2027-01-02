@@ -275,10 +275,6 @@ pub fn Snapshot.machine(s: Snapshot, id: MachineId) -> Option<view Machine> {
 }
 /// How many machines a new chat or bot can be made on.
 pub fn Snapshot.host_count(s: Snapshot) -> u64 { s.machines.count({ m => m.takes_new_work() }) }
-/// Whether it hasn't answered since the start, so that what it says next is from before.
-pub fn Snapshot.is_connecting(s: Snapshot, id: MachineId) -> bool {
-    s.machine(id) is .Some(m) && m.reach is .Connecting
-}
 
 priv fn sample_chat(id: str, attention: Attention) -> Tab {
     Tab { id: TabId { text: id.clone() }, title: id.clone(), content: .Chat {
