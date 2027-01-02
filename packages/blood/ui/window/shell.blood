@@ -230,7 +230,7 @@ pub fn Window.settle_place(
 const AROUND: ui.Size = ui.Size { w: 64.0, h: 60.0 }
 
 /// One piece of a panel that is made of parts, in points from its top left.
-@derive(Copy, Eq, Show) pub struct PanelPart { pub rect: ui.Rect, pub radius: f32 }
+@derive(Copy, Eq) pub struct PanelPart { pub rect: ui.Rect, pub radius: f32 }
 /// What a panel opened with `in_parts` is made of now. Whatever lies between its parts is not the panel's: a press there
 /// goes to the window below.
 pub fn Window.set_panel_parts(mut sh: ui.Window, parts: [ui.PanelPart]) -> bool needs { ui.WindowHost } {
