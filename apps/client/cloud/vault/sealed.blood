@@ -1,0 +1,64 @@
+/// For Windows: the files of `Files`, each sealed by Windows with a key of this person's account. A copy of them is
+/// worth nothing to another person or on another computer.
+namespace client.cloud.vault
+
+/// The Credential Manager takes no more than 2560 bytes for an entry, and the keys of many machines are more.
+pub layer Sealed(folder: str): Items needs { std.sys.Fs, Native } {
+    fn read(scope: str, name: str) -> Option<str> fails { Problem } {
+        let saved = provide { Files(folder) } { Items.read(scope, name)? }
+        let text = saved ?? return .None
+        let bytes = std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) ?? fail Problem.Invalid
+        let plain = whole({ mut out => Native.unseal(bytes, mut out) })?
+        .Some(std.bytes.to_str(plain) ?? fail Problem.Invalid)
+    }
+    fn write(scope: str, name: str, value: Option<str>) fails { Problem } {
+        let sealed: Option<str> = .None
+        if value is .Some(text) {
+            let bytes = whole({ mut out => Native.seal(std.bytes.of_str(text), mut out) })?
+            sealed = .Some(std.enc.base64_str(bytes, .Standard))
+        }
+        provide { Files(folder) } { Items.write(scope, name, sealed)? }
+    }
+}
+/// Asks again with the room that it needs.
+priv fn whole(ask: (mut [u8]) -> i64) -> Vec<u8> fails { Problem } {
+    let out = Vec.filled(4096, 0u8)
+    loop {
+        let size = ask(mut out)
+        if size < 0 { fail Problem.Unavailable }
+        if size.to_u64() <= out.len() { return out[0..size.to_u64()].to_vec() }
+        out = Vec.filled(size.to_u64(), 0u8)
+    }
+}
+
+@tag("live") test "a sign-in on Windows stays for the next start, and its files say nothing" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, Native } {
+        let temporary = std.test.TempDir.with_prefix("vault")?
+        defer std.test.TempDir.close_quiet(move temporary)
+        let folder = temporary.path()
+        let s = Scope.Installed
+        // More than fits into the first try.
+        let long = "a secret ".repeat(2000)
+        provide { Sealed(folder) } {
+            assert (try s.read(.Session)) is .Ok(.None)
+            assert (try s.write(.Session, .Some("first"))) is .Ok(_)
+            assert (try s.write(.Session, .Some("a secret"))) is .Ok(_)
+            assert (try s.write(.Roster, .Some(long.clone()))) is .Ok(_)
+        }
+        for file in std.sys.Fs.list("$folder/account")? {
+            let text = std.bytes.to_str(std.sys.Fs.read("$folder/account/${file.name}")?) ?? return assert false
+            // "a sec" in base64.
+            assert !text.is_empty() && !text.contains("secret") && !text.contains("YSBzZW")
+        }
+        provide { Sealed(folder) } {
+            assert (try s.read(.Session)) is .Ok(.Some("a secret"))
+            assert (try s.read(.Roster)) is .Ok(.Some(text)) && text == long
+            assert (try s.sign_out()) is .Ok(_)
+            assert (try s.read(.Session)) is .Ok(.None)
+        }
+        // Damaged, or from another account.
+        provide { Files(folder) } { assert (try s.write(.Session, .Some("AAAA"))) is .Ok(_) }
+        provide { Sealed(folder) } { assert (try s.read(.Session)) is .Err(.Unavailable) }
+    }
+}

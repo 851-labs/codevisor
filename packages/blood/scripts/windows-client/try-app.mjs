@@ -41,8 +41,8 @@ async function openOnce() {
   await runs(installed)
   const [{ pid }] = appNow()
   const server = startOf().pid
-  assert.equal(call(starter, "--url", "codevisor://workspace/../bad"), BAD_WORDS)
-  for (const words of [[], ["--url", "codevisor://workspace/one_2"]]) assert.equal(call(starter, ...words), FINE)
+  for (const link of ["https://example.com", "codevisor://workspace/one two"]) assert.equal(call(starter, "--url", link), BAD_WORDS)
+  for (const words of [[], ["--url", "codevisor://workspace/one_2"], ["--url", "codevisor://cloud-auth?attempt=none&ott=a%2Bb"]]) assert.equal(call(starter, ...words), FINE)
   await until("the second copies end", () => appNow().length === 1)
   assert.equal(appNow()[0].pid, pid)
   assert.equal(startOf().pid, server)

@@ -2,6 +2,7 @@
 // second then asks it over the session bus to come to the front, with the token that the desktop gave for the click. It
 // asks as the desktop itself asks an app, which others can do too.
 #define _GNU_SOURCE
+#include "../opened_links.h"
 #include "bus.h"
 #include "desktop.h"
 #include <errno.h>
@@ -18,32 +19,6 @@
 #define LOOK_EVERY_US 50000u
 
 static int lock = -1;
-
-// ---- Links that the desktop opens with the app, the first before the others
-
-enum { MOST_LINKS = 16, LONGEST_LINK = 8192 };
-static struct { char *text; size_t size; } links[MOST_LINKS];
-static uint32_t link_count;
-static void drop_link(void) {
-    free(links[0].text);
-    memmove(links, links + 1, --link_count * sizeof *links);
-}
-static void keep_link(const char *text, size_t size) {
-    char *copy = size && size <= LONGEST_LINK ? malloc(size) : NULL;
-    if (!copy) return;
-    memcpy(copy, text, size);
-    if (link_count == MOST_LINKS) drop_link();
-    links[link_count].text = copy;
-    links[link_count++].size = size;
-}
-uint64_t blood_ui_app_take_link(uint8_t *out, uint64_t capacity) {
-    if (!link_count) return 0;
-    const size_t size = links[0].size;
-    if (size > capacity) return size;
-    memcpy(out, links[0].text, size);
-    drop_link();
-    return size;
-}
 
 // Each lock has its own. It isn't the path itself, which every program of this person could read there.
 static void name_of(char out[static 64], const uint8_t *path, uint64_t len) {

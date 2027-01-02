@@ -9,7 +9,7 @@
 #include <tlhelp32.h>
 
 enum Problem { Fine, Unusable, BadWords, Missing, StillOpen };
-enum { LONGEST_END_MS = 5000, LONGEST_WAIT_MS = 60000, MOST_ROUNDS = 5 };
+enum { LONGEST_END_MS = 5000, LONGEST_WAIT_MS = 60000, MOST_ROUNDS = 5, LONGEST_LINK = 8192 };
 
 static bool version_of(WCHAR out[static PATH_ROOM], const WCHAR *root, long long build) {
     return build > 0 && swprintf(out, PATH_ROOM, L"%ls" VERSIONS L"%lld", root, build) > 0 && build_in(out) == build;
@@ -36,10 +36,10 @@ static bool choose_version(WCHAR out[static PATH_ROOM], const WCHAR *root) {
            newest_version(out, root);
 }
 
-static enum Problem start(const WCHAR *root) {
-    WCHAR folder[PATH_ROOM], program[PATH_ROOM], command[PATH_ROOM + 2];
+static enum Problem start(const WCHAR *root, const WCHAR *link) {
+    WCHAR folder[PATH_ROOM], program[PATH_ROOM], command[PATH_ROOM + LONGEST_LINK + 8];
     if (!choose_version(folder, root) || !join(program, folder, APP)) return Missing;
-    swprintf(command, ARRAYSIZE(command), L"\"%ls\"", program);
+    swprintf(command, ARRAYSIZE(command), link ? L"\"%ls\" \"%ls\"" : L"\"%ls\"", program, link);
     STARTUPINFOW how = {.cb = sizeof how};
     PROCESS_INFORMATION app;
     if (!CreateProcessW(program, command, nullptr, nullptr, FALSE, 0, nullptr, folder, &how, &app)) return Missing;
@@ -50,12 +50,9 @@ static enum Problem start(const WCHAR *root) {
 }
 
 static bool is_link(const WCHAR *link) {
-    static const WCHAR scheme[] = L"codevisor://", letters[] = L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
-    static const WCHAR workspace[] = L"codevisor://workspace/";
-    if (!wcscmp(link, scheme) || !wcscmp(link, L"codevisor:///")) return true;
-    if (wcsncmp(link, workspace, wcslen(workspace))) return false;
-    const WCHAR *name = link + wcslen(workspace);
-    return *name && wcslen(name) <= 128 && name[wcsspn(name, letters)] == 0 && SetEnvironmentVariableW(L"CODEVISOR_OPEN", name);
+    static const WCHAR scheme[] = L"codevisor://";
+    static const WCHAR letters[] = L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~:/?#[]@!$&'()*+,;=%";
+    return wcslen(link) <= LONGEST_LINK && !wcsncmp(link, scheme, wcslen(scheme)) && !link[wcsspn(link, letters)];
 }
 
 static enum Problem make_shortcut(const WCHAR *file, const WCHAR *program) {
@@ -131,8 +128,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (count == 3 && !wcscmp(words[1], L"--shortcut")) return make_shortcut(words[2], program);
     if (count == 3 && !wcscmp(words[1], L"--after")) {
         wait_for(wcstoul(words[2], nullptr, 10));
-        return start(root);
+        return start(root, nullptr);
     }
     const bool has_link = count == 3 && !wcscmp(words[1], L"--url") && is_link(words[2]);
-    return count == 1 || has_link ? start(root) : BadWords;
+    return count == 1 || has_link ? start(root, has_link ? words[2] : nullptr) : BadWords;
 }

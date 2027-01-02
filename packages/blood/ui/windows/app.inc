@@ -1,6 +1,8 @@
 // The app itself, beside its windows (host/app.blood): a shell without a surface, whose inbox works like that of a
 // window. It has a window that nobody sees, for what Windows tells an app and no window of ours: clicks on its icon in
 // the notification area, that it came to the front, that the session ends, and that a second copy of the app started.
+#include "../opened_links.h"
+
 enum { ANSWER_ITEM = 5 };
 // Windows waits 5 s for an answer and then ends the process all the same.
 enum { LONGEST_SESSION_END_MS = 4500 };
@@ -38,13 +40,17 @@ static void drop_app_item(void) {
 }
 // The lock that this copy of the app holds. Its name is the title of the app's window, where the next copy finds it.
 static struct { HANDLE lock; WCHAR name[24]; } app_copy;
-static bool keep_link(const WCHAR *id, size_t n) {
-    if (n >= ARRAYSIZE(app_link)) return false;
-    for (size_t i = 0; i < n; i++)
-        if (!(id[i] < 128 && (isalnum(id[i]) || id[i] == L'-' || id[i] == L'_'))) return false;
-    for (size_t i = 0; i < n; i++) app_link[i] = (char)id[i];
-    if (n) app_link[n] = 0;
-    return true;
+// A workspace waits for the main window, and any other link for the app.
+static void take_opened(const char *link, size_t size) {
+    static const char workspace[] = "codevisor://workspace/";
+    const size_t before = sizeof workspace - 1;
+    if (size < before || memcmp(link, workspace, before)) { keep_link(link, size); return; }
+    const char *id = link + before;
+    const size_t n = size - before;
+    for (size_t i = 0; i < n; i++) if (!isalnum((unsigned char)id[i]) && id[i] != '-' && id[i] != '_') return;
+    if (!n || n >= sizeof app_link) return;
+    memcpy(app_link, id, n);
+    app_link[n] = 0;
 }
 struct Raised { HWND hwnd; bool is_in_front; };
 static BOOL CALLBACK raise_window(HWND hwnd, LPARAM found) {
@@ -82,7 +88,7 @@ static LRESULT CALLBACK app_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_COPYDATA) {
         const COPYDATASTRUCT *asked = (const COPYDATASTRUCT *)lp;
         if (!asked || asked->dwData != SHOW_APP || (asked->cbData && !asked->lpData)) return FALSE;
-        if (!keep_link(asked->lpData, asked->cbData / sizeof(WCHAR))) return FALSE;
+        if (asked->cbData) take_opened(asked->lpData, asked->cbData);
         show_app();
         return TRUE;
     }
@@ -177,27 +183,20 @@ uint64_t blood_ui_app_set_item(uint64_t app, uint64_t token, const uint8_t *byte
 
 // ---- One copy at a time. The lock keeps the second one out, however the first one ends.
 
-static bool call_other(const WCHAR *link, DWORD length) {
+static bool call_other(const uint8_t *link, uint64_t size) {
     const HWND other = FindWindowExW(NULL, NULL, APP_WINDOW, app_copy.name);
     if (!other) return false;
     DWORD process;
     DWORD_PTR shows = 0;
-    COPYDATASTRUCT ask = {SHOW_APP, length * (DWORD)sizeof *link, (void *)link};
+    COPYDATASTRUCT ask = {SHOW_APP, (DWORD)size, (void *)link};
     GetWindowThreadProcessId(other, &process);
     // Only the copy that the person just started may let another one come to the front.
     AllowSetForegroundWindow(process);
     return SendMessageTimeoutW(other, WM_COPYDATA, 0, (LPARAM)&ask, SMTO_ABORTIFHUNG, LONGEST_ANSWER_MS, &shows) && shows;
 }
-// Nothing opens a link with the app here yet.
-uint64_t blood_ui_app_take_link(uint8_t *out, uint64_t capacity) {
-    (void)out;
-    (void)capacity;
-    return 0;
-}
-uint64_t blood_ui_app_claim(const uint8_t *path, uint64_t len, const uint8_t *opened, uint64_t opened_len, uint64_t wait_ms) {
-    (void)opened;
-    (void)opened_len;
-    WCHAR file[2048], link[ARRAYSIZE(app_link)];
+uint64_t blood_ui_app_claim(const uint8_t *path, uint64_t len, const uint8_t *link, uint64_t link_len, uint64_t wait_ms) {
+    const uint64_t size = link && link_len <= LONGEST_LINK ? link_len : 0;
+    WCHAR file[2048];
     const int n = path && len && len < ARRAYSIZE(file) && !memchr(path, 0, len)
         ? MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path, (int)len, file, ARRAYSIZE(file) - 1) : 0;
     if (!n) return 0;
@@ -205,20 +204,16 @@ uint64_t blood_ui_app_claim(const uint8_t *path, uint64_t len, const uint8_t *op
     uint64_t hash = 14695981039346656037uLL;
     for (uint64_t i = 0; i < len; i++) hash = (hash ^ path[i]) * 1099511628211uLL;
     swprintf_s(app_copy.name, ARRAYSIZE(app_copy.name), L"At%016llx", hash);
-    // The starter in apps/client/installed/windows leaves it there. What this app starts has nothing to do with the link.
-    DWORD length = GetEnvironmentVariableW(L"CODEVISOR_OPEN", link, ARRAYSIZE(link));
-    if (length >= ARRAYSIZE(link)) length = 0;
-    SetEnvironmentVariableW(L"CODEVISOR_OPEN", NULL);
     const uint64_t until = GetTickCount64() + wait_ms;
     HANDLE held;
     while ((held = CreateFileW(file, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL)) == INVALID_HANDLE_VALUE) {
         if (GetLastError() != ERROR_SHARING_VIOLATION) return 0;
         // A copy that is about to end has no window any more, and then this one goes on in its place.
-        if (call_other(link, length) || GetTickCount64() >= until) return UI_CLAIM_TAKEN;
+        if (call_other(link, size) || GetTickCount64() >= until) return UI_CLAIM_TAKEN;
         Sleep(LOOK_EVERY_MS);
     }
     if (app_copy.lock) CloseHandle(app_copy.lock);
     app_copy.lock = held;
-    keep_link(link, length);
+    if (size) take_opened((const char *)link, size);
     return UI_CLAIM_ALONE;
 }
