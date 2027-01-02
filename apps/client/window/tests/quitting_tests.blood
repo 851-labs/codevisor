@@ -101,6 +101,27 @@ test "a page with unsaved work is named before the app quits, also when nobody w
     let named = "Changes you made on localhost:3000 may not be saved."
     for asks in [true, false] { assert asked_at_quit(.Objects, asks) == named }
 }
+test "a page beside a bot opens, and is asked before the app quits like those of a workspace" {
+    provide { client.samples.Everything } {
+        let d = open_window(1540.0, client.samples.snapshot())
+        d.send_msg(.Learned(.Preference(.Loaded([(.AskBeforeQuitting, .On(false))]))))
+        press(mut d, .Bots)
+        settle_bot_dock(mut d)
+        d.click("Pixel, Working…")
+        press(mut d, .SplitRight)
+        settle_bot_dock(mut d)
+        d.click("Browser")
+        let web = webview.Window.new()
+        provide { Chromium(.Objects) } {
+            for _ in 0..4 { if d.page.state.browser_turn(mut web, 1) { d.send_msg(.BrowserChanged) } }
+            rest(mut d)
+            assert d.scene.surfaces().len == 1
+            d.send_msg(.Run("quit"))
+            for _ in 0..2 { if d.page.state.browser_turn(mut web, 1) { d.send_msg(.BrowserChanged) } }
+        }
+        assert d.alert() is .Some(.Alert { text, .. }) && text.contains("may not be saved")
+    }
+}
 test "pages that agree or hang don't keep the app" {
     for kind in [Kind.Agrees, .Hangs] {
         assert asked_at_quit(kind, true) == ""

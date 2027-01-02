@@ -8,6 +8,11 @@ fn State.run_in_page(mut s: State, i: u64, action: client.pages.Action, mut cmds
     }
     s.on_page_out(i, move out, mut cmds)
 }
+/// Where a person sets up the desktop that a pane wants to show.
+fn State.show_desktop_setup(mut s: State, now: u64) {
+    if s.panes.placement(.Inspector) is .Hidden { s.panes.toggle(.Inspector, now) }
+    s.inspector.show_desktop()
+}
 fn State.preview_files(mut s: State, machine: str, files: Vec<client.chats.PreviewFile>, at: i64,
     me: ui.Id, mut cmds: ui.Cmds<Msg>, host: client.preview.Host = .Main
 ) {

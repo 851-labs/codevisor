@@ -2,9 +2,8 @@ namespace client.window
 
 pub fn State.browser_turn(mut s: State, mut window: webview.Window, host: u64)
     -> bool needs { webview.Pages, client.web.Routes, client.sites.Sites } {
-    let selected: Option<u64> = if s.can_host_browser() && s.overlays.browser_consent is .Idle {
-        s.page_index()
-    } else { .None }
+    let hosts = s.can_host_browser() && s.overlays.browser_consent is .Idle
+    let selected: Option<u64> = if hosts { s.page_index() } else { .None }
     let replies = client.web.Routes.take()
     window.begin(host)
     let changed = false
@@ -13,7 +12,9 @@ pub fn State.browser_turn(mut s: State, mut window: webview.Window, host: u64)
         if s.pages[i].documents_turn(mut window, selected == .Some(i), news) { changed = true }
         if s.pages[i].browser_turn(mut window, selected == .Some(i), replies, mut s.history.visits) { changed = true }
     }
-    if s.bots.documents_turn(mut window, s.side is .Bots, news) { changed = true }
+    let beside_bot = hosts && s.side is .Bots
+    if s.bots.documents_turn(mut window, beside_bot, news) { changed = true }
+    if s.bots.browser_turn(mut window, beside_bot, replies, mut s.history.visits) { changed = true }
     if s.preview.page_turn(mut window, news) { changed = true }
     s.keep_sites(selected)
     if s.sidebar_icons(mut window) { changed = true }
@@ -44,6 +45,7 @@ fn State.on_browser_changed(mut s: State, mut cmds: ui.Cmds<Msg>) {
         let id = s.pages[i].id().to_owned()
         for m in move s.pages[i].take_closes() { s.handle(.Page(id.clone(), move m), mut cmds) }
     }
+    for m in move s.bots.take_closes() { s.handle(.Bots(move m), mut cmds) }
     s.hear_pages(mut cmds)
 }
 

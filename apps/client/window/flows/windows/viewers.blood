@@ -97,6 +97,8 @@ pub fn State.take_simulators(mut s: State) -> Vec<client.simulator.Mount> {
         out.push(client.simulator.Mount { location: .Window, visible: true, state: move part })
     }
     for i in 0..s.pages.len() { s.pages[i].take_simulators(selected == .Some(i), mut out) }
+    let beside = s.dock_in_front()
+    s.bots.docks { w, mut page => page.take_simulators(beside == .Some(w.id.clone()), mut out) }
     for mount in mut out {
         if mount.location is .Window { continue }
         let reason: Option<client.simulators.Unavailable> = match s.known.machine(mount.state.manager.machine) {
@@ -115,8 +117,15 @@ pub fn State.put_simulators(mut s: State, move mounts: Vec<client.simulator.Moun
         match mount.location {
             .Window => s.simulator = .Some(move mount.state)
             .Pane(id, tab, pane) => {
-                let i = s.pages.find_index({ page => page.id() == id }) ?? continue
-                s.pages[i].put_simulator(tab, pane, move mount.state)
+                if s.pages.find_index({ page => page.id() == id }) is .Some(i) {
+                    s.pages[i].put_simulator(tab, pane, move mount.state)
+                    continue
+                }
+                let left: Option<client.simulator.State> = .Some(move mount.state)
+                s.bots.docks { w, mut page =>
+                    if w.id != id { return }
+                    if move std.mem.take(mut left) is .Some(part) { page.put_simulator(tab, pane, move part) }
+                }
             }
         }
     }

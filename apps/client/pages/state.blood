@@ -96,6 +96,8 @@ pub struct State {
     priv accepted: Vec<Confirmation> = []
     priv grants: Vec<client.web.Channel> = []
     priv browser_serial: u64 = 0
+    /// Links out of pages beside a bot. It has no tabs, so they open in the browser of this computer.
+    priv outside: Vec<str> = []
     /// The two most recently selected tabs, so the active one can move beside its predecessor.
     priv visits: Vec<str> = []
     priv drag: kit.reorder.DragSession = kit.reorder.DragSession.new()

@@ -8,6 +8,10 @@ pub fn State.resume(mut s: State, machine: client.workspaces.MachineId, pane: st
     true
 }
 
+/// The machine is back. A page that never began without it opens now. One that failed later waits for the person,
+/// because it may have sent something.
+pub fn State.recover(mut s: State) { if s.load is .Unavailable(-130) { s.load = .Unopened } }
+
 fn State.restore_visit(mut s: State, route: client.web.Route) {
     let .Saved(.Some(location)) = route else { return }
     if !kit.is_web_url(location.url) { return }

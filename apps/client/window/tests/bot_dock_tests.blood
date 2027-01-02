@@ -46,7 +46,7 @@ priv fn arrange_bot(
     d.send_msg(.ArrangeBot(ticket, w.clone(), move action, true))
     d.page.state.receipt is .Answer(_, .Ok(_))
 }
-priv fn settle_bot_dock(mut d: kit.testing.TestWindow<Page, Msg>) needs { News } {
+fn settle_bot_dock(mut d: kit.testing.TestWindow<Page, Msg>) needs { News } {
     for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
     rest(mut d)
 }
@@ -137,5 +137,48 @@ test "the machine update button stays below Bots" {
         let d = open_window(1280.0, known)
         press(mut d, .Bots)
         assert d.shows("6 updates available")
+    }
+}
+
+test "a desktop and a simulator beside a bot are served like those of a workspace, and rest behind another bot" {
+    provide { client.samples.Everything } {
+        let known = client.samples.snapshot()
+        for m in mut known.machines { m.desktop = .LinuxSetup; m.simulators = .Available }
+        let d = open_window(1540.0, known)
+        press(mut d, .Bots)
+        settle_bot_dock(mut d)
+        d.click("Pixel, Working…")
+        press(mut d, .SplitRight)
+        settle_bot_dock(mut d)
+        d.type_text("desktop")
+        d.key(.Enter)
+        settle_bot_dock(mut d)
+        assert d.focused_name() == "Open Linux Desktop, button"
+        d.key(.Enter)
+        settle_bot_dock(mut d)
+        let views = d.page.state.desktops()
+        assert views.len() == 1 && views[0].showing is .Visible
+        assert d.page.state.desktop_batch(views[0]) is .Some(_)
+        // What the desktop says comes back by the workspace alone.
+        d.send_msg(views[0].route.message(.Stop))
+        settle_bot_dock(mut d)
+        assert d.page.state.desktops().is_empty() && d.shows("Open Linux Desktop")
+        d.click("Open Linux Desktop")
+        settle_bot_dock(mut d)
+
+        press(mut d, .SplitDown)
+        settle_bot_dock(mut d)
+        d.click("Simulator")
+        settle_bot_dock(mut d)
+        for _ in 0..2 {
+            let mounts = d.page.state.take_simulators()
+            assert mounts.len() == 1 && mounts[0].visible
+            d.page.state.put_simulators(move mounts)
+        }
+        d.click("Orbit, Needs your input")
+        settle_bot_dock(mut d)
+        assert d.page.state.desktops()[0].showing is .Hidden
+        let mounts = d.page.state.take_simulators()
+        assert mounts.len() == 1 && !mounts[0].visible
     }
 }
