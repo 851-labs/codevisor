@@ -95,10 +95,11 @@ priv fn least_height<M>(r: client.settings.rows.Row<M>) -> f32 {
     match r.control {
         .Buttons { buttons, .. } => if buttons.is_empty() { 0.0 } else { 40.0 }
         .Switch { size, .. } => if size is .Small { 39.0 } else { 0.0 }
+        .Keys { .. } => 39.0
         // The one with a button beside its menu, such as Play, is taller.
         .Choice { picker: .Segments, .. } => 41.0
         .Choice { .. } => if r.accessory is .Some(_) { 41.0 } else { 38.0 }
-        .Copyable { .. } | .Field { .. } | .Secret { .. } | .Keys { .. } | .Open { .. } | .Pictures { .. }
+        .Copyable { .. } | .Field { .. } | .Secret { .. } | .Open { .. } | .Pictures { .. }
             | .LongField { .. } => 0.0
     }
 }
@@ -116,7 +117,7 @@ priv fn is_level_with_title<M>(r: client.settings.rows.Row<M>) -> bool {
     match r.control {
         .Switch { .. } | .Choice { .. } | .Copyable { .. } | .Field { .. } | .Secret { .. } =>
             !r.shown_detail().is_empty()
-        .Keys { keys, .. } => keys.len() > 1
+        .Keys { keys, .. } => keys.len() > 1 || !r.shown_detail().is_empty()
         .Buttons { .. } | .Open { .. } | .Pictures { .. } | .LongField { .. } => false
     }
 }
