@@ -1,0 +1,42 @@
+/// What else a person can do with the live view. All of it is for the keyboard too.
+namespace client.live_view
+
+priv const CORNERS: [(Corner, str, client.icons.Icon); 4] = [
+    (.TopLeft, "Top Left", .CornerTopLeft), (.TopRight, "Top Right", .CornerTopRight)
+    (.BottomLeft, "Bottom Left", .CornerBottomLeft), (.BottomRight, "Bottom Right", .CornerBottomRight)
+]
+fn State.menu(s: State, t: client.computer.Target, play: Playback) -> ui.Menu<Msg> {
+    let menu = ui.Menu.new<Msg>()
+    if t.is_here() && play.title() is .Some(title) {
+        menu.item("Show $title", .Press)
+        kit.add_menu_symbol(mut menu, client.icons.Icon.AppWindow.symbol())
+        menu.enabled(play is .Live { .. })
+    }
+    menu.item("Refresh", .Retry)
+    kit.add_menu_symbol(mut menu, client.icons.Icon.Again.symbol())
+    menu.line()
+    let corner = s.placement.corner()
+    kit.submenu(mut menu, "Move to", client.icons.Icon.MoveTo.symbol()) { mut sub =>
+        for (one, name, icon) in CORNERS {
+            sub.item(name, .Move(one))
+            kit.add_menu_symbol(mut sub, icon.symbol())
+            sub.checked(one == corner)
+        }
+    }
+    menu.item("Reset Size", .ResetSize)
+    kit.add_menu_symbol(mut menu, client.icons.Icon.UsualSize.symbol())
+    menu.enabled(s.sizing.area() is .Chosen(_))
+    menu.line()
+    menu.item("Close", .Dismiss)
+    kit.add_menu_symbol(mut menu, client.icons.Icon.Dismiss.symbol())
+    menu
+}
+/// The app that it shows, or that broke off.
+priv fn Playback.title(p: Playback) -> Option<str> {
+    match p { .Coming(title) | .Live { title, .. } | .Lost { title, .. } => .Some(title.clone()), .Nothing => .None }
+}
+/// Of the picture. Before there is one, that of a usual window.
+fn Playback.aspect(p: Playback) -> f32 {
+    let .Live { surface, .. } = p else { return 1.6 }
+    if surface.height == 0 { 1.6 } else { surface.width.to_f32() / surface.height.to_f32() }
+}

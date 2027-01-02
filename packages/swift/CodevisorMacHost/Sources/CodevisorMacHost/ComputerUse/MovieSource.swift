@@ -1,4 +1,5 @@
 import AppKit
+import ComputerUse
 import ScreenCaptureKit
 
 @MainActor
@@ -17,7 +18,8 @@ struct MovieSource {
   }
 
   private static func protected(_ app: SCRunningApplication) -> Bool {
-    ControlApplications.protected(app.applicationName, app.bundleIdentifier, "")
+    computerUseApplicationIsProtected(
+      ComputerUseApplicationIdentity(id: app.bundleIdentifier, displayName: app.applicationName, path: ""))
   }
 
   private static func allowed(_ window: SCWindow) -> Bool {

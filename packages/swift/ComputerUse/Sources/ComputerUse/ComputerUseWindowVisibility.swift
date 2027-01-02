@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import Foundation
 
@@ -16,6 +17,17 @@ public enum ComputerUseWindowVisibility: String, Equatable, Sendable {
     case .appHidden: "\(appName) is hidden"
     case .otherSpace: "Window is on another Space"
     case .closed: "Window is closed"
+    }
+  }
+
+  public static func current(windowID: CGWindowID, pid: pid_t) -> Self {
+    read(windowID: windowID, pid: pid) {
+      let application = AXUIElementCreateApplication(pid)
+      AXUIElementSetMessagingTimeout(application, 0.3)
+      let window = elementsAttribute(application, kAXWindowsAttribute).first {
+        computerUseWindowID(for: $0) == windowID
+      }
+      return window.map { copyAttribute($0, kAXMinimizedAttribute) as? Bool == true } ?? false
     }
   }
 

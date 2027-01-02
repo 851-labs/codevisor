@@ -8,3 +8,44 @@ test "only computer tool notices can open the view-only channel" {
     assert valid_id("01234567-89ab-cdef-0123-456789abcdef")
     assert !valid_id("01234567-89ab-cdef-0123-456789abc&ef")
 }
+
+priv layer Gone: client.calls.Addresses {
+    fn address(_machine: client.workspaces.MachineId) -> Result<api.Address, api.Failure> {
+        .Err(.Unreachable { reason: "Gone" })
+    }
+}
+priv layer NoApps: client.mac_host.AgentApps {
+    fn uses_app(_chat: str) -> bool { false }
+    fn pointer(_generation: u64, _chat: str, mut _shape: Vec<u8>) -> u64 { 0 }
+}
+
+/// Asks for the app of another computer, and waits for the first word about it.
+priv fn is_answered(
+    line: worker.ClientEnd<client.computer.Request, client.computer.Event>, generation: u64
+) -> bool needs { std.sys.Clock } {
+    let target = client.computer.Target {
+        machine: client.workspaces.MachineId { text: "studio" }
+        chat: client.workspaces.ChatId { text: "01234567-89ab-cdef-0123-456789abcdef" }
+    }
+    line.send_latest(.Retry(move target, generation), { _ => true })
+    for _ in 0..500 {
+        for event in line.take_events() { if event.generation == generation { return true } }
+        std.time.sleep(std.time.millis(10))
+    }
+    false
+}
+
+@tag("live") test "a live view that broke off is looked at again" {
+    let (line, end) = worker.open<client.computer.Request, client.computer.Event>()
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, api.testing.FakeServer, Gone, NoApps
+        screen_media.channel.Native, screen_media.decode.Native
+    } {
+        scope {
+            let work = fork { run(end) }
+            for generation in 1..4u64 { assert is_answered(line, generation) }
+            std.tasks.Task.cancel(move work)
+        }
+    }
+    line.close(move end)
+}

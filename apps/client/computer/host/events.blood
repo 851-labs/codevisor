@@ -7,17 +7,10 @@ namespace client.computer.host
 @derive(std.Json) priv struct Movie { path: str, bytes: u64, seconds: f64 }
 
 fn Host.update(mut h: Host, c: Callback) {
+    if c.kind == "control" { h.controlled(c); return }
     if c.kind == "pointer" { h.point(c); return }
-    if c.kind == "accessibility" { h.receipt(c.ticket, .Accessibility(.Sent)); return }
-    if c.kind == "confirmed" { h.receipt(c.ticket, .Accessibility(.Confirmed)); return }
-    if c.kind == "pasted" { h.receipt(c.ticket, .Clipboard(.Sent)); return }
-    if c.kind == "pasteConfirmed" { h.receipt(c.ticket, .Clipboard(.Confirmed)); return }
-    if c.kind == "delivered" { h.delivered(c.ticket); return }
-    if c.kind == "installed" || c.kind == "launched" { h.observed(c); return }
-    if c.kind == "change" || c.kind == "apps" || c.kind == "candidates" || c.kind == "window" || c.kind == "denied" {
-        h.observed(c)
-        return
-    }
+    if c.kind == "watched" { h.watched(c); return }
+    if c.kind == "answered" { h.answered(c.ticket); return }
     if c.kind == "stopped" || c.kind == "terminated" {
         h.control_ended(c.ticket, c.kind == "terminated")
         return
@@ -124,8 +117,7 @@ priv fn Host.answer(mut h: Host, index: u64) {
     let i: u64 = 0
     while i < h.pending.len() {
         let ready = match h.pending[i].reply {
-            .Input(_) | .Targets | .Apps | .ChangeCandidates(_, _) | .Change(_, _)
-            | .Candidates(_) | .Installed(_) | .Launching(_, _) | .Window(_, _) => false
+            .App(_) | .Targets => false
             .Start => h.pending[i].ticket == ticket && (ended || h.recordings.entries[index].capture is .Running(_))
             .Stop(id) => id == ticket && ended
         }
@@ -148,13 +140,8 @@ fn Host.tick(mut h: Host) {
     }
     let i: u64 = 0
     while i < h.pending.len() {
-        if h.pending[i].until > h.now { i += 1; continue }
+        if !(h.pending[i].until is .Some(end) && end <= h.now) { i += 1; continue }
         let ticket = h.pending[i].ticket
-        if h.pending[i].reply is .Input(_) {
-            h.effects.push(.Device(113, ticket, ""))
-            h.failure(ticket, "Input timed out. Read the app state before retrying.")
-            continue
-        }
         if h.pending[i].reply is .Targets { h.effects.push(.Device(105, ticket, "")) }
         h.failure(ticket, "Screen recording did not respond in time. Check recording_status before retrying.")
     }

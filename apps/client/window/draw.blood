@@ -129,14 +129,6 @@ priv fn State.draw_content(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
             v.stack("page", ui.Box { h: .Fill, style: page }) { mut v =>
                 let size = ui.Size { w: std.num.max(w - f.left - f.right, 1.0), h }
                 s.draw_page(size, p, mut v)
-                if s.computer.visible() {
-                    let room = ui.Size { w: size.w, h: std.num.max(0.0, h - 224.0) }
-                    kit.place(mut v, "preview-room", ui.Rect.new(0.0, 84.0, room.w, room.h)) { mut v =>
-                        v.scope("computer", { (move m: client.live_view.Msg) -> Msg => .Computer(move m) }) { mut v =>
-                            s.computer.draw(room, p, mut v)
-                        }
-                    }
-                }
             }
             v.describe_name("Page")
             v.stack("inspector", ui.Box { w: .Fixed(f.right), h: .Fill, style: clip }) { mut v =>
@@ -293,7 +285,7 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
             v.scope("bots", { (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut v =>
                 s.bots.page(
                     s.panes.placement(.Sidebar) is .Beside, ui.Size { w: room.w, h: room.h },
-                    s.commands.keymap, p, mut v
+                    s.commands.keymap, s.computer, p, mut v
                 )
             }
         } else if s.shown is .Archived(_) {
@@ -303,7 +295,7 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
         } else if s.page_index() is .Some(i) {
             let id = s.pages[i].id().to_owned()
             v.scope(id.text, { (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut v =>
-                s.pages[i].draw(s.commands.keymap, ui.Size { w: room.w, h: room.h }, p, mut v)
+                s.pages[i].draw(s.commands.keymap, ui.Size { w: room.w, h: room.h }, p, mut v, s.computer)
             }
         } else {
             v.scope("draft", { (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut v =>

@@ -142,6 +142,8 @@ fn App.transfer_screen(
                 desktop.Msg.RemoteCopy(move text)
             } else { desktop.Msg.Clipboard(move text) }
             .Notice(text) => .Notice(move text)
+            // A whole display can't leave its screen.
+            .OffScreen(_) => continue
         }
         a.send_screen(mut w, route.message(move msg))
     }

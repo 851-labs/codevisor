@@ -39,7 +39,7 @@ final class ScreenDevices {
       current?.stop()
       current = nil
     case 204:
-      SimulatorRequests.shared.receive(op, ticket, data)
+      StreamRequests.shared.receive(op, ticket, data)
       for task in inspecting.values { task.cancel() }
       inspecting.removeAll()
       challenges = ScreenSharingHostChallenges()
@@ -56,7 +56,7 @@ final class ScreenDevices {
     case 210 where current?.ticket == ticket:
       current?.indicator.setDisplay(String(decoding: data, as: UTF8.self))
       current?.indicator.setControlling(false)
-    case 211: SimulatorRequests.shared.receive(op, ticket, data)
+    case 211: StreamRequests.shared.receive(op, ticket, data)
     default: break
     }
   }

@@ -6,7 +6,11 @@ priv const COMPOSER_BOTTOM: f32 = kit.SPACE_L
 priv const GAP: f32 = kit.SPACE_L + 1.0
 priv const FADE_HEIGHT: f32 = 24.0
 
-pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, header: f32 = 0.0) {
+/// `live` shows the app that the agent of this chat uses, over the transcript.
+pub fn State.draw(
+    s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, header: f32 = 0.0
+    live: client.live_view.State = client.live_view.State.new()
+) {
     if s.pane_header != header { v.tell_first(.PaneHeader(header)) }
     let column = s.transcript.page.reading_width(size.w)
     let x = ((size.w - column) / 2.0).floor()
@@ -69,6 +73,14 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
             end = bottom
         }
         draw_fade(y - above - extra, size, p, mut v)
+        if live.visible() {
+            let room = ui.Size { w: size.w, h: std.num.max(0.0, y - above - extra - header) }
+            kit.place(mut v, "live", ui.Rect.new(0.0, header, room.w, room.h)) { mut v =>
+                v.scope("view", { (move m: client.live_view.Msg) -> Msg => .Live(move m) }) { mut v =>
+                    live.draw(room, p, mut v)
+                }
+            }
+        }
         match recovery {
             .Hidden => {}
             .Above => s.draw_connection(x, y - above, column, p, mut v)

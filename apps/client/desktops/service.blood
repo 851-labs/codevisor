@@ -37,4 +37,6 @@ pub enum Event {
     Cursor { shape: rfb.Bitmap, x: u16, y: u16 }
     Clipboard(str), SharedCopy(str), CopiesUnavailable
     Notice(str)
+    /// Why the one window that it shows is off the screen of its Mac, or nothing once it is back.
+    OffScreen(Option<str>)
 }

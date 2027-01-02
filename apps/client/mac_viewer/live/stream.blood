@@ -9,6 +9,9 @@ enum Heart { Resting(u64), Asking }
 struct Media {
     handle: u64, video: Option<Video> = .None, first_frame: u64
     heart: Heart, answered: u64
+    /// How often the other side is asked. A single window can leave the screen at any time, so it is asked more often.
+    beat_ms: u64 = 8000
+    off_screen: Option<str> = .None
     /// Under which number the window finds the newest picture.
     viewer: u64 = 0
     connection: client.desktops.Connection, events: Vec<StreamEvent> = []
@@ -51,8 +54,9 @@ fn Stream.start(
     let now = worker.now_ms()
     let connection = state.clone()
     let _ = connection.on(.Enter(.WaitingForVideo), now)
+    let beat_ms: u64 = if display.starts_with("computer-use:") { 1000 } else { 8000 }
     let media = Media {
-        handle, heart: .Resting(now + 8000), answered: now, first_frame: now + 15000
+        handle, heart: .Resting(now + beat_ms), beat_ms, answered: now, first_frame: now + 15000
         connection: connection.clone(), viewer: screen_media.decode.Native.viewer()
     }
     if target(display) is .None {
@@ -197,7 +201,11 @@ priv fn Media.answer(mut m: Media, answer: Option<Host>, now: u64) {
     if host.status == "reconnecting" { m.fail(.NetworkBlocked); return }
     if host.status != "connecting" && host.status != "viewing" { m.fail(host.failure()); return }
     if !m.displays.choices.is_empty() { m.displays.read(host) }
-    m.heart = .Resting(now + if m.displays.change is .Idle { 8000 } else { 1000 })
+    if host.message != m.off_screen {
+        m.off_screen = host.message.clone()
+        m.events.push(.Desktop(.OffScreen(host.message.clone())))
+    }
+    m.heart = .Resting(now + if m.displays.change is .Idle { m.beat_ms } else { 1000 })
 }
 
 priv fn Media.packet(mut m: Media, move packet: Vec<u8>, now: u64, t: Threads) needs {

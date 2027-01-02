@@ -40,6 +40,21 @@ test "splitting to the left and above gives the new leaf focus and closing colla
     assert s.tabs[0].panes.focused() == left
 }
 
+test "the chat that was watched goes on being it while the keyboard is in a split beside it" {
+    let s = workspace()
+    let cmds = ui.Cmds.new<Msg>()
+    let chat = client.workspaces.ChatId { text: "one" }
+    assert s.watched_chat(.None) is .None
+    s.tabs[0].leaves[0].descriptor = .Chat { id: chat.clone(), attention: .None }
+    assert s.watched_chat(.None) is .Some((_, id)) && id == chat
+    let _ = s.run(.SplitRight, mut cmds)
+    assert s.visible_chat() is .None
+    assert s.watched_chat(.Some(chat.clone())) is .Some((_, id)) && id == chat
+    assert s.watched_chat(.Some(client.workspaces.ChatId { text: "gone" })) is .Some((_, id)) && id == chat
+    let _ = s.run(.NewTab, mut cmds)
+    assert s.watched_chat(.Some(chat)) is .None
+}
+
 test "a blank is skipped and reopening restores the original position under a fresh identity" {
     let s = workspace()
     let cmds = ui.Cmds.new<Msg>()

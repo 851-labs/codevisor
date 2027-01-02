@@ -1,0 +1,73 @@
+namespace client.mac_viewer.live
+
+priv enum Errand { Leave }
+
+priv layer OneMac: client.calls.Addresses {
+    fn address(_machine: client.workspaces.MachineId) -> Result<api.Address, api.Failure> {
+        .Ok(api.Address { url: "http://127.0.0.1:1" })
+    }
+}
+
+priv fn ended_by(answer: bool) -> str needs {
+    client.calls.Addresses, api.Transport, std.tasks.Tasks, std.sys.Random, std.sys.Clock, std.sys.Poll
+    screen_media.channel.Native, screen_media.decode.Native
+} {
+    let asked = std.sync.Channel.new<Errand>(4)
+    let jobs = asked.with_receiver { r => r.share() }
+    if answer { let _ = asked.try_send(.Leave) }
+    let turns: u64 = 0
+    let end = watch_preview(client.workspaces.MachineId { text: "local" }, "a", jobs, 5) { move turn =>
+        turns += 1
+        turn is .Titled(_) || (answer && turns < 4)
+    }
+    std.sync.Receiver.release(move jobs)
+    std.sync.Channel.release(move asked)
+    match move end { .Closed => "closed", .Job(.Leave) => "left", .TimedOut => "over" }
+}
+
+/// The worker of the live view ends for good when nobody asks any more. So these two must never be mixed up.
+@tag("live") test "a preview that breaks off says so, and may be looked at again" {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, screen_media.channel.Native, screen_media.decode.Native, NoServer, OneMac
+    } {
+        for _ in 0..3 { assert ended_by(false) == "over" }
+    }
+}
+
+@tag("live") test "what comes in while the worker waits never looks like the end" {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, screen_media.channel.Native, screen_media.decode.Native, NoServer
+    } {
+        let asked = std.sync.Channel.new<Errand>(4)
+        let jobs = asked.with_receiver { r => r.share() }
+        let arrivals = std.sync.Channel.new<Arrival>(64)
+        let beats = std.sync.Channel.new<Option<str>>(1)
+        let t = Threads { arrivals: arrivals.with_receiver { r => r.share() }, beats: beats.sink(), work: [] }
+        let seen: Vec<str> = []
+        scope {
+            let sender = fork {
+                for i in 0..200u64 {
+                    std.time.sleep(std.time.millis(1))
+                    let _ = arrivals.send(.Packet([i.to_u8()]))
+                }
+            }
+            let got: u64 = 0
+            while got < 200 {
+                match move t.wait(jobs, worker.now_ms() + 3) {
+                    .Arrived(_) => got += 1, .Timer => {}, .Asked(_, _) => { seen.push("asked"); break }
+                    .Closed => { seen.push("closed after $got"); break }
+                }
+            }
+            std.tasks.Task.join_ok(move sender)
+        }
+        let Threads { arrivals: incoming, work, beats: asks } = move t
+        std.sync.Receiver.release(move incoming)
+        std.sync.Sink.release(move asks)
+        for sink in move work { std.sync.Sink.release(move sink) }
+        std.sync.Receiver.release(move jobs)
+        std.sync.Channel.release(move arrivals)
+        std.sync.Channel.release(move beats)
+        std.sync.Channel.release(move asked)
+        assert seen == []
+    }
+}

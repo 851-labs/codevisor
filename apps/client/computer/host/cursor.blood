@@ -1,36 +1,34 @@
 namespace client.computer.host
 
-@derive(std.Json) struct Position { x: f64, y: f64 }
+@derive(std.Json, Eq) struct Position { x: f64, y: f64 }
 @derive(std.Json) priv struct Pointer {
-    session: str, pid: u64, window: u64, color: u64, at: Position, bounds: Bounds
+    session: str, pid: u64, window: u64, color: u64, clicks: u64, at: Position, bounds: Bounds
 }
 fn Host.pointers(mut h: Host) {
     let list: Vec<Pointer> = []
     for a in h.active {
         let .Control(view) = a.use else { continue }
         let at = view.pointer ?? continue
-        let bounds = view.bounds ?? continue
         list.push(Pointer {
-            session: a.session.clone(), pid: a.pid, window: view.window, color: a.color
-            at: move at, bounds: move bounds
+            session: a.session.clone(), pid: a.pid, window: view.window, color: a.color, clicks: view.clicks
+            at: move at, bounds: view.bounds.clone()
         })
     }
     h.effects.push(.Device(114, 0, std.json.encode(list)))
 }
 
+@derive(std.Json) priv struct Moved { session: str, x: f64, y: f64, pulse: bool }
+/// The pointer went to a place on the screen. It is kept by its place in the window, which may move.
 fn Host.point(mut h: Host, c: Callback) {
-    let at = c.value.read<Position>() ?? return
-    if !(at.x >= 0.0 && at.x < 1.0 && at.y >= 0.0 && at.y < 1.0) { return }
-    for p in h.pending {
-        if p.ticket != c.ticket { continue }
-        let .Input(action) = p.reply else { return }
-        for a in mut h.active {
-            if a.ticket == action.owner && a.use is .Control(view) {
-                let updated = view.clone()
-                updated.pointer = .Some(at.clone())
-                a.use = .Control(move updated)
-            }
-        }
+    let to = c.value.read<Moved>() ?? return
+    for a in mut h.active {
+        let .Control(view) = a.use else { continue }
+        if a.session != to.session { continue }
+        let b = view.bounds
+        let at = Position { x: (to.x - b.x) / b.width, y: (to.y - b.y) / b.height }
+        if !(at.x >= 0.0 && at.x < 1.0 && at.y >= 0.0 && at.y < 1.0) { return }
+        let clicks = view.clicks + if to.pulse { 1u64 } else { 0u64 }
+        a.use = .Control(View { pointer: .Some(move at), clicks, last: h.now, ..view.clone() })
         h.pointers()
         return
     }
@@ -39,9 +37,7 @@ fn Host.point(mut h: Host, c: Callback) {
 fn Host.hide_pointer(mut h: Host, session: str) {
     for a in mut h.active {
         if a.session == session && a.use is .Control(view) {
-            let updated = view.clone()
-            updated.pointer = .None
-            a.use = .Control(move updated)
+            a.use = .Control(View { pointer: .None, ..view.clone() })
         }
     }
     h.pointers()

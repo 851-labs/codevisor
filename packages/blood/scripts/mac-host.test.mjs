@@ -21,6 +21,9 @@ test("two worktrees build one Mac host per input and publish the matching librar
       await mkdir(join(sharing, folder), { recursive: true })
     }
     await writeFile(join(sharing, "Package.swift"), "capture")
+    const control = join(root, name, "ComputerUse")
+    await mkdir(join(control, "Sources"), { recursive: true })
+    await writeFile(join(control, "Package.swift"), "control")
     const output = join(source, "build")
     await mkdir(join(source, "Sources", "ComputerUse"), { recursive: true })
     await writeFile(join(source, "Package.swift"), "host")

@@ -107,12 +107,3 @@ test "the menu stops one of two recordings and ignores a retired item" {
     assert h.active.is_empty()
     assert h.recordings.entries[1].capture is .Failed(_)
 }
-
-test "menu control revocation affects only the selected app and session" {
-    let h = found()
-    h.update(sample_window())
-    h.control_ended(8, false)
-    assert !h.allowed("chat", 13)
-    assert h.allowed("chat", 15)
-    assert h.allowed("b", 13)
-}

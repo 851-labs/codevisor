@@ -241,6 +241,23 @@ pub fn State.visible_chat(s: State) -> Option<(client.workspaces.MachineId, clie
     }
     .None
 }
+/// The chat whose agent is watched: the one with the keyboard. While that is in a terminal or a file beside it, the
+/// chat that was watched `before` goes on being it for as long as it can be seen.
+pub fn State.watched_chat(
+    s: State, before: Option<client.workspaces.ChatId>
+) -> Option<(client.workspaces.MachineId, client.workspaces.ChatId)> {
+    if s.visible_chat() is .Some(now) { return .Some(now) }
+    let tab = s.tabs[s.selected]
+    let first: Option<client.workspaces.ChatId> = .None
+    for leaf in tab.leaves {
+        let .Chat { id, .. } = leaf.descriptor else { continue }
+        let tree = tab.panes.tree
+        if tree.is_hidden(leaf.pane) || (tree.zoomed() ?? leaf.pane) != leaf.pane { continue }
+        if before is .Some(one) && one == id { return .Some((s.machine.clone(), id.clone())) }
+        if first.is_none() { first = .Some(id.clone()) }
+    }
+    .Some((s.machine.clone(), first?))
+}
 pub fn State.locate_chat(s: State, chat: client.workspaces.ChatId) -> Option<(str, kit.dock.PaneId)> {
     for tab in s.tabs {
         for leaf in tab.leaves {

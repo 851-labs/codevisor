@@ -103,6 +103,7 @@ extension ComputerUseHands {
   }
 
   private func screenshotRegion(frame: CGRect) -> ScreenshotCapture? {
+    guard #available(macOS 15.2, *) else { return nil }
     let semaphore = DispatchSemaphore(value: 0)
     let box = ScreenshotBox()
     SCScreenshotManager.captureImage(in: frame) { image, _ in

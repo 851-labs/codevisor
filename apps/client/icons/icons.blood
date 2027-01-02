@@ -17,6 +17,8 @@ pub fn app_symbol() -> kit.Symbol { .Custom { name: MARK, width: ICON_SIDE } }
     EmptyTab, Chat, Terminal, Browser, File, Model, Changes
     /// The screen of a machine, as opposed to the machine.
     Desktop, ComputerUse
+    /// What can be done with a live view.
+    AppWindow, OpenDesktop, MoveTo, CornerTopLeft, CornerTopRight, CornerBottomLeft, CornerBottomRight, UsualSize
     /// What the system allows the app.
     DiskAccess, ScreenRecording, Accessibility, Alerts
     Simulator, SimulatorHome, SimulatorKeyboard, Screenshot, RotateLeft, RotateRight, DeviceSettings, DeviceActions
@@ -97,6 +99,9 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .EmptyTab => .TabEmpty, .Chat => .Chat, .Terminal => .Terminal, .Browser => .Web, .File => .FileText
         .Model => .Model3d
         .Changes => .Changes, .Desktop => .Desktop
+        .AppWindow => .Window, .OpenDesktop => .Fullscreen, .MoveTo => .Move, .UsualSize => .FullscreenExit
+        .CornerTopLeft => .CornerTopLeft, .CornerTopRight => .CornerTopRight
+        .CornerBottomLeft => .CornerBottomLeft, .CornerBottomRight => .CornerBottomRight
         .ComputerUse => .ComputerUse, .Accessibility => .Accessibility, .ScreenRecording => .RecordScreen
         .Simulator => .Phone, .SimulatorHome => .Apps, .SimulatorKeyboard => .Keyboard, .Screenshot => .Screenshot
         .TabletSimulator => .Tablet, .WatchSimulator => .Watch, .TvSimulator => .Tv, .NoSimulator => .PhoneOff

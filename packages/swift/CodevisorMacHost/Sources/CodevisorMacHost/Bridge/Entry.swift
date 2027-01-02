@@ -33,7 +33,11 @@ public func macBridgeCall(
     }
     let bytes = Data(UnsafeBufferPointer(start: input, count: Int(count)))
     if op == 0, let path = String(data: bytes, encoding: .utf8) {
-      return bridge.start(directory: path) ? 1 : 0
+      guard bridge.start(directory: path) else { return 0 }
+      #if CODEVISOR_COMPUTER_USE
+        ControlDesk.shared.start()
+      #endif
+      return 1
     }
     if op == 4 || op == 5 {
       return bridge.reply(ticket, data: bytes, failed: op == 5) ? 1 : 0

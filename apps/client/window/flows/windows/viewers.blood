@@ -24,6 +24,13 @@ fn State.open_viewer(
         display: .Active(client.desktop.State.open(machine.clone(), move target))
     })
 }
+/// What an agent does there is part of a whole desktop, which opens in a window of its own.
+pub fn State.open_machine_desktop(mut s: State, id: client.workspaces.MachineId) {
+    let machine = s.known.machine(id) ?? return
+    let title = machine.name.clone()
+    let target: client.desktop.Transport = if machine.desktop is .Vnc { .Vnc } else { .Native("") }
+    s.open_viewer(id, title, move target)
+}
 fn State.park_viewers(mut s: State) {
     let i = s.page_index() ?? return
     let space = s.known.workspace(s.pages[i].id()) ?? return

@@ -21,7 +21,7 @@ fn Pointer.frame(mut p: Pointer, event: client.desktops.Event) {
 }
 
 fn Pointer.sample(mut p: Pointer, s: Subscription)
-    -> Option<client.computer.Update> needs { client.mac_host.Native, std.sys.Clock } {
+    -> Option<client.computer.Update> needs { client.mac_host.AgentApps, std.sys.Clock } {
     if s.target.machine.text != "local" { return .None }
     let frame = p.size ?? return .None
     let now = worker.now_ms()
@@ -29,8 +29,7 @@ fn Pointer.sample(mut p: Pointer, s: Subscription)
     p.next = now + 33
     let size = 64u64 * 64 * 4
     if p.pixels.is_empty() { p.pixels.resize_u8(size, 0) }
-    let code = client.mac_host.Native.call(115, s.generation, std.bytes.of_str(s.target.chat.text),
-        mut p.pixels)
+    let code = client.mac_host.AgentApps.pointer(s.generation, s.target.chat.text, mut p.pixels)
     if code == 0 { return .None }
     if code == 1 {
         if p.location is .Away { return .None }

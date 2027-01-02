@@ -133,7 +133,7 @@ fn Topic.present(t: Topic, mut panes: Vec<Pane>, clock: client.local_time.WallCl
 }
 fn State.draw_chat(
     s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>
-    portrait: str -> Option<api.BotMascot>, header: f32 = 0.0
+    portrait: str -> Option<api.BotMascot>, header: f32, live: client.live_view.State
 ) {
     for pane in s.panes {
         if pane.page != s.page { continue }
@@ -150,7 +150,7 @@ fn State.draw_chat(
                     else { kit.avatar(mut v, "author", kit.Person { name: author.name.clone() }, kit.Avatar { side }, p) }
                 }
             } else if pane.page is .Full { pane.chat.read_only(size, p, mut v) }
-            else { pane.chat.draw(size, p, mut v, header) }
+            else { pane.chat.draw(size, p, mut v, header, live) }
             pane.chat.draw_tips(p, mut v)
         }
         return

@@ -10,41 +10,70 @@ priv fn frame() -> kit.video.Surface {
     kit.video.Surface { width: 800, height: 500, image: ui.ImageId.external(ui.ExternalSlot { raw: 43 }) }
 }
 
+priv fn tell(mut s: State, move m: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    s.on(move m, mut cmds)
+}
+
 test "late frames cannot cross a chat switch or resurrect a dismissed view" {
     let s = State.new()
     s.follow(.Some(target("one")))
-    s.on(.Starting("Sketch"))
-    s.on(.Picture(frame(), 1))
+    tell(mut s, .Starting("Sketch"))
+    tell(mut s, .Picture(frame(), 1))
     assert s.has_picture() && s.accepts(1)
     s.follow(.Some(target("two")))
     assert !s.accepts(1) && !s.has_picture()
-    s.on(.Picture(frame(), 2))
+    tell(mut s, .Picture(frame(), 2))
     assert !s.has_picture()
-    s.on(.Dismiss)
-    s.on(.Starting("Sketch"))
-    s.follow(.Some(target("two")))
+    tell(mut s, .Dismiss)
     assert !s.accepts(2) && !s.has_picture()
     let requests = s.take_requests()
-    assert requests.len() == 3 && requests[2] is .Leave
+    assert requests.len() == 3 && requests[2] is .Rest(_, 3)
 }
 
-test "target change, failure and retry each start without pixels" {
+test "a closed live view stays closed in its chat, until the agent uses an app anew" {
     let s = State.new()
     s.follow(.Some(target("one")))
-    s.on(.Starting("Notes"))
-    s.on(.Picture(frame(), 1))
-    s.on(.Starting("Sketch"))
-    assert !s.has_picture()
-    s.on(.Picture(frame(), 2))
-    s.on(.Failed("Connection lost"))
-    assert !s.has_picture()
-    s.on(.Retry)
-    assert !s.accepts(1) && s.accepts(2)
-    assert s.visible() && s.session is .Following(_, .Starting(_))
+    tell(mut s, .Starting("Sketch"))
+    tell(mut s, .Picture(frame(), 1))
+    tell(mut s, .Dismiss)
+    tell(mut s, .Picture(frame(), 2))
+    assert !s.visible()
+    s.follow(.Some(target("two")))
+    s.follow(.Some(target("one")))
+    let requests = s.take_requests()
+    assert requests[requests.len() - 1] is .Rest(_, _)
+    tell(mut s, .Starting("Notes"))
+    tell(mut s, .Picture(frame(), 1))
+    assert s.visible()
+    s.follow(.Some(target("two")))
+    s.follow(.Some(target("one")))
+    requests = s.take_requests()
+    assert requests[requests.len() - 1] is .Follow(_, _)
+}
+
+test "it breaks off only for somebody who was watching, and the picture comes back in its place" {
+    let s = State.new()
+    s.follow(.Some(target("one")))
+    tell(mut s, .Failed("Allow Screen Recording on the host."))
+    tell(mut s, .Starting("Notes"))
+    assert !s.visible()
+    tell(mut s, .Picture(frame(), 1))
+    tell(mut s, .Starting("Sketch"))
+    assert !s.has_picture() && !s.visible()
+    tell(mut s, .Picture(frame(), 2))
+    tell(mut s, .Failed("Connection lost"))
+    assert !s.has_picture() && s.visible()
+    // It tries again by itself, and says the same until that worked.
+    tell(mut s, .Starting("Sketch"))
+    assert s.session is .Following(_, .Lost { reason: "Connection lost", .. })
+    tell(mut s, .Retry)
+    assert !s.accepts(1) && s.accepts(2) && s.visible()
     assert s.take_requests().any({ r => r is .Retry(_, 2) })
-    s.on(.Ended)
-    s.on(.Picture(frame(), 3))
-    assert !s.has_picture()
+    tell(mut s, .Picture(frame(), 1))
+    assert s.has_picture()
+    tell(mut s, .Ended)
+    assert !s.has_picture() && !s.visible()
 }
 
 test "preview preserves the source aspect and four inset corners" {
@@ -53,22 +82,16 @@ test "preview preserves the source aspect and four inset corners" {
     let r = place.rect(room, 1.6, .Automatic)
     assert r.w == 320.0 && r.h == 200.0
     assert r.x + r.w == 928.0 && r.y + r.h == 688.0
-    for _ in 0..4 { place.rotate() }
-    assert place.rect(room, 1.6, .Automatic) == r
-    place.toggle()
-    assert place.rect(room, 1.6, .Automatic).w == 916.0
-    place.toggle()
-    assert place.rect(room, 1.6, .Automatic) == r
 }
 
 test "the host can hide its cursor without ending the picture" {
     let s = State.new()
     s.follow(.Some(target("one")))
-    s.on(.Starting("Sketch"))
-    s.on(.Picture(frame(), 1))
-    s.on(.Cursor(.Some(kit.video.Cursor { shape: frame(), x: 30.0, y: 40.0 })))
+    tell(mut s, .Starting("Sketch"))
+    tell(mut s, .Picture(frame(), 1))
+    tell(mut s, .Cursor(.Some(kit.video.Cursor { shape: frame(), x: 30.0, y: 40.0 })))
     assert s.session is .Following(_, .Live { cursor, .. }) && cursor is .Some(_)
-    s.on(.Cursor(.None))
+    tell(mut s, .Cursor(.None))
     assert s.session is .Following(_, .Live { cursor, .. }) && cursor is .None
     assert s.has_picture()
 }
@@ -101,4 +124,51 @@ test "a portrait preview keeps its chosen area when the next frame changes shape
     assert portrait.w == 200.0 && portrait.h == 400.0
     assert landscape.w == 400.0 && landscape.h == 200.0
     assert place.rect(room, 0.5, .Chosen(1.0)).w == 120.0
+    let narrow = place.rect(ui.Size { w: 340.0, h: 480.0 }, 1.25, .Automatic)
+    assert narrow.w == 190.0 && narrow.h == 152.0
+}
+
+test "a window that nobody at its Mac can see leaves the live view too" {
+    let s = State.new()
+    s.follow(.Some(target("one")))
+    tell(mut s, .Waiting)
+    tell(mut s, .Starting("Sketch"))
+    assert !s.visible()
+    tell(mut s, .Picture(frame(), 1))
+    assert s.visible()
+    tell(mut s, .OffScreen(true))
+    tell(mut s, .Picture(frame(), 2))
+    assert !s.visible() && s.has_picture()
+    tell(mut s, .OffScreen(false))
+    assert s.visible()
+}
+
+test "a click shows the app that is on this computer, and opens the desktop of another one" {
+    let s = State.new()
+    s.follow(.Some(target("one")))
+    tell(mut s, .Starting("Sketch"))
+    tell(mut s, .Picture(frame(), 1))
+    tell(mut s, .Press)
+    assert s.take_wish() is .Some(.ShowApp(chat)) && chat.text == "one"
+    assert s.take_wish() is .None
+    let far = target("one")
+    far.machine.text = "studio"
+    s.follow(.Some(far))
+    tell(mut s, .Starting("Sketch"))
+    tell(mut s, .Picture(frame(), 1))
+    tell(mut s, .Press)
+    assert s.take_wish() is .Some(.OpenDesktop(machine)) && machine.text == "studio"
+}
+
+test "the menu moves it, and the keyboard makes it larger" {
+    let s = State.new()
+    s.follow(.Some(target("one")))
+    tell(mut s, .Starting("Sketch"))
+    tell(mut s, .Picture(frame(), 1))
+    assert s.placement.corner() == .TopRight
+    tell(mut s, .Move(.BottomLeft))
+    tell(mut s, .Grow(1.25))
+    assert s.placement.corner() == .BottomLeft && s.sizing.area().width(1.6).round() == 400.0
+    tell(mut s, .ResetSize)
+    assert s.sizing.area() is .Automatic
 }

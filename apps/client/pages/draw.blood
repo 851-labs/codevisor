@@ -2,7 +2,10 @@
 namespace client.pages
 
 /// The page, in the open container of this size.
-pub fn State.draw(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+pub fn State.draw(
+    s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>
+    live: client.live_view.State = client.live_view.State.new()
+) {
     let tab = s.tabs[s.selected]
     if tab.leaves.len() == 1 && s.window_of(tab.id.text, tab.leaves[0].pane).is_some() {
         let state = kit.EmptyState { title: "Open in Another Window", action: "Return to Workspace" }
@@ -10,12 +13,11 @@ pub fn State.draw(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Pal
         kit.empty_state(mut v, "outside", state, p, .Some(move back), .None)
         return
     }
-    let several = tab.panes.tree.docked_count() > 1
     let look = kit.dock.DockStyle { w: size.w, h: size.h, has_focus_ring: false }
     v.scope(tab.id.text, { (move m: Msg) -> Msg => m }) { mut v =>
         kit.dock.panes(mut v, "panes", tab.panes, look, p, { (move m: kit.dock.Msg) -> Msg => .Panes(m) }, {
             (id: kit.dock.PaneId) -> str => tab.title_of(id)
-        }) { mut v, move one => tab.draw_leaf(one, s.pane_bar(size.w), several, s, keys, p, mut v) }
+        }) { mut v, move one => tab.draw_leaf(one, s.pane_bar(size.w), s, keys, p, mut v, live) }
         tab.panes.draw_edge_preview(mut v, "panes", s.drag, look, p) { move to => .Drop(to) }
     }
     s.draw_cards(keys, size, p, mut v)
@@ -25,12 +27,13 @@ fn Tab.title_of(t: Tab, id: kit.dock.PaneId) -> str {
     ""
 }
 fn Tab.draw_leaf(
-    t: Tab, one: kit.dock.PaneView, placement: client.workspaces.PaneBar, several: bool
-    s: State
+    t: Tab, one: kit.dock.PaneView, placement: client.workspaces.PaneBar, s: State
     keys: kit.commands.Keymap, p: kit.Palette, mut v: ui.View<Msg>
+    live: client.live_view.State = client.live_view.State.new()
 ) {
     let leaf = t.leaves[t.leaves.find_index({ l => l.pane == one.pane }) ?? return]
     let pane = one.pane
+    let several = t.panes.tree.docked_count() > 1
     let bar = if several { kit.dock.HEADER_HEIGHT } else { 0.0 }
     let top = if leaf.content is .Chat(_) { 0.0 } else { bar }
     v.stack("leaf", ui.Box { h: .Fill }) { mut v =>
@@ -40,7 +43,9 @@ fn Tab.draw_leaf(
             } }) { mut v =>
                 let size = ui.Size { w: one.final_size.w, h: std.num.max(1.0, one.final_size.h - top) }
                 let layout = client.contents.PaneLayout { header: bar, placement, selected: one.is_focused }
-                leaf.content.draw(leaf.title, keys, size, p, mut v, layout)
+                if leaf.descriptor is .Chat { id, .. } && live.is_about(id) {
+                    leaf.content.draw(leaf.title, keys, size, p, mut v, layout, live)
+                } else { leaf.content.draw(leaf.title, keys, size, p, mut v, layout) }
             }
             // A tint covering a native page would hide it and leave its last snapshot under the divider.
             if several && !one.is_focused && !(leaf.content is .Browser(_)) {

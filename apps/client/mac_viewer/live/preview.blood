@@ -26,6 +26,21 @@ pub fn watch_preview<Job: std.Storable + std.Portable>(
     move end ?? .Closed
 }
 
+/// Whether that machine has an app to show for this chat. Nothing when it can't be asked.
+pub fn shows_app(machine: client.workspaces.MachineId, chat: str) -> Option<bool> needs {
+    client.calls.Addresses, api.Transport, std.sys.Random, screen_media.channel.Native
+} {
+    let display = "computer-use:$chat"
+    let at = client.calls.Addresses.address(machine).ok()?
+    let id = std.Uuid.text(std.Uuid.v4() ?? return .None)
+    let owner = Owner { id, at: move at, display: display.clone() }
+    let handle = screen_media.channel.open()?
+    defer screen_media.channel.close(handle)
+    let data = screen_media.channel.call(handle, 1, [])?
+    let host = owner.ask("capabilities", .Some(api.Json { text: std.text.from_utf8_lossy(data) }))?
+    .Some(host.refusal(display).is_none())
+}
+
 priv fn show_preview<Job: std.Storable + std.Portable>(
     jobs: std.sync.Receiver<Job>, step_ms: u64, mut s: Stream, t: Threads, turn: (move PreviewTurn) -> bool
 ) -> worker.NextJob<Job> needs {
