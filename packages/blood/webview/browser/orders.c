@@ -232,7 +232,8 @@ static void visit(Page *page, const Order *order) {
 static void search(Page *page, const Order *order) {
     cef_browser_host_t *host = page->browser->get_host(page->browser);
     const int action = order->about.kind;
-    if (action == ACTION_END_FIND) host->stop_finding(host, 1);
+    page->is_searched = action != ACTION_END_FIND;
+    if (!page->is_searched) host->stop_finding(host, 1);
     else {
         cef_string_t text = string_of((const char *)order->bytes, order->about.size);
         host->find(host, &text, action != ACTION_FIND_BEFORE, 0, action != ACTION_FIND);
@@ -280,7 +281,6 @@ static void resize_page(Page *page, const Place *place) {
     touch_page(page);
 }
 
-static void give_up(void *unused) { (void)unused; _Exit(1); }
 static void end_all(void) {
     if (is_ending) return;
     is_ending = true;
@@ -289,8 +289,9 @@ static void end_all(void) {
         if (p->browser) close_page(p, true);
         else if (!p->opener) drop_page(p);
     }
-    // A page that doesn't let go must not keep the client waiting.
-    later_by(LONGEST_END_MS, give_up, NULL);
+    // A page that doesn't let go, or a Chromium that gets stuck on its way out, must not keep the profile from the next
+    // browser.
+    end_within(LONGEST_END_MS);
     end_if_done();
 }
 void end_if_done(void) {

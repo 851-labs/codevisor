@@ -108,6 +108,7 @@ typedef struct Page {
     const Route *route;
     // What the client asked of it meanwhile, the first before the others.
     Order *kept;
+    bool is_searched; // Somebody looks for something in what it shows now.
     bool has_hint; // The client shows what the page says about the place under the pointer.
     // In milliseconds, and how often somebody did something to it.
     uint64_t next_refresh;

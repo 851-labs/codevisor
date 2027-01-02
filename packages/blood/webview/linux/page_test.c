@@ -257,6 +257,10 @@ static const char slow[] = "<title>Slow</title><body style='margin:0;height:100v
 // The machine has another page too, and keeps it until somebody has seen what comes before it.
 static sem_t may_go_on;
 
+// Somebody can write in this one while it still loads that page.
+static const char writing[] = "<body style=margin:0><textarea style='width:100vw;height:90vh' oninput='document.title = this.value'></textarea>find me"
+                              "<i style='position:fixed;left:0;top:0;width:4px;height:4px;background:rgb(1,1,3)'></i><iframe hidden src=/next></iframe>";
+
 // A whole link, which first leads to another place of the same page and then to another page.
 static const char document[] = "<body style='margin:0;background:rgb(1,1,1)'><a id=a style='display:block;height:100vh' href='#there'></a>"
                                "<script>onhashchange = () => { document.title = 'moved'; a.href = '/next#part' }</script>";
@@ -271,6 +275,7 @@ static void *attend(void *context) {
     int length = snprintf(page, sizeof page, "<title>Came with: %.*s</title><style>:root{color-scheme:light dark;background:light-dark(rgb(1,2,3),black)}</style>"
                           "<input autofocus oninput='document.title = this.value'>", (int)strcspn(cookies, "\r"), cookies);
     if (strstr(asked, "GET /slow")) length = snprintf(page, sizeof page, "%s", slow);
+    if (strstr(asked, "GET /writing")) length = snprintf(page, sizeof page, "%s", writing);
     if (strstr(asked, "GET /document")) length = snprintf(page, sizeof page, "%s", document);
     if (strstr(asked, "GET /never")) sleep(60);
     if (strstr(asked, "GET /next")) {
@@ -342,6 +347,32 @@ static void leave_loading(uint32_t slot, int port) {
     assert(sem_post(&may_go_on) == 0);
     assert(hears(slot, "\"title\":\"Next\"") && hears_since(slot, "\"icon\":{\"w\":1", "\"icon\":{\"w\":0") && !strstr(said, "\"started\""));
 }
+// A search ends with its page. Chromium would begin it again in the next one as soon as that is loaded, and take the keyboard
+// from somebody who already writes there.
+static void write_after_search(uint32_t slot, int port) {
+    char address[64], title[64], letters[11] = "";
+    visit(slot, "find me, find me");
+    act(slot, ACTION_FIND, "find me");
+    assert(hears(slot, "\"matches\":2"));
+    snprintf(address, sizeof address, "http://127.0.0.1:%d/writing", port);
+    act(slot, ACTION_VISIT, address);
+    corner[slot] = 0x010103;
+    click(slot, GUEST_LEFT);
+    act(slot, ACTION_FOCUS, "");
+    for (size_t i = 0; i < sizeof letters - 1; i++) {
+        if (i == 1) {
+            assert(sem_post(&may_go_on) == 0);
+            assert(hears(slot, "\"finished\":true"));
+        }
+        letters[i] = (char)('a' + i);
+        press(slot, 38, (uint32_t)letters[i], (uint32_t)letters[i], 0);
+        snprintf(title, sizeof title, "\"title\":\"%s\"", letters);
+        assert(hears(slot, title));
+    }
+    assert(!strstr(news[slot].text, "\"matches\""));
+    act(slot, ACTION_FIND_NEXT, "find me");
+    assert(hears(slot, "\"matches\":1"));
+}
 // Who signs in stays signed in, also when the next browser starts right behind the one before, and after a logout, which
 // ends all programs at once.
 static void stay_signed_in(int port) {
@@ -350,6 +381,9 @@ static void stay_signed_in(int port) {
     snprintf(cache, sizeof cache, "%s/cache", folder);
     web_keep((const uint8_t *)folder, strlen(folder), (const uint8_t *)cache, strlen(cache));
     visit_machine(5, port, "Came with: none");
+    // As when somebody closes the tab first. Chromium takes an end with an open page for a crash, and then keeps more.
+    act(5, ACTION_CLOSE, "");
+    assert(hears(5, "\"closed\":true"));
     web_stop();
     visit_machine(6, port, "Came with: lasting=1; session=2");
     assert(wait(NULL) > 0);
@@ -556,6 +590,7 @@ int main(void) {
     web_dark(0);
 
     const int port = begin_machine();
+    write_after_search(1, port);
     leave_loading(1, port);
     open_document(5, port);
 

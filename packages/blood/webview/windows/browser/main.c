@@ -157,6 +157,14 @@ static bool take_pipes(const WCHAR *line) {
     // The other processes of Chromium must not hold them, or the client would never notice an end.
     return SetHandleInformation(from_client, HANDLE_FLAG_INHERIT, 0) && SetHandleInformation(to_client, HANDLE_FLAG_INHERIT, 0);
 }
+static DWORD WINAPI end_then(void *ms) {
+    Sleep((DWORD)(uintptr_t)ms);
+    return !TerminateProcess(GetCurrentProcess(), 1);
+}
+void end_within(int ms) {
+    const HANDLE thread = CreateThread(NULL, 0, end_then, (void *)(uintptr_t)ms, 0, NULL);
+    if (thread) CloseHandle(thread);
+}
 static cef_app_t app = {.base = BASE(cef_app_t)};
 
 static int run(const cef_main_args_t *args, void *sandbox) {

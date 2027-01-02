@@ -202,6 +202,18 @@ test "find and zoom stay on the focused browser" {
     ]
 }
 
+test "the search bar stays open on the next page, without the count of the one before" {
+    let d = kit.testing.TestWindow.open(620.0, 400.0, Pane { state: opened() })
+    d.key(.Char('f'), ui.Mods { cmd: true })
+    d.type_text("x")
+    d.send_msg(.Update(event(1, .Matches(20))))
+    d.send_msg(.Update(event(2, .Started(HOME.clone()))))
+    assert d.page.state.find is .Open(.None) && !d.shows("1 of 20")
+    d.key(.Enter)
+    d.send_msg(.Update(event(2, .Matches(3))))
+    assert d.shows("1 of 3") && d.page.state.commands == [.Find("x", .Start), .Find("x", .Forward)]
+}
+
 test "dismissing a superseded page dialog never answers its replacement" {
     let s = opened()
     let c = ui.Cmds.new<Msg>()

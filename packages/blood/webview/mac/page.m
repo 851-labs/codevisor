@@ -745,6 +745,8 @@ typedef struct {
     int request;
 } IconRequest;
 static NSMutableDictionary<NSNumber *, NSNumber *> *icons;
+// The slots of the pages in which somebody looks for something.
+static NSMutableSet<NSNumber *> *searched;
 static void iconAdd(cef_base_ref_counted_t *p) { atomic_fetch_add(&((IconRequest *)p)->refs, 1); }
 static int iconDrop(cef_base_ref_counted_t *p) {
     if (atomic_fetch_sub(&((IconRequest *)p)->refs, 1) != 1) return 0;
@@ -777,6 +779,15 @@ static void committed(cef_load_handler_t *self, cef_browser_t *b, cef_frame_t *f
     if (slot && frame->is_main(frame)) {
         [icons removeObjectForKey:slot];
         update(b)[@"icon"] = @{@"w":@0, @"h":@0, @"rgba":@""};
+    }
+    // Chromium would go on searching in every page that comes after the one somebody searched. Once such a page is loaded,
+    // that takes the keyboard from the field that somebody already writes in.
+    if (slot && frame->is_main(frame) && [searched containsObject:slot]) {
+        cef_browser_host_t *host = b->get_host(b);
+        [searched removeObject:slot];
+        [update(b) removeObjectsForKeys:@[@"matches", @"matchIndex"]];
+        host->stop_finding(host, 0);
+        RELEASE(host);
     }
     RELEASE(frame);
     RELEASE(b);
@@ -811,8 +822,10 @@ static void address(cef_display_handler_t *self, cef_browser_t *b, cef_frame_t *
 }
 static void matches(cef_find_handler_t *self, cef_browser_t *b, int id, int count,
                     const cef_rect_t *rect, int active, int final) {
-    if (count >= 0) update(b)[@"matches"] = @(count);
-    if (active >= 0) update(b)[@"matchIndex"] = @(active);
+    NSNumber *slot = slots[@(b->get_identifier(b))];
+    const BOOL counts = slot && [searched containsObject:slot];
+    if (counts && count >= 0) update(b)[@"matches"] = @(count);
+    if (counts && active >= 0) update(b)[@"matchIndex"] = @(active);
     RELEASE(b);
 }
 static cef_find_handler_t findHandler = {.base = BASE(cef_find_handler_t), .on_find_result = matches};
@@ -824,6 +837,9 @@ static void publishZoom(cef_browser_t *b) {
 }
 static void pageCommand(cef_browser_t *b, int action, const uint8_t *bytes, size_t length) {
     cef_browser_host_t *host = b->get_host(b);
+    NSNumber *slot = slots[@(b->get_identifier(b))];
+    if (slot && action == 10) [searched removeObject:slot];
+    else if (slot && action <= 13) [searched addObject:slot];
     if (action == 10) host->stop_finding(host, 1);
     else if (action <= 13) {
         NSString *query = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
@@ -1070,6 +1086,7 @@ static void closed(cef_life_span_handler_t *self, cef_browser_t *b) {
         [sizes removeObjectForKey:slot];
         [sessions removeObjectForKey:slot];
         [documents removeObjectForKey:slot];
+        [searched removeObject:slot];
         [slots removeObjectForKey:key];
         cef_browser_t *owned = browsers[slot].pointerValue;
         [browsers removeObjectForKey:slot];
@@ -1285,6 +1302,7 @@ uint64_t web_open(uint32_t slot, const uint8_t *url, size_t length, const uint8_
         dialogs = [NSMutableDictionary new];
         tokens = [NSMutableDictionary new];
         icons = [NSMutableDictionary new];
+        searched = [NSMutableSet new];
         registrations = [NSMutableDictionary new];
         pictures = [NSMutableDictionary new];
         sizes = [NSMutableDictionary new];
