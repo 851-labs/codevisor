@@ -41,7 +41,7 @@ pub fn definition(name: str) -> str {
         "ArchivedWorktreeState" => r##"["l","pending","complete"]"##,
         "AssistantMessageFinalizedPayload" => r##"["o",["sessionUpdate",["l","assistant_message_finalized"]],["markdown","s"],["messageId?","s"],["attachments",["a","@AttachmentRef"]]]"##,
         "AttachmentKind" => r##"["l","image","file"]"##,
-        "AttachmentRef" => r##"["o",["fileId","s"],["name","s"],["mimeType","s"],["sizeBytes","n"],["kind","@AttachmentKind"]]"##,
+        "AttachmentRef" => r##"["o",["fileId","s"],["name","s"],["mimeType","s"],["sizeBytes","n"],["kind","@AttachmentKind"],["width?","n"],["height?","n"]]"##,
         "BackgroundTask" => r##"["o",["id","s"],["description","s"],["status","s"],["taskType","s"],["toolUseId?","s"],["startedAt?","s"],["command?","s"],["hasOutput?","b"],["canStop?","b"]]"##,
         "BackgroundTaskOutput" => r##"["o",["lines",["a","s"]]]"##,
         "BackgroundTasksPayload" => r##"["o",["backgroundTasks",["a","@BackgroundTask"]]]"##,
