@@ -201,8 +201,11 @@ static bool note_drag(Window *w, uint32_t ways, DragWay first, const DragPicture
 static DragWay answered;
 static void note_answer(Window *w, DragWay way, uint32_t ways) { (void)w; assert(!way || ways & way); answered = way; }
 static bool note_changes(void) { return true; }
+static void no_caret(Window *w, CaretNews news) { (void)w; (void)news; }
+static void no_cursor(Window *w, uint32_t cursor) { (void)w; (void)cursor; }
+static float no_screen(const Window *w) { (void)w; return 0.0f; }
 static const Desktop notes = {
-    .clipboard_changes = note_changes,
+    .clipboard_changes = note_changes, .caret = no_caret, .point = no_cursor, .refresh_hz = no_screen,
     .raise = note_raise, .foreign = note_foreign, .close = nothing, .limit = nothing,
     .types = note_types, .read = note_read, .write = note_write, .drag = note_drag, .answer = note_answer,
 };
@@ -361,6 +364,11 @@ static void test_cargo(const char *folder) {
     assert(n && !strcmp(strrchr(out, '/'), "/-x-Sky.png") && !access(out, R_OK));
     cargo_free(c);
     c = cargo_create();
+    assert(c && cargo_add_content(c, "a ä.bin", "\0\1", 2u) && cargo_types(c, types) == 1u && (address = cargo_read(c, TYPE_FILES)));
+    n = path_of_uri((const char *)address->at, strcspn((const char *)address->at, "\r\n"), out, sizeof out);
+    assert(n && !strcmp(strrchr(out, '/'), "/a ä.bin") && !access(out, R_OK));
+    cargo_free(c);
+    c = cargo_create();
     assert(c && cargo_add_picture(c, open("/dev/null", O_RDONLY | O_CLOEXEC), "no", PICTURE_ALONE) && !cargo_read(c, TYPE_PNG));
     cargo_free(c);
 }
@@ -430,6 +438,57 @@ static void test_drops(uint64_t host) {
     // Where the app takes nothing, nothing lands.
     (void)drag_over(w, 10.0f, 20.0f, WAY_COPY, ASKS_NOTHING);
     assert(blood_ui_answer_drop(host, UI_TAKES_NOT) && answered == WAY_NONE && drag_lands(w) == WAY_NONE && (drop_seen(host) & 7u) == UI_DROP_LEAVE);
+}
+// A web page in the right half of the window.
+static struct { GuestDrag over; char files[64]; uint32_t drags, lent_as; } page;
+static void page_hears(void *guest, const GuestDrag *over, const GuestLoad *load) {
+    (void)guest;
+    page.over = *over;
+    page.drags++;
+    if (load) (void)snprintf(page.files, sizeof page.files, "%.*s", (int)load->files_size, (const char *)load->files);
+}
+static void page_lent(void *guest, uint32_t way, float x, float y) { (void)guest; (void)x; (void)y; page.lent_as = way; }
+static void page_lies(void *guest, uint32_t width, uint32_t height, float scale, float each_second) { (void)guest; (void)width; (void)height; (void)scale; (void)each_second; }
+static void page_has(void *guest, bool has) { (void)guest; (void)has; }
+static void page_points(void *guest, const GuestPointer *what) { (void)guest; (void)what; }
+static void test_page(uint64_t host) {
+    enum { PAGE = 5 };
+    static const GuestCalls calls = { .lies = page_lies, .shows = page_has, .has_keyboard = page_has, .points = page_points, .drags = page_hears, .lent = page_lent };
+    const float at[37] = { 150.0f, 0.0f, 150.0f, 200.0f, 150.0f, 0.0f, 150.0f, 200.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f };
+    BORROW(w, host);
+    assert(blood_ui_place_surfaces(host, &(uint32_t){ PAGE }, 1u, at, 37u) && guest_arrives(host, PAGE, &calls, &page));
+    guest_appears(PAGE);
+    // The page hears of a drag as soon as it is over it, with all that it carries, and the app that it left.
+    other_app = (typeof(other_app)){ TYPE_FILES, "file:///etc/hosts" };
+    (void)drag_over(w, 10.0f, 20.0f, WAY_COPY | WAY_MOVE, ASKS_NOTHING);
+    assert((drop_seen(host) & 7u) == UI_DROP_OVER && !page.drags);
+    assert(!drag_over(w, 160.0f, 20.0f, WAY_COPY | WAY_MOVE, ASKS_NOTHING) && (drop_seen(host) & 7u) == UI_DROP_LEAVE && !strcmp(page.files, "/etc/hosts"));
+    assert(page.over.act == GUEST_DRAG_COMES && !page.over.is_own && page.over.ways == (GUEST_COPY | GUEST_MOVE) && page.over.x == 10.0f && drag_way() == WAY_NONE);
+    guest_takes(PAGE, GUEST_COPY);
+    assert(answered == WAY_COPY && !blood_ui_answer_drop(host, UI_TAKES_MOVE) && drag_way() == WAY_COPY && drag_lands(w) == WAY_COPY);
+    assert(page.over.act == GUEST_DRAG_LANDS && !drop_seen(host));
+    // One that goes on into the app.
+    (void)drag_over(w, 160.0f, 20.0f, WAY_COPY, ASKS_NOTHING);
+    (void)drag_over(w, 10.0f, 20.0f, WAY_COPY, ASKS_NOTHING);
+    assert(page.over.act == GUEST_DRAG_LEAVES && (drop_seen(host) & 7u) == UI_DROP_OVER);
+    drag_leaves(w);
+
+    // It can lend something only while the button is down in it. It may take that back in a way that the system doesn't know.
+    const GuestLoan loan = { .ways = GUEST_COPY | GUEST_LINK, .load = { .link = (const uint8_t *)"https://a.test/", .link_size = 15u }, .name = "" };
+    assert(!guest_lends(PAGE, &loan));
+    w->at_x = 160.0f;
+    w->at_y = 20.0f;
+    assert(guests_move(w, true) && guests_button(w, UI_BUTTON_LEFT, true) && guest_lends(PAGE, &loan) && !guests_hold(w));
+    assert(lent_as.ways == (WAY_COPY | WAY_LINK) && holds(cargo_read(board_cargo(BOARD_DRAG), TYPE_TEXT), "https://a.test/") && !guest_lends(PAGE, &loan));
+    (void)drag_over(w, 160.0f, 20.0f, WAY_COPY, ASKS_NOTHING);
+    guest_takes(PAGE, GUEST_LINK);
+    assert(page.over.is_own && answered == WAY_COPY);
+    drag_leaves(w);
+    drag_ends(WAY_COPY);
+    assert(page.lent_as == WAY_COPY && !board_cargo(BOARD_DRAG));
+    guest_leaves(PAGE);
+    assert(!drag_over(w, 160.0f, 20.0f, WAY_COPY, ASKS_NOTHING) && (drop_seen(host) & 7u) == UI_DROP_OVER);
+    drag_leaves(w);
 }
 static void test_lending(uint64_t host) {
     BORROW(w, host);
@@ -692,6 +751,7 @@ int main(int count, char **words) {
     test_selected(host);
     test_drops(host);
     test_lending(host);
+    test_page(host);
     test_tray(host);
     test_copies(host);
     {

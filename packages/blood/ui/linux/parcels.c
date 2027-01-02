@@ -313,6 +313,51 @@ bool parcels_of(Source from, ParcelsHow how, Bytes *out) {
     return file != NULL;
 }
 
+// ---- All of it at once
+
+static void add_paths(Bytes *out, const char *list, size_t len) {
+    for (const char *at = list, *end = list + len; at < end;) {
+        const char *line = memchr(at, '\n', (size_t)(end - at));
+        size_t chars = (size_t)((line ? line : end) - at);
+        while (chars && (at[chars - 1u] == '\r' || !at[chars - 1u])) chars--;
+        char path[4096];
+        const size_t n = *at == '#' ? 0u : path_of_uri(at, chars, path, sizeof path);
+        if (n) (void)bytes_add(out, path, n + 1u);
+        at = line ? line + 1 : end;
+    }
+}
+Load source_load(Source from) {
+    const Types t = types_of(from);
+    Load all = { 0 };
+    size_t len = 0u;
+    const char *list = named(&t, TYPE_FILES) ? TYPE_FILES : named(&t, TYPE_COPIED), *named_file = starting(&t, TYPE_NAMED);
+    char *files = list ? (char *)source_read(from, list, &len) : NULL;
+    if (files) add_paths(&all.files, files, len);
+    free(files);
+    const bool is_list = all.files.len;
+    if (!is_list && named_file) {
+        char name[256], path[4096];
+        name_in(named_file, name, sizeof name);
+        uint8_t *bytes = source_read(from, named_file, &len);
+        if (bytes && write_promised(name, bytes, len, path, sizeof path)) (void)bytes_add(&all.files, path, strlen(path) + 1u);
+        free(bytes);
+    }
+    if (!is_list) {
+        all.link = link_on(from, &t);
+        all.html = source_offered(from, "text/html", &all.html_len);
+        if (ui_utf8_clamp(all.html, all.html_len, all.html_len) != all.html_len) all.html_len = 0u;
+    }
+    if (!all.files.len) all.text = text_as(from, text_type(&t), &all.text_len);
+    return all;
+}
+void source_drop(Load *load) {
+    free(load->text);
+    free(load->html);
+    free(load->link);
+    bytes_free(&load->files);
+    *load = (Load){ 0 };
+}
+
 // ---- What the app asks for
 
 // What the files at `paths` are, each after its length. Without `out` it looks at them and only says how long that is.

@@ -15,7 +15,7 @@
 
 // One pointer, so one drag. `takes` is what the app said of the place where the pointer was last, a UI_TAKES.
 static struct {
-    enum { OVER_NOTHING, OVER_WINDOW } state;
+    enum { OVER_NOTHING, OVER_WINDOW, OVER_GUEST } state; // A guest hears of it by itself, and the app doesn't.
     enum { FROM_OTHERS, FROM_US } from;
     uint64_t host;
     int32_t x, y; // In sixteenths of a point.
@@ -26,12 +26,13 @@ static Bytes landed;
 
 // What we lent to other apps, or to another place in our own windows.
 static struct {
-    enum { LENT_NOTHING, LENT_PARCEL, LENT_FILES } state;
+    enum { LENT_NOTHING, LENT_PARCEL, LENT_FILES, LENT_GUEST } state;
     uint64_t host;
     uint32_t width, height; // LENT_PARCEL: a picture of this size, with this source and name. Text has no size.
     char *source, *name;
     uint64_t number; // LENT_FILES: that of the drag.
     Bytes files;     // LENT_FILES: their parcels.
+    uint32_t slot;   // LENT_GUEST
 } lent;
 
 static void tell(Window *w, uint32_t phase) { window_push(w, (HostEvent){ .kind = UI_EV_DROP, .mods = phase | over.how, .a = over.x, .b = over.y, .t_ns = host_now() }); }
@@ -81,24 +82,38 @@ static bool goes_over(Window *w, float x, float y, uint32_t ways, uint32_t how, 
     tell(w, UI_DROP_OVER);
     return false;
 }
+static void goes_away(Window *w) {
+    if (over.state != OVER_WINDOW || over.host != w->handle) return;
+    over.state = OVER_NOTHING;
+    over.takes = UI_TAKES_NOT;
+    tell(w, UI_DROP_LEAVE);
+}
 bool drag_over(Window *w, float x, float y, uint32_t ways, DragWish wish) {
+    static const uint32_t wished[] = { [ASKS_NOTHING] = WAY_COPY | WAY_MOVE | WAY_LINK, [ASKS_COPY] = WAY_COPY, [ASKS_MOVE] = WAY_MOVE, [ASKS_LINK] = WAY_LINK };
+    if (guests_drag(w, x, y, ways & wished[wish], lent.state == LENT_GUEST)) {
+        goes_away(w);
+        over.state = OVER_GUEST;
+        over.host = w->handle;
+        return false;
+    }
     static const uint32_t keys[] = { [ASKS_NOTHING] = 0u, [ASKS_COPY] = UI_DROP_OPT, [ASKS_MOVE] = UI_DROP_CMD, [ASKS_LINK] = UI_DROP_CTRL };
     if (wish == ASKS_COPY) ways &= WAY_COPY;
     const uint32_t how = keys[wish] | (ways & WAY_MOVE ? 0u : UI_DROP_COPY) | (ways & WAY_LINK ? UI_DROP_LINKS : 0u);
-    return goes_over(w, x, y, ways, how, lent.state == LENT_NOTHING ? FROM_OTHERS : FROM_US);
+    return goes_over(w, x, y, ways, how, lent.state == LENT_NOTHING || lent.state == LENT_GUEST ? FROM_OTHERS : FROM_US);
 }
 
 // How the app takes the drag, or UI_TAKES_NOT when it wants what whoever drags the files doesn't allow. They then don't
 // land either: files must never move where the pointer promised a copy.
 static uint32_t takes(void) {
     const uint32_t takes = over.takes & ~UI_TAKES_PATHS;
-    if (over.state == OVER_NOTHING) return UI_TAKES_NOT;
+    if (over.state != OVER_WINDOW) return UI_TAKES_NOT;
     if (!(over.takes & UI_TAKES_PATHS)) return takes;
     if (takes == UI_TAKES_MOVE && over.how & UI_DROP_COPY) return UI_TAKES_NOT;
     if (takes == UI_TAKES_LINK && !(over.how & UI_DROP_LINKS)) return UI_TAKES_NOT;
     return takes;
 }
 DragWay drag_way(void) {
+    if (over.state == OVER_GUEST) return guests_drag_way();
     switch (takes()) {
         case UI_TAKES_NOT: return WAY_NONE;
         case UI_TAKES_LINK: return WAY_LINK;
@@ -107,15 +122,16 @@ DragWay drag_way(void) {
     }
     return over.ways & WAY_COPY ? WAY_COPY : WAY_NONE;
 }
-static void goes_away(Window *w) {
-    if (over.state == OVER_NOTHING || over.host != w->handle) return;
+static bool ends_over_guest(const Window *w, bool lands) {
+    if (over.state != OVER_GUEST || over.host != w->handle) return false;
     over.state = OVER_NOTHING;
-    over.takes = UI_TAKES_NOT;
-    tell(w, UI_DROP_LEAVE);
+    guests_drag_ends(lands);
+    return true;
 }
-void drag_leaves(Window *w) { goes_away(w); }
+void drag_leaves(Window *w) { if (!ends_over_guest(w, false)) goes_away(w); }
 DragWay drag_lands(Window *w) {
     const DragWay way = drag_way();
+    if (ends_over_guest(w, way != WAY_NONE)) return way;
     if (way == WAY_NONE || over.host != w->handle) {
         goes_away(w);
         return WAY_NONE;
@@ -127,7 +143,7 @@ DragWay drag_lands(Window *w) {
     return way;
 }
 uint64_t blood_ui_answer_drop(uint64_t host, uint64_t takes) {
-    if (over.state == OVER_NOTHING || over.host != host) return 0;
+    if (over.state != OVER_WINDOW || over.host != host) return 0;
     over.takes = (takes & ~(uint64_t)UI_TAKES_PATHS) <= UI_TAKES_LINK ? (uint32_t)takes : UI_TAKES_NOT;
     BORROW(w, host);
     if (!w || !w->desktop) return 1;
@@ -160,9 +176,11 @@ static void note_end(DragWay way) {
 }
 void drag_ends(DragWay way) {
     if (lent.state == LENT_NOTHING) return;
+    const uint32_t slot = lent.state == LENT_GUEST ? lent.slot : 0u;
     note_end(way);
     forget_lent();
     board_keep(BOARD_DRAG, NULL);
+    guests_lent(slot, way);
 }
 uint64_t blood_ui_lent(uint64_t host) {
     for (uint32_t i = 0; i < end_count; i++) {
@@ -234,14 +252,9 @@ static DragPicture picture_of(Window *w, const Box *boxes, uint32_t count, float
     return p;
 }
 
-// Hands the cargo to the desktop, or to the board of a test, which only blood_ui_drag_private moves.
-static bool lend(Window *w, Cargo *cargo, uint32_t ways, DragWay first, const Box *boxes, uint32_t count, float radius) {
-    if (!w->desktop) return board_of_tests() && board_write(w, BOARD_DRAG, cargo);
-    DragPicture picture = picture_of(w, boxes, count, radius);
+static bool hand_over(Window *w, Cargo *cargo, uint32_t ways, DragWay first, const DragPicture *picture) {
     board_keep(BOARD_DRAG, cargo);
-    const bool goes = w->desktop->drag(w, ways, first, &picture);
-    free(picture.pixels);
-    if (!goes) {
+    if (!w->desktop->drag(w, ways, first, picture)) {
         board_keep(BOARD_DRAG, NULL);
         return false;
     }
@@ -249,6 +262,38 @@ static bool lend(Window *w, Cargo *cargo, uint32_t ways, DragWay first, const Bo
     w->held = 0u;
     w->press.state = PRESS_NONE;
     input_leave(w);
+    return true;
+}
+// Hands the cargo to the desktop, or to the board of a test, which only blood_ui_drag_private moves.
+static bool lend(Window *w, Cargo *cargo, uint32_t ways, DragWay first, const Box *boxes, uint32_t count, float radius) {
+    if (!w->desktop) return board_of_tests() && board_write(w, BOARD_DRAG, cargo);
+    DragPicture picture = picture_of(w, boxes, count, radius);
+    const bool goes = hand_over(w, cargo, ways, first, &picture);
+    free(picture.pixels);
+    return goes;
+}
+// Some pages only drag within themselves, and give no type for others. The desktop needs one all the same.
+#define TYPE_WITHIN "application/x-codevisor-page"
+bool drag_guest(Window *w, uint32_t slot, const GuestLoan *loan) {
+    const GuestLoad *l = &loan->load;
+    Cargo *cargo = board_cargo(BOARD_DRAG) ? NULL : cargo_create();
+    if (!cargo) return false;
+    bool good = true;
+    if (*loan->name) good = cargo_add_content(cargo, loan->name, loan->bytes, loan->size);
+    else if (l->link_size) good = cargo_add(cargo, TYPE_FILES, l->link, l->link_size);
+    if (good && l->html_size) good = cargo_add(cargo, "text/html", l->html, l->html_size);
+    if (good && l->text_size) good = cargo_add(cargo, TYPE_TEXT, l->text, l->text_size);
+    else if (good && l->link_size) good = cargo_add(cargo, TYPE_TEXT, l->link, l->link_size);
+    if (good && !cargo->count) good = cargo_add(cargo, TYPE_WITHIN, "", 0u);
+    if (!good) {
+        cargo_free(cargo);
+        return false;
+    }
+    const uint32_t ways = loan->ways & (WAY_COPY | WAY_MOVE | WAY_LINK);
+    const DragPicture picture = { .width = loan->width, .height = loan->height, .x = loan->x, .y = loan->y, .pixels = (uint8_t *)loan->picture };
+    if (!hand_over(w, cargo, ways, ways & WAY_COPY ? WAY_COPY : ways & WAY_MOVE ? WAY_MOVE : WAY_LINK, &picture)) return false;
+    forget_lent();
+    lent = (typeof(lent)){ .state = LENT_GUEST, .host = w->handle, .slot = slot };
     return true;
 }
 // Without a pressed button there is nothing to hold on to.

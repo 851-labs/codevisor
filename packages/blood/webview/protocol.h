@@ -44,6 +44,10 @@ enum {
     ASK_SEEN,
     // What the clipboard of the system has: `Copied`, then its parts.
     ASK_CLIPBOARD,
+    // `Dragged`, then the parts of what it carries, if it comes from elsewhere and is new.
+    ASK_DRAG,
+    // `LentEnd`: what the page lent isn't on its way any more.
+    ASK_LENT,
 };
 // From the browser.
 enum {
@@ -69,6 +73,10 @@ enum {
     // A path: open the file, or show it in its folder.
     SAY_OPEN_FILE,
     SAY_SHOW_FILE,
+    // A uint32_t: how the page would take what is over it, as one of the ways of guests.h.
+    SAY_TAKES,
+    // `Lending`, then its parts. ASK_LENT answers it, sooner or later.
+    SAY_LENDS,
 };
 // `window` only on Windows. Pixels for each point, and how often in a second the screen shows something new, only on Linux.
 typedef struct { uint64_t window; int32_t width, height; float scale, each_second; } Place;
@@ -118,4 +126,10 @@ typedef struct { uint32_t room, unused; } Sheet; // Bytes for the pixels of each
 typedef struct { int32_t from, to; } Marked;
 // How many bytes of plain text, HTML and PNG follow each other.
 typedef struct { uint32_t text, html, png, unused; } Copied;
+// How many bytes of text, HTML, a link and the paths of files follow each other.
+typedef struct { uint32_t text, html, link, files; } Load;
+typedef struct { GuestDrag drag; Load load; } Dragged;
+typedef struct { uint32_t way; float x, y; } LentEnd;
+// After the load the name of a file, its bytes, and the picture, BGRA. Its corner lies so many pixels from the pointer.
+typedef struct { uint32_t ways; Load load; uint32_t name, bytes, width, height; int32_t x, y; } Lending;
 #endif

@@ -61,6 +61,16 @@ void guest_copies(uint32_t slot, const GuestCopy *copy) {
     (void)slot;
     snprintf(copied, sizeof copied, "%.*s", (int)copy->text_size, (const char *)copy->text);
 }
+static uint32_t taken;
+void guest_takes(uint32_t slot, uint32_t way) { (void)slot; taken = way; }
+static struct { uint32_t ways, width, height, bytes; char text[64], name[64]; } loan;
+bool guest_lends(uint32_t slot, const GuestLoan *is) {
+    (void)slot;
+    loan = (typeof(loan)){.ways = is->ways, .width = is->width, .height = is->height, .bytes = (uint32_t)is->size};
+    snprintf(loan.text, sizeof loan.text, "%.*s", (int)is->load.text_size, (const char *)is->load.text);
+    snprintf(loan.name, sizeof loan.name, "%s", is->name);
+    return true;
+}
 void guests_listen(int file, void (*ready)(void)) { ear.file = file; ear.ready = ready; }
 void guests_wake(void) {}
 uint64_t blood_linux_open_outside(const uint8_t *what, uint64_t len) { (void)what; return len; }
@@ -132,6 +142,37 @@ static void click(uint32_t slot, GuestButton button) {
     point(slot, GUEST_MOVES, button, 0);
     point(slot, GUEST_DOWN, button, button == GUEST_LEFT ? HELD_LEFT : HELD_RIGHT);
     point(slot, GUEST_UP, button, 0);
+}
+static void drag(uint32_t slot, GuestDragAct act, uint32_t ways, bool is_own, float y, const GuestLoad *load) {
+    const GuestDrag over = {.act = act, .ways = ways, .is_own = is_own, .x = WIDTH / 2.0f, .y = y};
+    guests[slot].calls->drags(guests[slot].self, &over, load);
+}
+static bool takes(uint32_t way) {
+    for (const uint64_t until = now_ms() + PATIENCE_MS; taken != way && now_ms() < until;) listen_for(20);
+    return taken == way;
+}
+static void drop(uint32_t slot, const GuestLoad *load, const char *title) {
+    taken = 0;
+    drag(slot, GUEST_DRAG_COMES, GUEST_COPY | GUEST_MOVE, false, HEIGHT / 2.0f, load);
+    assert(takes(GUEST_COPY));
+    drag(slot, GUEST_DRAG_LANDS, GUEST_COPY | GUEST_MOVE, false, HEIGHT / 2.0f, NULL);
+    assert(hears(slot, title));
+}
+// With the button down, until the page lends what lies there.
+static void lift(uint32_t slot) {
+    for (const uint64_t until = now_ms() + 300; now_ms() < until;) listen_for(20);
+    GuestPointer to = {.act = GUEST_MOVES, .clicks = 1, .x = WIDTH / 2.0f, .y = 20};
+    loan.ways = 0;
+    guests[slot].calls->points(guests[slot].self, &to);
+    to.act = GUEST_DOWN;
+    to.held = HELD_LEFT;
+    guests[slot].calls->points(guests[slot].self, &to);
+    to.act = GUEST_MOVES;
+    for (const uint64_t until = now_ms() + PATIENCE_MS; !loan.ways && now_ms() < until; listen_for(20)) {
+        to.x += 2;
+        guests[slot].calls->points(guests[slot].self, &to);
+    }
+    assert(loan.ways);
 }
 static void press(uint32_t slot, uint32_t code, uint32_t sym, uint32_t text, uint32_t held) {
     GuestKey key = {.down = 1, .code = code, .sym = sym, .plain = sym, .text = text, .held = held};
@@ -236,6 +277,44 @@ static void stay_signed_in(int port) {
     snprintf(command, sizeof command, "rm -r '%s'", folder);
     assert(access(cache, F_OK) == 0 && system(command) == 0);
 }
+static void drag_things(void) {
+    visit(1, "<body ondragover='event.preventDefault()' ondrop='event.preventDefault(); const d = event.dataTransfer, n = d.files.length, f = d.files[0], all = [[...d.types].join(), "
+             "d.getData(%22text/plain%22), d.getData(%22text/uri-list%22)]; if (!f) document.title = all.join(); "
+             "else f.text().then(t => document.title = [n, f.name, t].join())'>");
+    drop(1, &(GuestLoad){.text = (const uint8_t *)"words", .text_size = 5}, "\"title\":\"text/plain,words,\"");
+    drop(1, &(GuestLoad){.link = (const uint8_t *)"https://one.test/", .link_size = 17}, "https://one.test/");
+    char folder[] = "/tmp/page-test-XXXXXX", paths[128];
+    assert(mkdtemp(folder));
+    const int size = snprintf(paths, sizeof paths, "%s/Dropped ä.txt%c%s%c", folder, 0, folder, 0);
+    FILE *f = fopen(paths, "we");
+    assert(f && fputs("its text", f) >= 0 && fclose(f) == 0);
+    drop(1, &(GuestLoad){.files = (const uint8_t *)paths, .files_size = (size_t)size}, "\"title\":\"2,Dropped ä.txt,its text\"");
+    assert(remove(paths) == 0 && remove(folder) == 0);
+    // One that leaves lands nowhere, and a page that wants nothing takes nothing.
+    drag(1, GUEST_DRAG_COMES, GUEST_COPY, false, 9, &(GuestLoad){.text = (const uint8_t *)"no", .text_size = 2});
+    assert(takes(GUEST_COPY));
+    drag(1, GUEST_DRAG_LEAVES, GUEST_COPY, false, 9, NULL);
+
+    // What a page lends itself comes back with what only it knows.
+    visit(1, "<body style=margin:0><div draggable=true style='height:50vh;background:lime' ondragstart='event.dataTransfer.effectAllowed = %22move%22; "
+             "event.dataTransfer.setData(%22one/own%22, %22its own%22)' ondragend='document.title += event.dataTransfer.dropEffect'></div><div style='height:50vh' "
+             "ondragover='event.preventDefault()' ondrop='document.title = event.dataTransfer.getData(%22one/own%22)'></div>");
+    lift(1);
+    assert(loan.ways == GUEST_MOVE && loan.width && loan.height && !*loan.text);
+    taken = 0;
+    drag(1, GUEST_DRAG_COMES, GUEST_MOVE, true, HEIGHT - 20, NULL);
+    assert(takes(GUEST_MOVE));
+    drag(1, GUEST_DRAG_LANDS, GUEST_MOVE, true, HEIGHT - 20, NULL);
+    guests[1].calls->lent(guests[1].self, GUEST_MOVE, WIDTH / 2.0f, HEIGHT - 20);
+    assert(hears(1, "\"title\":\"its ownmove\""));
+
+    // A picture is a file for others. Nobody takes it.
+    visit(1, "<body style=margin:0><img alt=Sky style='width:100vw' src='data:image/png;base64,"
+             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='>");
+    lift(1);
+    assert(loan.ways & GUEST_COPY && loan.width && loan.bytes > 50 && strstr(loan.name, ".png"));
+    guests[1].calls->lent(guests[1].self, 0, 0, 0);
+}
 static int answer(char *out, size_t room, const char *format, int id, const char *with) { return snprintf(out, room, format, id, with); }
 
 int main(void) {
@@ -337,6 +416,8 @@ int main(void) {
     act(1, ACTION_GIVE_FILES, reply);
     assert(hears(1, "\"title\":\"one.txt,two.txt\""));
     assert(remove(second) == 0 && remove(inside) == 0 && remove(file) == 0 && remove(folder) == 0);
+
+    drag_things();
 
     // A popup keeps its opener, and waits for the client in the slot that it was offered.
     act(1, ACTION_OFFER, "2");

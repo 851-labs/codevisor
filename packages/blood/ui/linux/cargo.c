@@ -147,6 +147,13 @@ bool cargo_add_picture(Cargo *c, int file, const char *name, PictureForm form) {
     return (form == PICTURE_ALONE || add_part(c, TYPE_FILES, PART_PICTURE_FILE)) && add_part(c, TYPE_PNG, PART_PICTURE);
 }
 
+bool cargo_add_content(Cargo *c, const char *name, const void *bytes, size_t len) {
+    CargoPart *p = part_of(c, TYPE_FILES) ? NULL : add_part(c, TYPE_FILES, PART_CONTENT);
+    free(c->name);
+    c->name = strdup(name);
+    return p && c->name && bytes_add(&p->bytes, bytes, len);
+}
+
 static uint8_t *png_of(const Cargo *c, size_t *len) {
     char path[32];
     (void)snprintf(path, sizeof path, "/proc/self/fd/%d", c->picture);
@@ -172,6 +179,15 @@ static void make(Cargo *c, CargoPart *p) {
     free(png);
 }
 
+static void write_content(const Cargo *c, CargoPart *p) {
+    char path[4096];
+    Bytes content = p->bytes;
+    p->bytes = (Bytes){ 0 };
+    const bool good = write_promised(c->name, content.at, content.len, path, sizeof path) && bytes_add_uri(&p->bytes, path) && bytes_add(&p->bytes, "\r\n", 2u);
+    p->state = good ? PART_HERE : PART_MISSING;
+    bytes_free(&content);
+}
+
 uint32_t cargo_types(const Cargo *c, const char *out[CARGO_TYPES]) {
     uint32_t n = 0u;
     for (uint32_t i = 0; i < c->count; i++) {
@@ -184,5 +200,6 @@ const Bytes *cargo_read(Cargo *c, const char *type) {
     CargoPart *p = part_of(c, type);
     if (!p) return NULL;
     if (p->state == PART_PICTURE || p->state == PART_PICTURE_FILE) make(c, p);
+    if (p->state == PART_CONTENT) write_content(c, p);
     return p->state == PART_HERE ? &p->bytes : NULL;
 }

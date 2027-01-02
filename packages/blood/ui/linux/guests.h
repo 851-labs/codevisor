@@ -29,6 +29,24 @@ typedef struct { uint32_t down, repeats, code, sym, plain, text, held; } GuestKe
 // Where somebody can write in it, in points from the corner of its place.
 typedef enum { GUEST_WRITES_NOTHING, GUEST_WRITES, GUEST_WRITES_SECRETS } GuestWriting;
 typedef struct { uint32_t writing; float x, y, width, height; } GuestCaret;
+// How a drag can end. Those that somebody allows are or-ed.
+enum { GUEST_COPY = 1, GUEST_MOVE = 2, GUEST_LINK = 4 };
+// What a drag carries: words, or the address of a link, or files. `files` are paths, each with a zero after it.
+typedef struct { const uint8_t *text, *html, *link, *files; size_t text_size, html_size, link_size, files_size; } GuestLoad;
+typedef enum { GUEST_DRAG_COMES, GUEST_DRAG_MOVES, GUEST_DRAG_LEAVES, GUEST_DRAG_LANDS } GuestDragAct;
+// `x` and `y` as for the pointer. `is_own`: one of the guests lent it.
+typedef struct { uint32_t act, ways, is_own; float x, y; } GuestDrag;
+// What a guest lends. `name` is that of a file with these `bytes`, or empty. The picture is BGRA with its alpha in it, as
+// many pixels to a point as the place of the guest has, and its corner lies so many pixels from the pointer.
+typedef struct {
+    uint32_t ways;
+    GuestLoad load;
+    const char *name;
+    const uint8_t *bytes, *picture;
+    size_t size;
+    uint32_t width, height;
+    int32_t x, y;
+} GuestLoan;
 // What was copied, in each form that there is.
 typedef struct { const uint8_t *text, *html, *png; size_t text_size, html_size, png_size; } GuestCopy;
 
@@ -48,6 +66,11 @@ typedef struct {
     void (*has_keyboard)(void *guest, bool has);
     // The clipboard has something else since the last time. This comes right before what could paste it.
     void (*finds)(void *guest, const GuestCopy *copy);
+    // Somebody drags something over it, and says with guest_takes() how it would take that. `load` only as it comes, and
+    // never for what a guest lent itself.
+    void (*drags)(void *guest, const GuestDrag *over, const GuestLoad *load);
+    // What it lent landed somewhere in one of these ways, or nowhere with 0.
+    void (*lent)(void *guest, uint32_t way, float x, float y);
 } GuestCalls;
 
 // It is in the place of surface `slot` of the window from now on, also when it was in another one. Each slot is its own,
@@ -71,6 +94,9 @@ typedef enum {
 void guest_points_as(uint32_t slot, GuestCursor cursor);
 void guest_writes_at(uint32_t slot, const GuestCaret *caret);
 void guest_copies(uint32_t slot, const GuestCopy *copy);
+void guest_takes(uint32_t slot, uint32_t way);
+// Somebody drags this out of it with the press that it has. False if that is over already, and then `lent` doesn't come.
+bool guest_lends(uint32_t slot, const GuestLoan *loan);
 // Calls `ready` whenever there is something to read from `file`. -1 for none.
 void guests_listen(int file, void (*ready)(void));
 // The app looks for news, as after an event.
