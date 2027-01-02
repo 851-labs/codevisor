@@ -1,6 +1,7 @@
 public enum HarnessFailureStop: String, Sendable {
   case forbidden
   case harnessFailed
+  case notInstalled
 }
 
 extension AssistantTurn {

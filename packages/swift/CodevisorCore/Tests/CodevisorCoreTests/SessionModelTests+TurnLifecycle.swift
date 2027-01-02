@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import ACPKit
+import TranscriptKit
 
 @testable import CodevisorCore
 
@@ -71,8 +72,10 @@ extension SessionModelTests {
     #expect(model.errorMessage == "The provider connection failed.")
   }
 
-  @Test("A harness failure keeps its kind on the failed turn")
-  func harnessFailureKindSurfacesOnTurn() async {
+  @Test(
+    "A harness failure keeps its kind on the failed turn",
+    arguments: [HarnessFailureStop.forbidden, .harnessFailed, .notInstalled])
+  func harnessFailureKindSurfacesOnTurn(_ failure: HarnessFailureStop) async {
     let sessionId = UUID()
     let client = FakeSessionServerClient(sessionId: sessionId)
     client.echoOnPrompt = false
@@ -88,7 +91,7 @@ extension SessionModelTests {
         subjectId: sessionId.uuidString, createdAt: "2026-06-30T00:00:00.000Z",
         payload: .object([
           "message": .string("API Error: 403 Your organization has disabled access"),
-          "stopKind": .string("forbidden"),
+          "stopKind": .string(failure.rawValue),
         ])
       ))
     await settleUntil { model.isSending == false }
@@ -98,7 +101,7 @@ extension SessionModelTests {
       return
     }
     #expect(message.turn.stopDetail == "API Error: 403 Your organization has disabled access")
-    #expect(message.turn.harnessFailure == .forbidden)
+    #expect(message.turn.harnessFailure == failure)
   }
 
   @Test("A restored-runtime failure preserves history and its recovery kind")
