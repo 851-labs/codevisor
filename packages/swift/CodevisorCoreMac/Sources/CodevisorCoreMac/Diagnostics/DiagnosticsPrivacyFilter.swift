@@ -12,6 +12,14 @@ enum DiagnosticsPrivacyFilter {
 
   private static var neverInferAddress: [String: Any] { ["settings": ["infer_ip": "never"]] }
 
+  private static func nobodyNowhere() -> User {
+    let user = User()
+    let place = Geo()
+    place.region = "not recorded"
+    user.geo = place
+    return user
+  }
+
   static func reportedContext(_ error: ReportedError) -> [String: Any] {
     var context: [String: Any] = [:]
     context["words"] = error.words
@@ -26,7 +34,7 @@ enum DiagnosticsPrivacyFilter {
   }
 
   static func sanitize(_ event: Event) -> Event {
-    event.user = nil
+    event.user = nobodyNowhere()
     event.request = nil
     event.serverName = nil
     event.logger = nil

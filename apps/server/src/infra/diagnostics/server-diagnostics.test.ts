@@ -151,6 +151,7 @@ describe("makeServerDiagnostics", () => {
     })
     expect(event?.fingerprint).toEqual(["turn", "HTTP 529"])
     expect(event?.sdk.settings).toEqual({ infer_ip: "never" })
+    expect(event?.user).toEqual({ geo: { region: "not recorded" } })
   })
 
   it("keeps the fixed sentence of a report and the errors under it", async () => {

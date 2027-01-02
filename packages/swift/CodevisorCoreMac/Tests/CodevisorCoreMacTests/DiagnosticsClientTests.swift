@@ -24,7 +24,9 @@ struct DiagnosticsClientTests {
 
     let sanitized = DiagnosticsPrivacyFilter.sanitize(event)
 
-    #expect(sanitized.user == nil)
+    #expect(sanitized.user?.userId == nil)
+    #expect(sanitized.user?.geo?.region == "not recorded")
+    #expect(sanitized.user?.geo?.city == nil)
     #expect(sanitized.request == nil)
     #expect(sanitized.message?.formatted == "Codevisor/Session.swift open(_:): ENOENT")
     #expect(sanitized.extra == nil)

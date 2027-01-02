@@ -25,6 +25,8 @@ fn event_for(app: server.app.App, about: server.values.Value) -> server.values.V
         .with_text("environment", settings.reporting.stage.environment())
         .with("tags", known_tags(tags_for(app, about)))
         .with("sdk", server.values.object().with_text("name", "codevisor.server").with_text("version", "1").with("settings", server.values.object().with_text("infer_ip", "never")))
+        // Sentry would otherwise look up the town of the address that the report came from.
+        .with("user", server.values.object().with("geo", server.values.object().with_text("region", "not recorded")))
         .with("fingerprint", server.values.texts(fingerprint(component, about)))
         .with("exception", server.values.object().with("values", server.values.list([exception_of(about)])))
     if settings.build_number is .Some(n) { return event.with_text("dist", "${n.to_u64()}") }

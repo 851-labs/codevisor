@@ -29,7 +29,7 @@ One crash of the client and one error of the server were sent on 2 January 2027,
 
 An error of an agent can quote anything: the chat, a name, a host, a key. A list of patterns can't know all of that. So free text never leaves. `apps/server-blood/telemetry/known_words.blood` has the words that may: names of system errors, types of errors of the providers, a few phrases, a status and an exit code. Of a text without any of them `other` is sent. Routes only have words of our API, tags only what we wrote, and frames only our own functions and files.
 
-The TypeScript server and the Mac app keep the same rule, in `known-words.ts` and `DiagnosticsWords.swift`. A report of the Mac app names the file and the function that made it, in place of its title. All of them tell Sentry not to keep the IP address (`infer_ip: never`).
+The TypeScript server and the Mac app keep the same rule, in `known-words.ts` and `DiagnosticsWords.swift`. A report of the Mac app names the file and the function that made it, in place of its title. All of them tell Sentry not to keep the IP address (`infer_ip: never`). They also send a place that says `not recorded`, because Sentry otherwise stores the town. [REPORT-FIELDS.md](../REPORT-FIELDS.md) has every field.
 
 `node packages/blood/scripts/try-server-reports.mjs` lets a made-up agent fail with everything private in one sentence, and looks for it in what arrives. `--app FOLDER` takes a packaged server. `Build the Blood app` does that every day.
 
