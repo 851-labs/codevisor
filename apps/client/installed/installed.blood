@@ -47,12 +47,27 @@ pub shareable service Computer {
     /// Whether the app shows something, be it only its icon in the menu bar. The thread of the window answers, so it is
     /// never true for an app that hangs.
     fn has_window() -> bool
+    /// What the server in this app does, seen from outside. Only the Mac can tell.
+    /// While macOS checks a program it has used less than 5 ms of time. The server says its first word after more than
+    /// 20, so the line between them is at 8. The runner beside the server doesn't count: it can work for an agent while
+    /// the server hangs.
+    fn server_work() -> ServerWork
     /// From now on a crash leaves its stack in this file, and the system says nothing about it.
     fn crash_quietly(path: str)
     fn crash_as_usual()
     /// From now on the guard can end this version at once, without "Quit Codevisor?".
     fn quit_without_asking()
 }
+/// A server can't always speak. While a large query runs or its disk is slow, only this shows that it goes on.
+@derive(Copy, Eq) pub enum ServerWork {
+    /// It doesn't run, or this system doesn't say.
+    Unknown
+    /// macOS checks a new program before its first line runs, and on a slow disk that takes minutes.
+    Checked
+    /// Megabytes of the disk and seconds of the processor, together.
+    Done(i64)
+}
+
 pub shareable extern service Native {
     fn build() -> i64 = "installed_build"
     fn claim(lock: [u8]) -> i64 = "installed_claim"
@@ -66,6 +81,7 @@ pub shareable extern service Native {
     fn look_at_data(path: [u8]) -> i64 = "installed_look_at_data"
     fn lacks_mark(path: [u8]) -> i64 = "installed_lacks_mark"
     fn has_window() -> i64 = "installed_has_window"
+    fn server_work() -> i64 = "installed_server_work"
     fn crash_quietly(path: [u8]) = "installed_crash_quietly"
     fn crash_as_usual() = "installed_crash_as_usual"
     fn quit_without_asking() = "installed_quit_without_asking"
@@ -95,6 +111,9 @@ pub layer ThisComputer: Computer needs { Native } {
     }
     fn lacks_mark(path: str) -> bool { Native.lacks_mark(path) == 1 }
     fn has_window() -> bool { Native.has_window() == 1 }
+    fn server_work() -> ServerWork {
+        match Native.server_work() { 0 => .Unknown, -1 => .Checked, done => .Done(done) }
+    }
     fn crash_quietly(path: str) { Native.crash_quietly(path) }
     fn crash_as_usual() { Native.crash_as_usual() }
     fn quit_without_asking() { Native.quit_without_asking() }
