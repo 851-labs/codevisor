@@ -3,6 +3,8 @@ namespace client.pages
 
 pub const LAYOUT_PREFIX: str = "workspace-layout."
 pub const SWIFT_LAYOUT_KEY: str = "device-layout-v1"
+/// Among the preferences of the Swift app: the panes that float, in all workspaces.
+pub const SWIFT_CARDS_KEY: str = "floatingPanes"
 
 enum LayoutRows { Unavailable, Loaded(Map<str, str>) }
 
@@ -13,18 +15,21 @@ pub struct Layouts {
     priv revision: u64 = 0
     priv rows: LayoutRows
     priv legacy: Map<str, api.Json>
+    priv legacy_cards: Vec<LegacyCard> = []
     /// The workspaces whose tabs `outline` gave, as they were then.
     priv outlined: Map<str, client.workspaces.Workspace> = Map.new<str, client.workspaces.Workspace>()
 }
 
-pub fn Layouts.read(rows: Vec<(str, str)>, swift: Option<str>) -> Layouts {
+pub fn Layouts.read(rows: Vec<(str, str)>, swift: Option<str>, swift_cards: Option<str> = .None) -> Layouts {
     let saved: Map<str, str> = Map.new()
     for (key, json) in rows {
         if key.starts_with(LAYOUT_PREFIX) { let _ = saved.insert(key.clone(), json.clone()) }
     }
     let legacy: Map<str, api.Json> = Map.new()
     if swift is .Some(text) { index_swift(text, mut legacy) }
-    Layouts { rows: .Loaded(saved), legacy }
+    // Without them every pane is docked, which loses nothing.
+    let legacy_cards = std.json.decode<Vec<LegacyCard>>(swift_cards ?? "[]") ?? []
+    Layouts { rows: .Loaded(saved), legacy, legacy_cards }
 }
 
 /// Keep the session usable without overwriting records we could not read.
@@ -39,7 +44,8 @@ pub fn Layouts.open(values: Layouts, w: client.workspaces.Workspace) -> State {
         s.device = .Ready(.Saved(json.clone()))
         return move s
     }
-    if values.legacy.lookup(std.text.lower(w.id.text)) is .Some(raw) && import_swift(w, raw) is .Some(record) {
+    if values.legacy.lookup(std.text.lower(w.id.text)) is .Some(raw)
+        && import_swift(w, raw, values.legacy_cards) is .Some(record) {
         let s = State.restore(w, record)
         s.device = .Changed(.New)
         return move s

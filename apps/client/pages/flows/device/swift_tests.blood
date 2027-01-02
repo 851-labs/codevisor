@@ -64,3 +64,64 @@ test "a Swift side draft keeps its pane key separately from its split group on t
     assert leaf.wire_id == "group" && leaf.draft_source is .Swift(id) && id == "draft"
     assert leaf.content is .Side(_) && after.next_write is .Idle
 }
+
+priv fn group(id: str, pane: str, more: str) -> str {
+    "{\"group\":{\"id\":\"$id\",\"state\":{\"panes\":[{\"id\":\"$pane\",$more}]}}}"
+}
+/// A split in the words of the Swift app, with the first part three times as wide as the second.
+priv fn split_in_swift(left: str, right: str) -> str {
+    let children = "{\"fraction\":0.75,\"node\":$left},{\"fraction\":0.25,\"node\":$right}"
+    let root = "{\"split\":{\"orientation\":\"horizontal\",\"children\":[$children]}}"
+    let tab = "{\"id\":\"TAB\",\"activeLeafId\":\"LEFT\",\"root\":$root}"
+    "{\"layouts\":[\"SPACE\",{\"serverId\":\"local\",\"selectedTabId\":\"TAB\",\"tabs\":[$tab]}]}"
+}
+priv fn terminals() -> client.workspaces.Workspace {
+    client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "space" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }
+        tabs: [
+            client.workspaces.Tab {
+                id: client.workspaces.TabId { text: id.clone() }, title: id.clone(), content: .Terminal
+            } for id in ["a", "b"]
+        ]
+    }
+}
+
+test "a pane that floated in Swift floats here at the same place, and never the last one of a tab" {
+    let terminal = r#""kind":"terminal""#
+    let swift = split_in_swift(group("LEFT", "A", terminal), group("RIGHT", "B", terminal))
+    let right = r#"{"workspaceId":"SPACE","leafId":"RIGHT","frame":[[120.5,80],[400,300]]}"#
+    let left = r#"{"workspaceId":"SPACE","leafId":"LEFT"}"#
+    let elsewhere = r#"{"workspaceId":"OTHER","leafId":"LEFT","frame":[[0,0],[300,200]]}"#
+    let s = Layouts.read([], .Some(swift.clone()), .Some("[$elsewhere,$right]")).open(terminals())
+    assert s.cards.len() == 1 && s.tabs[0].leaves.len() == 2
+    assert s.cards[0].frame is .Rest(r) && r.x == 120.5 && r.y == 80.0 && r.w == 400.0 && r.h == 300.0
+    assert s.tabs[0].panes.tree.is_hidden(s.cards[0].pane) && s.tabs[0].panes.tree.docked_count() == 1
+    let kept = s.take_layout_write(core.RequestId { number: 1 }) ?? return assert false
+    assert Layouts.read([(kept.key, kept.json)], .None).open(terminals()).cards.len() == 1
+    for cards in ["[$left,$right]", "[]", "not JSON"] {
+        let docked = Layouts.read([], .Some(swift.clone()), .Some(cards.clone())).open(terminals())
+        assert docked.cards.is_empty() && docked.tabs[0].panes.tree.docked_count() == 2
+    }
+}
+
+test "what stood beside a bot in Swift stands there here, around the conversation that is already open" {
+    let chat = client.workspaces.ChatId { text: "talk" }
+    let swift = split_in_swift(
+        group("LEFT", "HOME", r#""kind":"chat","chatSessionId":"TALK""#), group("RIGHT", "B", r#""kind":"terminal""#)
+    )
+    let w = terminals()
+    w.main_chat = .Some(chat.clone())
+    let _ = w.tabs.remove(0) catch { std.NotFound => return assert false }
+    let s = State.hosted(w, w.title, chat)
+    s.restore_hosted(w, Layouts.read([], .Some(swift)))
+    let now = s.layout_snapshot()
+    assert now.tabs.len() == 1 && now.tabs[0].splits[0].fractions == [0.75, 0.25]
+    assert s.tabs[0].leaves[0].content is .Placeholder(.Chat { .. }) && s.tabs[0].leaves[1].descriptor is .Terminal
+    assert now.tabs[0].active_leaf_id == "left" && s.next_write is .Idle
+    // From here on this app's own record counts.
+    let kept = s.take_layout_write(core.RequestId { number: 1 }) ?? return assert false
+    let again = State.hosted(w, w.title, chat)
+    again.restore_hosted(w, Layouts.read([(kept.key, kept.json)], .None))
+    assert again.layout_snapshot().tabs[0].splits[0].fractions == [0.75, 0.25]
+}
