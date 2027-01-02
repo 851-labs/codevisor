@@ -16,7 +16,7 @@ pub fn State.height(s: State, has_proposal: bool = false) -> f32 {
         let detail = if s.state is .Failed(_, _) { 38.0 } else { 0.0 }
         return plan + 150.0 + detail + if page.picked.contains(1) { 34.0 } else { 0.0 }
     }
-    let message = if s.in_turn() && !form.request.message.is_empty() { 24.0 } else { 0.0 }
+    let message = if form.request.message.is_empty() { 0.0 } else { 24.0 }
     let row = if s.in_turn() { 30.0 } else { ROW }
     let detail = if s.state is .Failed(_, _) { 38.0 } else { 0.0 }
     let rows = row * page.lines(form.request.message).to_f32()
@@ -82,7 +82,7 @@ priv fn State.contents(
         let size = ui.Box { w: .Fill, h: .Fill }
         let rows = kit.scroll.ScrollAreaStyle { gap: if inline { 2.0 } else { 4.0 } }
         kit.scroll.area(mut v, "options", p, size, rows) { mut v =>
-            let context = inline && !f.request.message.is_empty()
+            let context = !plan && !f.request.message.is_empty()
             if context {
                 let text = f.request.message
                 let style = v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Callout) })
