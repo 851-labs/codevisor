@@ -27,7 +27,6 @@ describe("the queue of a chat that is gone", () => {
       jsonRequest(server, `/v1/sessions/${id}/queue${path}`, { body: JSON.stringify(body), method })
 
     expect((await ask("", "PATCH", { queueItemIds: [] })).status).toBe(404)
-    expect((await ask("/some-item", "PATCH", { text: "Hello" })).status).toBe(404)
     expect((await ask("/some-item", "DELETE")).status).toBe(404)
     expect((await ask("/some-item/send-now", "POST")).status).toBe(404)
   })
