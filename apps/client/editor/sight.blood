@@ -1,0 +1,105 @@
+/// What of the text is in sight, and how wide it is.
+namespace client.editor
+
+/// The room for the text beside the numbers, and how wide a letter is.
+@derive(Copy, Eq) pub struct Room { pub w: f32, pub char_width: f32 }
+/// A line so long that going through it takes longer than a frame has. It is done once for each version of the text.
+struct LongLine { line: u64, epoch: u32, layout: kit.cells.LineLayout }
+priv const TAB_WIDTH: u64 = 4
+/// So many letters stay in sight beside the caret.
+priv const CARET_MARGIN: f32 = 4.0
+/// Somebody can scroll past several of them at once.
+priv const MAX_LONG_LINES: u64 = 64
+
+priv fn State.line_len(s: State, line: u64) -> u64 { s.buffer.line_end(line) - s.buffer.line_start(line) }
+priv fn State.lines_in_sight(s: State, now: u64) -> (u64, u64) {
+    let first = (std.num.max(0.0, s.scroll.offset(now)) / LINE_HEIGHT).to_u64()
+    let count = s.buffer.line_count()
+    let end = first + (s.scroll.viewport_len / LINE_HEIGHT).to_u64() + 2
+    (std.num.min(first, count - 1), std.num.min(end, count))
+}
+fn State.long_line(s: State, line: u64) -> Option<view LongLine> from { s } {
+    let i = s.long_lines.find_index({ one => one.line == line && one.epoch == s.epoch }) ?? return .None
+    .Some(s.long_lines[i])
+}
+/// Goes through the long lines that came into sight or are new.
+fn State.measure_long_lines(mut s: State, now: u64) {
+    if s.buffer.len() <= kit.cells.LONG_LINE_BYTES { return }
+    let epoch = s.epoch
+    s.long_lines.retain { one => one.epoch == epoch }
+    let (first, end) = s.lines_in_sight(now)
+    for line in first..end {
+        if s.line_len(line) <= kit.cells.LONG_LINE_BYTES || s.long_line(line) is .Some(_) { continue }
+        if s.long_lines.len() >= MAX_LONG_LINES { let _ = s.long_lines.try_remove(0) }
+        let layout = kit.cells.LineLayout.of(s.buffer.line(line), .None, TAB_WIDTH)
+        s.long_lines.push(LongLine { line, epoch, layout: move layout })
+    }
+}
+/// The column of a place in the text, with tabs as wide as they are drawn.
+fn State.column_of(s: State, at: u64) -> u64 {
+    let line = s.buffer.line_of(at)
+    let start = s.buffer.line_start(line)
+    if s.long_line(line) is .Some(known) {
+        let mark = known.layout.mark_before(at - start)
+        return known.layout.column(s.buffer.slice(start + mark.byte, at), mark, at - start)
+    }
+    let layout = kit.cells.LineLayout.of(s.buffer.slice(start, at), .None, TAB_WIDTH)
+    layout.column(s.buffer.slice(start, at), kit.cells.ColumnMark { byte: 0, column: 0 }, at - start)
+}
+fn Msg.moves_caret(m: Msg) -> bool {
+    m is .Insert(_) | .Erase(_, _) | .Step(_, _, _) | .Press(_, _, _) | .Drag(_) | .Place(_, _) | .Move(_, _) | .Undo
+        | .Redo | .Cut | .Go | .Find(_)
+}
+/// Brings the caret into sight, in both directions.
+fn State.reveal_caret(mut s: State, now: u64) {
+    let y = s.buffer.line_of(s.carets[0].head).to_f32() * LINE_HEIGHT
+    s.scroll.reveal(y, y + LINE_HEIGHT, now)
+    if s.room.w <= 0.0 { return }
+    let x = s.column_of(s.carets[0].head).to_f32() * s.room.char_width
+    let margin = std.num.min(CARET_MARGIN * s.room.char_width, s.room.w / 3.0)
+    if x < s.left + margin { s.left = std.num.max(0.0, x - margin) }
+    if x > s.left + s.room.w - margin { s.left = x - s.room.w + margin }
+}
+/// Scrolls sideways, as far as the longest line in sight goes.
+fn State.pan(mut s: State, dx: f32, now: u64) {
+    let longest: u64 = 0
+    let (first, end) = s.lines_in_sight(now)
+    for line in first..end {
+        let columns = if s.long_line(line) is .Some(known) { known.layout.columns } else {
+            let tabs = std.bytes.count_byte(std.bytes.of_str(s.buffer.line(line)), '\t')
+            s.line_len(line) + tabs * (TAB_WIDTH - 1)
+        }
+        longest = std.num.max(longest, columns)
+    }
+    let most = std.num.max(0.0, (longest.to_f32() + CARET_MARGIN) * s.room.char_width - s.room.w)
+    // A longer line above or below may have brought it further.
+    s.left = std.num.clamp(s.left + dx, 0.0, std.num.max(most, if dx < 0.0 { s.left } else { 0.0 }))
+}
+
+test "the view follows the caret to the side, stops where the lines end, and stays when only the file is saved" {
+    let s = State.new("a.ts")
+    let c = ui.Cmds.new<Msg>()
+    s.sync = .Current
+    s.buffer = text.Buffer.of("${"word ".repeat(40)}\nshort\n")
+    s.on(.Roomy(Room { w: 100.0, char_width: 10.0 }), mut c)
+    s.on(.Scroll(.Sized { viewport_len: 160.0, content_len: 48.0 }), mut c)
+    s.on(.Move(.End, ui.Mods {}), mut c)
+    assert s.left == 200.0 * 10.0 - 100.0 + 100.0 / 3.0
+    s.on(.Move(.Home, ui.Mods {}), mut c)
+    assert s.left == 0.0
+    s.on(.Pan(99999.0), mut c)
+    let most = s.left
+    assert most == 204.0 * 10.0 - 100.0
+    s.on(.Save, mut c)
+    assert s.left == most
+}
+test "a line of a megabyte is gone through once for each version of the text" {
+    let s = State.new("a.js")
+    let c = ui.Cmds.new<Msg>()
+    s.sync = .Current
+    s.buffer = text.Buffer.of("let a = 1;".repeat(20000))
+    s.on(.Scroll(.Sized { viewport_len: 160.0, content_len: 16.0 }), mut c)
+    assert s.long_lines.len() == 1 && s.long_lines[0].layout.columns == 200_000
+    s.on(.Insert("x"), mut c)
+    assert s.long_lines.len() == 1 && s.long_lines[0].layout.columns == 200_001 && s.column_of(200_001) == 200_001
+}

@@ -25,6 +25,8 @@ pub struct State {
     priv carets: Vec<text.Caret> = []
     priv scroll: kit.scroll.ScrollState = kit.scroll.ScrollState.new()
     priv left: f32 = 0.0
+    priv room: Room = Room { w: 0.0, char_width: 0.0 }
+    priv long_lines: Vec<LongLine> = []
     priv find: kit.FindState = kit.FindState.new()
     priv link: Link = .Idle
     /// Of the article that shows, if it is one.
@@ -47,7 +49,7 @@ pub enum Msg {
     Press(u64, u32, ui.Mods), Drag(u64), Release, Step(ui.CaretUnit, bool, bool), Erase(ui.CaretUnit, bool)
     Insert(str), Undo, Redo, SelectAll, Copy, Cut, AutoSave(u32), ShowFind, ShowReplace, Find(kit.FindMsg)
     Mounted(ui.Id, ui.Id, ui.Id), CancelJump, Jump, Number(str), Go
-    Place(u64, ui.Mods), Move(ui.KeyIn, ui.Mods), Scroll(kit.scroll.ScrollMsg), Pan(f32)
+    Place(u64, ui.Mods), Move(ui.KeyIn, ui.Mods), Scroll(kit.scroll.ScrollMsg), Pan(f32), Roomy(Room)
 }
 pub fn State.new(path: str) -> State { State { path: path.clone(), carets: [text.Caret.at(0)] } }
 pub fn State.path(s: State) -> view str { s.path }
@@ -152,6 +154,13 @@ priv fn State.written(
     }
 }
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+    let moves = m.moves_caret()
+    s.take(move m, mut cmds)
+    s.measure_long_lines(cmds.now())
+    // What goes on by itself, such as saving, leaves the view where the person has scrolled it.
+    if moves { s.reveal_caret(cmds.now()) }
+}
+priv fn State.take(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     if s.sync is .Opening | .Reading(_) | .OpenOffline(_) | .Unavailable(_) {
         if m is .Started(_) | .Slow(_) | .Event(_) | .Retry | .Actions(_) | .Page(_) {} else { return }
     }
@@ -321,7 +330,8 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.panel is .Reference(lines) && s.scroll.viewport_len > 0.0 { s.show_lines(lines) }
             return
         }
-        .Pan(dx) => { s.left = std.num.max(0.0, s.left + dx); return }
+        .Pan(dx) => { s.pan(dx, cmds.now()); return }
+        .Roomy(room) => { s.room = room; return }
         .Insert(value) => { s.replace(value, .Typing); s.changed(mut cmds) }
         .Erase(unit, right) => { s.erase(unit, right); s.changed(mut cmds) }
         .Step(unit, right, extend) => {
@@ -379,15 +389,4 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.panel is .Closed { cmds.focus(s.source) }
         }
     }
-    let y = s.buffer.line_of(s.carets[0].head).to_f32() * LINE_HEIGHT
-    s.scroll.reveal(y, y + LINE_HEIGHT, cmds.now())
-}
-
-pub fn State.has_edits(s: State) -> bool {
-    if s.sync is .Vanished | .CheckDisk(.Missed | .Reload | .Follow) | .Checking(.Missed | .Reload | .Follow, _) {
-        return s.history.is_changed()
-    }
-    s.sync is .Removed | .Restoring | .Draft | .Saving(_) | .Writing(_, _) | .Failed(_) | .Offline
-        | .Conflict(_) | .Inspecting(_, _)
-        | .CheckDisk(_) | .Checking(_, _)
 }
