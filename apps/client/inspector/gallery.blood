@@ -254,7 +254,11 @@ pub fn State.thumbnails(s: State, space: client.workspaces.Workspace) -> Vec<Msg
         let file = item.attachment
         if issued.contains(file.file_id) || g.tiles.any({ t => t.file == file.file_id }) { continue }
         let asset = source(file, space.machine.text)
-        if !(asset.kind is .Picture) { continue }
+        let has_frame = match asset.kind {
+            .Picture | .Video => true
+            .Audio | .Pdf | .Model | .Markdown | .Html | .Other => false
+        }
+        if !has_frame { continue }
         let id = client.media.Library.load(asset, .Small)
         out.push(.Gallery(.Loading(file.file_id.clone(), id)))
         issued.push(file.file_id.clone())

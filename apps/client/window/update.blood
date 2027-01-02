@@ -259,7 +259,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Inspector(m) => {
             if m is .ArchiveRemote(child) { return s.confirm_archive(child, mut cmds) }
             if m is .Answer(e) && s.archive_answer(e, mut cmds) { return }
-            let choice = m is .Tabs(_) | .Fold(_)
+            let choice = m is .Tabs(_) | .Pages(_) | .Fold(_)
             let previous = s.inspector.tab()
             let folded = if choice { s.inspector.collapsed() } else { "" }
             let out = cmds.scope({ (move m: client.inspector.Msg) -> Msg => .Inspector(move m) }) { mut c =>

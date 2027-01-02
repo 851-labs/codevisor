@@ -122,6 +122,17 @@ test "a link of the inspector opens beside the chat in front, and closing it goe
     }
 }
 
+test "a section that two fingers turn to is kept like one that was clicked" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    if d.page.state.panes.placement(.Inspector) is .Hidden { press(mut d, .ToggleInspector) }
+    d.send_msg(.Inspector(.Pages(.Pull { by: 0.8, points: 200.0, count: 6 })))
+    d.send_msg(.Inspector(.Pages(.LetGo { count: 6 })))
+    rest(mut d)
+    assert d.page.state.inspector.tab() == "harness"
+    assert d.page.state.chosen.preferences.text(.InspectorTab) == "harness"
+}
+
 test "back and forward cross modes and a fresh selection discards forward history" {
     let d = open_window(1280.0, client.samples.snapshot())
     open_workspace(mut d, "Add skin tones to the picker")
