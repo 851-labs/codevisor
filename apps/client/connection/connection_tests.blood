@@ -30,7 +30,7 @@ priv fn kind_of(c: client.workspaces.TabContent) -> str {
         .Run { .. } => "Agent"
         .Simulator { .. } => "Simulator"
         .Browser { address } => address.clone(), .Terminal => "Terminal", .Changes => "Changes", .Empty => "Empty"
-        .Plugin { plugin, pane } => "$plugin $pane"
+        .Plugin { plugin, pane } => "$plugin $pane", .App { view, .. } => "app $view"
     }
 }
 priv fn lines(r: api.NavigationSnapshot) -> Vec<str> {

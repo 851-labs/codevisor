@@ -38,6 +38,7 @@ impl client.calls.Question<Answer> for Open {
             let path = "/v1/plugins/${api.segment(plugin)}/panes/${api.segment(pane)}/token"
             return api.Request.new(.Post, path)
         }
+        if q.operation is .Launch(.App { view, .. }) { return api.post_plugins_app_token(view) }
         if q.operation is .Offers { return api.get_mcps() }
         api.Request.new(.Post, "/v1/browser/proxy-session")
     }

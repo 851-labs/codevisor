@@ -62,7 +62,8 @@ pub fn State.draw(
 priv fn placeholder_text(content: client.workspaces.TabContent) -> str {
     match content {
         .Simulator { .. } => "Opening Simulator…"
-        .Empty | .Run { .. } | .NewChat | .Chat { .. } | .Terminal | .Changes | .Desktop { .. } | .Plugin { .. } => ""
+        .Empty | .Run { .. } | .NewChat | .Chat { .. } | .Terminal | .Changes | .Desktop { .. } | .Plugin { .. }
+        | .App { .. } => ""
         .Browser { address } => address.clone(), .File { path } => path.clone()
     }
 }

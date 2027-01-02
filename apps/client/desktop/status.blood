@@ -37,6 +37,15 @@ fn sentence(why: client.desktops.Failure, name: str) -> str {
     }
 }
 
+/// Why there is no picture. A Linux desktop that isn't running doesn't answer, while its machine does.
+fn State.explain(s: State, why: client.desktops.Failure) -> str {
+    let name = s.name()
+    if why is .CantReach && s.transport is .Vnc {
+        return "Can’t reach the desktop on $name. Check that it’s running and that $name is online."
+    }
+    sentence(why, name)
+}
+
 fn State.draw_status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     let label = v.style(ui.Style { font: p.centered(.Body), color: .Some(p.label) })
     let quiet = v.style(ui.Style { font: p.centered(.Body), color: .Some(p.secondary) })
@@ -67,7 +76,7 @@ fn State.draw_status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
                     let icon = client.icons.Icon.DesktopFailed.symbol().name()
                     v.system_symbol("warning", icon, 26.0, 26.0, ui.SYMBOL_REGULAR, .Color { color: p.secondary })
                     v.decorative()
-                    v.text_box("reason", sentence(reason, name), .Fill, .Hug, quiet)
+                    v.text_box("reason", s.explain(reason), .Fill, .Hug, quiet)
                     if s.transport is .Vnc { kit.button(mut v, "manage", "Desktop Setup", button, p, .Stop) }
                     kit.button(mut v, "retry", retry_title(reason), button, p, .Connect)
                 }

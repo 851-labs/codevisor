@@ -8,8 +8,9 @@ namespace client.plugin_page
     /// Chromium's number for it, or that of the server, which is 400 or more.
     Unloaded(i32)
 }
-fn Trouble.text(t: Trouble) -> str {
+fn Trouble.text(t: Trouble, launch: client.web.Launch) -> str {
     match t {
+        .NoPage(.Gone) if launch is .App { .. } => "This app is no longer available, or its machine is away."
         .Unnamed => "This tab’s plugin information is missing."
         .NoPage(.Offline) => "This machine can’t be reached. Try again once it reconnects."
         .NoPage(.Gone) => "This plugin is no longer installed, or it no longer has this page."

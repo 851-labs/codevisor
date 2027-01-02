@@ -45,15 +45,21 @@ priv layer Chromium: webview.Pages, World {
         events
     }
 }
-priv service Asked { fn launches() -> Vec<client.web.Launch> }
+priv service Asked {
+    fn launches() -> Vec<client.web.Launch>
+    fn machines() -> Vec<str>
+}
 priv layer Server: client.web.Routes, Asked {
     let asked: std.sync.Mutex<Vec<client.web.Launch>> = std.sync.Mutex.new([])
+    let hosts: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
     fn launches() -> Vec<client.web.Launch> { asked.with { mut all => all.clone() } }
+    fn machines() -> Vec<str> { hosts.with { mut all => all.clone() } }
     fn connect(machine: client.workspaces.MachineId) -> core.RequestId { core.RequestId.new(9) }
     fn diagnose(machine: client.workspaces.MachineId, authority: str) -> core.RequestId { core.RequestId.new(9) }
     fn restore(machine: client.workspaces.MachineId, pane: str) -> core.RequestId { core.RequestId.new(9) }
     fn publish(machine: client.workspaces.MachineId, pane: str, navigation: client.web.Navigation) {}
     fn launch(machine: client.workspaces.MachineId, page: client.web.Launch) -> core.RequestId {
+        hosts.with { mut all => all.push(machine.text.clone()) }
         asked.with { mut all => all.push(page.clone()); core.RequestId.new(all.len()) }
     }
     fn offers(machine: client.workspaces.MachineId) -> core.RequestId { core.RequestId.new(9) }
@@ -101,6 +107,22 @@ test "a page opens when somebody sees it, and shows once it has loaded and was p
         World.say(.Changed)
         p.turn(false, [])
         assert p.state.load is .Ready(_) && World.seen().captures == 1 && World.seen().closed == 0
+    }
+}
+
+test "what a tool showed comes from the machine of the tab, or from the one that the tab names" {
+    provide { Chromium, Server } {
+        let about = client.workspaces.app_view(r#"{"viewId":"v-1","machineId":"studio","serverId":"notes"}"#)
+        let p = Pane { state: State.app("v-1", about), window: webview.Window.new() }
+        p.turn(true, [])
+        assert Asked.launches() == [.App { plugin: "notes", view: "v-1" }]
+        p.turn(true, answer(1, .Err(.Gone)))
+        assert Asked.machines() == ["m", "studio"] && p.state.load is .Asking(_)
+        // The name of that machine may be one that this app doesn't know.
+        p.turn(true, answer(2, .Err(.Offline)))
+        let .Failed(why) = p.state.load else { return assert false }
+        assert why.text(p.state.launch) == "This app is no longer available, or its machine is away."
+        assert State.app("v-1", .None).load is .Failed(.Unnamed)
     }
 }
 

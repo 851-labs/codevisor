@@ -4,8 +4,12 @@ namespace client.web
 @derive(Eq, Show) pub enum Launch {
     /// What a plugin offers for a tab.
     Pane { plugin: str, pane: str }
+    /// What a tool of it showed in a chat.
+    App { plugin: str, view: str }
 }
-pub fn Launch.plugin(l: Launch) -> view str from { l } { match l { .Pane { plugin, .. } => plugin } }
+pub fn Launch.plugin(l: Launch) -> view str from { l } {
+    match l { .Pane { plugin, .. } | .App { plugin, .. } => plugin }
+}
 
 /// Why there is no page to open.
 @derive(Eq, Show) pub enum NoPage {

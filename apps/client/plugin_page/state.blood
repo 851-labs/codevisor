@@ -15,10 +15,15 @@ fn Load.page(l: Load) -> Option<webview.Page> {
     }
 }
 
+/// Which machine has the page. An app can be from a chat on another one than the tab, whose name there came from the
+/// device that opened the tab. So that is asked only if this one doesn't have it.
+enum Home { Here, Perhaps(client.workspaces.MachineId), There(client.workspaces.MachineId) }
+
 // Independent: whether the app is dark, and the color that its theme has behind pages.
 // Not a state: both are what the page was told last.
 pub struct State {
     priv launch: client.web.Launch
+    priv home: Home = .Here
     priv load: Load = .Unopened
     priv snapshot: kit.web.Snapshot = .Waiting
     priv surface: kit.web.Control = .Undrawn
@@ -41,6 +46,15 @@ pub fn State.new(launch: client.web.Launch) -> State {
     let load: Load = if launch.plugin().is_empty() { .Failed(.Unnamed) } else { .Unopened }
     State { launch: launch.clone(), load }
 }
+/// What a tool showed in a chat. Without `about`, the tab doesn't say of which plugin it is.
+pub fn State.app(view: str, about: Option<client.workspaces.AppView>) -> State {
+    let plugin = if about is .Some(a) { a.server_id.clone() } else { "" }
+    let s = State.new(.App { plugin, view: view.clone() })
+    if about is .Some(a) && a.machine_id is .Some(id) {
+        s.home = .Perhaps(client.workspaces.MachineId { text: id.clone() })
+    }
+    s
+}
 pub fn State.take_links(mut s: State) -> Vec<str> { std.mem.take(mut s.links) }
 /// Something about its plugin or its machine changed, so what went wrong before can work now.
 pub fn State.recover(mut s: State) {
@@ -55,11 +69,17 @@ pub fn State.turn(
     let changed = false
     if s.load is .Asking(id) {
         let i = replies.find_index({ r => r.id == id }) ?? return false
-        s.open(replies[i].route, mut window)
+        if replies[i].route is .Launched(.Err(.Gone)) && s.home is .Perhaps(other) && other != machine {
+            s.home = .There(other.clone())
+            s.load = .Unopened
+        } else if replies[i].route is .Launched(.Err(.Offline)) && s.home is .There(_) {
+            s.load = .Failed(.NoPage(.Gone))
+        } else { s.open(replies[i].route, mut window) }
         changed = true
     }
     if s.load is .Unopened && visible {
-        s.load = .Asking(client.web.Routes.launch(machine, s.launch))
+        let at = if s.home is .There(other) { other } else { machine }
+        s.load = .Asking(client.web.Routes.launch(at, s.launch))
         window.prepare()
         return true
     }
