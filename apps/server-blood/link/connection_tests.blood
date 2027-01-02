@@ -15,3 +15,41 @@ test "a rejected request cannot be replayed by a late runner greeting" {
         assert !link.is_ready()
     }
 }
+
+priv fn garden_account(token: str) -> Account {
+    Account { id: "garden", harness_id: "codex", mode: .Direct { profile: .Managed }, env: .Some(server.values.object().with_text("TOKEN", token)) }
+}
+
+priv fn load_request(token: str) -> Request {
+    Request { method: "loadAgentSession", params: server.values.object().with_text("agentSessionId", "s1"), account: .Some(garden_account(token)) }
+}
+
+priv fn answer_load(link: Link, move call: Call) needs { std.sys.Fs } {
+    link.hear_response(server.values.object().with_number("id", call.id).with("result", server.values.object().with_text("sessionId", "s1")))
+    Call.close(move call)
+}
+
+priv fn Link.account_count(link: Link) -> u64 { link.state.with_mutex({ mut state => state.accounts.len() }) }
+
+test "a session that is loaded before every turn keeps one account, until the runner lets it go" {
+    provide { std.sys.Host, std.os.Libc } {
+        let (link, keeper, asks, news) = open_link(.Dial { path: "unused" })
+        defer Link.release(move link)
+        defer Keeper.release(move keeper)
+        defer std.sync.Channel.release(move asks)
+        defer std.sync.Channel.release(move news)
+        for _ in 0..5 { answer_load(link, link.begin(load_request("first"), 0)) }
+        assert link.account_count() == 1
+
+        answer_load(link, link.begin(load_request("second"), 0))
+        assert link.account_count() == 2
+
+        let under_way = link.begin(load_request("second"), 0)
+        link.keep_loaded([])
+        assert link.account_count() == 1
+        answer_load(link, move under_way)
+        assert link.account_count() == 1
+        link.keep_loaded([])
+        assert link.account_count() == 0
+    }
+}
