@@ -5,7 +5,7 @@ priv const UPDATE_GATE: str = "session.updateGate.updated"
 pub fn hold_if_gated(app: server.app.App, session: server.values.Value) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
     let chat = session.said("id")
     let harness = session.said("harnessId")
-    if !app.installs.is_gated(harness) && !is_being_installed(app, session) { return false }
+    if !app.installs.is_gated(harness) && !is_being_installed(app, session)? { return false }
     app.in_lane("harness-gate/$harness", { =>
         let is_first = app.installs.change_gate(chat, .Hold { harness: harness.clone() })
         let _ = server.prompts.publish_queue(app, chat)?
