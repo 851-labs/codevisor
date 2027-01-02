@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 
 import { describe, expect, it, onTestFinished, vi } from "vitest"
@@ -308,6 +308,22 @@ describe("connecting Chrome", () => {
       expect(await working).toEqual({ outcome: "dismissed" })
     }
   )
+
+  it.skipIf(process.platform === "win32")("tells a browser that was installed later", async () => {
+    const home = homeWithStandIns([])
+    setForTest("BLOOD_SERVER_INSTALLS_NATIVE_HOST", "1")
+    const { get } = await openMachine()
+    const ofChrome =
+      process.platform === "darwin"
+        ? "Library/Application Support/Google/Chrome"
+        : ".config/google-chrome"
+    const manifest = join(home, ofChrome, "NativeMessagingHosts", "com.codevisor.host.json")
+    await get("/v1/browser-use")
+    expect(existsSync(manifest)).toBe(false)
+    mkdirSync(join(home, ofChrome), { recursive: true })
+    await get("/v1/browser-use")
+    expect(existsSync(manifest)).toBe(true)
+  })
 
   it.skipIf(chromeProgram === undefined)("works through the helper Chrome starts", async () => {
     const home = homeWithStandIns([])

@@ -17,6 +17,12 @@ priv const LINUX_HOSTS: [str; 11] = [
 
 pub fn prepare_for_errand(app: server.app.App, port: server.values.Value) needs { server.app.AppHost } {
     if (try prepare(app, (port.as_number() ?? 0.0).to_u64().to_u16())) is .Err(thrown) { std.sys.Stdio.eprintln("Chrome extension setup failed: ${thrown.message}") }
+    tell_browsers(app)
+}
+
+/// Tells every browser on this computer where the helper is that connects its extension. One that was installed later has
+/// a folder only after its first start, so this runs again for as long as somebody waits for the connection.
+pub fn tell_browsers(app: server.app.App) needs { server.app.AppHost } {
     if !app.settings.installs_native_host { return }
     if (try install_native_host(app)) is .Err(thrown) { std.sys.Stdio.eprintln("Browser native host setup failed: ${thrown.message}") }
 }

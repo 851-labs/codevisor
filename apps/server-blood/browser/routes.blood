@@ -28,10 +28,12 @@ priv fn show(app: server.app.App, place: str) needs { server.app.AppHost } fails
 }
 
 priv fn configuration(app: server.app.App) -> server.values.Value needs { server.app.AppHost } {
+    let is_connected = server.chrome.is_connected(app)
+    if !is_connected { server.chrome.tell_browsers(app) }
     let folder: Option<str> = if server.chrome.is_prepared(app) { .Some(server.chrome.extension_folder(app)) } else { .None }
     server.values.object()
         .with_flag("chromeAvailable", server.chrome.has_chrome())
-        .with_flag("chromeConnected", server.chrome.is_connected(app))
+        .with_flag("chromeConnected", is_connected)
         .with_flag("managedAvailable", is_ready(app))
         .with_flag("extensionFlowSupported", app.settings.kind != "remote")
         .with_text("extensionSetupMode", server.chrome.setup_mode())
