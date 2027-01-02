@@ -287,6 +287,31 @@ describe("shared Claude accounts", () => {
     hosts.goOffline()
     expect((await ask(bearer)).status).toBe(503)
   })
+
+  it("is signed out after a restart in the middle of a sign-in, and can sign in again", async () => {
+    const { stand, act, accountsOf } = await openStand(["claude"])
+    const { account } = (await act("claude-code", { action: "create" })).body
+    await act("claude-code", { action: "login", accountId: account.id })
+    expect(await accountsOf("claude-code")).toMatchObject([{ authState: "checking" }])
+
+    const restarted = await stand.startAgain()
+    const ask = async (body: object) => {
+      const answer = await jsonRequest(restarted, "/v1/harnesses/claude-code/shared-accounts", {
+        method: "POST",
+        body: JSON.stringify(body)
+      })
+      return shaped<Shared>(answer.body)
+    }
+    await vi.waitFor(
+      async () =>
+        expect((await ask({ action: "list" })).accounts).toMatchObject([
+          { authState: "unauthenticated", canLogin: true }
+        ]),
+      SLOW
+    )
+    const { flow } = await ask({ action: "login", accountId: account.id })
+    expect(flow).toMatchObject({ kind: "pasteCode" })
+  })
 })
 
 describe("shared Grok accounts", () => {

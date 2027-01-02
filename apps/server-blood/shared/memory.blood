@@ -1,7 +1,9 @@
 namespace server.shared
 
 pub linear struct Memory {
+    /// Profiles that wait for a sign-in, and the accounts that it is for. A restart ends each sign-in, so nothing of this is stored.
     pub capturing: server.app.Names,
+    pub signing_in: server.app.Names,
     pub bearers: server.app.Notes,
     pub checked_profiles: server.app.Notes,
     pub swept: server.app.Names,
@@ -14,6 +16,7 @@ pub linear struct Memory {
 pub fn Memory.new() -> Memory {
     Memory {
         capturing: server.app.Names.new(),
+        signing_in: server.app.Names.new(),
         bearers: server.app.Notes.new(),
         checked_profiles: server.app.Notes.new(),
         swept: server.app.Names.new(),
@@ -27,6 +30,7 @@ pub fn Memory.new() -> Memory {
 pub fn Memory.share(memory: Memory) -> Memory {
     Memory {
         capturing: memory.capturing.share(),
+        signing_in: memory.signing_in.share(),
         bearers: memory.bearers.share(),
         checked_profiles: memory.checked_profiles.share(),
         swept: memory.swept.share(),
@@ -38,8 +42,9 @@ pub fn Memory.share(memory: Memory) -> Memory {
 }
 
 pub fn Memory.release(move memory: Memory) {
-    let Memory { capturing, bearers, checked_profiles, swept, rounds, grok_failures, opencode_files, claude_flows } = move memory
+    let Memory { capturing, signing_in, bearers, checked_profiles, swept, rounds, grok_failures, opencode_files, claude_flows } = move memory
     server.app.Names.release(move capturing)
+    server.app.Names.release(move signing_in)
     server.app.Names.release(move swept)
     server.app.Notes.release(move bearers)
     server.app.Notes.release(move checked_profiles)

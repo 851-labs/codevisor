@@ -46,7 +46,7 @@ fn capture(app: server.app.App, id: str) needs { server.app.AppHost } fails { se
     if bundle.is_text("harnessId", "claude-code") { clear_profile(app, server.signins.profile_folder(app, row) ?? "") }
     drop_placeholder(app, target, account)?
     alias(app, target, account.said("id"))?
-    complete_login(app, id, target)?
+    complete_login(app, id, target)
     apply_selection(app, bundle.said("harnessId"))?
 }
 
