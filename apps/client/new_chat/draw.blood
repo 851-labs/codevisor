@@ -8,7 +8,7 @@ fn State.machine_menu(s: State, known: client.workspaces.Snapshot, full: bool = 
             .Starting | .Updating | .Restarting | .UpdateNeeded | .KeyChanged => m.reach.label()
             .Online(_) => "", .Connecting => "Connecting…", .CatchingUp => "Updating…", .Offline { .. } => "Offline"
         }
-    } for m in known.machines] }
+    } for m in known.machines if m.takes_new_work()] }
     let hosts = menu.options.len()
     s.add_profiles(mut menu)
     if full { s.order_favorites(.Machine(hosts), mut menu) }
@@ -126,7 +126,7 @@ priv fn State.pickers(s: State, known: client.workspaces.Snapshot, w: f32, p: ki
     let cloning = s.target is .Missing(source) && source.project.repo_url is .Some(url) && !url.is_empty()
     let tree = s.can_choose_checkout(known) && (git || cloning)
     let missing = s.host.machine is .Some(id) && known.machine(id) is .None
-    let host = known.machines.len() > 1 || missing || (s.host.profiles is .Ready(all) && !all.is_empty())
+    let host = known.host_count() > 1 || missing || (s.host.profiles is .Ready(all) && !all.is_empty())
     let limit = if host && tree { (w - 8.0) / 3.0 } else { (w - 6.0) / 2.0 }
     v.glass_box("options", p.glass(15.0), ui.Box { w: .Hug, h: .Fixed(30.0) }) { mut v =>
         let pad = ui.Insets { top: 2.0, bottom: 2.0, left: 2.0, right: 2.0 }

@@ -221,11 +221,6 @@ fn State.profile_status(s: State, known: client.workspaces.Snapshot, p: kit.Pale
         kit.button(mut v, "reload profiles", "Retry Profiles", kit.Button {}, p, .ReloadProfiles)
         return
     }
-    if s.place is .Host && !s.can_choose_checkout(known) && s.project() is .Some(project)
-        && project.locations.any({ l => l.is_git_repository ?? false }) {
-        let hint = "A sandbox has its own checkout. Choose a regular machine to create a worktree."
-        v.text("worktree hint", hint, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
-    }
     if !(s.place is .Sandbox(_)) { return }
     if s.capacity() is .Checking { note(mut v, "Checking availability…", p); return }
     if s.setup.run is .Preparing(_, _, stage) { note(mut v, stage.title(), p) }
