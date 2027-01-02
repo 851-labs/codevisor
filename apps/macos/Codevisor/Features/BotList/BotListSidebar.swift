@@ -163,13 +163,7 @@ struct BotListSidebar: View {
   }
 
   private func setArchived(_ bot: Bot, _ isArchived: Bool) {
-    Task {
-      do {
-        try await environment.bots.setArchived(bot, isArchived)
-      } catch {
-        ErrorReporter.shared.report(isArchived ? "Couldn't archive bot" : "Couldn't unarchive bot", error: error)
-      }
-    }
+    Task { await environment.setBotArchived(bot, isArchived) }
   }
 
   private func select(_ bot: Bot) {

@@ -46,6 +46,7 @@ struct HomeView: View {
   @State var botEditor: BotEditorTarget?
   @State var botHeaderWindowBottom: CGFloat = 0
   @State var deletingBot: Bot?
+  @State var botFailure: BotActionFailure?
   @State var renamingWorkspace: Workspace?
   @State var workspaceRenameTitle = ""
   @State var sectionPrompt: SectionPrompt?
