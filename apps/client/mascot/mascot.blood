@@ -25,30 +25,8 @@ pub fn portrait_style(side: f32) -> ui.Style {
 }
 
 /// In a square of `side`.
-pub fn draw<Msg: std.Clone>(
-    mut v: ui.View<Msg>, b: api.BotMascot, side: f32, activity: Activity, framing: Framing
-) {
-    if activity is .Working {
-        v.keep_moving()
-        return figure(mut v, b, side, activity, framing)
-    }
-    // One that rests is drawn once, and then only copied from frame to frame.
-    if move v.begin_memo("mascot", stamp_of(b, side, activity, framing)) is .Some(same) {
-        figure(mut v, b, side, activity, framing)
-        v.end_memo(move same)
-    }
-}
-priv fn stamp_of(b: api.BotMascot, side: f32, activity: Activity, framing: Framing) -> u64 {
-    let hat = ui.Stamp.stamp((b.hat.clone(), b.hat_color.clone()))
-    let eyewear = ui.Stamp.stamp((b.eyewear.clone(), b.eyewear_color.clone()))
-    let out = ui.stamp_mix(ui.stamp_mix(ui.Stamp.stamp(b.color), hat), ui.stamp_mix(eyewear, ui.Stamp.stamp(side)))
-    let pose: u64 = match activity { .Idle => 0, .Asleep => 1, .Working | .StillWorking => 2 }
-    let cut: u64 = match framing { .Figure => 0, .Portrait => 1, .Avatar => 2 }
-    ui.stamp_mix(out, pose * 3 + cut)
-}
-priv fn figure<Msg>(
-    mut v: ui.View<Msg>, b: api.BotMascot, side: f32, activity: Activity, framing: Framing
-) {
+pub fn draw<Msg>(mut v: ui.View<Msg>, b: api.BotMascot, side: f32, activity: Activity, framing: Framing) {
+    if activity is .Working { v.keep_moving() }
     let hat = HATS.find_index({ x => x.id == b.hat })
     let eyewear = EYEWEAR.find_index({ x => x.id == b.eyewear })
     let pose = match activity { .Idle => IDLE, .Asleep => ASLEEP, .Working | .StillWorking => WORKING }
@@ -131,8 +109,25 @@ fn Item.chosen(i: Item, color: str) -> Option<u64> {
     .None
 }
 
+/// The tables are text: the language copies a table of numbers as a whole for each one that is read from it. Every
+/// number has as many signs as its column, of ninety that need nothing before them in a text.
+priv fn number(table: [u8], at: u64, signs: u64) -> u64 {
+    let out = 0u64
+    for i in at..at + signs {
+        let sign = table[i].to_u64()
+        out = out * 90 + sign - 35 - (if sign > 36 { 1 } else { 0 }) - (if sign > 92 { 1 } else { 0 })
+    }
+    out
+}
 /// Triangles between `first` and `end` that fade from one tone to the other.
 @derive(Copy) struct Layer { corner: u64, first: u64, end: u64, from: Tone, to: Tone }
+fn Layer.read(n: u64) -> Layer {
+    let (all, at) = (std.bytes.of_str(LAYERS), n * 15)
+    Layer {
+        corner: number(all, at, 3), first: number(all, at + 3, 3), end: number(all, at + 6, 3)
+        from: Tone.read(all, at + 9), to: Tone.read(all, at + 12)
+    }
+}
 /// Where a color is in `INKS`.
 @derive(Copy) enum Tone {
     Same(u64)
@@ -143,6 +138,10 @@ fn Item.chosen(i: Item, color: str) -> Option<u64> {
     /// One for each body, and then for each color that can be chosen again one for each body.
     OfBoth(u64)
 }
+priv fn Tone.read(table: [u8], at: u64) -> Tone {
+    let place = number(table, at + 1, 2)
+    match number(table, at, 1) { 0 => .Same(place), 1 => .OfBody(place), 2 => .OfItem(place), _ => .OfBoth(place) }
+}
 @derive(Copy) struct Colors { body: u64, chosen: Option<u64> }
 fn Colors.ink(c: Colors, t: Tone) -> ui.Color {
     let at = match t {
@@ -150,32 +149,35 @@ fn Colors.ink(c: Colors, t: Tone) -> ui.Color {
         .OfItem(at) => at + if c.chosen is .Some(i) { BODIES.len() + i } else { c.body }
         .OfBoth(at) => at + c.body + if c.chosen is .Some(i) { (i + 1) * BODIES.len() } else { 0 }
     }
-    let ink = INKS[at]
+    let ink = number(std.bytes.of_str(INKS), at * 5, 5).to_u32()
     ui.Color.from_rgb(ink >> 8, (ink & 255).to_f32() / 255.0)
 }
 
 @derive(Copy) struct Pen { place: Place, fine: bool }
 priv fn Pen.lay<Msg>(p: Pen, mut v: ui.View<Msg>, part: Part, colors: Colors) {
     let run = if p.fine { part.large } else { part.small }
+    let sides = std.bytes.of_str(TRIANGLES)
     for n in run.first..run.end {
-        let layer = LAYERS[n]
+        let layer = Layer.read(n)
         let (from, to) = (colors.ink(layer.from), colors.ink(layer.to))
-        for at in layer.first / 4..layer.end / 4 {
-            let i = at * 4
-            let (a, ink_a) = p.corner(layer, TRIANGLES[i], from, to)
-            let (b, ink_b) = p.corner(layer, TRIANGLES[i + 1], from, to)
-            let (c, ink_c) = p.corner(layer, TRIANGLES[i + 2], from, to)
+        for triangle in layer.first / 4..layer.end / 4 {
+            let at = triangle * 8
+            let (a, ink_a) = p.corner(layer, number(sides, at, 2), from, to)
+            let (b, ink_b) = p.corner(layer, number(sides, at + 2, 2), from, to)
+            let (c, ink_c) = p.corner(layer, number(sides, at + 4, 2), from, to)
             // Its sides inside of a shape have no soft edge, or they would show.
-            let sides = TRIANGLES[i + 3].to_u32() * ui.engine.TRI_SHARP_AB
+            let inner = number(sides, at + 6, 2).to_u32() * ui.engine.TRI_SHARP_AB
             v.tri(ui.engine.tri_inst(
-                a.0, a.1, b.0, b.1, c.0, c.1, ink_a, ink_b, ink_c, 1.0, ui.engine.NO_CLIP, sides
+                a.0, a.1, b.0, b.1, c.0, c.1, ink_a, ink_b, ink_c, 1.0, ui.engine.NO_CLIP, inner
             ))
         }
     }
 }
-priv fn Pen.corner(p: Pen, l: Layer, at: u16, from: ui.Color, to: ui.Color) -> ((f32, f32), ui.Color) {
-    let i = l.corner + at.to_u64() * 3
-    let point = p.place.at(CORNERS[i].to_f32() / 10.0, CORNERS[i + 1].to_f32() / 10.0)
-    let share = CORNERS[i + 2]
-    (point, if share == 0 { from } else { ui.Color.mix_srgb(from, to, share.to_f32() / 255.0) })
+/// Corners are in tenths of a point, from 150 points to the left of the artwork and above it.
+priv fn Pen.corner(p: Pen, l: Layer, corner: u64, from: ui.Color, to: ui.Color) -> ((f32, f32), ui.Color) {
+    let (all, at) = (std.bytes.of_str(CORNERS), (l.corner + corner * 3) * 2)
+    let x = number(all, at, 2).to_f32() / 10.0 - 150.0
+    let y = number(all, at + 2, 2).to_f32() / 10.0 - 150.0
+    let share = number(all, at + 4, 2)
+    (p.place.at(x, y), if share == 0 { from } else { ui.Color.mix_srgb(from, to, share.to_f32() / 255.0) })
 }

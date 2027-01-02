@@ -13,7 +13,7 @@ priv const FADE_FROM: f32 = 0.25
 
 priv fn ink(strength: f32, p: kit.Palette) -> ui.Color { p.label.with_alpha(p.label.alpha() * strength) }
 /// Draws them in the open container, which is `EXAMPLE_W` by `EXAMPLE_H`.
-pub fn draw_example<M: std.Clone>(mut v: ui.View<M>, p: kit.Palette) {
+pub fn draw_example<M>(mut v: ui.View<M>, p: kit.Palette) {
     let y: f32 = 0.0
     let faces: Vec<(f32, str)> = []
     for (color, name, lines) in [

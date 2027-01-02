@@ -115,14 +115,14 @@ class Tables {
   private tone(autos: ReadonlyArray<number>, offers: number, chosen: Chosen): string {
     const few = Array.from({ length: offers }, (_, i) => [chosen(i, 0), chosen(i, 1)])
     if ([...autos, ...few.flat()].every((ink) => ink === autos[0]))
-      return `.Same(${this.row([autos[0]!])})`
-    if (few.every((inks) => isSame(inks, autos))) return `.OfBody(${this.row(autos)})`
+      return digits(0, 1) + digits(this.row([autos[0]!]))
+    if (few.every((inks) => isSame(inks, autos))) return digits(1, 1) + digits(this.row(autos))
     if (few.every(([one, other]) => one === other))
-      return `.OfItem(${this.row([...autos, ...few.map(([ink]) => ink!)])})`
+      return digits(2, 1) + digits(this.row([...autos, ...few.map(([ink]) => ink!)]))
     const all = Array.from({ length: offers * autos.length }, (_, i) =>
       chosen(Math.floor(i / autos.length), i % autos.length)
     )
-    return `.OfBoth(${this.row([...autos, ...all])})`
+    return digits(3, 1) + digits(this.row([...autos, ...all]))
   }
 
   part(cut: Cut, pose: Pose, { offers = [], wears }: Wearing): string {
@@ -167,18 +167,32 @@ class Tables {
     this.corners.push(...corners)
     this.triangles.push(...triangles)
     this.layers.push(
-      `Layer { corner: ${corner}, first: ${first}, end: ${this.triangles.length}, from: ${from}, to: ${to} }`
+      digits(corner, 3) + digits(first, 3) + digits(this.triangles.length, 3) + from + to
     )
   }
 
   text(): string {
+    const corners = this.corners.map((value, i) => digits(i % 3 < 2 ? value + BELOW : value))
     return [
-      `const CORNERS: [i16; ${this.corners.length}] = [${this.corners.join(",")}]`,
-      `const TRIANGLES: [u16; ${this.triangles.length}] = [${this.triangles.join(",")}]`,
-      `const INKS: [u32; ${this.inks.length}] = [${this.inks.join(",")}]`,
-      `const LAYERS: [Layer; ${this.layers.length}] = [\n    ${this.layers.join("\n    ")}\n]`
+      `const CORNERS: str = "${corners.join("")}"`,
+      `const TRIANGLES: str = "${this.triangles.map((value) => digits(value)).join("")}"`,
+      `const INKS: str = "${this.inks.map((ink) => digits(ink, 5)).join("")}"`,
+      `const LAYERS: str = "${this.layers.join("")}"`
     ].join("\n")
   }
+}
+
+const BELOW = 1500
+const SIGNS = Array.from({ length: 92 }, (_, i) => String.fromCodePoint(35 + i)).filter(
+  (sign) => !"$\\".includes(sign)
+)
+const digits = (value: number, count = 2): string => {
+  const all = Array.from(
+    { length: count },
+    (_, i) => SIGNS[Math.floor(value / SIGNS.length ** (count - 1 - i)) % SIGNS.length]!
+  )
+  if (value < 0 || value >= SIGNS.length ** count) throw new Error(`too large a number: ${value}`)
+  return all.join("")
 }
 
 const listOf = (name: string, type: string, rows: ReadonlyArray<string>): string =>

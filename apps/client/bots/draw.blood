@@ -64,7 +64,7 @@ priv fn State.participant(s: State, id: str, p: kit.Palette, mut v: ui.View<Msg>
 }
 
 /// BotMascotAvatar uses the same light backdrop in both appearances, with the feet below the crop.
-pub fn badge<Message: std.Clone>(
+pub fn badge<Message>(
     mut v: ui.View<Message>, key: str, look: api.BotMascot, at: ui.Rect, pose: client.mascot.Activity = .Idle
 ) {
     let style = client.mascot.portrait_style(at.w)

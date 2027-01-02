@@ -44,7 +44,7 @@ test "a hat has the color that was chosen, or else one that goes with the body" 
     let plain = Colors { body: 0, chosen: .None }
     let changed: u64 = 0
     for n in beanie.idle.small.first..beanie.idle.small.end {
-        if red.ink(LAYERS[n].from) != plain.ink(LAYERS[n].from) { changed += 1 }
+        if red.ink(Layer.read(n).from) != plain.ink(Layer.read(n).from) { changed += 1 }
     }
     assert changed > 0
 }
