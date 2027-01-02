@@ -7,7 +7,10 @@ fn require_local_host(app: server.app.App) fails { server.http.Refused } { if se
 
 fn local_providers(app: server.app.App) -> server.values.Value needs { server.gauges.Machine } {
     if server.managed.is_managed(app) { return server.values.object().with("providers", server.values.list([])).with("capabilities", server.values.texts([])).with("maximums", server.values.object()) }
-    server.values.object().with("providers", server.values.list(provider_infos())).with("capabilities", server.values.texts(host_capabilities())).with("maximums", host_maximums())
+    let can = server.values.object().with("providers", server.values.list(provider_infos())).with("capabilities", server.values.texts(host_capabilities()))
+    let obstacles = host_obstacles()
+    if !obstacles.names().is_empty() { can = can.with("unavailable", obstacles) }
+    can.with("maximums", host_maximums())
 }
 
 fn with_assigned_project(app: server.app.App, body: server.values.Value) -> server.values.Value {

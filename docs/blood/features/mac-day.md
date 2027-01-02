@@ -41,7 +41,6 @@ The packaged app on virtual Macs with macOS 26.6, a server of its own with scrat
 ## Found and still open
 
 - A Word file says only “Binary file”, where the Swift app shows it.
-- A Mac before macOS 26 is offered for Apple Containers.
 
 ## Not on a virtual Mac
 

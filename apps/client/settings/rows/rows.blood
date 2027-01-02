@@ -152,6 +152,8 @@ pub enum Control<M> {
     pub detail: str = ""
     /// Those with the same section are together in the menu, under its name.
     pub section: str = ""
+    /// Why nobody can choose it. It stands in the menu in gray then, with these words beside its title.
+    pub obstacle: Option<str> = .None
 }
 pub fn Choice.new(id: str, title: str) -> Choice { Choice { id: id.clone(), title: title.clone() } }
 /// What a picture shows: a small window in one of the looks.

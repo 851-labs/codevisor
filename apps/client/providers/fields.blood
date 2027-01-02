@@ -7,13 +7,18 @@ pub enum Input {
     Secret { is_saved: bool }
     Switch
     Menu(Vec<api.SandboxAccountMaximumsResponseChoice>)
-    /// One of the person's Macs, by the id of its server.
-    Mac(Vec<Host>)
+    /// One of the person's Macs, by the id of its server. Those that can't are there too when they say why.
+    Mac(Vec<MacChoice>)
 }
-/// A Mac that can run machines itself.
+@derive(Eq) pub struct MacChoice { pub server: str, pub name: str, pub obstacle: Option<str> = .None }
+/// A Mac of the person, and what it can run itself.
 @derive(Eq) pub struct Host {
     pub server: str, pub name: str, pub capabilities: Vec<str>, pub maximums: std.Map<str, std.Map<str, i64>>
+    /// What it can't do although it is a Mac, and why, by capability.
+    pub obstacles: std.Map<str, str> = std.Map.new<str, str>()
 }
+/// Why it can't do what is wanted. None when it can, and for one that says nothing about it.
+pub fn Host.obstacle(h: Host, capability: Option<str>) -> Option<str> { h.obstacles.get_cloned(capability?) }
 /// A field as it stands now.
 pub struct Shown {
     pub field: api.SandboxField
@@ -57,10 +62,17 @@ priv fn Source.input(s: Source, f: api.SandboxField, move value: str) -> (Input,
     if f.type_ is .Secret { return (.Secret { is_saved: s.secrets.contains(f.key) }, move value) }
     if f.type_ is .Boolean { return (.Switch, move value) }
     if f.type_ is .Machine {
-        let able = [h.clone() for h in s.hosts if can(h, f.capability)]
+        let macs: Vec<MacChoice> = []
+        for h in s.hosts {
+            if can(h, f.capability) { macs.push(MacChoice { server: h.server.clone(), name: h.name.clone() }) }
+        }
         // Nobody has to choose the only one.
-        if value.is_empty() && able.len() == 1 { value = able[0].server.clone() }
-        return (.Mac(move able), move value)
+        if value.is_empty() && macs.len() == 1 { value = macs[0].server.clone() }
+        for h in s.hosts {
+            let .Some(why) = h.obstacle(f.capability) else { continue }
+            macs.push(MacChoice { server: h.server.clone(), name: h.name.clone(), obstacle: .Some(why) })
+        }
+        return (.Mac(move macs), move value)
     }
     let saved = if s.saved.get_view(f.key) is .Some(v) { text_of(v) } else { "" }
     let most: Option<f64> = match s.maximums.lookup(f.key) { .Some(n) => .Some(n.to_f64()), .None => .None }

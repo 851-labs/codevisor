@@ -43,6 +43,28 @@ pub fn fields_of(definition: server.values.Value) -> Vec<server.values.Value> {
 
 pub fn runs_here(provider: str) -> bool { provider == ORCHARD || std.os.target() == .MacOs && std.os.host_cpu() == .Aarch64 }
 
+pub fn obstacle(provider: str) -> Option<str> needs { server.gauges.Machine } {
+    if provider == ORCHARD || std.os.target() != .MacOs { return .None }
+    obstacle_on(provider, std.os.host_cpu() == .Aarch64, server.gauges.system_release())
+}
+
+priv const KERNEL_OF_MACOS_26: u64 = 25
+
+priv fn obstacle_on(provider: str, has_apple_silicon: bool, kernel: str) -> Option<str> {
+    if !has_apple_silicon { return .Some("Needs a Mac with Apple silicon") }
+    let release = server.text.leading_number(kernel) ?? return .None
+    if provider == APPLE_CONTAINER && release < KERNEL_OF_MACOS_26 { return .Some("Needs macOS 26 or later") }
+    .None
+}
+
+test "an Intel Mac runs no machines, and one before macOS 26 only those of Tart" {
+    for (provider, has_apple_silicon, kernel, words) in [
+        ("tart", true, "24.6.0", ""), ("apple-container", true, "24.6.0", "Needs macOS 26 or later")
+        ("apple-container", true, "25.0.0", ""), ("apple-container", true, "27.0.0", ""), ("apple-container", true, "", "")
+        ("tart", false, "24.6.0", "Needs a Mac with Apple silicon"), ("apple-container", false, "25.6.0", "Needs a Mac with Apple silicon")
+    ] { assert (obstacle_on(provider, has_apple_silicon, kernel) ?? "") == words }
+}
+
 pub fn Provider.name(provider: Provider) -> str { if definition_of(provider.id) is .Some(known) { known.said("displayName") } else { provider.id.clone() } }
 
 pub fn Provider.unavailable_reason(provider: Provider, app: server.app.App, options: server.values.Value) -> Option<str> needs { server.app.AppHost } fails { server.thrown.Thrown } {

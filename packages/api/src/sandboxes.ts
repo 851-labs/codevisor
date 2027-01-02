@@ -273,6 +273,7 @@ export type SandboxProviderInfo = typeof SandboxProviderInfo.Type
 export const SandboxProvidersResponse = Schema.Struct({
   providers: Schema.Array(SandboxProviderInfo),
   capabilities: Schema.Array(Schema.String),
+  unavailable: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   maximums: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Number))
 })
 export type SandboxProvidersResponse = typeof SandboxProvidersResponse.Type

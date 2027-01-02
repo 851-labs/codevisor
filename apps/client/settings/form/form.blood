@@ -263,8 +263,10 @@ priv fn open_menu<M: std.Clone + std.Storable>(r: client.settings.rows.Row<M>, m
             menu.header(o.section)
             section = o.section.clone()
         }
-        menu.item(o.title, .Send(msg.clone(), .Choice(o.id.clone())))
+        let label = if o.obstacle is .Some(why) { "${o.title} · $why" } else { o.title.clone() }
+        menu.item(label, .Send(msg.clone(), .Choice(o.id.clone())))
         menu.checked(o.id == selected)
+        menu.enabled(o.obstacle is .None)
     }
     if !more.is_empty() { menu.line() }
     for b in more {

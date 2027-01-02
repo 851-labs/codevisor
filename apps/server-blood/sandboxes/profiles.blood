@@ -26,14 +26,25 @@ pub fn availability(app: server.app.App) -> Vec<server.values.Value> needs { ser
 
 pub fn provider_infos() -> Vec<server.values.Value> { definitions() }
 
-pub fn host_capabilities() -> Vec<str> {
+pub fn host_capabilities() -> Vec<str> needs { server.gauges.Machine } {
     let shown: Vec<str> = []
     for definition in definitions() {
-        if !server.vms.runs_here(definition.said("id")) { continue }
-        for field in server.vms.fields_of(definition) { if is_machine_field(field) && field.has("capability") { shown.push(field.said("capability")) } }
+        let id = definition.said("id")
+        if server.vms.runs_here(id) && server.vms.obstacle(id) is .None { shown.append_move(capabilities_of(definition)) }
     }
     shown
 }
+
+fn host_obstacles() -> server.values.Value needs { server.gauges.Machine } {
+    let shown = server.values.object()
+    for definition in definitions() {
+        let .Some(why) = server.vms.obstacle(definition.said("id")) else { continue }
+        for capability in capabilities_of(definition) { shown.put(capability.clone(), server.values.text(why)) }
+    }
+    shown
+}
+
+priv fn capabilities_of(definition: server.values.Value) -> Vec<str> { [field.said("capability") for field in server.vms.fields_of(definition) if is_machine_field(field) && field.has("capability")] }
 
 pub fn host_maximums() -> server.values.Value needs { server.gauges.Machine } {
     let shown = server.values.object()

@@ -144,16 +144,20 @@ pub fn State.trouble(s: State) -> Option<str> {
 }
 pub fn State.needs_consent(s: State) -> bool { s.consent.value() is .Some(now) && !now.agreed }
 pub fn State.agreement(s: State) -> client.remote.Ask { s.agreement.clone() }
-/// The Macs that can run machines themselves.
+/// Whether whoever said this is a Mac that runs machines itself, or can say why it doesn't.
+fn is_from_a_mac(can: api.SandboxProvidersResponse) -> bool {
+    !can.capabilities.is_empty() || can.unavailable is .Some(why) && !why.is_empty()
+}
+/// The Macs that can run machines themselves, and those that say why they can't.
 pub fn State.hosts(s: State) -> Vec<Host> {
     let out: Vec<Host> = []
     for m in s.machines {
         let .Some(can) = s.macs.of(m.id) else { continue }
-        if can.capabilities.is_empty() { continue }
+        if !is_from_a_mac(can) { continue }
         let .Some(who) = s.infos.of(m.id) else { continue }
         out.push(Host {
             server: who.id.clone(), name: m.name.clone(), capabilities: can.capabilities.clone()
-            maximums: can.maximums.clone()
+            maximums: can.maximums.clone(), obstacles: can.unavailable.clone() ?? std.Map.new<str, str>()
         })
     }
     out

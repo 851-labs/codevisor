@@ -6,6 +6,7 @@ fn search_menu<M>(r: client.settings.rows.Row<M>) -> kit.ComboMenu {
     let .Choice { options, selected, more, .. } = r.control else { return kit.ComboMenu { options: [] } }
     let menu = kit.ComboMenu { options: [], selected: "value-$selected" }
     for o in options {
+        if o.obstacle is .Some(_) { continue }
         menu.options.push(kit.ComboOption {
             id: "value-${o.id}", title: o.title.clone(), detail: o.menu_detail.clone(), section: o.section.clone()
         })
@@ -33,7 +34,7 @@ priv fn chosen<M: std.Clone + std.Storable>(row: client.settings.rows.Row<M>, id
     if row.is_off() { return .None }
     let .Choice { msg, options, more, .. } = row.control else { return .None }
     for o in options {
-        if id == "value-${o.id}" { return .Some(.Sent(msg.clone(), .Choice(o.id.clone()))) }
+        if o.obstacle is .None && id == "value-${o.id}" { return .Some(.Sent(msg.clone(), .Choice(o.id.clone()))) }
     }
     for b in more {
         if b.is_enabled && id == "action-${b.title}" {

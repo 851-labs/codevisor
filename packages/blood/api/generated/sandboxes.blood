@@ -407,6 +407,7 @@ impl std.Json for SandboxFieldSection {
 @derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxProvidersResponse {
     pub providers: Vec<SandboxProviderInfo>
     pub capabilities: Vec<str>
+    @std.Json(omit_empty: true) pub unavailable: Option<std.Map<str, str>> = .None
     pub maximums: std.Map<str, std.Map<str, i64>>
 }
 

@@ -37,7 +37,7 @@ priv fn definition_2(name: str) -> str {
         "SandboxProfilesResponse" => r##"["o",["profiles",["a","@SandboxProfile"]]]"##,
         "SandboxProviderInfo" => r##"["o",["id","@SandboxProviderKind"],["displayName","s"],["setupInstructions?","s"],["sandboxNoun","s"],["platform",["l","linux","darwin","win32"]],["tested","b"],["accountFields",["a","@SandboxField"]],["profileFields",["a","@SandboxField"]]]"##,
         "SandboxProviderKind" => r##"["l","tart","tart-orchard","apple-container","e2b","modal","vercel","daytona","instabox","runpod"]"##,
-        "SandboxProvidersResponse" => r##"["o",["providers",["a","@SandboxProviderInfo"]],["capabilities",["a","s"]],["maximums",["r",["r","n"]]]]"##,
+        "SandboxProvidersResponse" => r##"["o",["providers",["a","@SandboxProviderInfo"]],["capabilities",["a","s"]],["unavailable?",["r","s"]],["maximums",["r",["r","n"]]]]"##,
         "SandboxSetupLog" => r##"["o",["machineId","s"],["stage","@SandboxSetupStage"],["stream",["l","stdout","stderr"]],["line","s"]]"##,
         "SandboxSetupLogResponse" => r##"["o",["lines",["a","@SandboxSetupLog"]]]"##,
         "SandboxSetupStage" => r##"["l","tart","container","image","create","boot","install","signIn","sync","clone"]"##,

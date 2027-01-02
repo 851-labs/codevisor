@@ -108,6 +108,10 @@ Everything not listed here should behave the same. If it doesn't, that's a bug.
 - Muse's and Antigravity's shared sign-ins aren't refreshed, because their endpoints aren't known.
   Node sends them to Claude's.
 
+## Sandboxes on a Mac
+
+- A Mac before macOS 26 doesn't offer Apple Containers, and an Intel Mac neither those nor Tart. `GET /v1/sandbox-providers` says why in `unavailable`, by capability. Node offers them on every Mac with Apple silicon and refuses when one starts.
+
 ## Cloud sandboxes
 
 - The sandbox runs the normal server program with the runner as its child.

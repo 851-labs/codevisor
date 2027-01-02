@@ -181,7 +181,7 @@ priv fn State.take(mut s: State, e: Event) -> Option<Turn> {
                 for v in now.providers { if !s.named.any({ old => old.id == v.id }) { s.named.push(v.clone()) } }
             }
             s.vendors.take(e.id, answer.clone())
-            if s.macs.take(e.id, answer.clone()) && answer is .Ok(can) && !can.capabilities.is_empty() {
+            if s.macs.take(e.id, answer.clone()) && answer is .Ok(can) && is_from_a_mac(can) {
                 for one in s.macs.each() {
                     if s.infos.of(one.id) is .None && s.infos.load_of(one.id) is .Some(l) && l.ask() is .Rest {
                         s.infos.want(.Some(one.id.clone()))

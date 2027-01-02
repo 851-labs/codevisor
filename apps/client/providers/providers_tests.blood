@@ -67,6 +67,25 @@ test "fields follow the system, the sizes stop at what the account may rent, and
     f.write("platform", "darwin")
     assert value(f.shown(), "cpu") is .None && value(f.shown(), "platform") == .Some("darwin")
 }
+test "a Mac that can't stands behind the others with its reason, and the only one that can is chosen" {
+    let needs = "Needs macOS 26 or later"
+    let host: fn(str, bool) -> Host = { name, can_run =>
+        let obstacles = std.Map.new<str, str>()
+        if !can_run { obstacles.insert("apple-container", "Needs macOS 26 or later") }
+        let capabilities: Vec<str> = if can_run { ["tart", "apple-container"] } else { ["tart"] }
+        let maximums = std.Map.new<str, std.Map<str, i64>>()
+        Host { server: name.clone(), name: name.clone(), capabilities, maximums, obstacles }
+    }
+    let mac = api.SandboxField { capability: .Some("apple-container"), required: true, ..field("server", .Machine) }
+    let tart = api.SandboxProviderInfo { account_fields: [mac], ..vendor() }
+    let asks = Form { vendor: tart, subject: .NewAccount, name: "" }
+    let two = asks.knowing(.None, [host("old", false), host("new", true)], "")
+    assert value(two.shown(), "server") == .Some("new") && two.is_complete({ _ => 0 })
+    assert two.shown()[0].input is .Mac(all) && [m.name.clone() for m in all] == ["new", "old"]
+        && all[0].obstacle is .None && all[1].obstacle == .Some(needs)
+    let one = asks.knowing(.None, [host("old", false)], "")
+    assert value(one.shown(), "server") == .Some("") && !one.is_complete({ _ => 0 })
+}
 test "a request has numbers as numbers and a key only from its field" {
     let f = Form.of_profile(profile("p", 2), vendor())
     f.write(NAME, "  Large ")
