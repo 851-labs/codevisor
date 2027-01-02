@@ -18,6 +18,7 @@ pub fn State.draw(
     let refused = s.refused_files()
     if refused is .Some(_) { c.reserve_notice() }
     if s.art.dark != p.dark { v.tell(.DarkSigns(p.dark)) }
+    if s.unsaid is .Some(_) && v.has_reader() { v.tell(.SayAnswer) }
     let n = s.known.items.len()
     let proposal = n > 0 && s.known.items[n - 1] is .Turn(t) && t.proposal is .Some(_)
     let ask = s.questions.height(proposal)

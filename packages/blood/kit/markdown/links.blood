@@ -28,7 +28,8 @@ pub fn draw_links<M>(
             }
             if seen == .Some(link) { continue }
             seen = .Some(link)
-            if top + b.line_height_at(l) < a.visible_top || top > a.visible_bottom { continue }
+            let in_sight = top + b.line_height_at(l) >= a.visible_top && top <= a.visible_bottom
+            if !in_sight && !a.for_reader { continue }
             let words = link_words(a.doc, piece, link)
             let at = kit.open_place_at(mut v, "link$index-$link", x + b.line_inset(l) + left, top)
             if is_image_link(a.doc.links[link.to_u64()]) {

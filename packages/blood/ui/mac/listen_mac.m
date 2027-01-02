@@ -66,6 +66,23 @@ static void listen_to_lines(UiA11yElement *el) {
     }
 }
 
+// What the cursor comes to when it jumps through a list from its start, by each thing that the list lets it jump by.
+static void jump_through(NSAccessibilityElement *list) {
+    for (NSAccessibilityCustomRotor *rotor in list.accessibilityCustomRotors) {
+        NSString *kind = rotor.type == NSAccessibilityCustomRotorTypeHeading ? @"headings"
+            : rotor.type == NSAccessibilityCustomRotorTypeLink ? @"links" : rotor.label;
+        NSAccessibilityCustomRotorSearchParameters *search = [NSAccessibilityCustomRotorSearchParameters new];
+        search.searchDirection = NSAccessibilityCustomRotorSearchDirectionNext;
+        search.filterString = @"";
+        for (NSUInteger i = 0; i < 1000; i++) {
+            NSAccessibilityCustomRotorItemResult *hit = [rotor.itemSearchDelegate rotor:rotor resultForSearchParameters:search];
+            if (!hit) break;
+            line([@"jump by " stringByAppendingString:kind], words_of((id)hit.targetElement));
+            search.currentItem = hit;
+        }
+    }
+}
+
 static void listen_to(id each) {
     NSAccessibilityElement *el = each;
     NSAccessibilityRole role = el.accessibilityRole;
@@ -91,6 +108,7 @@ static void listen_to(id each) {
     if (holds) {
         if (words.length > 0) line(@"group", words);
         for (id child in el.accessibilityChildrenInNavigationOrder) listen_to(child);
+        jump_through(el);
         return;
     }
     NSString *kind = el.accessibilityRoleDescription ?: role;

@@ -111,6 +111,8 @@ pub const A11Y_ACT_PRESS: u32 = 1u32
 pub const A11Y_ACT_FOCUS: u32 = 2u32
 pub const A11Y_ACT_VOICE: u32 = 3u32
 pub const A11Y_ACT_MENU: u32 = 4u32
+pub const A11Y_ACT_PAGE_UP: u32 = 7u32
+pub const A11Y_ACT_PAGE_DOWN: u32 = 8u32
 
 /// Wire key codes carried in `HostEvent.a` (matching `UI_KEY_*` in `packages/blood/ui/ui_host_abi.h`).
 /// Arrows (`0xF700..0xF703`) and navigation/editing keys (`0xF727..0xF72D`) keep `HostEvent` unchanged.
@@ -895,8 +897,19 @@ priv fn begin_host_dispatch<Msg: std.Clone>(
         let (drv, pump) = InputDriver.begin_input_with_meta(mut w, .Down { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 }, 0u64, InputMeta { button: .Right, time_ns: w.now_ns })
         return (true, move drv, move pump)
     }
+    if ev.kind == EV_A11Y_ACTION && (ev.mods == A11Y_ACT_PAGE_UP || ev.mods == A11Y_ACT_PAGE_DOWN) {
+        let .Some(wheel) = reader_page(w, a11y_event_id(ev), ev.mods == A11Y_ACT_PAGE_DOWN) else {
+            return (false, InputDriver {}, .Done)
+        }
+        let (drv, pump) = InputDriver.begin_input_with_meta(mut w, wheel, 0u64, InputMeta { time_ns: w.now_ns })
+        return (true, move drv, move pump)
+    }
     if ev.kind == EV_A11Y_ACTION && ev.mods == A11Y_ACT_VOICE {
         let id = a11y_event_id(ev)
+        if tell_reader(mut w, id) is .Some((drv, pump)) {
+            let _ = w.eph.voice_to(id)
+            return (true, move drv, move pump)
+        }
         if reader_wheel(w, id) is .Some(wheel) {
             let _ = w.eph.voice_to(id)
             let (drv, pump) = InputDriver.begin_input_with_meta(mut w, wheel, 0u64, InputMeta { time_ns: w.now_ns })

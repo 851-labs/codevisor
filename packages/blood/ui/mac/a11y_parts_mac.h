@@ -10,6 +10,9 @@ typedef enum { UI_A11Y_PART_ROW, UI_A11Y_PART_CELL, UI_A11Y_PART_WORDS, UI_A11Y_
 @end
 
 static NSAccessibilityActionName const SCROLL_TO_VISIBLE = @"AXScrollToVisible";
+// What scroll views of AppKit have, and VoiceOver does for its keys that turn a page.
+static NSAccessibilityActionName const PAGE_UP = @"AXScrollUpByPage";
+static NSAccessibilityActionName const PAGE_DOWN = @"AXScrollDownByPage";
 
 @interface UiA11yElement (Table)
 - (UiA11yPart *)part:(UiA11yPartKind)kind;

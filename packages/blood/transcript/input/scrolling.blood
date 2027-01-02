@@ -98,7 +98,7 @@ fn State.on_wheel(mut s: State, e: WheelInput, now: u64) {
 }
 fn State.awaits_older_rows(s: State) -> bool { !s.rows.is_empty() && s.rows[0].shape is .History(.Loading) }
 /// Moves the page by `by` as far as there is room, and answers what is left of it.
-priv fn State.scroll_by(mut s: State, from: Anchor, up: f32, down: f32, by: f32) -> f32 {
+fn State.scroll_by(mut s: State, from: Anchor, up: f32, down: f32, by: f32) -> f32 {
     let step = by
     if s.overscroll != 0.0 {
         // Come back from past the end first.

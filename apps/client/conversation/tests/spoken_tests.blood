@@ -1,0 +1,38 @@
+/// An answer that comes while somebody goes through the chat with a screen reader.
+namespace client.conversation
+
+priv fn answering(id: str, progress: client.chats.Progress, text: str) -> client.chats.Change {
+    .Item(.Turn(client.chats.Turn {
+        id: id.clone(), progress: progress.clone()
+        parts: [.Said(client.chats.Message { id: "$id-1", text: text.clone() })]
+    }))
+}
+
+test "an answer that arrives is said to somebody with a screen reader, whose cursor stays where it is" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        say(mut d, .Whole(client.chats.Chat { items: [.Prompt(client.chats.Prompt { id: "p", text: "How many?" })] }))
+        let _ = d.scene.take_announced()
+        say(mut d, answering("one", .Running(.Writing), "There"))
+        say(mut d, answering("one", .Ended { seconds: 2 }, "There are **three**."))
+        d.draw_frames(2)
+        assert d.scene.take_announced().is_empty()
+        let question = [f.id for f in d.scene.outline() if f.name == "You"][0]
+        // What is over when the reader comes isn't news.
+        d.advance_ms(4000)
+        d.move_reader(question)
+        assert d.scene.take_announced().is_empty()
+        say(mut d, answering("two", .Running(.Writing), "And"))
+        d.draw_frames(2)
+        assert d.scene.take_announced().is_empty()
+        say(mut d, answering("two", .Ended { seconds: 2 }, "And **two** more."))
+        d.draw_frames(2)
+        assert d.scene.take_announced() == ["Answer: And two more."]
+        assert d.scene.outline().any({ f => f.id == question })
+        // The person stopped it, which is no answer.
+        say(mut d, answering("three", .Running(.Writing), "And"))
+        say(mut d, answering("three", .Stopped, "And"))
+        d.draw_frames(2)
+        assert d.scene.take_announced().is_empty()
+    }
+}

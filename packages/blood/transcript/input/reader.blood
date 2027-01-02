@@ -1,0 +1,63 @@
+/// The page goes where the cursor of a screen reader goes, and stays with it while an answer grows.
+namespace transcript
+
+/// How much of the page stays free before the cursor, where it goes on.
+priv const READER_ROOM: f32 = 0.25
+/// So near to the top the page no longer follows an answer.
+priv const READER_HOLD: f32 = 0.1
+
+/// What the cursor is on: a row, and how far below its top.
+@derive(Copy, Eq) struct ReaderSpot { row: RowId, within: f32 }
+@derive(Copy, Eq) enum ReaderWay {
+    /// It is in reach, and the page moves `by`.
+    Step { from: Anchor, up: f32, down: f32, by: f32 }
+    /// It jumped to a row that only was there for that. What it is on comes `below` the top of the window.
+    Jump { below: f32 }
+}
+/// `first` and `last` are the rows in reach.
+@derive(Copy, Eq) pub struct ReaderMove {
+    priv spot: ReaderSpot, priv way: ReaderWay, priv first: u64, priv last: u64
+}
+
+/// The cursor came to what begins `y` below the top of the window and is `h` tall.
+fn FrameLayout.reader_move(plan: FrameLayout, s: State, y: f32, h: f32) -> ReaderMove {
+    let first: view RowLayout = plan.rows[0]
+    let view = plan.page_size.h - s.top - plan.page_size.cover
+    let at = plan.scroll_position()
+    let way: ReaderWay = .Step {
+        from: at.anchor, up: at.up, down: at.down, by: ui.engine.reader_step(y - s.top, h, view)
+    }
+    let spot = ReaderSpot { row: s.rows[first.row].id, within: y - first.y }
+    for shown in plan.rows {
+        if y >= shown.y - 0.5 { spot = ReaderSpot { row: s.rows[shown.row].id, within: y - shown.y } }
+    }
+    for shown in plan.landmarks {
+        if y >= shown.y - 0.5 && y < shown.y + shown.h {
+            spot = ReaderSpot { row: s.rows[shown.row].id, within: y - shown.y }
+            way = .Jump { below: s.top + view * READER_ROOM }
+        }
+    }
+    ReaderMove { spot, way, first: first.row, last: plan.rows[plan.rows.len() - 1].row }
+}
+fn State.follow_reader(mut s: State, to: ReaderMove) {
+    s.reader = .Some(to.spot)
+    s.end_hold = .Free
+    let (first, last) = (to.first, to.last)
+    match to.way {
+        .Step { from, up, down, by } => if by != 0.0 { let _ = s.scroll_by(from, up, down, by) }
+        .Jump { below } => if s.row_index(to.spot.row) is .Some(row) {
+            s.stop_motion()
+            s.anchor = .Row { row, within: to.spot.within - below }
+            s.prepare_nearby_rows()
+            first = row
+            last = row
+        }
+    }
+    s.landmarks = s.find_landmarks(first, last)
+}
+/// The page follows an answer, and what the cursor is on is about to go out at its top.
+fn FrameLayout.loses_reader(plan: FrameLayout, s: State) -> bool {
+    let .Some(on) = s.reader else { return false }
+    let top = s.top + (plan.page_size.h - s.top - plan.page_size.cover) * READER_HOLD
+    plan.rows.any({ shown => s.rows[shown.row].id == on.row && shown.y + on.within < top })
+}

@@ -69,10 +69,13 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         .Event(event) => {
             let connection = event.connection.clone()
+            let before = s.running_turn()
             if !event.changes.is_empty() { s.hear(move event, now) }
+            s.note_end(move before, now)
             if connection is .Some(next) { s.connection_changed(next, mut cmds) }
             if s.stage is .Closed | .Failed { .. } { s.connection = .Hidden }
         }
+        .SayAnswer => s.say_answer(mut cmds)
         .Moved(machine) => s.home = .Some(move machine)
         .Opening(machine) => {
             s.home = .Some(move machine)

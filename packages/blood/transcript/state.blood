@@ -55,6 +55,9 @@ pub struct State {
     priv prepared: PreparedRows = PreparedRows {}
     priv anchor: Anchor = .End
     priv end_hold: EndHold = .Free
+    /// What the cursor of a screen reader is on, and the rows out of reach that it can jump to.
+    priv reader: Option<ReaderSpot> = .None
+    priv landmarks: Vec<RowId> = []
     /// The line measured at this scroll position. A different position invalidates it.
     priv reading: Option<ReadingLine> = .None
     /// Moves what is drawn away from `at`, and dies out.
@@ -139,7 +142,8 @@ fn State.prepare_at_end(mut s: State) {
 
 /// Goes to the end and stays there while rows grow. From elsewhere, the last page slides in.
 pub fn State.scroll_to_end(mut s: State, now: u64) {
-    if s.end_hold is .Disclosure(_) | .Finding { s.end_hold = .Free }
+    if s.end_hold is .Disclosure(_) | .Finding | .Reading { s.end_hold = .Free }
+    s.reader = .None
     if !(s.anchor is .End) {
         s.animate_from(motion.Pose { x: s.window_height, v: 0.0 }, motion.REFLOW.enter, now)
         s.prepare_at_end()

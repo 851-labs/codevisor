@@ -99,6 +99,7 @@ priv fn State.paint(
         v.tell(.HoldSelection(place.anchor))
     }
     if s.anchor is .Row { .. } && plan.final_room_below < 0.5 && free && !s.holds_end() { v.tell(.ReachedEnd) }
+    if s.anchor is .End && s.hand is .Free && plan.loses_reader(s) { v.tell(.HoldReader(place.anchor)) }
     if free && !s.is_moving(v.now_ns) && s.overscroll == 0.0 { plan.remember_line(s, mut v) }
     // A selection can start beside the words.
     if s.hand is .Selects { .. } { v.cursor(.Text) }
@@ -180,14 +181,20 @@ priv fn draw_rows(
     mut v: ui.View<Msg>, g: DrawContext, portrait: (mut ui.View<Msg>, Author, f32) -> (), clear: f32
 ) {
     let rows = g.plan.rows.view_of()
-    let first = rows[0].row
+    let topmost: view RowLayout = if !g.plan.landmarks.is_empty() && g.plan.landmarks[0].row < rows[0].row {
+        g.plan.landmarks[0]
+    } else { rows[0] }
+    let (first, count) = (topmost.row, rows.len() + g.plan.landmarks.len())
     let shown = ui.ListAt {
-        first, end: first + rows.len(), anchor: first, top: rows[0].y - clear, sticky: .None, count: g.s.rows.len()
+        first, end: first + count, anchor: first, top: topmost.y - clear, sticky: .None, count: g.s.rows.len()
     }
     v.list("rows", ui.Box { w: .Fill, h: .Fill }, shown) { mut v =>
+        for shown in g.plan.landmarks { if shown.row < rows[0].row { draw_entry(mut v, g, shown, portrait) } }
         for shown in rows { draw_entry(mut v, g, shown, portrait) }
+        for shown in g.plan.landmarks { if shown.row > rows[0].row { draw_entry(mut v, g, shown, portrait) } }
     }
     v.describe_name("Messages")
+    v.on_reader { at => .ReaderMoved(g.plan.reader_move(g.s, at.y + clear, at.h)) }
 }
 
 fn draw_row(mut v: ui.View<Msg>, g: DrawContext, shown: RowLayout) {
@@ -214,9 +221,10 @@ priv fn draw_entry(
     }
     // What of the row is in the window, from its own top.
     let low = 0.0 - shown.y
+    let reach = if g.plan.is_landmark(shown.row) { 1.0e9 } else { g.plan.reach }
     let r = RowDrawing {
-        row, shown, doc: shown.doc(g.s), x: g.plan.page_size.x, y: shown.gap_above, visible_top: low - g.plan.reach
-        visible_bottom: low + g.plan.page_size.h + g.plan.reach
+        row, shown, doc: shown.doc(g.s), x: g.plan.page_size.x, y: shown.gap_above, visible_top: low - reach
+        visible_bottom: low + g.plan.page_size.h + reach
     }
     let group = v.open_stack(row.id.view_key(), ui.Box { w: .Fill, h: .Fixed(shown.h), style })
     v.describe_name(row.accessibility_name())
@@ -340,16 +348,6 @@ priv fn accessibility_text(row: Row, doc: kit.markdown.Doc) -> view str {
         .Actions => "Answer actions"
         .History(_) | .Work | .Status | .Generation(_) | .Delivery | .Card => row.text[0..]
     }
-}
-/// What the last answer says, for a screen reader.
-pub fn State.last_answer(s: State) -> str {
-    for i in 0..s.rows.len() {
-        let row: view Row = s.rows[s.rows.len() - 1 - i]
-        if row.shape is .Reply {
-            return row.with_document(s.assets) { doc => accessibility_excerpt(doc.text).to_owned() }
-        }
-    }
-    ""
 }
 /// A very long text is cut for the screen reader.
 priv fn accessibility_excerpt(value: str) -> view str {

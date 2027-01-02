@@ -37,6 +37,7 @@ pub struct State {
     /// Of the machine, when it is a rented one.
     priv power: client.workspaces.Power = .Awake
     priv known: client.chats.Chat = client.chats.Chat {}
+    priv unsaid: Option<Unsaid> = .None
     priv earlier: Earlier = .Resting
     priv pane_header: transcript.Header = transcript.Header {}
     priv transcript: transcript.State = transcript.State.new()
@@ -84,6 +85,8 @@ pub enum Msg {
     OpenRun(str, str, RunPlacement)
     Clock(client.local_time.WallClock), ClockDue(i64)
     ToggleProgress
+    /// Somebody with a screen reader is here to hear the answer that came.
+    SayAnswer
     Queue(QueueAction)
     ArchiveChild(Child), RemoveArrival(client.rentals.Arrival)
     Children(kit.PopoverMsg), VisitChild(client.workspaces.MachineId, client.workspaces.ChatId)
