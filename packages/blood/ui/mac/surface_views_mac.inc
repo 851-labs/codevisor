@@ -36,6 +36,18 @@ static bool responder_is_in(NSWindow *win, NSView *view) {
     return view && [r isKindOfClass:NSView.class] && ((NSView *)r == view || [(NSView *)r isDescendantOf:view]);
 }
 
+// Somebody clicked into a page. The app has to know, as after a click beside a field: that field lets go, and the pane of
+// the page is the chosen one.
+static void click_through_surface(MacShell *s, NSView *sibling, NSEvent *e) {
+    if (![sibling isKindOfClass:UiSurfaceBox.class] || !s->metal_view) return;
+    const double k = 16.0 / (s->ui_scale > 0.0f ? s->ui_scale : 1.0);
+    const NSPoint at = [s->metal_view convertPoint:e.locationInWindow fromView:nil];
+    HostEvent press = {.kind = 4u, .a = (int32_t)lround(at.x * k), .b = (int32_t)lround(at.y * k), .t_ns = shell_now_ns(s)};
+    inbox_push(s, press);
+    press.kind = 5u;
+    inbox_push(s, press);
+}
+
 // Puts the box where its geometry says, or hides it. Main thread, in the transaction of the frame.
 static void place_surface_box(MacShell *s, UiSurfaceBox *box) {
     const float *g = box->geometry;

@@ -319,6 +319,7 @@ static void cursor_apply_soon(void);
 static void cursor_follow(uint64_t host, NSEvent *e);
 static void cursor_leave(uint64_t host);
 static bool is_mouse_place(NSEventType t);
+static void click_through_surface(MacShell *s, NSView *sibling, NSEvent *e);
 static void panes_tick(MacShell *s, double shows_at);
 static bool panes_move(const MacShell *s);
 static void panes_drew(MacShell *s, bool shown);
@@ -3578,6 +3579,7 @@ static uint64_t blood_ui_poll_impl(
                         if (dst->raw_keys) key_tap_clicked();
                         NSView *sib_root = has_sibling ? hosted_sibling_root(dst, shell_hit_view(dst, e.locationInWindow)) : nil;
                         bool hit_sibling = sib_root != nil;
+                        if (hit_sibling) click_through_surface(dst, sib_root, e);
                         dst->left_drag_owner = hit_sibling ? 2u : 1u;
                         dst->left_drag_sibling = sib_root;
                         // Standard windows push EV_DOWN inside -[UiMetalView mouseDown:] so resize-edge
@@ -3669,6 +3671,8 @@ static uint64_t blood_ui_poll_impl(
                         inbox_push(dst, (HostEvent){ .kind = 3u, .mods = translate_mods(e.modifierFlags), .a = (int32_t)lround(pt.x * inv_ui * 16.0), .b = (int32_t)lround(pt.y * inv_ui * 16.0), .t_ns = ts });
                         inbox_push(dst, (HostEvent){ .kind = UI_EV_PINCH, .mods = translate_mods(e.modifierFlags), .a = (int32_t)lround(e.magnification * 65536.0), .t_ns = ts });
                     } else if (t == NSEventTypeRightMouseDown || t == NSEventTypeRightMouseUp || t == NSEventTypeRightMouseDragged) {
+                        if (has_sibling && t == NSEventTypeRightMouseDown)
+                            click_through_surface(dst, hosted_sibling_root(dst, shell_hit_view(dst, e.locationInWindow)), e);
                         end_shell_borrow(dst);
                         dst = NULL;
                         tl_live_poll.in_appkit_send = true;
