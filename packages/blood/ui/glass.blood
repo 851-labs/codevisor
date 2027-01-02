@@ -75,6 +75,15 @@ pub fn Look.material(k: ui.Look, m: ui.Material) -> ui.Color {
         if own.pane is .Some(c) { return c }
         if k.reduce_transparency { return k.colors.under_page_background }
         if k.colors.pane is .Some(c) { return c }
+        if k.system is .Mac26 {
+            let is_floating = m is .Sidebar
+            return ui.Color.from_rgb(match (k.dark, k.active) {
+                (true, true) => if is_floating { 0x272727 } else { 0x1F1F1F }
+                (true, false) => if is_floating { 0x292929 } else { 0x2E2E2E }
+                (false, true) => if is_floating { 0xF6F6F6 } else { 0xF8F8F8 }
+                (false, false) => if is_floating { 0xF7F7F7 } else { 0xF4F4F4 }
+            }, 1.0)
+        }
         return ui.Color.from_rgb(match (k.dark, k.active) {
             (true, true) => 0x262626, (true, false) => 0x252525, (false, true) => 0xEDEDED, (false, false) => 0xF2F2F2
         }, 1.0)

@@ -112,20 +112,35 @@ priv fn State.draw_content(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     s.watch_region(mut v)
     let f = s.panes.frame(w, p, mut v)
     let clip = v.style(ui.Style { clip_children: true })
-    v.stack("window", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
+    // A panel that floats casts its shadow on the page's ground, so that lies under both.
+    let ground = v.style(ui.Style {
+        clip_children: true, bg: if p.floats_sidebar() { .Some(p.content_background) } else { .None }
+    })
+    v.stack("window", ui.Box { w: .Fill, h: .Fill, style: ground }) { mut v =>
         if !s.launch.covered() && !s.preview.shows_in(.Main) {
             s.commands.strokes.bind(mut v, s.commands.keymap, s.places()) { m => .Keys(m) }
         }
         v.row("panes", ui.Box { h: .Fill }) { mut v =>
-            v.stack("sidebar", ui.Box { w: .Fixed(f.left), h: .Fill, style: clip }) { mut v =>
+            // Its shadow reaches over the page once it stands still.
+            let is_open = f.left >= f.sidebar + p.sidebar_inset()
+            let side = if p.floats_sidebar() && is_open { ui.StyleId.none() } else { clip }
+            v.stack("sidebar", ui.Box { w: .Fixed(f.left), h: .Fill, style: side }) { mut v =>
                 if f.left > 0.0 {
                     v.focus_region(Region.Sidebar.id())
-                    v.material("material", .Sidebar, ui.CornerRadii {})
-                    s.draw_sidebar(ui.Size { w: f.sidebar, h }, p, mut v)
+                    if p.floats_sidebar() {
+                        kit.sidebar_panel(mut v, "float", f.sidebar, h, p) { mut v, tall =>
+                            s.draw_sidebar(ui.Size { w: f.sidebar, h: tall }, p, mut v)
+                        }
+                    } else {
+                        v.material("material", .Sidebar, ui.CornerRadii {})
+                        s.draw_sidebar(ui.Size { w: f.sidebar, h }, p, mut v)
+                    }
                 }
             }
             v.describe_name("Sidebar")
-            let page = v.style(ui.Style { bg: .Some(p.content_background), clip_children: true })
+            let page = v.style(ui.Style {
+                bg: if p.floats_sidebar() { .None } else { .Some(p.content_background) }, clip_children: true
+            })
             v.stack("page", ui.Box { h: .Fill, style: page }) { mut v =>
                 let size = ui.Size { w: std.num.max(w - f.left - f.right, 1.0), h }
                 s.draw_page(size, p, mut v)

@@ -83,9 +83,16 @@ pub struct Dress {
     ring_w: f32 = 3.0
 }
 
+/// macOS has changed how a window looks with almost every version. On 26 the sidebar is a panel of glass that floats in
+/// the window, and glass has no outline. On 27 the sidebar is flat, out to the edge. Linux, Windows and every other macOS
+/// look like 27. The host finds out which one it is, once, and everything that differs asks for this value.
+@derive(Copy, Eq, Show, std.Variants) pub enum SystemStyle { Mac26, Mac27 }
+
 @derive(Copy, Eq)
 pub struct Look {
     dark: bool
+    /// Which macOS the window looks like.
+    system: ui.SystemStyle = .Mac27
     /// Increase Contrast. The colors already include it.
     contrast: bool = false
     /// Reduce Motion. The engine already swaps movement for a jump and keeps fades.
@@ -179,6 +186,7 @@ priv const LOOK_ACTIVE: u64 = 128
 priv const LOOK_KEYBOARD_NAVIGATION: u64 = 256
 priv const LOOK_DIFFERENTIATE: u64 = 512
 priv const LOOK_NO_BUTTONS: u64 = 1024
+priv const LOOK_MAC_26: u64 = 2048
 
 /// The look a host reported: `flags` as `blood_ui_look` returned them, with the double-click time in
 /// milliseconds and the window's buttons above them, and its colors in order. Those without alpha are the standard ones.
@@ -191,6 +199,7 @@ fn Look.from_host(flags: u64, c: [f32]) -> ui.Look {
         overlay_scrollers: (flags & LOOK_OVERLAY_SCROLLERS) != 0, scroller_jumps: (flags & LOOK_SCROLLER_JUMPS) != 0
         key: (flags & LOOK_KEY) != 0, active: (flags & LOOK_ACTIVE) != 0
         differentiate: (flags & LOOK_DIFFERENTIATE) != 0, keyboard_navigation: (flags & LOOK_KEYBOARD_NAVIGATION) != 0
+        system: if (flags & LOOK_MAC_26) != 0 { .Mac26 } else { .Mac27 }
         window_buttons: (flags & LOOK_NO_BUTTONS) == 0, double_click_ns: (flags >> 32 & 0xFFFF) * 1_000_000
         buttons_left: (flags >> 48 & 0xF).to_u32(), buttons_right: (flags >> 52 & 0xF).to_u32()
         colors: ui.SystemColors {
