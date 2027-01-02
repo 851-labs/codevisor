@@ -51,7 +51,7 @@ nonisolated struct StartupHealthWatch: Equatable {
 
   mutating func noteProgress(at now: Instant) {
     lastProgressAt = now
-    attemptLimit = max(attemptLimit, progressAttemptLimit)
+    attemptLimit = max(attemptLimit, attempt + progressAttemptLimit)
   }
 
   func isPastDeadline(at now: Instant) -> Bool {
@@ -67,15 +67,9 @@ nonisolated struct StartupHealthWatch: Equatable {
   }
 
   mutating func noteWork(_ work: ServerProcessWork, at now: Instant) {
-    guard let before = countedWork, before.pid == work.pid else {
-      countedWork = work
-      if work.isHeldByLaunchCheck { noteProgress(at: now) }
-      return
-    }
-    guard work.isHeldByLaunchCheck || work.isAhead(of: before) else { return }
-
-    countedWork = work
-    noteProgress(at: now)
+    let isMoving = work.isHeldByLaunchCheck || countedWork.map(work.isAhead(of:)) == true
+    if isMoving { noteProgress(at: now) }
+    if isMoving || countedWork?.pid != work.pid { countedWork = work }
   }
 
   mutating func noteJobProbe(_ state: ServerJobState) -> JobProbeNote {

@@ -108,7 +108,7 @@ public final class LocalCodevisorServer: LocalServerControlling {
     dataUpgradeStatusURL: URL = LocalCodevisorServer.defaultDataUpgradeStatusURL(),
     startupStatusURL: URL? = nil,
     startupStallTimeout: Duration = .seconds(30),
-    startupMaximumDuration: Duration = .seconds(10 * 60),
+    startupMaximumDuration: Duration = .seconds(60 * 60),
     computerUseBridge: ComputerUseBridge? = nil,
     serverEnvironmentProvider: @escaping ServerEnvironmentProvider = LocalCodevisorServer.defaultServerEnvironment,
     launcher: @escaping Launcher = LocalCodevisorServer.launchProcess,

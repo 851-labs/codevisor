@@ -27,10 +27,10 @@ struct StartupHealthWatchTests {
       if watch.isReportDue { reported.append(watch.attempt) }
     }
 
-    #expect(reported == [8, 16, 20])
+    #expect(reported == [8, 16, 24, 25])
     #expect(
       watch.timeoutMessage(logPath: "/log")
-        == "Timed out waiting for Codevisor server after 20 attempt(s) (last probe: none). See /log")
+        == "Timed out waiting for Codevisor server after 25 attempt(s) (last probe: none). See /log")
   }
 
   @Test("Progress never shrinks the attempt budget")

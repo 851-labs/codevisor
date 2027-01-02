@@ -14,8 +14,9 @@ public nonisolated struct ServerProcessWork: Equatable, Sendable {
   var isHeldByLaunchCheck: Bool { cpuTime < Self.firstLinesCPUTime }
 
   func isAhead(of before: ServerProcessWork) -> Bool {
-    cpuTime - before.cpuTime >= Self.noticeableCPUTime
-      || diskBytes >= before.diskBytes + Self.noticeableDiskBytes
+    pid == before.pid
+      && (cpuTime - before.cpuTime >= Self.noticeableCPUTime
+        || diskBytes >= before.diskBytes + Self.noticeableDiskBytes)
   }
 
   public static func read(pid: pid_t) -> ServerProcessWork? {
