@@ -139,11 +139,14 @@ priv fn Hub.begin_server(mut h: Hub, move machine: client.workspaces.MachineId, 
     // What the server of the app says of an update is about the one that this app runs.
     if h.hosts[i].brings is .Server { return [] }
     if h.hosts[i].server is .Updating(_) { return [] }
+    // The app and a server beside it change one after the other. What began elsewhere is only followed.
+    if start is .Ask(_) && h.hosts[i].own.is_busy() { return [] }
     h.hosts[i].server = .Updating(work("Updating…"))
     [.Server { machine, start }]
 }
 priv fn Hub.begin_own(mut h: Hub, i: u64) -> Vec<Order> {
-    if h.hosts[i].own.is_busy() || h.way_back is .Some(w) && w.is_taken() { return [] }
+    if h.hosts[i].own.is_busy() || h.hosts[i].server is .Updating(_) { return [] }
+    if h.way_back is .Some(w) && w.is_taken() { return [] }
     h.hosts[i].own.begin(LOOKING)
     [.Own]
 }

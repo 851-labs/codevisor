@@ -96,6 +96,13 @@ pub fn Component.is_offered(c: Component) -> bool { c.state is .Available { .. }
 /// Also while it is updated, and after that failed.
 pub fn Component.is_behind(c: Component) -> bool { c.state is .Available { .. } | .Working(_) | .Failed { .. } }
 pub fn Component.is_working(c: Component) -> bool { c.state is .Working(_) }
+/// Whether the other one of an app and a server that the person installed beside it changes now. They go one by one.
+pub fn OnMachine.has_to_wait(m: OnMachine, subject: Subject) -> bool {
+    let other: view Option<Component> = match subject {
+        .Codevisor => m.server, .Server => m.codevisor, .Harness(_) => return false
+    }
+    other is .Some(c) && c.is_working()
+}
 pub fn OnMachine.each(m: OnMachine) -> Vec<Component> {
     let out: Vec<Component> = []
     if m.codevisor is .Some(c) { out.push(c.clone()) }
