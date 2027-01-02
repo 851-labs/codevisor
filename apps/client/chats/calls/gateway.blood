@@ -1,0 +1,137 @@
+/// The calls of Codevisor's own tools. A harness gives them wire names, which say nothing to a person.
+namespace client.chats
+
+@derive(Eq, Show) pub enum Gateway {
+    /// A tool of the harness, which names its calls itself.
+    Plain
+    /// It looks for tools.
+    Discovery
+    Skill { name: str, outcome: SkillOutcome }
+    Workflow(Workflow)
+}
+@derive(Copy, Eq, Show) pub enum SkillOutcome { Found, Missing }
+/// A program of the agent that uses apps, sites and plugins.
+@derive(Eq, Show) pub struct Workflow {
+    pub description: str = ""
+    /// What the program says of itself while it runs.
+    pub status: str = ""
+    pub end: WorkflowEnd = .Open
+    /// What all of it is about, and what it uses right now.
+    pub sign: Option<Sign> = .None
+    pub live_sign: Option<Sign> = .None
+    pub files: Vec<Attachment> = []
+}
+@derive(Eq, Show) pub enum WorkflowEnd { Open, Finished, Failed(str) }
+/// What a step works with. A server finds the picture of the first three.
+@derive(Eq, Show) pub enum Sign {
+    Site(str)
+    Plugin { id: str, host: str }
+    App { bundle: str, path: str }
+    Browser, Computer, Codevisor, Integration
+}
+
+fn StepStage.is_settled(s: StepStage) -> bool {
+    s is .Done { .. } | .Generated(_) | .Failed { .. } | .Cancelled
+}
+
+/// The title of a call of these tools. None for all others.
+pub fn Gateway.title(g: Gateway, stage: StepStage) -> Option<str> {
+    let settled = stage.is_settled()
+    match g {
+        .Plain => .None
+        .Discovery => .Some(if settled { "Searched available tools" } else { "Searching available tools…" })
+        .Skill { name, outcome } => {
+            let failed = stage is .Failed { .. } || outcome is .Missing
+            .Some(if name.is_empty() {
+                if failed { "Couldn’t list skills" } else if settled { "Listed skills" } else { "Listing skills…" }
+            } else if failed { "Couldn’t read the $name skill" }
+            else if settled { "Read the $name skill" } else { "Reading the $name skill…" })
+        }
+        .Workflow(w) => {
+            if w.description.is_empty() {
+                return .Some(if settled { "Ran an integration workflow" } else { "Running an integration workflow…" })
+            }
+            if !settled && !(w.end is .Failed(_)) && !w.status.is_empty() { return .Some(w.status.clone()) }
+            let why = match (w.end, stage) {
+                (.Failed(why), _) => why.clone(), (_, .Failed { .. }) => "", _ => return .Some(w.description.clone())
+            }
+            let short = short_error(why)
+            .Some(if short.is_empty() { "${w.description} — failed" } else { "${w.description} — failed: $short" })
+        }
+    }
+}
+/// What it works with now, or what it was about once it is over.
+pub fn Gateway.sign(g: Gateway, stage: StepStage) -> Option<Sign> {
+    let .Workflow(w) = g else { return .None }
+    if stage.is_settled() {
+        return if w.sign.is_some() { w.sign.clone() } else { w.live_sign.clone() }
+    }
+    if w.live_sign.is_some() { w.live_sign.clone() } else { w.sign.clone() }
+}
+/// Why a workflow failed, without the lines that say where in its program. None while it is well.
+pub fn Workflow.failure(w: Workflow, stage: StepStage) -> Option<str> {
+    let why = match (w.end, stage) {
+        (.Failed(why), _) => why.clone(), (_, .Failed { .. }) => "", _ => return .None
+    }
+    let lines = [line.clone() for line in why.split("\n") if !is_trace(line)]
+    let text = std.text.join(lines, "\n").trim().clone()
+    .Some(if text.is_empty() { "The workflow failed" } else { text })
+}
+priv fn is_trace(line: str) -> bool {
+    let words = line.trim()
+    words.len() < line.len() && words.starts_with("at ")
+}
+
+priv const SHORT: u64 = 80
+/// The first line, without the name of its class and the place in a program behind it.
+priv fn short_error(error: str) -> str {
+    let line = ""
+    for one in error.split("\n") { if !one.trim().is_empty() { line = one.trim().clone(); break } }
+    while (try line.find("Error:")) is .Ok(at) && is_word(line[..at]) { line = line[at + "Error:".len()..].trim().clone() }
+    for frame in [" at <anonymous>", " at file:", " at node:"] {
+        if (try line.find(frame)) is .Ok(at) { line = line[..at].trim().clone() }
+    }
+    shortened(line)
+}
+priv fn is_word(text: str) -> bool {
+    for i in 0..text.len() {
+        let c = text.byte(i) | 0x20
+        if c < 'a' || c > 'z' { return false }
+    }
+    true
+}
+pub fn shortened(text: str) -> str {
+    let seen: u64 = 0
+    let cut: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) & 0xc0 == 0x80 { continue }
+        seen += 1
+        if seen == SHORT { cut = i }
+        if seen > SHORT { return "${text[..cut].trim()}…" }
+    }
+    text.clone()
+}
+
+test "a call of Codevisor's tools says what it does, and why it failed" {
+    let skill = Gateway.Skill { name: "browser-use", outcome: .Found }
+    assert skill.title(.Running) == .Some("Reading the browser-use skill…")
+    assert skill.title(.Done { exit: .None }) == .Some("Read the browser-use skill")
+    assert Gateway.Skill { name: "", outcome: .Missing }.title(.Done { exit: .None }) == .Some("Couldn’t list skills")
+    assert Gateway.Plain.title(.Running) is .None
+    let w = Workflow {
+        description: "Open the preview", status: "Waiting for the page"
+        sign: .Some(.Site("https://example.org")), live_sign: .Some(.Browser)
+    }
+    let call = Gateway.Workflow(w.clone())
+    assert call.title(.Running) == .Some("Waiting for the page") && call.sign(.Running) is .Some(.Browser)
+    assert call.title(.Done { exit: .None }) == .Some("Open the preview")
+    assert call.sign(.Done { exit: .None }) is .Some(.Site(_))
+    assert call.title(.Failed { reason: "", exit: .None }) == .Some("Open the preview — failed")
+    w.end = .Failed("TypeError: Error: no such tab at file:///a.js\n    at run (a.js:1)")
+    assert Gateway.Workflow(w.clone()).title(.Done { exit: .None }) == .Some("Open the preview — failed: no such tab")
+    w.end = .Failed("No such tab\n    at run (a.js:1)\nTry again.")
+    assert w.failure(.Running) == .Some("No such tab\nTry again.")
+    w.end = .Finished
+    assert w.failure(.Done { exit: .None }) is .None
+    assert w.failure(.Failed { reason: "", exit: .None }) == .Some("The workflow failed")
+}

@@ -46,6 +46,7 @@ namespace client.chats
     /// Only a separate chat has this identity. A nested tool call keeps its own step id.
     pub child_chat: Option<str> = .None
     pub children: Vec<Step> = []
+    pub gateway: Gateway = .Plain
 }
 @derive(Eq, Show) pub enum StepKind {
     Command, Read, ReadFile(str), Write, Search, WebSearch, Fetch, Move, Delete, Agent, ImageGeneration, Other(str)

@@ -20,3 +20,11 @@ priv fn append_prompt(mut entries: Vec<str>, prompt: client.chats.Prompt) {
     if trimmed.is_empty() || !entries.is_empty() && entries[entries.len() - 1] == trimmed { return }
     entries.push(trimmed.clone())
 }
+
+/// Reaching the first row and finding a match can both request the same page in one frame.
+fn State.request_earlier(mut s: State) {
+    if s.original is .Loading(_, _) | .LoadingTool(_, _) { return }
+    if s.earlier == .Resting && !s.asks.any({ a => a is .LoadEarlier }) {
+        s.asks.push(.LoadEarlier)
+    }
+}

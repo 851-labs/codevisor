@@ -73,7 +73,10 @@ namespace client.chats
     pub parts: Vec<Part> = []
     pub progress: Progress
     pub details: Details = .Here
+    pub compaction: Compaction = .None
 }
+/// Whether the agent made what was said before shorter, so that it fits.
+@derive(Copy, Eq, Show) pub enum Compaction { None, Running, Done }
 @derive(Eq, Show) pub enum Item { Prompt(Prompt), Turn(Turn) }
 pub fn Item.id(i: Item) -> view str { match i { .Prompt(p) => p.id, .Turn(t) => t.id } }
 

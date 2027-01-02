@@ -19,7 +19,7 @@ enum Changed { All, Items(Set<str>) }
 /// What the rows depend on that isn't said in the chat.
 struct Surroundings {
     access: Access = .Interactive, senders: Vec<Child> = [], clock: ResumeClock = .Unread
-    power: client.workspaces.Power = .Awake
+    power: client.workspaces.Power = .Awake, art: Art = Art {}
 }
 
 /// All rows of a chat. Only the items in `changed` are made again.
@@ -39,11 +39,11 @@ fn rows_of(
     for item in c.items {
         if item is .Turn(t) && split_at_plan(t) is .Some(cut) {
             let fresh = match changed { .All => true, .Items(ids) => ids.contains(t.id) }
-            split_rows(mut out, t, cut, fresh, bodies)
+            split_rows(mut out, t, cut, fresh, bodies, around.art)
             if !fresh { keep_rows(mut out, item); continue }
         } else if progress && item is .Turn(t) && t.progress is .Running(.Writing | .Thinking)
             && timeline_end(t) == 0 && c.items[c.items.len() - 1].id() == t.id {
-            out.push(.Changed(working_row(t, 0, bodies)))
+            out.push(.Changed(working_row(t, 0, bodies, 0, around.art)))
         }
         let is_new = match changed { .All => true, .Items(ids) => ids.contains(item.id()) }
         if !is_new {
@@ -63,7 +63,7 @@ fn rows_of(
                     access: around.access, offers_retry: offers, has_installer: active, clock: around.clock.clone()
                     resume: if limited is .Some(id) && id == t.id { .Some(c.resume) } else { .None }
                 }
-                for row in move turn_rows(t, bodies, tiles, ending) { out.push(.Changed(move row)) }
+                for row in move turn_rows(t, bodies, tiles, ending, around.art) { out.push(.Changed(move row)) }
             }
         }
     }
@@ -90,6 +90,7 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
             if shows_work(t, seconds) { out.push(.Unchanged(row_id(t.id, "work"))) }
             keep_proposal(mut out, t)
         }
+        if shows_compaction(t) { out.push(.Unchanged(row_id(t.id, "compaction"))) }
         for part in t.parts {
             if part is .Did(step) && generation(step, t.progress) is .Some(_) {
                 out.push(.Unchanged(row_id(t.id, "tool ${step.id}")))
@@ -111,6 +112,7 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
         if shows_time(t, end) { out.push(.Unchanged(row_id(t.id, "working"))) }
         keep_proposal(mut out, t)
     }
+    if shows_compaction(t) { out.push(.Unchanged(row_id(t.id, "compaction"))) }
     for i in 0..t.parts.len() {
         let part = t.parts[i]
         if pending_answer(t, part) { continue }
@@ -165,14 +167,16 @@ priv fn prompt_row(p: client.chats.Prompt, bodies: Vec<Reading>, tiles: Vec<Tile
 /// What the agent says while it runs. Afterwards only its last message stays, and the rest folds into a line above it.
 priv fn turn_rows(
     t: client.chats.Turn, bodies: Vec<Reading>, tiles: Vec<Tile> = [], ending: EndingContext = EndingContext {}
+    art: Art = Art {}
 ) -> Vec<transcript.Row> {
     let out: Vec<transcript.Row> = []
     let n = t.parts.len()
     if t.progress is .Ended { seconds } {
         if split_at_plan(t) is .None {
-            if work_row(t, seconds, bodies) is .Some(row) { out.push(move row) }
+            if work_row(t, seconds, bodies, art) is .Some(row) { out.push(move row) }
             proposal_rows(mut out, t, bodies)
         }
+        if shows_compaction(t) { out.push(compaction_row(t)) }
         for part in t.parts {
             if part is .Asked(a) { out.push(question_row(t.id, a)) }
             if part is .Did(step) && generation(step, t.progress) is .Some(state) {
@@ -208,9 +212,10 @@ priv fn turn_rows(
     let is_writing = t.progress is .Running(.Writing)
     let end = split_end(t)
     if split_at_plan(t) is .None {
-        if shows_time(t, end) { out.push(working_row(t, end, bodies)) }
+        if shows_time(t, end) { out.push(working_row(t, end, bodies, 0, art)) }
         proposal_rows(mut out, t, bodies)
     }
+    if shows_compaction(t) { out.push(compaction_row(t)) }
     for i in 0..n {
         if pending_answer(t, t.parts[i]) { continue }
         if t.parts[i] is .Asked(a) { out.push(question_row(t.id, a)); continue }
@@ -221,7 +226,7 @@ priv fn turn_rows(
                 out.push(transcript.Row.generation(state).with_id(row_id(t.id, "tool ${step.id}")))
                 continue
             }
-            let work = tool_step(t.id, step, bodies)
+            let work = tool_step(t.id, step, bodies, art)
             out.push(transcript.Row.work(work).with_id(row_id(t.id, "tool ${step.id}")))
             continue
         }
@@ -237,7 +242,9 @@ priv fn turn_rows(
     out
 }
 /// "Worked for 12s", which opens to what was said on the way.
-priv fn work_row(t: client.chats.Turn, seconds: u64, bodies: Vec<Reading>) -> Option<transcript.Row> {
+priv fn work_row(
+    t: client.chats.Turn, seconds: u64, bodies: Vec<Reading>, art: Art
+) -> Option<transcript.Row> {
     let n = t.parts.len()
     let earlier = if n > 0 && t.parts[n - 1] is .Said(_) { n - 1 } else { n }
     if !shows_work(t, seconds) { return .None }
@@ -250,7 +257,7 @@ priv fn work_row(t: client.chats.Turn, seconds: u64, bodies: Vec<Reading>) -> Op
         .OnServer | .Loading(_) => notes.push(transcript.WorkStep { note: "Loading steps…" })
         .Failed(reason) => notes.push(transcript.WorkStep { detail: "$reason\nReopen to try again." })
     }
-    add_steps(mut notes, t, earlier, bodies)
+    add_steps(mut notes, t, earlier, bodies, 0, art)
     if notes.is_empty() { return .Some(transcript.Row.note(title).with_id(id)) }
     let step = transcript.WorkStep { id: .Some(id), title, children: notes }
     let assets = kit.markdown.Assets { workspace_files: true, presentation: .Conversation }
@@ -262,6 +269,9 @@ priv fn activity_row(c: client.chats.Chat) -> Option<transcript.Row> {
     if n == 0 { return .None }
     let .Turn(client.chats.Turn { progress: .Running(activity), .. }) = c.items[n - 1] else { return .None }
     if c.items[n - 1] is .Turn(turn) {
+        if turn.compaction is .Running {
+            return .Some(transcript.Row.status("Compacting context").with_id(activity_row_id()))
+        }
         // A reopened turn may still say Thinking when its calls arrive from the details page.
         if activity is .Thinking && (has_tasks(c) || timeline_end(turn) > 0) { return .None }
         if activity is .Working(_) && turn.parts.any({ part => part is .Did(_) }) { return .None }

@@ -17,6 +17,7 @@ pub fn State.draw(
     let c = client.composer.Layout.new(s.composer, column, p, mut v)
     let refused = s.refused_files()
     if refused is .Some(_) { c.reserve_notice() }
+    if s.art.dark != p.dark { v.tell(.DarkSigns(p.dark)) }
     let n = s.known.items.len()
     let proposal = n > 0 && s.known.items[n - 1] is .Turn(t) && t.proposal is .Some(_)
     let ask = s.questions.height(proposal)

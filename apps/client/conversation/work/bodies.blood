@@ -19,6 +19,7 @@ fn body_id(source: client.chats.Body) -> transcript.RowId {
 }
 fn body_step(
     source: client.chats.Body, bodies: Vec<Reading>, start: str, kind: client.chats.StepKind
+    gateway: client.chats.Gateway = .Plain
 ) -> transcript.WorkStep {
     let id = body_id(source)
     let name = match source.field {
@@ -35,7 +36,8 @@ fn body_step(
                 step.detail = ""
                 step.patch = .Some(patch.clone())
             }
-            .Here(text) => {
+            .Here(raw) => {
+                let text = if gateway is .Plain { raw.clone() } else { gateway.output(raw) }
                 step.title = "Show less $name"
                 step.detail = if text.is_empty() { "No $name" } else { continuation(start, text) }
                 if kind is .Command { step.output_style = .Terminal(0) }

@@ -107,6 +107,10 @@ priv fn Said.update_step(s: Said, mut step: client.chats.Step, item: str) -> boo
             } else if g.message is .Some(message) { result = .Some(api.Json.of(message)) }
         }
     }
+    s.note_gateway(mut step)
+    if !(step.gateway is .Plain) && result is .Some(output) {
+        result = .Some(api.Json.of(step.gateway.output(output.text)))
+    }
     if result is .Some(output) { step.output = preview(output) }
     if child_target(step, s.raw_input, result) is .Some(id) { step.child_chat = .Some(move id) }
     if s.detail_resource is .Some(resource) {
@@ -116,6 +120,12 @@ priv fn Said.update_step(s: Said, mut step: client.chats.Step, item: str) -> boo
         } for field in resource.fields]
     }
     s.inline_fields(mut step, item, previous, result)
+    if !(step.gateway is .Plain) {
+        // The program is no reading for a person, and a part of its answer is broken.
+        step.bodies.retain { b => b.field == "rawOutput" }
+        if step.bodies.any({ b => b.location is .Pages }) { step.output = "" }
+        step.summary = ""
+    }
     true
 }
 
@@ -177,6 +187,7 @@ priv fn cancel_step(mut step: client.chats.Step) {
             let command = step.title["Running ".len()..].clone()
             step.title = move command
         }
+        retitle(mut step)
     }
     for i in 0..step.children.len() { cancel_step(mut step.children[i]) }
 }

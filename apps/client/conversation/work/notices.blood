@@ -37,9 +37,7 @@ fn notice_row(p: client.chats.Prompt, text: str, senders: Vec<Child>) -> Option<
     let step = match p.source {
         .Written | .External => return .None
         .Event => event_step(text, p.id, senders)
-        .ForkMarker => transcript.WorkStep {
-            title: "Chat forked", symbol: client.icons.Icon.Chat.symbol(), detail: text.clone()
-        }
+        .ForkMarker => transcript.WorkStep { title: text.clone(), symbol: client.icons.Icon.Branch.symbol() }
         .Agent { chat, machine } => {
             let from = sender_name(senders, chat, machine)
             transcript.WorkStep {
@@ -144,8 +142,16 @@ priv fn event_title(header: str, senders: Vec<Child>) -> (str, client.icons.Icon
     }
 }
 
+/// The mark comes once the turn is over. Until then the line of activity says it.
+fn shows_compaction(t: client.chats.Turn) -> bool { t.compaction is .Done && !(t.progress is .Running(_)) }
+fn compaction_row(t: client.chats.Turn) -> transcript.Row {
+    let symbol = client.icons.Icon.Compacted.symbol()
+    transcript.Row.work(transcript.WorkStep { title: "Context compacted", symbol }).with_id(row_id(t.id, "compaction"))
+}
+
 fn State.surroundings(s: State) -> Surroundings {
     Surroundings {
         access: s.access, senders: s.children.items.clone(), clock: s.resume_clock.clone(), power: s.power.clone()
+        art: s.art.clone()
     }
 }

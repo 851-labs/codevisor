@@ -29,3 +29,5 @@ fn history_source(i: api.TranscriptItem) -> client.chats.PromptSource {
     }
     .Written
 }
+/// A message of an agent that gives no ids has that of its turn, until an event names it.
+fn message_id(i: api.TranscriptItem) -> str { (i.message_id ?? i.id).clone() }

@@ -86,10 +86,9 @@ priv fn item_of(i: api.TranscriptItem, pending: Option<api.QuestionPayload>, wal
     } else { .None }
     .Turn(client.chats.Turn { id: i.id.clone(), parts, proposal, progress, elapsed: .Live(elapsed)
         details: if i.has_details { .OnServer } else { .Here }
+        compaction: if i.compaction is .Some(status) { compaction_of(status) } else { .None }
     })
 }
-/// A message of an agent that gives no ids has that of its turn, until an event names it.
-priv fn message_id(i: api.TranscriptItem) -> str { (i.message_id ?? i.id).clone() }
 fn milliseconds(time: str) -> i64 {
     // A time that can't be read only leaves out how long the turn took.
     (std.time.parse_rfc3339(time) catch { _ => return 0 }).ns / 1_000_000
@@ -340,6 +339,7 @@ priv fn Record.take_output(mut r: Record, said: Said, stamp: str, mut changes: V
         return
     }
     if said.parent_tool_call_id is .Some(_) { return }
+    if said.session_update is .Some("context_compaction") { r.take_compaction(said, mut changes); return }
     let activity: client.chats.Activity = match said.session_update ?? "" {
         "agent_message_patch" | "agent_message_chunk" => .Writing
         "agent_thought_chunk" => .Reasoning
