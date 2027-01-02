@@ -24,6 +24,9 @@ fn State.ask_chats(s: State, mut out: Vec<Msg>) needs { client.chats.Chats, clie
     for pane in s.panes {
         if pane.page is .Thread(_) { continue }
         // The full transcript owns delivery for both presentations of the bot session.
+        if pane.page is .Conversation {
+            if s.home() && pane.chat.ask_clock() is .Some(m) { out.push(.Chat(.Conversation, move m)) }
+        }
         let shows = pane.page is .Full || pane.page == s.page && !(pane.page is .Conversation)
         if shows { pane.chat.shown() }
         if shows && pane.chat.ask_clock() is .Some(m) { out.push(.Chat(pane.page.clone(), move m)) }
@@ -34,27 +37,42 @@ fn State.ask_chats(s: State, mut out: Vec<Msg>) needs { client.chats.Chats, clie
 fn State.chat_on(mut s: State, page: Page, move m: client.conversation.Msg, mut cmds: ui.Cmds<Msg>) {
     let created: Option<str> = if page is .Full { s.creation_id() } else { .None }
     let before: Option<str> = if page is .Full { s.retry_turn() } else { .None }
+    let needed = if page is .Full { s.open_need() } else { (Option<client.chats.Turn>.None, client.chats.Resume.Never) }
     for pane in mut s.panes {
         if pane.page != page { continue }
         let out = cmds.scope({ (move one: client.conversation.Msg) -> Msg => .Chat(page.clone(), move one) }) { mut c =>
             pane.chat.on(move m, mut c)
         }
         match move out {
-            .Some(.Preview(files, at, focus)) => {
-                cmds.send(.Preview(pane.machine.text.clone(), move files, at, focus))
-            }
-            .Some(.UseFile(file, action)) => cmds.send(.UseFile(pane.machine.text.clone(), move file, action))
-            .Some(.AgentSettings(obstacle)) => cmds.send(.AgentSettings(move obstacle))
-            _ => {}
+            .Some(.Errand(errand)) => cmds.send(.Errand(pane.machine.clone(), move errand))
+            // There is no tab to open a file in or to reset, and no panel beside it.
+            .Some(.OpenFile(_) | .ResetTab | .Progress(_, _)) | .None => {}
         }
         break
     }
-    if page is .Full && (before != s.retry_turn() || created != s.creation_id()) { s.present(cmds.now()) }
+    if page is .Full && (before != s.retry_turn() || created != s.creation_id() || needed != s.open_need()) {
+        s.present(cmds.now())
+    }
 }
 
 priv fn State.creation_id(s: State) -> Option<str> {
     for pane in s.panes { if pane.page is .Full { return pane.chat.creation_id() } }
     .None
+}
+
+/// What the bot needs of the person, as the transcript of its session has it, and whether it goes on by itself.
+priv fn State.open_need(s: State) -> (Option<client.chats.Turn>, client.chats.Resume) {
+    let said_last: Option<str> = .None
+    let i = s.history.messages.len()
+    while i > 0 {
+        i -= 1
+        let message = s.history.messages[i]
+        if message.sender is .Notice { continue }
+        if message.sender is .User { said_last = .Some(message.id.clone()) }
+        break
+    }
+    for pane in s.panes { if pane.page is .Full { return (pane.chat.open_need(said_last), pane.chat.resume()) } }
+    (.None, .Never)
 }
 
 /// The public history and the session stream arrive independently. A newer prompt,
@@ -94,6 +112,7 @@ fn published_item(m: api.BotMessage, move time: Option<str> = .None) -> client.c
 fn State.present(mut s: State, now: u64) {
     let end = s.history.messages.len()
     let id = "bot-activity"
+    let (need, resume) = s.open_need()
     let progress: Option<client.chats.Progress> = match s.attention {
         .Working => .Some(.Running(.Writing))
         .Question | .Approval => .Some(.Running(.WaitingForAnswer))
@@ -124,11 +143,12 @@ fn State.present(mut s: State, now: u64) {
         let stamp = separator(m.created_at, i == 0, mut previous, s.clock)
         items.push(published_item(m, move stamp))
     }
-    if progress is .Some(current) {
+    if move need is .Some(turn) { items.push(.Turn(move turn)) }
+    else if progress is .Some(current) {
         items.push(.Turn(client.chats.Turn { id: move id, progress: current.clone() }))
     }
     for pane in mut s.panes {
-        if pane.page is .Conversation { pane.chat.present(move items, now, .Interactive); return }
+        if pane.page is .Conversation { pane.chat.present(move items, now, .Interactive, resume); return }
     }
 }
 fn Topic.present(t: Topic, mut panes: Vec<Pane>, clock: client.local_time.WallClock, now: u64) {
@@ -185,6 +205,12 @@ pub fn State.visible_chat(s: State) -> Option<(client.workspaces.MachineId, clie
         return .Some((pane.machine.clone(), client.workspaces.ChatId { text: id }))
     }
     .None
+}
+/// The chat with the keyboard: the one in front, or one that stands beside it.
+pub fn State.focused_chat(s: State) -> Option<(client.workspaces.MachineId, client.workspaces.ChatId)> {
+    if s.home() && s.deck is .Mounted(_, page) && page.visible_chat() is .Some((machine, chat))
+        && chat.text != std.text.lower(s.session) { return .Some((machine, chat)) }
+    s.visible_chat()
 }
 /// The chat of a bot that a person can read now.
 pub fn State.readable_chat(s: State) -> Option<client.workspaces.ChatPlace> {

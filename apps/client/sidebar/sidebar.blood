@@ -20,6 +20,8 @@ pub enum Out {
     Show(Target)
     /// With a click or Return: the keyboard goes along.
     GoIn(Target)
+    /// Of a chat in the archive, on this machine.
+    Errand(client.workspaces.MachineId, client.conversation.Errand)
     Tab(Tab, TabAction)
 }
 
@@ -158,8 +160,7 @@ pub fn State.on(
 ) -> Option<Out> {
     let m = match move m {
         .History(id, inner) => {
-            s.on_history(id, move inner, mut cmds)
-            return .None
+            return s.on_history(id, move inner, mut cmds)
         }
         .Viewed(offset, height) => {
             s.git.view(offset, height)

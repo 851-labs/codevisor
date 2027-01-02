@@ -28,42 +28,10 @@ fn State.on_page_out(
             let saved = s.pages[i].save_progress(s.chosen.preferences, chat, panel)
             s.choose(.OpenProgress, .Text(move saved))
         }
-        .Some(.TurnSetup(choice)) => {
-            let target = s.computer_target() ?? return
+        .Some(.Errand(errand)) => {
             let space = s.known.workspace(s.pages[i].id()) ?? return
-            if target.chat != choice.chat || target.machine != space.machine { return }
-            match choice.kind {
-                .ComputerUse(_) => s.computer_setup.choose(target, choice)
-                .Chrome(_) => s.launch.chrome.choose(target, choice)
-            }
-        }
-        .Some(.Wake) => if s.known.workspace(s.pages[i].id()) is .Some(space) {
-            s.chosen.rentals.wake(space.machine)
-            s.follow_rentals(cmds.now())
-        }
-        .Some(.PluginSettings(link)) => {
-            let space = s.known.workspace(s.pages[i].id()) ?? return
-            s.chosen.plugins.follow(space.machine, link)
-            s.open_settings(.Some(client.settings.places.Link { place: .Plugins }), cmds.now())
-        }
-        .Some(.AccountSettings(chat, issue)) => {
-            let space = s.known.workspace(s.pages[i].id()) ?? return
-            let link = match agent_of(space, chat) {
-                .Some(id) if issue is .SignIn => client.settings.pages.sign_in_row(id)
-                .Some(id) => client.settings.places.Link { place: .Harness(id) }
-                .None => client.settings.places.Link { place: .Harnesses }
-            }
-            s.open_settings(.Some(move link), cmds.now())
-        }
-        .Some(.AgentSettings(obstacle)) => s.open_agent(obstacle, cmds.now())
-        .Some(.Preview(files, at, me)) => {
-            let space = s.known.workspace(s.pages[i].id()) ?? return
-            let machine = space.machine.text.clone()
-            s.preview_files(machine, files, at, me, mut cmds, host)
-        }
-        .Some(.UseFile(file, action)) => {
-            let space = s.known.workspace(s.pages[i].id()) ?? return
-            s.offer(preview_source(file, space.machine.text), action, mut cmds, host)
+            let machine = space.machine.clone()
+            s.run_errand(machine, move errand, mut cmds, host)
         }
         .Some(.Attention(change)) => s.handle(.Sidebar(.Edit(move change)), mut cmds)
         .Some(.ClosedLast) => {
@@ -89,7 +57,61 @@ fn State.on_page_out(
     }
 }
 
-fn preview_source(file: client.chats.PreviewFile, machine: str) -> client.media.Source {
+/// What a chat asks of the window: in a workspace, with a bot, beside one or in a reader. It is on `machine`.
+fn State.run_errand(
+    mut s: State, machine: client.workspaces.MachineId, move errand: client.conversation.Errand
+    mut cmds: ui.Cmds<Msg>, host: client.preview.Host = .Main
+) {
+    match move errand {
+        .Preview(files, at, me) => s.preview_files(machine.text, files, at, me, mut cmds, host)
+        .UseFile(file, action) => s.offer(preview_source(file, machine.text), action, mut cmds, host)
+        .Wake => {
+            s.chosen.rentals.wake(machine)
+            s.follow_rentals(cmds.now())
+        }
+        .TurnSetup(choice) => {
+            let target = s.computer_target() ?? return
+            if target.chat != choice.chat || target.machine != machine { return }
+            match choice.kind {
+                .ComputerUse(_) => s.computer_setup.choose(target, choice)
+                .Chrome(_) => s.launch.chrome.choose(target, choice)
+            }
+        }
+        .PluginSettings(link) => {
+            s.chosen.plugins.follow(machine, link)
+            s.open_settings(.Some(client.settings.places.Link { place: .Plugins }), cmds.now())
+        }
+        .AccountSettings(chat, issue) => {
+            let link = match s.agent_in(chat) {
+                .Some(id) if issue is .SignIn => client.settings.pages.sign_in_row(id)
+                .Some(id) => client.settings.places.Link { place: .Harness(id) }
+                .None => client.settings.places.Link { place: .Harnesses }
+            }
+            s.open_settings(.Some(move link), cmds.now())
+        }
+        .AgentSettings(obstacle) => s.open_agent(obstacle, cmds.now())
+        .VisitChild(there, chat) => s.visit_child(client.notifications.Target { machine: there, chat }, mut cmds)
+        .ArchiveChild(child) => s.confirm_archive(child, mut cmds)
+        .RemoveArrival(one) => s.chosen.rentals.arrivals.remove(one)
+    }
+}
+/// Which agent a chat has, wherever it is.
+priv fn State.agent_in(s: State, chat: client.workspaces.ChatId) -> Option<str> {
+    for w in s.known.workspaces { if agent_of(w, chat) is .Some(id) { return .Some(id) } }
+    for bot in s.known.sessions {
+        for a in bot.agents {
+            let is_it = std.text.lower(a.session) == std.text.lower(chat.text)
+            if is_it && !a.harness.is_empty() { return .Some(a.harness.clone()) }
+        }
+        for tab in bot.panes {
+            let is_it = tab.content is .Chat { id, .. } && id == chat
+            if is_it && !tab.harness.is_empty() { return .Some(tab.harness.clone()) }
+        }
+    }
+    agent_of(s.bots.workspace()?, chat)
+}
+
+priv fn preview_source(file: client.chats.PreviewFile, machine: str) -> client.media.Source {
     match file {
         .Stored(a) => client.media.Source {
             origin: .Attachment { machines: [machine.clone()], file: a.file_id.clone() }

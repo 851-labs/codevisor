@@ -129,13 +129,25 @@ pub enum Msg {
     PaneHeader(transcript.Header), TypedAt(transcript.TypedPosition)
 }
 @derive(Eq, Show) pub enum Out {
-    ResetTab, OpenFile(str), Preview(Vec<client.chats.PreviewFile>, i64, ui.Id), Wake
+    ResetTab, OpenFile(str)
+    /// For the window.
+    Errand(Errand)
+    Progress(client.workspaces.ChatId, ProgressPanel)
+}
+/// What only the window can do for a chat, wherever that shows. Whoever shows one hands these on as they are, with the
+/// machine of the chat. `State.run_errand` of the window does them all.
+@derive(Eq, Show) pub enum Errand {
+    Preview(Vec<client.chats.PreviewFile>, i64, ui.Id)
     UseFile(client.chats.PreviewFile, client.workspaces.FileAction)
+    /// Its rented machine rests.
+    Wake
     TurnSetup(client.chats.SetupChoice)
     PluginSettings(client.workspaces.PluginLink)
     AccountSettings(client.workspaces.ChatId, client.chats.AccountIssue)
     AgentSettings(client.models.Obstacle)
-    Progress(client.workspaces.ChatId, ProgressPanel)
+    /// Of an agent that this one started.
+    VisitChild(client.workspaces.MachineId, client.workspaces.ChatId), ArchiveChild(Child)
+    RemoveArrival(client.rentals.Arrival)
 }
 
 /// It asks for the chat as soon as it shows.

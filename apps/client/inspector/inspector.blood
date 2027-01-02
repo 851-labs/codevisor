@@ -38,6 +38,7 @@ pub enum Msg {
     Pages(kit.PagerMsg)
 }
 pub enum Out {
+    Errand(client.workspaces.MachineId, client.conversation.Errand)
     CopyFile(str), Attach, Copies(client.workspaces.ChatId, Vec<ui.Parcel>)
     Tool(client.workspaces.MachineId, client.workspaces.ChatId, str)
     Terminal(str), Desktop(client.desktop.Transport), Window(client.desktop.Transport)
@@ -102,8 +103,11 @@ fn State.select(mut s: State, section: Section) {
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
         .Desktop(m) => return s.on_desktop(move m, mut cmds)
-        .History(action) => cmds.scope({ (move x: history.Msg) -> Msg => .History(move x) }) { mut c =>
-            s.reader.on(move action, mut c)
+        .History(action) => {
+            let asked = cmds.scope({ (move x: history.Msg) -> Msg => .History(move x) }) { mut c =>
+                s.reader.on(move action, mut c)
+            }
+            if move asked is .Some((machine, errand)) { return .Some(.Errand(move machine, move errand)) }
         }
         .RemoteMenu(child) => {
             let menu = ui.Menu.new<Msg>()

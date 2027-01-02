@@ -185,9 +185,3 @@ fn State.visible_chat(s: State) -> Option<client.notifications.Target> {
     let (machine, chat) = s.pages[i].visible_chat() ?? return .None
     .Some(client.notifications.Target { machine, chat })
 }
-fn child_target(m: client.pages.Msg) -> Option<client.notifications.Target> {
-    if m is .Content { msg: .Chat(.VisitChild(machine, chat)), .. } {
-        return .Some(client.notifications.Target { machine: machine.clone(), chat: chat.clone() })
-    }
-    .None
-}

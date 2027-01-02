@@ -98,7 +98,7 @@ fn State.open_shot(s: State, source: str) -> Option<Out> {
             if !makes(step, pressed.file.file_id) { continue }
             let files = [f.clone() for f in files_in(step) if is_picture(f)]
             let at = files.find_index({ f => f.file_id == pressed.file.file_id }) ?? continue
-            return .Some(.Preview([.Stored(f.clone()) for f in files], at.to_i64(), ui.Id.none()))
+            return .Some(.Errand(.Preview([.Stored(f.clone()) for f in files], at.to_i64(), ui.Id.none())))
         }
     }
     .None

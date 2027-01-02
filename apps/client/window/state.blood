@@ -389,5 +389,6 @@ fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<
             s.run(.NewChat, mut cmds)
         }
         .Tab(tab, action) => s.edit_tab(tab, move action, mut cmds)
+        .Errand(machine, errand) => s.run_errand(machine, move errand, mut cmds)
     }
 }

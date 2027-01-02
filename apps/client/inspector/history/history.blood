@@ -35,7 +35,10 @@ pub fn State.receive(s: State, e: client.chats.ChatEvent) -> Option<Msg> {
     }
     .None
 }
-pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+/// Gives what its chat asks of the window, with the machine of that.
+pub fn State.on(
+    mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>
+) -> Option<(client.workspaces.MachineId, client.conversation.Errand)> {
     match move m {
         .Close => s = .Closed
         .Show(machine, chat, title) => {
@@ -43,14 +46,21 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s = .Showing(Reader { machine: move machine, chat: move chat, title: move title, content: move content })
         }
         .Content(id, msg) => {
-            if !(s is .Showing(current) && current.chat == id) { return }
-            let .Showing(r) = move std.mem.replace(mut s, .Closed) else { return }
-            let _ = cmds.scope({ (move x: client.conversation.Msg) -> Msg => .Content(id.clone(), move x) }) {
+            if !(s is .Showing(current) && current.chat == id) { return .None }
+            let .Showing(r) = move std.mem.replace(mut s, .Closed) else { return .None }
+            let out = cmds.scope({ (move x: client.conversation.Msg) -> Msg => .Content(id.clone(), move x) }) {
                 mut c => r.content.on(move msg, mut c)
             }
+            let machine = r.machine.clone()
             s = .Showing(move r)
+            match move out {
+                .Some(.Errand(errand)) => return .Some((machine, move errand))
+                // It is no tab, and has none for a file.
+                .Some(.OpenFile(_) | .ResetTab | .Progress(_, _)) | .None => {}
+            }
         }
     }
+    .None
 }
 pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     let .Showing(r) = s else { return }

@@ -18,9 +18,13 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .ClockDue(at) => if s.resume_clock is .Read { until_ms, .. } && until_ms == at { s.note_resume() }
         .Queue(action) => s.queue_action(move action, mut cmds)
         .OpenRun(_, _, _) => {}
-        .ArchiveChild(_) | .RemoveArrival(_) => s.children.panel = .Closed
+        .ArchiveChild(child) => { s.children.panel = .Closed; return .Some(.Errand(.ArchiveChild(move child))) }
+        .RemoveArrival(one) => { s.children.panel = .Closed; return .Some(.Errand(.RemoveArrival(move one))) }
         .Children(event) => s.children.panel.on(event, mut cmds)
-        .VisitChild(_, _) => s.children.panel = .Closed
+        .VisitChild(machine, chat) => {
+            s.children.panel = .Closed
+            return .Some(.Errand(.VisitChild(move machine, move chat)))
+        }
         .InstallPressed(_, _) | .Live(_, _) => {}
         .ShowTool(id) => s.show_tool(id)
         .AddToChat => s.add_quote(mut cmds)
@@ -113,8 +117,8 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             }
             s.advance_plan()
             match move out {
-                .Some(.Preview(g)) => return .Some(.Preview(move g.files, g.index, g.focus))
-                .Some(.AgentSettings(obstacle)) => return .Some(.AgentSettings(move obstacle))
+                .Some(.Preview(g)) => return .Some(.Errand(.Preview(move g.files, g.index, g.focus)))
+                .Some(.AgentSettings(obstacle)) => return .Some(.Errand(.AgentSettings(move obstacle)))
                 .Some(.AskAgainForBrowser) => s.browser_word = .Some(.TakeBack)
                 .Some(.RevealQuote { item_id, text }) => s.reveal(Source { item_id, text })
                 .Some(.Compact) => s.asks.push(.Send {
@@ -162,7 +166,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .TypedAt(at) => s.typed = .Some(at)
         .Transcript(.OpenDivider { row, me }) => s.open_words(row, me, mut cmds)
         .Transcript(.OpenAttachment { row, index, me }) => return s.open_file(row, index, me)
-        .UseFile(file, action) => return .Some(.UseFile(move file, action))
+        .UseFile(file, action) => return .Some(.Errand(.UseFile(move file, action)))
         .Transcript(m) => {
             let toggle: Option<transcript.LineId> = if m is .ToggleStep { line, .. } { .Some(line) } else { .None }
             let out = cmds.scope({ (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut c =>
@@ -211,12 +215,12 @@ fn State.on_transcript(mut s: State, move out: Option<transcript.Out>, now: u64)
         .Some(.AccountSettings(row)) => if s.access is .Interactive && s.stage is .Open {
             for item in s.known.items {
                 if item is .Turn(t) && t.progress is .Account(issue, _) && row == row_id(t.id, "end") {
-                    return .Some(.AccountSettings(s.chat.clone(), issue))
+                    return .Some(.Errand(.AccountSettings(s.chat.clone(), issue)))
                 }
             }
         }
         .Some(.RetryAnswer(row)) => {
-            if row == power_row_id() { return .Some(.Wake) }
+            if row == power_row_id() { return .Some(.Errand(.Wake)) }
             s.retry_answer(row)
         }
         .Some(.CancelResume(row)) => s.cancel_resume(row)
@@ -346,11 +350,12 @@ fn State.sync_rows(mut s: State, changed: Changed, now: u64) {
 /// A conversation with its own history source still uses the normal composer, delivery queue and transcript.
 pub fn State.present(
     mut s: State, move items: Vec<client.chats.Item>, now: u64, access: Access = .ReadOnly
+    resume: client.chats.Resume = .Never
 ) {
     s.access = access
     s.composer.surface = .Bot
     let chat = client.chats.Chat {
-        items, waiting: std.mem.take(mut s.known.waiting), request: s.known.request.clone()
+        items, waiting: std.mem.take(mut s.known.waiting), request: s.known.request.clone(), resume
     }
     s.hear(client.chats.ChatEvent { chat: s.chat.clone(), changes: [.Whole(move chat)] }, now)
 }

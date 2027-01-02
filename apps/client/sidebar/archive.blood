@@ -139,15 +139,16 @@ pub fn State.history_event(s: State, event: client.chats.ChatEvent) -> Option<Ms
 }
 fn State.on_history(
     mut s: State, id: client.workspaces.WorkspaceId, move m: client.conversation.Msg, mut cmds: ui.Cmds<Msg>
-) {
-    if !(s.reader is .Some(r) && r.id == id) { return }
-    let .Some(r) = move std.mem.replace(mut s.reader, .None) else { return }
+) -> Option<Out> {
+    if !(s.reader is .Some(r) && r.id == id) { return .None }
+    let .Some(r) = move std.mem.replace(mut s.reader, .None) else { return .None }
+    let asked: Option<client.conversation.Out> = .None
     if m is .Event(event) && event.changes.any({ c => c is .Whole(all) && all.items.is_empty() }) {
         r.content = .Empty("No Chat History")
     } else {
         r.content = match move r.content {
             .Chat(chat) => {
-                let _ = cmds.scope(
+                asked = cmds.scope(
                     { (move x: client.conversation.Msg) -> Msg => .History(id.clone(), move x) }
                 ) { mut c => chat.on(move m, mut c) }
                 .Chat(move chat)
@@ -155,7 +156,13 @@ fn State.on_history(
             .Empty(title) => .Empty(move title)
         }
     }
+    let machine = r.machine.clone()
     s.reader = .Some(move r)
+    match move asked {
+        .Some(.Errand(errand)) => .Some(.Errand(machine, move errand))
+        // A workspace in the archive opens no tabs.
+        .Some(.OpenFile(_) | .ResetTab | .Progress(_, _)) | .None => .None
+    }
 }
 
 pub fn State.draw_archive(

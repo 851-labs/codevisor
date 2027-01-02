@@ -1,0 +1,22 @@
+/// For a page that shows a chat in another form, such as the conversation with a bot, which has only what was said.
+namespace client.conversation
+
+/// What the last turn can't go on without, and only the person can give: an account, a setup or a plugin. The rest of
+/// the turn is left out. `said_last` is what the person said there after everything else, if they did. As long as this
+/// chat doesn't know of it, it is about something older.
+pub fn State.open_need(s: State, said_last: Option<str>) -> Option<client.chats.Turn> {
+    if !(s.stage is .Open) || s.known.items.is_empty() { return .None }
+    let .Turn(t) = s.known.items[s.known.items.len() - 1] else { return .None }
+    if said_last is .Some(id) && !s.known.items.any({ i => i is .Prompt(p) && p.id == id }) { return .None }
+    let rest = client.chats.Turn { id: t.id.clone(), progress: t.progress.clone() }
+    if t.progress is .Account(_, _) { return .Some(rest) }
+    if !(t.progress is .Running(_)) { return .None }
+    for part in t.parts {
+        let .Asked(a) = part else { continue }
+        if !(a.outcome is .Waiting) { continue }
+        if a.setup_request().is_some() || a.plugin().is_some() { rest.parts.push(part.clone()) }
+    }
+    if rest.parts.is_empty() { .None } else { .Some(rest) }
+}
+/// Whether the agent goes on by itself after a usage limit.
+pub fn State.resume(s: State) -> client.chats.Resume { s.known.resume }

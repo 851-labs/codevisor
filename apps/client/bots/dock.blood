@@ -130,3 +130,13 @@ pub fn State.dock_owner(s: State, workspace: client.workspaces.WorkspaceId) -> O
 pub fn State.docks(mut s: State, visit: (client.workspaces.Workspace, mut client.pages.State) -> ()) {
     s.pages.docks(s.homes, visit)
 }
+
+/// The chat with the keyboard, which can stand beside the one of the bot.
+pub fn State.focused_chat(s: State) -> Option<(client.workspaces.MachineId, client.workspaces.ChatId)> {
+    let page = s.pages.current(s.selected?)?
+    page.focused_chat()
+}
+pub fn State.rest(mut s: State, known: client.workspaces.Snapshot, now: u64) { s.pages.rest(known, now) }
+pub fn State.machine_of(s: State, chat: client.workspaces.ChatId) -> Option<client.workspaces.MachineId> {
+    s.pages.machine_of(chat)
+}

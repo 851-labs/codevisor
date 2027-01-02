@@ -19,6 +19,7 @@ fn State.follow_rentals(mut s: State, now: u64) {
         }
         page.show_builds(s.chosen.build_cards(), now)
     }
+    s.bots.rest(s.known, now)
 }
 priv fn Chosen.account_of(
     c: Chosen, machine: client.workspaces.MachineId
@@ -56,8 +57,9 @@ priv fn State.owed(s: State) -> u64 {
     s.chosen.rentals.unreturned().len() + s.chosen.rentals.unreturned(.Deleted).len()
 }
 /// Machines that bots had, or would have had.
-fn State.follow_bots(mut s: State, rented: Option<str>) {
+fn State.follow_bots(mut s: State, rented: Option<str>, now: u64) {
     if rented != s.bots.rented() { s.chosen.records.disk.changed() }
+    s.bots.rest(s.known, now)
     for one in move s.bots.take_leaving() {
         match move one {
             .Box(box) => {
@@ -126,7 +128,10 @@ fn State.wake_for(mut s: State, e: client.chats.ChatEvent) {
     if !waits { return }
     for w in s.known.workspaces {
         if !w.tabs.any({ t => t.content is .Chat { id, .. } && id == e.chat }) { continue }
-        if s.known.machine(w.machine) is .Some(m) && m.kind is .Sandbox { s.chosen.rentals.wake(m.id) }
-        return
+        return s.wake_rented(w.machine)
     }
+    if s.bots.machine_of(e.chat) is .Some(id) { s.wake_rented(id) }
+}
+priv fn State.wake_rented(mut s: State, id: client.workspaces.MachineId) {
+    if s.known.machine(id) is .Some(m) && m.kind is .Sandbox { s.chosen.rentals.wake(m.id) }
 }

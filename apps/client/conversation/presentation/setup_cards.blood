@@ -33,9 +33,9 @@ fn State.setup_at(s: State, row: transcript.RowId, action: client.chats.SetupAct
             let .Asked(a) = part else { continue }
             if !(a.outcome is .Waiting) || row != row_id(t.id, "question ${a.request.id}") { continue }
             let kind = a.setup_request() ?? continue
-            return .Some(.TurnSetup(client.chats.SetupChoice {
+            return .Some(.Errand(.TurnSetup(client.chats.SetupChoice {
                 chat: s.chat.clone(), request: a.request.id.clone(), kind, action
-            }))
+            })))
         }
     }
     .None
@@ -53,7 +53,7 @@ test "setup actions follow the original chat and turn and cannot replay a declin
     let t = client.chats.Turn { id: "ask", parts: [.Asked(a.clone())], progress: .Running(.WaitingForAnswer) }
     s.known.items = [.Turn(t.clone())]
     let row = row_id("ask", "question install")
-    assert s.setup_at(row, .Open) is .Some(.TurnSetup(c)) && c.chat == chat && c.request == "install"
+    assert s.setup_at(row, .Open) is .Some(.Errand(.TurnSetup(c))) && c.chat == chat && c.request == "install"
     assert s.setup_at(row_id("next", "question install"), .Decline).is_none()
     a.outcome = .Dismissed
     t.parts = [.Asked(a)]

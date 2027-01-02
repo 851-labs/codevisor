@@ -36,7 +36,7 @@ fn State.plugin_at(s: State, row: transcript.RowId) -> Option<Out> {
             let .Asked(a) = part else { continue }
             if !(a.outcome is .Waiting) || row != row_id(t.id, "question ${a.request.id}") { continue }
             if a.plugin() is .Some(link) && !(link is .Unavailable) {
-                return .Some(.PluginSettings(link.to_owned()))
+                return .Some(.Errand(.PluginSettings(link.to_owned())))
             }
         }
     }
@@ -52,7 +52,7 @@ test "a plugin button belongs to one chat row and stops working once it connects
     let row = row_id("one", "question setup")
     assert s.setup_at(row, .Open).is_none()
     assert s.setup_at(row, .Decline).is_none()
-    assert s.plugin_at(row) == .Some(.PluginSettings(.Installed("notes")))
+    assert s.plugin_at(row) == .Some(.Errand(.PluginSettings(.Installed("notes"))))
     assert s.plugin_at(row_id("two", "question setup")).is_none()
     interaction.outcome = .Answered([])
     t.parts = [.Asked(interaction)]
