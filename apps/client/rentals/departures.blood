@@ -54,6 +54,9 @@ pub fn State.deleted(mut s: State, machine: client.workspaces.MachineId, workspa
 fn State.follow_deletions(mut s: State) {
     for d in move std.mem.take(mut s.deletions) {
         let .Some(box) = s.box(d.machine) else { continue }
-        if box.workspace_id is .Some(id) && std.text.lower(id) == std.text.lower(d.workspace) { s.release(box.id.clone()) }
+        if box.workspace_id is .Some(id) && std.text.lower(id) == std.text.lower(d.workspace) {
+            s.release(box.id.clone(), .Deleted)
+            s.leaves(client.workspaces.MachineId { text: d.machine.clone() })
+        }
     }
 }

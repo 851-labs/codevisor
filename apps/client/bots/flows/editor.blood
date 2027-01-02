@@ -76,7 +76,8 @@ pub fn State.begin(mut s: State, action: Action) {
     let b = s.directories[i].records[j]
     if action is .Edit { s.projects = client.bot_projects.State.open(s.directories[i].machine, b) }
     let errand: Errand = match action {
-        .New => .New(.Unnamed), .Edit => .Edit(b.id.clone()), .Delete => .Delete(Doomed { id: b.id.clone(), workspace: b.workspace_id.clone() })
+        .New => .New(.Unnamed), .Edit => .Edit(b.id.clone())
+        .Delete => .Delete(Doomed { id: b.id.clone(), workspace: b.workspace_id.clone() })
         .Fork => .Fork(Forking { id: b.id.clone() })
     }
     let f = Form {
@@ -237,7 +238,10 @@ fn Form.valid(f: Form) -> bool {
 fn Form.can_move(f: Form) -> bool { f.errand is .New(_) | .Fork(_) }
 /// The bot that this is about. A new one has none yet.
 fn Form.id(f: Form) -> str {
-    match f.errand { .New(_) => "", .Edit(id) => id.clone(), .Delete(d) => d.id.clone(), .Fork(fork) => fork.id.clone() }
+    match f.errand {
+        .New(_) => "", .Edit(id) => id.clone(), .Delete(d) => d.id.clone()
+        .Fork(fork) => fork.id.clone()
+    }
 }
 /// The id of the bot that this makes, once it has one.
 fn Form.made(f: Form) -> Option<str> {

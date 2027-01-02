@@ -16,7 +16,7 @@ pub struct State {
 }
 enum Listing { Wanted, Asked(core.RequestId), Known }
 /// Nobody wants this machine any more. It is kept until its server has answered, over restarts too.
-priv struct Return { box: str, phase: ReturnPhase }
+priv struct Return { box: str, chats: Chats, phase: ReturnPhase }
 priv enum ReturnPhase { Wanted, Asked(core.RequestId), Later }
 /// Somebody wants this machine to run. At most one for each.
 priv struct Wake { machine: str, serial: u64, phase: Phase }
@@ -94,10 +94,12 @@ pub fn State.wake_once(mut s: State, machine: client.workspaces.MachineId) {
     if s.power(machine) is .Paused(_) && !s.wakes.any({ w => w.machine == machine.text }) { s.wake(machine) }
 }
 
-pub fn State.release(mut s: State, move box: str) {
-    if !s.returns.any({ r => r.box == box }) { s.returns.push(Return { box: move box, phase: .Wanted }) }
+pub fn State.release(mut s: State, move box: str, chats: Chats = .Saved) {
+    if !s.returns.any({ r => r.box == box }) { s.returns.push(Return { box: move box, chats, phase: .Wanted }) }
 }
-pub fn State.unreturned(s: State) -> Vec<str> { [r.box.clone() for r in s.returns] }
+pub fn State.unreturned(s: State, chats: Chats = .Saved) -> Vec<str> {
+    [r.box.clone() for r in s.returns if r.chats == chats]
+}
 
 pub fn State.power(s: State, machine: client.workspaces.MachineId) -> client.workspaces.Power {
     let .Some(box) = s.box(machine.text) else { return .Awake }
@@ -135,7 +137,8 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Option<Msg> nee
         }
     }
     for r in s.returns {
-        if r.phase is .Wanted { return .Some(.Returning(r.box.clone(), Rentals.ask(home.id, .Remove(r.box.clone())))) }
+        if !(r.phase is .Wanted) { continue }
+        return .Some(.Returning(r.box.clone(), Rentals.ask(home.id, .Remove(r.box.clone(), r.chats))))
     }
     if s.starts.wanted() is .Some(box) { return .Some(.ReadingStart(box.clone(), Rentals.ask(home.id, .Log(box)))) }
     if !(s.list is .Wanted) { return .None }
