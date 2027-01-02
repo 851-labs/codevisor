@@ -21,6 +21,8 @@ pub enum Request {
     Catalog { harness: Option<str>, cwd: Option<str>, check: Check }
     /// Why a catalog doesn't have this harness.
     Absence(str)
+    /// Has the machine ask the agent once more whether somebody is signed in.
+    CheckSignIn { harness: str, account: str }
     Choose { chat: str, option: OptionId, value: str }
 }
 /// A project can have a plugin switched off, and a chat can have skills of its own. `chat` is empty for a draft, and
@@ -34,6 +36,8 @@ pub enum Answer {
     Session(Result<Session, api.Failure>)
     Catalog(Result<Vec<Harness>, api.Failure>)
     Absence(Result<Absence, api.Failure>)
+    /// What came of it is in the next catalog.
+    SignInChecked(Result<(), api.Failure>)
     Chosen(Result<Confirmation, api.Failure>)
 }
 pub enum Absence {
@@ -68,10 +72,25 @@ pub enum Confirmation { Accepted, Mode(str), Options(Vec<Parameter>) }
 @derive(Copy, Eq) pub enum GoalSupport { Unavailable, Supported }
 /// Whether the agent takes a message while it works. Without it a message waits for the end of the turn.
 @derive(Copy, Eq) pub enum SteeringSupport { Unavailable, Supported }
-/// `Checking` until the machine knows whether somebody is signed in. It says so when it does.
-pub enum Access { Available, Checking, SignIn }
+@derive(Copy, Eq) pub enum Access {
+    Available
+    /// Until the machine knows whether somebody is signed in. It says so when it does.
+    Checking
+    SignIn
+    /// The agent didn't say whether somebody is signed in, and the machine doesn't ask it again by itself.
+    Unclear
+}
+/// Whether an agent said what it offers when it was asked. Without an answer it can still show what it offered before.
+@derive(Copy, Eq) pub enum Response { Given, Missing }
+/// How long an agent is left alone each time that it didn't answer, as in the Swift app. None after the last time, when
+/// it is up to the person.
+pub fn rest_after(tries: u64) -> Option<std.time.Duration> {
+    let rests: [i64; 5] = [2000, 4000, 8000, 16_000, 30_000]
+    if tries < rests.len() { .Some(std.time.millis(rests[tries])) } else { .None }
+}
 pub struct Harness {
     pub access: Access = .Available
+    pub response: Response = .Given
     pub goals: GoalSupport = .Unavailable
     pub steering: SteeringSupport = .Unavailable
     pub skills: Option<api.SessionSkills> = .None
@@ -79,6 +98,8 @@ pub struct Harness {
     pub account: Option<str> = .None
     pub accounts: Vec<Account> = []
 }
+/// Whether its agent owes an answer: what it offers, or whether somebody is signed in.
+pub fn Harness.is_silent(h: Harness) -> bool { h.response is .Missing || h.access is .Checking | .Unclear }
 @derive(Eq) pub enum OptionId { Mode, Config(str) }
 /// What a setting is about, as its harness says.
 @derive(Copy, Eq) pub enum Topic { Thinking, Speed, Model, Other }

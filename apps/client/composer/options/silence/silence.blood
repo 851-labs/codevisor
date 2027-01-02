@@ -1,0 +1,98 @@
+/// An agent that owes an answer, as on a slow computer: what it offers, or whether somebody is signed in. It is asked
+/// again by itself, and only later the person is asked to.
+namespace client.composer
+
+enum Silence {
+    None
+    /// Since the last answer. `State.ask` sees to it that the agent is left alone for a while.
+    Heard(Quiet)
+    Resting(Quiet), Asking(Quiet)
+    /// The machine asks it about the sign-in, as it doesn't do that by itself.
+    Checking(Quiet)
+    /// It had enough time.
+    Over(Quiet)
+}
+/// `chat` is what an open chat was when it asked, which makes its choice anew once the answer is here.
+struct Quiet { who: client.models.Harness, tries: u64 = 0, chat: Option<client.models.Session> = .None }
+
+fn Silence.quiet(s: Silence) -> Option<view Quiet> {
+    match s { .Heard(q) | .Resting(q) | .Asking(q) | .Checking(q) | .Over(q) => .Some(q), .None => .None }
+}
+/// Takes note of an answer about the harness in use.
+fn State.hear_silence(mut s: State, who: client.models.Harness, chat: Option<client.models.Session>) {
+    if !who.is_silent() { s.silence = .None; return }
+    let tries = if s.silence.quiet() is .Some(q) && q.who.id == who.id { q.tries } else { 0 }
+    s.silence = .Heard(Quiet { who: who.clone(), tries, chat: chat.clone() })
+}
+fn State.hear_draft(mut s: State) {
+    let .Draft(d) = s.picker else { return }
+    let who = match d.catalog {
+        .Ready { all, selected } => all[selected].clone()
+        .Checking { who, .. } => who.clone()
+        .Recheck(_) | .Loading(_, _) | .Failed(_, _) | .Empty => { s.silence = .None; return }
+    }
+    s.hear_silence(who, .None)
+}
+/// The question failed, which is no answer either.
+fn State.still_silent(mut s: State) { if s.silence is .Asking(q) { s.silence = .Heard(q.clone()) } }
+/// For the editor that comes after this one.
+fn Silence.carried(s: Silence) -> Silence { if s.quiet() is .Some(q) { .Heard(q.to_owned()) } else { .None } }
+
+/// Leaves the agent alone for a while, or for good.
+fn State.leave_alone(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let .Heard(quiet) = s.silence else { return }
+    let next = quiet.clone()
+    if client.models.rest_after(next.tries) is .Some(time) {
+        next.tries += 1
+        s.silence = .Resting(move next)
+        cmds.after(time, .AskSilent)
+    } else { s.silence = .Over(move next) }
+}
+fn State.ask_silent(mut s: State) {
+    let .Resting(quiet) = s.silence else { return }
+    s.ask_once_more(quiet.clone(), if quiet.who.access is .Unclear { .SignIn } else { .Catalog(.Recent) })
+}
+/// Somebody wants it now, so the patience begins anew.
+fn State.ask_silent_now(mut s: State) {
+    let .Over(quiet) = s.silence else { return }
+    let q = quiet.clone()
+    q.tries = 0
+    let about: About = if q.who.access is .Checking | .Unclear { .SignIn } else { .Catalog(.Now) }
+    s.ask_once_more(move q, about)
+}
+priv enum About { SignIn, Catalog(client.models.Check) }
+priv fn State.ask_once_more(mut s: State, move q: Quiet, about: About) {
+    let check: client.models.Check = match about {
+        .Catalog(check) => check
+        .SignIn => {
+            if q.who.account is .Some(_) { s.silence = .Checking(move q); return }
+            .Now
+        }
+    }
+    s.silence = .Asking(move q)
+    // One that is on its way is as good.
+    if s.recheck is .Resting | .Due(_) { s.recheck = .Due(check) }
+}
+/// What came of it is in the next catalog.
+fn State.sign_in_checked(mut s: State) {
+    if s.silence is .Checking(q) { s.silence = .Asking(q.clone()) }
+    s.recheck = .Due(.Recent)
+}
+
+/// A check takes a moment on every computer. After this many tries, 14 seconds, it counts as slow.
+priv const TRIES_OF_A_CHECK: u64 = 4
+fn State.title(s: State) -> str {
+    let .Some(q) = s.silence.quiet() else { return s.picker.title() }
+    // What it offered before still shows.
+    if q.who.access is .Available && !q.who.options.is_empty() { return s.picker.title() }
+    if s.silence is .Over(_) {
+        let way = if s.picker is .Draft(_) { "Harnesses…" } else { "Retry" }
+        return "${q.who.title} doesn’t answer · $way"
+    }
+    if q.who.access is .Checking && q.tries < TRIES_OF_A_CHECK { return s.picker.title() }
+    "${q.who.title} is slow to answer…"
+}
+/// Whether the place of the model offers to ask once more.
+fn State.offers_retry(s: State) -> bool {
+    s.silence is .Over(q) && !(s.picker is .Draft(_)) && (!(q.who.access is .Available) || q.who.options.is_empty())
+}

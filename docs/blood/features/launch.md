@@ -118,9 +118,11 @@ Show Data Folder opens the active client profile. Report Issue opens an editable
 
 The questions about folders were tried on macOS 26 with the app in Applications and made-up projects on the Desktop and in Documents. After Allow, macOS asks in the name of Codevisor. Nobody answered for more than four minutes, and the sheet went on waiting. Yes added the projects, and No went on to the next folder without them. In Files & Folders of System Settings the person can change their mind, and the server reads the folder at once, although macOS says that the app has to quit first.
 
-Before it asks, the app looks whether macOS has decided already, as after installing it again or with Full Disk Access. Then nobody is asked: what is allowed is added, and what is denied is left out. Dots between the buttons say which question of how many it is, as in Swift.
+Before it asks, the app looks whether macOS has decided already, as after installing it again or with Full Disk Access. Then nobody is asked: what is allowed is added, and what is denied is left out. That was tried with the installed app too: Desktop was refused and Documents allowed, all data of the app was taken away, and the next first start asked nothing and added only the projects in Documents. Who adds a refused one by hand reads that macOS doesn’t let Codevisor read this folder, and where to allow it. Dots between the buttons say which question of how many it is, as in Swift.
 
 Report Issue… can be pressed again after the browser didn’t open. That was tried with a browser that stayed blocked.
+
+On a small computer an agent can take longer to answer than the server waits for it, which is 15 seconds. Then the page says “Codex is slow to answer” beside Loading models, goes on waiting, and Get Started can be pressed. The app asks again after 2, 4, 8, 16 and 30 seconds, as the Swift app does. Only when the agent is silent all that time the page says that it doesn’t answer, with Retry. New Chat and open chats do the same in the place of the model.
 
 The Full Disk Access sheet waits for the Mac to report a grant. Its floating icon can be dragged into System Settings. The sheet also describes how to add the application with the keyboard. Blood uses the same system preflight as Swift. To avoid opening private files as a test, it offers a restart when the grant changed during this process. Development executables outside an application bundle and non-Mac hosts omit the permission.
 

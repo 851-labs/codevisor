@@ -112,7 +112,7 @@ fn State.search_options(mut s: State, move m: SearchMsg, mut c: ui.Cmds<Msg>) {
     if choice is .Some(pick) {
         if option is .Config("model") && s.picker is .Draft(_) { s.pick_model_row(pick.id) }
         else { s.choose(option, pick.id) }
-        s.picker_title = s.picker.title()
+        s.picker_title = s.title()
     }
     if !s.field.is_none() { c.focus(s.field) }
 }

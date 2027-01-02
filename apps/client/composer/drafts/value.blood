@@ -124,6 +124,6 @@ pub fn State.next_message(s: State) -> State {
 pub fn State.follow_up(s: State) -> State {
     State {
         picker: s.picker.clone(), picker_title: s.picker_title.clone(), restored: s.remembered_selection()
-        previous_effort: s.previous_effort.clone()
+        previous_effort: s.previous_effort.clone(), silence: s.silence.carried()
     }
 }

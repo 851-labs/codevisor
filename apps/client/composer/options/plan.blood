@@ -26,7 +26,7 @@ pub fn State.build_mode(mut s: State) -> BuildMode {
         }
         let key = option.id.clone()
         s.choose(key, value)
-        s.picker_title = s.picker.title()
+        s.picker_title = s.title()
         return .Waiting
     }
     .Ready
@@ -82,7 +82,7 @@ pub fn State.observe_mode(mut s: State, mode: client.chats.Mode) {
         read_in_mode(mut chat, mode)
         s.recheck = .AskingFor(id, move chat)
     }
-    s.picker_title = s.picker.title()
+    s.picker_title = s.title()
 }
 priv fn read_in_mode(mut session: client.models.Session, mode: client.chats.Mode) {
     session.current_mode_id = .Some(mode.now.clone())
