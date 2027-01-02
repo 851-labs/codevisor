@@ -2,7 +2,14 @@ import { expect, it, vi } from "vitest"
 
 import { makeEventInbox, type SkippedEvent } from "./event-inbox.js"
 import type { JournaledEvent } from "./journal-records.js"
-import { memoryReceipts } from "./test-support.js"
+import { openLateEventFiles } from "./late-event-files.js"
+import { memoryReceipts, temporaryDirectory } from "./test-support.js"
+
+const testInbox = () =>
+  makeEventInbox({
+    log: () => undefined,
+    lateEvents: openLateEventFiles(temporaryDirectory("runner-late-"))
+  })
 
 const busyFor = (ms: number): void => {
   const until = performance.now() + ms
@@ -10,7 +17,7 @@ const busyFor = (ms: number): void => {
 }
 
 it("lets other work run while it applies a long backlog", async () => {
-  const inbox = makeEventInbox(() => undefined)
+  const inbox = testInbox()
   let applied = 0
   inbox.deliverTo({
     sinkFor: () => () => {
@@ -19,6 +26,7 @@ it("lets other work run while it applies a long backlog", async () => {
     },
     exists: () => Promise.resolve(true),
     onSkipped: () => undefined,
+    onLate: () => undefined,
     receipts: memoryReceipts()
   })
   const connection = inbox.open(
@@ -52,7 +60,7 @@ const seqOf = (payload: unknown): number =>
     : 0
 
 it("keeps an event the server failed to save and saves it before anything after it", async () => {
-  const inbox = makeEventInbox(() => undefined)
+  const inbox = testInbox()
   const saved: Array<number> = []
   let failuresLeft = 1
   const receipts = memoryReceipts()
@@ -68,6 +76,7 @@ it("keeps an event the server failed to save and saves it before anything after 
     },
     exists: () => Promise.resolve(true),
     onSkipped: () => undefined,
+    onLate: () => undefined,
     receipts
   })
   const acks: Array<number> = []
@@ -96,7 +105,7 @@ const eventOf = (route: string, seq: number): JournaledEvent => ({
 })
 
 const inboxWithout = (missing: Set<string>, journal: string, known: ReadonlyArray<string>) => {
-  const inbox = makeEventInbox(() => undefined)
+  const inbox = testInbox()
   const saved: Array<readonly [string, number]> = []
   const skipped: Array<SkippedEvent> = []
   const acks: Array<number> = []
@@ -114,6 +123,7 @@ const inboxWithout = (missing: Set<string>, journal: string, known: ReadonlyArra
     },
     exists: async (route) => !missing.has(route),
     onSkipped: (event) => skipped.push(event),
+    onLate: () => undefined,
     receipts
   })
   return { inbox, saved, skipped, acks, failedFor }

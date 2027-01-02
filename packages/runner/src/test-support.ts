@@ -157,6 +157,7 @@ export const connectedRunner = (
     return server
   }
   const runner = connectRunner({
+    lateEventsFolder: temporaryDirectory("runner-late-"),
     connect: () => {
       const instance = startTestRunner(makeServices, journalFor())
       runners.push(instance)
@@ -186,6 +187,7 @@ export const connectedRunner = (
     sinkFor: (route) => sinks.get(route),
     exists: () => Promise.resolve(true),
     onSkipped: () => undefined,
+    onLate: () => undefined,
     receipts: options.receipts ?? memoryReceipts()
   })
   return {
@@ -200,6 +202,12 @@ export const connectedRunner = (
       return routedEventSink(route, sink)
     }
   }
+}
+
+export const temporaryDirectory = (prefix: string): string => {
+  const directory = mkdtempSync(join(tmpdir(), prefix))
+  onTestFinished(() => rmSync(directory, { recursive: true, force: true }))
+  return directory
 }
 
 export const testJournal = (): EventJournal => {

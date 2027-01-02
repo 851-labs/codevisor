@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises"
 
-import { WINDOW_EVENTS, type SkippedEvent } from "@codevisor/runner"
+import { DatabaseError } from "@codevisor/db"
+import { WINDOW_EVENTS, type LateNotice, type SkippedEvent } from "@codevisor/runner"
 import { Effect } from "effect"
 
 import { reportServerError } from "./infra/diagnostics/server-diagnostics.js"
@@ -22,6 +23,7 @@ export const deliverRunnerEvents = async (
       saveSessionEvent({ services, fanout, serverId, sessionId }, event, saveReceipt),
     exists: async (sessionId) => (await findSession(services.db, sessionId)) !== undefined,
     onSkipped: noteSkippedEvent,
+    onLate: noteLateEvents,
     receipts: {
       applied: (journal) => run(services.db.readRunnerEventReceipts(journal)),
       record: (journal, sessionId, seq) =>
@@ -42,6 +44,34 @@ const noteSkippedEvent = ({ route, waitedBefore }: SkippedEvent): void => {
     groupBy: held,
     tags: { held_up: held }
   })
+}
+
+const noteLateEvents = (notice: LateNotice): void => {
+  const { route } = notice
+  if (notice.kind === "putAside") {
+    const { cause } = notice
+    const reason = cause instanceof Error ? cause.message : String(cause)
+    console.error(`[runner] Put the events of chat ${route} aside, to save them later: ${reason}`)
+    reportLateEvents("Put the events of a chat aside, because one can't be saved", causeTags(cause))
+    return
+  }
+  if (notice.kind === "saved") {
+    console.log(`[runner] Saved the events of chat ${route} that had been put aside`)
+    return
+  }
+  console.error(`[runner] Too many events of chat ${route} wait, so the next ones are dropped`)
+  reportLateEvents("Dropped events of a chat, because too many wait to be saved", {})
+}
+
+const reportLateEvents = (message: string, tags: Readonly<Record<string, string>>): void =>
+  reportServerError(new Error(message), { component: "runner-events", tags })
+
+const causeTags = (cause: unknown): Readonly<Record<string, string>> => {
+  if (!(cause instanceof DatabaseError)) {
+    return { cause: cause instanceof Error ? cause.name : typeof cause }
+  }
+  const { operation, sqliteCode } = cause
+  return { cause: operation, ...(sqliteCode === undefined ? {} : { sqlite_code: sqliteCode }) }
 }
 
 const heldUp = (waitedBefore: number): string => {
