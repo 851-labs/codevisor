@@ -300,6 +300,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
         if update is .Event { machine, event } && event.kind is .McpUpdated {
             for page in mut s.pages { if page.machine() == machine { page.plugins_changed() } }
             s.bots.docks { _, mut page => if page.machine() == machine { page.plugins_changed() } }
+            s.history.plugin_icons.look_again(machine.text)
         }
         s.chosen.updates.hear(update)
         s.bots.hear(update, s.known, now)
@@ -308,6 +309,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
                 if !(machine.reach is .Online(_)) { continue }
                 if s.known.machine(machine.id) is .Some(old) && old.reach is .Online(_) { continue }
                 s.recover(machine.id, .Reconnected)
+                s.history.plugin_icons.look_again(machine.id.text)
                 // Its harnesses can have said something while nobody was connected.
                 back.push(machine.id.clone())
             }

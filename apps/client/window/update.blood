@@ -81,6 +81,10 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .BrowserCommand(command) => s.browser_command(move command, mut cmds)
         // Refresh the sidebar after a page event without moving the keyboard out of the address field.
         .BrowserChanged => s.on_browser_changed(mut cmds)
+        .PluginIcon(e) => {
+            s.history.plugin_icons.receive(e)
+            s.show_plugin_icons(cmds.now())
+        }
         // So that the menus follow the device. It comes with every picture, so the keyboard stays where it is.
         .SimulatorChanged => {}
         .Start => s.go_to(.Page, mut cmds)

@@ -76,7 +76,8 @@ pub fn State.symbol(s: State) -> kit.Symbol {
         .Placeholder(content) => return client.icons.for_tab(content)
         .Desktop(_) => client.icons.Icon.Desktop
         .Browser(part) if !part.icon.is_none() => return .Image(part.icon)
-        .Browser(_) => client.icons.Icon.Browser, .Plugin(_) => client.icons.Icon.Plugins
+        .Browser(_) => client.icons.Icon.Browser
+        .Plugin(part) => return part.symbol()
         .Simulator(_) => client.icons.Icon.Simulator
         .Side(_) | .Chat(_) | .Run(_) => client.icons.Icon.Chat, .Shell(_) => client.icons.Icon.Terminal
         .Picker(_) => client.icons.Icon.File

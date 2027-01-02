@@ -17,15 +17,23 @@ pub fn State.plugins_changed(mut s: State) {
     s.offers = .Due(move pages)
 }
 
-fn State.plugin_turn(mut s: State, mut window: webview.Window, shown: bool, replies: Vec<client.web.Reply>) -> bool
+fn State.plugin_turn(
+    mut s: State, mut window: webview.Window, shown: bool, replies: Vec<client.web.Reply>
+    mut icons: client.media.PluginIcons
+) -> bool
     needs { webview.Pages, client.web.Routes, client.links.Browser } {
-    let changed = s.offer_pages(shown, replies)
+    let changed = s.offer_pages(shown, replies, mut icons)
+    let has_new_icon = false
     let machine = s.machine.clone()
     for i in s.browser_tabs {
         let tab = s.tabs[i].id.text
         for leaf in mut s.tabs[i].leaves {
             if !(leaf.content is .Plugin(_)) { continue }
             let .Plugin(part) = std.mem.replace(mut leaf.content, .Placeholder(.Empty)) else { continue }
+            let plugin = part.plugin().to_owned()
+            if icons.want(machine.text, plugin) { changed = true }
+            let icon = icons.picture(machine.text, plugin).to_owned()
+            if part.show_icon(icon) { has_new_icon = true }
             let outside: Option<ui.Id> = .None
             for card in s.cards {
                 if card.tab == tab && card.pane == leaf.pane && card.frame is .Window(key, _) { outside = .Some(key) }
@@ -37,10 +45,13 @@ fn State.plugin_turn(mut s: State, mut window: webview.Window, shown: bool, repl
             leaf.content = .Plugin(move part)
         }
     }
-    changed
+    if has_new_icon { s.refresh_strip() }
+    changed || has_new_icon
 }
 
-priv fn State.offer_pages(mut s: State, shown: bool, replies: Vec<client.web.Reply>) -> bool
+priv fn State.offer_pages(
+    mut s: State, shown: bool, replies: Vec<client.web.Reply>, mut icons: client.media.PluginIcons
+) -> bool
     needs { client.web.Routes } {
     for reply in replies {
         let .Asking(id, known) = s.offers else { break }
@@ -57,7 +68,11 @@ priv fn State.offer_pages(mut s: State, shown: bool, replies: Vec<client.web.Rep
             s.offers = .Asking(client.web.Routes.offers(s.machine), move pages)
         }
         let .NewTab(part) = std.mem.replace(mut leaf.content, .Placeholder(.Empty)) else { continue }
-        if part.offer(s.offers.pages()) { changed = true }
+        for page in s.offers.pages() { if icons.want(s.machine.text, page.plugin) { changed = true } }
+        let offers = [client.new_tab.Offer {
+            page: page.clone(), icon: icons.picture(s.machine.text, page.plugin).to_owned()
+        } for page in s.offers.pages()]
+        if part.offer(move offers) { changed = true }
         leaf.content = .NewTab(move part)
     }
     changed

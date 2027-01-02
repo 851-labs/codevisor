@@ -8,6 +8,9 @@ enum AlertLink { Idle, Directory(client.notifications.Target, Destination) }
 struct ForkTarget { source: client.notifications.Target, destination: client.notifications.Target }
 struct History {
     icons: Vec<(str, str, webview.Page, ui.ImageId)> = []
+    plugin_icons: client.media.PluginIcons = client.media.PluginIcons.new()
+    /// The machine and the name of each plugin that a tab of an unopened workspace shows.
+    sidebar_plugins: Vec<(str, str)> = []
     visits: client.web.History = client.web.History.new()
     kept: Kept = Kept {}
     alert_link: AlertLink = .Idle

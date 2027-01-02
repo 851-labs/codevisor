@@ -2,7 +2,7 @@ namespace client.pages
 
 pub fn State.browser_turn(
     mut s: State, mut window: webview.Window, shown: bool
-    replies: Vec<client.web.Reply>, mut visits: client.web.History
+    replies: Vec<client.web.Reply>, mut visits: client.web.History, mut icons: client.media.PluginIcons
 )
     -> bool needs { webview.Pages, client.web.Routes, client.links.Browser } {
     let links: Vec<(str, webview.Link)> = []
@@ -58,7 +58,7 @@ pub fn State.browser_turn(
         }
     }
     if rows_changed { s.refresh_strip() }
-    if s.plugin_turn(mut window, shown, replies) { changed = true }
+    if s.plugin_turn(mut window, shown, replies, mut icons) { changed = true }
     for (source, link) in links {
         if s.index_of(source) is .Some(i) && s.tabs[i].hosted() {
             // Chromium made the window already. Nobody keeps it, so it closes.

@@ -54,7 +54,8 @@ What pages of plugins stored in the Swift app stays in its WebKit folder. Chromi
 ## Left
 
 - [x] (L) Choose a plugin in New Tab and open its page on the right machine, including after restarting the app.
-- [ ] (S) See the plugin's own icon in New Tab and on its tab, as in the Swift app. Now both show a puzzle piece.
+- [x] (S) See the plugin's own icon in New Tab, on its tab and in the sidebar, for a light and a dark app.
+- [ ] (S) See the new icon of a plugin after an update changed it. The copy on this computer stays for now, also in the settings.
 - [x] (S) See a plugin's page light or dark as the app is, also when that changes while it is open.
 - [x] (S) Open the page of a plugin beside a bot, also after a restart.
 - [x] (S) Open the tab of an app that the Swift app opened from a chat, beside a chat or a bot. It comes from the machine of the tab, or from the one that the tab names.

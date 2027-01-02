@@ -1,6 +1,6 @@
 namespace client.sidebar
 
-test "a browser in an unopened workspace uses only the cached icon from its own machine" {
+test "a page in an unopened workspace has only the icon that its own machine gave" {
     let w = client.workspaces.Workspace {
         id: client.workspaces.WorkspaceId { text: "demo" }, title: "Project"
         machine: client.workspaces.MachineId { text: "one" }
@@ -10,17 +10,24 @@ test "a browser in an unopened workspace uses only the cached icon from its own 
                 id: client.workspaces.TabId { text: "browser" }, title: "Browser"
                 content: .Browser { address: "https://example.org/" }
             }
+            client.workspaces.Tab {
+                id: client.workspaces.TabId { text: "plugin" }, title: "Board"
+                content: .Plugin { plugin: "board", pane: "main" }
+            }
         ]
     }
     let s = State.new()
     s.show(client.workspaces.Snapshot { workspaces: [w.clone()] }, .NewChat, 1)
-    assert s.take_icon_sources() == .Some([("one", "https://example.org/")])
+    assert s.take_icon_sources() == .Some(IconSources {
+        sites: [("one", "https://example.org/")], plugins: [("one", "board")]
+    })
     let icon = ui.ImageId { raw: 42 }
     assert s.show_browser_icons([("one", "https://example.org/", icon)])
+    assert s.show_plugin_icons([PluginIcon { machine: "one", plugin: "board", picture: "file:/board.png" }])
     let rows: Vec<kit.navigation.Item> = []
     s.append_workspace(mut rows, w, kit.navigation.Item.new("one", "Workspace", .None))
-    assert rows[1].symbol == .Image(icon)
+    assert rows[1].symbol == .Image(icon) && rows[2].symbol == .Picture("file:/board.png")
     w.machine.text = "two"
     s.append_workspace(mut rows, w, kit.navigation.Item.new("two", "Workspace", .None))
-    assert rows[3].symbol != .Image(icon)
+    assert rows[4].symbol != .Image(icon) && rows[5].symbol == client.icons.Icon.Plugins.symbol()
 }
