@@ -1,0 +1,19 @@
+namespace api
+
+/// Whether this one was written after the other. Of two at the same time every device picks the same one.
+pub fn SyncTimestamp.is_later(a: SyncTimestamp, than: SyncTimestamp) -> bool {
+    if a.wall_ms != than.wall_ms { return a.wall_ms > than.wall_ms }
+    if a.counter != than.counter { return a.counter > than.counter }
+    a.device_id > than.device_id
+}
+
+priv fn at(wall_ms: i64, counter: i64, device_id: str) -> SyncTimestamp {
+    SyncTimestamp { wall_ms, counter, device_id: device_id.clone() }
+}
+test "the later of two writes is the same on every device" {
+    let first = at(5, 0, "a")
+    for later in [at(6, 0, "a"), at(5, 1, "a"), at(5, 0, "b")] {
+        assert later.is_later(first) && !first.is_later(later)
+    }
+    assert !first.is_later(first)
+}

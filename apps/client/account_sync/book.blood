@@ -15,11 +15,6 @@ pub struct Book {
 }
 pub fn Book.new() -> Book { Book {} }
 
-priv fn later(a: api.SyncTimestamp, b: api.SyncTimestamp) -> bool {
-    if a.wall_ms != b.wall_ms { return a.wall_ms > b.wall_ms }
-    if a.counter != b.counter { return a.counter > b.counter }
-    a.device_id > b.device_id
-}
 priv fn next(rows: Vec<api.SyncEntry>, device: str, now: i64) -> api.SyncTimestamp {
     let stamp = api.SyncTimestamp { wall_ms: now, counter: 0, device_id: device.clone() }
     for row in rows {
@@ -95,7 +90,7 @@ fn Book.entries(b: Book, list: str) -> view Vec<api.SyncEntry> {
 }
 priv fn merge(mut rows: Vec<api.SyncEntry>, entry: api.SyncEntry) -> bool {
     if rows.find_index({ e => e.key == entry.key }) is .Some(i) {
-        if !later(entry.timestamp, rows[i].timestamp) { return false }
+        if !entry.timestamp.is_later(rows[i].timestamp) { return false }
         rows[i] = entry.clone()
     } else { rows.push(entry.clone()) }
     true
