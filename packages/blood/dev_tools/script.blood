@@ -156,7 +156,7 @@ priv fn key(chord: str) -> Action fails { std.Malformed } {
 
 /// `に[ほん]` is にほん with ほん as its clause. Without brackets the caret is at the end.
 priv fn marked(words: str) -> Action fails { std.Malformed } {
-    let from = words.find("[") ?? return .Compose { text: words, from: words.len, to: words.len }
+    let from = words.find("[") ?? return .Compose { text: words.clone(), from: words.len, to: words.len }
     let rest = words[from + 1..]
     let length = rest.find("]") ?? fail std.Malformed { at: from }
     .Compose { text: "${words[..from]}${rest[..length]}${rest[length + 1..]}", from, to: from + length }
