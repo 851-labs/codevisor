@@ -176,6 +176,9 @@ static void stay_signed_in(int port) {
     sprintf_s(cache, sizeof cache, "%s/again", folder);
     web_keep((const uint8_t *)profile, strlen(profile), (const uint8_t *)cache, strlen(cache));
     visit_machine(5, port, "Came with: none");
+    // As the app ends. Chromium takes an end with an open page for a crash, and then keeps more.
+    act(5, ACTION_CLOSE, "");
+    assert(hears(5, "\"closed\":true"));
     web_stop();
     visit_machine(6, port, "Came with: lasting=1; session=2");
     end_browser();
@@ -183,6 +186,12 @@ static void stay_signed_in(int port) {
     visit_machine(7, port, "Came with: lasting=1; session=2");
     web_stop();
     assert(GetFileAttributesA(cache) != INVALID_FILE_ATTRIBUTES);
+    // The folder of the machine has a short name, as Windows gives a whole path only 260 letters.
+    WIN32_FIND_DATAA found;
+    sprintf_s(command, sizeof command, "%s/Chromium-v2/*", profile);
+    const HANDLE search = FindFirstFileA(command, &found);
+    while (strlen(found.cFileName) != 16 || strspn(found.cFileName, "0123456789abcdef") != 16) assert(FindNextFileA(search, &found));
+    FindClose(search);
     // Until the browser has ended, it holds its files.
     const ULONGLONG ending = GetTickCount64();
     sprintf_s(command, sizeof command, "rmdir /s /q \"%s\" 2>nul", folder);
