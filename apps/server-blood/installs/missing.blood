@@ -19,8 +19,11 @@ pub fn is_missing(app: server.app.App, session: server.values.Value) -> bool nee
     harness.record("readiness").is_text("state", "unavailable")
 }
 
-fn is_being_installed(app: server.app.App, session: server.values.Value) -> bool needs { server.app.AppHost } {
-    if app.installs.change_gate(session.said("id"), .Check) || !is_missing(app, session) { return false }
+fn is_being_installed(app: server.app.App, session: server.values.Value) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    let chat = session.said("id")
+    if app.installs.change_gate(chat, .Check) { return false }
+    // The end of a turn looks for the next message too. Without one nobody asks for the agent.
+    if server.prompts.queue_of(app, chat)?.is_empty() || !is_missing(app, session) { return false }
     let harness = session.said("harnessId")
     if !belongs_here(app, harness) { return false }
     let _: Option<str> = try begin_install(app, harness, .None)

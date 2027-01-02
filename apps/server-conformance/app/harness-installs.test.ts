@@ -22,7 +22,11 @@ case "$last" in
     while [ ! -e "${home}/outcome" ]; do sleep 0.05; done
     read outcome < "${home}/outcome"
     rm "${home}/outcome"
-    [ "$outcome" = works ] || { echo "no network"; exit 6; }
+    [ "$outcome" = fails ] && { echo "no network"; exit 6; }
+    [ "$outcome" = works ] || exit 0
+    mkdir -p "${home}/.local/bin"
+    printf '#!/bin/sh\\n' > "${home}/.local/bin/codex"
+    chmod 755 "${home}/.local/bin/codex"
     touch "${home}/codex"
     ;;
   *) exec /usr/bin/env ;;
@@ -70,7 +74,7 @@ const openMachine = async () => {
     chat,
     send,
     transcript,
-    endInstall: (outcome: "works" | "fails") =>
+    endInstall: (outcome: "works" | "fails" | "leaves nothing") =>
       writeFileSync(join(home, "outcome"), `${outcome}\n`),
     installs: () => readFileSync(join(home, "installs"), "utf8").trim().split("\n").length,
     wantsCodex: async () => {
@@ -131,14 +135,39 @@ describe("a message to an agent that isn't installed", () => {
         }),
       PATIENCE
     )
+    expect(await lifecycle(machine.server)).toMatchObject({ phase: "failed" })
     await machine.send("second")
     machine.endInstall("works")
     await vi.waitFor(
       () => expect(machine.agents.prompts).toEqual([[expect.any(String), "second"]]),
       PATIENCE
     )
+    expect(machine.installs()).toBe(2)
     expect(reports).toEqual([])
   })
+
+  it.skipIf(process.platform === "win32" || existsSync("/Applications/ChatGPT.app"))(
+    "says so when the installer ends well and the agent still isn't there",
+    async () => {
+      const machine = await openMachine()
+      await machine.wantsCodex()
+      await machine.send("hello")
+      machine.endInstall("leaves nothing")
+
+      await vi.waitFor(
+        async () =>
+          expect((await machine.transcript()).items.at(-1)).toMatchObject({
+            stopKind: "notInstalled",
+            stopDetail: expect.stringContaining("could not find Codex")
+          }),
+        PATIENCE
+      )
+      expect(await lifecycle(machine.server)).toMatchObject({
+        phase: "failed",
+        failedPhase: "installing"
+      })
+    }
+  )
 
   it("says so plainly when nothing is going to install it", async () => {
     const reports = await openReports()

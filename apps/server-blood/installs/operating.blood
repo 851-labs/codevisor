@@ -106,10 +106,22 @@ priv fn settle(app: server.app.App, operation: Operation) -> Option<str> needs {
             if installed is .None { return .Some("Updater exited successfully, but ${operation.harness} is still ${seen_version(app, operation.harness) ?? "unknown"}; expected $target") }
         }
     }
+    if operation.action is .Install { .. } && missing_after(app, operation.harness) is .Some(name) {
+        return .Some("Installer finished but Codevisor could not find $name. Check the install directory and PATH.")
+    }
     check_again(app)
     if installed is .Some(version) { record_installed(app, operation.harness, version) }
     if !(operation.action is .Uninstall { .. }) { return finish_setup(app, operation.harness) }
     .None
+}
+
+/// What an installer that ended well should have left here, and didn't.
+priv fn missing_after(app: server.app.App, harness: str) -> Option<str> needs { server.app.AppHost } {
+    let definition = server.catalog.find(harness)?
+    let env = app.environments.of_shell()
+    for name in definition.texts_of("requiredBinaries") { if server.harness.locate(name, env) is .None { return .Some(name.clone()) } }
+    for places in ["detectBinaries", "fallbackPaths"] { if first_present(definition.texts_of(places), env) is .Some(_) { return .None } }
+    .Some(definition.said("name"))
 }
 
 priv fn awaited_version(app: server.app.App, harness: str, target: str) -> Option<str> needs { server.app.AppHost } {
