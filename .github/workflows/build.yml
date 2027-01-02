@@ -24,6 +24,7 @@ env:
 jobs:
   metadata:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       actions: read
       contents: write
@@ -35,11 +36,15 @@ jobs:
       - name: Require main
         run: '[[ "$GITHUB_REF" == refs/heads/main ]] || { echo "Build runs only on main." >&2; exit 1; }'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 10
       - uses: ./.github/actions/setup-node
+        timeout-minutes: 10
       - name: Resolve the build number
+        timeout-minutes: 10
         id: build
         run: echo "build=$(node scripts/release/alpha-release.mjs build-number "$GITHUB_RUN_NUMBER")" >> "$GITHUB_OUTPUT"
       - name: Resolve the next stable marketing version
+        timeout-minutes: 15
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
@@ -57,10 +62,12 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Building Alpha $version for $GITHUB_SHA"
       - name: Tag the commit while main still has its workflow files
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/release/alpha-release.mjs tag "${{ steps.version.outputs.version }}" "${{ steps.build.outputs.build }}" "$GITHUB_SHA"
       - name: Find the last commit that passed
+        timeout-minutes: 15
         id: last-passed
         env:
           GH_TOKEN: ${{ github.token }}
@@ -82,29 +89,37 @@ jobs:
   build-server-linux-x64:
     needs: [metadata, ci]
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     env:
       VERSION: ${{ needs.metadata.outputs.version }}
       CODEVISOR_BUILD_NUMBER: ${{ needs.metadata.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 10
       - uses: ./.github/actions/setup-node
+        timeout-minutes: 10
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        timeout-minutes: 10
         with:
           bun-version-file: package.json
       - uses: ./.github/actions/setup-rust
+        timeout-minutes: 10
       - run: bun install --frozen-lockfile
+        timeout-minutes: 15
       - run: scripts/release/build-server-archive.sh "$VERSION" dist/release
         env:
           CODEVISOR_LINEAR_OAUTH_CLIENT_JSON: ${{ secrets.CODEVISOR_LINEAR_OAUTH_CLIENT_JSON }}
           CODEVISOR_SENTRY_OAUTH_CLIENT_JSON: ${{ secrets.CODEVISOR_SENTRY_OAUTH_CLIENT_JSON }}
       - run: scripts/release/package-server-js.sh dist/release/build-inputs/codevisor-server-js.tar.gz
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        timeout-minutes: 15
         with:
           name: codevisor-server-js
           path: dist/release/build-inputs/codevisor-server-js.tar.gz
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        timeout-minutes: 15
         with:
           name: codevisor-server-linux-x64
           path: |
@@ -114,6 +129,7 @@ jobs:
           retention-days: 14
       - run: node scripts/release/build-runner-archive.mjs dist/release/work/server-linux-x64/runtime dist/runner
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        timeout-minutes: 15
         with:
           name: codevisor-runner-linux-x64
           path: dist/runner/
@@ -123,22 +139,29 @@ jobs:
   build-server-linux-arm64:
     needs: [metadata, ci]
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
     env:
       VERSION: ${{ needs.metadata.outputs.version }}
       CODEVISOR_BUILD_NUMBER: ${{ needs.metadata.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 10
       - uses: ./.github/actions/setup-node
+        timeout-minutes: 10
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        timeout-minutes: 10
         with:
           bun-version-file: package.json
       - uses: ./.github/actions/setup-rust
+        timeout-minutes: 10
       - run: bun install --frozen-lockfile
+        timeout-minutes: 15
       - run: scripts/release/build-server-archive.sh "$VERSION" dist/release
         env:
           CODEVISOR_LINEAR_OAUTH_CLIENT_JSON: ${{ secrets.CODEVISOR_LINEAR_OAUTH_CLIENT_JSON }}
           CODEVISOR_SENTRY_OAUTH_CLIENT_JSON: ${{ secrets.CODEVISOR_SENTRY_OAUTH_CLIENT_JSON }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        timeout-minutes: 15
         with:
           name: codevisor-server-linux-arm64
           path: |
@@ -148,6 +171,7 @@ jobs:
           retention-days: 14
       - run: node scripts/release/build-runner-archive.mjs dist/release/work/server-linux-arm64/runtime dist/runner
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        timeout-minutes: 15
         with:
           name: codevisor-runner-linux-arm64
           path: dist/runner/
@@ -157,15 +181,20 @@ jobs:
   build-server-windows-x64:
     needs: [metadata, ci]
     runs-on: windows-2025
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 10
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        timeout-minutes: 10
         with:
           node-version-file: .node-version
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        timeout-minutes: 10
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile --ignore-scripts
+        timeout-minutes: 15
       - name: Build the Windows server
         env:
           CODEVISOR_VERSION: ${{ needs.metadata.outputs.version }}
@@ -176,6 +205,7 @@ jobs:
       - name: Install through PowerShell and check the Windows server
         run: node scripts/release/verify-windows-install.mjs
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        timeout-minutes: 15
         with:
           name: codevisor-server-windows-x64
           path: |
@@ -187,25 +217,33 @@ jobs:
   build-server-macos-x64:
     needs: [metadata, build-server-linux-x64]
     runs-on: macos-26-intel
+    timeout-minutes: 75
     env:
       VERSION: ${{ needs.metadata.outputs.version }}
       CODEVISOR_BUILD_NUMBER: ${{ needs.metadata.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 10
       - name: Select full Xcode
+        timeout-minutes: 10
         uses: ./.github/actions/select-xcode
         with:
           any-version: true
       - uses: ./.github/actions/setup-node
+        timeout-minutes: 10
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        timeout-minutes: 10
         with:
           bun-version-file: package.json
       - uses: ./.github/actions/setup-rust
+        timeout-minutes: 10
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        timeout-minutes: 15
         with:
           name: codevisor-server-js
           path: dist/release/build-inputs
       - name: Install node-gyp for native addons
+        timeout-minutes: 15
         run: |
           node_gyp_version="$(node -p 'require("./package.json").devDependencies["node-gyp"]')"
           npm install --global --no-audit --no-fund "node-gyp@$node_gyp_version"
@@ -220,6 +258,7 @@ jobs:
           scripts/release/build-server-runtime.sh "$VERSION" "$runtime_dir" darwin-x64
           scripts/release/build-server-archive.sh "$VERSION" dist/release darwin-x64 "$runtime_dir"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        timeout-minutes: 15
         with:
           name: codevisor-server-macos-x64
           path: |
@@ -258,6 +297,7 @@ jobs:
         build-ios
       ]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Record build provenance
         env:
@@ -275,6 +315,7 @@ jobs:
             > release-provenance.json
           cat release-provenance.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        timeout-minutes: 15
         with:
           name: codevisor-release-provenance
           path: release-provenance.json

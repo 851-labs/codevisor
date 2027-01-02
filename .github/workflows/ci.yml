@@ -27,6 +27,7 @@ defaults:
 jobs:
   plan:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     outputs:
       range: ${{ steps.range.outputs.range }}
       swift: ${{ steps.plan.outputs.swift }}
@@ -36,9 +37,11 @@ jobs:
       noop_build: ${{ steps.plan.outputs.noop_build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 10
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup-node
+        timeout-minutes: 10
       - name: Resolve the changes to check
         id: range
         env:
@@ -81,22 +84,29 @@ jobs:
   checks:
     needs: plan
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     permissions:
       checks: write
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 10
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup-node
+        timeout-minutes: 10
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        timeout-minutes: 10
         with:
           bun-version-file: package.json
       - uses: ./.github/actions/setup-rust
+        timeout-minutes: 10
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        timeout-minutes: 10
         with:
           workspaces: packages/net
       - run: bun install --frozen-lockfile
+        timeout-minutes: 15
       - run: node scripts/check.mjs "${{ needs.plan.outputs.range }}" --lanes=javascript
         env:
           CODEVISOR_TEST_PART: others
@@ -118,6 +128,7 @@ jobs:
             echo "::endgroup::"
           done
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        timeout-minutes: 15
         if: failure() || cancelled()
         with:
           name: check-logs-${{ github.job }}
@@ -132,22 +143,29 @@ jobs:
       matrix:
         part: [server, cloud]
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     permissions:
       checks: write
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 10
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup-node
+        timeout-minutes: 10
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        timeout-minutes: 10
         with:
           bun-version-file: package.json
       - uses: ./.github/actions/setup-rust
+        timeout-minutes: 10
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        timeout-minutes: 10
         with:
           workspaces: packages/net
       - run: bun install --frozen-lockfile
+        timeout-minutes: 15
       - run: node scripts/check.mjs "${{ needs.plan.outputs.range }}" --only=test:coverage
         env:
           CODEVISOR_TEST_PART: ${{ matrix.part }}
@@ -169,6 +187,7 @@ jobs:
             echo "::endgroup::"
           done
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        timeout-minutes: 15
         if: failure() || cancelled()
         with:
           name: check-logs-${{ github.job }}-${{ matrix.part }}
@@ -183,18 +202,24 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 10
         with:
           fetch-depth: 0
           clean: true
           set-safe-directory: false
       - name: Select full Xcode
+        timeout-minutes: 10
         uses: ./.github/actions/select-xcode
       - uses: ./.github/actions/setup-node
+        timeout-minutes: 10
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        timeout-minutes: 10
         with:
           bun-version-file: package.json
       - uses: ./.github/actions/setup-rust
+        timeout-minutes: 10
       - run: bun install --frozen-lockfile
+        timeout-minutes: 15
       - run: node scripts/check.mjs "${{ needs.plan.outputs.range }}" --lanes=swift-style,swift
       - name: Show the check logs
         if: failure() || cancelled()
@@ -206,6 +231,7 @@ jobs:
             echo "::endgroup::"
           done
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        timeout-minutes: 15
         if: failure() || cancelled() || hashFiles('tmp/build/swift-stall/**') != ''
         with:
           name: check-logs-${{ github.job }}
@@ -222,22 +248,30 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 10
         with:
           clean: true
           set-safe-directory: false
       - name: Select full Xcode
+        timeout-minutes: 10
         uses: ./.github/actions/select-xcode
       - uses: ./.github/actions/setup-node
+        timeout-minutes: 10
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        timeout-minutes: 10
         with:
           bun-version-file: package.json
       - uses: ./.github/actions/setup-rust
+        timeout-minutes: 10
       - name: Ensure Metal Toolchain
+        timeout-minutes: 15
         run: xcodebuild -downloadComponent MetalToolchain
       - run: bun install --frozen-lockfile
+        timeout-minutes: 15
       - name: Build the macOS app twice; the second build must compile no Swift
         run: bun run check:noop-build
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        timeout-minutes: 15
         if: failure() || cancelled()
         with:
           name: noop-build-logs
@@ -249,31 +283,44 @@ jobs:
     needs: plan
     if: needs.plan.outputs.net == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 10
       - uses: ./.github/actions/setup-node
+        timeout-minutes: 10
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        timeout-minutes: 10
         with:
           bun-version-file: package.json
       - uses: ./.github/actions/setup-rust
+        timeout-minutes: 10
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        timeout-minutes: 10
         with:
           workspaces: packages/net
       - run: bun install --frozen-lockfile
+        timeout-minutes: 15
       - run: bun run net:test
 
   e2e-net:
     needs: plan
     if: needs.plan.outputs.net_e2e == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 10
       - uses: ./.github/actions/setup-node
+        timeout-minutes: 10
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        timeout-minutes: 10
         with:
           bun-version-file: package.json
       - uses: ./.github/actions/setup-rust
+        timeout-minutes: 10
       - run: bun install --frozen-lockfile
+        timeout-minutes: 15
       - name: Reserve tunnel fixture listener ports
         run: |
           tunnel_reserved_ports="$(sysctl -n net.ipv4.ip_local_reserved_ports)"

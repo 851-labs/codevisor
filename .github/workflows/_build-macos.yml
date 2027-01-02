@@ -36,6 +36,7 @@ env:
 jobs:
   build:
     runs-on: ${{ fromJSON(inputs.runner) }}
+    timeout-minutes: 90
     outputs:
       ghostty_stamp: ${{ steps.package-ghostty.outputs.stamp }}
     env:
@@ -43,18 +44,25 @@ jobs:
       CODEVISOR_BUILD_NUMBER: ${{ inputs.build-number }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 10
         with:
           clean: true
           set-safe-directory: false
       - name: Select full Xcode
+        timeout-minutes: 10
         uses: ./.github/actions/select-xcode
       - uses: ./.github/actions/setup-xcbeautify
+        timeout-minutes: 10
       - uses: ./.github/actions/setup-node
+        timeout-minutes: 10
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        timeout-minutes: 10
         with:
           bun-version-file: package.json
       - uses: ./.github/actions/setup-rust
+        timeout-minutes: 10
       - name: Restore GhosttyKit cache
+        timeout-minutes: 15
         id: ghosttykit-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -64,6 +72,7 @@ jobs:
         if: steps.ghosttykit-cache.outputs.cache-hit != 'true'
         run: apps/macos/scripts/build-ghostty.sh
       - name: Save GhosttyKit cache
+        timeout-minutes: 15
         if: inputs.publish && steps.ghosttykit-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -87,6 +96,7 @@ jobs:
         id: xcode-cache-version
         run: echo "value=$({ xcodebuild -version; echo "$GITHUB_WORKSPACE"; } | shasum -a 256 | awk '{print $1}')" >> "$GITHUB_OUTPUT"
       - name: Restore Xcode DerivedData cache
+        timeout-minutes: 15
         id: xcode-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -132,6 +142,7 @@ jobs:
           : "${APPLE_CODESIGN_IDENTITY:?Developer ID signing identity secret is required}"
           scripts/release/build-macos-app.sh "$VERSION" dist/release
       - name: Upload macOS debug symbols to Sentry
+        timeout-minutes: 10
         if: inputs.publish
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
@@ -155,6 +166,7 @@ jobs:
           rm -rf "$app_parent/Codevisor.app"
           ditto -x -k dist/release/build-inputs/codevisor-unsigned-app.zip "$app_parent"
       - name: Save Xcode DerivedData cache
+        timeout-minutes: 15
         if: inputs.publish && steps.xcode-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -163,9 +175,30 @@ jobs:
       - name: Build ARM macOS server archive
         run: scripts/release/build-server-archive.sh "$VERSION" dist/release darwin-arm64 dist/release/work/app-server-runtimes/darwin-arm64
       - name: Upload macOS release artifacts
+        id: upload
+        timeout-minutes: 5
+        continue-on-error: true
         if: inputs.publish
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
+          name: codevisor-macos
+          path: |
+            dist/release/Codevisor-macOS*.zip
+            dist/release/Codevisor-macOS*.zip.sha256
+            dist/release/Codevisor-*.dmg
+            dist/release/Codevisor-*.dmg.sha256
+            dist/release/codevisor-server-*.tar.gz
+            dist/release/codevisor-server-*.tar.gz.sha256
+            dist/release/GhosttyKit-*.tar.gz
+            dist/release/GhosttyKit-*.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload them once more
+        timeout-minutes: 15
+        if: inputs.publish && steps.upload.outcome == 'failure'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          overwrite: true
           name: codevisor-macos
           path: |
             dist/release/Codevisor-macOS*.zip
