@@ -378,6 +378,7 @@ static bool has_shared_memory(void) {
     struct statvfs room;
     return statvfs("/dev/shm", &room) == 0 && (uint64_t)room.f_bavail * room.f_frsize >= (uint64_t)LEAST_SHARED_MB << 20;
 }
+static uint8_t is_dark;
 static bool launch(int theirs) {
     static const char name[] = "/" BROWSER_FOLDER "/" BROWSER_PROGRAM;
     char program[PATH_ROOM], number[sizeof SOCKET_SWITCH + 16];
@@ -396,6 +397,9 @@ static bool launch(int theirs) {
     while (words[count]) count++;
     if (is_scripted()) words[count++] = TRIAL_SWITCH;
     if (!has_shared_memory()) words[count++] = "--disable-dev-shm-usage";
+    // A page that hears only once it is there what the app looks like is as the desktop for a moment when another one takes
+    // its place, which flashes. So Chromium starts with it if somebody chose something else in the app.
+    if (is_dark != guests_have_dark_desktop()) words[count++] = is_dark ? "--force-dark-mode" : "--force-light-mode";
     if (*kept) words[count++] = kept;
     if (*kept_cache) words[count++] = kept_cache;
     posix_spawn_file_actions_t files;
@@ -417,7 +421,6 @@ static bool launch(int theirs) {
     (void)posix_spawn_file_actions_destroy(&files);
     return is_started;
 }
-static uint8_t is_dark;
 static bool start_browser(void) {
     int pair[2];
     if (browser.socket >= 0) return true;

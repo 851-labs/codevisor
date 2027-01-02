@@ -154,8 +154,7 @@ Fit fit_of(const Page *page);
 void join_page(Page *page, cef_browser_t *browser);
 // One that can be light or dark is what the app is, also where the person chose something else than the system has.
 void dress_pages(bool is_dark);
-void dress(cef_browser_host_t *host);
-const char *color_scheme(void);
+void dress(const Page *page);
 void close_page(Page *page, bool at_once);
 bool send_method(cef_browser_host_t *host, int number, const char *method, const char *params);
 void set_device(Page *page, const void *json, size_t size);

@@ -101,3 +101,5 @@ bool guest_lends(uint32_t slot, const GuestLoan *loan);
 void guests_listen(int file, void (*ready)(void));
 // The app looks for news, as after an event.
 void guests_wake(void);
+// Whether the desktop asks for dark, which the program of a guest hears from it too. The app can look another way.
+bool guests_have_dark_desktop(void);

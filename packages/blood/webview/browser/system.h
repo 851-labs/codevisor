@@ -29,8 +29,8 @@ bool clear_place(Page *page);
 double scale_of(const Page *page);
 // Chromium's tools for developers: they open, or close if the page has them already and the client shows them.
 void turn_tools(Page *page);
-// The app turned light or dark, and the page with it.
-void dressed(const Page *page);
+// Whether they say light or dark for the page, which then doesn't follow the app.
+bool tools_choose_look(const Page *page);
 // The client is done. False if something of the system's own still has to end, which then calls end_if_done().
 bool end_here(void);
 
