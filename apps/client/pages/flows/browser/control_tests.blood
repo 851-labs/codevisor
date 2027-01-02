@@ -95,7 +95,7 @@ test "closing the authorized chat revokes control even if that tab reopens" {
     assert s.authorize_browser(ch)
     let .Created(id) = s.browser_control(ch, .Open("about:blank"), mut c) else { return assert false }
     let _ = s.on(.Tab(.Close("chat")), mut c)
-    assert s.grants.is_empty()
+    assert s.drivers.is_empty()
     let _ = s.on(.Reopen, mut c)
     assert s.browser_control(ch, .Close(id.clone()), mut c) is .Refused(_)
 }

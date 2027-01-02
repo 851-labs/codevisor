@@ -103,10 +103,9 @@ pub struct State {
     priv leaving: Vec<ClosingPage> = []
     priv accepted: Vec<Confirmation> = []
     priv app_moves: client.chat_apps.Moves = client.chat_apps.Moves.new()
-    priv grants: Vec<client.web.Channel> = []
+    /// The chats that may open pages here and drive them, each with its pages when they were last asked what they say.
+    priv drivers: Vec<(client.web.Channel, Vec<str>)> = []
     priv browser_serial: u64 = 0
-    /// The pages of those chats, when they were last asked what they say.
-    priv targets: Vec<client.web.Target> = []
     /// Links out of pages beside a bot. It has no tabs, so they open in the browser of this computer.
     priv outside: Vec<str> = []
     /// The two most recently selected tabs, so the active one can move beside its predecessor.
@@ -164,10 +163,8 @@ fn Tab.focused_leaf(t: Tab) -> u64 {
 }
 fn State.refresh_strip(mut s: State) {
     s.prune_runs()
-    if !s.grants.is_empty() {
-        for grant in s.grants.clone() {
-            if s.locate_chat(grant.chat).is_none() { s.disconnect_browser(grant) }
-        }
+    for (channel, _) in s.drivers.clone() {
+        if s.locate_chat(channel.chat).is_none() { s.disconnect_browser(channel) }
     }
     s.device.changed()
     s.clean_cards()

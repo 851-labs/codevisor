@@ -1,10 +1,12 @@
 namespace client.pages
 
+priv fn State.may_drive(s: State, channel: client.web.Channel) -> bool { s.drivers.any({ d => d.0 == channel }) }
+
 /// Register only after the connection has obtained permission for this chat.
 pub fn State.authorize_browser(mut s: State, channel: client.web.Channel) -> bool {
     if channel.machine != s.machine || channel.connection == 0 || channel.channel.is_empty()
         || channel.chat.text.is_empty() || s.locate_chat(channel.chat).is_none() { return false }
-    if !s.grants.contains(channel) { s.grants.push(channel.clone()) }
+    if !s.may_drive(channel) { s.drivers.push((channel.clone(), [])) }
     true
 }
 
@@ -12,7 +14,7 @@ pub fn State.authorize_browser(mut s: State, channel: client.web.Channel) -> boo
 pub fn State.browser_control(
     mut s: State, channel: client.web.Channel, action: client.web.Action, mut cmds: ui.Cmds<Msg>
 ) -> client.web.Answer {
-    if !s.grants.contains(channel) {
+    if !s.may_drive(channel) {
         return .Refused("Connect a chat before using the browser")
     }
     let (opener, _) = s.locate_chat(channel.chat) ?? return .Refused("Chat is unavailable")
@@ -81,7 +83,7 @@ fn State.hand_down(mut s: State, source: u64, pane: kit.dock.PaneId, mut part: c
         if s.tabs[source].leaves[j].pane != pane { continue }
         let .Browser(page) = s.tabs[source].leaves[j].content else { continue }
         let .Some(from) = page.owner() else { continue }
-        if !s.grants.contains(from.owner) { continue }
+        if !s.may_drive(from.owner) { continue }
         part.belongs(s.new_target(from.owner), from.id)
         return
     }
@@ -98,15 +100,18 @@ pub fn State.take_said(mut s: State) -> Vec<client.web.Heard> {
             leaf.content = .Browser(move part)
         }
     }
-    for old in move std.mem.replace(mut s.targets, there.clone()) {
-        if there.contains(old) || !s.grants.contains(old.owner) { continue }
-        said.push(client.web.Heard { owner: old.owner.clone(), what: .Gone(old.id.clone()) })
+    for driver in mut s.drivers {
+        let owner = driver.0.clone()
+        let now = [t.id.clone() for t in there if t.owner == owner]
+        for id in move std.mem.replace(mut driver.1, now.clone()) {
+            if !now.contains(id) { said.push(client.web.Heard { owner: owner.clone(), what: .Gone(move id) }) }
+        }
     }
     move said
 }
 
 pub fn State.disconnect_browser(mut s: State, channel: client.web.Channel) {
-    s.grants.retain { g => g != channel }
+    s.drivers.retain { d => d.0 != channel }
     for i in 0..s.tabs.len() {
         for leaf in mut s.tabs[i].leaves {
             if !(leaf.content is .Browser(_)) { continue }
