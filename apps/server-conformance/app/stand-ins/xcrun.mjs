@@ -23,8 +23,17 @@ const simctl = ([verb, ...rest]) => {
   if (mac.refuses?.includes(verb)) fail(`${verb} was refused`)
 }
 
+const refusalOfDeviceControl = (about) =>
+  [
+    `ERROR: Failed to set the device's ${about}. (com.apple.dt.CoreDeviceError error 21031 (0x5227))`,
+    "       ----------------------------------------",
+    `           Changing ${about} is not supported on`,
+    "           this device. (com.apple.dt.CoreDeviceError error 21049 (0x5239))"
+  ].join("\n")
+
 const devicectl = (rest) => {
   const about = rest[0] === "list" ? rest[1] : rest[2]
+  if (rest[1] === "settings" && mac.refuses?.includes(about)) fail(refusalOfDeviceControl(about))
   const result = rest[1] === "settings" ? {} : mac.device?.[about]
   if (result === undefined) fail(`no ${about}`)
   writeFileSync(rest.at(-1), JSON.stringify({ result }))

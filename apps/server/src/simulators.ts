@@ -20,6 +20,7 @@ import { SimulatorCommandError, SimulatorRequestError } from "./simulator-errors
 import {
   chromeImageNames,
   decodeRawList,
+  innermostCause,
   numberField,
   parseDisplays,
   parseFeatures,
@@ -60,7 +61,8 @@ export const systemSimulatorEnvironment: SimulatorEnvironment = {
         { encoding: "buffer", timeout: options.timeoutMs, maxBuffer: options.maxBytes },
         (error, stdout, stderr) => {
           if (error) {
-            reject(new SimulatorCommandError(stderr.toString("utf8").trim() || error.message))
+            const complaint = stderr.toString("utf8").trim()
+            reject(new SimulatorCommandError(innermostCause(complaint) || error.message))
             return
           }
           resolve({ stdout })
@@ -212,7 +214,8 @@ export const makeSimulators = (
 
   const uiSetting = async (udid: string, option: string): Promise<string | undefined> => {
     try {
-      const value = (await simctl(["ui", udid, option], 10_000)).toString("utf8").trim()
+      const answer = (await simctl(["ui", udid, option], 10_000)).toString("utf8")
+      const value = answer.trim().toLowerCase()
       return value === "unsupported" || value === "unknown" || value === "" ? undefined : value
     } catch {
       return undefined

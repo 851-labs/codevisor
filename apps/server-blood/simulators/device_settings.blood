@@ -18,7 +18,8 @@ fn device_settings(app: server.app.App, udid: str) -> server.values.Value needs 
     let answers = answers_to(launches)
     let told = [report.read() for report in reports]
     if told.len() < looks.len() { return server.values.object() }
-    let words = [if answer is .Some(text) { std.text.trim(text) } else { "" } for answer in answers[reports.len()..]]
+    // Xcode 27 writes some of its answers with a capital letter, such as "extra-Small".
+    let words = [if answer is .Some(text) { std.text.lower(std.text.trim(text)) } else { "" } for answer in answers[reports.len()..]]
     let listed = if told.len() > looks.len() { told[looks.len()].clone() } else { server.values.missing() }
     remember_devices(app, listed)
     let devices = if known_devices is .Some(known) { known.clone() } else { listed.clone() }

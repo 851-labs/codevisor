@@ -282,6 +282,14 @@ describe("simulator settings", () => {
     expect(await makeSimulators(fakeMac().environment).settings(udid)).toEqual({ location: "none" })
   })
 
+  it("knows the sizes that Xcode 27 writes with a capital letter", async () => {
+    const mac = fakeMac({ ui: { content_size: "extra-Small" } })
+    expect(await makeSimulators(mac.environment).settings(udid)).toEqual({
+      contentSize: "extra-small",
+      location: "none"
+    })
+  })
+
   it("sets text size, turns contrast off and clears the location", async () => {
     const mac = fakeMac()
     const settings = await makeSimulators(mac.environment).changeSettings({

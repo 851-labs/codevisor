@@ -58,7 +58,7 @@ const macIn = (home: string) => ({
       ]
     }
   },
-  ui: { appearance: "dark", content_size: "large", increase_contrast: "disabled" },
+  ui: { appearance: "dark", content_size: "extra-Small", increase_contrast: "disabled" },
   device: {
     appearance: {
       liquidGlassOpacity: 0.4,
@@ -298,7 +298,7 @@ describe("simulators", () => {
     }
     const settings = {
       appearance: "dark",
-      contentSize: "large",
+      contentSize: "extra-small",
       increaseContrast: false,
       liquidGlass: 0.4,
       colorFilter: "grayscale",
@@ -341,6 +341,15 @@ describe("simulators", () => {
     )
     const strange = await mac.post("/v1/simulators/settings", { udid, audioOutput: "mic" })
     expect(strange).toEqual({ status: 400, body: { error: "That audio device isn't on this Mac" } })
+  })
+
+  it("says why a device refuses a setting, without the numbers of Apple's tool", async () => {
+    const mac = await openMac({ refuses: ["appearance"] })
+    const change = { udid, colorFilter: "grayscale" }
+    expect(await mac.post("/v1/simulators/settings", change)).toEqual({
+      status: 502,
+      body: { error: "Changing appearance is not supported on this device." }
+    })
   })
 
   it("takes a screenshot and reports refusals", async () => {

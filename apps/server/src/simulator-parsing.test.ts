@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   chromeImageNames,
+  innermostCause,
   parseDisplays,
   parseFeatures,
   parseSimulatorList
@@ -164,6 +165,23 @@ describe("device type parsing", () => {
     expect(
       parseFeatures({ supportedFeatures: null, supportedFeaturesConditionalOnRuntime: 3 })
     ).toEqual([])
+  })
+
+  it("says why a setting was refused in Apple's own last words", () => {
+    const refusal = [
+      "ERROR: Failed to set the device's appearance on device C960EB88. (com.apple.dt.CoreDeviceError error 21031 (0x5227))",
+      "       ----------------------------------------",
+      "           Color filter customization is not supported on",
+      "           this device. (com.apple.dt.CoreDeviceError error 21049 (0x5239))"
+    ]
+    const invalid = "An error was encountered processing the command.\nUnable to boot device."
+    expect(innermostCause(refusal.join("\n"))).toBe(
+      "Color filter customization is not supported on this device."
+    )
+    expect(innermostCause(refusal[0]!)).toBe(
+      "Failed to set the device's appearance on device C960EB88."
+    )
+    expect(innermostCause(invalid)).toBe(invalid)
   })
 
   it("names the chrome images it may load, and no paths", () => {
