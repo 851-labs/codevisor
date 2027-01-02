@@ -70,6 +70,9 @@ const releaseFor = async (
   return { archiveBase, version: versionOf(archiveBase), managedServer: release.managedServer }
 }
 
+const isReleaseNameOf = (reported: string, installed: string) =>
+  reported !== installed && reported === installed.replace(/-alpha\.\d+$/, "")
+
 const observedRunner = async (deps: ManagerDeps, id: string, deviceId: string) => {
   const sandbox = await deps.records.existing(id)
   const { runner } = running(sandbox, deviceId)
@@ -78,6 +81,7 @@ const observedRunner = async (deps: ManagerDeps, id: string, deviceId: string) =
   if (!version || !/^\d+\.\d+\.\d+(?:-alpha\.\d+)?$/.test(version)) return sandbox
   const { runnerUpdate, ...rest } = sandbox
   const completed = runnerUpdate?.targetVersion === version
+  if (!completed && isReleaseNameOf(version, versionOf(runner.archiveBase))) return sandbox
   if (!completed && (runnerUpdate || runner.archiveBase === serverArchiveBase(version)))
     return sandbox
   const reconciled = {

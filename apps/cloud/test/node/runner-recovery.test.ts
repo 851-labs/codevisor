@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest"
 
 import { runnerUpdateInfo } from "../../src/sandboxes/runner-update.ts"
-import { base, environment, managedFeed } from "./sandbox-runner-test-support.ts"
+import { alpha, base, environment, managedFeed } from "./sandbox-runner-test-support.ts"
 
 const running = async () => {
   const setup = await environment()
@@ -83,4 +83,30 @@ it("joins simultaneous requests and bounds the wait for a missing result", async
   const failed = await runnerUpdateInfo(deps, id, device, "alpha")
   expect(failed.lastApply?.message).toMatch(/space/)
   expect(JSON.stringify(failed)).not.toContain("private data")
+})
+
+it("offers the next Alpha to a runner that names itself after the coming release", async () => {
+  const { world, manager, deps, request, signIn, feed } = await environment()
+  await signIn()
+  const { id } = await manager.create(request)
+  await world.settled()
+  const device = (await deps.records.existing(id)).deviceId!
+  const reported = world.presences.find(({ deviceId }) => deviceId === device)!
+  Object.assign(reported, { appVersion: alpha.replace(/-alpha\.\d+$/, "") })
+  const version = alpha.replace(/\d+$/, (build) => String(Number(build) + 1))
+  feed.mockImplementation(async () =>
+    Response.json({
+      version,
+      runnerArchiveBaseURL: base(version),
+      runnerProtocol: 1,
+      managedServer: true
+    })
+  )
+
+  await expect(runnerUpdateInfo(deps, id, device, "alpha")).resolves.toMatchObject({
+    currentVersion: alpha,
+    latestVersion: version,
+    updateAvailable: true
+  })
+  expect((await deps.records.existing(id)).runner?.archiveBase).toBe(base(alpha))
 })
