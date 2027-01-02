@@ -70,9 +70,16 @@ fn State.follow_moves(mut s: State) {
         m.looks = if waits { 0 } else { m.looks + 1 }
     }
 }
-/// A sandbox that dropped out. Soon its provider's list says that it rests or is gone, and then it can be woken.
-fn State.misses_one(s: State, known: client.workspaces.Snapshot) -> bool {
-    known.machines.any({ m =>
+priv const MOST_SILENT_LOOKS: u64 = 20
+/// Soon the list says that one that dropped out rests or is gone, and then it can be woken.
+fn State.follow_silence(mut s: State, known: client.workspaces.Snapshot) {
+    let is_silent = known.machines.any({ m =>
         m.kind is .Sandbox && m.reach is .Offline { .. } && s.box(m.id.text) is .Some(_) && s.power(m.id) is .Awake
     })
+    s.silence = if !is_silent { .None } else {
+        match s.silence {
+            .None => .Looking(1), .Accepted => .Accepted
+            .Looking(n) => if n < MOST_SILENT_LOOKS { .Looking(n + 1) } else { .Accepted }
+        }
+    }
 }

@@ -52,3 +52,17 @@ test "a sandbox that is gone for good isn't held, and nor is one without an open
     s.hold(client.workspaces.Snapshot { machines: [device("old")] }, mut roster)
     assert roster.is_empty()
 }
+
+test "a sandbox that drops out is asked about for some minutes, until its provider says that it rests" {
+    let s = State.new()
+    let known = client.workspaces.Snapshot { machines: [device("old")] }
+    known.machines[0].reach = .Offline { reason: "", last_seen: .None }
+    s.learn(rented(.Ready, "old"))
+    s.follow_silence(known)
+    assert s.silence is .Looking(1)
+    for _ in 0..30 { s.follow_silence(known) }
+    assert s.silence is .Accepted
+    s.learn(api.Sandbox { power: .Some(.Paused), ..rented(.Ready, "old") })
+    s.follow_silence(known)
+    assert s.silence is .None
+}
