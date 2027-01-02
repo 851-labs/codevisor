@@ -2,7 +2,7 @@
 
 How much of each picture of `./b compare` differs from the Swift app, in percent, light and dark. The aim is 3 % or less, or a reason in [REFERENCE.md](REFERENCE.md). Use the numbers to see where to look first. A row that is a point off turns everything under it red, and a number says nothing about why.
 
-Both columns are from January 1, 2027, in the morning and in the evening. Take them again with `./b compare` without names.
+Both columns are from January 1, 2027, in the morning and in the evening. Some numbers of the evening are newer, from pull requests that changed those screens. Take them again with `./b compare` without names.
 
 | Pair                           | Morning     | Evening     |                                                                |
 | ------------------------------ | ----------- | ----------- | -------------------------------------------------------------- |
@@ -19,11 +19,11 @@ Both columns are from January 1, 2027, in the morning and in the evening. Take t
 | `chat-find`                    | 5.6 / 5.4   | 5.0 / 5.7   |                                                                |
 | `chat-draft`                   | 4.3 / 6.2   | 3.7 / 5.5   |                                                                |
 | `new-sandbox-log`              |             | 4.9 / 5.4   |                                                                |
-| `inspector-harness`            | 6.3 / 6.6   | 5.0 / 5.3   |                                                                |
+| `inspector-harness`            | 6.3 / 6.6   | 3.7 / 3.6   |                                                                |
 | `inspector-mirrors`            | 3.3 / 5.8   | 2.7 / 5.1   |                                                                |
 | `pane-tree`                    | 6.3 / 6.7   | 4.9 / 5.1   |                                                                |
-| `inspector-machine`            | 5.7 / 6.0   | 4.8 / 5.0   |                                                                |
-| `inspector-media`              | 4.9 / 5.1   | 4.8 / 5.0   |                                                                |
+| `inspector-machine`            | 5.7 / 6.0   | 3.4 / 3.4   |                                                                |
+| `inspector-media`              | 4.9 / 5.1   | 3.6 / 3.5   |                                                                |
 | `settings-plugin-account-edit` | 5.3 / 3.6   | 5.0 / 3.0   |                                                                |
 | `inspector-automation`         | 10.5 / 9.2  | 4.9 / 4.0   |                                                                |
 | `settings-image-install`       | 5.0 / 4.0   | 4.9 / 3.9   |                                                                |
@@ -32,12 +32,12 @@ Both columns are from January 1, 2027, in the morning and in the evening. Take t
 | `chat-goal`                    | 5.3 / 5.7   | 4.3 / 4.5   |                                                                |
 | `settings-general`             | 9.1 / 9.2   | 3.1 / 4.4   |                                                                |
 | `settings-harnesses`           | 5.3 / 5.1   | 4.4 / 3.7   |                                                                |
-| `inspector-files`              | 4.9 / 5.2   | 4.2 / 4.3   |                                                                |
-| `inspector-info`               | 4.7 / 5.0   | 4.1 / 4.3   |                                                                |
+| `inspector-files`              | 4.9 / 5.2   | 3.1 / 3.1   |                                                                |
+| `inspector-info`               | 4.7 / 5.0   | 3.0 / 3.0   |                                                                |
 | `pane-three`                   | 4.5 / 4.6   | 4.1 / 4.3   |                                                                |
-| `inspector-links`              | 4.7 / 4.9   | 4.1 / 4.2   |                                                                |
+| `inspector-links`              | 4.7 / 4.9   | 3.0 / 3.0   |                                                                |
 | `pane-browser`                 | 4.2 / 4.5   | 3.9 / 4.2   |                                                                |
-| `chat-done`                    | 4.7 / 5.0   | 3.8 / 4.0   |                                                                |
+| `chat-done`                    | 4.7 / 5.0   | 3.0 / 3.0   |                                                                |
 | `chat-plan`                    | 4.4 / 4.7   | 3.9 / 4.0   |                                                                |
 | `new-project-menu`             | 4.2 / 4.6   | 3.6 / 3.9   |                                                                |
 | `pane-two`                     | 4.1 / 4.2   | 3.7 / 3.9   |                                                                |
