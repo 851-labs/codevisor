@@ -7,7 +7,10 @@ priv const LISTED: str = "^([A-Za-z0-9][\\w.-]*)(?:\\t|\\s{2,})\\s*(\\S.*?)\\s*$
 priv const TIERED: str = "^(.*\\S)\\s+\\(([^()]+)\\)$$"
 priv const USUAL_TIER: str = "medium"
 
-pub struct Choices { pub models: Vec<Model> = [], pub model: Option<str> = .None, pub tier: Option<str> = .None }
+/// `picked` is there as soon as there are models. A model without tiers has none to pick.
+pub struct Choices { pub models: Vec<Model> = [], pub picked: Option<Pick> = .None }
+
+pub struct Pick { pub model: str, pub tier: Option<str> }
 
 pub struct Model { pub id: str, pub name: str, pub variants: Vec<Variant> }
 
@@ -23,19 +26,26 @@ pub fn models_from(listed: str) -> Vec<Model> {
 }
 
 pub fn Choices.of(models: Vec<Model>) -> Choices {
-    let choices = Choices { models: models.clone() }
-    choices.settle()
-    choices
+    let first: Option<Pick> = if models.is_empty() { .None } else { .Some(models[0].pick(.None)) }
+    Choices { models: models.clone(), picked: first }
 }
 
-pub fn Choices.picked(choices: Choices) -> Option<Model> {
-    for model in choices.models { if choices.model == .Some(model.id.clone()) { return .Some(model.clone()) } }
-    if choices.models.len() == 0 { .None } else { .Some(choices.models[0].clone()) }
+/// This model with the tier of before, or its usual one if it doesn't have that.
+priv fn Model.pick(model: Model, tier: Option<str>) -> Pick {
+    let keeps = model.variants.any({ variant => variant.tier == tier })
+    Pick { model: model.id.clone(), tier: if keeps { tier.clone() } else { model.usual_variant().tier.clone() } }
+}
+
+pub fn Choices.picked_model(choices: Choices) -> Option<Model> {
+    let pick = choices.picked?
+    for model in choices.models { if model.id == pick.model { return .Some(model.clone()) } }
+    .None
 }
 
 pub fn Choices.variant(choices: Choices) -> Option<Variant> {
-    let model = choices.picked()?
-    for variant in model.variants { if variant.tier == choices.tier { return .Some(variant.clone()) } }
+    let model = choices.picked_model()?
+    let pick = choices.picked.clone()?
+    for variant in model.variants { if variant.tier == pick.tier { return .Some(variant.clone()) } }
     .Some(model.usual_variant())
 }
 
@@ -48,7 +58,7 @@ pub fn Choices.pick(mut choices: Choices, id: str, value: str) -> bool fails { s
 }
 
 pub fn Choices.options(choices: Choices) -> server.values.Value {
-    let .Some(model) = choices.picked() else { return server.values.list([]) }
+    let .Some(model) = choices.picked_model() else { return server.values.list([]) }
     let models = [server.harness.choice(known.name, known.id) for known in choices.models]
     let options = server.values.list([server.harness.named_option(MODEL_OPTION, "Model", "model", model.id, models)])
     let tiers = [server.harness.choice(variant.label, variant.tier.clone() ?? "") for variant in model.variants if variant.tier is .Some(_)]
@@ -87,24 +97,32 @@ priv fn Model.usual_variant(model: Model) -> Variant {
     model.variants[0].clone()
 }
 
-priv fn Choices.settle(mut choices: Choices) {
-    let .Some(model) = choices.picked() else { return }
-    choices.model = .Some(model.id.clone())
-    choices.tier = if choices.variant() is .Some(variant) { variant.tier.clone() } else { Option.None }
-}
-
 priv fn Choices.pick_model(mut choices: Choices, value: str) -> bool fails { server.harness.Failure } {
-    if !choices.models.any({ model => model.id == value }) { fail server.harness.failed("Unknown model: $value") }
-    if choices.model == .Some(value.clone()) { return false }
-    choices.model = .Some(value.clone())
-    choices.settle()
+    let at = choices.models.find_index({ model => model.id == value }) ?? fail server.harness.failed("Unknown model: $value")
+    let before: Option<str> = if choices.picked is .Some(pick) { pick.tier.clone() } else { .None }
+    if choices.picked is .Some(pick) && pick.model == value { return false }
+    choices.picked = .Some(choices.models[at].pick(before))
     true
 }
 
 priv fn Choices.pick_tier(mut choices: Choices, value: str) -> bool fails { server.harness.Failure } {
-    let is_known = if choices.picked() is .Some(model) { model.variants.any({ variant => variant.tier == .Some(value.clone()) }) } else { false }
-    if !is_known { fail server.harness.failed("Unknown reasoning level: $value") }
-    if choices.tier == .Some(value.clone()) { return false }
-    choices.tier = .Some(value.clone())
+    let .Some(model) = choices.picked_model() else { fail server.harness.failed("Unknown reasoning level: $value") }
+    let wanted = Pick { model: model.id.clone(), tier: .Some(value.clone()) }
+    if !model.variants.any({ variant => variant.tier == wanted.tier }) { fail server.harness.failed("Unknown reasoning level: $value") }
+    if choices.picked is .Some(pick) && pick.tier == wanted.tier { return false }
+    choices.picked = .Some(wanted)
     true
+}
+
+priv fn picked_slug(choices: Choices) -> str { if choices.variant() is .Some(variant) { variant.slug.clone() } else { "" } }
+
+test "another model keeps the tier if it has it, and otherwise has its usual one" {
+    let choices = Choices.of(models_from("a-low\tA (Low)\na-medium\tA (Medium)\na-high\tA (High)\nb-medium\tB (Medium)\nb-high\tB (High)\nc\tC"))
+    assert picked_slug(choices) == "a-medium"
+    for (id, value, expected) in [("thought_level", "high", "a-high"), ("model", "b", "b-high"), ("thought_level", "medium", "b-medium"), ("model", "c", "c"), ("model", "a", "a-medium")] {
+        assert choices.pick(id, value)?
+        assert picked_slug(choices) == expected
+    }
+    assert !choices.pick("model", "a")? && !choices.pick("thought_level", "medium")?
+    assert (try choices.pick("thought_level", "huge")) is .Err(_) && picked_slug(choices) == "a-medium"
 }

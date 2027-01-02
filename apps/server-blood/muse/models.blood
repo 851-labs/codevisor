@@ -3,7 +3,27 @@ namespace server.muse
 pub const MODEL_OPTION: str = "model"
 pub const EFFORT_OPTION: str = "thought_level"
 
-pub struct Choices { pub models: Vec<Model> = [], pub model: Option<str> = .None, pub effort: Option<str> = .None }
+pub struct Choices { pub models: Vec<Model> = [], pub choice: Choice = .Nothing }
+
+/// What Muse runs with, as far as it said so or a person picked it. An effort belongs to its model.
+pub enum Choice { Nothing, Model { id: str, effort: Option<str> }, EffortFirst { effort: str } }
+
+pub fn Choice.model(choice: Choice) -> Option<str> { if choice is .Model { id, .. } { .Some(id.clone()) } else { .None } }
+
+pub fn Choice.effort(choice: Choice) -> Option<str> {
+    match choice {
+        .Nothing => .None,
+        .Model { effort, .. } => effort.clone(),
+        .EffortFirst { effort } => .Some(effort.clone()),
+    }
+}
+
+/// Muse named its model.
+pub fn Choices.name_model(mut choices: Choices, id: str) { choices.choice = .Model { id: id.clone(), effort: choices.choice.effort() } }
+
+pub fn Choices.name_effort(mut choices: Choices, effort: str) {
+    choices.choice = if choices.choice is .Model { id, .. } { .Model { id: id.clone(), effort: .Some(effort.clone()) } } else { .EffortFirst { effort: effort.clone() } }
+}
 
 pub struct Model {
     pub id: str,
@@ -27,11 +47,13 @@ pub fn Choices.named(choices: Choices, id: str) -> Option<Model> {
     .Some(choices.models[at].clone())
 }
 
-pub fn Choices.picked(choices: Choices) -> Option<Model> { choices.named(choices.model.clone()?) }
+pub fn Choices.picked(choices: Choices) -> Option<Model> { choices.named(choices.choice.model()?) }
 
-pub fn Choices.drop_unknown_effort(mut choices: Choices) {
-    let tiers: Vec<str> = if choices.picked() is .Some(model) { model.tiers } else { [] }
-    if choices.effort is .Some(effort) && !tiers.contains(effort) { choices.effort = .None }
+/// Another model, which keeps the effort only if it has it too.
+pub fn Choices.change_model(mut choices: Choices, id: str) {
+    let tiers: Vec<str> = if choices.named(id) is .Some(model) { model.tiers } else { [] }
+    let effort = choices.choice.effort()
+    choices.choice = .Model { id: id.clone(), effort: if effort is .Some(known) && tiers.contains(known) { effort } else { .None } }
 }
 
 pub fn Choices.options(choices: Choices) -> server.values.Value {
@@ -52,7 +74,7 @@ priv fn Choices.shown_model(choices: Choices) -> Option<Model> {
 }
 
 priv fn Choices.shown_effort(choices: Choices, model: Model) -> str {
-    if choices.effort is .Some(effort) && model.tiers.contains(effort) { return effort.clone() }
+    if choices.choice.effort() is .Some(effort) && model.tiers.contains(effort) { return effort.clone() }
     if model.usual_tier is .Some(usual) && model.tiers.contains(usual) { return usual.clone() }
     if model.tiers.contains("medium") { "medium" } else { model.tiers[0].clone() }
 }
@@ -88,4 +110,18 @@ priv fn tier_name(tier: str) -> str {
         "ultra" => "Ultra",
         _ => tier.clone(),
     }
+}
+
+priv fn sample(id: str, tiers: Vec<str>) -> Model { Model { id: id.clone(), label: "", provider: "", profile: .None, is_active: false, is_default: false, usual_tier: .None, tiers: tiers.clone() } }
+
+test "an effort stays with its model, and goes when another one doesn't have it" {
+    let choices = Choices { models: [sample("a", ["low", "high"]), sample("b", ["high"]), sample("c", ["low"])] }
+    choices.name_effort("high")
+    assert choices.choice.model() is .None && choices.choice.effort() == .Some("high")
+    choices.name_model("a")
+    assert choices.choice is .Model { .. } && choices.choice.effort() == .Some("high")
+    choices.change_model("b")
+    assert choices.choice.effort() == .Some("high")
+    choices.change_model("c")
+    assert choices.choice.model() == .Some("c") && choices.choice.effort() is .None
 }

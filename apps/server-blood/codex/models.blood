@@ -16,8 +16,6 @@ pub struct Model {
 pub struct Choices {
     pub models: Vec<Model> = [],
     model: ModelChoice = .Unspecified,
-    pub effort: Option<str> = .None,
-    speed: Option<Speed> = .None,
     mode: Collaboration = .Solo { access: .Full },
 }
 
@@ -34,40 +32,39 @@ pub fn models_from(listed: server.values.Value) -> Vec<Model> {
 
 pub fn Choices.current(mut choices: Choices) -> Option<Model> {
     if choices.models.len() == 0 {
-        choices.model = ModelChoice.from_value(server.harness.sanitized_model(choices.model.value()))
+        choices.model = choices.model.renamed(server.harness.sanitized_model(choices.model.value()))
         return .None
     }
     let values: Vec<str> = [model.value.clone() for model in choices.models]
     if server.harness.known_model(values, choices.model.value()) is .Some(at) {
-        choices.model = ModelChoice.from_value(values[at])
+        choices.model = choices.model.renamed(values[at])
         return .Some(choices.models[at].clone())
     }
     let first = choices.models[0].clone()
-    choices.model = ModelChoice.from_value(first.value)
-    choices.effort = .Some(server.harness.highest_thinking_level(first.efforts) ?? first.default_effort.clone())
-    choices.speed = .None
+    let effort = server.harness.highest_thinking_level(first.efforts) ?? first.default_effort.clone()
+    choices.model = .Selected { pick: Pick { model: first.value.clone(), effort: .Some(effort) } }
     .Some(first)
 }
 
 pub fn Choices.adopt_default_effort(mut choices: Choices) {
     let .Some(current) = choices.current() else { return }
-    if choices.effort is .None { choices.effort = .Some(current.default_effort.clone()) }
+    if choices.model is .Selected { pick } && pick.effort is .None { choices.change(.Effort { value: current.default_effort }) }
 }
 
 pub fn Choices.pick_model(mut choices: Choices, value: str) {
-    choices.model = ModelChoice.from_value(value)
-    if choices.current() is .Some(model) {
-        let keeps_effort = model.efforts.contains(choices.effort.clone() ?? "")
-        if !keeps_effort { choices.effort = .Some(model.default_effort.clone()) }
-    }
-    choices.speed = .None
+    choices.model = choices.model.renamed(value)
+    let model = choices.current()
+    let .Selected { pick } = choices.model else { return }
+    let effort = pick.effort.clone()
+    if model is .Some(known) && !known.efforts.contains(effort ?? "") { effort = .Some(known.default_effort.clone()) }
+    choices.model = .Selected { pick: Pick { model: pick.model.clone(), effort } }
 }
 
 pub fn Choices.current_speed(mut choices: Choices) -> Option<str> {
     let model = choices.current()?
     match model.service {
         .StandardOnly => .None,
-        .Selectable { usual } => .Some((choices.speed ?? usual).name()),
+        .Selectable { usual } => .Some((choices.model.pick()?.speed ?? usual).name()),
     }
 }
 
@@ -89,32 +86,31 @@ pub fn Choices.modes(choices: Choices) -> server.values.Value {
 pub fn Choices.turn_settings(mut choices: Choices, asks_for_summaries: bool) -> server.values.Value {
     let speed = choices.current_speed()
     let settings = server.values.object()
-    if choices.model is .Selected { value } { settings = settings.with_text("model", value) }
-    settings = settings.with_some_text("effort", choices.effort)
+    if choices.model is .Selected { pick } { settings = settings.with_text("model", pick.model).with_some_text("effort", pick.effort) }
     if asks_for_summaries { settings = settings.with_text("summary", "auto") }
     if speed is .Some(known) { settings = settings.with_text("serviceTier", if known == "fast" { FAST_TIER } else { STANDARD_TIER }) }
     choices.mode.on(.StartTurn)
     let .Some(mode) = mode_named(choices.mode.permission()) else { return settings }
     settings = settings.with_text("approvalPolicy", mode.approval).with("sandboxPolicy", mode.sandbox.clone())
-    let .Selected { value } = choices.model else { return settings }
+    let .Selected { pick } = choices.model else { return settings }
     let .Some(setting) = choices.mode.setting() else { return settings }
-    settings.with("collaborationMode", choices.collaboration(setting, value))
+    settings.with("collaborationMode", pick.collaboration(setting))
 }
 
-priv fn Choices.collaboration(choices: Choices, setting: str, model: str) -> server.values.Value {
-    let effort = match choices.effort {
+priv fn Pick.collaboration(pick: Pick, setting: str) -> server.values.Value {
+    let effort = match pick.effort {
         .Some(known) => server.values.text(known),
         .None => server.values.null(),
     }
     let settings = server.values.object()
         .with("developer_instructions", server.values.null())
-        .with_text("model", model)
+        .with_text("model", pick.model)
         .with("reasoning_effort", effort)
     server.values.object().with_text("mode", setting).with("settings", settings)
 }
 
 priv fn Choices.effort_option(choices: Choices, model: Model) -> server.values.Value {
-    let picked = choices.effort.clone() ?? ""
+    let picked = if choices.model is .Selected { pick } { pick.effort.clone() ?? "" } else { "" }
     let current = if model.efforts.contains(picked) { picked } else { model.default_effort.clone() }
     let efforts: Vec<server.values.Value> = [server.harness.choice(effort_name(effort), effort) for effort in model.efforts]
     server.harness.named_option("effort", "Reasoning", "thought_level", current, efforts)

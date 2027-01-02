@@ -1,0 +1,33 @@
+/// What the next turn runs with, after a person or an older chat chose something.
+namespace server.codex
+
+priv fn model(value: str, efforts: Vec<str>, service: Service) -> Model {
+    Model { value: value.clone(), name: value.clone(), default_effort: efforts[0].clone(), efforts: efforts.clone(), service }
+}
+priv fn with_models() -> Choices {
+    let choices = Choices {}
+    choices.change(.Open { model: "a" })
+    choices.change(.Listed { models: [model("a", ["medium", "high"], .Selectable { usual: .Standard }), model("b", ["low", "high"], .Selectable { usual: .Fast }), model("c", ["low"], .StandardOnly)] })
+    choices
+}
+priv fn said(mut choices: Choices) -> str {
+    let settings = choices.turn_settings(false)
+    "${settings.said("model")} ${settings.said("effort")} ${settings.said("serviceTier")}"
+}
+
+test "an effort stays when the next model has it, and a speed is always that of its model" {
+    let choices = with_models()
+    let told: Vec<str> = [said(mut choices)]
+    let events: Vec<Choice> = [.Speed { value: .Fast }, .Effort { value: "high" }, .Pick { model: "b" }, .Speed { value: .Standard }, .Pick { model: "c" }, .Pick { model: "a" }]
+    for event in events {
+        choices.change(event)
+        told.push(said(mut choices))
+    }
+    assert told == ["a medium default", "a medium priority", "a high priority", "b high priority", "b high default", "c low ", "a medium default"]
+}
+
+test "a model that is gone gives way to the first one at its highest effort" {
+    let choices = with_models()
+    choices.change(.Open { model: "gone" })
+    assert said(mut choices) == "a high default"
+}
