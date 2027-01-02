@@ -85,6 +85,7 @@ On Windows and Linux, use the same Swift pictures to check layout, sizes and ord
 | Developer         | The version of the app is under the update channel, so what follows is one row lower.                     | The Swift app says it only in its About window.                    |
 | Menu bar mode     | The switch counts at once, without a question about restarting.                                           | The app doesn’t have to start anew for it.                         |
 | Quit              | The question names websites where changes may be lost, also when it is switched off.                      | The Swift app closes such pages without a word.                    |
+| Screen sharing    | The details hang from their button. The keys of the other Mac are there.                                  | Swift's sample has no connection and hangs them from the picture.  |
 
 A message whose machine is away says "Waiting to send" and goes out when the machine is back. The Swift app gives up after 30 seconds with "Not Delivered", and the person has to send it again.
 

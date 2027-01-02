@@ -26,10 +26,10 @@
 - [ ] (M) Check the messages on a missing or unsupported machine, a Linux machine without a desktop and this Mac itself. The live Mac check waits for client-mac
 - [ ] (L) View a real Mac from Linux, Mac and Windows. Check the first picture, cursor position, sharp text and smooth updates with HEVC and H.264. Explain what an older Mac needs if I cannot decode HEVC. waits for client-mac and client-windows
 - [ ] (M) Take control of a Mac, click, drag, scroll, type and release keys without leaving keys or buttons held when I switch displays, lose control or return to View Only. waits for client-mac
-- [ ] (M) Select a Mac display, see progress, dismiss a failed switch and keep my preferred display when it is unplugged. Restore the right display in each pane. waits for client-mac
-- [ ] (M) Hear the Mac, mute it and restore the right volume next time without interrupting video. waits for client-mac
+- [x] (M) Select a Mac display, see progress, dismiss a failed switch and keep my preferred display when it is unplugged. Restore the right display in each pane. Checked with a virtual second display that disappeared while it was shown: the main display came back by itself, and a new viewer opened the chosen one again.
+- [x] (M) Hear the Mac, mute it and restore the right volume next time without interrupting video. Measured at what the viewing Mac plays: a tone arrives at its full and at half volume, and not at all when muted.
 - [ ] (M) View two different Macs side by side. Every desktop has a connection of its own now, which the tests cover. Live check waits for a third Mac
-- [ ] (S) Check remembered display and volume choices after reopening a real Mac session. waits for client-mac
+- [x] (S) Check remembered display and volume choices after reopening a real Mac session.
 - [ ] (S) From Mac and Windows, check that only new public text reaches a focused Linux desktop and that sharing stops when I release control. waits for client-mac and client-windows
 - [ ] (M) Send and get text by hand between separate machines, including older hosts limited to 64 KiB. Explain denied, unavailable, oversized, interrupted or canceled transfers. waits for client-mac
 - [ ] (S) Look at the words for a Mac that refuses a size, in its settings and as a notice. waits for client-mac
@@ -37,12 +37,12 @@
 - [ ] (M) Set up Xfce and TigerVNC on a clean Linux machine, follow the install in its terminal, retry a failed step, start the desktop and open it. waits for a disposable Linux VM
 - [ ] (M) See why a connection is slow or failed, including waiting for the decoder, a busy viewer, missing permission, a sleeping or missing display, a changed session, an update, blocked network, no frames or repeated drops. Check the messages and retry actions with real connections. waits for client-mac
 - [ ] (M) Reconnect to a Mac after a network loss without typing into a stale picture. Stay disconnected after the host stops sharing or withdraws access. waits for client-mac
-- [ ] (M) See who is viewing this Mac, which display they see and whether they control it. Stop sharing from the menu bar even if the viewer stops responding. waits for client-mac
-- [ ] (M) Share this Mac only with the approved session. Refuse an invalid request before capture and let only one viewer control it. waits for client-mac
+- [x] (M) See who is viewing this Mac, which display they see and whether they control it. Stop sharing from the menu bar even if the viewer stops responding.
+- [x] (M) Share this Mac only with the approved session. Refuse an invalid request before capture and let only one viewer control it.
 - [ ] (M) Replace an outdated Linux desktop after seeing which programs close. Check both confirmation and cancellation. waits for a disposable Linux VM
-- [ ] (M) Take over a Mac while another viewer switches displays. Release the first viewer’s input, explain the takeover and update the host indicator. waits for client-mac
+- [x] (M) Take over a Mac while another viewer switches displays. Release the first viewer’s input, explain the takeover and update the host indicator.
 - [ ] (L) Share a Retina or temporary Mac display at the requested size, follow attached displays and recover if capture stalls. Check the cursor and sound after recovery. waits for client-mac
-- [ ] (M) After a stop, crash or replacement, release held input, stop sound and capture, remove temporary displays and let the Mac sleep again. waits for client-mac
+- [x] (M) After a stop, crash or replacement, release held input, stop sound and capture, remove temporary displays and let the Mac sleep again. A viewer was killed while it held the mouse button: that was let go after 3 seconds and everything else after 22.
 
 ## Desktop lifecycle
 

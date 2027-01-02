@@ -64,7 +64,8 @@ priv fn State.latency_facts(s: State) -> Vec<Fact> {
 
 fn State.draw_details(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     v.scope("stats", { (move m: kit.PopoverMsg) -> Msg => .Details(m) }) { mut v =>
-        let style = kit.PopoverStyle { top_inset: 0.0 }
+        let placement = kit.Placement { alignment: .Center, gap: kit.POINTER_GAP }
+        let style = kit.PopoverStyle { top_inset: 0.0, has_pointer: true, placement, radius: 18.0 }
         kit.popover(mut v, "panel", s.details, ui.Size { w: WIDTH, h: 0.0 }, style, p, {
             (m: kit.PopoverMsg) -> kit.PopoverMsg => m
         }) { mut v, w, _h =>

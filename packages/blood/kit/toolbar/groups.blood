@@ -185,6 +185,9 @@ priv fn lerp_rect(a: ui.Rect, b: ui.Rect, t: f32) -> ui.Rect {
     ui.Rect.new(lerp(a.x, b.x, t), lerp(a.y, b.y, t), lerp(a.w, b.w, t), lerp(a.h, b.h, t))
 }
 
+/// The id to open a panel beside: an action of the group declared as `key` in this scope.
+pub fn toolbar_action_anchor<Msg>(v: ui.View<Msg>, key: str, i: u64) -> ui.Id { action_id(anchor(v, key), i) }
+
 /// `send` gets the index of the action that was pressed. Tab stops once and the arrow keys go from one
 /// to the next.
 pub fn toolbar_group<Msg>(

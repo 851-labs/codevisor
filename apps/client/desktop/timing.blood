@@ -7,6 +7,8 @@ enum Submission { Idle, Waiting(u64) }
 struct Timing {
     key: KeySample = .Idle
     submission: Submission = .Idle
+    /// How many came before this view looked. Another one may have shown them.
+    earlier: u64 = 0
     received: u64 = 0
     submitted: u64 = 0
     last_ms: Option<u64> = .None
@@ -29,6 +31,7 @@ fn Timing.upload(mut t: Timing, number: u64) {
     if number == t.received { return }
     // A new connection counts from the start.
     if number < t.received { t = Timing {} }
+    if t.received == 0 { t.earlier = number - 1 }
     t.received = number
     t.submission = .Waiting(number)
     if t.key is .Pressed(ns) { t.key = .Uploaded(ns) }
@@ -49,5 +52,5 @@ fn Timing.submit(mut t: Timing, ns: u64) {
 }
 fn Timing.dropped(t: Timing) -> u64 {
     let pending = if t.submission is .Idle { 0u64 } else { 1u64 }
-    t.received - t.submitted - pending
+    t.received - t.earlier - t.submitted - pending
 }
