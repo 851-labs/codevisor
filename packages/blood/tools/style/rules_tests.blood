@@ -64,12 +64,18 @@ test "each rule finds its offence" {
         ("tests", "apps/client/list/list.blood", "pub fn wrong() -> u64 { helper() }\n")
         ("long", "apps/client/list/list.blood", "// ${"a".repeat(120)}\n"), ("worded", "apps/client/list/list.blood", "pub fn f() -> Result<u64, str> { .Ok(1) }\n")
         ("params", "apps/client/list/list.blood", "pub fn f(a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, g: u8, h: u8, i: u8) {}\n")
+        ("tables", "apps/client/list/list.blood", "priv const ODD: [u32; 1_024] = [1]\npub fn one(i: u64) -> u32 { ODD[i] }\n")
         ("pipes", "apps/client/list/list.blood", "pub fn f(a: |u8| -> u8) {}\n")
     ] {
         let found = said(path, more)
         // The text of the offence is there to say which one it was.
         assert "$more${found.len()} ${found[0].split(" ")[0]}" == "${more}1 $rule"
     }
+}
+test "a large table may be read through a view, and a small one as it is" {
+    let all = "pub fn one(i: u64) -> u32 { let all: [u32] = ODD[..]; all[i] }\n"
+    assert said("apps/client/list/list.blood", "priv const ODD: [u32; 1024] = [1]\n$all") == []
+    assert said("apps/client/list/list.blood", "priv const ODD: [u32; 1023] = [1]\npub fn one(i: u64) -> u32 { ODD[i] }\n") == []
 }
 test "no rule counts for what a program writes, but it uses our items as well" {
     assert said("apps/client/list/generated/a.blood", "// ${"a".repeat(120)}\n") == []

@@ -42,6 +42,8 @@
 ///   long       a line of over 120 characters. The words inside strings don't count.
 ///   params     a function with more than 8 parameters.
 ///   worded     an error that is only a sentence, `Result<_, str>`: an enum says what happened.
+///   tables     a constant array of 4 KB or more that is read by its place, as in `TABLE[i]`. A test build copies all
+///              of it for that, and a release doesn't. Take `TABLE[..]` once, and read from it. Here and in the server.
 ///   pipes      a closure between pipes. Write it with an arrow: `{ m => .Pop(m) }`.
 namespace tools.style
 
