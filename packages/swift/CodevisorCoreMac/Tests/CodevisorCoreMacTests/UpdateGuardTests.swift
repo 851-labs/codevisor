@@ -59,6 +59,21 @@ struct UpdateGuardTests {
     #expect(databases.map { $0["path"] as? String } == [folders.root.appendingPathComponent("data/server.sqlite").path])
   }
 
+  @Test("The early copy gets the same plan, and leaves the real one alone")
+  func asksForAnEarlyCopy() async throws {
+    let folders = Folders()
+    defer { folders.remove() }
+    try folders.installHelper(#"[ "$1" = keep-early ] && [ "$#" = 2 ] && cp "$2" "$(dirname "$2")/given""#)
+
+    try await folders.updateGuard().keepEarly(from: 1, to: 2, process: 42)
+
+    let given = try Data(contentsOf: folders.home.appendingPathComponent("given"))
+    let plan = try #require(try JSONSerialization.jsonObject(with: given) as? [String: Any])
+    #expect(plan["old_build"] as? Int == 1)
+    #expect(plan["state"] as? String == "prepared")
+    #expect(!FileManager.default.fileExists(atPath: folders.home.appendingPathComponent("plan.json").path))
+  }
+
   @Test("Without a copy of this version the update stops and says why")
   func stopsWithoutACopy() async throws {
     let folders = Folders()
