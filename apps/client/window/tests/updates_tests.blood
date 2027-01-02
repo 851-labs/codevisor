@@ -68,7 +68,7 @@ test "the channel can’t be changed while something is updated" {
     provide { client.samples.Updates } { turns(mut d, 1) }
     d.send_msg(.OpenSettings(client.settings.places.Link.to(.Developer, "update-channel")))
     d.advance_ms(300)
-    assert d.shows("Wait until the update is done.")
+    assert d.says("Wait until the update is done.")
 }
 test "the version before the update is offered with its last day, and asked about before anything happens" {
     let d = open_updates(client.samples.UPDATED_CHANNEL)
