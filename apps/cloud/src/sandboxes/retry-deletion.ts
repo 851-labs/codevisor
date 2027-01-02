@@ -12,7 +12,7 @@ import { MachineOutOfSight } from "./provider-project.js"
 import { SandboxChanged, type StoredSandbox } from "./records.js"
 import { activityOf } from "./sandbox-activity.js"
 import { sandboxReach } from "./sandbox-reach.js"
-import { destroySandbox, finishDestroy, finishLost } from "./teardown.js"
+import { destroySandbox, finishDestroy, finishLost, forgetDiscarded } from "./teardown.js"
 
 type Attempt =
   | { readonly outcome: "waiting" | "deleted" }
@@ -44,8 +44,8 @@ export const retryDeletion = async (
 
   const { retryAt, state: _refused, ...saved } = deletion
   if (gone) return deleted(deps, sandbox, saved)
-  if (power === undefined && state === "stopped") return checkAwake(deps, sandbox)
-  if (state === "running" || state === "starting") {
+  if (!saved.asked && power === undefined && state === "stopped") return checkAwake(deps, sandbox)
+  if (!saved.asked && (state === "running" || state === "starting")) {
     const chat = await standing(deps, sandbox, saved.savedAt)
     if (chat === "restored") return wantedAgain(deps, sandbox)
     if (chat === "unknown") return waiting
@@ -150,7 +150,8 @@ const deleted = async (
   sandbox: StoredSandbox,
   { hasSavedChats, hasSavedWork }: SavedChats
 ): Promise<Attempt> => {
-  await finishDestroy(deps, withoutDeletion(sandbox), { hasSavedChats, hasSavedWork })
+  if (sandbox.discardsChats) await forgetDiscarded(deps, withoutDeletion(sandbox))
+  else await finishDestroy(deps, withoutDeletion(sandbox), { hasSavedChats, hasSavedWork })
   return { outcome: "deleted" }
 }
 

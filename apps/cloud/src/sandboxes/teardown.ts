@@ -87,8 +87,7 @@ export const destroySandbox = async (
         await deps.services.store.workspaces.attachChats(deps.userId, sandbox.workspaceId, deviceId)
       await deps.records.put({ ...sandbox, state: "destroying", destroyingSince: isoNow(deps) })
     })
-    await reportingUndeleted(deps, sandbox, () => destroySaved(deps, sandbox, false))
-    await finishDestroy(deps, sandbox, {
+    await deleteAsAsked(deps, sandbox, isoNow(deps), {
       hasSavedChats: !!sandbox.workspaceId,
       hasSavedWork: false
     })
@@ -99,7 +98,9 @@ export const destroySandbox = async (
     return
   }
   if (sandbox.discardsChats) {
-    await discardSandbox(deps, sandbox)
+    const since = isoNow(deps)
+    await deps.records.put({ ...sandbox, state: "destroying", destroyingSince: since })
+    await deleteAsAsked(deps, sandbox, since, { hasSavedChats: false, hasSavedWork: false })
     return
   }
   if ((await recipientsFor(deps, sandbox)).length === 0) {
@@ -137,45 +138,31 @@ export const destroySandbox = async (
       await keepUntilDeletable(deps, saved.sandbox, { savedAt, ...kept }, cause)
       return
     }
-  } else
-    await reportingUndeleted(deps, saved.sandbox, () => destroySaved(deps, saved.sandbox, false))
-  await finishDestroy(deps, saved.sandbox, kept)
+    await finishDestroy(deps, saved.sandbox, kept)
+    return
+  }
+  await deleteAsAsked(deps, saved.sandbox, destroyingSince, kept)
 }
 
-const discardSandbox = async (deps: ManagerDeps, sandbox: StoredSandbox): Promise<void> => {
-  await deps.records.put({ ...sandbox, state: "destroying", destroyingSince: isoNow(deps) })
-  await reportingUndeleted(
-    deps,
-    sandbox,
-    () => destroySaved(deps, sandbox, false),
-    "destroying it failed"
-  )
-  await forgetDiscarded(deps, sandbox)
-}
-
-const forgetDiscarded = async (deps: ManagerDeps, sandbox: StoredSandbox): Promise<void> => {
+export const forgetDiscarded = async (deps: ManagerDeps, sandbox: StoredSandbox): Promise<void> => {
   await finishDestroy(deps, sandbox, { hasSavedChats: false, hasSavedWork: false })
   await forgetArchived(deps, sandbox)
 }
 
-const reportingUndeleted = async (
+const deleteAsAsked = async (
   deps: ManagerDeps,
   sandbox: StoredSandbox,
-  destroy: () => Promise<void>,
-  failure = "its chats are saved, but destroying it failed"
+  savedAt: string,
+  kept: { readonly hasSavedChats: boolean; readonly hasSavedWork: boolean }
 ): Promise<void> => {
   try {
-    await destroy()
+    await destroySaved(deps, sandbox, false)
   } catch (cause) {
-    const reason = `${sandbox.name}: ${failure}: ${messageOf(cause)}`
-    await deps.log(sandbox.id, [reason])
-    await deps.records.put({
-      ...sandbox,
-      error: reason,
-      backupError: `The sandbox couldn’t be deleted, so it can still cost money. Delete it again. ${messageOf(cause)}`
-    })
-    throw new SandboxFailure(409, reason)
+    const saved = { savedAt: Date.parse(savedAt), ...kept, asked: true as const }
+    return keepUntilDeletable(deps, sandbox, saved, cause)
   }
+  if (sandbox.discardsChats) await forgetDiscarded(deps, sandbox)
+  else await finishDestroy(deps, sandbox, kept)
 }
 
 const failingWith = async <A>(

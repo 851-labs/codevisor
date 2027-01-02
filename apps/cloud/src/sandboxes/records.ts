@@ -34,7 +34,8 @@ const PendingDeletion = Schema.Union([
     retryAt: Schema.Number,
     savedAt: Schema.Number,
     hasSavedChats: Schema.Boolean,
-    hasSavedWork: Schema.Boolean
+    hasSavedWork: Schema.Boolean,
+    asked: Schema.optionalKey(Schema.Literal(true))
   }),
   Schema.Struct({ state: Schema.Literal("woken"), until: Schema.Number })
 ])

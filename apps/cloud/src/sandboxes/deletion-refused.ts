@@ -9,7 +9,7 @@ const DELETE_RETRY_MS = 60 * 60 * 1000
 
 export type SavedChats = Pick<
   Extract<PendingDeletion, { state: "refused" }>,
-  "savedAt" | "hasSavedChats" | "hasSavedWork"
+  "savedAt" | "hasSavedChats" | "hasSavedWork" | "asked"
 >
 
 export class WorkspaceRestored extends Error {}
@@ -37,12 +37,12 @@ export const keepUntilDeletable = async (
   cause: unknown
 ): Promise<void> => {
   const reason = messageOf(cause)
-  await deps.log(sandbox.id, [
-    `${sandbox.name}: its chats are saved, but destroying it failed: ${reason}`
-  ])
+  const failure = `${sandbox.name}: ${sandbox.discardsChats ? "" : "its chats are saved, but "}destroying it failed: ${reason}`
+  await deps.log(sandbox.id, [failure])
   const kept: StoredSandbox = {
     ...withoutDeletion(sandbox),
     archiveMigration: { state: "complete" },
+    ...(saved.asked && { error: failure }),
     deletion: {
       state: "refused",
       retryAt: deps.services.runtime.clock.now() + DELETE_RETRY_MS,
@@ -51,21 +51,22 @@ export const keepUntilDeletable = async (
   }
   const paused = {
     ...kept,
-    backupError: `Archived and paused, so only its disk can cost money. It couldn’t be deleted yet, and Codevisor tries again every hour. ${reason}`
+    backupError: `${saved.asked ? "Paused" : "Archived and paused"}, so only its disk can cost money. It couldn’t be deleted yet, and Codevisor tries again every hour. ${reason}`
   }
   if (kept.power !== undefined) return deps.records.put(paused)
 
   await deps.records.put({
     ...kept,
-    backupError: `Archived, but it still runs and can cost money. It couldn’t be deleted yet, and Codevisor tries again every hour. ${reason}`
+    backupError: `${saved.asked ? "It" : "Archived, but it"} still runs and can cost money. It couldn’t be deleted yet, and Codevisor tries again every hour. ${reason}`
   })
   const { provider } = await connectFor(deps, kept)
   if (provider.pausing === undefined || provider.pausing.refusal !== undefined) return
 
   try {
-    await stopSandbox(deps, paused, "paused", () => requireArchived(deps, kept))
-  } catch (failure) {
-    if (failure instanceof WorkspaceRestored) return deps.records.put(withoutDeletion(kept))
-    await deps.log(sandbox.id, [`Pausing ${sandbox.name} failed: ${messageOf(failure)}`])
+    const check = saved.asked ? undefined : () => requireArchived(deps, kept)
+    await stopSandbox(deps, paused, "paused", check)
+  } catch (stuck) {
+    if (stuck instanceof WorkspaceRestored) return deps.records.put(withoutDeletion(kept))
+    await deps.log(sandbox.id, [`Pausing ${sandbox.name} failed: ${messageOf(stuck)}`])
   }
 }
