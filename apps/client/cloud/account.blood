@@ -41,6 +41,20 @@ pub fn device_id(machine: client.workspaces.MachineId) -> Option<str> {
     if id.is_empty() { .None } else { .Some(id) }
 }
 
+/// What is left of a computer from before it was signed in anew. It never comes back. The account gives it a new entry
+/// then, and its server keeps the ID. The name says nothing: many computers are called “MacBook Pro”.
+priv fn Account.is_leftover(a: Account, m: Machine, device: Option<str>) -> bool {
+    let .Offline { last_seen, .. } = m.reach else { return false }
+    let server = m.server ?? return false
+    for other in a.machines {
+        if other.device == m.device || other.server != .Some(server.clone()) { continue }
+        if device == .Some(other.device.clone()) { return true }
+        let .Offline { last_seen: later, .. } = other.reach else { return true }
+        if (later ?? "") > (last_seen ?? "") { return true }
+    }
+    false
+}
+
 /// How many machines the account has with this one, without those somebody made for a while. Nothing while the
 /// account hasn't answered.
 pub fn Account.count(a: Account, device: Option<str>) -> Option<u64> {
@@ -53,7 +67,9 @@ pub fn Account.count(a: Account, device: Option<str>) -> Option<u64> {
     }
     let own = device ?? return .None
     let others = 0u64
-    for m in a.machines { if m.sandbox.is_none() && m.device != own { others += 1 } }
+    for m in a.machines {
+        if m.sandbox.is_none() && m.device != own && !a.is_leftover(m, device) { others += 1 }
+    }
     .Some(others + 1)
 }
 
@@ -63,8 +79,6 @@ pub fn Account.roster(
     kind: Option<str> -> client.workspaces.MachineKind
 ) -> client.machines.Roster {
     let all: Vec<client.machines.Details> = [client.machines.Details { machine: local.clone(), origin: .ThisComputer }]
-    let own_server: Option<str> = .None
-    for m in a.machines { if device == .Some(m.device.clone()) { own_server = m.server.clone() } }
     for m in a.machines {
         if device is .Some(id) && m.device == id {
             if !m.name.is_empty() { all[0].machine.name = m.name.clone() }
@@ -74,9 +88,7 @@ pub fn Account.roster(
             continue
         }
         if m.device == local.id.text { continue }
-        // What is left of this computer from before it was signed in anew. It never comes back. Its name says nothing:
-        // many computers are called “MacBook Pro”.
-        if m.reach is .Offline { .. } && m.server is .Some(id) && own_server == .Some(id.clone()) { continue }
+        if a.is_leftover(m, device) { continue }
         let origin: client.machines.Origin = if m.sandbox is .Some(box) { .Sandbox(box.clone()) } else { .Account }
         let machine = client.workspaces.Machine {
             id: machine_id(m.device), name: m.name.clone()
