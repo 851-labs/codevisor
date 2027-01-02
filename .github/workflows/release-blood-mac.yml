@@ -8,6 +8,10 @@ on:
         type: boolean
         required: true
         default: false
+      word:
+        description: Publishing sends the app to Apple, which waits until the Blood app can do all that today's app does. Type "send to Apple" only when the owner has said so.
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -17,7 +21,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  word:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Stop without the word
+        if: inputs.publish
+        env:
+          WORD: ${{ inputs.word }}
+        run: |
+          [[ "$WORD" == "send to Apple" ]] || { echo "Nothing was sent: the word is missing." >&2; exit 1; }
   mac:
+    needs: word
     if: >-
       github.repository == '851-labs/codevisor' && github.ref == 'refs/heads/main' &&
       github.ref_protected && github.event_name == 'workflow_dispatch'
@@ -57,7 +73,8 @@ jobs:
   sign:
     if: >-
       github.repository == '851-labs/codevisor' && github.ref == 'refs/heads/main' &&
-      github.ref_protected && github.event_name == 'workflow_dispatch' && inputs.publish
+      github.ref_protected && github.event_name == 'workflow_dispatch' && inputs.publish &&
+      inputs.word == 'send to Apple'
     needs: [mac]
     runs-on: macos-26
     timeout-minutes: 50
@@ -112,7 +129,8 @@ jobs:
   smoke:
     if: >-
       github.repository == '851-labs/codevisor' && github.ref == 'refs/heads/main' &&
-      github.ref_protected && github.event_name == 'workflow_dispatch' && inputs.publish
+      github.ref_protected && github.event_name == 'workflow_dispatch' && inputs.publish &&
+      inputs.word == 'send to Apple'
     needs: [mac, sign]
     runs-on: macos-26
     timeout-minutes: 15
@@ -139,7 +157,8 @@ jobs:
   publish:
     if: >-
       github.repository == '851-labs/codevisor' && github.ref == 'refs/heads/main' &&
-      github.ref_protected && github.event_name == 'workflow_dispatch' && inputs.publish
+      github.ref_protected && github.event_name == 'workflow_dispatch' && inputs.publish &&
+      inputs.word == 'send to Apple'
     needs: [sign, smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 10

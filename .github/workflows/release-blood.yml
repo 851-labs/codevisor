@@ -9,6 +9,10 @@ on:
         type: boolean
         required: true
         default: false
+      word:
+        description: Publishing sends the app to Apple, which waits until the Blood app can do all that today's app does. Type "send to Apple" only when the owner has said so.
+        required: false
+        type: string
       scope:
         description: What it covers. The queue starts the other two on main.
         type: choice
@@ -29,6 +33,17 @@ env:
   GIT_CONFIG_VALUE_0: "false"
 
 jobs:
+  word:
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Stop without the word
+        env:
+          WORD: ${{ inputs.word }}
+        run: |
+          [[ "$WORD" == "send to Apple" ]] || { echo "Nothing was sent: the word is missing." >&2; exit 1; }
+
   turn:
     if: inputs.scope == 'all' && github.repository == '851-labs/codevisor' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/_wait-for-macs.yml
@@ -143,8 +158,9 @@ jobs:
   sign:
     if: >-
       github.repository == '851-labs/codevisor' && github.ref == 'refs/heads/main' &&
-      github.ref_protected && github.event_name == 'workflow_dispatch' && inputs.publish
-    needs: [mac, windows]
+      github.ref_protected && github.event_name == 'workflow_dispatch' && inputs.publish &&
+      inputs.word == 'send to Apple'
+    needs: [word, mac, windows]
     runs-on: macos-26
     timeout-minutes: 50
     outputs:
@@ -198,7 +214,8 @@ jobs:
   publish:
     if: >-
       github.repository == '851-labs/codevisor' && github.ref == 'refs/heads/main' &&
-      github.ref_protected && github.event_name == 'workflow_dispatch' && inputs.publish
+      github.ref_protected && github.event_name == 'workflow_dispatch' && inputs.publish &&
+      inputs.word == 'send to Apple'
     needs: [windows, sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
