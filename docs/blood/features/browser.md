@@ -16,7 +16,7 @@
 - [x] (L) Cover a live or scrolling page with a sheet, palette or split drag without a flash or stale interactive picture. Freeze hidden pages, release memory and reload safely when needed.
 - [x] (M) Move a live page into a separate browser window and back to the workspace.
 - [x] (M) Open Developer Tools with ⌘⌥I and switch between responsive, phone (390 × 844), tablet (820 × 1180) and desktop (1440 × 900) views. Set width and height from 1 to 10,000, rotation, pixel ratio from 0.1 to 8, mobile and touch options, reset and see resize failures.
-- [x] (L) Let a connected chat open, select, control and close only its own pages, with permission prompts, download progress and device emulation. Refuse missing or disconnected targets and requests to quit the app.
+- [ ] (L) Let a connected chat open, select, control and close only its own pages, with permission prompts, download progress and device emulation. Refuse missing or disconnected targets and requests to quit the app. Chats in workspaces do on Linux. Left are the chats of bots, and a look on the Mac and on Windows.
 
 ## Browse
 
@@ -178,7 +178,7 @@ The shared pane holds the last completed public address and title, just as Swift
 
 The server's browser tools speak Chromium's protocol for developers. The client has one socket to each machine for it, on every system, and says in it what this computer is called.
 
-- **Whose pages.** A chat has those that it opened and those that its own pages opened. It never sees the other tabs, as the Swift app lets it. The person is asked once for each connection, and the server waits for the answer. “Take over” above a page ends it for that page, and the chat hears of it.
+- **Whose pages.** A chat has those that it opened and those that its own pages opened. It never sees the other tabs, which the Swift app shows it. A new page stays behind the tab that somebody looks at. The person is asked once for each connection, and the server waits for the answer. “Take over” above a page ends it for that page, and the chat hears of it.
 - **The session.** The client attaches to the page with a session of its own in that protocol, so it disturbs neither the client's own questions nor the developer tools. Questions, answers and events go through as they are (`browser/driving`), frames of other sites included. What would reach the whole browser or another page is refused, and so are files of this computer for a chat of another machine.
 - **Sizes.** Another device is the one of the page's own bar, so the person sees it and can change it. Places in the page are counted in points of that device, however small it shows.
 - **Downloads** go to the person's folder, and the machine gets a copy piece by piece.

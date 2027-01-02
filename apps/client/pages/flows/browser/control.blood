@@ -25,7 +25,8 @@ pub fn State.browser_control(
         }
         let target = s.new_target(channel)
         let id = target.id.clone()
-        s.insert_browser(source, address, false, client.browser.State.owned(address, move target))
+        // Somebody may look at another tab, which stays in front until the chat asks for this one.
+        s.insert_browser(source, address, true, client.browser.State.owned(address, move target))
         return .Created(move id)
     }
     let targets: Vec<client.web.PageInfo> = []
