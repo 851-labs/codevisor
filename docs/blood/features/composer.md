@@ -83,18 +83,13 @@ Photos and films can be dropped straight from the Photos app, and keep their nam
 ## Left
 
 - [ ] (M) Confirm marked text without sending, and keep selection and undo with dead keys and input methods on Mac and Windows.
-- [ ] (L) Recover refused messages after a restart and keep drafts when changing projects.
 - [ ] (S) Check attachments, a remote chat and a side chat after updating the signed Mac app. Text in a chat and in a new chat came across, and back.
 - [ ] (S) Check Send with a missing model, while connecting and while a sandbox is being checked, full or unavailable. The empty and ready messages work in a live chat.
 - [ ] (S) Show when the agent or Codevisor is updating or installing. Keep waiting messages visible, offer Install or Retry when appropriate and show a provider’s refusal without suggesting a retry. Check with an actual installer and provider.
 - [ ] (M) Check the narrow controls with a busy agent and match the Swift card rim, shadow and spacing in both appearances. This waits for client-look.
-- [ ] (S) Check the model menu while it loads, without any models and with a choice that is required.
-- [ ] (S) Come back from the Sign In page after signing in and find the new models in the message field.
 - [ ] (M) See account limits without reopening the chat.
-- [ ] (M) Keep uploads when switching projects and re-upload local files when changing machines. Verify with two live machines.
-- [ ] (S) Use /compact and /fork to the end, and keep a side chat from forking. /plan and /persistent go on and off on a live server and restore the effort from before, and bots have no commands.
+- [ ] (M) Re-upload local files when changing machines. Verify with two live machines.
 - [ ] (S) Check spoken names, availability and progress with a screen reader.
-- [ ] (S) Check the queue in the narrowest split.
 
 ## Swift references
 

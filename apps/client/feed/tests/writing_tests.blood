@@ -123,38 +123,40 @@ test "a reply says what it answers, and goes there" {
         assert d.shows("You, now") && !d.shows("Close")
     }
 }
-test "what somebody writes is there after the next start, each at its place" {
+test "what somebody writes is there after the next start, until they say that it can go" {
     let store: std.sync.Mutex<Vec<client.drafts.Draft>> = std.sync.Mutex.new([])
     provide { Samples, Kept(store) } {
         let d = open_feed()
         begin(mut d)
         d.type_text("Half a post")
-        d.key(.Left, ui.Mods {})
-        plain(mut d, .Escape)
-        assert !d.page.state.compose.is_open()
-        plain(mut d, .Down)
-        plain(mut d, .Down)
-        d.type_text("r")
-        rest(mut d)
-        d.type_text("Half a reply")
         d.page.state.keep_drafts()
         // Only the caret moves before the app ends.
         d.key(.Left, ui.Mods {})
         d.page.state.keep_drafts()
     }
-    provide { Samples } {
+    let after: std.sync.Mutex<Vec<client.drafts.Draft>> = std.sync.Mutex.new([])
+    provide { Samples, Kept(after) } {
         let d = open_feed(std.sync.Mutex.into_inner(move store))
         begin(mut d)
         d.type_text("X")
         assert written(d) == "Half a posXt"
         plain(mut d, .Escape)
-        plain(mut d, .Down)
-        plain(mut d, .Down)
-        d.type_text("r")
+        assert d.alert() is .Some(_) && d.page.state.compose.is_open()
+        d.answer_alert("Keep Editing")
+        d.type_text("Y")
+        assert written(d) == "Half a posXYt"
+        plain(mut d, .Escape)
+        d.answer_alert("Discard")
         rest(mut d)
-        d.type_text("X")
-        assert written(d) == "Half a replXy"
+        assert !d.page.state.compose.is_open()
+        d.page.state.keep_drafts()
+        begin(mut d)
+        assert written(d).is_empty()
+        // There is nothing to ask about an empty one.
+        plain(mut d, .Escape)
+        assert d.alert() is .None && !d.page.state.compose.is_open()
     }
+    assert std.sync.Mutex.into_inner(move after).all({ one => one.text.is_empty() })
 }
 test "a long post scrolls in its sheet, with the caret in sight, and a press outside closes it" {
     provide { Samples } {
@@ -175,6 +177,7 @@ test "a long post scrolls in its sheet, with the caret in sight, and a press out
         d.advance_ms(300)
         assert written(d).ends_with("@") && d.shows("People to mention") && d.focused_name().starts_with("Post\n")
         d.click_at(20.0, 700.0)
+        d.answer_alert("Discard")
         d.advance_ms(600)
         assert !d.page.state.compose.is_open()
         assert d.focused_name() == "Posts, list"

@@ -203,7 +203,6 @@ test "pictures are still there after the next start, in a draft and in a post th
         assert d.page.state.compose.is_open() && names(d).is_empty()
         hear(mut d)
         assert names(d) == ["Image.png"]
-        plain(mut d, .Escape)
         d.page.state.keep_drafts()
     }
     provide { Samples } {

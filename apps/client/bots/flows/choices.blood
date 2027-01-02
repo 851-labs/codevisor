@@ -67,8 +67,9 @@ fn State.show_categories(mut s: State, category: Category, now: u64) {
             .Eyewear => client.icons.Icon.Eyewear
         }
         let item = kit.navigation.Item.new(c.title(), c.title(), icon.symbol())
-        item.height = 33.0
-        item.symbol_size = 16.0
+        item.height = 32.0
+        item.symbol_size = 20.0
+        item.symbol_gap += 1.0
         item.symbol_tint = .Accent
         rows.push(move item)
     }
@@ -81,7 +82,7 @@ fn State.mascot_sheet(s: State, f: Form, category: Category, p: kit.Palette, mut
     let o = kit.Dialog { title: "Edit Mascot", w: 680.0, confirm_title: "Done", header: .Form }
     kit.sidebar_sheet(mut v, "editor", s.sheet, o, p, 190.0, 560.0, { m => .Sheet(m) }, { mut v, w, h =>
         v.scope("tools", { (move m: kit.navigation.Msg) -> Msg => .Categories(move m) }) { mut v =>
-            s.categories.draw(p.on_pane(), mut v, w, h)
+            s.categories.draw(p.on_quiet_pane(), mut v, w, h)
         }
         v.scope_id().child("tools").child("list").child("rows")
     }) { mut v, w, h =>
