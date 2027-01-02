@@ -16,8 +16,11 @@ if [ -n "$build" ]; then give_folder || rm -rf "$here/versions/.next"; fi
 # when that would end somebody's work. Then the new version waits for the next start.
 change_server() {
     case "$(cat "/proc/$1/comm")" in codevisor-serve*) ;; *) return ;; esac
-    home=$(getent passwd "$2" | cut -d: -f6)
-    data=$(runuser -u "$2" -- cat "/proc/$1/environ" 2>/dev/null | tr '\0' '\n' | sed -n 's/^CODEVISOR_DATA_DIR=//p')
+    # Its home doesn't have to be the usual one. Asked with another, the command would miss it and start a second one.
+    environment=$(runuser -u "$2" -- cat "/proc/$1/environ" 2>/dev/null | tr '\0' '\n')
+    home=$(echo "$environment" | sed -n 's/^HOME=//p')
+    if [ -z "$home" ]; then home=$(getent passwd "$2" | cut -d: -f6); fi
+    data=$(echo "$environment" | sed -n 's/^CODEVISOR_DATA_DIR=//p')
     runtime=/run/user/$(id -u "$2")
     set -- "$2" -- env HOME="$home" ${data:+CODEVISOR_DATA_DIR="$data"}
     if [ -S "$runtime/systemd/private" ]; then
