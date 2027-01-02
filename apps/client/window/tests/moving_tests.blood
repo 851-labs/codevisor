@@ -164,16 +164,22 @@ test "the sidebar opens and closes one nested tab on its own page" {
     assert d.shows("Terminal, nested tab")
 }
 
+/// Opens it as a click in the list of files does.
+priv fn look_at(mut d: kit.testing.TestWindow<Page, Msg>, path: str) {
+    let i = d.page.state.page_index() ?? return
+    d.page.state.pages[i].open_file(path, false)
+    d.send_msg(Msg.files())
+    rest(mut d)
+}
 test "a double click on the tab of a file that was looked at keeps it" {
     let d = open_window(1280.0, client.samples.snapshot())
     open_workspace_by_id(mut d)
-    let i = d.page.state.page_index() ?? 0
-    for path in ["one.md", "two.md"] { d.page.state.pages[i].open_file(path, false) }
-    rest(mut d)
+    look_at(mut d, "one.md")
+    assert d.shows("one.md, nested tab")
+    look_at(mut d, "two.md")
     assert !d.shows("one.md, nested tab")
     for _ in 0..2 { d.click("two.md, nested tab") }
-    d.page.state.pages[i].open_file("three.md", false)
-    rest(mut d)
+    look_at(mut d, "three.md")
     assert d.shows("two.md, nested tab") && d.shows("three.md, nested tab")
 }
 

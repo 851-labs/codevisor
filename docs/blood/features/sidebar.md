@@ -5,7 +5,6 @@
 Compared point by point with the Swift sidebar on a scratch server, on January 1, 2027. What people do every hour comes first. Folding, pinning, sorting by hand, restoring, paging through the archive, keyboard steps and 2,000 rows already work as in Swift, and neither app selects several rows.
 
 - [ ] (S) Drag a workspace without a project between the projects, when the list is grouped by them.
-- [ ] (S) Let the sign of a working chat cost no more at rest than the rest of the window.
 
 ## Find and organize work
 
