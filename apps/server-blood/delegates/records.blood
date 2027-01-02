@@ -28,8 +28,10 @@ fn records_before(app: server.app.App, chat: str, before: Option<f64>) -> Page n
         found.reverse()
         records.append_cloned(found)
     }
-    Page { records, older: if page.is_on("hasMore") { server.text.number_in(page.said("nextBefore")) } else { .None } }
+    Page { records, older: older_than_page(page) }
 }
+
+fn older_than_page(page: server.values.Value) -> Option<f64> { if page.is_on("hasMore") { server.text.number_in(page.said("nextBefore")) } else { .None } }
 
 fn with_full_bodies(app: server.app.App, chat: str, record: Record) -> Record needs { server.app.AppHost } fails { server.http.Refused } {
     let .Some(resource) = record.payload.object_of("detailResource") else { return record.clone() }
@@ -44,7 +46,7 @@ fn with_full_bodies(app: server.app.App, chat: str, record: Record) -> Record ne
     Record { id: record.id.clone(), source: record.source.clone(), at: record.at.clone(), text, payload }
 }
 
-priv fn records_of(app: server.app.App, chat: str, item: server.values.Value) -> Vec<Record> needs { server.app.AppHost } fails { server.http.Refused } {
+fn records_of(app: server.app.App, chat: str, item: server.values.Value) -> Vec<Record> needs { server.app.AppHost } fails { server.http.Refused } {
     let id = item.said("id")
     if item.is_text("role", "user") || !item.is_on("hasDetails") {
         let payload = server.values.object().with_copy("text", item).with_copy_as("detailResource", item, "textResource")

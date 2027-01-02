@@ -146,9 +146,11 @@ const findRecord = async (
   let before: number | undefined
   do {
     const page = await readTranscriptPage(db, agentId, before)
-    const records = await pageRecordsNewestFirst(db, agentId, page)
+    const items = page.items.filter(({ id }) => id === itemId || itemId.startsWith(`${id}:`))
+    const records = await pageRecordsNewestFirst(db, agentId, { ...page, items })
     const found = records.find((record) => record.itemId === itemId)
     if (found !== undefined) return found
+    if (items.length > 0) break
     before = olderPagePosition(page)
   } while (before !== undefined)
   throw new HttpFailure(404, `Item not found: ${itemId}`)

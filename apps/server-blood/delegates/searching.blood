@@ -35,9 +35,14 @@ pub fn search(app: server.app.App, chat: str, wanted: Search) -> server.values.V
 pub fn agent_item(app: server.app.App, chat: str, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
     let before: Option<f64> = .None
     loop {
-        let page = records_before(app, chat, before)?
-        for record in page.records { if record.id == id { return shown_item(with_full_bodies(app, chat, record)?) } }
-        let .Some(older) = page.older else { fail server.http.not_found("Item not found: $id") }
+        let page = transcript_page(app, chat, before)?
+        for item in page.items_of("items") {
+            let holder = item.said("id")
+            if id != holder && !id.starts_with("$holder:") { continue }
+            for record in records_of(app, chat, item)? { if record.id == id { return shown_item(with_full_bodies(app, chat, record)?) } }
+            fail server.http.not_found("Item not found: $id")
+        }
+        let .Some(older) = older_than_page(page) else { fail server.http.not_found("Item not found: $id") }
         before = .Some(older)
     }
 }
