@@ -20,7 +20,7 @@ fn draw_limit(
             let color = if over { p.areas.red } else { p.areas.green }
             .Some(MeterMarker { at: (1.0 - t / duration).to_f32(), color })
         } else { .None }
-        let color = if used >= 90.0 { p.areas.red } else if used >= 75.0 { p.areas.orange } else { p.accent }
+        let color = load_color(used, p)
         let parts = [MeterPart { start: 0.0, end: used.to_f32() / 100.0, color }]
         draw_meter(mut v, "pace", window.label, parts, marker, w, p)
         if !hint.is_empty() {

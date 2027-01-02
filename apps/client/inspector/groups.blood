@@ -43,19 +43,14 @@ priv fn stat_rule(mut v: ui.View<Msg>, key: str, p: kit.Palette) {
     kit.divider(mut v, key, p)
 }
 priv fn load_chart(
-    mut v: ui.View<Msg>, name: str, history: Vec<api.MachineLoadSample>, w: f32, p: kit.Palette
+    mut v: ui.View<Msg>, name: str, percent: Option<f64>, history: Vec<api.MachineLoadSample>, w: f32, p: kit.Palette
 ) {
-    let points = [std.num.clamp(sample.used_percent, 0.0, 100.0) for sample in history]
-    let look = charts.Sparkline { scale: .Percent, filled: true, size: ui.Size { w, h: 28.0 } }
-    let style = v.style(ui.Style { bg: .Some(p.label.with_alpha(0.05)), radius: 4.0, clip_children: true })
-    v.stack("history-$name", ui.Box { w: .Fixed(w), h: .Fixed(28.0), style }) { mut v =>
-        charts.sparkline(mut v, name, name, points, charts.Unit { after: "%" }, look, p)
-    }
+    draw_history(mut v, name, [sample.used_percent for sample in history], load_color(percent ?? 0.0, p), w, p)
 }
 priv fn meter(mut v: ui.View<Msg>, name: str, u: api.MachineStatsUsage, w: f32, p: kit.Palette) {
     if u.total_bytes <= 0 { return }
     let end = u.used_bytes.to_f32() / u.total_bytes.to_f32()
-    let color = if end >= 0.9 { p.areas.red } else if end >= 0.75 { p.areas.orange } else { p.accent }
+    let color = load_color(end.to_f64() * 100.0, p)
     draw_meter(mut v, name, name, [MeterPart { start: 0.0, end, color }], .None, w, p)
 }
 /// Between a chart and the words over and under it.
@@ -64,7 +59,7 @@ fn Readings.draw_stats(r: Readings, online: bool, w: f32, p: kit.Palette, mut v:
     if r.stats.data() is .Some(stats) {
         let cpu = row("CPU", load_text(stats.cpu.used_percent))
         metric_over(mut v, "Processor", cpu, TALL_ROW_PADDING, CHART_GAP, w, p)
-        load_chart(mut v, "CPU history", stats.cpu.history, w, p)
+        load_chart(mut v, "CPU history", stats.cpu.used_percent, stats.cpu.history, w, p)
         let model = stats.cpu.model ?? "Processor"
         let detail = "$model · ${stats.cpu.cores} cores"
         detail.push(span(stats.cpu.history))
@@ -74,7 +69,7 @@ fn Readings.draw_stats(r: Readings, online: bool, w: f32, p: kit.Palette, mut v:
         if stats.gpu is .Some(gpu) {
             let words = row("GPU", load_text(gpu.used_percent))
             metric_over(mut v, "Graphics", words, TALL_ROW_PADDING, CHART_GAP, w, p)
-            load_chart(mut v, "GPU history", gpu.history, w, p)
+            load_chart(mut v, "GPU history", gpu.used_percent, gpu.history, w, p)
             if gpu.model is .Some(name) {
                 let detail = if gpu.cores is .Some(n) { "$name · $n cores" } else { name.clone() }
                 detail.push(span(gpu.history))

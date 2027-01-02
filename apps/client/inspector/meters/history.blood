@@ -1,0 +1,68 @@
+/// How busy the processor was, as a line over the last minutes: the chart of the Swift app's inspector.
+namespace client.inspector
+
+priv const HISTORY_HEIGHT: f32 = 28.0
+/// So many readings fill the width. Fewer of them end at the right.
+priv const HISTORY_SLOTS: u64 = 100
+priv const HISTORY_LINE: f32 = 1.5
+/// How strong the color under the line is, at the top of the chart and at its bottom.
+priv const HISTORY_TOP: f32 = 0.35
+priv const HISTORY_BOTTOM: f32 = 0.05
+
+/// What is nearly used up is orange, and then red.
+fn load_color(percent: f64, p: kit.Palette) -> ui.Color {
+    if percent >= 90.0 { p.areas.red } else if percent >= 75.0 { p.areas.orange } else { p.accent }
+}
+
+/// `values` are percent, the newest last. `name` is for VoiceOver.
+fn draw_history(
+    mut v: ui.View<Msg>, name: str, values: Vec<f64>, color: ui.Color, w: f32, p: kit.Palette
+) {
+    let look = ui.Style { bg: .Some(p.ink(HISTORY_GROUND)), radius: 4.0, clip_children: true }
+    let size = ui.Size { w, h: HISTORY_HEIGHT }
+    v.stack("history-$name", ui.Box { w: .Fixed(w), h: .Fixed(HISTORY_HEIGHT), style: v.style(look) }) { mut v =>
+        v.describe_role(.Image)
+        v.describe_name(name)
+        let points = history_points(values, w)
+        if points.len() < 2 { return }
+        v.canvas_static("area", size) { mut g =>
+            for i in 1..points.len() { shade_under(mut g, points[i - 1], points[i], color) }
+        }
+        v.canvas_static("line", size) { mut g =>
+            let line = ui.canvas.StrokeStyle { width: HISTORY_LINE, ink: color, caps: ui.CAP_ROUND }
+            for i in 1..points.len() { g.line(points[i - 1], points[i], line) }
+        }
+    }
+}
+priv const HISTORY_GROUND: f32 = 0.05
+
+priv fn history_points(values: Vec<f64>, w: f32) -> Vec<ui.canvas.Pt> {
+    let count = std.num.min(values.len(), HISTORY_SLOTS)
+    let skipped = values.len() - count
+    let step = w / (HISTORY_SLOTS - 1).to_f32()
+    [
+        ui.canvas.Pt {
+            x: w - (count - 1 - i).to_f32() * step
+            y: HISTORY_HEIGHT * (1.0 - std.num.clamp(values[skipped + i], 0.0, 100.0).to_f32() / 100.0)
+        } for i in 0..count
+    ]
+}
+/// Their shared edges are sharp, or a seam would show through.
+priv fn shade_under(mut g: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, color: ui.Color) {
+    let sharp = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+    let (under_a, under_b) = (ui.canvas.Pt.new(a.x, HISTORY_HEIGHT), ui.canvas.Pt.new(b.x, HISTORY_HEIGHT))
+    let (ink_a, ink_b, base) = (shade_at(a.y, color), shade_at(b.y, color), shade_at(HISTORY_HEIGHT, color))
+    g.tri(a, b, under_a, ink_a, ink_b, base, sharp)
+    g.tri(b, under_b, under_a, ink_b, base, base, sharp)
+}
+priv fn shade_at(y: f32, color: ui.Color) -> ui.Color {
+    color.with_alpha(HISTORY_TOP + (HISTORY_BOTTOM - HISTORY_TOP) * y / HISTORY_HEIGHT)
+}
+
+test "the newest reading ends the chart, and only the last hundred show" {
+    let few = history_points([0.0, 100.0], 198.0)
+    assert few.len() == 2 && few[1].x == 198.0 && few[1].y == 0.0
+    assert few[0].x == 196.0 && few[0].y == HISTORY_HEIGHT
+    let many = history_points([i.to_f64() for i in 0..150], 198.0)
+    assert many.len() == 100 && many[0].x == 0.0 && many[99].y == 0.0
+}
