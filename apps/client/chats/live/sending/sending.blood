@@ -13,6 +13,12 @@ fn change_outgoing(
             .Send(prompt) => l.state.followed[i].outgoing.push(Outgoing {
                 prompt: prompt.clone(), stage: .Unsent, sent_at_ms: now
             })
+            .Again(prompt, action) => {
+                if index_in(l.state.followed[i].outgoing, prompt.id) is .Some(_) { return .None }
+                l.state.followed[i].outgoing.push(Outgoing {
+                    prompt: prompt.clone(), stage: .Unsent, sent_at_ms: now, action: .Some(action.clone())
+                })
+            }
             .Retry(prompt) => if index_in(l.state.followed[i].outgoing, prompt) is .Some(at) {
                 if l.state.followed[i].outgoing[at].stage is .Refused { .. } {
                     l.state.followed[i].outgoing[at].stage = .Unsent
@@ -40,7 +46,7 @@ fn start_sending(mut l: worker.SharedState<Hub, client.chats.ChatEvent>, i: u64)
     .Some(l.state.followed[i].number)
 }
 /// What goes to the machine next.
-enum Outbound { Change(client.chats.QueueChange), Prompt(client.chats.Prompt) }
+enum Outbound { Change(client.chats.QueueChange), Prompt(client.chats.Prompt, str) }
 /// Sends all of a chat, one after another, until nothing is left. What doesn't get there is sent again. The server
 /// knows a prompt by its id, so it is never there twice.
 fn deliver(
@@ -58,10 +64,10 @@ fn deliver(
         let has_answer = match client.calls.Addresses.address(machine) {
             .Ok(at) => match next {
                 .Change(change) => settle_change(number, state, at, chat, change)
-                .Prompt(prompt) => scope {
+                .Prompt(prompt, action) => scope {
                     let watching = fork { tell_silence(number, state) }
                     defer std.tasks.Task.cancel(move watching)
-                    send_prompt(number, state, at, chat, prompt)
+                    send_prompt(number, state, at, chat, prompt, action)
                 }
             }
             .Err(why) => !why.is_for_later()
@@ -78,12 +84,12 @@ fn deliver(
 /// Whether the machine has answered. Otherwise it is sent again.
 priv fn send_prompt(
     number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>
-    at: api.Address, chat: client.workspaces.ChatId, prompt: client.chats.Prompt
+    at: api.Address, chat: client.workspaces.ChatId, prompt: client.chats.Prompt, action: str
 ) -> bool needs { api.Transport, worker.Wake } {
     let answer = api.Transport.send(at, api.post_session_prompt(chat.text, api.PromptRequest {
         text: prompt.text.clone(), message_id: .Some(prompt.id.clone())
         delivery: if prompt.delivery == .Queue { .Some(.Queue) } else { .None }
-        client_action_id: .Some(prompt.id.clone())
+        client_action_id: .Some(action.clone())
         attachments: references(prompt.attachments)
     })).read<api.PromptAcceptedResponse>()
     if answer is .Err(why) && why.is_for_later() { return false }
@@ -128,7 +134,9 @@ priv fn next_unsent(
     let f = l.state.followed[i]
     if !f.changes.is_empty() { return .Some((f.machine.clone(), f.chat.clone(), .Change(f.changes[0].clone()))) }
     for o in f.outgoing {
-        if o.stage.is_unsent() { return .Some((f.machine.clone(), f.chat.clone(), .Prompt(o.prompt.clone()))) }
+        if !o.stage.is_unsent() { continue }
+        let action = o.action.clone() ?? o.prompt.id.clone()
+        return .Some((f.machine.clone(), f.chat.clone(), .Prompt(o.prompt.clone(), action)))
     }
     l.state.followed[i].is_sending = false
     report_flush(l)

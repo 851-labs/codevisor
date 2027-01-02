@@ -57,6 +57,9 @@ pub layer Chats: client.chats.Chats, SandboxPrompts {
     fn queue(chat: client.workspaces.ChatId, text: str, attachments: Vec<client.chats.Attachment>) -> str {
         submit_prompt(desk, chat, text, attachments, .Queue)
     }
+    fn answer_again(chat: client.workspaces.ChatId, prompt: client.chats.Prompt) {
+        desk.with { mut d => d.answers.push(Answer { chat: chat.clone(), turn: "again-${prompt.id}" }) }
+    }
     fn retry(_chat: client.workspaces.ChatId, _prompt: str) {}
     fn discard(_chat: client.workspaces.ChatId, _prompt: str) {}
     fn change_queue(chat: client.workspaces.ChatId, change: client.chats.QueueChange) {

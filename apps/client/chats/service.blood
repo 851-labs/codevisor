@@ -17,6 +17,8 @@ pub service Chats {
     fn send_first(chat: client.workspaces.ChatId, text: str, attachments: Vec<Attachment>)
     /// Asks the machine to wait until the current turn finishes, even when it could steer the agent.
     fn queue(chat: client.workspaces.ChatId, text: str, attachments: Vec<Attachment>) -> str
+    /// Asks for an answer to a message again that the chat has, whoever sent it. It keeps its place and its sender.
+    fn answer_again(chat: client.workspaces.ChatId, prompt: Prompt)
     /// Sends one again that was refused, or takes it away.
     fn retry(chat: client.workspaces.ChatId, prompt: str)
     fn discard(chat: client.workspaces.ChatId, prompt: str)

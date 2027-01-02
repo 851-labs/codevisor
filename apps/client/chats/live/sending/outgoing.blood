@@ -16,7 +16,13 @@ namespace client.chats.live
     Refused { reason: str }
 }
 fn OutgoingStage.is_unsent(s: OutgoingStage) -> bool { s is .Unsent | .Delayed }
-@derive(Eq) struct Outgoing { prompt: client.chats.Prompt, stage: OutgoingStage, sent_at_ms: i64 = 0 }
+@derive(Eq) struct Outgoing {
+    prompt: client.chats.Prompt
+    stage: OutgoingStage
+    sent_at_ms: i64 = 0
+    /// What the machine knows this request by, when the message was sent before. Otherwise it is the message's id.
+    action: Option<str> = .None
+}
 
 fn words_of(all: Vec<Outgoing>) -> Vec<client.chats.WaitingPrompt> {
     [client.chats.WaitingPrompt { prompt: o.prompt.clone(), stage: match o.stage {
@@ -42,6 +48,11 @@ fn note_answer(mut all: Vec<Outgoing>, prompt: str, answer: Result<api.PromptAcc
         .Err(why) => .Refused { reason: why.message() }
     }
 }
+/// The agent has one now, also one that the chat had before and that is to be answered again.
+fn note_taken(mut all: Vec<Outgoing>, prompt: str, mut changes: Vec<client.chats.Change>) {
+    let _ = all.try_remove(index_in(all, prompt) ?? return)
+    changes.push(.Waiting(words_of(all)))
+}
 /// Takes in what the machine has in its queue now.
 fn note_queue(mut all: Vec<Outgoing>, queue: Vec<api.PromptQueueItem>) {
     let before = std.mem.take(mut all)
@@ -61,7 +72,7 @@ fn note_queue(mut all: Vec<Outgoing>, queue: Vec<api.PromptQueueItem>) {
     for o in move before {
         if all.any({ q => q.prompt.id == o.prompt.id }) { continue }
         let stage: OutgoingStage = if o.stage is .Queued | .AwaitingStep { .LeftQueue } else { o.stage.clone() }
-        all.push(Outgoing { prompt: o.prompt.clone(), stage })
+        all.push(Outgoing { stage, ..o.clone() })
     }
 }
 /// Everything up to now was heard, so one that left the queue without a turn was taken away.
@@ -148,4 +159,17 @@ test "who sent a message is known from the first moment, also when it waits and 
     // Between the queue and its turn.
     note_queue(mut all, [])
     assert stages(all)[0] == "agent Accepted" && [w.prompt.source.clone() for w in words_of(all)] == wanted
+}
+
+test "a message that is to be answered again is asked for by an id of its own, and goes once the agent has it" {
+    let old = client.chats.Prompt { id: "event", text: "Build failed", source: .Event }
+    let all = [Outgoing { prompt: old.clone(), stage: .Unsent, action: .Some("again") }]
+    note_answer(mut all, "event", accepted(.Queued))
+    let waits = queued("event")
+    waits.origin = .Some(.System)
+    note_queue(mut all, [waits])
+    assert words_of(all)[0].prompt.source == .Event
+    let changes: Vec<client.chats.Change> = []
+    note_taken(mut all, "event", mut changes)
+    assert all.is_empty() && changes.len() == 1
 }

@@ -257,7 +257,7 @@ priv fn Record.take_prompt(
     mut r: Record, said: Said, at: i64, mut outgoing: Vec<Outgoing>, mut changes: Vec<client.chats.Change>
 ) {
     let id = said.message_id ?? said.chat_item_id ?? return
-    if r.items.any({ i => i.id() == id }) { return }
+    if r.items.any({ i => i.id() == id }) { note_taken(mut outgoing, id, mut changes); return }
     // The agent takes it in the middle of a turn. What it did before is one item, and what it does now another.
     let next = said.assistant_item_id ?? ""
     let n = r.items.len()
@@ -279,10 +279,7 @@ priv fn Record.take_prompt(
         r.began = at
         changes.push(.Item(r.items[r.items.len() - 1].clone()))
     }
-    if index_in(outgoing, id) is .Some(i) {
-        let _ = outgoing.try_remove(i)
-        changes.push(.Waiting(words_of(outgoing)))
-    }
+    note_taken(mut outgoing, id, mut changes)
 }
 /// A turn began or ended.
 priv fn Record.take_turn(mut r: Record, said: Said, at: i64, mut changes: Vec<client.chats.Change>) {
