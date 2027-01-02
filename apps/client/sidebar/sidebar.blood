@@ -62,7 +62,6 @@ pub fn State.new() -> State {
     }
     let list = kit.navigation.State.new("Workspaces", options)
     list.subtitle_style = .CaptionStrong
-    list.title_face = ui.FACE_MEDIUM
     State { list, details: [one for one in Property.values() if starts_shown(one)] }
 }
 /// Shows what is known now. `now` is the time of the frame, for the rows that move.
