@@ -16,7 +16,9 @@ struct Offer {
     /// What it has to know to run, such as an address or a key.
     setup: AccountDraft
 }
-enum CatalogLogin { Asking, Known(api.PluginCatalogSignInOauth) }
+/// Whether it signs in where it is installed. The machine is asked beside everything else, so the sheet can be filled
+/// in and closed meanwhile.
+enum CatalogLogin { Needed, Asking(core.RequestId), Known(api.PluginCatalogSignInOauth) }
 
 fn Plugins.show_offer(mut p: Plugins, item: api.PluginCatalogEntry) {
     if p.servers.find({ s => s.catalog_id == .Some(item.id.clone()) }) is .Some(server) {
@@ -28,18 +30,29 @@ fn Plugins.show_offer(mut p: Plugins, item: api.PluginCatalogEntry) {
     // One with accounts signs in once it is there.
     let asks = item.accounts is .None && item.transport is .Http
     let offer = Offer {
-        item: item.clone(), login: if asks { .Asking } else { .Known(.None) }
+        item: item.clone(), login: if asks { .Needed } else { .Known(.None) }
         setup: account_draft("", .New([]), api.PluginAccountSpec { label: "", fields })
     }
     if p.screen is .Catalog(query, items) { offer.from = .Some((query.clone(), items.clone())) }
     p.screen = .Entry(offer, .Inspect(.Summary))
-    p.task = if asks { .Queued(.SignInOptions(item.id.clone())) } else { .Ready }
+    p.task = .Ready
+}
+fn Plugins.ask_login(
+    p: Plugins, machine: client.workspaces.MachineId, mut out: Vec<PluginUpdate>
+) needs { client.workspaces.Plugins } {
+    if p.screen is .Entry(offer, _) && offer.login is .Needed {
+        out.push(.Checking(client.workspaces.Plugins.ask(machine, .SignInOptions(offer.item.id.clone()), [])))
+    }
+}
+fn Plugins.login(mut p: Plugins, move now: CatalogLogin) {
+    let .Entry(offer, choice) = p.screen else { return }
+    p.screen = .Entry(Offer { login: move now, ..offer.clone() }, choice.clone())
 }
 /// Without an answer it installs, and the plugin itself says if it needs a sign-in.
-fn Plugins.learn_login(mut p: Plugins, login: api.PluginCatalogSignInOauth) {
-    if p.screen is .Entry(offer, choice) {
-        p.screen = .Entry(Offer { login: .Known(login.clone()), ..offer.clone() }, choice.clone())
-    }
+fn Plugins.login_answer(mut p: Plugins, e: client.workspaces.PluginEvent) -> bool {
+    if !(p.screen is .Entry(offer, _) && offer.login is .Asking(id) && id == e.id) { return false }
+    p.login(.Known(if e.answer is .Ok(.Options(info)) { info.oauth.clone() } else { .None }))
+    true
 }
 fn Plugins.decline(mut p: Plugins) {
     if p.screen is .Entry(offer, _) && offer.from is .Some((query, items)) {
@@ -47,7 +60,7 @@ fn Plugins.decline(mut p: Plugins) {
     } else { p.on(.Home) }
 }
 fn Offer.install(o: Offer, entered: Vec<str>, skips_login: bool) -> PluginTask {
-    if o.login is .Asking { return .Ready }
+    if o.login is .Needed | .Asking(_) { return .Ready }
     let setup = o.setup.clone()
     let checked = setup.submit_with(entered)
     let .Queued(.SaveAccount(_, _, body)) = checked else { return checked }
@@ -60,16 +73,14 @@ fn Offer.dialog(
 ) -> AccountDialog {
     let .Inspect(page) = choice else { return .Waiting }
     if !(page is .Summary) { return .Reading(page.title()) }
-    if p.task is .Queued(q) | .Waiting(_, q) && !(q is .SignInOptions(_)) { return .Waiting }
+    if p.task is .Queued(_) | .Waiting(_, _) { return .Waiting }
     let icon = kit.ConnectionIcon { name: o.item.name.clone(), partner: .Some(client.icons.MARK) }
-    for (id, logo) in p.images.entries {
-        if id == o.item.id && logo is .Ready(path) { icon.image = .Some(path.clone()) }
-    }
+    icon.image = p.images.picture(o.item.id)
     let typed = o.clone()
     if pending is .Some((key, value)) { typed.setup.answers.set(key, value) }
     let action = if o.item.accounts is .Some(spec) { add_title(spec) } else {
         match o.login {
-            .Asking => "Checking sign-in…"
+            .Needed | .Asking(_) => "Checking sign-in…"
             .Known(.Optional | .Required) => "Sign in with ${o.item.name}"
             .Known(.None | .Unrecognized(_)) => "Install"
         }
@@ -162,10 +173,12 @@ test "an offer waits for what it needs, lets somebody go without signing in and 
     let p = Plugins.new()
     p.screen = .Catalog("map", [item.clone()])
     p.show_offer(item)
-    assert p.task is .Queued(.SignInOptions("maps"))
+    assert p.task is .Ready && p.screen is .Entry(Offer { login: .Needed, .. }, _)
     assert p.account_dialog(.None, []) is .Some(.Install { complete: false, action, .. }) && action.contains("Checking")
-    p.learn_login(.Optional)
-    p.task = .Ready
+    let id = core.RequestId.new(9)
+    p.learn(.Checking(id))
+    let answer = client.workspaces.PluginAnswer.Options(api.PluginCatalogSignIn { oauth: .Optional })
+    p.learn(.Answer(client.workspaces.PluginEvent { id, answer: .Ok(answer) }))
     let typed: Option<(str, str)> = .Some(("place", "Harbour"))
     assert p.account_dialog(typed, []) is .Some(.Install { complete: false, .. })
     assert p.account_dialog(typed, ["credential-key"]) is .Some(.Install { complete: true, action, skip, .. })

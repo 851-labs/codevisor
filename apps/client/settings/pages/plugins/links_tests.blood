@@ -76,3 +76,19 @@ test "the catalog opens installed servers directly and clears an empty search wi
     p.on(.Set(.Search, ""))
     assert p.screen is .Catalog("", entries) && entries.len() == 1
 }
+
+test "an offer can be filled in and closed while it still checks the sign-in" {
+    let place = api.ConfigField { key: "place", type_: .String, label: "Place", required: true }
+    let item = api.PluginCatalogEntry {
+        id: "maps", name: "Maps", description: "", publisher: "", version: "1", source: .Popular, transport: .Http
+        install: .Remote(api.PluginInstallSpecRemote { url: "https://maps.example.com", fields: [place] })
+        capabilities: api.PluginCapabilities { tools: [], events: [], skills: [], panes: [], ingress: [] }
+    }
+    let p = Plugins.new()
+    p.screen = .Catalog("map", [item.clone()])
+    p.show_offer(item)
+    p.on(.Write("place", "Harbour"))
+    assert p.screen is .Entry(offer, _) && offer.setup.answers.given(offer.setup.fields()).len() == 1
+    p.on(.Decline)
+    assert p.screen is .Catalog("map", _)
+}
