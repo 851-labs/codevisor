@@ -450,6 +450,9 @@ pub fn Theme.palette(t: Theme, look: ui.Look) -> Palette {
         on_accent: color(own.on_accent, c.alternate_selected_control_text)
         selected: if has_own_accent { accent } else { c.selected_content_background }
         on_selected: color(own.on_accent, c.alternate_selected_control_text)
+        selected_on_pane: if has_own_accent { accent } else if is_default_accent(accent) && !look.contrast {
+            ui.Color.from_rgb(if dark { 0x007AFF } else { 0x0070F5 }, 1.0)
+        } else { c.selected_content_background }
         selected_inactive: mix_gray(inactive, c.unemphasized_selected_content_background, INACTIVE_SELECTION_ALPHA)
         text_selection: if has_own_accent {
             ui.Color.over_srgb(content, accent, if dark { 0.45 } else { 0.3 })

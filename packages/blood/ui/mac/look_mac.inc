@@ -139,13 +139,14 @@ static void refresh_look_input(MacShell *s) {
     inbox_push(s, (HostEvent){ .kind = UI_EV_LOOK, .t_ns = shell_now_ns(s) });
 }
 
-// Blue, as on a new Mac, whatever this one is set to. For this process alone, and before AppKit reads its colors.
+// Multicolor, as on a new Mac, whatever this one is set to: the accent is blue, and folders have their own light blue.
+// With blue itself, which is 4, macOS would tint them too. For this process alone, and before AppKit reads its colors.
 static void look_pin_accent(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
         NSMutableDictionary *own = [[defaults volatileDomainForName:NSArgumentDomain] mutableCopy] ?: [NSMutableDictionary new];
-        own[@"AppleAccentColor"] = @4;
+        own[@"AppleAccentColor"] = @(-2);
         own[@"AppleHighlightColor"] = @"0.698039 0.843137 1.000000 Blue";
         [defaults setVolatileDomain:own forName:NSArgumentDomain];
     });

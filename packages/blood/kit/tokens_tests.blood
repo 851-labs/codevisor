@@ -222,6 +222,18 @@ test "a selection has the accent only with the keyboard and in the window in fro
     assert behind.selection(true).fill == p.selected_inactive && behind.selected_color(true, p.red) == p.red
 }
 
+test "the list of a pane has SwiftUI's blue, and another accent or Increase Contrast that of the system" {
+    for (dark, blue) in [(false, 0x0070F5u32), (true, 0x007AFF)] {
+        let p = kit.standard_palette(dark)
+        assert p.selection_on_pane(true).fill == ui.Color.from_rgb(blue, 1.0)
+        assert p.selection_on_pane(true).label == p.on_selected && p.selection_on_pane(false) == p.selection(false)
+        let strong = kit.palette_of(ui.Look { contrast: true, ..ui.Look.standard(dark) })
+        assert strong.selection_on_pane(true).fill == strong.selected
+    }
+    let behind = kit.Palette { is_key: false, ..kit.standard_palette(false) }
+    assert behind.selection_on_pane(true).fill == behind.selected_inactive
+}
+
 test "a selected unread dot uses the dark selection and respects custom accents and contrast" {
     let p = kit.standard_palette(true)
     assert p.selected_pane_accent() == ui.Color.from_rgb(0x31C0FF, 1.0)
