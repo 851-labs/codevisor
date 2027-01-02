@@ -331,7 +331,7 @@ test "a renamed bot keeps its split and its title follows the bot" {
     }
 }
 
-test "Retry belongs to the bot conversation and sends just the failed prompt" {
+test "Retry belongs to the bot conversation and has just the failed prompt answered again" {
     provide { client.samples.Everything } {
         let d = open_window(1280.0, client.samples.snapshot())
         press(mut d, .Bots)
@@ -343,12 +343,15 @@ test "Retry belongs to the bot conversation and sends just the failed prompt" {
         d.type_text("Next question")
         d.press_with_keyboard("Retry")
         for m in move d.page.state.take_news() { d.send_msg(m) }
-        let sent: Vec<str> = []
+        let (copies, turns): (Vec<str>, Vec<str>) = ([], [])
         for e in client.chats.Chats.take_events() {
-            for c in e.changes { if c is .Item(.Prompt(p)) { sent.push(p.text.clone()) } }
+            for c in e.changes {
+                if c is .Item(.Prompt(p)) { copies.push(p.text.clone()) }
+                if c is .Item(.Turn(t)) { turns.push(t.id.clone()) }
+            }
         }
-        assert sent == ["How is the sidebar review going?"]
-        assert !d.shows("Retry")
+        // The message stays the one that it was, and nothing that somebody has written goes along.
+        assert copies.is_empty() && turns == ["again-ask"]
     }
 }
 
