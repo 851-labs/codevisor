@@ -25,8 +25,12 @@ fn draw_history(
         v.describe_name(name)
         let points = history_points(values, w)
         if points.len() < 2 { return }
-        v.canvas_static("area", size) { mut g =>
-            for i in 1..points.len() { shade_under(mut g, points[i - 1], points[i], color) }
+        // A canvas takes so many triangles, and drops the rest.
+        for (part, from) in parts(points.len() - 1) {
+            v.canvas_static(part, size) { mut g =>
+                let to = std.num.min(from + PART, points.len() - 1)
+                for i in from..to { shade_under(mut g, points[i], points[i + 1], color) }
+            }
         }
         v.canvas_static("line", size) { mut g =>
             let line = ui.canvas.StrokeStyle { width: HISTORY_LINE, ink: color, caps: ui.CAP_ROUND }
@@ -35,6 +39,9 @@ fn draw_history(
     }
 }
 priv const HISTORY_GROUND: f32 = 0.05
+/// So many pieces of the line are in one canvas. Each takes two triangles.
+priv const PART: u64 = 50
+priv fn parts(count: u64) -> Vec<(str, u64)> { [("area $i", i * PART) for i in 0..((count + PART - 1) / PART)] }
 
 priv fn history_points(values: Vec<f64>, w: f32) -> Vec<ui.canvas.Pt> {
     let count = std.num.min(values.len(), HISTORY_SLOTS)
@@ -59,6 +66,15 @@ priv fn shade_at(y: f32, color: ui.Color) -> ui.Color {
     color.with_alpha(HISTORY_TOP + (HISTORY_BOTTOM - HISTORY_TOP) * y / HISTORY_HEIGHT)
 }
 
+test "the color under the line reaches from the first reading to the last" {
+    assert parts(99).len() == 2 && parts(99)[1].1 == 50
+    let g = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 100.0, HISTORY_HEIGHT), 0)
+    g.begin()
+    let at = { (x: f32) -> ui.canvas.Pt => ui.canvas.Pt.new(x, 4.0) }
+    for i in 0..PART { shade_under(mut g, at(i.to_f32()), at(i.to_f32() + 1.0), ui.Color.from_rgb(0x007AFF, 1.0)) }
+    assert g.tri_len() == PART * 2 && g.dropped() == 0
+    assert parts(50).len() == 1 && parts(51).len() == 2 && parts(1)[0].1 == 0
+}
 test "the newest reading ends the chart, and only the last hundred show" {
     let few = history_points([0.0, 100.0], 198.0)
     assert few.len() == 2 && few[1].x == 198.0 && few[1].y == 0.0

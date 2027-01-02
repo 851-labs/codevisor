@@ -70,8 +70,8 @@ fn draw_context(mut v: ui.View<Msg>, context: api.SessionContext, w: f32, p: kit
             let share = if deferred { "deferred" } else { percent.clone() }
             v.describe_name("${c.name}: $value tokens, $share")
             // A long name takes two lines, and the rest stands beside the first.
-            v.stack("color", ui.Box { w: .Fixed(10.0), h: .Fixed(14.0), pad: ui.Insets { top: 4.0 } }) { mut v =>
-                kit.fill_rounded(mut v, ui.Rect.new(0.0, 0.0, 10.0, 10.0), 2.0, tint(c, p))
+            v.stack("color", ui.Box { w: .Fixed(10.0), h: .Fixed(14.0) }) { mut v =>
+                kit.fill_rounded(mut v, ui.Rect.new(0.0, 4.0, 10.0, 10.0), 2.0, tint(c, p))
             }
             let ink = if deferred { p.secondary } else { p.label }
             let (title, font) = (p.font(.Body), number_font(p))

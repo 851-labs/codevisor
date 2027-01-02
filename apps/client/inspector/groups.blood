@@ -38,8 +38,9 @@ fn State.heading(s: State, c: Card, w: f32, p: kit.Palette, mut v: ui.View<Msg>)
 fn facts(mut v: ui.View<Msg>, key: str, rows: Vec<kit.Description>, w: f32, p: kit.Palette) {
     kit.description_list(mut v, key, key, rows, w, kit.DescriptionList { has_dividers: true }, p)
 }
-priv fn stat_rule(mut v: ui.View<Msg>, key: str, p: kit.Palette) {
-    v.spacer("gap-$key", .Fixed(1.0), .Fixed(TALL_ROW_PADDING))
+/// `more` is room that is missing over it: small words are a point higher in their box than in SwiftUI's.
+priv fn stat_rule(mut v: ui.View<Msg>, key: str, p: kit.Palette, more: f32 = 0.0) {
+    v.spacer("gap-$key", .Fixed(1.0), .Fixed(TALL_ROW_PADDING + more))
     kit.divider(mut v, key, p)
 }
 priv fn load_chart(
@@ -63,9 +64,9 @@ fn Readings.draw_stats(r: Readings, online: bool, w: f32, p: kit.Palette, mut v:
         let model = stats.cpu.model ?? "Processor"
         let detail = "$model · ${stats.cpu.cores} cores"
         detail.push(span(stats.cpu.history))
-        v.spacer("cpu-gap", .Fixed(1.0), .Fixed(CHART_GAP))
+        v.spacer("cpu-gap", .Fixed(1.0), .Fixed(CHART_GAP - 1.0))
         v.text_box("model", detail, .Fill, .Hug, v.style(small_words(p)))
-        stat_rule(mut v, "cpu-rule", p)
+        stat_rule(mut v, "cpu-rule", p, 1.0)
         if stats.gpu is .Some(gpu) {
             let words = row("GPU", load_text(gpu.used_percent))
             metric_over(mut v, "Graphics", words, TALL_ROW_PADDING, CHART_GAP, w, p)
@@ -73,11 +74,11 @@ fn Readings.draw_stats(r: Readings, online: bool, w: f32, p: kit.Palette, mut v:
             if gpu.model is .Some(name) {
                 let detail = if gpu.cores is .Some(n) { "$name · $n cores" } else { name.clone() }
                 detail.push(span(gpu.history))
-                v.spacer("gpu-gap", .Fixed(1.0), .Fixed(CHART_GAP))
+                v.spacer("gpu-gap", .Fixed(1.0), .Fixed(CHART_GAP - 1.0))
                 let ink = v.style(small_words(p))
                 v.text_box("gpu-model", detail, .Fill, .Hug, ink)
             }
-            stat_rule(mut v, "gpu-rule", p)
+            stat_rule(mut v, "gpu-rule", p, if gpu.model is .Some(_) { 1.0 } else { 0.0 })
         }
         let memory = row("Memory", capacity(stats.memory, 1073741824))
         metric_over(mut v, "Memory", memory, TALL_ROW_PADDING, METER_GAP, w, p)
