@@ -169,7 +169,8 @@ fn Workers.run_while(
 fn Workers.close(move k: Workers) {
     let Workers { search, search_end, browser, browser_end, saves, saves_end, local, local_end, terminals,
         terminal_end, storage, storage_end, reports, reports_end, downloads, downloads_end, records, records_end,
-        previews, preview_end, control_line, control_end, audio, audio_end, macs, sound, sound_end, dictation, dictation_end, phone,
+        previews, preview_end, control_line, control_end, audio, audio_end, macs, sound, sound_end,
+        dictation, dictation_end, phone,
         phone_end, desktops: screens, machines, chats, chats_end, updates,
         updates_end, documents, filing, filing_end, startup, startup_end, layouts, layouts_end, bots, bots_end, setup,
         setup_end, bodies, bodies_end, agents, agents_end, plugins, plugins_end, skills, skills_end, models,

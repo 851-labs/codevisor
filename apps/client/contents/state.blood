@@ -262,8 +262,7 @@ pub fn State.ask(
 ) -> Option<Msg> needs {
     client.pane_sync.Panes, client.local_time.LocalTime
     client.find.Search, client.links.Browser, client.models.Models, client.chats.Bodies
-    client.dictation.Dictation, client.uploads.Uploads
-    client.media.Library
+    client.dictation.Dictation, client.uploads.Uploads, client.media.Library
     client.answers.Answers, client.workspaces.Files
     client.chats.Chats, client.workspaces.Documents, client.workspaces.Review, client.workspaces.Terminals
 } {
@@ -284,12 +283,10 @@ pub fn State.ask(
     if shows && s is .Desktop(.Requested(_)) { return .Some(.Desktop(.Start(space.machine.clone()))) }
     if s is .Chat(part) {
         if shows { part.shown() }
-        // The microphone is never on for a message that nobody sees.
-        if !shows && part.is_dictating() { return .Some(.Chat(.Composer(.Dictate(.Keep)))) }
         if part.ask_find(.Some(space.machine.clone())) is .Some(m) { return .Some(.Chat(move m)) }
         if part.ask_browser() is .Some(m) { return .Some(.Chat(move m)) }
         if shows && part.ask_body(space.machine) is .Some(m) { return .Some(.Chat(move m)) }
-        if part.ask_upload(space.machine) is .Some(m) { return .Some(.Chat(move m)) }
+        if part.ask_upload(space.machine, shows) is .Some(m) { return .Some(.Chat(move m)) }
         if part.ask_answer(space.machine) is .Some(m) { return .Some(.Chat(move m)) }
         if part.ask_models(space, shows) is .Some(m) { return .Some(.Chat(move m)) }
         if shows && part.ask_clock() is .Some(m) { return .Some(.Chat(move m)) }
