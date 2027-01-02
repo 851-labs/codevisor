@@ -51,7 +51,7 @@ For the remaining checks a separate developer package replaced hardware I/O with
 
 The Swift library of the client has the microphone, the language and both recognisers, in `packages/swift/CodevisorMacHost/Sources/CodevisorMacHost/Dictation`. It needs macOS 26. `DictationStage` is the whole of what a dictation can be: asking, preparing, opening, listening, finishing or over. Everything that happens goes through it in one line, so nothing opens the microphone before the press, the permission and the language, and every end closes it.
 
-**Two recognisers, two analyzers.** `DictationTranscriber` has the live words and `SpeechTranscriber` the better text, which comes in pieces of 3 to 8 seconds. In one analyzer the better text was whole up to 2.8 s after the end of somebody who speaks without a pause, and in two of them after 0.1 to 0.6 s. When a better piece arrives, only the live one is asked to settle what it has up to there. Asked of both, the better text got dots and wrong words in place of what was said. What was said after that piece stays, cut by the time of each word.
+**Two recognisers, two analyzers.** `DictationTranscriber` has the live words and `SpeechTranscriber` the better text, which comes a sentence at a time, mostly after 3 to 8 seconds and in one long sentence after 13. In one analyzer the better text was whole up to 2.8 s after the end of somebody who speaks without a pause, and in two of them after 0.1 to 0.6 s. When a better piece arrives, only the live one is asked to settle what it has. Asked of both, the better text got dots and wrong words in place of what was said. What was said after that piece stays, cut by the time of each word. The live one settles everything up to the present, which cut the word being spoken in two. So it is asked in the next quiet tenth of a second. Speech without pauses had one every 2.5 s at the latest, and in a room that is never quiet it is asked after 3 s.
 
 **Language.** It is the first of the person's preferred languages that the Mac can write down. A Mac keeps five languages for one app at most, so the app gives back the ones it no longer needs. The system said nothing about the progress of a download on macOS 26.6: it stayed at 0 for 55 to 82 s. After a download the recogniser gets ready before the microphone opens, because its first words came up to half a minute late otherwise.
 
@@ -72,6 +72,8 @@ Ten seconds of speech took about 0.15 s of the app's own processor time and 19 M
 - The microphone runs 0.2 s after the start, and up to 1 s on a busy Mac.
 - After finishing, the last words came within 0.08 s. After cancelling, the microphone was off within 0.03 s and no more words came.
 - Refused, a dictation ends with `microphone-denied`. So does the next one, without asking again.
+- In the message field of the packaged app the first word came 0.5 to 0.7 s after the wave began to move, in eight sentences read from a film. Once, in the first dictation after the start, it took 1 s.
+- The real output of both recognisers, recorded on another Mac and played into the field, replaced three passages of 80 to 200 characters. The caret stayed at the end and no line jumped.
 
 Not tried: a real voice, in a real room and with a real microphone. Nor what happens when a headset is taken off while somebody speaks. The next microphone should take over then.
 

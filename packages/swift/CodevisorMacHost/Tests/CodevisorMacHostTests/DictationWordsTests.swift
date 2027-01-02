@@ -11,14 +11,14 @@ struct DictationWordsTests {
     var words = DictationWords()
     words.add(.guess(part("give it one then close", 4.7, 11.4)))
     words.add(.better(part(" Give it 1.", 4.68, 7.98)))
-    #expect(words.isCutNeeded)
+    #expect(words.cutNeeded == 7.98)
     #expect(words.news == .words(settled: "", unsure: "give it one then close"))
     words.add(
       .quick([
         part("give ", 4.7, 5.1), part("it ", 5.1, 5.3), part("one ", 5.3, 8.1), part("then ", 8.1, 8.9),
         part("close", 8.9, 9.4),
       ]))
-    #expect(!words.isCutNeeded)
+    #expect(words.cutNeeded == nil)
     #expect(words.news == .words(settled: "Give it 1. then close", unsure: ""))
     words.add(.guess(part(" the window", 9.4, 10)))
     #expect(words.news == .words(settled: "Give it 1. then close", unsure: " the window"))
@@ -40,6 +40,27 @@ struct DictationWordsTests {
     words.add(.guess(part(". Thank you", 2, 3)))
     words.end()
     #expect(words.news == .words(settled: "Close it. Thank you", unsure: ""))
+  }
+
+  @Test func liveWordsAreCutInAQuietMomentAndNotInsideAWord() {
+    var talk = DictationTalk()
+    #expect(talk.hear(0.6) == nil)
+    talk.read(.guess(part("check it after a rest", 0, 11.8)))
+    #expect(talk.hear(0.01) == nil)
+    #expect(talk.hear(0.01) == nil)
+    talk.read(.better(part("Check it", 0, 7.98)))
+    #expect(talk.hear(0.4) == nil)
+    #expect(talk.hear(0.01) == nil)
+    #expect(talk.hear(0.01) == 7.98)
+    #expect(talk.hear(0.01) == nil)
+  }
+
+  @Test func aRoomThatIsNeverQuietStillGetsTheBetterText() {
+    var talk = DictationTalk()
+    talk.read(.guess(part("check it after", 0, 11.8)))
+    talk.read(.better(part("Check it", 0, 7.98)))
+    let cuts = (0..<200).compactMap { _ in talk.hear(0.3) }
+    #expect(cuts == [7.98])
   }
 
   @Test(arguments: [
