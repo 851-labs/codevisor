@@ -3,7 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { ask } from "./asking.mjs"
 import { address } from "./servers.mjs"
 
-const QUIET_MS = 300
+const QUIET_MS = 900
 const STARTED_MS = 5_000
 const PATIENCE_MS = 15_000
 
