@@ -96,14 +96,17 @@ pub fn State.restore_hosted(mut s: State, w: client.workspaces.Workspace, layout
     if !(s.device is .Off) { return }
     let .Loaded(rows) = layouts.rows else { return }
     s.device = .Changed(.New)
-    let text = rows.lookup(layout_key(w.id)) ?? return
-    let restored = State.from_layout(w, text)
+    let own = rows.lookup(layout_key(w.id))
+    let restored = if own is .Some(text) { State.from_layout(w, text) } else {
+        let raw = layouts.legacy.lookup(std.text.lower(w.id.text)) ?? return
+        State.restore(w, import_swift(w, raw, layouts.legacy_cards, w.main_chat.clone()) ?? return)
+    }
     let home = restored.index_of("bot:${w.id.text}") ?? return
     let j = restored.tabs[home].leaves.find_index({ leaf => leaf.is_main(w.main_chat) }) ?? return
     let chat = restored.tabs[home].leaves[j].descriptor.clone()
     restored.tabs[home].leaves[j].content = .Placeholder(move chat)
     restored.tabs[home].leaves[j].title = w.title.clone()
-    restored.device = .Ready(.Saved(text.clone()))
+    restored.device = if own is .Some(text) { .Ready(.Saved(text.clone())) } else { .Changed(.New) }
     restored.reconcile_hosted(w, 0)
     restored.refresh_strip()
     s = move restored

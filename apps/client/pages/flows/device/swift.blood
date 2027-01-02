@@ -16,11 +16,16 @@ namespace client.pages
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct LegacyPanes {
     selected_pane_id: Option<str>, panes: Vec<LegacyPane>
 }
+/// A pane over its tab, as `floatingPanes` in the preferences has it, back to front. A frame is `[[x, y], [w, h]]`.
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+struct LegacyCard { workspace_id: str, leaf_id: str, frame: Option<Vec<Vec<f32>>> = .None }
 @derive(std.Json) @std.Json(rename_all: "camelCase")
 priv struct LegacyPane { id: str, kind: str, chat_session_id: Option<str> = .None }
 
 priv struct ImportTree {
     imported: Vec<Link> = [], drafts: Vec<u64> = []
+    /// Beside a bot: its conversation, which no shared pane stands for.
+    home: Option<client.workspaces.ChatId> = .None, pending: Vec<PendingPane> = []
     nodes: Vec<kit.dock.StoredNode> = [], shared: Vec<Link> = [], ids: Vec<Link> = [], focus: u64 = 0
 }
 
@@ -41,7 +46,10 @@ priv fn ImportTree.visit(
         if panes.is_empty() { return true }
         let at = panes.find_index({ p => group.state.selected_pane_id == .Some(p.id.clone()) }) ?? 0
         let pane = panes[at]
-        if pane.kind != "newTab" {
+        if t.home is .Some(chat) && pane.chat_session_id is .Some(one) && std.text.lower(one) == chat.text {
+            let content = client.workspaces.TabContent.Chat { id: chat.clone(), attention: .None }
+            t.pending.push(PendingPane { pane: id, body: client.pane_sync.record(w.title, content, "") })
+        } else if pane.kind != "newTab" {
             let item = w.tabs.find_index({ tab => std.text.lower(tab.id.text) == std.text.lower(pane.id) })
             if pane.kind == "chat" && pane.chat_session_id.is_none() {
                 t.imported.push(Link { pane: id, id: std.text.lower(pane.id) })
@@ -61,22 +69,45 @@ priv fn ImportTree.visit(
     split.children.len() >= 2
 }
 
-priv fn LegacyPage.record(page: LegacyPage, w: client.workspaces.Workspace) -> Option<SavedPage> {
+/// What floated of a tab. Swift docks them again when nothing else would be left.
+priv fn ImportTree.cards(t: ImportTree, tab: str, floating: Vec<LegacyCard>, mut out: Vec<SavedCard>) {
+    let found: Vec<SavedCard> = []
+    for one in floating {
+        let leaf = std.text.lower(one.leaf_id)
+        let i = t.ids.find_index({ link => link.id == leaf }) ?? continue
+        // Without a frame it was never on the screen. It begins in the corner then.
+        let card = SavedCard { tab: tab.clone(), pane: t.ids[i].pane, x: 12.0, y: 12.0, w: 420.0, h: 480.0 }
+        if one.frame is .Some(r) && r.len() == 2 && r[0].len() == 2 && r[1].len() == 2 {
+            card.x = r[0][0]; card.y = r[0][1]; card.w = r[1][0]; card.h = r[1][1]
+        }
+        found.push(move card)
+    }
+    if found.len() < t.ids.len() { out.append_move(found) }
+}
+
+priv fn LegacyPage.record(
+    page: LegacyPage, w: client.workspaces.Workspace, floating: Vec<LegacyCard>
+    home: Option<client.workspaces.ChatId>
+) -> Option<SavedPage> {
     if page.server_id != w.machine.text { return .None }
     let tabs: Vec<SavedTab> = []
+    let cards: Vec<SavedCard> = []
     for tab in page.tabs {
         if tab.is_preview == .Some(true) { continue }
-        let t = ImportTree {}
+        let t = ImportTree { home: home.clone() }
         if !t.visit(tab.root, tab.active_leaf_id ?? "", 1.0, 0, w) { return .None }
+        let id = if home is .Some(_) { "bot:${w.id.text}" } else { std.text.lower(tab.id) }
+        t.cards(id, floating, mut cards)
         let tree = kit.dock.StoredTree { focus: t.focus, next: t.nodes.len() + 1, nodes: move t.nodes }
         tabs.push(SavedTab {
-            id: std.text.lower(tab.id), name: .None, tree, shared: move t.shared, drafts: move t.drafts
+            id, name: .None, tree, shared: move t.shared, drafts: move t.drafts
+            pending: if t.pending.is_empty() { .None } else { .Some(move t.pending) }
             identities: .Some(move t.ids), imported: .Some(move t.imported)
         })
     }
     .Some(SavedPage {
         version: 1, machine: w.machine.text.clone(), workspace: w.id.text.clone(), opened: 0
-        selected: std.text.lower(page.selected_tab_id), tabs, cards: []
+        selected: std.text.lower(page.selected_tab_id), tabs, cards
     })
 }
 
@@ -100,7 +131,12 @@ pub fn arranged_in_swift(text: str) -> Vec<str> {
     [layout_key(client.workspaces.WorkspaceId { text: id.clone() }) for (id, _) in legacy.entries()]
 }
 
-fn import_swift(w: client.workspaces.Workspace, raw: api.Json) -> Option<SavedPage> {
+/// `home` is the conversation of a bot, if the workspace is one.
+fn import_swift(
+    w: client.workspaces.Workspace, raw: api.Json, floating: Vec<LegacyCard>
+    home: Option<client.workspaces.ChatId> = .None
+) -> Option<SavedPage> {
     let page = raw.read<LegacyPage>() ?? return .None
-    page.record(w)
+    let own = [one.clone() for one in floating if std.text.lower(one.workspace_id) == std.text.lower(w.id.text)]
+    page.record(w, own, home)
 }

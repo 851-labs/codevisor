@@ -2,8 +2,10 @@ namespace client.window
 
 pub fn State.skip_layout_writes(mut s: State) { s.history.kept.layouts = client.pages.Layouts.unavailable() }
 
-pub fn State.restore_layouts(mut s: State, move rows: Vec<(str, str)>, move swift: Option<str>) {
-    s.history.kept.layouts = client.pages.Layouts.read(rows, swift)
+pub fn State.restore_layouts(
+    mut s: State, move rows: Vec<(str, str)>, move swift: Option<str>, move swift_cards: Option<str> = .None
+) {
+    s.history.kept.layouts = client.pages.Layouts.read(rows, swift, swift_cards)
 }
 
 pub fn State.restore_visits(mut s: State, rows: Vec<(str, str)>) { s.history.visits.restore(rows) }

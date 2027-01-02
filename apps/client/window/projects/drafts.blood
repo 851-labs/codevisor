@@ -7,7 +7,7 @@ struct Kept {
     /// Somebody asked to write the drafts again that the disk didn't take.
     writes_again: bool = false
     unsent: client.composer.DraftBook = client.composer.DraftBook.new([])
-    layouts: client.pages.Layouts = client.pages.Layouts.read([], .None)
+    layouts: client.pages.Layouts = client.pages.Layouts.read([], .None, .None)
 }
 
 pub fn State.restore_drafts(mut s: State, move all: Vec<client.drafts.Draft>) {
