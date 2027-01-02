@@ -221,7 +221,7 @@ pub fn DragSession.on_drop_outside<Msg>(
 
 /// Scrolls a list while something is dragged near an end of it. `scroll` is the scroll view and `inner` the only box
 /// in it. Call it while `hover_rect` says the pointer is there.
-fn DragSession.auto_scroll<Msg>(
+pub fn DragSession.auto_scroll<Msg>(
     c: DragSession, mut v: ui.View<Msg>, scroll: ui.Id, inner: ui.Id, axis: Axis, send: (move DragMsg) -> Msg
 ) {
     let .Some(h) = c.item() else { return }
