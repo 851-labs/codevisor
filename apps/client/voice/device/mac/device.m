@@ -197,6 +197,8 @@ uint64_t cv_voice_status(uint64_t handle) {
     }
 }
 
+uint64_t cv_voice_cancels_echo(uint64_t handle) { return handle != 0; }
+
 uint64_t cv_voice_read(uint64_t h, uint8_t *pcm, uint64_t n) {
     return h && n == 1920 ? transfer(&((Device *)h)->mic, pcm, n, false, true) : 0;
 }

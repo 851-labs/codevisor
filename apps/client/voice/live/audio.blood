@@ -102,10 +102,17 @@ fn Stream.tick(mut s: Stream, now: u64) -> Option<client.voice.Sound> needs {
         "connection timeout" => return .Some(.Failed(.Timeout))
         _ => return .Some(.Failed(.Disconnected))
     }
+    if has_device && s.canceller is .Unknown {
+        let own = if client.voice.device.Native.cancels_echo(s.device) == 0 { "1" } else { "0" }
+        let _ = screen_media.channel.call(s.peer, 107, std.bytes.of_str(own)) ?? return .Some(.Failed(.Disconnected))
+        s.canceller = .Known
+    }
     if captured == 1920 {
-        let pcm = if s.muted || !has_device { s.silence.view_of() } else { s.mic.view_of() }
-        let _ = screen_media.channel.call(s.peer, 104, pcm) ?? return .Some(.Failed(.Disconnected))
-        let level = peak(pcm)
+        let pcm = if has_device { s.mic.view_of() } else { s.silence.view_of() }
+        // Muted, the line sends silence. It still learns how the room sounds, or the bot would hear itself afterwards.
+        let operation = if s.muted { 108 } else { 104 }
+        let _ = screen_media.channel.call(s.peer, operation, pcm) ?? return .Some(.Failed(.Disconnected))
+        let level = if s.muted { 0.0 } else { peak(pcm) }
         if level > s.local { s.local = level }
     }
     if now >= s.render_at {

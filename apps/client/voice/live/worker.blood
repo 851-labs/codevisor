@@ -5,12 +5,14 @@ enum Phase {
     Opening, Waiting, Connecting, Talking
     Preview(Vec<u8>, u64, PreviewOutput), Draining(u64)
 }
+/// Whether the line knows if the open device takes what the speakers play out of the microphone.
+enum Canceller { Unknown, Known }
 // Independent: someone can mute the microphone while sound waits to be played.
 struct Stream {
     id: u64, device: u64, peer: u64, phase: Phase
     mic: Vec<u8> = [], silence: Vec<u8> = [], speaker: Vec<u8> = []
     muted: bool = false, caption: str = ""
-    route: Route = .Ready
+    route: Route = .Ready, canceller: Canceller = .Unknown
     render_at: u64 = 0, silence_at: u64 = 0, meter_at: u64 = 0, local: f32 = 0.0, remote: f32 = 0.0
 }
 
@@ -109,4 +111,5 @@ priv fn Stream.change_device(mut s: Stream, mode: Option<u64>) needs { client.vo
     s.device = if mode is .Some(m) { client.voice.device.Native.open(m) } else { 0 }
     s.speaker = []
     s.render_at = 0
+    s.canceller = .Unknown
 }

@@ -78,7 +78,7 @@ Not tried: a real voice, in a real room and with a real microphone. Nor what hap
 
 ## Blood implementation and differences from Swift
 
-The call stays with its bot session and host when the window changes pages. Opening Voice settings or playing a preview never starts capture. The audio worker sleeps until a job arrives. A call uses the same native channel and Opus build as screen sharing. The voice worker opens VoiceProcessingIO on macOS, a communications stream on Windows, or PipeWire’s echo canceller through the Pulse protocol on Linux. A missing echo filter fails the call before it sends microphone audio.
+The call stays with its bot session and host when the window changes pages. Opening Voice settings or playing a preview never starts capture. The audio worker sleeps until a job arrives. A call uses the same native channel and Opus build as screen sharing. The voice worker opens VoiceProcessingIO on macOS, a communications stream on Windows, or the plain default devices through the Pulse protocol on Linux. Where the system doesn't take the speakers out of the microphone, the voice channel does, with Sonora (`packages/blood/screen_media/channel/src/voice/echo.rs`). On Linux that is everywhere, except where somebody has switched on PipeWire's own canceller for both the default microphone and the default speakers. While muted, the channel goes on learning how the room sounds and sends silence.
 
 A desktop call gets a single floating capsule, as in Swift. Drag the name to move it or click to return to the bot. The main window keeps retry and dismissal after failure. Headless previews show the pill in the main window so it is still visible in a single screenshot. Their relative anchor is independent of the desktop position.
 

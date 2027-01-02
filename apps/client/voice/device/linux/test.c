@@ -11,6 +11,7 @@
 uint64_t cv_voice_open(uint64_t);
 uint64_t cv_voice_status(uint64_t);
 uint64_t cv_voice_read(uint64_t, uint8_t *, uint64_t);
+uint64_t cv_voice_cancels_echo(uint64_t);
 uint64_t cv_voice_write(uint64_t, const uint8_t *, uint64_t);
 void cv_voice_close(uint64_t);
 
@@ -25,8 +26,7 @@ static void exercise(int duplex) {
     assert(handle);
     for (int i = 0; i < 3000 && !cv_voice_status(handle); ++i) usleep(1000);
     assert(cv_voice_status(handle) == 1);
-    assert((system("pw-link -o | grep -q '^codevisor_mic_'") == 0) == duplex);
-    assert((system("pw-link -o | grep -q '^codevisor_speaker_'") == 0) == duplex);
+    assert(!cv_voice_cancels_echo(handle));
     uint8_t frame[1920] = {0};
     int sent = 0, received = 0;
     for (int i = 0; i < 600; ++i) {
@@ -57,6 +57,18 @@ static void follow_default(void) {
     assert(wait_for(handle, 1) == 1);
     close_device(handle);
     puts("call followed another speaker");
+}
+
+static void use_the_canceller_that_is_on(void) {
+    assert(system("pactl load-module module-echo-cancel source_name=clean sink_name=heard aec_method=webrtc source_master=voice_mic.monitor sink_master=voice_test >/dev/null && pactl set-default-source clean") == 0);
+    for (int both = 0; both < 2; ++both) {
+        assert(!both || system("pactl set-default-sink heard") == 0);
+        uint64_t handle = cv_voice_open(1);
+        assert(wait_for(handle, 1) == 1 && cv_voice_cancels_echo(handle) == (uint64_t)both);
+        close_device(handle);
+    }
+    assert(system("pactl unload-module module-echo-cancel && pactl set-default-sink voice_test && pactl set-default-source voice_mic.monitor") == 0);
+    puts("a canceller of the system is used, when it has both the microphone and the speakers");
 }
 
 static double seconds(void) {
@@ -102,6 +114,7 @@ int main(void) {
     exercise(1);
     hear_everything();
     follow_default();
+    use_the_canceller_that_is_on();
     int delays[] = {0, 1, 3, 7, 10, 15, 25, 50};
     for (size_t i = 0; i < sizeof delays / sizeof delays[0]; ++i) {
         uint64_t handle = cv_voice_open(1);

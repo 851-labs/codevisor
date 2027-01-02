@@ -10,18 +10,24 @@
 
 typedef struct { int format; uint32_t rate; uint8_t channels; } Sample;
 typedef struct { uint32_t max, length, prebuffer, minimum, fragment; } Buffer;
-typedef void (*Loaded)(void *, uint32_t, void *);
 typedef void (*Changed)(void *, int, uint32_t, void *);
 typedef void (*Done)(void *, int, void *);
 typedef struct { const char *user, *host, *version, *server; Sample sample; const char *sink, *source; } Server;
 typedef void (*Told)(void *, const Server *, void *);
+typedef struct {
+    const char *name; uint32_t index; const char *description; Sample sample; int32_t channels[33]; uint32_t module;
+    uint32_t volume[33]; int mute; uint32_t monitor; const char *monitor_name; uint64_t latency; const char *driver;
+    int flags; void *properties;
+} Info;
+typedef void (*ToldDevice)(void *, const Info *, int, void *);
 #define PULSE(F) \
  F(void *, mainloop_new, (void)) F(void, mainloop_free, (void *)) \
  F(void *, mainloop_get_api,(void *)) F(int, mainloop_iterate,(void *, int, int *)) \
  F(void *, context_new,(void *, const char *)) F(int, context_connect,(void *, const char *, int, void *)) \
  F(int, context_get_state,(void *)) F(void, context_disconnect,(void *)) F(void, context_unref,(void *)) \
- F(void *, context_load_module,(void *,const char *,const char *,Loaded,void *)) \
- F(void *, context_unload_module,(void *,uint32_t,Done,void *)) F(void, operation_unref,(void *)) \
+ F(void, operation_unref,(void *)) F(const char *, proplist_gets,(void *,const char *)) \
+ F(void *, context_get_source_info_by_name,(void *,const char *,ToldDevice,void *)) \
+ F(void *, context_get_sink_info_by_name,(void *,const char *,ToldDevice,void *)) \
  F(void *, stream_new,(void *,const char *,const Sample *,void *)) F(int, stream_get_state,(void *)) \
  F(int, stream_connect_playback,(void *,const char *,const Buffer *,int,void *,void *)) \
  F(int, stream_connect_record,(void *,const char *,const Buffer *,int)) \
@@ -38,11 +44,11 @@ enum { KEEP_LATENCY = 0, ADJUST_LATENCY = 0x2000 };
 
 typedef struct {
     void *lib, *loop, *context, *input, *output;
-    enum { OPENING, ASKING, LOADING, STREAMS, REROUTE, FAILED, DENIED, CLOSING, CLOSED } state;
-    uint32_t filter;
+    enum { OPENING, ASKING, STREAMS, REROUTE, FAILED } state;
     uint64_t mode;
-    char mic[80], speaker[80];
-    char first_sink[256], first_source[256];
+    char sink[256], source[256];
+    char canceller[256];
+    bool cancels_echo;
     const uint8_t *data;
     size_t available;
     size_t copied;
@@ -60,15 +66,13 @@ static int pump(Device *d) {
     return 1;
 }
 
-static bool is_other(const char *name, const char *first, const char *own) {
-    return name && strcmp(name, first) && strcmp(name, own);
-}
+static bool is_other(const char *name, const char *first) { return name && strcmp(name, first); }
 
 static void told_defaults(void *context, const Server *server, void *p) {
     (void)context;
     Device *d = p;
     if (!server || d->state != STREAMS) return;
-    if (is_other(server->sink, d->first_sink, d->speaker) || is_other(server->source, d->first_source, d->mic)) d->state = REROUTE;
+    if (is_other(server->sink, d->sink) || is_other(server->source, d->source)) d->state = REROUTE;
 }
 
 static void ask_defaults(Device *d) {
@@ -89,11 +93,11 @@ static void streams(Device *d) {
     const Buffer recorded = { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, 960 };
     d->state = FAILED;
     d->output = d->stream_new(d->context, "Voice", &mono, NULL);
-    if (!d->output || d->stream_connect_playback(d->output, d->mode ? d->speaker : NULL,
+    if (!d->output || d->stream_connect_playback(d->output, NULL,
         &played, KEEP_LATENCY, NULL, NULL) < 0) return;
     if (d->mode) {
         d->input = d->stream_new(d->context, "Voice", &mono, NULL);
-        if (!d->input || d->stream_connect_record(d->input, d->mic, &recorded, ADJUST_LATENCY) < 0) return;
+        if (!d->input || d->stream_connect_record(d->input, NULL, &recorded, ADJUST_LATENCY) < 0) return;
     }
     if (d->mode) {
         d->context_set_subscribe_callback(d->context, changed, d);
@@ -103,47 +107,49 @@ static void streams(Device *d) {
     d->state = STREAMS;
 }
 
-static void loaded(void *context, uint32_t id, void *p) {
+static const char *canceller_of(Device *d, const Info *info) {
+    static const char canceller[] = "echo-cancel-";
+    const char *group = d->proplist_gets(info->properties, "node.group");
+    return group && !strncmp(group, canceller, sizeof canceller - 1) ? group : "";
+}
+
+static void await(Device *d, void *op) {
+    if (op) d->operation_unref(op);
+    else d->state = FAILED;
+}
+
+static void told_sink(void *context, const Info *info, int end, void *p) {
+    (void)context;
     Device *d = p;
-    d->filter = id;
-    if (id == UINT32_MAX) d->state = d->context_errno(context) == 1 ? DENIED : FAILED;
-    else streams(d);
+    if (d->state != ASKING) return;
+    if (info) d->cancels_echo = d->canceller[0] && !strcmp(canceller_of(d, info), d->canceller);
+    else if (end > 0) streams(d);
+    else d->state = FAILED;
+}
+
+static void told_source(void *context, const Info *info, int end, void *p) {
+    Device *d = p;
+    if (d->state != ASKING) return;
+    if (info) snprintf(d->canceller, sizeof d->canceller, "%s", canceller_of(d, info));
+    else if (end > 0) await(d, d->context_get_sink_info_by_name(context, d->sink, told_sink, d));
+    else d->state = FAILED;
 }
 
 static void told_first(void *context, const Server *server, void *p) {
     Device *d = p;
     if (d->state != ASKING) return;
-    snprintf(d->first_sink, sizeof d->first_sink, "%s", server && server->sink ? server->sink : "");
-    snprintf(d->first_source, sizeof d->first_source, "%s", server && server->source ? server->source : "");
-    char args[256];
-    snprintf(args, sizeof args, "source_name=%s sink_name=%s aec_method=webrtc rate=48000 channels=1", d->mic, d->speaker);
-    d->state = LOADING;
-    void *op = d->context_load_module(context, "module-echo-cancel", args, loaded, d);
-    if (op) d->operation_unref(op);
-    else d->state = FAILED;
-}
-
-static void unloaded(void *context, int ok, void *p) {
-    (void)context;
-    (void)ok;
-    ((Device *)p)->state = CLOSED;
+    if (!server || !server->sink || !server->source) { d->state = FAILED; return; }
+    snprintf(d->sink, sizeof d->sink, "%s", server->sink);
+    snprintf(d->source, sizeof d->source, "%s", server->source);
+    await(d, d->context_get_source_info_by_name(context, d->source, told_source, d));
 }
 
 void cv_voice_close(uint64_t handle) {
     Device *d = (Device *)handle;
     if (!d) return;
     if (d->context) {
-        for (int i=0; i<250 && d->state==LOADING && pump(d)>=0; i++) usleep(1000);
         if (d->input) { d->stream_disconnect(d->input); d->stream_unref(d->input); }
         if (d->output) { d->stream_disconnect(d->output); d->stream_unref(d->output); }
-        if (d->filter != UINT32_MAX) {
-            d->state = CLOSING;
-            void *op = d->context_unload_module(d->context, d->filter, unloaded, d);
-            if (op) {
-                d->operation_unref(op);
-                for (int i=0; i<250 && d->state==CLOSING && pump(d)>=0; i++) usleep(1000);
-            }
-        }
         d->context_disconnect(d->context);
         d->context_unref(d->context);
     }
@@ -158,7 +164,6 @@ void cv_voice_sound_settings(void) {}
 uint64_t cv_voice_open(uint64_t duplex) {
     Device *d = calloc(1, sizeof(*d));
     if (!d) return 0;
-    d->filter = UINT32_MAX;
     d->mode = duplex;
     d->lib = dlopen("libpulse.so.0", RTLD_NOW | RTLD_LOCAL);
     if (!d->lib) goto fail;
@@ -183,23 +188,20 @@ uint64_t cv_voice_status(uint64_t handle) {
     if (state==4 && d->state==OPENING) {
         if (!d->mode) streams(d);
         else {
-            snprintf(d->mic,sizeof d->mic,"codevisor_mic_%d",getpid());
-            snprintf(d->speaker,sizeof d->speaker,"codevisor_speaker_%d",getpid());
             d->state = ASKING;
-            void *op = d->context_get_server_info(d->context,told_first,d);
-            if (!op) return 3;
-            d->operation_unref(op);
+            await(d, d->context_get_server_info(d->context,told_first,d));
         }
     }
     if (d->state==REROUTE) return 4;
     if (d->state==FAILED) return 3;
-    if (d->state==DENIED) return 2;
     if (d->state!=STREAMS) return 0;
     int output = d->stream_get_state(d->output);
     int input = d->input ? d->stream_get_state(d->input) : 2;
     if (output>2 || input>2) return d->context_errno(d->context)==1 ? 2 : 3;
     return output==2 && input==2;
 }
+
+uint64_t cv_voice_cancels_echo(uint64_t handle) { return handle && ((Device *)handle)->cancels_echo; }
 
 uint64_t cv_voice_read(uint64_t handle, uint8_t *out, uint64_t n) {
     Device *d = (Device *)handle;

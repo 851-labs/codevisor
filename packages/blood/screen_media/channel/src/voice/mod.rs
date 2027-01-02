@@ -207,12 +207,16 @@ impl Peer {
                     b"connecting".to_vec()
                 })
             }
-            104 => {
+            // 108 is what a muted microphone hears. It is for the canceller alone, and silence goes out.
+            104 | 108 => {
                 ensure!(input.len() == FRAME * 2);
                 let mut pcm =
                     std::array::from_fn(|i| i16::from_le_bytes([input[2 * i], input[2 * i + 1]]));
                 if let Some(echo) = &mut self.echo {
                     echo.heard(&mut pcm)?;
+                }
+                if op == 108 {
+                    pcm = [0; FRAME];
                 }
                 self.capture(now, &pcm)?;
                 Ok(vec![])

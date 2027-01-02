@@ -5,6 +5,8 @@ namespace client.voice.device
 pub shareable extern service Native {
     fn open(duplex: u64) -> u64 = "cv_voice_open"
     fn status(handle: u64) -> u64 = "cv_voice_status"
+    /// Whether the microphone comes without what the speakers play. Else whoever reads it has to take that out.
+    fn cancels_echo(handle: u64) -> u64 = "cv_voice_cancels_echo"
     fn read(handle: u64, mut pcm: [u8]) -> u64 = "cv_voice_read"
     fn write(handle: u64, pcm: [u8]) -> u64 = "cv_voice_write"
     /// Opens the settings of the system where an app may use the microphone.

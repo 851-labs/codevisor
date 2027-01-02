@@ -228,3 +228,44 @@ fn time_to_a_local_answer() -> Result<()> {
         std::thread::sleep(Duration::from_millis(1));
     }
 }
+
+#[test]
+fn a_muted_microphone_is_heard_by_the_canceller_alone() -> Result<()> {
+    let start = Instant::now();
+    let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    let mut app = Peer::offer(ip, start)?;
+    let offer = String::from_utf8(app.call(101, &[])?)?;
+    let (mut rtc, socket) = endpoint(ip, start)?;
+    let answer = rtc
+        .sdp_api()
+        .accept_offer(SdpOffer::from_sdp_string(&offer)?)?;
+    let mut bot = Peer::new(rtc, socket, app.mid, Link::Connecting(tick(start, 10000)))?;
+    app.accept(&answer.to_sdp_string(), start)?;
+    app.call(107, b"1")?;
+    let (mut sent, mut muted, mut open) = (0, 0, 0);
+    for ms in 0..3000 {
+        let now = tick(start, ms);
+        app.pump(now)?;
+        bot.pump(now)?;
+        if ms % 20 != 0 || !matches!(app.link, Link::Live) || !matches!(bot.link, Link::Live) {
+            continue;
+        }
+        let words: Vec<u8> = frame(sent).into_iter().flat_map(i16::to_le_bytes).collect();
+        // Muted for a second, and then heard. What is on its way counts for neither.
+        app.call(if sent < 50 { 108 } else { 104 }, &words)?;
+        app.call(105, &[])?;
+        let mut out = [0; FRAME];
+        bot.playout.render(now, &mut out);
+        let loudest = out.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+        match sent {
+            0..50 => muted = muted.max(loudest),
+            65.. => open = open.max(loudest),
+            _ => {}
+        }
+        sent += 1;
+    }
+    ensure!(sent > 80, "only {sent} frames");
+    assert!(muted < 50, "the bot heard {muted} of a muted microphone");
+    assert!(open > 500, "the bot heard {open} of an open microphone");
+    Ok(())
+}
