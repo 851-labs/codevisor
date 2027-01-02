@@ -147,6 +147,8 @@ priv fn follow(record: str, goes_back: bool) -> u8 needs { updater.Machine, std.
     } catch {
         std.sys.IoError { .. } => return refuse("$record.lock could not be locked", 1)
     }
+    // For a person who goes back later.
+    if attempt.state is .Healthy { updater.Machine.introduce(attempt.kept) }
     attempt.look_after_old(record)
     if attempt.state is .RestoreFailed { .. } { 1 } else { 0 }
 }

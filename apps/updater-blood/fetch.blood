@@ -180,7 +180,10 @@ priv fn Source.verify(source: Source, offer: Offer) -> FetchEvent needs { Downlo
     Machine.remove(folder)
     let .Some(root) = version_in(unpacked) else { return FetchEvent.WentWrong { why: .WrongContent } }
     if (try Machine.move_folder(root, folder)) is .Err(_) { return FetchEvent.WentWrong { why: .NoRoom } }
-    if source.is_whole(offer) { return .Verified }
+    if source.is_whole(offer) {
+        Machine.introduce(folder)
+        return .Verified
+    }
     Machine.remove(folder)
     FetchEvent.WentWrong { why: .NotGenuine }
 }

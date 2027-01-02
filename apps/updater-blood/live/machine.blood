@@ -3,6 +3,7 @@ namespace updater.live
 pub layer NativeMachine: updater.Machine needs { Native, std.sys.Clock, std.sys.Fs, std.sys.Process } {
     fn build_in(folder: str) -> Option<u64> { build_of(folder) }
     fn is_genuine(folder: str) -> bool { is_ours(folder) }
+    fn introduce(folder: str) { scan_app(folder) }
     fn exchange(folder: str, other: str) fails { updater.Refusal } {
         std.sys.Fs.exchange(folder, other) catch {
             std.sys.IoError { .. } => fail updater.Refusal { what: "$folder and $other could not be exchanged" }

@@ -161,6 +161,8 @@ A clone takes no space at first. After the swap the old app takes about 1 GB, an
 
 **How it goes back.** The guard stops the new app and its server, swaps the old app back in one step and opens it. This happens by itself after a failed first launch. Later the person can do it in Settings, on the page Updates, which names the version and the last day for it. The app then pauses the chats, calls `codevisor-update go-back`, and ends.
 
+**macOS looks at the old app before.** It checks an app at the first start of each copy, and shows “Verifying “Codevisor”…” for that long: about 16 seconds for the large Swift app. So the guard lets it do that as soon as an update has gone well, with `gktool scan`. macOS keeps the result for these files, also when their folder moves. A downloaded version gets the same before anybody installs it.
+
 **Which data the old app gets.** The current data, with all new chats. Messages that weren't sent are in a place of their own in the Blood app, so it puts them where the Swift app looks before it ends. The database clones are only used if the current file is damaged.
 
 **Damage is looked for once.** A damaged first page or a file that is cut off shows at once, but damage in the middle only when somebody reads there, which can be weeks later, when the old data is gone. So the first start after an update reads every table, for about a second per 3 GB. If the kept copy has damage too, it is older than the update. Going back wouldn't help then, so the start goes on.
