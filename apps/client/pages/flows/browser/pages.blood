@@ -75,9 +75,13 @@ pub fn State.browser_turn(
             let child = window.adopt(slot) ?? continue
             let part = client.browser.State.popup(child, link.url)
             s.hand_down(i, pane, mut part)
-            // A page that a chat drives behind the tab in front stays there, with what it opens.
-            s.insert_browser(i, link.url, link.background || s.selected != i, move part)
-        } else { let _ = s.browser_link(source, link.url, link.background, .Some(pane)) }
+            // What a chat opens stays behind the tab in front, also if that is the page it does it in.
+            let behind = link.background || s.selected != i || s.is_attached(i, pane)
+            s.insert_browser(i, link.url, behind, move part)
+        } else {
+            let behind = link.background || s.index_of(source) is .Some(i) && s.is_attached(i, pane)
+            let _ = s.browser_link(source, link.url, behind, .Some(pane))
+        }
     }
     // What a chat's page opened stands beside a bot too.
     if s.tabs.len() > 1 && s.tabs.any({ tab => tab.hosted() }) { s.fold_hosted() }
