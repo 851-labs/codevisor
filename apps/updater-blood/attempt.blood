@@ -80,8 +80,12 @@ pub fn Attempt.save(attempt: Attempt, path: str) needs { std.sys.Fs } fails { st
     std.sys.Fs.write(path, std.bytes.of_str(std.json.encode(attempt)))?
 }
 
-/// Whether the old version must not install this build again.
+/// Whether the old version must not install this build again. It asks as soon as it is open, which is before the guard is
+/// done.
 pub fn Attempt.rules_out(attempt: Attempt, build: u64) -> bool {
-    let came_back = attempt.state is .Restored { .. } || attempt.state is .RestoreFailed { .. }
-    came_back && attempt.new_build == build
+    let comes_back = match attempt.state {
+        .Restoring { .. } | .Reopening { .. } | .Restored { .. } | .RestoreFailed { .. } => true
+        .Prepared | .WaitingForExit | .KeepingData { .. } | .Swapping | .Installed { .. } | .Starting { .. } | .Healthy | .NotInstalled { .. } => false
+    }
+    comes_back && attempt.new_build == build
 }

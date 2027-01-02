@@ -8,7 +8,7 @@ priv const POLL_MS: u64 = 100
 pub fn is_anything_in(folder: str) -> bool needs { Native, std.sys.Fs } { !running_in(real_place(folder)).is_empty() }
 
 /// The system names a program by its real place, without links.
-priv fn real_place(folder: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.resolve(folder)).ok() ?? folder.clone() }
+fn real_place(folder: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.resolve(folder)).ok() ?? folder.clone() }
 
 /// Ends every program that runs from this folder. True once none is left.
 pub fn end_all_in(folder: str) -> bool needs { Native, std.sys.Clock, std.sys.Fs } {

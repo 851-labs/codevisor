@@ -35,6 +35,7 @@ The rehearsal machine runs Windows Server 2025 x64 with the Microsoft Basic Disp
 - [x] Several windows: a pane in its own window keeps working when the main one closes, and goes back to its place when its own closes. It comes back after a restart. Ctrl+Q asks once in the window in front, and Ctrl+, opens the settings from each. Nothing uses the processor while nobody does anything.
 - [x] The Notifications page has the sections, the order and the controls of the Mac's in both themes. Only what it says about permission is Windows' own.
 - [x] A screenshot, files copied in Explorer and files out of a ZIP can be pasted into a chat and a post, or dropped there. A photo from a phone stands upright. Copying a picture gives other programs the file, a PNG and a bitmap.
+- [x] Update from Settings with a chat open and its agent at work, in packages with the release programs and a signed feed of the rehearsal machine. The chat pauses and goes on by itself, the unsent message stays, and the new window is in front after about eight seconds. Go Back does the same in four.
 
 ## Left
 

@@ -204,8 +204,11 @@ test "a build that had to give its place back isn't fetched again" {
             old_build: 5, new_build: 6, place: Place.Folder { path: "" }, staged: "", kept: "", databases: [], report: ""
             runs: Runs.App { agent: "" }, old_process: 0, state: State.Restored { why: .Crashed }, begun_ms: 1, since_ms: 1
         }
-        attempt.save(net.source.record)?
-        assert net.fetch().state == .UpToDate
+        for state in [State.Reopening { why: .Asked }, .Restored { why: .Crashed }] {
+            attempt.state = state
+            attempt.save(net.source.record)?
+            assert net.fetch().state == .UpToDate
+        }
     }
 }
 

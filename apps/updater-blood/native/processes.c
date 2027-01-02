@@ -52,6 +52,45 @@ static int64_t next_process(int64_t after, const char *folder, size_t length) {
     CloseHandle(all);
     return next;
 }
+
+enum { LONGEST_WAIT_FOR_WINDOW_MS = 8000, LOOK_EVERY_MS = 50 };
+struct search {
+    const char *folder;
+    size_t length;
+    HWND window;
+};
+
+static BOOL CALLBACK is_window_of(HWND window, LPARAM given) {
+    struct search *search = (struct search *)given;
+    char path[TEXT_ROOM];
+    DWORD process = 0;
+    GetWindowThreadProcessId(window, &process);
+    if (!IsWindowVisible(window) || GetWindow(window, GW_OWNER)) return TRUE;
+    if (program_of(process, path, sizeof path) || !same_start(path, search->folder, search->length)) return TRUE;
+    search->window = window;
+    return FALSE;
+}
+
+static int did_somebody_do_something_since(DWORD start) {
+    LASTINPUTINFO last = {.cbSize = sizeof last};
+    return !GetLastInputInfo(&last) || (LONG)(last.dwTime - start) > 0;
+}
+
+void codevisor_bring_forward(const uint8_t *folder, size_t length) {
+    char text[TEXT_ROOM];
+    if (text_from(folder, length, text)) return;
+    struct search search = {text, length, NULL};
+    const DWORD start = GetTickCount();
+    while (GetTickCount() - start < LONGEST_WAIT_FOR_WINDOW_MS) {
+        EnumWindows(is_window_of, (LPARAM)&search);
+        if (search.window) break;
+        Sleep(LOOK_EVERY_MS);
+    }
+    if (!search.window || did_somebody_do_something_since(start)) return;
+    INPUT right_to_choose_the_front = {.type = INPUT_MOUSE};
+    SendInput(1, &right_to_choose_the_front, sizeof right_to_choose_the_front);
+    SetForegroundWindow(search.window);
+}
 #else
 #include <errno.h>
 #include <signal.h>
@@ -59,6 +98,7 @@ static int64_t next_process(int64_t after, const char *folder, size_t length) {
 #include <unistd.h>
 
 static int64_t own_process(void) { return getpid(); }
+void codevisor_bring_forward(const uint8_t *folder, size_t length) { (void)folder; (void)length; }
 
 int32_t codevisor_end_process(int64_t process, int32_t at_once) {
     return kill((pid_t)process, at_once ? SIGKILL : SIGTERM);
