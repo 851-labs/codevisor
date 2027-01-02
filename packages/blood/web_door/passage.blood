@@ -56,6 +56,7 @@ linear struct Passage {
     near: std.os.Fd
     far: std.os.Fd
     stage: Stage
+    answer: Answer
     /// From Chromium and from the machine, and not looked at yet.
     came: std.bytes.Bytes
     heard: std.bytes.Bytes
@@ -74,6 +75,8 @@ enum Stage {
     /// The last answer is on its way to Chromium.
     Ending
 }
+/// Whether the next bytes of the machine begin an answer. Chromium asks again only once it has the whole one before.
+@derive(Copy, Eq) enum Answer { Begins, Runs }
 /// Whether one end of a tunnel still says something.
 @derive(Copy, Eq) enum Flow { Runs, Ended }
 
@@ -122,7 +125,7 @@ fn Passage.open(
     greeting.bytes.push_str(ticket.greeting())
     .Some(Passage {
         near: move near, far: move far, came: move head, heard: std.bytes.Bytes.new()
-        to_far: move greeting, to_near: Parcel {}
+        to_far: move greeting, to_near: Parcel {}, answer: .Begins
         stage: .Proving { ticket: ticket.clone(), first: move first, wish }
     })
 }
@@ -200,8 +203,19 @@ priv fn Passage.take_far(mut p: Passage) -> bool needs { std.sys.Net } {
             p.stage = if status >= 200 && status < 300 { .Tunnel { near: .Runs, far: .Runs } } else { .Ending }
             true
         }
-        .Body(_) => match pull(p.far, mut p.to_near.bytes, CHUNK) {
-            .Nothing | .Some(_) => true, .End | .Broken => false
+        .Body(_) => {
+            let is_begin = p.answer is .Begins
+            match if is_begin { pull(p.far, mut p.heard, CHUNK) } else { pull(p.far, mut p.to_near.bytes, CHUNK) } {
+                .Nothing => return true
+                .End | .Broken => return false
+                .Some(_) => {}
+            }
+            if !is_begin || p.heard.len() < STATUS_END { return true }
+            // Chromium would take it for the answer of its own proxy, and forget the password for all pages.
+            if status_in(p.heard.view_of()) == 407 { return p.end_with(.Away) }
+            p.to_near.bytes = std.mem.replace(mut p.heard, std.bytes.Bytes.new())
+            p.answer = .Runs
+            true
         }
         .Tunnel { near, far: .Runs } => match pull(p.far, mut p.to_near.bytes, CHUNK) {
             .Nothing | .Some(_) => true
@@ -220,10 +234,12 @@ priv fn Passage.end_with(mut p: Passage, why: Refusal) -> bool {
     p.stage = .Ending
     true
 }
+/// Where the number ends in `HTTP/1.1 200`.
+priv const STATUS_END: u64 = 12
 priv fn status_in(answer: [u8]) -> u64 {
-    if answer.len < 12 { return 0 }
+    if answer.len < STATUS_END { return 0 }
     let n: u64 = 0
-    for b in answer[9..12] { n = n * 10 + (if b >= 48 && b <= 57 { (b - 48).to_u64() } else { 1000 }) }
+    for b in answer[9..STATUS_END] { n = n * 10 + (if b >= 48 && b <= 57 { (b - 48).to_u64() } else { 1000 }) }
     n
 }
 
@@ -245,6 +261,7 @@ priv fn Passage.take_near(mut p: Passage, own: str, theirs: str) -> bool needs {
                     p.to_far.bytes = move head
                     p.came.consume(size)
                     p.stage = .Body(n)
+                    p.answer = .Begins
                     true
                 }
             }

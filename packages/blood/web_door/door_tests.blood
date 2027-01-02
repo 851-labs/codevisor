@@ -38,7 +38,7 @@ priv fn ask(port: u16, words: str) -> str needs { std.sys.Net, std.sys.Poll } fa
     text(read(socket, { _ => false }))
 }
 
-/// `CONNECT echo:1` gives back what it gets, `flood:1` sends a lot, and `closed:1` doesn't exist. Each page is `ok`.
+/// `CONNECT echo:1` gives back what it gets, `flood:1` sends a lot, and `closed:1` doesn't exist. A page is `ok`, and /407 a no.
 priv fn machine(
     listener: std.os.Fd, ticket: http_client.Ticket, heard: std.sync.Mutex<Heard>
 ) needs { std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
@@ -69,6 +69,10 @@ priv fn serve(socket: std.os.Fd, heard: std.sync.Mutex<Heard>) needs { std.sys.N
         heard.with { mut h => h.heads.push(head.clone()) }
         if head.starts_with("CONNECT closed:1 ") {
             let _ = try std.sys.Net.send(socket, std.bytes.of_str("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n"))
+            return
+        }
+        if head.starts_with("GET http://a/407 ") {
+            let _ = try std.sys.Net.send(socket, std.bytes.of_str(Refusal.Password.answer()))
             return
         }
         if !head.starts_with("CONNECT ") {
@@ -189,6 +193,8 @@ priv fn with_door(
             std.sys.Net.shutdown_write(tunnel)?
             assert read(tunnel, { _ => false }).is_empty()
             assert ask(door.port, "CONNECT closed:1 HTTP/1.1\r\n${door.key_line()}\r\n")?.starts_with("HTTP/1.1 502 ")
+            // A site that answers like a proxy would make Chromium forget the password of the door.
+            assert ask(door.port, "GET http://a/407 HTTP/1.1\r\n${door.key_line()}\r\n")? == Refusal.Away.answer()
         })?
     }
 }
