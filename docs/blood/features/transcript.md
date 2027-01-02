@@ -44,6 +44,10 @@ Find counts Markdown in answers, including code and table cells. The count exclu
 
 Failure notices wrap the explanation in place so the cause stays readable without hovering. Sign In takes me to the agent’s sign-in row. A forbidden request offers Switch Account alongside any eligible Retry. A usage limit offers Switch Account without a new send. These actions open settings for the agent of the affected chat. Retry sends the original complete prompt and its files under a new message ID. Only the last eligible answer offers it, and the click checks the turn ID again. An archive, a waiting message, a shortened prompt or an unanswered request prevents another send. Retrying a refused outgoing message remains a separate operation.
 
+When the agent of a chat can’t be used, the message field says why: it is turned off in Settings, it isn’t installed on this machine, or somebody has to sign in. It tries again by itself once that changes. After a message to an agent that is missing, the answer says so too and offers Install.
+
+**What the agent asked.** An answered question, and what somebody connected or allowed, stands under what the agent said before it. Opening it shows each question with its answer. It stays there after reopening the chat, and a goal stays over the message field.
+
 **Lists.** Siblings share the width of their widest marker. A nested checklist starts in the parent’s text column. In very narrow panes, deeper levels stop moving right once only 24 points remain for the words. This keeps them readable instead of pushing them outside the pane.
 
 **Plans and progress.** The proposed plan stays above the answer after the decision. It uses the same Markdown, selection and file links as a reply. The approval form keeps its preview only if the proposal is missing from the turn. Progress is a separate list above the composer. It shows the count and current step when folded. Opening it reveals the completed, current and pending steps. The list disappears when all steps are done. Swift remembers the disclosure while the session store is alive. Blood also restores it after restarting, so an open checklist stays available while a long task runs. Only the machine and chat IDs of open lists go into local preferences. A failed save restores the last choice.
@@ -65,13 +69,13 @@ Server-attributed task results, updates and messages from other agents stand in 
 ## Left
 
 - [ ] (M) Read back through thousands of messages without using more memory. Each message that was read keeps about 24 KB, so 5,000 of them took 118 MB.
-- [ ] (M) See earlier reasoning after reopening a chat when the provider shares it. This waits for server history.
+- [ ] (M) See earlier reasoning after reopening a chat when the provider shares it. Neither the Swift app nor this one shows its words, only the line “Thinking” while it lasts, and both servers leave them out of the history. So this is more than the switch needs, and begins in the servers.
 - [x] (M) See cached messages and attachments after restarting, even before my machine reconnects.
 - [x] (S) Tell an empty chat from one still loading, and see when the machine goes offline while reading cached messages.
-- [ ] (S) Check the same failed-answer detail in an archived chat as in a live chat, with no Retry button.
-- [ ] (S) See the same subtly rounded Reset Tab button when a chat disappears. This waits for client-look to support the standard button shape.
-- [ ] (M) See why an unavailable agent cannot reply. This waits for client-foundation.
-- [ ] (S) Expand work in one view without changing another and reopen the tab without the old selection. The two-view check waits for a Swift reference.
+- [x] (S) Check the same failed-answer detail in an archived chat as in a live chat, with no Retry button.
+- [x] (S) See the same subtly rounded Reset Tab button when a chat disappears.
+- [x] (M) See why an unavailable agent cannot reply.
+- [x] (S) Expand work in one view without changing another and reopen the tab without the old selection.
 - [x] (M) Read quoted text in a message from another agent and see whether a queued message is waiting on a tool.
 - [x] (S) Retry an answer that an event or another agent started without its words looking like mine.
 - [x] (M) Recognize a machine that went offline before a preview loaded.
@@ -81,7 +85,7 @@ Server-attributed task results, updates and messages from other agents stand in 
 - [x] (M) See image generation progress in the right place above the composer, cancel the request, understand failures and open the resulting image.
 - [x] (M) Recognize the app, skill or site behind a step by its name and icon and follow a workflow through a failed step.
 - [x] (S) Tell where the chat forked or earlier context was compacted.
-- [ ] (M) Read the goal, answer summary and setup requests in context after reopening a chat. This waits for client-composer.
+- [x] (M) Read the goal, answer summary and setup requests in context after reopening a chat.
 - [ ] (M) Use plugin cards and inline apps without leaving the answer. This waits for client-plugins.
 - [x] (M) Follow sandbox startup and logs, wake a paused session and recognize a restart.
 - [x] (M) See when a usage limit resets and cancel an automatic resume.

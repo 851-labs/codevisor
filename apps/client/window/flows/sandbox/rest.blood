@@ -35,7 +35,9 @@ priv fn Chosen.start_of(
 ) -> Option<client.chats.Setup> {
     let start = c.rentals.start_of(w, chat)?
     c.rentals.want_start_log(start.box)
-    .Some(client.chats.Setup { id: start.box, kind: .Start, stage: .Done { ms: .Some(start.ms) }, log: start.log })
+    .Some(client.chats.Setup {
+        id: start.box, kind: .Start, stage: .Done { ms: .Some(start.ms) }, log: .Here(start.log)
+    })
 }
 fn Chosen.build_cards(c: Chosen) -> client.conversation.BuildCards {
     if c.preferences.is_on(.IosDistribution) { .Shown } else { .Hidden }

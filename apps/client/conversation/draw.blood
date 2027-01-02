@@ -74,15 +74,13 @@ pub fn State.draw(
         let has_line = s.known.gate is .Some(_) || s.install_notice()
         let line_on_top = s.known.problem is .Some(_) && progress <= 0.0 || has_line && above == 32.0
         if line_on_top && !accessory && extra == 0.0 { extra = FADE_HEIGHT }
-        let scroller: Option<transcript.Thumb> = .None
-        let end: Option<f32> = .None
+        // The thumb, and where the last words end.
+        let ends: (Option<transcript.Thumb>, Option<f32>) = (.None, .None)
         v.scope("said", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
-            let (thumb, bottom) = s.transcript.draw_with_end(
+            ends = s.transcript.draw_with_end(
                 p, mut v, size.w, size.h, h + above + extra + COMPOSER_BOTTOM + GAP, 0.0
                 kit.video.Player.new(), .Quote, header
             )
-            scroller = move thumb
-            end = bottom
         }
         draw_fade(y - above - extra, size, p, mut v)
         if live.of(s.chat) is .Some(one) && one.visible() && one.number() is .Some(number) {
@@ -148,7 +146,7 @@ pub fn State.draw(
             let width = if inline { std.num.min(column, 620.0) } else { column }
             let top = y - above_questions + if inline { 0.0 } else { goal + strip }
             // The answer stays reachable when reading earlier messages or when there are other controls.
-            if inline && s.transcript.is_at_end() && above == ask + 8.0 && end is .Some(last) {
+            if inline && s.transcript.is_at_end() && above == ask + 8.0 && ends.1 is .Some(last) {
                 top = std.num.min(top, std.num.max(header.h, last + 30.0))
             }
             let revision = s.questions.revision()
@@ -185,7 +183,7 @@ pub fn State.draw(
         }
         // The scroller runs down past the composer, over what covers the transcript.
         v.scope("said", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
-            s.transcript.draw_scroller(scroller, p, mut v)
+            s.transcript.draw_scroller(ends.0, p, mut v)
         }
         s.draw_find(size.w, p, mut v)
         if accessory { s.children.draw_panel(p, mut v) }

@@ -55,11 +55,17 @@ pub fn MachineUpdate.changed_harnesses(u: MachineUpdate) -> Option<MachineId> {
     match u {
         .Event { machine, event } => {
             let is_about_them = event.kind is .HarnessLifecycleUpdated | .HarnessAuthUpdated | .HarnessAccountUpdated
+                || event.kind is .SyncChanged && is_choice_of_harnesses(event.payload)
             if is_about_them { .Some(machine.clone()) } else { .None }
         }
         .Missed { machine } => .Some(machine.clone())
         .Sessions { .. } | .Machines(_) | .BotSessions { .. } | .Workspaces { .. } => .None
     }
+}
+/// Somebody turned an agent on or off in the settings, here or on another device.
+priv fn is_choice_of_harnesses(payload: api.Json) -> bool {
+    // What can't be read is no news about them.
+    (std.json.Cursor.new(payload.text).str_or("namespace", "") ?? "") == "harnesses"
 }
 /// Times without a server's answer are from just now.
 priv fn latest_first(a: Option<str>, b: Option<str>) -> std.Ordering {
@@ -128,4 +134,15 @@ test "an update of one machine leaves the others as they were" {
     assert s.workspaces.len() == 2 && s.machines[0].reach == away
     let _ = s.apply(.Machines([sample_machine("b", .Online(.Relay))]))
     assert [w.id.text.clone() for w in s.workspaces] == ["two"]
+}
+
+test "turning an agent on or off is news about the agents, and other settings that sync aren't" {
+    for (topic, expected) in [("harnesses", true), ("codevisor-skills", false)] {
+        let event = api.EventEnvelope {
+            id: 1, server_id: "s", kind: .SyncChanged, subject_id: topic.clone(), created_at: ""
+            payload: api.Json { text: "{\"namespace\":\"$topic\",\"entries\":[]}" }
+        }
+        let update = MachineUpdate.Event { machine: MachineId { text: "m" }, event }
+        assert update.changed_harnesses().is_some() == expected
+    }
 }

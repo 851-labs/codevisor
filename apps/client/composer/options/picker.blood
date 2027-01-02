@@ -6,6 +6,8 @@ enum Picker {
     Reading(core.RequestId)
     NeedCatalog(client.models.Session)
     Loading(core.RequestId, client.models.Session)
+    /// The machine offers no models of this harness. Nobody knows yet why.
+    Absent(client.models.Session)
     /// The machine still checks who is signed in to this harness, and says so when it knows.
     Checking(client.models.Session)
     Failed(str)
@@ -21,7 +23,8 @@ struct Pick { option: client.models.OptionId, previous: str, value: str, before_
 pub fn State.can_steer(s: State) -> bool {
     match s.picker {
         .Ready(h) | .Pending(h, _) | .Saving(_, h, _) | .Refused(h, _) => h.steering is .Supported
-        .Draft(_) | .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Checking(_) | .Failed(_) => false
+        .Draft(_) | .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Absent(_) | .Checking(_)
+        | .Failed(_) => false
     }
 }
 
@@ -60,6 +63,7 @@ pub fn State.ask(s: State, machine: client.workspaces.MachineId, chat: client.wo
         .NeedCatalog(session) => .Catalog {
             harness: .Some(session.harness_id.clone()), cwd: session.cwd.clone(), check: .Known
         }
+        .Absent(session) => .Absence(session.harness_id.clone())
         .Ready(h) => return s.ask_again(machine, .Some(h.id.clone()), s.models_cwd)
         .Checking(session) => return s.ask_again(machine, .Some(session.harness_id.clone()), session.cwd)
         .Pending(_, pick) => .Choose {
@@ -80,7 +84,8 @@ pub fn State.accepts(s: State, e: client.models.Event) -> bool {
     match s.picker {
         .Draft(d) => d.catalog is .Loading(id, _) && id == e.id
         .Reading(id) | .Loading(id, _) | .Saving(id, _, _) => id == e.id
-        .Initial | .NeedCatalog(_) | .Checking(_) | .Failed(_) | .Ready(_) | .Pending(_, _) | .Refused(_, _) => false
+        .Initial | .NeedCatalog(_) | .Absent(_) | .Checking(_) | .Failed(_) | .Ready(_) | .Pending(_, _)
+        | .Refused(_, _) => false
     }
 }
 fn State.asked(mut s: State, id: core.RequestId) {
@@ -90,7 +95,7 @@ fn State.asked(mut s: State, id: core.RequestId) {
     match move std.mem.replace(mut s.picker, .Initial) {
         .Draft(d) => s.picker = .Draft(move d)
         .Initial => s.picker = .Reading(id)
-        .NeedCatalog(session) => s.picker = .Loading(id, move session)
+        .NeedCatalog(session) | .Absent(session) => s.picker = .Loading(id, move session)
         .Pending(h, pick) => s.picker = .Saving(id, move h, move pick)
         .Reading(_) | .Loading(_, _) | .Checking(_) | .Failed(_) | .Ready(_) | .Saving(_, _, _) | .Refused(_, _) => {}
     }
@@ -139,7 +144,8 @@ fn State.hear(mut s: State, move e: client.models.Event) {
             s.models_cwd = session.cwd.clone()
             s.picker = .NeedCatalog(move session)
         }
-        .Session(.Err(why)) | .Catalog(.Err(why)) => s.picker = .Failed(why.message())
+        .Absence(.Ok(reason)) => s.picker = .Failed(move reason)
+        .Session(.Err(why)) | .Catalog(.Err(why)) | .Absence(.Err(why)) => s.picker = .Failed(why.message())
         .Catalog(.Ok(all)) => {
             let .Loading(_, session) = std.mem.replace(mut s.picker, .Initial) else { return }
             s.find_harness(move session, move all)
@@ -168,7 +174,8 @@ fn State.hear(mut s: State, move e: client.models.Event) {
 /// What the machine says about the harness of this chat.
 fn State.find_harness(mut s: State, move session: client.models.Session, move all: Vec<client.models.Harness>) {
     for h in move all {
-        if h.id != session.harness_id || h.access is .SignIn { continue }
+        if h.id != session.harness_id { continue }
+        if h.access is .SignIn { s.picker = .Failed("Sign in to ${h.title} in Settings"); return }
         if h.access is .Checking { s.picker = .Checking(move session); return }
         if session.config_selections is .Some(values) {
             for opt in mut h.options {
@@ -188,7 +195,7 @@ fn State.find_harness(mut s: State, move session: client.models.Session, move al
         s.picker = .Ready(move h)
         return
     }
-    s.picker = .Failed("Harness unavailable")
+    s.picker = .Absent(move session)
 }
 priv fn title_of(h: client.models.Harness, pick: Pick) -> str {
     for opt in h.options {
@@ -198,8 +205,8 @@ priv fn title_of(h: client.models.Harness, pick: Pick) -> str {
     pick.value.clone()
 }
 fn State.choose(mut s: State, option: client.models.OptionId, value: str) {
-    if s.picker is .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Checking(_) | .Failed(_)
-        | .Pending(_, _) | .Saving(_, _, _) { return }
+    if s.picker is .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Absent(_) | .Checking(_)
+        | .Failed(_) | .Pending(_, _) | .Saving(_, _, _) { return }
     let h = match move std.mem.replace(mut s.picker, .Initial) {
         .Draft(d) => {
             d.pick(.Parameter(option.clone(), value.clone()))
@@ -208,8 +215,8 @@ fn State.choose(mut s: State, option: client.models.OptionId, value: str) {
         }
         .Ready(h) => move h
         .Refused(h, _) => move h
-        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Checking(_) | .Failed(_) | .Pending(_, _)
-        | .Saving(_, _, _) => return
+        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Absent(_) | .Checking(_) | .Failed(_)
+        | .Pending(_, _) | .Saving(_, _, _) => return
     }
     for i in 0..h.options.len() {
         if h.options[i].id != option || h.options[i].current == value { continue }
@@ -245,8 +252,8 @@ fn State.picker_menu(mut s: State) -> ui.Menu<Msg> {
             menu.header(h.title)
             parameters(h, mut menu)
         }
-        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Checking(_) | .Failed(_) | .Pending(_, _)
-        | .Saving(_, _, _) => {}
+        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Absent(_) | .Checking(_) | .Failed(_)
+        | .Pending(_, _) | .Saving(_, _, _) => {}
     }
     menu
 }
@@ -263,7 +270,7 @@ fn Picker.title(picker: Picker) -> str {
     match picker {
         .Draft(d) => d.title()
         .Initial | .Reading(_) => "Loading harness…"
-        .NeedCatalog(_) | .Loading(_, _) => "Loading models…"
+        .NeedCatalog(_) | .Loading(_, _) | .Absent(_) => "Loading models…"
         .Checking(_) => CHECKING
         .Failed(reason) => "$reason · Retry"
         .Ready(h) | .Pending(h, _) | .Saving(_, h, _) | .Refused(h, _) => selected_title(h)

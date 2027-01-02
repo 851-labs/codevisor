@@ -2,14 +2,14 @@
 namespace client.conversation
 
 priv fn setup_line(s: client.chats.Setup) -> transcript.RowId {
-    if s.more is .Some(source) && !(s.stage is .Failed { .. }) { body_id(source) } else { row_id(s.id, "setup") }
+    if s.log is .OnMachine(source) && !(s.stage is .Failed { .. }) { body_id(source) } else { row_id(s.id, "setup") }
 }
 priv fn setup_step(s: client.chats.Setup, bodies: Vec<Reading>) -> transcript.WorkStep {
     let step = transcript.WorkStep { id: .Some(setup_line(s)), title: s.title(), detail: setup_log(s, bodies) }
     let .Failed { why } = s.stage else { return step }
     // Why it failed is there at once. The log is a line of its own below it.
     let log = transcript.WorkStep { title: "Log", detail: step.detail.clone() }
-    log.id = .Some(if s.more is .Some(source) { body_id(source) } else { row_id(s.id, "log") })
+    log.id = .Some(if s.log is .OnMachine(source) { body_id(source) } else { row_id(s.id, "log") })
     step.symbol = client.icons.Icon.Warning.symbol()
     step.open = true
     step.is_warning = true
@@ -18,7 +18,7 @@ priv fn setup_step(s: client.chats.Setup, bodies: Vec<Reading>) -> transcript.Wo
     step
 }
 priv fn setup_log(s: client.chats.Setup, bodies: Vec<Reading>) -> str {
-    let source = s.more ?? return s.log.clone()
+    let source = match s.log { .Here(text) => return text.clone(), .OnMachine(source) => source.clone() }
     for body in bodies {
         if body.line != body_id(source) { continue }
         if body.progress is .Here(text) { return plain_log(text) }
@@ -66,14 +66,14 @@ fn setups_after(
     add_setups(mut out, c, .Some(c.items[i].id().to_owned()), bodies)
 }
 fn setup_body(c: client.chats.Chat, id: transcript.RowId) -> Option<client.chats.Body> {
-    for s in c.setups { if s.more is .Some(source) && body_id(source) == id { return .Some(source.clone()) } }
+    for s in c.setups { if s.log is .OnMachine(source) && body_id(source) == id { return .Some(source.clone()) } }
     .None
 }
 
 test "a setup stands between the first message and the answer, and its log comes when it is opened" {
     let more = client.chats.Body { item: "setup:a", key: "worktree.setup", field: "text", revision: 0, bytes: 40 }
     let setup = client.chats.Setup {
-        id: "s", kind: .Worktree, stage: .Done { ms: .Some(4000) }, more: .Some(more.clone())
+        id: "s", kind: .Worktree, stage: .Done { ms: .Some(4000) }, log: .OnMachine(more.clone())
     }
     let c = client.chats.Chat { setups: [setup.clone()], items: [
         .Prompt(client.chats.Prompt { id: "p", text: "Start" })

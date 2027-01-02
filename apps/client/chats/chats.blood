@@ -66,6 +66,8 @@ namespace client.chats
 }
 /// Elapsed time at the first event or snapshot. Samples can hold the clock still for pictures.
 @derive(Copy, Eq, Show) pub enum Elapsed { Live(u64), Fixed(u64) }
+// Independent: how a turn ended and whether it proposed a plan come from the agent, and its steps are fetched when
+// somebody opens them. Each goes with every other.
 @derive(Eq, Show) pub struct Turn {
     pub proposal: Option<Proposal> = .None
     pub elapsed: Elapsed = .Live(0)

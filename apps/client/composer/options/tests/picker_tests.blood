@@ -112,3 +112,18 @@ test "a chat whose harness is being checked says so, and then shows its model or
         assert s.picker is .Ready(_) == is_signed_in && s.picker is .Failed(_) != is_signed_in
     }
 }
+
+test "a chat whose harness isn't offered asks why, and tries again after the harnesses changed" {
+    let s = State.new()
+    let (first, second) = (core.RequestId.new(1), core.RequestId.new(2))
+    s.picker = .NeedCatalog(client.models.Session { harness_id: "demo" })
+    s.asked(first)
+    s.hear(client.models.Event { id: first, answer: .Catalog(.Ok([])) })
+    assert s.picker is .Absent(session) && session.harness_id == "demo" && s.picker.title() == "Loading models…"
+    s.asked(second)
+    assert s.accepts(client.models.Event { id: second, answer: .Absence(.Ok("")) })
+    s.hear(client.models.Event { id: second, answer: .Absence(.Ok("Demo is turned off in Settings")) })
+    assert s.picker.title() == "Demo is turned off in Settings · Retry"
+    s.harnesses_changed(client.workspaces.MachineId { text: "laptop" })
+    assert s.picker is .Initial
+}

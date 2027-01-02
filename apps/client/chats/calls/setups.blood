@@ -1,16 +1,17 @@
 /// What was made ready before the agent could work: a worktree, the project's own script, or a sandbox that came back.
 namespace client.chats
 
+// Independent: a setup that runs, is done or failed can have its log in either place.
 @derive(Eq, Show) pub struct Setup {
     pub id: str
     pub kind: SetupKind
     pub stage: SetupStage
     /// The item that it comes after. None for what came before the first.
     pub after: Option<str> = .None
-    /// What it printed, if that came along, or where the machine keeps it.
-    pub log: str = ""
-    pub more: Option<Body> = .None
+    pub log: SetupLog = .Here("")
 }
+/// What it printed: as it came along, or where the machine keeps it.
+@derive(Eq, Show) pub enum SetupLog { Here(str), OnMachine(Body) }
 @derive(Copy, Eq, Show) pub enum SetupKind { Worktree, Project, Sandbox, Start }
 @derive(Eq, Show) pub enum SetupStage { Running, Done { ms: Option<u64> }, Failed { why: str } }
 

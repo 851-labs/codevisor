@@ -2,6 +2,8 @@
 namespace client.chats.live
 
 /// What is known of a chat: all up to `cursor`, from its first item here on.
+// Independent: each field is what the server said last about one thing, in events of their own. A goal goes on while
+// the agent asks something, and an update can wait behind both.
 struct Record {
     usage: api.SessionUsage = api.SessionUsage {}, skills: Option<client.chats.AgentSkills> = .None
     question: Option<client.chats.Questionnaire> = .None
@@ -103,6 +105,7 @@ fn seconds_between(from: i64, to: i64) -> u64 {
     if from == 0 || to <= from { 0 } else { ((to - from) / 1000).to_u64() }
 }
 /// The fields of an event about a chat that show here.
+// Not a state: it is read once from what the server wrote, and `session_update` says which fields that kind has.
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Said {
     chat_item_id: Option<str> = .None
     /// The turn that goes on after a prompt that came in the middle.

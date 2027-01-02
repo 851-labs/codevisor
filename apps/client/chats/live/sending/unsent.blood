@@ -3,6 +3,8 @@
 namespace client.chats.live
 
 priv const PREFIX: str = "unsent-message."
+// Not a state: these are the fields of the file, which older versions wrote too. What is open is an `Outgoing`, whose
+// stage is one enum.
 @derive(Eq, std.Json) @std.Json(rename_all: "camelCase") struct Unsent {
     machine: str
     chat: str

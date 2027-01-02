@@ -15,8 +15,8 @@ fn State.open_control(s: State, control: Control, mut cmds: ui.Cmds<Msg>) {
     match s.picker {
         .Ready(h) | .Refused(h, _) => open_control_menu(h, control, mut cmds)
         .Draft(d) => if d.catalog is .Ready { all, selected } { open_control_menu(all[selected], control, mut cmds) }
-        .Pending(_, _) | .Saving(_, _, _) | .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Checking(_)
-        | .Failed(_) => {}
+        .Pending(_, _) | .Saving(_, _, _) | .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Absent(_)
+        | .Checking(_) | .Failed(_) => {}
     }
 }
 priv fn open_control_menu(h: client.models.Harness, control: Control, mut cmds: ui.Cmds<Msg>) {
@@ -41,7 +41,7 @@ fn State.draw_picker(s: State, room: f32, p: kit.Palette, mut v: ui.View<Msg>) {
         .Draft(d) => if d.catalog is .Ready { all, selected } {
             s.draw_options(all[selected], room, p, mut v)
         } else { s.notice(room, p, mut v) }
-        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Checking(_) | .Failed(_) =>
+        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Absent(_) | .Checking(_) | .Failed(_) =>
             s.notice(room, p, mut v)
     }
 }
@@ -133,7 +133,7 @@ pub fn State.model_section(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>
     let detail = if s.picker is .Refused(_, why) { why.clone() } else { "" }
     kit.form_group(mut v, "session", "Model", detail, w, p) { mut v =>
         match s.picker {
-            .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Checking(_) => {
+            .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Absent(_) | .Checking(_) => {
                 let title = if s.picker is .Checking(_) { CHECKING } else { "Loading Models…" }
                 let row = kit.FormRow { title: title.clone(), w, is_first: true }
                 kit.form_row(mut v, "loading", row, p) { mut v => kit.spinner(mut v, "wait", title, 16.0, p) }
