@@ -142,7 +142,11 @@ Everybody on the computer can reach a port of the loopback, also a page in any b
 
 A site can answer 407 itself. Chromium would take that for its own proxy and forget the password, so the door makes a 502 of it, and of every answer whose first line could be read in two ways. To know where an answer begins it takes one request at a time on a connection, as Chromium does anyway.
 
-Each machine has a door of its own with a port that the system picks and a new password each time. `client.web_host` has one state for it: unused, ended, refused, asking, opening or open. It opens with the first page, shuts when the line ends, and opens again by itself when there is another. When only the way changes, as from the relay to a direct path, the port and the password stay. Bytes wait in the network while the other side is slow, so the client holds at most a few pieces of a download.
+Each machine has a door of its own with a port that the system picks and a new password each time. `client.web_host` has one state for it: shut, waiting, refused, asking, opening or open. It opens with the first page and shuts with the last one. In between it keeps its port and its password, also when its line ends. It then waits for another one and answers 502 at once, and only where it leads changes. So a page that is open gets its WebSocket back with its own next try, as hot reload does, and one that couldn't open tries again by itself.
+
+A machine that stops without a word is noticed by the relay only after a minute or more. So when a page has waited for five seconds and nothing at all has come from the machine meanwhile, the door asks its server for `/v1/health` over the same line. If that isn't answered within ten seconds either, whoever waits hears that the machine is away, and the door goes on asking until it is back. A page that takes two minutes on a machine that answers still loads.
+
+Bytes wait in the network while the other side is slow, so the client holds at most a few pieces of a download.
 
 ### Mac packaging and profile migration
 

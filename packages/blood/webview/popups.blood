@@ -20,6 +20,7 @@ pub fn Window.adopt(mut w: Window, slot: u32) -> Option<Page> needs { Pages } {
     w.offer(opener)
     if !attached { return .None }
     w.parents.push((child, w.host))
+    if w.homes.find_index({ pair => pair.0 == opener }) is .Some(at) { w.homes.push((child, w.homes[at].1.clone())) }
     w.keep(child)
     .Some(child)
 }

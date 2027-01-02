@@ -64,6 +64,7 @@ priv layer Server: client.web.Routes, Asked {
     }
     fn offers(machine: client.workspaces.MachineId) -> core.RequestId { core.RequestId.new(9) }
     fn way(machine: client.workspaces.MachineId) -> Option<u64> { .None }
+    fn keep(_machines: Vec<str>) {}
     fn take() -> Vec<client.web.Reply> { [] }
 }
 

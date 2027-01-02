@@ -122,7 +122,7 @@ priv fn line_to(machine: client.workspaces.MachineId) -> Option<str> needs { cli
 /// Gives what the pages hear right away.
 priv fn carry_out(
     move orders: Vec<Order>, line: std.sync.Mutex<client.calls.Line<Open, Answer>>
-    door: worker.ClientEnd<web_door.Job, web_door.Opened>
+    door: worker.ClientEnd<web_door.Job, web_door.News>
 ) -> Vec<client.web.Reply> {
     let replies: Vec<client.web.Reply> = []
     for order in move orders {
@@ -135,6 +135,7 @@ priv fn carry_out(
                 let theirs = web_door.Key { username: session.username, password: std.Redacted.new(session.password) }
                 door.send_latest(.Open { machine: machine.text, line: to, theirs }, { _ => false })
             }
+            .Wait { machine } => door.send_latest(.Wait { machine: machine.text }, { _ => false })
             .Close { machine } => door.send_latest(.Close { machine: machine.text }, { _ => false })
             .Reply { id, route } => replies.push(client.web.Reply { id, route: move route })
         }
@@ -143,7 +144,7 @@ priv fn carry_out(
 }
 
 pub layer Live(
-    line: view std.sync.Mutex<client.calls.Line<Open, Answer>>, door: worker.ClientEnd<web_door.Job, web_door.Opened>
+    line: view std.sync.Mutex<client.calls.Line<Open, Answer>>, door: worker.ClientEnd<web_door.Job, web_door.News>
 ): client.web.Routes needs { client.calls.Addresses } {
     let immediate: std.sync.Mutex<Vec<client.web.Reply>> = std.sync.Mutex.new([])
     let doors: std.sync.Mutex<Doors> = std.sync.Mutex.new(Doors {})
@@ -162,8 +163,18 @@ pub layer Live(
         let page = Open { machine: machine.clone(), endpoint: endpoint.url.clone(), operation: .Session }
         line.with { mut l => l.ask(machine, move page) }
     }
-    fn way(machine: client.workspaces.MachineId) -> Option<u64> { .Some(std.hash.fnv1a(line_to(machine)?)) }
+    fn way(machine: client.workspaces.MachineId) -> Option<u64> {
+        let line = line_to(machine)?
+        let (is_away, returns) = doors.with { d => (d.is_away(machine), d.returns(machine)) }
+        if is_away && needs_door(line) { .None } else { .Some(std.hash.fnv1a("$line $returns")) }
+    }
+    fn keep(machines: Vec<str>) { let _ = carry_out(doors.with({ mut d => d.keep(machines) }), line, door) }
     fn diagnose(machine: client.workspaces.MachineId, authority: str) -> core.RequestId {
+        if doors.with({ d => d.is_away(machine) }) {
+            let id = line.with { mut l => l.next_id() }
+            immediate.with { mut events => events.push(client.web.Reply { id, route: .Diagnosis("machine") }) }
+            return id
+        }
         let endpoint = client.calls.Addresses.address(machine)
         let page = Open {
             machine: machine.clone(), operation: .Diagnose(authority.clone())
@@ -204,7 +215,11 @@ pub layer Live(
     fn take() -> Vec<client.web.Reply> {
         let events = carry_out(doors.with({ mut d => d.follow(line_to) }), line, door)
         for o in move door.take_events() {
-            events.append_move(carry_out(doors.with({ mut d => d.opened(move o) }), line, door))
+            match move o {
+                .Opened(one) => events.append_move(carry_out(doors.with({ mut d => d.opened(move one) }), line, door))
+                .Silent { machine, line: over } => doors.with { mut d => d.noticed(machine, over, .Silent) }
+                .Back { machine, line: over } => doors.with { mut d => d.noticed(machine, over, .There) }
+            }
         }
         for a in move line.with({ mut l => l.take_events() }) {
             if a.response is .Written { continue }

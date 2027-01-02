@@ -12,6 +12,7 @@ pub layer Pages: client.web.Routes {
         }
     }
     fn way(_machine: client.workspaces.MachineId) -> Option<u64> { .None }
+    fn keep(_machines: Vec<str>) {}
     fn diagnose(machine: client.workspaces.MachineId, authority: str) -> core.RequestId {
         queue.with { mut s =>
             s.count += 1

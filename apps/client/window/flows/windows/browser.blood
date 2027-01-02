@@ -25,7 +25,18 @@ pub fn State.browser_turn(mut s: State, mut window: webview.Window, host: u64)
     s.keep_sites(selected)
     if s.sidebar_icons(mut window) { changed = true }
     window.finish()
+    keep_ways(window)
     changed
+}
+/// The way to a machine stays as long as a page of it is open.
+priv fn keep_ways(window: webview.Window) needs { client.web.Routes } {
+    let machines: Vec<str> = []
+    for (_, proxy) in window.proxies() {
+        // The client wrote all of them itself, so each can be read.
+        let machine = (std.json.decode<client.web.Proxy>(proxy) ?? continue).machine
+        if !machines.contains(machine) { machines.push(move machine) }
+    }
+    client.web.Routes.keep(machines)
 }
 
 /// A site ends once no page shows it any more.

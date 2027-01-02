@@ -39,12 +39,7 @@ fn Guest.step(mut g: Guest, own: str, theirs: str, mut first: std.bytes.Bytes) -
     match move look(g.head.view_of(), own, theirs) {
         .More => .Stays
         .Refuse(why) => {
-            g.stage = .Leaving
-            g.until_ns = std.sync.wait_clock_ns() + LEAVING_NS
-            g.head.clear()
-            // So few bytes always have room in a fresh connection.
-            let is_told = (try std.sys.Net.send(g.near, std.bytes.of_str(why.answer()))) is .Ok(_)
-            if is_told && (try std.sys.Net.shutdown_write(g.near)) is .Ok(_) { .Stays } else { .Goes }
+            g.send_away(why)
         }
         .Pass { head, size, wish } => {
             first = move head
@@ -52,6 +47,16 @@ fn Guest.step(mut g: Guest, own: str, theirs: str, mut first: std.bytes.Bytes) -
             .Enters(wish)
         }
     }
+}
+
+/// Says why not, and leaves time to read it.
+fn Guest.send_away(mut g: Guest, why: Refusal) -> GuestNews needs { std.sys.Net } {
+    g.stage = .Leaving
+    g.until_ns = std.sync.wait_clock_ns() + LEAVING_NS
+    g.head.clear()
+    // So few bytes always have room in a fresh connection.
+    let is_told = (try std.sys.Net.send(g.near, std.bytes.of_str(why.answer()))) is .Ok(_)
+    if is_told && (try std.sys.Net.shutdown_write(g.near)) is .Ok(_) { .Stays } else { .Goes }
 }
 
 // Independent: an answer can still run while the next request comes, which is why the two have a field each.
@@ -66,6 +71,9 @@ linear struct Passage {
     /// What the other side hasn't taken yet.
     to_far: Parcel
     to_near: Parcel
+    /// When something last came from the machine, and when Chromium last asked for something or sent a part of it.
+    heard_ns: u64 = 0
+    asked_ns: u64
 }
 enum Stage {
     /// The line to the machine has to prove itself, before the first head goes out.
@@ -128,11 +136,12 @@ fn Passage.open(
     }
     let greeting = Parcel {}
     greeting.bytes.push_str(ticket.greeting())
+    let now = std.sync.wait_clock_ns()
     .Some(Passage {
-        near: move near, far: move far, came: move head, heard: std.bytes.Bytes.new()
+        near: move near, far: move far, came: move head, heard: std.bytes.Bytes.new(), asked_ns: now
         to_far: move greeting, to_near: Parcel {}, answer: .Begins
         stage: .Proving {
-            ticket: ticket.clone(), first: move first, wish, until_ns: std.sync.wait_clock_ns() + ANSWER_NS
+            ticket: ticket.clone(), first: move first, wish, until_ns: now + ANSWER_NS
         }
     })
 }
@@ -156,7 +165,7 @@ fn Passage.far_interest(p: Passage) -> std.sys.Interest {
     }
     interest(reads, !p.to_far.is_empty())
 }
-priv fn interest(reads: bool, writes: bool) -> std.sys.Interest {
+fn interest(reads: bool, writes: bool) -> std.sys.Interest {
     let wants = std.sys.Interest.empty()
     if reads { wants = wants.with(.Readable) }
     if writes { wants = wants.with(.Writable) }
@@ -170,6 +179,15 @@ fn Passage.until(p: Passage) -> Option<u64> {
         .Body(_) | .Tunnel { .. } | .Ending => .None
     }
 }
+/// Since when Chromium waits for the machine to say something, if it does.
+fn Passage.waits_since(p: Passage) -> Option<u64> {
+    let waits = match p.stage {
+        .Proving { .. } | .Asked { .. } => true, .Body(_) => p.answer is .Begins, .Tunnel { .. } | .Ending => false
+    }
+    if waits { .Some(p.asked_ns) } else { .None }
+}
+/// The machine isn't there any more. Whoever waits for it hears so, and false says that nobody is left to hear it.
+fn Passage.lose(mut p: Passage) -> bool { p.waits_since().is_some() && p.end_with(.Away) }
 /// Carries on as far as both sides let it. False when it is over.
 fn Passage.step(mut p: Passage, own: str, theirs: str) -> bool needs { std.sys.Net } {
     if p.until() is .Some(until) && std.sync.wait_clock_ns() >= until { let _ = p.end_with(.Away) }
@@ -212,7 +230,7 @@ priv fn Passage.take_far(mut p: Passage) -> bool needs { std.sys.Net } {
             match pull(p.far, mut p.heard, LONGEST_HEAD) {
                 .Nothing => return true
                 .End | .Broken => return p.end_with(.Away)
-                .Some(_) => {}
+                .Some(_) => p.heard_ns = std.sync.wait_clock_ns()
             }
             if head_size(p.heard.view_of()).is_none() { return p.heard.len() < LONGEST_HEAD || p.end_with(.Away) }
             let status = status_of(p.heard.view_of()) ?? 0
@@ -231,7 +249,7 @@ priv fn Passage.take_far(mut p: Passage) -> bool needs { std.sys.Net } {
             match if is_begin { pull(p.far, mut p.heard, CHUNK) } else { pull(p.far, mut p.to_near.bytes, CHUNK) } {
                 .Nothing => return true
                 .End | .Broken => return false
-                .Some(_) => {}
+                .Some(_) => p.heard_ns = std.sync.wait_clock_ns()
             }
             if !is_begin || p.heard.len() < STATUS_SIZE { return true }
             if !may_pass(status_of(p.heard.view_of()) ?? 0) { return p.end_with(.Away) }
@@ -240,7 +258,8 @@ priv fn Passage.take_far(mut p: Passage) -> bool needs { std.sys.Net } {
             true
         }
         .Tunnel { near, far: .Runs } => match pull(p.far, mut p.to_near.bytes, CHUNK) {
-            .Nothing | .Some(_) => true
+            .Nothing => true
+            .Some(_) => { p.heard_ns = std.sync.wait_clock_ns(); true }
             .Broken => false
             .End => {
                 p.stage = .Tunnel { near, far: .Ended }
@@ -276,6 +295,7 @@ priv fn Passage.take_near(mut p: Passage, own: str, theirs: str) -> bool needs {
                 // Answers to what was asked before can still be on their way, and a tunnel would begin in the middle.
                 .Refuse(_) | .Pass { wish: .Tunnel | .Upgrade, .. } => false
                 .Pass { head, size, wish: .Body(n) } => {
+                    p.asked_ns = std.sync.wait_clock_ns()
                     p.to_far.bytes = move head
                     p.came.consume(size)
                     p.stage = .Body(n)
@@ -292,6 +312,7 @@ priv fn Passage.take_near(mut p: Passage, own: str, theirs: str) -> bool needs {
                     .Some(n) => n
                 }
             } else { p.pass_on(left) }
+            p.asked_ns = std.sync.wait_clock_ns()
             p.stage = .Body(left - taken)
             true
         }

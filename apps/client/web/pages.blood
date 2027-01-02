@@ -16,6 +16,8 @@ pub service Routes {
     fn connect(machine: client.workspaces.MachineId) -> core.RequestId
     /// Another number once another way leads to the machine, as after it was gone. None while it can't be reached.
     fn way(machine: client.workspaces.MachineId) -> Option<u64>
+    /// What has to stay for pages that are open on these machines. It is said after each turn of the pages.
+    fn keep(machines: Vec<str>)
     fn diagnose(machine: client.workspaces.MachineId, authority: str) -> core.RequestId
     fn restore(machine: client.workspaces.MachineId, pane: str) -> core.RequestId
     fn publish(machine: client.workspaces.MachineId, pane: str, navigation: Navigation)
