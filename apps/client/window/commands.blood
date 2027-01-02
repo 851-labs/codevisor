@@ -132,7 +132,7 @@ priv fn Command.shows_in_main(c: Command) -> bool {
 fn State.menu_keys(s: State) -> client.sidebar.MenuKeys {
     client.sidebar.MenuKeys { archive: s.first_chord(.ArchiveWorkspace), close_tab: s.first_chord(.Close) }
 }
-priv fn State.first_chord(s: State, c: Command) -> Option<kit.Chord> {
+fn State.first_chord(s: State, c: Command) -> Option<kit.Chord> {
     let all = s.commands.keymap.chords_of(c.id())
     if all.is_empty() { .None } else { .Some(all[0]) }
 }
@@ -295,7 +295,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         }
         .ToggleDebugOverlay => s.tools.toggle_hud()
         .SearchSettings => {}
-        .ArchiveBot => s.bots.begin(.Archive)
+        .ArchiveBot => if s.bots.destination() is .Some(key) { s.bots.archive(key, true, s.known, now) }
         .NewBot | .Bots => {
             if c is .NewBot { s.bots.new_bot(s.known) }
             s.side = .Bots

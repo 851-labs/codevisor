@@ -51,14 +51,11 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
             }
         }
         .Confirm(f) => {
-            o.title = "${f.action.title()} “${f.name}”?"
+            o.title = "Delete ${f.name}?"
+            o.text = "Its chat and worktrees will be removed. Unpushed work will be lost."
             o.confirm_title = f.action.title()
             o.header = .Leading
-            o.is_destructive = f.action is .Delete
-            if o.is_destructive {
-                o.title = "Delete ${f.name}?"
-                o.text = "Its chat and worktrees will be removed. Unpushed work will be lost."
-            }
+            o.is_destructive = true
         }
         .Queued(f) | .Saving(_, f) => {
             o.title = f.action.title()

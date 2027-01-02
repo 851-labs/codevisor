@@ -25,7 +25,7 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
         let group = "machine:${m.id.text}"
         let active: Vec<kit.navigation.Item> = []
         for j in 0..d.records.len() {
-            let pending = s.editor.preview(d.machine, d.records[j])
+            let pending = s.preview(d.machine, d.records[j])
             let b: view api.Bot = match pending { .Some(item) => item, .None => d.records[j] }
             let _ = s.index.insert(bot_key(d.machine, b), (i, j))
             let item = bot_row(d.machine, b)
@@ -86,7 +86,7 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
     rows.append_move(move online)
     rows.append_move(move offline)
     if s.groups.sync is .Refused(why) | .Offline(why) {
-        let retry = kit.navigation.Item.new("sync", "Reload groups", client.icons.Icon.Again.symbol())
+        let retry = kit.navigation.Item.new("sync", "Reload sections", client.icons.Icon.Again.symbol())
         retry.subtitle = why.clone()
         retry.height = 48.0
         rows.push(move retry)
@@ -97,12 +97,22 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
         item.height = 48.0
         rows.push(move item)
     }
+    s.add_refused_archives(mut rows)
     s.section(mut rows, "archive", "Archived", move archived)
     s.order = [r.id.clone() for r in rows if r.id.starts_with("bot:")]
     if s.selected is .Some(key) && s.find(key) is .None && !s.is_feed(key) { s.selected = .None }
     s.pages.retain(s.index)
     s.open_page(now)
     s.list.apply(move rows, s.selected.clone(), .None, now)
+}
+/// A bot as it will be once its machine has what the person did.
+priv fn State.preview(s: State, machine: client.workspaces.MachineId, b: api.Bot) -> Option<api.Bot> {
+    let edited = s.editor.preview(machine, b)
+    let is_archived = s.keeps_archived(machine, b)
+    if is_archived == b.is_archived { return move edited }
+    let out = edited ?? b.clone()
+    out.is_archived = is_archived
+    .Some(move out)
 }
 priv fn State.section(
     s: State, mut rows: Vec<kit.navigation.Item>, id: str, name: str, move children: Vec<kit.navigation.Item>

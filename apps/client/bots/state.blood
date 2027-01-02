@@ -11,8 +11,10 @@ pub enum Msg {
     Sheet(kit.DialogMsg), Call, More, Manage(str)
     Talk(str, client.bot_pages.Msg)
     Project(client.bot_projects.Msg)
-    Shift(str, bool), Ordered(core.RequestId)
-    Arrange(client.filing.Arrange), For(str, Action)
+    Ordered(core.RequestId)
+    Arrange(client.filing.Arrange), For(str, Action), Archive(str, bool), ArchiveSent(str, core.RequestId)
+    /// The chat of a bot was read, or is to be read again. The window files it with those of Code.
+    Mark(client.workspaces.WorkspaceChange)
     Editor(Edit), Sent(Purpose, core.RequestId)
     List(kit.navigation.Msg)
     Asked(client.workspaces.MachineId, core.RequestId)
@@ -27,6 +29,8 @@ pub struct State {
     priv homes: Map<str, client.workspaces.BotSession> = Map.new<str, client.workspaces.BotSession>()
     priv projects: client.bot_projects.State = .Closed
     priv pages: client.bot_pages.Pages = client.bot_pages.Pages.new()
+    priv archiving: Vec<Archiving> = []
+    priv archive_key: Option<kit.Chord> = .None
     priv groups: client.filing.Groups = client.filing.Groups.new()
     priv sheet: kit.DialogState = kit.DialogState.new()
     priv profiles: ProfileList = .Needed
@@ -59,7 +63,6 @@ pub fn State.set_feed(mut s: State, new_posts: Option<u64>) -> bool {
 /// Whether the page belongs to the feed. What somebody is doing to a bot comes first.
 pub fn State.shows_feed(s: State) -> bool {
     s.selected == .Some(client.filing.FEED_ROW.clone()) && s.editor is .Closed && s.projects is .Closed
-        && s.groups.prompt is .Closed
 }
 fn State.is_feed(s: State, id: str) -> bool { s.new_posts.is_some() && id == client.filing.FEED_ROW }
 
@@ -72,6 +75,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, shows: bool) -> Ve
         }
     }
     s.ask_editor(mut out)
+    s.ask_archiving(mut out)
     if shows && s.selected is .Some(key) {
         for m in move s.pages.ask(key) { out.push(.Talk(key.clone(), move m)) }
     }
@@ -135,10 +139,11 @@ pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, 
             s.begin(.Edit)
             return false
         }
-        .Call => return false
-        .More => { s.menu(s.selected, .Button, mut cmds); return false }
+        .Call | .Mark(_) => return false
+        .More => { s.more_menu(mut cmds); return false }
         .Ordered(id) => { s.placement.sent(id); return false }
-        .Shift(key, up) => s.shift(key, up)
+        .Archive(key, on) => { s.archive(key, on, known, cmds.now()); return false }
+        .ArchiveSent(key, id) => { s.archive_sent(key, id); return false }
         .Talk(key, m) => {
             if m is .Full && s.selected != .Some(key.clone()) { s.reopen(key, known, cmds.now()) }
             let published = m is .Published(_)
@@ -201,6 +206,7 @@ pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, 
                 .Some(.Selected { id, by }) => {
                     if id == "order-error" { s.placement = .Idle }
                     if id == "sync" { s.groups.on(.Retry) }
+                    s.retry_archiving(id)
                     if s.contains(id) {
                         s.changed()
                         s.selected = .Some(move id)
@@ -213,7 +219,7 @@ pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, 
                     for d in mut s.directories { if id == "retry:${d.machine.text}" { d.load = .Needed } }
                 }
                 .Some(.Dropped { id, group, before }) => s.drop(id, group, before)
-                .Some(.Menu(key)) => { s.menu(key, .Row, mut cmds); return false }
+                .Some(.Menu(key)) => { s.row_menu(key, known, mut cmds); return false }
                 .Some(.Toggled(id)) => {
                     s.changed()
                     if s.folded.contains(id) { s.folded.retain { one => one != id } } else { s.folded.push(move id) }
@@ -268,12 +274,15 @@ priv fn State.receive(mut s: State, move e: client.workspaces.BotEvent, now: u64
         return
     }
     if e.answer is .Sections(result) { s.groups.answer(e.id, result.clone()); s.changed(); return }
+    if s.hear_archived(e) { return }
     if !(e.answer is .Listed(_)) { s.answer(move e); return }
     let .Listed(result) = move e.answer else { return }
     let .Some(i) = s.directories.find_index({ d => d.load is .Waiting(id) && id == e.id }) else { return }
     match move result {
         .Ok(records) => {
             s.cache = .Records
+            let machine = s.directories[i].machine.clone()
+            s.settle_archiving(machine, records)
             s.directories[i].records = move records
             s.directories[i].load = .Ready
         }
@@ -287,7 +296,7 @@ pub fn State.reopen(mut s: State, id: str, known: client.workspaces.Snapshot, no
     if s.is_feed(id) { return s.open_feed(now) }
     let (i, j) = s.index.lookup(id) ?? return
     let bot = s.directories[i].records[j]
-    let group = if bot.is_archived { "archive" } else {
+    let group = if s.is_archived(id) { "archive" } else {
         s.groups.parent(bot.id) ?? "machine:${s.directories[i].machine.text}"
     }
     s.folded.retain { one => one != group }

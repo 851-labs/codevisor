@@ -1,0 +1,108 @@
+/// Archives a bot and brings it back. Each undoes the other, so neither asks, and the list shows it at once.
+namespace client.bots
+
+struct Archiving {
+    machine: client.workspaces.MachineId
+    id: str
+    name: str
+    is_archived: bool
+    stage: ArchivingStage = .Queued
+}
+enum ArchivingStage { Queued, Sent(core.RequestId), Refused(str) }
+fn Archiving.key(one: Archiving) -> str { "bot:${one.machine.text}:${one.id}" }
+
+/// What the person wants last, which its machine may not have heard.
+fn State.keeps_archived(s: State, machine: client.workspaces.MachineId, b: api.Bot) -> bool {
+    let out = b.is_archived
+    for one in s.archiving {
+        if one.id == b.id && one.machine == machine && !(one.stage is .Refused(_)) { out = one.is_archived }
+    }
+    out
+}
+fn State.is_archived(s: State, key: str) -> bool {
+    let (i, j) = s.index.lookup(key) ?? return false
+    s.keeps_archived(s.directories[i].machine, s.directories[i].records[j])
+}
+pub fn State.can_archive(s: State) -> bool {
+    s.editor is .Closed && s.selected is .Some(key) && s.find(key).is_some() && !s.is_archived(key)
+}
+/// The bot on screen makes room for the one that moves up into its place, else for the one above.
+pub fn State.archive(mut s: State, key: str, is_archived: bool, known: client.workspaces.Snapshot, now: u64) {
+    let (i, j) = s.index.lookup(key) ?? return
+    if s.is_archived(key) == is_archived { return }
+    let leaves = is_archived && s.selected == .Some(key.clone())
+    let next = s.neighbor(key)
+    let b = s.directories[i].records[j]
+    let one = Archiving {
+        machine: s.directories[i].machine.clone(), id: b.id.clone(), name: b.name.clone(), is_archived
+    }
+    s.archiving.retain { old => old.key() != key || !(old.stage is .Refused(_)) }
+    s.archiving.push(move one)
+    if leaves {
+        if next is .Some(id) { return s.reopen(id, known, now) }
+        s.selected = .None
+        s.changed()
+    }
+    s.rebuild(known, now)
+}
+priv fn State.neighbor(s: State, key: str) -> Option<str> {
+    let rows = [r.id.clone() for r in s.list.items() if r.id.starts_with("bot:") && r.parent != .Some("archive")]
+    let i = rows.find_index({ id => id == key }) ?? return .None
+    if i + 1 < rows.len() { .Some(rows[i + 1].clone()) } else if i > 0 { .Some(rows[i - 1].clone()) } else { .None }
+}
+
+fn State.ask_archiving(s: State, mut out: Vec<Msg>) needs { client.workspaces.Bots } {
+    for i in 0..s.archiving.len() {
+        let one = s.archiving[i]
+        // A machine hears them in the order of the person.
+        if !(one.stage is .Queued) || s.archiving.find_index({ old => old.key() == one.key() }) != .Some(i) { continue }
+        let change = api.UpdateBotRequest { is_archived: .Some(one.is_archived) }
+        out.push(.ArchiveSent(one.key(), client.workspaces.Bots.ask(one.machine, .Update(one.id.clone(), change))))
+    }
+}
+fn State.archive_sent(mut s: State, key: str, id: core.RequestId) {
+    for one in mut s.archiving { if one.key() == key && one.stage is .Queued { one.stage = .Sent(id); return } }
+}
+/// Whether it was the answer to one of these.
+fn State.hear_archived(mut s: State, e: client.workspaces.BotEvent) -> bool {
+    let i = s.archiving.find_index({ one => one.stage is .Sent(id) && id == e.id }) ?? return false
+    let .Saved(result) = e.answer else { return false }
+    let key = s.archiving[i].key()
+    s.cache = .Records
+    match result {
+        .Ok(b) => for d in mut s.directories {
+            if d.machine != s.archiving[i].machine { continue }
+            for old in mut d.records { if old.id == b.id { old = b.clone() } }
+        }
+        // Whoever changed their mind since doesn't have to hear of it.
+        .Err(why) => if s.archiving.count({ one => one.key() == key }) == 1 {
+            s.archiving[i].stage = .Refused(why.message())
+            return true
+        }
+    }
+    s.archiving.retain { one => !(one.stage is .Sent(id) && id == e.id) }
+    true
+}
+/// A list from the machine settles what was refused before.
+fn State.settle_archiving(mut s: State, machine: client.workspaces.MachineId, records: Vec<api.Bot>) {
+    s.archiving.retain { one =>
+        one.machine != machine || records.any({ b => b.id == one.id && b.is_archived != one.is_archived })
+    }
+}
+priv const RETRY_ARCHIVING: str = "retry-archiving"
+fn State.add_refused_archives(s: State, mut rows: Vec<kit.navigation.Item>) {
+    for one in s.archiving {
+        let .Refused(why) = one.stage else { continue }
+        let title = if one.is_archived { "Retry archiving ${one.name}" } else { "Retry unarchiving ${one.name}" }
+        let row = kit.navigation.Item.new(
+            "$RETRY_ARCHIVING:${one.key()}", title, client.icons.Icon.Again.symbol()
+        )
+        row.is_fixed = true
+        row.subtitle = why.clone()
+        row.height = 48.0
+        rows.push(move row)
+    }
+}
+fn State.retry_archiving(mut s: State, row: str) {
+    for one in mut s.archiving { if row == "$RETRY_ARCHIVING:${one.key()}" { one.stage = .Queued } }
+}

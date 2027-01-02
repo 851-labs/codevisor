@@ -108,7 +108,6 @@ pub fn State.shows_back(s: State) -> bool {
 pub fn State.toolbar(
     s: State, at: ui.Rect, left: f32, width: f32, callable: bool, p: kit.Palette, mut v: ui.View<Msg>
 ) {
-    if !(s.groups.prompt is .Closed) { return }
     let key = s.selected.clone() ?? return
     let b = s.find(key) ?? return
     let page = s.pages.current(key) ?? return
@@ -150,7 +149,7 @@ priv fn State.header(
         "${b.name} & ${client.bot_pages.participants(t, b.id)}"
     } else { b.name.clone() }
     let font = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
-    let editable = !b.is_archived && page.home()
+    let editable = !s.is_archived(key) && page.home()
     let arrow = if editable { 13.0 } else { 0.0 }
     let width = std.num.min(room, std.num.max(64.0, std.f32.ceil(v.measure_text(name, font)) + 24.0 + arrow))
     let title = kit.truncate(mut v, name, font, width - 24.0 - arrow, .Tail)
