@@ -1,8 +1,11 @@
 #define _DEFAULT_SOURCE
 #include <assert.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 uint64_t cv_voice_open(uint64_t);
@@ -56,9 +59,48 @@ static void follow_default(void) {
     puts("call followed another speaker");
 }
 
+static double seconds(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return now.tv_sec + now.tv_nsec / 1e9;
+}
+
+static pid_t talk(void) {
+    assert(system("pactl load-module module-null-sink sink_name=voice_mic >/dev/null && pactl set-default-sink voice_test && pactl set-default-source voice_mic.monitor") == 0);
+    pid_t talking = fork();
+    if (talking == 0) {
+        execlp("paplay", "paplay", "--raw", "--rate=48000", "--channels=1", "--format=s16le", "-d", "voice_mic", "/dev/zero", (char *)NULL);
+        _exit(1);
+    }
+    assert(talking > 0);
+    usleep(300000);
+    return talking;
+}
+
+static void hear_everything(void) {
+    pid_t talking = talk();
+    for (int round = 0; round < 4; ++round) {
+        uint64_t handle = cv_voice_open(1);
+        assert(wait_for(handle, 1) == 1);
+        uint8_t frame[1920] = {0};
+        int heard = 0;
+        const double end = seconds() + 3;
+        for (double play_at = 0, now; (now = seconds()) < end; usleep(5000)) {
+            assert(cv_voice_status(handle) == 1);
+            heard += cv_voice_read(handle, frame, sizeof frame) != 0;
+            if (now >= play_at && cv_voice_write(handle, frame, sizeof frame)) play_at = play_at + 0.04 < now ? now + 0.02 : play_at + 0.02;
+        }
+        printf("heard %d frames in three seconds\n", heard);
+        assert(heard >= 140);
+        close_device(handle);
+    }
+    assert(kill(talking, SIGTERM) == 0 && waitpid(talking, NULL, 0) == talking);
+}
+
 int main(void) {
     exercise(0);
     exercise(1);
+    hear_everything();
     follow_default();
     int delays[] = {0, 1, 3, 7, 10, 15, 25, 50};
     for (size_t i = 0; i < sizeof delays / sizeof delays[0]; ++i) {

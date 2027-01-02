@@ -7,7 +7,7 @@ enum Route {
     Opening { since: u64 }
     Ready
     /// The system has other devices now, or the last ones broke.
-    Switching { since: u64 }
+    Switching { attempt: Attempt }
     /// There is no device to talk or to listen with. The line stays, and somebody can plug one in.
     Gone { since: u64, attempt: Attempt }
 }
@@ -20,6 +20,9 @@ priv const ASKING_MS: u64 = 120_000
 /// An echo canceller can take a second to open.
 priv const SWITCHING_MS: u64 = 5_000
 priv const REST_MS: u64 = 1_000
+/// New devices need a moment. An echo canceller that takes speakers while they wake up hears nothing for as long as it
+/// is open, and a headset often changes twice.
+priv const SETTLE_MS: u64 = 250
 /// A call costs money, also when nobody can say a word.
 priv const GONE_MS: u64 = 60_000
 
@@ -34,12 +37,16 @@ fn Route.step(mut r: Route, status: client.voice.device.Status, how: Use, now: u
             .Opening | .Denied => if now > since + ASKING_MS { .Fail(.Timeout) } else { .Stay }
         }
         .Ready => match status {
-            .RouteChanged | .Unavailable => { r = .Switching { since: now }; .Reopen }
+            .RouteChanged | .Unavailable => r.settle(now)
             .Ready | .Opening | .Denied => .Stay
         }
-        .Switching { since } => match status {
+        .Switching { attempt: .Resting { until } } => if now < until { .Stay } else {
+            r = .Switching { attempt: .Opening { since: now } }
+            .Reopen
+        }
+        .Switching { attempt: .Opening { since } } => match status {
             .Ready => { r = .Ready; .Stay }
-            .RouteChanged => .Reopen
+            .RouteChanged => r.settle(now)
             .Unavailable => r.lose(how, now)
             .Opening | .Denied => if now > since + SWITCHING_MS { r.lose(how, now) } else { .Stay }
         }
@@ -60,6 +67,10 @@ fn Route.step(mut r: Route, status: client.voice.device.Status, how: Use, now: u
             }
         }
     }
+}
+priv fn Route.settle(mut r: Route, now: u64) -> RouteStep {
+    r = .Switching { attempt: .Resting { until: now + SETTLE_MS } }
+    .Close
 }
 /// A preview without speakers has nothing to wait for.
 priv fn Route.lose(mut r: Route, how: Use, now: u64) -> RouteStep {
