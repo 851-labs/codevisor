@@ -113,33 +113,22 @@ priv fn decoded(text: str) -> Option<str> {
 pub fn Link.to(place: Place, row: str) -> Link { Link { place: place.clone(), row: row.clone() } }
 
 priv const SCHEME: str = "codevisor://settings/"
-/// "codevisor://settings/general#ask-before-quitting".
+/// Its name in lists and searches: "codevisor://settings/general#ask-before-quitting".
 pub fn Link.to_text(l: Link) -> str {
     if l.row.is_empty() { "$SCHEME${l.place.id()}" } else { "$SCHEME${l.place.id()}#${encoded(l.row)}" }
 }
-/// Nothing for a link to somewhere else, and for a page that this version doesn't have.
-pub fn Link.from_text(text: str) -> Option<Link> {
-    let rest = std.text.strip_prefix(text, SCHEME) catch { std.NotFound { .. } => return .None }
-    let parts = std.text.split(rest, "#")
-    let place = Place.from_id(parts[0])?
-    .Some(Link { place, row: if parts.len() > 1 { decoded(parts[1])? } else { "" } })
-}
 
-test "a link reads as it was written" {
+test "each place and row has a name, and a place is found by its own" {
     let link = Link.to(.General, "ask-before-quitting")
     assert link.to_text() == "codevisor://settings/general#ask-before-quitting"
-    assert Link.from_text(link.to_text()) == .Some(link)
-    assert Link.from_text("codevisor://settings/shortcuts") == .Some(Link { place: .Shortcuts })
-    assert Link.from_text("codevisor://settings/horoscope") is .None && Link.from_text("https://example.com") is .None
+    assert Place.from_id("shortcuts") == .Some(.Shortcuts) && Place.from_id("horoscope") is .None
 }
 test "a link to one thing and a row of it takes any name" {
     let link = Link.to(.Harness("my agent/2#"), "on studio")
     assert link.to_text() == "codevisor://settings/harnesses/my%20agent%2F2%23#on%20studio"
-    assert Link.from_text(link.to_text()) == .Some(link.clone())
-    assert Link.from_text("codevisor://settings/general/else") is .None
+    assert Place.from_id(link.place.id()) == .Some(link.place.clone()) && Place.from_id("general/else") is .None
     for place in [Place.LinkedAccounts, .ConnectedAgents] {
-        let link = Link { place: place.clone() }
-        assert Link.from_text(link.to_text()) == .Some(link) && place.in_list() == .Account
+        assert Place.from_id(place.id()) == .Some(place.clone()) && place.in_list() == .Account
     }
     assert link.place.in_list() == .Harnesses && Place.Developer.in_list() == .Developer
 }

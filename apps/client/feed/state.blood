@@ -214,6 +214,7 @@ pub fn State.hear(
     mut s: State, change: posts.Change, from: client.workspaces.MachineId, now: u64
 ) {
     if change is .Posted(post) { s.share_pictures(post.id) }
+    if change is .Deleted(id) { s.forget_answers(id) }
     s.timeline.apply(change, from)
     if change is .Posted(_) {
         // A new post is from now.

@@ -193,7 +193,10 @@ priv fn State.take_answer(mut s: State, e: posts.FeedEvent, now: u64) {
         .Deleted(id, answer) => {
             let .Some(errand) = s.errands.take(id) else { return }
             match answer {
-                .Ok(_) => s.timeline.delete(errand.post().to_owned())
+                .Ok(_) => {
+                    s.forget_answers(errand.post())
+                    s.timeline.delete(errand.post().to_owned())
+                }
                 .Err(failure) => s.complain("The post couldn’t be deleted", failure.message())
             }
         }

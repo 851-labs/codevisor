@@ -37,6 +37,8 @@ fn State.reply_to(mut s: State, key: u64) {
     let near = s.people_in(post.root)
     s.compose.open(.Reply(move post), move near)
 }
+/// Before a post is deleted: nobody can get to what was begun as an answer to it any more.
+fn State.forget_answers(mut s: State, post: str) { for id in s.timeline.with_replies(post) { s.compose.forget(id) } }
 /// The keys of those who are in a thread, for they are who somebody mentions there first.
 priv fn State.people_in(s: State, root: str) -> Vec<str> {
     let .Some(thread) = s.timeline.thread(root) else { return [] }
