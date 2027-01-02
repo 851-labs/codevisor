@@ -1,31 +1,39 @@
-/// Who may put a newer version in the place of this app. Where that is only an administrator, `codevisor-update` has a
-/// mode that waits as one until the guard needs it, and says how to start it.
+/// Who may put another version in the place of this app. Where that is only an administrator, `codevisor-update` has
+/// the system ask for one. The right holds until the change is done, also for a way back after a failed first start.
 namespace client.installed
 
 priv const LONGEST_RIGHTS_MS: u64 = 20_000
-const NO_ADMIN: str = "The system couldn’t ask for an administrator. Move Codevisor to your own Applications folder, then try again."
+/// So long the system's question may stay open.
+priv const LONGEST_QUESTION_MS: u64 = 15 * 60_000
+/// Somebody cancelled the question.
+priv const CANCELLED: u8 = 78
 
-/// What `codevisor-update rights <plan>` answers. `None` is also the answer while the mode for it waits already.
-@derive(Eq, Show, std.Json) @std.Json(rename_all: "snake_case") enum RightsAnswer {
-    None, Ask { command: str }, Impossible { why: str }
+/// Elsewhere than on a Mac every version is in a folder of the person. An updater from before the question doesn't know
+/// it and can't ask either.
+fn Setup.rights(s: Setup) -> client.updates.Rights needs { Computer, std.tasks.Tasks, std.sys.Process } {
+    let .Folder { path } = s.place else { return .Enough }
+    if s.call(["can-replace", path.clone()], LONGEST_RIGHTS_MS) is .Some(end) && end.status is .Code { code: 0 } {
+        match std.text.trim(end.stdout) {
+            "yes" => return .Enough, "after a question" => return .NeedsAdmin, "no" => return .Impossible
+            _ => {}
+        }
+    }
+    if Computer.can_replace(path) { .Enough } else { .Impossible }
 }
-fn RightsAnswer.shown(a: RightsAnswer) -> client.updates.Rights {
-    match a { .None => .Enough, .Ask { .. } => .NeedsAdmin, .Impossible { why } => .Impossible(why.clone()) }
+/// `plan` is what the change goes by: the plan of an update, or the record of the last one for the way back from it.
+fn Setup.ask_admin(
+    s: Setup, plan: str, words: str
+) -> client.updates.Permission needs { std.tasks.Tasks, std.sys.Process } {
+    let .Some(end) = s.call(["allow", plan.clone(), words.clone()], LONGEST_QUESTION_MS) else {
+        return .Refused(NO_ANSWER)
+    }
+    match end.status {
+        .Code { code: 0 } => .Given
+        .Code { code } if code == CANCELLED => .Cancelled
+        _ => {
+            let why = std.text.trim(end.stderr)
+            .Refused(if why.is_empty() { NO_ANSWER.clone() } else { why.clone() })
+        }
+    }
 }
-
-/// Whether this account may do it by itself. Elsewhere than on a Mac every version is in a folder of the person.
-fn Setup.may_replace(s: Setup) -> bool needs { Computer } {
-    !(s.place is .Folder { path }) || Computer.can_replace(path)
-}
-/// An updater from before this question says nothing that can be read, and can't do it either.
-fn App.rights(a: App, s: Setup, release: client.updates.Release) -> RightsAnswer needs {
-    Computer, std.tasks.Tasks, std.sys.Fs, std.sys.Process
-} {
-    if s.may_replace() { return .None }
-    let refused = RightsAnswer.Impossible { why: client.updates.Trouble.NotAllowed.reason() }
-    let plan = a.plan(s, release, std.os.current_pid().to_u64())
-    let .Some(path) = a.write(PLAN, std.json.encode(plan)) else { return refused }
-    let .Some(end) = s.call(["rights", path], LONGEST_RIGHTS_MS) else { return refused }
-    if !(end.status is .Code { code: 0 }) { return refused }
-    (try std.json.decode<RightsAnswer>(end.stdout)).ok() ?? refused
-}
+priv const NO_ANSWER: str = "No administrator has allowed it. Try again."

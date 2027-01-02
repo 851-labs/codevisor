@@ -146,17 +146,15 @@ fn update_own(
 fn may_replace_own(
     state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, release: client.updates.Release
     asker: Asker
-) -> bool needs { client.updates.OwnUpdates, worker.Wake, std.tasks.Tasks } {
-    match client.updates.OwnUpdates.rights(release) {
+) -> bool needs { client.updates.OwnUpdates, worker.Wake } {
+    match client.updates.OwnUpdates.rights() {
         .Enough => return true
-        .Impossible(why) => { fail_own(state, why); return false }
+        .Impossible => { fail_own(state, client.updates.Trouble.NotAllowed.reason()); return false }
         .NeedsAdmin => {}
     }
     if asker is .Elsewhere { fail_own(state, NEEDS_SOMEBODY); return false }
-    show_own(state, work("Waiting for an administrator…"))
-    // The window stands still while the system asks, so it gets a moment to say so first.
-    std.tasks.sleep(std.time.millis(STEP_MS / 2)) ?? return false
-    match client.updates.OwnUpdates.ask_admin(release) {
+    show_own(state, work(ASKING))
+    match client.updates.OwnUpdates.ask_admin(.Update(release.clone())) {
         .Given => return true
         .Refused(why) => fail_own(state, why)
         .Cancelled => {
@@ -295,5 +293,6 @@ const LOOKING: str = "Checking for the update…"
 const NOT_CHECKED: str = "Couldn’t check for updates."
 priv const NOTHING_NEWER: str = "There is no newer version any more. Check the channel of your updates in Settings."
 priv const NOT_KEPT: str = "Codevisor could not keep a copy of this version, so it did not update."
+const ASKING: str = "Waiting for an administrator…"
 priv const NEEDS_SOMEBODY: str = "An administrator has to allow the update. Start it in Codevisor on that computer."
 priv const NOT_ENDED: str = "Codevisor didn’t close, so it wasn’t updated. Quit Codevisor, open it and try again."

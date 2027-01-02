@@ -8,7 +8,6 @@ priv layer OwnerOf(computer: Owner): Computer {
     fn has_own_server(_data: str) -> bool { computer.has_server }
     fn info(_name: str) -> str { "the key" }
     fn can_replace(_folder: str) -> bool { computer.can_replace }
-    fn run_as_admin(command: str, _words: str) -> AdminAnswer { if command == "allowed" { .Ran } else { .Cancelled } }
     fn is_own(_process: i64) -> bool { false }
     fn start_agent(_name: str) {}
     fn agent_answer() -> AgentAnswer { .Pending }
@@ -155,41 +154,44 @@ exit 3
         assert setup.call(["check"], 1_000) is .None
     }
 }
-priv const KNOWS_RIGHTS: str = r#"#!/bin/sh
+priv const ASKS: str = r#"#!/bin/sh
 here=$(dirname "$0")
-echo "$1" >> "$here/asked"
+echo "$*" >> "$here/asked"
 case "$1" in
-check) echo '{"state":"offered","offer":{"version":"2.0.0","build":6,"package":{"system":"s","url":"u","bytes":4,"sha256":""}},"staged":""}' ;;
-rights) cat "$here/answer" ;;
+can-replace) cat "$here/answer" ;;
+allow) echo "It didn't work" >&2; exit "$(cat "$here/code")" ;;
 *) exit 64 ;;
 esac
 "#
-@tag("live") test "where only an administrator may replace the app, the updater says what to run, and nothing else is run" {
+@tag("live") test "the updater says who may replace the app, and has the system ask for an administrator" {
     provide { std.sys.Host, std.tasks.PoolTasks, OwnerOf(Owner { can_replace: false }) } {
         let dir = std.r#test.TempDir.with_prefix("rights")?
         defer dir.close_quiet()
-        let (app, setup) = (app_in(dir.path()), setup_in(dir.path()))
-        std.sys.write_text(setup.program, KNOWS_RIGHTS)?
+        let setup = setup_in(dir.path())
+        std.sys.write_text(setup.program, ASKS)?
         let chmod = std.sys.command("/bin/chmod")
         chmod.args = ["755", setup.program.clone()]
         let _ = std.sys.Process.run(chmod)?
-        let release = client.updates.Release { version: "2.0.0", build: 6, folder: "/there" }
         for (answer, expected) in [
-            (r#""none""#, client.updates.Rights.Enough)
-            (r#"{"ask":{"command":"'/a b/updater' root"}}"#, client.updates.Rights.NeedsAdmin)
-            (r#"{"impossible":{"why":"No"}}"#, client.updates.Rights.Impossible("No"))
-            ("what?", client.updates.Rights.Impossible(client.updates.Trouble.NotAllowed.reason()))
+            ("yes\n", client.updates.Rights.Enough), ("after a question\n", client.updates.Rights.NeedsAdmin)
+            ("no\n", client.updates.Rights.Impossible), ("what?\n", client.updates.Rights.Impossible)
         ] {
             std.sys.write_text("${dir.path()}/answer", answer)?
-            assert app.rights(setup, release).shown() == expected
+            assert setup.rights() == expected
         }
-        // An updater that doesn't know the question refuses it, and then nothing is downloaded either.
+        for (code, expected) in [
+            ("0", client.updates.Permission.Given), ("78", client.updates.Permission.Cancelled)
+            ("1", client.updates.Permission.Refused("It didn't work"))
+        ] {
+            std.sys.write_text("${dir.path()}/code", code)?
+            assert setup.ask_admin("/a b/plan.json", "Let it") == expected
+        }
+        assert std.sys.Fs.read_text("${dir.path()}/asked")?.contains("allow /a b/plan.json Let it\n")
+        // One that doesn't know the question yet leaves it at what this account may do by itself.
         std.sys.write_text(setup.program, UPDATER)?
-        assert app.rights(setup, release).shown() is .Impossible(_)
+        assert setup.rights() is .Impossible
     }
     provide { std.sys.Host, std.tasks.PoolTasks, OwnerOf(Owner {}) } {
-        // This account may do it, so nobody is asked.
-        let release = client.updates.Release { version: "2.0.0", build: 6 }
-        assert app_in("/me").rights(setup_in("/me"), release) is .None
+        assert setup_in("/nobody").rights() is .Enough
     }
 }

@@ -22,9 +22,10 @@ layer Scripted(script: std.sync.Shared<std.sync.Mutex<Script>>): client.updates.
     fn fetch(channel: str) -> client.updates.Found {
         script.with_mutex { mut s => s.calls.push("fetch $channel"); s.fetched.clone() }
     }
-    fn rights(_release: client.updates.Release) -> client.updates.Rights { script.with_mutex { s => s.rights.clone() } }
-    fn ask_admin(release: client.updates.Release) -> client.updates.Permission {
-        script.with_mutex { mut s => s.calls.push("ask ${release.build}"); s.permission.clone() }
+    fn rights() -> client.updates.Rights { script.with_mutex { s => s.rights } }
+    fn ask_admin(wanted: client.updates.Exchange) -> client.updates.Permission {
+        let call = match wanted { .Update(release) => "ask ${release.build}", .Return => "ask to go back" }
+        script.with_mutex { mut s => s.calls.push(move call); s.permission.clone() }
     }
     fn prepare(release: client.updates.Release) -> Option<str> {
         script.with_mutex { mut s => s.calls.push("prepare ${release.build}"); s.refusal.clone() }
@@ -246,8 +247,7 @@ test "a failure stays until the person looks again or something newer is out" {
             let offered = "1 update available | This Mac: Codevisor 1.0 → 1.1"
             assert wait_for(offered) == offered
             update_this_app()
-            let asking = "1 update available | This Mac: Codevisor Waiting for an administrator…"
-            assert wait_for(asking) == asking && wait_for(offered) == offered
+            assert wait_for(offered) == offered
             // Nobody is at this computer when another device asks.
             script.with_mutex { mut s => s.is_asked = true }
             let elsewhere = "1 update available | This Mac: Codevisor Update failed: An administrator has to allow the update. Start it in Codevisor on that computer."
