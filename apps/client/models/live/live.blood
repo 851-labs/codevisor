@@ -132,7 +132,9 @@ priv fn parameters(configs: Vec<api.SessionConfigOption>) -> Vec<client.models.P
         }
         options.push(client.models.Parameter {
             id: .Config(config.id.clone()), title: config.name.clone(), current: config.current_value.clone()
-            choices: move choices
+            choices: move choices, topic: match config.category ?? "" {
+                "thought_level" => .Thinking, "speed" => .Speed, "model_config" => .Model, _ => .Other
+            }
         })
     }
     options

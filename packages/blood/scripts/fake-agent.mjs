@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { delimiter, dirname, join } from "node:path"
 import { setTimeout } from "node:timers/promises"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -13,9 +13,10 @@ import {
   startedItem
 } from "../../../apps/server-conformance/runner/codex-scripts.mjs"
 
-const fakeCodex = fileURLToPath(
-  new URL("../../../apps/server-conformance/runner/fake-codex.mjs", import.meta.url)
-)
+const standIn = (name) =>
+  fileURLToPath(new URL(`../../../apps/server-conformance/runner/${name}.mjs`, import.meta.url))
+const fakeCodex = standIn("fake-codex")
+const fakeGoose = standIn("fake-acp")
 const firstWords = "I’ll look at how the search works first."
 const answer = `Yes. Search looks at the emoji **without its tone**, so \`wave\` finds 👋 and all of its variants.
 
@@ -128,9 +129,13 @@ const unixEnvironment = ({ home, bin }) => {
   const inTerminalTab = "if [ -t 0 ]; then exec /bin/sh -i; fi"
   const printEnvironment = "exec /usr/bin/env"
   writeProgram(shell, `${inTerminalTab}\n${printEnvironment}`)
+  const node = join(bin, "node")
+  rmSync(node, { force: true })
+  symlinkSync(process.execPath, node)
   return {
+    CODEVISOR_DEV_EXACT_PATH: "1",
     HOME: home,
-    PATH: [bin, dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter),
+    PATH: [bin, "/usr/bin", "/bin"].join(delimiter),
     SHELL: shell
   }
 }
@@ -157,12 +162,15 @@ const windowsEnvironment = ({ home, bin }) => {
 const systemEnvironment = process.platform === "win32" ? windowsEnvironment : unixEnvironment
 const noRealAccounts = { CLAUDE_CONFIG_DIR: undefined, CODEX_HOME: undefined }
 
-export const fakeAgentEnvironment = (folder) => {
+export const fakeAgentEnvironment = (folder, hasSecond = false) => {
   const places = Object.fromEntries(
     ["home", "bin", "data", "project"].map((name) => [name, join(folder, name)])
   )
   for (const place of Object.values(places)) mkdirSync(place, { recursive: true })
   writeFileSync(join(folder, "script.json"), JSON.stringify(script))
+  rmSync(join(places.bin, "goose"), { force: true })
+  rmSync(join(places.bin, "goose.cmd"), { force: true })
+  if (hasSecond) addGoose(folder, places.bin)
   return {
     ...noRealAccounts,
     ...systemEnvironment(places),
@@ -170,6 +178,57 @@ export const fakeAgentEnvironment = (folder) => {
     FAKE_AGENT_SCRIPT: join(folder, "script.json"),
     FAKE_AGENT_LOG: join(folder, "log.jsonl")
   }
+}
+
+const option = (id, name, category, currentValue, options) => ({
+  type: "select",
+  id,
+  name,
+  category,
+  currentValue,
+  options: options.map(([value, title]) => ({ value, name: title }))
+})
+const gooseOptions = (model, thinking) => [
+  option("model", "Model", "model", model, [
+    ["gander-large", "Gander Large"],
+    ["gander-small", "Gander Small"]
+  ]),
+  option("thinking", "Thinking", "thought_level", thinking, [
+    ["brief", "Brief"],
+    ["thorough", "Thorough"]
+  ])
+]
+const words = (text) => ({
+  update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } }
+})
+const gooseScript = {
+  help: "goose 1.9.0",
+  session: { configOptions: gooseOptions("gander-large", "brief") },
+  turns: { "": [{ wait: 700 }, words("Honk. The tone is put on afterwards."), { stop: "end_turn" }] },
+  responses: {
+    "session/set_config_option": [
+      { result: { configOptions: gooseOptions("gander-small", "brief") } },
+      { error: { code: -32602, message: "Gander Large needs a larger plan" } }
+    ]
+  }
+}
+
+const addGoose = (folder, bin) => {
+  const path = join(folder, "goose.json")
+  writeFileSync(path, JSON.stringify(gooseScript))
+  if (process.platform !== "win32") {
+    writeProgram(
+      join(bin, "goose"),
+      `FAKE_AGENT_SCRIPT="${path}" exec "${process.execPath}" "${fakeGoose}" "$@"`
+    )
+    return
+  }
+  writeFileSync(join(bin, "goose.cmd"), '@node "%~dp0\\goose.mjs" %*\r\n')
+  const lines = [
+    `process.env.FAKE_AGENT_SCRIPT = ${JSON.stringify(path)}`,
+    `await import(${JSON.stringify(pathToFileURL(fakeGoose).href)})`
+  ]
+  writeFileSync(join(bin, "goose.mjs"), `${lines.join("\n")}\n`)
 }
 
 const ask = async (url, request) => {

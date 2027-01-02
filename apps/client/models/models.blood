@@ -51,7 +51,10 @@ pub struct Harness {
     pub accounts: Vec<Account> = []
 }
 @derive(Eq) pub enum OptionId { Mode, Config(str) }
+/// What a setting is about, as its harness says.
+@derive(Copy, Eq) pub enum Topic { Thinking, Speed, Model, Other }
 pub struct Parameter {
+    pub topic: Topic = .Other
     pub id: OptionId, pub title: str, pub current: str, pub choices: Vec<Choice>
     /// Of the mode, while it is Plan: what it was before, which is where Plan goes back to.
     pub before_plan: Option<str> = .None

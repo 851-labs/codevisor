@@ -110,7 +110,7 @@ test "starting a goal waits for plan mode to end and preserves both texts throug
     s.asked(id)
     let refused = client.models.Event { id, answer: .Chosen(.Err(.Refused { status: 409, message: "Busy" })) }
     let _ = s.on(.Model(move refused), .Ready, mut c)
-    assert s.goal is .Failed(_, "Busy") && s.text() == "Draft"
+    assert s.goal is .Failed(_, "Couldn’t switch to Agent. Busy") && s.text() == "Draft"
     s.goal_msg(.Retry, .Ready, mut c)
     assert s.goal is .LeavingPlan(_)
     let next = core.RequestId.new(42)

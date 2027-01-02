@@ -20,10 +20,6 @@ struct Draft {
     efforts: Efforts = Efforts {}
 }
 
-/// An install can finish while Settings covers the composer. The next lookup belongs to the same draft.
-pub fn State.harnesses_changed(mut s: State, machine: client.workspaces.MachineId) {
-    if s.picker is .Draft(d) && d.target.machine == machine { s.refresh_draft() }
-}
 fn State.refresh_draft(mut s: State) {
     if !(s.picker is .Draft(_)) { return }
     let previous = s.remembered_selection()
