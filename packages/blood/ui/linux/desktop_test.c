@@ -451,9 +451,10 @@ static void page_lent(void *guest, uint32_t way, float x, float y) { (void)guest
 static void page_lies(void *guest, uint32_t width, uint32_t height, float scale, float each_second) { (void)guest; (void)width; (void)height; (void)scale; (void)each_second; }
 static void page_has(void *guest, bool has) { (void)guest; (void)has; }
 static void page_points(void *guest, const GuestPointer *what) { (void)guest; (void)what; }
+static void page_finds(void *guest, const GuestCopy *copy) { (void)guest; (void)copy; }
 static void test_page(uint64_t host) {
     enum { PAGE = 5 };
-    static const GuestCalls calls = { .lies = page_lies, .shows = page_has, .has_keyboard = page_has, .points = page_points, .drags = page_hears, .lent = page_lent };
+    static const GuestCalls calls = { .lies = page_lies, .shows = page_has, .has_keyboard = page_has, .points = page_points, .finds = page_finds, .drags = page_hears, .lent = page_lent };
     const float at[37] = { 150.0f, 0.0f, 150.0f, 200.0f, 150.0f, 0.0f, 150.0f, 200.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f };
     BORROW(w, host);
     assert(blood_ui_place_surfaces(host, &(uint32_t){ PAGE }, 1u, at, 37u) && guest_arrives(host, PAGE, &calls, &page));
@@ -478,7 +479,9 @@ static void test_page(uint64_t host) {
     assert(!guest_lends(PAGE, &loan));
     w->at_x = 160.0f;
     w->at_y = 20.0f;
-    assert(guests_move(w, true) && guests_button(w, UI_BUTTON_LEFT, true) && guest_lends(PAGE, &loan) && !guests_hold(w));
+    // The app hears of a press with any button, because its keyboard goes there.
+    assert(guests_move(w, true) && guests_button(w, UI_BUTTON_RIGHT, true) && last_of(host, UI_INBOX_EV_DOWN).kind && guests_button(w, UI_BUTTON_RIGHT, false));
+    assert(guests_button(w, UI_BUTTON_LEFT, true) && guest_lends(PAGE, &loan) && !guests_hold(w));
     assert(lent_as.ways == (WAY_COPY | WAY_LINK) && holds(cargo_read(board_cargo(BOARD_DRAG), TYPE_TEXT), "https://a.test/") && !guest_lends(PAGE, &loan));
     (void)drag_over(w, 160.0f, 20.0f, WAY_COPY, ASKS_NOTHING);
     guest_takes(PAGE, GUEST_LINK);

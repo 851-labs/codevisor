@@ -50,6 +50,15 @@ void drop_drags(const Page *page);
 int CEF_CALLBACK drag_begins(cef_render_handler_t *self, cef_browser_t *browser, cef_drag_data_t *data, cef_drag_operations_mask_t allowed, int x, int y);
 void CEF_CALLBACK drag_answered(cef_render_handler_t *self, cef_browser_t *browser, cef_drag_operations_mask_t operation);
 
+// ---- tools.c
+
+// What is at this place of the page, in its own pixels. The tools open if the page doesn't have them yet.
+void inspect(Page *page, int x, int y);
+// What somebody chose in a menu of theirs. CEF knows only the ones that aren't in a submenu, and only thirty.
+void choose_in_tools(const Page *own, int number);
+// The page is going, or the tools are.
+void drop_tools(const Page *page);
+
 // ---- asks.c
 
 extern cef_context_menu_handler_t menus;

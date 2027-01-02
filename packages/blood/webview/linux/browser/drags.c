@@ -41,6 +41,21 @@ static cef_mouse_event_t place_in(const Page *page, float x, float y) {
 
 // ---- Over a page
 
+// Chromium answers every step, and what is let go before it knows that the page wants it, it opens as an address. So it
+// lands with the last answer.
+static struct {
+    uint32_t slot; // Of the page that it is over.
+    int unanswered;
+    bool is_landing;
+    cef_mouse_event_t at;
+} over;
+static void land(const Page *page) {
+    over.is_landing = false;
+    cef_browser_host_t *host = page->browser->get_host(page->browser);
+    host->drag_target_drop(host, &over.at);
+    RELEASE(host);
+}
+
 static cef_drag_data_t *data_of(const Load *load, const char *at) {
     cef_drag_data_t *data = cef_drag_data_create();
     if (!data) return NULL;
@@ -84,13 +99,21 @@ void drag(Page *page, const void *bytes, size_t size) {
     case GUEST_DRAG_COMES: {
         cef_drag_data_t *data = is_loan ? loan_again() : data_of(load, (const char *)bytes + sizeof about);
         loan.taken = DRAG_OPERATION_NONE;
+        over = (typeof(over)){.slot = page->slot, .unanswered = data ? 2 : 1};
         if (data) host->drag_target_drag_enter(host, data, &at, allowed);
         host->drag_target_drag_over(host, &at, allowed);
         break;
     }
-    case GUEST_DRAG_MOVES: host->drag_target_drag_over(host, &at, allowed); break;
+    case GUEST_DRAG_MOVES:
+        over.unanswered++;
+        host->drag_target_drag_over(host, &at, allowed);
+        break;
     case GUEST_DRAG_LEAVES: host->drag_target_drag_leave(host); break;
-    case GUEST_DRAG_LANDS: host->drag_target_drop(host, &at); break;
+    case GUEST_DRAG_LANDS:
+        over.at = at;
+        over.is_landing = true;
+        if (!over.unanswered) land(page);
+        break;
     }
     loan.is_over = about.drag.act != GUEST_DRAG_LEAVES;
     RELEASE(host);
@@ -102,6 +125,10 @@ void CEF_CALLBACK drag_answered(cef_render_handler_t *self, cef_browser_t *brows
     const uint32_t ways = ways_of(operation);
     loan.taken = operation;
     if (page) say(page->slot, SAY_TAKES, &ways, sizeof ways, NULL, 0);
+    if (page && page->slot == over.slot) {
+        if (over.unanswered) over.unanswered--;
+        if (!over.unanswered && over.is_landing) land(page);
+    }
     RELEASE(browser);
 }
 

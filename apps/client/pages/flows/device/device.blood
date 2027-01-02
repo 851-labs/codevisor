@@ -22,7 +22,7 @@ namespace client.pages
 }
 @derive(std.Json) struct ChosenFile { id: str, title: str, path: str }
 @derive(std.Json) struct PendingPane { pane: u64, body: api.UpsertWorkspacePaneRequest }
-@derive(std.Json) struct SavedBrowser { pane: u64, address: str, title: str }
+@derive(std.Json) struct SavedBrowser { pane: u64, address: str, title: str, page_title: Option<str> = .None }
 @derive(std.Json) struct SavedTerminal { pane: u64, bookmark: client.workspaces.TerminalBookmark }
 @derive(std.Json) struct SavedReview { pane: u64, settings: client.workspaces.ReviewSettings }
 @derive(std.Json) struct Link { pane: u64, id: str }
@@ -63,8 +63,9 @@ pub fn State.device_layout(s: State) -> Option<str> {
                 && client.web.shared(page.address) is .Some(url) {
                 // A page that wasn't opened since the start doesn't know its title, but the tab does.
                 let is_known = l.descriptor is .Browser { address } && address == url
-                let title = if is_known { l.title.clone() } else { page.title.clone() }
-                browsers.push(SavedBrowser { pane: l.pane.n, address: url.clone(), title })
+                let title = if is_known { l.title.clone() } else { page.name().to_owned() }
+                let page_title: Option<str> = .Some(l.page_title.clone())
+                browsers.push(SavedBrowser { pane: l.pane.n, address: url.clone(), title, page_title })
             }
             if move l.content.terminal_bookmark() is .Some(mark) {
                 terminals.push(SavedTerminal { pane: l.pane.n, bookmark: move mark })
@@ -138,6 +139,8 @@ priv fn SavedTab.restore(saved: SavedTab, w: client.workspaces.Workspace, mut se
                     leaf.origin = .Retry(key.clone())
                 }
                 leaf.title = body.title.clone()
+                // The name that somebody gave it is the tab's.
+                leaf.page_title = body.title.clone()
                 leaf.descriptor = content.clone()
                 leaf.content = client.contents.State.new(content)
                 if content is .Terminal { leaf.terminal_resource = body.resource_id.clone() }
@@ -190,6 +193,7 @@ priv fn SavedTab.restore(saved: SavedTab, w: client.workspaces.Workspace, mut se
                 if b.pane != p.n { continue }
                 let url = client.web.shared(b.address) ?? continue
                 leaf.title = b.title.clone()
+                leaf.page_title = (b.page_title ?? "Browser").clone()
                 leaf.descriptor = .Browser { address: move url }
                 leaf.content = client.contents.State.new(leaf.descriptor)
             }

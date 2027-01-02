@@ -371,6 +371,35 @@ test "a web page that nobody opened since the start keeps the title of its tab a
     assert second.title() == "Guide"
 }
 
+test "a tab follows the title of its web page, also after the next start, until somebody renames it" {
+    let w = scratch_workspace()
+    let url = "https://example.test/mail"
+    w.tabs[0].content = .Browser { address: url.clone() }
+    w.tabs[0].title = "Browser"
+    let s = Layouts.read([], .None).open(w)
+    s.tabs[0].leaves[0].visited("Inbox", url, mut s.edits)
+    s.page_says(.Some("Inbox (3)"))
+    assert s.title() == "Inbox (3)"
+    let again = State.from_layout(w, s.device_layout() ?? return assert false)
+    assert again.title() == "Inbox"
+    again.tabs[0].leaves[0].visited("Inbox (5)", url, mut again.edits)
+    again.page_says(.Some("Inbox (5)"))
+    assert again.title() == "Inbox (5)"
+    again.page_says(.None)
+    assert again.title() == "Inbox (5)"
+    again.tabs[0].leaves[0].title = "Mail"
+    again.tabs[0].leaves[0].visited("Inbox (6)", url, mut again.edits)
+    again.page_says(.Some("Inbox (7)"))
+    assert again.title() == "Mail"
+}
+fn State.page_says(mut s: State, move title: Option<str>) {
+    let content = std.mem.replace(mut s.tabs[0].leaves[0].content, .Placeholder(.Empty))
+    let .Browser(page) = move content else { return assert false }
+    page.title = move title
+    s.tabs[0].leaves[0].content = .Browser(move page)
+    s.refresh_strip()
+}
+
 test "reopening a shared browser uses the last public visit even before its acknowledgement" {
     let w = scratch_workspace()
     w.tabs[0].content = .Browser { address: "https://example.test/start" }

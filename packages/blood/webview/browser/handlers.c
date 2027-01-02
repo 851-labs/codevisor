@@ -328,7 +328,7 @@ static void CEF_CALLBACK after_created(cef_life_span_handler_t *self, cef_browse
     if (!browser->is_popup(browser)) { RELEASE(browser); return; }
     cef_browser_host_t *host = browser->get_host(browser);
     cef_client_t *its_client = host->get_client(host);
-    // The tools for developers are a popup too, in a window of their own.
+    // The tools for developers are a popup too, in a window of their own, if the client doesn't show them itself.
     const bool is_page = its_client == &client;
     if (its_client) RELEASE(its_client);
     const int from = host->get_opener_identifier(host);
@@ -361,6 +361,8 @@ static void CEF_CALLBACK before_close(cef_life_span_handler_t *self, cef_browser
         // A popup that the client never took goes with its opener.
         Page *popup = page->offer ? page_in(page->offer) : NULL;
         if (popup && popup->opener == page->slot && popup->browser) close_page(popup, true);
+        Page *tools = page->tools ? page_in(page->tools) : NULL;
+        if (tools && tools->browser) close_page(tools, true);
         page->stage = CLOSED;
         news_of(page)->closed = true;
         drop_page(page);

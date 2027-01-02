@@ -6,6 +6,7 @@ pub fn State.draw(
     v.stack("browser", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         s.parts(size, p, mut v, controls, active)
         kit.tooltip_layer(mut v, s.tips, p) { move m => .Tip(move m) }
+        s.tools_hints(p, mut v)
     }
 }
 
@@ -24,35 +25,38 @@ priv fn State.parts(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>
         }
         s.find_bar(size.w, active, p, mut v)
         if s.field is .Invalid(_, reason) { kit.field_error(mut v, "problem", reason, size.w, p) }
-        let id = v.scope_id().child("page")
-        if id != s.surface.id() { v.tell_first(.PageAt(id)) }
-        match s.load {
-            .Unavailable(code) | .Failed(_, code) | .Diagnosing(_, code, _) => {
-                let empty = kit.EmptyState {
-                    symbol: client.icons.Icon.Failed.symbol(), title: failure(code), text: s.address.clone()
-                    action: "Try Again", secondary_action: if s.back() { "Back" } else { "" }
-                }
-                let again = Msg.Navigate(.Visit(s.address.clone()))
-                let back: Option<Msg> = if s.back() { .Some(.Navigate(.Back)) } else { .None }
-                v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    if v.is_focused(id) { v.key(.Enter, ui.Mods {}, again.clone()) }
-                    kit.empty_state(mut v, "failure", empty, p, .Some(move again), move back)
-                }
-                kit.web.page_place(mut v, failure(code)) { has => .Keyboard(has) }
-                v.main_stop()
+        s.halves(ui.Size { w: size.w, h: size.h - if controls { 44.0 } else { 0.0 } }, p, mut v)
+    }
+}
+
+/// The page itself, or what shows in its place. The tools beside it are one too, and not the main thing in the pane.
+fn State.place(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, is_main: bool) {
+    let id = v.scope_id().child("page")
+    if id != s.surface.id() { v.tell_first(.PageAt(id)) }
+    match s.load {
+        .Unavailable(code) | .Failed(_, code) | .Diagnosing(_, code, _) => {
+            let empty = kit.EmptyState {
+                symbol: client.icons.Icon.Failed.symbol(), title: failure(code), text: s.address.clone()
+                action: "Try Again", secondary_action: if s.back() { "Back" } else { "" }
             }
-            .Closed => kit.empty_state(mut v, "closed", kit.EmptyState { title: "Page Closed" }, p, .None, .None)
-            .Sample => s.sample(size, p, mut v)
-            .Unopened | .Restoring(_) | .Connecting(_) | .Starting(_) | .Loading(_) | .WaitingForPaint(_)
-            | .Painting(_) | .Ready(_) | .Hidden(_, _) | .Checking(_, _, _) | .Frozen(_) => {
-                if !s.asks.is_empty() { v.tell(.PutAsks) }
-                let slot = s.load.page().map({ move page => page.slot })
-                kit.web.surface(mut v, "page", s.title, slot, s.snapshot, p.content_background) { has =>
-                    .Keyboard(has)
-                }
-                v.main_stop()
-                kit.tooltip_around(mut v, id, s.tips, s.hint) { move m => .Tip(move m) }
+            let again = Msg.Navigate(.Visit(s.address.clone()))
+            let back: Option<Msg> = if s.back() { .Some(.Navigate(.Back)) } else { .None }
+            v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                if v.is_focused(id) { v.key(.Enter, ui.Mods {}, again.clone()) }
+                kit.empty_state(mut v, "failure", empty, p, .Some(move again), move back)
             }
+            kit.web.page_place(mut v, failure(code)) { has => .Keyboard(has) }
+            v.main_stop()
+        }
+        .Closed => kit.empty_state(mut v, "closed", kit.EmptyState { title: "Page Closed" }, p, .None, .None)
+        .Sample => s.sample(size, p, mut v)
+        .Unopened | .Restoring(_) | .Connecting(_) | .Starting(_) | .Loading(_) | .WaitingForPaint(_)
+        | .Painting(_) | .Ready(_) | .Hidden(_, _) | .Checking(_, _, _) | .Frozen(_) => {
+            if !s.asks.is_empty() { v.tell(.PutAsks) }
+            let slot = s.load.page().map({ move page => page.slot })
+            kit.web.surface(mut v, "page", s.name(), slot, s.snapshot, p.content_background) { has => .Keyboard(has) }
+            if is_main { v.main_stop() }
+            kit.tooltip_around(mut v, id, s.tips, s.hint) { move m => .Tip(move m) }
         }
     }
 }
@@ -143,8 +147,8 @@ priv fn State.editor(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>, 
 /// The unbundled sample runner has no native engine.
 priv fn State.sample(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let lines: Vec<str> = if s.address == "http://localhost:3000/" {
-        [s.title.clone(), "Find a symbol by name.", "👋 🖐 ✋ 👍 👏"]
-    } else { [s.title.clone(), s.address.clone()] }
+        [s.name().to_owned(), "Find a symbol by name.", "👋 🖐 ✋ 👍 👏"]
+    } else { [s.name().to_owned(), s.address.clone()] }
     let margin = std.num.max((size.w - 540.0) / 2.0, 12.0)
     let pad = ui.Insets { top: size.w * 0.15, left: margin, right: margin }
     v.col("sample", ui.Box { pad, gap: 20.0 }) { mut v =>

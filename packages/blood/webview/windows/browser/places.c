@@ -58,12 +58,19 @@ bool clear_place(Page *page) {
 }
 bool end_here(void) { return true; }
 double scale_of(const Page *page) { return GetDpiForWindow(parent_of(page)) / 96.0; }
-cef_window_info_t tools_info(void) {
+void turn_tools(Page *page) {
+    cef_browser_host_t *host = page->browser->get_host(page->browser);
+    static cef_client_t tools = {.base = BASE(cef_client_t)};
     cef_window_info_t info = {.size = sizeof info, .style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VISIBLE, .runtime_style = CEF_RUNTIME_STYLE_ALLOY,
                               .bounds = {CW_USEDEFAULT, CW_USEDEFAULT, 1000, 700}};
     cef_string_from_wide(L"Developer Tools", 15, &info.window_name);
-    return info;
+    const cef_browser_settings_t settings = {.size = sizeof settings};
+    host->show_dev_tools(host, &info, &tools, &settings, NULL);
+    cef_string_clear(&info.window_name);
+    RELEASE(host);
 }
+
+void dressed(const Page *page) { (void)page; }
 
 // ---- Pictures
 

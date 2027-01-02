@@ -62,6 +62,8 @@ struct Leaf {
     origin: Origin = .Local
     pane: kit.dock.PaneId, title: str, content: client.contents.State
     descriptor: client.workspaces.TabContent = .Empty
+    /// What a web page called itself when the pane took its title. While they are the same, nobody renamed it.
+    page_title: str = "Browser"
 }
 enum Kept { Descriptor, Controller(client.contents.State, Option<str>) }
 struct Recent {
@@ -177,8 +179,13 @@ pub fn State.strip(s: State) -> view Vec<client.side_tabs.SideTab> { s.strip }
 pub fn State.strip_for_tests(s: State) -> view Vec<client.side_tabs.SideTab> { s.strip }
 /// What the page is called: the title of the pane with the keyboard.
 pub fn State.title(s: State) -> view str { s.strip[s.selected].title }
+fn Leaf.has_own_title(l: Leaf) -> bool { l.title == l.page_title }
 priv fn Leaf.tab_title(l: Leaf, name: Option<str>) -> str {
     let title: view str = if name is .Some(value) { value } else { l.title }
+    // Many pages count in their title what is new.
+    if name is .None && l.has_own_title() && l.content is .Browser(page) && page.title is .Some(now) {
+        return now.clone()
+    }
     if l.content.has_edits() { "•  ${title}" } else { title.to_owned() }
 }
 /// What the pane with the keyboard is, for the keys that count there.

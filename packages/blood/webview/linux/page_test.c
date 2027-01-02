@@ -5,6 +5,7 @@
 #include <assert.h>
 #include <poll.h>
 #include <pthread.h>
+#include <semaphore.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -81,53 +82,90 @@ static void listen_for(int ms) {
     if (poll(&on, 1, ms) > 0 && ear.ready) ear.ready();
 }
 
+// A picture of one dot.
+#define DOT "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+
 // ---- What a page says
 
-static char said[65536];
-// Waits until the page says `what`. All that it said before is in `said` then too.
-static bool hears(uint32_t slot, const char *what) {
-    size_t size = 0;
+// Each page's news since somebody last did something with it, one in a line. Several things can come in one, in any order,
+// so whoever waits for one of them after the other finds both.
+static struct { char text[1 << 18]; size_t size; } news[MOST];
+static const char *said = "";
+static void take_news(uint32_t slot) {
+    typeof(*news) *n = &news[slot];
+    const uint64_t more = web_take(slot, (uint8_t *)n->text + n->size, sizeof n->text - n->size - 2);
+    assert(n->size + more < sizeof n->text - 2);
+    if (more) n->text[n->size + more] = '\n';
+    n->size += more ? more + 1 : 0;
+    n->text[n->size] = 0;
+}
+static void forget(uint32_t slot) {
+    take_news(slot);
+    news[slot].size = 0;
+    *news[slot].text = 0;
+}
+// Waits until the page says `what`, in the news with `first` or in a later one.
+static bool hears_since(uint32_t slot, const char *first, const char *what) {
+    said = news[slot].text;
     for (const uint64_t until = now_ms() + PATIENCE_MS; now_ms() < until; listen_for(50)) {
-        const uint64_t more = web_take(slot, (uint8_t *)said + size, sizeof said - size - 1);
-        size = size + more >= sizeof said - 1 ? 0 : size + more;
-        said[size] = 0;
-        if (strstr(said, what)) return true;
+        take_news(slot);
+        const char *from = strstr(said, first);
+        while (from && from > said && from[-1] != '\n') from--;
+        if (from && strstr(from, what)) return true;
     }
     fprintf(stderr, "page %u never said %s, but: %.600s\n", slot, what, said);
     return false;
 }
+static bool hears(uint32_t slot, const char *what) { return hears_since(slot, "", what); }
 static int number_of(const char *name) {
     const char *at = strstr(said, name);
     assert(at);
     return atoi(at + strlen(name));
 }
-static void act(uint32_t slot, int action, const char *text) { web_action(slot, action, (const uint8_t *)text, strlen(text)); }
+static void act(uint32_t slot, int action, const char *text) {
+    forget(slot);
+    web_action(slot, action, (const uint8_t *)text, strlen(text));
+}
 static void open_page(uint32_t slot, const char *address) {
     assert(web_open(slot, (const uint8_t *)address, strlen(address), NULL, 0) && web_attach(1, slot, slot));
 }
+// The color in the corner of each page, which no other one has there. So it says when that page is the one to see.
+static uint32_t corner[MOST];
 static void go_to(uint32_t slot, const char *page) {
+    static uint8_t last;
     char address[4096];
-    assert(snprintf(address, sizeof address, "data:text/html,%s", page) < (int)sizeof address);
+    corner[slot] = 0x010200 | ++last;
+    const int size = snprintf(address, sizeof address, "data:text/html,%s<i style='position:fixed;left:0;top:0;width:4px;height:4px;pointer-events:none;background:rgb(1,2,%u)'></i>", page, last);
+    assert(size < (int)sizeof address);
     act(slot, ACTION_VISIT, address);
 }
 static void visit(uint32_t slot, const char *page) {
+    char own[32];
     go_to(slot, page);
-    assert(hears(slot, "\"finished\":true"));
+    snprintf(own, sizeof own, "rgb(1,2,%u)", corner[slot] & 0xff);
+    // The page before may still have said that it is finished.
+    assert(hears_since(slot, own, "\"finished\":true"));
 }
 static void visit_dark(uint32_t slot) {
     visit(slot, "<script>document.title = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'</script>");
-    assert(strstr(said, "\"title\":\"dark\""));
+    assert(hears(slot, "\"title\":\"dark\""));
 }
-static bool shows(uint32_t slot, uint32_t color) {
+static bool shows_at(uint32_t slot, uint32_t x, uint32_t y, uint32_t color) {
     GuestPicture p = {0};
-    uint32_t middle = 0;
+    uint32_t there = 0;
     for (const uint64_t until = now_ms() + PATIENCE_MS; now_ms() < until; listen_for(20)) {
         if (!guests[slot].calls->draws(guests[slot].self, true, &p) || p.width != WIDTH || p.height != HEIGHT) continue;
-        memcpy(&middle, p.pixels + (size_t)HEIGHT / 2 * p.row + WIDTH / 2 * 4, sizeof middle);
-        if ((middle & 0xffffff) == color) return true;
+        memcpy(&there, p.pixels + (size_t)y * p.row + x * 4, sizeof there);
+        if ((there & 0xffffff) == color) return true;
     }
-    fprintf(stderr, "page %u shows %ux%u with %06x in the middle, not %06x\n", slot, p.width, p.height, middle & 0xffffff, color);
+    fprintf(stderr, "page %u shows %ux%u with %06x at %u,%u, not %06x\n", slot, p.width, p.height, there & 0xffffff, x, y, color);
     return false;
+}
+static bool shows(uint32_t slot, uint32_t color) { return shows_at(slot, WIDTH / 2, HEIGHT / 2, color); }
+// Chromium throws away what somebody does before the page has drawn for the first time.
+static void wait_for_page(uint32_t slot) {
+    assert(shows_at(slot, 1, 1, corner[slot]));
+    forget(slot);
 }
 
 // ---- What somebody does
@@ -137,8 +175,7 @@ static void point(uint32_t slot, GuestAct act, GuestButton button, uint32_t held
     guests[slot].calls->points(guests[slot].self, &to);
 }
 static void rest(uint32_t slot) {
-    // A page finds out what is under the pointer only after it has drawn.
-    for (const uint64_t until = now_ms() + 300; now_ms() < until;) listen_for(20);
+    wait_for_page(slot);
     point(slot, GUEST_MOVES, GUEST_LEFT, 0);
 }
 static void click(uint32_t slot, GuestButton button) {
@@ -155,6 +192,7 @@ static bool takes(uint32_t way) {
     return taken == way;
 }
 static void drop(uint32_t slot, const GuestLoad *load, const char *title) {
+    wait_for_page(slot);
     taken = 0;
     drag(slot, GUEST_DRAG_COMES, GUEST_COPY | GUEST_MOVE, false, HEIGHT / 2.0f, load);
     assert(takes(GUEST_COPY));
@@ -163,7 +201,7 @@ static void drop(uint32_t slot, const GuestLoad *load, const char *title) {
 }
 // With the button down, until the page lends what lies there.
 static void lift(uint32_t slot) {
-    for (const uint64_t until = now_ms() + 300; now_ms() < until;) listen_for(20);
+    wait_for_page(slot);
     GuestPointer to = {.act = GUEST_MOVES, .clicks = 1, .x = WIDTH / 2.0f, .y = 20};
     loan.ways = 0;
     guests[slot].calls->points(guests[slot].self, &to);
@@ -183,20 +221,41 @@ static void press(uint32_t slot, uint32_t code, uint32_t sym, uint32_t text, uin
     key.down = 0;
     guests[slot].calls->presses(guests[slot].self, &key);
 }
-static void end_browser(int how) {
+static FILE *children_of(int process) {
     char path[64];
-    snprintf(path, sizeof path, "/proc/self/task/%d/children", getpid());
-    FILE *f = fopen(path, "re");
+    snprintf(path, sizeof path, "/proc/%d/task/%d/children", process, process);
+    return fopen(path, "re");
+}
+static void end_browser(int how) {
+    FILE *f = children_of(getpid());
     int child = 0;
     assert(f && fscanf(f, "%d", &child) == 1 && kill(child, how) == 0);
     fclose(f);
 }
+// Stops the programs of all pages below `process`, or lets them go on. Says how many there are.
+static int signal_pages(int process, int how) {
+    FILE *f = children_of(process);
+    int count = 0;
+    for (int child; f && fscanf(f, "%d", &child) == 1;) {
+        char path[64], words[4096];
+        snprintf(path, sizeof path, "/proc/%d/cmdline", child);
+        FILE *about = fopen(path, "re");
+        const size_t size = about ? fread(words, 1, sizeof words, about) : 0;
+        if (about) fclose(about);
+        if (memmem(words, size, "--type=renderer", 15)) count += kill(child, how) == 0;
+        count += signal_pages(child, how);
+    }
+    if (f) fclose(f);
+    return count;
+}
 
 // ---- A machine whose first page says which cookies came with the request, and makes two
 
-static const char slow[] = "<title>Slow</title><body><script>add = (to, what) => to.insertAdjacentHTML('beforeend', what);"
-                           "onload = () => { setTimeout(() => add(document.body, '<iframe src=/never>'), 100); setTimeout(() => add(document.head, `<link rel=icon "
-                           "href='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='>`), 400) }</script>";
+// Its first click lets it load something that never comes, and the second one gives it an icon.
+static const char slow[] = "<title>Slow</title><body style='margin:0;height:100vh;background:rgb(1,1,2)'><script>add = (to, what) => to.insertAdjacentHTML('beforeend', what);"
+                           "onclick = () => { onclick = () => add(document.head, `<link rel=icon href='data:image/png;base64," DOT "'>`); add(document.body, '<iframe hidden src=/never>') }</script>";
+// The machine has another page too, and keeps it until somebody has seen what comes before it.
+static sem_t may_go_on;
 
 // A whole link, which first leads to another place of the same page and then to another page.
 static const char document[] = "<body style='margin:0;background:rgb(1,1,1)'><a id=a style='display:block;height:100vh' href='#there'></a>"
@@ -216,7 +275,7 @@ static void *attend(void *context) {
     if (strstr(asked, "GET /never")) sleep(60);
     if (strstr(asked, "GET /next")) {
         length = snprintf(page, sizeof page, "<title>Next</title>");
-        usleep(700000);
+        assert(sem_wait(&may_go_on) == 0);
     }
     const int all = snprintf(whole, sizeof whole,
                              "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n"
@@ -240,7 +299,7 @@ static void visit_machine(uint32_t slot, int port, const char *title) {
     snprintf(proxy, sizeof proxy, "{\"machine\":\"one\",\"endpoint\":\"http://127.0.0.1:%d\",\"username\":\"a\",\"password\":\"b\"}", port);
     assert(web_open(slot, (const uint8_t *)site, strlen(site), (const uint8_t *)proxy, strlen(proxy)) && web_attach(1, slot, slot));
     act(slot, ACTION_FOCUS, "");
-    assert(hears(slot, "\"finished\":true") && strstr(said, title));
+    assert(hears(slot, "\"finished\":true") && hears(slot, title));
 }
 // A document moves within itself, and the client opens everything else that somebody clicks.
 static void open_document(uint32_t slot, int port) {
@@ -248,7 +307,7 @@ static void open_document(uint32_t slot, int port) {
     char address[64];
     snprintf(address, sizeof address, "http://127.0.0.1:%d/document", port);
     assert(web_open(slot, (const uint8_t *)address, strlen(address), (const uint8_t *)way, strlen(way)) && web_attach(1, slot, slot));
-    assert(hears(slot, "\"finished\":true") && shows(slot, 0x010101));
+    corner[slot] = 0x010101;
     click(slot, GUEST_LEFT);
     assert(hears(slot, "\"title\":\"moved\""));
     click(slot, GUEST_LEFT);
@@ -261,6 +320,7 @@ static int begin_machine(void) {
     socklen_t size = sizeof at;
     static int server;
     pthread_t machine;
+    assert(sem_init(&may_go_on, 0, 0) == 0);
     server = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     assert(bind(server, (struct sockaddr *)&at, sizeof at) == 0 && listen(server, 8) == 0 && getsockname(server, (struct sockaddr *)&at, &size) == 0);
     assert(pthread_create(&machine, NULL, serve, &server) == 0);
@@ -271,13 +331,16 @@ static void leave_loading(uint32_t slot, int port) {
     char address[64];
     snprintf(address, sizeof address, "http://127.0.0.1:%d/slow", port);
     act(slot, ACTION_VISIT, address);
-    assert(hears(slot, "\"finished\":true"));
-    assert(strstr(strstr(said, "\"finished\""), "\"started\"") || hears(slot, "\"started\":true"));
+    corner[slot] = 0x010102;
+    assert(hears(slot, "\"title\":\"Slow\"") && hears(slot, "\"finished\":true"));
+    click(slot, GUEST_LEFT);
+    assert(hears(slot, "\"started\":true"));
     snprintf(address, sizeof address, "http://127.0.0.1:%d/next", port);
     act(slot, ACTION_VISIT, address);
-    assert(hears(slot, "\"title\":\"Next\"") && !strstr(said, "\"started\""));
-    const char *icon = strstr(said, "\"icon\":{\"w\":1");
-    assert(icon && strstr(icon, "\"icon\":{\"w\":0"));
+    click(slot, GUEST_LEFT);
+    assert(hears(slot, "\"icon\":{\"w\":1"));
+    assert(sem_post(&may_go_on) == 0);
+    assert(hears(slot, "\"title\":\"Next\"") && hears_since(slot, "\"icon\":{\"w\":1", "\"icon\":{\"w\":0") && !strstr(said, "\"started\""));
 }
 // Who signs in stays signed in, also when the next browser starts right behind the one before, and after a logout, which
 // ends all programs at once.
@@ -332,7 +395,7 @@ static void drag_things(void) {
 
     // A picture is a file for others. Nobody takes it.
     visit(1, "<body style=margin:0><img alt=Sky style='width:100vw' src='data:image/png;base64,"
-             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='>");
+             "" DOT "'>");
     lift(1);
     assert(loan.ways & GUEST_COPY && loan.width && loan.bytes > 50 && strstr(loan.name, ".png"));
     guests[1].calls->lent(guests[1].self, 0, 0, 0);
@@ -374,7 +437,7 @@ int main(void) {
     act(1, ACTION_FIND, "find me");
     assert(hears(1, "\"matches\":2"));
     act(1, ACTION_BACK, "");
-    assert(hears(1, "\"finished\":true") && strstr(said, "\"forward\":1"));
+    assert(hears(1, "\"finished\":true") && hears(1, "\"forward\":1"));
 
     go_to(1, "<body onload='document.title = prompt(%22Name?%22, %22Ada%22)'>");
     assert(hears(1, "\"dialog\":{") && strstr(said, "\"message\":\"Name?\"") && strstr(said, "\"answer\":\"Ada\""));
@@ -400,6 +463,14 @@ int main(void) {
     guests[1].calls->finds(guests[1].self, &other);
     press(1, 55, 'v', 0, HELD_CONTROL);
     assert(hears(1, "\"title\":\"from outside\""));
+    // Also while the computer is too busy to hand it over at once.
+    const GuestCopy late = {.text = (const uint8_t *)" later", .text_size = 6};
+    assert(signal_pages(getpid(), SIGSTOP) >= 2);
+    guests[1].calls->finds(guests[1].self, &late);
+    press(1, 55, 'v', 0, HELD_CONTROL);
+    for (const uint64_t until = now_ms() + 2000; now_ms() < until;) listen_for(20);
+    signal_pages(getpid(), SIGCONT);
+    assert(hears(1, "\"title\":\"from outside later\""));
     // One that it has no use for comes back.
     press(1, 28, 't', 0, HELD_CONTROL);
     for (const uint64_t until = now_ms() + PATIENCE_MS; returned.code != 28 && now_ms() < until;) listen_for(20);
@@ -415,8 +486,8 @@ int main(void) {
     const int command = atoi(copy + 6);
     snprintf(reply, sizeof reply, "{\"id\":%d,\"command\":%d}", number_of("\"menu\":{\"id\":"), command);
     act(1, ACTION_CHOOSE, reply);
-    for (const uint64_t until = now_ms() + PATIENCE_MS; strcmp(copied, "from outside and more") && now_ms() < until;) listen_for(20);
-    assert(!strcmp(copied, "from outside and more"));
+    for (const uint64_t until = now_ms() + PATIENCE_MS; strcmp(copied, "from outside later and more") && now_ms() < until;) listen_for(20);
+    assert(!strcmp(copied, "from outside later and more"));
 
     // Files, and a folder, which the page gets as the files in it.
     char folder[] = "/tmp/page-test-XXXXXX", inside[64], file[96], second[96];
@@ -455,11 +526,34 @@ int main(void) {
     act(1, ACTION_OFFER, "2");
     visit(1, "<body onclick='w = window.open(%22about:blank%22); w.document.write(%22<title>Child</title><body style=background:lime><script>opener.document.title = 1 + 1</script>%22); w.document.close()'>");
     click(1, GUEST_LEFT);
-    assert(hears(1, "\"title\":\"2\"") && strstr(said, "\"popup\":2"));
+    assert(hears(1, "\"title\":\"2\"") && hears(1, "\"popup\":2"));
     assert(web_open(2, NULL, 0, NULL, 0) && web_attach(1, 2, 2));
     assert(hears(2, "\"title\":\"Child\"") && shows(2, 0x00ff00));
     act(2, ACTION_CLOSE, "");
     assert(hears(2, "\"closed\":true"));
+
+    // A page that only changes its address keeps its icon, which the client forgets with each start.
+    visit(1, "<link rel=icon href='data:image/png;base64," DOT "'><body style='margin:0;height:100vh' onclick='history.pushState(null, %22%22)'>");
+    assert(hears(1, "\"icon\":{\"w\":1"));
+    click(1, GUEST_LEFT);
+    assert(hears(1, "\"started\":true") && hears(1, "\"icon\":{\"w\":1"));
+
+    // The tools for developers are a page too, in the slot of the next popup.
+    act(1, ACTION_OFFER, "5");
+    visit(1, "<title>To inspect</title><style>:root{color-scheme:light dark;background:light-dark(white,black)}</style>");
+    act(1, ACTION_TOOLS, "");
+    assert(hears(1, "\"tools\":5"));
+    assert(web_open(5, NULL, 0, NULL, 0) && web_attach(1, 5, 5));
+    // They name the page that they are for once it has answered them.
+    assert(hears(5, "\"title\":\"DevTools - "));
+    // The page stays as dark as the app is, while they are there and after.
+    web_dark(1);
+    assert(shows(1, 0x000000));
+    visit_dark(1);
+    act(1, ACTION_TOOLS, "");
+    assert(hears(5, "\"closed\":true"));
+    visit_dark(1);
+    web_dark(0);
 
     const int port = begin_machine();
     leave_loading(1, port);
@@ -483,13 +577,14 @@ int main(void) {
     end_browser(SIGKILL);
     assert(hears(1, "\"error\":-1000"));
     act(1, ACTION_VISIT, "data:text/html,<title>A new browser</title><body style='background:rgb(9,8,7)'>");
-    assert(hears(1, "\"finished\":true") && strstr(said, "A new browser") && shows(1, 0x090807));
+    assert(hears(1, "\"finished\":true") && hears(1, "A new browser") && shows(1, 0x090807));
     visit_dark(1);
 
     const uint64_t ending = now_ms();
     web_stop();
     printf("ended after %llu ms\n", (unsigned long long)(now_ms() - ending));
-    assert(now_ms() - ending < 1500);
+    // The client waits 2 s at most, however busy the computer is.
+    assert(now_ms() - ending < 3000);
     // The rest of it goes by itself, and takes its profile along.
     while (wait(NULL) > 0) {}
     stay_signed_in(port);

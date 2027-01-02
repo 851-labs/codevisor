@@ -29,6 +29,7 @@ pub extern service Native {
     downloads: Option<Vec<Download>> = .None
     dialog: Option<Question> = .None
     dismissed: Option<u64> = .None
+    tools: Option<u32> = .None
     links: Option<Vec<Link>> = .None
     menu: Option<Menu> = .None
     files: Option<FileQuestion> = .None
@@ -203,6 +204,7 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
             events.push(Event { page, generation: current, change: .Question(q.clone()) })
         }
         if update.dismissed is .Some(id) { events.push(Event { page, generation: current, change: .Dismissed(id) }) }
+        if update.tools is .Some(slot) { events.push(Event { page, generation: current, change: .Tools(slot) }) }
         if update.links is .Some(links) {
             for link in links { events.push(Event { page, generation: current, change: .Link(link.clone()) }) }
         }

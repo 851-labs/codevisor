@@ -27,7 +27,8 @@ pub struct State {
     priv driver: Driver = .Person
     pub address: str
     priv display: str
-    pub title: str = "Browser"
+    /// What the page said that it is called.
+    pub title: Option<str> = .None
     priv cached: Cached = .Unseen
     priv original: Option<client.web.Favicon> = .None
     pub icon: ui.ImageId = ui.ImageId.none()
@@ -58,11 +59,13 @@ pub struct State {
     /// What the page says about the place under the pointer, where Chromium can't show it.
     priv hint: str = ""
     priv tips: kit.TooltipState = kit.TooltipState.new()
+    priv tools: Tools = .Closed
+    priv tools_room: ToolsRoom = ToolsRoom {}
 }
 pub enum Msg {
     TakeOver, Devices, Size(SizeMsg), DevTools, Downloads, File(u64, webview.FileAction)
     Answer(u64, str), Reply(u64, kit.DialogMsg)
-    PageAt(ui.Id), Keyboard(bool), PutAsks, Chose(webview.Choice), Gave(u64), Tip(kit.TooltipMsg)
+    PageAt(ui.Id), Keyboard(bool), PutAsks, Chose(webview.Choice), Gave(u64), Tip(kit.TooltipMsg), Tools(ToolsMsg)
     FindAt(ui.Id), ShowFind, Find(kit.FindMsg), Zoom(webview.Zoom)
     Anchor(ui.Id), Highlight(bool), Choose(str)
     Edit(str), Submit, Cancel, OpenLocation, Navigate(webview.Navigation), Update(webview.Event)
@@ -132,8 +135,8 @@ pub fn State.turn(
         let .Some(page) = window.open(s.address, proxy) else {
             if replies[i].route is .Fixture {
                 s.load = .Sample
-                s.title = if s.address == "http://localhost:3000/" { "Emoji picker" } else { "Sample page" }
-                s.visit = .Some(client.web.Visit { address: s.address.clone(), title: s.title.clone() })
+                s.title = .Some(if s.address == "http://localhost:3000/" { "Emoji picker" } else { "Sample page" })
+                s.visit = .Some(client.web.Visit { address: s.address.clone(), title: s.name().to_owned() })
             } else { s.load = .Unavailable(-2) }
             return true
         }
@@ -220,6 +223,7 @@ pub fn State.turn(
         changed = true
     }
     if s.load.page().is_some() { window.keep(page) }
+    if s.tools_turn(mut window, machine, replies, outside) { changed = true }
     changed
 }
 
@@ -241,6 +245,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<web
         }
         .Size(size) => if move s.device.change(size, mut cmds) is .Some(command) { s.commands.push(move command) }
         .DevTools => s.commands.push(.DevTools)
+        .Tools(m) => s.tools_on(m, mut cmds)
         .Downloads => s.download_menu(mut cmds)
         .File(id, action) => s.file(id, action)
         .Reply(id, m) => s.reply(id, m, mut cmds)
@@ -323,16 +328,17 @@ fn State.receive(mut s: State, move e: webview.Event) {
             s.generation = e.generation
             s.display = display_address(address)
             s.address = move address
-            s.title = "Browser"
+            s.title = .None
             s.icon = ui.ImageId.none()
             s.load = .Loading(e.page)
         }
         .Address(address) => { s.display = display_address(address); s.address = move address }
-        .Title(title) => s.title = move title
+        .Title(title) => s.title = if title.trim().is_empty() { .None } else { .Some(move title) }
         .Link(link) => s.links.push(move link)
         .Menu(menu) => s.asks.push(.Menu(move menu))
         .Files(question) => s.asks.push(.Files(move question))
         .Hint(hint) => s.hint = move hint
+        .Tools(slot) => s.tools = .Coming(slot)
         .Download(row) => s.progress(move row)
         .Question(q) => {
             if s.exit is .Releasing && q.kind == 3 {
@@ -365,7 +371,7 @@ fn State.receive(mut s: State, move e: webview.Event) {
         }
         .Finished => {
             if s.load is .Loading(_) | .Painting(_) {
-                s.visit = .Some(client.web.Visit { address: s.address.clone(), title: s.title.clone() })
+                s.visit = .Some(client.web.Visit { address: s.address.clone(), title: s.name().to_owned() })
             }
             if s.load is .Loading(_) { s.load = .WaitingForPaint(e.page) }
             else if s.load is .Painting(_) { s.load = .Ready(e.page) }
