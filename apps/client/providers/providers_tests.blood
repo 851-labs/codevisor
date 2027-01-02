@@ -1,0 +1,164 @@
+namespace client.providers
+
+priv fn machine(id: str, move reach: client.workspaces.Reach) -> client.workspaces.Machine {
+    client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: id.clone() }, name: id.clone(), kind: .IMac, reach
+    }
+}
+priv fn choice(value: str) -> api.SandboxAccountMaximumsResponseChoice {
+    api.SandboxAccountMaximumsResponseChoice { value: value.clone(), label: value.clone() }
+}
+priv fn field(key: str, move type_: api.SandboxFieldType) -> api.SandboxField {
+    api.SandboxField { key: key.clone(), label: key.clone(), type_, required: false }
+}
+priv fn steps(all: Vec<i64>) -> Option<Vec<i64>> { .Some(all.clone()) }
+priv fn vendor() -> api.SandboxProviderInfo {
+    let linux = api.SandboxFieldVisibleWhen { key: "platform", value: "linux" }
+    let systems: Vec<api.SandboxAccountMaximumsResponseChoice> = [choice("linux"), choice("darwin")]
+    api.SandboxProviderInfo {
+        id: .Daytona, display_name: "Daytona", sandbox_noun: "machine", platform: .Linux, tested: true
+        account_fields: [api.SandboxField { required: true, ..field("apiKey", .Secret) }, field("team", .Choice)]
+        profile_fields: [
+            api.SandboxField { choices: .Some(systems), default_: .Some(.Str { value: "linux" }), ..field("platform", .Choice) }
+            api.SandboxField {
+                steps: steps([1, 2, 4, 8, 16]), default_: .Some(.from_i64(2)), fallback_max: .Some(4.0)
+                visible_when: .Some(linux), ..field("cpu", .Number)
+            }
+            api.SandboxField { replaced_by: .Some("snapshot"), default_: .Some(.Str { value: "debian" }), ..field("image", .String) }
+            field("snapshot", .String)
+        ]
+    }
+}
+priv fn account(id: str) -> api.SandboxAccount {
+    api.SandboxAccount {
+        id: id.clone(), provider: .Daytona, identity: .Some("mine"), values: std.Map.new<str, std.json.Value>()
+        secrets_set: ["apiKey"], created_at: ""
+    }
+}
+priv fn profile(id: str, cpu: i64) -> api.SandboxProfile {
+    let values = std.Map.new<str, std.json.Value>()
+    values.insert("cpu", .from_i64(cpu))
+    api.SandboxProfile {
+        id: id.clone(), name: "Small", provider: .Daytona, account_id: .Some("a"), values, created_at: ""
+    }
+}
+priv fn rented(id: str, move state: api.SandboxState) -> api.Sandbox {
+    api.Sandbox {
+        id: id.clone(), provider: .Daytona, name: id.clone(), project_id: "p", state, created_at: ""
+        account_id: .Some("a"), workspace_id: .Some(id.clone())
+    }
+}
+priv fn value(all: Vec<Shown>, key: str) -> Option<str> {
+    .Some(all.find({ s => s.field.key == key })?.value.clone())
+}
+
+test "fields follow the system, the sizes stop at what the account may rent, and a snapshot replaces the image" {
+    let f = Form.of_profile(profile("p", 8), vendor())
+    // Nobody knows the limit yet, so what is saved stays possible.
+    let .Some(cpu) = f.shown().find({ s => s.field.key == "cpu" }) else { return assert false }
+    assert cpu.value == "8" && cpu.input is .Menu(all) && all.len() == 4
+    let maximums = std.Map.new<str, i64>()
+    maximums.insert("cpu", 3)
+    let known = f.knowing(.Some(api.SandboxAccountMaximumsResponse { maximums }), [], "")
+    let .Some(cpu) = known.shown().find({ s => s.field.key == "cpu" }) else { return assert false }
+    assert cpu.value == "3" && cpu.input is .Menu(all) && [c.value.clone() for c in all] == ["1", "2", "3"]
+    f.write("snapshot", "tools")
+    assert f.shown().any({ s => s.field.key == "image" && s.is_replaced })
+    f.write("platform", "darwin")
+    assert value(f.shown(), "cpu") is .None && value(f.shown(), "platform") == .Some("darwin")
+}
+test "a request has numbers as numbers and a key only from its field" {
+    let f = Form.of_profile(profile("p", 2), vendor())
+    f.write(NAME, "  Large ")
+    f.write("cpu", "4")
+    let .SaveProfile(_, .Some(id), body) = f.task([], .Cloud) else { return assert false }
+    assert id == "p" && body.name == "Large" && body.values.lookup("cpu") == .Some(api.Json { text: "4" })
+    let a = Form.of_account(account("a"), vendor())
+    let new = Form { vendor: vendor(), subject: .NewAccount, name: "" }
+    assert a.is_complete({ _ => 0 }) && !new.is_complete({ _ => 0 }) && new.is_complete({ _ => 5 })
+    let .SaveAccount(_, _, body) = a.task([("apiKey", "")], .Cloud) else { return assert false }
+    assert body.values.lookup("apiKey") is .None
+    let .SaveAccount(_, _, body) = a.task([("apiKey", " new ")], .Cloud) else { return assert false }
+    assert body.values.lookup("apiKey") == .Some(api.Json { text: "\"new\"" })
+}
+
+priv fn loaded() -> State {
+    let s = State.new()
+    s.follow([machine("desk", .Online(.ThisComputer)), machine("box", .Offline { reason: "", last_seen: .None })])
+    s.vendors = .Known(api.SandboxProvidersResponse {
+        providers: [vendor()], capabilities: [], maximums: std.Map.new<str, std.Map<str, i64>>()
+    }, .Rest)
+    s.cloud = Lists { accounts: .Known([account("a")], .Rest), profiles: .Known([profile("p", 2)], .Rest) }
+    s.own = Lists { accounts: .Known([account("a")], .Rest), profiles: .Known([], .Rest) }
+    s
+}
+priv fn request(n: u64) -> core.RequestId { core.RequestId.new(n) }
+
+test "what both the cloud and the computer know is there once" {
+    let s = loaded()
+    assert s.accounts().len() == 1 && s.title(s.accounts()[0]) == "Daytona · mine"
+}
+test "a refused key stays in the form with its reason, and the choices it brings become a field" {
+    let s = loaded()
+    s.run(.Choose("daytona"))
+    s.run(.Save)
+    let _ = s.on(.Sent(.Sheet, request(1)))
+    let why = api.Failure.Refused { status: 400, message: "This key can’t delete sandboxes." }
+    let _ = s.on(.Event(Event { id: request(1), answer: .AccountSaved(.Err(Refusal { why, about: .Field("apiKey") })) }))
+    let .Some(f) = s.sheet() else { return assert false }
+    assert f.problem() is .Some((text, .Some(key))) && key == "apiKey" && text.contains("delete")
+    assert !f.shown().any({ s => s.field.key == "team" })
+    s.run(.Save)
+    let _ = s.on(.Sent(.Sheet, request(2)))
+    let teams: Vec<api.SandboxAccountMaximumsResponseChoice> = [choice("red"), choice("blue")]
+    let field = api.SandboxField { choices: .Some(teams), required: true, ..field("team", .Choice) }
+    let why = api.Failure.Refused { status: 409, message: "Choose a team." }
+    let _ = s.on(.Event(Event { id: request(2), answer: .AccountSaved(.Err(Refusal { why, about: .Choices(field) })) }))
+    let .Some(f) = s.sheet() else { return assert false }
+    assert f.shown().any({ s => s.field.key == "team" && s.input is .Menu(all) && all.len() == 2 })
+    s.run(.Save)
+    let _ = s.on(.Sent(.Sheet, request(3)))
+    let _ = s.on(.Event(Event { id: request(3), answer: .AccountSaved(.Ok(account("b"))) }))
+    assert s.sheet() is .Some(f) && f.subject == .NewProfile { account: "b" } && s.accounts().len() == 2
+}
+test "a change on the page of a profile while another is saved goes out after it" {
+    let s = loaded()
+    s.run(.Write(.Page("p"), "cpu", "4"))
+    let _ = s.on(.Sent(.Page, request(1)))
+    s.run(.Write(.Page("p"), NAME, "Large"))
+    let _ = s.on(.Event(Event { id: request(1), answer: .ProfileSaved(.Ok(profile("p", 4))) }))
+    let .Some(own) = s.page else { return assert false }
+    assert own.save.is_wanted() && own.name == "Large"
+    let _ = s.on(.Sent(.Page, request(2)))
+    let saved = profile("p", 4)
+    saved.name = "Large"
+    let _ = s.on(.Event(Event { id: request(2), answer: .ProfileSaved(.Ok(saved)) }))
+    assert s.page("p") is .Some(f) && !f.is_saving() && f.name == "Large" && value(f.shown(), "cpu") == .Some("4")
+}
+test "the question before a provider goes waits for its machines, and says when nobody could count them" {
+    for count in [Work.Counted(1), .Unknown] {
+        let s = loaded()
+        s.run(.AskRemoval("a"))
+        assert s.on(.Sent(.Rented, request(1))) is .None
+        let answer: Result<Vec<api.Sandbox>, api.Failure> = if count is .Counted(_) {
+            .Ok([rented("x", .Ready), rented("y", .Archived)])
+        } else { .Err(.Unreachable { reason: "" }) }
+        let turn = s.on(.Event(Event { id: request(1), answer: .Machines(answer) }))
+        let .Some(.Confirm(loss)) = turn else { return assert false }
+        assert loss.profiles == 1 && loss.away.is_empty()
+        if count is .Counted(_) {
+            assert loss.words() == "This also deletes its 1 profile and archives the 1 workspace using it. Archiving destroys its sandbox, so any work that isn’t pushed is lost."
+        } else { assert loss.work is .Unknown && loss.words().contains("couldn’t check") }
+    }
+}
+test "a machine that couldn’t be deleted stays in the list until it is released" {
+    let s = loaded()
+    let stuck = rented("x", .Archived)
+    stuck.backup_error = .Some("The key can’t delete.")
+    s.rented = .Known([stuck], .Rest)
+    assert s.undeleted().len() == 1
+    s.run(.Release("x"))
+    let _ = s.on(.Sent(.Deed(.Machine("x")), request(1)))
+    let _ = s.on(.Event(Event { id: request(1), answer: .Done(.Ok(())) }))
+    assert s.rented.is_wanted() && s.release_progress("x") == .Rest
+}

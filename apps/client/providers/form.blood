@@ -1,0 +1,150 @@
+/// A provider or a profile while somebody sets it up or changes it.
+namespace client.providers
+
+pub struct Form {
+    pub vendor: api.SandboxProviderInfo
+    pub subject: Subject
+    pub name: str
+    priv source: Source = Source {}
+    pub folds: Folds = .AsNeeded
+    priv save: client.remote.Load<()> = .First(.Rest)
+    priv about: About = .All
+}
+/// What it is about, and for a profile which account rents.
+@derive(Eq) pub enum Subject {
+    NewAccount
+    Account { id: str, label: Option<str> }
+    NewProfile { account: str }
+    Profile { id: str, account: Option<str> }
+}
+/// Whether the advanced fields show. Until the person says so, they do when one of them matters.
+@derive(Copy, Eq) pub enum Folds { AsNeeded, Open, Closed }
+/// The key of the name among the fields.
+pub const NAME: str = "name"
+
+fn Form.of_account(a: api.SandboxAccount, vendor: api.SandboxProviderInfo) -> Form {
+    Form {
+        vendor: vendor.clone(), subject: .Account { id: a.id.clone(), label: a.label.clone() }, name: ""
+        source: Source { saved: a.values.clone(), secrets: a.secrets_set.clone() }
+    }
+}
+fn Form.of_profile(p: api.SandboxProfile, vendor: api.SandboxProviderInfo) -> Form {
+    Form {
+        vendor: vendor.clone(), subject: .Profile { id: p.id.clone(), account: p.account_id.clone() }
+        name: p.name.clone(), source: Source { saved: p.values.clone() }
+    }
+}
+fn Form.new_profile(account: str, vendor: api.SandboxProviderInfo) -> Form {
+    let noun = vendor.sandbox_noun.clone()
+    let end = std.text.next_grapheme(noun, 0)
+    Form {
+        vendor: vendor.clone(), subject: .NewProfile { account: account.clone() }
+        name: "${std.text.upper(noun[..end])}${noun[end..]}"
+    }
+}
+pub fn Form.is_profile(f: Form) -> bool { f.subject is .NewProfile { .. } | .Profile { .. } }
+/// The account that rents with this profile.
+pub fn Form.account(f: Form) -> Option<str> {
+    match f.subject {
+        .NewAccount => .None, .Account { id, .. } => .Some(id.clone())
+        .NewProfile { account } => .Some(account.clone()), .Profile { account, .. } => account.clone()
+    }
+}
+fn Form.write(mut f: Form, key: str, text: str) {
+    if key == NAME && f.is_profile() { f.name = text.clone() } else {
+        f.source.written.retain { one => one.0 != key }
+        f.source.written.push((key.clone(), text.clone()))
+    }
+    if f.about is .Field(other) && other == key { f.forget_problem() }
+}
+/// The form as if this was sent already, for what depends on it.
+pub fn Form.written(f: Form, key: str, text: str) -> Form {
+    let out = f.clone()
+    out.write(key, text)
+    out
+}
+priv fn Form.forget_problem(mut f: Form) {
+    f.about = .All
+    if f.save.ask() is .Failed(_) { f.save = .First(.Rest) }
+}
+/// The same form once it is known what the account may rent and which Macs there are.
+fn Form.knowing(
+    f: Form, options: Option<api.SandboxAccountMaximumsResponse>, hosts: Vec<Host>, home: str
+) -> Form {
+    let out = f.clone()
+    out.source.hosts = hosts.clone()
+    if options is .Some(now) {
+        out.source.maximums = now.maximums.clone()
+        if now.choices is .Some(all) { out.source.choices = all.clone() }
+    } else if hosts.find({ h => h.server == home }) is .Some(host) {
+        out.source.maximums = host.maximums.lookup(f.vendor.id.text()) ?? std.Map.new<str, i64>()
+    }
+    out
+}
+pub fn Form.shown(f: Form) -> Vec<Shown> {
+    f.source.shown(if f.is_profile() { f.vendor.profile_fields } else { f.vendor.account_fields })
+}
+/// The keys of what is never shown again once it is saved.
+pub fn Form.secrets(f: Form) -> Vec<str> {
+    [s.field.key.clone() for s in f.shown() if s.input is .Secret { .. }]
+}
+/// Whether it can be saved. `typed` says how long a secret is, by the key of its field.
+pub fn Form.is_complete(f: Form, typed: str -> u64) -> bool {
+    if f.is_profile() && (std.text.trim(f.name).is_empty() || f.account() is .None) { return false }
+    f.shown().all({ s => s.is_complete(typed(s.field.key)) })
+}
+pub fn Form.is_saving(f: Form) -> bool { f.save.ask() is .Wanted | .Sent(_) | .Outdated(_) }
+/// Why it wasn't saved, and the field that the server meant.
+pub fn Form.problem(f: Form) -> Option<(str, Option<str>)> {
+    let .Failed(why) = f.save.ask() else { return .None }
+    let key: Option<str> = if f.about is .Field(key) && (key == NAME || f.shown().any({ s => s.field.key == key })) {
+        .Some(key.clone())
+    } else { .None }
+    .Some((why.message(), key))
+}
+pub fn Form.has_open_folds(f: Form) -> bool {
+    match f.folds {
+        .Open => true, .Closed => false
+        .AsNeeded => f.shown().any({ s =>
+            s.is_advanced() && (s.is_custom() || f.about is .Field(key) && key == s.field.key)
+        })
+    }
+}
+
+/// What goes to the server, with the secrets that were typed.
+fn Form.task(f: Form, secrets: Vec<(str, str)>, move at: Place) -> Task {
+    let values = std.Map.new<str, api.Json>()
+    for s in f.shown() { if s.json() is .Some(json) { values.insert(s.field.key.clone(), json.clone()) } }
+    for (key, text) in secrets {
+        if !std.text.trim(text).is_empty() { values.insert(key.clone(), api.Json.of(std.text.trim(text).clone())) }
+    }
+    let account = api.SaveSandboxAccountRequest { provider: f.vendor.id.clone(), values: values.clone() }
+    if f.subject is .Account { label, .. } { account.label = label.clone() }
+    let profile = api.SaveSandboxProfileRequest {
+        name: std.text.trim(f.name).clone(), provider: f.vendor.id.clone(), account_id: f.account()
+        values: values.clone()
+    }
+    match f.subject {
+        .NewAccount => .SaveAccount(at, .None, account)
+        .Account { id, .. } => .SaveAccount(at, .Some(id.clone()), account)
+        .NewProfile { .. } => .SaveProfile(at, .None, profile)
+        .Profile { id, .. } => .SaveProfile(at, .Some(id.clone()), profile)
+    }
+}
+/// Takes the answer in. Says whether it is saved.
+fn Form.take(mut f: Form, id: core.RequestId, answer: Result<(), Refusal>) -> bool {
+    if !f.save.ask().awaits(id) { return false }
+    match answer {
+        .Ok(_) => { f.about = .All; f.save.take(id, .Ok(())) }
+        .Err(no) => {
+            f.save.take(id, .Err(no.why.clone()))
+            f.about = .All
+            if no.about is .Field(key) { f.about = .Field(key.clone()) }
+            if no.about is .Choices(field) {
+                f.about = .Field(field.key.clone())
+                for one in mut f.vendor.account_fields { if one.key == field.key { one = field.clone() } }
+            }
+        }
+    }
+    answer is .Ok(_)
+}

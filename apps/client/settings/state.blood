@@ -14,7 +14,7 @@ pub enum Msg {
     SheetForm(form.Msg<pages.Msg>), Sheet(kit.DialogMsg)
     AccountSheet(kit.DialogMsg)
     SkillSheet(kit.DialogMsg)
-    SandboxSheet(kit.DialogMsg), CopyDockerfile, ClearCopy(u64)
+    Guide(kit.DialogMsg), CopyDockerfile, ClearCopy(u64)
     Go(places.Link)
     /// Back with -1, Forward with 1.
     GoInHistory(i32)
@@ -41,7 +41,7 @@ pub struct State {
     priv sheet: SheetLayer = .Closed
     priv account: AccountLayer = .Closed
     priv skill: SkillLayer = .Closed
-    priv sandbox: SandboxLayer = .Closed
+    priv guide: ImageGuide = .Closed
     priv list: kit.navigation.State
     priv search: Search = .Idle
     priv history: History = History {}
@@ -100,7 +100,7 @@ pub fn State.refresh(mut s: State, known: pages.Known, now: u64) {
     }
     s.page = pages.page(s.place, known)
     s.update_sheet(known)
-    s.update_sandbox(known.sandboxes)
+    s.update_guide()
     s.update_skill(known.skills)
     s.update_count = known.updates.overview.count()
     if s.place is .Plugins {

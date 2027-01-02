@@ -30,7 +30,27 @@ fn State.entered_page(mut s: State, place: client.settings.places.Place) {
             s.chosen.cloud.account.open()
             s.chosen.cloud.roster.open()
         }
-        .Projects | .Sandboxes | .General | .Updates | .Notifications | .Shortcuts | .Appearance | .Harnesses | .Plugins
-        | .Skills | .Voice | .Developer | .Harness(_) | .SandboxProfile(_) | .Project(_) => {}
+        .Sandboxes => s.chosen.providers.look()
+        .SandboxProfile(id) => {
+            if !s.chosen.providers.is_loaded() { s.chosen.providers.look() }
+            s.chosen.providers.look_at_profile(id)
+        }
+        .Projects | .General | .Updates | .Notifications | .Shortcuts | .Appearance | .Harnesses | .Plugins
+        | .Skills | .Voice | .Developer | .Harness(_) | .Project(_) => {}
     }
+}
+/// The providers of sandboxes are asked for while their pages show. A key goes from its field straight to the service.
+fn State.ask_providers(mut s: State, mut out: Vec<Msg>) needs { client.providers.Providers } {
+    s.chosen.providers.follow(s.known.machines)
+    let secrets: Vec<(str, str)> = []
+    if s.settings is .Some(page) && s.chosen.providers.sheet() is .Some(form) && form.is_saving() {
+        for key in form.secrets() {
+            secrets.push((key.clone(), page.sheet_secret("${client.providers.settings.FIELD}$key")))
+        }
+    }
+    for u in move s.chosen.providers.take_updates(secrets) { out.push(.Learned(.Sandbox(move u))) }
+}
+/// Somebody else may have changed them, or another person is signed in.
+fn State.look_at_providers(mut s: State) {
+    if s.settings is .Some(page) && page.place().in_list() is .Sandboxes { s.chosen.providers.look() }
 }

@@ -1,0 +1,127 @@
+/// The providers with their profiles, as in the settings.
+namespace client.providers.settings
+
+@derive(Eq) pub enum Msg {
+    Act(client.providers.Act)
+    /// What the person typed or chose comes with it.
+    Write(client.providers.Spot, str)
+    OpenProfile(str)
+    AskRemoveProfile { id: str, name: str }
+    /// It is known now what goes with a provider.
+    AskRemove(client.providers.Loss)
+    ShowImageGuide
+}
+@derive(Eq) pub enum Out { Act(client.providers.Act), OpenProfile(str), ShowList }
+
+pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
+    match move m {
+        .Act(.RemoveProfile(id)) => [.Act(.RemoveProfile(move id)), .ShowList]
+        .Act(act) => [.Act(move act)]
+        .Write(spot, key) => {
+            let text = if given is .Switch(is_on) { if is_on { "true" } else { "false" } } else { given.text() }
+            [.Act(.Write(move spot, move key, move text))]
+        }
+        .OpenProfile(id) => [.OpenProfile(move id)]
+        .AskRemove(loss) => { cmds.alert(ask(loss)); [] }
+        // The settings open it over whatever is there.
+        .ShowImageGuide => []
+        .AskRemoveProfile { id, name } => {
+            let alert = ui.Alert.new<Msg>("Delete “$name”?", "")
+            alert.button("Delete", .Destructive, .Act(.RemoveProfile(move id)))
+            alert.cancel("Cancel")
+            cmds.alert(move alert)
+            []
+        }
+    }
+}
+priv fn ask(loss: client.providers.Loss) -> ui.Alert<Msg> {
+    let alert = ui.Alert.new<Msg>(loss.question(), loss.words())
+    alert.button("Delete Provider", .Destructive, .Act(.RemoveAccount(loss.account.clone())))
+    alert.cancel("Cancel")
+    alert
+}
+
+pub fn page(s: client.providers.State) -> client.settings.rows.Page<Msg> {
+    if !s.is_loaded() { return client.settings.rows.Page { body: .Loading("Loading sandboxes…") } }
+    if s.needs_consent() { return consent(s) }
+    let add = client.settings.rows.Button.new("Add Provider…", Msg.Act(.Add))
+    let (accounts, profiles) = (s.accounts(), s.profiles())
+    if accounts.is_empty() && profiles.is_empty() {
+        let empty = client.settings.rows.EmptyPage<Msg> {
+            icon: .Sandbox, title: "No Sandbox Providers", text: "Add a provider to run chats in a sandbox."
+            button: .Some(add.clone())
+        }
+        if s.trouble() is .Some(why) {
+            empty = client.settings.rows.EmptyPage<Msg> {
+                icon: .Disconnected, title: "Your sandbox providers can’t be shown", text: why
+                button: .Some(.new("Try Again", .Act(.Look)))
+            }
+        }
+        return client.settings.rows.Page { body: .Empty(move empty), add: .Some(move add) }
+    }
+    let out = client.settings.rows.Page.new<Msg>([])
+    out.add = .Some(move add)
+    let groups: Vec<client.settings.rows.Section<Msg>> = []
+    let undeleted = [undeleted_row(s, m) for m in s.undeleted()]
+    if !undeleted.is_empty() { groups.push(.new("Chat Backups", move undeleted)) }
+    for a in accounts { groups.push(provider(s, a, profiles)) }
+    let alone = [profile_row(p) for p in profiles if !accounts.any({ a => p.account_id == .Some(a.id.clone()) })]
+    if !alone.is_empty() { groups.push(.new("Other Profiles", move alone)) }
+    out.body = .Sections(move groups)
+    for a in accounts {
+        if s.removal_progress(a.id) is .Failed(why) {
+            out.notices.push(failure("removal", why.message(), .Act(.AskRemoval(a.id.clone()))))
+        }
+    }
+    for p in profiles {
+        if s.profile_removal(p.id) is .Failed(why) {
+            out.notices.push(failure("profile", why.message(), .Act(.RemoveProfile(p.id.clone()))))
+        }
+    }
+    out
+}
+priv fn failure(id: str, text: str, move again: Msg) -> client.settings.rows.Notice<Msg> {
+    client.settings.rows.Notice {
+        id: id.clone(), kind: .Error, title: "Couldn’t change sandboxes", text: text.clone()
+        button: .Some(.new("Try Again", move again))
+    }
+}
+priv fn consent(s: client.providers.State) -> client.settings.rows.Page<Msg> {
+    let is_busy = s.agreement() is .Wanted | .Sent(_) | .Outdated(_)
+    let go = client.settings.rows.Button.new(if is_busy { "Enabling…" } else { "Continue" }, Msg.Act(.Agree))
+    go.is_enabled = !is_busy
+    let page = client.settings.rows.Page { body: .Empty(client.settings.rows.EmptyPage {
+        icon: .Sandbox, title: "Sandboxes"
+        text: "Sandboxes run from Codevisor Cloud, which keeps your keys and sign-ins.", button: .Some(move go)
+    }) }
+    if s.agreement() is .Failed(why) { page.notices.push(failure("consent", why.message(), .Act(.Agree))) }
+    page
+}
+priv fn provider(
+    s: client.providers.State, a: api.SandboxAccount, profiles: Vec<api.SandboxProfile>
+) -> client.settings.rows.Section<Msg> {
+    let rows = [profile_row(p) for p in profiles if p.account_id == .Some(a.id.clone())]
+    if rows.is_empty() { rows.push(.sentence("empty-${a.id}", "No profiles yet")) }
+    let progress = s.removal_progress(a.id)
+    let is_busy = progress is .Wanted | .Sent(_) | .Outdated(_)
+    let remove = client.settings.rows.Button.destructive(
+        if is_busy { "Deleting…" } else { "Delete…" }, Msg.Act(.AskRemoval(a.id.clone()))
+    )
+    let out = client.settings.rows.Section.new(s.title(a), move rows).with_buttons([
+        move remove, .new("Edit…", .Act(.Edit(a.id.clone()))), .new("Add Profile…", .Act(.AddProfile(a.id.clone())))
+    ])
+    for b in mut out.buttons { b.is_enabled = !is_busy }
+    out.symbol = client.icons.for_sandbox(a.provider.text())
+    out
+}
+priv fn profile_row(p: api.SandboxProfile) -> client.settings.rows.Row<Msg> {
+    client.settings.rows.Row.open("profile-${p.id}", p.name, .Quiet, Msg.OpenProfile(p.id.clone()))
+        .found_by("sandbox profile machine size")
+}
+/// It goes on costing money until its provider deletes it.
+priv fn undeleted_row(s: client.providers.State, m: api.Sandbox) -> client.settings.rows.Row<Msg> {
+    let again = Msg.Act(.Release(m.id.clone()))
+    client.settings.rows.Row.button("undeleted-${m.id}", m.name, .new("Try Again", again.clone()))
+        .about(m.backup_error.clone() ?? "").with_icon(.Warning)
+        .in_state(client.settings.waiting.row_state(s.release_progress(m.id), "It is still there.", again))
+}

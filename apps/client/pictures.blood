@@ -12,7 +12,7 @@ namespace client
     Photos, URLs, Activity, OfflineInspector, Harness, Machine, Files, Editor, Review
     Account, AccountEmail, AccountSignedIn, LinkedAccounts, ConnectedAgents, MachineList, MachineEdit
     Settings, Updates, UpdatesUnderWay, ProjectSettings, Appearance, Notifications, Shortcuts, Plugins
-    SandboxSettings, SandboxProfile, SandboxInUse, SandboxEmpty, SandboxEdit, SandboxNew, SandboxVendor
+    SandboxSettings, SandboxEmpty, SandboxEdit, SandboxNew, SandboxVendor
     Skills, Developer
     SettingsSearch
     HarnessList, HarnessesLoading, HarnessesOffline, HarnessPage, HarnessSignIn
@@ -52,8 +52,6 @@ priv fn Picture.name(p: Picture) -> str {
         .SandboxNew => "settings-sandbox-new"
         .SandboxVendor => "settings-provider-new"
         .SandboxEdit => "settings-sandbox-profile"
-        .SandboxProfile => "sandbox-profile"
-        .SandboxInUse => "sandbox-in-use"
         .Settings => "settings", .Appearance => "settings-appearance", .Notifications => "settings-notifications"
         .Shortcuts => "settings-shortcuts", .Plugins => "settings-plugins"
         .Skills => "settings-skills", .Developer => "settings-developer"
@@ -147,30 +145,29 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
             settings_page(.Updates)
         ]
         .SandboxSettings => [settings_page(.Sandboxes)]
-        .SandboxEmpty | .SandboxEdit => {
-            let id = core.RequestId.new(1)
-            let account = if p is .SandboxEmpty { sandboxes.Account { access: .Enabled } }
-                else { samples.orchard_account() }
-            let steps: Vec<window.Msg> = [
-                settings_page(.Sandboxes)
-                .Learned(.Sandbox(.Started(id, .Load, sandboxes.Account {})))
-                .Learned(.Sandbox(.Answer(sandboxes.Answer { id, reply: .Snapshot(move account) })))
-            ]
-            if p is .SandboxEdit { steps.push(.Settings(.Go(settings.places.Link { place: .SandboxProfile("small") }))) }
-            steps
-        }
-        .SandboxInUse | .SandboxProfile | .SandboxNew | .SandboxVendor => {
-            let id = core.RequestId.new(1)
-            let action: window.Msg = if p is .SandboxInUse {
-                .Settings(.Form(.Send(.Sandbox(.Ask(.Provider("orchard"))), .Press)))
-            } else if p is .SandboxVendor { .Settings(.Form(.Send(.Sandbox(.New), .Press))) }
-            else if p is .SandboxProfile { .Settings(.Form(.Send(.Sandbox(.Profile("orchard", "small")), .Press))) }
-            else { .Settings(.Form(.Send(.Sandbox(.AddProfile("orchard")), .Press))) }
+        .SandboxEdit => [settings_page(.SandboxProfile("small"))]
+        .SandboxEmpty => {
+            let (mine, sizes) = (core.RequestId.new(711), core.RequestId.new(712))
             [
-                settings_page(.Sandboxes)
-                .Learned(.Sandbox(.Started(id, .Load, sandboxes.Account {})))
-                .Learned(.Sandbox(.Answer(sandboxes.Answer { id, reply: .Snapshot(samples.orchard_account()) })))
-                move action
+                settings_page(.Sandboxes), .Learned(.Sandbox(.Sent(.Accounts(.Cloud), mine)))
+                .Learned(.Sandbox(.Sent(.Profiles(.Cloud), sizes)))
+                .Learned(.Sandbox(.Event(providers.Event { id: mine, answer: .Accounts(.Ok([])) })))
+                .Learned(.Sandbox(.Event(providers.Event { id: sizes, answer: .Profiles(.Ok([])) })))
+            ]
+        }
+        .SandboxVendor => [settings_page(.Sandboxes), .Settings(.Form(.Send(.Sandbox(.Act(.Add)), .Press)))]
+        .SandboxNew => {
+            let (mine, offers) = (core.RequestId.new(711), core.RequestId.new(712))
+            [
+                settings_page(.Sandboxes), .Learned(.Sandbox(.Sent(.Accounts(.Cloud), mine)))
+                .Learned(.Sandbox(.Sent(.Vendors, offers)))
+                .Learned(.Sandbox(.Event(providers.Event {
+                    id: mine, answer: .Accounts(.Ok(samples.orchard_accounts()))
+                })))
+                .Learned(.Sandbox(.Event(providers.Event {
+                    id: offers, answer: .Vendors(.Ok(samples.orchard_vendor()))
+                })))
+                .Settings(.Form(.Send(.Sandbox(.Act(.AddProfile("orchard"))), .Press)))
             ]
         }
         .Skills => [settings_page(.Skills)]

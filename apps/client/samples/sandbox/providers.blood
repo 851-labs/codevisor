@@ -1,0 +1,138 @@
+/// Orchard as somebody who can be added in the settings. It takes any key and rents nothing.
+namespace client.samples
+
+priv fn field(key: str, label: str, move type_: api.SandboxFieldType) -> api.SandboxField {
+    api.SandboxField { key: key.clone(), label: label.clone(), type_, required: false }
+}
+priv fn words(text: str) -> std.json.Value { .Str { value: text.clone() } }
+pub fn orchard_vendor() -> api.SandboxProvidersResponse {
+    let steps: Vec<i64> = [1, 2, 4, 8, 16]
+    let size = api.SandboxField { min: .Some(1.0), steps: .Some(steps.clone()), ..field("cpu", "CPUs", .Number) }
+    let pauses: Vec<api.SandboxAccountMaximumsResponseChoice> = [
+        api.SandboxAccountMaximumsResponseChoice { value: "15", label: "After 15 min" }
+        api.SandboxAccountMaximumsResponseChoice { value: "30", label: "After 30 min" }
+    ]
+    api.SandboxProvidersResponse {
+        providers: [api.SandboxProviderInfo {
+            id: .Unrecognized("Orchard"), display_name: "Orchard", sandbox_noun: "sandbox", platform: .Linux, tested: true
+            setup_instructions: .Some("This provider is made up. Any key will do.")
+            account_fields: [
+                api.SandboxField {
+                    required: true, placeholder: .Some("Paste API key"), ..field("apiKey", "API key", .Secret)
+                }
+                api.SandboxField { placeholder: .Some("west"), ..field("region", "Region", .String) }
+            ]
+            profile_fields: [
+                api.SandboxField { default_: .Some(.from_i64(2)), ..size.clone() }
+                api.SandboxField {
+                    key: "memoryGiB", label: "Memory", unit: .Some("GB"), default_: .Some(.from_i64(4)), ..size.clone()
+                }
+                api.SandboxField {
+                    section: .Some(.Lifecycle), default_: .Some(words("30")), choices: .Some(pauses)
+                    description: .Some("A paused sandbox keeps its files and costs less.")
+                    ..field("pauseAfter", "Pause when idle", .Choice)
+                }
+                api.SandboxField {
+                    section: .Some(.Advanced), default_: .Some(words("linux:24")), supports_image_install: .Some(true)
+                    ..field("image", "Image", .String)
+                }
+            ]
+        }]
+        capabilities: [], maximums: std.Map.new<str, std.Map<str, i64>>()
+    }
+}
+pub fn orchard_accounts() -> Vec<api.SandboxAccount> {
+    [api.SandboxAccount {
+        id: "orchard", provider: .Unrecognized("Orchard"), values: std.Map.new<str, std.json.Value>()
+        secrets_set: ["apiKey"], created_at: ""
+    }]
+}
+
+priv struct Renting {
+    serial: u64 = 0
+    events: Vec<client.providers.Event> = []
+    accounts: Vec<api.SandboxAccount> = orchard_accounts()
+}
+pub layer Providers: client.providers.Providers needs { Catalog } {
+    let store: std.sync.Mutex<Renting> = std.sync.Mutex.new(Renting {})
+    fn ask(task: client.providers.Task) -> core.RequestId {
+        store.with { mut r =>
+            r.serial += 1
+            let id = core.RequestId.new(r.serial)
+            let answer = r.answer(task)
+            r.events.push(client.providers.Event { id, answer })
+            id
+        }
+    }
+    fn take_events() -> Vec<client.providers.Event> { store.with { mut r => std.mem.take(mut r.events) } }
+}
+priv fn Renting.answer(mut r: Renting, task: client.providers.Task) -> client.providers.Answer needs { Catalog } {
+    match task {
+        .ReadConsent | .Agree(_) => .Consent(.Ok(api.SandboxConsentResponse { agreed: true, statement_version: 1 }))
+        .Vendors(.Cloud) => .Vendors(.Ok(orchard_vendor()))
+        // Its machines are in the cloud, and no computer here knows of them.
+        .Vendors(.Machine(_)) => .Vendors(.Ok(api.SandboxProvidersResponse { providers: [], ..orchard_vendor() }))
+        .Accounts(.Machine(_)) => .Accounts(.Ok([])), .Profiles(.Machine(_)) => .Profiles(.Ok([]))
+        .Machines(.Machine(_)) => .Machines(.Ok([])), .Machines(.Cloud) => .Machines(.Ok(Catalog.boxes()))
+        .Accounts(.Cloud) => .Accounts(.Ok(r.accounts.clone())), .Profiles(.Cloud) => .Profiles(.Ok(Catalog.profiles()))
+        .Info(_) => .Info(.Err(.Unreachable { reason: "Nobody asks a made-up machine." }))
+        .Options(_, _) => {
+            let maximums = std.Map.new<str, i64>()
+            maximums.insert("cpu", 8)
+            maximums.insert("memoryGiB", 16)
+            .Options(.Ok(api.SandboxAccountMaximumsResponse { maximums }))
+        }
+        .SaveAccount(_, id, body) => {
+            r.serial += 1
+            let account = api.SandboxAccount {
+                id: id.clone() ?? "orchard-${r.serial}", provider: body.provider.clone(), label: body.label.clone()
+                identity: if id is .None { .Some("made-up team") } else { .None }, values: plain(body.values)
+                secrets_set: ["apiKey"], created_at: ""
+            }
+            if r.accounts.find_index({ a => a.id == account.id }) is .Some(i) { r.accounts[i] = account.clone() }
+            else { r.accounts.push(account.clone()) }
+            .AccountSaved(.Ok(account))
+        }
+        .SaveProfile(_, id, body) => {
+            r.serial += 1
+            let profile = api.SandboxProfile {
+                id: id.clone() ?? "profile-${r.serial}", name: body.name.clone(), provider: body.provider.clone()
+                account_id: body.account_id.clone(), values: plain(body.values), created_at: ""
+            }
+            Catalog.keep(profile)
+            .ProfileSaved(.Ok(profile))
+        }
+        .RemoveAccount(_, id) => {
+            for p in Catalog.profiles() { if p.account_id == .Some(id.clone()) { Catalog.drop(p.id) } }
+            r.accounts.retain { a => a.id != id }
+            .Done(.Ok(()))
+        }
+        .RemoveProfile(_, id) => { Catalog.drop(id); .Done(.Ok(())) }
+        .Release(_, _) => .Done(.Ok(()))
+    }
+}
+priv fn plain(values: std.Map<str, api.Json>) -> std.Map<str, std.json.Value> {
+    let out = std.Map.new<str, std.json.Value>()
+    for key in values.keys() {
+        // The real ones don't tell a secret either.
+        if key == "apiKey" { continue }
+        if values.lookup(key) is .Some(json) { out.insert(key.clone(), std.json.Value.parse(json.text) ?? .Null) }
+    }
+    out
+}
+
+fn Orchard.keep(mut s: Orchard, profile: api.SandboxProfile) {
+    if s.profiles.find_index({ p => p.id == profile.id }) is .Some(i) { s.profiles[i] = profile.clone() }
+    else { s.profiles.push(profile.clone()) }
+    s.list_profiles()
+}
+fn Orchard.drop(mut s: Orchard, id: str) {
+    s.profiles.retain { p => p.id != id }
+    s.list_profiles()
+}
+/// Those that a machine can start with, whoever pays for it.
+priv fn Orchard.list_profiles(mut s: Orchard) {
+    s.account.providers[0].profiles = [client.sandboxes.Profile {
+        id: p.id.clone(), name: p.name.clone(), startup: example(p.id)
+    } for p in s.profiles]
+}

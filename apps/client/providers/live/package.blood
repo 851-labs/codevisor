@@ -1,0 +1,14 @@
+/// Adapter: providers of sandboxes, asked from the cloud and from the machines of the person.
+Package {
+    name: "client.providers.live"
+    caps: [.Clock, .Fs, .Random, .Scheduler, .Net, .Stdio]
+    deps: [
+        Dep { name: "api" }, Dep { name: "core" }, Dep { name: "client.workspaces" }, Dep { name: "client.providers" }
+        Dep { name: "client.cloud.vault", caps: [.Fs, .Random], allow_ffi: true }
+        Dep {
+            name: "client.cloud.live", caps: [.Clock, .Fs, .Random, .Scheduler, .Net, .Stdio], allow_ffi: true
+        }
+        Dep { name: "https", allow_ffi: true }, Dep { name: "worker", caps: [.Clock] }
+        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
+    ]
+}

@@ -1,0 +1,67 @@
+namespace client.providers.live
+
+/// Stands for the cloud where a machine is meant. No machine has this name.
+const CLOUD: str = "codevisor cloud"
+
+pub struct Question { priv task: client.providers.Task }
+impl client.calls.Question<client.providers.Event> for Question {
+    fn request(q: Self) -> api.Request {
+        match q.task {
+            .ReadConsent => .new(.Get, "/v1/sandbox-consent")
+            .Agree(version) => api.Request {
+                method: .Put, path: "/v1/sandbox-consent"
+                body: std.json.encode(api.SandboxConsentRequest { statement_version: version })
+            }
+            .Vendors(_) => api.get_sandbox_providers(), .Info(_) => api.get_info()
+            .Accounts(_) => api.get_sandbox_accounts(), .Profiles(_) => api.get_sandbox_profiles()
+            .Machines(_) => api.get_sandboxes(), .Options(_, id) => api.get_sandbox_account_maximums(id)
+            .SaveAccount(_, .None, body) => api.post_sandbox_accounts(body)
+            .SaveAccount(_, .Some(id), body) => api.put_sandbox_account(id, body)
+            .SaveProfile(_, .None, body) => api.post_sandbox_profiles(body)
+            .SaveProfile(_, .Some(id), body) => api.put_sandbox_profile(id, body)
+            .RemoveAccount(_, id) =>
+                api.delete_sandbox_account(id, api.DeleteSandboxAccountQuery { cascade: .Some("true") })
+            .RemoveProfile(_, id) => api.delete_sandbox_profile(id)
+            .Release(_, id) => api.delete_sandbox(id)
+        }
+    }
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.providers.Event {
+        let (reply, refused) = opened(reply)
+        let answer: client.providers.Answer = match q.task {
+            .ReadConsent | .Agree(_) => .Consent(reply.read())
+            .Vendors(_) => .Vendors(reply.read()), .Info(_) => .Info(reply.read())
+            .Accounts(_) => .Accounts(match move reply.read<api.SandboxAccountsResponse>() {
+                .Ok(all) => .Ok(move all.accounts), .Err(why) => .Err(move why)
+            })
+            .Profiles(_) => .Profiles(match move reply.read<api.SandboxProfilesResponse>() {
+                .Ok(all) => .Ok(move all.profiles), .Err(why) => .Err(move why)
+            })
+            .Machines(_) => .Machines(reply.read()), .Options(_, _) => .Options(reply.read())
+            .SaveAccount(_, _, _) => .AccountSaved(match move reply.read<api.SandboxAccount>() {
+                .Ok(a) => .Ok(move a), .Err(why) => .Err(client.providers.Refusal { why, about: refused })
+            })
+            .SaveProfile(_, _, _) => .ProfileSaved(match move reply.read<api.SandboxProfile>() {
+                .Ok(p) => .Ok(move p), .Err(why) => .Err(client.providers.Refusal { why, about: refused })
+            })
+            // A machine that can't rent any has nothing of this account.
+            .RemoveAccount(.Machine(_), _) if reply is .Failed(.Refused { status: 501, .. }) => .Done(.Ok(()))
+            .RemoveAccount(_, _) | .RemoveProfile(_, _) | .Release(_, _) => .Done(reply.done())
+        }
+        client.providers.Event { id, answer }
+    }
+}
+pub layer Live(line: view Mutex<client.calls.Line<Question, client.providers.Event>>): client.providers.Providers {
+    fn ask(task: client.providers.Task) -> core.RequestId {
+        line.with { mut l => l.ask(place_of(task), Question { task: task.clone() }) }
+    }
+    fn take_events() -> Vec<client.providers.Event> { line.with { mut l => l.take_events() } }
+}
+priv fn place_of(t: client.providers.Task) -> client.workspaces.MachineId {
+    let place: client.providers.Place = match t {
+        .ReadConsent | .Agree(_) => .Cloud
+        .Info(id) => .Machine(id.clone())
+        .Vendors(p) | .Accounts(p) | .Profiles(p) | .Machines(p) | .Options(p, _) | .SaveAccount(p, _, _)
+        | .SaveProfile(p, _, _) | .RemoveAccount(p, _) | .RemoveProfile(p, _) | .Release(p, _) => p.clone()
+    }
+    match place { .Cloud => client.workspaces.MachineId { text: CLOUD.clone() }, .Machine(id) => id.clone() }
+}

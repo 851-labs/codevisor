@@ -26,9 +26,7 @@ pub fn State.on(
         .StepMatch(by) => out = s.step_match(by, known, mut cmds)
         .EnterPage => s.enter_page()
         .Form(.TypeSecret(id, input)) => {
-            if s.sandbox is .Sheet(.Login, _, _, _) {
-                if s.form.hold(id, move input, s.page) { return s.add_orchard() }
-            } else if s.place is .Plugins {
+            if s.place is .Plugins {
                 if s.form.hold(id, move input, s.page) {
                     return [Out.Page(.Plugin(.Submit))]
                 }
@@ -44,22 +42,22 @@ pub fn State.on(
         .SheetForm(m) => return s.on_sheet_form(move m, known, mut cmds)
         .AccountSheet(m) => return s.on_account_sheet(m, mut cmds)
         .SkillSheet(m) => return s.on_skill_sheet(m, mut cmds)
-        .CopyDockerfile => if s.sandbox is .Image(dialog, _) {
+        .CopyDockerfile => if s.guide is .Open(dialog, _) {
             cmds.copy_text(std.text.join(dockerfile(), "\n"))
-            s.sandbox = .Image(dialog, .Copied(now))
+            s.guide = .Open(dialog, .Copied(now))
             cmds.after(std.time.millis(1500), .ClearCopy(now))
         }
-        .ClearCopy(token) => if s.sandbox is .Image(dialog, .Copied(id)) && id == token {
-            s.sandbox = .Image(dialog, .Ready)
+        .ClearCopy(token) => if s.guide is .Open(dialog, .Copied(id)) && id == token {
+            s.guide = .Open(dialog, .Ready)
         }
-        .SandboxSheet(m) => return s.on_sheet(m, mut cmds)
+        .Guide(m) => s.on_guide(m, mut cmds)
         .Form(m) => {
             if s.account is .Sheet(.Server { .. }, _, _, _) && m is .Type("url", url) {
                 out.push(.Page(.Plugin(.Set(.Url, url.clone()))))
                 cmds.after(std.time.millis(500), .Form(.Send(.Plugin(.Probe(url.clone())), .Press)))
             }
             // A click can submit the page before the focused field sends its blur message.
-            if m is .Send(.Skill(.Save), _) | .Send(.Plugin(.Submit), _) | .Send(.Sandbox(.Save), _) {
+            if m is .Send(.Skill(.Save), _) | .Send(.Plugin(.Submit), _) {
                 out = s.leave_page(mut cmds)
             }
             let done = cmds.scope(
@@ -122,10 +120,10 @@ priv fn State.here(s: State) -> Visit { Visit { place: s.place.clone(), offset: 
 fn State.run(
     mut s: State, move m: pages.Msg, given: rows.Given, mut cmds: ui.Cmds<Msg>
 ) -> Vec<Out> {
-    if m is .Sandbox(.InstallImage) {
+    if m is .Sandbox(.ShowImageGuide) {
         let dialog = kit.DialogState.new()
         dialog.open()
-        s.sandbox = .Image(dialog, .Ready)
+        s.guide = .Open(dialog, .Ready)
         return []
     }
     let all = cmds.scope({ (move m: pages.Msg) -> Msg => .Form(.Send(move m, .Press)) }) { mut c =>

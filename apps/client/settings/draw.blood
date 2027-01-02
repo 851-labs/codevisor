@@ -64,9 +64,9 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             s.form.draw_picker(s.page, p, mut v)
         }
         s.sheet.draw(p, mut v)
-        s.sandbox.draw_sheet(s.form, s.page, p, mut v)
         s.skill.draw_sheet(s.form, s.page, p, mut v)
         s.account.draw_sheet(s.form, s.page, p, mut v)
+        s.guide.draw(p, mut v)
         kit.tooltip_layer(mut v, s.tooltips, p) { move m => .Tooltip(move m) }
     }
 }
@@ -137,8 +137,7 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
                 let look = p
                 if s.place is .Projects { look.metrics.form_row_height = 38.0 }
                 if s.page.row_height is .Some(height) { look.metrics.form_row_height = height }
-                if s.sandbox is .Sheet(_, _, background, form) { form.draw(background, room, look, mut v) }
-                else if s.account is .Sheet(_, _, background, form) { form.draw(background, room, look, mut v) }
+                if s.account is .Sheet(_, _, background, form) { form.draw(background, room, look, mut v) }
                 else if s.skill is .Sheet(_, _, background, form) {
                     if background.row_height is .Some(height) { look.metrics.form_row_height = height }
                     form.draw(background, room, look, mut v)

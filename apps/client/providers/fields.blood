@@ -1,0 +1,153 @@
+/// What a provider wants to know. Which fields there are comes from the server, and so does what they allow.
+namespace client.providers
+
+pub enum Input {
+    Text
+    /// With `is_saved` there is one already, and it stays if nothing is typed.
+    Secret { is_saved: bool }
+    Switch
+    Menu(Vec<api.SandboxAccountMaximumsResponseChoice>)
+    /// One of the person's Macs, by the id of its server.
+    Mac(Vec<Host>)
+}
+/// A Mac that can run machines itself.
+@derive(Eq) pub struct Host {
+    pub server: str, pub name: str, pub capabilities: Vec<str>, pub maximums: std.Map<str, std.Map<str, i64>>
+}
+/// A field as it stands now.
+pub struct Shown {
+    pub field: api.SandboxField
+    pub input: Input
+    pub value: str
+    /// Another field is filled that counts instead, so nobody has to see this one.
+    pub is_replaced: bool
+}
+/// What fields are filled from: what was typed, else what is saved, else what the provider suggests.
+struct Source {
+    written: Vec<(str, str)> = []
+    saved: std.Map<str, std.json.Value> = std.Map.new<str, std.json.Value>()
+    secrets: Vec<str> = []
+    hosts: Vec<Host> = []
+    maximums: std.Map<str, i64> = std.Map.new<str, i64>()
+    choices: std.Map<str, Vec<api.SandboxAccountMaximumsResponseChoice>> =
+        std.Map.new<str, Vec<api.SandboxAccountMaximumsResponseChoice>>()
+}
+
+/// Those that count now, in the order of the provider.
+fn Source.shown(s: Source, fields: Vec<api.SandboxField>) -> Vec<Shown> {
+    let out: Vec<Shown> = []
+    for f in fields {
+        if f.visible_when is .Some(when) && s.text(fields, when.key) != when.value { continue }
+        if f.type_ is .Choice && f.choices is .None && s.choices.lookup(f.key) is .None { continue }
+        let (input, value) = s.input(f, s.text(fields, f.key))
+        let is_replaced = f.replaced_by is .Some(key) && !std.text.trim(s.text(fields, key)).is_empty()
+        out.push(Shown { field: f.clone(), input, value, is_replaced })
+    }
+    out
+}
+priv fn Source.text(s: Source, fields: Vec<api.SandboxField>, key: str) -> str {
+    for (id, text) in s.written { if id == key { return text.clone() } }
+    let .Some(f) = fields.find({ f => f.key == key }) else { return "" }
+    if f.type_ is .Secret { return "" }
+    if s.saved.get_view(key) is .Some(value) { return text_of(value) }
+    if f.default_ is .Some(value) { return text_of(value) }
+    if f.type_ is .Boolean { "false" } else { "" }
+}
+priv fn Source.input(s: Source, f: api.SandboxField, move value: str) -> (Input, str) {
+    if f.type_ is .Secret { return (.Secret { is_saved: s.secrets.contains(f.key) }, move value) }
+    if f.type_ is .Boolean { return (.Switch, move value) }
+    if f.type_ is .Machine {
+        let able = [h.clone() for h in s.hosts if can(h, f.capability)]
+        // Nobody has to choose the only one.
+        if value.is_empty() && able.len() == 1 { value = able[0].server.clone() }
+        return (.Mac(move able), move value)
+    }
+    let saved = if s.saved.get_view(f.key) is .Some(v) { text_of(v) } else { "" }
+    let most: Option<f64> = match s.maximums.lookup(f.key) { .Some(n) => .Some(n.to_f64()), .None => .None }
+    if s.choices.lookup(f.key) is .Some(offered) && !offered.is_empty() {
+        let all = offered.clone()
+        if !value.is_empty() && !all.any({ c => c.value == value }) {
+            all.push(api.SandboxAccountMaximumsResponseChoice { value: value.clone(), label: value.clone() })
+        }
+        return menu(all, most, saved, move value)
+    }
+    if f.choices is .Some(all) { return menu(all, most, saved, move value) }
+    let .Some(steps) = f.steps else { return (.Text, move value) }
+    let values = steps_up_to(f, steps, most, std.num.parse_f64(saved) ?? 0.0)
+    let wanted = std.num.parse_f64(value) ?? values[0]
+    let nearest = values[0]
+    for v in values { if (v - wanted).abs() < (nearest - wanted).abs() { nearest = v } }
+    let unit = if f.unit is .Some(unit) { " $unit" } else { "" }
+    (.Menu([api.SandboxAccountMaximumsResponseChoice {
+        value: number(v), label: "${number(v)}$unit"
+    } for v in values]), number(nearest))
+}
+priv fn can(h: Host, capability: Option<str>) -> bool {
+    if capability is .Some(one) { h.capabilities.contains(one) } else { true }
+}
+/// Without those that this account may not rent. What is saved stays to choose.
+priv fn menu(
+    all: Vec<api.SandboxAccountMaximumsResponseChoice>, most: Option<f64>, saved: str, move value: str
+) -> (Input, str) {
+    let left = [c.clone() for c in all if c.value == saved || !exceeds(c.value, most)]
+    if !value.is_empty() && !left.any({ c => c.value == value }) {
+        for c in left { if (try std.num.parse_f64(c.value)) is .Ok(_) { value = c.value.clone() } }
+    }
+    (.Menu(move left), move value)
+}
+priv fn exceeds(value: str, most: Option<f64>) -> bool {
+    most is .Some(most) && (try std.num.parse_f64(value)) is .Ok(n) && n > most
+}
+/// The sizes of a machine. The largest that is allowed is there too if it lies between two steps.
+priv fn steps_up_to(f: api.SandboxField, steps: Vec<i64>, most: Option<f64>, saved: f64) -> Vec<f64> {
+    let least = f.min ?? if steps.is_empty() { 0.0 } else { steps[0].to_f64() }
+    let last = if steps.is_empty() { least } else { steps[steps.len() - 1].to_f64() }
+    // Before the account says what it allows, what is saved surely is.
+    let top = most ?? std.f64.max(f.fallback_max ?? f.max ?? last, saved)
+    if f.max is .Some(max) { top = std.f64.min(top, max) }
+    top = std.f64.max(top, least)
+    let out = [n.to_f64() for n in steps if n.to_f64() >= least && n.to_f64() <= top]
+    if out.is_empty() || out[out.len() - 1] != top { out.push(top) }
+    out
+}
+
+priv fn text_of(value: std.json.Value) -> str {
+    if value.as_str() is .Some(text) { return text }
+    if value.as_f64() is .Some(n) { return number(n) }
+    if value.is_null() { "" } else { value.encode() }
+}
+/// 4 and not 4.0, and 0.5 as it is.
+priv fn number(n: f64) -> str {
+    if n == n.floor() && n.abs() < 1e15 { "${n.to_i64()}" } else { "$n" }
+}
+
+/// The part of a request that it fills. Secrets aren't here, so they come with the request.
+fn Shown.json(s: Shown) -> Option<api.Json> {
+    let text = std.text.trim(s.value).clone()
+    if s.input is .Secret { .. } || text.is_empty() { return .None }
+    if s.input is .Switch { return .Some(api.Json { text: if text == "true" { "true" } else { "false" } }) }
+    if s.field.type_ is .Number && (try std.num.parse_f64(text)) is .Ok(n) {
+        return .Some(api.Json { text: number(n) })
+    }
+    .Some(api.Json.of(text))
+}
+/// Whether it is filled as far as it has to be. `typed` says how long the secret in its field is.
+pub fn Shown.is_complete(s: Shown, typed: u64) -> bool {
+    if !s.field.required { return true }
+    if s.input is .Secret { is_saved } { return is_saved || typed > 0 }
+    !std.text.trim(s.value).is_empty()
+}
+/// Whether the person wanted something else than what the provider suggests.
+pub fn Shown.is_custom(s: Shown) -> bool {
+    if s.is_replaced || s.input is .Secret { .. } { return false }
+    let usual = if s.field.default_ is .Some(v) { text_of(v) } else if s.input is .Switch { "false" } else { "" }
+    !s.value.is_empty() && s.value != usual
+}
+pub fn Shown.is_advanced(s: Shown) -> bool { s.field.section is .Some(.Advanced) }
+/// What an empty field says.
+pub fn Shown.prompt(s: Shown) -> str {
+    if s.input is .Secret { is_saved: true } { return "Saved" }
+    if !s.field.required && s.field.default_ is .None { return "Optional" }
+    if s.field.placeholder is .Some(text) { return text.clone() }
+    if s.field.default_ is .Some(v) { text_of(v) } else { "" }
+}

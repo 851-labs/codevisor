@@ -118,23 +118,19 @@ test "a paused sandbox says so in its chat and the button there wakes it" {
     }
 }
 
-test "provider deletion offers to archive the workspace before making any change" {
+test "deleting a provider says first what goes with it, and a paused machine counts too" {
     let d = open_window(1280.0, client.samples.snapshot())
     provide { client.samples.Everything } {
         settle_setup(mut d)
         d.send_msg(.OpenSettings(client.settings.places.Link { place: .Sandboxes }))
         settle_setup(mut d)
-        assert d.shows("Add Provider…")
         d.click("Delete…")
         settle_setup(mut d)
-        assert d.shows("Provider in use") && !d.shows("Delete Provider")
-        assert d.shows("Review search results")
-        d.click("Archive…")
+        let .Some(.Alert { title, text, .. }) = d.alert() else { return assert false }
+        assert title == "Delete “Orchard”?" && text.starts_with("This also deletes its 9 profiles")
+        d.send_msg(.Settings(.Form(.Send(.Sandbox(.Act(.RemoveAccount("orchard"))), .Press))))
         settle_setup(mut d)
-        assert d.shows("Archive Sandbox") && d.shows("Review search results")
-        d.click("Cancel")
-        settle_setup(mut d)
-        assert d.shows("Orchard")
+        assert d.shows("No Sandbox Providers") && d.page.state.chosen.providers.profiles().is_empty()
     }
 }
 
@@ -164,13 +160,10 @@ test "a saved sandbox profile is a child page with its own name and returns to t
         assert d.shows("Linux") && d.shows("Add Profile…")
         d.click("Linux")
         settle_setup(mut d)
-        assert title(d) == "Linux" && d.shows("Profile name") && d.shows("Image") && d.shows("Size")
+        assert title(d) == "Linux" && d.shows("Profile name") && d.shows("CPUs") && d.shows("Memory")
         d.key(.Escape)
         settle_setup(mut d)
         assert title(d) == "Sandboxes" && d.shows("Add Profile…")
-        d.click("Edit…")
-        settle_setup(mut d)
-        assert d.shows("Integrations") && d.shows("Provider settings")
     }
 }
 
@@ -195,6 +188,9 @@ test "the sandbox sheets cancel without saving and submit the active profile fie
         d.click("Add Profile…")
         settle_setup(mut d)
         d.type_text("Build Linux")
+        // Going to another field keeps what was typed.
+        d.key(.Tab)
+        settle_setup(mut d)
         d.click("Add Profile")
         settle_setup(mut d)
         assert d.shows("Build Linux") && !d.shows("New Profile")
@@ -239,7 +235,7 @@ test "an uploaded attachment survives an unsupported sandbox send and a switch b
     }
 }
 
-test "Orchard accepts a nonblank sample token and forgets it on Back" {
+test "adding a provider keeps its key out of sight and goes on with the first profile" {
     let d = open_window(1280.0, client.samples.snapshot())
     provide { client.samples.Everything } {
         settle_setup(mut d)
@@ -249,26 +245,25 @@ test "Orchard accepts a nonblank sample token and forgets it on Back" {
         settle_setup(mut d)
         d.click("Orchard")
         settle_setup(mut d)
-        d.click("Choose")
-        settle_setup(mut d)
-        assert d.shows("Set Up Orchard")
-        assert d.focused_name().starts_with("Access token")
+        assert d.shows("Set Up Orchard") && d.focused_name().starts_with("API key")
         d.type_text("sample-only")
         assert !d.says("sample-only")
         d.click("Back")
         settle_setup(mut d)
-        d.click("Choose")
+        d.click("Orchard")
         settle_setup(mut d)
-        assert d.focused_name().starts_with("Access token")
-        d.type_text("   ")
+        // What was typed before is forgotten, so nothing can be sent yet.
         d.key(.Enter)
         settle_setup(mut d)
         assert d.shows("Set Up Orchard")
+        d.click("API key")
         d.type_text("sample-only")
         d.click("Add Provider")
         settle_setup(mut d)
-        assert !d.shows("Access token")
-        assert d.says("No profiles yet")
+        assert d.shows("New Profile") && d.page.state.chosen.providers.accounts().len() == 2
+        d.click("Add Profile")
+        settle_setup(mut d)
+        assert !d.shows("New Profile") && d.says("Orchard · made-up team") && d.shows("Sandbox")
     }
 }
 
@@ -321,7 +316,7 @@ test "the installation sheet copies instructions and stays on the saved profile"
         settle_setup(mut d)
         d.click("Advanced")
         settle_setup(mut d)
-        assert d.shows("Custom image")
+        assert d.shows("Image")
         d.click("Preinstall Codevisor…")
         settle_setup(mut d)
         assert d.says("--sandbox-image")
@@ -332,7 +327,7 @@ test "the installation sheet copies instructions and stays on the saved profile"
         assert d.shows("Copy Dockerfile")
         d.key(.Escape)
         settle_setup(mut d)
-        assert title(d) == "Linux" && d.shows("Custom image") && !d.shows("Copy Dockerfile")
+        assert title(d) == "Linux" && d.shows("Image") && !d.shows("Copy Dockerfile")
     }
 }
 
@@ -368,17 +363,6 @@ test "archive from an open sandbox checks the backup, cancels and then saves the
         settle_setup(mut d)
         assert d.page.state.known.machines.len() == 3
         assert d.page.state.shown is .Workspace(_) && d.page.state.title() != "Compare invoices"
-        d.send_msg(.OpenSettings(client.settings.places.Link { place: .Sandboxes }))
-        settle_setup(mut d)
-        assert d.says("Compare invoices")
-        assert d.shows("Restore…")
-        d.click("Restore…")
-        settle_setup(mut d)
-        d.click("Restore")
-        settle_setup(mut d)
-        assert d.page.state.front() == .Main
-        assert d.page.state.title() == "Compare invoices"
-        assert d.says("Haiku 5.5")
     }
 }
 

@@ -1,0 +1,277 @@
+/// What the person does, what is asked because of it, and what comes back.
+namespace client.providers
+
+pub fn State.run(mut s: State, act: Act) {
+    match act {
+        .Agree => if s.consent.value() is .Some(_) { s.agreement = .Wanted }
+        .Look => s.look()
+        .Add => s.open = .Vendors
+        .Choose(vendor) => if s.vendor(.from_text(vendor)) is .Some(v) {
+            s.open = .Setup(Form { vendor: v, subject: .NewAccount, name: "" })
+        }
+        .Back | .Close => s.open = if act is .Back { .Vendors } else { .Nothing }
+        .Edit(account) => {
+            let all = s.accounts()
+            if all.find({ a => a.id == account }) is .Some(a) && s.vendor(a.provider) is .Some(v) {
+                s.open = .Setup(.of_account(a, v))
+            }
+        }
+        .AddProfile(account) => {
+            let all = s.accounts()
+            if all.find({ a => a.id == account }) is .Some(a) && s.vendor(a.provider) is .Some(v) {
+                s.open = .Setup(.new_profile(account, v))
+                s.want_options(account)
+            }
+        }
+        .Write(.Sheet, key, text) => if s.open is .Setup(f) {
+            let next = f.clone()
+            next.write(key, text)
+            s.open = .Setup(next)
+        }
+        .Fold(.Sheet, folds) => if s.open is .Setup(f) { s.open = .Setup(Form { folds, ..f.clone() }) }
+        .Write(.Page(profile), key, text) => {
+            let .Some(f) = s.page(profile) else { return }
+            f.write(key, text)
+            // What isn't complete waits for the rest. The page says what is missing.
+            if f.is_complete({ _ => 0 }) { f.save.want() }
+            s.page = .Some(f)
+        }
+        .Fold(.Page(profile), folds) => if s.page(profile) is .Some(f) { s.page = .Some(Form { folds, ..f }) }
+        .Save => if s.open is .Setup(f) && !f.is_saving() {
+            let next = f.clone()
+            next.save.want()
+            s.open = .Setup(next)
+        }
+        .AskRemoval(account) => {
+            s.removal = .Looking(account.clone())
+            s.rented.want()
+            s.running.want(.None)
+        }
+        .RemoveAccount(account) => for place in s.places_of(account) {
+            s.deeds.begin(.Account(place.clone(), account.clone()))
+        }
+        .RemoveProfile(profile) => s.deeds.begin(.Profile(profile.clone()))
+        .Release(machine) => s.deeds.begin(.Machine(machine.clone()))
+    }
+}
+/// The page of a profile shows, so what its account may rent matters.
+pub fn State.look_at_profile(mut s: State, profile: str) {
+    let all = s.profiles()
+    if s.page is .Some(f) && !(f.subject is .Profile { id, .. } && id == profile) { s.page = .None }
+    if all.find({ p => p.id == profile }) is .Some(p) && p.account_id is .Some(account) { s.want_options(account) }
+}
+priv fn State.want_options(mut s: State, account: str) {
+    for one in mut s.options { if one.0 == account { one.1.want(); return } }
+    s.options.push((account.clone(), .First(.Wanted)))
+}
+/// Who knows an account. What runs on Macs can have left something on each of them.
+priv fn State.places_of(s: State, account: str) -> Vec<Place> {
+    let all = s.accounts()
+    let .Some(a) = all.find({ a => a.id == account }) else { return [] }
+    if is_in_cloud(a.provider) { return [.Cloud] }
+    [Place.Machine(m.id.clone()) for m in s.machines]
+}
+priv fn State.place_for(s: State, vendor: api.SandboxProviderKind) -> Place {
+    if !is_in_cloud(vendor) && s.own_machine() is .Some(id) { .Machine(id) } else { .Cloud }
+}
+
+priv fn send(mut out: Vec<Update>, q: Question, t: Task) needs { Providers } {
+    out.push(.Sent(q.clone(), Providers.ask(t)))
+}
+/// Asks what is wanted, and brings what came in. The window calls it once a turn, with what was typed into secrets.
+/// That isn't kept here.
+pub fn State.take_updates(s: State, secrets: Vec<(str, str)>) -> Vec<Update> needs { Providers } {
+    let out: Vec<Update> = []
+    if s.consent.is_wanted() { send(mut out, .Consent, .ReadConsent) }
+    if s.agreement == .Wanted && s.consent.value() is .Some(now) {
+        send(mut out, .Agreement, .Agree(now.statement_version))
+    }
+    if s.vendors.is_wanted() { send(mut out, .Vendors, .Vendors(.Cloud)) }
+    if s.rented.is_wanted() { send(mut out, .Rented, .Machines(.Cloud)) }
+    if s.cloud.accounts.is_wanted() { send(mut out, .Accounts(.Cloud), .Accounts(.Cloud)) }
+    if s.cloud.profiles.is_wanted() { send(mut out, .Profiles(.Cloud), .Profiles(.Cloud)) }
+    if s.own_machine() is .Some(id) {
+        let here = Place.Machine(id)
+        if s.own.accounts.is_wanted() { send(mut out, .Accounts(here.clone()), .Accounts(here.clone())) }
+        if s.own.profiles.is_wanted() { send(mut out, .Profiles(here.clone()), .Profiles(here)) }
+    }
+    for id in s.macs.wanted() { send(mut out, .Macs(id.clone()), .Vendors(.Machine(id.clone()))) }
+    for id in s.infos.wanted() { send(mut out, .Info(id.clone()), .Info(id.clone())) }
+    for id in s.running.wanted() { send(mut out, .Running(id.clone()), .Machines(.Machine(id.clone()))) }
+    for (account, load) in s.options {
+        if !load.is_wanted() { continue }
+        send(mut out, .Options(account.clone()), .Options(s.home_place(account), account.clone()))
+    }
+    if s.sheet() is .Some(f) && f.save.is_wanted() { send(mut out, .Sheet, f.task(secrets, s.place_for(f.vendor.id))) }
+    if s.page is .Some(own) && own.save.is_wanted() {
+        let f = s.informed(own)
+        send(mut out, .Page, f.task([], s.place_for(f.vendor.id)))
+    }
+    for d in s.deeds.wanted() {
+        send(mut out, .Deed(d.clone()), match d {
+            .Account(place, id) => .RemoveAccount(place.clone(), id.clone())
+            .Profile(id) => .RemoveProfile(s.place_of_profile(id), id.clone())
+            .Machine(id) => .Release(s.place_of_machine(id), id.clone())
+        })
+    }
+    for e in move Providers.take_events() { out.push(.Event(move e)) }
+    out
+}
+priv fn State.home_place(s: State, account: str) -> Place {
+    let all = s.accounts()
+    if all.find({ a => a.id == account }) is .Some(a) { s.place_for(a.provider) } else { .Cloud }
+}
+priv fn State.place_of_profile(s: State, profile: str) -> Place {
+    let all = s.profiles()
+    if all.find({ p => p.id == profile }) is .Some(p) { s.place_for(p.provider) } else { .Cloud }
+}
+priv fn State.place_of_machine(s: State, machine: str) -> Place {
+    if s.rented.value() is .Some(all) && all.any({ m => m.id == machine }) { return .Cloud }
+    for one in s.running.each() {
+        if one.load.value() is .Some(all) && all.any({ m => m.id == machine }) { return .Machine(one.id.clone()) }
+    }
+    .Cloud
+}
+
+pub fn State.on(mut s: State, u: Update) -> Option<Turn> {
+    match u {
+        .Sent(q, id) => s.sent(q, id)
+        .Event(e) => if s.take(e) is .Some(turn) { return .Some(turn) }
+    }
+    s.end_lookup()
+}
+priv fn State.sent(mut s: State, q: Question, id: core.RequestId) {
+    match q {
+        .Consent => s.consent.sent(id), .Agreement => s.agreement = .Sent(id), .Vendors => s.vendors.sent(id)
+        .Rented => s.rented.sent(id)
+        .Accounts(.Cloud) => s.cloud.accounts.sent(id), .Accounts(.Machine(_)) => s.own.accounts.sent(id)
+        .Profiles(.Cloud) => s.cloud.profiles.sent(id), .Profiles(.Machine(_)) => s.own.profiles.sent(id)
+        .Options(account) => for one in mut s.options { if one.0 == account { one.1.sent(id) } }
+        .Macs(m) => s.macs.sent(m, id), .Info(m) => s.infos.sent(m, id), .Running(m) => s.running.sent(m, id)
+        .Sheet => if s.open is .Setup(f) {
+            let next = f.clone()
+            next.save.sent(id)
+            s.open = .Setup(next)
+        }
+        .Page => if s.page is .Some(f) {
+            let next = f.clone()
+            next.save.sent(id)
+            s.page = .Some(next)
+        }
+        .Deed(d) => s.deeds.sent(d, id)
+    }
+}
+priv fn State.take(mut s: State, e: Event) -> Option<Turn> {
+    match e.answer {
+        .Consent(answer) => if s.agreement.awaits(e.id) {
+            s.agreement = .Rest
+            match answer {
+                .Ok(now) => s.consent = .Known(now.clone(), .Rest), .Err(why) => s.agreement = .Failed(why.clone())
+            }
+        } else { s.consent.take(e.id, answer.clone()) }
+        .Vendors(answer) => {
+            s.vendors.take(e.id, answer.clone())
+            if s.macs.take(e.id, answer.clone()) && answer is .Ok(can) && !can.capabilities.is_empty() {
+                for one in s.macs.each() {
+                    if s.infos.of(one.id) is .None && s.infos.load_of(one.id) is .Some(l) && l.ask() is .Rest {
+                        s.infos.want(.Some(one.id.clone()))
+                    }
+                }
+            }
+        }
+        .Info(answer) => { let _ = s.infos.take(e.id, answer.clone()) }
+        .Accounts(answer) => {
+            s.cloud.accounts.take(e.id, answer.clone())
+            s.own.accounts.take(e.id, answer.clone())
+        }
+        .Profiles(answer) => {
+            let before = s.profiles()
+            s.cloud.profiles.take(e.id, answer.clone())
+            s.own.profiles.take(e.id, answer.clone())
+            if s.profiles() != before { return .Some(.ProfilesChanged) }
+        }
+        .Machines(answer) => {
+            s.rented.take(e.id, answer.clone())
+            let _ = s.running.take(e.id, answer.clone())
+        }
+        .Options(answer) => for one in mut s.options { one.1.take(e.id, answer.clone()) }
+        .AccountSaved(answer) => if s.open is .Setup(f) {
+            let next = f.clone()
+            let is_new = f.subject is .NewAccount
+            let is_saved = next.take(e.id, without_value(answer))
+            s.open = .Setup(next)
+            if is_saved && answer is .Ok(a) {
+                s.kept(a)
+                // Nobody can rent without a profile, so the first one is next.
+                s.open = .Nothing
+                if is_new { s.run(.AddProfile(a.id.clone())) }
+            }
+        }
+        .ProfileSaved(answer) => {
+            if answer is .Ok(p) { s.keep(p) }
+            if s.open is .Setup(f) {
+                let next = f.clone()
+                s.open = if next.take(e.id, without_value(answer)) { .Nothing } else { .Setup(next) }
+            }
+            if s.page is .Some(f) {
+                let next = f.clone()
+                let is_saved = next.take(e.id, without_value(answer))
+                // Anything written meanwhile is asked for once more.
+                let is_done = is_saved && !next.save.is_wanted()
+                s.page = .Some(if is_done && answer is .Ok(p) {
+                    Form { folds: next.folds, ..Form.of_profile(p, next.vendor) }
+                } else { next })
+            }
+            if answer is .Ok(_) { return .Some(.ProfilesChanged) }
+        }
+        .Done(answer) => if s.deeds.take(e.id, answer) is .Some(deed) { return s.did(deed) }
+    }
+    .None
+}
+priv fn without_value<T: std.Storable>(answer: Result<T, Refusal>) -> Result<(), Refusal> {
+    match answer { .Ok(_) => .Ok(()), .Err(no) => .Err(no.clone()) }
+}
+priv fn State.kept(mut s: State, a: api.SandboxAccount) {
+    if is_in_cloud(a.provider) { s.cloud.accounts.change({ mut all => put_account(mut all, a) }) }
+    else { s.own.accounts.change({ mut all => put_account(mut all, a) }) }
+    // Another key can belong to another plan.
+    s.options.retain { one => one.0 != a.id }
+}
+priv fn put_account(mut all: Vec<api.SandboxAccount>, a: api.SandboxAccount) {
+    if all.find_index({ one => one.id == a.id }) is .Some(i) { all[i] = a.clone() } else { all.push(a.clone()) }
+}
+priv fn State.keep(mut s: State, p: api.SandboxProfile) {
+    if is_in_cloud(p.provider) { s.cloud.profiles.change({ mut all => put_profile(mut all, p) }) }
+    else { s.own.profiles.change({ mut all => put_profile(mut all, p) }) }
+}
+priv fn put_profile(mut all: Vec<api.SandboxProfile>, p: api.SandboxProfile) {
+    if all.find_index({ one => one.id == p.id }) is .Some(i) { all[i] = p.clone() } else { all.push(p.clone()) }
+}
+priv fn Lists.forget(mut l: Lists, account: str) {
+    l.accounts.change { mut all => all.retain { a => a.id != account } }
+    l.profiles.change { mut all => all.retain { p => p.account_id != .Some(account.clone()) } }
+}
+priv fn State.did(mut s: State, deed: Deed) -> Option<Turn> {
+    match deed {
+        .Account(_, id) => {
+            if s.deeds.all().any({ d => d is .Account(_, other) && other == id }) { return .None }
+            let is_open = s.open is .Setup(f) && f.account() == .Some(id.clone())
+            if is_open { s.open = .Nothing }
+            s.cloud.forget(id)
+            s.own.forget(id)
+            // With the last one goes what was agreed to.
+            s.consent.want()
+        }
+        .Profile(id) => {
+            s.cloud.profiles.change { mut all => all.retain { p => p.id != id } }
+            s.own.profiles.change { mut all => all.retain { p => p.id != id } }
+            s.page = .None
+        }
+        .Machine(_) => {
+            s.rented.want()
+            s.running.want(.None)
+            return .None
+        }
+    }
+    .Some(.ProfilesChanged)
+}

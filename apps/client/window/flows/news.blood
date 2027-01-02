@@ -21,6 +21,7 @@ pub bundle News = {
     client.answers.Answers, client.answers.Archives
     client.harnesses.HarnessService, client.feed.posts.FeedService, client.local_time.LocalTime
     client.updates.Updates, client.account.AccountService, client.machines.MachineSettingsService
+    client.providers.Providers
 }
 /// An immediate echo may be ready after its request ID reaches the pane. Take it before submitting the next frame.
 pub fn State.echo(s: State) -> Vec<Msg> needs { client.workspaces.Terminals } {
@@ -156,9 +157,7 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
     let visible = s.side is .Code && s.shown is .NewChat
     let channel = s.chosen.preferences.text(.UpdateChannel)
     if move s.draft.sandbox_news(s.known, visible, channel) is .Some(m) {
-        if m is .Connected(_) { s.chosen.sandboxes.published() }
         if m is .Backups {
-            s.chosen.sandboxes.show_backups()
             out.push(.OpenSettings(client.settings.places.Link { place: .Sandboxes }))
         }
         out.push(.Draft(move m))
@@ -231,9 +230,9 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
         out.push(.Preview(.Close))
     } else { for m in move s.preview.ask() { out.push(.Preview(move m)) } }
     out.append_move(s.learned())
-    let boxes = s.settings is .Some(page) && page.place().in_list() is .Sandboxes
+    s.ask_providers(mut out)
     s.chosen.archive.poll()
-    for u in move s.chosen.sandboxes.news(boxes) { out.push(.Learned(.Sandbox(move u))) }
+    for a in move client.sandboxes.SandboxSettings.answers() { out.push(.Learned(.SandboxArchive(move a))) }
     out
 }
 fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>, mut out: Vec<Msg>) {
@@ -315,6 +314,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
             .Some(.Event { machine, event }) => s.hear_feed(event, machine, now)
             _ => {}
         }
+        if !to_ask.is_empty() { s.look_at_providers() }
         for one in move to_ask { s.chosen.harnesses.machines.want(.Some(one)) }
     }
     if rows { s.follow_rentals(now); s.project_navigation(now) }

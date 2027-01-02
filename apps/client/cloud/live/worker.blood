@@ -1,6 +1,14 @@
 namespace client.cloud.live
 
 pub enum Mode { Installed, Scratch { instance: str, port: u16 }, Local }
+/// Where the sign-in of this app is kept, and the cloud that it is for. Without a cloud that is empty.
+pub fn Mode.home(m: Mode) -> (client.cloud.vault.Scope, str) {
+    match m {
+        .Installed => (.Installed, "https://cloud.codevisor.dev")
+        .Scratch { instance, port } => (.Development(instance.clone()), "http://127.0.0.1:$port")
+        .Local => (.Development("local"), "")
+    }
+}
 struct State {
     store: client.cloud.vault.Scope
     origin: str
@@ -185,13 +193,8 @@ pub fn run(
 } {
     let end = channel.recv() ?? return
     defer worker.WorkerEnd.release(move end)
-    let s: State = match mode {
-        .Installed => State { store: .Installed, origin: "https://cloud.codevisor.dev", folder: folder.clone() }
-        .Scratch { instance, port } => State {
-            store: .Development(instance.clone()), origin: "http://127.0.0.1:$port", folder: folder.clone()
-        }
-        .Local => State { store: .Development("local"), origin: "", folder: folder.clone() }
-    }
+    let (store, origin) = mode.home()
+    let s = State { store, origin, folder: folder.clone() }
     s.agreed = client.cloud.outbox.read(s.folder)
     s.own = remembered(s.folder)
     s.scheme = match mode {
