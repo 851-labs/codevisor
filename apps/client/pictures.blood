@@ -95,7 +95,8 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         ]
         .SandboxBot => [
             .Run("bot.new"), .Bots(.Editor(.Target(workspaces.MachineId { text: "laptop" })))
-            .Bots(.Host(.Pick(samples.orchard_profiles()[0].clone()))), .Bots(.Editor(.Name("Pebble")))
+            .Bots(.Host(.Pick(sandboxes.ProfileChoice.of(samples.orchard_profiles()[0], .Server))))
+            .Bots(.Editor(.Name("Pebble")))
         ]
         .BotEditor => [
             .Run("bot.new"), .Bots(.Editor(.Target(workspaces.MachineId { text: "laptop" })))

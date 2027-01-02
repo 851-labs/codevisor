@@ -5,11 +5,12 @@ fn State.sheet_on(mut s: State, m: kit.DialogMsg, known: client.workspaces.Snaps
         let _ = s.groups.on_prompt(m, mut cmds)
         return s.rebuild(known, cmds.now())
     }
-    if s.editor is .Closed | .Queued(_) | .Saving(_, _) { return }
+    if s.editor is .Closed | .Saving(_, _) | .Linking(_) { return }
+    if s.editor is .Queued(f) && !(f.is_renting() && m is .Close(.Cancel)) { return }
     match m {
         .Shown { .. } => { let _ = s.sheet.on(m, mut cmds) }
         .Close(.Confirm) => {
-            if s.editor is .Failed(_, _) { s.edit(.Retry, mut cmds) }
+            if s.editor is .Failed(_, _) | .Unlinked(_, _) { s.edit(.Retry, mut cmds) }
             else if s.editor is .Loading(_) { s.edit(.Retry, mut cmds) }
             else { s.edit(.Save, mut cmds) }
             if s.editor is .Queued(_) { s.rebuild(known, cmds.now()) }
@@ -34,7 +35,7 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
         .Editing(f) => {
             o.title = f.errand.action().title()
             o.confirm_title = if f.errand is .Fork(_) { "Fork" } else if f.errand is .New(_) { "Create" } else { "Save" }
-            o.can_confirm = f.valid() && !s.projects.changing()
+            o.can_confirm = f.valid() && s.has_room(f) && !s.projects.changing()
             if f.errand is .Edit(_) && known.machine(f.machine) is .Some(machine) {
                 let name = std.text.trim(f.name)
                 o.title = if name.is_empty() { "New Bot" } else { name.clone() }
@@ -51,12 +52,17 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
             o.header = .Leading
             o.is_destructive = true
         }
-        .Queued(f) | .Saving(_, f) => {
+        .Queued(f) | .Saving(_, f) | .Linking(f) => {
             o.title = f.errand.action().title()
-            o.status = if f.errand is .New(.Sandbox(_)) { "Starting sandbox…" } else { "Saving…" }
+            o.status = f.status()
             o.can_confirm = false
             o.confirm_title = ""
-            o.cancel_title = ""
+            if !(s.editor is .Queued(_) && f.is_renting()) { o.cancel_title = "" }
+        }
+        .Unlinked(f, reason) => {
+            o.title = f.errand.action().title()
+            o.text = "The bot was created. Retry to link its workspace. $reason"
+            o.confirm_title = "Retry"
         }
         .Failed(f, reason) => {
             o.title = "${f.errand.action().title()} failed"
@@ -71,7 +77,8 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
     let side = match s.editor {
         .Editing(f) | .Loading(f) => 72.0
         .Failed(f, _) => if f.errand is .Delete(_) { 0.0 } else { 72.0 }
-        .Closed | .Target | .Confirm(_) | .Queued(_) | .Saving(_, _) | .Copying(_, _) => 0.0
+        .Closed | .Target | .Confirm(_) | .Queued(_) | .Saving(_, _) | .Copying(_, _)
+        | .Linking(_) | .Unlinked(_, _) => 0.0
     }
     kit.dialog_with_icon(mut v, "editor", s.sheet, o, p, { m => .Sheet(m) }, side, { mut v, size =>
         if s.editor is .Editing(f) | .Loading(f) | .Failed(f, _) && side > 0.0 { f.portrait(size, p, mut v) }
@@ -108,17 +115,17 @@ priv fn State.identity(
 ) {
     let can_move = f.can_move()
     let target = f.target()
-    let machine = if f.errand is .New(.Sandbox(profile)) { "Sandbox · ${profile.name}" }
+    let machine = if f.host is .Sandbox(profile) { "Sandbox · ${profile.name}" }
         else if known.machine(target) is .Some(m) { m.name.clone() } else { "Machine unavailable" }
     v.col("setup", ui.Box { h: .Hug, align: .Center, gap: kit.FORM_GAP }) { mut v =>
-        kit.form_group(mut v, "identity", "", "", w, p) { mut v =>
+        kit.form_group(mut v, "identity", "", s.host_note(f), w, p) { mut v =>
             let first = kit.FormRow { title: "Name", is_read_by_control: true, is_first: true, w }
             kit.form_row(mut v, "name", first, p) { mut v =>
                 let field = kit.TextField { w: kit.max_form_control_width(w), prompt: "Bot name", is_plain: true }
                 kit.text_field(mut v, "value", "Bot name", f.name, field, p) { move t => .Editor(.Name(move t)) }
             }
             let row = kit.FormRow { title: "Machine", is_read_by_control: can_move, w }
-            let icon = if f.errand is .New(.Sandbox(_)) { client.icons.Icon.Sandbox }
+            let icon = if f.host is .Sandbox(_) { client.icons.Icon.Sandbox }
                 else if known.machine(target) is .Some(host) { client.icons.for_machine(host.kind) }
                 else { client.icons.Icon.Machines }
             if can_move {

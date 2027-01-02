@@ -271,8 +271,8 @@ priv fn writing(words: str) -> State {
     s.target = .Scratch
     s.catalog = .Ready([])
     s.profiles = .Ready([
-        ProfileChoice { id: "small", name: "Small", provider: "daytona", capacity: .Server }
-        ProfileChoice { id: "gpu", name: "GPU", provider: "runpod", capacity: .Server }
+        client.sandboxes.ProfileChoice { id: "small", name: "Small", provider: "daytona", capacity: .Server }
+        client.sandboxes.ProfileChoice { id: "gpu", name: "GPU", provider: "runpod", capacity: .Server }
     ])
     let draft = client.composer.SavedDraft { text: words.clone() }
     draft.selection = .Some(client.composer.SavedSelection {

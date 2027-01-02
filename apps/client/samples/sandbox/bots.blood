@@ -1,9 +1,5 @@
 namespace client.samples
 
-pub layer SandboxBots: client.sandboxes.BotHosts needs { Catalog } {
-    fn choices() -> Vec<api.SandboxProfile> { Catalog.profiles() }
-    fn reserve(profile: str, title: str) -> client.sandboxes.Reservation { Catalog.bot(profile, title) }
-}
 fn Orchard.reserve(
     mut s: Orchard, profile: str, title: str, mut updates: Vec<client.workspaces.MachineUpdate>
 ) -> client.sandboxes.Reservation {
@@ -28,4 +24,17 @@ fn Orchard.reserve(
     s.events.retain { e => e.id != id }
     if result is .Refused(_) { s.machines.retain { m => m.request != id } }
     result
+}
+/// What the machine that rents answers. Only a bot rents from Orchard this way, and anything else just begins.
+fn rented(profiles: [api.SandboxProfile], body: api.CreateSandboxRequest) -> Result<api.Sandbox, api.Failure>
+    needs { Catalog } {
+    let box = api.Sandbox {
+        id: body.id.clone() ?? "sandbox", name: "Linux", provider: .AppleContainer, project_id: body.project_id.clone()
+        state: .Creating, created_at: ""
+    }
+    if !profiles.any({ p => p.id == body.profile_id }) { return .Ok(move box) }
+    match Catalog.bot(body.profile_id, body.project_name ?? "Bot") {
+        .Ready(machine) => .Ok(api.Sandbox { machine_id: .Some(machine.clone()), state: .Ready, ..move box })
+        .Refused(why) => .Err(.Refused { status: 403, message: why.message() })
+    }
 }

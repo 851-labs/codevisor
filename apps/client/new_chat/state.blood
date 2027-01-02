@@ -89,7 +89,7 @@ pub struct State {
     priv timing: SetupClock = .Stopped
     priv disclosure: Disclosure = .Closed
     priv profiles: Profiles = .Initial
-    priv room: RoomCheck = .None
+    priv room: client.sandboxes.RoomCheck = .None
     priv place: Place = .Host
     priv first: Option<StartingChat> = .None
     priv sandbox_reply: client.composer.State = client.composer.State.new()

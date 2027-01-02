@@ -22,10 +22,12 @@ pub fn State.leaves(mut s: State, machine: client.workspaces.MachineId) {
 }
 pub fn State.take_news(mut s: State) -> Vec<News> { std.mem.take(mut s.news) }
 
+/// Whether the list has to say more about a machine that is to go.
+fn State.has_open_ends(s: State) -> bool { !s.departures.is_empty() || !s.deletions.is_empty() }
 fn State.look_after(mut s: State) {
     s.next_look = .Unset
     for d in mut s.departures { d.looks += 1 }
-    if !s.departures.is_empty() { s.list = .Wanted }
+    if s.has_open_ends() { s.list = .Wanted }
 }
 fn State.follow_departures(mut s: State) {
     let left: Vec<Departure> = []
@@ -40,4 +42,18 @@ fn State.follow_departures(mut s: State) {
         if !is_gone && one.looks < MOST_LOOKS { left.push(move one) }
     }
     s.departures = move left
+}
+
+/// A workspace was deleted on a machine. If that was rented for it, nobody needs the machine any more.
+priv struct Deletion { machine: str, workspace: str }
+pub fn State.deleted(mut s: State, machine: client.workspaces.MachineId, workspace: str) {
+    s.deletions.push(Deletion { machine: machine.text.clone(), workspace: workspace.clone() })
+    // Whose it is may have been settled after the last look.
+    s.list = .Wanted
+}
+fn State.follow_deletions(mut s: State) {
+    for d in move std.mem.take(mut s.deletions) {
+        let .Some(box) = s.box(d.machine) else { continue }
+        if box.workspace_id is .Some(id) && std.text.lower(id) == std.text.lower(d.workspace) { s.release(box.id.clone()) }
+    }
 }

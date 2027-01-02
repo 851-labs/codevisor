@@ -1,62 +1,218 @@
 namespace client.bots
 
-/// Where a new bot is made. A sandbox becomes a machine before the bot gets its id.
-enum BotHost { Machine(Identity), Sandbox(api.SandboxProfile) }
-enum ProfileList { Needed, Ready(Vec<api.SandboxProfile>) }
+/// Where the bot goes that is made. A sandbox becomes a machine before the bot gets its id.
+enum BotHost { Machine, Sandbox(client.sandboxes.ProfileChoice), Rented(Berth) }
+/// `home` is where the form was, for when nothing comes of it.
+struct Berth {
+    rental: client.bot_rentals.Rental, choice: client.sandboxes.ProfileChoice, home: client.workspaces.MachineId
+}
+enum ProfileList {
+    Needed, Waiting(core.RequestId), Ready(Vec<client.sandboxes.ProfileChoice>, client.sandboxes.RoomCheck)
+}
+/// A machine that nobody needs any more.
+pub enum Leaving { Box(str), Workspace(client.workspaces.MachineId, str) }
+struct Hosts { profiles: ProfileList = .Needed, leaving: Vec<Leaving> = [] }
 pub enum HostChange {
-    Profiles(Vec<api.SandboxProfile>), Pick(api.SandboxProfile), Reserved(client.sandboxes.Reservation)
+    Listing(core.RequestId), Checking(core.RequestId), Answer(client.projects.Event)
+    Pick(client.sandboxes.ProfileChoice), Rent(str, client.workspaces.MachineId), Rental(client.bot_rentals.Msg)
 }
 
-pub fn State.sandbox_news(s: State) -> Option<Msg> needs { client.sandboxes.BotHosts } {
-    if s.editor is .Loading(f) | .Editing(f) && f.errand is .New(_) && s.profiles is .Needed {
-        return .Some(.Host(.Profiles(client.sandboxes.BotHosts.choices())))
+/// The machine that asks the provider: the one of the form, unless that is rented itself.
+priv fn renter(home: client.workspaces.MachineId, known: client.workspaces.Snapshot)
+    -> Option<client.workspaces.MachineId> {
+    let able = [m.id.clone() for m in known.machines if m.reach is .Online(_) && !(m.kind is .Sandbox)]
+    if able.contains(home) { .Some(home.clone()) } else if able.is_empty() { .None } else { .Some(able[0].clone()) }
+}
+/// `stored`: whether what has to outlive a crash is on the disk.
+pub fn State.ask_rental(s: State, known: client.workspaces.Snapshot, stored: bool) -> Option<Msg>
+    needs { client.projects.Projects, client.workspaces.Bots } {
+    if s.editor is .Loading(f) | .Editing(f) && f.can_move() {
+        let host = renter(f.machine, known)?
+        return match s.hosts.profiles {
+            .Needed => .Some(.Host(.Listing(client.projects.Projects.ask(host, .Profiles))))
+            .Ready(_, .Wanted) => .Some(.Host(.Checking(client.projects.Projects.ask(host, .Room))))
+            .Waiting(_) | .Ready(_, .Asked(_) | .None) => .None
+        }
     }
-    if s.editor is .Queued(f) && f.errand is .New(.Sandbox(p)) {
-        return .Some(.Host(.Reserved(client.sandboxes.BotHosts.reserve(p.id, f.name))))
+    let .Queued(f) | .Linking(f) = s.editor else { return .None }
+    if f.host is .Sandbox(_) {
+        let (box, _) = client.workspaces.Bots.stamp()
+        return .Some(.Host(.Rent(box, renter(f.machine, known)?)))
     }
-    .None
+    let .Rented(b) = f.host else { return .None }
+    let m = b.rental.ask(known, stored)?
+    .Some(.Host(.Rental(move m)))
+}
+/// The machine that a crash must not make everybody forget. Once the bot is there it isn't ours to give back.
+pub fn State.rented(s: State) -> Option<str> {
+    if s.editor is .Queued(f) | .Saving(_, f) && f.host is .Rented(b) { .Some(b.rental.box.clone()) } else { .None }
+}
+pub fn State.take_leaving(mut s: State) -> Vec<Leaving> { std.mem.take(mut s.hosts.leaving) }
+pub fn State.awaits_host(s: State, id: core.RequestId) -> bool {
+    if s.hosts.profiles is .Waiting(active) | .Ready(_, .Asked(active)) && active == id { return true }
+    s.editor is .Queued(f) | .Linking(f) && f.host is .Rented(b) && b.rental.awaits(id)
 }
 fn State.machines_menu(s: State, known: client.workspaces.Snapshot, mut cmds: ui.Cmds<Msg>) {
     let menu = ui.Menu.new<Msg>()
+    let .Loading(f) | .Editing(f) | .Failed(f, _) = s.editor else { return }
     for m in known.machines {
         if !(m.reach is .Online(_)) { continue }
         menu.item(m.name, .Editor(.Target(m.id.clone())))
-        if s.editor is .Loading(f) | .Editing(f) | .Failed(f, _) {
-            menu.checked(!(f.errand is .New(.Sandbox(_))) && f.target() == m.id)
+        menu.checked(f.host is .Machine && f.target() == m.id)
+    }
+    if f.can_move() && s.hosts.profiles is .Ready(all, _) {
+        for p in all {
+            let detail = p.capacity.detail()
+            menu.item(
+                if detail.is_empty() { "Sandbox · ${p.name}" } else { "Sandbox · ${p.name} · $detail" }, .Host(.Pick(p.clone()))
+            )
+            menu.checked(f.host is .Sandbox(now) && now.id == p.id)
+            menu.enabled(!(p.capacity is .Blocked(_, _)))
         }
     }
-    if s.editor is .Loading(f) | .Editing(f) | .Failed(f, _) && f.errand is .New(_) { s.add_profiles(mut menu) }
     cmds.pop_up(move menu)
 }
-priv fn State.add_profiles(s: State, mut menu: ui.Menu<Msg>) {
-    if s.profiles is .Ready(all) {
-        for p in all { menu.item("Sandbox · ${p.name}", .Host(.Pick(p.clone()))) }
+/// What the provider said last about the chosen one.
+priv fn State.capacity(s: State, chosen: client.sandboxes.ProfileChoice) -> client.sandboxes.Capacity {
+    if s.hosts.profiles is .Ready(all, _) && all.find({ p => p.id == chosen.id }) is .Some(now) { now.capacity.clone() }
+    else { chosen.capacity.clone() }
+}
+fn State.has_room(s: State, f: Form) -> bool {
+    !(f.host is .Sandbox(p) && s.capacity(p) is .Checking | .Blocked(_, _))
+}
+/// What the form says under the machine.
+fn State.host_note(s: State, f: Form) -> str {
+    let .Sandbox(p) = f.host else { return "" }
+    match s.capacity(p) {
+        .Checking => "Checking availability…", .Blocked(_, why) => why.clone()
+        .Available | .Server => "This bot will run in a new sandbox."
     }
 }
-fn State.host_changed(mut s: State, move change: HostChange) {
+/// Whether this waits for its machine, so that the person can still stop it.
+fn Form.is_renting(f: Form) -> bool { f.host is .Rented(b) && !(b.rental.standing() is .There(_)) }
+fn Form.status(f: Form) -> str {
+    match f.host { .Machine => "Saving…", .Sandbox(_) => "Starting a new sandbox for this bot…"
+        .Rented(b) => b.rental.status() }
+}
+
+fn State.host_changed(mut s: State, move change: HostChange, mut cmds: ui.Cmds<Msg>) {
     match move change {
-        .Profiles(all) => s.profiles = .Ready(move all)
-        .Pick(p) => {
-            if s.editor is .Editing(f) && f.errand is .New(_) {
-                let form = f.clone()
-                form.errand = .New(.Sandbox(move p))
-                s.editor = .Editing(move form)
-            } else if s.editor is .Loading(f) && f.errand is .New(_) {
-                let form = f.clone()
-                form.errand = .New(.Sandbox(move p))
-                s.editor = .Loading(move form)
+        .Listing(id) => s.hosts.profiles = .Waiting(id)
+        .Checking(id) => if s.hosts.profiles is .Ready(all, _) { s.hosts.profiles = .Ready(all.clone(), .Asked(id)) }
+        .Answer(e) => if !s.hear_profiles(e) { s.on_rental(.Answer(move e), mut cmds) }
+        .Pick(p) => s.pick_profile(move p)
+        .Rent(box, host) => if s.editor is .Queued(f) && f.host is .Sandbox(p) && f.models is .Ready(models) {
+            let model = models.now()
+            let agent = client.bot_rentals.Agent {
+                harness: model.harness.clone(), option: model.option.clone(), value: model.value.clone()
             }
-        }
-        .Reserved(result) => if s.editor is .Queued(f) && f.errand is .New(.Sandbox(_)) {
+            let wish = client.bot_rentals.Wish {
+                host: move host, profile: p.id.clone(), profile_name: p.name.clone(), bot: std.text.trim(f.name), agent
+            }
             let form = f.clone()
-            match move result {
-                .Ready(machine) => {
-                    form.errand = .New(.Machine(.Unnamed))
-                    form.machine = client.workspaces.MachineId { text: move machine }
-                    s.editor = .Queued(move form)
-                }
-                .Refused(problem) => s.editor = .Failed(move form, problem.message())
-            }
+            form.host = .Rented(Berth {
+                rental: client.bot_rentals.Rental.new(box, move wish), choice: p.clone(), home: f.machine.clone()
+            })
+            s.editor = .Queued(move form)
         }
+        .Rental(m) => s.on_rental(move m, mut cmds)
     }
+}
+priv fn State.hear_profiles(mut s: State, e: client.projects.Event) -> bool {
+    if e.answer is .Profiles(result) {
+        if s.hosts.profiles is .Waiting(id) && id == e.id {
+            let all = if result is .Ok(page) {
+                [client.sandboxes.ProfileChoice.of(p, .Checking) for p in page.profiles]
+            } else { [] }
+            s.hosts.profiles = .Ready(all.clone(), if all.is_empty() { .None } else { .Wanted })
+        }
+        return true
+    }
+    let .Room(result) = e.answer else { return false }
+    if s.hosts.profiles is .Ready(all, .Asked(id)) && id == e.id {
+        s.hosts.profiles = .Ready(client.sandboxes.with_room(all, result), .None)
+    }
+    true
+}
+priv fn State.pick_profile(mut s: State, move p: client.sandboxes.ProfileChoice) {
+    let .Loading(f) | .Editing(f) = s.editor else { return }
+    if !f.can_move() { return }
+    let form = f.clone()
+    form.host = .Sandbox(move p)
+    if f.errand is .Fork(old) && old.to is .Machine(_, _) {
+        // What it can think with is asked of the machine that it is on.
+        form.errand = .Fork(Forking { to: .Home, made: .Unnamed, ..old.clone() })
+        form.options = .Needed
+        form.models = .Needed
+    }
+    s.editor = if s.editor is .Loading(_) || form.models is .Needed { .Loading(move form) } else { .Editing(move form) }
+}
+priv fn State.on_rental(mut s: State, move m: client.bot_rentals.Msg, mut cmds: ui.Cmds<Msg>) {
+    let .Queued(f) | .Linking(f) = s.editor else { return }
+    let form = f.clone()
+    let .Rented(b) = move form.host else { return }
+    cmds.scope({ (move m: client.bot_rentals.Msg) -> Msg => .Host(.Rental(move m)) }) { mut c =>
+        b.rental.on(move m, mut c)
+    }
+    form.host = .Rented(move b)
+    s.settle_rental(move form)
+}
+/// Whether it was an answer for the machine that is being set up.
+fn State.hear_rental(mut s: State, e: client.workspaces.BotEvent) -> bool {
+    let .Queued(f) = s.editor else { return false }
+    let form = f.clone()
+    let .Rented(b) = move form.host else { return false }
+    if !b.rental.hear_models(e) { return false }
+    form.host = .Rented(move b)
+    s.settle_rental(move form)
+    true
+}
+priv fn State.settle_rental(mut s: State, move f: Form) {
+    let .Rented(b) = f.host else { return }
+    match b.rental.standing() {
+        .Busy => s.editor = if s.editor is .Linking(_) { .Linking(move f) } else { .Queued(move f) }
+        .There(machine) => {
+            if f.errand is .Fork(old) { f.errand = .Fork(Forking { to: .Machine(machine, Copies {}), ..old.clone() }) }
+            else { f.machine = move machine }
+            s.editor = .Queued(move f)
+        }
+        .Linked => s.editor = .Closed
+        .Unlinked(why) => s.editor = .Unlinked(move f, why)
+        .Failed(why) => s.editor = .Failed(s.give_back(move f), why)
+    }
+}
+/// Nobody uses the machine any more. The form is what it was before.
+fn State.give_back(mut s: State, move f: Form) -> Form {
+    let .Rented(b) = f.host else { return move f }
+    s.hosts.leaving.push(.Box(b.rental.box.clone()))
+    let choice = b.choice.clone()
+    if f.errand is .Fork(old) { f.errand = .Fork(Forking { to: .Home, made: .Unnamed, ..old.clone() }) }
+    else { f.machine = b.home.clone(); f.errand = .New(.Unnamed) }
+    f.host = .Sandbox(move choice)
+    move f
+}
+/// The person doesn't want to wait for the machine.
+fn State.stop_renting(mut s: State) {
+    if s.editor is .Queued(f) && f.is_renting() { s.editor = .Editing(s.give_back(f.clone())) }
+}
+/// The bot is there. A rented machine is told whose it is, and everybody else is done.
+fn State.link(mut s: State, move f: Form, workspace: str) {
+    let .Rented(b) = move f.host else { return }
+    b.rental.link(workspace)
+    f.host = .Rented(move b)
+    s.editor = .Linking(move f)
+}
+fn State.link_again(mut s: State, move f: Form) {
+    let .Rented(b) = move f.host else { return }
+    b.rental.link_again()
+    f.host = .Rented(move b)
+    s.editor = .Linking(move f)
+}
+/// Whether the machine may be asked once more for the bot that it didn't answer about. It knows the id.
+fn Form.may_ask_again(mut f: Form) -> bool {
+    let .Rented(b) = f.host else { return false }
+    let next = b.clone()
+    let may = next.rental.may_try()
+    f.host = .Rented(move next)
+    may
 }

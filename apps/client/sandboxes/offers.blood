@@ -1,0 +1,39 @@
+namespace client.sandboxes
+
+/// `Server` has room as far as it says. Why it has none is a sentence for the person.
+pub enum Capacity { Checking, Available, Blocked(Problem, str), Server }
+/// Whether the server was asked about that. The provider can take a while to say it.
+pub enum RoomCheck { None, Wanted, Asked(core.RequestId) }
+pub struct ProfileChoice { pub id: str, pub name: str, pub provider: str, pub capacity: Capacity }
+
+pub fn ProfileChoice.of(p: api.SandboxProfile, move capacity: Capacity) -> ProfileChoice {
+    ProfileChoice { id: p.id.clone(), name: p.name.clone(), provider: p.provider.text(), capacity: move capacity }
+}
+pub fn Problem.blocks(p: Problem) -> Capacity { .Blocked(p, p.message()) }
+/// What there is no room for says why. Without an answer it is left to the provider, who refuses it when it is rented.
+pub fn with_room(
+    all: [ProfileChoice], answer: Result<api.SandboxAvailabilityResponse, api.Failure>
+) -> Vec<ProfileChoice> {
+    let next: Vec<ProfileChoice> = []
+    for p in all {
+        let now = p.clone()
+        if p.capacity is .Checking {
+            now.capacity = .Server
+            if answer is .Ok(said) && said.profiles.find({ a => a.profile_id == p.id }) is .Some(a)
+                && a.disabled_reason is .Some(why) {
+                let reason = if why.ends_with(".") { why.clone() } else { "$why." }
+                now.capacity = if a.full == .Some(true) { .Blocked(.Full, "${p.name} is full. $reason") }
+                    else { .Blocked(.Unavailable, "${p.name} can’t start. $reason") }
+            }
+        }
+        next.push(move now)
+    }
+    next
+}
+/// What a menu says beside the name.
+pub fn Capacity.detail(c: Capacity) -> str {
+    match c {
+        .Checking => "Checking…", .Blocked(.Full, _) => "Full"
+        .Blocked(.NoHost, _) => "No eligible host", .Blocked(_, _) => "Unavailable", .Available | .Server => ""
+    }
+}

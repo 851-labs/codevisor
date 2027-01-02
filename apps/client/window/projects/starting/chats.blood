@@ -134,6 +134,7 @@ fn State.start_news(mut s: State, mut out: Vec<Msg>) needs {
 }
 /// What was asked for one of these chats goes back to its page, and everything else to New Chat.
 fn State.project_answer(s: State, move e: client.projects.Event) -> Msg {
+    if s.bots.awaits_host(e.id) { return .Bots(.Host(.Answer(move e))) }
     if s.chosen.records.starts.find({ one => one.page.awaits(e.id) }) is .Some(one) {
         let id = one.row.id.clone()
         return .Starting(move id, .Event(move e))

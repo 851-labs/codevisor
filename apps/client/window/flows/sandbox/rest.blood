@@ -44,6 +44,21 @@ fn State.give_back(mut s: State, move box: str) {
     s.chosen.rentals.release(move box)
     s.chosen.records.disk.changed()
 }
+/// What the next start gives back: a bot that isn't there by then doesn't need its machine.
+fn State.forgotten_boxes(s: State) -> Vec<str> {
+    let all = s.chosen.rentals.unreturned()
+    if s.bots.rented() is .Some(box) { all.push(move box) }
+    all
+}
+/// Machines that bots had, or would have had.
+fn State.leave_hosts(mut s: State) {
+    for one in move s.bots.take_leaving() {
+        match move one {
+            .Box(box) => s.give_back(move box)
+            .Workspace(machine, workspace) => s.chosen.rentals.deleted(machine, workspace)
+        }
+    }
+}
 /// The app ends, and nobody would use the machine that is prepared. Should the server not hear it, the next start
 /// says it again.
 pub fn State.return_prepared(s: State) needs { client.rentals.Rentals } {
@@ -52,10 +67,11 @@ pub fn State.return_prepared(s: State) needs { client.rentals.Rentals } {
     let _ = client.rentals.Rentals.ask(home.id, .Remove(box))
 }
 fn State.on_rentals(mut s: State, move m: client.rentals.Msg, mut cmds: ui.Cmds<Msg>) {
-    if m is .Event(e) && e.answer is .Removed(_) { s.chosen.records.disk.changed() }
+    let waiting = s.chosen.rentals.unreturned()
     cmds.scope({ (move m: client.rentals.Msg) -> Msg => .Rentals(move m) }) { mut c =>
         s.chosen.rentals.on(move m, s.known, mut c)
     }
+    if waiting != s.chosen.rentals.unreturned() { s.chosen.records.disk.changed() }
     s.follow_rentals(cmds.now())
     s.show_children()
     s.sidebar.show(s.known, s.shown, cmds.now())

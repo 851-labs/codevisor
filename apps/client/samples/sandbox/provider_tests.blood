@@ -89,8 +89,8 @@ test "the bot gets its own host and an unrelated prewarm still completes" {
     provide { Everything } {
         let target = client.sandboxes.Target { host: "host", profile: "small", project: "ledger", channel: .Stable }
         let pending = client.sandboxes.Sandboxes.ask(.Prepare(target))
-        assert client.sandboxes.BotHosts.reserve("full", "Reed") is .Refused(.Full)
-        let result = client.sandboxes.BotHosts.reserve("small", "Reed")
+        assert Catalog.bot("full", "Reed") is .Refused(.Full)
+        let result = Catalog.bot("small", "Reed")
         let .Ready(box) = result else { return assert false }
         let machine = client.workspaces.MachineId { text: box.clone() }
         let _ = client.workspaces.Bots.ask(machine, .List)
