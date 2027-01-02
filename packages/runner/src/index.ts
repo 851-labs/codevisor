@@ -5,6 +5,7 @@ export {
   type RunnerEvents,
   type RunnerOptions
 } from "./runner-runtime.js"
-export type { EventDestinations, EventReceipts } from "./event-inbox.js"
+export type { EventDestinations, EventReceipts, SkippedEvent } from "./event-inbox.js"
 export type { RunnerFault, RunnerTransport } from "./protocol.js"
+export { WINDOW_EVENTS } from "./runner-events.js"
 export { openEventJournal, type EventJournal } from "./event-journal.js"

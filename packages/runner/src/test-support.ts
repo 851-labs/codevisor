@@ -184,6 +184,8 @@ export const connectedRunner = (
   const sinks = new Map<string, RuntimeEventSink>()
   runner.events.deliverTo({
     sinkFor: (route) => sinks.get(route),
+    exists: () => Promise.resolve(true),
+    onSkipped: () => undefined,
     receipts: options.receipts ?? memoryReceipts()
   })
   return {
