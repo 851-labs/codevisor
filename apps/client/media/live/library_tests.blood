@@ -49,6 +49,8 @@ test "missing previews and disconnected machines explain different failures" {
 test "a workspace path is an encoded query and cannot add parameters" {
     let q = workspace_request("/demo/x&y#1.png")
     assert q.method is .Get && q.path == "/v1/fs/file?path=%2Fdemo%2Fx%26y%231.png"
+    assert named_request("a b", "out/1.png", .Full).path == "/v1/fs/file?path=out%2F1.png&sessionId=a%20b"
+    assert named_request("a", "1.png", .Small).path == "/v1/fs/file?path=1.png&sessionId=a&preview=1"
 }
 
 @tag("live") test "reading a Markdown attachment preserves the bytes and leaves the original available" {

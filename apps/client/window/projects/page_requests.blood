@@ -91,6 +91,14 @@ priv fn preview_source(file: client.chats.PreviewFile, machine: str) -> client.m
             origin: .Attachment { machines: [machine.clone()], file: a.file_id.clone() }
             name: a.name.clone(), bytes: a.size_bytes, kind: client.media.kind(a.name, a.mime_type)
         }
+        .OnMachine { chat, path } => {
+            let name = client.conversation.file_name(path)
+            let kind = client.media.kind(name, "")
+            client.media.Source {
+                origin: .Named { machine: machine.clone(), chat: chat.clone(), path: path.clone() }
+                name: move name, kind
+            }
+        }
         .Local { path, name } => client.media.Source {
             origin: .Local(path.clone()), name: name.clone(), kind: client.media.kind(name, "")
         }

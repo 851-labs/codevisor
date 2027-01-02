@@ -6,7 +6,7 @@ namespace client
     Welcome, WelcomeReady, StartupSlow, StartupUpdate, StartupArrival, StartupFailure, StartupDamaged, DiskAccess
     ConnectChrome, Bots, BotInspector, BotCall, BotEditor, BotMascot, BotProjects, SandboxBot
     ComputerUse, ComputerSetup, BrowserPermission, NewChat, NewChatFiles, ImportChats, SandboxClone, SandboxFull
-    Chat, Links, Tools, SandboxPaused
+    Chat, AnswerFiles, Links, Tools, SandboxPaused
     CloseWindow, Tabs, Nested, Agents, AgentRun, Archived, Split, Floating, Drawer, Palette
     History, Find, Quote, Ordered, Feed, FeedPictures, FeedPost, FeedPostFiles, FeedReply, FeedEmpty, Cards
     Photos, URLs, Activity, OfflineInspector, Harness, Machine, Files, Editor, Review
@@ -61,8 +61,8 @@ priv fn Picture.name(p: Picture) -> str {
         .HarnessPage => "settings-harness", .HarnessSignIn => "settings-harness-sign-in"
         .SandboxClone => "sandbox-clone", .SandboxFull => "sandbox-full", .SandboxPaused => "sandbox-paused"
         .ImportChats => "import-chats"
-        .NewChat => "new-chat", .NewChatFiles => "new-chat-files", .Chat => "chat", .Links => "chat-links"
-        .CloseWindow => "close-window"
+        .NewChat => "new-chat", .NewChatFiles => "new-chat-files", .Chat => "chat"
+        .AnswerFiles => "chat-files", .Links => "chat-links", .CloseWindow => "close-window"
         .Floating => "floating"
         .Nested => "nested", .Tabs => "tabs", .Split => "split", .Drawer => "drawer", .Palette => "palette"
     }
@@ -227,6 +227,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         ]
         .Tools => [window.Msg.open(workspaces.WorkspaceId { text: "cache-prompt-prefixes-between-runs" })]
         .Quote | .Links => [window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" })]
+        .AnswerFiles => [window.Msg.open(workspaces.WorkspaceId { text: "redesign-the-pricing-page" })]
         .AgentRun => [window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" })]
         .Agents | .Chat => [window.Msg.open(workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" })]
         .Ordered => [
@@ -335,7 +336,7 @@ fn App.next_picture(
         samples.long_snapshot(1)
     } else if picture is .HarnessesLoading { samples.waiting() } else if picture is .FeedEmpty {
         samples.fresh()
-    } else if picture is .HarnessesOffline {
+    } else if picture is .AnswerFiles { samples.World.Answer.snapshot() } else if picture is .HarnessesOffline {
         samples.offline()
     } else { samples.snapshot() }
     if picture is .AgentRun {

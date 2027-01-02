@@ -124,7 +124,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .OpenAttachment { row, index, me } => if s.row_index(row) is .Some(i) && index < s.rows[i].attachments.len() {
             s.focus_on_return = me
             let one = s.rows[i].attachments[index]
-            if one.face is .Picture(image) | .Film(image) { return .Some(.OpenImage(image.source.clone())) }
+            if one.face is .Picture(image) { return .Some(.OpenImage(image.source.clone())) }
             return .Some(.OpenFile(one.path.clone()))
         }
         .Film { row, index, action } => if s.row_index(row) is .Some(i) && index < s.rows[i].films.len() {

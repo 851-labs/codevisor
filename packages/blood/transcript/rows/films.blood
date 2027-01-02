@@ -12,9 +12,26 @@ priv const MISSING_FILM_HEIGHT: f32 = 240.0
 /// How tall one is before it is measured.
 priv const ESTIMATED_FILM_HEIGHT: f32 = 380.0
 
+fn Row.has_files(row: Row) -> bool {
+    row.shape is .Reply && (!row.films.is_empty() || !row.attachments.is_empty())
+}
+/// Puts the files of an answer into its words, which end at `y`, and the others under them. Gives how tall the part
+/// under the words is.
+fn layout_files_under<Msg>(
+    mut v: ui.View<Msg>, row: Row, doc: kit.markdown.Doc, w: f32, m: kit.Metrics, y: f32, mut shown: RowLayout
+) -> f32 {
+    let h = layout_media(mut v, row, w, m, mut shown, doc.slots_with_room())
+    for rect in mut shown.films { rect = rect.offset(0.0, y + ATTACHMENT_GAP) }
+    for rect in mut shown.given { rect = rect.offset(0.0, y + ATTACHMENT_GAP) }
+    place_in_text(row.attachments, shown.text_layout.slots, mut shown.given)
+    h
+}
+
 /// Puts the films of a reply under one another, and its pictures and files under them, from the left. Gives how tall
 /// that is, with the space to the words.
-fn layout_media<Msg>(mut v: ui.View<Msg>, row: Row, w: f32, m: kit.Metrics, mut shown: RowLayout) -> f32 {
+fn layout_media<Msg>(
+    mut v: ui.View<Msg>, row: Row, w: f32, m: kit.Metrics, mut shown: RowLayout, in_text: [u64] = []
+) -> f32 {
     let y: f32 = 0.0
     for film in row.films {
         let most = if film.is_missing { MISSING_FILM_HEIGHT } else { MAX_FILM_HEIGHT }
@@ -24,7 +41,7 @@ fn layout_media<Msg>(mut v: ui.View<Msg>, row: Row, w: f32, m: kit.Metrics, mut 
     }
     if row.attachments.is_empty() { return y }
     let first = shown.given.len()
-    let h = layout_attachments(mut v, row.attachments, w, m, mut shown.given, true)
+    let h = layout_attachments(mut v, row.attachments, w, m, mut shown.given, true, in_text)
     for i in first..shown.given.len() { shown.given[i] = shown.given[i].offset(0.0, y) }
     y + h
 }

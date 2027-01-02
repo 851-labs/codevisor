@@ -55,6 +55,7 @@
   ],
   "chat-done": ["press Add skin tones to the picker, unread", "move 620 110"],
   "chat-working": ["press Cache prompt prefixes between runs, working", "move 620 110"],
+  "chat-files": ["press Redesign the pricing page", "move 620 110"],
   "chat-media": ["press Show fan speed in the menu bar, working", "move 620 110"],
   "sidebar-machines": [
     "rightclick 90 104",

@@ -210,6 +210,7 @@ priv fn turn_rows(
             let row = transcript.Row.reply(text).with_id(message_row_id(t.id, last.id))
             row.style = message_style(last.style)
             attach(mut row, answer_files(t), tiles)
+            attach_uncopied(mut row, tiles, t.progress)
             out.push(move row)
             if !(last.style is .Chat) { return out }
             let actions = transcript.Row.actions(text)
@@ -254,7 +255,10 @@ priv fn turn_rows(
         if m.more is .Some(source) { out.push(message_control(source, bodies)) }
         let text = message_text(m.text, m.more, bodies).to_owned()
         let row = transcript.Row.reply(text).with_id(message_row_id(t.id, m.id))
-        if i == n - 1 { attach(mut row, answer_files(t), tiles) }
+        if i == n - 1 {
+            attach(mut row, answer_files(t), tiles)
+            attach_uncopied(mut row, tiles, t.progress)
+        }
         out.push(if is_writing && i == n - 1 { row.streaming() } else { move row })
     }
     if separate_files(t) { out.push(file_row(t, tiles)) }

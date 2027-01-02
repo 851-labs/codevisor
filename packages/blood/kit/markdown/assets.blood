@@ -112,7 +112,10 @@ const LINK_ICON_SPACE: str = "\u{2004}\u{2004}\u{2005}\u{2009}"
 
 /// Markdown whose links do only what `assets` allows. The others are plain words.
 pub fn Doc.from_markdown_with_assets(source: str, assets: Assets) -> Doc {
-    let d = Doc.from_markdown(source, assets.presentation)
+    linked(Doc.from_markdown(source, assets.presentation), assets)
+}
+/// Leaves only the links that lead somewhere.
+fn linked(move d: Doc, assets: Assets) -> Doc {
     if d.links.is_empty() { return move d }
     let targets = [d.link_target(link, assets) for link in d.links]
     for block in d.blocks {

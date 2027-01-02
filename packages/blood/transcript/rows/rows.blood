@@ -139,7 +139,7 @@ fn Row.parse_doc(row: Row, assets: kit.markdown.Assets) -> kit.markdown.Doc {
     match row.shape {
         .Prompt => kit.markdown.Doc.plain(row.text)
         .Reply => {
-            let d = kit.markdown.Doc.from_markdown_with_assets(row.text, assets)
+            let d = kit.markdown.Doc.from_markdown_with_slots(row.text, assets, sources_in_text(row.attachments))
             d.show_images(assets)
             d
         }
