@@ -136,6 +136,13 @@ priv fn passes_with(name: str, args: Vec<str>) -> bool needs { std.sys.Fs, std.s
     }
 }
 
+@tag("live") @tag("screen") test "A window that isn't ours closes with Command-W, and ours has the keyboard again" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("other_windows")?
+    }
+}
+
 @tag("live") test "A press on a window behind says that it was the first" {
     if std.os.target_os() != 1u8 { return }
     provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {

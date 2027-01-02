@@ -1030,6 +1030,7 @@ static void set_display_link_active(MacShell *s, bool active) {
 
 #include "cover_mac.inc"
 #include "panel_parts_mac.inc"
+#include "next_key_mac.inc"
 
 // A borderless panel takes key when allowsKey is YES (default), or stays non-key when NO
 // (UI_WINDOW_NO_KEY / OverlayHud); it never becomes the app's main window.
@@ -2518,19 +2519,7 @@ static void detach_appkit(MacShell *s) {
         if (was_key && NSApp && NSApp.isActive) {
             NSWindow *kw = [NSApp keyWindow];
             if (!kw || kw == closing) {
-                __block NSWindow *next = nil;
-                // Unlike orderedWindows (scripting API), this includes activating NSPanels.
-                [NSApp enumerateWindowsWithOptions:NSWindowListOrderedFrontToBack
-                                        usingBlock:^(NSWindow *cand, BOOL *stop) {
-                    if (cand == closing || !cand.isVisible || cand.isMiniaturized) return;
-                    if (!cand.canBecomeKeyWindow) return;
-                    if ((cand.collectionBehavior & NSWindowCollectionBehaviorIgnoresCycle) != 0)
-                        return;
-                    if ([cand isKindOfClass:[NSPanel class]] &&
-                        (cand.styleMask & NSWindowStyleMaskNonactivatingPanel) != 0) return;
-                    next = cand;
-                    *stop = YES;
-                }];
+                NSWindow *next = next_key_window(closing);
                 if (next) { [next makeKeyWindow]; resync = true; }
             }
         }
