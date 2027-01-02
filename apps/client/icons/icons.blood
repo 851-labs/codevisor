@@ -27,7 +27,7 @@ pub fn app_symbol() -> kit.Symbol { .Custom { name: MARK, width: ICON_SIDE } }
     Project, Working, Disconnected, Workspace, Harness, Running, ChatFailed, Unread, Updates
     NeedsAnswer, NeedsApproval, Pin, Unpin, Archive, Restore, Rename, MarkRead, MarkUnread
     Section, NewSection, RaiseSection, LowerSection, FoldGroup, UnfoldGroup
-    Grouping, NoGrouping, Properties, PullRequest, Status, Branch, Handle
+    Grouping, NoGrouping, Properties, Status, Branch, Handle
     ChangedFiles, SplitDiff, UnifiedDiff, NextChange, PreviousChange, Viewed, Unviewed, Expand, Collapse
     ShowUnchanged, Upload
     PullRequest, DraftPullRequest, ChecksRunning, ChecksPassed, ChecksFailed, MergedPullRequest, ClosedPullRequest
@@ -108,7 +108,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .Pin => .Pin, .Unpin => .PinOff, .Archive => .Archive, .Restore => .Undo, .Rename => .Edit
         .MarkRead => .Chat, .MarkUnread => .ChatUnread, .Section => .Folder, .NewSection => .FolderNew
         .RaiseSection => .MoveUp, .LowerSection => .MoveDown, .FoldGroup => .FoldAll, .UnfoldGroup => .UnfoldAll
-        .Grouping => .Grouping, .NoGrouping => .Rectangle, .Properties => .List, .PullRequest => .PullRequest
+        .Grouping => .Grouping, .NoGrouping => .Rectangle, .Properties => .List
         .Status => .Status, .Branch => .Branch, .Handle => .Mention
         .ChatFailed => .Alert, .Unread => .Dot, .Updates => .Update
         .Project => .Folder, .Working => .More, .Disconnected => .Offline
