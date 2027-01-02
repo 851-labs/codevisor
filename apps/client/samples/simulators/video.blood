@@ -4,7 +4,7 @@ namespace client.samples.simulators
 priv struct Display { id: client.simulators.StreamId, events: Vec<client.simulators.Update>, tablet: bool }
 pub layer Screens: client.simulators.Video {
     let displays: std.sync.Mutex<Vec<Display>> = std.sync.Mutex.new([])
-    fn open(stream: client.simulators.StreamId, target: client.simulators.Target) {
+    fn open(stream: client.simulators.StreamId, target: client.simulators.Target, _is_here: bool) {
         displays.with { mut all =>
             let tablet = target.udid == "two"
             all.push(Display { id: stream, events: chart(.Portrait, tablet), tablet })

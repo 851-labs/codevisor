@@ -72,9 +72,10 @@ pub fn Icon.solid(i: Icon) -> kit.Symbol {
     .Custom { name: if i is .Harness | .Appearance | .Voice { name } else { "$name.fill" }, width: ICON_SIDE }
 }
 /// With a weaker fill in the screen of a computer, where the icon tells which machine something is on. In a list of
-/// them, and where a row is about the machine itself, the lines alone are calmer.
+/// them, and where a row is about the machine itself, the lines alone are calmer. Also in a phone that folds, for the
+/// way it lies now.
 pub fn Icon.shaded(i: Icon) -> kit.Symbol {
-    if i is .Laptop | .Desktop | .IMac {
+    if i is .Laptop | .Desktop | .IMac | .ClosedFold | .BookFold | .OpenFold {
         return .Custom { name: "${i.drawing().symbol_name()}.shaded", width: ICON_SIDE }
     }
     i.symbol()

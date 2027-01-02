@@ -1,0 +1,56 @@
+namespace client.simulators.media
+
+/// Follows a simulator of this Mac inside the app. Returns when nobody looks any more.
+fn show_own(
+    end: std.sync.Channel<worker.WorkerEnd<client.mac_viewer.live.SimulatorJob, client.mac_viewer.live.StreamEvent>>
+    view: u64
+) needs { client.mac_host.Native, screen_media.decode.Native, worker.Wake, std.tasks.Tasks } {
+    defer client.mac_host.close_simulator(view)
+    let line = end.recv() ?? return
+    let (jobs, shown) = move line.split(0u64)
+    defer worker.release_state(move shown)
+    defer worker.JobReceiver.release(move jobs)
+    scope {
+        let following = fork { follow_own(shown, view) }
+        while jobs.next() is .Some(.Input(bytes)) { let _ = client.mac_host.send_to_simulator(view, bytes) }
+        client.mac_host.close_simulator(view)
+        following.join()
+    }
+    // The window may not have shown the last one.
+    let last = screen_media.decode.Native.take(view)
+    if last != 0 { screen_media.decode.Native.release(last) }
+}
+
+/// The state is how many pictures there were.
+priv fn follow_own(
+    shown: view std.sync.Mutex<worker.SharedState<u64, client.mac_viewer.live.StreamEvent>>, view: u64
+) needs {
+    client.mac_host.Native, screen_media.decode.Native, worker.Wake
+} {
+    loop {
+        match client.mac_host.wait_for_simulator(view) { .Closed => return, .Quiet => continue, .News => {} }
+        let (state, image) = (client.mac_host.simulator_state(view), client.mac_host.simulator_picture(view))
+        let end = client.mac_host.simulator_end(view)
+        worker.shared_lock(shown).with { mut l =>
+            if move state is .Some(bytes) { l.post(.Simulator(move bytes)) }
+            if image != 0 {
+                let (width, height) = screen_media.decode.image_size(image)
+                screen_media.decode.Native.show(view, image)
+                l.state += 1
+                let picture = client.desktops.Event.Picture {
+                    frame: .Shared { viewer: view, width, height }, number: l.state
+                }
+                l.post_merged(.Desktop(move picture)) { old, mut _newer => old is .Desktop(.Picture { .. }) }
+            }
+            if move end is .Some(why) { l.post(.Desktop(.Connection(.Failed(failure(move why))))) }
+        }
+    }
+}
+priv fn failure(move end: client.mac_host.SimulatorEnd) -> client.desktops.Failure {
+    match move end { .NothingToView => .NothingToView(.None), .Failed(text) => .Unclassified(.Some(move text)) }
+}
+
+test "an end inside the app reads as one of a stream" {
+    assert failure(.NothingToView) is .NothingToView(.None)
+    assert reason(failure(.Failed("No such device."))) == "No such device."
+}

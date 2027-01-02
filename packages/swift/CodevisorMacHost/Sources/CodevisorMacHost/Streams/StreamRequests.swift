@@ -4,17 +4,28 @@ import Foundation
 @MainActor
 final class StreamRequests {
   static let shared = StreamRequests()
-  private var simulators: SimulatorStreamHost?
+  private var simulators: (host: SimulatorStreamHost, own: SimulatorOwnScreens)?
   private var apps: AppPreviewHost?
   private var pending: [UInt64: Task<Void, Never>] = [:]
 
   private struct Envelope: Decodable { let request: ServerScreenSharingRequest }
 
+  var ownScreens: SimulatorOwnScreens { simulatorHosts.own }
+
+  private var simulatorHosts: (host: SimulatorStreamHost, own: SimulatorOwnScreens) {
+    if let simulators { return simulators }
+    let host = SimulatorStreamHost()
+    let hosts = (host: host, own: SimulatorOwnScreens(host: host))
+    simulators = hosts
+    return hosts
+  }
+
   func receive(_ op: UInt64, _ ticket: UInt64, _ data: Data) {
     if op == 204 {
       for task in pending.values { task.cancel() }
       pending.removeAll()
-      simulators?.shutdown()
+      simulators?.own.shutdown()
+      simulators?.host.shutdown()
       simulators = nil
       apps?.shutdown()
       apps = nil
@@ -40,8 +51,6 @@ final class StreamRequests {
       apps = host
       return await host.handle(request)
     }
-    let host = simulators ?? SimulatorStreamHost()
-    simulators = host
-    return await host.handle(request)
+    return await simulatorHosts.host.handle(request)
   }
 }

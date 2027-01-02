@@ -7,7 +7,7 @@ Package {
         Dep { name: "client.workspaces" }, Dep { name: "worker", caps: [.Clock] }
         Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
         Dep { name: "client.mac_viewer.live", caps: [.Clock, .Random, .Scheduler], allow_ffi: true }
-        Dep { name: "screen_media.channel", allow_ffi: true }, Dep { name: "screen_media.decode", allow_ffi: true }
+        Dep { name: "client.mac_host", allow_ffi: true }, Dep { name: "screen_media.channel", allow_ffi: true }, Dep { name: "screen_media.decode", allow_ffi: true }
         Dep { name: "rfb" }
     ]
 }
