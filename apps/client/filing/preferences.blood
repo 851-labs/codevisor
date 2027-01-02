@@ -54,10 +54,7 @@ pub fn Preferences.stamp(mut p: Preferences, uuid: str, now: i64) {
     p.generation += 1
 }
 priv fn Preferences.next_stamp(p: Preferences, uuid: str, now: i64) -> api.SyncTimestamp {
-    let stamp = api.SyncTimestamp { wall_ms: now, device_id: uuid.clone(), counter: 0 }
-    for e in p.saved {
-        if e.timestamp.wall_ms >= stamp.wall_ms { stamp.wall_ms = e.timestamp.wall_ms + 1 }
-    }
+    let stamp = stamp_after(p.saved, uuid, now)
     if p.transfer is .Writing(_, sent) {
         for e in sent {
             if e.date is .Stamped(t) && t.wall_ms >= stamp.wall_ms { stamp.wall_ms = t.wall_ms + 1 }

@@ -86,12 +86,15 @@ fn change(key: str, move value: api.Json, deleted: bool, stamp: api.SyncTimestam
 priv fn membership(member: str, to: str, stamp: api.SyncTimestamp) -> api.SyncEntry {
     change("member:${std.text.lower(member)}", api.Json.of(Member { section: to.clone() }), to.is_empty(), stamp)
 }
+/// Later than all of these, also if the clock of another device is ahead.
+fn stamp_after(entries: Vec<api.SyncEntry>, device: str, now: i64) -> api.SyncTimestamp {
+    let stamp = api.SyncTimestamp { wall_ms: now, device_id: device.clone(), counter: 0 }
+    for e in entries { stamp.wall_ms = std.num.max(stamp.wall_ms, e.timestamp.wall_ms + 1) }
+    stamp
+}
 priv fn Groups.prepare(mut g: Groups, what: Change, uuid: str, now: i64) {
     if uuid.is_empty() { g.sync = .Refused("Could not create a group identifier"); return }
-    let stamp = api.SyncTimestamp { wall_ms: now, device_id: uuid.clone(), counter: 0 }
-    for e in g.entries {
-        if e.timestamp.wall_ms >= stamp.wall_ms { stamp.wall_ms = e.timestamp.wall_ms + 1 }
-    }
+    let stamp = stamp_after(g.entries, uuid, now)
     let entries: Vec<api.SyncEntry> = []
     match what {
         .Before(id, before) => {

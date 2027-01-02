@@ -27,7 +27,7 @@ fn Replica.merge(mut r: Replica, list: str, incoming: [api.SyncEntry]) -> bool {
     for entry in incoming {
         match all.find_index({ old => old.key == entry.key }) {
             .Some(i) => {
-                if !is_later(entry.timestamp, all[i].timestamp) { continue }
+                if !entry.timestamp.is_later(all[i].timestamp) { continue }
                 all[i] = entry.clone()
             }
             .None => all.push(entry.clone())
@@ -39,11 +39,6 @@ fn Replica.merge(mut r: Replica, list: str, incoming: [api.SyncEntry]) -> bool {
         r.lists.push(List { name: list.clone(), entries: move all })
     }
     changed
-}
-priv fn is_later(a: api.SyncTimestamp, b: api.SyncTimestamp) -> bool {
-    if a.wall_ms != b.wall_ms { return a.wall_ms > b.wall_ms }
-    if a.counter != b.counter { return a.counter > b.counter }
-    a.device_id > b.device_id
 }
 /// Where the Swift app keeps it in `client.sqlite`.
 fn key_of(list: str) -> str { "configSync.replica.$list" }
