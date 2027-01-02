@@ -162,6 +162,7 @@ fn publish(
 }
 
 /// Why a chat isn't followed any more.
+priv const MACHINE_LOOK_MS: i64 = 200
 priv enum FollowEnd {
     /// The connection ended, or events are lost. It is followed again in a moment.
     Lost, Offline
@@ -183,8 +184,19 @@ priv fn follow(
             .Lost => .Recovering(.Reconnecting)
             .Offline => .Offline
         }
+        let is_offline = next is .Offline
         worker.shared_lock(state).with { mut l => connection(mut l, number, next) }
-        if !retry.wait() { return }
+        if !(if is_offline { wait_for_machine(number, state) } else { retry.wait() }) { return }
+    }
+}
+/// The machine is tried by itself. As soon as it is there again, so is the chat. False when the task was cancelled.
+priv fn wait_for_machine(
+    number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>
+) -> bool needs { client.calls.Addresses, worker.Wake, std.tasks.Tasks } {
+    loop {
+        if (try std.tasks.sleep(std.time.millis(MACHINE_LOOK_MS))) is .Err(_) { return false }
+        let (machine, _, _) = worker.shared_lock(state).with({ mut l => l.state.place_of(number) }) ?? return true
+        if client.calls.Addresses.address(machine) is .Ok(_) { return true }
     }
 }
 priv fn connection(
