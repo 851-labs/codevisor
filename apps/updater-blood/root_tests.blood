@@ -6,7 +6,8 @@ priv const NUMBERS: str = "{\"version\":\"1.0.0\",\"buildNumber\":2}"
 
 /// A small app with a signature of its own.
 priv fn app(folder: str, identifier: str, build: u64) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    std.sys.Fs.make_dir_all("$folder/Contents/MacOS")?
+    for name in ["MacOS", "Resources"] { std.sys.Fs.make_dir_all("$folder/Contents/$name")? }
+    std.sys.write_text("$folder/Contents/Resources/note", "as signed")?
     std.sys.write_text("$folder/Contents/Info.plist", "<plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>app</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>$build</string></dict></plist>")?
     let _ = updater.live.tool("/bin/cp", ["/bin/echo", "$folder/Contents/MacOS/app"], 5_000)
     let _ = updater.live.tool("/usr/bin/codesign", ["-f", "-s", "-", "-i", identifier.clone(), folder.clone()], 20_000)
@@ -20,6 +21,10 @@ test "root takes only a whole app with our signature and the build of the questi
         let root = dir.path()
         app("$root/ours", "made.up.ours", 2)?
         app("$root/foreign", "somebody.else", 2)?
+        app("$root/changed", "made.up.ours", 2)?
+        std.sys.write_text("$root/changed/Contents/Resources/note", "as signed.")?
+        app("$root/more", "made.up.ours", 2)?
+        std.sys.write_text("$root/more/Contents/Resources/other", "")?
         for name in ["numbers", "dangling"] {
             std.sys.Fs.make_dir_all("$root/$name/Contents")?
             std.sys.write_text("$root/$name/BUILD.json", NUMBERS)?
@@ -28,7 +33,7 @@ test "root takes only a whole app with our signature and the build of the questi
         std.sys.Fs.symlink("ours", "$root/link")?
         assert updater.live.is_whole_app("$root/ours", 2, OURS)
         assert !updater.live.is_whole_app("$root/ours", 1, OURS)
-        for name in ["numbers", "dangling", "foreign", "link", "nothing"] {
+        for name in ["numbers", "dangling", "foreign", "changed", "more", "link", "nothing"] {
             assert !updater.live.is_whole_app("$root/$name", 2, OURS)
         }
     }
