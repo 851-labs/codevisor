@@ -5,9 +5,12 @@ priv struct Page { system: ui.SystemStyle }
 impl ui.App<bool> for Page {
     fn draw(s: Page, mut v: ui.View<bool>) {
         let p = kit.palette_of(ui.Look { system: s.system, ..ui.Look.standard(false) })
-        v.stack("side", ui.Box { w: .Fixed(200.0 + p.sidebar_inset()), h: .Fill }) { mut v =>
-            if !p.floats_sidebar() { row(p, mut v); return }
-            kit.sidebar_panel(mut v, "float", 200.0, v.height(), p) { mut v, _tall => row(p, mut v) }
+        // The outermost box is as large as the window.
+        v.stack("window", ui.Box { h: .Fill }) { mut v =>
+            v.stack("side", ui.Box { w: .Fixed(200.0 + p.sidebar_inset()), h: .Fill }) { mut v =>
+                if !p.floats_sidebar() { row(p, mut v); return }
+                kit.sidebar_panel(mut v, "float", 200.0, v.height(), p) { mut v, _tall => row(p, mut v) }
+            }
         }
     }
     fn on(mut s: Page, _msg: bool, mut _cmds: ui.Cmds<bool>) {}
