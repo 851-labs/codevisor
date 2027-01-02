@@ -166,7 +166,7 @@ pub fn Palette.on_quiet_pane(p: Palette) -> Palette {
 /// A selected row whose list doesn't have the keyboard.
 priv const PANE_SELECTION: f32 = 0.118
 priv const PANE_SELECTION_DARK: f32 = 0.124
-/// What `c` becomes there: within 15 levels of 255 of a real pane.
+/// What `c` becomes there: within 6 levels of 255 of a real pane.
 pub fn Palette.vibrant_on_pane(p: Palette, c: ui.Color) -> ui.Color {
     if p.is_opaque_on_materials() { return c }
     let under = p.sidebar_background
@@ -174,10 +174,13 @@ pub fn Palette.vibrant_on_pane(p: Palette, c: ui.Color) -> ui.Color {
         with_pane(c.r, under.r, p.dark), with_pane(c.g, under.g, p.dark), with_pane(c.b, under.b, p.dark), c.alpha()
     )
 }
-/// One channel: dark adds the pane to the color, and light takes away what the pane is darker than white.
+/// One channel: dark adds the pane to the color, and light takes away what the pane is darker than white. Both come out
+/// a little darker in a real one.
 priv fn with_pane(c: f32, pane: f32, dark: bool) -> u8 {
     let (c, pane) = (ui.linear_to_srgb_u8(c).to_u32(), ui.linear_to_srgb_u8(pane).to_u32())
-    std.num.min(if dark { c + pane } else { c * pane / 255 }, 255).to_u8()
+    let mixed = if dark { c + pane } else { c * pane / 255 }
+    let less: u32 = if dark { 7 } else { 4 }
+    std.num.min(if mixed > less { mixed - less } else { 0 }, 255).to_u8()
 }
 @budget(max_heap_allocs: 0)
 priv fn Palette.is_opaque_on_materials(p: Palette) -> bool { p.has_increased_contrast || p.reduce_transparency }
