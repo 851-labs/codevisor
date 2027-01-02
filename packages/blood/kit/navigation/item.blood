@@ -16,6 +16,8 @@ namespace kit.navigation
     Secondary, Tertiary, Accent, Orange, Red, Yellow, Green, Blue, Purple
     /// The accent as SwiftUI mixes it with the pane, such as the dot of a chat that has something new.
     VibrantAccent
+    /// One of its own, as `0xRR_GGBB` for a light and for a dark look.
+    Own { light: u32, dark: u32 }
 }
 
 /// What says at the end of a row how things stand: a small dot, a symbol, or how many there are. Only the label of the
@@ -31,12 +33,13 @@ pub fn Indicator.symbol(i: Indicator) -> kit.Symbol {
     match i { .None | .Count(_) => .None, .Dot(_) => .CircleFill, .Symbol { symbol, .. } => symbol.clone() }
 }
 @budget(max_heap_allocs: 0)
-fn Tint.color(k: Tint, p: kit.Palette) -> ui.Color {
+pub fn Tint.color(k: Tint, p: kit.Palette) -> ui.Color {
     match k {
         .Secondary => p.secondary, .Tertiary => p.label.scale_alpha(0.7), .Accent => p.accent, .Orange => p.orange
         .VibrantAccent => p.vibrant_on_pane(p.accent)
         .Red => p.red, .Yellow => p.yellow
         .Green => p.green, .Blue => p.blue, .Purple => p.purple
+        .Own { light, dark } => ui.Color.from_rgb(if p.dark { dark } else { light }, 1.0)
     }
 }
 
@@ -58,6 +61,8 @@ fn Tint.color(k: Tint, p: kit.Palette) -> ui.Color {
     pub tooltip: str = ""
     /// Spoken name. Falls back to `title`.
     pub accessibility_label: str = ""
+    /// Spoken after the second line, such as what a symbol at the end says.
+    pub accessibility_hint: str = ""
     pub is_expanded: Option<bool> = .None
     /// The group or folder it is in. `.None` is the top of the list.
     pub parent: Option<str> = .None

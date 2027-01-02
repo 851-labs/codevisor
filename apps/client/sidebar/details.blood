@@ -13,22 +13,18 @@ fn State.decorate(
     let parts: Vec<str> = []
     if s.details.contains(.Status) && !status.is_empty() && row.title != status {
         parts.push(status.clone())
-        match w.attention() {
-            .Approval | .Question => row.subtitle_prefix = .Some((status.clone(), .Orange))
-            .Failed { .. } => {
-                let tint: kit.navigation.Tint = if status == "Usage Limit" { .Orange } else { .Red }
-                row.subtitle_prefix = .Some((status.clone(), tint))
-            }
-            .None | .Working | .Unread => {}
-        }
+        // Something that doesn't need anybody is as quiet as the rest of the line.
+        if row.symbol_tint is .Orange | .Red { row.subtitle_prefix = .Some((status.clone(), row.symbol_tint)) }
     }
     if s.details.contains(.Project) && mode != .Project { append(mut parts, row.title, w.project) }
     let git = s.git.value(w)
     if s.details.contains(.Branch) { append(mut parts, row.title, git.branch) }
     if s.details.contains(.Handle) { append(mut parts, row.title, w.handle) }
     if s.details.contains(.PullRequest) && git.pull is .Some(pr) {
-        row.detail = "#${pr.number}"
-        row.tooltip = pr.title.clone()
+        let icon = client.icons.for_pull(pr)
+        row.indicator = .Symbol { symbol: icon.symbol(), tint: client.icons.pull_tint(icon) }
+        row.tooltip = "#${pr.number} · ${pr.title} (${pr.standing()})"
+        row.accessibility_hint = "pull request ${pr.number}, ${pr.standing()}"
     }
     if mode != .Machine && known.machine(w.machine) is .Some(m) {
         if m.reach is .Online(_) && s.details.contains(.Machine) {
@@ -36,8 +32,9 @@ fn State.decorate(
             row.tooltip = if row.tooltip.is_empty() { m.name.clone() } else { "${m.name} · ${row.tooltip}" }
         }
         if m.reach is .Offline { reason, .. } {
-            row.indicator = .Symbol { symbol: client.icons.Icon.Disconnected.symbol(), tint: .Secondary }
+            row.trailing_symbol = client.icons.Icon.Disconnected.symbol()
             row.tooltip = reason.clone()
+            row.accessibility_label = "${row.accessibility_label}, disconnected"
         }
     }
     if (try s.git.requests.get(w.id)) is .Ok(.Failed(reason)) && row.tooltip.is_empty() {
@@ -128,11 +125,11 @@ test "properties omit headings, repeated text and the title, keeping the mark wh
     let s = State.new()
     let known = client.workspaces.Snapshot {}
     let row = s.workspace_row(w, known, .Machine, .None)
-    assert row.detail == "#31" && row.subtitle == "Needs Input · Project"
+    assert row.indicator is .Symbol { .. } && row.subtitle == "Needs Input · Project"
     assert row.subtitle_prefix == .Some(("Needs Input", .Orange))
     s.details = [.Project]
     let compact = s.workspace_row(w, known, .Project, .None)
-    assert compact.detail.is_empty() && compact.subtitle.is_empty() && compact.symbol == row.symbol
+    assert compact.indicator is .None && compact.subtitle.is_empty() && compact.symbol == row.symbol
     s.details.push(.Branch)
     assert s.workspace_row(w, known, .Machine, .None).subtitle == "Project"
 }

@@ -176,7 +176,7 @@ priv fn State.remote_agent(
     let icon: AgentIcon = match child.attention {
         .Working => .Working(s.dots)
         .Question | .Approval => .Symbol(client.icons.Icon.NeedsAnswer.symbol())
-        .Failed { .. } => .Symbol(client.icons.Icon.ChatFailed.symbol())
+        .Failed { .. } | .LimitReached => .Symbol(client.icons.Icon.ChatFailed.symbol())
         .None | .Unread => .Symbol(client.icons.for_harness(child.harness))
     }
     let row = Relative {

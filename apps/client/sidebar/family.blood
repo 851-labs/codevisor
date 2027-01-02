@@ -6,7 +6,8 @@ struct Family {
     timed: Map<client.workspaces.WorkspaceId, u64> = Map.new<client.workspaces.WorkspaceId, u64>()
     revealed: Option<client.workspaces.WorkspaceId> = .None
     links: Vec<Link> = []
-    waiting: Set<u64> = Set.new<u64>()
+    /// Those whose agents still work.
+    waiting: Set<client.workspaces.WorkspaceId> = Set.new<client.workspaces.WorkspaceId>()
     quiet: Set<client.workspaces.WorkspaceId> = Set.new<client.workspaces.WorkspaceId>()
     children: Map<u64, Vec<u64>> = Map.new<u64, Vec<u64>>()
 }
@@ -79,7 +80,9 @@ fn family(known: client.workspaces.Snapshot, groups: client.filing.Groups, shown
                 continue
             }
             if parent == i { continue }
-            if quiet && t.content is .Chat { attention: .Working, .. } { let _ = f.waiting.insert(parent) }
+            if quiet && t.content is .Chat { attention: .Working, .. } {
+                let _ = f.waiting.insert(known.workspaces[parent].id.clone())
+            }
             if !quiet && pinned(groups, w) && !pinned(groups, known.workspaces[parent]) { continue }
             link = if quiet { .Created(parent) } else { .Fork(parent) }
             date = t.created.clone()
@@ -133,14 +136,6 @@ fn State.append_family(
         let w = known.workspaces[at]
         let row = s.workspace_row(w, known, mode, move owner)
         row.indentation = depth
-        if s.family.waiting.contains(at) && w.attention() is .None {
-            if s.details.contains(.Status) {
-                row.subtitle = if row.subtitle.is_empty() { "Waiting" } else { "Waiting · ${row.subtitle}" }
-                row.height = TWO_LINES
-            }
-            row.symbol = client.icons.Icon.Working.symbol()
-            row.accessibility_label = "${row.title}, waiting for a child agent"
-        }
         if s.family.quiet.contains(w.id) { row.is_fixed = true }
         s.controls(mut row, w, known)
         if (try s.family.children.get(at)) is .Ok(children) {
@@ -196,9 +191,9 @@ test "quiet work stays visible without an owner and waits on a known owner only 
     assert family(known, groups, .NewChat).links == [.Created(1), .Root, .Root]
     assert (try known.workspaces.pop()) is .Ok(_)
     let f = family(known, groups, .NewChat)
-    assert f.waiting.contains(1) && !f.children.contains(1)
+    assert f.waiting.contains(known.workspaces[1].id) && !f.children.contains(1)
     known.workspaces[0].tabs[0].content = .Chat { id: client.workspaces.ChatId { text: "child" }, attention: .Question }
-    assert !family(known, groups, .NewChat).waiting.contains(1)
+    assert family(known, groups, .NewChat).waiting.is_empty()
     let grandchild = child.clone()
     grandchild.id.text = "c"
     grandchild.tabs[0].parent = .Created {

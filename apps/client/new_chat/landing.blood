@@ -236,15 +236,15 @@ pub fn State.pending_title(s: State) -> str {
 }
 
 /// Only a temporary presentation. No workspace exists yet and no synthetic id reaches the service.
-pub fn State.pending_row(s: State) -> Option<(str, str)> {
+pub fn State.pending_row(s: State) -> Option<client.workspaces.Setup> {
     if s.submitted().is_none() { return .None }
     let project = if s.project() is .Some(p) { p.name.clone() } else { s.pending_title() }
-    let phase = if s.setup.run is .Interrupted(_, _, _) { "Setup failed" }
-        else if s.setup.run is .Paused(_) { "Paused" }
-        else if s.progress is .Unlinked(_, _, _) { "Disconnected" }
-        else { "Setting up" }
-    let name = "Sandbox"
+    let phase: client.workspaces.SetupPhase = if s.setup.run is .Interrupted(_, _, _) { .Failed }
+        else if s.setup.run is .Paused(_) { .Paused }
+        else if s.progress is .Unlinked(_, _, _) { .Disconnected }
+        else { .Running }
+    let sandbox = "Sandbox"
     if s.place is .Sandbox(id) && s.profiles is .Ready(all)
-        && all.find({ p => p.id == id }) is .Some(profile) { name = profile.name.clone() }
-    .Some((move project, "$phase · $name"))
+        && all.find({ p => p.id == id }) is .Some(profile) { sandbox = profile.name.clone() }
+    .Some(client.workspaces.Setup { project, sandbox, phase })
 }

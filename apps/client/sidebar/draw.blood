@@ -14,7 +14,7 @@ pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Ms
         }
         v.scope("list", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
             s.list.draw_with(p, mut v, w, height, .None) { mut v, row, h, motion =>
-                if s.family.working.contains(row.id) {
+                if s.is_busy(row.id) {
                     let frame = if motion && !calm { s.spinner.frame() } else { 0 }
                     client.icons.working_dots(mut v, s.list.symbol_center(row), h, frame, p)
                 }
@@ -48,8 +48,10 @@ test "only visible moving dots renew the timer" {
 }
 
 fn State.working_in_view(s: State) -> bool {
-    if s.family.working.is_empty() { return false }
     let items = s.list.items()
+    // It is always near the top, and is soon a workspace.
+    if s.is_busy(SETUP_ROW) && items.any({ row => row.id == SETUP_ROW }) { return true }
+    if s.family.working.is_empty() { return false }
     for (_, at) in s.git.visible {
         if at < items.len && s.family.working.contains(items[at].id) { return true }
     }

@@ -164,7 +164,7 @@ fn attention_of(x: api.SessionSummary) -> client.workspaces.Attention {
         .Idle | .Unread | .Errored | .Unrecognized(_) => {}
     }
     match x.last_turn_failure {
-        .Some(.UsageLimit) => return .Failed { reason: "the usage limit is reached" }
+        .Some(.UsageLimit) => return .LimitReached
         .Some(_) => return .Failed { reason: "the agent stopped with an error" }
         .None => {}
     }

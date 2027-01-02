@@ -1,0 +1,22 @@
+/// How a pull request looks wherever it shows, as people know it from GitHub.
+namespace client.icons
+
+/// An open one shows how its checks are.
+pub fn for_pull(pr: client.workspaces.Pull) -> Icon {
+    match pr.state {
+        .Merged => .MergedPullRequest, .Closed => .ClosedPullRequest, .Draft => .DraftPullRequest
+        .Open => match pr.checks {
+            .Failed => .ChecksFailed, .Passed => .ChecksPassed, .Running => .ChecksRunning, .None => .PullRequest
+        }
+    }
+}
+/// The color that goes with one of these.
+pub fn pull_tint(icon: Icon) -> kit.navigation.Tint {
+    match icon {
+        .MergedPullRequest => .Own { light: 0x82_50DF, dark: 0xA3_71F7 }
+        .DraftPullRequest => .Own { light: 0x59_636E, dark: 0x8B_949E }
+        .ClosedPullRequest | .ChecksFailed => .Own { light: 0xCF_222E, dark: 0xF8_5149 }
+        .ChecksRunning => .Own { light: 0x9A_6700, dark: 0xD2_9922 }
+        _ => .Own { light: 0x1A_7F37, dark: 0x3F_B950 }
+    }
+}

@@ -1,0 +1,167 @@
+/// The row of a workspace, and what it says about its chats.
+namespace client.sidebar
+
+/// In words on the second line, as a symbol before the title, and aloud.
+struct Sign {
+    words: str = "", symbol: kit.Symbol, tint: kit.navigation.Tint = .Secondary, size: f32 = kit.BODY_FONT_SIZE
+    said: str = ""
+}
+/// The same order as in the Swift app: what somebody has to answer, what works, then who waits for an agent that it
+/// started, and only then how the last work ended. Something new keeps its dot while others still work.
+fn State.sign(s: State, w: client.workspaces.Workspace) -> Sign {
+    let attention = w.attention()
+    let waits = s.family.waiting.contains(w.id)
+    let is_new = attention is .Unread || waits && w.tabs.any({ t => t.is_unread })
+    let (words, icon, tint, said): (str, client.icons.Icon, kit.navigation.Tint, str) = match attention {
+        .Question => ("Needs Input", .NeedsAnswer, .Orange, "waits for your answer")
+        .Approval => ("Needs Approval", .NeedsApproval, .Orange, "waits for your approval")
+        .Working => (s.clock.status(w), .Running, .Secondary, "working")
+        _ if waits && is_new => ("Waiting", .Unread, .VibrantAccent, "unread")
+        _ if waits => ("Waiting", .Waiting, .Secondary, "waiting for a child agent")
+        .Failed { reason } => ("Failed", .ChatFailed, .Red, "failed: $reason")
+        .LimitReached => ("Usage Limit", .LimitReached, .Orange, "stopped at the usage limit")
+        .Unread => ("", .Unread, .VibrantAccent, "unread")
+        .None => return Sign { symbol: resting_symbol(w) }
+    }
+    let size = if icon is .Unread { UNREAD_DOT } else { kit.BODY_FONT_SIZE }
+    Sign { words, symbol: icon.symbol(), tint, size, said }
+}
+/// The logo of the harness once there is a chat. Otherwise what its first tab shows.
+fn resting_symbol(w: client.workspaces.Workspace) -> kit.Symbol {
+    for tab in w.tabs { if tab.content is .Chat { .. } { return client.icons.for_harness(w.harness) } }
+    if w.tabs.is_empty() { client.icons.Icon.Workspace.symbol() } else { client.icons.for_tab(w.tabs[0].content) }
+}
+/// The row of a sandbox that isn't a workspace yet.
+fn State.add_setup(s: State, mut out: Vec<kit.navigation.Item>) {
+    let .Some(setup) = s.pending_sandbox else { return }
+    let (words, icon, tint): (str, client.icons.Icon, kit.navigation.Tint) = match setup.phase {
+        .Running => ("Setting up", .Running, .Secondary), .Paused => ("Paused", .Sandbox, .Secondary)
+        .Disconnected => ("Disconnected", .Disconnected, .Secondary), .Failed => ("Setup failed", .ChatFailed, .Red)
+    }
+    let row = kit.navigation.Item.new(SETUP_ROW, setup.project, icon.symbol())
+    row.symbol_tint = tint
+    if setup.phase is .Running {
+        row.symbol = .None
+        row.leading_room = kit.navigation.SYMBOL_ROOM
+    }
+    row.height = TWO_LINES
+    row.subtitle = "$words · ${setup.sandbox}"
+    if tint is .Red { row.subtitle_prefix = .Some((words, tint)) }
+    row.accessibility_label = "${setup.project}, ${row.subtitle}"
+    out.push(move row)
+}
+/// Whether the row has the moving dots in place of its symbol.
+fn State.is_busy(s: State, row: str) -> bool {
+    if row == SETUP_ROW { return s.pending_sandbox is .Some(setup) && setup.phase is .Running }
+    s.family.working.contains(row)
+}
+fn State.workspace_row(
+    s: State, w: client.workspaces.Workspace, known: client.workspaces.Snapshot, mode: Grouping,
+    move parent: Option<str>, is_archived: bool = false
+) -> kit.navigation.Item {
+    let title = if w.title.is_empty() { "Workspace" } else { w.title.clone() }
+    let row = kit.navigation.Item.new(Selection.Workspace(w.id.clone()).row_id(), title, .None)
+    row.trailing_gap = 7.0
+    row.parent = move parent
+    row.truncates_middle = false
+    let sign = s.sign(w)
+    if is_archived { sign.words = "" }
+    row.accessibility_label = if sign.said.is_empty() { title } else { "$title, ${sign.said}" }
+    row.symbol = sign.symbol.clone()
+    row.symbol_tint = sign.tint
+    row.symbol_size = sign.size
+    s.decorate(mut row, w, known, mode, sign.words)
+    row
+}
+
+test "the sign of a lost connection takes the place of the machine" {
+    let id = client.workspaces.MachineId { text: "server" }
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "api" }, machine: id.clone(), title: "Add rate limiting to the API"
+    }
+    let known = client.workspaces.Snapshot { machines: [client.workspaces.Machine {
+        id, name: "Server", kind: .Server, reach: .Offline { reason: "No answer", last_seen: .None }
+    }] }
+    let s = State.new()
+    let row = s.workspace_row(w, known, .None, .None)
+    assert row.trailing_symbol == client.icons.Icon.Disconnected.symbol() && row.indicator is .None
+    assert row.tooltip == "No answer" && row.accessibility_label.contains("disconnected")
+    known.machines[0].reach = .Online(.Relay)
+    let back = s.workspace_row(w, known, .None, .None)
+    assert back.trailing_symbol == client.icons.Icon.Server.symbol() && !back.accessibility_label.contains("disconnected")
+}
+
+test "the leading mark and spoken name change together, without a trailing dot" {
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "w" }, machine: client.workspaces.MachineId { text: "m" }
+        title: "Test", harness: "codex"
+    }
+    let logo = client.icons.for_harness("codex")
+    for (state, symbol, name) in [
+        (client.workspaces.Attention.Working, client.icons.Icon.Running.symbol(), "working")
+        (.Unread, client.icons.Icon.Unread.symbol(), "unread")
+        (.Question, client.icons.Icon.NeedsAnswer.symbol(), "waits for your answer")
+        (.Approval, client.icons.Icon.NeedsApproval.symbol(), "waits for your approval")
+        (.Failed { reason: "Error" }, client.icons.Icon.ChatFailed.symbol(), "failed: Error"), (.None, move logo, "")
+        (.LimitReached, client.icons.Icon.LimitReached.symbol(), "stopped at the usage limit")
+    ] {
+        w.tabs = [client.workspaces.Tab {
+            id: client.workspaces.TabId { text: "t" }, title: "Test"
+            content: .Chat { id: client.workspaces.ChatId { text: "c" }, attention: state.clone() }
+        }]
+        let row = State.new().workspace_row(w, client.workspaces.Snapshot {}, .None, .None)
+        if state is .Approval { assert row.subtitle == "Needs Approval" }
+        assert row.symbol == symbol && row.indicator is .None
+        if !name.is_empty() { assert row.accessibility_label == "Test, $name" }
+    }
+}
+
+test "a sandbox has moving dots while it is set up, and a red sign once that failed" {
+    let s = State.new()
+    let setup = client.workspaces.Setup { project: "Notes", sandbox: "Small", phase: .Running }
+    assert s.pending_setup(.Some(setup.clone())) && s.is_busy(SETUP_ROW)
+    let rows = s.rows(client.workspaces.Snapshot {}, .NewChat)
+    assert rows[2].title == "Notes" && rows[2].symbol.is_none() && rows[2].subtitle == "Setting up · Small"
+    setup.phase = .Failed
+    assert s.pending_setup(.Some(setup)) && !s.is_busy(SETUP_ROW)
+    let after = s.rows(client.workspaces.Snapshot {}, .NewChat)
+    assert after[2].symbol == client.icons.Icon.ChatFailed.symbol()
+    assert after[2].subtitle_prefix == .Some(("Setup failed", .Red))
+}
+
+test "one that waits for its agents says so until something in it is new" {
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "w" }, machine: client.workspaces.MachineId { text: "m" }
+        title: "Test", tabs: [client.workspaces.Tab {
+            id: client.workspaces.TabId { text: "t" }, title: "Test"
+            content: .Chat { id: client.workspaces.ChatId { text: "c" }, attention: .None }
+        }]
+    }
+    let s = State.new()
+    let _ = s.family.waiting.insert(w.id.clone())
+    let row = s.workspace_row(w, client.workspaces.Snapshot {}, .None, .None)
+    assert row.symbol == client.icons.Icon.Waiting.symbol() && row.subtitle == "Waiting"
+    w.tabs[0].is_unread = true
+    let new = s.workspace_row(w, client.workspaces.Snapshot {}, .None, .None)
+    assert new.symbol == client.icons.Icon.Unread.symbol() && new.subtitle == "Waiting"
+    w.tabs[0].content = .Chat { id: client.workspaces.ChatId { text: "c" }, attention: .Question }
+    assert s.workspace_row(w, client.workspaces.Snapshot {}, .None, .None).subtitle == "Needs Input"
+}
+
+test "a pull request is a symbol in the color of its checks, and the words are in the tooltip" {
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "w" }, machine: client.workspaces.MachineId { text: "m" }
+        title: "Test", git: client.workspaces.Decoration { pull: .Some(client.workspaces.Pull {
+            number: 31, title: "Release", checks: .Failed
+        }) }
+    }
+    let s = State.new()
+    let row = s.workspace_row(w, client.workspaces.Snapshot {}, .None, .None)
+    let icon = client.icons.Icon.ChecksFailed
+    assert row.indicator == .Symbol { symbol: icon.symbol(), tint: client.icons.pull_tint(icon) }
+    assert row.tooltip == "#31 · Release (Open, checks failing)"
+    assert row.accessibility_hint == "pull request 31, Open, checks failing"
+    s.details = [.Status]
+    let plain = s.workspace_row(w, client.workspaces.Snapshot {}, .None, .None)
+    assert plain.indicator is .None && plain.tooltip.is_empty() && plain.accessibility_hint.is_empty()
+}

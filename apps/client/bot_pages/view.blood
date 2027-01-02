@@ -25,7 +25,7 @@ pub fn State.controls(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
             let status = match a.attention {
                 .Working => "Working…", .Question => "Needs your input", .Approval => "Needs your approval"
                 .None => "Ready"
-                .Failed { .. } => "Something went wrong", .Unread => "Unread"
+                .Failed { .. } | .LimitReached => "Something went wrong", .Unread => "Unread"
             }
             note(mut v, "status", status, p)
         }
