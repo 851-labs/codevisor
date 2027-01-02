@@ -91,6 +91,7 @@ fn wait_for(
     } {
         let chat = pane("main", "chat", r#","resourceId":"a""#)
         let asks = records(9, [], [session("a", r#","actionRequired":true"#)], [], r#","deleted":[]"#)
+        let later = records(23, [workspace("x", "Third", "")], [], [], r#","deleted":[]"#)
         let folder = std.test.TempDir.with_prefix("seen")?
         defer std.test.TempDir.close_quiet(move folder)
         let cache = "${folder.path()}/cache"
@@ -111,8 +112,11 @@ fn wait_for(
             ("/v1/machines", .Json(ROSTER.clone()))
             ("/v1/events/socket?since=20&", .Messages([
                 message("keepalive", 20, 20, "{}"), message("server.features.updated", 21, 20, "{}")
+                message("server.features.updated", 22, 21, "{}"), message("navigation.changed", 23, 22, later)
             ]))
             ("/v1/info", .Json(INFO.replace("}", r#","features":["simulator-v1","screen-sharing-v1"]}"#)))
+            // It didn't answer this time, and can still do the same.
+            ("/v1/info", .Refusal(500, "{}"))
         ]))
         let servers: Vec<Server> = [Server {
             id: client.workspaces.MachineId { text: "m" }, name: "?", kind: .IMac
@@ -130,7 +134,7 @@ fn wait_for(
                     s.workspaces.len() == 1 && s.workspaces[0].attention() is .Question
                 })
                 let again = wait_for(mut known, { s =>
-                    s.workspaces.len() == 1 && s.workspaces[0].title == "Second" && s.machines[0].reach is .Online(_)
+                    s.workspaces.len() == 1 && s.workspaces[0].title == "Third" && s.machines[0].reach is .Online(_)
                         && s.machines[0].desktop is .Mac
                 })
                 client.workspaces.MachineService.remember_bots(
@@ -145,7 +149,7 @@ fn wait_for(
                 assert known.machines[0].desktop is .Mac
             }
         }
-        assert script.with({ s => s.asked.len() }) == 12
+        assert script.with({ s => s.asked.len() }) == 13
         assert last_bots(cache).layout.selected == .Some("bot:m:a")
         let next = last_seen(cache, servers)
         assert next.machines[0].kind is .MacStudio

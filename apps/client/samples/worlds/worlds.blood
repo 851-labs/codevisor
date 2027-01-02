@@ -12,16 +12,21 @@ namespace client.samples
     Family
     /// An answer shows a picture and a film, and links to a file.
     Answer
+    /// A desktop on machines that can't show one: this Mac, one offline, an old one, one that is gone, and a Linux
+    /// machine whose desktop doesn't run with `--host unreachable`.
+    Desktops
 }
 pub fn World.named(name: str) -> Option<World> {
     match name {
         "ordinary" => .Some(.Ordinary), "offline" => .Some(.Offline), "family" => .Some(.Family)
-        "panes" => .Some(.Panes), "answer" => .Some(.Answer), _ => .None
+        "panes" => .Some(.Panes), "answer" => .Some(.Answer), "desktops" => .Some(.Desktops)
+        _ => .None
     }
 }
 pub fn World.snapshot(world: World) -> client.workspaces.Snapshot {
     let out = snapshot()
-    if world != .Offline {
+    if world == .Desktops { add_desktops(mut out) }
+    if world != .Offline && world != .Desktops {
         for m in mut out.machines { if m.reach is .Offline { .. } { m.reach = .Online(.Relay) } }
     }
     for w in mut out.workspaces {
@@ -71,6 +76,19 @@ fn answer_with_files() -> client.chats.Chat {
             parts: [.Said(client.chats.Message { id: "words", text, attachments: move files })]
         })
     ] }
+}
+priv fn add_desktops(mut known: client.workspaces.Snapshot) {
+    let old = machine("old", "Old Mac", .MacMini, .Online(.Relay))
+    old.desktop = .Unsupported
+    known.machines.push(move old)
+    known.machines.push(machine("linux", "Linux Box", .Server, .Online(.Relay)))
+    for id in ["laptop", "vps", "old", "gone", "linux"] {
+        let w = workspace(id, "emojis", "Desktop of $id", .None)
+        w.tabs = [client.workspaces.Tab {
+            id: client.workspaces.TabId { text: "desktop" }, title: "Desktop", content: .Desktop { display: .None }
+        }]
+        known.workspaces.push(move w)
+    }
 }
 
 test "only the pane examples have the image and video open after the browser" {

@@ -29,7 +29,7 @@ A Desktop tab connects by itself, view only, as soon as a person sees it, also a
 
 - [ ] (M) Match Swift’s pictures for a running Linux desktop opened from New Tab and in a split, including when I come back from another tab. waits for swift-reference
 - [ ] (M) Match Swift’s live remote preview in the Machine card and the separate viewer window in light and dark. waits for swift-reference
-- [ ] (M) Check the messages on a missing or unsupported machine, a Linux machine without a desktop and this Mac itself. The live Mac check waits for client-mac
+- [x] (M) Check the messages on a missing or unsupported machine, one that is offline, a Linux machine without a desktop and this Mac itself. All of them are in `--world desktops` of the samples, the Linux one with `--host unreachable`. A machine that misses one question about its abilities keeps the ones it had.
 - [ ] (L) View a real Mac from Windows. Check the first picture, cursor position, sharp text and smooth updates with HEVC and H.264. Explain what an older Mac needs if I cannot decode HEVC. From Linux and a Mac it works. waits for client-windows
 - [x] (M) Take control of a Mac, click, drag, scroll, type and release keys without leaving keys or buttons held when I switch displays, lose control or return to View Only. A held button went up with the press on View Only, and when the display menu opened.
 - [x] (M) Select a Mac display, see progress, dismiss a failed switch and keep my preferred display when it is unplugged. Restore the right display in each pane. Checked with a virtual second display that disappeared while it was shown: the main display came back by itself, and a new viewer opened the chosen one again.
