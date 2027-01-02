@@ -132,10 +132,9 @@ If the download fails, the window says why and offers to try again. A power cut 
 
 Settings, sign-in, this device's key, machines, tabs, splits, the open chat and drafts come across, and are there again after going back. These are still missing:
 
-| Missing                   | Where it stands                                                                                                                                                                                                                                                                                                | Who builds it, in [the areas](features/README.md) |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| The real browser profiles | [Tried](#browser-profiles) with signed apps in both directions. The client still has a folder of its own                                                                                                                                                                                                       | Browser                                           |
-| Plugin panes              | The client doesn't show them yet. A tab with one stays on the server and is there after going back. What the page stored is in WebKit, in a store of its own for each plugin: `WKWebsiteDataStore(forIdentifier:)` with the first 16 bytes of the SHA-256 of the plugin's id. In Chromium it would start empty | [Plugin panes](features/plugin-panes.md)          |
+| Missing      | Where it stands                                                                                                                                                                                                                                                                                                | Who builds it, in [the areas](features/README.md) |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| Plugin panes | The client doesn't show them yet. A tab with one stays on the server and is there after going back. What the page stored is in WebKit, in a store of its own for each plugin: `WKWebsiteDataStore(forIdentifier:)` with the first 16 bytes of the SHA-256 of the plugin's id. In Chromium it would start empty | [Plugin panes](features/plugin-panes.md)          |
 
 ### What is taken over more than once
 
@@ -151,10 +150,10 @@ The browser is the same in both apps: the same Chromium, the same helpers, one f
 
 - **Chromium must find its key.** The cookies are encrypted with a key in the Keychain. The entry is `com.851labs.HerdMan.browser.safe-storage`, but Chromium asks for “Chromium Safe Storage”. `CodevisorBrowserStorage.dylib` turns the question around, and macOS lets a library do that only if it is loaded when the program starts. The Swift app is linked against it. `release-app.mjs` adds it to the Blood client, and `check.mjs` refuses an app without it.
 - **Without that library everything is lost.** Chromium makes a key of its own, can't read the cookies and deletes them from the folder. Going back doesn't bring them back.
-- **The folder and the key change together.** Until the client takes over the real profiles it uses a folder of its own and a made-up Keychain. Those two end in one commit, never one without the other.
+- **The folder and the key belong together.** Only a release that is signed by us opens the real folder, and then with the real key. Every other build makes a folder of its own for each start, with a made-up Keychain.
 - **Chromium doesn't get newer while the way back is open**, because an older one may refuse the profile of a newer one. That also holds from one Blood version to the next. An update that brings a newer Chromium needs a copy of the profiles first. The guard doesn't make one yet.
 
-Tried with signed apps and a made-up site, which set one cookie with an end and one for the session: both were there in Blood without a question from macOS. Blood added two, was closed and opened again, and the Swift app then had all four. Not tried: several machines, and a Mac that also has the real Chromium.
+Tried with the release app and a made-up site, which set one cookie with an end and one for the session: both were there in Blood without a question from macOS. Blood added two, and the Swift app then had all four. The profile of a second machine kept its cookies. The same build without our signature opened none of the 611 files. Not tried: a second machine that is online, and a Mac that also has the real Chromium.
 
 ## The way back
 
