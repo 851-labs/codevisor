@@ -52,6 +52,10 @@ const publishFixture = (t, { legacyArm = false, managed = false } = {}) => {
     path("aws"),
     `#!/bin/sh
 set -eu
+if [ "$(basename "$3")" = "\${FAILING_UPLOAD:-}" ]; then
+  echo x >> "$FAKE_STORAGE.tries"
+  [ "$(wc -l < "$FAKE_STORAGE.tries")" -gt "$FAILING_TIMES" ] || exit 1
+fi
 dest="$FAKE_STORAGE/\${4#s3://test/}"
 mkdir -p "$(dirname "$dest")"
 cp "$3" "$dest"
@@ -89,6 +93,9 @@ cp "$3" "$dest"
           LINUX_RUNNER: String(runner),
           BLOOD_SYSTEMS: blood.systems ?? "",
           BLOOD_CROSSES_FROM: blood.crossesFrom ?? "",
+          FAILING_UPLOAD: blood.failing?.name ?? "",
+          FAILING_TIMES: String(blood.failing?.times ?? 0),
+          CODEVISOR_UPLOAD_PAUSE: "0",
           CODEVISOR_SPARKLE_PUBLIC_KEY: publicKey
             .export({ type: "spki", format: "der" })
             .subarray(-32)
@@ -218,4 +225,18 @@ test("both Linux architectures must ship the managed server before Cloud selects
   publish("alpha", "1.2.3-alpha.42", true)
   assert.equal(feed("alpha").managedServer, true)
   assert.equal(feed("alpha").runnerProtocol, 1)
+})
+
+test("an upload that fails is tried three times, and the feed never names what isn't there", (t) => {
+  const name = "Codevisor-macOS-arm64.zip"
+  const lucky = publishFixture(t)
+  lucky.publish("alpha", "1.2.3-alpha.42", true, { failing: { name, times: 2 } })
+  assert.ok(existsSync(lucky.uploaded("updates", "v1.2.3-alpha.42", name)))
+  assert.ok(existsSync(lucky.uploaded("server", "alpha.json")))
+
+  const unlucky = publishFixture(t)
+  const failing = { name, times: 3 }
+  assert.throws(() => unlucky.publish("alpha", "1.2.3-alpha.42", true, { failing }))
+  assert.ok(!existsSync(unlucky.uploaded("appcast-arm64.xml")))
+  assert.ok(!existsSync(unlucky.uploaded("server", "alpha.json")))
 })

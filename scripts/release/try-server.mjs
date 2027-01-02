@@ -82,7 +82,7 @@ async function main(archive, target) {
     assert.equal(health.version, readFileSync(join(root, "VERSION"), "utf8").trim())
     console.log(`The ${target} server ${health.version} starts, and every program in it fits`)
   } finally {
-    rmSync(folder, { recursive: true, force: true })
+    rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })
   }
 }
 
