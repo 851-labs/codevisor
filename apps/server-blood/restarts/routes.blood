@@ -49,7 +49,9 @@ priv fn drain_reply(app: server.app.App, method: str, mut connection: server.htt
         "GET" => .Some(server.http.ok(drain_state(app)?)),
         "POST" => {
             server.storage.refuse_while_moving(app, TRY_AGAIN)?
-            if connection.shaped("RestartDrainRequest")?.is_text("reason", "sandboxPause") { note_pause_beginning(app) }
+            let request = connection.shaped("RestartDrainRequest")?
+            if request.is_text("reason", UNASKED) { refuse_to_end_work(app)? }
+            if request.is_text("reason", "sandboxPause") { note_pause_beginning(app) }
             begin_in_background(app, all_chats())
             .Some(server.http.json(202, drain_state(app)?))
         },

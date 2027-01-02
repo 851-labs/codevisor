@@ -33,7 +33,7 @@ const { values } = parseArgs({
 if (!/^[1-9]\d{0,8}$/.test(values.build)) throw new Error("Expected a whole number for --build")
 const output = join(root, "build/packages")
 const staged = join(output, "root")
-const app = join(staged, HOME, "app")
+const app = join(staged, HOME, "package")
 
 if ((await smallWgpu(await findClang(OLDEST_CLANG))) === undefined) throw new Error("A package needs Rust and libclang, for a wgpu that takes little memory")
 rmSync(output, { recursive: true, force: true })
@@ -56,7 +56,7 @@ cpSync(join(dirname(process.env.BLOOD_CC), "fonts"), join(output, "fonts"), { re
 function stage() {
   const own = join(root, "apps/client/linux")
   for (const [name, program] of Object.entries({ client: "codevisor-app", "libscreen_channel.so": "libscreen_channel.so", "libpdfium.so": "libpdfium.so" })) {
-    put(join(root, "build", name), `${HOME}/app/bin/${program}`, 0o755)
+    put(join(root, "build", name), `${HOME}/package/bin/${program}`, 0o755)
     execFileSync("strip", ["--strip-debug", join(app, "bin", program)])
   }
   const browser = join(app, "bin/browser")
@@ -98,7 +98,7 @@ function archiveForUpdates() {
   symlinkSync(`/${SANDBOX}`, join(app, "bin/browser/chrome-sandbox"))
   const archive = join(output, `Codevisor-Linux-${process.arch}.tar.gz`)
   const nobody = ["--owner=0", "--group=0", "--numeric-owner"]
-  execFileSync("tar", ["-czf", archive, ...nobody, "-C", dirname(app), "app"], { stdio: "inherit" })
+  execFileSync("tar", ["-czf", archive, ...nobody, "--transform=s,^package,app,S", "-C", dirname(app), "package"], { stdio: "inherit" })
 }
 
 function writeScripts() {
@@ -137,13 +137,14 @@ function configuration() {
       { src: staged, dst: "/", type: "tree" },
       { dst: `/${dirname(SANDBOX)}`, type: "dir" },
       { src: join(root, "build/browser/chrome-sandbox"), dst: `/${SANDBOX}`, file_info: { mode: 0o4755 } },
-      { src: `/${SANDBOX}`, dst: `/${HOME}/app/bin/browser/chrome-sandbox`, type: "symlink" },
+      { src: `/${SANDBOX}`, dst: `/${HOME}/package/bin/browser/chrome-sandbox`, type: "symlink" },
+      { src: "package", dst: `/${HOME}/app`, type: "symlink" },
       ...["codevisor-app", "codevisor"].map((name) => ({ src: `/${HOME}/codevisor-app`, dst: `/usr/bin/${name}`, type: "symlink" }))
     ],
     overrides: {
       deb: { scripts, depends: [...debianPackages, "gstreamer1.0-plugins-good", "gstreamer1.0-libav", "desktop-file-utils", "curl", "git"], recommends: ["mesa-vulkan-drivers", "xdg-desktop-portal", "fonts-noto-color-emoji"] },
       rpm: { scripts, depends: [...rpmCapabilities, ...TOOLS_FOR_RPM, ...VIDEO_FOR_RPM], recommends: ["mesa-vulkan-drivers", "xdg-desktop-portal", ...EMOJI_FOR_RPM, "gstreamer1-plugin-libav", "gstreamer-plugins-libav"] },
-      archlinux: { scripts: { preremove: scripts.preremove }, depends: [...archPackages, "gst-plugins-good", "gst-libav", "desktop-file-utils", "noto-fonts-emoji", "curl", "git"] }
+      archlinux: { scripts, depends: [...archPackages, "gst-plugins-good", "gst-libav", "desktop-file-utils", "noto-fonts-emoji", "curl", "git"] }
     },
     deb: { compression: "zstd" },
     rpm: { summary: "Work with coding agents on all your machines", group: "Development/Tools", compression: "zstd" },

@@ -2,8 +2,6 @@
 #include "server.h"
 
 #include <errno.h>
-#include <fcntl.h>
-#include <sys/stat.h>
 
 static char g_version[PATH_MAX] = INSTALLED "/app";
 
@@ -28,20 +26,8 @@ static void choose_version(void) {
     if (join(folder, home, name) && build_in(folder) == build) memcpy(g_version, folder, sizeof folder);
 }
 
-static void log_to_file(void) {
-    char logs[PATH_MAX], file[PATH_MAX];
-    if (!folder_of(logs, "CODEVISOR_LOGS_DIR", ".codevisor/logs") || !join(file, logs, "server.log")) return;
-    for (char *at = logs + 1; *at; at++)
-        if (*at == '/') { *at = 0; mkdir(logs, 0755); *at = '/'; }
-    mkdir(logs, 0755);
-    const int out = open(file, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
-    if (out < 0) return;
-    dup2(out, STDOUT_FILENO);
-    dup2(out, STDERR_FILENO);
-}
-
 static int start_server(void) {
-    char data[PATH_MAX], program[PATH_MAX], database[PATH_MAX], upgrade[PATH_MAX], request[PATH_MAX], other[PATH_MAX];
+    char data[PATH_MAX], program[PATH_MAX], database[PATH_MAX], upgrade[PATH_MAX], request[PATH_MAX];
     if (!folder_of(data, "CODEVISOR_DATA_DIR", ".codevisor/data") || !join(program, g_version, "bin/" SERVER_NAME) ||
         !join(database, data, "codevisor-server.sqlite") || !join(upgrade, data, "data-upgrade.json") ||
         !join(request, data, "app-update-request.json")) {
@@ -49,14 +35,10 @@ static int start_server(void) {
         return 1;
     }
     pid_t process = 0;
-    const enum Holder holder = holder_of(data, &process);
-    char real[PATH_MAX];
-    const bool is_same = holder == OurServer && program_of(process, other) && realpath(program, real) && strcmp(other, real) == 0;
-    if (holder == PersonsServer || is_same) {
+    if (holder_of(data, &process) != Nobody) {
         fprintf(stderr, "Codevisor: process %d is the server of this data already\n", process);
         return 0;
     }
-    if (holder == OurServer) kill(process, SIGTERM);
     setenv("CODEVISOR_APP_HOSTED", "1", true);
     setenv("CODEVISOR_APP_UPDATE_REQUEST_PATH", request, true);
     execl(program, SERVER_NAME, "serve", "--host", "0.0.0.0", "--db", database, "--upgrade-status", upgrade, "--auth",
@@ -81,8 +63,7 @@ int main(int count, char **words) {
     const char *slash = count > 0 ? strrchr(words[0], '/') : nullptr;
     if (count > 0 && strcmp(slash ? slash + 1 : words[0], COMMAND_NAME) == 0) return run_terminal_command(words);
     const char *first = count > 1 ? words[1] : "";
-    if (strcmp(first, "--server-in-background") == 0) log_to_file();
-    if (strcmp(first, "--server-in-background") == 0 || strcmp(first, "--server") == 0) return start_server();
+    if (strcmp(first, "--server") == 0) return start_server();
 
     char program[PATH_MAX];
     if (join(program, g_version, "bin/codevisor-app")) execv(program, words);

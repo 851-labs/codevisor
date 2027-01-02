@@ -74,9 +74,9 @@ function pack(folder, what, build, behavior) {
   }
   if (buildIn(join(folder, name)) !== build) throw new Error(`${name} isn't ${build}`)
   const top = what === "app" ? name : "."
-  const rename = `--transform=s,^app,${top},;s,^${name},${top},`
-  const leftOut = Object.keys(changed).map((file) => `--exclude=app/${file}`)
+  const rename = `--transform=s,^package,${top},S;s,^${name},${top},S`
+  const leftOut = Object.keys(changed).map((file) => `--exclude=package/${file}`)
   const files = Object.keys(changed).map((file) => `${name}/${file}`)
-  execFileSync("tar", ["-cf", archive, rename, ...leftOut, "-C", join(PACKAGED, ".."), "app", "-C", folder, ...files])
+  execFileSync("tar", ["-cf", archive, rename, ...leftOut, "-C", join(PACKAGED, ".."), "package", "-C", folder, ...files])
   return `${name}.tar`
 }

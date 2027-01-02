@@ -15,6 +15,7 @@ namespace server.runner
     ExternalTerminalExit,
     RemoveExternalTerminal,
     SaveTerminals,
+    CountBusyTerminals,
 }
 
 pub fn TerminalMethod.named(name: str) -> Option<TerminalMethod> {
@@ -33,6 +34,7 @@ pub fn TerminalMethod.named(name: str) -> Option<TerminalMethod> {
         "externalTerminalExit" => .Some(.ExternalTerminalExit),
         "removeExternalTerminal" => .Some(.RemoveExternalTerminal),
         "saveTerminals" => .Some(.SaveTerminals),
+        "countBusyTerminals" => .Some(.CountBusyTerminals),
         _ => .None,
     }
 }
@@ -65,6 +67,7 @@ pub fn read_terminal_command(method: TerminalMethod, mut request: Request) -> se
         .ExternalTerminalExit => .ExternalExit { terminal: request.required_field(0, "terminalId")?, code: request.integer_field(0, "exitCode") },
         .RemoveExternalTerminal => .RemoveExternal { terminal: request.required_field(0, "terminalId")? },
         .SaveTerminals => .Save,
+        .CountBusyTerminals => .CountBusy,
     }
 }
 

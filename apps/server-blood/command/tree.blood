@@ -19,7 +19,11 @@ pub fn tree() -> Command {
             flags_command(),
             with_port("start", "Start the Codevisor server (systemd unit or background process)"),
             with_port("stop", "Stop the Codevisor server"),
-            with_port("restart", "Restart the Codevisor server"),
+            Command {
+                name: "restart",
+                about: "Restart the Codevisor server",
+                flags: [port_flag(), Flag { name: "when-paused", kind: .Switch, about: "Pause the chats first, and leave the server as it is when that would end somebody's work" }],
+            },
             Command {
                 name: "status",
                 about: "Show server status, machine manifest, and harness readiness",

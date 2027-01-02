@@ -59,29 +59,22 @@ static enum Unit unit_now(const char *unit) {
     return strstr(answer, "FragmentPath=/usr/lib/") || strstr(answer, "FragmentPath=/lib/") ? Packaged : PersonsUnit;
 }
 
-static bool start_alone(void) {
-    const pid_t process = fork();
-    if (process == 0) {
-        setsid();
-        if (fork() != 0) _exit(0);
-        const int nowhere = open("/dev/null", O_RDWR);
-        for (int stream = STDIN_FILENO; stream <= STDERR_FILENO; stream++) dup2(nowhere, stream);
-        execl(STARTER, STARTER, "--server-in-background", nullptr);
-        _exit(1);
-    }
-    int status;
-    return process > 0 && waitpid(process, &status, 0) == process && access(STARTER, X_OK) == 0;
+static bool start_or_change(void) {
+    enum { WorkRuns = 75 };
+    char answer[LONGEST_ANSWER];
+    const int code = run((char *[]){COMMAND, "restart", "--when-paused", nullptr}, answer);
+    return code == 0 || code == WorkRuns;
 }
 
 static enum Answer start(void) {
     switch (unit_now(g_unit)) {
     case NoManager:
-    case NoUnit: return start_alone() ? Started : Refused;
+    case NoUnit: return start_or_change() ? Started : Refused;
     case Masked: return TurnedOff;
     case PersonsUnit: return order("start", g_unit) ? Started : Refused;
     case Packaged:
         order("enable", g_unit);
-        return order("restart", g_unit) ? Started : Refused;
+        return start_or_change() ? Started : Refused;
     }
     return Refused;
 }

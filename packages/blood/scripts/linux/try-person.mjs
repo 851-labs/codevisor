@@ -1,12 +1,13 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
-import { existsSync, readFileSync, readdirSync, readlinkSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync, readlinkSync, realpathSync } from "node:fs"
 import { userInfo } from "node:os"
 import { join } from "node:path"
 import { setTimeout as wait } from "node:timers/promises"
 
 export const UNIT = "codevisor-server.service"
 export const PACKAGED = "/usr/lib/codevisor/app"
+export const installedFolder = () => realpathSync(PACKAGED)
 export const hasSystemd = existsSync("/run/systemd/system")
 export const { uid, username, homedir: home } = userInfo()
 export const data = join(home, ".codevisor/data")
@@ -68,13 +69,13 @@ export async function health() {
   }
 }
 
-export async function ask(path, body) {
+export async function ask(path, body, method = body === undefined ? "GET" : "POST") {
   const headers = { "content-type": "application/json" }
-  const sent = body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }
+  const sent = { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }
   const answer = await fetch(`http://127.0.0.1:${port()}${path}`, { headers, ...sent })
   const said = await answer.text()
   assert.ok(answer.ok, `${path} answered ${answer.status}: ${said}`)
-  return JSON.parse(said)
+  return said === "" ? undefined : JSON.parse(said)
 }
 
 export function startOf() {

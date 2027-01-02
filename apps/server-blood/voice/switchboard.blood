@@ -31,6 +31,8 @@ fn Switchboard.take_over(desk: Switchboard, move line: Held) needs { std.sys.Clo
     })
 }
 
+pub fn Switchboard.has_any(desk: Switchboard) -> bool { std.sync.Shared.with_mutex(desk.board, { mut board => !board.lines.is_empty() }) }
+
 fn Switchboard.forget(desk: Switchboard, id: str) {
     let taken: Option<Held> = std.sync.Shared.with_mutex(desk.board, { mut board =>
         let at = board.lines.find_index({ held => held.id == id }) ?? return .None

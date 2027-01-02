@@ -1,6 +1,6 @@
 namespace server.command
 
-pub struct Desk { pub env: server.environment.Environment, pub home: str, pub data: str, pub logs: str, pub version: Option<str>, pub program: str }
+pub struct Desk { pub env: server.environment.Environment, pub home: str, pub data: str, pub logs: str, pub version: Option<str>, pub program: str, pub build: Option<f64> = .None }
 
 pub struct Answer { pub status: u64, pub body: server.values.Value }
 
@@ -25,6 +25,7 @@ pub fn open_desk() -> Desk needs { server.app.AppHost, std.sys.Env } {
         logs: env.get("CODEVISOR_LOGS_DIR") ?? server.files.join(root, "logs"),
         version: runtime.version.clone(),
         program: runtime.program.clone(),
+        build: runtime.build.number_of("buildNumber"),
         home,
         env,
     }

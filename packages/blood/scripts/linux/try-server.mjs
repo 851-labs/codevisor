@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from "node:path"
 import { setTimeout as wait } from "node:timers/promises"
 
-import { PACKAGED, UNIT, closeApp, codevisor, connected, data, hasSystemd, health, healthyServer, home, openApp, processesOf, programOf, start, systemctl, username } from "./try-person.mjs"
+import { UNIT, closeApp, codevisor, connected, data, hasSystemd, health, healthyServer, home, installedFolder, openApp, processesOf, programOf, start, systemctl, username } from "./try-person.mjs"
 
 const step = process.argv[2]
 const note = join(home, "trial.json")
@@ -17,7 +17,7 @@ async function first() {
   const app = openApp()
   const pid = await healthyServer()
   await connected(app)
-  assert.ok(programOf(pid).startsWith(`${PACKAGED}/`), `the server is ${programOf(pid)}`)
+  assert.ok(programOf(pid).startsWith(`${installedFolder()}/`), `the server is ${programOf(pid)}`)
   if (hasSystemd) assert.equal(systemctl("is-enabled", UNIT), "enabled")
   await closeApp(app)
   await wait(2000)
@@ -40,7 +40,7 @@ async function terminal() {
   assert.equal(await health(), undefined, "the server answers after codevisor stop")
   codevisor("start")
   const pid = await healthyServer()
-  assert.ok(programOf(pid).startsWith(`${PACKAGED}/`), `the server is ${programOf(pid)}`)
+  assert.ok(programOf(pid).startsWith(`${installedFolder()}/`), `the server is ${programOf(pid)}`)
   const app = openApp()
   await connected(app)
   await wait(3000)

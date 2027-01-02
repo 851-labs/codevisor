@@ -69,6 +69,9 @@ priv fn process_in(state: server.values.Value) -> Option<u64> {
     if pid > 1.0 && pid.floor() == pid { .Some(pid.to_u64()) } else { .None }
 }
 
+/// The build of the server that started last with this data.
+pub fn last_build(data: str) -> Option<f64> needs { std.sys.Fs } { read_state(server.files.join(data, STARTUP_FILE))?.number_of("build") }
+
 /// The server that is still starting with this data, or that ended while it was.
 pub fn starting_process(data: str) -> Option<u64> needs { std.sys.Fs } {
     let startup = read_state(server.files.join(data, STARTUP_FILE))?

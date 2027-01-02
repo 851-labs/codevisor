@@ -1,0 +1,36 @@
+/// A restart that nobody here asked for, because the system updated the app. Chats pause and go on after it. What a pause
+/// would end for good keeps the server as it is, and the new version waits for the next start.
+namespace server.restarts
+
+pub const UNASKED: str = "systemUpdate"
+const WORK_RUNS: str = "workRuns"
+
+fn refuse_to_end_work(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
+    if work_that_ends(app)? is .Some(work) { fail server.http.coded(409, work, WORK_RUNS) }
+}
+
+priv fn work_that_ends(app: server.app.App) -> Option<str> needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
+    if is_busy(app) { return .Some("An update is running") }
+    if app.calls.has_any() { return .Some("Somebody is in a voice call") }
+    if is_any_running(app.clones) { return .Some("A project is being cloned") }
+    if is_any_running(app.worktree_setups) { return .Some("A worktree is being set up") }
+    if app.tasks.running().len() > 0 { return .Some("A command runs in the background") }
+    if chat_that_ends(app)? is .Some(work) { return .Some(work) }
+    let busy = app.runner.ask(server.link.Request { method: "countBusyTerminals", params: server.values.object() })?
+    if (busy.as_number() ?? 0.0) > 0.0 { .Some("A program runs in a terminal") } else { .None }
+}
+
+priv fn is_any_running(notes: server.app.Notes) -> bool { notes.values().any({ note => note.is_text("state", "running") }) }
+
+priv fn chat_that_ends(app: server.app.App) -> Option<str> needs { server.app.AppHost } fails { server.db.Failure } {
+    let lasting: Vec<str> = []
+    for loaded in app.runner.loaded() { if loaded.is_on("resumable") { lasting.push(loaded.said("sessionId")) } }
+    for chat in live_chats(app)? {
+        if server.prompts.parked_question(app, chat)? is .Some(_) { return .Some("A chat waits for an answer") }
+        let session = server.sessions.summary_of(app, chat)?
+        if !lasting.contains(session.filled("agentSessionId") ?? chat) { return .Some("A chat works that can't be paused") }
+    }
+    let quiet = app.with_store({ mut store => server.workspaces.sessions_requiring_resume(mut store.db)? })?
+    for chat in quiet { if latest_page(app, chat)?.items_of("backgroundTasks").len > 0 { return .Some("An agent has a command in the background") } }
+    .None
+}

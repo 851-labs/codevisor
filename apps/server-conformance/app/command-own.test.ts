@@ -36,6 +36,7 @@ test("each of two people on one computer has a server of their own", async () =>
 
   const annPid = ann.own().pid
   expect(await ben.say("restart")).toMatchObject({ code: 0 })
+  expect(await ben.say("restart", "--when-paused")).toMatchObject({ code: 0 })
   expect((await ben.say("stop")).out).toBe("Codevisor server stopped\n")
   expect(ann.own().pid).toBe(annPid)
   expect((await ann.say("status")).code).toBe(0)
