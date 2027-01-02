@@ -23,7 +23,13 @@ pub struct ToolCall { pub id: server.values.Value, pub path: str, pub args: serv
 
 pub struct ToolProblem { pub message: str = "Internal tool error", pub code: Option<str> = .None, pub details: Option<server.values.Value> = .None, pub status: u16 = 0 }
 
-pub struct Finished { pub value: Option<server.values.Value> = .None, pub outputs: Vec<server.values.Value> = [], pub error: Option<str> = .None, pub is_spent: bool = false }
+/// How a script ended, with what it showed until then. A sandbox that is spent runs no other one.
+pub struct Finished { pub result: ScriptResult, pub outputs: Vec<server.values.Value> = [], pub is_spent: bool }
+
+/// A script can return nothing.
+pub enum ScriptResult { Returned { value: Option<server.values.Value> }, Failed { message: str } }
+
+pub fn ScriptResult.error(result: ScriptResult) -> Option<str> { if result is .Failed { message } { .Some(message.clone()) } else { .None } }
 
 pub enum Event { Called { call: ToolCall }, Logged { line: str }, Noted { text: str }, Ended { finished: Finished } }
 
@@ -113,10 +119,11 @@ priv fn noticed(method: str, params: server.values.Value, budget_ms: u64) -> Opt
 
 priv fn finished_in(params: server.values.Value, budget_ms: u64) -> Finished {
     let error: Option<str> = if params.is_on("isUnsettled") { .Some(out_of_time(budget_ms)) } else { params.owned("error") }
-    Finished { value: params.part("value"), outputs: params.items_of("output").to_vec(), error, is_spent: params.is_on("isSpent") }
+    let result: ScriptResult = if error is .Some(message) { .Failed { message: message.clone() } } else { .Returned { value: params.part("value") } }
+    Finished { result, outputs: params.items_of("output").to_vec(), is_spent: params.is_on("isSpent") }
 }
 
-priv fn gone(message: str) -> Finished { Finished { error: .Some(message.clone()), is_spent: true } }
+pub fn gone(message: str) -> Finished { Finished { result: .Failed { message: message.clone() }, is_spent: true } }
 
 priv fn kind_name(kind: Kind) -> str {
     match kind {

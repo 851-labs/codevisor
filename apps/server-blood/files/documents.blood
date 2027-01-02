@@ -21,6 +21,7 @@ pub fn DocumentContent.reason(content: DocumentContent) -> Option<str> {
     match content { .ReadOnly { reason, .. } | .Unreadable { reason } => .Some(reason.clone()), .Editable { .. } => .None }
 }
 
+// Independent: a link can lead to a folder or to a file.
 pub struct DocumentEntry { pub name: str, pub path: str, pub is_folder: bool, pub is_link: bool }
 
 pub fn read_document(path: str) -> Document needs { std.sys.Fs, Access } fails { server.thrown.Thrown } {

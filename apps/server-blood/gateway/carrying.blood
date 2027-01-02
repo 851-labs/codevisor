@@ -1,6 +1,8 @@
 namespace server.gateway
 
-struct Outcome { value: Option<server.values.Value> = .None, outputs: Vec<server.values.Value> = [], error: Option<str> = .None, logs: Vec<str> = [] }
+struct Outcome { result: server.sandbox.ScriptResult, outputs: Vec<server.values.Value> = [], logs: Vec<str> = [] }
+
+fn broken_off(message: str) -> Outcome { Outcome { result: .Failed { message: message.clone() } } }
 
 priv linear struct Carrying { run: Run, code: str, done: std.sync.Sink<Outcome> }
 
@@ -26,7 +28,7 @@ priv fn Carrying.end(move carrying: Carrying) needs { server.app.Parting } {
 priv fn Carrying.go(carrying: Carrying) needs { server.app.AppHost } {
     let run = carrying.run
     let outcome = carrying.outcome()
-    let job = run.app.jobs.settle(run.job, outcome.value, outcome.error)
+    let job = run.app.jobs.settle(run.job, if outcome.result is .Returned { value } { value.clone() } else { .None }, outcome.result.error())
     if job is .Some(settled) {
         outcome.logs = settled.logs.clone()
         if settled.is_detached() { server.reports.announce_job(run.app, settled) }
@@ -36,7 +38,7 @@ priv fn Carrying.go(carrying: Carrying) needs { server.app.AppHost } {
 
 priv fn Carrying.outcome(carrying: Carrying) -> Outcome needs { server.app.AppHost } {
     let run = carrying.run
-    let program = std.sys.Process.self_path() ?? return Outcome { error: .Some(CUT_SHORT.clone()) }
+    let program = std.sys.Process.self_path() ?? return broken_off(CUT_SHORT)
     match move try server.sandbox.open_sandbox(run.app.trees, run.app.crew, program) {
         .Ok(sandbox) => {
             sandbox.start(server.sandbox.Script { code: carrying.code.clone(), context: .Some(run.context()) })
@@ -44,7 +46,7 @@ priv fn Carrying.outcome(carrying: Carrying) -> Outcome needs { server.app.AppHo
             server.sandbox.Sandbox.close(move sandbox)
             outcome
         }
-        .Err(failure) => Outcome { error: .Some(failure.message.clone()) },
+        .Err(failure) => broken_off(failure.message),
     }
 }
 
@@ -58,10 +60,10 @@ priv fn Run.follow(run: Run, sandbox: server.sandbox.Sandbox) -> Outcome needs {
     let working = std.sync.Shared.new_atomic<u32>(0)
     let outcome: Option<Outcome> = .None
     while outcome is .None {
-        if run.stopped_with() is .Some(message) { outcome = .Some(Outcome { error: .Some(message) }) } else {
+        if run.stopped_with() is .Some(message) { outcome = .Some(broken_off(message)) } else {
             let event = sandbox.next_within(run.patience_ns(waiting.len() > 0))
             run.recorder.catch_up(run.app)
-            if event is .Some(.Ended { finished }) { outcome = .Some(Outcome { value: finished.value.clone(), outputs: finished.outputs.clone(), error: finished.error.clone() }) }
+            if event is .Some(.Ended { finished }) { outcome = .Some(Outcome { result: finished.result.clone(), outputs: finished.outputs.clone() }) }
             if event is .Some(.Called { call }) { waiting.push(call.clone()) }
             if event is .Some(.Logged { line }) { run.app.jobs.note_log(run.job, line) }
             if event is .Some(.Noted { text }) { run.note(text) }
@@ -69,7 +71,7 @@ priv fn Run.follow(run: Run, sandbox: server.sandbox.Sandbox) -> Outcome needs {
         }
     }
     std.sync.Shared.release_atomic(move working)
-    outcome ?? Outcome { error: .Some(CUT_SHORT.clone()) }
+    outcome ?? broken_off(CUT_SHORT)
 }
 
 priv fn Run.note(run: Run, text: str) needs { server.app.AppHost } {

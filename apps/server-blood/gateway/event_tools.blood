@@ -6,7 +6,7 @@ fn event_tool_answer(run: Run, tool: str, args: server.values.Value) -> Option<s
     match tool {
         "events.topics" => .Some(topics(run, checked(run.app, tool, args)?)?),
         "events.subscribe" => .Some(subscribed_to_event(run, checked(run.app, tool, args)?)?),
-        "events.preview" => .Some(call_api(run, tool, ApiRequest { method: "POST", path: "/v1/plugins/events/preview", body: .Some(event_wish(checked(run.app, tool, args)?)) })?),
+        "events.preview" => .Some(call_api(run, tool, ApiRequest { method: "POST", path: "/v1/plugins/events/preview", body: json_body(event_wish(checked(run.app, tool, args)?)) })?),
         "events.subscriptions" => .Some(held_events(run)?),
         "events.unsubscribe" => .Some(left_event(run, checked(run.app, tool, args)?.said("subscriptionId"))?),
         "events.get" => .Some(call_api(run, tool, ApiRequest { method: "GET", path: "/v1/plugins/events/${part_of(checked(run.app, tool, args)?, "eventId")}" })?),
@@ -43,7 +43,7 @@ priv fn subscribed_to_event(run: Run, args: server.values.Value) -> server.value
     let caller = local_caller(run, "events.subscribe")?
     let more = without_nulls(server.values.object().with_copy("note", args).with_copy("arguments", args).with_copy("once", args))
     let body = event_wish(args).with_text("sessionId", caller).with_all(more)
-    shown_event_subscription(call_api(run, "events.subscribe", ApiRequest { method: "POST", path: SUBSCRIPTIONS.clone(), body: .Some(body) })?)
+    shown_event_subscription(call_api(run, "events.subscribe", ApiRequest { method: "POST", path: SUBSCRIPTIONS.clone(), body: json_body(body) })?)
 }
 
 priv fn held_events(run: Run) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
@@ -72,5 +72,5 @@ priv fn shown_event_subscription(entry: server.values.Value) -> server.values.Va
 
 priv fn requested_setup(run: Run, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
     let body = server.values.object().with_text("sessionId", local_caller(run, "plugins.request_setup")?).with_copy("plugin", args).with_copy("reason", args)
-    call_api(run, "plugins.request_setup", ApiRequest { method: "POST", path: "/v1/plugins/setup-requests", body: .Some(body) })?
+    call_api(run, "plugins.request_setup", ApiRequest { method: "POST", path: "/v1/plugins/setup-requests", body: json_body(body) })?
 }

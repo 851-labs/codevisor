@@ -24,7 +24,7 @@ pub fn content_of(finished: server.sandbox.Finished) -> Vec<server.values.Value>
 priv fn run_in_turn(run: server.gateway.Run, kind: server.sandbox.Kind, name: str, code: str) -> server.sandbox.Finished needs { server.app.AppHost } {
     let sandbox = match move try opened(run.app, name) {
         .Ok(ready) => move ready,
-        .Err(failure) => return server.sandbox.Finished { error: .Some(failure.message.clone()) },
+        .Err(failure) => return server.sandbox.Finished { result: .Failed { message: failure.message.clone() }, is_spent: false },
     }
     sandbox.start(server.sandbox.Script { kind, code: code.clone() })
     let finished = follow(run, kind, sandbox)
@@ -34,7 +34,7 @@ priv fn run_in_turn(run: server.gateway.Run, kind: server.sandbox.Kind, name: st
         return finished
     }
     server.sandbox.Sandbox.close(move sandbox)
-    finished.error = .Some("${finished.error ?? CUT_SHORT}. ${kind.title()} bindings were reset.")
+    finished.result = .Failed { message: "${finished.result.error() ?? CUT_SHORT}. ${kind.title()} bindings were reset." }
     finished
 }
 
@@ -53,14 +53,14 @@ priv fn follow(run: server.gateway.Run, kind: server.sandbox.Kind, sandbox: serv
         let event = sandbox.next_within(if waiting.len() > 0 { CROWDED_NS } else { LOOK_NS })
         if event is .Some(.Ended { finished }) { ended = .Some(finished.clone()) }
         if event is .Some(.Called { call }) { waiting.push(call.clone()) }
-        if ended is .None && run.is_stopped() { ended = .Some(server.sandbox.Finished { error: .Some(CUT_SHORT.clone()), is_spent: true }) }
+        if ended is .None && run.is_stopped() { ended = .Some(server.sandbox.gone(CUT_SHORT)) }
         while waiting.len() > 0 && working.with({ count => count.load(.Acquire) }) < MOST_AT_ONCE {
             let next: Option<server.sandbox.ToolCall> = try waiting.remove(0)
             if next is .Some(call) { start_call(run, kind, call, sandbox.caller(call), working.share()) }
         }
     }
     std.sync.Shared.release_atomic(move working)
-    ended ?? server.sandbox.Finished { error: .Some(CUT_SHORT.clone()), is_spent: true }
+    ended ?? server.sandbox.gone(CUT_SHORT)
 }
 
 priv fn discard(app: server.app.App, name: str) needs { server.app.AppHost } {

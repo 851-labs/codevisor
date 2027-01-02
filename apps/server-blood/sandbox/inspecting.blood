@@ -9,7 +9,7 @@ pub fn read_only_problem(trees: server.processes.Trees, crew: server.processes.C
     let event = sandbox.next_within(PATIENCE_NS)
     Sandbox.close(move sandbox)
     match event {
-        .Some(.Ended { finished }) => finished.error,
+        .Some(.Ended { finished }) => finished.result.error(),
         _ => .Some(TOO_SLOW.clone()),
     }
 }
