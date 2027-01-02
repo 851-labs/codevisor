@@ -31,9 +31,11 @@ Creator links may carry a server’s persistent ID while its local connection ha
 
 A bot can move to a second machine while its agent stays where it started. The window follows the new creator in the session update and opens the agent on its original machine. Checked with two linked scratch servers by opening the same child before the move and from the new bot after the move, without restarting.
 
+A child on a new sandbox shows from the first step of its setup, in the count above the composer and in Children, with the step in the words of Swift. It has no chat to open yet. When it has one, that takes its place in both lists. One whose setup failed says why and can be removed, and when that is refused a dialog says so. Each machine is asked for its sandboxes once when it connects, again when it says a step of a setup, and every three seconds while one goes on (`rentals/arrivals.blood`).
+
 ## Left
 
-- [ ] See a child that is still being set up and follow it into its chat when it is ready. (M) waits for client-sandboxes to expose pending agents by creator
+- [x] See a child that is still being set up and follow it into its chat when it is ready. (M)
 
 ## Swift references
 

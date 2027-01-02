@@ -9,7 +9,7 @@ priv layer Silent: Rentals, Notes {
     fn ask(machine: client.workspaces.MachineId, task: Task) -> core.RequestId {
         desk.with { mut d =>
             d.serial += 1
-            d.asked.push(match task { .List => "list on ${machine.text}", .Wake(box) => "wake $box" })
+            d.asked.push(match task { .List => "list on ${machine.text}", .Wake(box) => "wake $box", .Remove(box) => "remove $box" })
             core.RequestId.new(d.serial)
         }
     }
@@ -147,5 +147,43 @@ test "without a rented machine nobody asks for them" {
         let known = world(.Connecting)
         known.machines.retain { m => !(m.kind is .Sandbox) }
         assert State.new().ask(known).is_none()
+    }
+}
+
+priv fn setup(id: str, state: api.SandboxState, steps: Vec<api.SandboxSetupStep> = []) -> api.Sandbox {
+    api.Sandbox {
+        id: id.clone(), name: "Linux", provider: .Daytona, project_id: "", state: state.clone(), created_at: id.clone()
+        project_name: .Some("emojis"), steps: .Some(steps.clone())
+        agent: .Some(api.SandboxAgentStart {
+            prompt: "", title: "Check the tones", harness: "codex", created_by_agent_id: .Some("parent")
+        })
+    }
+}
+priv fn arrive(mut s: State, known: client.workspaces.Snapshot, boxes: Vec<api.Sandbox>, mut c: ui.Cmds<Msg>)
+    needs { Rentals } {
+    for m in move s.arrivals.ask(known) {
+        let asked: Option<core.RequestId> = if m is .Arrival(.Asked(_, id)) { .Some(id) } else { .None }
+        s.on(move m, known, mut c)
+        if asked is .Some(id) { s.on(.Event(Event { id, answer: .Listed(.Ok(boxes.clone())) }), known, mut c) }
+    }
+}
+test "an agent shows from the first step of its machine until it has a chat, and a failure can be taken away" {
+    provide { Silent } {
+        let (s, c) = (State.new(), ui.Cmds.new<Msg>())
+        let known = world(.Offline { reason: "It’s off", last_seen: .None })
+        let host = client.workspaces.MachineId { text: "local" }
+        s.arrivals.follow(known.machines[..])
+        let clone = api.SandboxSetupStep { stage: .Clone, started_at: "" }
+        arrive(mut s, known, [setup("2", .Cloning, [clone]), setup("1", .Creating), box(.None)], mut c)
+        assert [one.detail() for one in s.arrivals.all()] == ["Creating sandbox", "Cloning emojis"]
+        s.arrivals.want(host)
+        let done = setup("2", .Ready)
+        done.agent_id = .Some("child")
+        arrive(mut s, known, [done, api.Sandbox { error: .Some("No room"), ..setup("1", .Failed) }], mut c)
+        let left = s.arrivals.all()
+        assert left.len() == 1 && !left[0].is_running() && left[0].detail() == "No room"
+        s.arrivals.remove(left[0])
+        for m in move s.arrivals.ask(known) { s.on(move m, known, mut c) }
+        assert Notes.asked().contains("remove 1") && !Notes.asked().contains("list on cloud:one")
     }
 }

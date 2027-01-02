@@ -126,7 +126,8 @@ fn State.show_family(s: State, of: Subject, online: bool, w: f32, p: kit.Palette
     let a = s.readings.activity
     let local = a.children.data() is .Some(rows) && rows.items.any({ c => a.shows_child(c, of.archiving) })
     let remote = of.conversation is .Some(part) && part.child_rows().any({ c => c.machine != space.machine })
-    if !local && !remote { return }
+    let arrives = of.conversation is .Some(part) && !part.arrivals().is_empty()
+    if !local && !remote && !arrives { return }
     let status = a.children.caption(online)
     if !s.heading(.Children, w, p, mut v) { return }
     kit.group(mut v, "children", "", status, b, p) { mut v =>
@@ -158,6 +159,13 @@ fn State.show_family(s: State, of: Subject, online: bool, w: f32, p: kit.Palette
                 count += 1
             }
         }
+        if of.conversation is .Some(part) {
+            for one in part.arrivals() {
+                if count > 0 { kit.divider(mut v, "line-$count", p) }
+                arrival_row(mut v, one, w, p)
+                count += 1
+            }
+        }
     }
 }
 
@@ -180,4 +188,34 @@ priv fn State.remote_agent(
     }
     row.add(child.project)
     agent_row(mut v, child.machine, child.chat, row, true, enabled, w, p)
+}
+
+/// An agent whose machine is still being set up: how far that is, and no chat to open yet.
+priv fn arrival_row(mut v: ui.View<Msg>, one: client.rentals.Arrival, w: f32, p: kit.Palette) {
+    let is_running = one.is_running()
+    let detail = one.detail()
+    let room = w - if is_running { 45.0 } else { 67.0 }
+    let title = kit.truncate(mut v, one.title, p.font(.Body), room, .Tail)
+    let sub = kit.truncate(mut v, detail, p.font(.Caption), room, .Tail)
+    v.stack("arrival:${one.sandbox}", ui.Box { w: .Fixed(w), h: .Fixed(51.0) }) { mut v =>
+        v.describe_role(.ListItem)
+        v.describe_name("${one.title}, ${if is_running { "setting up" } else { "failed" }}")
+        v.describe(0, detail)
+        kit.place(mut v, "icon", ui.Rect.new(5.0, 10.0, 30.0, 30.0)) { mut v =>
+            if is_running { client.icons.working_dots(mut v, 15.0, 30.0, client.icons.may_move(v, p), p) }
+            else {
+                let icon = client.icons.Icon.ChatFailed.symbol()
+                kit.draw_symbol(mut v, "symbol", icon, 15.0, 14.0, ui.SYMBOL_REGULAR, p.secondary)
+            }
+        }
+        kit.place_text(mut v, "title", title, ui.Rect.new(35.0, 10.0, room, 16.0), p.font(.Body), p.label)
+        kit.place_text(mut v, "step", sub, ui.Rect.new(35.0, 27.0, room, 14.0), p.font(.Caption), p.secondary)
+        if !is_running {
+            kit.place(mut v, "remove", ui.Rect.new(w - 30.0, 12.5, 26.0, 26.0)) { mut v =>
+                let icon = client.icons.Icon.Remove.symbol()
+                let look = kit.IconButton { role: .Ghost, side: 26.0 }
+                kit.icon_button(mut v, "action", "Remove ${one.title}", icon, look, p, .RemoveArrival(one.clone()))
+            }
+        }
+    }
 }
