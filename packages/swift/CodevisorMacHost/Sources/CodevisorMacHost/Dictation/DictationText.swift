@@ -1,8 +1,8 @@
 import Foundation
 
 enum DictationText {
-  private static let endings: Set<Character> = [".", ",", ";", ":", "!", "?", "…", "。", "、", "，", "．", "！", "？", "：", "；"]
-  private static let closings: Set<Character> = [")", "]", "}", "”", "’", "»", "」", "』", "%"]
+  private static let endings = Set(".,;:!?…。、，．！？：；")
+  private static let closings = Set(")]}”’»」』%")
 
   static func joined(_ left: String, _ right: String) -> String {
     let before = left.trimmed(.end)
