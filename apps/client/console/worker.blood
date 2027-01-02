@@ -1,16 +1,27 @@
 namespace client.console
 
-/// Wait for keys and readable sockets together. No timer runs while the shell is quiet.
+/// Wait for keys and readable sockets together. No timer runs while the shell is quiet: one that rests is looked at
+/// once more, and then only when something comes.
 priv enum Turn { Job(Job), Read(u64), Stop }
 priv fn next(
     mut all: lookout.Lookout, receiver: std.sync.Receiver<Job>, sessions: Vec<Session>, outstanding: u64
 ) -> Turn needs { std.sys.Poll } {
     if outstanding > 0 || sessions.is_empty() { let job = receiver.recv() ?? return .Stop; return .Job(move job) }
     loop {
-        for i in 0..sessions.len() { sessions[i].socket.watch(mut all) ?? return .Stop }
-        match move all.wait(receiver, .None) {
+        let now = std.sync.wait_clock_ns()
+        let awake: Vec<u64> = []
+        let until: Option<u64> = .None
+        for i in 0..sessions.len() {
+            if sessions[i].pace is .Unseen { rests_until_ns: end } && now < end {
+                if !(until is .Some(first) && first < end) { until = .Some(end) }
+                continue
+            }
+            sessions[i].socket.watch(mut all) ?? return .Stop
+            awake.push(i)
+        }
+        match move all.wait(receiver, until) {
             .Job(job) => return .Job(move job)
-            .Ready(places) => return .Read(places[0])
+            .Ready(places) => return .Read(awake[places[0]])
             .Nothing => {}
             .Closed => return .Stop
         }
@@ -84,6 +95,7 @@ priv fn answer(
     }
     let i = index ?? return .Err(interrupted())
     if request is .Detach(_) { drop_at(mut sessions, i); return .Ok(.Ready) }
+    if request is .Presence(_, presence) { sessions[i].pace = Pace.of(presence) }
     let frame = sessions[i].protocol.encode(request)
     if !frame.is_empty() && (try sessions[i].socket.send_text(frame)) is .Err(_) {
         drop_at(mut sessions, i)
@@ -108,6 +120,7 @@ priv fn Session.take(
     mut s: Session, line: worker.WorkerEnd<Job, client.workspaces.TerminalEvent>, mut outstanding: u64
 ) -> bool needs { worker.Wake, std.sys.Net, std.sys.Random } {
     let burst = Burst {}
+    let bytes = 0u64
     while !burst.ended() {
         let update: Incoming = match move try s.socket.held() {
             .Ok(.Some(message)) => s.protocol.read(message)
@@ -120,10 +133,12 @@ priv fn Session.take(
             .Ignore => {}
         }
         if burst.bytes >= 131072 && !burst.ended() {
+            bytes += burst.bytes
             s.post(line, move std.mem.replace(mut burst, Burst {}).frames, mut outstanding)
         }
     }
     let alive = !burst.ended()
+    s.pace = s.pace.after_look(bytes + burst.bytes, std.sync.wait_clock_ns())
     s.post(line, move burst.frames, mut outstanding)
     alive
 }
