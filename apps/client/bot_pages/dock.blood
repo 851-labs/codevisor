@@ -42,6 +42,7 @@ fn State.on_dock(mut s: State, move m: client.pages.Msg, mut cmds: ui.Cmds<Msg>)
     let out = cmds.scope({ (move x: client.pages.Msg) -> Msg => .Dock(move x) }) { mut c =>
         page.on(move m, mut c)
     }
+    page.fold_hosted()
     if out is .Some(.WentIn) { cmds.send(.WentIn) }
     if move out is .Some(.Preview(files, at, focus)) {
         cmds.send(.Preview(s.machine.text.clone(), move files, at, focus))
@@ -106,6 +107,7 @@ pub fn Pages.ask_docks(
         if item.state.deck is .Mounted(_, dock) && move dock.publish(known) is .Some(m) {
             out.push((item.key.clone(), .Dock(move m)))
         }
+        if item.state.deck is .Mounted(_, dock) && dock.stop_closed() { out.push((item.key.clone(), .Dock(.Stopped))) }
         if !shows && !(item.state.deck is .Mounted(_, d) && d.pending_content()) { continue }
         let .Mounted(w, page) = move std.mem.replace(mut item.state.deck, .Cached) else { continue }
         if shows {
@@ -128,6 +130,8 @@ pub fn Pages.documents_turn(
         if !(item.state.deck is .Mounted(_, _)) { continue }
         let .Mounted(w, page) = move std.mem.replace(mut item.state.deck, .Cached) else { continue }
         if page.documents_turn(mut window, shows, news) { changed = true }
+        // A link in an article opens another file.
+        page.fold_hosted()
         item.state.deck = .Mounted(move w, move page)
     }
     changed

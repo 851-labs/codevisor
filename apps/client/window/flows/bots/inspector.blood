@@ -59,7 +59,8 @@ fn State.on_bot_inspector(mut s: State, out: client.inspector.Out, mut cmds: ui.
         .Bot(.Threads) => s.handle(.Bots(.Pick), mut cmds)
         .Bot(.More) => s.handle(.Bots(.More), mut cmds)
         .Visit(_, _) | .Preview(_, _, _) | .RemoveArrival(_) => return false
-        .Attach | .Copies(_, _) | .Terminal(_) | .Renamed(_, _) => {}
+        .Renamed(old, next) => s.bots.docks { w, mut page => if w.id == space.id { page.renamed(old, next) } }
+        .Attach | .Copies(_, _) | .Terminal(_) => {}
     }
     true
 }

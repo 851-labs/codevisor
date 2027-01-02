@@ -26,10 +26,12 @@ pub fn State.pending_layouts(mut s: State) -> (core.RequestId, Vec<client.pages.
         if move page.take_layout_write(batch) is .Some(write) { writes.push(move write) }
     }
     let layouts = s.history.kept.layouts
+    let resumed: Vec<client.workspaces.Workspace> = []
     s.bots.docks { w, mut page =>
-        page.restore_hosted(w, layouts)
+        if page.restore_hosted(w, layouts) { resumed.push(w.clone()) }
         if move page.take_layout_write(batch) is .Some(write) { writes.push(move write) }
     }
+    for w in resumed { s.history.kept.layouts.resumed(w) }
     (batch, move writes)
 }
 
