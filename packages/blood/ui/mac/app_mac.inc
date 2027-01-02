@@ -32,6 +32,10 @@ static bool app_reopens(bool *seen) {
 
 static void watch_active(void) {
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserverForName:NSWindowDidResignKeyNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
+        NSWindow *left = n.object;
+        dispatch_async(dispatch_get_main_queue(), ^{ hand_on_keyboard(left); });
+    }];
     [center addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil
                     usingBlock:^(NSNotification *n) { (void)n; (void)push_to_app((HostEvent){ .kind = UI_EV_ACTIVE, .a = 1 }); }];
     [center addObserverForName:NSApplicationDidResignActiveNotification object:nil queue:nil

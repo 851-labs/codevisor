@@ -279,6 +279,20 @@ static uint64_t bar_host(UiMenuPick *pick) {
     return s && !s->is_panel ? host : g_app_host ?: pick.host;
 }
 
+// Command-W closes the window in front, also one that isn't ours, such as the developer tools of a web page. The menu
+// would close what is open in our window behind it. Chromium gives the menu a key only after the page had it, when it is
+// no longer the event of the moment, so the item says which key it has.
+static bool closes_other_window(NSMenuItem *item) {
+    NSWindow *key = NSApp.keyWindow;
+    if (!(item.keyEquivalentModifierMask & NSEventModifierFlagCommand) || first_scalar(item.keyEquivalent.lowercaseString) != 'w') return false;
+    if (!(key.styleMask & NSWindowStyleMaskClosable)) return false;
+    uint64_t host = 0uLL;
+    MacShell *s __attribute__((cleanup(shell_borrow_cleanup))) = borrow_shell_for_nswindow(key.sheetParent ?: key, &host);
+    if (s) return false;
+    [key performClose:nil];
+    return true;
+}
+
 // Whether a window has a sheet, one of macOS or one that Metal draws.
 static bool has_sheet(uint64_t host) {
     BORROW_SHELL(s, host);
@@ -301,6 +315,7 @@ static bool is_later(UiMenuPick *pick) {
     // A status item belongs to the app even when its last window closed. Activate during the
     // person's menu selection, before the next turn restores the Dock icon and opens the window.
     if (pick.kind == UI_ANSWER_ITEM && !getenv("MISO_BACKGROUND")) [NSApp activate];
+    if (pick.kind == UI_ANSWER_BAR && closes_other_window(item)) return;
     if (pick.kind == UI_ANSWER_BAR && pane_chose(pick.host, pick.number, pick.token)) return;
     push_answer(pick.kind == UI_ANSWER_BAR ? bar_host(pick) : pick.host, pick.kind, pick.number, pick.token);
 }
