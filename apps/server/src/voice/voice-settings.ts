@@ -20,7 +20,7 @@ export interface VoiceSettingsChange {
   readonly changed: ReadonlyArray<SyncEntryRecord>
 }
 
-type SettingsReader = Pick<CodevisorDatabaseService, "getSyncEntries">
+export type SettingsReader = Pick<CodevisorDatabaseService, "getSyncEntries">
 type SettingsWriter = Pick<CodevisorDatabaseService, "getSyncEntries" | "mergeSyncEntries">
 
 const API_KEY = "apiKey"

@@ -14,6 +14,7 @@ import {
   type CodevisorServerServices,
   type EventFanout
 } from "../server-context.js"
+import { attachDictationSocket, DICTATION_SOCKET_PATH } from "./dictation-socket.js"
 import { attachLivePreviewSocket, LIVE_PREVIEW_SOCKET_PATH } from "./live-preview-socket.js"
 import { adaptDirectSocket } from "./net-direct.js"
 import { displayIdOf, spliceVNCSocket, VNC_SOCKET_PATH } from "./screen-sharing-vnc.js"
@@ -54,6 +55,7 @@ export const acceptPublicSocket = (upgrade: SocketUpgrade, url: URL): boolean =>
 
 export const acceptAuthorizedSocket = (upgrade: SocketUpgrade, url: URL): void => {
   if (acceptLivePreview(upgrade, url)) return
+  if (acceptDictation(upgrade, url)) return
   if (spliceScreenSharing(upgrade, url)) return
   if (acceptBrowserHost(upgrade, url)) return
   if (acceptClientControl(upgrade, url)) return
@@ -103,6 +105,16 @@ const acceptLivePreview = (upgrade: SocketUpgrade, url: URL): boolean => {
 
   const mcp = services.mcp
   accept(upgrade, (webSocket) => attachLivePreviewSocket(mcp, previewSession, webSocket))
+  return true
+}
+
+const acceptDictation = (upgrade: SocketUpgrade, url: URL): boolean => {
+  const { services, request } = upgrade
+  if (!isGetTo(request, url, DICTATION_SOCKET_PATH)) return false
+  if (services.voice === undefined) return false
+
+  const voice = services.voice
+  accept(upgrade, (webSocket) => attachDictationSocket(services.db, voice, webSocket))
   return true
 }
 

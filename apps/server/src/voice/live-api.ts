@@ -64,10 +64,12 @@ export interface LiveApi {
   readonly createSession: (request: LiveSessionRequest) => Promise<LiveSessionAnswer>
   readonly attach: (apiKey: string, sessionId: string) => Promise<LiveConnection>
   readonly open: (apiKey: string, session: LiveSessionConfig) => Promise<LiveConnection>
+  readonly transcribe: (apiKey: string) => Promise<LiveConnection>
 }
 
 const OPENAI_HTTP = "https://api.openai.com/v1/live/sessions"
 const OPENAI_SOCKET = "wss://api.openai.com/v1/live/sessions"
+const OPENAI_TRANSCRIPTION = "wss://api.openai.com/v1/realtime?intent=transcription"
 
 export const openAiLiveApi: LiveApi = {
   createSession: async ({ apiKey, session, sdp }) => {
@@ -90,7 +92,9 @@ export const openAiLiveApi: LiveApi = {
   open: async (apiKey, session) => {
     const socket = new WebSocket(OPENAI_SOCKET, { headers: { authorization: `Bearer ${apiKey}` } })
     return started(await opened(socket), session)
-  }
+  },
+  transcribe: (apiKey) =>
+    opened(new WebSocket(OPENAI_TRANSCRIPTION, { headers: { authorization: `Bearer ${apiKey}` } }))
 }
 
 const started = (connection: LiveConnection, session: LiveSessionConfig): Promise<LiveConnection> =>

@@ -101,7 +101,8 @@ export const makeFakeLiveApi = (
     open: (_apiKey, session) => {
       opened.push(session)
       return connect()
-    }
+    },
+    transcribe: connect
   }
 }
 

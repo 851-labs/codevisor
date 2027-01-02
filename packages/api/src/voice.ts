@@ -2,6 +2,8 @@ import { Schema } from "effect"
 
 export const VOICE_FEATURE_FLAG = "voice"
 
+export const DICTATION_FEATURE_FLAG = "dictation"
+
 export const VoiceOption = Schema.Struct({
   id: Schema.String,
   title: Schema.String,

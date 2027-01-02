@@ -1,4 +1,5 @@
 import {
+  DICTATION_FEATURE_FLAG,
   IOS_DISTRIBUTION_FLAG,
   FEATURE_FLAGS_NAMESPACE,
   FEED_FEATURE_FLAG,
@@ -29,6 +30,12 @@ export const featureFlagCatalog: ReadonlyArray<FeatureFlagDefinition> = [
     title: "Developer Mode",
     description:
       "Adds a Developer section to the command palette with tools such as the debug overlay."
+  },
+  {
+    id: DICTATION_FEATURE_FLAG,
+    title: "Dictation",
+    description:
+      "Adds a microphone to the message field that writes down what you say. Where the computer can't do that itself, the sound goes to OpenAI and needs your own API key."
   },
   {
     id: FEED_FEATURE_FLAG,
