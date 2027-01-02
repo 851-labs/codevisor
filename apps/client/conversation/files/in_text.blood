@@ -24,7 +24,7 @@ fn kept_file(link: str) -> Option<str> {
 }
 
 /// A file that stands in an answer: its address there, and what the answer says about it.
-struct ShownFile { source: str, label: str }
+struct ShownFile { source: str, label: str, is_in_table: bool }
 
 fn shown_files(words: str) -> Vec<ShownFile> {
     let out: Vec<ShownFile> = []
@@ -38,18 +38,23 @@ fn shown_files(words: str) -> Vec<ShownFile> {
             .Link { .. } | .Emphasis | .Strong | .Code | .Strikethrough => continue
         }
         if out.any({ file => file.source == source }) { continue }
+        let row = parsed.blocks.find_index({ b =>
+            b.kind is .TableRow { .. } && b.range.start <= one.range.start && one.range.end() <= b.range.end()
+        })
         let label = parsed.text[units.byte(one.range.start)..units.byte(one.range.end())].trim().clone()
-        out.push(ShownFile { source: source.to_owned(), label: move label })
+        out.push(ShownFile { source: source.to_owned(), label: move label, is_in_table: row is .Some(_) })
     }
     out
 }
 /// What an answer shows and the server has no copy of. While the answer is being written that is everything.
-/// Afterwards it is what is too large, lies outside of the project, or is gone.
+/// Afterwards it is what is too large, lies outside of the project, or is gone. A picture on the web only shows in a
+/// table. Elsewhere it is a link, and nothing is fetched.
 fn uncopied_files(words: str) -> Vec<ShownFile> {
     let out = shown_files(words)
-    out.retain { file => is_path(file.source) }
+    out.retain { file => is_path(file.source) || file.is_in_table && is_on_web(file.source) }
     out
 }
+fn is_on_web(source: str) -> bool { kit.is_web_url(source) && kept_file(source) is .None }
 /// Cheap for an answer that has nothing to do with it.
 fn names_uncopied(words: str, source: str) -> bool {
     words.contains(source) && uncopied_files(words).any({ file => file.source == source })
@@ -103,6 +108,8 @@ test "a file stands where the answer shows it, and a link to one stays a link" {
 test "what an answer shows from its machine is found, and nothing from the web, in code or behind a link" {
     let words = "![a](out/a.png) ![b](/tmp/b%20c.png) ![c](https://a.test/c.png) ![d](C:\\d.png) ![e](data:image/png;base64,x) `![f](f.png)` [g](g.png)"
     assert listed(uncopied_files(words)) == ["a out/a.png", "b /tmp/b%20c.png", "d C:\\d.png"]
+    let table = "| a | b |\n|---|---|\n| ![c](https://a.test/c.png) | ![d](${KEPT_FILE}d) [e](https://a.test/e.png) |\n\n$words"
+    assert listed(uncopied_files(table))[0] == "c https://a.test/c.png" && uncopied_files(table).len() == 4
     assert names_uncopied(words, "out/a.png") && !names_uncopied(words, "f.png") && !names_uncopied(words, "g.png")
     assert path_of("/tmp/b%20c.png") == "/tmp/b c.png" && path_of("file:///b%20c.png") == "file:///b%20c.png"
     assert file_name("/tmp/b%20c.png") == "b c.png" && file_name("C:\\out\\d.png") == "d.png" && file_name("a") == "a"

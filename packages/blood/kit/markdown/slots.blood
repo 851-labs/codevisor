@@ -1,33 +1,97 @@
 /// Files in a text that the app draws itself, such as a film or a picture that it has to load first. Each stands where
-/// the text names it, on lines of its own, and its description is still there to be copied and found.
+/// the text names it, on lines of its own or in the cell of a table, and its description is still there to be copied and
+/// found.
 namespace kit.markdown
 
 /// A paragraph that gave its place to number `slot` of what the app draws.
 struct SlotPlace { block: u64, slot: u64, source: str }
+struct Slots { paragraphs: Vec<SlotPlace> = [], cells: Vec<CellPlace> = [] }
+/// A file that the cell of a table names, at `unit` of the text.
+struct CellPlace { unit: u64, slot: u64, fills_cell: bool }
+/// The same by the piece of the cell. Where it is all that the cell has, its description isn't written there.
+@derive(Copy) struct CellSlot { piece: u64, slot: u64, fills_cell: bool }
+
+/// How large a file is that the app draws: on lines of its own, and the picture itself, which a cell fits into its
+/// column.
+@derive(Copy) pub struct SlotRoom { pub size: ui.Size, pub picture: ui.Size }
 /// The room that it has in the layout.
-@derive(Copy) pub struct SlotFrame { pub slot: u64, pub rect: ui.Rect }
+@derive(Copy) pub struct SlotFrame { pub slot: u64, pub rect: ui.Rect, pub standing: Standing = .Line }
+/// On lines of its own, or in a table, which shows nothing outside of `left` and `right`.
+@derive(Copy, Eq) pub enum Standing { Line, Cell { left: f32, right: f32 } }
+
+/// No picture in a table is larger.
+priv const MAX_CELL_PICTURE: ui.Size = ui.Size { w: 320.0, h: 360.0 }
+/// Nor is its column narrower, unless the picture is.
+priv const MIN_CELL_PICTURE: f32 = 100.0
+/// Between the words of a cell and its picture.
+priv const CELL_PICTURE_GAP: f32 = 4.0
+
+/// Whole points, and never larger than the picture is.
+@budget(max_heap_allocs: 0)
+fn SlotRoom.in_column(room: SlotRoom, w: f32) -> ui.Size {
+    let own = ui.Size { w: std.num.max(1.0, room.picture.w), h: std.num.max(1.0, room.picture.h) }
+    let widest = std.num.min(MAX_CELL_PICTURE.w, std.num.max(1.0, w))
+    let scale = std.num.min(1.0, std.num.min(widest / own.w, MAX_CELL_PICTURE.h / own.h))
+    ui.Size { w: std.num.max(1.0, std.f32.floor(own.w * scale)), h: std.num.max(1.0, std.f32.round(own.h * scale)) }
+}
+/// The narrowest and the best width that the pictures of a cell ask for.
+@budget(max_heap_allocs: 0)
+fn Doc.cell_picture_widths(d: Doc, piece: u64, rooms: [SlotRoom]) -> (f32, f32) {
+    let (least, best): (f32, f32) = (0.0, 0.0)
+    for cell in d.cells {
+        if cell.piece != piece || cell.slot >= rooms.len() { continue }
+        least = std.num.max(least, rooms[cell.slot].in_column(MIN_CELL_PICTURE).w)
+        best = std.num.max(best, rooms[cell.slot].in_column(MAX_CELL_PICTURE.w).w)
+    }
+    (least, best)
+}
+/// Whether a picture is all that the cell has.
+@budget(max_heap_allocs: 0)
+fn Doc.has_only_picture(d: Doc, piece: u64, rooms: [SlotRoom]) -> bool {
+    d.cells.any({ cell => cell.piece == piece && cell.fills_cell && cell.slot < rooms.len() })
+}
+/// Puts the pictures of a cell under its words, which are `tall`. Gives how tall the cell is.
+fn add_cell_pictures(mut layout: DocLayout, c: TextColumn, piece: u64, room: ui.Rect, align: f32, tall: f32) -> f32 {
+    let end = tall
+    for cell in c.doc.cells {
+        if cell.piece != piece || cell.slot >= c.slots.len() { continue }
+        if end > 0.0 { end += CELL_PICTURE_GAP }
+        let size = c.slots[cell.slot].in_column(room.w)
+        let x = room.x + std.f32.floor((room.w - size.w) * align)
+        layout.slots.push(SlotFrame {
+            slot: cell.slot, rect: ui.Rect.new(x, room.y + end, size.w, size.h)
+            standing: .Cell { left: c.x, right: c.x + c.w }
+        })
+        end += size.h
+    }
+    end
+}
 
 /// A text with room for `sources`: what it calls the files that the app draws, as in `![name](source)`. What is named
-/// in a heading or a table stays as it is, and so does the second mention of a file.
+/// in a heading stays as it is, and so does the second mention of a file.
 pub fn Doc.from_markdown_with_slots(source: str, assets: Assets, sources: [str]) -> Doc {
     linked(Doc.from_markdown(source, assets.presentation, sources), assets)
 }
 
-/// Which of its sources got a place. Nothing is in a heading or a table.
+/// Which of its sources got a place. Nothing is in a heading.
 pub fn Doc.slots_with_room(d: Doc) -> Vec<u64> {
     let out: Vec<u64> = []
     for b in d.blocks { if b.kind is .Slot(n) { out.push(n) } }
+    for cell in d.cells { out.push(cell.slot) }
     out
 }
 
-/// Cuts each paragraph at the images and links that go to one of `sources`.
-fn split_at_slots(mut parsed: text.MarkdownDocument, sources: [str]) -> Vec<SlotPlace> {
-    let places: Vec<SlotPlace> = []
-    if sources.is_empty() { return places }
+/// Cuts each paragraph at the images and links that go to one of `sources`, and finds those in tables.
+fn split_at_slots(mut parsed: text.MarkdownDocument, sources: [str]) -> Slots {
+    let (places, cells): (Vec<SlotPlace>, Vec<CellPlace>) = ([], [])
+    if sources.is_empty() { return Slots {} }
     let units = Utf16Index.of(parsed.text)
     let words: [u8] = parsed.text
     let out: Vec<text.MarkdownBlock> = []
     for block in parsed.blocks {
+        if block.kind is .TableRow { cells: row, .. } {
+            for cell in row { find_in_cell(mut cells, parsed, cell.range, sources, places) }
+        }
         if !(block.kind is .Paragraph) { out.push(block.clone()); continue }
         let first = out.len()
         let at = block.range.start
@@ -39,7 +103,7 @@ fn split_at_slots(mut parsed: text.MarkdownDocument, sources: [str]) -> Vec<Slot
                 .Emphasis | .Strong | .Code | .Strikethrough => continue
             }
             let slot = sources.find_index({ s => s == to }) ?? continue
-            if places.any({ p => p.slot == slot }) { continue }
+            if places.any({ p => p.slot == slot }) || cells.any({ cell => cell.slot == slot }) { continue }
             add_words(mut out, block, trimmed(words, units, at, one.range.start), first)
             places.push(SlotPlace { block: out.len(), slot, source: to.to_owned() })
             add_block(mut out, block, one.range, first)
@@ -49,7 +113,18 @@ fn split_at_slots(mut parsed: text.MarkdownDocument, sources: [str]) -> Vec<Slot
         if out.len() == first { out.push(block.clone()) }
     }
     parsed.blocks = move out
-    places
+    Slots { paragraphs: move places, cells: move cells }
+}
+priv fn find_in_cell(
+    mut cells: Vec<CellPlace>, parsed: text.MarkdownDocument, range: text.Range, sources: [str], places: Vec<SlotPlace>
+) {
+    for one in parsed.inlines {
+        if one.range.start < range.start || one.range.end() > range.end() { continue }
+        let .Image { source } = one.kind else { continue }
+        let slot = sources.find_index({ s => s == source }) ?? continue
+        if places.any({ p => p.slot == slot }) || cells.any({ cell => cell.slot == slot }) { continue }
+        cells.push(CellPlace { unit: one.range.start, slot, fills_cell: one.range == range })
+    }
 }
 priv fn add_words(mut out: Vec<text.MarkdownBlock>, block: text.MarkdownBlock, range: text.Range, first: u64) {
     if range.length > 0 { add_block(mut out, block, range, first) }
@@ -90,13 +165,13 @@ test "a file stands where the answer names it, and the words around it keep thei
     assert d.copy_range(0, d.text.len(), .Text).contains("The page")
 }
 
-test "a file alone in a list item takes its bullet, and one in a table or named again stays a word" {
+test "a file alone in a list item takes its bullet, and one that is named again stays a word" {
     let d = Doc.from_markdown_with_slots(
         "- ![One](a:1)\n- two ![Three](a:2) ![One](a:1)\n\n| A |\n|---|\n| ![Cell](a:1) |", Assets {}, ["a:1", "a:2"]
     )
     assert slots_of(d) == [(0, "a:1"), (1, "a:2")]
     assert !d.blocks[0].marker.is_empty() && !d.blocks[1].marker.is_empty() && d.blocks[2].marker.is_empty()
-    assert words_of(d)[3] == "One" && d.blocks[4].kind is .Table { .. }
+    assert words_of(d)[3] == "One" && d.blocks[4].kind is .Table { .. } && d.cells.is_empty()
 }
 
 test "what the app doesn't draw stays as it was" {
@@ -104,4 +179,20 @@ test "what the app doesn't draw stays as it was" {
     let plain = Doc.from_markdown_with_assets(source, Assets {})
     let d = Doc.from_markdown_with_slots(source, Assets {}, ["a:1"])
     assert d.text == plain.text && d.blocks == plain.blocks
+}
+
+test "a picture in a table has the room of its cell, under its words if there are any" {
+    let d = Doc.from_markdown_with_slots(
+        "| Before | After |\n|---|---|\n| ![Old](a:1) | Now: ![New](a:2) |", Assets {}, ["a:1", "a:2"]
+    )
+    assert d.slots_with_room() == [0, 1]
+    assert d.cells[0].piece == 2 && d.cells[0].fills_cell && d.cells[1].piece == 3 && !d.cells[1].fills_cell
+    let line = ui.Size { w: 1.0, h: 1.0 }
+    let shot = SlotRoom { size: line, picture: ui.Size { w: 1280.0, h: 800.0 } }
+    let phone = SlotRoom { size: line, picture: ui.Size { w: 1170.0, h: 2532.0 } }
+    let icon = SlotRoom { size: line, picture: ui.Size { w: 48.0, h: 48.0 } }
+    assert shot.in_column(600.0) == ui.Size { w: 320.0, h: 200.0 } && shot.in_column(160.0) == ui.Size { w: 160.0, h: 100.0 }
+    assert phone.in_column(600.0) == ui.Size { w: 166.0, h: 360.0 } && icon.in_column(600.0) == ui.Size { w: 48.0, h: 48.0 }
+    assert d.cell_picture_widths(2, [shot, icon]) == (100.0, 320.0)
+    assert d.cell_picture_widths(3, [shot, icon]) == (48.0, 48.0) && d.cell_picture_widths(1, [shot, icon]) == (0.0, 0.0)
 }

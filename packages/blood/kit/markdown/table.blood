@@ -7,12 +7,18 @@ priv const MAX_CELL_WIDTH: f32 = 736.0
 priv const COLUMN_GAP: f32 = 22.0
 
 /// The narrowest and the best width of each column, in pairs.
-priv fn measure_columns<Msg>(mut v: ui.View<Msg>, doc: Doc, b: Block, n: u64, theme: TextTheme) -> ui.RichText {
+priv fn measure_columns<Msg>(
+    mut v: ui.View<Msg>, doc: Doc, b: Block, n: u64, theme: TextTheme, rooms: [SlotRoom]
+) -> ui.RichText {
     let chat = doc.presentation is .Conversation
     let kept = ui.RichText { extra: Vec.filled(n * 2, if chat { 1.0 } else { 44.0 }) }
     if !chat { for c in 0..n { kept.extra[c * 2 + 1] = 80.0 } }
     for p in b.first..b.last {
         let c = (p - b.first) % n
+        let (least, best) = doc.cell_picture_widths(p, rooms)
+        kept.extra[c * 2] = std.num.max(kept.extra[c * 2], least)
+        kept.extra[c * 2 + 1] = std.num.max(kept.extra[c * 2 + 1], best)
+        if doc.has_only_picture(p, rooms) { continue }
         let piece = doc.pieces[p]
         let value = doc.piece_text(piece)
         let own = theme.theme_spans(piece.spans)
@@ -102,8 +108,12 @@ fn layout_table<Msg>(
     let n = columns.len()
     if n == 0 { return y }
     let hash = c.theme.key(key)
-    for p in b.first..b.last { hash = mix(hash, c.doc.pieces[p].hash) }
-    let sizes = v.take_rich(hash) ?? measure_columns(mut v, c.doc, b, n, c.theme)
+    for p in b.first..b.last {
+        hash = mix(hash, c.doc.pieces[p].hash)
+        let (least, best) = c.doc.cell_picture_widths(p, c.slots)
+        if best > 0.0 { hash = mix(mix(hash, least.to_bits().to_u64()), best.to_bits().to_u64()) }
+    }
+    let sizes = v.take_rich(hash) ?? measure_columns(mut v, c.doc, b, n, c.theme, c.slots)
     let wide = if options.tables is .Scroll { width_for(sizes.extra.view_of(), c.w) } else { c.w }
     let chat = c.doc.presentation is .Conversation
     let inset: f32 = if chat { 12.0 } else { 0.0 }
@@ -133,7 +143,7 @@ fn layout_table<Msg>(
             let (cell, t) = wrap_piece(mut v, c.doc, mix(key, piece), piece, w, c.theme, chat)
             let align: f32 = match columns[k] { .Center => 0.5, .Right => 1.0, _ => 0.0 }
             let weight: LineWeight = if r == 0 || !chat && k == 0 { .Heading } else { .Plain }
-            let lines = t.lines.len()
+            let lines = if c.doc.has_only_picture(piece, c.slots) { 0 } else { t.lines.len() }
             let body = LaidText {
                 block: i, piece, key: cell, x: left, y: at, w, line_height: pitch, baseline: if chat {
                     c.theme.size(13.0)
@@ -144,8 +154,10 @@ fn layout_table<Msg>(
                 ), extra_height: if chat { 0.0 } else { rounding_height(size) }
                 visible_lines: lines, text: move t, theme_spans: c.theme.theme_spans(c.doc.pieces[piece].spans)
             }
-            tall = std.num.max(tall, body.height())
+            let words = if lines == 0 { 0.0 } else { body.height() }
             layout.texts.push(move body)
+            let room = ui.Rect.new(left, at, w, 0.0)
+            tall = std.num.max(tall, add_cell_pictures(mut layout, c, piece, room, align, words))
             left += w + fit[k * 2 + 1]
         }
         at += tall

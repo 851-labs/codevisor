@@ -49,6 +49,8 @@ pub struct Doc {
     pub pieces: Vec<Piece> = []
     pub links: Vec<str> = []
     pub notes: Vec<Footnote> = []
+    /// The files in cells of tables that the app draws.
+    cells: Vec<CellSlot> = []
 }
 /// The piece that a footnote starts with, and the number it shows. Those of each text start at 1, also when a
 /// document has more than one text.
@@ -90,7 +92,7 @@ struct DocBuilder {
     last_link: Option<u64> = .None
     /// The color of what has none of its own.
     color: TextColor = .Label
-    slots: Vec<SlotPlace> = []
+    slots: Slots = Slots {}
 }
 
 pub fn Doc.from_markdown(source: str, presentation: Presentation = .Document, slots: [str] = []) -> Doc {
@@ -267,9 +269,9 @@ priv fn DocBuilder.block(mut r: DocBuilder, parsed: text.MarkdownDocument, i: u6
         .Paragraph => {
             block.kind = .Prose(kit.BODY_FONT_SIZE)
             block.image = r.only_image(parsed, source.range)
-            if r.slots.find_index({ s => s.block == i }) is .Some(k) {
-                block.kind = .Slot(r.slots[k].slot)
-                block.image = r.slots[k].source.clone()
+            if r.slots.paragraphs.find_index({ s => s.block == i }) is .Some(k) {
+                block.kind = .Slot(r.slots.paragraphs[k].slot)
+                block.image = r.slots.paragraphs[k].source.clone()
             }
         }
         .Code { language, info } => {
@@ -326,6 +328,10 @@ priv fn DocBuilder.table(mut r: DocBuilder, parsed: text.MarkdownDocument, from:
                 cells[c].range
             } else {
                 text.Range { start: parsed.blocks[i].range.end(), length: 0 }
+            }
+            for place in r.slots.cells {
+                if place.unit < range.start || place.unit >= range.end() { continue }
+                r.doc.cells.push(CellSlot { piece: r.doc.pieces.len(), slot: place.slot, fills_cell: place.fills_cell })
             }
             r.styled(parsed, range, base)
         }

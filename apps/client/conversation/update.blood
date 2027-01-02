@@ -160,7 +160,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         .TypedAt(at) => s.typed = .Some(at)
         .Transcript(.OpenDivider { row, me }) => s.open_words(row, me, mut cmds)
-        .Transcript(.OpenAttachment { row, index, me }) => return s.preview(row, index, me)
+        .Transcript(.OpenAttachment { row, index, me }) => return s.open_file(row, index, me)
         .UseFile(file, action) => return .Some(.UseFile(move file, action))
         .Transcript(m) => {
             let toggle: Option<transcript.LineId> = if m is .ToggleStep { line, .. } { .Some(line) } else { .None }
