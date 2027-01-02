@@ -156,6 +156,9 @@ pub fn Settings.sign_in_address(settings: Settings, address: str) -> str {
 
 pub fn Settings.has_browser(settings: Settings) -> bool { settings.has_tools && settings.sandbox is .None }
 
+/// Whether this is a sandbox of the Cloud, which the Cloud looks after.
+pub fn Settings.is_cloud_sandbox(settings: Settings) -> bool { settings.signs_in_from_cloud && settings.joins_cloud }
+
 pub fn Settings.hosts_sandboxes(settings: Settings) -> bool { settings.joins_cloud && settings.sandbox is .None }
 
 pub fn Settings.places(settings: Settings) -> server.db.Places { server.db.Places { root: settings.worktrees.clone() } }

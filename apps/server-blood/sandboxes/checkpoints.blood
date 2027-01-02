@@ -4,7 +4,7 @@ priv const WANTED: str = "checkpoint-wanted"
 priv const SAVING: str = "checkpoint-saving"
 
 pub fn checkpoint_later(app: server.app.App) needs { server.app.AppHost } {
-    if !app.settings.signs_in_from_cloud || !app.settings.joins_cloud { return }
+    if !app.settings.is_cloud_sandbox() { return }
     let _ = app.sandboxes.marks.add(WANTED)
     if app.sandboxes.marks.add(SAVING) { app.later(.SaveCheckpoint, server.values.object()) }
 }
@@ -12,7 +12,7 @@ pub fn checkpoint_later(app: server.app.App) needs { server.app.AppHost } {
 /// Nobody needs a sandbox any more whose workspace was deleted, as with its bot. The Cloud can't see that by itself: a
 /// workspace that isn't there can also be a lost one.
 pub fn workspace_deleted(app: server.app.App, workspace: str) needs { server.app.AppHost } {
-    if !app.settings.signs_in_from_cloud || !app.settings.joins_cloud { return }
+    if !app.settings.is_cloud_sandbox() { return }
     app.later(.TellWorkspaceDeleted, server.values.object().with_text("workspaceId", workspace))
 }
 
