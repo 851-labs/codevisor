@@ -85,8 +85,13 @@ fn State.placeholder(mut s: State) {
 
 /// The tab ID is local and stable even after a second, shared pane is inserted beside its first.
 enum Origin { Local, Publishing(str, core.RequestId), Shared(str), Failed { id: str, reason: str }, Retry(str) }
-enum Progress { Queued, Sending(core.RequestId), Waiting(core.RequestId), Accepted }
-struct Removal { id: str, index: u64, progress: Progress }
+enum Progress { Queued, Sending(core.RequestId), Waiting(core.RequestId), Accepted, Refused(str) }
+struct Removal {
+    id: str, index: u64, progress: Progress = .Queued
+    spot: Option<Spot> = .None
+    /// It ends once the machine has let the pane go.
+    shell: Option<(client.workspaces.Target, str)> = .None
+}
 
 fn Tab.remote(item: client.workspaces.Tab, root: Option<str>) -> Tab {
     let tab = Tab.new(item.id, item.title, editor_content(root, item.content))
@@ -116,13 +121,15 @@ fn State.locate(s: State, key: str) -> Option<(u64, u64)> {
     .None
 }
 
-fn State.remove_shared(mut s: State, index: u64, leaf: Leaf) {
+/// False for a pane that the machine doesn't have.
+fn State.remove_shared(mut s: State, index: u64, leaf: Leaf) -> bool {
     let id = match leaf.origin {
         .Shared(id) | .Publishing(id, _) => id.clone()
-        .Local | .Failed { .. } | .Retry(_) => return
+        .Local | .Failed { .. } | .Retry(_) => return false
     }
     s.edits.discard(id)
-    s.removals.push(Removal { id, index, progress: .Queued })
+    s.removals.push(Removal { id, index })
+    true
 }
 
 /// Computed on structural changes so polling an idle workspace doesn't walk its hidden tabs.
@@ -186,11 +193,11 @@ pub fn State.publish(s: State, known: client.workspaces.Snapshot) -> Option<Msg>
 fn State.publishing(mut s: State, tab: str, pane: kit.dock.PaneId, id: str, request: core.RequestId) {
     if s.index_of(tab) is .Some(i) && s.tabs[i].leaves.find_index({ l => l.pane == pane }) is .Some(j) {
         s.tabs[i].leaves[j].origin = .Publishing(id.clone(), request)
-    } else { s.removals.push(Removal { id: id.clone(), index: 0, progress: .Queued }) }
+    } else { s.removals.push(Removal { id: id.clone(), index: 0 }) }
 }
 
-priv fn refused(message: str, mut cmds: ui.Cmds<Msg>) {
-    let alert = ui.Alert.new<Msg>("Could not save this pane", message)
+priv fn refused(title: str, message: str, mut cmds: ui.Cmds<Msg>) {
+    let alert = ui.Alert.new<Msg>(title, message)
     alert.cancel("OK")
     cmds.alert(move alert)
 }
@@ -222,7 +229,11 @@ fn State.written(mut s: State, a: client.pane_sync.Answer, mut cmds: ui.Cmds<Msg
                 s.selected = s.index_of(selected) ?? 0
             }
         }
-        refused(reason, mut cmds)
+        let title = match edit {
+            .Name(_) => "Could not rename this tab", .Position(_) => "Could not move this tab"
+            .File(_, _) | .Browser(_, _) | .Simulator(_) => "Could not save this pane"
+        }
+        refused(title, reason, mut cmds)
         return
     }
     if s.removals.find_index({ r => r.progress is .Sending(id) && id == a.id }) is .Some(i) {
@@ -232,29 +243,13 @@ fn State.written(mut s: State, a: client.pane_sync.Answer, mut cmds: ui.Cmds<Msg
             return
         }
         if a.result is .Ok(_) | .Err(.Refused { status: 404, .. }) {
+            if move std.mem.replace(mut s.removals[i].shell, .None) is .Some(shell) {
+                s.closing_shells.push(move shell)
+            }
             if s.remote.any({ t => t.id.text == s.removals[i].id }) { s.removals[i].progress = .Accepted }
             else { let _ = s.removals.remove(i) ?? return }
-            return
-        }
-        let r = s.removals.remove(i) catch { std.NotFound => return }
-        if s.remote.find_index({ t => t.id.text == r.id }) is .Some(k) && s.locate(r.id) is .None {
-            let at = std.num.min(s.tabs.len(), r.index)
-            let tab = Tab.remote(s.remote[k], s.recent_files.root)
-            if s.index_of(tab.id.text) is .Some(_) {
-                s.opened += 1
-                tab.id.text = "new-${s.opened}"
-            }
-            if s.recent.find_index({ e => e.source.matches(r.id) }) is .Some(j) {
-                let entry = s.recent.remove(j) catch { std.NotFound => return }
-                if entry.descriptor == tab.leaves[0].descriptor || entry.descriptor is .Chat { id, .. }
-                    && tab.leaves[0].descriptor is .Chat { id: other, .. } && other == id {
-                    s.restore_content(move entry.kept, entry.address, mut tab, mut cmds)
-                }
-            }
-            kit.reorder.insert_item(mut s.tabs, at, tab)
-            if at <= s.selected { s.selected += 1 }
-        }
-        if a.result is .Err(why) { refused(why.message(), mut cmds) }
+        } else if a.result is .Err(why) { s.removals[i].progress = .Refused(why.message()) }
+        if s.return_refused(mut cmds) is .Some(why) { refused("Could not close this pane", why, mut cmds) }
         return
     }
     for t in mut s.tabs {

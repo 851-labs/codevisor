@@ -75,6 +75,23 @@ test "capacity is known before send and changing profiles keeps the draft" {
     }
 }
 
+test "the machine picker leads to the machines and to the sandboxes in the settings" {
+    for (choice, heading) in [("Manage Machines…", "Connect over LAN"), ("Manage Sandboxes…", "Add Provider…")] {
+        let d = open_window(1280.0, client.samples.snapshot())
+        provide { client.samples.Everything } {
+            settle_setup(mut d)
+            d.click("Machine")
+            rest(mut d)
+            d.type_text("manage")
+            rest(mut d)
+            assert !d.shows(heading)
+            d.click(choice)
+            settle_setup(mut d)
+            assert d.shows(heading)
+        }
+    }
+}
+
 test "provider deletion offers to archive the workspace before making any change" {
     let d = open_window(1280.0, client.samples.snapshot())
     provide { client.samples.Everything } {

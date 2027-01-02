@@ -231,3 +231,22 @@ test "the saved tree keeps hidden leaves and sizes, refuses invalid data and nev
     lost.focus = lost.nodes[0].id
     assert lost.restore(MIN_PANE_SIZE) is .None
 }
+
+test "a closed pane goes back to its place, unless the others were arranged anew" {
+    let t = Tree.new(ui.Size { w: 100.0, h: 60.0 })
+    let first = t.focused()
+    let right = t.split(first, .Right) ?? return assert false
+    let below = t.split(right, .Bottom) ?? return assert false
+    let _ = t.set_shares([], [0.3, 0.7])
+    let before = t.clone()
+    assert t.close(right) && t.put_back(before, right)
+    assert t.store_shares() == before.store_shares() && t.focused() == below
+    assert !t.put_back(before, right)
+    // Both are gone, and come back one after the other.
+    assert t.close(below) && t.close(right) && t.put_back(before, right) && t.put_back(before, below)
+    assert t.store_shares() == before.store_shares()
+    assert t.close(right) && t.focus_on(first) && t.put_back(before, right) && t.focused() == first
+    assert t.close(right) && t.split(first, .Top) is .Some(new) && !before.panes().contains(new)
+    assert !t.put_back(before, right)
+    assert before.alone(right).panes() == [right]
+}

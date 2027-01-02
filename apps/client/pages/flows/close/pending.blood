@@ -20,7 +20,7 @@ pub fn State.collect_closes(s: State, mut rows: Vec<PendingClose>) {
 pub fn State.resume_closes(mut s: State, w: client.workspaces.Workspace, rows: Vec<PendingClose>) {
     for r in rows {
         if r.machine == s.machine && r.workspace == s.id {
-            s.removals.push(Removal { id: r.pane.clone(), index: r.index, progress: .Queued })
+            s.removals.push(Removal { id: r.pane.clone(), index: r.index })
         }
     }
     s.remote = w.tabs.clone()

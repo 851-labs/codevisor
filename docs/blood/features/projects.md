@@ -103,7 +103,6 @@ On Linux, two disposable servers showed both machine names and the source sign-i
 
 - [ ] (S) Match the folder and branch icons in the three menus to Swift. waits for client-look
 - [ ] (S) Compare the disconnected and removed states in both appearances. waits for Pictures of the Swift app to compare with
-- [ ] (S) Open Manage Machines from the machine picker. waits for client-settings
 - [ ] (L) Start a side chat in the selected pane and keep the draft there if sending fails. waits for client-layout
 - [ ] (M) Check that a prepared sandbox opens my chat once with the right project after a failed start or reconnect. waits for client-sandboxes
 - [ ] (M) Check a private clone through Git sign-in, copying the code, waiting, expiry and retry on the chosen machine. waits for a Git test account

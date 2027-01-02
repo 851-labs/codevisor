@@ -1,0 +1,176 @@
+namespace client.pages
+
+/// Where a pane was when it closed.
+// Independent: a tab can have a name of its own whether it was selected or not.
+struct Spot { tab: str, name: Option<str>, pane: kit.dock.PaneId, before: kit.dock.Tree, was_selected: bool }
+
+fn State.spot_of(s: State, i: u64, pane: kit.dock.PaneId) -> Spot {
+    let tab = s.tabs[i]
+    Spot {
+        tab: tab.id.text.clone(), name: tab.name.clone(), pane, before: tab.panes.tree.clone()
+        was_selected: s.selected == i
+    }
+}
+
+/// What the machine keeps comes back. A whole tab does so at once, when there is an answer for each of its panes. Gives
+/// the reason.
+fn State.return_refused(mut s: State, mut cmds: ui.Cmds<Msg>) -> Option<str> {
+    let out: Option<str> = .None
+    loop {
+        let i = s.removals.find_index({ r => r.progress is .Refused(_) && !s.is_closing_with(r) }) ?? return out
+        let r = s.removals.remove(i) catch { std.NotFound => return out }
+        if r.progress is .Refused(why) { out = .Some(why.clone()) }
+        s.put_back(move r, mut cmds)
+    }
+}
+/// Whether another pane of the same tab has no answer yet.
+priv fn State.is_closing_with(s: State, r: Removal) -> bool {
+    let .Some(spot) = r.spot else { return false }
+    s.removals.any({ other =>
+        other.progress is .Queued | .Sending(_) && other.spot is .Some(its) && its.tab == spot.tab
+    })
+}
+
+/// The machine keeps a pane that somebody closed. It goes back to its place with what was in it, or gets a tab of its
+/// own when the splits were arranged anew in the meantime.
+fn State.put_back(mut s: State, move r: Removal, mut cmds: ui.Cmds<Msg>) {
+    let k = s.remote.find_index({ t => t.id.text == r.id }) ?? return
+    if s.locate(r.id).is_some() { return }
+    let tab = Tab.remote(s.remote[k], s.recent_files.root)
+    let selects = false
+    let beside: Option<u64> = .None
+    if r.spot is .Some(spot) {
+        if s.index_of(spot.tab) is .Some(i) {
+            let back = s.tabs[i].panes.change(cmds.now()) { mut tree => tree.put_back(spot.before, spot.pane) }
+            if back { beside = .Some(i) }
+        } else {
+            tab.panes = kit.dock.State.new(spot.before.alone(spot.pane))
+            tab.name = spot.name.clone()
+            // Nobody went on to another tab than the one that took its place.
+            selects = spot.was_selected && s.selected == std.num.min(r.index, s.tabs.len() - 1)
+        }
+        if beside.is_some() || s.index_of(spot.tab).is_none() {
+            tab.id.text = spot.tab.clone()
+            tab.leaves[0].pane = spot.pane
+            tab.leaves[0].wire_id = leaf_key(spot.tab, spot.pane)
+        }
+    }
+    if beside.is_none() && s.index_of(tab.id.text).is_some() {
+        s.opened += 1
+        tab.id.text = "new-${s.opened}"
+    }
+    if s.recent.find_index({ e => e.source.matches(r.id) }) is .Some(j) {
+        let entry = s.recent.remove(j) catch { std.NotFound => return }
+        if entry.descriptor == tab.leaves[0].descriptor || entry.descriptor is .Chat { id, .. }
+            && tab.leaves[0].descriptor is .Chat { id: other, .. } && other == id {
+            s.restore_content(move entry.kept, entry.address, mut tab, mut cmds)
+        }
+    }
+    if beside is .Some(i) {
+        for leaf in move tab.leaves { s.tabs[i].leaves.push(move leaf) }
+        return s.give_keyboard(r, mut cmds)
+    }
+    // A pane of a split stands after the tab that it was in.
+    let at = if r.spot is .Some(spot) && s.index_of(spot.tab) is .Some(i) { i + 1 } else {
+        std.num.min(s.tabs.len(), r.index)
+    }
+    kit.reorder.insert_item(mut s.tabs, at, move tab)
+    if selects { s.selected = at } else if at <= s.selected { s.selected += 1 }
+    s.give_keyboard(r, mut cmds)
+}
+
+/// To the pane that had it when it closed, and not to the others of its tab, which may come back before it.
+priv fn State.give_keyboard(s: State, r: Removal, mut cmds: ui.Cmds<Msg>) {
+    let .Some(spot) = r.spot else { return }
+    if spot.before.focused() != spot.pane { return }
+    let (i, j) = s.locate(r.id) ?? return
+    if i == s.selected && s.tabs[i].focused_leaf() == j { s.go_to_pane(i, s.tabs[i].leaves[j].pane, mut cmds) }
+}
+
+priv fn shared(name: str, content: client.workspaces.TabContent) -> client.workspaces.Tab {
+    client.workspaces.Tab {
+        id: client.workspaces.TabId { text: name.clone() }, title: name.clone(), content: content.clone()
+        resource: .Some("resource-$name")
+    }
+}
+priv fn refuse(mut s: State, pane: str, n: u64, mut c: ui.Cmds<Msg>) {
+    let id = core.RequestId.new(n)
+    let _ = s.on(.Removing(pane.clone(), id), mut c)
+    let workspace = s.id.clone()
+    let _ = s.on(.Written(client.pane_sync.Answer {
+        workspace, id, result: .Err(.Refused { status: 409, message: "Busy" })
+    }), mut c)
+}
+/// Notes, and a tab of an editor with a page on its right.
+priv fn arranged(mut c: ui.Cmds<Msg>) -> State {
+    let s = State.new(client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "demo" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }
+        tabs: [shared("notes", .File { path: "notes.md" }), shared("editor", .File { path: "a.ts" }), shared("more", .Changes)]
+    })
+    let _ = s.on(.Tab(.Select("editor")), mut c)
+    let _ = s.on(.MoveTabIntoSplit("more", .Right), mut c)
+    s
+}
+
+test "a pane that the machine keeps goes back into its split with the keyboard" {
+    let c = ui.Cmds.new<Msg>()
+    let s = arranged(mut c)
+    let i = s.selected
+    let before = s.tabs[i].panes.tree.store_shares()
+    let (tab, pane) = (s.selected_id().to_owned(), s.tabs[i].panes.focused())
+    assert s.tabs.len() == 2 && s.tabs[i].leaves.len() == 2
+    let closed = s.tabs[i].leaves[s.tabs[i].focused_leaf()].origin.key() ?? return assert false
+    let _ = s.on(.ClosePane(tab.clone(), pane), mut c)
+    assert s.tabs[i].leaves.len() == 1
+    refuse(mut s, closed.text, 7, mut c)
+    assert s.tabs.len() == 2 && s.tabs[i].panes.tree.store_shares() == before && s.tabs[i].panes.focused() == pane
+    assert s.tabs[i].leaves.len() == 2 && s.locate(closed.text).is_some() && s.recent.is_empty()
+}
+
+test "a pane gets a tab of its own once the split was arranged anew" {
+    let c = ui.Cmds.new<Msg>()
+    let s = arranged(mut c)
+    let i = s.selected
+    let (tab, pane) = (s.selected_id().to_owned(), s.tabs[i].panes.focused())
+    let closed = s.tabs[i].leaves[s.tabs[i].focused_leaf()].origin.key() ?? return assert false
+    let _ = s.on(.ClosePane(tab, pane), mut c)
+    let _ = s.run(.SplitDown, mut c)
+    refuse(mut s, closed.text, 7, mut c)
+    assert s.tabs.len() == 3 && s.tabs[i].leaves.len() == 2 && s.locate(closed.text).is_some()
+}
+
+test "a split tab that the machine keeps comes back whole and is selected again" {
+    let c = ui.Cmds.new<Msg>()
+    let s = arranged(mut c)
+    let i = s.selected
+    let tab = s.selected_id().to_owned()
+    let before = s.tabs[i].panes.tree.store_shares()
+    let _ = s.on(.Tab(.Close(tab.clone())), mut c)
+    assert s.tabs.len() == 1 && s.removals.len() == 2
+    refuse(mut s, "editor", 7, mut c)
+    assert s.tabs.len() == 1
+    refuse(mut s, "more", 8, mut c)
+    assert s.tabs.len() == 2 && s.selected_id() == tab && s.tabs[i].panes.tree.store_shares() == before
+    assert s.removals.is_empty()
+}
+
+test "a shell ends when the machine has let its pane go, and lives on when it keeps it" {
+    let c = ui.Cmds.new<Msg>()
+    for keeps in [true, false] {
+        let s = arranged(mut c)
+        let target = client.workspaces.Target {
+            machine: s.machine.clone(), workspace: s.id.clone(), tab: "editor", pane: 1, resource: .Some("resource")
+        }
+        let _ = s.on(.Tab(.Close("notes")), mut c)
+        s.removals[0].shell = .Some((target, "session"))
+        if keeps { refuse(mut s, "notes", 7, mut c) } else {
+            let id = core.RequestId.new(7)
+            let _ = s.on(.Removing("notes", id), mut c)
+            assert s.closing_shells.is_empty()
+            let workspace = s.id.clone()
+            let _ = s.on(.Written(client.pane_sync.Answer { workspace, id, result: .Ok(()) }), mut c)
+        }
+        assert s.closing_shells.is_empty() == keeps
+    }
+}

@@ -8,7 +8,6 @@
 - [ ] (M) Retry a promotion or mode change the server refuses without starting another chat.
 - [ ] (L) Return to the same address after quitting with a live Chromium page open. Linux samples cover reopening. waits for client-mac
 - [ ] (L) Resize and drag at 120 Hz while a chat streams and a terminal prints. Follow the pointer without dropped frames and let hidden panes sleep. waits for client-files
-- [ ] (M) If the server refuses a move, rename, open or close, explain why and restore the original split, focus and unsent work without duplicating a pane.
 - [ ] (M) Return to a bot’s split from a real Thread or Agent without losing the draft, focus or sizes. The scratch bots had neither.
 - [ ] (M) Open Desktop and Simulator in splits, switch away and back and reopen the same display or device. waits for client-desktops and client-simulators
 - [ ] (M) Find installed plugin panes as they load, open them and reopen them with their settings. waits for client-plugins
@@ -22,6 +21,8 @@ A completed browser visit updates the pane title and address. The navigation jou
 Bots use one split tree around their existing conversation. Shared panes from the machine join it without taking focus. The device saves the tree under the bot workspace and reattaches the existing conversation when it opens. The palette omits tab and reopen actions. On Linux, two scratch profiles shared Changes. Full Transcript and switching bots preserved the draft and focus, and quitting and reopening restored a 770-point first pane and focus on Changes.
 
 Close, rename and reorder work while a machine is away. The navigation journal remembers the previous title or position alongside each change. When reconnecting, keep a newer value from another device for that field and replay the rest. On Linux, verified a rename, move and close through an offline restart against a scratch server, then a conflicting rename from a second profile.
+
+If the machine refuses a change, an alert says what didn’t work and gives the reason. A tab that couldn’t move goes back. A pane that couldn’t close returns to its split with its size, its contents and the keyboard. A closed split tab comes back as a whole, after an answer for each of its panes. If somebody arranged the split anew in the meantime, the pane gets a tab of its own. The client ends a shell only after the machine has let its pane go, so a program in a terminal runs on. On Linux, a proxy in front of a scratch server refused opening, moving and closing while a terminal counted. Side tabs have no rename yet.
 
 File pickers are local until a file is chosen. Sharing the root directory as a file made every picker claim the same resource and could close a different split. When reopening a picker shared by an older client, choosing a file updates that pane in place. The device keeps the chosen path until navigation confirms it.
 

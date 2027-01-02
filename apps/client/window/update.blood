@@ -176,6 +176,8 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                     .Some(.Preview(g)) => s.preview_files(g.machine.text, g.files, g.index, g.focus, mut cmds)
                     .Some(.AddProject) => s.run(.NewProject, mut cmds)
                     .Some(.ManageProjects(group)) => s.manage_projects(move group, mut cmds)
+                    .Some(.ManageMachines) =>
+                        s.open_settings(.Some(client.settings.places.Link { place: .Machines }), now)
                     .Some(.ManageSandboxes) =>
                         s.open_settings(.Some(client.settings.places.Link { place: .Sandboxes }), now)
                     .Some(.Setup(machine, source)) => {

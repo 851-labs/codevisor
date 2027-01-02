@@ -119,6 +119,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             if s.favorite_action(.Machine(known.machines.len()), m, menu, mut c) { return .None }
             if s.machines.on(move m, menu, mut c) is .Some(pick) {
                 if pick.id == menu.selected && !(s.capacity() is .Blocked(_)) { return .None }
+                if pick.id == ":machines" { return .Some(.ManageMachines) }
                 if pick.id == ":sandboxes" { return .Some(.ManageSandboxes) }
                 s.pick_host(pick.id, known)
             }
