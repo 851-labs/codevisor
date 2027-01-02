@@ -41,10 +41,13 @@ priv fn shown(a: client.cloud.Account, device: Option<str>) -> Vec<str> {
 }
 test "what is left of this computer from an earlier sign-in is not shown, and other machines are" {
     let a = client.cloud.Account { session: .Checking, machines: [
-        entry("now", "Desk", true), entry("before", "Desk", false), entry("namesake", "Desk", true)
-        entry("box", "Box", false)
+        client.cloud.Machine { server: .Some("server-1"), ..entry("now", "Desk", true) }
+        client.cloud.Machine { server: .Some("server-1"), ..entry("before", "Old name", false) }
+        client.cloud.Machine { server: .Some("server-2"), ..entry("namesake", "Desk", false) }
+        entry("unnamed", "Desk", false)
     ] }
-    assert shown(a, .Some("now")) == [here().text, "cloud:namesake", "cloud:box"]
+    // Another computer of the same name stays, also while it is off or too old to say which server it has.
+    assert shown(a, .Some("now")) == [here().text, "cloud:namesake", "cloud:unnamed"]
     assert shown(a, .None).len() == 5
 }
 
