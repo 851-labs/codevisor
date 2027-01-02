@@ -108,8 +108,19 @@ describe("folders", () => {
   })
 })
 
+const withLongPathsThatNodeGivesGitFrom123 = (env) => {
+  if (process.platform !== "win32") return { ...env }
+  const at = env.GIT_CONFIG_COUNT ?? "0"
+  return {
+    ...env,
+    GIT_CONFIG_COUNT: String(Number(at) + 1),
+    [`GIT_CONFIG_KEY_${at}`]: "core.longpaths",
+    [`GIT_CONFIG_VALUE_${at}`]: "true"
+  }
+}
+
 describe("the shell environment", () => {
-  it("is resolved alike", async () => {
+  it("is resolved alike, but Node lets Git use long paths on Windows only from 0.1.123", async () => {
     const [inNode, inBlood] = await Promise.all([
       nodeCheckouts().gitEnvironment(),
       started.runner.checkouts.gitEnvironment()
@@ -119,7 +130,7 @@ describe("the shell environment", () => {
       delete inNode[name]
       delete inBlood[name]
     }
-    assert.deepEqual(inBlood, { ...inNode })
+    assert.deepEqual(inBlood, withLongPathsThatNodeGivesGitFrom123(inNode))
   })
 
   it("finds the same git", async () => {
