@@ -110,6 +110,7 @@ pub layer Live(
         let page = Open { machine: machine.clone(), endpoint: endpoint.url.clone(), operation: .Session }
         line.with { mut l => l.ask(machine, move page) }
     }
+    fn way(machine: client.workspaces.MachineId) -> Option<u64> { .Some(std.hash.fnv1a(line_to(machine)?)) }
     fn diagnose(machine: client.workspaces.MachineId, authority: str) -> core.RequestId {
         let endpoint = client.calls.Addresses.address(machine)
         let page = Open {

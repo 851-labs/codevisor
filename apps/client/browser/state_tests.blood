@@ -425,3 +425,46 @@ test "a hint of the page shows under the pointer, and goes with the page" {
     d.advance_ms(2000)
     assert d.page.state.tips.visible_text() == ""
 }
+
+/// Says only which way leads to the machine now.
+priv layer Ways(now: view std.sync.Mutex<Option<u64>>): client.web.Routes {
+    fn connect(_machine: client.workspaces.MachineId) -> core.RequestId { core.RequestId.new(1) }
+    fn way(_machine: client.workspaces.MachineId) -> Option<u64> { now.with { w => w.clone() } }
+    fn diagnose(_machine: client.workspaces.MachineId, _authority: str) -> core.RequestId { core.RequestId.new(1) }
+    fn restore(_machine: client.workspaces.MachineId, _pane: str) -> core.RequestId { core.RequestId.new(1) }
+    fn publish(_machine: client.workspaces.MachineId, _pane: str, _navigation: client.web.Navigation) {}
+    fn take() -> Vec<client.web.Reply> { [] }
+}
+
+test "a page that lost its machine opens again by itself over the next way, and tries each only once" {
+    let now: std.sync.Mutex<Option<u64>> = std.sync.Mutex.new(.Some(1))
+    defer { let _ = std.sync.Mutex.into_inner(move now) }
+    let machine = client.workspaces.MachineId { text: "one" }
+    provide { Ways(now) } {
+        for lost in [Load.Failed(webview.Page { slot: 42 }, -130), Load.Unavailable(-130)] {
+            now.with { mut w => w = .Some(1) }
+            let s = State { way: .Some(1), ..opened() }
+            s.load = lost
+            s.take_new_way(machine)
+            assert s.next.is_none()
+            now.with { mut w => w = .None }
+            s.take_new_way(machine)
+            assert s.next.is_none()
+            now.with { mut w => w = .Some(2) }
+            s.take_new_way(machine)
+            assert s.next == .Some(.Visit(HOME.clone()))
+            // What somebody asks for meanwhile comes first.
+            s.next = .Some(.Back)
+            s.take_new_way(machine)
+            assert s.next == .Some(.Back)
+            s.next = .None
+            s.way = .Some(2)
+            s.take_new_way(machine)
+            assert s.next.is_none()
+        }
+        let other = State { way: .Some(1), ..opened() }
+        other.load = .Failed(webview.Page { slot: 42 }, -105)
+        other.take_new_way(machine)
+        assert other.next.is_none()
+    }
+}

@@ -38,6 +38,18 @@ node "$tools/try-app.mjs" build/trial build/trial-keys
 
 It installs the app, opens it, starts it a second time, opens a link, takes an update that works and one that crashes, installs over the newer version and removes everything.
 
+### A window of ours over another program
+
+`presses.ps1` shows what another program gets while a window of ours floats over it, such as the panel of a call. It opens a plain window that writes each press and each text to a file, and presses the real mouse for you.
+
+```powershell
+Start-Process powershell -ArgumentList '-NoProfile', '-File', "$tools/presses.ps1", '-Log', 'build/presses.log'
+& "$tools/presses.ps1" -Press 170,80                          # between two parts of the panel: the log gets a line
+& "$tools/presses.ps1" -Press 235,110 -From 170,150 -After 5  # on a button, 5 ms after the pointer was beside it
+```
+
+The button has to do its work and the log stays as it was. `text` lines tell whether the other program kept the keyboard. At 125 % and above, give places as they would be at 100 %.
+
 ## Optional signing
 
 Before distribution, obtain publisher Authenticode signing access and a timestamp service, and check signatures and the install on a bare Windows 11 desktop for each architecture.

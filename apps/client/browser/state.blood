@@ -33,6 +33,8 @@ pub struct State {
     priv original: Option<client.web.Favicon> = .None
     pub icon: ui.ImageId = ui.ImageId.none()
     priv load: Load = .Unopened
+    /// The way to the machine when this page was last opened (`client.web.Routes.way`).
+    priv way: Option<u64> = .None
     priv history: webview.History = .Neither
     priv next: Option<webview.Navigation> = .None
     priv visit: Option<client.web.Visit> = .None
@@ -116,6 +118,7 @@ pub fn State.turn(
     let changed = false
     if s.load is .Closed { return false }
     if s.load is .Sample && s.next.is_none() { return false }
+    s.take_new_way(machine)
     if s.load is .Restoring(id) {
         if s.next.is_none() {
             let i = replies.find_index({ r => r.id == id }) ?? return false
@@ -159,6 +162,7 @@ pub fn State.turn(
             if s.load is .Starting(_) && s.surface is .Typed(_) { s.commands.push(.Keyboard(true)) }
             return true
         }
+        s.way = client.web.Routes.way(machine)
         s.load = .Connecting(client.web.Routes.connect(machine))
         window.prepare()
         return true
