@@ -10,6 +10,8 @@ enum DraftCatalog {
     Loading(core.RequestId, Option<client.models.Selection>)
     Failed(str, Option<client.models.Selection>)
     Empty
+    /// The machine still checks who is signed in to the harness of the last choice, or to any. `all` are ready.
+    Checking { all: Vec<client.models.Harness>, last: Option<client.models.Selection> }
     Ready { all: Vec<client.models.Harness>, selected: u64 }
 }
 pub enum DraftAction { Manage, SignIn(str), Refresh }
@@ -73,6 +75,7 @@ fn Draft.title(d: Draft) -> str {
         .Recheck(_) | .Loading(_, _) => "Loading harnesses…"
         .Failed(reason, _) => "$reason · Harnesses…"
         .Empty => if d.sign_ins.is_empty() { "No available harnesses" } else { "Sign in to use a harness…" }
+        .Checking { .. } => CHECKING
         .Ready { all, selected } => selected_title(all[selected])
     }
 }
@@ -80,11 +83,14 @@ fn Draft.menu(d: Draft) -> ui.Menu<Msg> {
     let menu = ui.Menu.new<Msg>()
     if d.catalog is .Recheck(_) | .Loading(_, _) { return menu }
     if d.catalog is .Ready { all, selected } { available(all, selected, mut menu) }
-    if !d.sign_ins.is_empty() && d.catalog is .Ready { .. } { menu.line() }
+    if d.catalog is .Checking { all, .. } {
+        for h in all { menu.item(h.title, .DraftPick(.Harness(h.id.clone()))) }
+    }
+    if !d.sign_ins.is_empty() && !menu.is_empty() { menu.line() }
     for h in d.sign_ins {
         menu.item("Sign in to use ${h.title}…", .DraftAction(.SignIn(h.id.clone())))
     }
-    if !d.sign_ins.is_empty() || d.catalog is .Ready { .. } { menu.line() }
+    if !menu.is_empty() { menu.line() }
     menu.item("Refresh Harnesses", .DraftAction(.Refresh))
     menu.item("Manage Harnesses…", .DraftAction(.Manage))
     menu
@@ -113,6 +119,10 @@ priv fn available(all: Vec<client.models.Harness>, selected: u64, mut menu: ui.M
 pub enum DraftPick { Harness(str), Account(str, str), Parameter(client.models.OptionId, str) }
 
 fn Draft.pick(mut d: Draft, move pick: DraftPick) {
+    // Whoever doesn't want to wait for the check takes a harness that is ready.
+    if d.catalog is .Checking { all, .. } && pick is .Harness(id) && all.any({ h => h.id == id }) {
+        d.catalog = .Ready { all: all.clone(), selected: 0 }
+    }
     if !(d.catalog is .Ready { .. }) { return }
     let .Ready { all, selected } = std.mem.replace(mut d.catalog, .Empty) else { return }
     let index = selected
@@ -161,15 +171,26 @@ fn State.start_draft(mut s: State, move target: Target, id: core.RequestId) {
 }
 fn Draft.receive(mut d: Draft, move entries: Vec<client.models.Harness>) {
     let all: Vec<client.models.Harness> = []
+    let checked: Vec<str> = []
     d.sign_ins = []
     for h in move entries {
-        if h.access is .SignIn { d.sign_ins.push(move h) } else { all.push(move h) }
+        match h.access {
+            .SignIn => d.sign_ins.push(move h)
+            .Checking => checked.push(h.id.clone())
+            .Available => all.push(move h)
+        }
     }
+    let last: Option<client.models.Selection> = .None
+    if d.catalog is .Loading(_, previous) { last = previous.clone() }
+    // Nobody is moved to another harness because the check of their own takes longer.
+    let waits = if last is .Some(one) && checked.contains(one.harness_id) { true }
+        else { all.is_empty() && !checked.is_empty() }
+    if waits { d.catalog = .Checking { all: move all, last: move last }; return }
     if all.is_empty() { d.catalog = .Empty; return }
     let index = 0u64
-    if d.catalog is .Loading(_, .Some(last)) && all.find_index({ h => h.id == last.harness_id }) is .Some(i) {
+    if last is .Some(one) && all.find_index({ h => h.id == one.harness_id }) is .Some(i) {
         index = i
-        let _ = d.choices.insert(last.harness_id.clone(), last.clone())
+        let _ = d.choices.insert(one.harness_id.clone(), one.clone())
     }
     for h in mut all {
         let last = d.choices.get(h.id) ?? continue
@@ -198,7 +219,8 @@ fn offers(opt: client.models.Parameter, value: str) -> bool {
 fn State.remembered_selection(s: State) -> Option<SavedSelection> {
     let .Draft(d) = s.picker else { return s.restored.clone() }
     let choice: Option<client.models.Selection> = match d.catalog {
-        .Recheck(previous) | .Loading(_, previous) | .Failed(_, previous) => previous.clone()
+        .Recheck(previous) | .Loading(_, previous) | .Failed(_, previous) | .Checking { last: previous, .. } =>
+            previous.clone()
         .Empty => .None
         .Ready { all, selected } => .Some(selection_for(all[selected]))
     }

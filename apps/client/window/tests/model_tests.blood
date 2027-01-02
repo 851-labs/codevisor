@@ -1,7 +1,9 @@
-/// The model of an open chat, while its machine still checks the accounts of its agents.
+/// The place of the model, while a machine still checks the accounts of its agents.
 namespace client.window
 
-/// Knows each chat, and no agent that is ready.
+priv const CHECKING: str = "Checking sign-in…"
+
+/// Knows each chat, and is still checking its agent.
 priv layer UncheckedModels: client.models.Models {
     let answers: std.sync.Mutex<Vec<client.models.Event>> = std.sync.Mutex.new([])
     let serial: std.sync.Mutex<u64> = std.sync.Mutex.new(900000)
@@ -9,7 +11,11 @@ priv layer UncheckedModels: client.models.Models {
         let id = core.RequestId.new(serial.with { mut n => n += 1; n })
         let answer: client.models.Answer = if request is .Session(_) {
             .Session(.Ok(client.models.Session { harness_id: "claude-code" }))
-        } else { .Catalog(.Ok([])) }
+        } else {
+            .Catalog(.Ok([client.models.Harness {
+                id: "claude-code", title: "Claude Code", access: .Checking, options: []
+            }]))
+        }
         answers.with { mut all => all.push(client.models.Event { id, answer: move answer }) }
         id
     }
@@ -35,13 +41,13 @@ test "an open chat shows its model once its machine has checked the agent" {
         let d = open_window(1280.0, client.samples.snapshot())
         open_workspace(mut d, "Add skin tones to the picker")
         provide { UncheckedModels } { hear_news(mut d) }
-        assert d.shows("Harness unavailable · Retry")
+        assert d.shows(CHECKING)
         say_checked("studio")
         hear_news(mut d)
-        assert d.shows("Harness unavailable · Retry")
+        assert d.shows(CHECKING)
         say_checked("laptop")
         hear_news(mut d)
-        assert !d.shows("Harness unavailable · Retry") && d.shows("Harness and model")
+        assert !d.shows(CHECKING) && d.shows("Harness and model")
     }
 }
 
@@ -56,12 +62,34 @@ test "the settings of a bot show its model once its machine has checked the agen
             d.send_msg(.Bots(.Editor(.Begin(.Edit))))
             hear_news(mut d)
         }
-        assert d.says("Harness unavailable") && !d.shows("Effort")
+        assert d.says(CHECKING) && !d.shows("Effort")
         say_checked("laptop")
         hear_news(mut d)
-        assert d.says("Harness unavailable")
+        assert d.says(CHECKING)
         say_checked("studio")
         hear_news(mut d)
-        assert !d.says("Harness unavailable") && d.shows("Effort")
+        assert !d.says(CHECKING) && d.shows("Effort")
+    }
+}
+
+test "New Chat and a side chat don't ask for a sign-in while the check runs, and take a message" {
+    for is_side in [false, true] {
+        provide { client.samples.Everything } {
+            let d = open_window(1280.0, client.samples.snapshot())
+            if is_side {
+                open_workspace(mut d, "Chart token spend per model")
+                press(mut d, .NewTab)
+                rest(mut d)
+                d.click("Side Chat")
+            }
+            provide { UncheckedModels } { hear_news(mut d) }
+            assert d.shows(CHECKING) && !d.says("Sign in to use")
+            assert d.focused_name().starts_with("Message")
+            d.type_text("Check the tests")
+            say_checked("laptop")
+            say_checked("studio")
+            hear_news(mut d)
+            assert !d.says(CHECKING) && d.shows("Harness and model") && d.says("Check the tests")
+        }
     }
 }

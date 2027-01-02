@@ -166,7 +166,7 @@ priv fn sample_answer(
             messages: [reply()], has_more: false
         }))
         .Options => return .Options(.Ok(choices()))
-        .Models => return .Models(.Ok([
+        .Models => return .Models(.Ok(.Listed([
             client.workspaces.BotModel {
                 harness: "codex", option: "model", value: "quick", harness_name: "Codex", title: "Quick"
                 parameters: [client.workspaces.BotParameter {
@@ -179,7 +179,7 @@ priv fn sample_answer(
             client.workspaces.BotModel {
                 harness: "codex", option: "model", value: "deep", harness_name: "Codex", title: "Deep"
             }
-        ]))
+        ])))
         .List => return .Listed(.Ok(records.clone()))
         .Create(body) => {
             let b = bot(body.name, "sunny", "none", "none")

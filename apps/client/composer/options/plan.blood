@@ -13,7 +13,8 @@ pub fn State.build_mode(mut s: State) -> BuildMode {
         }
         .Failed(reason) => return .Failed(reason.clone())
         .Draft(_) => return .Failed("Open the chat before implementing this plan.")
-        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Pending(_, _) | .Saving(_, _, _) => return .Waiting
+        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Checking(_) | .Pending(_, _) | .Saving(_, _, _) =>
+            return .Waiting
     }
     for option in h.options {
         if !is_mode(option.id) { continue }
@@ -58,6 +59,7 @@ pub fn State.observe_mode(mut s: State, mode: client.chats.Mode) {
     s.picker = match move std.mem.replace(mut s.picker, .Initial) {
         .NeedCatalog(session) => { read_in_mode(mut session, mode); .NeedCatalog(move session) }
         .Loading(id, session) => { read_in_mode(mut session, mode); .Loading(id, move session) }
+        .Checking(session) => { read_in_mode(mut session, mode); .Checking(move session) }
         .Ready(h) => { take_mode(mut h, mode); .Ready(move h) }
         .Refused(h, why) => { take_mode(mut h, mode); .Refused(move h, move why) }
         .Pending(h, pick) => { take_mode(mut h, mode); .Pending(move h, move pick) }

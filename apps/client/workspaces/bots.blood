@@ -25,6 +25,8 @@ pub struct BotModel {
     pub harness: str, pub option: str, pub value: str, pub title: str
     pub parameters: Vec<BotParameter> = []
 }
+/// `Checking` while nothing can be used yet and the machine still checks who is signed in. It says so when it knows.
+pub enum BotModels { Listed(Vec<BotModel>), Checking }
 @derive(std.Json) @std.Json(rename_all: "camelCase") pub struct ThreadPage {
     pub messages: Vec<api.ThreadMessage>, pub has_more: bool
 }
@@ -50,7 +52,7 @@ pub enum BotAnswer {
     Ordered(Result<api.Workspace, api.Failure>)
     Projects(Result<Vec<api.Project>, api.Failure>)
     Sections(Result<api.SyncDocument, api.Failure>)
-    Models(Result<Vec<BotModel>, api.Failure>)
+    Models(Result<BotModels, api.Failure>)
     Listed(Result<Vec<api.Bot>, api.Failure>)
     Saved(Result<api.Bot, api.Failure>)
     Deleted(Result<(), api.Failure>)
