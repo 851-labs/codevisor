@@ -5,7 +5,8 @@ namespace ui
 
 /// Text up to byte `end` in one font. `mark` is the caller's, to find its colors again.
 /// `pad` is empty room on both sides, also of each part when lines break it. The caller may paint there. No run counts it.
-@derive(Copy, Eq) pub struct RichSpan { pub end: u32, pub font: ui.Font, pub mark: u32 = 0, pub pad: f32 = 0.0 }
+/// `after` is more of it behind the span alone.
+@derive(Copy, Eq) pub struct RichSpan { pub end: u32, pub font: ui.Font, pub mark: u32 = 0, pub pad: f32 = 0.0, pub after: f32 = 0.0 }
 
 /// Bytes `start..end` drawn together. `x` counts from the start of the line.
 @derive(Copy, Eq) pub struct RichRun { pub start: u32, pub end: u32, pub span: u32, pub line: u32, pub x: f32, pub w: f32 }
@@ -84,6 +85,10 @@ struct RichPen {
     /// The room after the span placed last, which it takes if the line ends inside of it.
     tail: f32 = 0.0
 }
+
+/// The room behind the last of a span.
+@budget(max_heap_allocs: 0)
+priv fn ui.RichSpan.behind(span: ui.RichSpan) -> f32 { span.pad + span.after }
 
 /// The room that the line keeps after what was placed last.
 fn RichPen.leave(mut pen: RichPen, pad: f32) {
@@ -193,7 +198,7 @@ priv fn View.word_width<Msg>(mut v: ui.View<Msg>, mut t: ui.RichText, pen: RichP
         let end = std.num.min(to, spans[s].end.to_u64())
         let (w, known) = v.measure_known(b[i..end], spans[s].font)
         if !known { t.exact = false }
-        total += w + spans[s].pad + if i == from { t.lead(pen, spans, s) } else { spans[s].pad }
+        total += w + spans[s].behind() + if i == from { t.lead(pen, spans, s) } else { spans[s].pad }
         i = end
     }
     total
@@ -208,7 +213,7 @@ priv fn View.place_word<Msg>(mut v: ui.View<Msg>, mut t: ui.RichText, mut pen: R
         let w = v.measure_bytes(b[i..end], spans[span].font)
         pen.x += t.lead(pen, spans, span)
         t.place(mut pen, i.to_u32(), end.to_u32(), span.to_u32(), w)
-        if end == spans[span].end.to_u64() { pen.leave(spans[span].pad) } else { pen.tail = spans[span].pad }
+        if end == spans[span].end.to_u64() { pen.leave(spans[span].behind()) } else { pen.tail = spans[span].behind() }
         i = end
     }
 }
@@ -222,7 +227,7 @@ priv fn View.break_word<Msg>(mut v: ui.View<Msg>, mut t: ui.RichText, mut pen: R
         let n = std.num.min(std.text.next_grapheme_bytes(b, i), std.num.min(to, spans[span].end.to_u64())) - i
         let (w, known) = v.measure_known(b[i..i + n], spans[span].font)
         if !known { t.exact = false }
-        let pad = spans[span].pad
+        let pad = spans[span].behind()
         if pen.x > 0.0 && pen.x + t.lead(pen, spans, span) + w + pad > width { t.close_line(mut pen, i.to_u32()) }
         pen.x += t.lead(pen, spans, span)
         t.place(mut pen, i.to_u32(), (i + n).to_u32(), span.to_u32(), w)

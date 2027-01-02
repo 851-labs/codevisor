@@ -103,10 +103,10 @@ priv fn paint_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Lin
     let gutter = spot.gutter
     if line.output_style is .Patch {
         draw_patch_header(mut v, g, r, line, spot, top, first)
-    } else if !(line.output_style is .Plain) {
+    } else if line.is_card() {
         let at = ui.Rect.new(r.x + first.x - 8.0, top, first.w + 16.0, spot.h)
         let _ = v.paint_rect(ui.PaintRect {
-            at, fill: g.p.mixed_ink(0.035), radius: 8.0, border_w: 1.0, border_color: g.p.separator
+            at, fill: card_fill(g.p), radius: 8.0, border_w: 1.0, border_color: g.p.separator
         })
     }
     let a = g.text_drawing(r, [])
@@ -117,7 +117,9 @@ priv fn paint_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Lin
             if k > spot.first_body { paint_patch(mut v, g, r, b, top + b.y - first.y, gutter) }
         }
         let printed = r.doc.blocks[b.block].kind is .ToolOutput
-        let inset: f32 = if line.has_leading_arrow { 4.0 } else if printed { 3.0 } else { 0.0 }
+        let inset: f32 = if line.has_leading_arrow { 4.0 } else if line.is_card() && !(line.output_style is .Patch) {
+            g.p.size(.Body) / kit.BODY_FONT_SIZE * PRINTED_PADDING
+        } else if printed { 3.0 } else { 0.0 }
         if printed && !line.has_leading_arrow { draw_side_rule(mut v, g, r.x, top, spot.h) }
         kit.markdown.paint_body(mut v, a, b, r.x + b.x, top + inset + b.y - first.y)
     }
@@ -176,7 +178,8 @@ priv fn draw_work_line(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line:
     let lit = has && v.is_focused(v.scope_id().child("head"))
     // All of the row is the button, also beside its words.
     let head = v.open_stack("head", ui.Box { w: .Fixed(w), h: .Fixed(spot.h) })
-    let x: f32 = if line.symbol.is_none() { 0.0 } else if line.is_in_group { 26.0 } else { SYMBOL_SLOT }
+    // What has no symbol inside of a group, as “Show full output”, belongs to the step above it.
+    let x: f32 = if line.is_in_group { 26.0 } else if line.symbol.is_none() { 0.0 } else { SYMBOL_SLOT }
     let base = g.row_baseline(spot.h)
     let link = line.link_text()
     let words = if link is .Some(link) { draw_line_link(mut v, g, link, x, base, w) } else {
@@ -188,11 +191,11 @@ priv fn draw_work_line(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line:
     if has {
         let look: Chevron = if lit || line.symbol.is_none() || line.is_in_group { .Trailing } else { .TrailingOnHover }
         let arrow_space: f32 = 13.0
-        let arrow = std.num.min(w - arrow_space, end + 7.5)
+        let arrow = std.num.min(w - arrow_space, end + 5.5)
         let progress: f32 = if line.opens_message && line.open { 1.0 } else { spot.open_progress }
-        if group { Chevron.Leading.draw(mut v, progress, ink, 2.0, spot.h / 2.0 - 6.0) }
+        if group { Chevron.Leading.draw(mut v, progress, g.p.tertiary, 2.0, spot.h / 2.0 - 6.0) }
         else if !(line.placement is .Header) || lit || !line.open {
-            look.draw(mut v, progress, ink, arrow, spot.h / 2.0 - 6.0)
+            look.draw(mut v, progress, g.p.tertiary, arrow, spot.h / 2.0 - 6.0)
         }
         if lit { draw_focus_ring(mut v, g, arrow + arrow_space, spot.h) }
         kit.set_accessibility_label(mut v, line.title)
@@ -247,7 +250,7 @@ priv fn draw_line_title(mut v: ui.View<Msg>, g: DrawContext, line: Line, x: f32,
     kit.paint_text(mut v, words, x, base, wide, font, ink)
     (x, x + std.f32.ceil(wide))
 }
-/// The same for one with a link, with a quiet dashed line under the name.
+/// The same for one with a link. The line looks like the others until the pointer or the keyboard is at the name.
 priv fn draw_line_link(mut v: ui.View<Msg>, g: DrawContext, link: LinkText, x: f32, base: f32, w: f32) -> (f32, f32) {
     let font = g.p.font(.Body)
     let ink = kit.markdown.TextColor.Secondary.color(g.p)
@@ -256,14 +259,8 @@ priv fn draw_line_link(mut v: ui.View<Msg>, g: DrawContext, link: LinkText, x: f
     let name = kit.truncated_or_full(short, link.name)
     let end = start + v.measure_text(name, font)
     kit.paint_text(mut v, link.prefix, x, base, start - x, font, ink)
-    // The name is a button of its own in AppKit, and sits half a point lower.
-    kit.paint_text(mut v, name, start, base + 0.5, end - start, font, ink)
-    let dot = start
-    while dot < end {
-        kit.fill_rect(mut v, ui.Rect.new(dot, base + 2.0, std.num.min(3.0, end - dot), 1.0), g.p.mixed_ink(0.25))
-        dot += 6.0
-    }
-    (start, end + 3.0)
+    kit.paint_text(mut v, name, start, base, end - start, font, ink)
+    (start, end)
 }
 /// The last part of a path.
 fn file_name(path: str) -> view str {

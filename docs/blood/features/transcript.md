@@ -72,7 +72,6 @@ Server-attributed task results, updates and messages from other agents stand in 
 - [x] (S) Retry an answer that an event or another agent started without its words looking like mine.
 - [x] (M) Recognize a machine that went offline before a preview loaded.
 - [ ] (L) Inspect pending edits and blocked or cancelled steps without losing my place.
-- [ ] (S) Read changed lines with the same space between the signs and the code as in the Mac app.
 - [x] (M) See image generation progress in the right place above the composer, cancel the request, understand failures and open the resulting image.
 - [x] (M) Recognize the app, skill or site behind a step by its name and icon and follow a workflow through a failed step.
 - [x] (S) Tell where the chat forked or earlier context was compacted.
