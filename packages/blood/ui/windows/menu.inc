@@ -185,10 +185,14 @@ uint64_t blood_ui_popup_menu(uint64_t host, uint64_t token, uint64_t style, floa
     HMENU popup = decode_menu(bytes, n);
     if (!popup)
         return 0;
-    float scale = effective_scale(s);
-    POINT at = {lroundf(x * scale), lroundf((y + height) * scale)};
+    // A menu that a button pulls down comes with its own corner, and with what is over it. Any other comes with its button.
+    const float scale = effective_scale(s), top = (style & 255) == 1 ? y : y + height;
+    POINT at = {lroundf(x * scale), lroundf(top * scale)};
     ClientToScreen(s->hwnd, &at);
-    UINT cmd = TrackPopupMenuEx(popup, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, s->hwnd, NULL);
+    // Without room below the button it opens over it.
+    TPMPARAMS button = {sizeof button, {at.x, at.y - lroundf(height * scale), at.x + 1, at.y}};
+    UINT cmd = TrackPopupMenuEx(popup, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_VERTICAL, at.x, at.y, s->hwnd,
+                                height > 0 ? &button : NULL);
     DestroyMenu(popup);
     choose_menu(s, cmd, ANSWER_POPUP, token);
     return 1;

@@ -491,6 +491,57 @@ static void test_surfaces(void) {
     DestroyWindow(page);
 }
 
+// A menu is its own window while the host waits for the choice.
+static RECT menu_at;
+static void CALLBACK measure_menu(HWND hwnd, UINT msg, UINT_PTR timer, DWORD time) {
+    (void)hwnd, (void)msg, (void)timer, (void)time;
+    GUITHREADINFO info = {.cbSize = sizeof info};
+    const HWND menu = FindWindowW(L"#32768", NULL);
+    if (!menu || !IsWindowVisible(menu) || !GetGUIThreadInfo(GetCurrentThreadId(), &info) || !info.hwndMenuOwner) return;
+    GetWindowRect(menu, &menu_at);
+    PostMessageW(info.hwndMenuOwner, WM_KEYDOWN, VK_ESCAPE, 1);
+}
+static void test_menu_places(void) {
+    const uint64_t host = blood_ui_open(640, 400, (void *)"Menus", 5, UI_WINDOW_STANDARD);
+    const HWND window = ui_win_hwnd_for_host(host);
+    const float scale = GetDpiForWindow(window) / 96.f;
+    const uint8_t menu[] = {2, 1, 1, 42, 0, 0, 0, 3, 0, 'N', 'e', 'w'};
+    assert(window);
+    ShowWindow(window, SW_SHOWNA);
+    const UINT_PTR timer = SetTimer(NULL, 0, 20, measure_menu);
+    for (unsigned style = 0; style < 4; style++) {
+        // A button from 40 to 64, with its menu 3 points under it. A menu for the pointer has no button.
+        const float y = style == 0 ? 64 : style == 1 ? 67 : 40, height = style == 0 ? 0 : style == 1 ? 27 : 24;
+        POINT under = {0, lroundf((style == 1 ? 67 : 64) * scale)};
+        ClientToScreen(window, &under);
+        menu_at = (RECT){0};
+        assert(blood_ui_popup_menu(host, 5, style, 50, y, 0, height, menu, sizeof menu));
+        assert(labs(menu_at.top - under.y) <= 2);
+    }
+    KillTimer(NULL, timer);
+    blood_ui_close(host);
+}
+
+// Runner.rest waits in the poll of one window, and the others go on moving meanwhile.
+static void test_ticks(uint64_t host) {
+    const uint64_t moving = blood_ui_open(200, 100, (void *)"Moving", 6, UI_WINDOW_STANDARD);
+    HostEvent ev[32];
+    assert(moving);
+    for (uint64_t active = 1; active != (uint64_t)-1; active--) {
+        while (blood_ui_poll(host, 1, NULL, 0), blood_ui_drain(host, ev, 32) + blood_ui_drain(moving, ev, 32)) {}
+        assert(blood_ui_present_frame(moving, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, active));
+        int ticks = 0;
+        for (int turn = 0; turn < 20; turn++) {
+            (void)blood_ui_poll(host, 20, NULL, 0);
+            const int n = blood_ui_drain(moving, ev, ARRAYSIZE(ev));
+            for (int i = 0; i < n; i++) ticks += ev[i].kind == UI_INBOX_EV_TICK;
+            (void)blood_ui_drain(host, ev, ARRAYSIZE(ev));
+        }
+        assert(active ? ticks >= 10 : ticks <= 2);
+    }
+    blood_ui_close(moving);
+}
+
 static BOOL CALLBACK find_app_window(HWND hwnd, LPARAM found) {
     WCHAR name[32];
     if (!GetClassNameW(hwnd, name, 32) || wcscmp(name, L"BloodUiApp")) return TRUE;
@@ -711,6 +762,8 @@ int main(int count, char **words) {
     test_alert(host, hwnd);
     test_places();
     test_surfaces();
+    test_ticks(host);
+    test_menu_places();
     test_pictures(host);
     test_copies(host);
 
