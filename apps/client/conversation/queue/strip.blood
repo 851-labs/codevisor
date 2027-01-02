@@ -43,6 +43,15 @@ fn State.draw_queue(
     }
 }
 
+/// What a queued message says in one line, with its sender first when that isn't the person.
+fn queued_label(prompt: client.chats.Prompt, senders: Vec<Child>) -> str {
+    let label = prompt.text.replace("\n", " ")
+    if label.is_empty() && !prompt.attachments.is_empty() { label = prompt.attachments[0].name.clone() }
+    if prompt.via is .Some(name) { return "via $name · $label" }
+    let from = notice_title(prompt, senders)
+    if from.is_empty() { label } else if prompt.source is .Event { from } else { "$from · $label" }
+}
+
 /// From the last button of a row to its end.
 priv const ROW_END: f32 = 3.0
 priv fn State.draw_queued(
@@ -50,11 +59,10 @@ priv fn State.draw_queued(
 ) {
     let id = prompt.id
     let can = s.composer.queued_id() != .Some(id.clone())
-    let edit = s.composer.can_edit_queue()
+    // Only the words of a person are theirs to change.
+    let edit = s.composer.can_edit_queue() && !is_notice(prompt)
     let width = std.num.max(0.0, w - if count > 1 { 104.0 } else { 52.0 })
-    let label = prompt.text.replace("\n", " ")
-    if label.is_empty() && !prompt.attachments.is_empty() { label = prompt.attachments[0].name.clone() }
-    if prompt.via is .Some(name) { label = "via $name · $label" }
+    let label = queued_label(prompt, s.surroundings().senders)
     if !prompt.attachments.is_empty() {
         let count = prompt.attachments.len()
         label.push(if count == 1 { " · 1 file" } else { " · $count files" })

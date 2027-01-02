@@ -49,6 +49,7 @@ test "a question outlives the turn when the server restarts or pauses it, and no
         let route = "/v1/sessions/c/auto-resume"
         let script = std.sync.Mutex.new(http_client.testing.Script.new([
             ("/v1/sessions/c/transcript", .Json(limited(r#","autoResume":{}"#)))
+            ("/v1/sessions/c/queue", .Json("[]"))
             (route.clone(), .Refusal(403, r#"{"error":"Not allowed"}"#)), (route.clone(), .Silence)
             (route.clone(), .Json("{}"))
         ]))

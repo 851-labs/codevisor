@@ -224,6 +224,7 @@ priv fn follow_once(
                 let cursor = r.cursor
                 worker.shared_lock(state).with { mut l => take_record(mut l, number, move r) }
                 save_unsent(state, folders.profile)
+                if !take_queue(at, number, chat, state) { return .Lost }
                 cursor
             }
             .Err(.Refused { status, message }) if status < 500 => {
@@ -313,7 +314,7 @@ fn take_record(
     let f = l.state.followed[i]
     if move f.words() is .Some(all) { post(l, f.chat, [.Whole(move all)]) }
 }
-priv fn forget(mut l: worker.SharedState<Hub, client.chats.ChatEvent>, number: u64) {
+fn forget(mut l: worker.SharedState<Hub, client.chats.ChatEvent>, number: u64) {
     if l.state.index_of(number) is .Some(i) { l.state.followed[i].record = .None }
 }
 // Independent: a turn can end while prompts wait.

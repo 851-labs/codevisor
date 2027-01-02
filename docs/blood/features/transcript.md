@@ -60,6 +60,7 @@ Server-attributed task results, updates and messages from other agents have disc
 - [ ] (M) See why an unavailable agent cannot reply. This waits for client-foundation.
 - [ ] (S) Expand work in one view without changing another and reopen the tab without the old selection. The two-view check waits for a Swift reference.
 - [ ] (M) Read quoted text in a message from another agent and see whether a queued message is waiting on a tool. Queue actions wait for client-foundation.
+- [ ] (S) Retry an answer that an event started without the event's words looking like mine. Today's Mac app shows them as mine too; this waits for the server to accept a retry of an earlier message.
 - [ ] (M) Recognize a machine that went offline before a preview loaded. The offline preview check waits for a Swift reference.
 - [ ] (L) Inspect pending edits and blocked or cancelled steps without losing my place.
 - [ ] (S) Read changed lines with the same space between the signs and the code as in the Mac app.

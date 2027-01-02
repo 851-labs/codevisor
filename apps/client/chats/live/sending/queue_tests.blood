@@ -26,6 +26,7 @@ fn wait_for(
         let half = answer("t", "Hel", r#","isGenerating":true,"messageId":"m""#)
         let script = std.sync.Mutex.new(http_client.testing.Script.new([
             ("/v1/sessions/c/transcript", .Json(page(4, [half], "")))
+            ("/v1/sessions/c/queue", .Json("[]"))
             ("${socket}4&", .LastMessages([event(5, "session.queue.updated", "{\"queue\":[$one,$two]}")]))
             (queue.clone(), .Silence)
             (queue.clone(), .Json("[$two,$one]"))
@@ -71,9 +72,46 @@ fn wait_for(
                 assert stopping && stopped
                 assert line(shown) == "t: Hel (Stopped) | [Two Accepted] | [Later Queued]"
                 let asked = script.with { s => [a.clone() for a in s.asked if a.starts_with(queue)] }
-                // The order went twice, because its first answer was lost.
-                assert asked.len() == 6 && asked[0] == asked[1]
+                // The queue is read when the chat opens. The order went twice, because its first answer was lost.
+                assert asked.len() == 7 && asked[1] == asked[2]
                 assert script.with({ s => s.asked.any({ a => a.contains("Later") && a.contains(r#""delivery":"queue""#) }) })
+            }
+        }
+        client_end.close(move worker_end)
+        let _ = std.sync.Mutex.into_inner(move script)
+    }
+}
+@tag("live") test "what waits when a chat is opened shows at once with its sender, also when the first answer is lost" {
+    provide { std.sys.Host, sqlite.Native, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport } {
+        let listener = http_client.testing.listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let half = answer("t", "Hel", r#","isGenerating":true,"messageId":"m""#)
+        let sent = in_queue("a", "One").replace("}", ",\"sentByAgentId\":\"other\",\"steered\":true}")
+        let mine = in_queue("b", "Two")
+        let (pages, queue) = ("/v1/sessions/c/transcript", "/v1/sessions/c/queue")
+        let script = std.sync.Mutex.new(http_client.testing.Script.new([
+            (pages.clone(), .Json(page(4, [half.clone()], "")))
+            (queue.clone(), .Silence)
+            (pages.clone(), .Json(page(4, [half], "")))
+            (queue.clone(), .Json("[$sent,$mine]"))
+            // The machine says nothing more: the queue doesn't change.
+            ("/v1/sessions/c/events/socket?since=4&", .Messages([]))
+        ]))
+        let (client_end, worker_end) = open()
+        let (shown, failed) = (client.chats.Chat {}, "")
+        let expected = "t: Hel (Writing) | [One AwaitingStep] | [Two Queued]"
+        provide { LiveChats(client_end), OneMachine(http_client.testing.url(listener)) } {
+            scope {
+                let serving = fork { http_client.testing.serve(listener, script) }
+                let work = fork { run_worker(worker_end, "", "") }
+                client.chats.Chats.open(
+                    client.workspaces.MachineId { text: "m" }, client.workspaces.ChatId { text: "c" }
+                )
+                let read = read_until(mut shown, mut failed, expected)
+                std.tasks.Task.cancel(move work)
+                std.tasks.Task.cancel(move serving)
+                assert read == expected && shown.waiting[0].prompt.source is .Agent { chat: "other", .. }
+                assert shown.waiting[1].prompt.source is .Written
             }
         }
         client_end.close(move worker_end)

@@ -46,6 +46,7 @@ priv fn read_until(
         let more = r#"{"sessionUpdate":"agent_message_patch","messageId":"m","text":"lo","offset":3,"generation":0,"chatItemId":"t"}"#
         let script = std.sync.Mutex.new(http_client.testing.Script.new([
             ("/v1/sessions/c/transcript", .Json(page(4, [user("a", "One"), half], "")))
+            ("/v1/sessions/c/queue", .Json("[]"))
             ("${socket}4&", .LastMessages([event(5, "session.output", more)]))
             (prompt.clone(), .Silence)
             (prompt.clone(), .Json(r#"{"accepted":true,"sessionId":"c","delivered":"sent"}"#))
@@ -109,6 +110,7 @@ priv fn read_until(
         let patch = r#"{"sessionUpdate":"agent_message_patch","messageId":"m","text":"lo","offset":3,"generation":0,"chatItemId":"t"}"#
         let script = std.sync.Mutex.new(http_client.testing.Script.new([
             ("/v1/sessions/c/transcript?limit=8", .Json(page(4, [half.clone()], r#","nextBefore":"42""#)))
+            ("/v1/sessions/c/queue", .Json("[]"))
             ("/v1/sessions/c/events/socket?since=4&", .LastMessages([event(5, "session.output", patch)]))
             ("/v1/sessions/c/transcript?before=42&limit=16", .Json(page(4, [user("a", "One"), half], "")))
         ]))
@@ -147,6 +149,7 @@ priv fn read_until(
         let ended = answer("t", "Hel", r#","isGenerating":false,"stopKind":"interrupted","stopReason":"end_turn""#)
         let script = std.sync.Mutex.new(http_client.testing.Script.new([
             ("/v1/sessions/c/transcript", .Json(page(4, [user("a", "One"), ended], "")))
+            ("/v1/sessions/c/queue", .Json("[]"))
         ]))
         let asked = std.sync.Shared.new_mutex(0u64)
         let (client_end, worker_end) = open()

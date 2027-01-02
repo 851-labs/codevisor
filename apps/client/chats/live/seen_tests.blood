@@ -13,6 +13,7 @@ namespace client.chats.live
         let half = answer("t", "Hel", r#","isGenerating":true,"messageId":"m""#)
         let script = std.sync.Mutex.new(http_client.testing.Script.new([
             (pages.clone(), .Json(page(4, [half], "")))
+            ("/v1/sessions/c/queue", .Json("[]"))
             ("/v1/sessions/c/events/socket?since=4&", .LastMessages([
                 event(5, "session.updated", r#"{"turnState":"ended","stopReason":"end_turn","chatItemId":"t"}"#)
                 event(5, "keepalive", "{}")
