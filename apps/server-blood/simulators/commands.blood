@@ -48,8 +48,24 @@ fn plist_at(path: str) -> server.values.Value needs { std.sys.Process } fails { 
 
 fn said_by(launch: server.processes.Launch) -> str needs { std.sys.Process } fails { server.http.Refused } {
     let output = launch.output() catch { thrown => fail server.http.refused(FAILED, thrown.message) }
-    if output.status != .Code(0) { fail server.http.refused(FAILED, launch.complaint(output)) }
+    if output.status != .Code(0) { fail server.http.refused(FAILED, innermost_cause(launch.complaint(output))) }
     output.stdout.clone()
+}
+
+/// devicectl first says what failed and then why, each with a number, and a line of dashes between them. Only the last
+/// reason says something to a person.
+priv fn innermost_cause(complaint: str) -> str {
+    let words: Vec<str> = []
+    let has_causes = complaint.starts_with("ERROR: ")
+    for line in complaint.lines() {
+        let said = std.text.trim(line)
+        if said.starts_with("-----") { words.clear(); has_causes = true } else { words.push(said.clone()) }
+    }
+    if !has_causes { return complaint.clone() }
+    let sentence = std.text.trim(std.text.join(words, " ")).clone()
+    if sentence.starts_with("ERROR: ") { sentence = sentence["ERROR: ".len()..].clone() }
+    let end = sentence.find(" (com.apple.") ?? sentence.len()
+    sentence[..end].clone()
 }
 
 fn answers_to(launches: Vec<server.processes.Launch>) -> Vec<Option<str>> needs { std.sys.Process } {

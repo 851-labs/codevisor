@@ -215,3 +215,13 @@ export const chromeImageNames = (definition: unknown): string[] => {
   }
   return [...names].filter((name) => /^[A-Za-z0-9 _\-.]{1,120}$/.test(name))
 }
+
+const causeSeparator = /^\s*-{5,}\s*$/m
+
+export const innermostCause = (complaint: string): string => {
+  const cause = complaint.split(causeSeparator).at(-1) ?? complaint
+  const isFromDeviceControl = cause !== complaint || complaint.startsWith("ERROR: ")
+  if (!isFromDeviceControl) return complaint
+  const sentence = cause.replaceAll(/\s+/g, " ").trim()
+  return sentence.replace(/^ERROR: /, "").replace(/ \(com\.apple\..*$/, "")
+}
