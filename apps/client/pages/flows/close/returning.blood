@@ -33,7 +33,7 @@ priv fn State.is_closing_with(s: State, r: Removal) -> bool {
 
 /// The machine keeps a pane that somebody closed. It goes back to its place with what was in it, or gets a tab of its
 /// own when the splits were arranged anew in the meantime.
-fn State.put_back(mut s: State, move r: Removal, mut cmds: ui.Cmds<Msg>) {
+priv fn State.put_back(mut s: State, move r: Removal, mut cmds: ui.Cmds<Msg>) {
     let k = s.remote.find_index({ t => t.id.text == r.id }) ?? return
     if s.locate(r.id).is_some() { return }
     let tab = Tab.remote(s.remote[k], s.recent_files.root)
