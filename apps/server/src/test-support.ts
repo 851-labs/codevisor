@@ -122,6 +122,7 @@ export const makeServices = async (
       | "oauthVault"
       | "packagedSkills"
       | "skillSource"
+      | "tellBrowsers"
     >
   > = {}
 ) => {

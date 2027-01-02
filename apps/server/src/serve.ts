@@ -323,6 +323,18 @@ export const runServe = (
       })
     )
     const ios = systemIOSDistribution({ db, checkouts: runner.checkouts }, serverId, cloudControl)
+    const tellBrowsers =
+      resolvedKind === "local" || worktreeNameStyle === "production"
+        ? () => {
+            initializeOptionalServerFeature("Browser native host", () =>
+              installServerNativeHost(dataDir, {
+                env: process.env,
+                home: homedir(),
+                platform: process.platform
+              })
+            )
+          }
+        : undefined
     const { mcp, pluginPlatform, pluginCatalog } = makeServerPlugins({
       db,
       ios,
@@ -336,17 +348,10 @@ export const runServe = (
       port,
       serverKind: resolvedKind,
       makeComputerProvider,
+      tellBrowsers,
       launchEnvironment: withDesktop
     })
-    if (resolvedKind === "local" || worktreeNameStyle === "production") {
-      initializeOptionalServerFeature("Browser native host", () =>
-        installServerNativeHost(dataDir, {
-          env: process.env,
-          home: homedir(),
-          platform: process.platform
-        })
-      )
-    }
+    tellBrowsers?.()
     let nativeMcp: NativeMcpManager | undefined
     if (mcp !== undefined) {
       nativeMcp = initializeOptionalServerFeature("Native MCP discovery", () =>
