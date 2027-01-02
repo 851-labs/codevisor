@@ -6,7 +6,7 @@ import Synchronization
 final class DictationSpeech: DictationRecogniser {
   private struct Lanes: Sendable {
     let quick: DictationLane<DictationTranscriber>
-    let better: DictationLane<SpeechTranscriber>?
+    var better: DictationLane<SpeechTranscriber>?
 
     init(_ language: DictationLanguage) {
       quick = DictationLane(
@@ -21,6 +21,22 @@ final class DictationSpeech: DictationRecogniser {
     }
 
     var modules: [any SpeechModule] { [quick.module] + (better.map { [$0.module] } ?? []) }
+
+    var quickAlone: Lanes {
+      var lanes = self
+      lanes.better = nil
+      return lanes
+    }
+
+    func canHear(_ format: AVAudioFormat) async -> Bool {
+      for module in modules where await !module.availableCompatibleAudioFormats.contains(format) { return false }
+      return true
+    }
+
+    func warmUp(_ format: AVAudioFormat) async {
+      await quick.warmUp(format)
+      await better?.warmUp(format)
+    }
   }
 
   private let language: Task<DictationLanguage?, Never>
@@ -29,15 +45,16 @@ final class DictationSpeech: DictationRecogniser {
   init(language: Task<DictationLanguage?, Never>) { self.language = language }
 
   func prepare(_ fetching: @escaping @Sendable (Double) -> Void) async throws(DictationFailure) {
-    guard let language = await language.value else { throw .unavailable }
-    let prepared = Lanes(language)
-    try await Self.download(for: prepared.modules, fetching)
-    for module in prepared.modules {
-      guard let format = Self.format, await module.availableCompatibleAudioFormats.contains(format) else {
-        throw .unavailable
-      }
-    }
-    lanes.withLock { $0 = prepared }
+    guard let language = await language.value, let format = Self.format else { throw .unavailable }
+    await Self.releaseLanguages(except: language)
+    let both = Lanes(language)
+    let request = try? await AssetInventory.assetInstallationRequest(supporting: both.modules)
+    if await both.canHear(format) { return lanes.withLock { $0 = both } }
+    await Self.download(request, fetching)
+    let usable = await both.canHear(format) ? both : both.quickAlone
+    guard await usable.canHear(format) else { throw .refused(DictationMessage.notDownloaded) }
+    await usable.warmUp(format)
+    lanes.withLock { $0 = usable }
   }
 
   func start(_ tell: @escaping @Sendable (DictationEvent) -> Void) {
@@ -107,19 +124,22 @@ final class DictationSpeech: DictationRecogniser {
     DictationPart(text: String(text.characters), start: range.start.seconds, end: range.end.seconds)
   }
 
-  private static func download(
-    for modules: [any SpeechModule], _ fetching: @escaping @Sendable (Double) -> Void
-  ) async throws(DictationFailure) {
-    do {
-      guard let request = try await AssetInventory.assetInstallationRequest(supporting: modules) else { return }
-      let watcher = request.progress.observe(\.fractionCompleted, options: [.initial, .new]) { progress, _ in
-        fetching(progress.fractionCompleted)
-      }
-      defer { watcher.invalidate() }
-      try await request.downloadAndInstall()
-    } catch {
-      throw .refused(DictationMessage.notDownloaded)
+  private static func releaseLanguages(except language: DictationLanguage) async {
+    let needed = [language.quick, language.better].compactMap { $0?.identifier(.bcp47) }
+    for reserved in await AssetInventory.reservedLocales where !needed.contains(reserved.identifier(.bcp47)) {
+      await AssetInventory.release(reservedLocale: reserved)
     }
+  }
+
+  private static func download(
+    _ request: AssetInstallationRequest?, _ fetching: @escaping @Sendable (Double) -> Void
+  ) async {
+    guard let request else { return }
+    let watcher = request.progress.observe(\.fractionCompleted, options: [.initial, .new]) { progress, _ in
+      fetching(progress.fractionCompleted)
+    }
+    defer { watcher.invalidate() }
+    try? await request.downloadAndInstall()
   }
 
   private static var format: AVAudioFormat? {

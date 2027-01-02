@@ -15,6 +15,8 @@ final class DictationLane<Module: SpeechModule>: Sendable {
     (sound, feed) = AsyncStream.makeStream(of: AnalyzerInput.self)
   }
 
+  func warmUp(_ format: AVAudioFormat) async { try? await analyzer.prepareToAnalyze(in: format) }
+
   func hear(_ input: AnalyzerInput) { feed.yield(input) }
 
   func finish() { feed.finish() }
