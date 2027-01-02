@@ -222,6 +222,10 @@ pub fn for_tree() -> kit.tree.IconProvider {
         }
     }
 }
+/// `picture` is the file with the icon of the plugin, or empty while there is none.
+pub fn for_plugin(picture: str) -> kit.Symbol {
+    if picture.is_empty() { Icon.Plugins.symbol() } else { .Picture(picture.clone()) }
+}
 /// A chat has the logo of its harness.
 pub fn for_tab(content: client.workspaces.TabContent, harness: str = "") -> kit.Symbol {
     let icon: Icon = match content {

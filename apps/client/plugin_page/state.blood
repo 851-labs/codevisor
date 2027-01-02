@@ -36,6 +36,8 @@ pub struct State {
     priv tips: kit.TooltipState = kit.TooltipState.new()
     /// What opens outside of the app.
     priv links: Vec<str> = []
+    /// The file with the icon of its plugin, once there is one.
+    priv icon: str = ""
 }
 pub enum Msg {
     PageAt(ui.Id), Keyboard(bool), PutMenus, Chose(webview.Choice), Retry, Tip(kit.TooltipMsg)
@@ -56,6 +58,14 @@ pub fn State.app(view: str, about: Option<client.workspaces.AppView>) -> State {
     s
 }
 pub fn State.take_links(mut s: State) -> Vec<str> { std.mem.take(mut s.links) }
+pub fn State.plugin(s: State) -> view str from { s } { s.launch.plugin() }
+pub fn State.symbol(s: State) -> kit.Symbol { client.icons.for_plugin(s.icon) }
+/// Says whether its tab looks different now.
+pub fn State.show_icon(mut s: State, icon: str) -> bool {
+    if s.icon == icon { return false }
+    s.icon = icon.clone()
+    true
+}
 /// Something about its plugin or its machine changed, so what went wrong before can work now.
 pub fn State.recover(mut s: State) {
     if s.load is .Failed(.NoPage(_)) { s.load = .Unopened }

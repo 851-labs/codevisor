@@ -92,7 +92,8 @@ pub fn GhostLabel.draw<Msg>(
     if l.icon_width > 0.0 {
         // In a box as tall as the button, which even a laptop fits at its full size.
         place(mut v, "icon", ui.Rect.new(l.leading + (l.icon_width - h) / 2.0, 0.0, h, h)) { mut v =>
-            if l.tint is .Some(tint) {
+            if symbol.is_image() { draw_symbol(mut v, "s", symbol, h / 2.0, symbol.width(), 0, ui.Color.clear()) }
+            else if l.tint is .Some(tint) {
                 v.system_symbol("s", symbol.name(), h, l.metrics.type.body, 0, tint)
             } else { v.system_symbol_styled("s", symbol.name(), h, l.metrics.type.body, 0, .StyleInk, words) }
         }

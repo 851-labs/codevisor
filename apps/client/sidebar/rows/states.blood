@@ -194,11 +194,11 @@ test "a split shows as one tab before anybody opens the workspace, and the page 
     let row = s.list.item(tab.key()) ?? return assert false
     assert row.trailing_symbol == client.icons.Icon.SplitTab.symbol()
     assert s.list.item(Tab { workspace: id.clone(), id: "web" }.key()).is_none()
-    assert s.icon_sources is .Some(wanted) && wanted.len() == 1
+    assert s.icon_sources is .Some(wanted) && wanted.sites.len() == 1
     s.follow(known, .Workspace(id.clone()), id, saved, "b", 0)
     s.outline(id, [], "")
     s.show(known, .Workspace(id), 0)
-    assert s.list.item(tab.key()).is_some() && s.icon_sources is .Some(none) && none.is_empty()
+    assert s.list.item(tab.key()).is_some() && s.icon_sources is .Some(none) && none == IconSources {}
 }
 
 test "an agent in a terminal has a state too, and moves the dots of a workspace without a chat" {

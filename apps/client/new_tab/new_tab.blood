@@ -26,6 +26,9 @@ fn Choice.content(c: Choice, path: str) -> client.workspaces.TabContent {
     }
 }
 
+/// A page that a plugin has for a tab, with the file of the plugin's icon, or nothing while there is none.
+@derive(Eq, Show) pub struct Offer { pub page: client.workspaces.PluginPage, pub icon: str = "" }
+
 /// What a person can take: one of ours, or a page of a plugin by its place in the list.
 @derive(Copy, Eq, Show) pub enum Row { Ours(Choice), Plugin(u64) }
 
@@ -41,7 +44,7 @@ pub enum Msg {
 @derive(Eq, Show) pub enum Out { Chosen { title: str, content: client.workspaces.TabContent } }
 pub struct State {
     pub options: client.workspaces.TabOptions = client.workspaces.TabOptions {}
-    priv pages: Vec<client.workspaces.PluginPage> = []
+    priv pages: Vec<Offer> = []
     priv query: str = ""
     priv selected: u64 = 0
     priv field: ui.Id = ui.Id.none()
@@ -57,14 +60,17 @@ priv fn State.offers(s: State, choice: Choice) -> bool {
     }
 }
 /// What the plugins of the machine have for a tab. Says whether that is something new.
-pub fn State.offer(mut s: State, pages: Vec<client.workspaces.PluginPage>) -> bool {
+pub fn State.offer(mut s: State, move pages: Vec<Offer>) -> bool {
     if s.pages == pages { return false }
-    s.pages = pages.clone()
-    s.selected = 0
+    // Their icons come later, when somebody can be on the way through the list.
+    let same_pages = s.pages.len() == pages.len()
+    for i in 0..pages.len() { if same_pages && s.pages[i].page != pages[i].page { same_pages = false } }
+    if !same_pages { s.selected = 0 }
+    s.pages = move pages
     true
 }
 fn State.title(s: State, row: Row) -> str {
-    match row { .Ours(c) => c.title(), .Plugin(i) => s.pages[i].title.clone() }
+    match row { .Ours(c) => c.title(), .Plugin(i) => s.pages[i].page.title.clone() }
 }
 fn State.matches(s: State, query: str) -> Vec<Row> {
     let needle = std.text.lower(std.text.trim(query))
@@ -73,7 +79,8 @@ fn State.matches(s: State, query: str) -> Vec<Row> {
         if s.offers(c) && (needle.is_empty() || std.text.contains(c.words(), needle)) { rows.push(.Ours(c)) }
     }
     for i in 0..s.pages.len() {
-        if needle.is_empty() || std.text.contains(std.text.lower(s.pages[i].title), needle) { rows.push(.Plugin(i)) }
+        let title = std.text.lower(s.pages[i].page.title)
+        if needle.is_empty() || std.text.contains(title, needle) { rows.push(.Plugin(i)) }
     }
     rows
 }
@@ -102,7 +109,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         .Choose(.Plugin(i)) => {
             if i >= s.pages.len() { return .None }
-            let page = s.pages[i]
+            let page = s.pages[i].page
             let content = client.workspaces.TabContent.Plugin { plugin: page.plugin.clone(), pane: page.pane.clone() }
             return .Some(.Chosen { title: page.title.clone(), content })
         }
@@ -178,7 +185,7 @@ priv fn State.row(s: State, row: Row, selected: bool, w: f32, p: kit.Palette, mu
     } else { colors.label = p.label }
     let h = ROW
     let title = s.title(row)
-    let symbol = match row { .Ours(c) => c.symbol(), .Plugin(_) => client.icons.Icon.Plugins.symbol() }
+    let symbol = match row { .Ours(c) => c.symbol(), .Plugin(i) => client.icons.for_plugin(s.pages[i].icon) }
     kit.ghost_button(mut v, title, w, h, colors) { mut v, style =>
         let content = kit.GhostLabel { icon_width: 20.5, leading: 11.0, trailing: 11.0, metrics: p.metrics }
         content.draw(mut v, symbol, title, w, h, style)

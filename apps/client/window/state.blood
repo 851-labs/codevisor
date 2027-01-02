@@ -68,7 +68,7 @@ pub enum Msg {
     Voice(client.voice.line.Msg)
     MoveCall(ui.DragEvent, ui.Rect, ui.Size)
     /// The window is there.
-    Start, BrowserChanged, SimulatorChanged
+    Start, BrowserChanged, PluginIcon(client.media.Event), SimulatorChanged
     /// Something is different on the machines.
     Machines(Vec<client.workspaces.MachineUpdate>), Rentals(client.rentals.Msg)
     OpenAlert(client.notifications.Target)

@@ -138,14 +138,14 @@ pub fn Pages.documents_turn(
 }
 pub fn Pages.browser_turn(
     mut p: Pages, mut window: webview.Window, selected: Option<str>, replies: Vec<client.web.Reply>
-    mut visits: client.web.History
+    mut visits: client.web.History, mut icons: client.media.PluginIcons
 ) -> bool needs { client.web.Routes, webview.Pages, client.links.Browser } {
     let changed = false
     for item in mut p.pages {
         let shows = selected is .Some(key) && item.key == key && item.state.home()
         if !(item.state.deck is .Mounted(_, _)) { continue }
         let .Mounted(w, page) = move std.mem.replace(mut item.state.deck, .Cached) else { continue }
-        if page.browser_turn(mut window, shows, replies, mut visits) { changed = true }
+        if page.browser_turn(mut window, shows, replies, mut visits, mut icons) { changed = true }
         item.state.deck = .Mounted(move w, move page)
     }
     changed

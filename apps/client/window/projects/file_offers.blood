@@ -122,10 +122,12 @@ fn State.take_copies(mut s: State, mut out: Vec<Msg>) needs { client.media.Libra
             out.push(.Starting(s.start_id(i), .FollowUp(.FileNews(.Picture(move e)))))
         }
         else if s.feed.expects_image(e.id) { out.push(.Feed(.Picture(move e))) }
+        else if s.history.plugin_icons.expects(e.id) { out.push(.PluginIcon(move e)) }
         else { images.push(.Image(move e)) }
     }
     let browsing = s.settings is .Some(page) && page.place() is .Plugins
     s.chosen.plugins.icons(browsing, s.known.machines)
+    s.history.plugin_icons.ask()
     if s.has_feed() && move s.feed.ask_pictures() is .Some(m) { out.push(.Feed(move m)) }
     if !images.is_empty() {
         s.deliver(mut images, mut out)

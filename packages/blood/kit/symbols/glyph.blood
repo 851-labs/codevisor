@@ -20,3 +20,13 @@ pub fn Glyph.draw<Msg>(g: Glyph, mut v: ui.View<Msg>, key: str, x: f32, y: f32) 
     v.decorative()
     v.end(move at)
 }
+
+/// Whether it is an image that fills its square, and no outline with a margin.
+@budget(max_heap_allocs: 0)
+pub fn Symbol.is_image(s: Symbol) -> bool { s is .Image(_) | .Picture(_) }
+/// One that `is_image`, in a square `side` wide.
+pub fn Symbol.draw_image<Msg>(s: Symbol, mut v: ui.View<Msg>, key: str, side: f32) {
+    let size = ui.Size { w: side, h: side }
+    if s is .Image(image) { v.image(key, size, image) }
+    if s is .Picture(name) { v.picture(key, size, ui.Picture { name: name.clone(), fits: true }, ui.StyleId.none()) }
+}
