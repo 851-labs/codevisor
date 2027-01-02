@@ -101,11 +101,11 @@ priv fn Form.receive(mut f: Form, move event: client.workspaces.BotEvent) {
 priv fn State.saved(mut s: State, f: Form, move b: api.Bot) {
     let .Some(i) = s.directories.find_index({ d => d.machine == f.machine }) else { return }
     s.cache = .Records
-    if f.action is .New | .Fork | .Restore {
+    if f.action is .New | .Fork {
         let group = s.groups.parent(b.id) ?? "machine:${f.machine.text}"
         s.folded.retain { one => one != group }
     }
-    s.selected = if b.is_archived { .None } else { .Some(bot_key(f.machine, b)) }
+    s.selected = .Some(bot_key(f.machine, b))
     match s.directories[i].records.find_index({ old => old.id == b.id }) {
         .Some(j) => s.directories[i].records[j] = move b
         .None => s.directories[i].records.push(move b)
@@ -120,7 +120,6 @@ fn Editor.preview(e: Editor, machine: client.workspaces.MachineId, b: api.Bot) -
             let item = b.clone()
             match f.action {
                 .Edit => { item.name = std.text.trim(f.name); item.mascot = f.look.clone() }
-                .Restore | .Archive => item.is_archived = f.action is .Archive
                 .New | .Fork | .Delete => return .None
             }
             .Some(move item)

@@ -1,0 +1,50 @@
+namespace client.bots
+
+priv fn with_bots(names: [str]) -> (State, client.workspaces.Snapshot) {
+    let host = client.workspaces.MachineId { text: "a" }
+    let known = client.workspaces.Snapshot { machines: [client.workspaces.Machine {
+        id: host.clone(), name: "Studio", kind: .MacStudio, reach: .Online(.Relay)
+    }] }
+    let s = State.new()
+    s.directories = [Directory { machine: host, load: .Ready, records: [record(name, false) for name in names] }]
+    s.show(known, 0)
+    (move s, move known)
+}
+priv fn record(name: str, is_archived: bool) -> api.Bot {
+    api.Bot {
+        id: name.clone(), name: name.clone(), session_id: name.clone(), server_id: "a", workspace_id: "", project_id: ""
+        root_path: "", symbol_name: "", harness_id: "", projects: [], created_at: "", is_archived
+        mascot: api.BotMascot { color: "sunny", hat: "none", eyewear: "none" }
+    }
+}
+priv fn answer(id: u64, move result: Result<api.Bot, api.Failure>) -> client.workspaces.BotEvent {
+    client.workspaces.BotEvent { id: core.RequestId.new(id), answer: .Saved(move result) }
+}
+
+test "a refused archive brings the bot back with the reason, and trying again is one click" {
+    let (s, known) = with_bots(["Ink", "Reed"])
+    s.archive("bot:a:Ink", true, known, 0)
+    assert s.is_archived("bot:a:Ink") && s.list.item("bot:a:Ink").is_none()
+    s.archive_sent("bot:a:Ink", core.RequestId.new(1))
+    assert s.hear_archived(answer(1, .Err(.Refused { status: 409, message: "Busy" })))
+    s.rebuild(known, 0)
+    assert !s.is_archived("bot:a:Ink") && s.list.item("bot:a:Ink").is_some()
+    let row = "$RETRY_ARCHIVING:bot:a:Ink"
+    assert s.list.item(row) is .Some(item) && item.title == "Retry archiving Ink" && item.subtitle == "Busy"
+    s.retry_archiving(row)
+    s.archive_sent("bot:a:Ink", core.RequestId.new(2))
+    assert s.hear_archived(answer(2, .Ok(record("Ink", true))))
+    s.rebuild(known, 0)
+    assert s.is_archived("bot:a:Ink") && s.archiving.is_empty() && s.list.item(row).is_none()
+}
+
+test "whoever archives and brings back at once sees the last of both, whatever comes first" {
+    let (s, known) = with_bots(["Ink"])
+    s.archive("bot:a:Ink", true, known, 0)
+    s.archive_sent("bot:a:Ink", core.RequestId.new(1))
+    s.archive("bot:a:Ink", false, known, 0)
+    assert !s.is_archived("bot:a:Ink") && s.archiving.len() == 2
+    assert s.hear_archived(answer(1, .Ok(record("Ink", true))))
+    assert !s.is_archived("bot:a:Ink") && s.archiving.len() == 1
+    assert !s.hear_archived(answer(7, .Ok(record("Ink", true))))
+}

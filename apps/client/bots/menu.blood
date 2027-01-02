@@ -1,65 +1,76 @@
+/// The menus of bots, with the items of the Swift app in its order.
 namespace client.bots
 
-enum Anchor { Row, Button }
-fn State.menu(s: State, key: Option<str>, anchor: Anchor, mut cmds: ui.Cmds<Msg>) {
+/// The menu of a row, or of the list where no row is.
+fn State.row_menu(s: State, key: Option<str>, known: client.workspaces.Snapshot, mut cmds: ui.Cmds<Msg>) {
     let menu = ui.Menu.new<Msg>()
-    let enabled = s.groups.sync is .Ready
     if key is .Some(row) && s.find(row) is .Some(b) {
-        menu.item("Full Transcript", .Talk(row.clone(), .Full))
-        if !b.is_archived { menu.item("Projects", .Manage(row.clone())) }
-        for a in [Action.Edit, .Fork, if b.is_archived { Action.Restore } else { Action.Archive }, .Delete] {
-            menu.item(a.title(), .For(row.clone(), a))
-        }
-        if enabled && !b.is_archived {
+        if s.is_archived(row) {
+            client.filing.add_item(mut menu, "Unarchive", .Restore, .Archive(row.clone(), false))
             menu.line()
-            if s.homes.contains(row) && s.list.item(row) is .Some(item) {
-                let siblings = s.siblings(item.parent)
-                if siblings[0] != row { menu.item("Move Up", .Shift(row.clone(), true)) }
-                if siblings[siblings.len() - 1] != row { menu.item("Move Down", .Shift(row.clone(), false)) }
-            }
-            let current = s.groups.parent(b.id)
-            if current == .Some("section:${client.filing.PINNED}") {
-                menu.item("Unpin", .Arrange(.Move(b.id.clone(), "")))
-            } else { menu.item("Pin", .Arrange(.Pin(b.id.clone()))) }
-            if current is .Some(_) && current != .Some("section:${client.filing.PINNED}") {
-                menu.item("Remove from Group", .Arrange(.Move(b.id.clone(), "")))
-            }
-            for (_, id, name) in s.groups.names {
-                if id == client.filing.PINNED || current == .Some("section:$id") { continue }
-                menu.item("Move to $name", .Arrange(.Move(b.id.clone(), id.clone())))
-            }
-            menu.item("New Group…", .Arrange(.New(.Some(b.id.clone()))))
-        }
-    } else {
-        if enabled && key is .Some(row) && row.starts_with("section:") && row != "section:${client.filing.PINNED}" {
-            menu.item("Rename Group…", .Arrange(.Rename(row[8..].clone())))
-            menu.item("Ungroup Bots", .Arrange(.Dissolve(row[8..].clone())))
-            menu.line()
-        }
-        menu.item("New Bot", .Editor(.Begin(.New)))
-        if enabled { menu.item("New Group…", .Arrange(.New(.None))) }
+            client.filing.add_item(mut menu, "Delete…", .Remove, .For(row.clone(), .Delete))
+            menu.destructive()
+        } else { s.add_bot_items(row, b, known, mut menu) }
+    } else if key is .Some(row) && row.starts_with("section:") {
+        let section = row[8..].clone()
+        for c in s.groups.heading_choices(section) { c.add_to(mut menu, .Arrange(c.action.clone())) }
     }
-    match anchor {
-        .Button => cmds.pull_down(move menu)
-        .Row => cmds.context_menu_at(s.list.menu_id(key), move menu)
+    if menu.is_empty() {
+        client.filing.add_item(mut menu, "New Section…", .NewSection, .Arrange(.New(.None)))
+        menu.enabled(s.groups.editable())
     }
+    cmds.context_menu_at(s.list.menu_id(key), move menu)
 }
+priv fn State.add_bot_items(
+    s: State, row: str, b: api.Bot, known: client.workspaces.Snapshot, mut menu: ui.Menu<Msg>
+) {
+    for x in known.sessions {
+        if x.id != b.session_id || bot_key(x.machine, b) != row { continue }
+        // What comes after this moment is unread again.
+        let (chat, latest) = (client.workspaces.ChatId { text: x.id.clone() }, x.attention_sequence)
+        let edit: client.workspaces.Edit = if x.is_unread { .MarkRead(chat, latest) } else { .Unread(chat) }
+        let change = client.workspaces.WorkspaceChange {
+            workspace: client.workspaces.WorkspaceId { text: x.workspace.clone() }, machine: x.machine.clone(), edit
+        }
+        if x.is_unread { client.filing.add_item(mut menu, "Mark as Read", .MarkRead, .Mark(move change)) }
+        else { client.filing.add_item(mut menu, "Mark as Unread", .MarkUnread, .Mark(move change)) }
+        menu.line()
+        break
+    }
+    client.filing.add_item(mut menu, "Edit", .Rename, .For(row.clone(), .Edit))
+    client.filing.add_item(mut menu, "Fork…", .Branch, .For(row.clone(), .Fork))
+    menu.line()
+    let choices = s.groups.section_choices(b.id)
+    kit.submenu(mut menu, "Move to Section", client.icons.Icon.Section.symbol()) { mut all =>
+        for c in choices { c.add_to(mut all, .Arrange(c.action.clone())) }
+    }
+    menu.line()
+    client.filing.add_item(mut menu, "Archive", .Archive, .Archive(row.clone(), true))
+    if s.selected == .Some(row.clone()) && s.archive_key is .Some(chord) { menu.key(chord.to_menu_keys()) }
+}
+/// The menu of the button beside the bot on screen.
+fn State.more_menu(s: State, mut cmds: ui.Cmds<Msg>) {
+    let key = s.selected.clone() ?? return
+    if s.find(key).is_none() { return }
+    let is_archived = s.is_archived(key)
+    let menu = ui.Menu.new<Msg>()
+    menu.item("Full Transcript", .Talk(key.clone(), .Full))
+    if !is_archived { menu.item("Projects", .Manage(key.clone())) }
+    menu.item("Edit Bot", .For(key.clone(), .Edit))
+    menu.item("Fork Bot", .For(key.clone(), .Fork))
+    menu.item(if is_archived { "Unarchive Bot" } else { "Archive Bot" }, .Archive(key.clone(), !is_archived))
+    menu.item("Delete Bot", .For(key.clone(), .Delete))
+    cmds.pull_down(move menu)
+}
+/// Whether the menu that it opens shows the keys of Archive.
+pub fn Msg.opens_menu(m: Msg) -> bool { m is .List(.Menu { .. }) }
+pub fn State.know_archive_key(mut s: State, move key: Option<kit.Chord>) { s.archive_key = move key }
 fn State.position(s: State, key: str) -> str {
     let x = s.homes.lookup(key) ?? return "z"
     s.placement.position(x)
 }
 priv fn State.siblings(s: State, group: Option<str>) -> Vec<str> {
     [x.id.clone() for x in s.list.items() if x.parent == group && s.homes.contains(x.id)]
-}
-fn State.shift(mut s: State, key: str, up: bool) {
-    let item = s.list.item(key) ?? return
-    let parent = item.parent.clone()
-    let rows = s.siblings(parent)
-    let i = rows.find_index({ x => x == key }) ?? return
-    if up && i == 0 || !up && i + 1 == rows.len() { return }
-    let before: Option<str> = if up { .Some(rows[i - 1].clone()) }
-        else if i + 2 < rows.len() { .Some(rows[i + 2].clone()) } else { .None }
-    s.drop(key, parent, before)
 }
 fn State.drop(mut s: State, key: str, parent: Option<str>, before: Option<str>) {
     if s.placement is .Pending(_) | .Writing(_, _) { return }

@@ -4,8 +4,6 @@
 
 Compared point by point with the Swift sidebar on a scratch server, on January 1, 2027. What people do every hour comes first. Folding, pinning, sorting by hand, restoring, paging through the archive, keyboard steps and 2,000 rows already work as in Swift, and neither app selects several rows.
 
-- [ ] (S) Archive a bot without a question, as it can be brought back, and land on the next bot.
-- [ ] (S) Have the menus of bots and their sections with Swift's items and order, and say Section instead of Group.
 - [ ] (M) See a pull request as its symbol in the color of its state and checks, read its name over it and open it with a click.
 - [ ] (S) Tell “Setting up”, “Waiting” and “Usage Limit” apart by their own symbols.
 - [ ] (M) Drag a row as a solid card with a shadow, with the row pale in its old place and a line that begins with a ring.

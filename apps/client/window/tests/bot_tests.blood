@@ -101,10 +101,6 @@ priv fn edit_scenario() needs { News } {
     deliver_bots(mut d)
     assert d.shows("Gem, No messages yet") && !d.shows("Pebble, No messages yet")
     press(mut d, .ArchiveBot)
-    rest(mut d)
-    assert d.shows("Archive Bot")
-    d.click("Archive Bot")
-    deliver_bots(mut d)
     assert !d.shows("Gem, No messages yet")
     rest(mut d)
     assert d.shows("Archived")
@@ -113,12 +109,10 @@ priv fn edit_scenario() needs { News } {
     rest(mut d)
     assert d.shows("Gem, No messages yet")
     d.click("Gem, No messages yet")
-    d.send_msg(.Bots(.Editor(.Begin(.Restore))))
-    rest(mut d)
-    assert d.shows("Unarchive Bot")
-    d.click("Unarchive Bot")
+    let gem = d.page.state.bots.destination() ?? return assert false
+    d.send_msg(.Bots(.Archive(gem.clone(), false)))
     deliver_bots(mut d)
-    assert d.shows("Gem, No messages yet")
+    assert d.shows("Gem, No messages yet") && !d.page.state.bots.sheet_open()
 }
 
 test "pin a bot and move it to a group without losing its selection" {
@@ -165,14 +159,18 @@ test "attach a repository to a bot and remove its last checkout" {
     }
 }
 
-test "a keyboard move changes which bot comes next" {
+test "a bot that was dragged up comes next" {
     provide { client.samples.Everything } {
         let d = open_window(1280.0, client.samples.snapshot())
         press(mut d, .Bots)
         deliver_bots(mut d)
-        d.click("Pixel, Working…")
-        d.send_msg(.Bots(.Shift("bot:laptop:Scout", true)))
+        // Into the gap over the second bot.
+        let (scout, orbit) = (d.rect_of("Scout, Unread All checks passed."), d.rect_of("Orbit, Needs your input"))
+        d.send_input(.Down { x: 120.0, y: scout.y + 30.0 })
+        for y in [scout.y, orbit.y + 30.0, orbit.y + 6.0] { d.send_input(.Move { x: 120.0, y }) }
+        d.send_input(.Up { x: 120.0, y: orbit.y + 6.0 })
         deliver_bots(mut d)
+        d.click("Pixel, Working…")
         press(mut d, .NextTab)
         assert d.page.state.bots.destination() == .Some("bot:laptop:Scout")
     }

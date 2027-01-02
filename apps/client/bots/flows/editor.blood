@@ -1,5 +1,5 @@
 namespace client.bots
-@derive(Copy, Eq) pub enum Action { New, Edit, Fork, Archive, Restore, Delete }
+@derive(Copy, Eq) pub enum Action { New, Edit, Fork, Delete }
 @derive(Copy, Eq) pub enum Field { Body, Hat, HatColor, Glasses, LensColor, Model }
 pub enum Edit {
     Begin(Action), Target(client.workspaces.MachineId), Name(str), PickModel, Choose(Field, str)
@@ -29,13 +29,8 @@ struct Form {
 }
 fn Action.title(a: Action) -> str {
     match a {
-        .New => "New Bot", .Edit => "Edit Bot", .Fork => "Fork Bot"
-        .Archive => "Archive Bot", .Restore => "Unarchive Bot", .Delete => "Delete Bot"
+        .New => "New Bot", .Edit => "Edit Bot", .Fork => "Fork Bot", .Delete => "Delete Bot"
     }
-}
-fn Action.confirm(a: Action) -> bool { a is .Archive | .Restore | .Delete }
-pub fn State.can_archive(s: State) -> bool {
-    s.editor is .Closed && s.selected is .Some(key) && s.find(key) is .Some(b) && !b.is_archived
 }
 pub fn State.begin(mut s: State, action: Action) {
     if s.editor is .Queued(_) | .Saving(_, _) { return }
@@ -51,7 +46,7 @@ pub fn State.begin(mut s: State, action: Action) {
         action, machine: s.directories[i].machine.clone(), id: b.id.clone(), look: b.mascot.clone()
         name: if action is .Fork { "${b.name} copy" } else { b.name.clone() }
     }
-    s.editor = if action.confirm() { .Confirm(move f) } else { .Loading(move f) }
+    s.editor = if action is .Delete { .Confirm(move f) } else { .Loading(move f) }
 }
 pub fn State.new_bot(mut s: State, known: client.workspaces.Snapshot) {
     s.begin(.New)
@@ -149,7 +144,7 @@ fn State.edit(mut s: State, move e: Edit, mut cmds: ui.Cmds<Msg>) {
                 if f.options is .Failed(_) { f.options = .Needed }
                 s.editor = .Loading(move f)
             }
-            .Failed(f, _) => s.editor = if f.action.confirm() { .Confirm(move f) } else { .Editing(move f) }
+            .Failed(f, _) => s.editor = if f.action is .Delete { .Confirm(move f) } else { .Editing(move f) }
             .Closed => {}
             .Target => s.editor = .Target
             .Editing(f) => s.editor = .Editing(move f)
@@ -173,9 +168,6 @@ fn Form.request(f: Form) -> client.workspaces.BotRequest {
     }
     match f.action {
         .Delete => return .Delete(f.id.clone())
-        .Archive | .Restore => return .Update(f.id.clone(), api.UpdateBotRequest {
-            is_archived: .Some(f.action is .Archive)
-        })
         .Edit => return .Update(f.id.clone(), api.UpdateBotRequest { name: .Some(name), mascot: .Some(mascot) })
         .New | .Fork => {}
     }
