@@ -1,0 +1,47 @@
+/// Files can be dropped anywhere on the pane that has the message, not only on the message itself.
+namespace client.composer
+
+/// Whether they would be taken. Words go into the text, and a goal has no files.
+pub fn State.can_take(s: State, event: ui.DropEvent) -> bool {
+    !(s.host is .Detached) && !s.editing_goal() && !event.items.any({ item => item.kind is .Words })
+}
+
+/// What lies over the pane while files are held over it, as in the Swift app. Draw it last. `top` is how much of the
+/// pane is under bars.
+pub fn draw_drop_sign<M>(pane: ui.Id, size: ui.Size, p: kit.Palette, mut v: ui.View<M>, top: f32 = 0.0) {
+    if !v.drop_over(pane) { return }
+    let size = ui.Size { h: std.num.max(0.0, size.h - top), ..size }
+    let all = ui.Rect.new(0.0, top, size.w, size.h)
+    let ground = ui.Style { bg: .Some(p.content_background.with_alpha(0.92)), blocks_input: false }
+    kit.place_styled(mut v, "drop sign", all, ground) { mut v =>
+        v.canvas("frame", size) { mut c, _ => draw_frame(mut c, size, p.accent.scale_alpha(0.8)) }
+        v.col("words", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+            v.stack("clip", ui.Box { w: .Fixed(40.0), h: .Fixed(34.0) }) { mut v =>
+                kit.draw_symbol(mut v, "symbol", .Paperclip, 20.0, 30.0, ui.SYMBOL_MEDIUM, p.secondary)
+            }
+            let font = p.font_with_face(.Title2, ui.FACE_SEMIBOLD)
+            v.text("say", "Drop to attach", v.style(ui.Style { font, color: .Some(p.label) }))
+        }
+    }
+}
+priv const MARGIN: f32 = 16.0
+priv const CORNER: f32 = 16.0
+priv fn at(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+priv fn draw_frame(mut c: ui.canvas.Ctx, size: ui.Size, ink: ui.Color) {
+    let dashes = ui.canvas.StrokeStyle {
+        width: 2.0, ink, dash_period: 14.0, dash_duty: 8.0 / 14.0, caps: ui.CAP_DASH
+    }
+    let (left, top, right, bottom) = (MARGIN, MARGIN, size.w - MARGIN, size.h - MARGIN)
+    if right - left < CORNER * 2.0 || bottom - top < CORNER * 2.0 { return }
+    c.line(at(left + CORNER, top), at(right - CORNER, top), dashes)
+    c.line(at(right, top + CORNER), at(right, bottom - CORNER), dashes)
+    c.line(at(right - CORNER, bottom), at(left + CORNER, bottom), dashes)
+    c.line(at(left, bottom - CORNER), at(left, top + CORNER), dashes)
+    let quarter = std.f32.PI / 2.0
+    for (x, y, from) in [
+        (right - CORNER, top + CORNER, -quarter), (right - CORNER, bottom - CORNER, 0.0f32)
+        (left + CORNER, bottom - CORNER, quarter), (left + CORNER, top + CORNER, quarter * 2.0)
+    ] {
+        c.arc(at(x, y), CORNER, from, from + quarter, dashes)
+    }
+}

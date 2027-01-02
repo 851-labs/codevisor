@@ -60,6 +60,8 @@ pub fn State.draw(
         v.key(.Escape, ui.Mods {}, .Composer(.StopPressed))
     }
 
+    let pane = v.scope_id().child("chat")
+    let has_field = false
     v.stack("chat", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
         let below = v.open_stack("notice", ui.Box { h: .Fill, pad: ui.Insets { top: header.h } })
         let has_notice = s.draw_notice(p, mut v)
@@ -187,6 +189,13 @@ pub fn State.draw(
         s.draw_find(size.w, p, mut v)
         if accessory { s.children.draw_panel(p, mut v) }
         s.draw_words(size, p, mut v)
+        has_field = !replacing && s.access is .Interactive
+        if has_field { client.composer.draw_drop_sign(pane, size, p, mut v, header.h) }
+    }
+    if !has_field { return }
+    v.on_drop { move event =>
+        if !s.composer.can_take(event) { return .Pass }
+        if event.phase is .Land { .Send(.Composer(.File(.Dropped(move event.items)))) } else { .Take }
     }
 }
 /// Tells when the person gets to the first item that is known, and when they leave it.

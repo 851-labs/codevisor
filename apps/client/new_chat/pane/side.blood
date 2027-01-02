@@ -208,6 +208,7 @@ pub fn Side.draw(s: Side, size: ui.Size, p: kit.Palette, mut v: ui.View<SideMsg>
         scroll_offset: layout.offset(s.draft.composer), visible_height: rect.h
     }
     if s.draft.typed != .Some(at) { v.tell(.Typed(at)) }
+    let pane = v.scope_id().child("draft")
     v.stack("draft", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
         let notice = if s.phase is .Failed(why, _) { why.clone() }
             else if s.busy() { "Starting side chat…" } else { "" }
@@ -225,5 +226,10 @@ pub fn Side.draw(s: Side, size: ui.Size, p: kit.Palette, mut v: ui.View<SideMsg>
                 s.draft.composer.draw(layout, h, status, p, mut v)
             }
         }
+        client.composer.draw_drop_sign(pane, size, p, mut v)
+    }
+    v.on_drop { move event =>
+        if s.busy() || !s.draft.composer.can_take(event) { return .Pass }
+        if event.phase is .Land { .Send(.Compose(.File(.Dropped(move event.items)))) } else { .Take }
     }
 }

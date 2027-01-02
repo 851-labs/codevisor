@@ -115,6 +115,11 @@ pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p:
                 && s.choices[i].save is .Refused(_, reason) { note(mut v, reason, p) }
         }
     }
+    v.on_drop { move event =>
+        if !s.composer.can_take(event) { return .Pass }
+        if event.phase is .Land { .Send(.Compose(.File(.Dropped(move event.items)))) } else { .Take }
+    }
+    client.composer.draw_drop_sign(v.scope_id().child("draft"), size, p, mut v)
 }
 priv fn State.pickers(s: State, known: client.workspaces.Snapshot, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let git = s.project() is .Some(one) && one.locations.any({ l => l.is_git_repository ?? false })
