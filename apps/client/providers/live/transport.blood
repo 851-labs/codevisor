@@ -4,20 +4,6 @@ namespace client.providers.live
 /// A provider is asked whether a key works before it is saved, and takes its time to delete machines.
 priv const TIMEOUT_MS: u64 = 120_000
 
-/// The cloud knows a person by the session of this app. The token stays on this side of the window.
-pub layer Places(mode: client.cloud.live.Mode): client.calls.Addresses needs {
-    client.cloud.vault.Items, client.calls.Addresses
-} {
-    fn address(machine: client.workspaces.MachineId) -> Result<api.Address, api.Failure> {
-        if machine.text != CLOUD { return client.calls.Addresses.address(machine) }
-        let (scope, origin) = mode.home()
-        let nobody = api.Failure.Refused { status: 401, message: "Sign in to Codevisor Cloud to use sandboxes." }
-        if origin.is_empty() { return .Err(nobody) }
-        let saved = scope.read(.Session) ?? return .Err(.Unreachable { reason: "Codevisor can’t read its sign-in." })
-        let .Some(token) = saved else { return .Err(nobody) }
-        .Ok(api.Address { url: origin, token: .Some(token) })
-    }
-}
 pub layer Transport(mode: client.cloud.live.Mode): api.Transport needs { https.Client } {
     fn send(to: api.Address, request: api.Request) -> api.Reply {
         let (_, origin) = mode.home()
@@ -67,7 +53,9 @@ pub fn run(
 ) needs {
     client.cloud.vault.Items, client.calls.Addresses, https.Client, worker.Wake, std.tasks.Tasks, std.sys.Clock
 } {
-    provide { Places(mode), Transport(mode) } { client.calls.run_worker<Question, client.providers.Event>(end) }
+    provide { client.cloud.live.Places(mode), Transport(mode) } {
+        client.calls.run_worker<Question, client.providers.Event>(end)
+    }
 }
 
 priv fn no(body: str) -> api.Reply { .Answered(api.Json.of(Refused { refused_with: 400, answer: body.clone() })) }

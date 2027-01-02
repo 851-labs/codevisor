@@ -1,0 +1,49 @@
+namespace client.window
+
+/// Another person is signed in, or nobody.
+fn State.follow_account(mut s: State, now: u64) {
+    s.chosen.saved.forget()
+    if s.chosen.cloud.account.person() is .Some(_) { s.chosen.saved.look() }
+    s.show_saved(now)
+}
+/// A sandbox that came or went may have left a chat, or brought one back.
+fn State.follow_saved(mut s: State, machines_changed: bool, now: u64) {
+    if machines_changed && s.chosen.cloud.account.person() is .Some(_) { s.chosen.saved.look() }
+    s.show_saved(now)
+}
+/// Puts them into the archive beside those of the machines.
+priv fn State.show_saved(mut s: State, now: u64) {
+    let place = client.workspaces.saved_chats()
+    let saved = s.chosen.saved.workspaces(s.known)
+    if saved.is_empty() && !s.known.archived.any({ w => w.machine == place }) { return }
+    let waiting: Option<client.workspaces.WorkspaceId> = .None
+    if s.shown is .Archived(id) && client.sidebar.archived(s.known, id) is .Some(w) && w.machine == place {
+        waiting = .Some(id.clone())
+    }
+    let _ = s.known.apply(.Workspaces { machine: place, workspaces: [], archived: move saved })
+    // Whoever waited in front of it goes on with it.
+    if waiting is .Some(id) && s.known.workspace(id) is .Some(_) { s.open(id, now) }
+}
+fn State.on_saved(mut s: State, move m: client.saved_chats.Msg, mut cmds: ui.Cmds<Msg>) {
+    let refused = cmds.scope({ (move m: client.saved_chats.Msg) -> Msg => .Saved(move m) }) { mut c =>
+        s.chosen.saved.on(m, mut c)
+    }
+    if refused is .Some(why) { s.tell_lost(why, mut cmds) }
+    s.show_saved(cmds.now())
+    s.sidebar.show(s.known, s.shown, cmds.now())
+}
+/// Somebody pressed Restore in the sidebar or on the page.
+fn State.bring_back(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let wanted = s.sidebar.take_comebacks()
+    if wanted.is_empty() { return }
+    for id in move wanted {
+        if s.chosen.saved.restore(id) is .Some(why) { s.tell_lost(why, mut cmds) }
+    }
+    s.show_saved(cmds.now())
+    s.sidebar.show(s.known, s.shown, cmds.now())
+}
+priv fn State.tell_lost(mut s: State, r: client.saved_chats.Refusal, mut cmds: ui.Cmds<Msg>) {
+    s.tell(kit.Toast {
+        id: "saved-chat", kind: .Error, is_persistent: true, text: "Couldn’t Restore “${r.title}”", detail: r.why.clone()
+    }, mut cmds)
+}

@@ -31,7 +31,10 @@ Package {
         Dep { name: "opener", caps: [.Process], allow_ffi: true }
         Dep { name: "client.launch.live", caps: [.Clock, .Scheduler] }
         Dep { name: "client.launch" }
-        Dep { name: "client.sandboxes" }, Dep { name: "client.rentals" }, Dep { name: "client.providers" }
+        Dep { name: "client.sandboxes" }, Dep { name: "client.rentals" }, Dep { name: "client.saved_chats" }
+        Dep {
+            name: "client.saved_chats.live", caps: [.Clock, .Fs, .Random, .Scheduler, .Net, .Stdio], allow_ffi: true
+        }, Dep { name: "client.providers" }
         Dep {
             name: "client.providers.live", caps: [.Clock, .Fs, .Random, .Scheduler, .Net, .Stdio], allow_ffi: true
         }

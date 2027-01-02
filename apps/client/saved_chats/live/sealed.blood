@@ -1,0 +1,66 @@
+/// What a machine seals for the devices of its person. packages/cloud-crypto has the same for the server.
+namespace client.saved_chats.live
+
+priv const BODY: str = "codevisor-sealed-package-v1"
+priv const KEY: str = "codevisor-sealed-package-key"
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") pub struct Recipient {
+    pub device_id: str
+    priv ephemeral_public_key: str
+    priv key: str
+    /// Who passed it on, if that wasn't the machine that sealed it.
+    @std.Json(omit_empty: true) priv sender: Option<str> = .None
+}
+@derive(std.Json) pub struct Package {
+    priv version: i64, priv sender: str, pub recipients: Vec<Recipient>, priv nonce: str, priv body: str
+}
+pub struct Device { pub id: str, pub public_key: str }
+
+pub fn Package.is_for(p: Package, device: str) -> bool { p.recipients.any({ r => r.device_id == device }) }
+
+priv fn Package.data_key(
+    p: Package, secret: str, device: str
+) -> Vec<u8> needs { relay_channel.Locks } fails { relay_channel.Broken } {
+    if p.version != 1 { fail relay_channel.Broken { message: "These chats are from a newer Codevisor." } }
+    let .Some(mine) = p.recipients.find({ r => r.device_id == device }) else {
+        fail relay_channel.Broken { message: "These chats weren’t sealed for this device." }
+    }
+    let sender = mine.sender.clone() ?? p.sender.clone()
+    let cipher = relay_channel.accept_channel(secret, sender, mine.ephemeral_public_key)?
+    cipher.open("$KEY|$device", .FromOpener, 0, relay_channel.decoded(mine.key)?)?
+}
+pub fn Package.open(
+    p: Package, secret: str, device: str
+) -> Vec<u8> needs { relay_channel.Locks } fails { relay_channel.Broken } {
+    p.open_body(p.data_key(secret, device)?)?
+}
+priv fn Package.open_body(
+    p: Package, key: Vec<u8>
+) -> Vec<u8> needs { relay_channel.Locks } fails { relay_channel.Broken } {
+    let (nonce, hidden) = (relay_channel.decoded(p.nonce)?, relay_channel.decoded(p.body)?)
+    let damaged = relay_channel.Broken { message: "These chats are damaged." }
+    if hidden.len() < relay_channel.SEAL_BYTES { fail damaged }
+    let out: Vec<u8> = Vec.filled(hidden.len() - relay_channel.SEAL_BYTES, 0)
+    let about = std.bytes.of_str(BODY)
+    if relay_channel.Locks.unseal(key, nonce, about, hidden, mut out) != relay_channel.DONE { fail damaged }
+    out
+}
+/// The same key for devices that don't have it. Whoever can't open the package can't pass it on.
+pub fn Package.share(
+    p: Package, secret: str, device: str, devices: Vec<Device>
+) -> Vec<Recipient> needs { relay_channel.Crypto } fails { relay_channel.Broken } {
+    let key = p.data_key(secret, device)?
+    let _ = p.open_body(key)?
+    let sender = relay_channel.public_key_for(secret)?
+    let out: Vec<Recipient> = []
+    for d in devices {
+        if p.is_for(d.id) { continue }
+        let channel = relay_channel.open_channel(secret, d.public_key)?
+        let wrapped = channel.cipher.seal("$KEY|${d.id}", .FromOpener, 0, key)?
+        out.push(Recipient {
+            device_id: d.id.clone(), ephemeral_public_key: channel.ephemeral_key.clone()
+            key: relay_channel.encoded(wrapped), sender: .Some(sender.clone())
+        })
+    }
+    out
+}

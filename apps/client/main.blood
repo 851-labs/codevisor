@@ -141,7 +141,7 @@ pub fn main() -> u8 {
                     library.LiveSkills(workers.skills)
                     projects.storage.Disk, projects.storage.Live(workers.records)
                     projects.live.Live(workers.starts), rentals.live.Live(workers.rentals)
-                    providers.live.Live(workers.providers)
+                    providers.live.Live(workers.providers), saved_chats.live.Live(workers.saved_chats)
                     library.LivePlugins(workers.plugins), cloud.live.Consents(account_line)
                     chats.live.LiveChats(workers.chats)
                     find.live.Live(workers.search)
@@ -168,7 +168,7 @@ pub fn main() -> u8 {
                             }
                             defer std.tasks.Task.cancel(move host)
                             let cloud_task = fork {
-                                run_cloud(account_end, workers.providers_end, mode, folders.profile)
+                                run_cloud(account_end, workers.providers_end, workers.saved_end, mode, folders.profile)
                             }
                             defer std.tasks.Task.cancel(move cloud_task)
                             while r.next(mut a, windows, { id, a, mut v =>

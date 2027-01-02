@@ -88,8 +88,18 @@ fn Hub.open(
 ) -> Option<u64> {
     if h.index_of_chat(chat) is .Some(i) {
         let again = h.followed.try_remove(i) ?? return .None
-        h.followed.push(move again)
-        return .None
+        if again.machine == machine {
+            h.followed.push(move again)
+            return .None
+        }
+        // A sandbox was replaced, and the chat goes on there. What was known is from the old one, whose tasks end
+        // with their number. What the person wrote goes along.
+        h.last_number += 1
+        h.followed.push(Followed {
+            number: h.last_number, machine: machine.clone(), chat: chat.clone(), outgoing: move again.outgoing
+            changes: move again.changes
+        })
+        return .Some(h.last_number)
     }
     h.last_number += 1
     let outgoing = [u.outgoing() for u in h.saved if u.chat == chat.text]
@@ -147,4 +157,15 @@ test "only hidden idle chats count, including when many turns end together" {
     assert removed.len() == 2 && removed[0].chat.text == "8" && removed[1].chat.text == "7"
     assert h.trim(visible).is_empty()
     assert h.trim([])[0].chat.text == "9"
+}
+test "a chat that is on another machine now is followed there, with what wasn’t sent" {
+    let h = Hub {}
+    let (old, new) = (client.workspaces.MachineId { text: "old" }, client.workspaces.MachineId { text: "new" })
+    let chat = client.workspaces.ChatId { text: "c" }
+    assert h.open(old, chat) == .Some(1) && h.open(old, chat) is .None
+    h.followed[0].record = .Some(Record {})
+    h.followed[0].outgoing = [Outgoing { prompt: client.chats.Prompt { id: "p", text: "p" }, stage: .Unsent }]
+    assert h.open(new, chat) == .Some(2) && h.index_of(1) is .None
+    assert h.followed.len() == 1 && h.followed[0].machine == new && h.followed[0].record is .None
+    assert h.followed[0].outgoing.len() == 1 && h.open(new, chat) is .None
 }

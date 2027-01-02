@@ -1,0 +1,54 @@
+namespace client.saved_chats
+
+priv layer Silent: SavedChats {
+    let count: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    fn look() -> core.RequestId { core.RequestId.new(count.with { mut n => n += 1; n }) }
+    fn restore(_box: str) -> core.RequestId { core.RequestId.new(count.with { mut n => n += 1; n }) }
+    fn take_events() -> Vec<Event> { [] }
+}
+priv fn saved(box: str, lock: Lock) -> Saved {
+    Saved { box: box.clone(), workspace: "space-$box", project: "p", title: "Sort the $box", lock }
+}
+priv fn id(box: str) -> client.workspaces.WorkspaceId { client.workspaces.WorkspaceId { text: "space-$box" } }
+/// The cloud says this to the next look.
+priv fn hear(mut s: State, move shelf: Shelf, mut c: ui.Cmds<Msg>) -> Option<Refusal> needs { SavedChats } {
+    s.look()
+    let m = s.ask() ?? return .None
+    let .Looking(id) = m else { return .None }
+    let _ = s.on(m, mut c)
+    s.on(.Event(Event { id, answer: .Shelf(.Ok(shelf)) }), mut c)
+}
+
+test "a saved chat is in the archive until a machine has it again" {
+    provide { Silent } {
+        let (s, c) = (State.new(), ui.Cmds.new<Msg>())
+        let known = client.workspaces.Snapshot {}
+        assert hear(mut s, Shelf { saved: [saved("nuts", .Open), saved("figs", .Open)] }, mut c).is_none()
+        assert [w.title.clone() for w in s.workspaces(known)] == ["Sort the nuts", "Sort the figs"]
+        known.workspaces.push(client.workspaces.Workspace {
+            id: id("nuts"), title: "", machine: client.workspaces.MachineId { text: "cloud:new" }
+        })
+        assert [w.title.clone() for w in s.workspaces(known)] == ["Sort the figs"]
+    }
+}
+test "restoring asks once, shows until it is done, and says why it failed" {
+    provide { Silent } {
+        let (s, c) = (State.new(), ui.Cmds.new<Msg>())
+        let all: Vec<Saved> = [saved("nuts", .Open), saved("figs", .Sealed)]
+        let _ = hear(mut s, Shelf { saved: all.clone() }, mut c)
+        assert s.restore(id("figs")) is .Some(why) && why.title == "Sort the figs" && why.why.contains("signed in")
+        for _ in 0..2 { assert s.restore(id("nuts")).is_none() }
+        let m = s.ask() ?? return assert false
+        let .Restoring(_, request) = m else { return assert false }
+        let _ = s.on(m, mut c)
+        assert s.ask().is_none() && s.workspaces(client.workspaces.Snapshot {})[0].is_starting
+        let box = api.Sandbox { id: "new", provider: .Daytona, name: "", project_id: "p", state: .Creating, created_at: "" }
+        let _ = s.on(.Event(Event { id: request, answer: .Started(.Ok(box)) }), mut c)
+        let coming = Arrival { from: "nuts", box: "new" }
+        assert hear(mut s, Shelf { saved: all.clone(), arrivals: [coming.clone()] }, mut c).is_none()
+        coming.failure = .Some("No room.")
+        let refused = hear(mut s, Shelf { saved: all.clone(), arrivals: [coming] }, mut c)
+        assert refused is .Some(r) && r.title == "Sort the nuts" && r.why == "No room."
+        assert !s.workspaces(client.workspaces.Snapshot {})[0].is_starting
+    }
+}

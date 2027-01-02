@@ -41,6 +41,7 @@ pub struct State {
     priv originals: Vec<Original> = []
     priv saving: Vec<Saving> = []
     priv forgotten: Vec<client.workspaces.WorkspaceChange> = []
+    priv comebacks: Vec<client.workspaces.WorkspaceId> = []
     priv family: Family = Family {}
     priv marks: Map<str, Mark> = Map.new<str, Mark>()
     priv browser_icons: Vec<(str, str, ui.ImageId)> = []

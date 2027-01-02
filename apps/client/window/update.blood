@@ -27,6 +27,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     }
     s.follow_computer()
     s.settle_feed(cmds.now())
+    s.bring_back(mut cmds)
     s.settle_cards(mut cmds)
     s.draft.workspace_draft(s.known, mut s.history.kept.unsent)
     s.follow_bot(cmds.now())
@@ -87,6 +88,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.launch.disk.on(m, mut s.chosen.device, mut c)
         }
         .SandboxArchive(m) => s.chosen.archive.on(m, mut cmds)
+        .Saved(m) => s.on_saved(move m, mut cmds)
         .LaunchSheet(m) => if move s.launch.answer(m, mut cmds) is .Some(answer) {
             s.handle(.Launch(move answer), mut cmds)
         }

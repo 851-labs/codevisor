@@ -43,7 +43,7 @@ fn State.append_archive(
             }
         }
         row.accessibility_label = "${row.title}, archived"
-        if !s.busy(w.id) {
+        if !s.busy(w.id) && !w.is_starting {
             row.actions = [kit.navigation.Action { symbol: client.icons.Icon.Restore.symbol(), label: "Restore" }]
         }
         let owner = row.id.clone()
@@ -187,8 +187,11 @@ pub fn State.draw_archive(
                     chat.draw_tips(p, mut v)
                 }
             }
-            .Empty(title) => {
-                let page = kit.EmptyState { symbol: client.icons.Icon.Workspace.symbol(), title: title.clone() }
+            .Empty(words) => {
+                let is_saved = w.machine == client.workspaces.saved_chats()
+                let title = if !is_saved { words.clone() } else if w.is_starting { "Restoring on a new sandbox…" }
+                    else { "Restore this workspace to open its chats" }
+                let page = kit.EmptyState { symbol: client.icons.Icon.Workspace.symbol(), title }
                 kit.empty_state(mut v, "empty", page, p, .None, .None)
             }
         }

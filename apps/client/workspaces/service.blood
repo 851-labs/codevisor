@@ -68,6 +68,8 @@ priv fn latest_first(a: Option<str>, b: Option<str>) -> std.Ordering {
         .None => if b is .Some(_) { .Less } else { .Equal }
     }
 }
+/// Where archived chats are whose machine is gone. It is no machine, and only the archive has workspaces there.
+pub fn saved_chats() -> MachineId { MachineId { text: "saved chats" } }
 /// Takes an update in. What went to the archive last is first there. Gives it back when it is for others.
 pub fn Snapshot.apply(mut s: Snapshot, move update: MachineUpdate) -> Option<MachineUpdate> {
     let relink = !(update is .Sessions { .. })

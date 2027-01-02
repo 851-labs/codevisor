@@ -18,7 +18,7 @@ Orchard is the made-up provider of the sample app. These items stay open until t
 - [x] (M) Wake a paused machine by hand or by sending. Hold further messages until the same machine reconnects.
 - [ ] (S) Tell whether my machine failed, is being removed, was archived or has an unknown status and show the next safe action. Verification waits for Swift pictures and provider access.
 - [x] (M) Keep my providers and profiles across restarts and on my other devices.
-- [ ] (S) Find the saved chats of archived sandboxes on all my devices.
+- [x] (S) Find the chats of archived sandboxes in the archive, by their own names.
 - [x] (S) Read that Cloud keeps my keys and sign-ins, and choose whether to enable sandboxes.
 - [x] (M) Add my first provider from empty settings: pick who it is, sign in, and go on with the first profile.
 - [ ] (S) Choose which of my Macs runs the sandboxes, or see that none can. Needs a real Mac.
@@ -30,9 +30,9 @@ Orchard is the made-up provider of the sample app. These items stay open until t
 - [ ] (M) Confirm revocation, keep unrelated sign-ins and explain refused integration changes. Verification waits for provider access.
 - [ ] (M) Pick a saved profile for a bot and keep my edits if its machine cannot start.
 - [ ] (M) Check each machine’s version, see partial or missing reports, review update details, apply an update and check again after a failure. Verification waits for provider access.
-- [ ] (M) Retrieve an archived chat from a second authorized device. Verification waits for provider access.
-- [ ] (L) Open a restored chat on a new machine with its messages and model. Verification waits for provider access.
-- [ ] (M) Open an older backup and share a checkpoint with another account device. Tell me which device must open it first.
+- [ ] (S) Restore a chat on a second device that was signed in when it was archived. Built, and waits for a trial with two apps.
+- [x] (L) Restore a chat on a new sandbox, with its messages, and go on with it.
+- [x] (S) Hear that this device has no key for a chat, and where to restore it instead.
 - [x] (M) See how many profiles and workspaces go with a provider before I delete it, and what is lost.
 - [ ] (M) Confirm removing a running machine separately from deleting a saved chat and recover if either operation fails. Verification waits for provider access.
 
@@ -137,6 +137,17 @@ A machine that outlived its archived chat stays in the list under Chat Backups, 
 looks for some minutes after archiving, and a card says it when the machine stays.
 
 In the sample app Orchard takes any key and rents nothing. What is changed there lasts until the app closes.
+
+## Chats whose sandbox is gone
+
+Only the cloud has them. The machine sealed them for the person's computers and apps before it went, so the
+cloud can't read them. `client.saved_chats` lists them in the archive. `client.saved_chats.live` opens them
+with the key of this app to read the name, and hands that key on: to the person's other devices, and to the
+new machine when one is restored. Every look does that again, so a restart of the app in the middle only
+delays it. A restore looks for a machine that was already rented for the chat before it rents one.
+
+A device that wasn't signed in when a chat was archived has no key for it. It shows the name of the sandbox,
+and Restore says where to do it instead. A development app gets a new key at each start.
 
 ## Pausing
 

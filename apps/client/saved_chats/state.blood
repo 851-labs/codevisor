@@ -1,0 +1,110 @@
+namespace client.saved_chats
+
+pub struct State {
+    priv shelf: client.remote.Load<Shelf> = .First(.Rest)
+    priv restores: Vec<Restore> = []
+    priv next_look: NextLook = .Unset
+}
+/// Somebody wants this one back. It ends when a machine has the workspace.
+priv struct Restore { box: str, phase: Phase }
+priv enum Phase { Wanted, Asked(core.RequestId), Arriving }
+@derive(Copy, Eq) priv enum NextLook { Unset, Set }
+pub enum Msg { Looking(core.RequestId), Restoring(str, core.RequestId), Event(Event), LookAgain }
+/// Why one couldn't come back, for the person.
+pub struct Refusal { pub title: str, pub why: str }
+priv const LOOK_MS: i64 = 3000
+priv const NO_KEY: str = "This device has no key for it. Restore it on a device that was signed in when it was archived."
+
+pub fn State.new() -> State { State {} }
+/// Somebody signed in, or a sandbox came or went.
+pub fn State.look(mut s: State) { s.shelf.want() }
+pub fn State.forget(mut s: State) { s = State {} }
+
+pub fn State.restore(mut s: State, workspace: client.workspaces.WorkspaceId) -> Option<Refusal> {
+    let shelf = s.shelf.value() ?? return .None
+    let .Some(one) = shelf.saved.find({ c => c.workspace == workspace.text }) else { return .None }
+    if one.lock is .Sealed { return .Some(Refusal { title: one.title.clone(), why: NO_KEY }) }
+    let box = one.box.clone()
+    if !s.restores.any({ r => r.box == box }) { s.restores.push(Restore { box, phase: .Wanted }) }
+    .None
+}
+/// For the archive, without those that a machine has again.
+pub fn State.workspaces(s: State, known: client.workspaces.Snapshot) -> Vec<client.workspaces.Workspace> {
+    let out: Vec<client.workspaces.Workspace> = []
+    let .Some(shelf) = s.shelf.value() else { return out }
+    for c in shelf.saved {
+        let id = client.workspaces.WorkspaceId { text: c.workspace.clone() }
+        let elsewhere = known.archived.any({ w => w.id == id && w.machine != client.workspaces.saved_chats() })
+        if elsewhere || known.workspace(id) is .Some(_) { continue }
+        out.push(client.workspaces.Workspace {
+            id, title: c.title.clone(), machine: client.workspaces.saved_chats(), project_id: c.project.clone()
+            archived_at: c.archived_at.clone(), is_starting: s.is_coming(shelf, c.box)
+        })
+    }
+    out
+}
+priv fn State.is_coming(s: State, shelf: Shelf, box: str) -> bool {
+    s.restores.any({ r => r.box == box }) || shelf.arrivals.any({ a => a.from == box && a.failure is .None })
+}
+
+pub fn State.ask(s: State) -> Option<Msg> needs { SavedChats } {
+    for r in s.restores { if r.phase is .Wanted { return .Some(.Restoring(r.box.clone(), SavedChats.restore(r.box))) } }
+    if s.shelf.is_wanted() { .Some(.Looking(SavedChats.look())) } else { .None }
+}
+pub fn State.on(mut s: State, m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Refusal> {
+    match m {
+        .Looking(id) => s.shelf.sent(id)
+        .Restoring(box, id) => for r in mut s.restores { if r.box == box { r.phase = .Asked(id) } }
+        .LookAgain => { s.next_look = .Unset; s.shelf.want() }
+        .Event(e) => match e.answer {
+            .Shelf(answer) => {
+                s.shelf.take(e.id, answer.clone())
+                let refused = s.follow()
+                s.set_clock(mut cmds)
+                return refused
+            }
+            .Started(answer) => {
+                let i = s.restores.find_index({ r => r.phase is .Asked(id) && id == e.id }) ?? return .None
+                if answer is .Err(why) {
+                    let title = s.title(s.restores[i].box)
+                    let _ = s.restores.remove(i) catch { std.NotFound => return .None }
+                    return .Some(Refusal { title, why: why.message() })
+                }
+                s.restores[i].phase = .Arriving
+                s.shelf.want()
+            }
+        }
+    }
+    .None
+}
+/// What the machines that were rented for them say by now.
+priv fn State.follow(mut s: State) -> Option<Refusal> {
+    let shelf = s.shelf.value()?.to_owned()
+    let refused: Option<Refusal> = .None
+    let left: Vec<Restore> = []
+    for r in move std.mem.take(mut s.restores) {
+        let one = move r
+        let title = s.title(one.box)
+        if !shelf.saved.any({ c => c.box == one.box }) { continue }
+        if one.phase is .Arriving && shelf.arrivals.find({ a => a.from == one.box }) is .Some(a)
+            && a.failure is .Some(why) {
+            refused = .Some(Refusal { title, why: why.clone() })
+            continue
+        }
+        left.push(move one)
+    }
+    s.restores = move left
+    refused
+}
+priv fn State.set_clock(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let waits = s.restores.any({ r => r.phase is .Arriving })
+        || s.shelf.value() is .Some(shelf) && shelf.arrivals.any({ a => a.failure is .None })
+    if !waits || s.next_look is .Set { return }
+    s.next_look = .Set
+    cmds.after(std.time.millis(LOOK_MS), .LookAgain)
+}
+priv fn State.title(s: State, box: str) -> str {
+    let shelf = s.shelf.value() ?? return "This chat"
+    let .Some(c) = shelf.saved.find({ c => c.box == box }) else { return "This chat" }
+    c.title.clone()
+}

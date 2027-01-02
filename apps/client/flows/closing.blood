@@ -176,7 +176,7 @@ fn Workers.close(move k: Workers) {
         setup_end, bodies, bodies_end, agents, agents_end, plugins, plugins_end, skills, skills_end, models,
         models_end, inspections, inspections_end, devices, devices_end, video_starts, video_link, shots, shots_end,
         frames, frames_end, answers, answers_end, starts, starts_end, rentals, rentals_end, providers,
-        providers_end, archives, archives_end,
+        providers_end, saved_chats, saved_end, archives, archives_end,
         feed, feed_end, web, web_end, door, door_end, sites, sites_end,
         review, review_end, machines_end, fleet, fleet_end, files, files_end, uploads,
         uploads_end, transfers, transfers_end }
@@ -196,6 +196,7 @@ fn Workers.close(move k: Workers) {
     calls.Line.close(std.sync.Mutex.into_inner(move devices), move devices_end)
     simulators.media.close(move video_starts, move video_link)
     calls.Line.close(std.sync.Mutex.into_inner(move starts), move starts_end)
+    calls.Line.close(std.sync.Mutex.into_inner(move saved_chats), move saved_end)
     calls.Line.close(std.sync.Mutex.into_inner(move providers), move providers_end)
     calls.Line.close(std.sync.Mutex.into_inner(move rentals), move rentals_end)
     calls.Line.close(std.sync.Mutex.into_inner(move feed), move feed_end)

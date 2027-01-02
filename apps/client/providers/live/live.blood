@@ -1,8 +1,5 @@
 namespace client.providers.live
 
-/// Stands for the cloud where a machine is meant. No machine has this name.
-const CLOUD: str = "codevisor cloud"
-
 pub struct Question { priv task: client.providers.Task }
 impl client.calls.Question<client.providers.Event> for Question {
     fn request(q: Self) -> api.Request {
@@ -63,5 +60,5 @@ priv fn place_of(t: client.providers.Task) -> client.workspaces.MachineId {
         .Vendors(p) | .Accounts(p) | .Profiles(p) | .Machines(p) | .Options(p, _) | .SaveAccount(p, _, _)
         | .SaveProfile(p, _, _) | .RemoveAccount(p, _) | .RemoveProfile(p, _) | .Release(p, _) => p.clone()
     }
-    match place { .Cloud => client.workspaces.MachineId { text: CLOUD.clone() }, .Machine(id) => id.clone() }
+    match place { .Cloud => client.cloud.live.cloud(), .Machine(id) => id.clone() }
 }

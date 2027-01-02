@@ -1,0 +1,50 @@
+namespace client.saved_chats.live
+
+/// A cloud with one saved chat and, once somebody restores it, a machine that waits for its key.
+priv struct World { asked: Vec<str> = [], machine: Machine = .None }
+@derive(Copy, Eq) priv enum Machine { None, Waits }
+priv shareable service Seen { fn asked() -> Vec<str> }
+priv layer FakeCloud(sealed: str, device_key: str): https.Client, Seen {
+    let world: std.sync.Mutex<World> = std.sync.Mutex.new(World {})
+    fn asked() -> Vec<str> { world.with { mut w => w.asked.clone() } }
+    fn send(request: https.Request) -> https.Response fails { https.Problem } {
+        world.with { mut w =>
+            let path = request.url[9..].clone()
+            if request.method != "GET" { w.asked.push("${request.method} $path") }
+            let box = r#"{"id":"old","provider":"daytona","name":"Small","projectId":"p","profileId":"f","state":"archived","createdAt":"","workspaceId":"space","keptInCloud":true}"#
+            let new = r#"{"id":"new","provider":"daytona","name":"Small","projectId":"p","state":"syncing","createdAt":"","deviceId":"guest","restoreFrom":"old"}"#
+            let body = match path {
+                "/api/sandboxes" => if request.method == "POST" { w.machine = .Waits; new.clone() }
+                    else if w.machine is .Waits { "[$box,$new]" } else { "[$box]" }
+                "/api/machines" => "{\"machines\":[{\"deviceId\":\"guest\",\"publicKey\":\"$device_key\",\"ephemeral\":{\"ownerDeviceId\":\"codevisor-cloud\"}}]}"
+                "/api/sandbox-devices" => r#"{"devices":[]}"#
+                "/api/sandbox-archives/old" => std.json.encode(Archive { sealed: sealed.clone() })
+                _ => "{}"
+            }
+            https.Response { status: 200, body }
+        }
+    }
+}
+test "a chat is listed by its own name, restored on one machine only, and the key goes to that machine once" {
+    provide { relay_channel.Standard, std.sys.Random.Fixed, client.cloud.vault.Temporary } {
+        let scope = client.cloud.vault.Scope.Development("keeper")
+        scope.write(.Device, .Some("me"))?
+        scope.write(.Secret, .Some(std.enc.base64_str(Vec.filled(32, 2u8), .Standard)))?
+        let guest = relay_channel.public_key_for(relay_channel.encoded(Vec.filled(32, 3u8)))?
+        provide { FakeCloud(SEALED, guest), Keeper(scope) } {
+            let to = api.Address { url: "https://c", token: .Some("t") }
+            let shelf = api.Transport.send(to, .new(.Get, LOOK)).read<client.saved_chats.Shelf>()
+            let .Ok(first) = shelf else { return assert false }
+            assert first.saved.len() == 1 && first.saved[0].title == "Sort the fruit" && first.saved[0].lock is .Open
+            for _ in 0..2 {
+                let made = api.Transport.send(to, .new(.Post, "${RESTORE}old")).read<api.Sandbox>()
+                assert made is .Ok(m) && m.id == "new"
+                let now = api.Transport.send(to, .new(.Get, LOOK)).read<client.saved_chats.Shelf>()
+                assert now is .Ok(s) && s.arrivals.len() == 1 && s.arrivals[0].from == "old"
+            }
+            assert Seen.asked() == [
+                "PUT /api/sandbox-devices/me", "POST /api/sandboxes", "POST /api/sandbox-archives/old/recipients"
+            ]
+        }
+    }
+}

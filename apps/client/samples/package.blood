@@ -18,7 +18,7 @@ Package {
         Dep { name: "client.errors" }
         Dep { name: "client.find", allow_ffi: true }
         Dep { name: "client.projects" }
-        Dep { name: "client.sandboxes" }, Dep { name: "client.rentals" }, Dep { name: "client.providers" }
+        Dep { name: "client.sandboxes" }, Dep { name: "client.rentals" }, Dep { name: "client.saved_chats" }, Dep { name: "client.providers" }
         Dep { name: "client.pane_sync" }
         Dep { name: "client.links" }
         Dep { name: "client.models" }
