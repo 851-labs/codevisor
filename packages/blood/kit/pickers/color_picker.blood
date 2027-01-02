@@ -20,8 +20,7 @@ pub struct ColorPicker {
     pub popover: PopoverState = .Closed
     /// What it was when the panel opened.
     pub original: Hsv = Hsv {}
-    pub draft: Option<str> = .None
-    pub is_invalid: bool = false
+    pub draft: Draft = .None
 }
 
 /// One that starts at 0xRRGGBB, opaque.
@@ -50,14 +49,13 @@ pub fn ColorPicker.on<Msg>(mut s: ColorPicker, move m: ColorMsg, mut cmds: ui.Cm
         .Alpha(alpha) => s.color = Hsv { alpha, ..was }
         .PickRecent(c) => s.color = c
         .Edit(text) => {
-            s.draft = .Some(move text)
-            s.is_invalid = false
+            s.draft = .Typed(move text)
             return false
         }
         .Commit => {
-            let .Some(text) = s.draft else { return false }
+            let .Some(text) = s.draft.text() else { return false }
             let .Some(c) = s.parse(text) else {
-                s.is_invalid = true
+                s.draft = .Refused(text)
                 return false
             }
             s.color = c
@@ -68,13 +66,12 @@ pub fn ColorPicker.on<Msg>(mut s: ColorPicker, move m: ColorMsg, mut cmds: ui.Cm
             s.popover.on(pop, mut cmds)
             if !open { s.original = was } else if !s.popover.is_open() {
                 // A click beside the panel leaves the hex field too, which takes its text.
-                if s.draft is .Some(text) { s.color = s.parse(text) ?? was }
+                if s.draft.text() is .Some(text) { s.color = s.parse(text) ?? was }
                 if !s.color.is_same_color(s.original) { s.add_recent() }
             }
         }
     }
     s.draft = .None
-    s.is_invalid = false
     s.color != was
 }
 
@@ -176,10 +173,10 @@ pub fn color_panel<Msg>(
             let wide: f32 = 96.0
             v.stack("entry", ui.Box { w: .Fixed(wide), h: .Fixed(h), style: box }) { mut v =>
                 let look = DraftFieldStyle {
-                    w: wide, typing: s.draft is .Some(_), state: u, error: if s.is_invalid { "Not a color" } else { "" }
+                    w: wide, typing: !(s.draft is .None), state: u, error: if s.draft.is_refused() { "Not a color" } else { "" }
                 }
                 let formatted = if s.draft is .None { c.hex() } else { "" }
-                let text: view str = match s.draft { .Some(draft) => draft, .None => formatted }
+                let text: view str = match s.draft { .Typed(draft) | .Refused(draft) => draft, .None => formatted }
                 draft_field(
                     mut v, "$label, hex", text, look, p, { move t => send(.Edit(move t)) }, send(.Commit), send(.Revert)
                 )

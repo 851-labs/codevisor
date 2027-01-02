@@ -1,0 +1,14 @@
+/// What a person types for a date or a color.
+namespace kit
+
+/// The text of a field while it isn't the value yet.
+@derive(Eq, Show) pub enum Draft {
+    None
+    Typed(str)
+    /// Return was pressed, and it is nothing that can be chosen.
+    Refused(str)
+}
+pub fn Draft.text(d: Draft) -> Option<str> {
+    match d { .Typed(text) | .Refused(text) => .Some(text.clone()), .None => .None }
+}
+pub fn Draft.is_refused(d: Draft) -> bool { d is .Refused(_) }
