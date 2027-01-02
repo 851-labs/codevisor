@@ -195,7 +195,18 @@ priv fn install() -> client.launch.Installation needs { std.sys.Process } {
     if std.os.target_os() != 1 { return .Failed("Install Git with your system’s package manager.") }
     let command = std.sys.command("/usr/bin/xcode-select")
     command.args.push("--install")
-    if move (try std.sys.Process.run_status(command)) is .Ok(o) && o.status is .Code(0) { return .Waiting }
-    .Failed("Apple’s installer didn’t open. Try again.")
+    let ran: Option<std.sys.Output> = try std.sys.Process.run_status(command)
+    let .Some(out) = move ran else { return not_opened("") }
+    if out.status is .Code(0) { .Waiting } else { not_opened(out.stderr) }
+}
+/// Apple says itself why its installer doesn’t come, for example because the tools are there already.
+priv fn not_opened(reason: str) -> client.launch.Installation {
+    let why = reason.trim()
+    .Failed(if why.is_empty() { "Apple’s installer didn’t open. Try again." } else { why.clone() })
 }
 
+test "the sheet for Git passes on what Apple’s installer says, and has words of its own when that says nothing" {
+    assert not_opened(" xcode-select: note: Command line tools are already installed.\n") is .Failed(why)
+        && why == "xcode-select: note: Command line tools are already installed."
+    assert not_opened("\n") is .Failed(why) && why == "Apple’s installer didn’t open. Try again."
+}

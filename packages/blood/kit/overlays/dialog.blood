@@ -112,6 +112,8 @@ pub struct Dialog {
     pub can_confirm: bool = true
     /// The same for the other buttons. In a setup they stay in their places while an answer is on its way.
     pub can_cancel: bool = true, pub can_alternate: bool = true
+    /// The main button is as wide as a setup that has no other.
+    pub confirm_fills: bool = false
     /// Dots between the buttons of a setup that asks one question after the other.
     pub steps: DialogSteps = DialogSteps {}
     pub position: DialogPosition = .Center
@@ -224,7 +226,7 @@ priv fn close_dialog<Msg: std.Clone>(
     v.end(move body)
     kit.scroll.close_area(mut v, move area, p, o.scroll())
     if o.connection() { connection_buttons(mut v, o, w, p, says) }
-    else if o.is_setup() { setup_buttons(mut v, o, p, says) } else { dialog_buttons(mut v, o, p, says) }
+    else if o.is_setup() { setup_buttons(mut v, o, w, p, says) } else { dialog_buttons(mut v, o, p, says) }
     dialog_keys(mut v, o, says)
     v.end(move on)
     if o.connection() { connection_corners(mut v, o, p, says) }

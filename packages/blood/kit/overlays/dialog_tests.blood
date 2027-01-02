@@ -126,6 +126,14 @@ test "a setup that waits says so" {
     assert d.shows("Waiting for sign-in…")
 }
 
+test "the only button of a setup can be as wide as the sheet" {
+    let d = opened(kit.Dialog {
+        header: .Setup, title: "Get Tools", w: kit.SETUP_WIDTH, confirm_title: "Install", cancel_title: ""
+        confirm_fills: true
+    })
+    assert d.rect_of("Install").w == kit.SETUP_WIDTH - 48.0
+}
+
 test "form sheets keep the actions together and documents go straight to the editor" {
     let form = opened(kit.Dialog { header: .Form, title: "New Skill", confirm_title: "Create" })
     assert form.shows("New Skill") && form.rect_of("Cancel").right() < form.rect_of("Create").x

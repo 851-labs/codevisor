@@ -84,7 +84,7 @@ A successful recent-project scan with no results shows a checkmark and “None f
 ## Left
 
 - [ ] (M) Complete a real Claude Code transfer or sign in from the harness page without being asked twice. (waits for client-settings)
-- [ ] (M) Install Apple developer tools on Mac, see installer failure or waiting and continue when Git becomes available. (waits for client-mac)
+- [ ] (S) Install Apple’s developer tools once on a Mac that has none, through Apple’s own installer.
 - [ ] (S) Connect Chrome without the store: open Extensions, drag or load the extension, and replace an old copy. The way through the store works.
 
 ## Parity check
