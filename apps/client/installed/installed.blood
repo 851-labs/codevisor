@@ -33,6 +33,7 @@ pub shareable service Computer {
     fn can_replace(folder: str) -> bool
     /// Runs `command` in a shell as an administrator, after the system has asked for one with `words` and the name of
     /// this app. Only for the Mac. It takes as long as the person does, and the window waits with them.
+    /// The command gets no variable that this app was started with: any program can start it with some.
     fn run_as_admin(command: str, words: str) -> AdminAnswer
     /// Whether this process is a program inside this version of the app.
     fn is_own(process: i64) -> bool
