@@ -10,6 +10,7 @@ struct Host {
     own: Own = .Elsewhere
     brings: Brings = .Nothing
     harnesses: Vec<api.Harness> = []
+    listed: Listed = .Unasked
     run: Option<Run> = .None
     /// The harnesses that somebody began to update here, until the machine reports it.
     begun: Vec<(str, Begun)> = []
@@ -32,6 +33,8 @@ fn Version.info(v: Version) -> Option<api.UpdateInfo> {
         .Unasked | .Unread(.None) => .None
     }
 }
+/// Whether the machine said what harnesses it has when it was asked last.
+@derive(Copy, Eq) enum Listed { Unasked, Read, Unread }
 /// An update of several harnesses, one after another.
 struct Run { state: api.UpdateRunState, pause: Pause }
 /// Whether somebody is asking the machine right now.
@@ -70,10 +73,15 @@ fn Host.overview(h: Host, channel: str) -> client.updates.OnMachine {
     let harnesses: Vec<client.updates.Component> = []
     for one in h.harnesses { if h.harness(one) is .Some(c) { harnesses.push(move c) } }
     client.updates.OnMachine {
-        id: h.machine.id.clone(), name: h.machine.name.clone(), harnesses
+        id: h.machine.id.clone(), name: h.machine.name.clone(), harnesses, missing: h.missing()
         codevisor: if h.own.is_here() { h.app(channel) } else { h.server_row(.Codevisor, "Codevisor") }
         server: if h.own.is_here() && h.brings is .Nothing { h.server_row(.Server, "Codevisor server") } else { .None }
     }
+}
+/// Its version has a row of its own once it was asked. Here is what none of the rows says.
+priv fn Host.missing(h: Host) -> str {
+    if h.listed is .Unread { return "Couldn’t check its harnesses." }
+    if h.version is .Unasked && h.listed is .Read { "Couldn’t check its version of Codevisor." } else { "" }
 }
 /// The server comes with the app, so it says what is installed of both.
 priv fn Host.app(h: Host, channel: str) -> Option<client.updates.Component> {

@@ -58,6 +58,7 @@ priv fn machine_section(
 ) -> client.settings.rows.Section<Msg> {
     let rows: Vec<client.settings.rows.Row<Msg>> = []
     for c in m.each() { if !(c.state is .Current) { rows.push(component_row(c, m, o)) } }
+    if !m.missing.is_empty() { rows.push(.sentence("missing ${m.id.text}", m.missing)) }
     if rows.is_empty() { rows.push(.sentence("current ${m.id.text}", "Everything is up to date.")) }
     section(m.name, move rows)
 }

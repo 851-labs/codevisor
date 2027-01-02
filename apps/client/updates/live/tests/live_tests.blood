@@ -166,3 +166,15 @@ test "a machine that couldn't be asked keeps what it said before, and says so" {
     h.version = .Unread(.None)
     assert h.overview("stable").codevisor is .Some(c) && c.installed.is_empty() && c.state is .Unchecked { .. }
 }
+test "a machine that only said a part isn't called up to date" {
+    let h = Host { machine: studio(.Online(.Relay)) }
+    let info = std.json.decode<api.UpdateInfo>(update_json("1.1", ""))?
+    h.version = .Read(info)
+    h.listed = .Read
+    assert h.overview("stable").missing.is_empty()
+    h.listed = .Unread
+    assert h.overview("stable").missing == "Couldn’t check its harnesses."
+    h.listed = .Read
+    h.version = .Unasked
+    assert h.overview("stable").missing == "Couldn’t check its version of Codevisor."
+}
