@@ -58,7 +58,7 @@ export const finishedToolTitle = (toolName: string, path: string): string | unde
   }
 }
 
-export type ToolTense = "running" | "finished"
+export type ToolTense = "running" | "finished" | "wanted"
 
 export const toolTitle = (
   toolName: string,
@@ -66,25 +66,30 @@ export const toolTitle = (
   tense: ToolTense = "finished"
 ): string => {
   const subject = isRecord(input) ? toolSubject(toolName, input) : undefined
-  if (subject === undefined) return toolName
-  if (subject.verb === undefined) return subject.text
-  return `${toolVerbs[subject.verb][tense]} ${subject.text}`
+  if (subject === undefined) return tense === "wanted" ? `Wants to use ${toolName}` : toolName
+
+  const title = `${toolVerbs[subject.verb][tense]} ${subject.text}`
+  return tense === "wanted" && subject.isCut === true ? `${title}…` : title
 }
 
 type ToolVerb = keyof typeof toolVerbs
 
 interface ToolSubject {
-  readonly verb?: ToolVerb
+  readonly verb: ToolVerb
   readonly text: string
+  readonly isCut?: boolean
 }
 
+const LONGEST_COMMAND = 80
+
 const toolVerbs = {
-  read: { running: "Reading", finished: "Read" },
-  edit: { running: "Editing", finished: "Edited" },
-  write: { running: "Writing", finished: "Wrote" },
-  run: { running: "Running", finished: "Ran" },
-  search: { running: "Searching for", finished: "Searched for" },
-  fetch: { running: "Fetching", finished: "Fetched" }
+  read: { running: "Reading", finished: "Read", wanted: "Wants to read" },
+  edit: { running: "Editing", finished: "Edited", wanted: "Wants to edit" },
+  write: { running: "Writing", finished: "Wrote", wanted: "Wants to write" },
+  run: { running: "Running", finished: "Ran", wanted: "Wants to run" },
+  search: { running: "Searching for", finished: "Searched for", wanted: "Wants to search for" },
+  fetch: { running: "Fetching", finished: "Fetched", wanted: "Wants to fetch" },
+  delegate: { running: "Agent:", finished: "Agent:", wanted: "Wants to start an agent:" }
 } as const
 
 const fileVerbs: Readonly<Record<string, ToolVerb>> = {
@@ -100,7 +105,8 @@ const toolSubject = (toolName: string, input: Record<string, unknown>): ToolSubj
     return { verb: fileVerb, text: fileNameOf(input.file_path) }
   }
   if (toolName === "Bash" && typeof input.command === "string") {
-    return { verb: "run", text: input.command.split("\n")[0]?.slice(0, 80) ?? "" }
+    const text = input.command.split("\n")[0]!.slice(0, LONGEST_COMMAND)
+    return { verb: "run", text, isCut: text.length < input.command.trimEnd().length }
   }
   if (toolName === "WebSearch" && typeof input.query === "string") {
     return { verb: "search", text: input.query }
@@ -110,7 +116,7 @@ const toolSubject = (toolName: string, input: Record<string, unknown>): ToolSubj
   }
   if (typeof input.pattern === "string") return { verb: "search", text: input.pattern }
   if ((toolName === "Task" || toolName === "Agent") && typeof input.description === "string") {
-    return { text: `Agent: ${input.description}` }
+    return { verb: "delegate", text: input.description }
   }
   return undefined
 }

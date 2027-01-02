@@ -1,3 +1,5 @@
+import assert from "node:assert/strict"
+
 import { began, idle, init, result, state, text } from "./claude-scripts.mjs"
 import { isQuestion, questionId, scenariosFor } from "./scenarios.mjs"
 
@@ -109,6 +111,23 @@ for (const [name, respond] of Object.entries({
   "with a message": reply("Use trash")
 })) {
   conversation(`answers a permission ${name}`, asks("Bash", command), answering(respond, "default"))
+}
+
+const wishes = {
+  "Wants to run rm x": ["Bash", command],
+  "Wants to run cd build…": ["Bash", { command: "cd build\nrm -r ." }],
+  "Wants to write a.ts": ["Write", { file_path: "src/a.ts", content: "" }],
+  "Wants to fetch https://example.com": ["WebFetch", { url: "https://example.com" }],
+  "Wants to start an agent: Look around": ["Agent", { description: "Look around" }],
+  "Wants to use mcp__mail__send": ["mcp__mail__send", { to: "someone" }]
+}
+
+for (const [wish, [tool, input]] of Object.entries(wishes)) {
+  conversation(`asks for a permission: ${wish}`, asks(tool, input), async (side) => {
+    const answered = await answering(permission("Allow"), "default")(side)
+    assert.equal(side.events.find(isQuestion).payload.message, wish)
+    return answered
+  })
 }
 
 conversation(

@@ -22,7 +22,7 @@ pub fn State.show_streamed_patch(mut state: State, notice: server.values.Value, 
         return
     }
     state.streamed_edits.push(id.clone())
-    let call = tool_call(id, "edit", change_title(notice, false))
+    let call = tool_call(id, "edit", change_title(notice, "Editing"))
     state.emitter.output(within(with_items(call, "diffStats", stats), parent))
 }
 
@@ -91,11 +91,11 @@ priv fn State.show_command(mut state: State, item: server.values.Value, id: str,
 }
 
 priv fn State.show_file_change(mut state: State, item: server.values.Value, id: str, parent: Option<str>, is_started: bool) needs { server.harness.EmitHost } {
-    let title = change_title(item, !is_started)
+    let title = change_title(item, if is_started { "Editing" } else { "Edited" })
     let event = if is_started { tool_call(id, "edit", title) } else { tool_update(id, patch_status(item)).with_text("title", title) }
     if is_started {
         state.streamed_edits.push(id.clone())
-        let _ = state.item_titles.put(id.clone(), title.clone())
+        let _ = state.item_titles.put(id.clone(), change_title(item, "Wants to edit"))
     }
     state.emitter.output(within(with_items(with_items(event, "diffStats", change_stats(item)), "content", change_blocks(item)), parent))
 }

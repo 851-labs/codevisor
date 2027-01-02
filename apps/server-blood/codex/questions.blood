@@ -84,7 +84,8 @@ priv fn State.keep_held(mut state: State, held: HeldQuestion) {
 }
 
 priv fn State.hold_approval(mut state: State, request: server.values.Value, method: str, params: server.values.Value) needs { server.harness.EmitHost } {
-    let detail = state.item_titles.get_cloned(text_in(params, "itemId") ?? "")
+    let title = state.item_titles.get_cloned(text_in(params, "itemId") ?? "")
+    let detail: Option<str> = if method == ASKS_COMMAND && title is .Some(command) { .Some("Wants to run $command") } else { title }
     let asked = HeldQuestion {
         id: server.harness.new_id(),
         questions: server.values.list([approval_question(method)]),

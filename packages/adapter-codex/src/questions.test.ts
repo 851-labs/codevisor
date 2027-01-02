@@ -314,7 +314,7 @@ describe("CodexProvider", () => {
     await approvalAsked
     const asked = payloadOf(events.at(-1))
     expect(asked).toMatchObject({
-      message: "rm -rf build",
+      message: "Wants to run rm -rf build",
       sessionUpdate: "question"
     })
     expect(asked.questions).toEqual([

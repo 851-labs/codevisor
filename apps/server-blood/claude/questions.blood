@@ -39,7 +39,7 @@ pub fn State.ask_permission(mut state: State, request: server.values.Value, para
         std.sys.Stdio.eprintln("[claude] auto-allowed $tool escalated under $FULL_ACCESS: ${params.owned("decision_reason") ?? "no reason given"}")
         return state.decide(request, call, allowed(input))
     }
-    let title = tool_title(tool, input, .Finished)
+    let title = tool_title(tool, input, .Wanted)
     state.hold(HeldQuestion { id: server.harness.new_id(), request: request.clone(), call, asking: .Approval, input, specs: [approval_spec(tool)] }, .Some(title))
 }
 
