@@ -20,8 +20,7 @@ struct Followed {
     number: u64
     machine: client.workspaces.MachineId
     chat: client.workspaces.ChatId
-    /// There once its server has answered.
-    record: Option<Record> = .None
+    known: Known = .Nothing
     connection: client.chats.Connection = .Current
     outgoing: Vec<Outgoing> = []
     /// What the person changed in the queue and the machine hasn't answered, oldest first.
@@ -57,7 +56,7 @@ fn Hub.ask_older(
     mut h: Hub, number: u64, now: u64
 ) -> Option<(client.workspaces.MachineId, client.workspaces.ChatId, str, i64)> {
     let i = h.index_of(number)?
-    let .Some(r) = h.followed[i].record else { return .None }
+    let .Kept(r) | .Told(r) = h.followed[i].known else { return .None }
     let .Some(before) = r.before else { return .None }
     let count = h.followed[i].older.next(now)?
     .Some((h.followed[i].machine.clone(), h.followed[i].chat.clone(), before.clone(), count))
@@ -75,7 +74,7 @@ test "older messages come in larger pages while somebody goes back quickly" {
 fn Followed.has_unsent(f: Followed) -> bool { !f.changes.is_empty() || f.outgoing.any({ o => o.stage.is_unsent() }) }
 /// All that is known of it.
 fn Followed.words(f: Followed) -> Option<client.chats.Chat> {
-    let .Some(r) = f.record else { return .None }
+    let .Kept(r) | .Told(r) = f.known else { return .None }
     let all = r.words(f.outgoing)
     all.stop = f.stop
     all.problem = f.problem.clone()
@@ -107,7 +106,7 @@ fn Hub.open(
     .Some(h.last_number)
 }
 fn Followed.idle(f: Followed) -> bool {
-    let .Some(r) = f.record else { return false }
+    let .Told(r) = f.known else { return false }
     if !(f.connection is .Current) || f.is_sending || f.stop is .Asked || f.is_running() { return false }
     if r.question is .Some(_) || r.plan is .Pending(_) || r.goal is .Some(g) && g.status is .Active { return false }
     f.outgoing.is_empty() && f.changes.is_empty()
@@ -143,11 +142,11 @@ test "only hidden idle chats count, including when many turns end together" {
         assert h.open(machine, client.workspaces.ChatId { text: "$i" }) == .Some(i + 1)
     }
     assert h.trim([]).is_empty()
-    for f in mut h.followed { f.record = .Some(Record {}) }
+    for f in mut h.followed { f.known = .Told(Record {}) }
     h.followed[0].outgoing = [Outgoing { prompt: client.chats.Prompt { id: "p", text: "p" }, stage: .Unsent }]
-    h.followed[1].record = .Some(Record { plan: .Pending("plan") })
-    h.followed[2].record = .Some(Record { items: [.Turn(client.chats.Turn { id: "t", progress: .Running(.Thinking) })] })
-    h.followed[3].record = .Some(Record { goal: .Some(client.chats.Goal {
+    h.followed[1].known = .Told(Record { plan: .Pending("plan") })
+    h.followed[2].known = .Told(Record { items: [.Turn(client.chats.Turn { id: "t", progress: .Running(.Thinking) })] })
+    h.followed[3].known = .Told(Record { goal: .Some(client.chats.Goal {
         objective: "finish", status: .Active, budget: .None, used: 0
     }) })
     h.followed[4].connection = .Recovering(.Syncing)
@@ -163,9 +162,9 @@ test "a chat that is on another machine now is followed there, with what wasn’
     let (old, new) = (client.workspaces.MachineId { text: "old" }, client.workspaces.MachineId { text: "new" })
     let chat = client.workspaces.ChatId { text: "c" }
     assert h.open(old, chat) == .Some(1) && h.open(old, chat) is .None
-    h.followed[0].record = .Some(Record {})
+    h.followed[0].known = .Told(Record {})
     h.followed[0].outgoing = [Outgoing { prompt: client.chats.Prompt { id: "p", text: "p" }, stage: .Unsent }]
     assert h.open(new, chat) == .Some(2) && h.index_of(1) is .None
-    assert h.followed.len() == 1 && h.followed[0].machine == new && h.followed[0].record is .None
+    assert h.followed.len() == 1 && h.followed[0].machine == new && h.followed[0].known is .Nothing
     assert h.followed[0].outgoing.len() == 1 && h.open(new, chat) is .None
 }

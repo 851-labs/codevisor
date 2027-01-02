@@ -46,10 +46,11 @@ fn want_no_resume(
 }
 /// Gives what was known before.
 priv fn Followed.set_resume(mut f: Followed, next: client.chats.Resume) -> client.chats.Resume {
-    let .Some(r) = std.mem.replace(mut f.record, .None) else { return .Never }
+    if !(f.known is .Told(_)) { return .Never }
+    let .Told(r) = std.mem.replace(mut f.known, .Nothing) else { return .Never }
     let before = r.resume
     r.resume = next
-    f.record = .Some(move r)
+    f.known = .Told(move r)
     before
 }
 fn cancel_resume(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>) needs {
@@ -60,7 +61,7 @@ fn cancel_resume(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, clie
     worker.shared_lock(state).with { mut l =>
         let i = l.state.index_of(number) ?? return
         // The machine can have said something newer meanwhile.
-        if !(l.state.followed[i].record is .Some(r) && r.resume is .Never) { return }
+        if !(l.state.followed[i].known is .Told(r) && r.resume is .Never) { return }
         let before = l.state.followed[i].dropped_resume
         let _ = l.state.followed[i].set_resume(before)
         l.state.followed[i].problem = .Some(why.clone())

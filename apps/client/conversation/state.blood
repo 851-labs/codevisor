@@ -59,6 +59,8 @@ pub struct State {
     Coming
     /// They come, or the machine is away. Then they are asked for when the person gets there again.
     Asked { height: f32 }
+    /// Their machine is away, and they were never read here. They are asked for once it is back.
+    Away
     /// Keep the space above the first message until this presentation is replaced.
     Complete
 }
