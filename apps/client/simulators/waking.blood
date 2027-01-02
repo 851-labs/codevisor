@@ -1,0 +1,156 @@
+/// A device that folds lights another screen, which takes a moment. Until then its pictures are black or half drawn. So
+/// they are held back, and a blurred picture of the screen before stands in for them.
+namespace client.simulators
+
+/// A picture made tiny: one pixel for each part of it.
+pub struct Tiny { pub width: u64, pub height: u64, pub rgba: Vec<u8> }
+/// Enough to tell a lit screen by, and for a blurred picture.
+pub const TINY_COLUMNS: u64 = 120
+pub const TINY_ROWS: u64 = 120
+/// Of the blurred one, which the window stretches.
+priv const SOFT: u64 = 40
+/// How far it is blurred, in points of the device.
+priv const BLUR: f64 = 30.0
+
+/// From 0 for black to 255.
+pub fn Tiny.brightness(t: Tiny) -> f64 {
+    let sum: u64 = 0
+    for i in 0..t.rgba.len() / 4 {
+        let (r, g, b) = (t.rgba[i * 4].to_u64(), t.rgba[i * 4 + 1].to_u64(), t.rgba[i * 4 + 2].to_u64())
+        sum += r * 54 + g * 183 + b * 19
+    }
+    sum.to_f64() / 256.0 / std.num.max(1, t.rgba.len() / 4).to_f64()
+}
+
+/// The middle of a picture of this size in pixels that fills `place`, in points of the device, and blurred.
+pub fn Tiny.soften(t: Tiny, width: u64, height: u64, place: Size) -> rfb.Bitmap {
+    let is_whole = t.rgba.len() == t.width * t.height * 4 && !t.rgba.is_empty()
+    if !is_whole || height == 0 || place.w <= 0.0 || place.h <= 0.0 { return rfb.Bitmap {} }
+    let wider = width.to_f64() / height.to_f64() / (place.w / place.h)
+    let (across, down) = (std.num.min(1.0, 1.0 / wider), std.num.min(1.0, wider))
+    let plain: Vec<f32> = Vec.with_capacity(SOFT * SOFT * 3)
+    for y in 0..SOFT {
+        for x in 0..SOFT {
+            let (left, top) = (part(x, across, t.width), part(y, down, t.height))
+            let right = std.num.max(part(x + 1, across, t.width), left + 1)
+            let bottom = std.num.max(part(y + 1, down, t.height), top + 1)
+            for c in 0..3 { plain.push(mean(t, left, right, top, bottom, c)) }
+        }
+    }
+    let rows = blur(plain, 3, SOFT * 3, BLUR / place.w * SOFT.to_f64())
+    let all = blur(rows, SOFT * 3, 3, BLUR / place.h * SOFT.to_f64())
+    let out: Vec<u8> = Vec.with_capacity(SOFT * SOFT * 4)
+    for i in 0..SOFT * SOFT {
+        for c in 0..3 { out.push((std.num.clamp(all[i * 3 + c], 0.0, 255.0) + 0.5).to_u8()) }
+        out.push(255)
+    }
+    rfb.Bitmap { width: SOFT.to_u16(), height: SOFT.to_u16(), rgba: move out }
+}
+/// Where a part begins in the picture, of which `share` is used.
+priv fn part(i: u64, share: f64, length: u64) -> u64 {
+    let at = (1.0 - share) / 2.0 + share * i.to_f64() / SOFT.to_f64()
+    std.num.min((at * length.to_f64()).to_u64(), length - 1)
+}
+priv fn mean(t: Tiny, left: u64, right: u64, top: u64, bottom: u64, color: u64) -> f32 {
+    let (sum, n): (u64, u64) = (0, 0)
+    for y in top..std.num.min(bottom, t.height) {
+        for x in left..std.num.min(right, t.width) { sum += t.rgba[(y * t.width + x) * 4 + color].to_u64(); n += 1 }
+    }
+    sum.to_f32() / std.num.max(1, n).to_f32()
+}
+/// Along lines whose numbers are `step` apart and that begin `next` apart. The edges go on as they are.
+priv fn blur(from: Vec<f32>, step: u64, next: u64, sigma: f64) -> Vec<f32> {
+    let reach = std.f64.ceil(sigma * 2.5).to_i64()
+    let weights: Vec<f32> = []
+    let all: f64 = 0.0
+    for d in 0 - reach..reach + 1 {
+        let share = d.to_f64() / std.num.max(0.01, sigma)
+        all += std.f64.exp(share * share / -2.0)
+        weights.push(std.f64.exp(share * share / -2.0).to_f32())
+    }
+    let out = from.clone()
+    let last = SOFT.to_i64() - 1
+    for line in 0..SOFT {
+        for i in 0..SOFT {
+            for c in 0..3 {
+                let sum: f32 = 0.0
+                for k in 0..weights.len() {
+                    let at = std.num.clamp(i.to_i64() + k.to_i64() - reach, 0, last).to_u64()
+                    sum += from[line * next + at * step + c] * weights[k]
+                }
+                out[line * next + i * step + c] = sum / all.to_f32()
+            }
+        }
+    }
+    out
+}
+
+/// Whether a screen is lit that came on a moment ago. Times are in milliseconds.
+@derive(Copy, Eq) pub enum Wake {
+    Awake
+    /// `calm` is when its last picture shows if no other one comes, once one was bright.
+    Waking { until: u64, before: Option<f64>, calm: Option<u64> }
+}
+/// Darker is a screen that is off.
+priv const LIT: f64 = 7.0
+/// Two pictures in a row differ by less once everything is there.
+priv const STEADY: f64 = 1.75
+priv const LONGEST_WAKE_MS: u64 = 1200
+priv const CALM_MS: u64 = 120
+
+pub fn Wake.begin(now: u64) -> Wake { .Waking { until: now + LONGEST_WAKE_MS, before: .None, calm: .None } }
+/// Another picture came. Says whether it can show.
+pub fn Wake.judge(mut w: Wake, brightness: f64, now: u64) -> bool {
+    let .Waking { until, before, .. } = w else { return true }
+    if before is .Some(last) && brightness > LIT && std.f64.abs(last - brightness) < STEADY { w = .Awake; return true }
+    w = if brightness > LIT { .Waking { until, before: .Some(brightness), calm: .Some(now + CALM_MS) } }
+        else { .Waking { until, before: .None, calm: .None } }
+    w.is_over(now)
+}
+/// Whether the wait ends without another picture.
+pub fn Wake.is_over(mut w: Wake, now: u64) -> bool {
+    let .Waking { until, calm, .. } = w else { return false }
+    if now < std.num.min(calm ?? until, until) { return false }
+    w = .Awake
+    true
+}
+/// How long until then, or 0.
+pub fn Wake.delay(w: Wake, now: u64) -> u64 {
+    let .Waking { until, calm, .. } = w else { return 0 }
+    let at = std.num.min(calm ?? until, until)
+    if at > now { at - now } else { 1 }
+}
+
+test "a screen shows once it is lit and two pictures are alike, or nothing more comes" {
+    let w = Wake.begin(1000)
+    assert !w.judge(0.0, 1010) && !w.judge(90.0, 1100) && w.delay(1100) == 120
+    assert !w.judge(120.0, 1150) && w.judge(120.5, 1200) && w is .Awake
+    // Only one bright picture, of a screen where nothing moves.
+    let still = Wake.begin(0)
+    assert !still.judge(90.0, 50) && !still.is_over(160) && still.is_over(170) && still is .Awake
+    // One that stays black shows too in the end.
+    let dark = Wake.begin(0)
+    assert !dark.judge(0.0, 50) && dark.delay(50) == 1150 && !dark.is_over(1199) && dark.is_over(1200)
+    assert !dark.is_over(1300) && dark.delay(1300) == 0 && dark.judge(0.0, 1300)
+}
+test "the stand-in is the middle of the picture, without its details" {
+    // White above, black below, and a red line down through the white.
+    let t = Tiny { width: TINY_COLUMNS, height: TINY_ROWS, rgba: [] }
+    for y in 0..TINY_ROWS {
+        for x in 0..TINY_COLUMNS {
+            let light: u8 = if y < TINY_ROWS / 2 { 255 } else { 0 }
+            let other = if x == TINY_COLUMNS / 2 { 0u8 } else { light }
+            for part in [light, other, other, 255u8] { t.rgba.push(part) }
+        }
+    }
+    assert std.f64.abs(t.brightness() - 127.0) < 3.0
+    let soft = t.soften(400, 800, Size { w: 600.0, h: 600.0 })
+    assert soft.width == 40 && soft.height == 40 && soft.rgba.len() == 40 * 40 * 4
+    let upper = soft.rgba[4 * 20]
+    let lower = soft.rgba[(39 * 40 + 20) * 4]
+    assert upper > 240 && lower < 20
+    // Across the edge it goes over slowly.
+    let middle = soft.rgba[(20 * 40 + 2) * 4]
+    assert middle > 90 && middle < 165
+    assert Tiny { width: 0, height: 0, rgba: [] }.soften(4, 4, Size { w: 1.0, h: 1.0 }).rgba.is_empty()
+}

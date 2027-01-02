@@ -30,15 +30,16 @@ pub enum Icon {
     Archive, Unarchive, Pin, PinOff, Notifications, NotificationsUnread, NotificationsOff, Microphone
     MicrophoneOff, Terminal, Laptop, Cloud, Server, Plugin, Desktop, DesktopAlert
     DesktopOff, MiniComputer, AllInOne, StudioComputer, Workstation, Tower, Phone, PhoneOff
-    Tablet, Watch, Tv, Headset, Devices, Processor, Memory, Disk
-    DiskExternal, DiskNetwork, Keyboard, KeyboardHide, Power, RotateLeft, RotateRight, Lab
-    Sandbox, Play, PlaySound, Pause, Stop, PlayPause, FramePrevious, FrameNext
-    Call, HangUp, Voice, VolumeLow, VolumeHigh, VolumeOff, KeyCommand, KeyControl
-    KeyOption, KeyShift, KeyEscape, KeyTab, Pointer, PointerOff, Click, ComputerUse
-    Tap, TwoFingerTap, TouchAndHold, Drag, TwoFingerScroll, Bot, BotNew, Reasoning
-    Subagents, Ai, Wand, Tools, Build, Bug, Ant, Chart
-    Flame, Leaf, PaperPlane, Goal, Workflow, Harness, Headwear, Eyewear
-    Schedule, Location, Light, Dark, Appearance, Step1, Step2, Update
+    FoldClosed, FoldBook, FoldOpen, Tablet, Watch, Tv, Headset, Devices
+    Processor, Memory, Disk, DiskExternal, DiskNetwork, Keyboard, KeyboardHide, Power
+    RotateLeft, RotateRight, Lab, Sandbox, Play, PlaySound, Pause, Stop
+    PlayPause, FramePrevious, FrameNext, Call, HangUp, Voice, VolumeLow, VolumeHigh
+    VolumeOff, KeyCommand, KeyControl, KeyOption, KeyShift, KeyEscape, KeyTab, Pointer
+    PointerOff, Click, ComputerUse, Tap, TwoFingerTap, TouchAndHold, Drag, TwoFingerScroll
+    Bot, BotNew, Reasoning, Subagents, Ai, Wand, Tools, Build
+    Bug, Ant, Chart, Flame, Leaf, PaperPlane, Goal, Workflow
+    Harness, Headwear, Eyewear, Schedule, Location, Light, Dark, Appearance
+    Step1, Step2, Update
 }
 /// The name that `View.system_symbol` and `kit.Symbol.Custom` take.
 @budget(max_heap_allocs: 0)
@@ -260,6 +261,9 @@ pub fn Icon.symbol_name(i: Icon) -> str {
         .Tower => "codevisor.tower"
         .Phone => "codevisor.phone"
         .PhoneOff => "codevisor.phone-off"
+        .FoldClosed => "codevisor.fold-closed"
+        .FoldBook => "codevisor.fold-book"
+        .FoldOpen => "codevisor.fold-open"
         .Tablet => "codevisor.tablet"
         .Watch => "codevisor.watch"
         .Tv => "codevisor.tv"

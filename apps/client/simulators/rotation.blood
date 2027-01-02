@@ -2,12 +2,17 @@ namespace client.simulators
 
 /// SimulatorLiveDevice maps normalized touches and edges back into the framebuffer on the Mac.
 /// Keep the hit rectangle in presented coordinates and rotate only the picture and its bezel.
-pub fn DeviceState.turns(g: DeviceState) -> u64 {
-    let held: i64 = if g.can_rotate {
-        match g.orientation { .Portrait => 0, .LandscapeRight => 1, .PortraitUpsideDown => 2, .LandscapeLeft => 3 }
-    } else { 0 }
-    ((held + (g.screen_turns ?? 0) % 4 + 4) % 4).to_u64()
+pub fn DeviceState.turns(g: DeviceState) -> u64 { (g.held() + turned(g.screen_turns ?? 0)) % 4 }
+/// How a person holds it, in quarters to the right.
+pub fn DeviceState.held(g: DeviceState) -> u64 {
+    if !g.can_rotate { return 0 }
+    match g.orientation { .Portrait => 0, .LandscapeRight => 1, .PortraitUpsideDown => 2, .LandscapeLeft => 3 }
 }
+/// How the screen with this name is built into a folding device.
+pub fn DeviceState.mounting(g: DeviceState, display: str) -> u64 {
+    if g.mountings is .Some(all) && (try all.get(display)) is .Ok(quarters) { turned(quarters) } else { 0 }
+}
+priv fn turned(quarters: i64) -> u64 { ((quarters % 4 + 4) % 4).to_u64() }
 
 /// For the artwork of a frame. A quarter turn transposes blocks small enough to keep both sides in cache.
 pub fn present(source: rfb.Bitmap, turns: u64) -> rfb.Bitmap {

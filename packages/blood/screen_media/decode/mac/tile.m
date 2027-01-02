@@ -132,6 +132,23 @@ bool cv_image_pixels(uint64_t image, uint8_t *out, uint64_t length) {
     return fits;
 }
 
+bool cv_image_sample(uint64_t image, uint64_t columns, uint64_t rows, uint8_t *out, uint64_t length) {
+    CVPixelBufferRef b = (CVPixelBufferRef)(uintptr_t)image;
+    if (!b || !columns || !rows || length != columns * rows * 4) return false;
+    if (CVPixelBufferLockBaseAddress(b, kCVPixelBufferLock_ReadOnly)) return false;
+    size_t w = CVPixelBufferGetWidth(b), h = CVPixelBufferGetHeight(b), stride = CVPixelBufferGetBytesPerRow(b);
+    const uint8_t *base = CVPixelBufferGetBaseAddress(b);
+    for (uint64_t row = 0; base && row < rows; ++row) {
+        const uint8_t *line = base + (row * 2 + 1) * h / (rows * 2) * stride;
+        for (uint64_t column = 0; column < columns; ++column, out += 4) {
+            const uint8_t *in = line + (column * 2 + 1) * w / (columns * 2) * 4;
+            out[0] = in[2]; out[1] = in[1]; out[2] = in[0]; out[3] = 255;
+        }
+    }
+    CVPixelBufferUnlockBaseAddress(b, kCVPixelBufferLock_ReadOnly);
+    return base;
+}
+
 // What joins strips. All viewers share the queue. Each size has a pool, and only the last one is kept.
 typedef struct {
     size_t width, height;

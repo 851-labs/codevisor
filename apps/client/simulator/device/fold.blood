@@ -1,0 +1,165 @@
+/// A device that folds: the half on the right, the half on the left, and on the back of that one the cover.
+namespace client.simulator
+
+/// How far one half reaches under the other at the hinge, in points of the pane, so that no light shows between them.
+priv const OVERLAP: f64 = 1.5
+/// The sides between the two faces of a half, in full light.
+priv const SIDE_GRAY: f64 = 0.36
+
+/// Where both faces are when they lie flat, and what they turn about. In the points of the device, held upright.
+@derive(Copy) struct Book {
+    inner: client.simulators.Rect
+    cover: client.simulators.Rect
+    /// The middle of the hinge.
+    x: f64, y: f64
+    thickness: f64
+}
+/// `size` is the room for both faces. They share the hinge: the middle of the inner one is at the left of the cover.
+fn Book.new(
+    inner: client.simulators.Layout, inner_turn: u64, cover: client.simulators.Layout, cover_turn: u64
+    size: client.simulators.Size, thickness: f64
+) -> Book {
+    let (i, c) = (inner.canvas.turned(inner_turn), cover.canvas.turned(cover_turn))
+    let (x, y) = ((size.w - i.w) / 2.0, (size.h - i.h) / 2.0)
+    let body = inner.frame.turned(inner.canvas, inner_turn)
+    let hinge = x + body.x + body.w / 2.0
+    let left = hinge - cover.frame.turned(cover.canvas, cover_turn).x
+    Book {
+        inner: client.simulators.Rect { x, y, w: i.w, h: i.h }
+        cover: client.simulators.Rect { x: left, y: y + (i.h - c.h) / 2.0, w: c.w, h: c.h }
+        x: hinge, y: y + i.h / 2.0, thickness
+    }
+}
+/// A closed device lies in the middle, and not where the cover is over the right half.
+fn Book.shift(b: Book, hinge: f64) -> f64 {
+    closing(hinge) * (b.inner.x + b.inner.w / 2.0 - b.cover.x - b.cover.w / 2.0)
+}
+fn Book.tilt(b: Book, side: Side, degrees: f64) -> Tilt { Tilt.new(side, degrees, (b.x, b.y), b.inner.w) }
+
+/// The inner screen of a book that isn't quite open. A touch belongs to the point that lies under it.
+@derive(Copy) struct Bend { book: Book, pose: Pose, hinge: f64 }
+fn Bend.flatten(b: Bend, move e: ui.InputEvent) -> ui.InputEvent {
+    if !(e.kind is .Down { .. } | .Move | .Up { .. }) { return move e }
+    let (px, py) = ((e.rect.x + e.x).to_f64(), (e.rect.y + e.y).to_f64())
+    let (x, y) = b.pose.device_point(px, py)
+    let (left, right) = half_angles(b.hinge)
+    let t = if x < b.book.x { b.book.tilt(.Left, left) } else { b.book.tilt(.Right, right) }
+    let (fx, fy) = t.flat(x, y)
+    let (qx, qy) = b.pose.point(fx, fy)
+    e.x = std.num.clamp(qx.to_f32() - e.rect.x, 0.0, e.rect.w)
+    e.y = std.num.clamp(qy.to_f32() - e.rect.y, 0.0, e.rect.h)
+    move e
+}
+
+fn Access.book(a: Access, family: str) -> Book {
+    let cover = a.faces[0]
+    let inner = a.faces[INNER]
+    Book.new(
+        inner.layout(family), a.mounting(inner), cover.layout(family), a.mounting(cover), a.size(family)
+        a.body(INNER, family).h * THICKNESS
+    )
+}
+/// The angle of the hinge that the Mac has asked for, if the device has one.
+fn Access.hinge(a: Access) -> Option<f64> {
+    if a.folds() && a.geometry is .Some(g) { hinge_angle(g.posture.clone() ?? "") } else { .None }
+}
+
+fn Access.draw_fold(a: Access, hinge: f64, now: Pose, family: str, mut v: ui.View<Msg>) {
+    let (book, shift, (left, right)) = (a.book(family), a.book(family).shift(hinge), half_angles(hinge))
+    let halves: Vec<Half> = []
+    if !is_closed(hinge) { halves.push(a.half(book, .Right, right, shift, now, family)) }
+    if left <= 90.0 { halves.push(a.half(book, .Left, left, shift, now, family)) }
+    // Neither shadow falls on the other half.
+    for h in halves { a.draw_shadow(INNER, h.place, .Some(h.cut), mut v) }
+    for h in halves { a.draw_half(h, family, mut v) }
+    if left > 90.0 { a.draw_cover(book, 180.0 - left, shift, now, family, mut v) }
+}
+/// Seen from behind, the left half is the cover. It lies on the right one, so its front is that much nearer.
+priv fn Access.draw_cover(
+    a: Access, book: Book, degrees: f64, shift: f64, now: Pose, family: str, mut v: ui.View<Msg>
+) {
+    let tilt = book.tilt(.Right, degrees)
+    let layout = a.faces[0].layout(family)
+    let place = Place {
+        pose: now, size: layout.canvas, mounting: a.mounting(a.faces[0]), x: book.cover.x, y: book.cover.y
+        tilt: .Some(tilt.behind(-book.thickness)), shift
+    }
+    let body = a.body(0, family)
+    // At the hinge its corners are nearly square.
+    let (round, square) = (layout.radius, layout.radius * 0.15)
+    let shape = outline(body, [square, round, round, square])
+    a.draw_shadow(0, place, .None, mut v)
+    draw_side("side of cover", shape, place, tilt, mut v)
+    a.draw_face(0, place, .None, family, mut v)
+    draw_shade("shade of cover", shape, place, degrees, mut v)
+}
+
+/// A half of the inner face, turned about the hinge. `back` is the side of it that looks away.
+@derive(Copy) struct Half { place: Place, cut: Cut, back: Tilt, degrees: f64 }
+priv fn Access.half(
+    a: Access, book: Book, side: Side, degrees: f64, shift: f64, now: Pose, family: str
+) -> Half {
+    let tilt = book.tilt(side, degrees)
+    let place = Place {
+        pose: now, size: a.faces[INNER].layout(family).canvas, mounting: a.mounting(a.faces[INNER])
+        x: book.inner.x, y: book.inner.y, tilt: .Some(tilt), shift
+    }
+    let hinge = book.x - book.inner.x
+    let edge = if side is .Left { hinge } else { hinge - OVERLAP / now.scale }
+    Half { place, cut: Cut { x: edge, shadow_x: hinge, side }, back: tilt.behind(book.thickness), degrees }
+}
+priv fn Access.draw_half(a: Access, h: Half, family: str, mut v: ui.View<Msg>) {
+    let layout = a.faces[INNER].layout(family)
+    let body = a.body(INNER, family)
+    let all = outline(body, [layout.radius, layout.radius, layout.radius, layout.radius])
+    let under = h.cut.shadow_x - OVERLAP / h.place.pose.scale
+    let (side, shade) = if h.cut.side is .Left { ("left side", "left shade") } else { ("right side", "right shade") }
+    draw_side(side, cut(all, under, h.cut.side), h.place, h.back, mut v)
+    a.draw_face(INNER, h.place, .Some(h.cut), family, mut v)
+    draw_shade(shade, cut(all, h.cut.x, h.cut.side), h.place, h.degrees, mut v)
+}
+
+/// What can be seen of the thickness of a half: all that its front and its back cover together. The front is then drawn
+/// over it. `other` is where the face is that `place` isn't.
+priv fn draw_side(key: str, shape: Vec<(f64, f64)>, place: Place, other: Tilt, mut v: ui.View<Msg>) {
+    let .Some(tilt) = place.tilt else { return }
+    // Flat, the front hides everything else.
+    if tilt.degrees <= 0.0 { return }
+    let both: Vec<(f64, f64)> = []
+    let back = Place { tilt: .Some(other), ..place }
+    for p in shape { both.push(place.built_in(p.0, p.1)); both.push(back.built_in(p.0, p.1)) }
+    let light = 1.0 - shade(std.f64.abs(90.0 - tilt.degrees)) * 0.7
+    let gray = (SIDE_GRAY * light * 255.0 + 0.5).to_u8()
+    fill_shape(mut v, key, hull(both), ui.Color.srgb(gray, gray, gray, 1.0))
+}
+/// A half that is turned away gets less light.
+priv fn draw_shade(key: str, shape: Vec<(f64, f64)>, place: Place, degrees: f64, mut v: ui.View<Msg>) {
+    let dark = shade(degrees)
+    if dark < 0.004 { return }
+    let front = [place.built_in(p.0, p.1) for p in shape]
+    fill_shape(mut v, key, front, ui.Color.srgb(0, 0, 0, dark.to_f32()))
+}
+
+priv fn point_in(box: ui.Rect, p: (f64, f64)) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(p.0.to_f32() - box.x, p.1.to_f32() - box.y)
+}
+/// Fills a shape without dents, given by its corners in the pane.
+fn fill_shape(mut v: ui.View<Msg>, key: str, corners: Vec<(f64, f64)>, color: ui.Color) {
+    if corners.len() < 3 { return }
+    // With a point around it for the smooth edge.
+    let r = box_around(corners)
+    let box = ui.Rect.new(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0)
+    place_beyond(mut v, key, box, 1.0) { mut v =>
+        v.canvas("fill", ui.Size { w: box.w, h: box.h }) { mut c, _ =>
+            let last = corners.len() - 1
+            for i in 1..last {
+                // Only the sides of the shape are smooth. Where two triangles meet, no line may show.
+                let first = if i == 1 { 0u32 } else { ui.engine.TRI_SHARP_AB }
+                let end = if i + 1 == last { 0u32 } else { ui.engine.TRI_SHARP_CA }
+                let (a, b) = (point_in(box, corners[i]), point_in(box, corners[i + 1]))
+                c.tri_solid(point_in(box, corners[0]), a, b, color, first | end)
+            }
+        }
+        v.decorative()
+    }
+}

@@ -32,16 +32,30 @@ priv fn finished(
     move buttons: Vec<client.simulators.ButtonArt>, scale: f64
 ) -> client.simulators.FrameArt {
     layout.screen_radius = client.simulators.screen_radius(wish.display)
+    layout.left_radius = client.simulators.left_radius(wish.display)
     let (shadow, place) = shadow_of(frame, scale)
+    let solid = solid_part(frame, scale)
     let mask = if wish.display is .Some(d) { Mask.of(d) } else { Mask.Round(0.0) }
     mask.cut(mut frame, layout.screen, scale)
     client.simulators.FrameArt {
-        layout: move layout, buttons: move buttons, shadow_place: place
+        layout: move layout, buttons: move buttons, shadow_place: place, solid
         frame: straight(move frame), shadow: move shadow
     }
 }
+/// What a frame fills, measured through its middle. Its sides are straight there.
+priv fn solid_part(p: vector_pdf.Picture, scale: f64) -> client.simulators.Rect {
+    let across = [x for x in 0..p.width if p.pixels[(p.height / 2 * p.width + x) * 4 + 3] >= HALF_CLEAR]
+    let down = [y for y in 0..p.height if p.pixels[(y * p.width + p.width / 2) * 4 + 3] >= HALF_CLEAR]
+    if across.is_empty() || down.is_empty() { return client.simulators.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+    let (right, bottom) = (across[across.len() - 1] + 1, down[down.len() - 1] + 1)
+    client.simulators.Rect {
+        x: across[0].to_f64() / scale, y: down[0].to_f64() / scale
+        w: (right - across[0]).to_f64() / scale, h: (bottom - down[0]).to_f64() / scale
+    }
+}
+priv const HALF_CLEAR: u8 = 128
 priv fn pixel_scale(w: client.simulators.FrameWish, l: client.simulators.Layout) -> f64 {
-    l.fit(w.room, w.quarters) * std.num.clamp(w.density, 1.0, 4.0)
+    (w.canvas ?? l.canvas).fit(w.room, w.quarters) * std.num.clamp(w.density, 1.0, 4.0)
 }
 priv fn Studio.find(mut s: Studio, c: api.SimulatorChrome) -> Option<u64> {
     if s.known.find_index({ k => k.0 == c.identifier }) is .Some(i) { return .Some(i) }

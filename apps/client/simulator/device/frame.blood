@@ -1,18 +1,27 @@
 /// The frame around a running device: what the Mac says about it, and the pictures that were drawn from that.
 namespace client.simulator
 
-/// What is known of a kind of device. A display can have a frame of its own, as when a folding one opens.
-enum Frame {
-    Plain
-    Reading(core.RequestId)
-    Device { displays: Vec<api.SimulatorDisplay>, standard: Option<str>, artwork: Artwork }
-}
+/// What is known of a kind of device.
+enum Frame { Plain, Reading(core.RequestId), Known { displays: Vec<api.SimulatorDisplay>, standard: Option<str> } }
+/// The artwork of Apple for the frame around a screen.
 enum Artwork {
     Default
     Loading(str, core.RequestId)
     Known(api.SimulatorChrome)
     Missing(str)
 }
+/// A screen of the device in its frame. Only a folding device has two: the cover, and the one inside.
+struct Face {
+    display: Option<api.SimulatorDisplay> = .None
+    artwork: Artwork = .Default
+    wanted: Option<Wanted> = .None
+    art: Option<Art> = .None
+    /// The last picture in the shape of this screen. It stays while another screen of the device is lit.
+    picture: Option<kit.video.Surface> = .None
+}
+
+/// The blurred picture of a face, for the other one while that has no picture yet.
+@derive(Copy, Eq) struct StandIn { face: u64, image: ui.ImageId }
 
 /// The pictures of a button in the window.
 @derive(Copy) pub struct Faces { pub rest: ui.ImageId, pub pressed: ui.ImageId }
@@ -22,102 +31,192 @@ pub struct Art {
     pub frame: ui.ImageId
     pub shadow: ui.ImageId
     pub shadow_place: client.simulators.Rect
+    /// What the frame fills.
+    pub solid: client.simulators.Rect
     pub buttons: Vec<Faces>
 }
 /// What was asked for last. Another drawing is worth it when one of these changes.
-@derive(Eq) struct Wanted { display: str, chrome: str, quarters: u64, quarter_pixels: u64 }
+@derive(Eq) struct Wanted { chrome: str, quarters: u64, quarter_pixels: u64 }
 
-priv fn Frame.display(f: Frame, geometry: Option<client.simulators.DeviceState>) -> Option<api.SimulatorDisplay> {
-    let .Device { displays, .. } = f else { return .None }
-    if displays.is_empty() { return .None }
-    if geometry is .Some(g) && g.display is .Some(name) {
-        for d in displays { if d.name == name { return .Some(d.clone()) } }
+/// The screens that can be seen. Of a folding device that is the cover first.
+priv fn Frame.shown(f: Frame, geometry: Option<client.simulators.DeviceState>) -> Vec<Option<api.SimulatorDisplay>> {
+    let .Known { displays, .. } = f else { return [.None] }
+    let touched = [d.clone() for d in displays if d.has_digitizer]
+    if geometry is .Some(g) && !g.postures.is_empty() {
+        let cover = touched.find({ d => d.name == COVER })
+        let inner = touched.find({ d => d.name != COVER })
+        if cover is .Some(c) && inner is .Some(i) { return [.Some(c.clone()), .Some(i.clone())] }
     }
-    for d in displays { if d.has_digitizer { return .Some(d.clone()) } }
-    .Some(displays[0].clone())
+    if geometry is .Some(g) && g.display is .Some(name) && displays.find({ d => d.name == name }) is .Some(d) {
+        return [.Some(d.clone())]
+    }
+    if !touched.is_empty() { return [.Some(touched[0].clone())] }
+    if displays.is_empty() { [.None] } else { [.Some(displays[0].clone())] }
+}
+/// The name that the Mac gives to the screen outside of a folding device.
+priv const COVER: str = "primary"
+/// Where the screen inside is in `Access.faces`, behind the cover.
+const INNER: u64 = 1
+
+/// The faces that fit what is known now. One that stays keeps its pictures.
+priv fn Access.renew_faces(mut a: Access) {
+    let old = std.mem.take(mut a.faces)
+    let last: Option<kit.video.Surface> = .None
+    for display in a.frame.shown(a.geometry) {
+        let at = old.find_index({ f => f.display == display })
+        let kept: Option<Face> = if at is .Some(i) { try old.swap_remove(i) } else { .None }
+        a.faces.push(move kept ?? Face { display: display.clone() })
+    }
+    // A picture can come before the Mac has said what kind of device it is from.
+    for f in old { if last is .None { last = f.picture } }
+    if last is .Some(image) && a.faces.any({ f => f.picture is .None }) { a.take_picture(image) }
+}
+fn Face.name(f: Face) -> str { if f.display is .Some(d) { d.name.clone() } else { "" } }
+/// The face that is lit and can be touched.
+fn Access.lit(a: Access) -> u64 {
+    if a.geometry is .Some(g) && g.display is .Some(name) {
+        return a.faces.find_index({ f => f.name() == name }) ?? 0
+    }
+    0
 }
 
-fn Frame.request(mut f: Frame, target: client.simulators.Target, geometry: Option<client.simulators.DeviceState>,
-    kind: str) needs { client.simulators.Simulators } {
-    if f is .Plain {
-        f = .Reading(client.simulators.Simulators.ask(target.machine, .DeviceType(kind.clone())))
-        return
+/// Asks for what isn't known yet.
+priv fn Access.request_frames(mut a: Access, kind: str) needs { client.simulators.Simulators } {
+    let machine = a.target.machine.clone()
+    if a.frame is .Plain { a.frame = .Reading(client.simulators.Simulators.ask(machine, .DeviceType(kind.clone()))) }
+    let .Known { standard, .. } = a.frame else { return }
+    for f in mut a.faces {
+        let own = if f.display is .Some(d) { d.chrome_identifier.clone() } else { Option<str>.None }
+        let id = own ?? (standard.clone() ?? "")
+        let current = match f.artwork {
+            .Default => "", .Loading(name, _) | .Missing(name) => name.clone(), .Known(c) => c.identifier.clone()
+        }
+        if current == id { continue }
+        f.artwork = if id.is_empty() { .Default } else {
+            let request = client.simulators.Simulators.ask(machine, .Chrome(id.clone()))
+            .Loading(move id, request)
+        }
     }
-    let .Device { displays, standard, artwork } = f else { return }
-    let own = if f.display(geometry) is .Some(d) { d.chrome_identifier.clone() } else { Option<str>.None }
-    let id = own ?? (standard.clone() ?? "")
-    let current = match artwork {
-        .Default => "", .Loading(name, _) | .Missing(name) => name.clone(), .Known(c) => c.identifier.clone()
-    }
-    if current == id { return }
-    let next = if id.is_empty() { Artwork.Default } else {
-        let request = client.simulators.Simulators.ask(target.machine, .Chrome(id.clone()))
-        Artwork.Loading(move id, request)
-    }
-    f = .Device { displays: displays.clone(), standard: standard.clone(), artwork: move next }
 }
-
-fn Frame.receive(mut f: Frame, e: client.simulators.Event) -> bool {
-    if f is .Reading(id) && e.id == id {
-        f = if e.result is .Ok(.DeviceType(kind)) {
-            .Device { displays: kind.displays.clone(), standard: kind.chrome_identifier.clone(), artwork: .Default }
-        } else { .Device { displays: [], standard: .None, artwork: .Default } }
+fn Access.receive_frame(mut a: Access, e: client.simulators.Event) -> bool {
+    if a.frame is .Reading(id) && e.id == id {
+        a.frame = if e.result is .Ok(.DeviceType(kind)) {
+            .Known { displays: kind.displays.clone(), standard: kind.chrome_identifier.clone() }
+        } else { .Known { displays: [], standard: .None } }
+        a.renew_faces()
         return true
     }
-    if f is .Device { displays, standard, artwork: .Loading(name, id) } && e.id == id {
-        let artwork = if e.result is .Ok(.Chrome(c)) && c.identifier == name { Artwork.Known(c.clone()) }
-            else { Artwork.Missing(name.clone()) }
-        f = .Device { displays: displays.clone(), standard: standard.clone(), artwork: move artwork }
+    for f in mut a.faces {
+        let .Loading(name, id) = f.artwork else { continue }
+        if e.id != id { continue }
+        f.artwork = if e.result is .Ok(.Chrome(c)) && c.identifier == name { .Known(c.clone()) }
+            else { .Missing(name.clone()) }
         return true
     }
     false
 }
 
-/// How far the device is turned: as it is held, and as its screen is built in.
-fn Access.quarters(a: Access) -> u64 { if a.geometry is .Some(g) { g.turns() } else { 0 } }
+/// How far the device is turned: as it is held, and as its screen is built in. A folding device has each of its two
+/// screens built in another way, which is the matter of the face.
+fn Access.quarters(a: Access) -> u64 {
+    if a.geometry is .Some(g) { if a.folds() { g.held() } else { g.turns() } } else { 0 }
+}
+fn Access.folds(a: Access) -> bool { a.faces.len() == 2 }
 /// The Mac says how the device is held. It turns there the short way.
 fn Access.hold(mut a: Access, g: client.simulators.DeviceState) {
     let before = a.quarters()
     let is_first = a.geometry is .None
     a.geometry = .Some(g.clone())
+    a.renew_faces()
     let by = (a.quarters() + 4 - before) % 4
     let step = if by == 3 { -90.0 } else { by.to_f64() * 90.0 }
     a.angle = if is_first { a.quarters().to_f64() * 90.0 } else { a.angle + step }
 }
-/// Where everything is now. Until the frame is drawn that is a plain one.
-fn Access.layout(a: Access, family: str) -> client.simulators.Layout {
-    if a.art is .Some(art) { return art.layout.clone() }
-    client.simulators.Layout.without_artwork(a.frame.display(a.geometry), family)
+/// How the face is built into a folding device.
+fn Access.mounting(a: Access, f: Face) -> u64 {
+    if a.folds() && a.geometry is .Some(g) { g.mounting(f.name()) } else { 0 }
+}
+/// Where everything of a face is. Until its frame is drawn that is a plain one.
+fn Face.layout(f: Face, family: str) -> client.simulators.Layout {
+    if f.art is .Some(art) { return art.layout.clone() }
+    client.simulators.Layout.without_artwork(f.display, family)
+}
+/// The body of the device, as it is built in.
+fn Access.body(a: Access, face: u64, family: str) -> client.simulators.Rect {
+    let f = a.faces[face]
+    let l = f.layout(family)
+    (if f.art is .Some(art) && art.solid.w > 0.0 { art.solid } else { l.frame }).turned(l.canvas, a.mounting(f))
+}
+/// What has to have room in the pane, as the device is held upright. One that folds keeps the place of the larger face.
+fn Access.size(a: Access, family: str) -> client.simulators.Size {
+    let size = client.simulators.Size { w: 1.0, h: 1.0 }
+    for f in a.faces {
+        let face = f.layout(family).canvas.turned(a.mounting(f))
+        size = client.simulators.Size { w: std.num.max(size.w, face.w), h: std.num.max(size.h, face.h) }
+    }
+    size
 }
 
-/// The frame to draw next, unless it is the one that shows or is being drawn. `density` is the pixels of a point.
-fn Access.next_wish(mut a: Access, family: str, density: f64) -> Option<client.simulators.FrameWish> {
-    let .Device { artwork, .. } = a.frame else { return .None }
-    if artwork is .Loading(_, _) || a.room.w <= 0.0 || a.room.h <= 0.0 { return .None }
-    let chrome: Option<api.SimulatorChrome> = if artwork is .Known(c) { .Some(c.clone()) } else { .None }
-    let display = a.frame.display(a.geometry)
-    let quarters = a.quarters()
-    let wanted = Wanted {
-        display: if display is .Some(d) { d.name.clone() } else { "" }
-        chrome: if chrome is .Some(c) { c.identifier.clone() } else { "" }
-        quarters, quarter_pixels: a.quarter_pixels(family, quarters, density)
+/// The next frame to draw, with the name of its face, unless it is the one that shows or is being drawn. `density` is
+/// the pixels of a point.
+fn Access.next_wish(mut a: Access, family: str, density: f64) -> Option<(str, client.simulators.FrameWish)> {
+    if !(a.frame is .Known { .. }) || a.room.w <= 0.0 || a.room.h <= 0.0 { return .None }
+    let (quarters, quarter_pixels, size) = (a.quarters(), a.quarter_pixels(family, density), a.size(family))
+    // How large both faces of a fold can be is known when both are drawn. Until then the first guess stays.
+    let is_guess = a.folds() && a.faces.any({ f => f.art is .None })
+    for i in 0..a.faces.len() {
+        let face = a.faces[i]
+        if face.artwork is .Loading(_, _) || is_guess && face.wanted is .Some(_) { continue }
+        let chrome: Option<api.SimulatorChrome> = if face.artwork is .Known(c) { .Some(c.clone()) } else { .None }
+        let wanted = Wanted {
+            chrome: if chrome is .Some(c) { c.identifier.clone() } else { "" }, quarters, quarter_pixels
+        }
+        if face.wanted == .Some(wanted.clone()) { continue }
+        let (name, display) = (face.name(), face.display.clone())
+        a.faces[i].wanted = .Some(move wanted)
+        return .Some((move name, client.simulators.FrameWish {
+            chrome: move chrome, display, family: family.clone(), quarters, room: a.room, density
+            canvas: if a.folds() { .Some(size) } else { .None }
+        }))
     }
-    if a.wanted == .Some(wanted.clone()) { return .None }
-    a.wanted = .Some(move wanted)
-    .Some(client.simulators.FrameWish {
-        chrome: move chrome, display, family: family.clone(), quarters, room: a.room, density
-    })
+    .None
 }
 /// The size on screen in steps of a quarter of a pixel for each point, so that a pane that is resized by a little
 /// keeps its pictures.
-priv fn Access.quarter_pixels(a: Access, family: str, quarters: u64, density: f64) -> u64 {
-    (a.layout(family).fit(a.room, quarters) * density * 4.0 + 0.5).to_u64()
+priv fn Access.quarter_pixels(a: Access, family: str, density: f64) -> u64 {
+    (a.size(family).fit(a.room, a.quarters()) * density * 4.0 + 0.5).to_u64()
 }
-fn Access.show_art(mut a: Access, move art: Art, family: str, density: f64) {
-    a.art = .Some(move art)
-    // The real layout can be a little larger than the plain one that the size was guessed from.
-    let pixels = a.quarter_pixels(family, a.quarters(), density)
-    if a.wanted is .Some(w) { a.wanted = .Some(Wanted { quarter_pixels: pixels, ..w.clone() }) }
+fn Access.show_art(mut a: Access, name: str, move art: Art, family: str, density: f64) {
+    let i = a.faces.find_index({ f => f.name() == name }) ?? return
+    a.faces[i].art = .Some(move art)
+    if a.folds() { return }
+    // The worker knows the real layout, which can be a little larger than the plain one that we guessed from.
+    let pixels = a.quarter_pixels(family, density)
+    if a.faces[i].wanted is .Some(w) { a.faces[i].wanted = .Some(Wanted { quarter_pixels: pixels, ..w.clone() }) }
+}
+priv fn Face.fits(f: Face, image: kit.video.Surface) -> bool {
+    let screen = client.simulators.screen_size(f.display, "")
+    let shape = image.width.to_f64() / std.num.max(1.0, image.height.to_f64())
+    std.f64.abs(shape / (screen.w / screen.h) - 1.0) < 0.01
+}
+/// A picture belongs to the screen with its shape: after a fold the last ones of the old screen still come.
+fn Access.take_picture(mut a: Access, image: kit.video.Surface) {
+    a.faces[a.face_of(image) ?? a.lit()].picture = .Some(image)
+}
+/// Which face of a folding device shows this.
+fn Access.face_of(a: Access, image: kit.video.Surface) -> Option<u64> {
+    if !a.folds() { return .None }
+    if a.faces[a.lit()].fits(image) { return .Some(a.lit()) }
+    a.faces.find_index({ f => f.fits(image) })
+}
+/// The place of the other screen, in points of the device, for somebody who looks at it as at the screen of `before`.
+pub fn State.stand_in_size(s: State, before: kit.video.Surface) -> Option<client.simulators.Size> {
+    let .Showing(a, _) = s.screen else { return .None }
+    let from = a.face_of(before)?
+    let to = a.faces[1 - from]
+    if to.picture.is_some() { return .None }
+    let turn = a.mounting(to) + 4 - a.mounting(a.faces[from])
+    .Some(client.simulators.screen_size(to.display, "").turned(turn))
 }
 
 fn State.refresh_frame(mut s: State) needs { client.simulators.Simulators } {
@@ -125,11 +224,11 @@ fn State.refresh_frame(mut s: State) needs { client.simulators.Simulators } {
     let screen = std.mem.replace(mut s.screen, .Detached)
     s.screen = match move screen {
         .Waiting(a) => {
-            a.frame.request(a.target, a.geometry, device.device_type.identifier)
+            a.request_frames(device.device_type.identifier)
             .Waiting(move a)
         }
         .Showing(a, image) => {
-            a.frame.request(a.target, a.geometry, device.device_type.identifier)
+            a.request_frames(device.device_type.identifier)
             .Showing(move a, image)
         }
         .Detached => .Detached
@@ -142,8 +241,8 @@ fn State.frame_event(mut s: State, e: client.simulators.Event) -> bool {
     let screen = std.mem.replace(mut s.screen, .Detached)
     let handled = false
     s.screen = match move screen {
-        .Waiting(a) => { handled = a.frame.receive(e); .Waiting(move a) }
-        .Showing(a, image) => { handled = a.frame.receive(e); .Showing(move a, image) }
+        .Waiting(a) => { handled = a.receive_frame(e); .Waiting(move a) }
+        .Showing(a, image) => { handled = a.receive_frame(e); .Showing(move a, image) }
         .Detached => .Detached
         .Resting(until) => .Resting(until)
         .Failed(reason) => .Failed(move reason)
@@ -151,12 +250,12 @@ fn State.frame_event(mut s: State, e: client.simulators.Event) -> bool {
     handled
 }
 
-/// What the pane wants drawn now.
-pub fn State.next_wish(mut s: State, density: f64) -> Option<client.simulators.FrameWish> {
+/// What the pane wants drawn now, one face after the other.
+pub fn State.next_wish(mut s: State, density: f64) -> Option<(str, client.simulators.FrameWish)> {
     let device = s.manager.running() ?? return .None
     let family = device.device_type.product_family.clone()
     let screen = std.mem.replace(mut s.screen, .Detached)
-    let wish: Option<client.simulators.FrameWish> = .None
+    let wish: Option<(str, client.simulators.FrameWish)> = .None
     s.screen = match move screen {
         .Waiting(a) => { wish = a.next_wish(family, density); .Waiting(move a) }
         .Showing(a, image) => { wish = a.next_wish(family, density); .Showing(move a, image) }
@@ -166,13 +265,13 @@ pub fn State.next_wish(mut s: State, density: f64) -> Option<client.simulators.F
     }
     wish
 }
-pub fn State.show_art(mut s: State, move art: Art, density: f64) {
+pub fn State.show_art(mut s: State, face: str, move art: Art, density: f64) {
     let device = s.manager.running() ?? return
     let family = device.device_type.product_family.clone()
     let screen = std.mem.replace(mut s.screen, .Detached)
     s.screen = match move screen {
-        .Waiting(a) => { a.show_art(move art, family, density); .Waiting(move a) }
-        .Showing(a, image) => { a.show_art(move art, family, density); .Showing(move a, image) }
+        .Waiting(a) => { a.show_art(face, move art, family, density); .Waiting(move a) }
+        .Showing(a, image) => { a.show_art(face, move art, family, density); .Showing(move a, image) }
         .Detached => .Detached
         .Resting(until) => .Resting(until)
         .Failed(reason) => .Failed(move reason)

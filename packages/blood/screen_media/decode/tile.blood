@@ -16,6 +16,8 @@ pub shareable extern service Native {
     /// The width in the upper half and the height in the lower one.
     fn size(image: u64) -> u64 = "cv_image_size"
     fn pixels(image: u64, mut rgba: [u8]) -> bool = "cv_image_pixels"
+    /// A tiny copy in so many columns and rows. Each pixel is the one in the middle of its part.
+    fn sample(image: u64, columns: u64, rows: u64, mut rgba: [u8]) -> bool = "cv_image_sample"
     fn release(image: u64) = "cv_image_release"
     /// A number for somebody who shows pictures. The newest one waits under it, and an older one that nobody took goes.
     fn viewer() -> u64 = "cv_image_viewer"

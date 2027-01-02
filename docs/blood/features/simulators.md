@@ -48,10 +48,10 @@ A check stays open until it works on a real Mac and the matching view has been c
 - [x] (S) Adjust Liquid Glass and see the saved value when I reopen Device Settings. Needs iOS 27 on the device.
 - [x] (S) Try each color vision filter and grayscale, then turn the filter off. Needs iOS 27 on the device, which draws them itself.
 - [x] (S) Change Reduce Motion, Reduce Transparency, Show Borders and VoiceOver and see the changes on the device.
-- [ ] (M) Set volume and choose audio input and output, including the system default. Recognize a disconnected audio device in the list. waits for client-mac-2
+- [ ] (M) Set volume and choose audio input and output, including the system default. Recognize a disconnected audio device in the list. Volume works. The rest waits for a Mac with audio devices: the ones at hand have none, so the list only has the system default.
 - [x] (S) After a refused change, see the Mac’s current value and retry without losing other edits. An alert says why, also when Device Settings has closed meanwhile.
 - [x] (S) Scroll the Apple Watch Digital Crown with a mouse wheel or trackpad. The watch ignores fractions of a step, so the host keeps what is left of one turn for the next.
-- [ ] (L) Change posture on a folding device, see the cover and inner screens fold into place and interact with the active face. waits for client-mac-2 to capture a folding simulator and its display changes
+- [x] (L) Change posture on a folding device, see the cover and inner screens fold into place and interact with the active face. An iPhone Duo with iOS 27 lies beside Swift closed, as a book and open, in every rotation.
 
 ## Manage and drive
 
@@ -64,7 +64,9 @@ A check stays open until it works on a real Mac and the matching view has been c
 
 Pane preferences retain device UDID and schema version. Host owns installed devices, apps and settings. Device selection and stream readiness can diverge after restart. GET `/v1/simulators`, `/device-type` and `/chrome` by identifier, POST `/devices`, `/devices/rename`, `/devices/action`, GET/POST `/settings`, GET `/screenshot` by UDID under that root. Live screen and input use simulator stream events.
 
-The frame is Xcode's own artwork, which `/chrome` sends as PDFs. `vector_pdf` draws them with the same pixels on macOS, Linux and Windows. `client.simulators.bezels` puts a frame together from its corners and sides or from one composite, cuts the shape of the screen out of it and adds the shadow. A worker does that for the size on screen and again when a pane changes by more than a quarter of a pixel for each point. The picture of the device lies behind the frame, so its corners and the camera need no mask of their own. No artwork of Apple is in the repository: the tests draw small pages of their own. Two independently projected faces for a fold are still to come.
+The frame is Xcode's own artwork, which `/chrome` sends as PDFs. `vector_pdf` draws them with the same pixels on macOS, Linux and Windows. `client.simulators.bezels` puts a frame together from its corners and sides or from one composite, cuts the shape of the screen out of it and adds the shadow. A worker does that for the size on screen and again when a pane changes by more than a quarter of a pixel for each point. The picture of the device lies behind the frame, so its corners and the camera need no mask of their own. No artwork of Apple is in the repository: the tests draw small pages of their own.
+
+A device that folds has two faces, the cover and the screen inside, each with a frame, a picture and a way it is built in. Only one is lit. `device/hinge.blood` has the geometry of the Swift app: two halves that lean about the hinge, and the cover on the back of the left one. `device/fold.blood` draws them with `ui.Corners.keep`, and maps a touch on a leaning half back to the flat screen. The cover and the inner screen have pictures of different shapes, so a picture goes to the face that it fits, in a texture of its own. When the other screen comes on, the Mac first sends black and half-drawn pictures. `client.simulators.Wake` holds them back, as Swift does, until the screen is lit and steady or 1.2 seconds are over. Until then a screen that hasn't shown anything yet has a blurred copy of the other one.
 
 Before Xcode 27 a device with one screen has no list of displays. Both servers then take its size, corners and mask from the profile of the device.
 

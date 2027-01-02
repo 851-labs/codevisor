@@ -10,6 +10,8 @@ pub enum ScreenEvent {
     Release(client.simulators.StreamId, client.simulators.Button)
     Attach(client.simulators.Target, client.simulators.StreamId)
     Picture(client.simulators.StreamId, kit.video.Surface)
+    /// A blurred copy of what showed, for the screen that comes on next.
+    StandIn(client.simulators.StreamId, kit.video.Surface, ui.ImageId)
     Geometry(client.simulators.StreamId, client.simulators.DeviceState)
     Lost(client.simulators.StreamId, str)
     /// There was no screen to show at this time, in milliseconds.
@@ -33,9 +35,9 @@ struct Access {
     geometry: Option<client.simulators.DeviceState> = .None
     contacts: Contacts = Contacts {}
     frame: Frame = .Plain
+    faces: Vec<Face> = []
+    stand_in: Option<StandIn> = .None
     room: client.simulators.Size = client.simulators.Size { w: 0.0, h: 0.0 }
-    wanted: Option<Wanted> = .None
-    art: Option<Art> = .None
     /// How far the device is turned, see `Pose`.
     angle: f64 = 0.0
     surface: ui.Id = ui.Id.none()
@@ -55,7 +57,7 @@ fn State.detach(mut s: State) -> Vec<Delivery> {
 }
 
 priv fn Access.has_button(a: Access, name: str) -> bool {
-    a.art is .Some(art) && art.layout.buttons.any({ b => b.name == name })
+    a.faces[a.lit()].art is .Some(art) && art.layout.buttons.any({ b => b.name == name })
 }
 fn Access.allows(a: Access, family: str, button: client.simulators.Button) -> bool {
     match button {
@@ -70,7 +72,7 @@ fn State.screen_event(mut s: State, move event: ScreenEvent) -> Vec<Delivery> {
     if event is .Attach(target, id) {
         if target.machine != s.manager.machine || target.udid != device.udid { return [] }
         let release = s.detach()
-        s.screen = .Waiting(Access { id, target: target.clone() })
+        s.screen = .Waiting(Access { id, target: target.clone(), faces: [Face {}] })
         return move release
     }
     let previous = std.mem.replace(mut s.screen, .Detached)
@@ -108,8 +110,13 @@ fn State.screen_event(mut s: State, move event: ScreenEvent) -> Vec<Delivery> {
             s.screen = .Failed(reason.clone())
             return deliveries(a.id, a.contacts.release())
         }
-        .Picture(id, image) if a.id == id && image.width > 0 && image.height > 0 && !image.image.is_none() =>
+        .Picture(id, image) if a.id == id && image.width > 0 && image.height > 0 && !image.image.is_none() => {
             frame = .Some(image)
+            a.take_picture(image)
+        }
+        .StandIn(id, before, image) if a.id == id => if a.face_of(before) is .Some(face) {
+            a.stand_in = .Some(StandIn { face, image })
+        }
         .Geometry(id, geometry) if a.id == id => a.hold(geometry)
         .Input(id, e) if a.id == id && frame is .Some(_) => {
             if e.kind is .Focus { a.responder = .Screen }
@@ -134,7 +141,7 @@ fn State.screen_event(mut s: State, move event: ScreenEvent) -> Vec<Delivery> {
         }
         .Hold(_, _, _) | .Hardware(_, _) | .Room(_, _) | .Release(_, _)
         | .Surface(_, _) | .Attach(_, _) | .Picture(_, _) | .Geometry(_, _) | .Input(_, _)
-        | .Lost(_, _) | .NotReady(_, _) | .Press(_, _) | .Rotate(_, _) | .Posture(_, _) => {}
+        | .StandIn(_, _, _) | .Lost(_, _) | .NotReady(_, _) | .Press(_, _) | .Rotate(_, _) | .Posture(_, _) => {}
     }
     let id = a.id
     s.screen = if frame is .Some(image) { .Showing(move a, image) } else { .Waiting(move a) }

@@ -19,7 +19,8 @@ priv fn Key.icon(k: Key, family: str) -> client.icons.Icon {
     match k {
         .Home => if family == "Apple TV" { .TvSimulator } else { .SimulatorHome }
         .Back => .Back, .PlayPause => .PlayPause, .Keyboard => .SimulatorKeyboard
-        .Capture => .Screenshot, .Turn => .RotateLeft, .Posture(_) => .Simulator
+        .Capture => .Screenshot, .Turn => .RotateLeft
+        .Posture(name) => match name { "closed" => .ClosedFold, "book" => .BookFold, _ => .OpenFold }
     }
 }
 fn family_icon(family: str) -> client.icons.Icon {
@@ -59,6 +60,7 @@ priv fn Access.group(
         symbol: k.icon(family).symbol(), label: k.name(family)
         is_enabled: !(k is .Capture) || !s.shot.busy()
         is_selected: k is .Posture(name) && posture == .Some(name.clone())
+        begins_part: k is .Posture(first) && first == "closed"
     } for k in keys]
     let wide = keys.len().to_f32() * CELL + if keys.len() > 1 { 4.0 } else { BAR_HEIGHT - CELL }
     let look = kit.ToolbarGroup { w: wide, h: BAR_HEIGHT }
