@@ -2443,6 +2443,7 @@ static bool atlas_wake_schedule(UiMetal *m, uint64_t delay_ns) {
 uint64_t ui_metal_test_device_id(UiMetal *m) { return m->device.registryID; }
 uint64_t ui_metal_test_instance_grows(UiMetal *m) { return m->instance_grows; }
 bool ui_metal_test_used_metallib(UiMetal *m) { return m->used_metallib; }
+uint32_t ui_metal_test_pipeline_kinds(void) { return PIPE_COUNT; }
 uint32_t ui_metal_test_pipeline_count(UiMetal *m) {
     uint32_t count = 0;
     pthread_mutex_lock(&m->pso_mu);
