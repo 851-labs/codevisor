@@ -50,7 +50,8 @@ pub fn run_reporting<Q: std.Storable + std.Portable + Question<Event>, Event: st
     worker.release_state(move state)
     worker.JobReceiver.release(move jobs)
 }
-priv fn without_finished(
+/// For a worker that starts tasks as it goes. Those that are done would pile up otherwise.
+pub fn without_finished(
     move all: Vec<std.tasks.Task<(), std.tasks.NoError>>
 ) -> Vec<std.tasks.Task<(), std.tasks.NoError>> needs { std.tasks.Tasks } {
     let out: Vec<std.tasks.Task<(), std.tasks.NoError>> = []

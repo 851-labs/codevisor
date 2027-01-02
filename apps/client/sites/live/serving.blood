@@ -57,7 +57,7 @@ fn serve_site(state: std.sync.Mutex<worker.SharedState<Served, client.sites.Even
         let compared = std.sync.wait_clock_ns()
         while file_of(state, site) is .Some(_) {
             let came = std.sync.wait_any(mut slot, [incoming], .Some(std.sync.wait_clock_ns() + LOOKS_NS)) ?? break
-            tasks = without_finished(move tasks)
+            tasks = client.calls.without_finished(move tasks)
             if std.sync.wait_clock_ns() - compared > COMPARES_NS {
                 compared = std.sync.wait_clock_ns()
                 tasks.push(fork { compare(state, site) })

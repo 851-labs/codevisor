@@ -84,7 +84,7 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.sites.Event>>, cac
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         while jobs.next() is .Some(job) {
-            tasks = without_finished(move tasks)
+            tasks = client.calls.without_finished(move tasks)
             let begins = worker.shared_lock(state).with { mut l =>
                 if move l.state.obey(job.clone()) is .Some(event) { l.post(move event) }
                 !l.state.started.is_empty()
@@ -95,13 +95,6 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.sites.Event>>, cac
     }
     worker.release_state(move state)
     worker.JobReceiver.release(move jobs)
-}
-fn without_finished(
-    move all: Vec<std.tasks.Task<(), std.tasks.NoError>>
-) -> Vec<std.tasks.Task<(), std.tasks.NoError>> needs { std.tasks.Tasks } {
-    let out: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
-    for one in move all { if one.is_finished() { std.tasks.Task.join_ok(move one) } else { out.push(move one) } }
-    out
 }
 
 priv fn page(text: str) -> client.sites.File {
