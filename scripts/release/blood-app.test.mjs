@@ -164,6 +164,7 @@ function signedOrder(t, identity) {
   }
   for (const name of ["Codevisor", ...libraries]) add(`MacOS/${name}`)
   add("Helpers/codevisor-update")
+  add("Resources/server/darwin-arm64/bin/codevisor-server")
   add("Frameworks/WebPage.dylib")
   add(`Frameworks/${CHROMIUM}/Versions/A/Libraries/libvulkan.dylib`)
   add("Frameworks/RiveRuntime.framework/Versions/A/RiveRuntime")
@@ -197,13 +198,29 @@ test("everything inside is signed before what holds it, and the app last", notOn
   const { signed, verification } = signedOrder(t, "fixture")
   const paths = signed.map(({ path }) => path)
   const before = (one, other) => assert.ok(paths.indexOf(one) < paths.indexOf(other), one)
-  assert.equal(new Set(paths).size, 11)
+  assert.equal(new Set(paths).size, 12)
   before(`Frameworks/${CHROMIUM}/Versions/A/Libraries/libvulkan.dylib`, `Frameworks/${CHROMIUM}`)
   assert.equal(paths.at(-1), "")
   for (const { flags } of signed)
     assert.ok(flags.startsWith("--force --options runtime --timestamp --sign fixture"))
   assert.ok(verification.startsWith("--verify "))
 })
+
+test(
+  "the server is signed as the app, so that macOS gives it the same permissions",
+  notOnWindows,
+  (t) => {
+    const { signed } = signedOrder(t, "fixture")
+    const named = signed.filter(({ flags }) => flags.includes("--identifier"))
+    assert.deepEqual(
+      named.map(({ path, flags }) => [path, flags.split(" ").at(-1)]),
+      [
+        ["Resources/server/darwin-arm64/bin/codevisor-server", "com.851labs.HerdMan"],
+        ["Helpers/codevisor-update", "com.851labs.HerdMan.update"]
+      ]
+    )
+  }
+)
 
 test("only the app and the page's own process get entitlements", notOnWindows, (t) => {
   const { signed } = signedOrder(t, "fixture")
