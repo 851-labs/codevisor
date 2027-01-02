@@ -30,7 +30,6 @@ typedef void (*Done)(void *, int, void *);
  F(void *,context_subscribe,(void *,int,Done,void *)) \
  F(int, context_errno,(void *))
 
-// What cv_voice_open is asked for. A microphone alone needs no echo canceller.
 enum { PREVIEW, DUPLEX, MICROPHONE };
 
 typedef struct {
