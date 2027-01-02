@@ -195,7 +195,7 @@ priv fn Site.refusal(site: Site, status: u64, hearing: Hearing) -> Refusal {
     let said = if hearing.body is .Whole(whole) { std.text.from_utf8_lossy(whole).clone() } else { "" }
     if status == UNAUTHORIZED && !(site.proof is .Open) { return Refusal { status, problem: problem("Streamable HTTP error 401: $said") } }
     let has_lost_session = status == NOT_FOUND_STATUS && site.state.with_mutex({ mut state => state.session is .Some(_) })
-    Refusal { status, problem: Problem { message: "Error POSTing to endpoint: $said", has_lost_session } }
+    Refusal { status, problem: Problem { message: "Error POSTing to endpoint: $said", cause: if has_lost_session { .LostSession } else { .Other } } }
 }
 
 priv fn Site.asking(site: Site, method: str, token: str) -> server.https.Request {

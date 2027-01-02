@@ -1,10 +1,11 @@
 namespace server.upstream
 
-struct SignInSession { serial: u64, last: Option<LastToken> = .None, backoff: Option<Backoff> = .None }
+struct SignInSession { serial: u64, last: Option<LastToken> = .None, renewal: Renewal = .Works }
 
 struct LastToken { text: str, expires_at: server.vault.Expiry }
 
-struct Backoff { until: f64, attempt: u64, is_running: bool = false }
+/// How renewing the sign-in goes. After a failure it is tried again by itself, less and less often.
+@derive(Copy) enum Renewal { Works, Waits { until: f64, attempt: u64 }, Retries { until: f64, attempt: u64 } }
 
 priv struct Trying { id: str, name: str, session: SignInSession, rejected: Option<str> }
 
@@ -20,8 +21,8 @@ pub fn access_token(app: server.app.App, id: str, rejected: Option<str>) -> str 
     let session = app.upstreams.session(id)
     let trying = Trying { id: id.clone(), name: entry.said("name"), session: session.clone(), rejected: rejected.clone() }
     let .Some(credential) = known else { return trying.legacy_token(app, secrets.record("oauth"))? }
-    if session.backoff is .Some(backoff) {
-        if server.text.now_ms() < backoff.until { return trying.last_token() ?? fail problem("Couldn't renew the ${trying.name} sign-in. Codevisor retries automatically.") }
+    if session.renewal is .Waits { until, .. } | .Retries { until, .. } {
+        if server.text.now_ms() < until { return trying.last_token() ?? fail problem("Couldn't renew the ${trying.name} sign-in. Codevisor retries automatically.") }
     }
     match try server.vault.token_for(app, credential, rejected) {
         .Ok(bundle) => trying.take(app, bundle)?,
@@ -161,7 +162,7 @@ priv fn Trying.take(trying: Trying, app: server.app.App, bundle: server.values.V
     let expires_at = server.vault.expiry(bundle)
     let is_kept = app.upstreams.change_session(trying.id, trying.session.serial, { mut session =>
         session.last = .Some(LastToken { text: token.clone(), expires_at })
-        session.backoff = .None
+        session.renewal = .Works
     })
     if !is_kept { fail problem(SWITCHED) }
     trying.recover(app)?
@@ -195,9 +196,9 @@ priv fn Trying.refused(trying: Trying, app: server.app.App, credential: server.v
 priv fn Trying.back_off(trying: Trying, app: server.app.App) needs { std.sys.Clock } {
     let now = server.text.now_ms()
     let _ = app.upstreams.change_session(trying.id, trying.session.serial, { mut session =>
-        let attempt = if session.backoff is .Some(known) { known.attempt + 1 } else { 1 }
+        let attempt = match session.renewal { .Works => 1, .Waits { attempt, .. } | .Retries { attempt, .. } => attempt + 1 }
         let delay = FIRST_RETRY_MS * (1 << std.num.min(attempt - 1, MOST_DOUBLINGS)).to_f64()
-        session.backoff = .Some(Backoff { until: now + std.num.min(delay, LAST_RETRY_MS), attempt })
+        session.renewal = .Waits { until: now + std.num.min(delay, LAST_RETRY_MS), attempt }
     })
 }
 

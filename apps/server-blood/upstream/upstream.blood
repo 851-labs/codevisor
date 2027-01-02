@@ -60,7 +60,7 @@ pub fn Upstream.request_within(upstream: Upstream, app: server.app.App, method: 
     match answer {
         .Ok(value) => value.clone(),
         .Err(refused) => {
-            if refused.has_lost_session { let _ = app.upstreams.forget(upstream.id, upstream.serial) }
+            if refused.cause is .LostSession { let _ = app.upstreams.forget(upstream.id, upstream.serial) }
             fail refused.clone()
         },
     }

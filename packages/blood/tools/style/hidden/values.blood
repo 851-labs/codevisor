@@ -37,6 +37,7 @@ fn add_texts_and_numbers(types: Types, files: Vec<File>, mut out: Vec<Find>) {
         let t = types.all[at]
         if t.role != .State { continue }
         for f in t.fields {
+            if f.is_explained { continue }
             let by = "$at ${f.name}"
             let asked = uses.get_cloned("$by asked") ?? 0
             let (given, made) = (uses.get_cloned("$by given") ?? 0, uses.get_cloned("$by made") ?? 0)
