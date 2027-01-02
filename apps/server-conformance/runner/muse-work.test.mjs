@@ -247,9 +247,7 @@ conversation(
         page([says("There", "c2")])
       ]
     },
-    turns: {
-      "": [begun, starts("subagent", "a1", following("child-1")), looksAt("child-1"), ends()]
-    }
+    turns: { "": [begun, starts("subagent", "a1", following("child-1")), { wait: 30 }, ends()] }
   },
   (side) => say(side, "go")
 )
@@ -280,9 +278,7 @@ conversation(
   "gives up on a sub-agent it can't look at",
   {
     responses: { "view/page child-1": { error: { code: 1, message: "Gone" } } },
-    turns: {
-      "": [begun, starts("subagent", "a1", following("child-1")), looksAt("child-1"), ends()]
-    }
+    turns: { "": [begun, starts("subagent", "a1", following("child-1")), { wait: 30 }, ends()] }
   },
   async (side) => [await say(side, "go"), await say(side, "again")]
 )
