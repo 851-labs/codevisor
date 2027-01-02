@@ -2,7 +2,7 @@ import { execFileSync, spawn } from "node:child_process"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { totalmem } from "node:os"
 import { dirname, join } from "node:path"
-import { annotationOf } from "./test-failures.mjs"
+import { annotationOf, noticeOf } from "./test-failures.mjs"
 
 const GIGABYTE = 1024 ** 3
 const MOST_GIGABYTES = Number(process.env.BLOOD_TEST_GIGABYTES ?? Math.min(12, (totalmem() / GIGABYTE) * 0.7))
@@ -15,30 +15,74 @@ const LOOK_EVERY_MS = 4000
 const TEST = /^[ \t]*((?:@.*\)\s+)?)test\s+"/gm
 const SCRIPTS = import.meta.dirname
 const IS_ON_GITHUB = process.env.GITHUB_ACTIONS === "true"
+const MAY_RUN_NONE = process.env.BLOOD_TEST_MAY_RUN_NONE === "1"
+const NAMING = ["-k", "--exact"]
+const WITH_VALUE = new Set([...NAMING, "--tag", "--skip-tag", "--trace", "--replay", "--engine", "--timeout", "--seed", "--seeds", "--fuzz", "--trials", "--shrink-probes", "--slowest", "--slot", "--db"])
 
 const [blood, reach, ...given] = process.argv.slice(2)
 const paths = given.filter((word) => /^\.?\/?(apps\/client|packages\/blood)(\/|$)/.test(word) && existsSync(word))
 const options = given.filter((word) => !paths.includes(word))
 const isSelected = selectionOf(options)
+const isNamed = paths.length > 0 || options.some((word, at) => NAMING.includes(word) || isName(word, options[at - 1]))
 let stoppedBy
 process.exitCode = await runAll()
 if (stoppedBy !== undefined) process.kill(process.pid, stoppedBy)
 
 async function runAll() {
-  const all = groupsOf(filesWithTests(paths).filter((file) => file.tests.some(isSelected)))
+  const files = filesWithTests(paths)
+  const all = groupsOf(files.filter((file) => file.tests.some(isSelected)))
   if (all.length < 2) {
-    const only = await run(paths, MOST_GIGABYTES, IS_ON_GITHUB ? "pipe" : "inherit")
+    const only = await run(paths, MOST_GIGABYTES)
     if (!only.wasTooLarge) {
+      const totals = new Map()
+      addTotals(totals, only.output)
       annotate(only.status === 0 ? [] : [{ names: paths, output: only.output }])
-      return only.status
+      return closing(only.status, totals, files)
     }
     if (all.length === 0 || all[0].length === 1) return tooLarge(paths)
     all.splice(0, 1, ...halves(all[0]))
   }
-  return runGroups(all)
+  return runGroups(all, files)
 }
 
-async function runGroups(ahead) {
+function closing(status, totals, files) {
+  const leftOut = liveLeftOut(files)
+  const ranNone = isNamed && status === 0 && totals.get("listed") === 0 && ["passed", "failed", "refused"].every((name) => !totals.get(name))
+  const isEmpty = ranNone && !MAY_RUN_NONE
+  const silent = paths.filter((path) => isSilent(files, path))
+  const nothing = isEmpty ? ["no test ran"] : silent.map((path) => `no test of ${path} ran`)
+  const words = [...nothing, ...leftOutWords(leftOut, isEmpty)]
+  for (const line of words) console.error(`test: ${line}`)
+  if (IS_ON_GITHUB && words.length > 0) console.log(noticeOf(words))
+  return isEmpty ? 2 : status
+}
+
+function leftOutWords(count, ranNone) {
+  const choice = "--live runs those, and --all both."
+  if (count === 1) return ["1 live test was left out. --live runs it, and --all both."]
+  if (count > 1) return [`${count} live tests were left out. ${choice}`]
+  return ranNone && valuesOf(options, "--skip-tag").includes("live") ? [`Live tests were left out. ${choice}`] : []
+}
+
+function isSilent(files, path) {
+  const inside = files.filter((file) => file.path === path || file.path.startsWith(`${path.replace(/\/$/, "")}/`))
+  return liveLeftOut(inside) > 0 && !inside.some((file) => file.tests.some(isSelected))
+}
+
+function liveLeftOut(files) {
+  const unwanted = valuesOf(options, "--skip-tag")
+  if (!unwanted.includes("live") || options.some((word) => NAMING.includes(word))) return 0
+
+  const others = unwanted.filter((tag) => tag !== "live")
+  const isOnlyLive = (tags) => tags.includes("live") && !others.some((tag) => tags.includes(tag))
+  return files.flatMap((file) => file.tests).filter(isOnlyLive).length
+}
+
+function isName(word, before) {
+  return !word.startsWith("-") && !WITH_VALUE.has(before)
+}
+
+async function runGroups(ahead, files) {
   const totals = new Map()
   const reruns = []
   const failed = []
@@ -49,7 +93,7 @@ async function runGroups(ahead) {
     const names = group.map((file) => file.path)
     console.log(`Group ${done + 1} of ${done + 1 + ahead.length}: ${names.length} files`)
     const isAlone = group.length === 1
-    const result = await run(names, isAlone ? ALONE_GIGABYTES : MOST_GIGABYTES, "pipe")
+    const result = await run(names, isAlone ? ALONE_GIGABYTES : MOST_GIGABYTES)
     if (result.wasTooLarge && !isAlone) {
       ahead.unshift(...halves(group))
       continue
@@ -66,7 +110,7 @@ async function runGroups(ahead) {
   const sums = [...totals].map(([name, count]) => `${name}=${count}`).join(" ")
   console.log(`${status === 0 ? "ok" : "FAILED"} ${done} groups ${sums}`)
   annotate(failed)
-  return status
+  return closing(status, totals, files)
 }
 
 function annotate(failed) {
@@ -78,11 +122,11 @@ function tooLarge(names) {
   return 1
 }
 
-function run(names, mostGigabytes, stream) {
+function run(names, mostGigabytes) {
   const words = [...names, ...options]
   const own = reach === "callers" || names.length === 0 ? [] : ownTests(words)
   const child = spawn(blood, ["test", ...words, ...own], {
-    stdio: ["inherit", stream, stream],
+    stdio: ["inherit", "pipe", "pipe"],
     windowsHide: true
   })
   const results = collected(child.stdout, process.stdout)
@@ -112,7 +156,7 @@ function run(names, mostGigabytes, stream) {
 
 function collected(source, shown) {
   const chunks = []
-  source?.on("data", (chunk) => {
+  source.on("data", (chunk) => {
     chunks.push(chunk)
     shown.write(chunk)
   })

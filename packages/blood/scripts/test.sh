@@ -44,7 +44,8 @@ fi
 # Without anything all of them, as groups that call this again.
 if [ $# = 0 ]; then
     case "$which" in ordinary) ;; *) set -- "--$which" ;; esac
-    # It runs two groups at once.
+    # It runs two groups at once, and not each has a test of every kind.
+    export BLOOD_TEST_MAY_RUN_NONE=1
     BLOOD_JOBS=$(((${BLOOD_JOBS:-4} + 1) / 2)) exec sh "$scripts/tool.sh" test_all "$@"
 fi
 case " $* " in *" --tag "* | *" --tag="* | *" --last "*) ;; *)
@@ -83,8 +84,5 @@ node "$scripts/test-groups.mjs" "$blood" "$reach" "$@" 9>&- || result=$?
 # uses them.
 if [ "$is_held" = yes ]; then
     node "$scripts/drop-test-programs.mjs" "$BLOOD_CACHE_DIR" "$(pwd -P)" "$store" 9>&- || true
-fi
-if [ "$result" != 0 ] && [ "$which" = ordinary ]; then
-    echo "test: live tests were left out. --live runs those, and --all both." >&2
 fi
 exit "$result"

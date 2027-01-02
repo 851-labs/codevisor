@@ -12,6 +12,10 @@ export function annotationOf(outputs) {
   return `::error title=Failed tests::${escaped(lines.join("\n"))}`
 }
 
+export function noticeOf(words) {
+  return `::warning title=Tests left out::${escaped(words.join("\n"))}`
+}
+
 function failuresIn({ names, output }) {
   const lines = output.split(/\r?\n/)
   const failures = [...failedIn(lines), ...refusedIn(lines)]

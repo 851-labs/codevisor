@@ -7,16 +7,23 @@ import { test } from "node:test"
 
 const runner = resolve(import.meta.dirname, "../packages/blood/scripts/test-groups.mjs")
 const compiler = `#!${process.execPath}
-const { appendFileSync } = require("node:fs")
-const files = process.argv.slice(2).filter((word) => word.endsWith(".blood"))
+const { appendFileSync, readdirSync, readFileSync } = require("node:fs")
+const words = process.argv.slice(2)
+const files = words.filter((word) => word.endsWith(".blood"))
+const folders = words.filter((word) => word.includes("/") && !word.endsWith(".blood"))
+const lines = folders.flatMap((folder) =>
+  readdirSync(folder).flatMap((name) => readFileSync(folder + "/" + name, "utf8").split("\\n"))
+)
+const isWanted = (line) => line.includes('test "') && !(words.includes("live") && line.includes('"live"'))
+const picked = files.length || lines.filter(isWanted).length
 appendFileSync("runs", files.map((file) => file.split("/").at(-1)).join(" ") + "\\n")
 const failed = "some.bad (depth 0, Direct) native\\n  fail cases=1: 100% wrong\\n\\n  rerun: blood test some.bad"
 const finish = () => {
   const isBad = process.env.FAILS === "1" || files.some((file) => file.includes("bad"))
-  if (!isBad) return console.log("ok listed=0 picked=" + files.length + " passed=" + files.length + " failed=0")
+  if (!isBad) return console.log("ok listed=0 picked=" + picked + " passed=" + picked + " failed=0")
 
   console.error(process.env.REFUSES ?? failed)
-  console.error("listed=0 picked=" + files.length + " passed=0 failed=1")
+  console.error("listed=0 picked=" + picked + " passed=0 failed=1")
   process.exitCode = 1
 }
 if (process.env.STOPS) {
@@ -28,7 +35,7 @@ if (process.env.STOPS) {
 } else finish()
 `
 
-function testFolder(t, files, env = {}) {
+function testFolder(t, files, env = {}, places = ["packages/blood/some"]) {
   const root = mkdtempSync(join(tmpdir(), "blood-test-groups-"))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const folder = join(root, "packages/blood/some")
@@ -36,7 +43,7 @@ function testFolder(t, files, env = {}) {
   for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text)
   writeFileSync(join(root, "blood"), compiler)
   chmodSync(join(root, "blood"), 0o755)
-  const words = [join(root, "blood"), "own", "packages/blood/some", "--skip-tag", "live"]
+  const words = [join(root, "blood"), "own", ...places, "--skip-tag", "live"]
   const result = spawnSync(process.execPath, [runner, ...words], {
     cwd: root,
     encoding: "utf8",
@@ -70,6 +77,56 @@ test("many tests run in groups, all of them also after one has failed", (t) => {
     stdout,
     /^ {2}rerun: blood test some.bad\nFAILED 3 groups listed=0 picked=3 passed=2 failed=1$/m
   )
+})
+
+const live = (count) => tests(count, '@tag("live") ')
+const endOf = ({ stderr }) => stderr.trimEnd().split("\n")
+
+test("a green run says how many live tests of its files were left out", (t) => {
+  const two = testFolder(t, { "a_tests.blood": tests(3), "live_tests.blood": live(2) })
+  const one = testFolder(t, { "a_tests.blood": tests(3), "live_tests.blood": live(1) })
+  const none = testFolder(t, { "a_tests.blood": tests(3) })
+  const groups = { "a_tests.blood": tests(150), "b_tests.blood": tests(150) }
+  const large = testFolder(t, { ...groups, "live_tests.blood": live(2) })
+
+  const words = "test: 2 live tests were left out. --live runs those, and --all both."
+  assert.deepEqual([two.status, one.status, none.status, large.status], [0, 0, 0, 0])
+  assert.deepEqual(endOf(two), [words])
+  assert.deepEqual(endOf(one), ["test: 1 live test was left out. --live runs it, and --all both."])
+  assert.deepEqual(endOf(none), [""])
+  assert.deepEqual(endOf(large), [words])
+})
+
+test("a run of named files in which no test ran fails", (t) => {
+  const files = { "live_tests.blood": live(4) }
+  const { status, ...result } = testFolder(t, files)
+
+  assert.equal(status, 2)
+  assert.deepEqual(endOf(result), [
+    "test: no test ran",
+    "test: 4 live tests were left out. --live runs those, and --all both."
+  ])
+  assert.equal(testFolder(t, files, { BLOOD_TEST_MAY_RUN_NONE: "1" }).status, 0)
+})
+
+test("a named file whose tests were all left out is named, also when others ran", (t) => {
+  const files = { "a_tests.blood": tests(3), "live_tests.blood": live(2) }
+  const places = ["packages/blood/some/a_tests.blood", "packages/blood/some/live_tests.blood"]
+  const { status, ...result } = testFolder(t, files, {}, places)
+
+  assert.equal(status, 0)
+  assert.deepEqual(endOf(result), [
+    "test: no test of packages/blood/some/live_tests.blood ran",
+    "test: 2 live tests were left out. --live runs those, and --all both."
+  ])
+})
+
+test("GitHub hears of the tests that were left out", (t) => {
+  const github = { GITHUB_ACTIONS: "true" }
+  const { stdout } = testFolder(t, { "live_tests.blood": live(4) }, github)
+
+  const told = "no test ran%0A4 live tests were left out. --live runs those, and --all both."
+  assert.equal(stdout.trimEnd().split("\n").at(-1), `::warning title=Tests left out::${told}`)
 })
 
 test("GitHub gets the names of failed tests before the other jobs are done", (t) => {
