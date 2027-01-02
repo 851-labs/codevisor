@@ -239,14 +239,20 @@ fn State.on_account_sheet(mut s: State, m: kit.DialogMsg, mut cmds: ui.Cmds<Msg>
         return []
     }
     if kind is .Reading(_) { return [.Page(.Plugin(.Preview(.Summary)))] }
-    if kind is .Install { id, .. } {
+    if kind is .Install { complete, .. } {
         if m is .Close(.Alternate) {
             return [.Page(.Plugin(.Ask(.Visit("https://codevisor.dev/terms#plugins"))))]
         }
-        if m is .Close(.Confirm) { return [.Page(.Plugin(.Ask(.Install(id.clone(), .Automatic))))] }
+        if m is .Close(.Confirm | .Back) {
+            if !complete { return [] }
+            let out = s.leave_page(mut cmds)
+            out.push(.Page(.Plugin(if m is .Close(.Back) { .Skip } else { .Submit })))
+            return out
+        }
         let next = dialog
         next.close(mut cmds)
-        return [.Page(.Plugin(.Ask(.Catalog)))]
+        s.form.clear_group()
+        return [.Page(.Plugin(.Decline))]
     }
     if kind is .Guided { index, .. } && index > 0 && m is .Close(.Back) {
         let out = s.leave_page(mut cmds)
@@ -282,7 +288,7 @@ fn AccountLayer.draw_sheet(
         opts.title = name.clone()
         opts.cancel_title = "Back"
     }
-    if kind is .Install { title, detail, action, .. } {
+    if kind is .Install { title, detail, action, skip, complete, .. } {
         opts.title = title.clone()
         opts.header = .Connect
         opts.status = "By installing, you agree to the"
@@ -290,7 +296,8 @@ fn AccountLayer.draw_sheet(
         opts.subtitle = detail.clone()
         opts.confirm_title = action.clone()
         opts.cancel_title = ""
-        opts.can_confirm = true
+        opts.skip_title = skip.clone()
+        opts.can_confirm = complete
     }
     if kind is .Server { field, complete } {
         opts = kit.Dialog { title: "Add MCP", header: .Setup, w: 560.0, confirm_title: "Add", can_confirm: complete }

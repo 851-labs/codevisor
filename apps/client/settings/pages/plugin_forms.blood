@@ -319,7 +319,11 @@ fn Plugins.begin_account(
 pub enum AccountDialog {
     Server { field: str, complete: bool }
     Reading(str)
-    Install { id: str, title: str, detail: str, action: str, icon: kit.ConnectionIcon }
+    Install {
+        title: str, detail: str, action: str, icon: kit.ConnectionIcon, complete: bool
+        /// Another way to add it, if there is one.
+        skip: str
+    }
     Guided { server: str, title: str, index: u64, action: str, complete: bool, icon: kit.ConnectionIcon }
     Editing { server: str, title: str, action: str, complete: bool }
     Waiting
@@ -327,18 +331,7 @@ pub enum AccountDialog {
 pub fn Plugins.account_dialog(
     p: Plugins, pending: Option<(str, str)>, entered: Vec<str>
 ) -> Option<AccountDialog> {
-    if p.screen is .Entry(item, .Inspect(page)) && item.accounts is .Some(spec) && !p.has_entry(item.id) {
-        if !(page is .Summary) { return .Some(.Reading(page.title())) }
-        if p.task is .Queued(_) | .Waiting(_, _) { return .Some(.Waiting) }
-        let icon = kit.ConnectionIcon { name: item.name.clone(), partner: .Some(client.icons.MARK) }
-        for (id, logo) in p.images.entries {
-            if id == item.id && logo is .Ready(path) { icon.image = .Some(path.clone()) }
-        }
-        return .Some(.Install {
-            icon: move icon
-            id: item.id.clone(), title: item.name.clone(), detail: item.description.clone(), action: add_title(spec)
-        })
-    }
+    if p.screen is .Entry(offer, choice) { return .Some(offer.dialog(p, choice, pending, entered)) }
     let .Account(d) = p.screen else { return .None }
     if p.task is .Queued(_) | .Waiting(_, _) { return .Some(.Waiting) }
     let draft = d.clone()
@@ -360,6 +353,7 @@ pub fn Plugins.account_dialog(
 pub fn plugin_background(k: Known) -> client.settings.rows.Page<Msg> {
     let p = k.plugins
     let .Some(m) = p.machine(k.machines) else { return page_of([]) }
+    if p.screen is .Entry(offer, _) && offer.from is .Some((query, items)) { return catalog(p, query, items) }
     if p.screen is .Account(d) && d.spec.guide is .Some(_) && d.mode is .New(_) {
         for server in p.servers { if server.id == d.server { return server_page(p, server, m, k) } }
     }

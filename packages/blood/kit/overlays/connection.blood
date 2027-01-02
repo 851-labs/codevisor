@@ -39,9 +39,11 @@ fn connection_corners<Msg: std.Clone>(mut v: ui.View<Msg>, o: Dialog, p: Palette
     }
 }
 
+priv const SKIP_GAP: f32 = 10.0
 fn connection_footer(o: Dialog, p: Palette) -> f32 {
     let inset: f32 = if o.header is .Connect { 40.0 + 14.0 + p.line_height(.Caption) + 28.0 } else { 18.0 + 24.0 }
-    p.height(.Large) + inset - SPACE_XS
+    let skip: f32 = if o.skip_title.is_empty() { 0.0 } else { SKIP_GAP + p.height(.Large) }
+    p.height(.Large) + skip + inset - SPACE_XS
 }
 
 fn connection_buttons<Msg: std.Clone>(mut v: ui.View<Msg>, o: Dialog, w: f32, p: Palette, says: [Msg]) {
@@ -51,6 +53,10 @@ fn connection_buttons<Msg: std.Clone>(mut v: ui.View<Msg>, o: Dialog, w: f32, p:
         let state = ControlState { is_enabled: o.can_confirm }
         let b = Button { size: .Large, role: .Primary, state, w }
         button(mut v, "confirm", o.confirm_title, b, p, says[0].clone())
+        if !o.skip_title.is_empty() {
+            v.spacer("between", .Fixed(1.0), .Fixed(SKIP_GAP))
+            button(mut v, "skip", o.skip_title, Button { role: .Plain, ..b }, p, says[3].clone())
+        }
         if o.header is .Connect {
             v.spacer("gap", .Fixed(1.0), .Fixed(14.0))
             let font = p.font(.Caption)

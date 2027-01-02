@@ -1,0 +1,78 @@
+/// The plugins that a person agreed to, until their account has them. It's the file, name and shape of the Swift app,
+/// so that what one of the two couldn't send goes out with the other.
+namespace client.cloud.outbox
+
+priv const KEY: str = "pluginConsentOutbox"
+
+@derive(Eq, std.Json) struct Entry {
+    id: str
+    /// Whose it is. Somebody without an account can agree too, and the next account takes it over.
+    @std.Json(omit_empty: true) account: Option<str> = .None
+    key: str
+    /// The JSON for the cloud, in base64.
+    body: str
+}
+@derive(Eq) pub struct Outbox { priv entries: Vec<Entry> = [] }
+pub fn Outbox.new() -> Outbox { Outbox {} }
+pub struct Account { pub origin: str, pub user: str, pub token: str }
+fn Account.name(a: Account) -> str { "${a.origin}|${a.user}" }
+
+pub fn read(folder: str) -> Outbox needs { sqlite.Native, std.sys.Fs } {
+    if folder.is_empty() { return Outbox {} }
+    let found = client.storage.Database.open_existing(folder) ?? return Outbox {}
+    let file = move found ?? return Outbox {}
+    defer client.storage.Database.close(move file)
+    // An unreadable list only costs the record of it. The plugins work without.
+    let text = file.value(.Values, KEY) ?? return Outbox {}
+    Outbox { entries: std.json.decode<Vec<Entry>>(text ?? "[]") ?? [] }
+}
+priv fn Outbox.save(o: Outbox, folder: str) needs { sqlite.Native, std.sys.Fs } {
+    if folder.is_empty() { return }
+    let file = client.storage.Database.open(folder) ?? return
+    // Without the file it stays in memory until the app ends.
+    let _ = try file.apply([.Put { table: .Values, key: KEY.clone(), json: std.json.encode(o.entries) }])
+    client.storage.Database.close(move file)
+}
+/// Agreeing once more to the same version takes the place of the first time.
+fn Outbox.add(mut o: Outbox, id: str, c: client.workspaces.PluginConsent, account: Option<str>) {
+    let key = "${c.plugin_id}:${c.consent_key}"
+    o.entries.retain { e => !(e.key == key && e.account == account) }
+    let body = std.enc.base64_str(std.bytes.of_str(std.json.encode(c)), .Standard)
+    o.entries.push(Entry { id: id.clone(), account: account.clone(), key, body })
+}
+pub fn Outbox.agree(
+    mut o: Outbox, c: client.workspaces.PluginConsent, account: Option<Account>, folder: str
+) needs { sqlite.Native, std.sys.Fs, std.sys.Random } {
+    let id = std.Uuid.v4() ?? return
+    o.add("$id", c, if account is .Some(a) { .Some(a.name()) } else { .None })
+    o.save(folder)
+}
+/// Sends what belongs to this account. What fails stays for the next time. What the cloud refuses for good goes.
+pub fn Outbox.send(
+    mut o: Outbox, account: Account, folder: str
+) needs { https.Client, sqlite.Native, std.sys.Fs } {
+    if !o.entries.any({ e => o.is_due(e, account) }) { return }
+    let before = o.clone()
+    let name = account.name()
+    for e in mut o.entries { if e.account is .None { e.account = .Some(name.clone()) } }
+    // First whose they are: after a crash another account must not take them.
+    if o != before { o.save(folder) }
+    for e in [e.clone() for e in o.entries if e.account == .Some(name.clone())] {
+        if !delivered(e, account) { continue }
+        o.entries.retain { x => x.id != e.id }
+        o.save(folder)
+    }
+}
+priv fn Outbox.is_due(_o: Outbox, e: Entry, account: Account) -> bool {
+    if e.account is .Some(name) { name == account.name() } else { true }
+}
+/// Whether it's done with.
+priv fn delivered(e: Entry, account: Account) -> bool needs { https.Client } {
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(e.body).view_of(), .Standard) ?? return true
+    let body = std.text.from_utf8(bytes) ?? return true
+    let reply = https.Client.send(https.Request {
+        url: "${account.origin}/api/plugins/consent", method: "POST", body
+        headers: ["Authorization: Bearer ${account.token}", "Content-Type: application/json"]
+    }) ?? return false
+    reply.status >= 200 && reply.status < 300 || reply.status == 400
+}

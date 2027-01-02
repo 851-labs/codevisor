@@ -1,0 +1,65 @@
+namespace client.cloud.outbox
+
+priv layer Cloud(
+    says: std.sync.Shared<std.sync.Mutex<u64>>, got: std.sync.Shared<std.sync.Mutex<Vec<str>>>
+): https.Client {
+    fn send(r: https.Request) -> https.Response fails { https.Problem } {
+        let status = says.with_mutex { n => n }
+        if status == 0 { fail https.Problem.NoAnswer }
+        got.with_mutex { mut all => all.push("${r.headers[0]} ${r.body}") }
+        https.Response { status, body: "{}" }
+    }
+}
+priv fn consent(name: str) -> client.workspaces.PluginConsent {
+    client.workspaces.PluginConsent.to_own(name, .Http("https://$name.example.com", .Automatic))
+        ?? client.workspaces.PluginConsent {
+            plugin_id: "", consent_key: ""
+            metadata: client.workspaces.ConsentMetadata { name: "", version: "", publisher: "" }
+        }
+}
+priv fn user(name: str) -> Account { Account { origin: "https://cloud.test", user: name.clone(), token: "token-$name" } }
+
+@tag("live") test "what couldn't be recorded goes out later, once, and never for somebody else" {
+    provide { std.sys.Host, sqlite.Native } {
+        let temp = std.test.TempDir.with_prefix("outbox")?
+        defer std.test.TempDir.close_quiet(move temp)
+        let folder = "${temp.path()}/client"
+        let says = std.sync.Shared.new_mutex<u64>(0)
+        let got = std.sync.Shared.new_mutex<Vec<str>>([])
+        provide { Cloud(says, got) } {
+            let box = read(folder)
+            box.agree(consent("lamp"), .None, folder)
+            box.agree(consent("lamp"), .None, folder)
+            box.agree(consent("desk"), .Some(user("ann")), folder)
+            assert box.entries.len() == 2
+            // No answer: the next start still has both, and now they are Ann's.
+            box.send(user("ann"), folder)
+            let next = read(folder)
+            assert next == box && next.entries.all({ e => e.account == .Some("https://cloud.test|ann") })
+            says.with_mutex { mut n => n = 200 }
+            next.send(user("ben"), folder)
+            assert got.with_mutex({ all => all.is_empty() })
+            says.with_mutex { mut n => n = 503 }
+            next.send(user("ann"), folder)
+            assert next.entries.len() == 2
+            says.with_mutex { mut n => n = 200 }
+            next.send(user("ann"), folder)
+            assert next.entries.is_empty() && read(folder).entries.is_empty()
+            next.send(user("ann"), folder)
+            assert got.with_mutex({ all => all.len() }) == 4
+            assert got.with_mutex({ all => all[3].starts_with("Authorization: Bearer token-ann") })
+            // A consent that the cloud refuses for good isn't tried forever.
+            next.agree(consent("vase"), .Some(user("ann")), folder)
+            says.with_mutex { mut n => n = 400 }
+            next.send(user("ann"), folder)
+            assert next.entries.is_empty()
+        }
+        std.sync.Shared.release_mutex(move says)
+        std.sync.Shared.release_mutex(move got)
+    }
+}
+test "the Swift app's file is read as it is" {
+    let text = r#"[{"id":"A","account":"https://cloud.test|ann","key":"k","body":"e30="},{"id":"B","key":"k","body":"e30="}]"#
+    let found = std.json.decode<Vec<Entry>>(text) ?? return assert false
+    assert found.len() == 2 && found[1].account is .None && std.json.encode(found) == text
+}

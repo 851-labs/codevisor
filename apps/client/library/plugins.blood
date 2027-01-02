@@ -19,9 +19,12 @@ impl client.calls.Question<client.workspaces.PluginEvent> for PluginQuestion {
             .Catalog => api.get_plugins_catalog()
             .Details(id) => api.get_plugins_catalog_item(id)
             .SignInOptions(id) => api.get_plugins_catalog_item_sign_in(id)
-            .Install(id, auth) => {
+            .Install(id, auth, public) => {
                 let r = api.post_plugins_catalog_item_install(id)
+                let values = public.clone()
+                q.fill(mut values)
                 r.body = std.json.encode(api.InstallCatalogPluginRequest {
+                    values: if values.is_empty() { .None } else { .Some(values) }
                     auth_type: match auth { .None => .Some(.None), .OAuth => .Some(.Oauth), .Automatic => .None }
                 })
                 r
@@ -131,7 +134,7 @@ priv fn PluginQuestion.decode(
         }
         .Configure(_, _, _) | .Details(_) => .Ok(.Details(reply.read<api.PluginCatalogEntry>()?))
         .SignInOptions(_) => .Ok(.Options(reply.read<api.PluginCatalogSignIn>()?))
-        .Install(_, _) | .Disconnect(_) | .Create(_) | .Update(_, _) => .Ok(.Changed(reply.read<api.McpServer>()?))
+        .Install(_, _, _) | .Disconnect(_) | .Create(_) | .Update(_, _) => .Ok(.Changed(reply.read<api.McpServer>()?))
         .Tools(_) => .Ok(.Tools(reply.read<Vec<api.McpTool>>()?))
         .Ingress(_, _) => .Ok(.Ingress(reply.read<Endpoints>()?.ingress))
         .Accounts(_) => .Ok(.Accounts(reply.read<api.PluginAccountsResponse>()?))

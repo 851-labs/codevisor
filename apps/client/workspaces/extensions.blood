@@ -18,7 +18,9 @@ pub service Skills {
 
 @derive(Eq) pub enum PluginRequest {
     Servers, Status(str), Catalog, Details(str), SignInOptions(str)
-    Install(str, Authentication), Remove(str), Enable(str, bool), Tools(str)
+    /// With what a plugin has to know. Secrets come beside it.
+    Install(str, Authentication, std.Map<str, api.Json>)
+    Remove(str), Enable(str, bool), Tools(str)
     Chrome(str), InstallChrome(str, ExtensionSource), Guide(str), Visit(str)
     Configure(str, str, AccountMode), SaveAccount(str, AccountMode, api.SavePluginAccountRequest)
     Ingress(str, str), Accounts(str), RemoveAccount(str, str), Disconnect(str), Subscriptions, Unsubscribe(str)

@@ -18,7 +18,7 @@ enum PluginScreen {
     Chrome(str, client.workspaces.Chrome)
     Account(AccountDraft)
     SignIn(str, client.workspaces.Login, Progress, Resume)
-    Installed, Server(str), Catalog(str, Vec<api.PluginCatalogEntry>), Entry(api.PluginCatalogEntry, InstallChoice)
+    Installed, Server(str), Catalog(str, Vec<api.PluginCatalogEntry>), Entry(Offer, InstallChoice)
     Tools(str, Vec<api.McpTool>), Accounts(str, Vec<api.PluginAccount>, Hooks)
     /// A list of an installed plugin.
     Contents(str, Preview)
@@ -46,44 +46,13 @@ pub enum PluginUpdate {
     Configure(str, client.workspaces.AccountMode), Answer(str), Write(str, str)
     Fold(ServerGroup), Check, CancelLogin, Home, Open(str), Inspect(str), Ask(client.workspaces.PluginRequest)
     Confirm(client.workspaces.PluginRequest)
-    Toggle(str), Retry, Add, Edit(str), Keep(str, bool), Submit, Field(PluginField), Set(PluginField, str)
+    Toggle(str), Retry, Add, Edit(str), Keep(str, bool), Submit
+    /// Adds the plugin without signing in, or goes back from it to the catalog.
+    Skip, Decline
+    Field(PluginField), Set(PluginField, str)
 }
 @derive(Copy, Eq) pub enum PluginField {
     Key(u64), Search, Machine, Name, Transport, Url, Command, Arguments, Auth, Scopes, ClientId
-}
-pub fn Plugins.news(
-    p: Plugins, open: bool, machines: Vec<client.workspaces.Machine>, move fields: Vec<(str, str)>
-) -> Vec<PluginUpdate> needs {
-    client.workspaces.Plugins
-} {
-    let out = [PluginUpdate.Answer(move e) for e in move client.workspaces.Plugins.take_events()]
-    if !open && p.collecting() && p.task is .Queued(_) {
-        out.push(.FormClosed)
-        return out
-    }
-    let machine = p.machine(machines) ?? return out
-    if open {
-        p.look_up(machine.id, mut out)
-        p.read_lists(machine.id, machines, mut out)
-        p.read_peers(machine.id, machines, mut out)
-        p.ask_automations(machine.id, mut out)
-        p.ask_accounts(machine.id, mut out)
-    }
-    if open && p.task is .Ready && p.screen is .Accounts(id, _, hooks) {
-        hooks.ask(machine.id, id, mut out)
-    }
-    let q: client.workspaces.PluginRequest = match p.task {
-        .Needed => if open { .Servers } else { return out }
-        .Queued(q) => q.clone()
-        .Waiting(_, _) | .Failed(_, _) | .Invalid(_) | .Ready => return out
-    }
-    if p.screen is .Account(d) {
-        fields.retain { pair => d.accepts_secret(pair.0) }
-    } else if p.screen is .Add(d) {
-        fields = server_values(p.folds.effective(d), move fields)
-    }
-    out.push(.Started(client.workspaces.Plugins.ask(machine.id, q, fields), move q))
-    out
 }
 priv fn Plugins.accepts(p: Plugins, id: client.workspaces.MachineId) -> bool {
     match p.target { .First => true, .Chosen(machine) => machine == id }
@@ -163,6 +132,8 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
             if why is .Refused { status: 404, .. } && q is .Status(id) {
                 p.servers.retain { s => s.id != id }
             }
+            if q is .SignInOptions(_) { return p.learn_login(.None) }
+            if p.screen is .Entry(_, .StartingAccount(id)) { p.screen = .Server(id.clone()) }
             let reason = if why is .Interrupted { .. } {
                 "The connection ended. Check what changed before trying again."
             } else { why.message() }
@@ -206,19 +177,16 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
                 p.begin_account(server, mode, spec)
             }
             else { p.task = .Invalid("This plugin doesn’t use separate accounts.") }
-        } else { p.screen = .Entry(entry, .Inspect(.Summary)) }
-        .Ok(.Options(info)) => if p.screen is .Entry(entry, _) {
-            p.screen = .Entry(entry.clone(), .Choose(info.oauth))
-        }
+        } else { p.show_offer(entry) }
+        .Ok(.Options(info)) => p.learn_login(info.oauth)
         .Ok(.Changed(server)) => {
-            if (q is .Install(_, .OAuth)) || ((q is .Update(_, _) | .Create(_)) &&
-                server.auth_type is .Oauth && server.connection_state is .NeedsAuthorization) {
+            if opens_browser(q, server) {
                 p.task = .Queued(.SignIn(server.id.clone(), .Server))
             }
-            if q is .Install(catalog, .Automatic) && p.screen is .Entry(entry, _) &&
-                entry.id == catalog && entry.accounts is .Some(_) {
+            if q is .Install(catalog, _, _) && p.screen is .Entry(offer, _) &&
+                offer.item.id == catalog && offer.item.accounts is .Some(_) {
                 // A previous install may have been turned off on this machine.
-                p.screen = .Entry(entry.clone(), .StartingAccount(server.id.clone()))
+                p.screen = .Entry(offer.clone(), .StartingAccount(server.id.clone()))
                 p.task = .Queued(.Status(server.id.clone()))
             } else { p.screen = .Server(server.id.clone()) }
             p.servers.retain { s => s.id != server.id }
@@ -234,8 +202,8 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
         }
         .Ok(.Tools(items)) => if q is .Tools(server) { p.screen = .Tools(server.clone(), items) }
         .Ok(.Accounts(list)) => if q is .Accounts(server) {
-            if p.screen is .Entry(entry, .StartingAccount(expected)) && server == expected &&
-                entry.accounts is .Some(spec) {
+            if p.screen is .Entry(offer, .StartingAccount(expected)) && server == expected &&
+                offer.item.accounts is .Some(spec) {
                 let before = [a.id.clone() for a in list.accounts]
                 let setup = spec.clone()
                 p.begin_account(server, .New(before), setup)
@@ -297,6 +265,7 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
             let draft = d.clone()
             p.task = draft.submit_with(entered)
             p.screen = .Account(draft)
+        } else if p.screen is .Entry(offer, .Inspect(_)) { p.task = offer.install(entered, q is .Install(_, .None, _))
         } else if p.screen is .Add(d) && (q is .Create(_) | .Update(_, _) | .Detect(_)) {
             p.task = submit(p.folds.effective(d), entered)
         } else { p.task = .Queued(q.clone()) }
@@ -364,6 +333,8 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
         }
         .Add => { p.folds = ServerOptions {}; p.screen = .Add(client.workspaces.ServerDraft {}) }
         .Preview(page) => p.preview(page)
+        .Decline => p.decline()
+        .Skip => if p.screen is .Entry(offer, _) { p.task = offer.install(entered, true) }
         .Fold(group) => p.folds.toggle(group)
         .Earlier(index) => if p.screen is .Account(d) && d.setup is .Guide(guide, _, last)
             && index <= last {
@@ -380,9 +351,14 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
             let draft = d.clone()
             if key.is_empty() { draft.label = text } else { draft.answers.set(key, text) }
             p.screen = .Account(draft)
+        } else if p.screen is .Entry(offer, choice) {
+            let next = offer.clone()
+            next.setup.answers.set(key, text)
+            p.screen = .Entry(next, choice.clone())
         }
         .Answer(_) => {}
-        .Submit => if p.screen is .Account(d) {
+        .Submit => if p.screen is .Entry(offer, _) { p.task = offer.install(entered, false) }
+        else if p.screen is .Account(d) {
             let draft = d.clone()
             p.task = draft.submit_with(entered)
             p.screen = .Account(draft)

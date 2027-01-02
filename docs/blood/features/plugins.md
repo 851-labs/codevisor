@@ -55,6 +55,10 @@ After sign-in starts from a form, Review and Try Again returns to the public ans
 
 The account install sheet pairs the app and service icons above the title and description. Close cancels, the full-width action adds the account and the terms link opens in the browser. As in Swift, Website is in the catalog card menu.
 
+Every plugin of the catalog has this sheet. It asks for what the plugin has to know under Configuration, checks whether it takes a sign-in and offers “Use Without Signing In” where that works. Close leads back to the same search. The age and publisher limits of the Swift app count only on iOS, so there are none here.
+
+Adding a plugin also records for the account that the person agreed to it. `client.cloud.outbox` keeps that in `client.sqlite` under the Swift app’s name until the cloud has it, and sends it after the next sign-in or refresh. Someone without an account can agree too. A server of one’s own is known by its host or program only. A command with arguments isn’t sent at all, since they could hold a secret and the cloud refuses them anyway.
+
 Before install, Capabilities lists nonempty Tools, Skills, Events and Panes in that order. Each count opens a read-only list from the same catalog entry. Back or Escape returns to the review without installing. Tool effects stay visible where the server supplies them, so you can see what a tool can change.
 
 ### Guided accounts
@@ -81,7 +85,7 @@ The question before an account goes names the account and how many automations n
 
 ## Left
 
-- [ ] (M) Review configuration and restrictions during installation and inspect skills, events and panes from a live plugin.
+- [x] Review configuration and restrictions during installation and inspect skills, events and panes from a live plugin.
 - [x] See saved credential hints and the same compact account fields as on Mac.
 - [x] See the other machines’ switches catch up after a disconnect or a refused change.
 - [ ] (M) See what blocks Computer Use and finish the Browser Use extension setup on a supported machine.
@@ -89,4 +93,4 @@ The question before an account goes names the account and how many automations n
 - [x] Inspect automations and webhook addresses, see when there are none and confirm removal of a subscription.
 - [x] Sign out, reconnect or remove an account with active subscriptions and see what to do if removal is refused.
 - [x] Confirm global removal and see the plugin disappear on every machine.
-- [ ] (M) Retry recording outstanding consent after an interruption without repeating setup.
+- [x] Retry recording outstanding consent after an interruption without repeating setup.

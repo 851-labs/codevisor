@@ -23,28 +23,34 @@ fn account_page(d: AccountDraft) -> client.settings.rows.Page<Msg> {
         }
         group.note = (step.hint ?? "").clone()
     }
+    group.rows.append_move(d.field_rows())
+    if d.setup is .Form { return page_of([section("", [move label]), move group]) }
+    page_of([group])
+}
+
+/// What is asked for now, secrets last.
+fn AccountDraft.field_rows(d: AccountDraft) -> Vec<client.settings.rows.Row<Msg>> {
+    let out: Vec<client.settings.rows.Row<Msg>> = []
     for item in move d.answers.rows(d.current_fields(), { key => Msg.Plugin(.Answer(key.clone())) }) {
-        group.rows.push(move item)
+        out.push(move item)
     }
     for f in d.spec.fields {
         if !d.here(f.key) || !d.applies(f) { continue }
         if f.generated == .Some(true) {
-            group.rows.push(client.settings.rows.Row.value<Msg>("saved-${f.key}", f.label, "Generated on the machine"))
+            out.push(client.settings.rows.Row.value<Msg>("saved-${f.key}", f.label, "Generated on the machine"))
             continue
         }
         if !(f.type_ is .Secret) { continue }
         let saved = d.mode is .Existing(a) && a.secrets_set.contains(f.key)
-        group.rows.push(row("credential-${f.key}", f.label, .Secret {
+        out.push(row("credential-${f.key}", f.label, .Secret {
             status: if saved { .Done("Saved") } else { .Quiet }
             prompt: if saved { "••••••••" } else if f.placeholder is .Some(text) { text.clone() }
                 else if f.required { "Required" } else { "Optional" }
             done: "Save", msg: .Plugin(.Submit)
         }).about(f.help ?? ""))
     }
-    if d.setup is .Form { return page_of([section("", [move label]), move group]) }
-    page_of([group])
+    out
 }
-
 fn AccountDraft.go_to(mut d: AccountDraft, key: str) {
     if d.setup is .Guide(guide, _, _) && guide.steps.find_index({ step => step.fields.contains(key) }) is .Some(i) {
         d.setup = .Guide(guide.clone(), i, i)

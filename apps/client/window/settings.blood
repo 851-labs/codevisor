@@ -347,6 +347,7 @@ fn State.runs_in_menu_bar(s: State) -> bool { s.controls_workspace() && s.chosen
 /// Asks the store and this computer once a turn, for what came in and for what they were asked to do.
 fn State.learned(mut s: State) -> Vec<Msg> needs {
     client.preferences.Store, client.device.Host, client.workspaces.Skills, client.workspaces.Plugins
+    client.workspaces.PluginConsents
     client.harnesses.HarnessService, client.updates.Updates, client.local_time.LocalTime
     client.account.AccountService, client.machines.MachineSettingsService
 } {

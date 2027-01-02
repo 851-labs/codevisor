@@ -1,0 +1,12 @@
+/// Adapter: what a person agreed to and the cloud hasn't recorded yet.
+Package {
+    name: "client.cloud.outbox"
+    caps: [.Fs, .Clock, .Random]
+    test_caps: [.Env, .Scheduler]
+    deps: [
+        Dep { name: "client.workspaces" }
+        Dep { name: "https", allow_ffi: true }
+        Dep { name: "client.storage", caps: [.Fs, .Clock], allow_ffi: true }
+        Dep { name: "sqlite", allow_ffi: true }
+    ]
+}
