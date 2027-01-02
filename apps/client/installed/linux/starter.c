@@ -65,8 +65,21 @@ static int start_server(void) {
     return 1;
 }
 
+static int run_terminal_command(char **words) {
+    char data[PATH_MAX], program[PATH_MAX], request[PATH_MAX];
+    if (folder_of(data, "CODEVISOR_DATA_DIR", ".codevisor/data") && join(request, data, "app-update-request.json"))
+        setenv("CODEVISOR_APP_UPDATE_REQUEST_PATH", request, true);
+    setenv("CODEVISOR_APP_HOSTED", "1", true);
+    setenv("CODEVISOR_APP_STARTER", STARTER, true);
+    if (join(program, g_version, "bin/" COMMAND_NAME)) execv(program, words);
+    fprintf(stderr, "Codevisor: %s can't be started: %s\n", program, strerror(errno));
+    return 1;
+}
+
 int main(int count, char **words) {
     choose_version();
+    const char *slash = count > 0 ? strrchr(words[0], '/') : nullptr;
+    if (count > 0 && strcmp(slash ? slash + 1 : words[0], COMMAND_NAME) == 0) return run_terminal_command(words);
     const char *first = count > 1 ? words[1] : "";
     if (strcmp(first, "--server-in-background") == 0) log_to_file();
     if (strcmp(first, "--server-in-background") == 0 || strcmp(first, "--server") == 0) return start_server();
