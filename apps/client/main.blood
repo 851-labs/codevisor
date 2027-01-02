@@ -168,7 +168,7 @@ pub fn main() -> u8 {
                             }
                             defer std.tasks.Task.cancel(move host)
                             let cloud_task = fork {
-                                run_cloud(account_end, workers.providers_end, workers.saved_end, mode, folders.profile)
+                                run_cloud(account_end, workers, mode, folders.profile)
                             }
                             defer std.tasks.Task.cancel(move cloud_task)
                             while r.next(mut a, windows, { id, a, mut v =>

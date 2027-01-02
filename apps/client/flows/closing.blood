@@ -131,8 +131,6 @@ fn Workers.run_while(
         defer std.tasks.Task.cancel(move streaming)
         let talking = fork { chats.live.run_worker(k.chats_end, folders.profile, folders.cache) }
         defer std.tasks.Task.cancel(move talking)
-        let updating = fork { updates.live.run_worker(k.updates_end) }
-        defer std.tasks.Task.cancel(move updating)
         body()
         let deadline = worker.now_ms() + QUIT_TIMEOUT_MS
         let _ = k.chats.flush(deadline, { id => .Flush(id) })

@@ -28,6 +28,8 @@ pub struct State {
     priv browser: Browser = .Idle
     priv chat: client.workspaces.ChatId
     priv stage: Stage = .Closed
+    /// Where it was asked for last.
+    priv home: Option<client.workspaces.MachineId> = .None
     priv connection: ConnectionNotice = .Hidden
     /// Of the machine, when it is a rented one.
     priv power: client.workspaces.Power = .Awake
@@ -100,8 +102,10 @@ pub enum Msg {
     Reading(transcript.RowId, core.RequestId), Body(client.chats.BodyEvent)
     BrowserStarted(core.RequestId), BrowserAnswer(client.links.Answer), RetryLink, DismissLink
     Event(client.chats.ChatEvent)
-    /// It was asked for the chat.
-    Opening
+    /// It was asked for the chat on this machine.
+    Opening(client.workspaces.MachineId)
+    /// Its sandbox has another machine, where the chat goes on. What is known stays until that one answers.
+    Moved(client.workspaces.MachineId)
     /// The answer takes a while.
     Slow
     /// The first thing that was asked went out. A prompt has this id from now on.
@@ -151,9 +155,13 @@ pub fn State.ask(
     if s.stage is .Closed {
         if !shows { return .None }
         client.chats.Chats.open(machine, s.chat)
-        return .Some(.Opening)
+        return .Some(.Opening(machine.clone()))
     }
     if s.stage is .Removed { return .None }
+    if s.home is .Some(home) && home != machine {
+        client.chats.Chats.open(machine, s.chat)
+        return .Some(.Moved(machine.clone()))
+    }
     if s.asks.is_empty() { return .None }
     match s.asks[0] {
         .Send { delivery, text, attachments, .. } => {

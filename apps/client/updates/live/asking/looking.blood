@@ -64,28 +64,30 @@ priv fn ask(
     state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, own_jobs: std.sync.Sink<Job>
     machine: client.workspaces.MachineId, is_new: bool
 ) needs { api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks } {
-    let (is_sandbox, is_unknown) = worker.shared_lock(state).with { mut l =>
-        let i = l.state.index(machine) ?? return (false, false)
-        (l.state.hosts[i].is_sandbox(), l.state.hosts[i].version is .Unasked)
-    }
-    let .Ok(at) = client.calls.Addresses.address(machine) else {
+    let (host, cloud) = worker.shared_lock(state).with({ mut l =>
+        let i = l.state.index(machine) ?? return Option<(Host, client.workspaces.MachineId)>.None
+        .Some((l.state.hosts[i].clone(), l.state.cloud.clone()))
+    }) ?? return
+    let (m, is_unknown) = (host.machine.clone(), host.version is .Unasked)
+    let is_sandbox = m.kind is .Sandbox
+    let .Ok(place) = place_of(m, cloud) else {
         if is_sandbox { missed(state, machine) }
         return
     }
     // It comes with the harnesses of its image. A new one never looked where its updates come from.
-    if is_sandbox { ask_about_server(state, own_jobs, machine, at, is_new || is_unknown); return }
+    if is_sandbox { ask_about_server(state, own_jobs, machine, place, is_new || is_unknown); return }
     scope {
-        let server = fork { ask_about_server(state, own_jobs, machine, at, is_new) }
-        ask_about_harnesses(state, machine, at, is_new)
+        let server = fork { ask_about_server(state, own_jobs, machine, place, is_new) }
+        ask_about_harnesses(state, machine, place.at, is_new)
         std.tasks.Task.join_ok(move server)
     }
 }
 priv fn ask_about_server(
     state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, own_jobs: std.sync.Sink<Job>
-    machine: client.workspaces.MachineId, at: api.Address, is_new: bool
+    machine: client.workspaces.MachineId, place: Place, is_new: bool
 ) needs { api.Transport, worker.Wake } {
     let channel = worker.shared_lock(state).with { mut l => l.state.channel.clone() }
-    let answer = api.Transport.send(at, update_request(is_new, channel)).read<api.UpdateInfo>()
+    let answer = place.update(is_new, channel)
     let under_way: Option<Goal> = .None
     worker.shared_lock(state).with { mut l =>
         // What an older channel has is no answer any more, and a task follows an update that runs.

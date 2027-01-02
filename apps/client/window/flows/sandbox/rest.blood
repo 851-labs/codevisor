@@ -73,12 +73,39 @@ pub fn State.return_prepared(s: State) needs { client.rentals.Rentals } {
     let home = s.known.machines.find({ m => m.reach is .Online(_) && !(m.kind is .Sandbox) }) ?? return
     let _ = client.rentals.Rentals.ask(home.id, .Remove(box, .Saved))
 }
+/// A chat stays where it is while its sandbox gets another machine, and goes on there.
+fn State.hold_moving(mut s: State, mut updates: Vec<client.workspaces.MachineUpdate>) {
+    let all: Vec<client.workspaces.MachineUpdate> = []
+    let roster = s.known.machines.clone()
+    for u in move std.mem.take(mut updates) {
+        if u is .Machines(machines) {
+            roster = machines.clone()
+            s.chosen.rentals.hold(s.known, mut roster)
+            all.push(.Machines(roster.clone()))
+            continue
+        }
+        let gone: Vec<client.workspaces.MachineId> = []
+        if u is .Workspaces { machine, workspaces, .. } {
+            gone = s.chosen.rentals.moved_in(s.known, machine, workspaces)
+        }
+        all.push(move u)
+        if gone.is_empty() { continue }
+        roster.retain { m => !gone.contains(m.id) }
+        all.push(.Machines(roster.clone()))
+    }
+    updates = move all
+}
 fn State.on_rentals(mut s: State, move m: client.rentals.Msg, mut cmds: ui.Cmds<Msg>) {
     let waiting = s.owed()
     cmds.scope({ (move m: client.rentals.Msg) -> Msg => .Rentals(move m) }) { mut c =>
         s.chosen.rentals.on(move m, s.known, mut c)
     }
     if waiting != s.owed() { s.chosen.records.disk.changed() }
+    let lost = s.chosen.rentals.lost_moves()
+    if !lost.is_empty() {
+        let rest = [m.clone() for m in s.known.machines if !lost.contains(m.id)]
+        s.hear_machines([.Machines(move rest)], cmds.now())
+    }
     s.follow_rentals(cmds.now())
     s.show_children()
     s.sidebar.show(s.known, s.shown, cmds.now())

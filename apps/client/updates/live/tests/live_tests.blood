@@ -7,6 +7,7 @@ priv layer OnlyStudio: client.calls.Addresses {
         .Ok(api.Address { url: "http://studio" })
     }
 }
+fn the_cloud() -> client.workspaces.MachineId { client.workspaces.MachineId { text: "the cloud" } }
 priv fn studio(reach: client.workspaces.Reach) -> client.workspaces.Machine {
     client.workspaces.Machine {
         id: client.workspaces.MachineId { text: "studio" }, name: "Mac Studio", kind: .MacStudio, reach: reach.clone()
@@ -72,7 +73,7 @@ fn wait_for(expected: str) -> str needs { client.updates.Updates, std.sys.Clock 
         api.testing.Server.answer(.Post, "/v1/update/apply", r#"{"accepted":true,"targetVersion":"1.1"}"#)
         api.testing.Server.answer(.Post, "/v1/harnesses/codex/update", "{}")
         scope {
-            let work = fork { run_worker(worker_end) }
+            let work = fork { run_worker(worker_end, the_cloud()) }
             client.updates.Updates.follow([studio(.Online(.Relay))], "stable")
             let found = wait_for("2 updates available | Mac Studio: Codevisor 1.0 → 1.1 | Mac Studio: Codex 0.40.0 → 0.41.0")
 
@@ -128,7 +129,7 @@ fn wait_for(expected: str) -> str needs { client.updates.Updates, std.sys.Clock 
         api.testing.Server.answer(.Post, "/v1/updates/run",
             "{\"run\":$AT_REST,\"server\":{\"accepted\":true,\"targetVersion\":\"1.1\"}}")
         scope {
-            let work = fork { run_worker(worker_end) }
+            let work = fork { run_worker(worker_end, the_cloud()) }
             client.updates.Updates.follow([studio(.Online(.Relay))], "stable")
             let _ = wait_for("2 updates available | Mac Studio: Codevisor 1.0 → 1.1 | Mac Studio: Codex 0.40.0 → 0.41.0")
             client.updates.Updates.run(.UpdateAll)

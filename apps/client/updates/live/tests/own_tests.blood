@@ -114,7 +114,7 @@ test "a failure stays until the person looks again or something newer is out" {
         api.testing.Server.answer(.Post, "/v1/restart/drain", drain_json("draining", 2))
         api.testing.Server.answer(.Get, "/v1/restart/drain", drain_json("draining", 1))
         scope {
-            let work = fork { run_worker(worker_end) }
+            let work = fork { run_worker(worker_end, the_cloud()) }
             client.updates.Updates.follow([this_mac()], "stable")
             let offered = "1 update available | This Mac: Codevisor 1.0 → 1.1"
             assert wait_for(offered) == offered
@@ -151,7 +151,7 @@ test "a failure stays until the person looks again or something newer is out" {
         answer_as_this_mac()
         api.testing.Server.answer(.Post, "/v1/restart/drain", drain_json("drained", 0))
         scope {
-            let work = fork { run_worker(worker_end) }
+            let work = fork { run_worker(worker_end, the_cloud()) }
             client.updates.Updates.follow([this_mac()], "alpha")
             let offered = "1 update available | This Mac: Codevisor 1.0 → 1.1-alpha.1 | came back"
             assert wait_for(offered) == offered
@@ -180,7 +180,7 @@ test "a failure stays until the person looks again or something newer is out" {
         answer_as_this_mac()
         api.testing.Server.answer(.Get, "/v1/update", CURRENT_SERVER)
         scope {
-            let work = fork { run_worker(worker_end) }
+            let work = fork { run_worker(worker_end, the_cloud()) }
             client.updates.Updates.follow([this_mac()], "stable")
             let offered = "1 update available | This Mac: Codevisor 1.0 → 1.1 | This Mac: Codevisor server 9.9"
             assert wait_for(offered) == offered
@@ -205,7 +205,7 @@ test "a failure stays until the person looks again or something newer is out" {
         api.testing.Server.answer(.Get, "/v1/harnesses", harnesses_json(""))
         api.testing.Server.answer(.Post, "/v1/updates/run", "{\"run\":$AT_REST}")
         scope {
-            let work = fork { run_worker(worker_end) }
+            let work = fork { run_worker(worker_end, the_cloud()) }
             client.updates.Updates.follow([this_mac()], "stable")
             let offered = "2 updates available | This Mac: Codevisor 1.0 → 1.1 | This Mac: Codex 0.40.0 → 0.41.0"
             assert wait_for(offered) == offered
@@ -242,7 +242,7 @@ test "a failure stays until the person looks again or something newer is out" {
         answer_as_this_mac()
         api.testing.Server.answer(.Post, "/v1/restart/drain", drain_json("drained", 0))
         scope {
-            let work = fork { run_worker(worker_end) }
+            let work = fork { run_worker(worker_end, the_cloud()) }
             client.updates.Updates.follow([this_mac()], "stable")
             let offered = "1 update available | This Mac: Codevisor 1.0 → 1.1"
             assert wait_for(offered) == offered

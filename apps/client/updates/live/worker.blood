@@ -5,11 +5,12 @@ priv const LOOK_AROUND_EVERY_MS: i64 = 5 * 60_000
 
 /// Looks, updates and follows, until this task is cancelled.
 pub fn run_worker(
-    worker_end: std.sync.Channel<worker.WorkerEnd<Job, client.updates.Overview>>
+    worker_end: std.sync.Channel<worker.WorkerEnd<Job, client.updates.Overview>>, cloud: client.workspaces.MachineId
 ) needs {
     client.updates.OwnUpdates, api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock
 } {
     let hub = Hub {
+        cloud: cloud.clone()
         updates_itself: client.updates.OwnUpdates.is_possible(), app_version: client.updates.OwnUpdates.version()
         brings: if client.updates.OwnUpdates.brings_server() { .Server } else { .Nothing }
         notice: if client.updates.OwnUpdates.claim_return() is .Some(_) { .CameBack } else { .None }

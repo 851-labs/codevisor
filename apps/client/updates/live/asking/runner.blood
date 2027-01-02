@@ -1,0 +1,60 @@
+/// Who is asked about the version of a machine. A sandbox with the Cloud's small runner can't replace itself, so the
+/// Cloud says what there is for it, and installs it.
+namespace client.updates.live
+
+/// Its health always comes from the machine itself.
+struct Place { at: api.Address, runner: Option<Runner> = .None }
+struct Runner { cloud: api.Address, box: str, device: str }
+
+/// The Cloud's list of sandboxes, as far as it matters here.
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Rented {
+    id: str
+    @std.Json(omit_empty: true) device_id: Option<str> = .None
+    @std.Json(omit_empty: true) runner: Option<Mark> = .None
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Mark { project_id: str }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Wanted { device_id: str, channel: str }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Receipt {
+    accepted: bool
+    @std.Json(omit_empty: true) target_version: Option<str> = .None
+}
+priv const LIST: str = "/api/sandboxes"
+
+/// `cloud` is what the connection calls the Cloud, as it is known to the person who is signed in.
+fn place_of(m: client.workspaces.Machine, cloud: client.workspaces.MachineId) -> Result<Place, api.Failure>
+    needs { api.Transport, client.calls.Addresses } {
+    let at = match move client.calls.Addresses.address(m.id) { .Ok(at) => move at, .Err(why) => return .Err(move why) }
+    .Ok(Place { at: move at, runner: runner_of(m, cloud) })
+}
+/// None for a machine with a server, and while the Cloud doesn't say what this one has.
+priv fn runner_of(m: client.workspaces.Machine, cloud: client.workspaces.MachineId) -> Option<Runner>
+    needs { api.Transport, client.calls.Addresses } {
+    if !(m.sandbox is .Some(origin) && origin.owner == client.workspaces.CLOUD_OWNER) { return .None }
+    let .Ok(device) = try m.id.text.strip_prefix("cloud:") else { return .None }
+    let .Ok(cloud) = client.calls.Addresses.address(cloud) else { return .None }
+    let .Ok(all) = api.Transport.send(cloud, .new(.Get, LIST)).read<Vec<Rented>>() else { return .None }
+    let box = all.find({ b => b.runner is .Some(_) && b.device_id is .Some(id) && id == device })?
+    .Some(Runner { cloud, box: box.id.clone(), device: device.clone() })
+}
+priv fn Runner.ask(r: Runner, path: str, channel: str) -> api.Reply needs { api.Transport } {
+    let request = api.Request.new(.Post, "$LIST/${api.segment(r.box)}/$path")
+    request.body = std.json.encode(Wanted { device_id: r.device.clone(), channel: channel.clone() })
+    api.Transport.send(r.cloud, request)
+}
+fn Place.update(p: Place, is_new: bool, channel: str) -> Result<api.UpdateInfo, api.Failure> needs { api.Transport } {
+    if p.runner is .Some(r) { return r.ask("update", channel).read() }
+    api.Transport.send(p.at, update_request(is_new, channel)).read()
+}
+fn Place.apply(p: Place, channel: str) -> Result<api.ServerUpdateAccepted, api.Failure> needs { api.Transport } {
+    if p.runner is .Some(r) {
+        return match move r.ask("update/apply", channel).read<Receipt>() {
+            .Ok(said) => .Ok(api.ServerUpdateAccepted {
+                accepted: said.accepted, target_version: said.target_version ?? "", draining: .Some(said.accepted)
+            })
+            .Err(why) => .Err(move why)
+        }
+    }
+    let apply = api.post_update_apply()
+    apply.add_query("channel", channel)
+    api.Transport.send(p.at, apply).read()
+}
