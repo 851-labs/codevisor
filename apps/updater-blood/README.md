@@ -4,6 +4,7 @@ A small program that takes a computer from one version of Codevisor to the next,
 work. It is separate from the app and the server because it has to live on while either of them is replaced.
 
 ```
+codevisor-update keep-early <plan>         copy this version while the new one is downloaded; prepare uses the copy
 codevisor-update prepare <plan> <record>   keep this version and leave a guard behind
 codevisor-update watch <record>            follow the change to its end; one guard works at a time
 codevisor-update resume <record>           start the guard again if the change isn't over, after a power cut for example

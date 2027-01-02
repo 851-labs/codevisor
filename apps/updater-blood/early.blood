@@ -1,0 +1,41 @@
+/// The copy of the running version that is made while the new one is still being downloaded. A large app has many files,
+/// and later everybody would wait for it, with all chats paused.
+namespace updater
+
+fn Attempt.early_copy(attempt: Attempt) -> str { "${attempt.kept}.early" }
+/// Only what is whole has the other name.
+priv fn Attempt.unfinished_copy(attempt: Attempt) -> str { "${attempt.kept}.part" }
+
+/// Makes it, and lets macOS look at it. The version that is kept from the change before stays, because this one hasn't
+/// begun. If it can't be made, nothing is lost: `keep` copies then.
+pub fn Attempt.keep_early(attempt: Attempt) needs { Machine, std.sys.Fs } fails { Refusal } {
+    if attempt.state != .Prepared || attempt.current_build() != .Some(attempt.old_build) {
+        fail Refusal { what: "Another version is in place" }
+    }
+    attempt.forget_early()
+    Machine.copy(attempt.place.current(), attempt.unfinished_copy())?
+    // So that the disk has less to write when it matters.
+    Machine.settle()
+    Machine.move_folder(attempt.unfinished_copy(), attempt.early_copy())?
+    Machine.introduce(attempt.early_copy())
+}
+
+/// Only one works at a time, so whoever gets this lock finds a copy that is whole or none.
+pub fn Attempt.early_lock(attempt: Attempt) -> str { "${attempt.early_copy()}.lock" }
+
+/// Keeps the version that runs, and doesn't copy it if that has happened before.
+fn Attempt.keep_version(attempt: Attempt) needs { Machine, std.sys.Fs } fails { Refusal } {
+    Machine.remove(attempt.kept)
+    if Machine.build_in(attempt.early_copy()) == .Some(attempt.old_build) {
+        Machine.move_folder(attempt.early_copy(), attempt.kept)?
+    } else {
+        Machine.copy(attempt.place.current(), attempt.kept)?
+    }
+    attempt.forget_early()
+}
+
+/// After a download that failed it would stay for good.
+fn Attempt.forget_early(attempt: Attempt) needs { Machine } {
+    Machine.remove(attempt.unfinished_copy())
+    Machine.remove(attempt.early_copy())
+}

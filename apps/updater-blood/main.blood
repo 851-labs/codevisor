@@ -1,12 +1,13 @@
 /// `codevisor-update <what> <record>`. The app, the server and people at a terminal use it.
 namespace updater
 
-priv const USAGE: str = "usage: codevisor-update prepare <plan> <record> | watch <record> | resume <record> | restore <record> | go-back <record> | tidy <record> | status <record> | check <source> | fetch <source> | hand-over <wish>"
+priv const USAGE: str = "usage: codevisor-update keep-early <plan> | prepare <plan> <record> | watch <record> | resume <record> | restore <record> | go-back <record> | tidy <record> | status <record> | check <source> | fetch <source> | hand-over <wish>"
 
 pub fn main() -> u8 {
     provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
         let args = std.os.args()
         match (args.get_cloned(0) ?? "", args.len()) {
+            ("keep-early", 2) => keep_early(args[1])
             ("prepare", 3) => prepare(args[1], args[2])
             ("watch", 2) => follow(args[1], false)
             ("resume", 2) => resume(args[1])
@@ -40,11 +41,35 @@ fn refuse(why: str, code: u8) -> u8 needs { std.sys.Stdio } {
     code
 }
 
+/// For the version that runs, as soon as the new one is being downloaded. `prepare` needs no copy of it then.
+priv fn keep_early(plan: str) -> u8 needs { updater.Machine, std.sys.Fs, std.sys.Stdio } {
+    let .Some(attempt) = updater.Attempt.read(plan) else { return refuse("$plan is no plan", 1) }
+    let kept = try {
+        let lock = std.sys.Fs.open(attempt.early_lock(), .ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move lock)
+        std.sys.Fs.lock(lock, .Exclusive)?
+        try attempt.keep_early()
+    } catch {
+        std.sys.IoError { .. } => return refuse("${attempt.early_lock()} could not be locked", 1)
+    }
+    if kept is .Err(refusal) { refuse(refusal.what, 1) } else { 0 }
+}
+/// Waits for an early copy that is still being made.
+priv fn await_early(attempt: updater.Attempt) needs { std.sys.Fs } {
+    // Without the lock there is nobody to wait for, or nobody can tell. Then the version is copied again.
+    let _ = try {
+        let lock = std.sys.Fs.open(attempt.early_lock(), .ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move lock)
+        std.sys.Fs.lock(lock, .Exclusive)?
+    }
+}
+
 /// Keeps what is needed to go back, writes the record and leaves a guard behind. When it fails, nothing may change.
 priv fn prepare(plan: str, record: str) -> u8 needs { updater.Machine, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let .Some(attempt) = updater.Attempt.read(plan) else { return refuse("$plan is no plan", 1) }
     let attempt = move attempt
     if attempt.current_build() != .Some(attempt.old_build) { return refuse("Another version is in place", 1) }
+    await_early(attempt)
     if (try attempt.keep()) is .Err(refusal) { return give_up(attempt, refusal.what) }
     attempt.begun_ms = std.sys.Clock.wall().ns / 1_000_000
     attempt.since_ms = attempt.begun_ms

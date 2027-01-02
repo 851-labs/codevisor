@@ -51,17 +51,27 @@ public struct UpdateGuard: Sendable {
     feedItem[feedElement] as? String == "true"
   }
 
+  public func keepEarly(from oldBuild: Int, to newBuild: Int, process: Int32 = getpid()) async throws {
+    let plan = try writePlan("early-plan.json", from: oldBuild, to: newBuild, process: process)
+    try await callHelper(["keep-early", plan.path])
+  }
+
   public func prepare(from oldBuild: Int, to newBuild: Int, process: Int32 = getpid()) async throws {
+    let plan = try writePlan("plan.json", from: oldBuild, to: newBuild, process: process)
+    try await callHelper(["prepare", plan.path, recordURL.path])
+  }
+
+  private func writePlan(_ name: String, from oldBuild: Int, to newBuild: Int, process: Int32) throws -> URL {
     guard isBundled else { throw Failure.helperMissing }
-    let plan = home.appendingPathComponent("plan.json")
+    let plan = home.appendingPathComponent(name)
     try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
     try JSONEncoder().encode(makePlan(from: oldBuild, to: newBuild, process: process)).write(to: plan, options: .atomic)
+    return plan
+  }
+
+  private func callHelper(_ arguments: [String]) async throws {
     let result = try await runner.run(
-      executableURL: helper,
-      arguments: ["prepare", plan.path, recordURL.path],
-      environment: nil,
-      timeout: .seconds(300)
-    )
+      executableURL: helper, arguments: arguments, environment: nil, timeout: .seconds(300))
     guard result.exitCode == 0 else {
       throw Failure.refused(result.standardError.trimmingCharacters(in: .whitespacesAndNewlines))
     }

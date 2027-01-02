@@ -186,6 +186,7 @@ final class SparkleUpdateController: NSObject, SPUUpdaterDelegate {
       installTargetBuild = Int(item.versionString)
       model.reportInstalling(version: version, releasePageURL: releasePageURL)
       reportProgress("Downloading…", stage: .downloading)
+      keepThisVersionEarly(beforeInstalling: item)
     }
   }
 
@@ -307,11 +308,26 @@ final class SparkleUpdateController: NSObject, SPUUpdaterDelegate {
     throw UpdateRuledOut(version: displayedVersion(for: updateItem))
   }
 
+  private func keepThisVersionEarly(beforeInstalling item: SUAppcastItem) {
+    guard UpdateGuard.isRequested(by: item.propertiesDictionary), let newBuild = Int(item.versionString),
+      let ownBuild
+    else { return }
+    Task { [updateGuard] in
+      do {
+        try await updateGuard.keepEarly(from: ownBuild, to: newBuild)
+      } catch {
+        Log.updates.log("install: no early copy of this version: \(error.localizedDescription, privacy: .public)")
+      }
+    }
+  }
+
+  private var ownBuild: Int? {
+    (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String).flatMap(Int.init)
+  }
+
   private func keepThisVersion(beforeInstalling item: SUAppcastItem) async -> Bool {
     guard UpdateGuard.isRequested(by: item.propertiesDictionary) else { return true }
-    guard let newBuild = Int(item.versionString),
-      let oldBuild = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String).flatMap(Int.init)
-    else {
+    guard let newBuild = Int(item.versionString), let oldBuild = ownBuild else {
       failInstall("This update has no build number.")
       return false
     }

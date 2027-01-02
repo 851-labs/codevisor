@@ -34,8 +34,8 @@ Today's Blood client uses other ids (`com.851labs.Codevisor.Blood`). It stays a 
 ## The crossing, step by step
 
 1. Sparkle finds the Blood version in the appcast. `sparkle:minimumUpdateVersion` is the build of the last Swift version, so older apps update to that one first.
-2. It downloads and checks the Ed25519 signature and Apple's signature.
-3. The app pauses running chats and stops the server, as in every update today. _New:_ it clones what the way back needs and starts the guard.
+2. It downloads and checks the Ed25519 signature and Apple's signature. _New:_ meanwhile the app has its guard clone the version that runs (`keep-early`), and lets macOS look at the clone.
+3. The app pauses running chats and stops the server, as in every update today. _New:_ it clones the databases and starts the guard.
 4. Sparkle swaps the app and opens the new one. It then deletes the old app, which is why the clone is needed.
 5. The Blood app does its first launch (below) and reports `healthy`.
 6. The guard writes `healthy` and ends.
@@ -166,7 +166,9 @@ A clone takes no space at first. After the swap the old app takes about 1 GB, an
 
 **How it goes back.** The guard stops the new app and its server, swaps the old app back in one step and opens it. This happens by itself after a failed first launch. Later the person can do it in Settings, on the page Updates, which names the version and the last day for it. The app then pauses the chats, calls `codevisor-update go-back`, and ends.
 
-**macOS looks at the old app before.** It checks an app at the first start of each copy, and shows “Verifying “Codevisor”…” for that long: about 16 seconds for the large Swift app. So the guard lets it do that as soon as an update has gone well, with `gktool scan`. macOS keeps the result for these files, also when their folder moves. A downloaded version gets the same before anybody installs it.
+**The old app is cloned while the new one is downloaded.** The Swift app has 38,000 files, and cloning them takes 4 seconds on a fast Mac. Nobody should wait for that with all chats paused. If the early clone is missing or belongs to another build, `prepare` makes one.
+
+**macOS looks at the old app before.** It checks an app at the first start of each copy, and shows “Verifying “Codevisor”…” for that long: about 16 seconds for the large Swift app. So the guard lets it do that in advance, with `gktool scan`: with the early clone, and once more when an update has gone well. macOS keeps the result for these files, also when their folder moves. A downloaded version gets the same before anybody installs it.
 
 **Which data the old app gets.** The current data, with all new chats. Messages that weren't sent are in a place of their own in the Blood app, so it puts them where the Swift app looks before it ends. The database clones are only used if the current file is damaged.
 

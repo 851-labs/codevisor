@@ -76,6 +76,18 @@ test("the version that runs asks for the one before it, and doesn't have to wait
   assert.equal((await run("go-back", record)).status, 1)
 })
 
+test("an app is copied while the new version is downloaded", { skip: hasPointer }, async () => {
+  const path = join(root, "early-plan.json")
+  const plan = { ...planFor(2, "", undefined), state: "prepared" }
+  writeFileSync(path, JSON.stringify(plan))
+  const { status, said } = await run("keep-early", path)
+  assert.equal(status, 0, said)
+  assert.equal(buildIn(`${plan.kept}.early`), 1)
+  writeFileSync(path, JSON.stringify({ ...plan, old_build: 9 }))
+  assert.equal((await run("keep-early", path)).status, 1)
+  assert.equal(currentBuild(), 1)
+})
+
 test("a newer version is seen, and then fetched", async () => {
   publish(3, "crashes")
   assert.equal(JSON.parse((await askFeed("check")).answer).state, "offered")
