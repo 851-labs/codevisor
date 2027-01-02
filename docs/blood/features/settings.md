@@ -19,7 +19,7 @@ Open Settings with ⌘, and use ⌘[ / ⌘] for local Back/Forward. General is i
 ## Left
 
 - [ ] (S) Check in the installed app that Full Disk Access on General changes after I allowed it in System Settings. So far only made-up answers did that here.
-- [ ] (S) See the picture of an iPhone app on the card of its build. Our phone stands there so far.
+- [x] (S) See the picture of an iPhone app on the card of its build, also once it has expired. Only a build without a picture has our phone. `--world phone` of the samples has all three, with iOS Distribution turned on in Developer.
 
 ## Parity check
 
