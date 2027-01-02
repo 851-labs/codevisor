@@ -8,7 +8,7 @@ priv const LONGEST_FETCH_MS: u64 = 4 * 60 * 60_000
 /// A copy of everything, on a disk that can't clone.
 priv const LONGEST_KEEPING_MS: u64 = 15 * 60_000
 priv const SOURCE: str = "source.json"
-const PLAN: str = "plan.json"
+priv const PLAN: str = "plan.json"
 /// The server writes the one when another device asks for the update, and reads the other one.
 priv const REQUEST: str = "app-update-request.json"
 priv const STATUS: str = "app-update-status.json"
@@ -18,6 +18,8 @@ fn App.update_request(a: App) -> str { "${a.data()}/$REQUEST" }
 /// The number of the version whose return the person knows of.
 priv const ANNOUNCED: str = "announced-return"
 const NO_UPDATER: str = "Codevisor’s updater is missing. Download Codevisor again."
+
+priv const NO_HOME: str = "The disk of your home folder can’t be written."
 
 pub layer SelfUpdate(app: App): client.updates.OwnUpdates needs {
     Computer, std.tasks.Tasks, std.sys.Clock, std.sys.Fs, std.sys.Process
@@ -45,24 +47,20 @@ pub layer SelfUpdate(app: App): client.updates.OwnUpdates needs {
         let .Some(s) = setup else { return .Failed(.Broken) }
         fetch_from(app, s, app.source(s, channel))
     }
-    fn rights(release: client.updates.Release) -> client.updates.Rights {
-        let .Some(s) = setup else { return .Impossible(NO_UPDATER) }
-        app.rights(s, release).shown()
-    }
-    fn ask_admin(release: client.updates.Release) -> client.updates.Permission {
+    fn rights() -> client.updates.Rights { if setup is .Some(s) { s.rights() } else { .Impossible } }
+    fn ask_admin(wanted: client.updates.Exchange) -> client.updates.Permission {
         let .Some(s) = setup else { return .Refused(NO_UPDATER) }
-        // Only what the program inside this app says is ever run, and nothing that is kept or comes from elsewhere.
-        let .Ask { command } = app.rights(s, release) else { return .Given }
-        match Computer.run_as_admin(command, "An administrator has to allow the update to Codevisor ${release.version}.") {
-            .Ran => .Given, .Cancelled => .Cancelled, .Failed => .Refused(NO_ADMIN)
+        match wanted {
+            .Return => s.ask_admin(app.update(RECORD), "An administrator has to allow going back to the version before.")
+            .Update(release) => {
+                let .Some(path) = app.write_plan(s, release) else { return .Refused(NO_HOME) }
+                s.ask_admin(path, "An administrator has to allow the update to Codevisor ${release.version}.")
+            }
         }
     }
     fn prepare(release: client.updates.Release) -> Option<str> {
         let .Some(s) = setup else { return .Some(NO_UPDATER) }
-        let plan = app.plan(s, release, std.os.current_pid().to_u64())
-        let .Some(path) = app.write(PLAN, std.json.encode(plan)) else {
-            return .Some("The disk of your home folder can’t be written.")
-        }
+        let .Some(path) = app.write_plan(s, release) else { return .Some(NO_HOME) }
         let .Some(end) = s.call(["prepare", path, app.update(RECORD)], LONGEST_KEEPING_MS) else {
             return .Some(NO_UPDATER)
         }
@@ -119,15 +117,15 @@ fn fetch_from(
     app: App, s: Setup, source: Source
 ) -> client.updates.Found needs { Computer, std.tasks.Tasks, std.sys.Fs, std.sys.Process } {
     let .Some(path) = app.write(SOURCE, std.json.encode(source)) else { return .Failed(.NoRoom) }
-    if !s.may_replace() {
-        // Nobody waits for a long download that can't be used.
-        let .Some(look) = s.call(["check", path.clone()], LONGEST_LOOK_MS) else { return .Failed(.Broken) }
-        let offer = found((try std.json.decode<Fetched>(look.stdout)).ok())
-        let .Newer(release) = offer else { return offer }
-        if app.rights(s, release) is .Impossible { .. } { return .Failed(.NotAllowed) }
-    }
+    // Nobody waits for a long download that can't be used.
+    if s.rights() is .Impossible { return .Failed(.NotAllowed) }
     let _ = s.call(["fetch", path], LONGEST_FETCH_MS) ?? return .Failed(.Broken)
     found(Fetched.read(s))
+}
+priv fn App.write_plan(
+    a: App, s: Setup, release: client.updates.Release
+) -> Option<str> needs { Computer, std.sys.Fs } {
+    a.write(PLAN, std.json.encode(a.plan(s, release, std.os.current_pid().to_u64())))
 }
 /// Gives the path of what was written, and nothing if that failed.
 fn App.write(a: App, name: str, text: str) -> Option<str> needs { std.sys.Fs } {

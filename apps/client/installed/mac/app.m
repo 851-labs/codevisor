@@ -69,26 +69,6 @@ int64_t installed_can_replace(const uint8_t *path, size_t length) {
     return access(parent, W_OK) == 0 && access(folder.fileSystemRepresentation, W_OK) == 0;
 }
 
-static NSString *quoted(NSString *text) {
-    NSString *safe = [text stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"];
-    return [NSString stringWithFormat:@"\"%@\"", [safe stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""]];
-}
-
-int64_t installed_run_as_admin(const uint8_t *command, size_t length, const uint8_t *words, size_t count) {
-    NSString *source = [NSString stringWithFormat:@"do shell script %@ with prompt %@ with administrator privileges",
-                        quoted(textOf(command, length)), quoted(textOf(words, count))];
-    __block NSDictionary *trouble = nil;
-    __block BOOL ran = NO;
-    void (^ask)(void) = ^{
-        NSDictionary *said = nil;
-        ran = [[[NSAppleScript alloc] initWithSource:source] executeAndReturnError:&said] != nil;
-        trouble = said;
-    };
-    if (NSThread.isMainThread) ask(); else dispatch_sync(dispatch_get_main_queue(), ask);
-    if (ran) return 0;
-    return [trouble[NSAppleScriptErrorNumber] integerValue] == userCanceledErr ? 1 : 2;
-}
-
 int64_t installed_runs_in(const uint8_t *unit, size_t length) {
     (void)unit;
     (void)length;
