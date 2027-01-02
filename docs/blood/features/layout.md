@@ -7,7 +7,7 @@
 - [x] (S) See Desktop and Simulator appear and disappear as a remote machine changes what it supports. In an open New Tab and in tabs that show one, also when the machine goes away and comes back.
 - [x] (L) Return to the same address after quitting with a live Chromium page open. On Linux with a page of another machine: after quitting, after a kill, right after a click, and with the machine away at the start.
 - [ ] (L) Resize and drag at 120 Hz while a chat streams and a terminal prints. Follow the pointer without dropped frames and let hidden panes sleep. Hidden terminals do. A real display waits for client-mac
-- [ ] (M) Open Desktop and Simulator in splits, switch away and back and reopen the same display or device. A Linux desktop does, beside a chat and beside a bot. The Simulator and a Mac with two displays wait for client-mac
+- [ ] (M) Open Desktop and Simulator in splits, switch away and back and reopen the same display or device. A Linux desktop does, and a Simulator too, beside a chat and beside a bot. A Mac with two displays waits for client-mac
 - [x] (M) Find installed plugin panes as they load, open them and reopen them. They are in New Tab, and stay after a restart. See [plugin panes](plugin-panes.md).
 
 ## To try on a Mac
