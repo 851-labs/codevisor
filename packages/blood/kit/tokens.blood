@@ -60,6 +60,8 @@ pub struct Palette {
     pub on_accent: ui.Color
     /// A selected row in the list that has the keyboard, and in one that doesn't. See `Palette.selection`.
     pub selected: ui.Color
+    /// The same in the list of a pane, which SwiftUI draws in a brighter blue than AppKit does its tables.
+    pub selected_on_pane: ui.Color
     pub on_selected: ui.Color
     pub selected_inactive: ui.Color
     /// Behind selected text, and behind it in a window that doesn't have the keyboard.
@@ -281,6 +283,11 @@ pub fn Palette.selection(p: Palette, focused: bool) -> Selection {
     } else {
         Selection { fill: p.selected_inactive, label: p.label }
     }
+}
+@budget(max_heap_allocs: 0)
+fn Palette.selection_on_pane(p: Palette, focused: bool) -> Selection {
+    let s = p.selection(focused)
+    if focused && p.is_key { Selection { fill: p.selected_on_pane, ..s } } else { s }
 }
 /// The color for something on such a row that is `unselected` elsewhere: a detail, a dot. A name is as bright as in a
 /// menu, and what is fainter than a name elsewhere is so here too, though never hard to read.
