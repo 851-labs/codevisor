@@ -91,8 +91,8 @@ jobs:
           retention-days: 1
   windows:
     if: ${{ (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) && (inputs.system == 'all' || inputs.system == 'windows') }}
-    runs-on: windows-2022
-    timeout-minutes: 120
+    runs-on: windows-2025
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -120,6 +120,67 @@ jobs:
         run: sh packages/blood/scripts/try-window.sh build/packages/Codevisor/Codevisor.exe
       - name: Break it, and look at every byte of its error reports
         run: node packages/blood/scripts/try-reports.mjs build/packages/Codevisor/Codevisor.exe
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: codevisor-blood-windows
+          path: build/packages/*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+  windows-server:
+    name: server of the Windows app
+    if: ${{ (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) && (inputs.system == 'all' || inputs.system == 'windows') }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - name: Install what the plugins are bundled from
+        run: bun install --frozen-lockfile --ignore-scripts
+      - uses: ./.github/actions/setup-rust
+      - name: Put everything beside the app together, and start it
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%v in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%v"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          call bun x turbo run build --filter=./plugins/* || exit /b 1
+          node packages/blood/scripts/windows-client/app.mjs build/app || exit /b 1
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: codevisor-blood-windows-server
+          path: build/app
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
+  windows-setup:
+    name: setup of the Windows app
+    needs: [windows, windows-server]
+    if: ${{ (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) && (inputs.system == 'all' || inputs.system == 'windows') }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: codevisor-blood-windows
+          path: build/client
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: codevisor-blood-windows-server
+          path: build/app
       - name: Get the program that makes the setup
         shell: pwsh
         run: |
@@ -128,20 +189,20 @@ jobs:
           if ((Get-FileHash -LiteralPath $zip).Hash -ne 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8') { throw 'Not the NSIS that was asked for' }
           Expand-Archive -LiteralPath $zip -DestinationPath "$env:RUNNER_TEMP\nsis"
           "$env:RUNNER_TEMP\nsis\nsis-3.13" >> $env:GITHUB_PATH
-      - name: Put it together with its server, and make the setup and the archive for updates
+      - name: Make the setup and the archive for updates
         shell: cmd
         run: |
           for /f "usebackq delims=" %%v in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%v"
           if not defined VSROOT exit /b 1
           call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          call bun x turbo run build --filter=./plugins/* || exit /b 1
-          node packages/blood/scripts/windows-client/app.mjs build/app || exit /b 1
+          powershell -NoProfile -Command "Expand-Archive build/client/*.zip build/packages -ErrorAction Stop" || exit /b 1
           powershell -NoProfile -File packages/blood/scripts/windows-client/package.ps1 -App build/app -Out build/setup -Version %VERSION% -Build %CODEVISOR_BUILD_NUMBER% || exit /b 1
-          dir build\setup
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: codevisor-blood-windows
-          path: build/packages/*.zip
+          name: codevisor-blood-windows-setup
+          path: |
+            build/setup/CodevisorSetup.exe
+            build/setup/Codevisor-Windows-x64.tar.gz
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
