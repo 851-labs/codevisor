@@ -25,9 +25,10 @@ priv fn offer_prompt(app: server.app.App, chat: str, payload: server.values.Valu
     let _ = app.prompt_actions.add(key)
     errdefer app.prompt_actions.drop(key)
     let repeated = repeated_message(app, chat, new)?
+    let is_new = repeated is .None
     let item = repeated ?? app.with_store({ mut store => server.chats.queue_prompt(mut store.db, new)? })?
     if new.sender is .None { let _ = app.with_store({ mut store => server.workspaces.cancel_archives_for(mut store.db, chat)? })? }
-    if bot is .Some(_) && repeated is .None { post_to_bot(app, chat, item, payload)? }
+    if bot is .Some(_) && is_new { post_to_bot(app, chat, item, payload)? }
     reply_to_parked_question(app, chat)?
     let id = item.said("id")
     let result = accepted(chat, id, deliver(app, chat, id, payload.owned("delivery") ?? DEFAULT_DELIVERY.clone(), new.sender is .Some(_))?)
