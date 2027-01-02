@@ -1,0 +1,125 @@
+namespace server.harness
+
+/// How long a program that was asked something may say nothing at all after its start.
+priv const SILENCE_MS: u64 = 60000
+priv const SILENCE_VARIABLE: str = "CODEVISOR_AGENT_SILENCE_MS"
+priv const MS: u64 = 1000000
+const SPARE_NS: u64 = 5000000000
+priv const ENDING: server.processes.Patience = server.processes.Patience { grace_ns: 1000000000 }
+priv const STAYED_SILENT: str = "The agent hasn’t answered since its program was started."
+priv const MAY_BE_CHECKED: str = " macOS may still be checking the program."
+
+/// Which programs were started and haven't said anything yet. A program's next start waits for that, so one that
+/// never answers is there once, and not once for everybody who asks.
+pub linear struct Starts { priv silent: std.sync.Shared<std.sync.Mutex<Vec<Silent>>> }
+
+/// One start, from its launch to the program's first word or its end.
+pub linear struct Start { priv program: str, priv starts: Starts, priv over: Gate }
+
+priv linear struct Silent { program: str, over: Gate }
+
+priv linear struct Watch { client: Client, start: Start }
+
+pub fn Starts.new() -> Starts { Starts { silent: std.sync.Shared.new_mutex(Vec.new_linear<Silent>()) } }
+
+pub fn Starts.share(starts: Starts) -> Starts { Starts { silent: starts.silent.share() } }
+
+pub fn Starts.release(move starts: Starts) {
+    let Starts { silent } = move starts
+    std.sync.Shared.release_mutex_with(move silent, { move last => std.Vec.drain_with(move last, { move one => Silent.release(move one) }) })
+}
+
+/// Whether one of these programs was started and hasn't said anything yet.
+pub fn Starts.awaits_any(starts: Starts, names: Vec<str>) -> bool {
+    starts.silent.with_mutex({ mut all => all.any({ one => names.any({ name => one.program == name || one.program.ends_with("/$name") }) }) })
+}
+
+fn Starts.enter(starts: Starts, program: str, patience_ns: u64) -> Start needs { std.sys.Clock } fails { Failure } {
+    let over = Gate.new()
+    let deadline = std.sys.Clock.now() + patience_ns
+    while move starts.before(program, over) is .Some(earlier) {
+        earlier.wait_within(deadline.saturating_sub(std.sys.Clock.now()))
+        let is_over = earlier.is_open()
+        Gate.release(move earlier)
+        if !is_over {
+            Gate.release(move over)
+            fail stayed_silent()
+        }
+    }
+    Start { program: program.clone(), starts: starts.share(), over: move over }
+}
+
+/// A program that nobody else waits for.
+fn Start.alone(program: str) -> Start { Start { program: program.clone(), starts: Starts.new(), over: Gate.new() } }
+
+fn Start.share(start: Start) -> Start { Start { program: start.program.clone(), starts: start.starts.share(), over: start.over.share() } }
+
+fn Start.release(move start: Start) {
+    let Start { program, starts, over } = move start
+    Starts.release(move starts)
+    Gate.release(move over)
+}
+
+/// The program has said something, or is gone. Either way the next start may begin.
+fn Start.settle(start: Start) {
+    if start.over.is_open() { return }
+    start.starts.silent.with_mutex({ mut all =>
+        let known = all.find_index { one => one.program == start.program }
+        if known is .Some(at) && !start.over.is_open() {
+            if (try all.swap_remove(at)) is .Ok(one) { Silent.release(move one) }
+            start.over.open()
+        }
+    })
+}
+
+/// One that never said anything has to be really gone.
+fn Start.settle_after_exit(start: Start, child: server.processes.Child) {
+    if start.over.is_open() { return }
+    let _ = child.wait_exit(FOREVER_NS)
+    start.settle()
+}
+
+/// Ends the program with everything below it when it was asked something and stays silent.
+fn Start.watch(start: Start, client: Client, crew: server.processes.Crew) needs { HarnessHost } {
+    crew.keep(std.sys.Thread.spawn<Watch, ()>(Watch { client: client.share(), start: start.share() }, std.sys.Thread.Options {}, |move watch| {
+        watch.run()
+        Watch.release(move watch)
+    }), { move refused => Watch.release(move refused) })
+}
+
+fn silence_ns() -> u64 needs { std.sys.ProcSys } {
+    let given = server.text.number_in(server.environment.Environment.inherited().get(SILENCE_VARIABLE) ?? "")
+    (if given is .Some(ms) { ms.to_u64() } else { SILENCE_MS }) * MS
+}
+
+pub fn stayed_silent() -> Failure { failed("$STAYED_SILENT${if std.os.target() == .MacOs { MAY_BE_CHECKED } else { "" }}") }
+
+pub fn Failure.is_silence(failure: Failure) -> bool { failure.message.contains(STAYED_SILENT) }
+
+priv fn Starts.before(starts: Starts, program: str, over: Gate) -> Option<Gate> {
+    starts.silent.with_mutex({ mut all =>
+        let known = all.find_index { one => one.program == program }
+        if known is .Some(at) { return .Some(all[at].over.share()) }
+        all.push_linear(Silent { program: program.clone(), over: over.share() })
+        .None
+    })
+}
+
+priv fn Watch.run(watch: Watch) needs { HarnessHost } {
+    watch.start.over.wait_within(silence_ns())
+    if watch.start.over.is_open() { return }
+    if !watch.client.awaits_reply() { return watch.start.settle() }
+    watch.client.give_up(stayed_silent().message)
+    watch.client.child.stop_with(ENDING)
+}
+
+priv fn Watch.release(move watch: Watch) {
+    let Watch { client, start } = move watch
+    Client.release(move client)
+    Start.release(move start)
+}
+
+priv fn Silent.release(move one: Silent) {
+    let Silent { program, over } = move one
+    Gate.release(move over)
+}

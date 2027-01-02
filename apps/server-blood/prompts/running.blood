@@ -1,6 +1,6 @@
 namespace server.prompts
 
-@derive(Copy, Eq) priv enum Cause { SignedOut, NotInstalled, Other }
+@derive(Copy, Eq) priv enum Cause { SignedOut, NotInstalled, StayedSilent, Other }
 
 priv struct Problem { message: str, cause: Cause }
 
@@ -33,7 +33,7 @@ priv fn sending_problem(app: server.app.App, chat: str, item: server.values.Valu
         server.http.Refused { message, code, .. } => .Some(if code == .Some(server.installs.NOT_INSTALLED.clone()) { Problem { message: message.clone(), cause: .NotInstalled } } else { problem_with(message, false) }),
         server.http.Gone {} => .Some(problem_with("The connection closed", false)),
         server.db.Failure { message, .. } => .Some(problem_with(message, false)),
-        server.link.Failure { message, reason, .. } => .Some(problem_with(message, reason is .SignedOut)),
+        server.link.Failure { message, reason, .. } => .Some(if reason is .StayedSilent { Problem { message: message.clone(), cause: .StayedSilent } } else { problem_with(message, reason is .SignedOut) }),
     }
 }
 
@@ -66,10 +66,10 @@ priv fn report_problem(app: server.app.App, chat: str, item: server.values.Value
     let kind = match problem.cause {
         .SignedOut => "authRequired",
         .NotInstalled => server.installs.NOT_INSTALLED,
-        .Other => server.harness.HarnessFailure { message: message.clone() }.kind(),
+        .StayedSilent | .Other => server.harness.HarnessFailure { message: message.clone() }.kind(),
     }
     server.telemetry.report_turn(app, chat, message, kind)
-    say_until_done(app, "session.error", chat, server.values.object().with_text("message", message).with_text("stopKind", kind).with_flag("retryable", problem.cause == .NotInstalled).with_copy_as("queueItemId", item, "id"))
+    say_until_done(app, "session.error", chat, server.values.object().with_text("message", message).with_text("stopKind", kind).with_flag("retryable", problem.cause == .NotInstalled || problem.cause == .StayedSilent).with_copy_as("queueItemId", item, "id"))
 }
 
 priv fn say_until_done(app: server.app.App, kind: str, chat: str, payload: server.values.Value) needs { server.app.AppHost } {

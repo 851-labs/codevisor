@@ -1,0 +1,97 @@
+namespace server.silence
+
+priv const MINUTE_MS: f64 = 60000.0
+/// How many minutes pass before the server starts a silent agent again by itself, after each try that failed.
+priv const RESTS_MINUTES: [f64; 6] = [1.0, 2.0, 5.0, 10.0, 15.0, 30.0]
+priv const MAY_BE_CHECKED: str = " macOS may still be checking its program."
+
+/// Which agents were started and didn't answer, for each account.
+pub linear struct Silence { priv all: std.sync.Shared<std.sync.Mutex<std.Map<str, Quiet>>> }
+
+priv struct Quiet { harness: str, since: f64, tries: u64, rests_until: f64 }
+
+pub fn Silence.new() -> Silence { Silence { all: std.sync.Shared.new_mutex(std.Map.new<str, Quiet>()) } }
+
+pub fn Silence.share(silence: Silence) -> Silence { Silence { all: silence.all.share() } }
+
+pub fn Silence.release(move silence: Silence) {
+    let Silence { all } = move silence
+    std.sync.Shared.release_mutex(move all)
+}
+
+/// Since when the agent is silent, if it is to be left alone for now.
+pub fn Silence.rests(silence: Silence, harness: str, account: str, now: f64) -> Option<f64> {
+    silence.all.with_mutex({ mut all =>
+        let quiet = all.get_cloned(key(harness, account))?
+        if now < quiet.rests_until { .Some(quiet.since) } else { .None }
+    })
+}
+
+/// It was started at that moment and hasn't answered. Gives since when it is silent.
+pub fn Silence.note(silence: Silence, harness: str, account: str, started: f64, now: f64) -> f64 {
+    silence.all.with_mutex({ mut all =>
+        let known = all.get_cloned(key(harness, account))
+        let tries = if known is .Some(quiet) { quiet.tries + 1 } else { 1 }
+        let since = if known is .Some(quiet) { quiet.since } else { started }
+        let rest = RESTS_MINUTES[std.num.min(tries, RESTS_MINUTES.len()) - 1] * MINUTE_MS
+        all.insert(key(harness, account), Quiet { harness: harness.clone(), since, tries, rests_until: now + rest })
+        since
+    })
+}
+
+/// The agent has answered. Gives whether it was silent before.
+pub fn Silence.end(silence: Silence, harness: str, account: str) -> bool {
+    silence.all.with_mutex({ mut all => all.remove(key(harness, account)) is .Some(_) })
+}
+
+/// Somebody wants it now, so it isn't left alone any longer.
+pub fn Silence.try_again(silence: Silence, harness: str) {
+    silence.all.with_mutex({ mut all =>
+        for name in [name.clone() for name in all.keys_view()] {
+            let .Some(quiet) = all.get_cloned(name) else { continue }
+            if quiet.harness == harness { all.insert(name.clone(), Quiet { rests_until: 0.0, ..quiet }) }
+        }
+    })
+}
+
+/// Since when an agent is silent with any of its accounts.
+pub fn Silence.since(silence: Silence, harness: str) -> Option<f64> {
+    silence.all.with_mutex({ mut all =>
+        let first: Option<f64> = .None
+        for quiet in all.values_view() {
+            if quiet.harness == harness { first = .Some(std.num.min(first ?? quiet.since, quiet.since)) }
+        }
+        first
+    })
+}
+
+pub fn words(name: str, since: f64, now: f64) -> str {
+    let minutes = ((now - since) / MINUTE_MS).floor().to_u64()
+    let said = if minutes < 2 { "$name doesn’t answer." }
+        else if minutes < 120 { "$name hasn’t answered for $minutes minutes." }
+        else { "$name hasn’t answered for ${minutes / 60} hours." }
+    "$said${if std.os.target() == .MacOs { MAY_BE_CHECKED } else { "" }}"
+}
+
+priv fn key(harness: str, account: str) -> str { "$harness $account" }
+
+test "a silent agent rests longer after each try, until it answers or somebody asks for it" {
+    let silence = Silence.new()
+    defer Silence.release(move silence)
+    assert silence.rests("codex", "a", 0.0) is .None
+    assert silence.note("codex", "a", 0.0, 1000.0) == 0.0
+    assert silence.rests("codex", "a", 30000.0) == .Some(0.0) && silence.rests("codex", "b", 30000.0) is .None
+    assert silence.rests("codex", "a", 61000.0) is .None
+    assert silence.note("codex", "a", 61000.0, 62000.0) == 0.0
+    assert silence.rests("codex", "a", 181000.0) is .Some(_) && silence.rests("codex", "a", 182000.0) is .None
+    silence.try_again("codex")
+    assert silence.rests("codex", "a", 100000.0) is .None && silence.since("codex") == .Some(0.0)
+    assert silence.end("codex", "a") && !silence.end("codex", "a")
+    assert silence.since("codex") is .None
+}
+
+test "how long it has been silent is said in words" {
+    assert words("Codex", 0.0, 90000.0).starts_with("Codex doesn’t answer.")
+    assert words("Codex", 0.0, 720000.0).starts_with("Codex hasn’t answered for 12 minutes.")
+    assert words("Codex", 0.0, 7200000.0).starts_with("Codex hasn’t answered for 2 hours.")
+}

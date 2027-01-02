@@ -45,7 +45,7 @@ priv fn open_in_time(host: server.harness.Host, opening: server.harness.Opening,
     match move outcome {
         .Ok(.Ready { handle }) => move handle,
         .Ok(.Refused { failure }) => fail failure.during("inspectHarness"),
-        .Err(_) => fail too_slow(steps),
+        .Err(_) => fail if host.starts.awaits_any(opening.definition.places()) { server.harness.stayed_silent().during("inspectHarness") } else { too_slow(steps) },
     }
 }
 

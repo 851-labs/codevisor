@@ -7,14 +7,14 @@ priv const FORMAT: f64 = 1.0
 fn limits_key(harness: str, account: Option<str>) -> str { "$harness:${account ?? "default"}" }
 
 fn remembered_limits(app: server.app.App, key: str, request: server.link.Request) -> server.values.Value needs { server.app.AppHost } fails { server.link.Failure } {
-    if !app.settings.remembers_limits { return app.runner.ask(request)? }
+    if !app.settings.remembers_limits { return app.ask_agent(request)? }
     load_limits(app)
     app.in_lane("usage-limits:$key", { =>
         let entry = app.limits.get(key) ?? server.values.object()
         let now = server.text.now_ms()
         if now - (entry.number_of("checkedAt") ?? 0.0) < FRESH_FOR_MS { if unexpired(entry.record("limits"), now) is .Some(current) { return current } }
 
-        let limits = app.runner.ask(request)?
+        let limits = app.ask_agent(request)?
         let is_worse = limits.said("state") == "unavailable" && entry.record("limits").said("state") == "available"
         if is_worse { limits = unexpired(entry.record("limits"), now) ?? limits }
         remember_limits(app, key, server.text.now_ms(), limits)

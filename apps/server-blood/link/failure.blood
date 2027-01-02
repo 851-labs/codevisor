@@ -13,6 +13,8 @@ pub enum Reason {
     /// The agent doesn't have the conversation any more.
     ConversationMissing,
     TimedOut,
+    /// The agent's program was started and said nothing.
+    StayedSilent,
     /// The runner stopped, so nobody knows how far it came.
     CutOff,
     ModeRefused { offered: server.values.Value },
@@ -46,6 +48,7 @@ priv fn reason_in(error: server.values.Value) -> Reason {
     if error.is_on("modeUnavailable") { return .ModeRefused { offered: error.record("modes") } }
     if error.is_on("conversationMissing") { return .ConversationMissing }
     if error.is_on("authRequired") { return .SignedOut }
+    if error.is_on("stayedSilent") { return .StayedSilent }
     if error.is_on("timedOut") { .TimedOut } else { .Unnamed }
 }
 
@@ -66,6 +69,7 @@ test "a failure of the runner has the reason that it names" {
     assert failure_from(error.clone().with_flag("authRequired", true)).reason is .SignedOut
     assert failure_from(error.clone().with_flag("conversationMissing", true)).reason is .ConversationMissing
     assert failure_from(error.clone().with_flag("timedOut", true)).reason is .TimedOut
+    assert failure_from(error.clone().with_flag("stayedSilent", true)).reason is .StayedSilent
     assert failure_from(error.clone().with_flag("modeUnavailable", true)).reason is .ModeRefused { .. }
     let thrown = failure_from(error.clone().with("thrown", server.values.object().with_text("name", "GitError").with_text("message", "Gone")))
     assert thrown.is_named("GitError") && !thrown.is_named("CloneError")

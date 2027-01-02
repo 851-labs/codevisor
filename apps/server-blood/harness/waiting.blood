@@ -62,6 +62,10 @@ pub fn Waiting.is_closed(waiting: Waiting) -> bool {
     waiting.table.with_mutex({ mut table => table.phase is .Closed { .. } })
 }
 
+fn Waiting.has_any(waiting: Waiting) -> bool {
+    waiting.table.with_mutex({ mut table => table.phase is .Open { entries } && entries.len() > 0 })
+}
+
 fn Waiting.end(waiting: Waiting, ending: Ending, pending: Refusal, later: Refusal) {
     waiting.table.with_mutex({ mut table =>
         let next: Requests = match table.phase {

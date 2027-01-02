@@ -11,6 +11,7 @@ pub fn harness_reply(app: server.app.App, request: server.http.Request, mut conn
     }
     if request.is("POST", "/v1/harnesses/check-updates") { return .Some(check_updates(app, connection.json()?)?) }
     if request.id_at("POST", "/v1/harnesses/:id/install")? is .Some(id) { return .Some(install(app, id, connection.json()?)?) }
+    if request.id_at("POST", "/v1/harnesses/:id/retry")? is .Some(id) { return .Some(server.http.ok(try_again(app, id)?)) }
     if request.id_at("GET", "/v1/harnesses/:id/bundled-app")? is .Some(id) { return .Some(bundled_app(app, id)?) }
     if request.id_at("POST", "/v1/harnesses/:id/bundled-app/update")? is .Some(id) {
         require_installs(app, NO_CHECKS)?

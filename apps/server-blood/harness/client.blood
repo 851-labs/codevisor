@@ -33,15 +33,32 @@ pub linear struct ClientReader {
     priv client: Client,
     priv output: server.processes.ChildOutput,
     priv incoming: std.sync.Sink<Incoming>,
+    priv start: Start,
 }
 
-pub fn connect(host: Host, launch: server.processes.Launch, dialect: Dialect) -> (Client, std.sync.Channel<Incoming>) needs { HarnessHost } fails { Failure } { connect_with(host.trees, host.crew, launch, dialect)? }
+pub fn connect(host: Host, launch: server.processes.Launch, dialect: Dialect) -> (Client, std.sync.Channel<Incoming>) needs { HarnessHost } fails { Failure } { connect_agent(host.starts, host.trees, host.crew, launch, dialect)? }
+
+/// Starts an agent's program, once the one that was started before has said something.
+pub fn connect_agent(starts: Starts, trees: server.processes.Trees, crew: server.processes.Crew, launch: server.processes.Launch, dialect: Dialect) -> (Client, std.sync.Channel<Incoming>) needs { HarnessHost } fails { Failure } {
+    let start = starts.enter(launch.program, silence_ns() + SPARE_NS)?
+    defer Start.release(move start)
+    errdefer start.settle()
+    let (client, incoming) = connect_started(start, trees, crew, launch, dialect)?
+    start.watch(client, crew)
+    (move client, move incoming)
+}
 
 pub fn connect_with(trees: server.processes.Trees, crew: server.processes.Crew, launch: server.processes.Launch, dialect: Dialect) -> (Client, std.sync.Channel<Incoming>) needs { HarnessHost } fails { Failure } {
+    let start = Start.alone(launch.program)
+    defer Start.release(move start)
+    connect_started(start, trees, crew, launch, dialect)?
+}
+
+priv fn connect_started(start: Start, trees: server.processes.Trees, crew: server.processes.Crew, launch: server.processes.Launch, dialect: Dialect) -> (Client, std.sync.Channel<Incoming>) needs { HarnessHost } fails { Failure } {
     let (child, output) = start_with(trees, crew, launch)?
     let incoming = std.sync.Channel.unbounded<Incoming>()
     let client = Client { child: move child, waiting: Waiting.new(dialect.speech.first_id()), dialect: dialect.clone() }
-    let reader = ClientReader { client: client.share(), output: move output, incoming: incoming.sink() }
+    let reader = ClientReader { client: client.share(), output: move output, incoming: incoming.sink(), start: start.share() }
     crew.keep(std.sys.Thread.spawn<ClientReader, ()>(move reader, std.sys.Thread.Options {}, |move reader| { ClientReader.run(move reader) }), { move refused => ClientReader.release(move refused) })
     (move client, move incoming)
 }
@@ -102,6 +119,8 @@ pub fn Client.give_up(client: Client, message: str) {
     client.end_requests(.OutputEnded, message)
 }
 
+fn Client.awaits_reply(client: Client) -> bool { client.waiting.has_any() }
+
 pub fn Client.is_closed(client: Client) -> bool { client.waiting.is_closed() }
 
 pub fn Client.hang_up(client: Client) {
@@ -123,12 +142,16 @@ priv fn Client.send(client: Client, move message: server.values.Value) {
 }
 
 priv fn ClientReader.run(move reader: ClientReader) needs { HarnessHost } {
-    let ClientReader { client, output, incoming } = move reader
+    let ClientReader { client, output, incoming, start } = move reader
     let lines = LineReader { filter: if client.dialect.speech is .Codex { .Some(HistoryFilter {}) } else { .None } }
-    let stderr = output.follow({ bytes => for line in lines.take(bytes) { deliver(client, incoming, line) } })
+    let stderr = output.follow({ bytes =>
+        start.settle()
+        for line in lines.take(bytes) { deliver(client, incoming, line) }
+    })
+    start.settle_after_exit(client.child)
     if !client.is_closed() { let _ = incoming.send(.Ended { message: client.end(stderr) }) }
     incoming.close()
-    ClientReader.release(ClientReader { client: move client, output: move output, incoming: move incoming })
+    ClientReader.release(ClientReader { client: move client, output: move output, incoming: move incoming, start: move start })
 }
 
 priv fn Client.end(client: Client, stderr: str) -> str {
@@ -209,7 +232,8 @@ priv fn Client.pass_reply(client: Client, incoming: std.sync.Sink<Incoming>, id:
 }
 
 priv fn ClientReader.release(move reader: ClientReader) needs { std.os.Libc } {
-    let ClientReader { client, output, incoming } = move reader
+    let ClientReader { client, output, incoming, start } = move reader
+    Start.release(move start)
     Client.release(move client)
     server.processes.ChildOutput.release(move output)
     std.sync.Sink.release(move incoming)

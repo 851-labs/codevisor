@@ -11,6 +11,7 @@ pub fn check_account(app: server.app.App, id: str, is_forced: bool) -> server.va
     app.in_lane("sign-in/$id", { =>
         let account = known_account(app, id)?
         if is_known_well(account, asked, is_forced) { return public_account(account) }
+        if !is_forced && app.silence.rests(account.said("harnessId"), id, asked) is .Some(_) { return public_account(account) }
         let standing = standing_of(app, account)?
         if app.is_closing() { fail server.http.refused(503, server.processes.IS_STOPPING) }
         record_check(app, id, standing)?
@@ -25,7 +26,7 @@ pub fn refresh_account(app: server.app.App, id: str, is_forced: bool) needs { se
     } catch {
         server.http.Refused { message, .. } => .Some(message),
         server.db.Failure { message, .. } => .Some(message),
-        server.link.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, reason, .. } => if reason is .StayedSilent { .None } else { .Some(message) },
     }
     if app.is_closing() { return }
     if problem is .Some(detail) { note_broken_check(app, id, detail) }
@@ -49,16 +50,29 @@ priv fn is_known_well(account: server.values.Value, asked: f64, is_forced: bool)
 
 priv fn standing_of(app: server.app.App, account: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
     match account.said("harnessId") {
-        "codex" => codex_standing(heard(try read_codex_account(app, place_of(app, account)?))?),
+        "codex" => codex_standing(read_codex(app, account)?),
         "claude-code" => claude_standing(app, place_of(app, account)?),
         "cursor" => cursor_standing(place_of(app, account)?),
         _ => agent_standing(app, account)?,
     }
 }
 
+/// A Codex that doesn't say anything tells nothing about the sign-in, so what is known of that stays.
+priv fn read_codex(app: server.app.App, account: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
+    let asked = server.text.now_ms()
+    match try read_codex_account(app, place_of(app, account)?) {
+        .Ok(read) => read.clone(),
+        .Err(failure) => {
+            if !failure.is_silence() { fail server.http.refused(500, failure.message) }
+            let _ = app.note_silence("codex", account.said("id"), asked)
+            fail server.link.Failure { operation: failure.operation.clone(), message: failure.message.clone(), reason: .StayedSilent }
+        },
+    }
+}
+
 priv fn agent_standing(app: server.app.App, account: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
     let harness = account.said("harnessId")
-    let found = app.runner.ask(server.link.Request { method: "probeHarnessAuth", params: server.values.object().with_text("harnessId", harness), account: .Some(link_account(app, account)?) })?
+    let found = app.ask_agent(server.link.Request { method: "probeHarnessAuth", params: server.values.object().with_text("harnessId", harness), account: .Some(link_account(app, account)?) })?
     let methods = [method.clone().with_text("kind", "agent") for method in found.items_of("methods")]
     app.signins.methods.put(harness, server.values.list(methods.clone()))
     let signs_in_itself = harness == MUSE || (harness == ANTIGRAVITY && account.is_text("profileKind", "managed"))
