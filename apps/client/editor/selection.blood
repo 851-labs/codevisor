@@ -1,6 +1,8 @@
 namespace client.editor
 
 enum Selection { Idle, Drag(ui.CaretUnit, u64, u64) }
+/// Whether the pointer that selects is held past the top or the bottom, and how far. `turn` names its timer.
+@derive(Copy) enum EdgeScroll { Still, Scrolls { past: f32, turn: u64 } }
 
 /// Use the engine's field boundaries within the current line, crossing a newline in one step.
 fn step(buffer: text.Buffer, at: u64, unit: ui.CaretUnit, right: bool) -> u64 {
@@ -46,6 +48,28 @@ fn State.drag_selection(mut s: State, at: u64) {
         text.Caret { anchor: from, head: std.num.max(to, hi) }
     }
     s.carets = [caret]
+}
+
+/// The pointer that selects moved to a place that is `past` an edge, or in the text with 0.
+fn State.hold_at_edge(mut s: State, past: f32, mut cmds: ui.Cmds<Msg>) {
+    if past == 0.0 { s.edge = .Still; return }
+    if s.edge is .Scrolls { turn, .. } { s.edge = .Scrolls { past, turn }; return }
+    s.edge_turns += 1
+    s.edge = .Scrolls { past, turn: s.edge_turns }
+    cmds.after(kit.scroll.EDGE_SCROLL_INTERVAL, .EdgeScroll(s.edge_turns))
+}
+/// The pointer is still there: the text goes on, and the selection with it to the end of what is in sight.
+fn State.scroll_at_edge(mut s: State, due: u64, mut cmds: ui.Cmds<Msg>) {
+    let .Scrolls { past, turn } = s.edge else { return }
+    if turn != due || s.selection is .Idle { return }
+    let now = cmds.now()
+    s.scroll.jump_to(s.scroll.offset(now) + kit.scroll.edge_scroll_step(past))
+    let (first, end) = s.lines_in_sight(now)
+    s.drag_selection(if past < 0.0 { s.buffer.line_start(first) } else {
+        s.buffer.line_end(std.num.max(first, end.saturating_sub(1)))
+    })
+    cmds.select_text { => s.selected_text() }
+    cmds.after(kit.scroll.EDGE_SCROLL_INTERVAL, .EdgeScroll(turn))
 }
 
 fn State.step_carets(mut s: State, unit: ui.CaretUnit, right: bool, extend: bool) {

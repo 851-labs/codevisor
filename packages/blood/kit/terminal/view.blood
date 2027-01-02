@@ -332,7 +332,7 @@ priv fn State.reply(s: State, move e: ui.InputEvent, f: Frame) -> ui.Reply<Msg> 
                 let moved = s.reported_cell != .Some((col, row))
                 return if moved { .Send(.Mouse { kind: .Move(.Some(b)), col, row, mods }) } else { .Take }
             }
-            let pull = if e.y < f.top { e.y - f.top } else if e.y > f.top + f.h { e.y - f.top - f.h } else { 0.0 }
+            let pull = s.selection_drag.pull(spot, e.y, f.top, f.top + f.h)
             match s.selection_drag.hold(spot, pull) {
                 .Free => {}
                 .Rests => return .Take

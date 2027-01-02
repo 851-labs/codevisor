@@ -22,6 +22,8 @@ pub struct State {
     priv buffer: text.Buffer = text.Buffer.of("")
     priv history: text.History = text.History.new()
     priv selection: Selection = .Idle
+    priv edge: EdgeScroll = .Still
+    priv edge_turns: u64 = 0
     priv carets: Vec<text.Caret> = []
     priv scroll: kit.scroll.ScrollState = kit.scroll.ScrollState.new()
     priv left: f32 = 0.0
@@ -46,7 +48,8 @@ pub enum Msg {
     Illustrating(core.RequestId), Illustrated(client.media.Event)
     Rendered(kit.markdown.Msg), Opening(core.RequestId), Browser(client.links.Answer)
     Inspect, Retry, Save, Keep, Adopt, Reload, Actions(client.workspaces.TabMode)
-    Press(u64, u32, ui.Mods), Drag(u64), Release, Step(ui.CaretUnit, bool, bool), Erase(ui.CaretUnit, bool)
+    Press(u64, u32, ui.Mods), Drag { at: u64, past: f32 }, EdgeScroll(u64), Release
+    Step(ui.CaretUnit, bool, bool), Erase(ui.CaretUnit, bool)
     Insert(str), Undo, Redo, SelectAll, Copy, Cut, AutoSave(u32), ShowFind, ShowReplace, Find(kit.FindMsg)
     Mounted(ui.Id, ui.Id, ui.Id), CancelJump, Jump, Number(str), Go
     Place(u64, ui.Mods), Move(ui.KeyIn, ui.Mods), Scroll(kit.scroll.ScrollMsg), Pan(f32), Roomy(Room)
@@ -342,11 +345,13 @@ priv fn State.take(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.begin_selection(at, clicks, mods)
             cmds.select_text { => s.selected_text() }
         }
-        .Drag(at) => {
+        .Drag { at, past } => {
             s.drag_selection(at)
+            s.hold_at_edge(past, mut cmds)
             cmds.select_text { => s.selected_text() }
         }
-        .Release => { s.selection = .Idle; return }
+        .EdgeScroll(turn) => { s.scroll_at_edge(turn, mut cmds); return }
+        .Release => { s.selection = .Idle; s.edge = .Still; return }
         .Undo => if s.history.undo(mut s.buffer) is .Some(change) {
             for line in change.lines { s.colors.edited(line) }
             s.carets = change.carets

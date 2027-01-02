@@ -1,0 +1,38 @@
+/// What scrolls while the end of a selection is held past an edge of the text.
+namespace kit.scroll
+
+/// From one step to the next.
+pub const EDGE_SCROLL_INTERVAL: std.time.Duration = std.time.millis(16)
+/// How far `y` is past the text that shows from `top` to `bottom`, below 0 over it. What covers the text, such as a
+/// title bar or a message field, is past it: in full screen the pointer can't get any further.
+@budget(max_heap_allocs: 0)
+pub fn past_edge(y: f32, top: f32, bottom: f32) -> f32 {
+    if y < top { y - top } else if y > bottom { y - bottom } else { 0.0 }
+}
+/// Text that goes to the edge of its pane can touch the edge of the screen, so there the last points count as past it.
+/// They only do once the selection has left the line where it began: a word in the last line doesn't scroll.
+pub const EDGE_ZONE: f32 = 10.0
+@budget(max_heap_allocs: 0)
+pub fn past_edge_of_pane(y: f32, top: f32, bottom: f32, has_left_line: bool) -> f32 {
+    let zone = if has_left_line { std.num.clamp((bottom - top) / 4.0, 0.0, EDGE_ZONE) } else { 0.0 }
+    past_edge(y, top + zone, bottom - zone)
+}
+/// How far one step scrolls: slowly next to the edge, and faster the further away.
+@budget(max_heap_allocs: 0)
+pub fn edge_scroll_step(past: f32) -> f32 {
+    if past == 0.0 { return 0.0 }
+    let step = std.num.clamp(past.abs() * 0.3, 4.0, 48.0)
+    if past < 0.0 { 0.0 - step } else { step }
+}
+
+test "the end of a selection scrolls slowly next to an edge and faster further away, and not in the text" {
+    // The text shows from 52, under a title bar, to 600, over a message field.
+    let steps = [edge_scroll_step(past_edge(y, 52.0, 600.0)) for y in [0.0f32, 40.0, 52.0, 300.0, 600.0, 640.0, 900.0]]
+    assert (steps[0] + 15.6).abs() < 0.01 && steps[1] == -4.0 && steps[2] == 0.0 && steps[3] == 0.0 && steps[4] == 0.0
+    assert steps[5] == 12.0 && steps[6] == 48.0
+}
+test "a pane that ends where the screen does scrolls from its last points, once the selection has left its line" {
+    assert past_edge_of_pane(399.0, 0.0, 400.0, false) == 0.0 && past_edge_of_pane(399.0, 0.0, 400.0, true) == 9.0
+    assert past_edge_of_pane(2.0, 0.0, 400.0, true) == -8.0 && past_edge_of_pane(200.0, 0.0, 400.0, true) == 0.0
+    assert past_edge_of_pane(410.0, 0.0, 400.0, false) == 10.0
+}

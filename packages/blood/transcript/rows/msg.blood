@@ -49,8 +49,8 @@ pub enum Msg {
     Press { pos: kit.markdown.Pos, clicks: u32, extend: bool, x: f32, y: f32 }
     /// A key made the selection this, and `go` shows the end that moved.
     ExtendSelection { selection: kit.markdown.Selection, go: Option<ScrollTarget> }
-    /// `from` is where the window is, in case the drag has to scroll it.
-    Drag { x: f32, y: f32, from: Anchor, height: f32 }
+    /// `from` is where the window is, in case the drag has to scroll it, as it does `past` the edges of the text.
+    Drag { x: f32, y: f32, from: Anchor, past: f32 }
     /// Scrolls while a drag is held past an edge.
     DragTimer(u64)
     Release { pos: kit.markdown.Pos, link: Option<(u64, u32)> }
