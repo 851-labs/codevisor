@@ -8,7 +8,7 @@ priv const LONGEST_FETCH_MS: u64 = 4 * 60 * 60_000
 /// A copy of everything, on a disk that can't clone.
 priv const LONGEST_KEEPING_MS: u64 = 15 * 60_000
 priv const SOURCE: str = "source.json"
-priv const PLAN: str = "plan.json"
+const PLAN: str = "plan.json"
 /// The server writes the one when another device asks for the update, and reads the other one.
 priv const REQUEST: str = "app-update-request.json"
 priv const STATUS: str = "app-update-status.json"
@@ -44,6 +44,18 @@ pub layer SelfUpdate(app: App): client.updates.OwnUpdates needs {
     fn fetch(channel: str) -> client.updates.Found {
         let .Some(s) = setup else { return .Failed(.Broken) }
         fetch_from(app, s, app.source(s, channel))
+    }
+    fn rights(release: client.updates.Release) -> client.updates.Rights {
+        let .Some(s) = setup else { return .Impossible(NO_UPDATER) }
+        app.rights(s, release).shown()
+    }
+    fn ask_admin(release: client.updates.Release) -> client.updates.Permission {
+        let .Some(s) = setup else { return .Refused(NO_UPDATER) }
+        // Only what the program inside this app says is ever run, and nothing that is kept or comes from elsewhere.
+        let .Ask { command } = app.rights(s, release) else { return .Given }
+        match Computer.run_as_admin(command, "An administrator has to allow the update to Codevisor ${release.version}.") {
+            .Ran => .Given, .Cancelled => .Cancelled, .Failed => .Refused(NO_ADMIN)
+        }
     }
     fn prepare(release: client.updates.Release) -> Option<str> {
         let .Some(s) = setup else { return .Some(NO_UPDATER) }
@@ -106,8 +118,14 @@ priv fn setup_of(app: App) -> Option<Setup> needs { Computer, std.sys.Fs, std.sy
 fn fetch_from(
     app: App, s: Setup, source: Source
 ) -> client.updates.Found needs { Computer, std.tasks.Tasks, std.sys.Fs, std.sys.Process } {
-    if s.place is .Folder { path } && !Computer.can_replace(path) { return .Failed(.NotAllowed) }
     let .Some(path) = app.write(SOURCE, std.json.encode(source)) else { return .Failed(.NoRoom) }
+    if !s.may_replace() {
+        // Nobody waits for a long download that can't be used.
+        let .Some(look) = s.call(["check", path.clone()], LONGEST_LOOK_MS) else { return .Failed(.Broken) }
+        let offer = found((try std.json.decode<Fetched>(look.stdout)).ok())
+        let .Newer(release) = offer else { return offer }
+        if app.rights(s, release) is .Impossible { .. } { return .Failed(.NotAllowed) }
+    }
     let _ = s.call(["fetch", path], LONGEST_FETCH_MS) ?? return .Failed(.Broken)
     found(Fetched.read(s))
 }
