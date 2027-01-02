@@ -34,7 +34,7 @@ After an update the page offers the version before, with the last day for it, an
 - [x] (S) See sandboxes in a group of their own for each provider, and update those.
 - [ ] (S) Publish the app for Linux and Windows in the feed. Linux is ready: with “linux-x64-app linux-arm64-app” in the repository variable `BLOOD_SYSTEMS` the next Alpha builds both with its own version, adds them and their packages to the release and names them in the signed feed, and Stable takes the same files. Windows still needs a job that builds the app with its server and runs `package.ps1`, and a certificate to sign it with.
 - [x] (S) On a computer whose server I installed myself, see and update that server too.
-- [ ] (S) Update the app where only an administrator may replace it. Today’s app asks for the password. So far the page says to move Codevisor to your own Applications folder.
+- [x] (S) Update the app where only an administrator may replace it. macOS asks with Codevisor’s name, before any chat pauses. Cancel leaves the update on offer, and going back from Settings asks the same way. Only where nobody could replace it, such as on a disk that can only be read, the page says to move Codevisor to your own Applications folder.
 - [x] (S) See the page as in the Swift app to the last point, with the spinner in its button and a panel with all that a failed update said.
 
 ## Swift references
