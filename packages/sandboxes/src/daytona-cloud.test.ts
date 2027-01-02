@@ -415,6 +415,10 @@ describe("Daytona Cloud", () => {
     const adapter = adapterOn(fakeV0().v0)
 
     expect(await adapter.verify?.(account)).toEqual({ identity: "Acme" })
+    expect(await adapter.projectOf?.(account)).toEqual({
+      id: "org-1/project",
+      name: "default (Acme)"
+    })
     expect(await adapter.accountMaximums?.(account)).toEqual({
       cpu: 128,
       memoryGiB: 32,

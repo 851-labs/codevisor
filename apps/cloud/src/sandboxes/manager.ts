@@ -27,6 +27,7 @@ import { provision } from "./pipeline.js"
 import { discardLeftoverSnapshots, startSandbox, stopSandbox } from "./power.js"
 import { isStanding, type StoredSandbox } from "./records.js"
 import { releaseChannelFor } from "./release-channel.js"
+import { rememberProject } from "./remember-project.js"
 import { removeSandbox, retryDeletionsOn } from "./retry-deletion.js"
 import { canRecover, ensureRunner, repairRunner } from "./runner-recovery.js"
 import { pinnedRunnerHarness, runnerNames } from "./runner-setup.js"
@@ -432,7 +433,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     retryDeletions: (accountId) => retryDeletionsOn(deps, accountId, exclusively),
     tend: async () => {
       for (const listed of await deps.records.list()) {
-        let sandbox = listed
+        let sandbox = await rememberProject(deps, listed)
         if (listed.createdOn === CLOUD_CREATOR && !busy.has(key(listed.id))) {
           if (listed.setupOwner && listed.provisionId) {
             const claimed = await deps.records.claimSetup(

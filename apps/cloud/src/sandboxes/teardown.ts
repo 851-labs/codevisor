@@ -312,6 +312,7 @@ export const finishDestroy = async (
     backupError: _backup,
     undeletedFor: _undeleted,
     deletion: _deletion,
+    madeIn: _madeIn,
     replacingDevice,
     restoreFrom: _origin,
     ...rest
@@ -344,7 +345,7 @@ export const recoverForCleanup = async (
   return undefined
 }
 
-const finishLost = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
+export const finishLost = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
   const kept = (await deps.services.store.archive(deps.userId, sandbox.id)) !== undefined
   await finishDestroy(deps, sandbox, { hasSavedChats: kept, hasSavedWork: kept })
 }

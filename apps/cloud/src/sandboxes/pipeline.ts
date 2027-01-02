@@ -119,8 +119,10 @@ const runSteps = async (
       options
     )
   }
+  const project = sandbox.accountId && (await deps.catalog.projectOf(sandbox.accountId))
   await record.update({
     providerMachineId: created.providerMachineId,
+    ...(project ? { madeIn: project.id } : {}),
     platform: created.platform,
     ...(created.expiresAt === undefined ? {} : { expiresAt: created.expiresAt })
   })

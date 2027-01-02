@@ -68,6 +68,7 @@ export const daytonaCloudClient = (
       if (access !== "none" && !deletes) throw new Error(cannotDelete)
       return (await v0.email().catch(() => undefined)) ?? organization?.name
     },
+    project: async () => (await v2.key()).project,
     sandboxLimits: () => cloudLimits(credentials, v2)
   }
 }

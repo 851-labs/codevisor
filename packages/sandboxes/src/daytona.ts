@@ -32,7 +32,8 @@ import {
   type ProviderMachineState,
   type SandboxAccountIdentity,
   type SandboxAdapter,
-  type SandboxProvider
+  type SandboxProvider,
+  type ProviderProject
 } from "./provider.js"
 import { listedMachine, ownerFilter, tagsToRecord } from "./tags.js"
 
@@ -126,6 +127,7 @@ export interface DaytonaClient extends DaytonaMachines {
   readonly access: () => Promise<DaytonaAccess>
   readonly snapshotSize: (name: string) => Promise<DaytonaResources | undefined>
   readonly verify: () => Promise<string | undefined>
+  readonly project?: () => Promise<ProviderProject | undefined>
   readonly sandboxLimits: () => Promise<ReadonlyArray<DaytonaSandboxLimits>>
 }
 
@@ -148,6 +150,7 @@ export const daytonaAdapter = (
     connect: (account) =>
       makeDaytonaProvider(clientFor(account), optionalString(account, "target")),
     verify: async (account) => identityFor(await clientFor(account).verify()),
+    projectOf: async (account) => clientFor(account).project?.(),
     accountMaximums: async (account) => ({
       ...defaultMaximums,
       ...maximumsIn(await reportedLimits(clientFor(account)), optionalString(account, "target"))

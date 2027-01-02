@@ -175,6 +175,25 @@ describe("an archived sandbox that its provider won't delete", () => {
     }
   )
 
+  it.each([
+    ["an agent works", { agents: [{ updatedAt: "2026-12-07T12:00:00.000Z", state: "working" }] }],
+    ["a command runs", { runningCommands: 1 }]
+  ])("waits with the delete while %s", async (_what, busy) => {
+    const { world, id, attempts, allow } = await refusingWorld()
+    world.workspaces = archived
+    Object.assign(world.provider, { pausing: undefined })
+    await round(world)
+    allow()
+    Object.assign(world, busy)
+
+    await round(world, HOUR)
+    expect(attempts()).toBe(1)
+
+    Object.assign(world, { agents: [], runningCommands: 0 })
+    await round(world)
+    expect((await world.deps.records.existing(id)).state).toBe("archived")
+  })
+
   it("saves again when something was said after the chats were saved", async () => {
     const { world, id, allow } = await refusingWorld()
     world.workspaces = archived
