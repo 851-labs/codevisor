@@ -33,7 +33,6 @@ typedef struct {
     AudioUnit unit;
     AudioDeviceID inputDevice, outputDevice;
     uint32_t seenChanges;
-    /// How often the system asked for sound or brought some, and when that was last seen to go on.
     _Atomic uint32_t turns;
     uint32_t seenTurns;
     NSTimeInterval turnedAt;
@@ -75,10 +74,8 @@ static AudioDeviceID defaultDevice(AudioObjectPropertySelector selector) {
     return device;
 }
 
-/// How often the system chose another microphone or speaker since the app began. Counted once for every handle.
 static _Atomic uint32_t routeChanges;
-/// A device can go without an error, and then nothing comes any more. A wireless one takes a second to begin.
-static const NSTimeInterval SILENT = 2;
+static const NSTimeInterval LONGEST_SILENCE = 2;
 
 static void watchRoutes(void) {
     static dispatch_once_t once;
@@ -97,7 +94,6 @@ static void watchRoutes(void) {
     });
 }
 
-/// 1 while the devices are the ones it began with, 4 when the system has others now and 3 when one is missing.
 static uint64_t route(Device *d) {
     uint32_t changes = atomic_load(&routeChanges), turns = atomic_load(&d->turns);
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
@@ -105,20 +101,17 @@ static uint64_t route(Device *d) {
         d->seenTurns = turns;
         d->turnedAt = now;
     }
-    bool failed = atomic_load(&d->error) || now > d->turnedAt + SILENT;
+    bool failed = atomic_load(&d->error) || now > d->turnedAt + LONGEST_SILENCE;
     if (!failed && changes == d->seenChanges) return 1;
     d->seenChanges = changes;
     AudioDeviceID output = defaultDevice(kAudioHardwarePropertyDefaultOutputDevice);
     AudioDeviceID input = d->duplex ? defaultDevice(kAudioHardwarePropertyDefaultInputDevice) : d->inputDevice;
     if (output == kAudioObjectUnknown || (d->duplex && input == kAudioObjectUnknown)) d->phase = FAILED;
-    // The output of a preview follows the system by itself.
     else if (d->duplex && (input != d->inputDevice || output != d->outputDevice)) d->phase = CHANGED;
     else if (failed) d->phase = FAILED;
     return d->phase == RUNNING ? 1 : d->phase == CHANGED ? 4 : 3;
 }
 
-/// Several devices that the system plays as one. While one of them is the default, the echo canceller takes none, not even
-/// the real device inside.
 static bool isCombined(AudioObjectPropertySelector selector) {
     AudioObjectPropertyAddress property = {
         kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain

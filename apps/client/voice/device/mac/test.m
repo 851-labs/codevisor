@@ -58,7 +58,6 @@ static AudioDeviceID cableBeside(AudioDeviceID other) {
     return kAudioObjectUnknown;
 }
 
-/// Seconds until the device says `status`, or -1 after `limit`. Moves sound meanwhile, as a call does.
 static double until(uint64_t handle, uint64_t status, double limit) {
     uint8_t frame[1920] = {0};
     double start = now();
@@ -71,8 +70,6 @@ static double until(uint64_t handle, uint64_t status, double limit) {
     return -1;
 }
 
-/// Whether frames of 20 ms come in and go out, and in `hears` speech. macOS turns down what others play on the device of a
-/// call, so speech only counts while microphone and speaker are two devices.
 static bool flows(uint64_t handle, bool duplex, bool hears) {
     uint8_t frame[1920] = {0};
     const uint8_t quiet[1920] = {0};
@@ -89,7 +86,6 @@ static bool flows(uint64_t handle, bool duplex, bool hears) {
 }
 
 static AVAudioPlayer *speaker;
-/// Talks into the microphone's cable, as somebody would into a real one.
 static void talk(void) {
     AudioObjectPropertyAddress property = global(kAudioDevicePropertyDeviceUID);
     CFStringRef uid = NULL;
