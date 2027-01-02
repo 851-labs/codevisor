@@ -72,6 +72,7 @@ export interface CatalogDeps {
   readonly userId: string
   readonly sandboxesUsing: (accountId: string) => Promise<number>
   readonly retireSandboxes: (accountId: string) => Promise<void>
+  readonly accountReplaced: (accountId: string) => Promise<void>
 }
 
 export const catalog = (deps: CatalogDeps): Catalog => {
@@ -175,13 +176,15 @@ export const catalog = (deps: CatalogDeps): Catalog => {
       const fields = adapter.definition.accountFields
       const raw = keepingSecrets(fields, previous.values, request.values)
       const values = asFieldInput(() => readAccountValues(adapter.definition, raw))
-      return save(adapter, {
+      const saved = await save(adapter, {
         id,
         provider: previous.provider,
         ...labelOf(request),
         ...(await verified(adapter, values)),
         createdAt: previous.createdAt
       })
+      await deps.accountReplaced(id)
+      return saved
     },
     removeAccount: async (id, cascade) => {
       await existingAccount(id)

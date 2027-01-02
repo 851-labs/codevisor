@@ -28,17 +28,20 @@ const ONLINE_POLL_MS = 2000
 const DRAIN_PATH = "/v1/restart/drain"
 const DRAIN_TIMEOUT_MS = 30 * 1000
 const DRAIN_POLL_MS = 250
+const WOKEN_GRACE_MS = 10 * 60 * 1000
 
 export const stopSandbox = async (
   deps: ManagerDeps,
   sandbox: StoredSandbox,
-  power: "paused" | "waking" = "paused"
+  power: "paused" | "waking" = "paused",
+  confirm: () => Promise<void> = () => Promise.resolve()
 ): Promise<Sandbox> => {
   const providerMachineId = runningId(sandbox)
   const { provider } = await connectFor(deps, sandbox)
-  const stopped = await stopBetweenTurns(deps, provider, sandbox, () =>
-    sandboxLifecycle(provider).stop(providerMachineId)
-  )
+  const stopped = await stopBetweenTurns(deps, provider, sandbox, async () => {
+    await confirm()
+    return sandboxLifecycle(provider).stop(providerMachineId)
+  })
   const { expiresAt: _expired, ...rest } = sandbox
   const paused: Sandbox = {
     ...rest,
@@ -88,7 +91,8 @@ export const startSandbox = async (
 ): Promise<Sandbox> => {
   if (sandbox.power === undefined) return sandbox
   runningId(sandbox, reason)
-  const { error: _previousError, ...clean } = sandbox
+  const { error: _previousError, ...clean } =
+    reason === "user" ? keptByWaking(sandbox, deps.services.runtime.clock.now()) : sandbox
   const record = recordWriter(deps, clean)
   await record.update({ power: "waking" })
   try {
@@ -136,6 +140,12 @@ export const startSandbox = async (
     })
     throw new SandboxFailure(502, `${sandbox.name} didn't wake: ${messageOf(cause)}`)
   }
+}
+
+const keptByWaking = (sandbox: StoredSandbox, now: number): StoredSandbox => {
+  if (sandbox.deletion === undefined) return sandbox
+  const { backupError: _refusal, ...rest } = sandbox
+  return { ...rest, deletion: { state: "woken", until: now + WOKEN_GRACE_MS } }
 }
 
 const restoreServer = async (
