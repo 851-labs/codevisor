@@ -11,6 +11,14 @@ fn transcript_page(app: server.app.App, chat: str, before: Option<f64>) -> serve
     stored(try app.with_store({ mut store => server.chats.read_page(mut store.db, chat, server.chats.PageRequest { cursor: server.chats.older_than(place), limit: TRANSCRIPT_PAGE })? }))?
 }
 
+/// The page that ends with the item of a record. A sandbox's chats are read from the newest on.
+fn place_above(app: server.app.App, chat: str, record: str) -> Option<f64> needs { server.app.AppHost } fails { server.http.Refused } {
+    if server.managed.is_managed(app) { return .None }
+    let held = stored(try app.with_store({ mut store => server.chats.holder_position(mut store.db, chat, record)? }))?
+    let .Some(position) = held else { fail server.http.not_found("Item not found: $record") }
+    .Some((position + 1).to_f64())
+}
+
 fn details_page(app: server.app.App, chat: str, item: str, after: Option<str>) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
     if server.managed.is_managed(app) {
         let from = if after is .Some(known) { "?after=${server.text.form_component(known)}" } else { "" }

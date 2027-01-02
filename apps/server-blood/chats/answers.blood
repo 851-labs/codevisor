@@ -23,6 +23,7 @@ priv fn answer_transcript(mut db: server.db.Database, call: server.db.Call) -> s
     match call.method.clone() {
         "getSessionDetail" => server.db.found(session_detail(mut db, session)?),
         "getTranscriptPage" => server.db.found(read_page(mut db, session, page_request(call))?),
+        "getTranscriptRecordPosition" => if holder_position(mut db, session, call.text(1))? is .Some(position) { server.db.found_whole(position) } else { .Nothing },
         "getTranscriptItemDetails" => server.db.found_maybe(read_details(mut db, session, call.text(1), call.maybe_text(2))?),
         "getTranscriptBodyPage" => server.db.found_maybe(read_body_page(mut db, session, call.text(1), call.text(2), call.text(3), call.whole(4))?),
         "appendConversationItem" => {
