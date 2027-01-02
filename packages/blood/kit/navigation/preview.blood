@@ -12,7 +12,7 @@ fn State.draw_preview(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle
     let h = p.line_height(.Body)
     let y = k.mid - 1.5 * h - 1.0
     let title = TextLine { x, y, h, font: p.font_with_face(.Body, ui.FACE_SEMIBOLD), color: s.content_color(p, l, p.label) }
-    title.write(mut v, l.item.title, room, .Tail)
+    title.write(mut v, kit.cells.shown_name(l.item.title), room, .Tail)
     if l.item.indicator is .Dot(_) && !l.is_selected {
         kit.fill_rounded(mut v, ui.Rect.new(s.padding(), k.mid - 5.0, 10.0, 10.0), 5.0, p.accent)
     }

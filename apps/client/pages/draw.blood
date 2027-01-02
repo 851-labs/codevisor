@@ -91,7 +91,8 @@ fn Tab.draw_header(
                 kit.draw_symbol(mut v, "kind", icon.symbol, 9.0, icon.size, ui.SYMBOL_MEDIUM, icon.color)
             }
             let font = ui.Font.sized(11.5, p.metrics.type.face(ui.FACE_MEDIUM))
-            let title = kit.truncate(mut v, leaf.title, font, std.num.max(0.0, one.w - 75.0), .Tail)
+            let room = std.num.max(0.0, one.w - 75.0)
+            let title = kit.truncate(mut v, kit.cells.shown_name(leaf.title), font, room, .Tail)
             let look = ui.Style { font, color: .Some(one.header_color(p)) }
             v.text_box("title", title, .Fill, .Hug, v.style(look))
         }

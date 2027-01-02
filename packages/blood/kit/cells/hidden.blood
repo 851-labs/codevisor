@@ -80,13 +80,33 @@ priv fn hidden_mark(c: u32) -> str {
 /// The columns of the mark for a character.
 priv fn mark_columns(c: u32) -> u64 { if c <= 0x7F { 1 } else if c > 0xFFFF { 7 } else { 6 } }
 
-/// A name — of a file, folder, branch, chat, machine, bot, download or tab — shown so it can be trusted. Every character
-/// that can't be seen or that turns the text around it shows as its number, as in the terminal, and the whole name is
-/// wrapped so a right-to-left name reads right but can't change the order of what stands beside it. Copy gives the real
-/// name back, because only what is drawn carries these.
+/// Whether a name holds a character that `display_text` would replace with a mark, so it needs to be rewritten at all.
+/// A plain name gets through without a scan of its characters.
+priv fn has_mark(line: [u8]) -> bool {
+    for i in 0..line.len() {
+        let b = line[i]
+        if b == '\t' { return true }
+        if b >= 0x20 && b < 0x7f || !may_be_hidden(b) { continue }
+        if is_marked(line, i, 0) { return true }
+    }
+    false
+}
+
+/// A name — of a file, folder, branch, chat, machine, bot, download or tab — shown where it stands on its own, such as a
+/// row or a tab. Every character that can't be seen or that turns the text around it shows as its number, as in the
+/// terminal. A name with nothing to hide comes back unchanged, so a list pays nothing for the common case. Copy gives
+/// the real name, because only what is drawn carries these marks.
+pub fn shown_name(name: str) -> str {
+    let bytes: [u8] = name
+    if !has_mark(bytes) { return name.clone() }
+    move display_text(name, 0, name.len(), 0, 1).text
+}
+
+/// A name shown where it sits inside a sentence, such as “Delete “…”?”. It shows the same marks as `shown_name` and is
+/// wrapped so a right-to-left name reads right but can't change the order of the words beside it.
 pub fn tamed_name(name: str) -> str {
     let out = "\u{2068}"
-    out.push(display_text(name, 0, name.len(), 0, 1).text)
+    out.push(shown_name(name))
     out.push("\u{2069}")
     move out
 }
