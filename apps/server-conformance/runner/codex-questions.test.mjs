@@ -1,3 +1,5 @@
+import assert from "node:assert/strict"
+
 import { base, completedItem, done, interruptible, approvals } from "./codex-scripts.mjs"
 import { isQuestion, questionId, sleepAWhile, scenariosFor } from "./scenarios.mjs"
 
@@ -11,13 +13,16 @@ conversation("asks before running things", { turns: { "": approvals } }, async (
     return side.ask(side.agents.answerQuestion("thread-1", questionId(side, at), value))
   }
   const said = say(side, "go")
-  return [
+  const answered = [
     await answer(0, approval("Allow for session")),
     await answer(1, approval("Deny")),
     await answer(2, { outcome: "cancelled" }),
     await side.ask(side.agents.answerQuestion("thread-1", "gone", approval("Allow"))),
     await said
   ]
+  const wishes = side.events.filter(isQuestion).map(({ payload }) => payload.message)
+  assert.deepEqual(wishes, ["Wants to run rm -rf build", "Wants to edit a.ts", undefined])
+  return answered
 })
 
 const inputs = [

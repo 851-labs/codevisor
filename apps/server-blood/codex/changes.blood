@@ -10,10 +10,9 @@ pub fn change_blocks(item: server.values.Value) -> Vec<server.values.Value> {
     blocks
 }
 
-pub fn change_title(item: server.values.Value, is_done: bool) -> str {
+pub fn change_title(item: server.values.Value, verb: str) -> str {
     let paths: Vec<str> = []
     for change in item.items_of("changes") { if change.text_of("path") is .Some(path) { paths.push(path.to_owned()) } }
-    let verb: str = if is_done { "Edited" } else { "Editing" }
     if paths.len() == 0 { return "$verb files" }
     let segments = paths[0].split("/")
     let first = segments[segments.len() - 1].clone()

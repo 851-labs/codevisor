@@ -50,8 +50,10 @@ export const fileChangeDiffBlocks = (
   })
 }
 
-export const fileChangeTitle = (changes: unknown, done: boolean): string => {
-  const verb = done ? "Edited" : "Editing"
+export const fileChangeTitle = (
+  changes: unknown,
+  verb: "Editing" | "Edited" | "Wants to edit"
+): string => {
   if (Array.isArray(changes)) {
     const paths = changes.flatMap((change) =>
       isRecord(change) && typeof change.path === "string" ? [change.path] : []
@@ -61,7 +63,7 @@ export const fileChangeTitle = (changes: unknown, done: boolean): string => {
       return paths.length > 1 ? `${verb} ${first} +${paths.length - 1} more` : `${verb} ${first}`
     }
   }
-  return done ? "Edited files" : "Editing files"
+  return `${verb} files`
 }
 
 export const commandStatus = (item: Record<string, unknown>): string => {

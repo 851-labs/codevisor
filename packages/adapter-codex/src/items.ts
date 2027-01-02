@@ -203,13 +203,13 @@ function emitFileChangeItem(
   const content = fileChangeDiffBlocks(item.changes)
   if (started) {
     session.itemKinds.set(itemId, "edit")
-    session.itemTitles.set(itemId, fileChangeTitle(item.changes, false))
+    session.itemTitles.set(itemId, fileChangeTitle(item.changes, "Wants to edit"))
     void session.emit(
       event({
         kind: "edit",
         sessionUpdate: "tool_call",
         status: "in_progress",
-        title: fileChangeTitle(item.changes, false),
+        title: fileChangeTitle(item.changes, "Editing"),
         toolCallId: itemId,
         ...(stats.length === 0 ? {} : { diffStats: stats }),
         ...(content.length === 0 ? {} : { content })
@@ -220,7 +220,7 @@ function emitFileChangeItem(
       event({
         sessionUpdate: "tool_call_update",
         status: patchStatus(item),
-        title: fileChangeTitle(item.changes, true),
+        title: fileChangeTitle(item.changes, "Edited"),
         toolCallId: itemId,
         ...(stats.length === 0 ? {} : { diffStats: stats }),
         ...(content.length === 0 ? {} : { content })

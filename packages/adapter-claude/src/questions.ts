@@ -165,7 +165,7 @@ export const holdClaudeApproval = (
   void session.emit({
     kind: "session.output",
     payload: {
-      message: toolTitle(toolName, toolInput),
+      message: toolTitle(toolName, toolInput, "wanted"),
       ...questionPayloads.asked(questionId, [spec])
     },
     subjectId: session.key

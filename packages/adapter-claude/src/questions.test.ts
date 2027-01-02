@@ -35,7 +35,10 @@ describe("ClaudeProvider", () => {
     const decision = fake.options!.canUseTool!("Bash", toolInput, toolCheck())
     await fake.drain()
     const asked = payloadOf(events.at(-1))
-    expect(asked).toMatchObject({ sessionUpdate: "question" })
+    expect(asked).toMatchObject({
+      message: "Wants to run rm -rf build",
+      sessionUpdate: "question"
+    })
     expect(asked.questions).toEqual([
       {
         allowsOther: false,

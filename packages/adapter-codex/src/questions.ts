@@ -75,8 +75,9 @@ const holdApprovalRequest = (
   signal: AbortSignal
 ): Promise<unknown> => {
   const itemId = typeof params.itemId === "string" ? params.itemId : undefined
-  const detail = itemId === undefined ? undefined : session.itemTitles.get(itemId)
+  const title = itemId === undefined ? undefined : session.itemTitles.get(itemId)
   const isCommand = method === "item/commandExecution/requestApproval"
+  const message = isCommand && title !== undefined ? `Wants to run ${title}` : title
   const spec: QuestionSpec = {
     allowsOther: false,
     id: "approval",
@@ -94,7 +95,7 @@ const holdApprovalRequest = (
   const questionId = randomUUID()
   void session.emit({
     kind: "session.output",
-    payload: questionPayloads.asked(questionId, [spec], { message: detail }),
+    payload: questionPayloads.asked(questionId, [spec], { message }),
     subjectId: session.key
   })
   return new Promise<unknown>((resolve, reject) => {

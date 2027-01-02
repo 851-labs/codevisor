@@ -3,9 +3,9 @@ namespace server.claude
 priv const LONGEST_COMMAND: u64 = 80
 priv const MOST_SOURCES: u64 = 20
 
-@derive(Eq, Copy) pub enum Tense { Running, Finished }
+@derive(Eq, Copy) pub enum Tense { Running, Finished, Wanted }
 
-priv struct Verb { running: str, finished: str }
+priv struct Verb { running: str, finished: str, wanted: str }
 
 pub fn tool_kind(name: str) -> str {
     match name {
@@ -31,13 +31,19 @@ pub fn tool_title(name: str, input: server.values.Value, tense: Tense) -> str {
     if file_verb(name) is .Some(verb) && input.owned("file_path") is .Some(path) { return "${verb.said(tense)} ${file_name(path)}" }
     if name == "Bash" && input.owned("command") is .Some(command) {
         let end = command.find("\n") ?? command.len
-        return titled("Running", "Ran", tense, server.text.first_units(command[..end], LONGEST_COMMAND))
+        let shown = server.text.first_units(command[..end], LONGEST_COMMAND)
+        let title = Verb { running: "Running", finished: "Ran", wanted: "Wants to run" }.with_subject(tense, shown)
+        return if tense == .Wanted && shown.len < std.text.trim_end(command).len { "$title…" } else { title }
     }
-    if name == "WebSearch" && input.owned("query") is .Some(query) { return titled("Searching for", "Searched for", tense, query) }
-    if name == "WebFetch" && input.owned("url") is .Some(url) { return titled("Fetching", "Fetched", tense, url) }
-    if input.owned("pattern") is .Some(pattern) { return titled("Searching for", "Searched for", tense, pattern) }
-    if (name == "Task" || name == "Agent") && input.owned("description") is .Some(description) { return "Agent: $description" }
-    name.clone()
+    if name == "WebSearch" && input.owned("query") is .Some(query) { return search_verb().with_subject(tense, query) }
+    if name == "WebFetch" && input.owned("url") is .Some(url) {
+        return Verb { running: "Fetching", finished: "Fetched", wanted: "Wants to fetch" }.with_subject(tense, url)
+    }
+    if input.owned("pattern") is .Some(pattern) { return search_verb().with_subject(tense, pattern) }
+    if (name == "Task" || name == "Agent") && input.owned("description") is .Some(description) {
+        return Verb { running: "Agent:", finished: "Agent:", wanted: "Wants to start an agent:" }.with_subject(tense, description)
+    }
+    if tense == .Wanted { "Wants to use $name" } else { name.clone() }
 }
 
 pub fn content_text(content: server.values.Value, separator: str) -> str {
@@ -96,16 +102,24 @@ priv fn list_end(text: str, start: u64) -> Option<u64> {
 
 priv fn file_verb(name: str) -> Option<Verb> {
     match name {
-        "Read" => .Some(Verb { running: "Reading", finished: "Read" }),
-        "Edit" | "MultiEdit" => .Some(Verb { running: "Editing", finished: "Edited" }),
-        "Write" => .Some(Verb { running: "Writing", finished: "Wrote" }),
+        "Read" => .Some(Verb { running: "Reading", finished: "Read", wanted: "Wants to read" }),
+        "Edit" | "MultiEdit" => .Some(Verb { running: "Editing", finished: "Edited", wanted: "Wants to edit" }),
+        "Write" => .Some(Verb { running: "Writing", finished: "Wrote", wanted: "Wants to write" }),
         _ => .None,
     }
 }
 
-priv fn Verb.said(verb: Verb, tense: Tense) -> str { if tense == .Running { verb.running.clone() } else { verb.finished.clone() } }
+priv fn search_verb() -> Verb { Verb { running: "Searching for", finished: "Searched for", wanted: "Wants to search for" } }
 
-priv fn titled(running: str, finished: str, tense: Tense, subject: str) -> str { if tense == .Running { "$running $subject" } else { "$finished $subject" } }
+priv fn Verb.said(verb: Verb, tense: Tense) -> str {
+    match tense {
+        .Running => verb.running.clone(),
+        .Finished => verb.finished.clone(),
+        .Wanted => verb.wanted.clone(),
+    }
+}
+
+priv fn Verb.with_subject(verb: Verb, tense: Tense, subject: str) -> str { "${verb.said(tense)} $subject" }
 
 priv fn file_name(path: str) -> str {
     match try path.rfind("/") {

@@ -109,7 +109,7 @@ const startStreamedEdit = (
       kind: "edit",
       sessionUpdate: "tool_call",
       status: "in_progress",
-      title: fileChangeTitle(payload.changes, false),
+      title: fileChangeTitle(payload.changes, "Editing"),
       toolCallId: itemId,
       ...(stats.length === 0 ? {} : { diffStats: stats }),
       ...route.parentField

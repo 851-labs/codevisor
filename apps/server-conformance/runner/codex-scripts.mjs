@@ -281,7 +281,8 @@ export const base = { models, skills, turns: { "": [done()] } }
 export const approvals = [
   startedItem({ type: "commandExecution", id: "c1", command: "rm -rf build" }),
   { ask: "item/commandExecution/requestApproval", params: { itemId: "c1" } },
-  { ask: "item/fileChange/requestApproval", params: { itemId: "unknown" } },
+  startedItem({ type: "fileChange", id: "f1", changes: [{ path: "src/a.ts", diff: "" }] }),
+  { ask: "item/fileChange/requestApproval", params: { itemId: "f1" } },
   { ask: "item/permissions/requestApproval", params: {} },
   { ask: "item/other/requestApproval", params: {} },
   done()
