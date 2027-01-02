@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto"
 import * as fs from "node:fs"
 import { createInterface } from "node:readline"
 
+import { whilePlaying, whileWaiting } from "./playing.mjs"
+
 const script = JSON.parse(fs.readFileSync(process.env.FAKE_AGENT_SCRIPT, "utf8"))
 const log = (entry) => fs.appendFileSync(process.env.FAKE_AGENT_LOG, `${JSON.stringify(entry)}\n`)
 
@@ -36,7 +38,7 @@ const steps = {
     const id = nextAsk++
     const answered = new Promise((resolve) => replies.set(id, resolve))
     send({ id, method: ask, params: fill(params, turn) })
-    if (!detached) await answered
+    if (!detached) await whileWaiting(() => answered)
   },
   wait: ({ wait }) => pause(wait),
   raw: ({ raw }) => process.stdout.write(raw),
@@ -49,11 +51,15 @@ const steps = {
 
 const turnName = () => `turn-${turns}${suffix}`
 
-const play = async (moves, turn) => {
-  for (const move of moves ?? []) {
+const playAll = async (moves, turn) => {
+  for (const move of moves) {
     const kind = Object.keys(steps).find((name) => name in move)
     await steps[kind](move, turn)
   }
+}
+
+const play = async (moves = [], turn) => {
+  if (moves.length > 0) await whilePlaying(() => playAll(moves, turn))
 }
 
 const threads = { "thread/start": firstThread, "thread/fork": `thread-forked${suffix}` }

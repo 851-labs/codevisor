@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline"
 
+import { whileWaiting } from "./playing.mjs"
 import {
   answerProbe,
   describeStart,
@@ -38,7 +39,7 @@ const play = playerOf({
     const id = `ask-${nextAsk++}`
     const answered = new Promise((resolve) => replies.set(id, resolve))
     send({ id, method: ask, params: about(params) })
-    if (!detached) await answered
+    if (!detached) await whileWaiting(() => answered)
   }
 })
 
@@ -110,6 +111,7 @@ const handle = ({ id, method, params = {}, result, error }) => {
     return
   }
   noteHeard(method)
+  noteHeard(`${method} ${params.sessionId}`)
   if (id !== undefined) void answer(id, method, params)
 }
 

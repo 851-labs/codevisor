@@ -1,5 +1,7 @@
 import * as fs from "node:fs"
 
+import { whilePlaying, whileWaiting } from "./playing.mjs"
+
 export const script = JSON.parse(fs.readFileSync(process.env.FAKE_AGENT_SCRIPT, "utf8"))
 export const log = (entry) =>
   fs.appendFileSync(process.env.FAKE_AGENT_LOG, `${JSON.stringify(entry)}\n`)
@@ -56,7 +58,7 @@ export const noteHeard = (name) => {
 }
 
 const usualSteps = {
-  until: ({ until }) => waitFor(until),
+  until: ({ until }) => whileWaiting(() => waitFor(until)),
   wait: ({ wait }) => pause(wait),
   raw: ({ raw }) => process.stdout.write(raw),
   stderr: ({ stderr }) => fs.writeSync(2, stderr),
@@ -68,11 +70,14 @@ const usualSteps = {
 
 export const playerOf = (ownSteps) => {
   const steps = { ...ownSteps, ...usualSteps }
-  return async (moves) => {
-    for (const move of moves ?? []) {
+  const play = async (moves) => {
+    for (const move of moves) {
       const kind = Object.keys(steps).find((name) => name in move)
       if (kind !== undefined) await steps[kind](move)
     }
+  }
+  return async (moves = []) => {
+    if (moves.length > 0) await whilePlaying(() => play(moves))
   }
 }
 
