@@ -147,7 +147,7 @@ test "folders that were open are open again on the next visit, each once its par
     assert s.load is .Waiting(.Directory(.Some("src/lib"))) && s.tree.is_open("src/lib")
     s.load = .Loading(.Directory(.Some("src/lib")), .Quiet(id))
     s.listed(id, .Ok(.Found([], .Complete)), 0)
-    assert s.load is .Ready(_) && s.reopen.is_empty()
+    assert s.load is .Ready(_) && s.reopen.is_empty() && !s.open_folders().contains("gone")
     // The person closes one, and it stays closed.
     s.tree.set_open("src/lib", false)
     assert !s.open_folders().contains("src/lib")

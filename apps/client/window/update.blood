@@ -280,10 +280,8 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.pages[i].open_desktop(target.clone())
                 s.go_to(.Page, mut cmds)
             }
-            if choice && previous != s.inspector.tab() { s.choose(.InspectorTab, .Text(s.inspector.tab())) }
-            if choice && folded != s.inspector.collapsed() {
-                s.choose(.InspectorCollapsed, .Text(s.inspector.collapsed()))
-            }
+            if choice { s.keep_inspector(previous, folded) }
+            if s.inspector.take_folders() is .Some(text) { s.choose(.InspectorFolders, .Text(text)) }
             if out is .Some(.Tool(machine, chat, tool)) {
                 s.open_alert(client.notifications.Target { machine: machine.clone(), chat: chat.clone() }, mut cmds)
                 let reveal = client.contents.Msg.Chat(.ShowTool(tool.clone()))
