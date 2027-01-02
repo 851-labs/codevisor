@@ -99,14 +99,16 @@ With two local servers and a test agent, sending to a missing checkout kept the 
 
 On Linux, two disposable servers showed both machine names and the source sign-in instructions for an unsupported Git host in light and dark. For a project with no remote, paste the empty repository link and confirm publication. Git sign-in and device-code polling belong to the source during publication and to the destination during cloning. A trial with two scratch servers created the first commit and checked out the same commit and files on the destination. When a bare remote pointed its default branch at a different branch from the one published, Git downloaded the commit but left the working directory empty.
 
+The set-up sheet has the symbol, title and row of buttons of the Swift app, and every step names the project and the machine. On two scratch servers a local Git server that wants a password stood in for the host, and a stand-in `gh` for its CLI. A clone asked for the sign-in, the code ran out and was asked for again, and the clone went on by itself after the approval. With Git signed in already nothing was asked. A project without a remote was published from one machine and cloned on the other with a sign-in on each, and the chosen `.env` came along. A publish that Git refuses for want of a name goes straight to the sign-in. Only a real host can show its own sign-in page.
+
 ## Left
 
 - [ ] (S) Match the folder and branch icons in the three menus to Swift. waits for client-look
 - [ ] (S) Compare the disconnected and removed states in both appearances. waits for Pictures of the Swift app to compare with
 - [ ] (M) Check that a prepared sandbox opens my chat once with the right project after a failed start or reconnect. waits for client-sandboxes
-- [ ] (M) Check a private clone through Git sign-in, copying the code, waiting, expiry and retry on the chosen machine. waits for a Git test account
-- [ ] (M) Set up from another machine with Git already signed in and after a sign-in retry. waits for a Git test account
-- [ ] (L) Publish and clone with separate Git sign-ins on the two machines. waits for a Git test account
+- [x] (M) Check a private clone through Git sign-in, copying the code, waiting, expiry and retry on the chosen machine.
+- [x] (M) Set up from another machine with Git already signed in and after a sign-in retry.
+- [x] (L) Publish and clone with separate Git sign-ins on the two machines.
 - [ ] (S) Compare the linked folder list and both deletion choices in light and dark. waits for Pictures of the Swift app to compare with
 - [ ] (M) Check moving storage between disks, cancelling during copy, disconnecting a disk and retrying a failed move. waits for a second scratch disk
 - [ ] (S) Match the remaining Projects sidebar, toolbar, symbols and disk labels to the Swift pictures. waits for client-settings

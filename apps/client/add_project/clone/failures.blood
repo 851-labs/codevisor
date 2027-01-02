@@ -21,6 +21,11 @@ fn clone_problem(why: api.Failure) -> str {
     "Couldn’t clone the repository. Check the URL and your access to it."
 }
 
+/// Whether Git asked who it is.
+fn needs_sign_in(why: api.Failure) -> bool {
+    let error = std.text.lower(why.message())
+    ["authentication failed", "could not read username", "permission denied (publickey"].any({ sign => error.contains(sign) })
+}
 fn access_problem(code: Option<api.ProjectSetupErrorCode>) -> str {
     if code is .Some(.DiskFull) { return "Free up disk space on the destination machine, then try again." }
     if code is .Some(.AlreadyExists) { return "Choose the existing folder or change the folder name." }
