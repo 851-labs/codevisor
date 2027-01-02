@@ -28,7 +28,7 @@ fn Surface.fills(s: Surface, room: ui.Size) -> bool {
     !s.image.is_none() && r.w > 0.0 && room.w - r.w < 1.0 && room.h - r.h < 1.0
 }
 
-/// The black bars and the far edges belong to the pane, never to the remote screen.
+/// The bars and the far edges belong to the pane, never to the remote screen.
 pub fn Surface.pixel(s: Surface, room: ui.Size, x: f32, y: f32) -> Option<(u64, u64)> {
     let r = s.fit(room)
     if !r.contains(x, y) { return .None }
@@ -43,15 +43,17 @@ fn Cursor.bounds(c: Cursor, s: Surface, r: ui.Rect) -> ui.Rect {
     ui.Rect.new((c.x - c.hot_x) * dx, (c.y - c.hot_y) * dy, c.shape.width.to_f32() * dx, c.shape.height.to_f32() * dy)
 }
 
+/// `bars` is the color beside the picture, which is black like a film without it.
 pub fn video_surface<Msg>(
-    mut v: ui.View<Msg>, key: str, surface: Surface, room: ui.Size, cursor: Option<Cursor>, name: str,
+    mut v: ui.View<Msg>, key: str, surface: Surface, room: ui.Size, cursor: Option<Cursor>, name: str
+    bars: Option<ui.Color> = .None
 ) {
     let r = surface.fit(room)
-    // Black is for the bars, and until there is a picture. Under one that fills the room it would show in round
+    // The color is for the bars, and until there is a picture. Under one that fills the room it would show in round
     // corners, where both are cut off.
     let fills = surface.fills(room)
     if fills { r = ui.Rect.new(0.0, 0.0, room.w, room.h) }
-    let back = if fills { ui.Color.clear() } else { kit.black(1.0) }
+    let back = if fills { ui.Color.clear() } else { bars ?? kit.black(1.0) }
     let style = v.style(ui.Style { bg: .Some(back), clip_children: true })
     v.stack(key, ui.Box { w: .Fixed(room.w), h: .Fixed(room.h), style }) { mut v =>
         if r.w <= 0.0 || r.h <= 0.0 || surface.image.is_none() { return }

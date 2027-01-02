@@ -30,14 +30,10 @@ fn State.draw_content(s: State, size: ui.Size, controls: Controls, p: kit.Palett
         if !(controls is .Window) {
             let (left, right) = if controls is .Own { left, right } { (left, right) } else { (0.0f32, 0.0f32) }
             let first = ui.Insets { left: std.num.max(kit.SPACE_M, left), right: std.num.max(kit.SPACE_S, right) }
-            // Behind the bar of its own window is the black around the picture, which shows through a little.
-            let bg: Option<ui.Color> = if controls is .Own { .. } {
-                .Some(p.mixed_ink(if p.dark { 0.013 } else { 0.172 }))
-            } else { .None }
-            let look = v.style(ui.Style { bg })
-            v.row("controls", ui.Box { h: .Fixed(BAR), align: .Center, pad: first, style: look }) { mut v =>
+            v.row("controls", ui.Box { h: .Fixed(BAR), align: .Center, pad: first }) { mut v =>
                 let side = p.metrics.toolbar_control_height
-                s.toolbar(ui.Size { w: size.w - first.left - first.right, h: side }, p, mut v, controls is .Own { .. })
+                let room = ui.Size { w: size.w - first.left - first.right, h: side }
+                s.toolbar(room, size.w / 2.0 - first.left, p, mut v, controls is .Own { .. })
             }
         }
         v.stack("area", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -48,7 +44,8 @@ fn State.draw_content(s: State, size: ui.Size, controls: Controls, p: kit.Palett
                         shape, x: x.to_f32(), y: y.to_f32(), hot_x: hx.to_f32(), hot_y: hy.to_f32()
                     })
                 }
-                kit.video.video_surface(mut v, "screen", image, room, cursor, "Remote desktop")
+                let bars: Option<ui.Color> = .Some(p.content_background)
+                kit.video.video_surface(mut v, "screen", image, room, cursor, "Remote desktop", bars)
                 v.describe_name("Remote desktop")
                 v.describe_role(.Group)
                 if s.connection.accepts_input() {

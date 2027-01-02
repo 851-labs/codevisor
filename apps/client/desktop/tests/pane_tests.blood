@@ -49,3 +49,11 @@ test "a Linux desktop that isn't running doesn't make its machine look away" {
     s.transport = .Native("")
     assert s.explain(.CantReach) == "Can’t reach this machine. Check that it’s awake and online."
 }
+test "a desktop says whose it is once it knows" {
+    let s = Pane.Requested(.Vnc, .BySight)
+    assert s.shown_machine() is .None
+    act(mut s, .Start(client.workspaces.MachineId { text: "vps" }))
+    assert s.shown_machine() is .None
+    act(mut s, .Viewer(.Around(Around { machine: "VPS" })))
+    assert s.shown_machine() == .Some("VPS")
+}

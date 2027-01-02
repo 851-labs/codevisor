@@ -109,6 +109,13 @@ fn Tab.draw_header(
     }
 }
 
+/// What stands over the page. A desktop alone in its tab says whose it is there, unless somebody named the tab.
+pub fn State.bar_title(s: State) -> str {
+    let t = s.tabs[s.selected]
+    if t.leaves.len() == 1 && t.leaves[0].content is .Desktop(part) && s.title() == "Desktop"
+        && part.shown_machine() is .Some(name) { return name.clone() }
+    s.title().to_owned()
+}
 /// Keep controls beside their diff in a split, floating card or narrow window.
 pub fn State.pane_bar(s: State, width: f32) -> client.workspaces.PaneBar {
     let t = s.tabs[s.selected]
@@ -123,11 +130,14 @@ pub fn State.pane_bar(s: State, width: f32) -> client.workspaces.PaneBar {
     }
     .Pane
 }
-pub fn State.pane_controls(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+/// `middle` is the middle of the page, from where these controls begin.
+pub fn State.pane_controls(
+    s: State, keys: kit.commands.Keymap, size: ui.Size, middle: f32, p: kit.Palette, mut v: ui.View<Msg>
+) {
     let t = s.tabs[s.selected]
     let leaf = t.leaves[0]
     let pane = leaf.pane
     v.scope("part", { (move m: client.contents.Msg) -> Msg => .Content {
         tab: t.id.text.clone(), pane, msg: move m
-    } }) { mut v => leaf.content.pane_controls(keys, size, p, mut v) }
+    } }) { mut v => leaf.content.pane_controls(keys, size, middle, p, mut v) }
 }

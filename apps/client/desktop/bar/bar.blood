@@ -12,9 +12,13 @@ priv fn action(icon: client.icons.Icon, label: str) -> kit.ToolbarAction {
     kit.ToolbarAction { symbol: icon.symbol(), label: label.clone() }
 }
 
-/// `size` is the room that the toolbar has for it. The middle stays in the middle of that while there is room.
+/// `size` is the room that the toolbar has for it.
 /// A window of its own says whose desktop it is, as every window has its title there.
-pub fn State.toolbar(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, has_title: bool = false) {
+/// The modes stand in the middle of the window or page, which is `at` from where the
+/// bar begins, as long as there is room.
+pub fn State.toolbar(
+    s: State, size: ui.Size, at: f32, p: kit.Palette, mut v: ui.View<Msg>, has_title: bool = false
+) {
     let .Live { control, .. } = s.connection else { return }
     let modes = [action(.ViewDesktop, "View only"), action(.ControlDesktop, "Control the remote desktop")]
     modes[if control is .ViewOnly { 0 } else { 1 }].is_selected = true
@@ -29,13 +33,13 @@ pub fn State.toolbar(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg
     let clipboard = [kit.ToolbarAction { opens_menu: true, ..action(.DesktopClipboard, "Clipboard") }]
     let about = [action(.DesktopDetails, "Connection Details"), action(.DesktopSettings, "Settings")]
     v.row("bar", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), align: .Center, gap: GAP }) { mut v =>
-        let side = std.num.max(0.0, (size.w - middle) / 2.0)
+        let side = std.num.max(0.0, at - middle / 2.0 - GAP)
         let front = s.front_width(side, size.w, middle)
         v.row("front", ui.Box { w: .Fixed(front), h: .Fill, align: .Center }) { mut v =>
             if has_title && front > 60.0 {
                 let font = p.font_with_face(.Title3, ui.FACE_SEMIBOLD)
                 let color = if p.dark || !p.is_active || p.has_increased_contrast { p.label } else { p.ink(0.7) }
-                let text = kit.truncate(mut v, s.name(), font, front - kit.SPACE_M, .Tail)
+                let text = kit.truncate(mut v, window_title(s.name()), font, front - kit.SPACE_M, .Tail)
                 v.text("title", text, v.style(ui.Style { font, color: .Some(color) }))
                 v.describe_heading(1)
             }

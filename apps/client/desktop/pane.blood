@@ -72,10 +72,17 @@ pub fn Pane.on(mut s: Pane, move m: PaneMsg, mut c: ui.Cmds<PaneMsg>) {
     }
 }
 
+/// Whose desktop it shows, once it knows.
+pub fn Pane.shown_machine(s: Pane) -> Option<str> {
+    if s is .Viewing(part) && !part.around.machine.is_empty() { .Some(part.around.machine.clone()) } else { .None }
+}
+
 /// In the toolbar of the window, for a desktop that is alone in its tab.
-pub fn Pane.toolbar(s: Pane, size: ui.Size, p: kit.Palette, mut v: ui.View<PaneMsg>) {
+pub fn Pane.toolbar(s: Pane, size: ui.Size, middle: f32, p: kit.Palette, mut v: ui.View<PaneMsg>) {
     let .Viewing(part) = s else { return }
-    v.scope("viewer", { (move m: Msg) -> PaneMsg => .Viewer(move m) }) { mut v => part.toolbar(size, p, mut v) }
+    v.scope("viewer", { (move m: Msg) -> PaneMsg => .Viewer(move m) }) { mut v =>
+        part.toolbar(size, middle, p, mut v)
+    }
 }
 
 /// The details and the settings that open from the controls, over everything else of the window.
