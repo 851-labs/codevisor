@@ -296,7 +296,7 @@ priv fn dialog_title<Msg>(mut v: ui.View<Msg>, o: Dialog, w: f32, p: Palette) ->
 priv fn title_bar<Msg>(mut v: ui.View<Msg>, title: str, p: Palette) -> f32 {
     let font = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
     v.stack("head", ui.Box { h: .Fixed(SHEET_BAR_HEIGHT + SPACE_M) }) { mut v =>
-        let radius = p.clamped_radius(SHEET_RADIUS)
+        let radius = p.sheet_radius()
         let bar = ui.Style {
             radii: .Some(ui.CornerRadii.new(radius, radius, 0.0, 0.0)), bg: .Some(p.ink(if p.dark { 0.025 } else { 0.0 }))
         }
@@ -362,7 +362,7 @@ pub fn sidebar_sheet<Msg: std.Clone>(
     let panel = v.open_stack("panel", ui.Box { w: .Fixed(at.w), h: .Fixed(h), style: v.style(dialog_motion(o, p)) })
     sheet_surface(mut v, p)
     let columns = v.open_row("columns", ui.Box { h: .Fill })
-    let radius = p.clamped_radius(SHEET_RADIUS)
+    let radius = p.sheet_radius()
     // The sidebar sits on the opaque sheet. Window sidebar material would show the scrim through it.
     let sidebar_fill = ui.Color.mix_srgb(p.content_background, p.foreground, if p.dark { 0.18 } else { 0.086 })
     let look = ui.Style { bg: .Some(sidebar_fill), radii: .Some(ui.CornerRadii.new(radius, 0.0, 0.0, radius)) }

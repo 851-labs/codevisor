@@ -29,7 +29,7 @@ pub struct State {
     priv power: client.workspaces.Power = .Awake
     priv known: client.chats.Chat = client.chats.Chat {}
     priv earlier: Earlier = .Resting
-    priv pane_header: f32 = 0.0
+    priv pane_header: transcript.Header = transcript.Header {}
     priv transcript: transcript.State = transcript.State.new()
     priv composer: client.composer.State = client.composer.State.new()
     /// Where the text is in the composer now, for a message that moves from there to its row.
@@ -98,7 +98,7 @@ pub enum Msg {
     /// The line over the first item came in sight, or went out of it.
     ReachedFirst { height: f32 }, LeftFirst
     OlderPrompt, NewerPrompt
-    PaneHeader(f32), TypedAt(transcript.TypedPosition)
+    PaneHeader(transcript.Header), TypedAt(transcript.TypedPosition)
 }
 @derive(Eq, Show) pub enum Out {
     ResetTab, OpenFile(str), Preview(Vec<client.chats.PreviewFile>, i64, ui.Id), Wake

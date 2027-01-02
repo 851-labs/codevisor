@@ -9,13 +9,13 @@ Both columns are from January 1, 2027, in the morning and in the evening. Take t
 | `feed-compose`                 |             | 99.9 / 10.1 | Wanted: New Post follows a new design                          |
 | `feed-mentions`                |             | 94.3 / 13.8 | Wanted: New Post follows a new design                          |
 | `files-video`                  | 66.7 / 72.5 | 2.8 / 2.9   |                                                                |
-| `bots-mascot`                  |             | 8.6 / 17.1  |                                                                |
+| `bots-mascot`                  |             | 1.7 / 1.6   |                                                                |
 | `settings-developer`           | 12.5 / 13.9 | 12.6 / 14.3 | Wanted: the version of the app stands under the update channel |
 | `command-palette`              | 6.1 / 14.7  | 5.4 / 14.0  | Wanted: ours finds more, so it is taller                       |
 | `sharing-details`              |             | 5.0 / 4.6   | Wanted: the details hang from their own button                 |
 | `sharing-viewer`               |             | 1.3 / 1.4   |                                                                |
 | `bots-edit`                    |             | 7.1 / 3.3   |                                                                |
-| `settings-shortcuts`           | 11.0 / 10.4 | 6.1 / 6.0   |                                                                |
+| `settings-shortcuts`           | 11.0 / 10.4 | 6.1 / 6.0   | Wanted: ours lists more shortcuts                              |
 | `chat-find`                    | 5.6 / 5.4   | 5.0 / 5.7   |                                                                |
 | `chat-draft`                   | 4.3 / 6.2   | 3.7 / 5.5   |                                                                |
 | `new-sandbox-log`              |             | 4.9 / 5.4   |                                                                |
@@ -115,5 +115,5 @@ Both columns are from January 1, 2027, in the morning and in the evening. Take t
 | `new-folder`                   | 2.6 / 2.1   | 1.7 / 1.7   |                                                                |
 | `settings-sandbox-new`         | 2.1 / 2.2   | 1.7 / 1.7   |                                                                |
 | `new-project`                  | 2.8 / 2.5   | 1.6 / 1.6   |                                                                |
-| `bots-new`                     | 3.8 / 3.9   | 1.4 / 1.2   |                                                                |
+| `bots-new`                     | 3.8 / 3.9   | 1.2 / 1.1   |                                                                |
 | `simulator-device`             | 17.9 / 15.2 | 1.2 / 0.4   |                                                                |

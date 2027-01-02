@@ -73,7 +73,7 @@ priv fn State.draw_options(s: State, h: client.models.Harness, room: f32, p: kit
     metrics.type.body = metrics.type.callout
     let secondary = p.ghost_colors(true)
     secondary.metrics = metrics
-    if !p.has_increased_contrast { secondary.label = p.secondary.scale_alpha(0.8) }
+    secondary.label = p.offer()
     let label = kit.GhostLabel {
         icon_width: if selected { 17.5 } else { 0.0 }, leading: 7.0, trailing: 7.0
         tint: .Some(.Color { color: secondary.label }), metrics

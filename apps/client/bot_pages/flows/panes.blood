@@ -149,7 +149,7 @@ fn State.draw_chat(
                     }
                     else { kit.avatar(mut v, "author", kit.Person { name: author.name.clone() }, kit.Avatar { side }, p) }
                 }
-            } else { pane.chat.draw(size, p, mut v, header, live) }
+            } else { pane.chat.draw(size, p, mut v, transcript.Header { h: header }, live) }
             pane.chat.draw_tips(p, mut v)
         }
         return

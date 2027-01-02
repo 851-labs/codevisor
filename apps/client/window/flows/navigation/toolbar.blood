@@ -5,6 +5,11 @@ namespace client.window
 priv const MIN_TITLE_WIDTH: f32 = 24.0
 /// The switch between the bots and the code.
 const AREA_SWITCH_WIDTH: f32 = 112.0
+/// On the floating sidebar of macOS 26, where nothing is around them, the switch is wider, and the sidebar's button
+/// closer to the panel's end.
+priv const PANEL_SWITCH_WIDTH: f32 = 114.0
+priv const PANEL_SWITCH_GAP: f32 = 9.0
+priv const PANEL_BUTTON_END: f32 = 5.0
 
 fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let p = p.on_frame()
@@ -13,11 +18,17 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
     let (left, right) = v.look().caption_insets()
     let buttons = std.num.max(left, kit.SPACE_S)
     // The button goes along with the edge of the sidebar, and stops at those of the window.
-    let lead = std.num.max(buttons, f.left - side - kit.SPACE_S)
+    let end = if p.floats_sidebar() && f.left > 0.0 { PANEL_BUTTON_END } else { kit.SPACE_S }
+    let lead = std.num.max(buttons, f.left - side - end)
     let at = ui.Rect.new(lead, y, side, side)
-    s.draw_pane_button("sidebar button", .ToggleSidebar, .ShowSidebar, at, p, mut v)
-    let area = lead - AREA_SWITCH_WIDTH - kit.SPACE_S
-    if area >= buttons { s.draw_area_switch(ui.Rect.new(area, y, AREA_SWITCH_WIDTH, side), p, mut v) }
+    // While the sidebar is open they lie on it.
+    let on_sidebar = if f.left > 0.0 { p.on_floating_panel() } else { p }
+    s.draw_pane_button("sidebar button", .ToggleSidebar, .ShowSidebar, at, on_sidebar, mut v)
+    let (wide, gap) = if on_sidebar.is_on_panel { (PANEL_SWITCH_WIDTH, PANEL_SWITCH_GAP) } else {
+        (AREA_SWITCH_WIDTH, kit.SPACE_S)
+    }
+    let area = lead - wide - gap
+    if area >= buttons { s.draw_area_switch(ui.Rect.new(area, y, wide, side), on_sidebar, mut v) }
     if s.shows_feed() {
         let x = std.num.max(lead + side + kit.SPACE_M, f.left + kit.SPACE_M)
         if s.feed.shows_thread() {
@@ -33,7 +44,8 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
         return
     }
     if s.side is .Bots {
-        let end = std.num.min(w - right - side - kit.SPACE_S, w - f.right + kit.SPACE_S)
+        let at = inspector_button(w, right, f.right, y, side, p)
+        let end = at.x
         let x = std.num.max(lead + side + kit.SPACE_S, f.left + kit.SPACE_S)
         let start = x
         if !s.bots.shows_back() {
@@ -41,7 +53,6 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
             start += side + kit.SPACE_S
         }
         if s.bots.selected_name() is .Some(_) && end >= x + side + kit.SPACE_S {
-            let at = ui.Rect.new(end, y, side, side)
             s.draw_pane_button("inspector button", .ToggleInspector, .ShowInspector, at, p, mut v)
             let room = std.num.max(0.0, end - start - kit.SPACE_S)
             v.scope("bot tools", { (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut v =>
@@ -64,8 +75,8 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
         return
     }
     // The button stands at the front of an open inspector, and goes to the end of the window with its edge.
-    let end = std.num.min(w - right - side - kit.SPACE_S, w - f.right + kit.SPACE_S)
-    let at = ui.Rect.new(end, y, side, side)
+    let at = inspector_button(w, right, f.right, y, side, p)
+    let end = at.x
     s.draw_pane_button("inspector button", .ToggleInspector, .ShowInspector, at, p, mut v)
     let trailing = if s.pages[i].place() is .Review { kit.SPACE_S } else { kit.SPACE_L }
     let room = std.num.min(end - kit.SPACE_M, w - f.right - trailing) - x
@@ -84,6 +95,12 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
         }
     }
 }
+/// At the front of an open inspector, which is `open` wide now, or at the end of the window. On macOS 26 it is a little
+/// wider than tall.
+priv fn inspector_button(w: f32, right: f32, open: f32, y: f32, side: f32, p: kit.Palette) -> ui.Rect {
+    let (wide, gap) = if p.floats_sidebar() { (side + 4.0, kit.SPACE_S + 1.0) } else { (side, kit.SPACE_S) }
+    ui.Rect.new(std.num.min(w - right - wide - kit.SPACE_S, w - open + gap), y, wide, side)
+}
 fn State.draw_area_switch(s: State, at: ui.Rect, p: kit.Palette, mut v: ui.View<Msg>) {
     kit.place(mut v, "side", at) { mut v =>
         let is_bots = s.side is .Bots
@@ -101,7 +118,7 @@ priv fn State.draw_pane_button(
 ) {
     let name = s.commands.keymap.tooltip_in(c.id(), c.for_kit().title, s.places())
     kit.place(mut v, key, at) { mut v =>
-        kit.toolbar_button(mut v, "button", name, icon.symbol(), kit.ControlState {}, p, .Run(c.id()))
+        kit.toolbar_button(mut v, "button", name, icon.symbol(), kit.ControlState {}, p, .Run(c.id()), at.w)
         kit.tooltip(mut v, "button", s.overlays.tooltips, name) { move m => .Tooltip(move m) }
     }
 }

@@ -271,7 +271,7 @@ pub fn Palette.shadow(p: Palette, alpha: f32) -> f32 { ui.clamp01(alpha * p.metr
 pub fn Palette.glass(p: Palette, radius: f32) -> ui.GlassLook {
     ui.GlassLook {
         radius, frost: p.metrics.glass_frost, tint: p.glass_tint, shadow: p.metrics.shadow_strength
-        rim: p.metrics.glass_edge_strength
+        rim: p.metrics.glass_edge_strength, is_outlined: !p.floats_sidebar()
         legible: p.metrics.has_legible_glass || p.has_increased_contrast
     }
 }
@@ -366,6 +366,20 @@ pub fn scroll_edge_tint(background: ui.Color, dark: bool) -> ui.Color {
     let gray = ui.Color.srgb(light, light, light, 1.0)
     background.mix_srgb(gray, if dark { 0.1667 } else { 0.25 }).with_alpha(if dark { 0.6 } else { 0.5 })
 }
+
+/// The same on macOS 26, where little of the content is left. What blurs it adds light, which is taken off here,
+/// so that the bar is as bright as the page.
+@budget(max_heap_allocs: 0)
+pub fn soft_edge_tint(background: ui.Color) -> ui.Color {
+    let (r, g, b) = (
+        ui.linear_to_srgb_u8(background.r), ui.linear_to_srgb_u8(background.g), ui.linear_to_srgb_u8(background.b)
+    )
+    ui.Color.srgb(without_light(r), without_light(g), without_light(b), SOFT_EDGE_OPACITY)
+}
+@budget(max_heap_allocs: 0)
+priv fn without_light(c: u8) -> u8 { if c > ADDED_LIGHT { c - ADDED_LIGHT } else { 0 } }
+priv const SOFT_EDGE_OPACITY: f32 = 0.65
+priv const ADDED_LIGHT: u8 = 12
 
 /// White, or the dark `other` where that reads better on `c`.
 @budget(max_heap_allocs: 0)

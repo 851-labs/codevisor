@@ -22,6 +22,7 @@ pub struct Layout {
 pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Layout {
     let bot = s.surface is .Bot
     let width = if bot { std.num.max(1.0, w - ATTACH_WIDTH) } else { w }
+    let p = p.on_field()
     let caret = if s.editor.text.is_empty() && !s.composing() { p.accent.with_alpha(0.25) } else { p.accent }
     let look = ui.AreaLook {
         font: p.font(.Body), line_h: p.line_height(.Body), color: p.label, caret, bar: p.ink(0.4)
@@ -75,6 +76,7 @@ pub fn Layout.offset(c: Layout, s: State) -> f32 { s.editor.offset(c.flow, c.tex
 pub fn State.draw(
     s: State, c: Layout, h: f32, availability: Availability, p: kit.Palette, mut v: ui.View<Msg>
 ) {
+    let p = p.on_field()
     if s.editing_goal() && !s.composing() { v.key_first(.Escape, ui.Mods {}, .Goal(.Back)) }
     let editing = s.purpose is .Queue(_)
     if editing && !s.composing() { v.key_first(.Escape, ui.Mods {}, .CancelQueueEdit) }
@@ -164,7 +166,7 @@ priv fn State.card(
                 }
                 kit.place(mut v, "attach", ui.Rect.new(PAD, y, SIDE, SIDE)) { mut v =>
                     let ink = p
-                    if !p.has_increased_contrast { ink.secondary = p.secondary.scale_alpha(0.8) }
+                    ink.secondary = p.offer()
                     kit.icon_button(mut v, "add", "Attach", client.icons.Icon.Add.symbol(), attach, ink, .File(.Open))
                 }
                 room = std.num.max(0.0, room - SIDE - 4.0)

@@ -4,7 +4,7 @@ namespace kit
 /// Between the panel and the edges of the window, and how round the panel is.
 priv const PANEL_INSET: f32 = 8.0
 priv const PANEL_RADIUS: f32 = 18.0
-/// Its shadow is wide and weak. In dark mode none can be seen.
+/// Its shadow is wide and weak. In dark mode none can be seen, and a window behind others has none.
 priv const PANEL_SHADOW: f32 = 0.10
 priv const PANEL_SHADOW_BLUR: f32 = 36.0
 /// The line of light along its edge, only in a window that is in front.
@@ -24,6 +24,29 @@ pub fn Palette.floats_sidebar(p: Palette) -> bool { p.system is .Mac26 }
 @budget(max_heap_allocs: 0)
 pub fn Palette.sidebar_inset(p: Palette) -> f32 { if p.floats_sidebar() { PANEL_INSET } else { 0.0 } }
 
+/// For the buttons of the title bar that lie on the floating sidebar.
+pub fn Palette.on_floating_panel(p: Palette) -> Palette { Palette { is_on_panel: p.floats_sidebar(), ..p } }
+
+/// The inspector of macOS 26 is glass out to the edges of the window. In a window in front it has light along its front,
+/// and in dark mode it is darker than the sidebar. Call it on the material, before what lies on it.
+pub fn inspector_glass<Msg>(mut v: ui.View<Msg>, p: Palette) {
+    if !p.floats_sidebar() || !p.is_active || p.is_opaque_on_materials() { return }
+    if p.shades_inspector() {
+        let shade = ui.Style { bg: .Some(black(INSPECTOR_SHADE)) }
+        v.rect("shade", ui.Box { w: .Fill, h: .Fill, style: v.style(shade) })
+    }
+    let light = ui.Style { bg: .Some(if p.dark { p.ink(INSPECTOR_LIGHT_DARK) } else { white(1.0) }) }
+    v.rect("front", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(light) })
+}
+priv const INSPECTOR_LIGHT_DARK: f32 = 0.12
+/// The line that it casts on the last point of the page beside it, `w` wide.
+pub fn inspector_line<Msg>(mut v: ui.View<Msg>, w: f32, h: f32, p: Palette) {
+    if !p.floats_sidebar() || !p.is_active || w < 1.0 { return }
+    let style = ui.Style { bg: .Some(black(if p.dark { 0.15 } else { 0.09 })), blocks_input: false }
+    place_styled(mut v, "inspector line", ui.Rect.new(w - 1.0, 0.0, 1.0, h), style) { mut _v => }
+    v.decorative()
+}
+
 /// What the content of the panel `key` is in, where `at` is the container around it.
 pub fn panel_content_id(at: ui.Id, key: str) -> ui.Id { at.child(key).child("panel").child("content") }
 
@@ -39,7 +62,7 @@ pub fn sidebar_panel<Msg>(
     let radius = p.clamped_radius(PANEL_RADIUS)
     let look = ui.Style {
         bg: .Some(kind.ground(p)), radius, clip_children: true, shadow_blur: PANEL_SHADOW_BLUR
-        shadow_alpha: p.shadow(if p.dark { 0.0 } else { PANEL_SHADOW })
+        shadow_alpha: p.shadow(if p.dark || !p.is_active { 0.0 } else { PANEL_SHADOW })
     }
     if p.is_active {
         look.border_w = 1.0

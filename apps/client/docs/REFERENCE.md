@@ -20,19 +20,28 @@ It fetches the pictures, draws this client without a window on the same made-up 
 
 It also prints how much of the picture differs. Use the number to see whether a change brings you closer, not as a goal: a moved row makes all below it differ. [PAIRS.md](PAIRS.md) has the numbers of all pairs.
 
-## All pictures come from macOS 27
+## Two looks, and which macOS a picture comes from
 
-The Swift app has two looks, because macOS draws its frame. **Every picture of `./b compare` was taken on macOS 27.0**, so it only says how the app looks there. A screen of a Mac with macOS 26 shows something else, and that is right too.
+The Swift app has two looks, because macOS draws its frame. Our client has both. `SystemStyle` in `packages/blood/ui/look.blood` is decided once, from the version of macOS at the start. Linux and Windows have the look of macOS 27.
 
-|                                     | macOS 26                                         | macOS 27                                              |
-| ----------------------------------- | ------------------------------------------------ | ----------------------------------------------------- |
-| Sidebar                             | a panel of glass with round corners, 8 points in | flat, out to the edge of the window                   |
-| Inspector                           | flat, out to the edge, with a line before it     | flat, out to the edge                                 |
-| Buttons and tabs of the toolbar     | no outline, and the tabs have no capsule         | glass with a gray outline                             |
-| Corners of the window               | rounder                                          | less round                                            |
-| Dark window over a colorful desktop | tinted by it                                     | tinted by it: the same color everywhere in the window |
+|                                 | macOS 26                                                           | macOS 27                             |
+| ------------------------------- | ------------------------------------------------------------------ | ------------------------------------ |
+| Sidebar                         | a panel of glass with round corners, 8 points in                   | flat, out to the edge of the window  |
+| Inspector                       | glass out to the edge, with a dark and a light line before it      | flat, out to the edge                |
+| Glass                           | no outline, light all around it, and a wide shadow under it        | a gray outline, and light from above |
+| Tabs and buttons on the sidebar | no capsule, and the chosen one is gray                             | in a capsule of glass                |
+| Title bar over a chat           | no line: the chat goes on under it and fades out                   | the chat ends at it, with a line     |
+| Quiet words on glass            | stronger                                                           | weaker                               |
+| Sheets                          | rounder, with a shadow, and a main button that is off is pale blue | no shadow, and that button is gray   |
 
-Our client has the look of macOS 27 everywhere, also on Linux and Windows. Before you compare with a picture that somebody took of a screen, ask which macOS it shows.
+**The pictures of `./b compare` come from macOS 27.0.** Those of `./b compare --macos-26` come from macOS 26.6, in a smaller window, and there are only a few: chats, bots, the palette, a new chat and a sheet. Both commands draw our client in the look that belongs to the pictures, whatever your Mac has. Before you compare with a picture that somebody took of a screen, ask which macOS it shows.
+
+```sh
+./b compare --macos-26             # every picture of macOS 26
+./b compare --macos-26 --inactive  # the window while somebody works in another app
+```
+
+A part of the kit asks what differs, and not for the version: `p.floats_sidebar()`, `p.goes_under_title()`, `p.sheet_radius()`. To see the other look in a running client, start it with `MISO_LOOK=macos-26`.
 
 The pictures show an active window without the tint of the desktop, and `./b compare` draws ours without it too. `scripts/reference/README.md` says how to take one that is inactive or over a colorful desktop.
 

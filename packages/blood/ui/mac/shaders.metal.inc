@@ -1543,6 +1543,14 @@ static inline float3 glass_unblurred(float2 pt, GlassAt a, bool dark, bool flat,
     return glass_tone(sharp.sample(GLASS_SAMPLER, at * place.zw - place.xy).rgb, 1.0f, glass_press(a.half_min), dark, true, flat);
 }
 
+// The glass of macOS 26, measured in the Swift app: one even point of light inside its edge, and a shadow that is wide
+// and weak. In a light window behind others the edge of large glass is darker than the glass, and nothing casts a shadow.
+static inline float bare_light(float depth, float px, bool dark, bool flat) {
+    float ring = saturate(depth / px + 0.5f) * saturate((1.0f - depth) / px + 0.5f);
+    return ring * (dark ? (flat ? 0.135f : 0.105f) : flat ? 0.0f : 0.9f);
+}
+static inline float bare_shadow(float fallen) { return 0.0625f * (1.0f - clamp(fallen / 18.0f, -1.0f, 1.0f) * (1.5f - 0.5f * min(fallen * fallen / 324.0f, 1.0f))); }
+
 // Glass: see glass_body. Light runs along its rim, and a thin dark line and a soft shadow lie around it.
 // `below` is what the pixel shows without the glass, when the GPU can read it. `clear` glass is glass_unblurred. `fallen`
 // is how far the pixel is from the outline of the glass 8 points further down.
@@ -1554,8 +1562,10 @@ static inline QuadFOut glass_draw(
     bool solid = (tone & 2u) != 0u, contrast = (tone & 4u) != 0u, plain = uint(lanes.x) >> 10u != 0u;
     // In a window that isn't active glass is flat: no light, no shadow, and nothing of what lies around it.
     bool flat = lanes.w < 0.0f;
+    // The glass of macOS 26 has no dark line: `GlassLook.is_outlined`.
+    bool bare = abs(lanes.w) >= 4.0f;
     float px = 1.0f / max(u.scale, 1.0f), aa = 0.5f * px;
-    float frost = a.look.x, press = a.look.y, lift = a.look.z, shade = flat ? 0.0f : lanes.z, shine = max(lanes.w, 0.0f);
+    float frost = a.look.x, press = a.look.y, lift = a.look.z, shade = flat ? 0.0f : lanes.z, shine = bare ? 0.0f : max(lanes.w, 0.0f);
     float cov = saturate(0.5f - a.d / px), depth = -a.d;
 
     float3 face = a.solid.rgb;
@@ -1563,6 +1573,8 @@ static inline QuadFOut glass_draw(
         face = clear ? glass_unblurred(pt, a, dark, flat, place, sharp)
             : glass_body(pt + a.slope * 40.0f, a, frost, dark, plain, flat, max(u.viewport_pt, float2(1.0f)), blur, near);
         face = saturate(face - a.slope.y * 0.5f);
+        // Dark glass of macOS 26 is hardly brighter than what is under it.
+        if (bare) face = saturate(face - (dark ? (flat ? 0.035f : 0.09f) : flat ? -0.032f : mix(-0.04f, 0.012f, saturate((a.half_min - 20.0f) * 0.25f))) * frost);
         // A faint shadow of the upper rim on the inside.
         float ring = fallen / 5.0f;
         if (!clear && !flat) face *= 1.0f - 0.06f * frost * saturate(glass_fall(ring * 0.7071f) - glass_fall((ring + 0.8f) * 0.7071f));
@@ -1575,7 +1587,7 @@ static inline QuadFOut glass_draw(
     // The dark line is a point wide, on every display, and strongest at the sides. Clear glass has it only there. Around
     // light frosted glass it goes further.
     float line = 0.0f;
-    if (cov < 1.0f && a.d < 1.0f + aa && !solid) {
+    if (cov < 1.0f && a.d < 1.0f + aa && !solid && !bare) {
         float spread = mix(0.258819f, flat ? -0.5f : dark ? 0.258819f : -0.275637f, frost);
         float k = (1.0f - cov) * saturate((1.0f - a.d) / px + 0.5f);
         float l = glass_lit(a.out.x, spread) * k, r = glass_lit(-a.out.x, spread) * k;
@@ -1595,6 +1607,7 @@ static inline QuadFOut glass_draw(
     }
 
     float shadow = lift > 0.0f || clear ? saturate(glass_shadow(fallen, lift, dark) * shade) : 0.0f;
+    if (bare) shadow = bare_shadow(fallen) * shade;
     float3 under = below.rgb * (1.0f - shadow);
     float3 c = face;
     float hidden = cov;
@@ -1606,6 +1619,10 @@ static inline QuadFOut glass_draw(
         hidden = cov + (1.0f - cov) * min(max(line * mix(0.25f, 1.0f, below.a), light), 1.0f);
     }
     c = saturate(c * (1.0f - light) + glass_shine(c, frost) * light) - under * (1.0f - hidden);
+    if (bare && !solid && !contrast) {
+        c += (float3(hidden) - c) * bare_light(depth, px, dark, flat);
+        if (flat && !dark) c *= 1.0f - 0.097f * saturate(depth / px + 0.5f) * saturate((1.0f - depth) / px + 0.5f) * saturate((a.half_min - 20.0f) * 0.25f);
+    }
     if (solid || contrast) {
         float edge = saturate(1.0f + (a.d + aa) / max(px, 0.5f)) * cov;
         c = mix(c, float3(dark ? hidden : 0.0f), edge * (contrast ? 0.7f : 0.12f));

@@ -146,12 +146,14 @@ priv fn State.draw_content(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
             v.stack("page", ui.Box { h: .Fill, style: page }) { mut v =>
                 let size = ui.Size { w: std.num.max(w - f.left - f.right, 1.0), h }
                 s.draw_page(size, p, mut v)
+                if f.right > 0.0 { kit.inspector_line(mut v, size.w, h, p) }
             }
             v.describe_name("Page")
             v.stack("inspector", ui.Box { w: .Fixed(f.right), h: .Fill, style: clip }) { mut v =>
                 if f.right > 0.0 {
                     v.focus_region(Region.Inspector.id())
                     v.material("material", .Sidebar, ui.CornerRadii {})
+                    kit.inspector_glass(mut v, p)
                     s.draw_inspector(ui.Size { w: f.inspector, h }, kit.TOOLBAR_HEIGHT, p, mut v)
                 }
             }
@@ -304,6 +306,10 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
         }
         return
     }
+    let chat_goes_under = p.goes_under_title() && !(s.side is .Bots) && !(s.shown is .Archived(_))
+        && s.page_index() is .Some(i) && s.pages[i].can_go_under_title()
+    let under = if chat_goes_under { kit.TOOLBAR_HEIGHT } else { 0.0 }
+    if chat_goes_under { room = ui.Rect.new(0.0, 0.0, size.w, size.h) }
     kit.place(mut v, "content", room) { mut v =>
         if s.side is .Bots {
             v.scope("bots", { (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut v =>
@@ -319,7 +325,7 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
         } else if s.page_index() is .Some(i) {
             let id = s.pages[i].id().to_owned()
             v.scope(id.text, { (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut v =>
-                s.pages[i].draw(s.commands.keymap, ui.Size { w: room.w, h: room.h }, p, mut v, s.computer)
+                s.pages[i].draw(s.commands.keymap, ui.Size { w: room.w, h: room.h }, p, mut v, s.computer, under)
             }
         } else {
             v.scope("draft", { (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut v =>
@@ -330,6 +336,7 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
             }
         }
     }
+    if chat_goes_under { kit.scroll.cover(mut v, "under title", kit.TOOLBAR_HEIGHT) }
 }
 
 fn browser_keys(mut keys: Vec<ui.KeyChord>) {

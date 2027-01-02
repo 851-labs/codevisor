@@ -1,7 +1,7 @@
 /// A chat as somebody uses it. What the machine says comes from `client.samples.Chats`, or from the test.
 namespace client.conversation
 
-struct Page { state: State, out: Option<Out> = .None, header: f32 = 0.0 }
+struct Page { state: State, out: Option<Out> = .None, header: transcript.Header = transcript.Header {} }
 impl ui.App<Msg> for Page {
     fn draw(page: Page, mut v: ui.View<Msg>) {
         page.state.draw(ui.Size { w: v.width(), h: v.height() }, kit.palette_of(v.look()), mut v, page.header)

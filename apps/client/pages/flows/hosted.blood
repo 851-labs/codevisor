@@ -56,7 +56,7 @@ pub fn State.draw_hosted<M: std.Storable>(
             }
         } else {
             v.scope("part", { (move m: Msg) -> M => send(move m) }) { mut v =>
-                tab.draw_leaf(one, .Pane, s, keys, p, mut v)
+                tab.draw_leaf(one, client.contents.PaneLayout {}, s, keys, p, mut v)
             }
         }
     }

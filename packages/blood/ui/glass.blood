@@ -159,6 +159,9 @@ pub struct GlassLook {
     /// How strong its shadow and the light along its rim are, 1 as usual.
     shadow: f32 = 1.0
     rim: f32 = 1.0
+    /// The glass of macOS 27 has a fine dark line around it, and light on its rim from above and below. That of 26 has
+    /// no line, light all around, and a wider shadow that is always there.
+    is_outlined: bool = true
     /// Makes it a lens: clear glass that bends what is under it. It has no frost, and only `Sharp` has a tint.
     lens: Option<ui.Lens> = .None
     /// Keeps words on frosted glass readable: dark glass gets darker over bright things, and light glass that is less
@@ -176,6 +179,8 @@ priv fn GlassLook.style(g: ui.GlassLook) -> ui.Style {
     ui.Style { radius: g.radius, squircle: true, bg: g.tint, glass: .Liquid(g.pack()) }
 }
 
+/// Glass without a line says so by this much more light on its rim, which both shaders know.
+const BARE_RIM: f32 = 4.0
 @budget(max_heap_allocs: 0)
 fn GlassLook.pack(g: ui.GlassLook) -> ui.Liquid {
     let wave = g.ripple ?? ui.Ripple { x: 0.0, y: 0.0, age: 0.0 }
@@ -193,7 +198,7 @@ fn GlassLook.pack(g: ui.GlassLook) -> ui.Liquid {
     ui.Liquid {
         frost: ui.Half.of(frost), press: ui.Half.of(ui.clamp01(g.press))
         lift: ui.Half.of(ui.clamp01(g.lift))
-        shadow: ui.Half.of(ui.nonneg_f32(g.shadow)), rim: ui.Half.of(ui.nonneg_f32(g.rim))
+        shadow: ui.Half.of(ui.nonneg_f32(g.shadow)), rim: ui.Half.of(std.num.min(ui.nonneg_f32(g.rim), BARE_RIM - 0.5) + if g.is_outlined { 0.0 } else { BARE_RIM })
         night: ui.Half.of(match g.night { .Some(n) => ui.clamp01(n), .None => -1.0 })
         x: ui.Half.of(wave.x), y: ui.Half.of(wave.y), age: ui.Half.of(wave.age)
         kinds: kinds.to_u16(), ground: ((g.group & 0xFF) | (known << 8) | (if g.legible { 0 } else { ui.engine.LIQUID_PLAIN })).to_u16()
