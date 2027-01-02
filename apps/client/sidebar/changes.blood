@@ -107,6 +107,14 @@ priv fn listing(ids: Vec<str>) -> client.workspaces.Snapshot {
     }
 }
 
+/// Puts a change behind the others, in place of an older one of the same thing.
+pub fn queue_change(mut all: Vec<client.workspaces.WorkspaceChange>, change: client.workspaces.WorkspaceChange) {
+    all.retain { old =>
+        old.machine != change.machine || old.workspace != change.workspace || !same_field(old.edit, change.edit)
+    }
+    all.push(change.clone())
+}
+
 fn State.begin(mut s: State, known: client.workspaces.Snapshot, move change: client.workspaces.WorkspaceChange) {
     if known.machine(change.machine).is_none() || s.reads_already(change) { return }
     s.saving.retain { one =>

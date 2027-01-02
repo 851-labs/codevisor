@@ -11,7 +11,7 @@ fn restore_layouts(mut state: window.State, folder: str)
     if swift is .Some(now) { give_way(db, mut rows, now) }
     state.restore_visits(db.values_from(.Values, web.HISTORY_PREFIX) ?? [])
     state.restore_layouts(move rows, move swift)
-    state.restore_navigation(db.value(.Values, window.NAVIGATION_KEY)?)
+    state.restore_navigation(take_over_changes(db, db.value(.Values, window.NAVIGATION_KEY)?))
     for list in ["settings", "feature-flags"] {
         if db.value(.Values, "${account_sync.SWIFT_COPY}$list")? is .Some(json) { state.take_over_settings(list, json) }
     }

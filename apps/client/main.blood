@@ -241,8 +241,13 @@ pub fn main() -> u8 {
                     }
                 }
                 workers.close()
-                if a.window.returns_to_swift() && !return_composers(folders.profile) {
-                    std.sys.Stdio.eprintln("The drafts couldn't be given back to the version before")
+                if a.window.returns_to_swift() {
+                    if !return_composers(folders.profile) {
+                        std.sys.Stdio.eprintln("The drafts couldn't be given back to the version before")
+                    }
+                    if !return_changes(folders.profile) {
+                        std.sys.Stdio.eprintln("What no machine has heard couldn't be given back to the version before")
+                    }
                 }
             }
         }

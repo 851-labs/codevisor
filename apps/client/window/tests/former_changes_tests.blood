@@ -1,0 +1,51 @@
+/// Lists as the Swift app's JSONEncoder writes them.
+namespace client.window
+
+priv const WORKSPACE: str = "AAAAAAAA-1111-2222-3333-444444444444"
+priv fn swift(id: str, intent: str, state: str) -> str {
+    "{\"id\":\"$id\",\"attempts\":0,\"machineId\":\"desk\",\"state\":{$state},\"intent\":{$intent}}"
+}
+priv fn list(all: Vec<str>) -> str { "[${std.text.join(all, ",")}]" }
+priv fn rename(name: str) -> str {
+    "\"renameWorkspace\":{\"workspaceId\":\"$WORKSPACE\",\"name\":\"$name\",\"hasCustomName\":true}"
+}
+priv const PENDING: str = "\"pending\":{}"
+
+test "what a machine didn't hear from the Swift app is said from here" {
+    let now = list([
+        swift("1", rename("Beds"), PENDING)
+        swift("2", "\"markSessionRead\":{\"sessionId\":\"$WORKSPACE\",\"throughSequence\":7}", PENDING)
+        swift("3", "\"setWorkspaceArchived\":{\"workspaceId\":\"$WORKSPACE\",\"isArchived\":true}", "\"awaiting\":{\"cursor\":3,\"acceptedAt\":7}")
+        swift("4", "\"closePane\":{\"paneId\":\"$WORKSPACE\",\"workspaceId\":\"$WORKSPACE\"}", PENDING)
+        swift("5", "\"deleteProject\":{\"projectId\":\"$WORKSPACE\",\"sessionIds\":[]}", PENDING)
+    ])
+    let text = with_swift_changes(.None, now, "") ?? ""
+    let journal = std.json.decode<Journal>(text)?
+    let id = std.text.lower(WORKSPACE)
+    assert journal.changes.len() == 2 && journal.closes.len() == 1 && journal.closes[0].pane == id
+    assert journal.changes[0].machine.text == "desk" && journal.changes[0].workspace.text == id
+    assert journal.changes[0].edit == .Rename("Beds")
+    assert journal.changes[1].edit == .MarkRead(client.workspaces.ChatId { text: id }, 7)
+
+    // The update went wrong, and the Swift app went on for a while: the machine heard the first one.
+    let later = list([swift("6", rename("Borders"), PENDING)])
+    let again = std.json.decode<Journal>(with_swift_changes(.Some(text), later, now) ?? "")?
+    assert again.changes.len() == 1 && again.changes[0].edit == .Rename("Borders") && again.closes.is_empty()
+}
+
+test "what wasn't said here goes back to the Swift app, beside what only that app can say" {
+    let project = swift("5", "\"deleteProject\":{\"projectId\":\"$WORKSPACE\",\"sessionIds\":[]}", PENDING)
+    let taken = list([swift("1", rename("Beds"), PENDING), project])
+    let journal = with_swift_changes(.None, taken, "") ?? ""
+    let (own, back) = to_swift_changes(journal, taken, taken, { => "9" }) ?? ("", "")
+    let rest = std.json.decode<Journal>(own)?
+    assert rest.changes.is_empty() && rest.closes.is_empty()
+    let id = std.text.lower(WORKSPACE)
+    assert back.contains("\"deleteProject\"") && !back.contains("\"id\":\"1\"")
+    let said = std.json.decode<Journal>(with_swift_changes(.None, back, "") ?? "")?
+    assert said.changes.len() == 1 && said.changes[0].edit == .Rename("Beds") && said.changes[0].workspace.text == id
+}
+test "a list that can't be read changes nothing" {
+    assert with_swift_changes(.None, "{", "") is .None && with_swift_changes(.Some("{"), "[]", "") is .None
+    assert to_swift_changes("{\"changes\":[]}", "{", "", { => "9" }) is .None
+}

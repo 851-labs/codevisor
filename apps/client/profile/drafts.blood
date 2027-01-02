@@ -65,7 +65,8 @@ priv fn Archive.changes(a: Archive, own: Vec<client.drafts.Draft>) -> Vec<client
     }
     for d in before {
         // What was written here since stays.
-        if client.drafts.find(now, d.place) is .Some(_) || client.drafts.find(own, d.place) != .Some(d.clone()) { continue }
+        let is_untouched = client.drafts.find(own, d.place) == .Some(d.clone())
+        if client.drafts.find(now, d.place) is .Some(_) || !is_untouched { continue }
         out.push(.Remove { table: .Values, key: "$DRAFT${d.place.text}" })
     }
     out

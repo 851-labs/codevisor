@@ -9,7 +9,9 @@ fn import_composers(folder: str) needs { sqlite.Native, std.sys.Fs } {
         if last == .Some(source.clone()) { continue }
         // Leave this archive unmarked on a disk error so the next start retries it.
         let now = drafts_in(folder, name, source, true) ?? continue
-        let before = if last is .Some(text) { drafts_in(folder, name, text, false) } else { Option<Vec<drafts.Draft>>.None }
+        let before: Option<Vec<drafts.Draft>> = match last {
+            .Some(text) => drafts_in(folder, name, text, false), .None => .None
+        }
         let _ = profile.import_drafts(folder, name, profile.Archive { source, now, before })
     }
 }
@@ -27,12 +29,12 @@ priv fn drafts_in(
     let all: Vec<drafts.Draft> = []
     for item in move source.all() {
         for blob in item.blobs {
+            // The caller leaves the archive unmarked then, and the next start tries again.
             if !(std.sys.Fs.exists(blob.path) ?? return .None) {
                 if !stages { continue }
                 let old = "$folder/DraftAttachments/${blob.key}.json"
                 // A failed read must not turn a recoverable file into a permanent missing chip.
                 let bytes = if std.sys.Fs.exists(old) ?? return .None {
-                    // Return before recording the import so a read error can be retried.
                     std.sys.Fs.read(old) ?? return .None
                 } else {
                     profile.swift_bytes(folder, blob.key) ?? continue
@@ -143,6 +145,8 @@ fn return_composers(folder: str) -> bool needs { sqlite.Native, std.sys.Fs, std.
     }
 }
 
+/// A chat is this and one digit.
+priv const CHAT: str = "aaaaaaaa-1111-2222-3333-44444444444"
 priv fn write_chats(folder: str, json: str) needs { sqlite.Native, std.sys.Fs } fails { storage.Problem } {
     let db = storage.Database.open(folder)?
     let wrote = try db.apply([.Put { table: .Values, key: "composer-chat-drafts", json: json.clone() }])
@@ -151,13 +155,13 @@ priv fn write_chats(folder: str, json: str) needs { sqlite.Native, std.sys.Fs } 
 }
 priv fn prompts(all: Vec<(str, str)>) -> str {
     let entries = [
-        "\"local/$chat\":{\"prompt\":\"$text\",\"attachments\":[],\"isGoalComposerArmed\":false,\"isGoalEditing\":false}"
+        "\"local/$CHAT$chat\":{\"prompt\":\"$text\",\"attachments\":[],\"isGoalComposerArmed\":false,\"isGoalEditing\":false}"
         for (chat, text) in all
     ]
     "{${std.text.join(entries, ",")}}"
 }
 priv fn text_of(folder: str, chat: str) -> str needs { sqlite.Native, std.sys.Fs } {
-    let found = drafts.find(profile.drafts(folder), drafts.DraftPlace { text: "chat/local/$chat" }) ?? return ""
+    let found = drafts.find(profile.drafts(folder), drafts.DraftPlace { text: "chat/local/$CHAT$chat" }) ?? return ""
     let saved = std.json.decode<composer.SavedDraft>(found.extra) ?? return "unreadable"
     saved.text.clone()
 }
@@ -166,12 +170,12 @@ priv fn text_of(folder: str, chat: str) -> str needs { sqlite.Native, std.sys.Fs
         let temp = std.test.TempDir.with_prefix("again")?
         defer std.test.TempDir.close_quiet(move temp)
         let folder = temp.path()
-        write_chats(folder, prompts([("kept", "Same"), ("sent", "Sent in between"), ("more", "First")]))?
+        write_chats(folder, prompts([("1", "Same"), ("2", "Sent in between"), ("3", "First")]))?
         import_composers(folder)
-        assert text_of(folder, "sent") == "Sent in between"
-        write_chats(folder, prompts([("new", "Written in between"), ("more", "First and second"), ("kept", "Same")]))?
+        assert text_of(folder, "2") == "Sent in between"
+        write_chats(folder, prompts([("4", "Written in between"), ("3", "First and second"), ("1", "Same")]))?
         import_composers(folder)
-        assert text_of(folder, "kept") == "Same" && text_of(folder, "sent") == ""
-        assert text_of(folder, "more") == "First and second" && text_of(folder, "new") == "Written in between"
+        assert text_of(folder, "1") == "Same" && text_of(folder, "2") == ""
+        assert text_of(folder, "3") == "First and second" && text_of(folder, "4") == "Written in between"
     }
 }

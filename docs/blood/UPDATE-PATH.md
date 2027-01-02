@@ -132,12 +132,18 @@ If the download fails, the window says why and offers to try again. A power cut 
 
 Settings, sign-in, this device's key, machines, tabs, splits, the open chat and drafts come across, and are there again after going back. These are still missing or not tried:
 
-| Missing                                   | Where it stands                                                                                                                                      | Who builds it, in [the areas](features/README.md) |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| Changes that a machine hasn't heard yet   | The Swift app keeps what somebody renamed, archived, moved or read while a machine was away in `navigation-outbox-v1`. The Blood app doesn't read it | Updates                                           |
-| A second update after one that went wrong | Drafts and the arrangement of tabs are taken over once. What is written in the Swift app after that is missing at the next update                    | Updates                                           |
-| The real browser profiles                 | [Tried](#browser-profiles) with signed apps in both directions. The client still has a folder of its own                                             | Browser                                           |
-| Data of plugin panes, and custom sounds   | Both are in the same place. Nobody has looked at them after an update                                                                                | Updates                                           |
+| Missing                                 | Where it stands                                                                                          | Who builds it, in [the areas](features/README.md) |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| The real browser profiles               | [Tried](#browser-profiles) with signed apps in both directions. The client still has a folder of its own | Browser                                           |
+| Data of plugin panes, and custom sounds | Both are in the same place. Nobody has looked at them after an update                                    | Updates                                           |
+
+### What is taken over more than once
+
+The Blood app keeps drafts, the arrangement of tabs and changes that a machine hasn't heard yet in a form of its own, and the Swift app's stays where it is. Somebody can use the Swift app again in between, because an update went wrong or because they went back. So the Blood app writes down what it took over, in the words of the Swift app. If that says something else at a later start, what the Swift app changed since counts, because it was the last.
+
+- **Drafts**: a new or changed one replaces the one here. One that is gone there goes here too, unless somebody wrote on here.
+- **Arrangement of tabs**: the Swift app's counts again for every workspace that it has arranged.
+- **Changes that no machine has heard**, such as a new name given while the other Mac was asleep: `navigation-outbox-v1`. They are sent from here, and going back returns what is left of them. The Swift app knows a few more that the Blood app can't send, such as a deleted project. Those stay in the list, and the Swift app sends them after going back.
 
 ### Browser profiles
 

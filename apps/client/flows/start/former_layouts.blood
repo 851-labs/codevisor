@@ -1,5 +1,5 @@
-/// The arrangement of the tabs in the Swift app. Here each workspace gets a record of its own when it is opened, and that
-/// one counts from then on.
+/// The arrangement of the tabs in the Swift app. Here each workspace gets a record of its own when it is opened, and
+/// that one counts from then on.
 namespace client
 
 /// What the Swift app's layouts said when this app last took them over.
