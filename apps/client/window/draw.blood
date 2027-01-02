@@ -76,18 +76,18 @@ priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
 }
 priv fn State.draw_content(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     let (w, h) = (v.width(), v.height())
-    if s.simulator is .Some(part) {
+    if s.alone is .Simulator(part) {
         v.scope("simulator", { (move m: client.simulator.Msg) -> Msg => .Simulator(move m) }) { mut v =>
             part.draw(ui.Size { w, h }, p, mut v)
         }
         return
     }
-    if s.desktop is .Some(.Restoring(_)) {
+    if s.alone is .Desktop(.Restoring(_)) {
         let room = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }
         v.col("desktop", room) { mut v => kit.spinner(mut v, "load", "Opening desktop", 16.0, p) }
         return
     }
-    if s.desktop is .Some(.Managing(setup, _)) {
+    if s.alone is .Desktop(.Managing(setup, _)) {
         let style = v.style(ui.Style { bg: .Some(p.content_background) })
         v.stack("setup", ui.Box { w: .Fill, h: .Fill, style }) { mut v =>
             v.scope("pane", { (move m: client.desktop_setup.pane.Msg) -> Msg => .Setup(move m) }) { mut v =>
@@ -96,7 +96,7 @@ priv fn State.draw_content(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         }
         return
     }
-    if s.desktop is .Some(.Viewing(part)) {
+    if s.alone is .Desktop(.Viewing(part)) {
         v.scope("desktop", { (move m: client.desktop.Msg) -> Msg => .Desktop(move m) }) { mut v =>
             part.draw(ui.Size { w, h }, p, mut v)
         }

@@ -18,6 +18,8 @@ enum Field { Current, Editing(str), Invalid(str, str) }
 /// A document is a file that the client serves to this page alone. It has no bar, goes through no machine, and whoever
 /// shows it opens its links.
 @derive(Copy) enum Role { Browser, Document }
+// Independent: a page tells of its title, its icon and its visits in any order, and asks when it wants to. `next` is
+// what the person wants, and `way` how its machine was reached.
 pub struct State {
     priv role: Role = .Browser
     priv exit: Exit = .Idle

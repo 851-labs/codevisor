@@ -1,5 +1,7 @@
 namespace client.settings.pages
 
+// Independent: every page can be open for every machine, and somebody can go to another page while one thing is asked
+// for.
 pub struct Plugins {
     priv images: CatalogImages = .Closed
     priv theme: Option<bool> = .None

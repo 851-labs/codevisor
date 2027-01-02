@@ -43,6 +43,7 @@ fn head_size(bytes: [u8]) -> Option<u64> {
 }
 
 /// `own` is what Chromium has to show, and `theirs` is what the machine's proxy wants to see instead.
+// Independent: a length and an upgrade are two lines of a request. One that has both is refused.
 fn look(bytes: [u8], own: str, theirs: str) -> Verdict {
     let .Some(size) = head_size(bytes) else {
         return if bytes.len < LONGEST_HEAD { .More } else { .Refuse(.Password) }

@@ -54,12 +54,12 @@ priv fn send_control(handle: u64, text: str) -> bool needs { screen_media.channe
 }
 
 fn Media.release(mut m: Media, now: u64) needs { screen_media.channel.Native } {
-    if m.receiving is .Listening { let _ = advertise(m.handle, false) }
+    if m.receiving is .Listening { let _ = advertise(m.handle(), false) }
     let cancel = m.clipboard.stop("Clipboard transfer was cancelled.")
     m.clip(move cancel)
     if m.lease is .Granted(input) {
         let id = std.json.encode(input.lease)
-        let _ = send_control(m.handle, "\"release\":{\"lease\":$id}")
+        let _ = send_control(m.handle(), "\"release\":{\"lease\":$id}")
     }
     if !(m.lease is .ViewOnly) { m.control(.ViewOnly, now) }
 }
@@ -77,8 +77,8 @@ fn Media.tick(mut m: Media, now: u64) needs { screen_media.channel.Native } {
     m.clip(move expiry)
     if m.lease is .Granted(state) && now >= state.heartbeat {
         let id = std.json.encode(state.lease)
-        if !send_control(m.handle, "\"heartbeat\":{\"lease\":$id}") {
-            if m.receiving is .Listening { let _ = advertise(m.handle, false) }
+        if !send_control(m.handle(), "\"heartbeat\":{\"lease\":$id}") {
+            if m.receiving is .Listening { let _ = advertise(m.handle(), false) }
             m.control(.ViewOnly, now)
         } else {
             let input = state.clone()
@@ -112,7 +112,7 @@ fn Media.input(mut m: Media, request: client.desktops.Request, now: u64)
     if !(m.connection is .Live { .. }) || !(m.displays.change is .Idle) { return }
     if request is .Control && m.lease is .ViewOnly {
         let id = std.text.lower(std.Uuid.text(std.Uuid.v4() ?? return))
-        if send_control(m.handle, "\"request\":{\"id\":\"$id\"}") {
+        if send_control(m.handle(), "\"request\":{\"id\":\"$id\"}") {
             m.control(.Requesting { id, until: now + 3000 }, now)
         } else { m.events.push(.Desktop(.Notice("Couldn’t request control."))) }
         return
@@ -139,7 +139,7 @@ fn Media.input(mut m: Media, request: client.desktops.Request, now: u64)
         input.sequence += 1
         let lease = std.json.encode(input.lease)
         let text = "\"input\":{\"lease\":$lease,\"sequence\":${input.sequence},\"event\":{$event}}"
-        if !send_control(m.handle, text) {
+        if !send_control(m.handle(), text) {
             m.release(now)
             m.events.push(.Desktop(.Notice("Control was interrupted.")))
             return

@@ -1,13 +1,22 @@
 namespace client.pages
 
+/// What a turn of the pages has changed. A row shows the title and icon of its page, so with it the page is another.
+@derive(Copy, Eq) enum Turned { Nothing, Page, Rows }
+fn Turned.add(mut t: Turned, more: Turned) { if t is .Nothing || more is .Rows { t = more } }
+
+/// The window that a pane has to itself.
+fn card_window(cards: Vec<Card>, tab: str, pane: kit.dock.PaneId) -> Option<ui.Id> {
+    for c in cards { if c.tab == tab && c.pane == pane && c.frame is .Window(key, _) { return .Some(key) } }
+    .None
+}
+
 pub fn State.browser_turn(
     mut s: State, mut window: webview.Window, shown: bool
     replies: Vec<client.web.Reply>, mut visits: client.web.History, mut icons: client.media.PluginIcons
 )
     -> bool needs { webview.Pages, client.web.Routes, client.links.Browser } {
     let links: Vec<(str, webview.Link)> = []
-    let changed = false
-    let rows_changed = false
+    let turned: Turned = .Nothing
     let selected = s.selected
     let machine = s.machine.clone()
     for i in s.browser_tabs {
@@ -18,17 +27,12 @@ pub fn State.browser_turn(
             let .Browser(part) = std.mem.replace(mut leaf.content, .Placeholder(.Empty)) else { continue }
             let icon = part.icon
             let title = part.title.clone()
-            let outside: Option<ui.Id> = .None
-            for card in s.cards {
-                if card.tab == opener && card.pane == leaf.pane && card.frame is .Window(key, _) {
-                    outside = .Some(key)
-                }
-            }
+            let outside = card_window(s.cards, opener, leaf.pane)
             let visible = outside.is_some() || shown && selected == i
             if visible && leaf.origin is .Shared(key) && leaf.descriptor is .Browser { address }
-                && address.is_empty() && part.resume(machine, key) { changed = true }
+                && address.is_empty() && part.resume(machine, key) { turned.add(.Page) }
             if part.turn(mut window, visible, machine, replies, outside) {
-                if part.asks_to_leave() { s.selected = i; rows_changed = true }
+                if part.asks_to_leave() { s.selected = i; turned.add(.Rows) }
                 if part.closed_itself() && can_close {
                     s.accepted.push(Confirmation { target: .Pane(opener.clone(), leaf.pane), chats: [] })
                 }
@@ -47,18 +51,18 @@ pub fn State.browser_turn(
                         client.web.Routes.publish(machine, key, location)
                     }
                     leaf.visited(visit.title, visit.address, mut s.edits)
-                    rows_changed = true
+                    turned.add(.Rows)
                 }
-                changed = true
+                turned.add(.Page)
             }
-            if part.suggest(machine.text, mut visits) { changed = true }
+            if part.suggest(machine.text, mut visits) { turned.add(.Page) }
             part.favicon(machine.text, mut visits, mut window)
-            if icon != part.icon || title != part.title { rows_changed = true; changed = true }
+            if icon != part.icon || title != part.title { turned.add(.Rows) }
             leaf.content = .Browser(move part)
         }
     }
-    if rows_changed { s.refresh_strip() }
-    if s.plugin_turn(mut window, shown, replies, mut icons) { changed = true }
+    if turned is .Rows { s.refresh_strip() }
+    if s.plugin_turn(mut window, shown, replies, mut icons) { turned.add(.Page) }
     for (source, link) in links {
         if s.index_of(source) is .Some(i) && s.tabs[i].hosted() {
             // Chromium made the window already. Nobody keeps it, so it closes.
@@ -73,7 +77,7 @@ pub fn State.browser_turn(
             s.insert_browser(i, link.url, link.background, move part)
         } else { let _ = s.browser_link(source, link.url, link.background) }
     }
-    changed
+    !(turned is .Nothing)
 }
 
 pub fn State.take_outside(mut s: State) -> Vec<str> { std.mem.take(mut s.outside) }

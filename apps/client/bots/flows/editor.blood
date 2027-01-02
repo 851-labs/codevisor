@@ -45,6 +45,7 @@ fn Errand.action(e: Errand) -> Action {
 struct Models { all: Vec<client.workspaces.BotModel>, at: u64, selections: Map<str, str> = Map.new<str, str>() }
 fn Models.now(m: Models) -> view client.workspaces.BotModel from { m } { m.all[m.at] }
 enum Appearance { Opening, Identity, Customizing(api.BotMascot, Category) }
+// Independent: a new bot and a copy can both be made on a machine or on a rented one.
 struct Form {
     errand: Errand
     host: BotHost = .Machine

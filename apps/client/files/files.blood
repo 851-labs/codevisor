@@ -13,6 +13,8 @@ enum Transfer {
     /// Downloads, by their paths here.
     Arrived(Vec<str>)
 }
+// Independent: the folder and what was found in it are two lists, which show the same jobs. What has changed is asked
+// for by itself.
 pub struct State {
     priv marks: Marks = .Needed
     priv generation: u64 = 0

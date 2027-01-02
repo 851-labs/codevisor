@@ -1,5 +1,6 @@
 namespace relay_link
 
+// Not a state: what the relay says of a machine, read once.
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Presence {
     device_id: str, public_key: str, online: bool, tunnel: Option<Tunnel> = .None
 }

@@ -53,6 +53,9 @@ pub enum Msg {
 
 /// What is in one pane.
 enum DraftSource { Local, Swift(str) }
+// Independent: `address` is where a pane was when its content began, whatever that is. `terminal_resource` is what the
+// machine calls a shell, which stays the same in every place. `content` is `descriptor` at work, and can be put aside
+// while it is drawn or closed.
 struct Leaf {
     draft_source: DraftSource = .Local
     // A terminal stream and delayed commands retain their original address across transfers.

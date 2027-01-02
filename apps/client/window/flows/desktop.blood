@@ -15,7 +15,7 @@ pub fn State.desktops(s: State) -> Vec<View> {
     for v in s.windows.viewers {
         if v.display is .Active(_) { out.push(View { route: .Window(v.id), showing: .Visible, window: .Viewer(v.id) }) }
     }
-    if s.desktop is .Some(.Viewing(_)) { out.push(View { route: .Dedicated, showing: .Visible, window: .Main }) }
+    if s.alone is .Desktop(.Viewing(_)) { out.push(View { route: .Dedicated, showing: .Visible, window: .Main }) }
     if !s.controls_workspace() { return move out }
     let previews = !(s.panes.placement(.Inspector) is .Hidden) && s.inspector.previewing_desktop()
     if previews && s.bot_space() is .Some(space) {
@@ -67,7 +67,7 @@ priv fn State.desktop_wish(s: State, m: Msg) -> Option<(client.workspaces.Machin
         let wish = said.wish()?
         return .Some((s.windows.viewers.find({ v => v.id == id })?.machine.clone(), wish))
     }
-    if m is .Desktop(said) && s.desktop is .Some(.Viewing(part)) { return .Some((part.machine.clone(), said.wish()?)) }
+    if m is .Desktop(said) && s.alone is .Desktop(.Viewing(part)) { return .Some((part.machine.clone(), said.wish()?)) }
     if m is .Inspector(.Desktop(.Viewer(said))) {
         let wish = said.wish()?
         if s.side is .Bots { return .Some((s.bot_space()?.machine.clone(), wish)) }
@@ -113,9 +113,9 @@ pub fn State.desktop_batch(mut s: State, view: View) -> Option<client.desktop.Ba
             batch
         }
         .Dedicated => {
-            let .Some(.Viewing(part)) = move std.mem.take(mut s.desktop) else { return .None }
+            let .Desktop(.Viewing(part)) = move std.mem.replace(mut s.alone, .No) else { return .None }
             let batch = part.batch()
-            s.desktop = .Some(.Viewing(move part))
+            s.alone = .Desktop(.Viewing(move part))
             .Some(move batch)
         }
     }

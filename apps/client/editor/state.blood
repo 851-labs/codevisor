@@ -12,6 +12,8 @@ enum Sync {
     Inspecting(client.workspaces.Document, kit.markdown.State)
     CheckDisk(Check), Checking(Check, client.workspaces.Wait), Conflict(client.workspaces.Document)
 }
+// Independent: what the disk has, what is kept for the next start, what shows beside the text and a link that opens
+// each go on by themselves.
 pub struct State {
     priv path: str
     priv sync: Sync = .Opening

@@ -4,7 +4,7 @@ namespace client.window
 test "disconnect opens Linux setup, cancel keeps the desktop, and Open reconnects in view only" {
     provide { client.samples.Everything } {
         let d = open_window(960.0, client.samples.snapshot())
-        d.page.state.desktop = .Some(.Viewing(client.desktop.State.new()))
+        d.page.state.alone = .Desktop(.Viewing(client.desktop.State.new()))
         d.send_msg(.Desktop(.Stop))
         for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         assert d.shows("Open Desktop")
@@ -14,7 +14,7 @@ test "disconnect opens Linux setup, cancel keeps the desktop, and Open reconnect
         d.key(.Escape, ui.Mods {})
         for m in move d.page.state.take_news() { d.send_msg(m) }
         d.click("Open Desktop")
-        assert d.page.state.desktop is .Some(.Viewing(s)) && s.transport is .Vnc
+        assert d.page.state.alone is .Desktop(.Viewing(s)) && s.transport is .Vnc
     }
 }
 

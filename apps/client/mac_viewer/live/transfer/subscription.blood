@@ -33,7 +33,7 @@ fn Media.subscribe(mut m: Media, enabled: bool) needs { screen_media.channel.Nat
             m.clip(move action)
         }
     }
-    if advertise(m.handle, enabled) {
+    if advertise(m.handle(), enabled) {
         if enabled { m.receiving = .Listening }
     } else {
         m.receiving = .Manual

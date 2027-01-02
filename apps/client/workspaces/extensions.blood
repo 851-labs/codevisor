@@ -26,6 +26,7 @@ pub service Skills {
     Ingress(str, str), Accounts(str), RemoveAccount(str, str), Disconnect(str), Subscriptions, Unsubscribe(str)
     SignIn(str, Login), Detect(str), Create(ServerDraft), Update(str, api.UpdateMcpServerRequest)
 }
+// Independent: a new server and a known one can both be on the web or on the machine.
 @derive(Eq) pub struct ServerDraft {
     pub names: Vec<(u64, str)> = []
     pub next: u64 = 0

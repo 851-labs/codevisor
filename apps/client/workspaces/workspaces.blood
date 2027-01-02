@@ -89,6 +89,7 @@ pub fn Machine.profile(m: Machine) -> Option<view SandboxProfile> {
 }
 /// Somebody would expect an answer, and there is none.
 pub fn Machine.is_away(m: Machine) -> bool { m.reach is .Offline { .. } && m.power() is .Awake }
+// Independent: a rented machine is reached or not like any other, and every kind can have a limit for files.
 @derive(Eq, Show) pub struct Machine {
     pub id: MachineId, pub name: str, pub kind: MachineKind, pub reach: Reach
     /// What its server calls itself, and what the other machines of the person know it by. Empty until it has answered.
@@ -254,6 +255,7 @@ priv fn Attention.urgency(a: Attention) -> u8 {
 @derive(Copy, Eq) pub enum Updates { None, Available(u64), Running }
 
 /// All that is known, in the order in which it shows.
+// Independent: a workspace is in one of the two lists, and `apply_change` moves it. The machine says in which.
 @derive(Eq) pub struct Snapshot {
     pub archived: Vec<Workspace> = []
     pub updates: Updates = .None

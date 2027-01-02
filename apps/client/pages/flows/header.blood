@@ -1,5 +1,6 @@
 namespace client.pages
 
+// Not a state: `status` is what a screen reader says after the title.
 struct HeaderIcon { symbol: kit.Symbol, color: ui.Color, size: f32 = 13.0, status: str = "" }
 
 /// `host` is the harness of a bot's conversation, which is no tab of its own.

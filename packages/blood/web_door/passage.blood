@@ -54,6 +54,7 @@ fn Guest.step(mut g: Guest, own: str, theirs: str, mut first: std.bytes.Bytes) -
     }
 }
 
+// Independent: an answer can still run while the next request comes, which is why the two have a field each.
 linear struct Passage {
     near: std.os.Fd
     far: std.os.Fd

@@ -8,6 +8,7 @@
 namespace client.settings.rows
 
 /// What a page shows now. It is made again after everything that happens, and drawn as often as needed.
+// Independent: a page can have higher rows, a button to add something, both or neither.
 pub struct Page<M> {
     /// Over the sections: what is true for all of them, such as that a machine doesn’t answer.
     pub notices: Vec<Notice<M>> = []
@@ -68,6 +69,7 @@ pub fn Section.new<M>(title: str, move rows: Vec<Row<M>>) -> Section<M> { Sectio
 /// Short lists use a native menu. Long lists can put a search field above the choices.
 @derive(Eq) pub enum Picker { PopUp, Segments, Search(str) }
 pub enum EditorLayout { Below, Document(f32), Inline(u64) }
+// Independent: a plugin has a picture, a website, both or neither.
 pub struct CatalogTile<M> {
     pub image: Option<str> = .None
     pub website: Option<M> = .None

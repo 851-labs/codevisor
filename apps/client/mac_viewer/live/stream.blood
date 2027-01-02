@@ -6,8 +6,12 @@ enum Stream {
 }
 /// When the server is asked whether this viewer may go on. Its answer never holds up the picture.
 enum Heart { Resting(u64), Asking }
+// Independent: a picture can show whether its window is on a screen or not. `next_copy` waits for the copy before it,
+// and with either.
 struct Media {
-    handle: u64, video: Option<Video> = .None, first_frame: u64
+    /// Nothing once it has ended. What came last still shows then.
+    channel: Option<u64>
+    video: Option<Video> = .None, first_frame: u64
     heart: Heart, answered: u64
     /// How often the other side is asked. A single window can leave the screen at any time, so it is asked more often.
     beat_ms: u64 = 8000
@@ -31,6 +35,9 @@ struct Media {
     /// Copied while another copy was on its way.
     next_copy: Option<client.desktops.Copy> = .None
 }
+
+/// The library takes 0 for no channel, and then does nothing.
+fn Media.handle(m: Media) -> u64 { m.channel ?? 0 }
 
 fn Stream.open(machine: client.workspaces.MachineId, display: str) -> Stream needs {
     client.calls.Addresses, api.Transport, std.sys.Random, std.sys.Clock
@@ -62,7 +69,7 @@ fn Stream.start(
     let _ = connection.on(.Enter(.WaitingForVideo), now)
     let beat_ms: u64 = if display.starts_with("computer-use:") { 1000 } else { 8000 }
     let media = Media {
-        handle, heart: .Resting(now + beat_ms), beat_ms, answered: now, first_frame: now + 15000
+        channel: .Some(handle), heart: .Resting(now + beat_ms), beat_ms, answered: now, first_frame: now + 15000
         connection: connection.clone(), viewer: screen_media.decode.Native.viewer()
     }
     if target(display) is .None {
@@ -92,10 +99,10 @@ fn Stream.disconnect(mut s: Stream) needs { screen_media.channel.Native, screen_
     match move old {
         .Failed(reason) => s = .Failed(move reason)
         .Connected { owner, media } => {
-            if media.handle != 0 {
+            if media.channel is .Some(handle) {
                 media.release(0)
-                screen_media.channel.close(media.handle)
-                media.handle = 0
+                screen_media.channel.close(handle)
+                media.channel = .None
                 screen_media.decode.Native.show(media.viewer, 0)
             }
             s = .Connected { owner: move owner, media: move media }
@@ -109,7 +116,7 @@ fn Stream.sources(s: Stream) -> (u64, screen_media.Codec, Option<Owner>) needs {
         .Failed(_) => (0, .Hevc, .None)
         .Connected { owner, media } => {
             let output: Vec<u8> = []
-            let feed = screen_media.channel.Native.call(media.handle, 9, [], mut output)
+            let feed = screen_media.channel.Native.call(media.handle(), 9, [], mut output)
             (feed, media.codec, .Some(owner.clone()))
         }
     }
@@ -117,14 +124,14 @@ fn Stream.sources(s: Stream) -> (u64, screen_media.Codec, Option<Owner>) needs {
 
 fn Stream.simulator(s: Stream, data: Vec<u8>) -> bool needs { screen_media.channel.Native } {
     if s is .Connected { media, .. } && data.len() > 0 && data.len() <= 4096 {
-        return screen_media.channel.call(media.handle, 18, data) is .Some(_)
+        return screen_media.channel.call(media.handle(), 18, data) is .Some(_)
     }
     false
 }
 fn Stream.sound(s: Stream, volume: u8) needs { screen_media.channel.Native } {
     if s is .Connected { media, .. } {
-        let _ = screen_media.channel.call(media.handle, 7, [std.num.min(volume, 100u8)])
-        let _ = screen_media.channel.call(media.handle, 17, [1, if volume == 0 { 1 } else { 0 }])
+        let _ = screen_media.channel.call(media.handle(), 7, [std.num.min(volume, 100u8)])
+        let _ = screen_media.channel.call(media.handle(), 17, [1, if volume == 0 { 1 } else { 0 }])
     }
 }
 fn Stream.send(mut s: Stream, request: client.desktops.Request) needs {
@@ -228,7 +235,7 @@ priv fn Media.packet(mut m: Media, move packet: Vec<u8>, now: u64, t: Threads) n
         1 => if packet.len() <= 4097 {
             let subscribed = m.receiving is .Listening
             m.verdict(std.text.from_utf8_lossy(packet[1..]), now)
-            if subscribed && m.receiving is .Manual { let _ = advertise(m.handle, false) }
+            if subscribed && m.receiving is .Manual { let _ = advertise(m.handle(), false) }
         }
         2 => if m.lease is .Granted(_) && packet.len() <= 81921 {
             let action = m.clipboard.receive(std.text.from_utf8_lossy(packet[1..]), now, m.receiving, m.format)
