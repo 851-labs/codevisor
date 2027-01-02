@@ -115,11 +115,11 @@ export const makeHarnessOperationRunner = (
       harnessId,
       methodId: method.id,
       phase: "installing",
-      ...(platform === "win32" ? { verify: () => verifyWindowsInstall(definition) } : {})
+      verify: () => verifyInstall(definition)
     })
   }
 
-  const verifyWindowsInstall = async (definition: HarnessDefinition): Promise<void> => {
+  const verifyInstall = async (definition: HarnessDefinition): Promise<void> => {
     const env = await resolveEnv()
     const binary = locateHarnessBinary(definition, {
       env,

@@ -24,24 +24,28 @@ afterEach(cleanupLifecycleTests)
 afterEach(() => vi.useRealTimers())
 
 describe("harness lifecycle install/update execution", () => {
-  it("rejects a successful Windows installer that left no executable", async () => {
-    const bin = makeBinDir(["npm"])
-    const { processes, spawnShell } = fakeSpawner()
-    const lifecycle = makeHarnessLifecycleManager({
-      agents: agentsStub([installableDefinition], []),
-      db: await makeDb(),
-      platform: "win32",
-      resolveEnv: async () => ({ PATH: bin }),
-      spawnShell,
-      terminal: fakeTerminal().terminal
-    })
-    await lifecycle.beginInstall("fake-cli", "npm")
-    const settled = waitForLifecycleSettle(lifecycle)
-    processes[0]?.emitExit(0)
-    await settled
-    const [entry] = await lifecycle.decorateHarnesses([harness("fake-cli", bin)])
-    expect(entry?.lifecycle?.phase).toBe("failed")
-  })
+  it.each(["darwin", "linux", "win32"] as const)(
+    "says so when an installer ends well on %s and left no executable",
+    async (platform) => {
+      const bin = makeBinDir(["npm"])
+      const { processes, spawnShell } = fakeSpawner()
+      const lifecycle = makeHarnessLifecycleManager({
+        agents: agentsStub([installableDefinition], []),
+        db: await makeDb(),
+        platform,
+        resolveEnv: async () => ({ PATH: bin }),
+        spawnShell,
+        terminal: fakeTerminal().terminal
+      })
+      await lifecycle.beginInstall("fake-cli", "npm")
+      const settled = waitForLifecycleSettle(lifecycle)
+      processes[0]?.emitExit(0)
+      await settled
+      const [entry] = await lifecycle.decorateHarnesses([harness("fake-cli", bin)])
+      expect(entry?.lifecycle?.phase).toBe("failed")
+      expect(entry?.lifecycle?.error).toContain("could not find Fake CLI")
+    }
+  )
 
   it("resolves install methods with availability and preference", async () => {
     const db = await makeDb()
@@ -74,7 +78,7 @@ describe("harness lifecycle install/update execution", () => {
 
   it("installs via the recommended method, streams output, and settles to idle", async () => {
     const db = await makeDb()
-    const bin = makeBinDir(["brew", "npm"])
+    const bin = makeBinDir(["brew", "npm", "fake-cli"])
     const refreshes: Array<number> = []
     const agents = fakeAgentRuntime({
       catalog: [installableDefinition],

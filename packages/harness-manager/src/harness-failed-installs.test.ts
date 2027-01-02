@@ -30,7 +30,7 @@ const openMachine = async (db: CodevisorDatabaseService) => {
   const state = { now: 1_000_000, version: "1.0.0" }
   const fetchImpl: FetchLike = async () => jsonResponse({ "dist-tags": { latest: state.version } })
   const { processes, spawnShell } = fakeSpawner()
-  const bin = makeBinDir(["npm"])
+  const bin = makeBinDir(["npm", "fake-cli"])
   const start = () =>
     makeHarnessLifecycleManager({
       agents: fakeAgentRuntime({

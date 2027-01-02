@@ -34,7 +34,7 @@ const controlledSetup = () => {
 const makeLifecycle = async (
   harnessSetup: NonNullable<Parameters<typeof makeHarnessLifecycleManager>[0]["harnessSetup"]>
 ) => {
-  const bin = makeBinDir(["brew"])
+  const bin = makeBinDir(["brew", "fake-cli"])
   const agents = fakeAgentRuntime({
     catalog: [installableDefinition],
     discoverHarnesses: Effect.succeed([]),
