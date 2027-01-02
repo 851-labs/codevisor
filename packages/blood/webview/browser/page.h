@@ -139,6 +139,10 @@ void send_news(void);
 // How large the page is in its place, in pixels, and how much smaller than in real life a made-up device is then.
 typedef struct { int width, height; double device_scale; } Fit;
 Fit fit_of(const Page *page);
+// Chromium has begun with it. The page takes the browser.
+void join_page(Page *page, cef_browser_t *browser);
+// One that can be light or dark is what the app is, also where the person chose something else than the system has.
+void dress_pages(bool is_dark);
 void close_page(Page *page, bool at_once);
 bool send_method(cef_browser_host_t *host, int number, const char *method, const char *params);
 void set_device(Page *page, const void *json, size_t size);

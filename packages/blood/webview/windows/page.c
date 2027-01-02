@@ -166,6 +166,7 @@ static void forget_browser(void) {
     browser.process = browser.to = browser.listener = NULL;
     browser.has_ended = false;
 }
+static uint8_t is_dark;
 static bool start_browser(void) {
     SECURITY_ATTRIBUTES inherited = {.nLength = sizeof inherited, .bInheritHandle = TRUE};
     HANDLE theirs[2] = {0}, from = NULL;
@@ -176,7 +177,10 @@ static bool start_browser(void) {
                             SetHandleInformation(from, HANDLE_FLAG_INHERIT, 0) && launch(theirs);
     for (int i = 0; i < 2; i++) if (theirs[i]) CloseHandle(theirs[i]);
     if (is_started) browser.listener = CreateThread(NULL, 0, hear, from, 0, NULL);
-    if (browser.listener) return true;
+    if (browser.listener) {
+        tell(0, ASK_DARK, &is_dark, 1, NULL, 0);
+        return true;
+    }
     if (from) CloseHandle(from);
     forget_browser();
     return false;
@@ -239,6 +243,10 @@ void web_keep(const uint8_t *folder, size_t length, const uint8_t *cache, size_t
     (void)size;
 }
 int32_t web_start(void) { return start_browser(); }
+void web_dark(int32_t is) {
+    is_dark = is != 0;
+    tell(0, ASK_DARK, &is_dark, 1, NULL, 0);
+}
 
 static Slot *new_slot(uint32_t slot) {
     AcquireSRWLockExclusive(&guard);

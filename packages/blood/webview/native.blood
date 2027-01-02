@@ -9,6 +9,8 @@ pub extern service Native {
     /// release always has the folder of the Swift app, and not yet on Windows.
     fn keep(profile: [u8], cache: [u8]) = "web_keep"
     fn start() -> i32 = "web_start"
+    /// Whether pages that can be either are dark. Not yet on a Mac.
+    fn dark(is: i32) = "web_dark"
     fn open(slot: u32, address: [u8], proxy: [u8]) -> u64 = "web_open"
     fn release(handle: u64) = "web_release"
     fn action(slot: u32, action: i32, url: [u8]) = "web_action"
@@ -65,6 +67,7 @@ pub bundle Platform = { Native, Live }
 pub layer Live: Pages needs { Native, ui.WindowHost } {
     fn start() -> bool { Native.start() == 1 }
     fn stop() { Native.stop() }
+    fn dark(is: bool) { Native.dark(if is { 1 } else { 0 }) }
     fn open(host: u64, page: Page, address: str, proxy: str) -> bool {
         let view = Native.open(page.slot, address, proxy)
         if view == 0 { return false }

@@ -18,6 +18,7 @@
 #include "../protocol.h"
 
 extern void web_keep(const uint8_t *profile, size_t length, const uint8_t *cache, size_t size);
+extern void web_dark(int32_t is);
 extern int32_t web_start(void);
 extern uint64_t web_open(uint32_t slot, const uint8_t *url, size_t length, const uint8_t *proxy, size_t size);
 extern int32_t web_attach(uint64_t host, uint32_t slot, uint64_t view);
@@ -103,6 +104,10 @@ static void visit(uint32_t slot, const char *page) {
     go_to(slot, page);
     assert(hears(slot, "\"finished\":true"));
 }
+static void visit_dark(uint32_t slot) {
+    visit(slot, "<script>document.title = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'</script>");
+    assert(strstr(said, "\"title\":\"dark\""));
+}
 static bool shows(uint32_t slot, uint32_t color) {
     GuestPicture p = {0};
     uint32_t middle = 0;
@@ -153,7 +158,7 @@ static void *serve(void *context) {
         asked[size > 0 ? size : 0] = 0;
         const char *cookies = strcasestr(asked, "\r\ncookie: ");
         cookies = cookies ? cookies + strlen("\r\ncookie: ") : "none\r";
-        const int length = snprintf(page, sizeof page, "<title>Came with: %.*s</title><body style='background:rgb(1,2,3)'>"
+        const int length = snprintf(page, sizeof page, "<title>Came with: %.*s</title><style>:root{color-scheme:light dark;background:light-dark(rgb(1,2,3),black)}</style>"
                                     "<input autofocus oninput='document.title = this.value'>", (int)strcspn(cookies, "\r"), cookies);
         const int all = snprintf(whole, sizeof whole,
                                  "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n"
@@ -205,6 +210,7 @@ static int answer(char *out, size_t room, const char *format, int id, const char
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     const uint64_t begun = now_ms();
+    web_dark(1);
     assert(web_start());
     open_page(1, "data:text/html,<title>First %22page%22</title><body style='background:rgb(0,128,255)'>");
     assert(hears(1, "\"finished\":true") && strstr(said, "\"started\":true") && strstr(said, "First \\u0022page\\u0022"));
@@ -214,6 +220,12 @@ int main(void) {
     double scale;
     assert(web_live(1, &width, &height, &scale, &background) == 1 && width == WIDTH && height == HEIGHT && background == 0x0080ff);
     act(1, ACTION_SHOW, "");
+
+    // One that can be light or dark is what the app is, and hears when that changes.
+    visit(1, "<style>:root{color-scheme:light dark;background:light-dark(white,black)}</style>");
+    assert(shows(1, 0x000000));
+    web_dark(0);
+    assert(shows(1, 0xffffff));
 
     visit(1, "<title>Second</title>find me, find me");
     assert(strstr(said, "\"back\":1"));
@@ -312,16 +324,20 @@ int main(void) {
     assert(shows(3, 0x010203));
     press(3, 38, 'a', 'a', 0);
     assert(hears(3, "\"title\":\"a\""));
+    web_dark(1);
+    assert(shows(3, 0x000000));
+    visit_dark(3);
     visit_machine(4, port, "Came with: lasting=1; session=2");
 
     // A page that crashes says so, and can be loaded again. So can all when the whole browser ends by itself.
     act(1, ACTION_VISIT, "chrome://crash");
     assert(hears(1, "\"error\":-1000"));
-    visit(1, "<title>After the crash</title>");
+    visit_dark(1);
     end_browser(SIGKILL);
     assert(hears(1, "\"error\":-1000"));
     act(1, ACTION_VISIT, "data:text/html,<title>A new browser</title><body style='background:rgb(9,8,7)'>");
     assert(hears(1, "\"finished\":true") && strstr(said, "A new browser") && shows(1, 0x090807));
+    visit_dark(1);
 
     const uint64_t ending = now_ms();
     web_stop();

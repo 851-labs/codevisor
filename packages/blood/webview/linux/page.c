@@ -376,6 +376,7 @@ static bool launch(int theirs) {
     (void)posix_spawn_file_actions_destroy(&files);
     return is_started;
 }
+static uint8_t is_dark;
 static bool start_browser(void) {
     int pair[2];
     if (browser.socket >= 0) return true;
@@ -387,8 +388,10 @@ static bool start_browser(void) {
     browser.end = 0;
     const bool is_started = theirs >= 0 && launch(theirs);
     if (theirs >= 0) close(theirs);
-    if (is_started) guests_listen(browser.socket, hear);
-    else close_ear();
+    if (is_started) {
+        guests_listen(browser.socket, hear);
+        tell(0, ASK_DARK, &is_dark, 1, NULL, 0);
+    } else close_ear();
     return is_started;
 }
 
@@ -401,6 +404,10 @@ void web_keep(const uint8_t *folder, size_t length, const uint8_t *cache, size_t
     snprintf(kept_cache, sizeof kept_cache, CACHE_SWITCH "%.*s", (int)size, (const char *)cache);
 }
 int32_t web_start(void) { return start_browser(); }
+void web_dark(int32_t is) {
+    is_dark = is != 0;
+    tell(0, ASK_DARK, &is_dark, 1, NULL, 0);
+}
 
 static bool ask_open(const Slot *s, const uint8_t *url, size_t length) {
     const Opening opening = {.place = s->place, .address_size = (uint32_t)length};
