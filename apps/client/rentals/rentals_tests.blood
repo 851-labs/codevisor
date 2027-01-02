@@ -37,7 +37,7 @@ priv fn settle(mut s: State, known: client.workspaces.Snapshot, mut c: ui.Cmds<M
     let last = core.RequestId.new(0)
     for _ in 0..4 {
         let m = s.ask(known) ?? return last
-        if m is .Listing(id) | .Waking(_, id) | .Returning(_, id) { last = id }
+        if m is .Listing(id) | .Waking(_, id) { last = id }
         s.on(move m, known, mut c)
     }
     last
@@ -194,7 +194,8 @@ test "a machine that nobody wants is given back until its server has answered" {
         let known = world(.Connecting)
         s.release("box")
         s.release("box")
-        let id = settle(mut s, known, mut c)
+        let .Some(.Returning(_, id)) = s.ask(known) else { return assert false }
+        s.on(.Returning("box", id), known, mut c)
         s.on(.Event(Event { id, answer: .Removed(.Err(.Interrupted { reason: "Away" })) }), known, mut c)
         assert s.unreturned() == ["box"]
         s.on(.ReturnAgain("box"), known, mut c)
