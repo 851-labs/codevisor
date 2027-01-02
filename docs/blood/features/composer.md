@@ -20,7 +20,7 @@ Return accepts a suggestion or submits, ⌘Return queues during work, ⇧Return 
 
 The server may supply a text resource alongside even a short prompt. Up and Down include it when the text field’s full UTF-16 byte count matches the inline text. Swift skips all such entries, which can leave the history empty after reopening a chat. Partial and unknown previews stay out of history.
 
-Send and Return check the same conditions. The tooltip and accessible help explain a blocked action, including a missing model in New Chat. A chat already using the agent’s default can keep it.
+Send and Return check the same conditions. The tooltip and accessible help explain a blocked action, including a missing model in New Chat. New Chat gives the reason of the machine, the sandbox or the project itself, such as “Small is full” or why a machine is offline. When the machine is back, Send is too. A chat already using the agent’s default can keep it.
 
 Queued messages sit above the editor in machine order. Select the text to edit it, Return to save or Escape to cancel. The original editor keeps its selection, undo stack, files and quotes. The draft database keeps that message even during a queue edit. The one being edited is highlighted, and choosing another takes that one up instead. Dragging or ⌥↑ and ⌥↓ moves a message. Send Now takes it out of line, where the agent can take a message in the middle of a turn. Remove also ends an edit of it. The menu of a row has all of this. What another agent, an app or an event sent can be moved, sent and removed, but not edited. Up to 220 points of the queue show, and more scrolls. A question of the agent stands above the queue. When the machine refuses an edit, the queue keeps the words from before, and the new ones show as not delivered with the reason. While Stop is pending its button becomes a spinner.
 
@@ -50,7 +50,7 @@ The command list floats eight points above the card so opening it leaves the car
 
 ## Parity check
 
-Switching projects on one machine keeps uploads. Switching machines re-uploads staged files and ignores late old-host completions. Revalidate carried model choices. An explicit pick wins. Restoring a draft must leave new-workspace defaults intact. Show a dismissible notice when a previously offered model disappears.
+Switching projects on one machine keeps uploads. Switching machines re-uploads staged files and ignores late old-host completions. Tried with two live machines: the files went up to the second by themselves, also while one was still on its way to the first. Revalidate carried model choices. An explicit pick wins. Restoring a draft must leave new-workspace defaults intact. Show a dismissible notice when a previously offered model disappears.
 
 Related Swift tests include [ComposerAttachmentRetarget](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/ComposerAttachmentRetargetTests.swift), [ComposerMachineSelectionPersistence](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/ComposerMachineSelectionPersistenceTests.swift), [ComposerPromptHistory](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/ComposerPromptHistoryTests.swift).
 
@@ -64,7 +64,7 @@ In one Linux session I pasted a PNG, chose a text file in the desktop file choos
 
 Return sent the four files to a scratch chat. During a streaming reply I replaced a selection, undid the replacement with its selection restored, redid it and inserted text in the middle. Ctrl+Return queued the exact edited message. Stop ended that answer and the next queued turn began with the new draft still focused.
 
-The ring starts with the transcript’s context measurement. During a turn it follows the main agent’s usage updates, keeping the previous window size when only the count arrives. A context-only event skips transcript layout and leaves text selection and undo alone. The read at the end of a turn also covers agents that send no live measurements.
+The ring starts with the transcript’s context measurement. During a turn it follows the main agent’s usage updates, keeping the previous window size when only the count arrives. A context-only event skips transcript layout and leaves text selection and undo alone. The read at the end of a turn also covers agents that send no live measurements. Harness in the inspector reads the limits of the account and the context again whenever a turn of its chat begins or ends, and every two minutes meanwhile.
 
 If a saved model is missing from a populated catalog, New Chat shows its name and asks for a replacement. Dismiss returns focus to the message without allowing a silent switch to the default. Keep the missing ID with the draft so a later catalog can restore it.
 
@@ -84,11 +84,8 @@ Photos and films can be dropped straight from the Photos app, and keep their nam
 
 - [ ] (M) Confirm marked text without sending, and keep selection and undo with dead keys and input methods on Mac and Windows.
 - [ ] (S) Check attachments, a remote chat and a side chat after updating the signed Mac app. Text in a chat and in a new chat came across, and back.
-- [ ] (S) Check Send with a missing model, while connecting and while a sandbox is being checked, full or unavailable. The empty and ready messages work in a live chat.
 - [ ] (S) Show when the agent or Codevisor is updating or installing. Keep waiting messages visible, offer Install or Retry when appropriate and show a provider’s refusal without suggesting a retry. Check with an actual installer and provider.
 - [ ] (M) Check the narrow controls with a busy agent and match the Swift card rim, shadow and spacing in both appearances. This waits for client-look.
-- [ ] (M) See account limits without reopening the chat.
-- [ ] (M) Re-upload local files when changing machines. Verify with two live machines.
 - [ ] (S) Check spoken names, availability and progress with a screen reader.
 
 ## Swift references
