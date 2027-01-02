@@ -5,7 +5,7 @@ fn State.browser_command(mut s: State, move command: client.browser_control.Comm
     match move command {
         .Disconnect(scope) => s.disconnect_browser(scope)
         .Authorize(scope) => {
-            let w = scope.workspace(s.known) ?? return
+            let .Some(w) = scope.workspace(s.known) else { s.authorize_bot(scope); return }
             let id = w.id.clone()
             let old = s.pages.find_index({ page => page.id() == id })
             if old is .None { s.pages.push(s.workspace_page(w)) }
@@ -17,6 +17,16 @@ fn State.browser_command(mut s: State, move command: client.browser_control.Comm
             if move call.response(move answer) is .Some(reply) { s.shell.browser_replies.push(move reply) }
         }
     }
+}
+
+/// The page of a bot is there from then on, also if nobody has opened the bot yet.
+priv fn State.authorize_bot(mut s: State, scope: client.browser_control.Scope) {
+    let (key, _) = s.bots.bot_of(scope.machine, scope.chat) ?? return
+    // The next news of the bot bring the time.
+    if !s.bots.prepare(key, 0) { return }
+    let id = scope.chat.clone()
+    let owner = scope.owner()
+    s.bots.docks { _, mut page => if page.locate_chat(id).is_some() { let _ = page.authorize_browser(owner) } }
 }
 
 /// Does what shows nowhere in the window, and says whether it did.
@@ -31,14 +41,19 @@ pub fn State.takes_quietly(mut s: State, command: client.browser_control.Command
 
 priv fn State.control_browser(mut s: State, call: client.browser_control.Call, mut cmds: ui.Cmds<Msg>)
     -> client.web.Answer {
-    let w = call.scope.workspace(s.known) ?? return .Refused("Chat is unavailable")
-    let id = w.id.clone()
-    let i = s.pages.find_index({ page => page.id() == id }) ?? return .Refused("Browser workspace closed")
     let action = match move call.action() { .Ok(a) => move a, .Err(why) => return .Refused(why.words()) }
     // A path of another machine would name another file here, which is none of its business.
     if call.names_files() && call.scope.machine.text != "local" {
         return .Refused("The built-in browser can’t take files from another machine yet")
     }
+    let .Some(w) = call.scope.workspace(s.known) else {
+        let (key, _) = s.bots.bot_of(call.scope.machine, call.scope.chat) ?? return .Refused("Chat is unavailable")
+        return cmds.scope({ (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut c =>
+            s.bots.browse(key, call.scope.owner(), action, mut c)
+        }
+    }
+    let id = w.id.clone()
+    let i = s.pages.find_index({ page => page.id() == id }) ?? return .Refused("Browser workspace closed")
     cmds.scope({ (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut c =>
         s.pages[i].browser_control(call.scope.owner(), action, mut c)
     }

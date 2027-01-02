@@ -68,6 +68,9 @@ priv fn State.new_target(mut s: State, channel: client.web.Channel) -> client.we
     s.browser_serial += 1
     client.web.Target { owner: channel.clone(), id: "target-${s.browser_serial}" }
 }
+fn State.is_driven(s: State, tab: u64, pane: kit.dock.PaneId) -> bool {
+    s.tabs[tab].leaves.any({ l => l.pane == pane && l.content is .Browser(page) && page.owner().is_some() })
+}
 /// What a page of a chat opened belongs to the chat too, which hears of it. The page beside it may be the person's.
 fn State.hand_down(mut s: State, source: u64, pane: kit.dock.PaneId, mut part: client.browser.State) {
     for j in 0..s.tabs[source].leaves.len() {

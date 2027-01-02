@@ -74,6 +74,21 @@ pub fn Pages.apply_layout(
     result
 }
 
+/// What the conversation of a bot wants of its web pages, which stand beside it.
+pub fn Pages.browse(
+    mut p: Pages, key: str, owner: client.web.Channel, action: client.web.Action, mut cmds: ui.Cmds<Msg>
+) -> client.web.Answer {
+    let i = p.pages.find_index({ item => item.key == key }) ?? return .Refused("Chat is unavailable")
+    let .Mounted(w, page) = move std.mem.replace(mut p.pages[i].state.deck, .Cached)
+        else { return .Refused("Chat is unavailable") }
+    let answer = cmds.scope({ (move m: client.pages.Msg) -> Msg => .Dock(move m) }) { mut c =>
+        page.browser_control(owner, action, mut c)
+    }
+    page.fold_hosted()
+    p.pages[i].state.deck = .Mounted(move w, move page)
+    move answer
+}
+
 /// Gives the keyboard to the split on that side. False if there is none.
 pub fn Pages.focus_toward(mut p: Pages, key: str, side: kit.dock.Side, mut cmds: ui.Cmds<Msg>) -> bool {
     let i = p.pages.find_index({ item => item.key == key && item.state.home() }) ?? return false
