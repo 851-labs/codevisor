@@ -47,7 +47,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
 fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let now = cmds.now()
     s.hear_desktop(m)
-    if live_message(m) is .Some(live) { return s.handle(.Computer(live.clone()), mut cmds) }
+    if move live_message(m) is .Some(live) { return s.handle(move live, mut cmds) }
     match move m {
         .ArchiveChild(child) => s.request_archive(move child, mut cmds)
         .LayoutReadFailed(reason) => s.say_layouts_failed(move reason, mut cmds)
@@ -67,8 +67,10 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 .Changed(_) | .Writing(_) => {}
             }
         }
-        .Computer(m) => cmds.scope({ (move m: client.live_view.Msg) -> Msg => .Computer(move m) }) { mut c =>
-            s.computer.on(move m, mut c)
+        .Computer(view, m) => {
+            cmds.scope({ (move m: client.live_view.Msg) -> Msg => .Computer(view, move m) }) { mut c =>
+                s.computer.on(view, move m, mut c)
+            }
         }
         .ChromeSetup(m) => {
             let target = s.computer_target()

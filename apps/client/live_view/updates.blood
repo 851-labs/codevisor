@@ -4,16 +4,19 @@ namespace client.live_view
 /// Which of the two pictures of a live view some pixels are for.
 @derive(Copy, Eq) pub enum Layer { App, Pointer }
 
-/// Nothing for what a live view has no use for. `show` puts pixels where the window draws from.
+/// For the live view of this number. Nothing for what it has no use for. `show` puts pixels where the window draws
+/// from.
 pub fn State.understand(
-    s: State, move update: client.computer.Update, show: (rfb.Bitmap, Layer) -> Option<kit.video.Surface>
+    s: State, number: u64, move update: client.computer.Update
+    show: (rfb.Bitmap, Layer) -> Option<kit.video.Surface>
 ) -> Option<Msg> {
-    let m: Msg = match move update {
+    let one = s.view(number)?
+    let news: News = match move update {
         .Waiting => .Waiting
-        .Starting(title) => .Starting(move title)
+        .Starting(title) => .Starting(move title), .Renamed(title) => .Renamed(move title)
         .HidePointer => .Cursor(.None)
         .Pointer { shape, x, y, hot } => {
-            if !s.has_picture() { return .None }
+            if !one.has_picture() { return .None }
             let shape = show(shape, .Pointer) ?? return .None
             .Cursor(.Some(kit.video.Cursor {
                 shape, x: x.to_f32(), y: y.to_f32(), hot_x: hot.to_f32(), hot_y: hot.to_f32()
@@ -27,15 +30,15 @@ pub fn State.understand(
             .Connection(.Failed(reason)) => failed(reason)
             .Notice(message) => .Failed(move message)
             .OffScreen(why) => .OffScreen(why.is_some())
-            .Picture { frame, number } => {
-                if !s.expects(number) { return .None }
+            .Picture { frame, number: frame_number } => {
+                if !one.expects(frame_number) { return .None }
                 let .Pixels(pixels) = frame else { return .None }
-                if show(pixels, .App) is .Some(surface) { .Picture(surface, number) }
+                if show(pixels, .App) is .Some(surface) { .Picture(surface, frame_number) }
                 else { .Failed("Couldn’t display the live view.") }
             }
             // A desktop cursor reports the hotspot within its image, not the agent's position.
             .Cursor { .. } => return .None
         }
     }
-    .Some(move m)
+    .Some(.Heard(move news))
 }

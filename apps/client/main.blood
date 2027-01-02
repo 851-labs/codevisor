@@ -281,6 +281,7 @@ struct App {
     browser_host: browser_control.live.Window = browser_control.live.Window.new()
     browser: webview.Window = webview.Window.new()
     devices: Devices = Devices {}
+    previews: Vec<PreviewSlot> = []
     output: playback.Output = playback.Output.new()
     transition: Transition = .Idle
     window: window.State

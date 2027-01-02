@@ -110,7 +110,7 @@ priv fn follow(
 }
 
 pub enum SimulatorJob { Input(Vec<u8>), Close }
-pub enum StreamEvent { Desktop(client.desktops.Event), Simulator(Vec<u8>) }
+pub enum StreamEvent { Desktop(client.desktops.Event), Simulator(Vec<u8>), Renamed(str) }
 
 pub fn run_simulator(
     end: std.sync.Channel<worker.WorkerEnd<SimulatorJob, StreamEvent>>, machine: client.workspaces.MachineId, udid: str

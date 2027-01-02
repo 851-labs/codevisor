@@ -12,6 +12,8 @@ struct Media {
     /// How often the other side is asked. A single window can leave the screen at any time, so it is asked more often.
     beat_ms: u64 = 8000
     off_screen: Option<str> = .None
+    /// What the host calls it. An agent's live view goes on with the next app that the agent uses.
+    name: str = ""
     /// Under which number the window finds the newest picture.
     viewer: u64 = 0
     connection: client.desktops.Connection, events: Vec<StreamEvent> = []
@@ -71,6 +73,7 @@ fn Stream.start(
     media.meter.decoder = owner.decoder.clone()
     media.codec = owner.codec
     media.displays = std.mem.replace(mut owner.initial, Displays {})
+    media.name = owner.title.clone()
     media.events.push(.Desktop(.Connection(move connection)))
     .Connected { owner: move owner, media: move media }
 }
@@ -205,6 +208,10 @@ priv fn Media.answer(mut m: Media, answer: Option<Host>, now: u64) {
     if host.status == "reconnecting" { m.fail(.NetworkBlocked); return }
     if host.status != "connecting" && host.status != "viewing" { m.fail(host.failure()); return }
     if !m.displays.choices.is_empty() { m.displays.read(host) }
+    else if host.displays.len() == 1 && host.displays[0].name != m.name {
+        m.name = host.displays[0].name.clone()
+        m.events.push(.Renamed(m.name.clone()))
+    }
     if host.message != m.off_screen {
         m.off_screen = host.message.clone()
         m.events.push(.Desktop(.OffScreen(host.message.clone())))

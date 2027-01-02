@@ -114,7 +114,8 @@ fn Workers.run_while(
         defer std.tasks.Task.cancel(move review)
         let documents = fork { k.documents.run(folders.profile) }
         defer std.tasks.Task.cancel(move documents)
-        let watching = fork { provide { mac_host.ThisMac } { computer.live.run(k.preview_end) } }
+        let previews = k.previews.starts()
+        let watching = fork { provide { mac_host.ThisMac } { computer.live.run(previews) } }
         defer std.tasks.Task.cancel(move watching)
         let directing = fork {
             if controls_workspace { control.live.run(k.control_end, [s.id.clone() for s in servers]) }
@@ -170,7 +171,7 @@ fn Workers.run_while(
 fn Workers.close(move k: Workers) {
     let Workers { search, search_end, browser, browser_end, saves, saves_end, local, local_end, terminals,
         terminal_end, storage, storage_end, reports, reports_end, downloads, downloads_end, records, records_end,
-        previews, preview_end, control_line, control_end, audio, audio_end, macs, sound, sound_end, phone,
+        previews, control_line, control_end, audio, audio_end, macs, sound, sound_end, phone,
         phone_end, desktops: screens, machines, chats, chats_end, updates,
         updates_end, documents, filing, filing_end, startup, startup_end, layouts, layouts_end, bots, bots_end, setup,
         setup_end, bodies, bodies_end, agents, agents_end, plugins, plugins_end, skills, skills_end, models,
@@ -214,7 +215,7 @@ fn Workers.close(move k: Workers) {
     saves.close(move saves_end)
     shots.close(move shots_end)
     frames.close(move frames_end)
-    previews.close(move preview_end)
+    worker.Sessions.close(move previews)
     control_line.close(move control_end)
     worker.Sessions.close(move macs)
     sound.close(move sound_end)

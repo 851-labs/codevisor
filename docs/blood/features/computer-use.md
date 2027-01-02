@@ -109,6 +109,8 @@ An agent's app believes that it is in front while a turn lasts, so menus and sho
 
 The client publishes the window of each chat, `AppPreviews` in the Mac library films it once somebody watches, and not before. Another window takes the place of the old one in the same stream. Up to four viewers can watch. Somebody who watches keeps the app in the menu.
 
+Every chat that can be seen in the window has a live view of its own, whichever of them has the keyboard: chats beside each other, and one that floats. There are up to four at once. Its place and size count for its chat. A chat that had none yet begins with the size that was chosen last, as in the Swift app.
+
 On one's own Mac the app is host and viewer at once. An endpoint can't connect to itself, so that viewer has another one with a key of its own, which no relay knows.
 
 It belongs to its chat and stands at the top right of it, above the composer and inside the split. It shows while there is a picture and goes with the app, with a window that is minimized, hidden or on another Space, and at once when somebody presses Stop. A click brings the app to the front on this computer. For an agent on another one it opens that machine's desktop.
@@ -150,10 +152,11 @@ The local preview samples a 64-pixel crop of that same pointer with its tip at t
 - [x] The sheet says that System Settings asks for an administrator’s password or Touch ID, until both permissions are there.
 - [x] Click by position in an app behind four other windows of three apps, in full and partly covered: every window is back in its place afterwards, with the client, another app and an app beside it as the active one.
 - [x] See a full-screen window from another Space, and a window behind a full-screen app.
+- [x] Two chats side by side each show the app of their agent, with its pointer: [live-view-two-chats.png](screens/live-view-two-chats.png). Moving, closing or clicking one leaves the other alone.
+- [x] A click on the live view brings the app to the front, above all others, and the menu calls it by its name, also after the agent went on to another app.
 
 ## Left
 
-- [ ] (M) Watch an agent that uses an app on another computer, with its pointer, and open that desktop from the live view. Simulated answers work.
-- [ ] (M) Two chats side by side each show the app of their agent. Now only the one that had the keyboard last does.
+- [ ] (M) Watch an agent that uses an app on another computer, with its pointer, and open that desktop from the live view. Simulated answers work. The pointer isn't sent yet: the host films the window alone, in both apps.
 - [ ] (S) Keep the order of the windows after a click by position when the active app has no window at all, such as the Finder after a click on the desktop. macOS then puts the others below the clicked one, in both apps.
-- [ ] (S) Open a recording from the chat where the agent put it, with a real agent. The practice agent can't write its own answers.
+- [ ] (S) Show a recording in the chat where the agent put it. The tool gives the agent a picture in Markdown that names the video. A practice agent that answered with exactly that got only its alternative text, and no video.

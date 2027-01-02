@@ -6,7 +6,7 @@ priv const COMPOSER_BOTTOM: f32 = kit.SPACE_L
 priv const GAP: f32 = kit.SPACE_L + 1.0
 priv const FADE_HEIGHT: f32 = 24.0
 
-/// `live` shows the app that the agent of this chat uses, over the transcript.
+/// One of the `live` views shows the app that the agent of this chat uses, over the transcript.
 pub fn State.draw(
     s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, header: transcript.Header = transcript.Header {}
     live: client.live_view.State = client.live_view.State.new()
@@ -79,11 +79,11 @@ pub fn State.draw(
             end = bottom
         }
         draw_fade(y - above - extra, size, p, mut v)
-        if live.visible() {
+        if live.of(s.chat) is .Some(one) && one.visible() && one.number() is .Some(number) {
             let room = ui.Size { w: size.w, h: std.num.max(0.0, y - above - extra - header.h) }
             kit.place(mut v, "live", ui.Rect.new(0.0, header.h, room.w, room.h)) { mut v =>
-                v.scope("view", { (move m: client.live_view.Msg) -> Msg => .Live(move m) }) { mut v =>
-                    live.draw(room, p, mut v)
+                v.scope("view", { (move m: client.live_view.Msg) -> Msg => .Live(number, move m) }) { mut v =>
+                    one.draw(room, p, mut v)
                 }
             }
         }

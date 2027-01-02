@@ -55,7 +55,7 @@ pub enum Msg {
     Viewer(u64, ViewerAction), CloseTranscript(u64)
     Simulator(client.simulator.Msg)
     Setup(client.desktop_setup.pane.Msg), SetupChanged, PollSetup
-    Computer(client.live_view.Msg)
+    Computer(u64, client.live_view.Msg)
     ChromeSetup(client.chrome_setup.Msg)
     ComputerSetup(client.computer_setup.Msg)
     BrowserConsent(u64, kit.DialogMsg)

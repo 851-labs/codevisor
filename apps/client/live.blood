@@ -29,8 +29,7 @@ struct Workers {
     priv frames_end: std.sync.Channel<worker.WorkerEnd<simulators.drawing.Job, simulators.drawing.Drawn>>
     priv local_end: std.sync.Channel<worker.WorkerEnd<profile.Job, launch.Change>>
     priv saves_end: std.sync.Channel<worker.WorkerEnd<saving.Job, media.Saved>>
-    previews: worker.ClientEnd<computer.Request, computer.Event>
-    priv preview_end: std.sync.Channel<worker.WorkerEnd<computer.Request, computer.Event>>
+    previews: worker.Sessions<computer.live.Job, computer.Update>
     control_line: worker.ClientEnd<control.live.Answer, control.live.Pending>
     priv control_end: std.sync.Channel<worker.WorkerEnd<control.live.Answer, control.live.Pending>>
     macs: worker.Sessions<mac_viewer.live.Job, mac_viewer.live.Output>
@@ -152,7 +151,6 @@ fn Workers.open() -> Workers {
     let (rentals, rentals_end) = calls.Line.open<rentals.live.Question, rentals.Event>()
     let (review, review_end) = calls.Line.open<checkout.ReviewQuestion, workspaces.ReviewEvent>()
     let documents = checkout.DocumentLines.open()
-    let (previews, preview_end) = worker.open<computer.Request, computer.Event>()
     let (control_line, control_end) = worker.open<control.live.Answer, control.live.Pending>()
     let (terminals, terminal_end) = worker.open<console.Job, workspaces.TerminalEvent>()
     let (chats, chats_end) = chats.live.open()
@@ -164,7 +162,8 @@ fn Workers.open() -> Workers {
         downloads: move downloads, downloads_end: move downloads_end
         records: move records, records_end: move records_end, saves: move saves, saves_end: move saves_end
         frames: move frames, frames_end: move frames_end
-        shots: move shots, shots_end: move shots_end, previews: move previews, preview_end: move preview_end
+        shots: move shots, shots_end: move shots_end
+        previews: worker.open_sessions<computer.live.Job, computer.Update>(computer.VIEWS)
         control_line: move control_line, control_end: move control_end
         macs: worker.open_sessions<mac_viewer.live.Job, mac_viewer.live.Output>(16)
         desktops: worker.open_sessions<desktops.Request, desktops.Event>(16)

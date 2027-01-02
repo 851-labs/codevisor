@@ -5,9 +5,9 @@ priv const CORNERS: [(Corner, str, client.icons.Icon); 4] = [
     (.TopLeft, "Top Left", .CornerTopLeft), (.TopRight, "Top Right", .CornerTopRight)
     (.BottomLeft, "Bottom Left", .CornerBottomLeft), (.BottomRight, "Bottom Right", .CornerBottomRight)
 ]
-fn State.menu(s: State, t: client.computer.Target, play: Playback) -> ui.Menu<Msg> {
+fn View.menu(v: View) -> ui.Menu<Msg> {
     let menu = ui.Menu.new<Msg>()
-    if t.is_here() && play.title() is .Some(title) {
+    if v.target.is_here() && v.session is .Following(_, play) && play.title() is .Some(title) {
         menu.item("Show $title", .Press)
         kit.add_menu_symbol(mut menu, client.icons.Icon.AppWindow.symbol())
         menu.enabled(play is .Live { .. })
@@ -15,7 +15,7 @@ fn State.menu(s: State, t: client.computer.Target, play: Playback) -> ui.Menu<Ms
     menu.item("Refresh", .Retry)
     kit.add_menu_symbol(mut menu, client.icons.Icon.Again.symbol())
     menu.line()
-    let corner = s.placement.corner()
+    let corner = v.placement.corner()
     kit.submenu(mut menu, "Move to", client.icons.Icon.MoveTo.symbol()) { mut sub =>
         for (one, name, icon) in CORNERS {
             sub.item(name, .Move(one))
@@ -25,7 +25,7 @@ fn State.menu(s: State, t: client.computer.Target, play: Playback) -> ui.Menu<Ms
     }
     menu.item("Reset Size", .ResetSize)
     kit.add_menu_symbol(mut menu, client.icons.Icon.UsualSize.symbol())
-    menu.enabled(s.sizing.area() is .Chosen(_))
+    menu.enabled(v.sizing.area() is .Chosen(_))
     menu.line()
     menu.item("Close", .Dismiss)
     kit.add_menu_symbol(mut menu, client.icons.Icon.Dismiss.symbol())
