@@ -15,6 +15,7 @@ codevisor-update status <record>           say where the change stands
 codevisor-update check <source>            say whether there is a newer version, and change nothing
 codevisor-update fetch <source>            get the newest version ready, without installing it
 codevisor-update hand-over <wish>          give the place of the app that runs to another version, for good
+codevisor-update page <frame> <app> <process> <look>  the page of an update, until the app has a new window (Mac)
 ```
 
 ## How it goes

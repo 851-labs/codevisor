@@ -1,7 +1,7 @@
 /// `codevisor-update <what> <record>`. The app, the server and people at a terminal use it.
 namespace updater
 
-priv const USAGE: str = "usage: codevisor-update keep-early <plan> | prepare <plan> <record> | watch <record> | resume <record> | restore <record> | go-back <record> | tidy <record> | status <record> | check <source> | fetch <source> | hand-over <wish>"
+priv const USAGE: str = "usage: codevisor-update keep-early <plan> | prepare <plan> <record> | watch <record> | resume <record> | restore <record> | go-back <record> | tidy <record> | status <record> | check <source> | fetch <source> | hand-over <wish> | page <frame> <app> <process> <light or dark>"
 
 pub fn main() -> u8 {
     provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
@@ -19,6 +19,7 @@ pub fn main() -> u8 {
             ("fetch", 2) => provide { updater.live.NativeDownloads(updater.live.given_certificates()) } { fetch(args[1]) }
             ("hand-over", 2) => hand_over(args[1])
             ("take-place", 2) => take_place(args[1])
+            ("page", 5) => show_page(args[1], args[2], args[3], args[4])
             _ => refuse(USAGE, 64)
         }
     }
@@ -34,6 +35,13 @@ priv fn hand_over(wish: str) -> u8 needs { updater.Machine, std.sys.Env, std.sys
 priv fn take_place(wish: str) -> u8 needs { updater.Machine, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     let .Some(h) = updater.HandOver.read(wish) else { return refuse("$wish is no wish", 1) }
     if h.run() { 0 } else { refuse("The version stays as it was", 1) }
+}
+
+/// Stands where the old app's window was, from its end until the new one's window is there.
+priv fn show_page(frame: str, app: str, old_process: str, look: str) -> u8 needs { updater.live.Native, std.sys.Stdio } {
+    let old = std.num.parse_i64(old_process) ?? return refuse(USAGE, 64)
+    let icon = "$app/Contents/Resources/AppIcon.icns"
+    if updater.live.Native.show_page(frame, app, old, icon, look) == 0 { 0 } else { refuse("There is no page to show", 1) }
 }
 
 fn refuse(why: str, code: u8) -> u8 needs { std.sys.Stdio } {

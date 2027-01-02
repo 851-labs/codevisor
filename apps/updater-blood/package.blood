@@ -6,6 +6,7 @@ Package {
     ffi: .Some { value: Ffi {
         symbols: ["codevisor_*"]
         common: Link { c_sources: ["native/space.c", "native/processes.c"] }
+        macos: Link { c_sources: ["native/page.m"], c_flags: ["-std=c23", "-fobjc-arc"], frameworks: ["AppKit"] }
         windows: Link { libs: ["user32"] }
     } }
 }
