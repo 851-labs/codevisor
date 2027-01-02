@@ -284,6 +284,10 @@ static const char writing[] = "<body style=margin:0><textarea style='width:100vw
 static const char document[] = "<body style='margin:0;background:rgb(1,1,1)'><a id=a style='display:block;height:100vh' href='#there'></a>"
                                "<script>onhashchange = () => { document.title = 'moved'; a.href = '/next#part' }</script>" CORNER("1,4");
 
+// The other pages of the machine are all alike, and the tests change their body. So that corner lies beside it, over all.
+#define LASTING_CORNER(green_blue) CORNER(green_blue) "<script>corner.style.zIndex = 9; document.documentElement.append(corner)</script>"
+enum { MACHINE_CORNER = 0x010105, AGAIN_CORNER = 0x010106 };
+#define IS_AGAIN(asked) ((strstr(asked, "GET /again") ? AGAIN_CORNER : MACHINE_CORNER) & 0xff)
 static void *attend(void *context) {
     const int client = (int)(intptr_t)context;
     char asked[8192], page[2048], whole[4096];
@@ -292,7 +296,8 @@ static void *attend(void *context) {
     const char *cookies = strcasestr(asked, "\r\ncookie: ");
     cookies = cookies ? cookies + strlen("\r\ncookie: ") : "none\r";
     int length = snprintf(page, sizeof page, "<title>Came with: %.*s</title><style>:root{color-scheme:light dark;background:light-dark(rgb(1,2,3),black)}</style>"
-                          "<input autofocus oninput='document.title = this.value'>", (int)strcspn(cookies, "\r"), cookies);
+                          "<input autofocus oninput='document.title = this.value'>" LASTING_CORNER("1,%d"), (int)strcspn(cookies, "\r"), cookies,
+                          IS_AGAIN(asked), IS_AGAIN(asked));
     if (strstr(asked, "GET /slow")) length = snprintf(page, sizeof page, "%s", slow);
     if (strstr(asked, "GET /writing")) length = snprintf(page, sizeof page, "%s", writing);
     if (strstr(asked, "GET /document")) length = snprintf(page, sizeof page, "%s", document);
@@ -421,6 +426,7 @@ static void visit_guest(uint32_t slot, int port, const char *path, const char *p
     snprintf(address, sizeof address, "http://127.0.0.1:%d%s", port, path);
     snprintf(home, sizeof home, "{\"guest\":\"plugin:%s\"}", plugin);
     assert(web_open(slot, (const uint8_t *)address, strlen(address), (const uint8_t *)home, strlen(home)) && web_attach(1, slot, slot));
+    corner[slot] = MACHINE_CORNER;
     act(slot, ACTION_FOCUS, "");
 }
 static void run(uint32_t slot, const char *script, const char *title) {
@@ -440,17 +446,18 @@ static void stay_a_guest(int port) {
     // The click can still say that it is finished.
     run(8, "location = '/again'", "/again\"");
     assert(hears_since(8, "/again\"", "\"finished\":true") && !strstr(said, "\"links\""));
+    corner[8] = AGAIN_CORNER;
     run(8, "document.title = 'asked ' + confirm('Really?') + prompt('Name?')", "\"title\":\"asked falsenull\"");
     assert(!strstr(said, "\"dialog\""));
     run(8, "document.body.innerHTML = '<a download=a.txt href=\"data:text/plain,a\">a</a>'; document.querySelector('a').click(); setTimeout(() => document.title = 'no file', 400)",
         "\"title\":\"no file\"");
     assert(!strstr(said, "\"downloads\""));
-    run(8, "document.body.innerHTML = '<input type=file style=\"position:fixed;inset:0;width:100%;height:100%\">'; document.querySelector('input').oncancel = () => document.title = 'no choice'",
-        "\"changed\":true");
+    run(8, "document.body.innerHTML = '<input type=file style=\"position:fixed;inset:0;width:100%;height:100%\">'; document.querySelector('input').oncancel = () => document.title = 'no choice'; document.title = 'a file'",
+        "\"title\":\"a file\"");
     click(8, GUEST_LEFT);
     assert(hears(8, "\"title\":\"no choice\"") && !strstr(said, "\"files\""));
     // Nobody can go back in it, or print it.
-    run(8, "document.body.innerHTML = '<p style=\"font-size:200px\">words words words</p>'", "\"changed\":true");
+    run(8, "document.body.innerHTML = '<p style=\"font-size:200px\">words words words</p>'; document.title = 'words'", "\"title\":\"words\"");
     run(8, "getSelection().selectAllChildren(document.body); document.title = 'chosen'", "\"title\":\"chosen\"");
     click(8, GUEST_RIGHT);
     assert(hears(8, "\"menu\":{") && strstr(said, "\"label\":\"Copy\"") && !strstr(said, "\"label\":\"Back\"") && !strstr(said, "Reload"));
