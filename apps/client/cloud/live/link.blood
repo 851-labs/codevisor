@@ -27,7 +27,9 @@ priv fn State.peers(s: State) -> Vec<client.connection.Remote> {
     let local = client.workspaces.Machine { id: here(), name: "", kind: .IMac, reach: .Connecting }
     let list = s.account.roster(local, s.own.device(), .NotSetUp, client.workspaces.reported_kind)
     let rows: Vec<client.connection.Remote> = []
-    for row in list.all {
+    let names = client.machines.names_apart([row.machine.clone() for row in list.all])
+    for i in 0..list.all.len() {
+        let row = list.all[i]
         if row.origin is .ThisComputer {
             if !row.machine.name.is_empty() {
                 rows.push(client.connection.Remote { machine: row.machine.clone(), route: .ThisComputer })
@@ -52,7 +54,8 @@ priv fn State.peers(s: State) -> Vec<client.connection.Remote> {
                 }
             }
         }
-        rows.push(client.connection.Remote { machine: m.clone(), endpoint, route: via })
+        let machine = client.workspaces.Machine { name: names[i].clone(), ..m.clone() }
+        rows.push(client.connection.Remote { machine: move machine, endpoint, route: via })
     }
     move rows
 }
