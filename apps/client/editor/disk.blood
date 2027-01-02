@@ -56,3 +56,12 @@ pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
         }
     }
 }
+
+pub fn State.has_edits(s: State) -> bool {
+    if s.sync is .Vanished | .CheckDisk(.Missed | .Reload | .Follow) | .Checking(.Missed | .Reload | .Follow, _) {
+        return s.history.is_changed()
+    }
+    s.sync is .Removed | .Restoring | .Draft | .Saving(_) | .Writing(_, _) | .Failed(_) | .Offline
+        | .Conflict(_) | .Inspecting(_, _)
+        | .CheckDisk(_) | .Checking(_, _)
+}

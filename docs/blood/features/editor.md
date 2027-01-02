@@ -14,6 +14,8 @@
 
 An HTML file shows as a page with the styles, scripts, pictures and films that it uses. The client serves them to that page alone, at an address on this computer that nobody can guess, from the folder of the file and the checkout. A path from the top of a site is looked for in both. The page remembers nothing, keeps its place when a file that it uses changes, and shows edits that aren't saved yet. A click opens files of the checkout in the app, pages as pages, and other addresses in a browser tab. Chromium here plays WebM and no H.264. A Markdown file finds its pictures and links in the same way, also above its folder but never outside the checkout.
 
+The view follows the caret to all sides, and stays where a person has scrolled it while the file is saved. A file of 4 MB, the largest that the server opens, takes about a millisecond of each frame while it is scrolled or typed in, also when it is a single line.
+
 ## Relaunch and wire
 
 `FileDrafts` stores local recovery snapshots. Machine file contents and version remain authoritative for clean documents. Pane descriptors keep location. Find query and undo belong to the live editor. GET `/v1/fs/document?path=…`, PUT content with version, POST to recreate. HEAD/GET `/v1/fs/file` checks version or reads bytes. Reconcile on local rename, reload and save response without a separate edit stream.

@@ -16,6 +16,9 @@ enum Transfer {
 pub struct State {
     priv marks: Marks = .Needed
     priv generation: u64 = 0
+    /// When the last question for a folder went out, and how long those of this round have taken, in nanoseconds.
+    priv asked_ns: u64 = 0
+    priv round_ns: u64 = 0
     priv active: Active = .None
     priv tree: kit.tree.State
     priv matches: kit.tree.State
@@ -64,6 +67,14 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg> ne
         return .Some(.Checking(client.workspaces.Files.changes(space.machine, space.id)))
     }
     .None
+}
+/// How long until the open folders are looked at again. A hundred thousand files, or a slow line, get more rest: the
+/// looks take a twentieth of the time at most.
+priv fn pause_ms(round_ns: u64) -> i64 {
+    std.num.clamp(round_ns / 1_000_000 * 20, 5000, 120_000).to_i64()
+}
+test "a folder that takes long to list is looked at less often" {
+    assert pause_ms(20_000_000) == 5000 && pause_ms(1_500_000_000) == 30_000 && pause_ms(60_000_000_000) == 120_000
 }
 fn State.visible(s: State) -> view kit.tree.State {
     if s.query.is_empty() { s.tree } else { s.matches }
@@ -169,6 +180,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         .Listing(id) => if s.load is .Waiting(what) {
             s.load = .Loading(what.clone(), .Quiet(id))
+            s.asked_ns = cmds.now()
             cmds.after(std.time.millis(100), .Slow(id))
         }
         .Sending(id) => s.begin_job(id, mut cmds)
@@ -177,10 +189,12 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.show_job(id)
         }
         .Event(.Listed(id, answer)) => if s.awaits_listing(id) {
+            s.round_ns += cmds.now().saturating_sub(s.asked_ns)
             s.listed(id, move answer, cmds.now())
             if s.load is .Ready(_) && s.query.is_empty() {
                 s.generation += 1
-                cmds.after(std.time.millis(5000), .Poll(s.generation))
+                cmds.after(std.time.millis(pause_ms(s.round_ns)), .Poll(s.generation))
+                s.round_ns = 0
             }
         }
         .Poll(generation) => if generation == s.generation && s.load is .Ready(_) && s.query.is_empty() {
