@@ -19,6 +19,8 @@ final class Dictations: Sendable {
   private struct Desk {
     var language = Language.unknown
     var current: Current?
+
+    func run(_ number: UInt64) -> DictationRun? { current?.number == number ? current?.run : nil }
   }
 
   static let shared = Dictations()
@@ -49,12 +51,12 @@ final class Dictations: Sendable {
     return true
   }
 
-  func finish(_ number: UInt64) { desk.withLock { $0.current(number)?.run }?.finish() }
+  func finish(_ number: UInt64) { desk.withLock { $0.run(number) }?.finish() }
 
   func cancel(_ number: UInt64) {
     let run = desk.withLock { desk in
-      guard let run = desk.current(number)?.run else { return DictationRun?.none }
-      desk.current = nil
+      let run = desk.run(number)
+      if run != nil { desk.current = nil }
       return run
     }
     run?.cancel()
@@ -88,8 +90,4 @@ final class Dictations: Sendable {
       }
     }
   }
-}
-
-extension Dictations.Desk {
-  fileprivate func current(_ number: UInt64) -> Dictations.Current? { current?.number == number ? current : nil }
 }
