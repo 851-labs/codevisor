@@ -268,7 +268,7 @@ test "a row opens when the button goes down, once, also where it can't be dragge
     d.send_input(.Down { x: 120.0, y: 12.0 })
     d.send_input(.Move { x: 122.0, y: 20.0 })
     d.send_input(.Move { x: 122.0, y: 77.0 })
-    assert d.page.list.drag is .Some(_)
+    assert d.page.list.drag.card() is .Some(_)
     d.send_input(.Up { x: 122.0, y: 77.0 })
     assert d.page.events[1..] == [
         Event.Selected { id: "a", by: .Click }, .Dropped { id: "a", group: .None, before: .None }
@@ -503,7 +503,7 @@ test "Escape ends a drag for as long as the button is down" {
     assert d.page.list.is_dragging()
     d.key(.Escape)
     d.send_input(.Move { x: 120.0, y: 70.0 })
-    assert !d.page.list.is_dragging() && d.page.list.drag is .Some(_)
+    assert !d.page.list.is_dragging() && d.page.list.drag.card() is .Some(_)
     d.send_input(.Up { x: 120.0, y: 70.0 })
     d.draw_frames(40)
     assert d.page.list.drag is .None && drops(d).is_empty()

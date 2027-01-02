@@ -100,11 +100,10 @@ pub fn State.draw_with(
 
 /// The row under the pointer, when it isn't one of `rows`.
 priv fn State.dragged_row_outside(s: State, rows: [PlacedRow], now: u64) -> Option<PlacedRow> {
-    if !s.is_dragging() { return .None }
-    let .Some(d) = s.drag else { return .None }
-    let slot = s.layout.index.get_cloned(d.id)?
+    let .Held(h) = s.drag else { return .None }
+    let slot = s.layout.index.get_cloned(h.card.id)?
     if rows.any({ row => row.slot == slot }) { return .None }
-    let r = s.rect(d.id, now)?
+    let r = s.rect(h.card.id, now)?
     .Some(PlacedRow { slot, y: r.y - s.top + s.offset(now), metrics: s.layout.slots[slot].metrics_at(s.progress(now)) })
 }
 

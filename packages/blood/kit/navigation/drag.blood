@@ -23,9 +23,8 @@ priv const CARD_FADE_NS: u64 = 200_000_000
 /// What shows where it would go: a line before or after a row, or the heading that would take it.
 @derive(Copy, Eq) enum Mark { Line { x: f32, y: f32, w: f32 }, Heading(u64) }
 @derive(Eq) struct DropPosition { event: Event, mark: Mark }
-/// The card fades in, and fades out from as far as it came.
-@derive(Copy) enum Hand { Holds { since: u64 }, LetGo { since: u64, from: f32 } }
-struct DragState {
+/// What the pointer has taken, as the card that follows it shows it.
+struct Card {
     id: str
     /// The list in the window: its left edge, its top and its width.
     x: f32
@@ -34,15 +33,47 @@ struct DragState {
     /// The pointer in the list's box where the row was taken, and where in the row.
     from_y: f32
     grab: f32
-    hand: Hand
     dy: f32 = 0.0
-    /// How fast the list scrolls under the row, up or down. `generation` tells its timer when to stop.
-    autoscroll_speed: f32 = 0.0
-    generation: u64 = 0
-    drop: Option<DropPosition> = .None
 }
 @budget(max_heap_allocs: 0)
-priv fn DragState.y(d: DragState) -> f32 { d.from_y + d.dy }
+priv fn Card.y(c: Card) -> f32 { c.from_y + c.dy }
+
+/// A row under the pointer. The card fades in from `since` on.
+struct Held { card: Card, since: u64, autoscroll: AutoScroll = .Still, drop: Option<DropPosition> = .None }
+/// How fast the list scrolls under the row, up or down, and which timer does it.
+@derive(Copy, Eq) enum AutoScroll { Still, Runs { speed: f32, turn: u64 } }
+@derive(Copy, Eq) enum Button { Up, Down }
+
+/// From the first movement of a press on a row until nothing of it shows any more.
+enum Drag {
+    None
+    Held(Held)
+    /// Its card fades out from as far as it came. After Escape the button can still be down, and drags nothing.
+    LetGo { card: Card, since: u64, from: f32, button: Button }
+    /// Escape ended it, the card has gone, and the button is still down.
+    Escaped
+}
+fn Drag.card(d: Drag) -> Option<view Card> from { d } {
+    match d {
+        .Held(h) => .Some(h.card)
+        .LetGo { card, .. } => .Some(card)
+        .None | .Escaped => .None
+    }
+}
+/// Whether the button is still down after Escape.
+@budget(max_heap_allocs: 0)
+fn Drag.is_escaped(d: Drag) -> bool { d is .Escaped | .LetGo { button: .Down, .. } }
+/// The button went up, or down anew.
+fn Drag.release_button(mut d: Drag) {
+    d = match move std.mem.replace(mut d, .None) {
+        .LetGo { card, since, from, .. } => .LetGo { card, since, from, button: .Up }
+        .Escaped => .None
+        other => other
+    }
+}
+/// The card has faded, or its row is gone.
+fn Drag.lose_card(mut d: Drag) { d = if d.is_escaped() { .Escaped } else { .None } }
+
 @budget(max_heap_allocs: 0)
 priv fn faded(since: u64, now: u64) -> f32 {
     let left = 1.0 - ui.clamp01(now.saturating_sub(since).to_f32() / CARD_FADE_NS.to_f32())
@@ -50,72 +81,74 @@ priv fn faded(since: u64, now: u64) -> f32 {
 }
 /// How much of the card shows.
 @budget(max_heap_allocs: 0)
-priv fn State.card_opacity(s: State, d: DragState, now: u64) -> f32 {
-    match d.hand {
-        .Holds { since } => if s.is_motion_reduced { 1.0 } else { faded(since, now) }
-        .LetGo { since, from } => from * (1.0 - faded(since, now))
+priv fn State.card_opacity(s: State, now: u64) -> f32 {
+    match s.drag {
+        .Held(h) => if s.is_motion_reduced { 1.0 } else { faded(h.since, now) }
+        .LetGo { since, from, .. } => from * (1.0 - faded(since, now))
+        .None | .Escaped => 0.0
     }
 }
 /// How much of a row shows in its place.
 @budget(max_heap_allocs: 0)
 fn State.row_opacity(s: State, id: str, now: u64) -> f32 {
-    if s.drag is .Some(d) && d.id == id { 1.0 - (1.0 - PALE) * s.card_opacity(d, now) } else { 1.0 }
+    if s.drag.card() is .Some(c) && c.id == id { 1.0 - (1.0 - PALE) * s.card_opacity(now) } else { 1.0 }
 }
 /// Whether the card still comes or goes, or has just gone.
 enum Fade { None, Moving, Over }
 @budget(max_heap_allocs: 0)
 fn State.card_fade(s: State, now: u64) -> Fade {
-    let .Some(d) = s.drag else { return .None }
-    match d.hand {
-        .Holds { since } => if s.is_motion_reduced || now >= since + CARD_FADE_NS { .None } else { .Moving }
+    match s.drag {
+        .None | .Escaped => .None
+        .Held(h) => if s.is_motion_reduced || now >= h.since + CARD_FADE_NS { .None } else { .Moving }
         .LetGo { since, .. } => if now >= since + CARD_FADE_NS { .Over } else { .Moving }
     }
 }
 
 /// A row is under the pointer.
-fn State.is_dragging(s: State) -> bool { s.drag is .Some(d) && d.hand is .Holds { .. } }
+fn State.is_dragging(s: State) -> bool { s.drag is .Held(_) }
 
 /// The row under the pointer.
 pub fn State.dragged_id(s: State) -> Option<str> {
-    if s.is_dragging() && s.drag is .Some(d) { .Some(d.id.clone()) } else { .None }
+    if s.drag is .Held(h) { .Some(h.card.id.clone()) } else { .None }
 }
 /// Whether the heading or group would take what is dragged.
 @budget(max_heap_allocs: 0)
 fn State.takes_drop(s: State, id: str) -> bool {
-    s.drag is .Some(d) && d.drop is .Some(to) && to.mark is .Heading(at) && at < s.layout.slots.len()
+    s.drag is .Held(h) && h.drop is .Some(to) && to.mark is .Heading(at) && at < s.layout.slots.len()
         && s.layout.slots[at].item.id == id
 }
 
 fn State.drag_to(mut s: State, id: str, by: RowDrag, now: u64, mut cmds: ui.Cmds<Msg>) {
-    if !s.can_drag_rows { return }
+    if !s.can_drag_rows || s.drag.is_escaped() { return }
     if !s.is_dragging() {
         s.finish()
         let .Some(r) = s.rect(id, now) else { return }
-        let from_y = r.y + by.grab
-        s.drag = .Some(DragState {
-            id: id.clone(), x: by.row.x, top: by.row.y - r.y, w: by.row.w, from_y, grab: by.grab
-            hand: .Holds { since: now }
-        })
+        let card = Card {
+            id: id.clone(), x: by.row.x, top: by.row.y - r.y, w: by.row.w, from_y: r.y + by.grab, grab: by.grab
+        }
+        s.drag = .Held(Held { card, since: now })
     }
-    let .Some(d) = std.mem.replace(mut s.drag, .None) else { return }
-    d.dy = by.dy
-    let still = d.autoscroll_speed == 0.0
-    let above = std.num.clamp(AUTOSCROLL_MARGIN - (d.y() - s.top), 0.0, AUTOSCROLL_MARGIN)
-    let below = std.num.clamp(AUTOSCROLL_MARGIN - (s.scroll.viewport_len - d.y()), 0.0, AUTOSCROLL_MARGIN)
-    d.autoscroll_speed = below - above
-    if d.autoscroll_speed == 0.0 && !still { d.generation += 1 }
-    let begins = still && d.autoscroll_speed != 0.0
-    let turn = d.generation
-    s.drag = .Some(move d)
+    let .Held(h) = move std.mem.replace(mut s.drag, .None) else { return }
+    h.card.dy = by.dy
+    let above = std.num.clamp(AUTOSCROLL_MARGIN - (h.card.y() - s.top), 0.0, AUTOSCROLL_MARGIN)
+    let below = std.num.clamp(AUTOSCROLL_MARGIN - (s.scroll.viewport_len - h.card.y()), 0.0, AUTOSCROLL_MARGIN)
+    let speed = below - above
+    let begins = speed != 0.0 && h.autoscroll is .Still
+    if begins { s.autoscroll_count += 1 }
+    let turn = s.autoscroll_count
+    h.autoscroll = if speed == 0.0 { .Still } else { .Runs { speed, turn } }
+    s.drag = .Held(move h)
     if begins { s.auto_scroll(turn, now, mut cmds) } else { s.update_drop(now) }
 }
 
 /// Scrolls one step while the row is dragged near an edge.
 fn State.auto_scroll(mut s: State, turn: u64, now: u64, mut cmds: ui.Cmds<Msg>) {
-    let .Some(d) = s.drag else { return }
-    if d.generation != turn || d.autoscroll_speed == 0.0 { return }
+    let speed = match s.drag {
+        .Held(h) => match h.autoscroll { .Runs { speed, turn: current } => if current == turn { speed } else { return }, .Still => return }
+        .None | .LetGo { .. } | .Escaped => return
+    }
     let from = s.scroll.offset(now)
-    s.scroll.jump_to(from + d.autoscroll_speed * 24.0 * AUTOSCROLL_INTERVAL_MS.to_f32() / 1000.0)
+    s.scroll.jump_to(from + speed * 24.0 * AUTOSCROLL_INTERVAL_MS.to_f32() / 1000.0)
     if (s.scroll.offset(now) - from).abs() > 0.01 {
         cmds.after(std.time.millis(AUTOSCROLL_INTERVAL_MS), .AutoScroll(turn))
     }
@@ -124,9 +157,10 @@ fn State.auto_scroll(mut s: State, turn: u64, now: u64, mut cmds: ui.Cmds<Msg>) 
 /// Where it would go now, also after the rows changed under the pointer.
 fn State.update_drop(mut s: State, now: u64) {
     let to = s.drop_position(now)
-    let .Some(d) = std.mem.replace(mut s.drag, .None) else { return }
-    d.drop = move to
-    s.drag = .Some(move d)
+    s.drag = match move std.mem.replace(mut s.drag, .None) {
+        .Held(h) => .Held(Held { drop: move to, ..move h })
+        other => other
+    }
 }
 
 /// Something that what is dragged can go before or after, or the heading that takes it: slots `at..end`, which are
@@ -191,8 +225,8 @@ priv fn State.is_part(s: State, item: Item, at: u64, end: u64, folds: bool) -> b
 
 /// Where the card is now would put the row, or none where it is already.
 priv fn State.drop_position(s: State, now: u64) -> Option<DropPosition> {
-    let .Some(d) = s.drag else { return .None }
-    if !(d.hand is .Holds { .. }) { return .None }
+    let .Held(h) = s.drag else { return .None }
+    let d = h.card
     let moved = s.item(d.id)?
     let shift = s.top - s.scroll.offset(now)
     let middle = d.y() - d.grab + (moved.height + s.layout.extra_height - moved.space_below) / 2.0 - shift
@@ -242,27 +276,27 @@ priv fn State.line(s: State, others: Vec<Stop>, index: u64, shift: f32) -> Mark 
     let gap = if index == 0 || index == others.len() { 2.0 } else { top - s.end_of(others[index - 1]) }
     let y = if index == others.len() { s.end_of(o) + 1.0 } else { top - if gap > 20.0 { 1.0 } else { gap / 2.0 } }
     let x = s.side(item) + item.indentation
-    let w = (if s.drag is .Some(d) { d.w } else { 0.0 }) - s.side(item) - x
+    let w = (if s.drag.card() is .Some(c) { c.w } else { 0.0 }) - s.side(item) - x
     .Line { x, y: std.num.clamp(y + shift, s.top, s.scroll.viewport_len), w }
 }
 
 fn State.drop(mut s: State, now: u64) -> Option<Event> {
-    s.is_drag_cancelled = false
-    if !s.is_dragging() { return .None }
     s.update_drop(now)
-    let to: Option<Event> = if s.drag is .Some(d) && d.drop is .Some(l) { .Some(l.event.clone()) } else { .None }
-    s.cancel_drag(now)
+    let to: Option<Event> = if s.drag is .Held(h) && h.drop is .Some(l) { .Some(l.event.clone()) } else { .None }
+    s.cancel_drag(.Up, now)
     move to
 }
-/// Lets go of the row. Its card fades where it is.
-fn State.cancel_drag(mut s: State, now: u64) {
-    if !s.is_dragging() { return }
-    let .Some(d) = std.mem.replace(mut s.drag, .None) else { return }
-    if s.is_motion_reduced { return }
-    d.autoscroll_speed = 0.0
-    d.drop = .None
-    d.hand = .LetGo { since: now, from: s.card_opacity(d, now) }
-    s.drag = .Some(move d)
+/// Lets go of the row. Its card fades where it is, and `button` says whether the press goes on.
+fn State.cancel_drag(mut s: State, button: Button, now: u64) {
+    let from = s.card_opacity(now)
+    s.drag = match move std.mem.replace(mut s.drag, .None) {
+        .Held(h) => if s.is_motion_reduced { if button == .Down { .Escaped } else { .None } } else {
+            let Held { card, .. } = move h
+            .LetGo { card, since: now, from, button }
+        }
+        .LetGo { card, since, from: was, .. } => .LetGo { card, since, from: was, button }
+        .None | .Escaped => if button == .Down { .Escaped } else { .None }
+    }
 }
 
 /// A dragged row with only its symbol and its words.
@@ -282,14 +316,14 @@ priv fn Item.on_card(i: Item) -> Item {
 pub fn State.draw_dragged(
     s: State, p: kit.Palette, mut v: ui.View<Msg>, decorate: (mut ui.View<Msg>, Item, f32, bool) -> ()
 ) {
-    let .Some(d) = s.drag else { return }
+    let .Some(d) = s.drag.card() else { return }
     let .Some(item) = s.item(d.id) else { return }
     let sky = v.open_stack(
         "sky", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) },
     )
     let m = RowMetrics.of(item, s.layout.extra_height)
     let at = ui.Rect.new(d.x, d.top + d.y() - d.grab, d.w, m.height)
-    kit.decoration(mut v, "row", at, ui.Style { opacity: s.card_opacity(d, v.now_ns) }) { mut v =>
+    kit.decoration(mut v, "row", at, ui.Style { opacity: s.card_opacity(v.now_ns) }) { mut v =>
         let x = s.side(item) + item.indentation
         let card = ui.Rect.new(x, 0.0, d.w - s.side(item) - x, m.height - item.space_below)
         let radius = p.metrics.radii.row
@@ -305,7 +339,7 @@ pub fn State.draw_dragged(
         decorate(mut v, item, m.height, true)
         v.end(move face)
     }
-    if d.drop is .Some(to) && to.mark is .Line { x, y, w } {
+    if s.drag is .Held(h) && h.drop is .Some(to) && to.mark is .Line { x, y, w } {
         let line = ui.Rect.new(d.x + x, d.top + y - RING / 2.0, w, RING)
         kit.decoration(mut v, "line", line, ui.Style {}) { mut v =>
             let _ = v.paint_rect(ui.PaintRect {

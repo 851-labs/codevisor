@@ -108,12 +108,12 @@ fn State.draw_row(
         help = if help.is_empty() { item.accessibility_hint.clone() } else { "$help, ${item.accessibility_hint}" }
     }
     v.describe_help(item.spoken(), help)
-    let carried = s.is_dragging() && s.drag is .Some(d) && d.id == item.id
+    let carried = s.drag is .Held(h) && h.card.id == item.id
     let moves = s.can_drag_rows && if item.role is .Item { !item.is_fixed } else { item.can_move }
     let opens = item.role is .Item && !(s.style is .Menu)
     if carried || (moves || opens) && !editing {
         let hold = Hold {
-            opens, moves: carried || moves, is_stale: s.is_drag_cancelled || s.is_dragging()
+            opens, moves: carried || moves, is_stale: s.drag.is_escaped() || s.is_dragging()
         }
         v.on_drag({ (e: ui.DragEvent) -> Option<Msg> => drag_msg(item.id, e, hold) })
     }
