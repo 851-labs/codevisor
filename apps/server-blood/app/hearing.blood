@@ -29,6 +29,10 @@ priv const LOOK_NS: u64 = 5000000
 priv const FIRST_RETRY_MS: u64 = 50
 priv const LAST_RETRY_MS: u64 = 5000
 priv const RETRY_LOG_EVERY: u64 = 10
+/// A chat that is being made sends its first events before it is stored. This takes about two minutes.
+priv const NEW_CHAT_TRIES: u64 = 30
+/// How many events the runner sends ahead of the oldest one that isn't confirmed.
+priv const RUNNER_WINDOW: u64 = 1024
 
 fn App.start_hearing(app: App, move keeper: server.link.Keeper, move asks: std.sync.Channel<server.link.Ask>, move news: std.sync.Channel<server.link.News>, move sampler: server.processes.Sampler) needs { AppHost } {
     app.start_ear(.Sampling { sampler: move sampler })
@@ -155,6 +159,7 @@ priv fn App.deliver(app: App, arrived: server.link.Arrived) needs { AppHost } {
     while !app.is_closing() {
         let .Err(failure) = try app.apply_once(arrived) else { return }
         tries += 1
+        if (try app.has_skipped(arrived, tries)) is .Ok(true) { return }
         if tries == 1 || tries % RETRY_LOG_EVERY == 0 { std.sys.Stdio.eprintln("[runner] Saving a runner event failed (attempt $tries), retrying: ${failure.message}") }
         std.sys.Clock.sleep(std.time.millis(std.num.min(LAST_RETRY_MS, FIRST_RETRY_MS << std.num.min(tries - 1, 10)).to_i64()))
     }
@@ -164,6 +169,27 @@ priv fn App.apply_once(app: App, arrived: server.link.Arrived) needs { AppHost }
     let applied = app.with_store({ mut store => server.chats.applied_through(mut store.db, arrived.journal, arrived.route)? })?
     if arrived.seq.to_i64() <= applied { return }
     server.delivery.apply_event(app, arrived.route, arrived.event, .Some(receipt_of(arrived)))?
+}
+
+/// What a deleted chat still sends can never be saved, and would hold up every other chat.
+priv fn App.has_skipped(app: App, arrived: server.link.Arrived, tries: u64) -> bool needs { AppHost } fails { server.db.Failure } {
+    if server.sessions.session_of(app, arrived.route)? is .Some(_) { return false }
+    let waited = app.waited_before(arrived)
+    let applied = app.with_store({ mut store => server.chats.applied_through(mut store.db, arrived.journal, arrived.route)? })?
+    if applied == 0 && waited == 0 && tries < NEW_CHAT_TRIES { return false }
+
+    app.with_store({ mut store => server.chats.record_receipt(mut store.db, arrived.journal, arrived.route, arrived.seq.to_i64())? })?
+    std.sys.Stdio.eprintln("[runner] Skipped an event of chat ${arrived.route}, which no longer exists")
+    let held = if waited >= RUNNER_WINDOW { "every-chat" } else if waited > 0 { "the-start" } else { "nothing" }
+    server.telemetry.report(app, server.telemetry.Fault { component: "runner-events", kind: "Error", message: "Skipped an event of a chat that no longer exists", group: held, tags: server.values.object().with_text("held_up", held) })
+    true
+}
+
+/// How many events waited with this one when the server started, or 0 if it came later.
+priv fn App.waited_before(app: App, arrived: server.link.Arrived) -> u64 {
+    let .Some(opening) = app.runner.opening() else { return 0 }
+    if opening.journal != arrived.journal || arrived.seq > opening.backlog { return 0 }
+    opening.backlog - opening.confirmed
 }
 
 priv fn stop_reason_of(event: server.values.Value) -> str { event.record("payload").owned("stopReason") ?? "end_turn" }
