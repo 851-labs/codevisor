@@ -7,7 +7,9 @@ namespace client.chats
 /// Only complete user text belongs in the composer’s prompt history.
 @derive(Eq, Show) pub enum PromptSource {
     Written, Event, ForkMarker, External
-    Agent { chat: str, machine: Option<str> }, App(str)
+    Agent { chat: str, machine: Option<str> }
+    /// An app that a tool showed as `view`, in the name of its plugin.
+    App { plugin: str, view: str }
 }
 /// Direct messages carry the time heading for the first message of a group.
 @derive(Eq, Show) pub enum MessageStyle { Chat, Direct(Option<str>), Thread(MessageAuthor) }

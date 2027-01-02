@@ -20,7 +20,7 @@ fn retry_prompt(c: client.chats.Chat, access: Access) -> Option<(transcript.RowI
         match p.source {
             .ForkMarker => continue
             .External => return .None
-            .Written | .Event | .Agent { .. } | .App(_) =>
+            .Written | .Event | .Agent { .. } | .App { .. } =>
                 return if p.more is .Some(_) { .None } else { .Some((id, i)) }
         }
     }

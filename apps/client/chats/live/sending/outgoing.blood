@@ -153,7 +153,7 @@ test "who sent a message is known from the first moment, also when it waits and 
     let all: Vec<Outgoing> = []
     note_queue(mut all, [from, event, app, mine])
     let wanted: Vec<client.chats.PromptSource> = [
-        .Agent { chat: "totals", machine: .Some("studio") }, .Event, .App("Checklist"), .Written
+        .Agent { chat: "totals", machine: .Some("studio") }, .Event, .App { plugin: "Checklist", view: "view" }, .Written
     ]
     assert [w.prompt.source.clone() for w in words_of(all)] == wanted
     // Between the queue and its turn.

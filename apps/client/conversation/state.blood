@@ -77,6 +77,7 @@ enum Ask {
         delivery: client.chats.Delivery, text: str, attachments: Vec<client.chats.Attachment>
         from: Option<transcript.TypedPosition>
     }
+    SendForApp(client.chat_apps.Message)
     Stop, CancelResume, LoadEarlier, Details(str), Retry(str), Discard(str), Queue(client.chats.QueueChange)
     AnswerAgain(client.chats.Prompt)
 }
@@ -180,6 +181,7 @@ pub fn State.ask(
             }
             return .Some(.Sent { id })
         }
+        .SendForApp(m) => client.chats.Chats.send_for_app(s.chat, m.text, m.name, m.view)
         .ChangeQueue(change) => client.chats.Chats.change_queue(s.chat, change)
         .Stop => client.chats.Chats.stop(s.chat), .CancelResume => client.chats.Chats.cancel_resume(s.chat)
         .LoadEarlier => client.chats.Chats.load_earlier(s.chat)

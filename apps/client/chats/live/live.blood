@@ -73,6 +73,11 @@ pub layer LiveChats(
     fn queue(chat: client.workspaces.ChatId, text: str, attachments: Vec<client.chats.Attachment>) -> str {
         submit_prompt(client_end, chat, text, attachments, .Queue)
     }
+    fn send_for_app(chat: client.workspaces.ChatId, text: str, plugin: str, view: str) {
+        let source: client.chats.PromptSource = .App { plugin: plugin.clone(), view: view.clone() }
+        let prompt = client.chats.Prompt { id: new_id(), text: text.clone(), source }
+        pass_on(client_end, .Prompt { chat: chat.clone(), change: .Send(move prompt) })
+    }
     fn answer_again(chat: client.workspaces.ChatId, prompt: client.chats.Prompt) {
         pass_on(client_end, .Prompt { chat: chat.clone(), change: .Again(prompt.clone(), new_id()) })
     }

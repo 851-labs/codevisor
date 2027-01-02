@@ -39,7 +39,7 @@ test "what another agent sent can be moved and removed while it waits, but not e
     provide { client.samples.Chats } {
         let d = open_chat("chart-token-spend-per-model-chat")
         let chat = queue_of(["first", "second"])
-        chat.waiting[0].prompt.source = .App("Checklist")
+        chat.waiting[0].prompt.source = .App { plugin: "Checklist", view: "v" }
         say(mut d, .Whole(move chat))
         d.send_msg(.Composer(.File(.Connect(client.workspaces.MachineId { text: "laptop" }))))
         d.advance_ms(500)

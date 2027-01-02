@@ -16,6 +16,8 @@ priv const PREFIX: str = "unsent-message."
     /// Why the machine doesn't take it. Then the person decides what becomes of it.
     refused: Option<str> = .None
     action: Option<str> = .None
+    /// The app that says it, and not the person.
+    app: Option<api.PromptAttribution> = .None
 }
 /// Whether the file says what it should.
 enum Saving {
@@ -38,6 +40,7 @@ fn Followed.unsent(f: Followed) -> Vec<Unsent> {
             machine: f.machine.text.clone(), chat: f.chat.text.clone(), id: o.prompt.id.clone()
             text: o.prompt.text.clone(), attachments: o.prompt.attachments.clone()
             waits_for_turn: o.prompt.delivery == .Queue, sent_at_ms: o.sent_at_ms, refused, action: o.action.clone()
+            app: attribution_of(o.prompt)
         })
     }
     all
@@ -46,6 +49,7 @@ fn Unsent.outgoing(u: Unsent) -> Outgoing {
     let prompt = client.chats.Prompt {
         id: u.id.clone(), text: u.text.clone(), attachments: u.attachments.clone()
         delivery: if u.waits_for_turn { .Queue } else { .Automatic }
+        source: prompt_source(.None, .None, .None, u.app)
     }
     let stage: OutgoingStage = if u.refused is .Some(reason) { .Refused { reason: reason.clone() } } else { .Unsent }
     Outgoing { prompt, stage, sent_at_ms: u.sent_at_ms, action: u.action.clone() }
@@ -146,4 +150,17 @@ fn read_unsent(folder: str) -> Vec<Unsent> needs { sqlite.Native, std.sys.Fs } f
     for (_, json) in rows? { if move (try std.json.decode<Unsent>(json)) is .Ok(u) { all.push(move u) } }
     all.sort_by { a, b => a.sent_at_ms.cmp(b.sent_at_ms) }
     all
+}
+
+test "what an app wrote is still its own after a restart" {
+    let source: client.chats.PromptSource = .App { plugin: "Checklist", view: "v" }
+    let prompt = client.chats.Prompt { id: "p", text: "Two are open.", source }
+    let saved = Unsent {
+        machine: "m", chat: "c", id: "p", text: prompt.text.clone(), app: attribution_of(prompt)
+    }
+    let read = std.json.decode<Unsent>(std.json.encode(saved))?
+    assert read == saved && read.outgoing().prompt == prompt
+    // One that was written before apps could.
+    let old = std.json.decode<Unsent>(r#"{"machine":"m","chat":"c","id":"p","text":"Go on"}"#)?
+    assert old.outgoing().prompt.source is .Written && attribution_of(old.outgoing().prompt) is .None
 }
