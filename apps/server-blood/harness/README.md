@@ -1,3 +1,20 @@
+## Starting an agent's program
+
+macOS can hold a program back for minutes or hours before its first instruction, while it checks the
+file. So a start is only over when the program has said something, or is really gone:
+
+| From     | Event                                       | Effect                                                      |
+| -------- | ------------------------------------------- | ----------------------------------------------------------- |
+| Nobody   | Start                                       | Launch it, and watch it for 60 seconds                      |
+| Starting | Start of the same program                   | Wait for the one before. Refuse it when that takes too long |
+| Starting | First output                                | Over. The next start may begin                              |
+| Starting | 60 seconds without a word, though asked     | Refuse what was asked, and end it with everything below it  |
+| Starting | The program is still there after that       | Nobody starts it again until it is gone                     |
+| Starting | 60 seconds without a word, and nobody asked | Over. It had nothing to say                                 |
+
+The server then leaves the agent alone for 1, 2, 5, 10, 15 and at last 30 minutes (`silence`), until it
+answers or a person sends a message or asks for it again. Its sign-in stays as it was.
+
 ## Harness protocol selection
 
 The launcher chooses once per client. Shares retain the selection. Only Codex filters thread history. Tagged sends add the JSON-RPC version to requests, notifications and answers.

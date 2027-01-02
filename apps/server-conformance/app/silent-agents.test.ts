@@ -6,7 +6,7 @@ import { expect, onTestFinished, test, vi } from "vitest"
 
 import { putCodexIn } from "../compare/stand-in-codex.mjs"
 import { shaped } from "./reading.js"
-import { freePort, homeWithTmp, patience, ready, serve } from "./served.js"
+import { freePort, homeWithTmp, patience, ready, serve, stopServer } from "./served.js"
 
 const CHAT = "00000000-0000-4000-8000-00000000000a"
 const SILENCE_MS = 1_500
@@ -34,17 +34,15 @@ interface Transcript {
   readonly items: ReadonlyArray<{ readonly stopDetail?: string; readonly retryable?: boolean }>
 }
 
-const open = async () => {
+const open = async (silenceMs = SILENCE_MS) => {
   const home = homeWithTmp()
   putCodexIn(home)
   mkdirSync(join(home, "project"))
-  const url = await ready(
-    home,
-    serve(home, ["--preferred-port", String(await freePort())], {
-      PATH: `${join(home, "bin")}:/usr/bin:/bin`,
-      CODEVISOR_AGENT_SILENCE_MS: String(SILENCE_MS)
-    })
-  )
+  const served = serve(home, ["--preferred-port", String(await freePort())], {
+    PATH: `${join(home, "bin")}:/usr/bin:/bin`,
+    CODEVISOR_AGENT_SILENCE_MS: String(silenceMs)
+  })
+  const url = await ready(home, served)
   const ask = async (path: string, body?: object): Promise<unknown> => {
     const response = await fetch(`${url}${path}`, {
       ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
@@ -72,7 +70,8 @@ const open = async () => {
     const log = join(home, "starts")
     return existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").length : 0
   }
-  return { ask, bringCodexBack, codex, home, replaceCodex, row, starts, waiting }
+  const stop = () => stopServer(served, url, "SIGTERM")
+  return { ask, bringCodexBack, codex, home, replaceCodex, row, starts, stop, waiting }
 }
 
 const highest = (count: () => number) => {
@@ -123,4 +122,20 @@ test.skipIf(process.platform === "win32")(
     expect((await codex())?.configOptions).not.toEqual([])
   },
   120_000
+)
+
+test.skipIf(process.platform === "win32")(
+  "leaves no silent agent behind when the server stops",
+  async () => {
+    const { ask, codex, replaceCodex, stop, waiting } = await open(60_000)
+    await ask("/v1/harnesses/auth/refresh", {})
+    replaceCodex(NEVER_ANSWERS)
+    const look = codex().catch(() => undefined)
+    await vi.waitFor(() => expect(waiting()).toBe(1), patience)
+
+    await stop()
+    await look
+    await vi.waitFor(() => expect(waiting()).toBe(0), patience)
+  },
+  60_000
 )

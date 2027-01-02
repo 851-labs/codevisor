@@ -49,6 +49,8 @@ Everything not listed here should behave the same. If it doesn't, that's a bug.
 - Claude's gateway token isn't on its command line.
 - An agent's process that has died is replaced. Node keeps handing it out for Codex, Pi, Muse and
   pooled OpenCode servers.
+- An agent whose program never says anything is there once, is ended after 60 seconds and then left
+  alone for a while (`harness/README.md`). Node starts one more each time somebody asks, and leaves it.
 - Closing a Pi chat in the middle of a turn ends the turn.
 - Bursts of messages from Grok, Cursor and OpenCode stay in order.
 - `opencode serve` that never prints its address gives up after a while.
