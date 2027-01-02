@@ -71,6 +71,14 @@ fn Line.link_text(l: Line) -> Option<LinkText> {
 @derive(Copy, Eq) enum Placement { Plain, Header, Entry, Thinking, RunChip }
 /// Byte length of the command before the output, in the same selectable block.
 @derive(Copy, Eq) pub enum OutputStyle { Plain, Terminal(u32), Source, Patch }
+/// The type of everything that is in a card.
+priv fn printed_font() -> ui.Font { ui.Font.sized(10.0, ui.FACE_MONO) }
+/// Sets what was added to `doc` last in that type.
+fn set_printed_font(mut doc: kit.markdown.Doc) {
+    let last = doc.pieces.len() - 1
+    for i in 0..doc.pieces[last].spans.len() { doc.pieces[last].spans[i].font = printed_font() }
+    doc.pieces[last].hash = std.hash.mix64(doc.pieces[last].hash ^ 10)
+}
 /// One line of work. Its children follow it, up to `children_end`.
 struct Line {
     edits: Option<EditCount> = .None
@@ -114,6 +122,9 @@ fn Line.key(l: Line, row: RowId, index: u64) -> u64 {
 }
 fn Row.line_id(row: Row, index: u64) -> LineId { LineId { row: row.id, key: row.lines[index].key(row.id, index) } }
 fn Line.is_text(l: Line) -> bool { l.blocks_end > l.first_block }
+/// What a step printed or changed, in a card of its own.
+@budget(max_heap_allocs: 0)
+fn Line.is_card(l: Line) -> bool { !(l.output_style is .Plain) }
 @budget(max_heap_allocs: 0)
 fn Line.is_strip(l: Line) -> bool { !l.images.is_empty() }
 fn Line.has_same_content(a: Line, b: Line) -> bool {
@@ -176,6 +187,7 @@ priv fn add_step(
             code.blocks[0].kind = .ToolOutput
             doc.add(move code)
         }
+        if !(step.output_style is .Plain) { set_printed_font(mut doc) }
         let leads = step.has_leading_arrow || led
         lines.push(
             Line {

@@ -1,0 +1,31 @@
+/// Where the lines of opened work are.
+namespace transcript
+
+test "what opens under a step has the distances that it has in the Swift app" {
+    let closed = WorkStep { title: "Found the cache", symbol: .Terminal, detail: "src/cache.ts", output_style: .Terminal(0) }
+    let read = WorkStep {
+        title: "Read search.ts", symbol: .Book, file: "search.ts", detail: "const limit = 20", output_style: .Source
+        open: true
+    }
+    let group = WorkStep {
+        title: "Ran 2 commands and read a file", symbol: .Terminal, open: true, children: [closed.clone(), read, closed]
+    }
+    let after = WorkStep { title: "Running tests", symbol: .Terminal }
+    let s = State {}
+    s.push(Row.work(WorkStep { title: "Working", is_timeline: true, open: true, children: [group, after] }))
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    d.draw_frames(60)
+    let plan = plan_of(mut d)
+    let lines = [l.clone() for l in plan.rows[0].lines]
+    plan.release(mut d.scene.slab.v)
+    // The turn, the group, three steps with a card under the second, and the step after the group.
+    assert lines.len() == 7
+    let (group, first, read, card, last, after) = (lines[1], lines[2], lines[3], lines[4], lines[5], lines[6])
+    // From words to words: 20 points to the first step, and on whole points 24 between two.
+    assert group.h / 2.0 + first.y + first.h / 2.0 == 20.0
+    assert read.y + read.h / 2.0 - first.y - first.h / 2.0 == 23.5
+    assert card.y == 2.0 && card.h == 26.0 && read.children_height == 32.0
+    assert last.y == read.y + read.h + 32.0
+    assert after.y == group.y + group.h + group.children_height + 9.0
+}
