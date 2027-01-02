@@ -3,9 +3,9 @@ namespace tools.style.hidden
 
 @derive(Copy, Eq) priv enum Given { Off, On, Unknown }
 
-/// `opposites`: of two switches exactly one is on, or both or none, in each of three or more places that make a value.
-fn add_opposites(types: Types, files: Vec<File>, mut out: Vec<Find>) {
-    let made = Map.new<u64, Vec<Vec<Given>>>()
+/// What each place that makes a value of one of our structs gives its fields. The key is the struct.
+fn made_values(types: Types, files: Vec<File>) -> Map<u64, Vec<Map<str, str>>> {
+    let made = Map.new<u64, Vec<Map<str, str>>>()
     let start = tools.regex.Regex.new(r"(?<![\w.])((?:[a-z]\w*\.)*[A-Z]\w*) \{")
     let other = tools.regex.Regex.new(r"(?:struct|enum|->|let|for|needs|fails|layer|trait|impl|\bis|:|case|provide)\s*$")
     for file in files {
@@ -15,28 +15,44 @@ fn add_opposites(types: Types, files: Vec<File>, mut out: Vec<Find>) {
             let rest = std.text.trim_start_view(file.code[std.num.min(end + 1, file.code.len())..])
             if rest.starts_with("=>") || rest.starts_with("= ") { continue }
             let at = types.named(folder_of(file.path), m.group(file.code, 1)) ?? continue
-            let t = types.all[at]
-            if t.is_explained { continue }
-            let given: Vec<Given> = [if f.is_switch() { Given.Off } else { Given.Unknown } for f in t.fields]
+            if types.all[at].role == .Explained { continue }
+            let given = Map.new<str, str>()
             for part in parts(file.code[m.end..end]) {
                 let name = part[..part.find(":") ?? part.len()].clone()
-                let i = t.field(name) ?? continue
-                given[i] = worth(std.text.trim_view(part[std.num.min(name.len() + 1, part.len())..]))
+                let value = std.text.trim_view(part[std.num.min(name.len() + 1, part.len())..])
+                given.insert(name, value.to_owned())
             }
             let all = made.get_cloned(at) ?? []
             all.push(given)
             made.insert(at, all)
         }
     }
+    made
+}
+fn Field.given(f: Field, made: Map<str, str>) -> Given {
+    if !f.is_switch() { return .Unknown }
+    match made.get_cloned(f.name) { .Some(value) => worth(value), .None => .Off }
+}
+
+/// `exclusive`: as far as the places that make a value say, two switches are never on together, and each is somewhere.
+/// `opposites`: of two switches exactly one is on, or both or none, in each of three or more places that make a value.
+fn add_opposites(types: Types, files: Vec<File>, mut out: Vec<Find>) {
+    let values = made_values(types, files)
     for at in 0..types.all.len() {
-        let all = made.get_cloned(at) ?? continue
         let t = types.all[at]
+        let all = [[f.given(made) for f in t.fields] for made in values.get_cloned(at) ?? continue]
+        let apart: Vec<str> = []
         for a in 0..t.fields.len() {
             for b in a + 1..t.fields.len() {
-                let says = compare(all, a, b) ?? continue
                 let names = "${t.fields[a].name} and ${t.fields[b].name}"
-                out.push(t.find(.Sure, "opposites", "$names are $says in all ${all.len()} places that make one"))
+                if compare(all, a, b) is .Some(says) {
+                    out.push(t.find(.Opposites, "$names are $says in all ${all.len()} places that make one"))
+                } else if t.fields[a].kind == "bool" && are_apart(all, a, b) { apart.push(names) }
             }
+        }
+        if !apart.is_empty() {
+            let says = "never made with both: ${std.text.join(apart, "; ")}"
+            out.push(t.find_all(.Exclusive, apart.len(), says))
         }
     }
 }
@@ -59,4 +75,16 @@ priv fn compare(made: Vec<Vec<Given>>, a: u64, b: u64) -> Option<str> {
     if first > 0 && second > 0 && both == 0 { return .Some("never on together") }
     if both > 0 && none > 0 && first == 0 && second == 0 { return .Some("always the same") }
     .None
+}
+priv fn are_apart(made: Vec<Vec<Given>>, a: u64, b: u64) -> bool {
+    let (first, second): (bool, bool) = (false, false)
+    for given in made {
+        match (given[a], given[b]) {
+            (.On, .Off) => first = true
+            (.Off, .On) => second = true
+            (.Off, _) | (_, .Off) => {}
+            (.On | .Unknown, .On | .Unknown) => return false
+        }
+    }
+    first && second
 }

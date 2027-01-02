@@ -6,12 +6,36 @@ pub struct File { pub path: str, pub source: str, pub code: str }
 
 /// Sure: nobody can read it as anything but a state. Suspect: a person has to look.
 @derive(Copy, Eq, Show) pub enum Weight { Sure, Suspect }
+/// What gave it away. Each is described where it is found.
+@derive(Copy, Eq, Show) pub enum Sign {
+    Switches, Combination, Opposites, Words, Keys, Minus
+    Flags, Options, Texts, Zero, Sets, Together, Asked, Beside, Handle, Tied, Exclusive, Locals, Named, Empty
+}
+pub fn Sign.word(s: Sign) -> str {
+    let words = "$s".split(".")
+    words[words.len() - 1].lower()
+}
+pub fn Sign.weight(s: Sign) -> Weight {
+    match s {
+        .Switches | .Combination | .Opposites | .Words | .Keys | .Minus => .Sure
+        .Flags | .Options | .Texts | .Zero | .Sets | .Together | .Asked | .Beside | .Handle | .Tied | .Exclusive |
+            .Locals | .Named | .Empty => .Suspect
+    }
+}
 
-/// `sign` says what gave it away, and `name` what it is about. Together with the path they stay the same when lines
+/// `name` says what it is about. Together with the path they stay the same when lines
 /// move, so they are what known.txt has.
-pub struct Find { pub weight: Weight, pub sign: str, pub path: str, pub line: u64, pub name: str, pub says: str }
-pub fn Find.key(f: Find) -> str { "${f.sign} ${f.path} ${f.name}" }
-pub fn Find.message(f: Find) -> str { "${f.path}:${f.line}: ${f.name}: ${f.says} (${f.sign})" }
+/// `count` is how often the sign is there.
+pub struct Find {
+    pub sign: Sign
+    pub path: str
+    pub line: u64
+    pub name: str
+    pub says: str
+    pub count: u64
+}
+pub fn Find.key(f: Find) -> str { "${f.sign.word()} ${f.path} ${f.name}" }
+pub fn Find.message(f: Find) -> str { "${f.path}:${f.line}: ${f.name}: ${f.says} (${f.sign.word()})" }
 
 /// Everything in these files, in the order of the paths. Tests may hold what they like.
 pub fn find(files: Vec<File>) -> Vec<Find> {
@@ -22,6 +46,9 @@ pub fn find(files: Vec<File>) -> Vec<Find> {
     add_opposites(types, files, mut out)
     add_texts_and_numbers(types, files, mut out)
     add_parallel_sets(types, files, mut out)
+    add_shared(types, files, mut out)
+    add_tied(types, files, mut out)
+    add_locals(files, mut out)
     for file in files { add_lines(file, mut out) }
     out.sort_by { (a: Find, b: Find) -> Ordering =>
         match a.path.cmp(b.path) { .Equal => a.line.cmp(b.line), .Less => .Less, .Greater => .Greater }
@@ -37,7 +64,7 @@ pub fn check(finds: Vec<Find>, known: str, list: str) -> Vec<str> {
     let seen = Set.new<str>()
     let out: Vec<str> = []
     for f in finds {
-        if f.weight == .Suspect { continue }
+        if f.sign.weight() == .Suspect { continue }
         let key = f.key()
         if !waiting.contains(key) { out.push(f.message()) }
         seen.insert(key)

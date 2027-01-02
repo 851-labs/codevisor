@@ -1,0 +1,64 @@
+/// All the signs of one type or function in one entry, the worst first: `./b style --lives`.
+namespace tools.style.hidden
+
+/// What gives away that one life is kept in several places. `score` is how surely and how often.
+pub struct Life { pub path: str, pub line: u64, pub name: str, pub score: u64, pub says: Vec<str> }
+pub fn Life.message(l: Life) -> str { "${l.score}  ${l.path}:${l.line} ${l.name}: ${std.text.join(l.says, " | ")}" }
+
+/// What one find of a sign is worth, and how many times it counts at most.
+priv fn Sign.worth(s: Sign) -> (u64, u64) {
+    match s {
+        .Switches | .Combination | .Opposites | .Words | .Keys | .Minus | .Tied => (5, 1)
+        .Exclusive => (4, 3)
+        .Options | .Sets | .Handle | .Named => (3, 1)
+        .Together => (2, 12)
+        .Asked => (1, 12)
+        .Flags | .Locals => (1, 6)
+        .Beside => (1, 3)
+        .Texts | .Zero | .Empty => (1, 1)
+    }
+}
+pub fn lives(finds: Vec<Find>) -> Vec<Life> {
+    let out: Vec<Life> = []
+    let places = Map.new<str, u64>()
+    for f in finds {
+        let (each, most) = f.sign.worth()
+        let score = each * std.num.min(f.count, most)
+        let says = "${f.sign.word()}: ${f.says}"
+        let key = "${f.path} ${f.name}"
+        if places.get_cloned(key) is .Some(at) {
+            out[at].score += score
+            out[at].says.push(says)
+            continue
+        }
+        places.insert(key, out.len())
+        out.push(Life { path: f.path.clone(), line: f.line, name: f.name.clone(), score, says: [says] })
+    }
+    out.sort_by { (a: Life, b: Life) -> Ordering => b.score.cmp(a.score) }
+    out
+}
+
+/// How many there are in each of these folders: all, and those with a score of `SURE` or more.
+pub fn counts(all: Vec<Life>, tops: Vec<str>) -> Vec<str> {
+    [{
+        let here = [l.score for l in all if l.path.starts_with("$top/")]
+        let sure = [score for score in here if score >= SURE]
+        "$top: ${here.len()}, of them ${sure.len()} with a score of $SURE or more"
+    } for top in tops]
+}
+/// From here on a single sign is enough, or several say the same.
+priv const SURE: u64 = 5
+
+/// The structs, and the fields of others, whose comment says why they are no state, with that comment.
+pub fn excused(files: Vec<File>) -> Vec<str> {
+    let why = tools.regex.Regex.new(r"// ?(?:Independent|Not a state): ([^…\s].*)$")
+    let out: Vec<str> = []
+    for file in files {
+        let lines = file.source.lines()
+        for i in 0..lines.len() {
+            let m = why.find(lines[i]) ?? continue
+            out.push("${file.path}:${i + 1}: ${m.group(lines[i], 1)}")
+        }
+    }
+    out
+}
