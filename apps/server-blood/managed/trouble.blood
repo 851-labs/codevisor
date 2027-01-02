@@ -19,12 +19,12 @@ pub fn Trouble.is_temporary(trouble: Trouble) -> bool { trouble.is_unreachable |
 
 pub fn Trouble.lost_conversation(trouble: Trouble) -> bool {
     let .Some(failure) = trouble.agent else { return false }
-    failure.conversation_missing
+    failure.reason is .ConversationMissing
 }
 
 pub fn Trouble.refused_mode(trouble: Trouble) -> bool {
     let .Some(failure) = trouble.agent else { return false }
-    failure.refused_mode is .Some(_)
+    failure.reason is .ModeRefused { .. }
 }
 
 pub fn Trouble.refusal(trouble: Trouble) -> server.http.Refused {

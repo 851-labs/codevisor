@@ -13,7 +13,7 @@ priv struct Rejection { code: f64, message: str, data: server.values.Value }
 
 pub fn thrown(refusal: server.harness.Refusal, operation: str) -> server.harness.Failure {
     let failure = server.harness.refused(operation, refusal.message.clone())
-    failure.auth_required = refusal.code == .Some(SIGNED_OUT)
+    if refusal.code == .Some(SIGNED_OUT) { failure.reason = .SignedOut }
     failure
 }
 

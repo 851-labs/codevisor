@@ -133,7 +133,7 @@ priv fn store_from_runner(app: server.app.App, path: str) -> server.attachments.
 priv fn asked_runner(move outcome: Result<server.values.Value, server.link.Failure>) -> server.values.Value fails { server.thrown.Thrown } {
     match move outcome {
         .Ok(result) => result,
-        .Err(failure) => fail failure.thrown ?? server.thrown.Thrown.plain(failure.message),
+        .Err(failure) => fail failure.thrown() ?? server.thrown.Thrown.plain(failure.message),
     }
 }
 

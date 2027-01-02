@@ -33,7 +33,7 @@ priv fn sending_problem(app: server.app.App, chat: str, item: server.values.Valu
         server.http.Refused { message, code, .. } => .Some(if code == .Some(server.installs.NOT_INSTALLED.clone()) { Problem { message: message.clone(), cause: .NotInstalled } } else { problem_with(message, false) }),
         server.http.Gone {} => .Some(problem_with("The connection closed", false)),
         server.db.Failure { message, .. } => .Some(problem_with(message, false)),
-        server.link.Failure { message, needs_sign_in, .. } => .Some(problem_with(message, needs_sign_in)),
+        server.link.Failure { message, reason, .. } => .Some(problem_with(message, reason is .SignedOut)),
     }
 }
 

@@ -70,7 +70,7 @@ priv fn is_cancelled(app: server.app.App, key: str) -> bool {
 
 priv fn cancelled() -> server.link.Failure {
     let thrown = server.checkouts.clone_cancelled()
-    server.link.Failure { operation: "clone", message: thrown.message.clone(), thrown: .Some(thrown) }
+    server.link.Failure { operation: "clone", message: thrown.message.clone(), reason: .Thrown { thrown } }
 }
 
 struct ExistingProject { project: server.values.Value, folder: str }
@@ -108,8 +108,8 @@ priv fn clone_new(app: server.app.App, clone: Clone, key: str, env: server.value
             abandon(app, clone, message, .None, made)?
             fail server.db.Failure { message, code, missing }
         },
-        server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, thrown } => {
-            let failure = server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, thrown }
+        server.link.Failure { operation, message, reason } => {
+            let failure = server.link.Failure { operation, message, reason }
             abandon(app, clone, failure.message, if failure.is_named("CloneError") { failure.code() } else { .None }, made)?
             fail failure
         },
@@ -160,7 +160,7 @@ priv fn clone_into_place(app: server.app.App, clone: Clone, key: str, env: serve
 }
 
 priv fn unreached(reached: Reached) -> server.link.Failure {
-    server.link.Failure { operation: "clone", message: reached.message.clone(), thrown: .Some(server.checkouts.clone_error(reached.message, reached.code)) }
+    server.link.Failure { operation: "clone", message: reached.message.clone(), reason: .Thrown { thrown: server.checkouts.clone_error(reached.message, reached.code) } }
 }
 
 priv fn saved_project(app: server.app.App, clone: Clone, folder: str, url: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {

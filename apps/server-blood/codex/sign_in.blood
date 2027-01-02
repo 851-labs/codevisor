@@ -14,7 +14,7 @@ pub fn Session.sign_in(session: Session, steps: server.harness.Steps) needs { se
     if !session.uses_shared_sign_in() { return }
     steps.enter("ChatGPT sign-in token")
     let token = session.fresh_token(.None)?
-    if token.account == "" { fail server.harness.Failure { message: "This ChatGPT account needs to be reconnected", auth_required: true } }
+    if token.account == "" { fail server.harness.Failure { message: "This ChatGPT account needs to be reconnected", reason: .SignedOut } }
     session.change { mut state => state.token = .Some(token.clone()) }
     steps.enter("account/login/start")
     session.log_in(token)?

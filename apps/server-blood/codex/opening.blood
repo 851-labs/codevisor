@@ -84,7 +84,7 @@ priv fn Session.open_thread(session: Session, opening: server.harness.Opening, c
         .Ok(opened) => opened.clone(),
         .Err(failure) => {
             let missing = failure.clone()
-            missing.conversation_missing = server.text.matches(failure.message, NO_CONVERSATION)
+            if server.text.matches(failure.message, NO_CONVERSATION) { missing.reason = .ConversationMissing }
             fail missing
         },
     }
