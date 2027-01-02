@@ -4824,9 +4824,10 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
     BORROW_SHELL(s, host);
     if (!s || !cursor || count == 0u) return 0u;
     if (panes_keep_caret(s, cursor)) return 1u;
+    bool sent = true;
     if (s->in_pane && memcmp(&s->ime_sent, cursor, sizeof *cursor) != 0) {
-        s->ime_sent = cursor[0];
-        (void)guest_say((PaneSays){ .kind = PANE_CARET }, cursor, sizeof *cursor);
+        sent = guest_say((PaneSays){ .kind = PANE_CARET }, cursor, sizeof *cursor);
+        if (sent) s->ime_sent = cursor[0];
     }
     UiImeCursor next = cursor[0];
     bool holds_keys = (next.active & UI_IME_HOLDS_KEYS) != 0u;
@@ -4862,7 +4863,8 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
         id field = access_focus(s);
         if (field) NSAccessibilityPostNotification(field, NSAccessibilitySelectedTextChangedNotification);
     }
-    return 1u;
+    // A busy window may not have taken it. The app tries again with its next frame.
+    return sent ? 1u : 0u;
 }
 
 uint64_t blood_ui_ime_preedit(uint64_t host, uint8_t *out, uint64_t out_cap) {
