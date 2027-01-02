@@ -204,8 +204,8 @@ extension ComputerUseHands {
   ) throws {
     let source = try computerUseEventSource()
     let groupID = Int64(DispatchTime.now().uptimeNanoseconds & UInt64(Int64.max))
-    let person = personWindow(inFrontOf: windowID, pid: pid)
-    defer { keepInFront(person) }
+    let above = windowsAbove(windowID, pid: pid)
+    defer { keepAbove(above) }
     for clickIndex in 1...max(1, count) {
       for (type, clickState, phase) in [
         (CGEventType.mouseMoved, 0, 2), (events.down, clickIndex, 3), (events.up, clickIndex, 3),
@@ -219,7 +219,7 @@ extension ComputerUseHands {
           windowFrame: windowFrame, pid: pid, groupID: groupID, phase: Int64(phase))
         event.flags = flags
         event.postToPid(pid)
-        if type == events.down { keepInFront(person, within: 0.05) }
+        if type == events.down { keepAbove(above, within: 0.05) }
         Thread.sleep(forTimeInterval: type == events.down ? max(0.03, holdSeconds) : 0.03)
       }
     }
@@ -279,8 +279,8 @@ extension ComputerUseHands {
       y: point.y - windowFrame.minY
     )
     let groupID = Int64(DispatchTime.now().uptimeNanoseconds & UInt64(Int64.max))
-    let person = personWindow(inFrontOf: windowID, pid: pid)
-    defer { keepInFront(person, within: 0.05) }
+    let above = windowsAbove(windowID, pid: pid)
+    defer { keepAbove(above, within: 0.05) }
     for step in computerUseChromiumClickPlan(
       point: point,
       windowPoint: windowPoint,
@@ -384,13 +384,13 @@ extension ComputerUseHands {
         type: type, source: source, point: point, button: .left, pid: pid, global: global,
         windowID: windowID, windowFrame: windowFrame, groupID: groupID)
     }
-    let person = global ? nil : personWindow(inFrontOf: windowID, pid: pid)
+    let above = global ? nil : windowsAbove(windowID, pid: pid)
     try send(.mouseMoved, from)
     try send(.leftMouseDown, from)
-    keepInFront(person, within: 0.05)
+    keepAbove(above, within: 0.05)
     defer {
       try? send(.leftMouseUp, to)
-      keepInFront(person)
+      keepAbove(above)
     }
     for step in 1...15 {
       try ComputerUseConsent.current?.renew()
