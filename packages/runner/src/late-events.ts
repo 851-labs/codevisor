@@ -71,7 +71,7 @@ export const makeLateEvents = ({
       const state = held.get(keyOf(chat))
       if (state !== undefined && record.seq <= state.kept) return
       if (files.append(chat, record) === "full") {
-        if (state?.isFull === false) onFull(chat.route)
+        if (state?.isFull !== true) onFull(chat.route)
         if (state !== undefined) state.isFull = true
         return
       }

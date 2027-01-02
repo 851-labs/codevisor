@@ -55,7 +55,7 @@ priv fn Link.take_message(link: Link, message: server.values.Value, outgoing: se
     match message.said("type") {
         "ready" => return link.greet(message, outgoing),
         "response" => link.hear_response(message),
-        "event" => link.inbox.arrive(arrived_from(message)),
+        "event" => link.inbox.arrive(arrived_in(message)),
         "call" => link.pass_on(message),
         "loaded" => link.keep_loaded(message.items_of("sessions")),
         "fault" => link.tell(.Fault { origin: message.said("origin"), message: message.said("message") }),
@@ -78,7 +78,8 @@ priv fn copy_of(value: Option<view server.values.Value>) -> Option<server.values
 
 priv fn error_of(message: server.values.Value) -> Option<server.thrown.Thrown> { if message.object_of("error") is .Some(error) { .Some(thrown_from(error)) } else { .None } }
 
-priv fn arrived_from(message: server.values.Value) -> Arrived {
+/// An event in the words of the runner.
+pub fn arrived_in(message: server.values.Value) -> Arrived {
     Arrived {
         journal: message.said("journal"),
         seq: whole_of(message, "seq"),

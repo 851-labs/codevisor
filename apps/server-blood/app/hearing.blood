@@ -17,7 +17,11 @@ priv linear enum Source {
     Gauging,
     Log,
     Working { following: Following },
+    Late { chat: server.journal.LateChat, since: LateSince },
 }
+
+/// Whether the events that wait were left by an earlier start, and so are tried at once.
+@derive(Copy, Eq) enum LateSince { Now, OfLastStart }
 
 priv linear struct Hearing { app: App, source: Source }
 
@@ -31,6 +35,7 @@ priv const LAST_RETRY_MS: u64 = 5000
 priv const RETRY_LOG_EVERY: u64 = 10
 /// A chat that is being made sends its first events before it is stored. This takes about two minutes.
 priv const NEW_CHAT_TRIES: u64 = 30
+priv const TRIES_BEFORE_LATER: u64 = 5
 /// How many events the runner sends ahead of the oldest one that isn't confirmed.
 priv const RUNNER_WINDOW: u64 = 1024
 
@@ -43,8 +48,11 @@ fn App.start_hearing(app: App, move keeper: server.link.Keeper, move asks: std.s
     app.start_ear(.Reports { following: app.feed.follow([]) })
     app.start_ear(.Limits { following: app.feed.follow(server.resumes.LIMIT_KINDS.to_vec()) })
     app.start_ear(.Accounts { following: app.feed.follow(server.sessions.ACCOUNT_KINDS.to_vec()) })
+    if !server.managed.is_managed(app) { app.resume_late_events() }
     for _ in 0..EVENT_WORKERS { app.start_ear(.Events) }
 }
+
+fn App.start_late(app: App, chat: server.journal.LateChat, since: LateSince) needs { AppHost } { app.start_ear(.Late { chat: chat.clone(), since }) }
 
 fn App.start_routines(app: App) needs { AppHost } {
     app.start_ear(.Log)
@@ -104,6 +112,7 @@ priv fn Hearing.end(move hearing: Hearing) needs { AppHost } {
         .Gauging => {},
         .Log => {},
         .Working { following } => Following.end(move following),
+        .Late { chat, since } => {},
     }
     App.release(move app)
 }
@@ -126,6 +135,7 @@ priv fn Hearing.listen(hearing: Hearing) needs { AppHost } {
         .Gauging => server.gauges.keep_gauging(hearing.app),
         .Log => hearing.app.keep_log(),
         .Working { following } => server.boot.stay_awake_for_work(following),
+        .Late { chat, since } => hearing.app.save_late_events(chat, since),
     }
 }
 
@@ -138,13 +148,13 @@ priv fn App.deliver_events(app: App) needs { AppHost } {
         loop {
             let arrived = app.runner.next_events(route, EVENTS_AT_ONCE, { event => server.delivery.ends_turn(event) })
             if arrived.len() == 0 { break }
-            if !app.has_applied(route, arrived) { for one in arrived { app.deliver(one) } }
+            if app.holds_late(arrived[0].journal, route) || !app.has_applied(route, arrived) { for one in arrived { app.deliver(one) } }
             for one in arrived { app.runner.applied(one, stop_reason_of(one.event)) }
         }
     }
 }
 
-/// A failure falls back to one at a time, which tries again until it works.
+/// A failure falls back to one at a time, which tries again, and then puts aside what can't be saved.
 priv fn App.has_applied(app: App, route: str, arrived: Vec<server.link.Arrived>) -> bool needs { AppHost } {
     let .Ok(applied) = try app.reading({ mut db => server.chats.applied_through(mut db, arrived[0].journal, route)? }) else { return false }
     let events = [server.delivery.Incoming { event: one.event.clone(), receipt: receipt_of(one) } for one in arrived if one.seq.to_i64() > applied]
@@ -157,15 +167,24 @@ priv fn receipt_of(arrived: server.link.Arrived) -> server.delivery.Receipt { se
 priv fn App.deliver(app: App, arrived: server.link.Arrived) needs { AppHost } {
     let tries: u64 = 0
     while !app.is_closing() {
+        match try app.waits_behind(arrived) {
+            .Ok(true) => return,
+            .Ok(false) => {},
+            .Err(_) => {
+                std.sys.Clock.sleep(std.time.millis(LAST_RETRY_MS.to_i64()))
+                continue
+            },
+        }
         let .Err(failure) = try app.apply_once(arrived) else { return }
         tries += 1
         if (try app.has_skipped(arrived, tries)) is .Ok(true) { return }
+        if tries >= TRIES_BEFORE_LATER && (try app.put_aside(arrived, failure)) is .Ok(true) { return }
         if tries == 1 || tries % RETRY_LOG_EVERY == 0 { std.sys.Stdio.eprintln("[runner] Saving a runner event failed (attempt $tries), retrying: ${failure.message}") }
         std.sys.Clock.sleep(std.time.millis(std.num.min(LAST_RETRY_MS, FIRST_RETRY_MS << std.num.min(tries - 1, 10)).to_i64()))
     }
 }
 
-priv fn App.apply_once(app: App, arrived: server.link.Arrived) needs { AppHost } fails { server.db.Failure } {
+fn App.apply_once(app: App, arrived: server.link.Arrived) needs { AppHost } fails { server.db.Failure } {
     let applied = app.with_store({ mut store => server.chats.applied_through(mut store.db, arrived.journal, arrived.route)? })?
     if arrived.seq.to_i64() <= applied { return }
     server.delivery.apply_event(app, arrived.route, arrived.event, .Some(receipt_of(arrived)))?

@@ -194,3 +194,23 @@ test "only one runner has the journal, and the next gets it once that one ends" 
         Ownership.release(move third)
     }
 }
+
+test "a late chat keeps its events in order, without the torn end, up to its limit" {
+    provide { std.sys.Host } {
+        let folder = scratch_folder()?
+        defer { let _ = try std.sys.Fs.remove_tree(folder) }
+        let chat = LateChat { journal: "j", route: ROUTE }
+        let first = Record.of(2, ROUTE, titled("event"), .None)
+        let second = Record.of(3, ROUTE, titled("event"), .None)
+        let third = Record.of(5, ROUTE, titled("event"), .None)
+        assert append_late(folder, chat, first)? && append_late(folder, chat, second)?
+        assert !append_late(folder, chat, third, first.len() * 2)?
+        assert add_to(chat.path(folder), third.bytes()[0..9])
+
+        assert late_chats(folder) == [chat.clone()]
+        assert append_late(folder, chat, third)?
+        assert seqs(late_records(folder, chat)) == [2, 3, 5]
+        remove_late(folder, chat)
+        assert late_chats(folder) == []
+    }
+}
