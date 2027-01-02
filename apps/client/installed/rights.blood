@@ -3,7 +3,8 @@
 /// question shows the name of the program that it comes from.
 namespace client.installed
 
-priv const LONGEST_RIGHTS_MS: u64 = 20_000
+/// After an administrator has allowed it, the updater first looks at the signature of the whole app, and waits for it.
+const LONGEST_RIGHTS_MS: u64 = 3 * 60_000
 
 /// What `codevisor-update rights <plan>` answers. `None` is also the answer while that mode waits already.
 @derive(Eq, Show, std.Json) @std.Json(rename_all: "snake_case") enum RightsAnswer {
