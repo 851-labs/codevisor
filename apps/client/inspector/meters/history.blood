@@ -70,8 +70,10 @@ test "the color under the line reaches from the first reading to the last" {
     assert parts(99).len() == 2 && parts(99)[1].1 == 50
     let g = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 100.0, HISTORY_HEIGHT), 0)
     g.begin()
-    let at = { (x: f32) -> ui.canvas.Pt => ui.canvas.Pt.new(x, 4.0) }
-    for i in 0..PART { shade_under(mut g, at(i.to_f32()), at(i.to_f32() + 1.0), ui.Color.from_rgb(0x007AFF, 1.0)) }
+    for i in 0..PART {
+        let (a, b) = (ui.canvas.Pt.new(i.to_f32(), 4.0), ui.canvas.Pt.new(i.to_f32() + 1.0, 4.0))
+        shade_under(mut g, a, b, ui.Color.from_rgb(0x007AFF, 1.0))
+    }
     assert g.tri_len() == PART * 2 && g.dropped() == 0
     assert parts(50).len() == 1 && parts(51).len() == 2 && parts(1)[0].1 == 0
 }
