@@ -9,6 +9,7 @@ import {
 import { adapterOf, type Catalog, type StoredAccount } from "./catalog.js"
 import type { MachineEnvironment } from "./environment.js"
 import { SandboxFailure } from "./errors.js"
+import { withCertainStatus } from "./provider-project.js"
 import type { SandboxRecords, StoredSandbox } from "./records.js"
 import type { SandboxServices } from "./services.js"
 
@@ -52,15 +53,17 @@ export const SANDBOX_OWNER_TAG = "codevisor-cloud"
 
 export const connectFor = async (
   deps: ManagerDeps,
-  sandbox: Sandbox
+  sandbox: StoredSandbox
 ): Promise<ConnectedProvider> => {
-  if (sandbox.accountId !== undefined) return connectOwner(deps, sandbox)
-  return connectOwner(deps, (await savedProfile(deps, sandbox)) ?? sandbox)
+  if (sandbox.accountId === undefined)
+    return connectOwner(deps, (await savedProfile(deps, sandbox)) ?? sandbox)
+  const { provider } = await connectOwner(deps, sandbox)
+  return { provider: withCertainStatus(deps, provider, sandbox) }
 }
 
 export const connectWithOptions = async (
   deps: ManagerDeps,
-  sandbox: Sandbox
+  sandbox: StoredSandbox
 ): Promise<ConfiguredProvider> => {
   const { provider } = await connectFor(deps, sandbox)
   const profile = await savedProfile(deps, sandbox)

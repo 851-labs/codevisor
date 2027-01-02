@@ -16,6 +16,7 @@ import {
   SandboxFieldError,
   secretsSet,
   withoutSecrets,
+  type ProviderProject,
   type SandboxAdapter,
   type SandboxProfileLimits,
   type SandboxProviderDefinition,
@@ -32,6 +33,7 @@ const StoredAccount = Schema.Struct({
   label: Schema.optional(Schema.String),
   identity: Schema.optional(Schema.String),
   values: SandboxFieldValues,
+  project: Schema.optional(Schema.Struct({ id: Schema.String, name: Schema.String })),
   createdAt: Schema.String
 })
 export type StoredAccount = typeof StoredAccount.Type
@@ -49,6 +51,7 @@ export interface Catalog {
   readonly accounts: () => Promise<ReadonlyArray<SandboxAccount>>
   readonly storedAccounts: () => Promise<ReadonlyArray<StoredAccount>>
   readonly account: (id: string) => Promise<StoredAccount | undefined>
+  readonly projectOf: (accountId: string) => Promise<ProviderProject | undefined>
   readonly createAccount: (request: SaveSandboxAccountRequest) => Promise<SandboxAccount>
   readonly updateAccount: (
     id: string,
@@ -116,6 +119,14 @@ export const catalog = (deps: CatalogDeps): Catalog => {
     await store.putSecret(userId, "provider-account", stored.id, stored)
     return summary(adapter.definition, stored)
   }
+  const projectOf = async (stored: StoredAccount): Promise<ProviderProject | undefined> => {
+    if (stored.project !== undefined) return stored.project
+    const adapter = services.adapter(stored.provider)
+    const project = await adapter?.projectOf?.(stored.values).catch(() => undefined)
+    if (project !== undefined)
+      await store.putSecret(userId, "provider-account", stored.id, { ...stored, project })
+    return project
+  }
   const validProfile = async (request: SaveSandboxProfileRequest) => {
     const name = request.name.trim()
     if (name === "") throw invalidField("name", "Name is required")
@@ -156,14 +167,20 @@ export const catalog = (deps: CatalogDeps): Catalog => {
       }),
     storedAccounts,
     account,
+    projectOf: async (accountId) => {
+      const stored = await account(accountId)
+      return stored === undefined ? undefined : projectOf(stored)
+    },
     createAccount: async (request) => {
       const adapter = accountAdapter(request.provider)
       const values = asFieldInput(() => readAccountValues(adapter.definition, request.values))
+      const accepted = await verified(adapter, values)
       return save(adapter, {
         id: runtime.newId(),
         provider: request.provider,
         ...labelOf(request),
-        ...(await verified(adapter, values)),
+        ...accepted,
+        ...(await projectIn(adapter, accepted.values)),
         createdAt: isoNow()
       })
     },
@@ -176,11 +193,18 @@ export const catalog = (deps: CatalogDeps): Catalog => {
       const fields = adapter.definition.accountFields
       const raw = keepingSecrets(fields, previous.values, request.values)
       const values = asFieldInput(() => readAccountValues(adapter.definition, raw))
+      const accepted = await verified(adapter, values)
+      const { project } = await projectIn(adapter, accepted.values)
+      const before = await projectOf(previous)
+      const moves = project !== undefined && before !== undefined && project.id !== before.id
+      if (moves && (await deps.sandboxesUsing(id)) > 0)
+        throw invalidField("apiKey", otherProject(adapter.definition.displayName, before, project))
       const saved = await save(adapter, {
         id,
         provider: previous.provider,
         ...labelOf(request),
-        ...(await verified(adapter, values)),
+        ...accepted,
+        ...(project === undefined ? {} : { project }),
         createdAt: previous.createdAt
       })
       await deps.accountReplaced(id)
@@ -300,7 +324,21 @@ const verified = async (
   }
 }
 
-const summary = (definition: SandboxProviderDefinition, stored: StoredAccount): SandboxAccount => ({
+const projectIn = async (
+  adapter: SandboxAdapter,
+  values: SandboxFieldValues
+): Promise<{ readonly project?: ProviderProject }> => {
+  const project = await adapter.projectOf?.(values)
+  return project === undefined ? {} : { project }
+}
+
+const otherProject = (provider: string, before: ProviderProject, now: ProviderProject): string =>
+  `Your sandboxes were made in the ${provider} project “${before.name}”, and this key is for “${now.name}”. Create a key in “${before.name}”, or remove those sandboxes first.`
+
+const summary = (
+  definition: SandboxProviderDefinition,
+  { project: _project, ...stored }: StoredAccount
+): SandboxAccount => ({
   ...stored,
   values: withoutSecrets(definition.accountFields, stored.values),
   secretsSet: secretsSet(definition.accountFields, stored.values)

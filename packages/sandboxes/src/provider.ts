@@ -109,6 +109,11 @@ export interface SandboxAccountIdentity {
   readonly resolved?: SandboxFieldValues
 }
 
+export interface ProviderProject {
+  readonly id: string
+  readonly name: string
+}
+
 export interface SandboxProvider {
   readonly definition: SandboxProviderDefinition
   readonly provisionStages: ReadonlyArray<ProvisionStage>
@@ -148,6 +153,7 @@ export interface SandboxAdapter {
   readonly definition: SandboxProviderDefinition
   readonly connect: (account: SandboxFieldValues) => SandboxProvider
   readonly verify?: (account: SandboxFieldValues) => Promise<SandboxAccountIdentity>
+  readonly projectOf?: (account: SandboxFieldValues) => Promise<ProviderProject | undefined>
   readonly hostMaximums?: () => SandboxFieldMaximums
   readonly accountChoices?: (
     account: SandboxFieldValues

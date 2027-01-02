@@ -8,10 +8,11 @@ import {
 import { messageOf } from "./errors.js"
 import { connectFor, type ManagerDeps } from "./manager-deps.js"
 import { destroyMachines } from "./move.js"
+import { MachineOutOfSight } from "./provider-project.js"
 import { SandboxChanged, type StoredSandbox } from "./records.js"
 import { activityOf } from "./sandbox-activity.js"
 import { sandboxReach } from "./sandbox-reach.js"
-import { destroySandbox, finishDestroy } from "./teardown.js"
+import { destroySandbox, finishDestroy, finishLost } from "./teardown.js"
 
 type Attempt =
   | { readonly outcome: "waiting" | "deleted" }
@@ -62,9 +63,17 @@ export const retryDeletion = async (
 }
 
 export const removeSandbox = async (deps: ManagerDeps, sandbox: StoredSandbox): Promise<void> => {
-  if (sandbox.deletion?.state !== "refused") return destroySandbox(deps, sandbox)
-  const attempt = await retryDeletion(deps, sandbox, "now")
-  if (attempt.outcome === "wanted") await destroySandbox(deps, attempt.sandbox)
+  try {
+    if (sandbox.deletion?.state !== "refused") return await destroySandbox(deps, sandbox)
+    const attempt = await retryDeletion(deps, sandbox, "now")
+    if (attempt.outcome === "wanted") await destroySandbox(deps, attempt.sandbox)
+  } catch (cause) {
+    if (!(cause instanceof MachineOutOfSight) || cause.isInAnotherProject) throw cause
+    await deps.log(sandbox.id, [
+      `Removed from the list although nobody can say whether it is gone: ${cause.message}`
+    ])
+    await finishLost(deps, withoutDeletion(sandbox))
+  }
 }
 
 export const retryDeletionsOn = async (
@@ -115,7 +124,8 @@ const standing = async (
     await requireArchived(deps, sandbox)
     const { provider } = await connectFor(deps, sandbox)
     const now = deps.services.runtime.clock.now()
-    const { lastChat } = await activityOf(sandboxReach(provider, sandbox), now)
+    const { lastChat, isSettled } = await activityOf(sandboxReach(provider, sandbox), now)
+    if (!isSettled) return "unknown"
     return lastChat > savedAt ? "restored" : "archived"
   } catch (cause) {
     return cause instanceof WorkspaceRestored ? "restored" : "unknown"

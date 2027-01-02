@@ -57,6 +57,7 @@ export interface FakeSandboxWorld {
   panes: Array<{ readonly workspaceId: string; readonly resourceKind?: string }>
   saved: { readonly chats: number; readonly work: boolean }
   harnessAuth: Array<string>
+  runningCommands: number
 }
 
 const ok = (stdout = ""): ExecResult => ({ exitCode: 0, stdout, stderr: "" })
@@ -94,9 +95,17 @@ export const fakeSandboxWorld = async (
   let invitedSandboxId: string | undefined
   const world: Pick<
     FakeSandboxWorld,
-    "archiveStores" | "saved" | "harnessAuth" | "workspaces" | "joiningDevice" | "agents" | "panes"
+    | "runningCommands"
+    | "archiveStores"
+    | "saved"
+    | "harnessAuth"
+    | "workspaces"
+    | "joiningDevice"
+    | "agents"
+    | "panes"
   > = {
     joiningDevice: "sandbox-device",
+    runningCommands: 0,
     agents: [],
     panes: [],
     workspaces: [],
@@ -194,7 +203,7 @@ export const fakeSandboxWorld = async (
     const toolPath = field(body, "path")
     if (toolPath === "codevisor.projects.create_scratch") return tool({ projectId: "scratch" })
     if (toolPath === "codevisor.agents.list") return tool({ items: world.agents })
-    if (toolPath === "codevisor.shell.activity") return tool({ running: 0 })
+    if (toolPath === "codevisor.shell.activity") return tool({ running: world.runningCommands })
     return tool({})
   }
 
