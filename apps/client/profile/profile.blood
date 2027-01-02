@@ -44,11 +44,11 @@ priv fn purge_reports(folder: str) needs { std.sys.Fs } {
 
 /// Opens the file for the first job that needs it. If that fails, the next one tries again.
 pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, folder: str, version: str)
-    needs { sqlite.Native, Defaults, worker.Wake, std.sys.Fs, std.sys.Process } {
+    needs { sqlite.Native, Defaults, worker.Wake, opener.Opener, std.sys.Fs, std.sys.Process } {
     provide { LiveDefaults } { work(end, folder, version) }
 }
 priv fn work(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, folder: str, version: str)
-    needs { sqlite.Native, SystemDefaults, worker.Wake, std.sys.Fs, std.sys.Process } {
+    needs { sqlite.Native, SystemDefaults, worker.Wake, opener.Opener, std.sys.Fs, std.sys.Process } {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
     let file: Option<client.storage.Database> = .None

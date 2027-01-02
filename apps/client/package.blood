@@ -25,7 +25,7 @@ Package {
         Dep { name: "client.account_sync" }, Dep { name: "client.mac_host", allow_ffi: true }
         Dep { name: "client.computer.host", caps: [.Clock, .Scheduler], allow_ffi: true }
         Dep { name: "client.computer.permissions", allow_ffi: true }
-        Dep { name: "login_item", allow_ffi: true }
+        Dep { name: "login_item", allow_ffi: true }, Dep { name: "opener", caps: [.Process], allow_ffi: true }
         Dep { name: "client.launch.live", caps: [.Clock, .Scheduler] }
         Dep { name: "client.launch" }
         Dep { name: "client.sandboxes" }

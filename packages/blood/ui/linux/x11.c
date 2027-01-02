@@ -298,6 +298,14 @@ static void x11_raise(Window *w, const char *token) {
     if (*token) start_is_over(token);
     xcb_flush(x11.c);
 }
+// Window managers only look at the time in it: that of the last thing the person did.
+static void x11_lets_start(Window *w) {
+    static uint32_t count;
+    char token[96];
+    (void)w;
+    (void)snprintf(token, sizeof token, "codevisor-%d-%u_TIME%u", (int)getpid(), ++count, x11.time);
+    outside_token(token);
+}
 static const char *x11_foreign(Window *w) {
     static char name[24];
     (void)snprintf(name, sizeof name, "x11:%x", native_of(w)->id);
@@ -852,6 +860,6 @@ static bool clipboard_changes(void) { return x11.fixes_event != 0; }
 const Desktop x11_desktop = {
     .clipboard_changes = clipboard_changes,
     .open = x11_open, .close = x11_close, .show = x11_show, .rename = x11_rename, .limit = x11_limit, .point = x11_point, .move = x11_move, .pull = x11_pull,
-    .menu = x11_menu, .fill = x11_fill, .minimize = x11_minimize, .beep = x11_beep, .raise = x11_raise, .foreign = x11_foreign, .frame = x11_frame, .no_frame = x11_no_frame, .caret = x11_caret, .display = x11_display, .refresh_hz = x11_refresh_hz, .lies = x11_lies,
+    .menu = x11_menu, .fill = x11_fill, .minimize = x11_minimize, .beep = x11_beep, .raise = x11_raise, .lets_start = x11_lets_start, .foreign = x11_foreign, .frame = x11_frame, .no_frame = x11_no_frame, .caret = x11_caret, .display = x11_display, .refresh_hz = x11_refresh_hz, .lies = x11_lies,
     .types = x11_types, .read = x11_read, .write = x11_write, .drag = x11_drag, .answer = x11_answer, .sleeps = x11_sleeps, .slept = x11_slept,
 };

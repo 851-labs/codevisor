@@ -31,7 +31,7 @@ pub shareable extern service Image {
     fn close(handle: u64) = "cv_markup_close"
 }
 pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.media.Saved>>, downloads: str, cache: str)
-    needs { Image, worker.Wake, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    needs { Image, opener.Opener, worker.Wake, std.sys.Fs, std.sys.Random } {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
     while line.next() is .Some(job) {

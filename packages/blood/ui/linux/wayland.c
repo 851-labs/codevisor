@@ -162,6 +162,21 @@ static void wayland_raise(Window *w, const char *token) {
     xdg_activation_token_v1_commit(own);
 }
 
+static void start_token(void *data, struct xdg_activation_token_v1 *from, const char *token) {
+    (void)data;
+    outside_token(token);
+    xdg_activation_token_v1_destroy(from);
+}
+static const struct xdg_activation_token_v1_listener start_token_listener = { .done = start_token };
+static void wayland_lets_start(Window *w) {
+    if (!wl.activation || !wl.seat) { outside_token(""); return; }
+    struct xdg_activation_token_v1 *token = xdg_activation_v1_get_activation_token(wl.activation);
+    xdg_activation_token_v1_add_listener(token, &start_token_listener, NULL);
+    xdg_activation_token_v1_set_serial(token, wl.serial, wl.seat);
+    xdg_activation_token_v1_set_surface(token, native_of(w)->surface);
+    xdg_activation_token_v1_commit(token);
+}
+
 // The name by which a dialog of another app lies over the window.
 static void exported_handle(void *window, struct zxdg_exported_v2 *exported, const char *handle) {
     (void)exported;
@@ -740,7 +755,7 @@ static bool clipboard_changes(void) { return wl.data != NULL; }
 const Desktop wayland_desktop = {
     .clipboard_changes = clipboard_changes,
     .open = wayland_open, .close = wayland_close, .show = wayland_show, .rename = wayland_rename, .limit = wayland_limit, .point = wayland_point,
-    .move = wayland_move, .pull = wayland_pull, .menu = wayland_menu, .fill = ask_fill, .minimize = wayland_minimize, .raise = wayland_raise, .foreign = wayland_foreign, .frame = wayland_frame, .no_frame = wayland_no_frame,
+    .move = wayland_move, .pull = wayland_pull, .menu = wayland_menu, .fill = ask_fill, .minimize = wayland_minimize, .raise = wayland_raise, .lets_start = wayland_lets_start, .foreign = wayland_foreign, .frame = wayland_frame, .no_frame = wayland_no_frame,
     .caret = wayland_caret, .display = wayland_display, .refresh_hz = wayland_refresh_hz, .lies = wayland_lies, 
     .types = wayland_types, .read = wayland_read, .write = wayland_write, .drag = wayland_drag, .answer = wayland_answer, .sleeps = wayland_sleeps, .slept = wayland_slept,
 };

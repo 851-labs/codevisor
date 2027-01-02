@@ -4,11 +4,11 @@ namespace client.library
 const OPEN_PAGE: str = "open-in-browser"
 
 pub layer PluginTransport: api.Transport needs {
-    std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process
+    std.sys.Net, std.sys.Poll, std.sys.Random, opener.Opener
 } {
     fn send(to: api.Address, request: api.Request) -> api.Reply {
         if request.path == OPEN_PAGE {
-            if request.body.starts_with("https://") && open_browser(request.body) {
+            if request.body.starts_with("https://") && opener.Opener.open(request.body) {
                 return .Answered(api.Json { text: "{}" })
             }
             return .Failed(.Unreachable { reason: "Couldn’t open the page. Try again." })
@@ -31,7 +31,7 @@ pub layer PluginTransport: api.Transport needs {
     }
 }
 priv fn start_browser(to: api.Address, request: api.Request) -> api.Reply needs {
-    api.Transport, std.sys.Random, std.sys.Process, std.sys.Net, std.sys.Poll
+    api.Transport, std.sys.Random, opener.Opener, std.sys.Net, std.sys.Poll
 } {
     if !to.url.starts_with("http://127.0.0.1:") {
         return .Failed(.Unreachable { reason: "Start sign-in on this computer." })
@@ -46,24 +46,8 @@ priv fn start_browser(to: api.Address, request: api.Request) -> api.Reply needs 
     } else { api.Transport.send(to, call) }
     if reply is .Failed(.Refused { .. }) && request.path.ends_with("/accounts/oauth/start") { return reply }
     if reply is .Failed(_) { return .Failed(.Unreachable { reason: "Couldn’t start sign-in. Try again." }) }
-    if !open_browser(handoff) { return .Failed(.Unreachable { reason: "Couldn’t open the browser. Try again." }) }
+    if !opener.Opener.open(handoff) { return .Failed(.Unreachable { reason: "Couldn’t open the browser. Try again." }) }
     .Answered(api.Json { text: "{}" })
-}
-priv fn open_browser(url: str) -> bool needs { std.sys.Process } {
-    let command = match std.os.target_os() {
-        1 => std.sys.command("/usr/bin/open")
-        2 => {
-            let c = std.sys.command("rundll32.exe")
-            c.args.push("url.dll,FileProtocolHandler")
-            c
-        }
-        _ => std.sys.command("xdg-open")
-    }
-    command.args.push(url.clone())
-    match try std.sys.Process.run_status(command) {
-        .Ok(o) => o.status is .Code(0)
-        .Err(_) => false
-    }
 }
 
 /// Do not pass a provider's error text to the app. It can repeat the submitted value.

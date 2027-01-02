@@ -4,7 +4,7 @@ Package {
     caps: [.Clock, .Fs, .Process, .Random]
     test_caps: [.Env, .Stdio]
     deps: [
-        Dep { name: "core" }, Dep { name: "client.media" }
+        Dep { name: "core" }, Dep { name: "client.media" }, Dep { name: "opener", caps: [.Process], allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "worker", caps: [.Clock] }
     ]
