@@ -37,7 +37,7 @@ pub fn app_symbol() -> kit.Symbol { .Custom { name: MARK, width: ICON_SIDE } }
     Goal, Queued, SendNow, SaveQueued
     VideoFile, AudioFile, FileMenu, ShowPreview, ShowEditor
     PreviousItem, NextItem, Markup, UndoMark, RedoMark, CopyOriginal, Download
-    TaskList, Done, Warning, Again, Remove, Add, PlaySound, Key, SkillBook, SkillActions
+    TaskList, NextStep, CurrentStep, Done, Warning, Again, Remove, Add, PlaySound, Key, SkillBook, SkillActions
     /// The pages of the settings.
     Account, Machines, General, Appearance, Notifications, Shortcuts, Plugins, Skills, Voice, Developer
     MachineActions, AccountActions
@@ -117,7 +117,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .Status => .Status, .Branch => .Branch, .Handle => .Mention
         .ChatFailed => .Alert, .Unread => .Dot, .Updates => .Update
         .Project => .Folder, .Working => .More, .Disconnected => .Offline
-        .TaskList => .Tasks
+        .TaskList => .Tasks, .NextStep => .Unchecked, .CurrentStep => .InProgress
         .ChangedFiles => .List, .SplitDiff => .Split, .UnifiedDiff => .Unified
         .NextChange => .MoveDown, .PreviousChange => .MoveUp, .Viewed => .Complete, .Unviewed => .Unchecked
         .PullRequest => .PullRequest, .DraftPullRequest => .PullRequestDraft

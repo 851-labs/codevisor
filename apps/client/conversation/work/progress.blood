@@ -98,14 +98,12 @@ priv fn draw_task(mut v: ui.View<Msg>, key: str, task: client.chats.Task, w: f32
         kit.paint_text(mut v, words, 18.0, y, w - 42.0, font, ink)
         if task.stage is .Done { kit.fill_rect(mut v, ui.Rect.new(18.0, y - 4.0, l.w, 1.0), ink) }
     }
-    if task.stage is .Pending {
-        kit.fill_rect(mut v, ui.Rect.new(1.0, 3.0, 10.0, 10.0), p.tertiary, 5.0)
-        kit.fill_rect(mut v, ui.Rect.new(2.0, 4.0, 8.0, 8.0), p.content_background, 4.0)
-    } else {
-        let done = task.stage is .Done
-        let symbol: kit.Symbol = if done { client.icons.Icon.Done.symbol() } else { .CircleLefthalfFilled }
-        let icon = kit.Glyph { symbol, color: if done { p.green } else { ink }, size: 11.0, side: 12.0 }
-        icon.draw(mut v, "stage", -6.0, -2.0)
+    let (icon, color): (client.icons.Icon, ui.Color) = match task.stage {
+        .Pending => (.NextStep, p.tertiary), .Active => (.CurrentStep, ink), .Done => (.Done, p.green)
+    }
+    // In the middle of the first line.
+    kit.place(mut v, "stage", ui.Rect.new(0.0, 0.0, 12.0, 16.0)) { mut v =>
+        kit.draw_symbol(mut v, "mark", icon.symbol(), 6.0, 10.0, 0, color)
     }
     v.end(move at)
 }
