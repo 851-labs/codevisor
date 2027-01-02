@@ -55,6 +55,8 @@ A Computer Use or Chrome request with a transcript entry offers Set Up and Not N
 
 On Linux, a test agent and the scratch server’s automation broker exercised both sheets, Escape, declining directly from the turn and reloading the resulting history. The broker returned false for Computer Use and dismissed for Chrome. The Chrome prompt was simulated on a machine without Chrome. The client showed the missing browser and Check Again. A second scratch server emitted plugin requests and connection changes. The matching card changed to Connected and stayed connected on reload. A missing catalog entry showed an error in Settings.
 
+With Google Chrome installed, the request came from the real gateway of a chat. Set Up, then Open Web Store started Chrome, which asked for Google’s terms. Nobody accepted them, so the extension wasn’t added. Not Now gave the waiting agent `dismissed`, and the turn said “Chrome not connected”.
+
 ### Plugin requests
 
 Swift’s [PluginSetupCard](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Transcript/PluginSetupCard.swift) offers Connect without a Not Now button. Closing the [setup sheet](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Transcript/PluginSetupHost.swift) leaves the card available. The Blood client opens the same setup flow in Settings. Closing it sends no answer.
@@ -67,7 +69,7 @@ On Linux, [the scratch run](https://github.com/851-labs/codevisor/pull/3290) ope
 
 - [x] (M) Find a half-written answer again after a restart, a crash or an update, on the same page. A secret one is never stored.
 - [ ] (S) Grant Accessibility and Screen Recording from the requesting chat on a Mac and see the agent continue. (waits for client-control on a Mac)
-- [ ] (M) Finish connecting Chrome through Extensions, the extension folder or the Web Store. Remove a conflicting copy and see the requesting turn change to connected. (waits for a machine with Chrome)
+- [ ] (M) Finish connecting Chrome through Extensions, the extension folder or the Web Store. Remove a conflicting copy and see the requesting turn change to connected. (Chrome asks for the terms of Google at its first start, so a person has to go on from there)
 
 ## Swift references
 
