@@ -111,7 +111,7 @@ test "Input requires a current frame and hiding a simulator releases its keys" {
     d.advance_ms(100)
     assert d.shows("Home") && d.shows("Toggle Software Keyboard") && !d.shows("Play/Pause")
     assert !d.shows("Lock")
-    d.page.pane.show_art(drawn(), 1.0)
+    d.page.pane.show_art("Main", drawn(), 1.0)
     d.redraw()
     assert d.shows("Lock")
     d.click("Choose Simulator")
@@ -146,7 +146,7 @@ test "a tap and a drag reach the screen inside the frame" {
     d.send_msg(.Screen(.Picture(id, kit.video.Surface { width: 402, height: 874, image: ui.ImageId.external(slot) })))
     d.advance_ms(100)
     for with_art in [false, true] {
-        if with_art { d.page.pane.show_art(drawn(), 1.0); d.redraw() }
+        if with_art { d.page.pane.show_art("Main", drawn(), 1.0); d.redraw() }
         d.page.delivered.clear()
         let r = d.rect_of("iPhone 17 screen")
         let (x, y) = (r.x + r.w * 0.25, r.y + r.h * 0.5)
@@ -201,7 +201,7 @@ test "holding Lock sends one down until release outside or loss of the device" {
     let frame = kit.video.Surface { width: 402, height: 874, image: ui.ImageId.external(slot) }
     d.send_msg(.Screen(.Attach(target, id)))
     d.send_msg(.Screen(.Picture(id, frame)))
-    d.page.pane.show_art(drawn(), 1.0)
+    d.page.pane.show_art("Main", drawn(), 1.0)
     d.redraw()
     d.advance_ms(100)
     let wheel = ui.InputEvent {
@@ -323,6 +323,7 @@ priv fn drawn() -> Art {
     Art {
         layout: move layout, frame: image, shadow: image, buttons: [Faces { rest: image, pressed: image }]
         shadow_place: client.simulators.Rect { x: -40.0, y: -30.0, w: 525.0, h: 990.0 }
+        solid: client.simulators.Rect { x: 0.0, y: 0.0, w: 438.0, h: 910.0 }
     }
 }
 
@@ -332,7 +333,7 @@ priv struct Shadowed { at: ui.Rect }
 impl ui.App<Msg> for Shadowed {
     fn draw(a: Shadowed, mut v: ui.View<Msg>) {
         v.stack("pane", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            place_beyond(mut v, "shadow", a.at) { mut v =>
+            place_beyond(mut v, "shadow", a.at, 1.0) { mut v =>
                 v.rect("image", ui.Box { w: .Fill, h: .Fill })
                 v.describe_name("Shadow")
             }
@@ -350,18 +351,19 @@ test "what starts above the pane or left of it stays where it belongs" {
 test "the device sits in the middle of its room, and its parts turn with it" {
     let l = drawn().layout
     let room = client.simulators.Size { w: 910.0, h: 455.0 }
-    let upright = Pose.resting(l, room, 0.0)
+    let upright = Pose.resting(l.canvas, room, 0.0)
     assert upright.scale == 0.5
-    let screen = upright.rect(l.screen)
+    let screen = Place { pose: upright, size: l.canvas }.rect(l.screen)
     assert screen.h == 437.0 && screen.y == 25.0 && near(screen.x, 368.75)
     for angle in [90.0f64, 450.0, -270.0] {
-        let turned = Pose.resting(l, room, angle)
+        let pose = Pose.resting(l.canvas, room, angle)
+        let turned = Place { pose, size: l.canvas }
         let wide = turned.rect(l.screen)
-        assert turned.scale == 1.0 && wide.w == 874.0 && wide.h == 402.0 && wide.x == 34.0
+        assert pose.scale == 1.0 && wide.w == 874.0 && wide.h == 402.0 && wide.x == 34.0
         // What was at the right is at the bottom after a quarter to the right.
         assert turned.rect(l.buttons[0].frame).y > wide.bottom()
     }
-    let between = Pose.turning(l, room, 45.0)
+    let between = Pose.turning(l.canvas, room, 45.0)
     assert !between.is_resting() && std.f64.abs(between.scale - 0.75) < 0.001
     let (x, y) = between.point(l.canvas.w / 2.0, l.canvas.h / 2.0)
     assert x == 471.0 && y == 243.5
@@ -371,6 +373,7 @@ test "a device turns the short way, also past a whole turn" {
     let access = Access {
         id: client.simulators.StreamId { number: 1 }
         target: client.simulators.Target { machine: client.workspaces.MachineId { text: "studio" }, udid: "one" }
+        faces: [Face {}]
     }
     let state = client.simulators.DeviceState {
         orientation: .LandscapeLeft, can_rotate: true, display: .None, postures: [], posture: .None
@@ -393,14 +396,15 @@ test "a frame is asked for once, and again when the device turns or its room cha
     let access = Access {
         id: client.simulators.StreamId { number: 1 }
         target: client.simulators.Target { machine: client.workspaces.MachineId { text: "studio" }, udid: "one" }
+        faces: [Face {}]
     }
     assert access.next_wish("iPhone", 2.0) is .None
-    access.frame = .Device { displays: [], standard: .None, artwork: .Default }
+    access.frame = .Known { displays: [], standard: .None }
     assert access.next_wish("iPhone", 2.0) is .None
     access.room = client.simulators.Size { w: 700.0, h: 600.0 }
-    assert access.next_wish("iPhone", 2.0) is .Some(w) && w.density == 2.0 && w.quarters == 0
+    assert access.next_wish("iPhone", 2.0) is .Some((_, w)) && w.density == 2.0 && w.quarters == 0
     assert access.next_wish("iPhone", 2.0) is .None
-    access.show_art(drawn(), "iPhone", 2.0)
+    access.show_art("", drawn(), "iPhone", 2.0)
     assert access.next_wish("iPhone", 2.0) is .None
     access.room.h = 601.0
     assert access.next_wish("iPhone", 2.0) is .None
@@ -410,7 +414,7 @@ test "a frame is asked for once, and again when the device turns or its room cha
         orientation: .LandscapeLeft, can_rotate: true, display: .None, postures: [], posture: .None
         screen_turns: .None, mountings: .None
     })
-    assert access.next_wish("iPhone", 2.0) is .Some(w) && w.quarters == 3
+    assert access.next_wish("iPhone", 2.0) is .Some((_, w)) && w.quarters == 3
 }
 
 test "the device menu keeps the current choice on Escape and switches on Return" {

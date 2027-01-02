@@ -37,7 +37,7 @@ pub enum Update {
     /// The device has no screen yet, as while it starts, or not any more. Another stream can find it later.
     NotReady
 }
-/// Live textures start at 43. One slot per distinct visible simulator, shared across split panes.
+/// So many different devices can show at a time. Panes with the same one share its stream.
 pub const VIEWERS: u64 = 4
 pub service Video {
     fn open(stream: StreamId, target: Target)

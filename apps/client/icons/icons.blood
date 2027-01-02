@@ -25,6 +25,8 @@ pub fn app_symbol() -> kit.Symbol { .Custom { name: MARK, width: ICON_SIDE } }
     /// What the system allows the app.
     DiskAccess, ScreenRecording, Accessibility, Alerts
     Simulator, SimulatorHome, SimulatorKeyboard, Screenshot, RotateLeft, RotateRight, DeviceSettings, DeviceActions
+    /// How a phone lies that folds.
+    ClosedFold, BookFold, OpenFold
     TabletSimulator, WatchSimulator, TvSimulator, NoSimulator, PlayPause
     /// The least and the most of a slider.
     ClearGlass, TintedGlass, SmallerText, LargerText, Quieter, Louder
@@ -109,6 +111,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .ShowDesktop => .ShowDesktop, .DesktopClipboard => .Paste, .DesktopDetails => .Info
         .DesktopSettings => .Settings, .DesktopFailed => .DesktopAlert
         .ComputerUse => .ComputerUse, .Accessibility => .Accessibility, .ScreenRecording => .RecordScreen
+        .ClosedFold => .FoldClosed, .BookFold => .FoldBook, .OpenFold => .FoldOpen
         .Simulator => .Phone, .SimulatorHome => .Apps, .SimulatorKeyboard => .Keyboard, .Screenshot => .Screenshot
         .TabletSimulator => .Tablet, .WatchSimulator => .Watch, .TvSimulator => .Tv, .NoSimulator => .PhoneOff
         .PlayPause => .PlayPause, .ClearGlass => .Pending, .TintedGlass => .Dot

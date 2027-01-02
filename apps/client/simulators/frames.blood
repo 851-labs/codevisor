@@ -40,6 +40,8 @@ pub fn Size.turned(s: Size, quarters: u64) -> Size { if quarters % 2 == 0 { s } 
     pub radius: f64
     /// Of the corners of the screen.
     pub screen_radius: f64 = 0.0
+    /// Of those on the left, which are nearly square where a device has its hinge.
+    pub left_radius: f64 = 0.0
 }
 
 /// Around a screen whose frame has no artwork.
@@ -48,13 +50,19 @@ pub fn Layout.bare(screen: Size, radius: f64) -> Layout {
     let frame = Rect { x: 0.0, y: 0.0, w: screen.w + inset * 2.0, h: screen.h + inset * 2.0 }
     Layout {
         canvas: Size { w: frame.w, h: frame.h }, frame, buttons: [], radius: radius + inset
-        screen: Rect { x: inset, y: inset, w: screen.w, h: screen.h }, screen_radius: radius
+        screen: Rect { x: inset, y: inset, w: screen.w, h: screen.h }, screen_radius: radius, left_radius: radius
     }
 }
 pub fn screen_radius(display: Option<api.SimulatorDisplay>) -> f64 {
     let radius: i64 = 0
     if display is .Some(d) { for r in d.corner_radii { radius = std.num.max(radius, r) } }
     radius.to_f64()
+}
+/// Of the corners at the upper and the lower left, which the Mac names first and third.
+pub fn left_radius(display: Option<api.SimulatorDisplay>) -> f64 {
+    if display is .Some(d) && d.corner_radii.len() == 4 {
+        std.num.max(d.corner_radii[0], d.corner_radii[2]).to_f64()
+    } else { screen_radius(display) }
 }
 /// The size of a screen in points. Before the Mac has said it, that of the usual device of this kind.
 pub fn screen_size(display: Option<api.SimulatorDisplay>, family: str) -> Size {
@@ -69,9 +77,9 @@ pub fn Layout.without_artwork(display: Option<api.SimulatorDisplay>, family: str
 
 /// A device isn't drawn larger than this, however much room there is.
 pub const MAX_ENLARGEMENT: f64 = 1.5
-/// How many points of the window a point of the device gets, when it is turned like this.
-pub fn Layout.fit(l: Layout, room: Size, quarters: u64) -> f64 {
-    let shown = l.canvas.turned(quarters)
+/// How many points of the window a point of a device of this size gets, when it is turned like this.
+pub fn Size.fit(all: Size, room: Size, quarters: u64) -> f64 {
+    let shown = all.turned(quarters)
     let most = std.num.min(room.w / std.num.max(1.0, shown.w), room.h / std.num.max(1.0, shown.h))
     std.num.clamp(most, 0.01, MAX_ENLARGEMENT)
 }
@@ -81,7 +89,9 @@ pub struct FrameWish {
     pub chrome: Option<api.SimulatorChrome>
     pub display: Option<api.SimulatorDisplay>
     pub family: str
-    /// How it is turned, which decides how large it can be.
+    /// What of the device has to have room, where that is more than this frame: both faces of one that folds.
+    pub canvas: Option<Size> = .None
+    /// How that is turned, which decides how large it can be.
     pub quarters: u64
     pub room: Size
     /// How many pixels of the screen a point has.
@@ -93,13 +103,17 @@ pub struct FrameArt {
     pub layout: Layout
     pub frame: rfb.Bitmap
     pub shadow: rfb.Bitmap
+    /// The part of the canvas that the frame fills, in points. Artwork can have empty edges.
+    pub solid: Rect
     /// In points of the device. It reaches further than the canvas.
     pub shadow_place: Rect
     /// One for each button of the layout.
     pub buttons: Vec<ButtonArt>
 }
+/// A screen of the device in a pane, by the name of its display. A folding device has two.
+@derive(Eq) pub struct FaceId { pub pane: PaneId, pub display: str }
 pub service Frames {
-    /// Drawn elsewhere. A newer wish of the same pane takes the place of one that nobody has begun.
-    fn draw(pane: PaneId, move wish: FrameWish)
-    fn take() -> Vec<(PaneId, FrameArt)>
+    /// Drawn elsewhere. A newer wish for the same face takes the place of one that nobody has begun.
+    fn draw(face: FaceId, move wish: FrameWish)
+    fn take() -> Vec<(FaceId, FrameArt)>
 }

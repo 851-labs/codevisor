@@ -9,6 +9,11 @@ priv const BAR_BELOW: f32 = 12.0
 /// What can't be shown or saved says so above the bar.
 priv const NOTE_HEIGHT: f32 = 42.0
 
+/// As `.easeOut(duration: 0.15)` in the Swift app.
+priv const LIGHT_UP: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.15, bounce: 0.0 }, exit: motion.Spring { duration: 0.15, bounce: 0.0 }
+}
+
 fn Access.canvas(
     a: Access, image: kit.video.Surface, device: api.SimulatorDevice, size: ui.Size, s: State, p: kit.Palette
     mut v: ui.View<Msg>
@@ -21,18 +26,19 @@ fn Access.canvas(
         h: std.num.max(1.0, size.h - MARGIN - MARGIN_BELOW - bar - note).to_f64()
     }
     if room != a.room { v.tell_first(.Screen(.Room(a.id, room))) }
-    let layout = a.layout(family)
-    let at = Pose.resting(layout, room, a.angle)
-    let now = Pose.turning(layout, room, v.spring("turn", a.angle.to_f32(), TURN).to_f64())
-    if a.art is .Some(art) { now.image(mut v, "shadow", art.shadow_place, art.shadow) }
-    a.side_buttons(layout, now, .Below, mut v)
-    picture(layout, image, now, mut v)
-    if a.art is .Some(art) {
-        let whole = client.simulators.Rect { x: 0.0, y: 0.0, w: layout.canvas.w, h: layout.canvas.h }
-        now.image(mut v, "frame", whole, art.frame)
-    }
-    a.side_buttons(layout, now, .Above, mut v)
-    a.screen_input(device, at.rect(layout.screen), s, mut v)
+    let all = a.size(family)
+    let rest = Pose.resting(all, room, a.angle)
+    let now = Pose.turning(all, room, v.spring("turn", a.angle.to_f32(), TURN).to_f64())
+    let lit = a.lit()
+    if a.hinge() is .Some(angle) {
+        let hinge = v.spring("hinge", angle.to_f32(), FOLD).to_f64()
+        if !is_open(hinge) { a.draw_fold(hinge, now, family, mut v) }
+        else { a.draw_whole(INNER, now, family, mut v) }
+    } else { a.draw_whole(lit, now, family, mut v) }
+    let bend: Option<Bend> = if lit == INNER && a.hinge() is .Some(hinge) && hinge < OPEN {
+        .Some(Bend { book: a.book(family), pose: rest, hinge })
+    } else { .None }
+    a.screen_input(device, a.flat(lit, rest, family).rect(a.faces[lit].layout(family).screen), bend, s, mut v)
     let y = size.h - BAR_BELOW - BAR_HEIGHT - note
     a.bar(family, s, ui.Rect.new(0.0, y, size.w, BAR_HEIGHT), p, mut v)
     if s.shot.note() is .Some(text) {
@@ -40,17 +46,88 @@ fn Access.canvas(
     }
 }
 
-/// What the device shows, behind its frame.
-priv fn picture(l: client.simulators.Layout, image: kit.video.Surface, now: Pose, mut v: ui.View<Msg>) {
+/// In the middle of the device, as a face lies that isn't folded.
+priv fn Access.flat(a: Access, face: u64, pose: Pose, family: str) -> Place {
+    let f = a.faces[face]
+    let all = a.size(family)
+    let (size, mounting) = (f.layout(family).canvas, a.mounting(f))
+    let turned = size.turned(mounting)
+    Place { pose, size, mounting, x: (all.w - turned.w) / 2.0, y: (all.h - turned.h) / 2.0 }
+}
+
+priv fn Access.draw_whole(a: Access, face: u64, now: Pose, family: str, mut v: ui.View<Msg>) {
+    let place = a.flat(face, now, family)
+    a.draw_shadow(face, place, .None, mut v)
+    a.draw_face(face, place, .None, family, mut v)
+}
+/// Where a half of a face ends and where its shadow does, in the face as it is turned in the device.
+@derive(Copy) struct Cut { x: f64, shadow_x: f64, side: Side }
+priv fn Cut.key(c: Option<Cut>) -> str {
+    let .Some(half) = c else { return "face" }
+    if half.side is .Left { "left half" } else { "right half" }
+}
+priv fn Cut.keep(c: Option<Cut>, place: Place, r: client.simulators.Rect) -> ui.Keep {
+    if c is .Some(half) { place.keep(r, half.x, half.side) } else { .All }
+}
+
+/// A screen in its frame, with the buttons at the sides, or the half of all that.
+fn Access.draw_face(a: Access, face: u64, place: Place, cut: Option<Cut>, family: str, mut v: ui.View<Msg>) {
+    let f = a.faces[face]
+    let layout = f.layout(family)
+    v.stack("${f.name()} ${Cut.key(cut)}", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        a.side_buttons(face, layout, place, cut, .Below, mut v)
+        a.draw_picture(face, layout, place, cut, mut v)
+        if f.art is .Some(art) {
+            let whole = client.simulators.Rect { x: 0.0, y: 0.0, w: layout.canvas.w, h: layout.canvas.h }
+            lay_image(mut v, "frame", place.corners(whole), art.frame, Cut.keep(cut, place, whole))
+        }
+        a.side_buttons(face, layout, place, cut, .Above, mut v)
+    }
+}
+/// Under everything else of the device, also of its other half.
+fn Access.draw_shadow(a: Access, face: u64, place: Place, cut: Option<Cut>, mut v: ui.View<Msg>) {
+    let .Some(art) = a.faces[face].art else { return }
+    let keep: ui.Keep = if cut is .Some(c) { place.keep(art.shadow_place, c.shadow_x, c.side) } else { .All }
+    lay_image(mut v, "${Cut.key(cut)} shadow", place.corners(art.shadow_place), art.shadow, keep)
+}
+/// What the device shows, behind its frame. Until a screen has shown something, the blurred picture of the other one is
+/// there, and over that the first picture comes in. Without either it is black.
+priv fn Access.draw_picture(
+    a: Access, face: u64, l: client.simulators.Layout, place: Place, cut: Option<Cut>, mut v: ui.View<Msg>
+) {
     // The frame has the exact shape of the screen. This only keeps the corners from reaching beyond the frame.
     let radius = l.screen_radius * 0.85
-    let (w, h) = (std.num.max(1.0, l.screen.w), std.num.max(1.0, l.screen.h))
-    let round = ui.Spot { x: (radius / w).to_f32(), y: (radius / h).to_f32() }
-    lay_image(mut v, "picture", now.corners(l.screen), image.image, round)
+    let picture = a.faces[face].picture
+    let lit = v.spring("lit", if picture is .Some(_) { 1.0 } else { 0.0 }, LIGHT_UP)
+    if lit < 1.0 {
+        if a.stand_in is .Some(s) && s.face != face && !s.image.is_none() {
+            let (other, r) = place.seen_as(l.screen, a.mounting(a.faces[s.face]))
+            lay_image(mut v, "stand-in", other.corners(r), s.image, Cut.keep(cut, other, r), share_of(radius, r))
+        } else {
+            let all = outline(l.screen.turned(l.canvas, place.mounting), [radius, radius, radius, radius])
+            let part = if cut is .Some(c) { client.simulator.cut(all, c.x, c.side) } else { move all }
+            let corners = [place.built_in(p.0, p.1) for p in part]
+            fill_shape(mut v, "off", corners, ui.Color.srgb(0, 0, 0, 1.0))
+        }
+    }
+    let .Some(shown) = picture else { return }
+    let corners = place.corners(l.screen)
+    let keep = Cut.keep(cut, place, l.screen)
+    lay_image(mut v, "picture", corners, shown.image, keep, share_of(radius, l.screen), lit)
+    // All corners of a picture have one size. So the other ones come from a half that lies over it.
+    if l.left_radius < l.screen_radius && cut is .None {
+        let round = share_of(l.left_radius * 0.85, l.screen)
+        lay_image(mut v, "left of picture", corners, shown.image, .LeftOf(0.5), round, lit)
+    }
+}
+priv fn share_of(radius: f64, r: client.simulators.Rect) -> ui.Spot {
+    ui.Spot { x: (radius / std.num.max(1.0, r.w)).to_f32(), y: (radius / std.num.max(1.0, r.h)).to_f32() }
 }
 
 /// Hears the pointer and the keyboard over the screen, where the device comes to rest.
-priv fn Access.screen_input(a: Access, device: api.SimulatorDevice, at: ui.Rect, s: State, mut v: ui.View<Msg>) {
+priv fn Access.screen_input(
+    a: Access, device: api.SimulatorDevice, at: ui.Rect, bend: Option<Bend>, s: State, mut v: ui.View<Msg>
+) {
     let family = device.device_type.product_family
     kit.place(mut v, "display", at) { mut v =>
         v.rect("surface", ui.Box { w: .Fill, h: .Fill })
@@ -63,7 +140,7 @@ priv fn Access.screen_input(a: Access, device: api.SimulatorDevice, at: ui.Rect,
         v.on_input { move e =>
             if e.kind is .Key { key: .F { n: 6 }, .. } { return .Pass }
             if e.mods.cmd && e.kind is .Key { .. } { return .Pass }
-            .Send(.Screen(.Input(a.id, move e)))
+            .Send(.Screen(.Input(a.id, if bend is .Some(b) { b.flatten(move e) } else { move e })))
         }
         v.text_input(ui.Rect.new(0.0, 0.0, 1.0, 1.0), 0, 0, [], 0)
     }
@@ -81,35 +158,42 @@ priv fn Access.shortcuts(a: Access, family: str, s: State, mut v: ui.View<Msg>) 
 
 /// The buttons at the sides of the device. Under the pointer they come out a little.
 priv fn Access.side_buttons(
-    a: Access, l: client.simulators.Layout, now: Pose, depth: client.simulators.Depth, mut v: ui.View<Msg>
+    a: Access, face: u64, l: client.simulators.Layout, place: Place, cut: Option<Cut>, depth: client.simulators.Depth
+    mut v: ui.View<Msg>
 ) {
-    let .Some(art) = a.art else { return }
+    let .Some(art) = a.faces[face].art else { return }
     for i in 0..std.num.min(l.buttons.len(), art.buttons.len()) {
         let button = l.buttons[i]
         if button.depth != depth { continue }
-        let at = now.rect(button.frame)
+        let side = button.frame.turned(l.canvas, place.mounting)
+        if cut is .Some(c) && (side.x + side.w / 2.0 < c.shadow_x) != (c.side is .Left) { continue }
         let key = v.scope_id().child(button.name).child("on").child("switch")
         let is_held = a.contacts.hardware is .Some(name) && name == button.name
         let out = v.spring("${button.name} out", if is_held || v.is_hovered(key) { 1.0 } else { 0.0 }, kit.PRESS).to_f64()
         let (rest, raised) = (button.frame, button.raised)
-        let face = if is_held { art.buttons[i].pressed } else { art.buttons[i].rest }
-        now.image(mut v, "${button.name} face", rest.moved((raised.x - rest.x) * out, (raised.y - rest.y) * out), face)
-        kit.place(mut v, button.name, at) { mut v =>
-            let here = v.scope_id().child("switch")
-            let action = Msg.Screen(.Hardware(a.id, button.name.clone()))
-            let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), focus_for: here })
-            v.button_box("switch", "", .Fixed(at.w), .Fixed(at.h), clear, move action)
-            v.describe_name(button.title)
-            v.always_tab()
-            v.on_input { move e =>
-                if e.kind is .Down { button: .Left, .. } {
-                    return .Send(.Screen(.Hold(a.id, button.name.clone(), true)))
-                }
-                if e.kind is .Up { button: .Left } | .Cancel | .Blur {
-                    return .Send(.Screen(.Hold(a.id, button.name.clone(), false)))
-                }
-                .Pass
+        let image = if is_held { art.buttons[i].pressed } else { art.buttons[i].rest }
+        let at = rest.moved((raised.x - rest.x) * out, (raised.y - rest.y) * out)
+        lay_image(mut v, "${button.name} face", place.corners(at), image, .All)
+        // Only the screen that is lit can be used.
+        if face == a.lit() { a.side_button(button, place.rect(rest), mut v) }
+    }
+}
+priv fn Access.side_button(a: Access, button: client.simulators.SideButton, at: ui.Rect, mut v: ui.View<Msg>) {
+    kit.place(mut v, button.name, at) { mut v =>
+        let here = v.scope_id().child("switch")
+        let action = Msg.Screen(.Hardware(a.id, button.name.clone()))
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), focus_for: here })
+        v.button_box("switch", "", .Fixed(at.w), .Fixed(at.h), clear, move action)
+        v.describe_name(button.title)
+        v.always_tab()
+        v.on_input { move e =>
+            if e.kind is .Down { button: .Left, .. } {
+                return .Send(.Screen(.Hold(a.id, button.name.clone(), true)))
             }
+            if e.kind is .Up { button: .Left } | .Cancel | .Blur {
+                return .Send(.Screen(.Hold(a.id, button.name.clone(), false)))
+            }
+            .Pass
         }
     }
 }

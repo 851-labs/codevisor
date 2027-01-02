@@ -7,15 +7,30 @@ struct Devices {
     viewers: Vec<Viewer> = []
     held: Vec<(simulators.PaneId, simulator.Delivery)> = []
     frames: Vec<FrameImages> = []
+    /// Images of devices that don't show any more.
+    gone: Vec<ui.ImageId> = []
 }
 /// What the window holds of the frame in a pane, until another one takes its place or the pane is gone.
-struct FrameImages { pane: simulators.PaneId, images: Vec<ui.ImageId> }
+struct FrameImages { face: simulators.FaceId, images: Vec<ui.ImageId> }
+/// The first slot for the external pictures of the devices. Each has two of them, before those for a file, the preview
+/// of Computer Use and the desktops.
+priv const FIRST_DEVICE_SLOT: u32 = 32
 /// A second pane joining an idle device needs both its last geometry and its current texture.
 struct Viewer {
     id: simulators.StreamId
+    /// The first of its two textures. A device that folds shows another screen then, with another shape. The last
+    /// picture of the one before stays in its own while the device turns to the other.
     slot: u32
     geometry: Option<simulators.DeviceState> = .None
     picture: Option<kit.video.Surface> = .None
+    /// What showed when the Mac last said how the device lies.
+    known: Option<kit.video.Surface> = .None
+    /// The last picture of a device that folds, and how far its next screen is. Meanwhile the newest picture of that
+    /// one is held, and a blurred one stands in.
+    tiny: Option<simulators.Tiny> = .None
+    wake: simulators.Wake = .Awake
+    held: Option<kit.video.Surface> = .None
+    stand_in: ui.ImageId = ui.ImageId.none()
 }
 
 priv fn Devices.show(mut d: Devices, pane: simulators.PaneId, target: Option<simulators.Target>)
@@ -25,12 +40,13 @@ priv fn Devices.show(mut d: Devices, pane: simulators.PaneId, target: Option<sim
             .Release(_, _) => {}
             .Close(id) => {
                 simulators.Video.close(id)
+                for v in d.viewers { if v.id == id && !v.stand_in.is_none() { d.gone.push(v.stand_in) } }
                 d.viewers.retain { v => v.id != id }
             }
             .Open(id, device) => {
                 if d.viewers.len() >= simulators.VIEWERS { continue }
-                let slot = 43u32
-                while d.viewers.any({ v => v.slot == slot }) { slot += 1 }
+                let slot = FIRST_DEVICE_SLOT
+                while d.viewers.any({ v => v.slot == slot }) { slot += 2 }
                 d.viewers.push(Viewer { id, slot })
                 simulators.Video.open(id, device)
             }
@@ -79,27 +95,29 @@ priv fn Devices.connect(mut d: Devices, mut mounts: Vec<simulator.Mount>) -> boo
 /// Draws the frames that the panes want, and shows those that are ready.
 priv fn Devices.update_frames(mut d: Devices, mut mounts: Vec<simulator.Mount>, mut sh: ui.Window, density: f64) -> bool
     needs { simulators.Frames, ui.WindowHost } {
-    let gone = [f.pane for f in d.frames if !d.panes.contains(f.pane)]
-    for pane in gone { d.replace_frame(pane, [], mut sh) }
+    let gone = [f.face.clone() for f in d.frames if !d.panes.contains(f.face.pane)]
+    for face in gone { d.replace_frame(face, [], mut sh) }
     for m in mut mounts {
         if !m.visible { continue }
         let pane = m.state.bind(mut d.serial)
-        if move m.state.next_wish(density) is .Some(wish) { simulators.Frames.draw(pane, move wish) }
+        while move m.state.next_wish(density) is .Some((display, wish)) {
+            simulators.Frames.draw(simulators.FaceId { pane, display }, move wish)
+        }
     }
     let changed = false
-    for (pane, art) in move simulators.Frames.take() {
-        let i = mounts.find_index({ m => m.visible && m.state.is_bound_to(pane) }) ?? continue
+    for (face, art) in move simulators.Frames.take() {
+        let i = mounts.find_index({ m => m.visible && m.state.is_bound_to(face.pane) }) ?? continue
         let images: Vec<ui.ImageId> = []
         let shown = simulator.Art {
-            layout: art.layout.clone(), shadow_place: art.shadow_place, buttons: []
+            layout: art.layout.clone(), shadow_place: art.shadow_place, solid: art.solid, buttons: []
             frame: upload(art.frame, mut images, mut sh), shadow: upload(art.shadow, mut images, mut sh)
         }
         for b in art.buttons {
             let rest = upload(b.rest, mut images, mut sh)
             shown.buttons.push(simulator.Faces { rest, pressed: upload(b.pressed, mut images, mut sh) })
         }
-        d.replace_frame(pane, move images, mut sh)
-        mounts[i].state.show_art(move shown, density)
+        d.replace_frame(face, move images, mut sh)
+        mounts[i].state.show_art(face.display, move shown, density)
         changed = true
     }
     changed
@@ -110,11 +128,87 @@ priv fn upload(b: rfb.Bitmap, mut images: Vec<ui.ImageId>, mut sh: ui.Window) ->
     images.push(id)
     id
 }
-priv fn Devices.replace_frame(mut d: Devices, pane: simulators.PaneId, move images: Vec<ui.ImageId>, mut sh: ui.Window)
+priv fn Devices.replace_frame(mut d: Devices, face: simulators.FaceId, move images: Vec<ui.ImageId>, mut sh: ui.Window)
     needs { ui.WindowHost } {
-    for f in d.frames { if f.pane == pane { for id in f.images { sh.release_image(id) } } }
-    d.frames.retain { f => f.pane != pane }
-    if !images.is_empty() { d.frames.push(FrameImages { pane, images: move images }) }
+    for f in d.frames { if f.face == face { for id in f.images { sh.release_image(id) } } }
+    d.frames.retain { f => f.face != face }
+    if !images.is_empty() { d.frames.push(FrameImages { face: face.clone(), images: move images }) }
+}
+/// The texture for the next picture.
+priv fn Viewer.next_slot(v: Viewer, frame: desktops.Frame) -> u32 {
+    let .Some(last) = v.picture else { return v.slot }
+    let (width, height) = match frame {
+        .Pixels(b) => (b.width.to_u64(), b.height.to_u64()), .Shared { width, height, .. } => (width, height)
+    }
+    let is_second = last.image == ui.ImageId.external(ui.ExternalSlot { raw: v.slot + 1 })
+    if is_alike(last, width, height) == is_second { v.slot + 1 } else { v.slot }
+}
+priv fn is_alike(s: kit.video.Surface, width: u64, height: u64) -> bool { s.width == width && s.height == height }
+priv fn Viewer.folds(v: Viewer) -> bool { v.geometry is .Some(g) && !g.postures.is_empty() }
+
+/// The Mac says how the device lies. Whether another screen of it comes on now.
+priv fn Viewer.hold(mut v: Viewer, g: simulators.DeviceState) -> bool {
+    let is_other = v.geometry is .Some(before) && before.display != g.display
+    // Its first pictures can come before the Mac says so.
+    let is_known = v.known is .Some(k) && v.picture is .Some(p) && !is_alike(k, p.width, p.height)
+    v.geometry = .Some(g.clone())
+    v.known = v.picture
+    v.folds() && is_other && !is_known && v.wake is .Awake
+}
+/// Another screen comes on. What showed until now stands in for it, blurred.
+priv fn Viewer.begin_wake(mut v: Viewer, now: u64, mut mounts: Vec<simulator.Mount>, mut sh: ui.Window)
+    needs { ui.WindowHost } {
+    v.wake = simulators.Wake.begin(now)
+    v.held = .None
+    let .Some(before) = v.picture else { return }
+    let .Some(tiny) = v.tiny else { return }
+    let image = ui.ImageId.none()
+    for m in mut mounts {
+        if m.state.stream() != .Some(v.id) { continue }
+        if image.is_none() && m.state.stand_in_size(before) is .Some(size) {
+            let soft = tiny.soften(before.width, before.height, size)
+            if soft.rgba.is_empty() { return }
+            image = sh.upload_image(soft.rgba, soft.width.to_u64(), soft.height.to_u64())
+        }
+        m.state.present(.StandIn(v.id, before, image))
+    }
+    if !v.stand_in.is_none() { sh.release_image(v.stand_in) }
+    v.stand_in = image
+}
+/// Shows a picture, or holds it while its screen wakes. Says whether the window could take it.
+priv fn Viewer.receive(
+    mut v: Viewer, frame: desktops.Frame, now: u64, mut mounts: Vec<simulator.Mount>, mut sh: ui.Window
+) -> bool needs { ui.WindowHost, ui.MacUnsafeHost, screen_media.decode.Native } {
+    let slot = v.next_slot(frame)
+    if !v.folds() || !(frame is .Shared { .. }) {
+        v.held = .Some(show_frame(mut sh, frame, slot) ?? return false)
+        v.show_held(mut mounts)
+        return true
+    }
+    let .Shared { viewer, .. } = frame else { return false }
+    let newest = screen_media.decode.Native.take(viewer)
+    // An event before this one has taken it already.
+    if newest == 0 { return true }
+    defer screen_media.decode.Native.release(newest)
+    let (width, height) = (simulators.TINY_COLUMNS, simulators.TINY_ROWS)
+    let tiny = simulators.Tiny { width, height, rgba: Vec.filled(width * height * 4, 0u8) }
+    let _ = screen_media.decode.Native.sample(newest, width, height, mut tiny.rgba)
+    let shown = show_image(mut sh, newest, slot) ?? return false
+    let is_other = v.picture is .Some(last) && !is_alike(last, shown.width, shown.height)
+    if is_other && v.wake is .Awake { v.begin_wake(now, mut mounts, mut sh) }
+    let is_lit = !is_other || v.wake.judge(tiny.brightness(), now)
+    v.tiny = .Some(move tiny)
+    v.held = .Some(shown)
+    if is_lit { v.show_held(mut mounts) }
+    true
+}
+priv fn Viewer.show_held(mut v: Viewer, mut mounts: Vec<simulator.Mount>) {
+    let .Some(shown) = std.mem.take(mut v.held) else { return }
+    v.picture = .Some(shown)
+    tell(mut mounts, v.id, .Picture(v.id, shown))
+}
+priv fn tell(mut mounts: Vec<simulator.Mount>, id: simulators.StreamId, e: simulator.ScreenEvent) {
+    for m in mut mounts { if m.state.stream() == .Some(id) { m.state.present(e.clone()) } }
 }
 
 fn App.update_simulator(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>) -> u64 needs {
@@ -126,35 +220,41 @@ fn App.update_simulator(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Ms
     let now = ui.WindowHost.now_ns() / 1000000
     let changed = simulator.poll(mut mounts, now)
     if a.devices.connect(mut mounts) { changed = true }
+    for image in move std.mem.take(mut a.devices.gone) { sh.release_image(image) }
     let lost: Vec<simulators.StreamId> = []
+    let sooner: u64 = 0
     for v in mut a.devices.viewers {
         let id = v.id
+        let failure: Option<str> = .None
         for event in move simulators.Video.updates(id) {
-            let msg: simulator.ScreenEvent = match move event {
+            changed = true
+            match move event {
                 .Geometry(g) => {
-                    v.geometry = .Some(g.clone())
-                    .Geometry(id, move g)
+                    let wakes = v.hold(g)
+                    tell(mut mounts, id, .Geometry(id, move g))
+                    if wakes { v.begin_wake(now, mut mounts, mut sh) }
                 }
-                .Failed(why) => .Lost(id, move why)
-                .NotReady => .NotReady(id, now)
-                .Picture(frame) => match show_frame(mut sh, frame, v.slot) {
-                    .Some(surface) => {
-                        let _ = a.devices.streams.update(id, .Streaming)
-                        v.picture = .Some(surface)
-                        .Picture(id, surface)
-                    }
-                    .None => .Lost(id, "Can’t display the simulator picture.")
+                .Picture(frame) => if v.receive(frame, now, mut mounts, mut sh) {
+                    let _ = a.devices.streams.update(id, .Streaming)
+                } else { failure = .Some("Can’t display the simulator picture.") }
+                .Failed(why) => failure = .Some(move why)
+                .NotReady => {
+                    tell(mut mounts, id, .NotReady(id, now))
+                    let _ = a.devices.streams.update(id, .Failed("The simulator isn’t ready."))
+                    lost.push(id)
+                    break
                 }
             }
-            changed = true
-            for m in mut mounts { if m.state.stream() == .Some(id) { m.state.present(msg.clone()) } }
-            if msg is .Lost(_, _) | .NotReady(_, _) {
-                let why = if msg is .Lost(_, told) { told.clone() } else { "The simulator isn’t ready." }
-                let _ = a.devices.streams.update(id, .Failed(why))
+            if failure is .Some(why) {
+                tell(mut mounts, id, .Lost(id, why.clone()))
+                let _ = a.devices.streams.update(id, .Failed(why.clone()))
                 lost.push(id)
                 break
             }
         }
+        if v.wake.is_over(now) { changed = true; v.show_held(mut mounts) }
+        let wait = v.wake.delay(now)
+        if wait > 0 && (sooner == 0 || wait < sooner) { sooner = wait }
     }
     if !lost.is_empty() {
         let panes = a.devices.panes.clone()
@@ -165,6 +265,7 @@ fn App.update_simulator(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Ms
     let density = sh.pixel_size().w.to_f64() / std.num.max(1.0, w.slab.v.width()).to_f64()
     if a.devices.update_frames(mut mounts, mut sh, density) { changed = true }
     let delay = simulator.next_check(mut mounts, now)
+    if delay == 0 || sooner > 0 && sooner < delay { delay = sooner }
     a.window.put_simulators(move mounts)
     if changed { w.invalidate(); a.send(.Main, mut w, .SimulatorChanged) }
     delay

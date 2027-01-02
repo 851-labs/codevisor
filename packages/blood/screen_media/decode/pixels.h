@@ -26,6 +26,17 @@ bool cv_image_pixels(uint64_t image, uint8_t *out, uint64_t length) {
     memcpy(out, i->rgba, length);
     return true;
 }
+bool cv_image_sample(uint64_t image, uint64_t columns, uint64_t rows, uint8_t *out, uint64_t length) {
+    const Image *i = (const Image *)(uintptr_t)image;
+    if (!i || !columns || !rows || length != columns * rows * 4) return false;
+    for (uint64_t row = 0; row < rows; ++row) {
+        const uint8_t *line = i->rgba + (row * 2 + 1) * i->height / (rows * 2) * i->width * 4;
+        for (uint64_t column = 0; column < columns; ++column, out += 4) {
+            memcpy(out, line + (column * 2 + 1) * i->width / (columns * 2) * 4, 4);
+        }
+    }
+    return true;
+}
 // One below the other. The strips stay with the caller.
 uint64_t cv_image_join(const uint64_t *strips, uint64_t count) {
     uint64_t width = 0, height = 0;

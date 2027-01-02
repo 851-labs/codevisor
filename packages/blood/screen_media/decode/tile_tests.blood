@@ -35,6 +35,9 @@ namespace screen_media.decode
         Native.show(viewer, whole)
         let taken = Native.take(viewer)
         assert taken == whole && Native.take(viewer) == 0
+        let tiny = Vec.filled(3 * 2 * 4, 0u8)
+        assert Native.sample(taken, 3, 2, mut tiny) && tiny[20] > 230 && tiny[21] < 20 && tiny[23] == 255
+        assert !Native.sample(taken, 3, 3, mut tiny)
         let (width, height, picture) = move (read_pixels(taken) ?? return assert false)
         Native.release(taken)
         assert width == 64 && height == 128 && picture[0] > 230 && picture[32764] > 230

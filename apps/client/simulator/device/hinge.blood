@@ -1,0 +1,131 @@
+/// A device that folds: how far each half is turned for an angle of its hinge, and how that looks from in front.
+namespace client.simulator
+
+/// As the Swift app opens and closes it.
+const FOLD: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.5, bounce: 0.0 }, exit: motion.Spring { duration: 0.5, bounce: 0.0 }
+}
+/// The hinge of a book that lies open, in degrees.
+priv const BOOK: f64 = 130.0
+const OPEN: f64 = 180.0
+/// A book looks better a little flatter than it is.
+priv const BOOK_TILT: f64 = 0.75
+/// The viewer is so many widths away.
+priv const DISTANCE: f64 = 3.0
+/// Of a half, as a share of its height.
+priv const THICKNESS: f64 = 0.03
+
+@derive(Copy, Eq) enum Side { Left, Right }
+
+fn hinge_angle(posture: str) -> Option<f64> {
+    match posture { "closed" => .Some(0.0), "book" => .Some(BOOK), "open" => .Some(OPEN), _ => .None }
+}
+/// How far the left and the right half are turned away from the plane of the window. Closing, the left one goes on
+/// over the right one, until the back of it is in front.
+fn half_angles(hinge: f64) -> (f64, f64) {
+    let at = std.num.clamp(hinge, 0.0, OPEN)
+    let book = (OPEN - BOOK) / 2.0 * BOOK_TILT
+    if at >= BOOK { let tilt = (OPEN - at) / 2.0 * BOOK_TILT; return (tilt, tilt) }
+    let closing = 1.0 - at / BOOK
+    (book + (OPEN - book) * closing, book * (1.0 - closing))
+}
+/// A spring comes ever nearer to where it goes. So near, nobody sees a difference, and both halves are one again.
+fn is_open(hinge: f64) -> bool { hinge > OPEN - 0.05 }
+/// From here on only a thin edge of the half under the cover would show, for as long as the spring takes to end.
+fn is_closed(hinge: f64) -> bool { hinge < 1.5 }
+/// How far it is from a book to a closed device, from 0 to 1.
+fn closing(hinge: f64) -> f64 { if hinge >= BOOK { 0.0 } else { 1.0 - std.num.max(0.0, hinge) / BOOK } }
+/// How much light a half has lost that is turned this far.
+fn shade(degrees: f64) -> f64 { 0.6 * (1.0 - std.f64.cos(radians(std.num.clamp(degrees, 0.0, 90.0)))) }
+priv fn radians(degrees: f64) -> f64 { degrees * std.f64.PI / 180.0 }
+
+/// A half of the device, or the side of it that is `inset` behind, turned about the hinge.
+@derive(Copy) struct Tilt {
+    side: Side
+    degrees: f64
+    /// The middle of the hinge, which stays where it is.
+    x: f64, y: f64
+    distance: f64
+    inset: f64 = 0.0
+}
+fn Tilt.new(side: Side, degrees: f64, hinge: (f64, f64), width: f64) -> Tilt {
+    Tilt { side, degrees, x: hinge.0, y: hinge.1, distance: width * DISTANCE }
+}
+fn Tilt.behind(t: Tilt, inset: f64) -> Tilt { Tilt { inset, ..t } }
+fn Tilt.point(t: Tilt, x: f64, y: f64) -> (f64, f64) {
+    let (cos, sin) = (std.f64.cos(radians(t.degrees)), std.f64.sin(radians(t.degrees)))
+    // Each half comes towards the viewer at its outer side.
+    let out = if t.side is .Left { t.x - x } else { x - t.x }
+    let across = out * cos + t.inset * sin
+    let nearer = out * sin - t.inset * cos
+    let size = 1.0 / (1.0 - nearer / t.distance)
+    (t.x + (if t.side is .Left { -across } else { across }) * size, t.y + (y - t.y) * size)
+}
+/// Where a point of the window is on the half that is turned there.
+fn Tilt.flat(t: Tilt, x: f64, y: f64) -> (f64, f64) {
+    if t.degrees <= 0.0 || t.degrees >= 90.0 { return (x, y) }
+    let (cos, sin) = (std.f64.cos(radians(t.degrees)), std.f64.sin(radians(t.degrees)))
+    let across = std.f64.abs(x - t.x)
+    let out = across / (cos + across * sin / t.distance)
+    let size = 1.0 - out * sin / t.distance
+    (t.x + if t.side is .Left { -out } else { out }, t.y + (y - t.y) * size)
+}
+
+/// Of a round corner.
+priv const STEPS: u64 = 6
+/// The round corners of a half or of the whole device, from the upper left one clockwise.
+fn outline(r: client.simulators.Rect, radii: [f64; 4]) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    for i in 0..4 {
+        let radius = std.num.clamp(radii[i], 0.0, std.num.min(r.w, r.h) / 2.0)
+        let (is_left, is_top) = (i == 0 || i == 3, i < 2)
+        let x = if is_left { r.x + radius } else { r.right() - radius }
+        let y = if is_top { r.y + radius } else { r.bottom() - radius }
+        let steps = if radius > 0.0 { STEPS } else { 0 }
+        for k in 0..steps + 1 {
+            let quarters = i.to_f64() + 2.0 + if steps == 0 { 0.5 } else { k.to_f64() / steps.to_f64() }
+            let (cos, sin) = (std.f64.cos(radians(quarters * 90.0)), std.f64.sin(radians(quarters * 90.0)))
+            out.push((x + radius * cos, y + radius * sin))
+        }
+    }
+    out
+}
+/// What is on one side of the upright line at `x`.
+fn cut(points: Vec<(f64, f64)>, x: f64, side: Side) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    for i in 0..points.len() {
+        let (a, b) = (points[i], points[(i + 1) % points.len()])
+        let (keeps_a, keeps_b) = (is_beside(a.0, x, side), is_beside(b.0, x, side))
+        if keeps_a { out.push(a) }
+        if keeps_a != keeps_b { out.push((x, a.1 + (b.1 - a.1) * (x - a.0) / (b.0 - a.0))) }
+    }
+    out
+}
+priv fn is_beside(at: f64, line: f64, side: Side) -> bool { if side is .Left { at <= line } else { at >= line } }
+/// The smallest shape without dents around all points, for a body whose front and back are known.
+fn hull(points: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    let sorted = points.clone()
+    sorted.sort_by { a, b => if a.0 == b.0 { compare(a.1, b.1) } else { compare(a.0, b.0) } }
+    if sorted.len() < 3 { return sorted }
+    let out = half_hull(sorted)
+    let back: Vec<(f64, f64)> = []
+    for i in 0..sorted.len() { back.push(sorted[sorted.len() - 1 - i]) }
+    for p in half_hull(back) { out.push(p) }
+    out
+}
+priv fn compare(a: f64, b: f64) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+priv fn half_hull(sorted: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    for p in sorted {
+        while out.len() >= 2 && turn(out[out.len() - 2], out[out.len() - 1], p) <= 0.0 {
+            out.truncate(out.len() - 1)
+        }
+        out.push(p)
+    }
+    // The last one is the first of the other half.
+    out.truncate(out.len() - 1)
+    out
+}
+priv fn turn(o: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
+}

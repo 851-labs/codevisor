@@ -1,0 +1,125 @@
+namespace client.simulator
+
+priv fn is_near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.01 }
+
+test "the halves of a book lean in evenly, and closing folds the left one over the right one" {
+    assert half_angles(180.0) == (0.0, 0.0) && closing(180.0) == 0.0
+    let (left, right) = half_angles(130.0)
+    assert is_near(left, 18.75) && is_near(right, 18.75) && closing(130.0) == 0.0
+    let (over, under) = half_angles(65.0)
+    assert is_near(over, 99.375) && is_near(under, 9.375) && closing(65.0) == 0.5
+    assert half_angles(0.0) == (180.0, 0.0) && closing(0.0) == 1.0
+    assert shade(0.0) == 0.0 && is_near(shade(90.0), 0.6) && is_near(shade(180.0), 0.6)
+}
+
+test "a point of a tilted half is found again under the pointer" {
+    for side in [Side.Left, .Right] {
+        let t = Tilt.new(side, 18.75, (300.0, 200.0), 600.0)
+        let x = if side is .Left { 60.0 } else { 540.0 }
+        let (seen_x, seen_y) = t.point(x, 40.0)
+        // The outer side is nearer, so the half is shorter and its edge higher.
+        assert std.f64.abs(seen_x - 300.0) < 240.0 && seen_y < 40.0
+        let (back_x, back_y) = t.flat(seen_x, seen_y)
+        assert is_near(back_x, x) && is_near(back_y, 40.0)
+        assert t.point(300.0, 77.0) == (300.0, 77.0)
+    }
+}
+
+test "a picture that was made for another way of building in covers the same place" {
+    let canvas = client.simulators.Size { w: 800.0, h: 580.0 }
+    let pose = Pose { x: 400.0, y: 300.0, scale: 0.5, angle: 0.0, canvas }
+    let screen = client.simulators.Rect { x: 10.0, y: 20.0, w: 550.0, h: 760.0 }
+    for mounting in 0..4 {
+        let place = Place { pose, size: client.simulators.Size { w: 580.0, h: 800.0 }, mounting }
+        for other in 0..4 {
+            let (seen, r) = place.seen_as(screen, other)
+            assert seen.rect(r) == place.rect(screen)
+            // Its upper left is another corner then.
+            assert seen.corners(r)[0] == place.corners(screen)[(other + 4 - mounting) % 4]
+        }
+    }
+}
+
+test "the sides of a half are all that its front and its back cover" {
+    let square = outline(client.simulators.Rect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 }, [0.0, 0.0, 0.0, 0.0])
+    assert square.len() == 4
+    assert cut(square, 4.0, .Left).all({ p => p.0 <= 4.0 }) && cut(square, 4.0, .Left).len() == 4
+    assert cut(square, 4.0, .Right).all({ p => p.0 >= 4.0 })
+    let points = [(p.0 + 3.0, p.1 + 2.0) for p in square]
+    for p in square { points.push(p) }
+    points.push((5.0, 5.0))
+    assert hull(points).len() == 6
+}
+
+priv fn screen(name: str, w: i64, h: i64) -> api.SimulatorDisplay {
+    api.SimulatorDisplay {
+        name: name.clone(), width: w, height: h, scale: 1.0, corner_radii: [30], chrome_identifier: .None
+        has_digitizer: true
+    }
+}
+priv fn held(posture: str, display: str) -> client.simulators.DeviceState {
+    let turned: std.Map<str, i64> = std.Map.new()
+    turned.insert("inner", 1)
+    client.simulators.DeviceState {
+        orientation: .Portrait, can_rotate: true, display: .Some(display.clone()), postures: ["closed", "book", "open"]
+        posture: .Some(posture.clone()), screen_turns: .Some(0), mountings: .Some(move turned)
+    }
+}
+priv fn show(mut d: kit.testing.TestWindow<PageUnderTest, Msg>, g: client.simulators.DeviceState, w: u64, h: u64) {
+    let id = client.simulators.StreamId { number: 2 }
+    let slot = ui.ExternalSlot.new(1) ?? return
+    d.send_msg(.Screen(.Geometry(id, g.clone())))
+    d.send_msg(.Screen(.Picture(id, kit.video.Surface { width: w, height: h, image: ui.ImageId.external(slot) })))
+    d.advance_ms(900)
+}
+
+test "a folding phone shows its cover, opens, and hears a touch where the half leans" {
+    let pane = State.workspace(client.workspaces.MachineId { text: "studio" }, .Some("one"))
+    let d = kit.testing.TestWindow.open(1000.0, 660.0, PageUnderTest { pane })
+    d.send_msg(.Device(.Show))
+    let id = client.simulators.StreamId { number: 2 }
+    d.send_msg(.Screen(.Attach(d.page.pane.manager.target() ?? return assert false, id)))
+    let .Waiting(waiting) = move std.mem.replace(mut d.page.pane.screen, .Detached) else { return assert false }
+    // The screen inside is built in on its side.
+    waiting.frame = .Known { displays: [screen("primary", 400, 560), screen("inner", 580, 800)], standard: .None }
+    d.page.pane.screen = .Waiting(move waiting)
+    show(mut d, held("closed", "primary"), 400, 560)
+    let cover = d.rect_of("iPhone 17 screen")
+    assert is_near((cover.w / cover.h).to_f64(), 400.0 / 560.0) && is_near((cover.x + cover.w / 2.0).to_f64(), 500.0)
+    assert d.shows("Closed") && d.shows("Book") && d.shows("Open")
+    d.page.delivered.clear()
+    d.click("Book")
+    assert d.page.delivered.len() == 1 && d.page.delivered[0].input == .Posture("book")
+
+    // The screen inside comes on, and until it is lit it shows the cover, blurred.
+    let slot = ui.ExternalSlot.new(1) ?? return assert false
+    let before = kit.video.Surface { width: 400, height: 560, image: ui.ImageId.external(slot) }
+    d.send_msg(.Screen(.Geometry(id, held("book", "inner"))))
+    assert d.page.pane.stand_in_size(before) == .Some(client.simulators.Size { w: 800.0, h: 580.0 })
+    d.send_msg(.Screen(.StandIn(id, before, ui.ImageId { raw: 9 })))
+    d.advance_ms(900)
+    assert d.page.pane.screen is .Showing(a, _) && a.faces[INNER].picture is .None
+        && a.stand_in == .Some(StandIn { face: 0, image: ui.ImageId { raw: 9 } })
+
+    show(mut d, held("book", "inner"), 580, 800)
+    assert d.page.pane.stand_in_size(before) is .None
+    let inner = d.rect_of("iPhone 17 screen")
+    assert is_near((inner.w / inner.h).to_f64(), 800.0 / 580.0)
+    if d.page.pane.screen is .Showing(a, _) {
+        assert a.faces.len() == 2 && a.lit() == INNER
+        // The cover keeps what it showed, for the way back.
+        assert a.faces.all({ f => f.picture.is_some() })
+    }
+    for (posture, leans) in [("book", true), ("open", false)] {
+        show(mut d, held(posture, "inner"), 580, 800)
+        d.page.delivered.clear()
+        let (x, y) = (inner.x + inner.w * 0.1, inner.y + inner.h * 0.1)
+        d.send_input(.Move { x, y })
+        d.send_input(.Down { x, y })
+        d.send_input(.Up { x, y })
+        assert d.page.delivered.len() == 2
+        let .Touch(.Began, at) = d.page.delivered[0].input else { return assert false }
+        // On a half that leans towards us, a point further out and further down lies there.
+        assert (at[0].y > 0.11) == leans && (at[0].x < 0.099) == leans
+    }
+}

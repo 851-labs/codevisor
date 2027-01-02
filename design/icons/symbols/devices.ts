@@ -102,6 +102,17 @@ const tablet = withDetail(
   (pen) => pen.line([at(6.4, 11.8), at(9.6, 11.8)])
 )
 
+const closedFold = [at(3.3, 1.9, 0.3), at(12.7, 1.9, 2.3), at(12.7, 14.1, 2.3), at(3.3, 14.1, 0.3)]
+const halfFold = [
+  at(1.1, 3.1, 1.5),
+  at(8, 4.3, 1),
+  at(14.9, 3.1, 1.5),
+  at(14.9, 12.9, 1.5),
+  at(8, 11.7, 1),
+  at(1.1, 12.9, 1.5)
+]
+const flatFold = body({ left: 1.1, top: 3.1, right: 14.9, bottom: 12.9 }, 2, 2)
+
 const strap = (y: number, edge: number): Corner[] => [
   at(5.6, y),
   at(6.1, edge, 0.6),
@@ -322,6 +333,11 @@ export const devices: ReadonlyArray<Icon> = [
   withDetail("tower", "PC", tower, drives),
   phone,
   off(phone, "No phone"),
+  withDetail("fold-closed", "Folded phone", closedFold, (pen) => pen.dot(9.9, 4.9, 0.95)),
+  withDetail("fold-book", "Half open phone", halfFold, (pen) =>
+    pen.line([at(6.4, 6.3), at(8, 6.6), at(9.6, 6.3)])
+  ),
+  withDetail("fold-open", "Open phone", flatFold, (pen) => pen.line([at(6.4, 5.5), at(9.6, 5.5)])),
   tablet,
   watch,
   tv,

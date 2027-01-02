@@ -63,6 +63,7 @@ test "a frame is put together from its corners and sides, with a hole where the 
     assert art.layout.canvas == client.simulators.Size { w: 45.0, h: 60.0 }
     assert art.layout.screen == client.simulators.Rect { x: 5.0, y: 5.0, w: 30.0, h: 50.0 } && art.layout.radius == 9.0
     assert art.frame.width == 45 && art.frame.height == 60
+    assert art.solid == client.simulators.Rect { x: 0.0, y: 0.0, w: 40.0, h: 60.0 }
     assert at(art.frame, 0, 0) == (255, 0, 0, 255) && at(art.frame, 20, 2) == (0, 0, 255, 255)
     assert at(art.frame, 2, 30) == (0, 255, 0, 255) && at(art.frame, 20, 30).3 == 0
     assert at(art.frame, 41, 30).3 == 0
