@@ -26,8 +26,8 @@ fn State.files_height(s: State) -> f32 {
 priv fn State.row_height(s: State) -> f32 {
     if s.files.any({ f => !(f.look is .Name) }) { THUMB } else { CHIP_H }
 }
-/// What is wrong with the first that can't be sent, for the person.
-priv fn State.files_problem(s: State) -> Option<str> {
+/// What is wrong with the first that can't be sent, for the person. Or how many aren't there, as long as that is so.
+fn State.files_problem(s: State) -> Option<str> {
     for f in s.files {
         match f.stage {
             .Failed(_, why) => return .Some("“${f.name}” couldn’t be uploaded. $why")
@@ -36,7 +36,8 @@ priv fn State.files_problem(s: State) -> Option<str> {
             .Held | .Local | .Sending { .. } | .Ready(_, _) => {}
         }
     }
-    .None
+    if s.left_out == 0 || s.files.len() < MOST_FILES { return .None }
+    .Some("A message can carry at most $MOST_FILES attachments. ${s.left_out} more didn’t fit.")
 }
 
 /// In the open container, which is `w` wide and as tall as `files_height` says.

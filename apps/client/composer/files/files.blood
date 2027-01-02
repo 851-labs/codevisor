@@ -1,6 +1,9 @@
 /// A file remains local until an upload to the current machine succeeds.
 namespace client.composer
 
+/// The server refuses a message with more.
+const MOST_FILES: u64 = 10
+
 struct File {
     id: u64
     name: str
@@ -49,8 +52,14 @@ fn State.file_news(mut s: State, move m: FileNews, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn State.attach(mut s: State, items: Vec<ui.Parcel>, mut cmds: ui.Cmds<Msg>) {
+    s.left_out = 0
     for item in items {
         if item.kind is .Words { continue }
+        if s.files.len() >= MOST_FILES {
+            s.left_out += 1
+            cmds.release_parcel(item.source)
+            continue
+        }
         s.serial += 1
         let stage: Upload = match item.state {
             .TooLarge => .Unreadable("File too large")

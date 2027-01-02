@@ -22,6 +22,8 @@ pub struct State {
     priv host: UploadHost = .Detached
     priv serial: u64 = 0
     priv files: Vec<File> = []
+    /// How many of those attached last had no room any more.
+    priv left_out: u64 = 0
     /// The last file that was brought into sight, and uploads that nobody wants any more.
     priv revealed: u64 = 0
     priv unwanted: Vec<core.RequestId> = []
