@@ -19,7 +19,7 @@ export interface EventSender {
   readonly detach: () => void
 }
 
-const WINDOW_EVENTS = 1024
+export const WINDOW_EVENTS = 1024
 const READ_BATCH = 256
 
 export const makeEventDelivery = (journal: EventJournal): EventDelivery => {
