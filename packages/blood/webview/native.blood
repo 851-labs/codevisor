@@ -23,6 +23,8 @@ pub extern service Native {
     dialog: Option<Question> = .None
     dismissed: Option<u64> = .None
     links: Option<Vec<Link>> = .None
+    menu: Option<Menu> = .None
+    files: Option<FileQuestion> = .None
     matches: Option<u64> = .None
     matchIndex: Option<u64> = .None
     zoom: Option<u64> = .None
@@ -46,6 +48,12 @@ priv fn rgb(c: u32) -> ui.Color {
 priv fn history(back: i32, forward: i32) -> History {
     if back != 0 { return if forward != 0 { .Both } else { .Back } }
     if forward != 0 { .Forward } else { .Neither }
+}
+
+priv fn live_scale(page: Page) -> f32 needs { Native } {
+    let (w, h, scale, color) = (0u32, 0u32, 1.0f64, 0u32)
+    let _ = Native.live(page.slot, mut w, mut h, mut scale, mut color)
+    scale.to_f32()
 }
 
 pub bundle Platform = { Native, Live }
@@ -107,6 +115,8 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
             .Mouse(params) => Native.action(page.slot, 30, params)
             .Insert(text) => Native.action(page.slot, 31, text)
             .Enable(domain) => Native.action(page.slot, 32, domain)
+            .Choose(choice) => Native.action(page.slot, 33, std.json.encode(choice))
+            .GiveFiles(files) => Native.action(page.slot, 34, std.json.encode(files))
             .Offer(child) => Native.action(page.slot, 29, "${child.slot}")
             .RequestClose => Native.action(page.slot, 28, "")
             .Fetch(request) => Native.action(page.slot, 27, std.json.encode(request))
@@ -186,6 +196,15 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
         if update.dismissed is .Some(id) { events.push(Event { page, generation: current, change: .Dismissed(id) }) }
         if update.links is .Some(links) {
             for link in links { events.push(Event { page, generation: current, change: .Link(link.clone()) }) }
+        }
+        if update.menu is .Some(menu) {
+            // It comes in pixels of the window.
+            let scale = live_scale(page)
+            let at = Menu { x: menu.x / scale, y: menu.y / scale, ..menu.clone() }
+            events.push(Event { page, generation: current, change: .Menu(move at) })
+        }
+        if update.files is .Some(files) {
+            events.push(Event { page, generation: current, change: .Files(files.clone()) })
         }
         if update.matches is .Some(n) { events.push(Event { page, generation: current, change: .Matches(n) }) }
         if update.matchIndex is .Some(n) { events.push(Event { page, generation: current, change: .Index(n) }) }

@@ -4,7 +4,7 @@
 // Each lies in a box of its own, a child of the window, over what the renderer draws. The box is cut to the part of the
 // surface on screen and has its corners. A box over which the window draws something is hidden: what the app drew in its
 // place shows then.
-enum { SURFACE_GEOMETRY_LEN = 13, PAGE_KEY_MS = 300 };
+enum { SURFACE_GEOMETRY_LEN = 37, PAGE_KEY_MS = 300 };
 typedef struct SurfaceBox {
     struct SurfaceBox *next;
     uint64_t host;

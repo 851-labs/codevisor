@@ -1,6 +1,7 @@
 // What Chromium would open a window for. The client asks the person instead, and its answer comes back with a number.
 #include "linux.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -10,6 +11,7 @@ typedef struct Asked {
     int id;
     // One of the two.
     cef_run_context_menu_callback_t *menu;
+    bool has_keyboard; // The menu does.
     cef_file_dialog_callback_t *files;
 } Asked;
 static Asked *asked;
@@ -17,7 +19,7 @@ static Asked *asked;
 static int remember(const Page *page, cef_run_context_menu_callback_t *menu, cef_file_dialog_callback_t *files) {
     Asked *a = calloc(1, sizeof *a);
     if (!a) return 0;
-    *a = (Asked){asked, page, next_number(), menu, files};
+    *a = (Asked){.next = asked, .page = page, .id = next_number(), .menu = menu, .files = files};
     asked = a;
     return a->id;
 }
@@ -52,7 +54,7 @@ void drop_asks(const Page *page) {
 
 // ---- The menu of the page
 
-enum { ITEM_PLAIN, ITEM_LINE, ITEM_CHECKED };
+enum { OPEN_LINK = MENU_ID_USER_FIRST, COPY_LINK };
 // The letter after an & would be underlined.
 static void put_label(Text *t, char *label) {
     char *to = label;
@@ -65,8 +67,7 @@ static void put_item(Text *t, cef_menu_model_t *model, size_t i) {
     char *label = take_utf8(model->get_label_at(model, i));
     put(t, "{\"id\":");
     put_number(t, model->get_command_id_at(model, i));
-    put(t, ",\"kind\":");
-    put_number(t, type == MENUITEMTYPE_SEPARATOR ? ITEM_LINE : model->is_checked_at(model, i) ? ITEM_CHECKED : ITEM_PLAIN);
+    put(t, type == MENUITEMTYPE_SEPARATOR ? ",\"kind\":\"Line\"" : model->is_checked_at(model, i) ? ",\"kind\":\"Checked\"" : ",\"kind\":\"Plain\"");
     put(t, model->is_enabled_at(model, i) ? ",\"enabled\":true" : ",\"enabled\":false");
     put(t, ",\"label\":");
     if (label) put_label(t, label);
@@ -74,12 +75,32 @@ static void put_item(Text *t, cef_menu_model_t *model, size_t i) {
     put(t, "}");
     free(label);
 }
+static bool is_web(const cef_string_t *address) {
+    char *url = address ? utf8_of(address) : NULL;
+    const bool is = url && (!strncmp(url, "https://", 8) || !strncmp(url, "http://", 7));
+    free(url);
+    return is;
+}
+static void add_item(cef_menu_model_t *model, size_t at, int command, const char *label) {
+    cef_string_t text = string_of(label, strlen(label));
+    model->insert_item_at(model, at, command, &text);
+    cef_string_clear(&text);
+}
+static void add_link(cef_menu_model_t *model, cef_context_menu_params_t *about) {
+    cef_string_userfree_t link = about->get_link_url(about);
+    size_t at = 0;
+    if (is_web(link)) add_item(model, at++, OPEN_LINK, "Open Link in New Tab");
+    if (link && link->length) add_item(model, at++, COPY_LINK, "Copy Link Address");
+    if (at && model->get_count(model) > at) model->insert_separator_at(model, at);
+    if (link) cef_string_userfree_free(link);
+}
 static void CEF_CALLBACK menu_made(cef_context_menu_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, cef_context_menu_params_t *about, cef_menu_model_t *model) {
     (void)self;
     // Neither works without a window.
     model->remove(model, MENU_ID_PRINT);
     model->remove(model, MENU_ID_VIEW_SOURCE);
     while (model->get_count(model) && model->get_type_at(model, model->get_count(model) - 1) == MENUITEMTYPE_SEPARATOR) model->remove_at(model, model->get_count(model) - 1);
+    add_link(model, about);
     RELEASE(model);
     RELEASE(about);
     RELEASE(frame);
@@ -95,6 +116,11 @@ static int CEF_CALLBACK menu_opens(cef_context_menu_handler_t *self, cef_browser
         Text t = {0};
         put(&t, "{\"id\":");
         put_number(&t, id);
+        const Corner corner = corner_of(page);
+        put(&t, ",\"x\":");
+        put_number(&t, (int64_t)lround(about->get_xcoord(about) * scale_of(page)) + corner.x);
+        put(&t, ",\"y\":");
+        put_number(&t, (int64_t)lround(about->get_ycoord(about) * scale_of(page)) + corner.y);
         put(&t, ",\"items\":[");
         bool any = false;
         for (size_t i = 0; i < count; i++) {
@@ -115,9 +141,52 @@ static int CEF_CALLBACK menu_opens(cef_context_menu_handler_t *self, cef_browser
     RELEASE(browser);
     return 1;
 }
-cef_context_menu_handler_t menus = {.base = BASE(cef_context_menu_handler_t), .on_before_context_menu = menu_made, .run_context_menu = menu_opens};
+// Both the system and the pages get it.
+static void copy_text(const cef_string_t *given) {
+    char *text = utf8_of(given);
+    if (!text) return;
+    const Copied about = {.text = (uint32_t)strlen(text)};
+    Text all = {0};
+    put_bytes(&all, &about, sizeof about);
+    put_bytes(&all, text, about.text);
+    say(0, SAY_CLIPBOARD, NULL, 0, all.text, all.size);
+    give_clipboard(all.text, all.size);
+    free(all.text);
+    free(text);
+}
+static int CEF_CALLBACK menu_chosen(cef_context_menu_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, cef_context_menu_params_t *about, int command, cef_event_flags_t held) {
+    (void)self;
+    (void)held;
+    const bool is_ours = command == OPEN_LINK || command == COPY_LINK;
+    cef_string_userfree_t link = is_ours ? about->get_link_url(about) : NULL;
+    Page *page = page_of(browser);
+    if (link && command == COPY_LINK) copy_text(link);
+    else if (link && page) add_row(&news_of(page)->links, 0, link_json(link, true, 0));
+    if (link) cef_string_userfree_free(link);
+    RELEASE(about);
+    RELEASE(frame);
+    RELEASE(browser);
+    return is_ours;
+}
+cef_context_menu_handler_t menus = {
+    .base = BASE(cef_context_menu_handler_t), .on_before_context_menu = menu_made, .run_context_menu = menu_opens, .on_context_menu_command = menu_chosen,
+};
+bool menu_takes_keyboard(const Page *page) {
+    Asked *a = asked;
+    while (a && !(a->page == page && a->menu)) a = a->next;
+    return a && !a->has_keyboard && (a->has_keyboard = true);
+}
+// The client doesn't say that its menu is gone, and it is once somebody does something in the page.
+void drop_menus(const Page *page) {
+    for (Asked **at = &asked; *at;) {
+        Asked *one = *at;
+        if (one->page != page || !one->menu) { at = &one->next; continue; }
+        *at = one->next;
+        let_go(one);
+    }
+}
 
-// `{"id","command"}`, with -1 for none.
+// `{"id","command"}`
 void choose(Page *page, const void *bytes, size_t size) {
     Json *json = json_of(bytes, size);
     if (!json) return;
@@ -125,7 +194,7 @@ void choose(Page *page, const void *bytes, size_t size) {
     const int command = (int)json_number(json, "command");
     RELEASE(json);
     if (!a) return;
-    if (a->menu && command >= 0) {
+    if (a->menu) {
         a->menu->cont(a->menu, command, EVENTFLAG_NONE);
         RELEASE(a->menu);
         a->menu = NULL;

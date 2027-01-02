@@ -6,7 +6,7 @@
 // which the window draws something is hidden: what the app drew under it shows then. The input of the window goes to
 // a box that shows, as to every view over the Metal view (views_above_metal).
 
-enum { SURFACE_GEOMETRY_LEN = 13 };
+enum { SURFACE_GEOMETRY_LEN = 37 };
 
 @interface UiSurfaceBox : NSView {
 @public

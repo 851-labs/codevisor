@@ -115,7 +115,7 @@ static int CEF_CALLBACK asked_for_password(cef_request_handler_t *self, cef_brow
     RELEASE(browser);
     return k != NULL;
 }
-static char *link_json(const cef_string_t *address, bool is_behind, uint32_t popup) {
+char *link_json(const cef_string_t *address, bool is_behind, uint32_t popup) {
     char *url = quoted(address);
     Text t = {0};
     put(&t, "{\"url\":");

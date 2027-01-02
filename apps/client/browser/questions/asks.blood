@@ -1,0 +1,31 @@
+namespace client.browser
+
+/// What a page would open a window of its own for. Where the client draws the page itself, it asks the person.
+enum Ask { Menu(webview.Menu), Files(webview.FileQuestion) }
+
+fn State.put_asks(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    for ask in move std.mem.take(mut s.asks) {
+        match move ask {
+            .Menu(menu) => cmds.context_menu_inside(s.surface.id(), menu.x, menu.y, page_menu(menu))
+            .Files(q) => {
+                let panel = ui.FilePanel { name: q.name.clone(), files: !q.folder, folders: q.folder, many: q.many }
+                if q.save { cmds.save_file(panel, .Gave(q.id)) } else { cmds.open_files(panel, .Gave(q.id)) }
+            }
+        }
+    }
+}
+
+priv fn page_menu(m: webview.Menu) -> ui.Menu<Msg> {
+    let menu = ui.Menu.new<Msg>()
+    for item in m.items {
+        if item.kind is .Line { menu.line(); continue }
+        menu.item(item.label, .Chose(webview.Choice { id: m.id, command: item.id }))
+        menu.enabled(item.enabled)
+        if item.kind is .Checked { menu.checked(true) }
+    }
+    menu
+}
+
+fn State.give_files(mut s: State, id: u64, cmds: ui.Cmds<Msg>) {
+    s.commands.push(.GiveFiles(webview.Files { id, paths: [path.clone() for path in cmds.paths()] }))
+}

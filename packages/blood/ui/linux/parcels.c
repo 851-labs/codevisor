@@ -48,6 +48,12 @@ static const char *named(const Types *t, const char *type) {
     for (uint32_t i = 0; i < t->count; i++) if (is_type(t->names[i], type)) return t->names[i];
     return NULL;
 }
+uint8_t *source_offered(Source from, const char *type, size_t *len) {
+    const Types t = types_of(from);
+    const char *name = named(&t, type);
+    *len = 0u;
+    return name ? source_read(from, name, len) : NULL;
+}
 static const char *starting(const Types *t, const char *with) {
     for (uint32_t i = 0; i < t->count; i++) if (strncasecmp(t->names[i], with, strlen(with)) == 0) return t->names[i];
     return NULL;

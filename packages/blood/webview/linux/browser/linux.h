@@ -50,3 +50,6 @@ extern cef_dialog_handler_t choosers;
 void choose(Page *page, const void *json, size_t size);
 void choose_files(Page *page, const void *json, size_t size);
 void drop_asks(const Page *page);
+void drop_menus(const Page *page);
+// Whether it is a menu of the page that has the keyboard from now on, and not the page.
+bool menu_takes_keyboard(const Page *page);

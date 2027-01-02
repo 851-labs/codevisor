@@ -26,6 +26,7 @@ pub fn State.draw(
             .Unopened | .Restoring(_) | .Connecting(_) | .Starting(_) | .Loading(_) | .WaitingForPaint(_)
             | .Painting(_) | .Ready(_) | .Hidden(_, _) | .Checking(_, _, _) | .Frozen(_) => {
                 let id = v.scope_id().child("page")
+                if !s.asks.is_empty() { v.tell(.PutAsks) }
                 if id != s.surface.id() { v.tell_first(.PageAt(id)) }
                 let slot = s.load.page().map({ move page => page.slot })
                 kit.web.surface(mut v, "page", s.title, slot, s.snapshot, p.content_background) { has =>

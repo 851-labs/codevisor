@@ -1,6 +1,6 @@
 // The clipboard between the system and the pages. Without a display Chromium has one of its own, for which it gives a
 // program no way in. But a page may read and write it, and hears when it changes. So one that nobody sees does that for
-// us. It is in a context of its own: what it may do no other page may.
+// us. Only files may do that, and the client opens none.
 #include "linux.h"
 
 #include <stdio.h>
@@ -28,7 +28,8 @@ static const char page_text[] =
     "const give = all => in_turn(async () => { const parts = {};\n"
     "  for (const name in all) parts[types[name]] = name === 'png' ? await (await fetch('data:image/png;base64,' + all.png)).blob()\n"
     "    : new Blob([all[name]], {type: types[name]});\n"
-    "  await board.write([new ClipboardItem(parts)]); known = await read(); });\n"
+    "  const write = () => board.write([new ClipboardItem(parts)]);\n"
+    "  await write().catch(() => { delete parts['image/png']; return write(); }); known = await read(); });\n"
     "</script>\n";
 
 static struct {
@@ -135,7 +136,7 @@ static void CEF_CALLBACK loading_changed(cef_load_handler_t *self, cef_browser_t
     if (!is_loading && bridge.browser && bridge.state == BRIDGE_COMES) {
         cef_browser_host_t *host = browser->get_host(browser);
         send_method(host, next_number(), "Emulation.setFocusEmulationEnabled", "{\"enabled\":true}");
-        send_method(host, next_number(), "Browser.grantPermissions", "{\"permissions\":[\"clipboardReadWrite\",\"clipboardSanitizedWrite\"]}");
+        send_method(host, next_number(), "Browser.grantPermissions", "{\"origin\":\"file:///\",\"permissions\":[\"clipboardReadWrite\",\"clipboardSanitizedWrite\"]}");
         RELEASE(host);
         bridge.state = BRIDGE_READY;
         bridge.next = evaluate("next()");
@@ -178,12 +179,11 @@ void begin_clipboard(void) {
     bridge.state = BRIDGE_FAILED;
     if (snprintf(path, sizeof path, "%s/clipboard.html", profile) >= (int)sizeof path || !write_page(path)) return;
     snprintf(url, sizeof url, "file://%s", path);
-    const cef_request_context_settings_t alone = {.size = sizeof alone};
+    cef_string_t address = string_of(url, strlen(url));
     const cef_window_info_t info = {.size = sizeof info, .windowless_rendering_enabled = 1, .runtime_style = CEF_RUNTIME_STYLE_ALLOY};
     const cef_browser_settings_t settings = {.size = sizeof settings, .windowless_frame_rate = 1};
-    cef_string_t address = string_of(url, strlen(url));
     bridge.state = BRIDGE_COMES;
-    bridge.browser = cef_browser_host_create_browser_sync(&info, &its_client, &address, &settings, NULL, cef_request_context_create_context(&alone, NULL));
+    bridge.browser = cef_browser_host_create_browser_sync(&info, &its_client, &address, &settings, NULL, NULL);
     cef_string_clear(&address);
     if (!bridge.browser) { bridge.state = BRIDGE_FAILED; return; }
     cef_browser_host_t *host = bridge.browser->get_host(bridge.browser);

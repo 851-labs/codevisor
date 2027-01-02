@@ -157,6 +157,8 @@ extern cef_download_handler_t downloads;
 
 // ---- handlers.c
 
+// A row of the links that the client opens, as JSON. `popup` is the slot of one that is there already, or 0.
+char *link_json(const cef_string_t *address, bool is_behind, uint32_t popup);
 // The client of every page. A system adds what only it has.
 extern cef_client_t client;
 extern cef_display_handler_t display;

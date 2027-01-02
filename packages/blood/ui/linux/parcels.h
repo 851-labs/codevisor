@@ -12,6 +12,8 @@ typedef struct {
 } Source;
 // It as `type`, or NULL. The caller frees it.
 uint8_t *source_read(Source from, const char *type, size_t *len);
+// Only if it says that it has that. Some apps answer every question with their text.
+uint8_t *source_offered(Source from, const char *type, size_t *len);
 // Its text in UTF-8, the same way.
 bool source_shareable(Source from);
 uint8_t *source_text(Source from, size_t *len);

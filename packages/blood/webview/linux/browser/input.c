@@ -32,7 +32,10 @@ static void scroll(cef_browser_host_t *host, cef_mouse_event_t at, const GuestPo
 }
 static void click(Page *page, cef_browser_host_t *host, const cef_mouse_event_t *at, const GuestPointer *to) {
     static const cef_mouse_button_type_t buttons[] = {[GUEST_LEFT] = MBT_LEFT, [GUEST_MIDDLE] = MBT_MIDDLE, [GUEST_RIGHT] = MBT_RIGHT};
-    if (to->act == GUEST_DOWN) begin_clipboard();
+    if (to->act == GUEST_DOWN) {
+        begin_clipboard();
+        drop_menus(page);
+    }
     if (to->button < COUNT_OF(buttons)) host->send_mouse_click_event(host, at, buttons[to->button], to->act == GUEST_UP, (int)to->clicks);
     else if (to->act == GUEST_DOWN && to->button == GUEST_BACK) page->browser->go_back(page->browser);
     else if (to->act == GUEST_DOWN) page->browser->go_forward(page->browser);
@@ -103,7 +106,10 @@ static uint32_t key_flags(const GuestKey *key) {
 enum { MOST_CODES = 256, TAB_CODE = 23 };
 static GuestKey pressed[MOST_CODES]; // By its code, for one that comes back.
 void press(Page *page, const GuestKey *key) {
-    if (key->down) begin_clipboard();
+    if (key->down) {
+        begin_clipboard();
+        drop_menus(page);
+    }
     if (key->down && key->code < MOST_CODES) pressed[key->code] = *key;
     const bool is_enter = key->sym == XKB_KEY_Return || key->sym == XKB_KEY_KP_Enter;
     const uint32_t text = is_enter ? '\r' : key->text;
@@ -142,6 +148,9 @@ static void set_focus(const Page *page, bool has) {
 }
 void key_page(Page *page, bool has) {
     keyed = has ? page->slot : keyed == page->slot ? 0 : keyed;
+    // A page without the keyboard forgets its menu, which the client has open then.
+    if (!has && menu_takes_keyboard(page)) return;
+    if (!has) drop_menus(page);
     set_focus(page, has);
 }
 // Another site is another process of Chromium, which doesn't know yet that the page has the keyboard.

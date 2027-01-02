@@ -5,7 +5,7 @@
 #include <math.h>
 #include <string.h>
 
-enum { NUMBERS = 13 }; // For each surface, as in ../window/surface_views.blood.
+enum { NUMBERS = 37, PARTS_FROM = 13 }; // For each surface, as in ../window/surface_views.blood.
 #define UNSEEN_LONG_NS 1000000000uLL
 #define CLICK_REACH 4.0f
 #define HIGHEST_BAND 229u // Under the buttons of the window.
@@ -19,7 +19,7 @@ struct Guest {
     void *self;
     enum { GUEST_COMES, GUEST_THERE } stage;
     bool is_fresh, is_drawn; // It has another picture than the one that the renderer has, if that one has any.
-    // `OPEN`: nothing lies over it, and it gets the pointer. `COVERED`: the app drew something over it.
+    // `COVERED`: the app drew something over it, somewhere.
     enum { LIES_NOWHERE, LIES_COVERED, LIES_OPEN } lies;
     float at[NUMBERS];
     bool shows;
@@ -39,8 +39,7 @@ struct WindowGuests {
     Guest *over, *holds; // `holds` has the pointer until every button is up.
     uint32_t buttons;
     struct { uint32_t button, count; float x, y; uint64_t ns; } click;
-    enum { KEYS_OF_APP, KEYS_OF_GUEST, KEYS_WAIT_UNDER_COVER } keys;
-    Guest *keyed;
+    Guest *keyed; // Has the keyboard, if any.
     // The last frame of the app, for another one in which only a guest changed.
     enum { FRAME_NONE, FRAME_KEPT } frame;
     Room rooms[KEPT_COUNT];
@@ -79,28 +78,16 @@ static void keys_to(Window *w, Guest *g) {
     WindowGuests *all = guests_of(w);
     if (!all) return;
     Guest *before = all->keyed;
-    all->keys = g ? KEYS_OF_GUEST : KEYS_OF_APP;
     if (before == g) return;
     if (before) before->calls->has_keyboard(before->self, false);
     all->keyed = g;
     if (g) g->calls->has_keyboard(g->self, w->focus == WINDOW_FOCUSED);
     tell_caret(w, CARET_ANEW);
 }
-static Guest *keyed(const Window *w) { return w->guests && w->guests->keys == KEYS_OF_GUEST ? w->guests->keyed : NULL; }
+static Guest *keyed(const Window *w) { return w->guests ? w->guests->keyed : NULL; }
 void guests_focus(Window *w) {
-    Guest *g = w->guests ? w->guests->keyed : NULL;
+    Guest *g = keyed(w);
     if (g) g->calls->has_keyboard(g->self, w->focus == WINDOW_FOCUSED);
-}
-// A menu of the app over the guest has the keyboard only as long as it is there.
-static void keys_follow_cover(Window *w) {
-    WindowGuests *all = w->guests;
-    Guest *g = all->keyed;
-    if (!g) return;
-    if (g->lies == LIES_NOWHERE) { keys_to(w, NULL); return; }
-    const typeof(all->keys) now = g->lies == LIES_OPEN ? KEYS_OF_GUEST : KEYS_WAIT_UNDER_COVER;
-    if (now == all->keys) return;
-    all->keys = now;
-    tell_caret(w, CARET_ANEW);
 }
 UiImeCursor window_caret(const Window *w) {
     const Guest *g = keyed(w);
@@ -122,7 +109,8 @@ static void give_clipboard(Window *w, Guest *g) {
     given = now;
     const Source from = board_source(w, BOARD_CLIPBOARD);
     GuestCopy copy = { 0 };
-    uint8_t *text = source_text(from, &copy.text_size), *html = source_read(from, "text/html", &copy.html_size), *png = source_read(from, TYPE_PNG, &copy.png_size);
+    uint8_t *text = source_text(from, &copy.text_size), *html = source_offered(from, "text/html", &copy.html_size), *png = source_offered(from, TYPE_PNG, &copy.png_size);
+    if (ui_utf8_clamp(html, copy.html_size, copy.html_size) != copy.html_size) copy.html_size = 0u;
     copy.text = text;
     copy.html = html;
     copy.png = png;
@@ -160,12 +148,12 @@ bool guests_mark(Window *w, const uint8_t *text, size_t len, int32_t from, int32
 
 // ---- The pointer
 
+static bool is_in(const float *rect, float x, float y) { return x >= rect[0] && y >= rect[1] && x < rect[0] + rect[2] && y < rect[1] + rect[3]; }
 static Guest *guest_at(const Window *w, float x, float y) {
-    for (Guest *g = guests; g; g = g->next) {
-        const bool has = g->host == w->handle && g->stage == GUEST_THERE && g->lies == LIES_OPEN;
-        if (has && x >= g->at[4] && y >= g->at[5] && x < g->at[4] + g->at[6] && y < g->at[5] + g->at[7]) return g;
-    }
-    return NULL;
+    Guest *g = guests;
+    while (g && !(g->host == w->handle && g->stage == GUEST_THERE && g->lies != LIES_NOWHERE && is_in(g->at + 4, x, y))) g = g->next;
+    for (uint32_t i = PARTS_FROM; g && i < NUMBERS; i += 4u) if (is_in(g->at + i, x, y)) return NULL;
+    return g;
 }
 static GuestPointer pointer_of(const Window *w, const Guest *g, GuestAct act) {
     const float zoom = window_zoom(w);
@@ -314,7 +302,7 @@ uint64_t blood_ui_place_surfaces(uint64_t host, const uint32_t *slots, uint64_t 
     }
     all->place_count = slot_count;
     for (Guest *g = guests; g; g = g->next) if (g->host == host) place_guest(w, g);
-    keys_follow_cover(w);
+    if (keyed(w) && keyed(w)->lies == LIES_NOWHERE) keys_to(w, NULL);
     look_under_pointer(w);
     return 1;
 }
@@ -362,13 +350,13 @@ void guests_draw(Window *w, UiScene *scene) {
         if (g->host != w->handle || g->stage != GUEST_THERE) continue;
         tell_size(w, g);
         if (g->is_fresh || !g->is_drawn) upload(w, g);
-        bool is_in = false;
+        bool is_placed = false;
         for (uint32_t i = 0; i < scene->image_count; i++) {
             if (images[i].image != (UI_IMAGE_EXTERNAL | g->image)) continue;
             images[i].rect = rect_of(w, g, images[i].rect[0], images[i].rect[1]);
-            is_in = true;
+            is_placed = true;
         }
-        if (!is_in && g->is_drawn && g->lies == LIES_OPEN) add_guest(w, g, scene, images, clips);
+        if (!is_placed && g->is_drawn && g->lies == LIES_OPEN) add_guest(w, g, scene, images, clips);
     }
 }
 
