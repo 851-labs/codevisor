@@ -37,26 +37,8 @@ fn State.observe(mut s: State, chat: client.workspaces.ChatId, mut request: Opti
     s.prompts.retain { x => x.chat != chat }
 }
 pub fn State.receive(mut s: State, mut e: client.chats.ChatEvent) {
-    for change in mut e.changes {
-        if change is .EarlierAway { continue }
-        if change is .Earlier { .. } | .Goal(_) | .Context(_) | .Todo(_) | .Waiting(_) | .Item(_) { continue }
-        change = match move std.mem.replace(mut change, .Closed) {
-            .Whole(chat) => { s.observe(e.chat, mut chat.request); .Whole(move chat) }
-            .Request(request) => { s.observe(e.chat, mut request); .Request(move request) }
-            .Closed => { s.prompts.retain { x => x.chat != e.chat }; .Closed }
-            .Failed { reason } => { s.prompts.retain { x => x.chat != e.chat }; .Failed { reason } }
-            .Item(item) => .Item(move item), .EarlierAway => .EarlierAway
-            .Earlier { items, has_earlier } => .Earlier { items: move items, has_earlier }
-            .Waiting(waiting) => .Waiting(move waiting)
-            .Todo(tasks) => .Todo(move tasks)
-            .Context(value) => .Context(move value), .Skills(value) => .Skills(move value)
-            .Goal(goal) => .Goal(move goal)
-            .Mode(mode) => .Mode(move mode)
-            .Gate(gate) => .Gate(move gate)
-            .Stop(stop) => .Stop(stop)
-            .Problem(why) => .Problem(move why), .Resume(resume) => .Resume(resume)
-        }
-    }
+    let chat = e.chat.clone()
+    e.each_request { mut request => s.observe(chat, mut request) }
     for x in mut s.prompts {
         if x.chat == e.chat && x.stage is .Ready && e.offers_setup(x.id) { x.stage = .Offered }
     }

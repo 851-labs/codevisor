@@ -34,6 +34,24 @@ pub fn Questionnaire.setup(request: Questionnaire, state: SetupState) -> Option<
     pub action: SetupAction
 }
 
+/// Shows `look` every request that this news sets for the chat, `.None` when it has none any more. It can take it out.
+pub fn ChatEvent.each_request(mut e: ChatEvent, look: (mut Option<Request>) -> ()) {
+    for change in mut e.changes {
+        if change is .Whole(_) {
+            let .Whole(chat) = move std.mem.replace(mut change, .Closed) else { continue }
+            look(mut chat.request)
+            change = .Whole(move chat)
+        } else if change is .Request(_) {
+            let .Request(request) = move std.mem.replace(mut change, .Closed) else { continue }
+            look(mut request)
+            change = .Request(move request)
+        } else if change is .Closed | .Failed { .. } {
+            let gone: Option<Request> = .None
+            look(mut gone)
+        }
+    }
+}
+
 /// A request without an owning row still needs a sheet, for example in a filtered conversation.
 pub fn ChatEvent.offers_setup(e: ChatEvent, id: str) -> bool {
     for change in e.changes {
