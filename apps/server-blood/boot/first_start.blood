@@ -3,7 +3,7 @@
 namespace server.boot
 
 priv const RECORD: str = "update.json"
-/// Shorter than the guard's patience with a version that says nothing.
+/// How long a guard has to take its lock. Shorter than its own patience with a version that says nothing.
 priv const LONGEST_WAIT_MS: u64 = 30_000
 priv const LOOK_EVERY_MS: u64 = 50
 
@@ -47,15 +47,27 @@ priv fn guard_in(folder: str) -> str {
     server.files.join(folder, if std.os.target() == .Windows { "codevisor-update.exe" } else { "codevisor-update" })
 }
 
-/// After Sparkle replaced the app, the guard copies the data once more, and until then nobody may open it. Without a guard
-/// that would never end, so then this start goes on.
+/// After Sparkle replaced the app, the guard copies the data once more, and until then nobody may open it. On a disk that
+/// can't clone that takes as long as it takes. Without a guard it would never end, so then this start goes on.
 priv fn await_last_copy(record: str) needs { server.app.AppHost } {
-    for _ in 0..LONGEST_WAIT_MS / LOOK_EVERY_MS {
+    let waited_ms: u64 = 0
+    while waited_ms < LONGEST_WAIT_MS || is_guarded(record) {
         let change = read_state(record) ?? return
         if !waits_for_copy(change) { return }
         std.time.sleep(std.time.millis(LOOK_EVERY_MS.to_i64()))
+        waited_ms += LOOK_EVERY_MS
     }
     std.sys.Stdio.eprintln("The last copy of the data isn't finished. This start goes on without it")
+}
+
+/// A guard holds this lock for as long as it works.
+priv fn is_guarded(record: str) -> bool needs { std.sys.Fs } {
+    let free = try {
+        let lock = std.sys.Fs.open("$record.lock", .ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move lock)
+        std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+    }
+    free is .Err(_)
 }
 
 /// A version that the guard put in place starts after the copy, so it never waits.

@@ -90,6 +90,19 @@ test "after an update the guard hears that the server and the window are there" 
     }
     assert calls(move mac) == ["quiet", "start", "loud"]
 }
+priv fn opening(step: u64) -> str { said("starting", ",\"stage\":\"openingDatabase\",\"step\":$step") }
+test "whatever moves in the server is passed on, and nothing while it stands still" {
+    let says: Vec<str> = [opening(4), opening(5), opening(5), opening(5), said("ready", ",\"step\":5")]
+    let mac = std.sync.Shared.new_mutex(Mac { says: move says })
+    provide {
+        std.sys.MemFs, std.sys.Clock.Test, std.sys.Process.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic
+        FakeMac(mac, app().data())
+    } {
+        // Waiting, checking, starting, the steps four and five of the server, healthy.
+        assert ends_with(start(STARTING, ""), .Healthy, 6)
+    }
+    let _ = calls(move mac)
+}
 test "a server that macOS has started already is left alone" {
     let mac = std.sync.Shared.new_mutex(Mac { says: [] })
     provide {

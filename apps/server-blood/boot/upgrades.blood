@@ -1,6 +1,6 @@
 namespace server.boot
 
-pub layer Narrated(startup: Startup, status: str): server.migrations.Watcher needs { server.app.AppHost } {
+pub layer Narrated(startup: view Startup, status: str): server.migrations.Watcher needs { server.app.AppHost } {
     fn upgraded(step: server.values.Value) fails { server.db.Failure } {
         if (try note_upgrade(startup, status, step)) is .Err(thrown) { fail server.db.failed_with(thrown.message) }
     }

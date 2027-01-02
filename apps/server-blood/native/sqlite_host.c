@@ -1,3 +1,4 @@
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -91,6 +92,18 @@ static int warn_when_slow(unsigned kind, void *context, void *run, void *spent) 
   return 0;
 }
 
+enum { STEPS_PER_TICK = 10000 };
+
+static _Atomic uint64_t ticks;
+
+static int count_work(void *context) {
+  (void)context;
+  atomic_fetch_add_explicit(&ticks, 1, memory_order_relaxed);
+  return 0;
+}
+
+uint64_t codevisor_sqlite_ticks(void) { return atomic_load_explicit(&ticks, memory_order_relaxed); }
+
 static int open_named(const uint8_t *path, size_t length, int flags, sqlite3 **opened) {
   char *name = malloc(length + 1);
   if (name == NULL) return SQLITE_NOMEM;
@@ -113,6 +126,7 @@ uint64_t codevisor_sqlite_open(const uint8_t *path, size_t length, int32_t read_
   sqlite3_extended_result_codes(opened, 1);
   sqlite3_busy_timeout(opened, busy_ms);
   sqlite3_trace_v2(opened, SQLITE_TRACE_PROFILE, warn_when_slow, NULL);
+  sqlite3_progress_handler(opened, STEPS_PER_TICK, count_work, NULL);
   return (uint64_t)(uintptr_t)opened;
 }
 
