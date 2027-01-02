@@ -94,7 +94,10 @@ fn silence_ns() -> u64 needs { std.sys.ProcSys } {
 
 pub fn stayed_silent() -> Failure { failed("$STAYED_SILENT${if std.os.target() == .MacOs { MAY_BE_CHECKED } else { "" }}") }
 
-pub fn Failure.is_silence(failure: Failure) -> bool { failure.message.contains(STAYED_SILENT) }
+/// Whether these words say that a program never answered.
+pub fn is_silence(message: str) -> bool { message.contains(STAYED_SILENT) }
+
+pub fn Failure.is_silence(failure: Failure) -> bool { is_silence(failure.message) }
 
 priv fn Starts.before(starts: Starts, program: str, over: Gate) -> Option<Gate> {
     starts.silent.with_mutex({ mut all =>

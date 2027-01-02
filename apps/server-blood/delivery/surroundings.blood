@@ -16,6 +16,13 @@ pub fn note_expired_account(app: server.app.App, session: str, detail: Option<st
     if chat.owned("harnessAccountId") is .Some(account) { server.signins.note_expired(app, account, detail) }
 }
 
+/// Some agents open a chat before they have said anything, so their silence shows only when a turn ends.
+fn note_silent_agent(app: server.app.App, session: str) needs { server.app.AppHost } {
+    let found: Option<server.values.Value> = try server.sessions.summary_of(app, session)
+    let .Some(chat) = found else { return }
+    let _ = app.note_silence(chat.said("harnessId"), chat.said("harnessAccountId"), server.text.now_ms())
+}
+
 fn note_saved(app: server.app.App, session: str, event: server.values.Value) needs { server.app.AppHost } { if event.is_text("kind", "session.error") || event.record("payload").is_text("turnState", "ended") { server.sandboxes.checkpoint_later(app) } }
 
 fn parks_question(app: server.app.App, session: str, payload: server.values.Value) -> bool {

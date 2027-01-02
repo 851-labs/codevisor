@@ -85,6 +85,7 @@ priv fn prepared_end(app: server.app.App, session: str, event: server.values.Val
         },
     }
     if payload.is_text("stopKind", "authRequired") { note_expired_account(app, session, payload.owned("stopDetail")) }
+    if server.harness.is_silence(payload.owned("stopDetail") ?? "") { note_silent_agent(app, session) }
     .TurnEnd { rewrites, ended: with_update_pause(app, session, event, payload) }
 }
 
