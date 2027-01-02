@@ -108,6 +108,20 @@ describe("clones", together, () => {
     })
   })
 
+  it("open a published branch alike when the default one doesn't exist", async () => {
+    const published = all(
+      repository("source"),
+      git("init", "-q", "--bare", "--initial-branch", "trunk", "empty"),
+      inside("source", git("push", "-q", "../empty", "HEAD:main"))
+    )
+    const { value } = await same(published, async (checkouts, root) => {
+      const copy = join(root, "copy")
+      await checkouts.cloneRepository(join(root, "empty"), copy, undefined, process.env)
+      return [await checkouts.gitCurrentBranch(copy, process.env), fs.readdirSync(copy).toSorted()]
+    })
+    assert.deepEqual(value, ["main", [".git", "kept.txt"]])
+  })
+
   it("fail alike", async () => {
     await same(nothing, (checkouts, root) =>
       caught(checkouts.cloneRepository(join(root, "none"), join(root, "copy")))

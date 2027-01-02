@@ -329,7 +329,15 @@ export const cloneRepository = (
     })
     child.once("close", (code) => {
       if (code === 0) {
-        settle(undefined)
+        if (!output.stderrLines.some((line) => line.includes(missingDefaultBranch))) {
+          settle(undefined)
+          return
+        }
+        checkOutPublishedBranch(destination, env).then(
+          () => settle(undefined),
+          (cause: Error) =>
+            settle(new CloneError(cause.message, classifyCloneFailure(cause.message)))
+        )
         return
       }
       const stderrText = output.stderrLines
@@ -341,6 +349,26 @@ export const cloneRepository = (
       settle(new CloneError(message, classifyCloneFailure(stderrText)))
     })
   })
+
+const missingDefaultBranch = "remote HEAD refers to nonexistent ref"
+
+const checkOutPublishedBranch = async (repoDir: string, env: NodeJS.ProcessEnv): Promise<void> => {
+  const listed = await runGit(
+    "list-published-branches",
+    ["for-each-ref", "--sort=-committerdate", "--format=%(refname:strip=3)", "refs/remotes/origin"],
+    repoDir,
+    env
+  )
+  const branches = listed.split("\n").filter((branch) => branch.length > 0)
+  const branch = ["main", "master"].find((name) => branches.includes(name)) ?? branches[0]
+  if (branch === undefined) return
+  await runGit(
+    "checkout-published-branch",
+    ["checkout", "-b", branch, "--track", `origin/${branch}`],
+    repoDir,
+    env
+  )
+}
 
 const cloneExecutable = (env: NodeJS.ProcessEnv): string => {
   const installation = gitInstallationFor(env)

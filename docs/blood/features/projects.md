@@ -109,7 +109,6 @@ On Linux, two disposable servers showed both machine names and the source sign-i
 - [ ] (S) Check that I can retry a clone after freeing disk space.
 - [ ] (M) Set up from another machine with Git already signed in and after a sign-in retry. waits for a Git test account
 - [ ] (L) Publish and clone with separate Git sign-ins on the two machines. waits for a Git test account
-- [ ] (M) Open the files I published when the empty remote expected a different default branch. waits for server checkout support
 - [ ] (S) Compare the linked folder list and both deletion choices in light and dark. waits for Pictures of the Swift app to compare with
 - [ ] (M) Check moving storage between disks, cancelling during copy, disconnecting a disk and retrying a failed move. waits for a second scratch disk
 - [ ] (S) Match the remaining Projects sidebar, toolbar, symbols and disk labels to the Swift pictures. waits for client-settings

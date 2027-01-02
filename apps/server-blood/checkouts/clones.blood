@@ -16,11 +16,30 @@ pub fn clone_repository(
         .Err(thrown) => fail clone_error(thrown.message, .None),
     }
     if followed.was_cancelled { fail clone_cancelled() }
-    if followed.status == .Code(0) { return }
+    if followed.status == .Code(0) {
+        if !followed.said.any({ line => line.contains(MISSING_DEFAULT_BRANCH) }) { return }
+        let opened = try check_out_published(git, server.git.Place { folder: wanted.destination.clone(), env: .Some(wanted.env.clone()) })
+        if opened is .Err(thrown) { fail clone_error(thrown.message, remote_failure_code(thrown.message)) }
+        return
+    }
 
     followed.said = [line.clone() for line in followed.said if !is_progress(line)]
     let complaint = std.text.join(followed.said, "\n")
     fail clone_error(complaint_of(followed, "git clone"), remote_failure_code(complaint))
+}
+
+/// What Git says after a clone when the remote's default branch doesn't exist, as in a repository that was empty until
+/// somebody published another branch to it. The clone then has every branch and no files.
+priv const MISSING_DEFAULT_BRANCH: str = "remote HEAD refers to nonexistent ref"
+
+priv fn check_out_published(git: server.git.Git, at: server.git.Place) needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let args: Vec<str> = ["for-each-ref", "--sort=-committerdate", "--format=%(refname:strip=3)", "refs/remotes/origin"]
+    let branches = server.git.lines_of(git.query("list-published-branches", args, at)?)
+    if branches.is_empty() { return }
+    let usual: [str; 2] = ["main", "master"]
+    let at_usual = usual.find_index({ name => branches.contains(name) })
+    let branch = if at_usual is .Some(i) { usual[i].clone() } else { branches[0].clone() }
+    git.do_it("checkout-published-branch", ["checkout", "-b", branch.clone(), "--track", "origin/$branch"], at)?
 }
 
 priv fn with_progress(env: server.environment.Environment) -> server.environment.Environment {
