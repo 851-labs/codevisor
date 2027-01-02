@@ -19,13 +19,14 @@ cd "$(dirname "$0")/../../.."
 # jobs of up to ten minutes. A file stays in its job, where its results are kept, whatever else comes or goes. The files of
 # a package go into the same job, because Blood runs the tests of a package that reach the code of a file with that file.
 tests() { node packages/blood/scripts/ci-tests.mjs "$1"; }
-timed() {
+# In a shell of its own, so that its result doesn't take the place of the caller's.
+timed() (
     began=$(date +%s)
     result=0
     "$@" || result=$?
     echo "ci: $* took $(($(date +%s) - began)) s" | cut -c1-200
-    return $result
-}
+    exit $result
+)
 # A picture that differs fails only the check that is there for it, so that it hides nothing in the others.
 pictures() {
     result=0
