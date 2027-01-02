@@ -105,6 +105,8 @@ An agent's app believes that it is in front while a turn lasts, so menus and sho
 
 The client publishes the window of each chat, `AppPreviews` in the Mac library films it once somebody watches, and not before. Another window takes the place of the old one in the same stream. Up to four viewers can watch. Somebody who watches keeps the app in the menu.
 
+On one's own Mac the app is host and viewer at once. An endpoint can't connect to itself, so that viewer has another one with a key of its own, which no relay knows.
+
 It belongs to its chat and stands at the top right of it, above the composer and inside the split. It shows while there is a picture and goes with the app, with a window that is minimized, hidden or on another Space, and at once when somebody presses Stop. A click brings the app to the front on this computer. For an agent on another one it opens that machine's desktop.
 
 Close hides it in that chat, also after a look into another one. It comes back when the agent has let go of the app and uses one anew, as in the Swift app. The agent goes on meanwhile: only Stop in the menu bar ends that. The menu has what the Swift app's has. With the keyboard, + and − change the size.
