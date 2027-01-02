@@ -115,6 +115,8 @@ struct Rename { id: str, text: str, had_focus: bool = false }
     OpenedBeside(str)
     /// The pointer moved the selection of a `Menu` list, without selecting.
     Highlighted(str)
+    /// A double click on a row with `is_preview`, which was selected by the first click.
+    Kept(str)
     /// Fold or unfold this row: change its `is_expanded` and what is under it, and `apply`.
     Toggled(str)
     /// The button with the label `action` of a row.

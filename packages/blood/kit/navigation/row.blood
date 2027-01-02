@@ -130,27 +130,31 @@ fn State.draw_row(
     v.describe(open | if l.is_selected { ui.SELECTED } else { 0 }, "")
     if editing { return }
     v.on_click(.Press(item.id.clone()))
-    if s.opens_beside && item.role is .Item {
-        v.on_input { move e => s.open_beside_reply(item.id, move e) }
+    if (s.opens_beside || item.is_preview) && item.role is .Item {
+        v.on_input { move e => s.row_reply(item, move e) }
     }
     v.skip_tab()
     v.keep_focus()
 }
 
 /// A row that hears the pointer keeps it from the list, so it also does what the list would do.
-priv fn State.open_beside_reply(s: State, id: str, move e: ui.InputEvent) -> ui.Reply<Msg> {
+priv fn State.row_reply(s: State, item: Item, move e: ui.InputEvent) -> ui.Reply<Msg> {
     if e.kind is .Wheel { .. } && s.scroll.input(e) is .Some(r) {
         return match r { .Send(m) => .Send(.Scroll(m)), .Menu(m) => .Menu(.Scroll(m)), .Take => .Take, .Pass => .Pass }
     }
-    if e.kind is .Down { button, .. } {
+    let beside = s.opens_beside && e.mods.cmd && !e.mods.shift && !e.mods.opt
+    if e.kind is .Down { button, clicks } {
         if kit.opens_menu(button, e.mods) {
-            return .Menu(.Menu { id: .Some(id.clone()), keys: false })
+            return .Menu(.Menu { id: .Some(item.id.clone()), keys: false })
         }
+        if !(button is .Left) { return .Pass }
         // Taken, it is neither a click nor the start of a drag.
-        return if button is .Left && e.mods.cmd && !e.mods.shift && !e.mods.opt { .Take } else { .Pass }
+        if beside { return .Take }
+        return if item.is_preview && clicks == 2 { .Send(.Keep(item.id.clone())) } else { .Pass }
     }
-    if !(e.kind is .Up { button: .Left }) { return .Pass }
-    if ui.Rect.new(0.0, 0.0, e.rect.w, e.rect.h).contains(e.x, e.y) { .Send(.OpenBeside(id.clone())) } else { .Take }
+    if !beside || !(e.kind is .Up { button: .Left }) { return .Pass }
+    let inside = ui.Rect.new(0.0, 0.0, e.rect.w, e.rect.h).contains(e.x, e.y)
+    if inside { .Send(.OpenBeside(item.id.clone())) } else { .Take }
 }
 /// What the pointer does to a row while its button is down.
 @derive(Copy) priv struct Hold {

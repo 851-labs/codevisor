@@ -963,10 +963,11 @@ static bool init_interface(UiText *t) {
         return false;
     }
     t->loader = loader;
-    static const struct { UiOwnFace face; DWRITE_FONT_WEIGHT weight; } slots[] = {
-        {UI_OWN_SANS, 400}, {UI_OWN_SANS, 500}, {UI_OWN_SANS, 600}, {UI_OWN_SANS, 700},
-        {UI_OWN_MONO, 400}, {UI_OWN_SANS, 300}, {UI_OWN_SANS, 400},
-        {UI_OWN_ITALIC, 400}, {UI_OWN_ITALIC, 700}
+    static const struct { uint32_t slot; UiOwnFace face; DWRITE_FONT_WEIGHT weight; } slots[] = {
+        {0u, UI_OWN_SANS, 400}, {1u, UI_OWN_SANS, 500}, {2u, UI_OWN_SANS, 600}, {3u, UI_OWN_SANS, 700},
+        {UI_FACE_MONO, UI_OWN_MONO, 400}, {UI_FACE_LIGHT, UI_OWN_SANS, 300}, {UI_FACE_TABULAR_MONO, UI_OWN_SANS, 400},
+        {UI_FACE_ITALIC, UI_OWN_ITALIC, 400}, {UI_FACE_BOLD_ITALIC, UI_OWN_ITALIC, 700},
+        {UI_FACE_MEDIUM_ITALIC, UI_OWN_ITALIC, 500}
     };
     for (UiOwnFace kind = UI_OWN_SANS; kind <= UI_OWN_MONO; ++kind) {
         size_t len;
@@ -976,7 +977,7 @@ static bool init_interface(UiText *t) {
             return false;
         for (size_t i = 0; i < sizeof slots / sizeof *slots; ++i) {
             if (slots[i].face != kind) continue;
-            FaceSlot *slot = &t->slots[i];
+            FaceSlot *slot = &t->slots[slots[i].slot];
             file->lpVtbl->AddRef(file);
             if (!resolve_reference(t, file, slots[i].weight, slot)) {
                 DW_RELEASE(file);

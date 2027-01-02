@@ -214,6 +214,7 @@ priv fn State.edit_tab(
     let _ = s.ensure_page(tab.workspace) ?? return
     let change: client.pages.TabAction = match move action {
         .Close => .Close(tab.id.clone())
+        .Keep => .Keep(tab.id.clone())
         .Move(to) => .Move { id: tab.id.clone(), to }
     }
     s.handle(.Page(tab.workspace.clone(), .Tab(move change)), mut cmds)

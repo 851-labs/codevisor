@@ -11,7 +11,7 @@ namespace client.pages
     Close
 }
 /// Actions from the workspace rows in the sidebar. A stale ID never acts on the current tab.
-pub enum TabAction { Select(str), Close(str), Rename { id: str, title: str }, Move { id: str, to: u64 } }
+pub enum TabAction { Select(str), Close(str), Keep(str), Rename { id: str, title: str }, Move { id: str, to: u64 } }
 pub enum Msg {
     Publishing(str, kit.dock.PaneId, str, core.RequestId), Removing(str, core.RequestId)
     Edited(client.pane_sync.Sent)
@@ -167,6 +167,7 @@ fn State.refresh_strip(mut s: State) {
         let can_close = s.tabs.len() > 1 && !t.leaves.any({ l => l.is_main(s.main_chat) })
         kit.tab_bar.Tab {
             id: t.id.text.clone(), title: leaf.tab_title(t.name), symbol: leaf.content.symbol(), can_close
+            is_preview: t.lifetime is .Preview
         }
     } for t in s.tabs]
 }
