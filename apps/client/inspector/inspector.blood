@@ -175,7 +175,6 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             let out = cmds.scope({ (move m: client.files.Msg) -> Msg => .Files(move m) }) { mut c =>
                 s.files.on(move msg, mut c)
             }
-            if out is .Some(.CopyFile(path)) { return .Some(.CopyFile(path.clone())) }
             if out is .Some(.Attach) { return .Some(.Attach) }
             if out is .Some(.Copies(chat, items)) { return .Some(.Copies(chat.clone(), items.clone())) }
             if out is .Some(.Renamed(old, next)) { return .Some(.Renamed(old.clone(), next.clone())) }
@@ -195,8 +194,8 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg>
     let m = s.files.ask(space) ?? return .None
     .Some(.Files(move m))
 }
-/// What becomes of a file that is removed there.
-pub fn State.removes_files(mut s: State, how: client.workspaces.Removal) { s.files.removes(how) }
+/// Where the checkout of the workspace is.
+pub fn State.lies(mut s: State, on: client.workspaces.Disk) { s.files.lies(on) }
 pub fn State.attach(mut s: State, chat: Option<client.workspaces.ChatId>) { s.files.attach(chat) }
 /// Shows the workspace of another bot, or goes on with the same one. Without a name it is back at those of the sidebar.
 pub fn State.enter(mut s: State, space: str) {

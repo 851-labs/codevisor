@@ -252,6 +252,10 @@ static bool send_data(WinShell *s, IDataObject *data, bool drags) {
     IDataObject_Release(data);
     return ok;
 }
+uint64_t blood_ui_copy_files(uint64_t host, const uint8_t *bytes, uint64_t len) {
+    BORROW_SHELL(s, host);
+    return s && send_data(s, ui_win_file_data(bytes, len), false);
+}
 uint64_t blood_ui_send_parcel(uint64_t host, float x, float y, float width, float height, float radius, const uint8_t *bytes, uint64_t n) {
     BORROW_SHELL(s, host);
     if (!s || !bytes || n < sizeof(CarriedHead) + 8 || n > INT_MAX) return 0;

@@ -366,37 +366,48 @@ uint64_t blood_ui_send_parcel(uint64_t host, float x, float y, float width, floa
     return good;
 }
 
-uint64_t blood_ui_lend_files(uint64_t host, uint64_t movable, const uint8_t *files, uint64_t len) {
-    static uint64_t last;
-    enum { SHOWN = 100 };
-    BORROW(w, host);
-    Cargo *cargo = files && can_lend(w) ? cargo_create() : NULL;
-    if (!cargo) return 0;
+enum { SHOWN = 100 };
+typedef struct { Bytes parcels; Box boxes[SHOWN]; uint32_t shown; } FilesSeen;
+// The files of `lend_wire`, and with `seen` what the app hears of them when they come back to it.
+static Cargo *cargo_of_files(const uint8_t *files, uint64_t len, FilesSeen *seen) {
+    Cargo *cargo = files ? cargo_create() : NULL;
+    if (!cargo) return NULL;
     Wire wire = wire_of(files, len);
-    Bytes parcels = { 0 }, list = { 0 }, paths = { 0 };
-    Box boxes[SHOWN];
-    uint32_t shown = 0u;
+    Bytes list = { 0 }, paths = { 0 };
     for (uint32_t n = wire_number(&wire); n > 0u && wire.state == WIRE_GOOD; n--) {
         LentFile file;
         (void)wire_struct(&wire, &file, sizeof file);
         char *path = words_copy(wire_words_of(&wire, file.path_bytes));
         if (path) {
-            if (shown < SHOWN) boxes[shown++] = (Box){ file.x, file.y, file.w, file.h };
-            parcel_add_path(&parcels, path);
+            if (seen && seen->shown < SHOWN) seen->boxes[seen->shown++] = (Box){ file.x, file.y, file.w, file.h };
+            if (seen) parcel_add_path(&seen->parcels, path);
             (void)(bytes_add_uri(&list, path) && bytes_add(&list, "\r\n", 2u) && (!paths.len || bytes_add(&paths, "\n", 1u)) && bytes_add(&paths, path, strlen(path)));
         }
         free(path);
     }
-    const bool good = wire.state == WIRE_GOOD && parcels.len && cargo_add(cargo, TYPE_FILES, list.at, list.len - 2u) && cargo_add(cargo, TYPE_TEXT, paths.at, paths.len);
+    const bool good = wire.state == WIRE_GOOD && paths.len && cargo_add(cargo, TYPE_FILES, list.at, list.len - 2u) && cargo_add(cargo, TYPE_TEXT, paths.at, paths.len);
     bytes_free(&list);
     bytes_free(&paths);
-    if (!good) cargo_free(cargo);
-    if (!good || !lend(w, cargo, movable ? WAY_COPY | WAY_MOVE | WAY_LINK : WAY_COPY | WAY_LINK, movable ? WAY_MOVE : WAY_COPY, boxes, shown, 0.0f)) {
-        bytes_free(&parcels);
+    if (good) return cargo;
+    cargo_free(cargo);
+    return NULL;
+}
+uint64_t blood_ui_copy_files(uint64_t host, const uint8_t *files, uint64_t len) {
+    BORROW(w, host);
+    Cargo *cargo = w ? cargo_of_files(files, len, NULL) : NULL;
+    return cargo && board_write(w, BOARD_CLIPBOARD, cargo);
+}
+uint64_t blood_ui_lend_files(uint64_t host, uint64_t movable, const uint8_t *files, uint64_t len) {
+    static uint64_t last;
+    BORROW(w, host);
+    FilesSeen seen = { 0 };
+    Cargo *cargo = can_lend(w) ? cargo_of_files(files, len, &seen) : NULL;
+    if (!cargo || !lend(w, cargo, movable ? WAY_COPY | WAY_MOVE | WAY_LINK : WAY_COPY | WAY_LINK, movable ? WAY_MOVE : WAY_COPY, seen.boxes, seen.shown, 0.0f)) {
+        bytes_free(&seen.parcels);
         return 0;
     }
     forget_lent();
-    lent = (typeof(lent)){ .state = LENT_FILES, .host = host, .number = ++last, .files = parcels };
+    lent = (typeof(lent)){ .state = LENT_FILES, .host = host, .number = ++last, .files = seen.parcels };
     window_push(w, (HostEvent){ .kind = UI_EV_DROP, .mods = UI_DROP_LENT, .t_ns = host_now() });
     return last;
 }

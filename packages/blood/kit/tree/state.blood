@@ -300,6 +300,8 @@ pub fn State.parent_of(s: State, id: str) -> Option<str> {
 fn State.count(s: State) -> u64 { s.nodes.count() }
 /// What takes the keyboard, for `cmds.focus`.
 pub fn State.focus_id(s: State) -> ui.Id { s.rows.focus_id() }
+/// The row of this node, for something that begins there, such as a drag out of the window.
+pub fn State.row_id_of(s: State, id: str) -> ui.Id { s.rows.row_id(id.hash()) }
 /// Whether a name is being edited, which takes every letter.
 pub fn State.is_editing_name(s: State) -> bool { s.edit is .Some(_) }
 

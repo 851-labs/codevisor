@@ -99,10 +99,10 @@ priv fn sample_list(what: client.workspaces.Listing) -> Result<client.workspaces
         }
     }
 }
-priv fn sample_transfer(operation: client.workspaces.Operation) -> Result<str, client.workspaces.Stopped> {
+priv fn sample_transfer(operation: client.workspaces.Operation) -> Result<Vec<str>, client.workspaces.Stopped> {
     match operation {
-        .Download { .. } => .Ok("Sample download")
-        .Upload { .. } | .Remove(_, _) => .Ok("")
+        .Fetch { items, .. } => .Ok(["/Downloads/${one.path}" for one in items])
+        .Upload { .. } | .Remove(_, _) | .Reveal(_) => .Ok([])
         .Rename(_, _) => .Err(.{
             why: .Refused { status: 403, message: "Sample files are read-only" }, rest: operation.clone()
         })

@@ -8,16 +8,20 @@ pub enum Transfer {
     Send(core.RequestId, client.workspaces.MachineId, Option<str>, client.workspaces.Operation)
     Flush(u64)
 }
-pub fn transfers(end: std.sync.Channel<worker.WorkerEnd<Transfer, client.workspaces.FileEvent>>) needs {
-    api.Transport, client.calls.Addresses, trash.Trash, worker.Wake
-    std.sys.Fs, std.sys.Net, std.sys.Poll, std.tasks.Tasks
+pub fn transfers(
+    end: std.sync.Channel<worker.WorkerEnd<Transfer, client.workspaces.FileEvent>>, downloads: str, cache: str
+) needs {
+    api.Transport, client.calls.Addresses, opener.Opener, trash.Trash, worker.Wake
+    std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.tasks.Tasks
 } {
+    forget_offers(cache)
+    let places = Places { downloads: downloads.clone(), cache: cache.clone() }
     let (jobs, state) = worker.WorkerEnd.split(end.recv() ?? return, ())
     while jobs.next() is .Some(job) {
         match move job {
             .Flush(id) => jobs.mark_flushed(id)
             .Send(id, machine, root, op) => {
-                let result = transfer(id, machine, root, op, state)
+                let result = transfer(id, machine, root, op, state, places)
                 worker.shared_lock(state).with { mut l => l.post(.Transferred(id, move result)) }
             }
         }
@@ -27,53 +31,50 @@ pub fn transfers(end: std.sync.Channel<worker.WorkerEnd<Transfer, client.workspa
 }
 priv fn transfer(
     id: core.RequestId, machine: client.workspaces.MachineId, root: Option<str>, op: client.workspaces.Operation
-    speaker: std.sync.Mutex<worker.SharedState<(), client.workspaces.FileEvent>>
-) -> Result<str, client.workspaces.Stopped> needs {
-    api.Transport, client.calls.Addresses, trash.Trash, worker.Wake
-    std.sys.Fs, std.sys.Net, std.sys.Poll, std.tasks.Tasks
+    speaker: std.sync.Mutex<worker.SharedState<(), client.workspaces.FileEvent>>, places: Places
+) -> Result<Vec<str>, client.workspaces.Stopped> needs {
+    api.Transport, client.calls.Addresses, opener.Opener, trash.Trash, worker.Wake
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.tasks.Tasks
 } {
     let folder = root ?? return .Err(.{ why: .Unreadable { reason: "No folder" }, rest: op.clone() })
-    if op is .Remove(paths, .Trash) { return discard(folder, paths) }
+    if op is .Remove(paths, .Here) { return discard(folder, paths) }
+    if op is .Reveal(path) {
+        if opener.Opener.show(path) { return .Ok([]) }
+        return .Err(.{ why: .Unreadable { reason: "Can’t show the folder" }, rest: op.clone() })
+    }
     let at = match move client.calls.Addresses.address(machine) {
         .Ok(address) => move address
         .Err(why) => return .Err(.{ why, rest: op.clone() })
     }
     if op is .Upload { to, items } {
-        return send_up(at, folder, to, items) { share =>
-            worker.shared_lock(speaker).with { mut l =>
-                // A window that is busy only hears the newest.
-                l.post_merged(.Progress(id, share)) { old, _ => old is .Progress(other, _) && other == id }
-            }
-        }
+        return send_up(at, folder, to, items) { share => tell(speaker, id, share) }
     }
-    match move change(at, folder, op) { .Ok(said) => .Ok(move said), .Err(why) => .Err(.{ why, rest: op.clone() }) }
+    if op is .Fetch { items, from, goal } {
+        return fetch(at, folder, items, from, goal, places) { share => tell(speaker, id, share) }
+    }
+    match move change(at, folder, op) { .Ok(_) => .Ok([]), .Err(why) => .Err(.{ why, rest: op.clone() }) }
+}
+priv fn tell(
+    speaker: std.sync.Mutex<worker.SharedState<(), client.workspaces.FileEvent>>, id: core.RequestId, share: f32
+) needs { worker.Wake } {
+    worker.shared_lock(speaker).with { mut l =>
+        // A window that is busy only hears the newest.
+        l.post_merged(.Progress(id, share)) { old, _ => old is .Progress(other, _) && other == id }
+    }
 }
 /// What one question to the machine does.
-priv fn change(at: api.Address, folder: str, op: client.workspaces.Operation) -> Result<str, api.Failure> needs {
-    api.Transport, std.sys.Fs, std.sys.Net, std.sys.Poll
+priv fn change(at: api.Address, folder: str, op: client.workspaces.Operation) -> Result<(), api.Failure> needs {
+    api.Transport
 } {
     match op {
-        .Upload { .. } => .Ok("")
-        .Download { path, to } => {
-            let request = api.Request.new(.Get, "/v1/fs/file")
-            request.add_query("path", joined(folder, path))
-            match move api.live.transfer(at, request, []) {
-                .Err(why) => .Err(move why)
-                .Ok(bytes) => {
-                    if (try std.sys.Fs.write_atomic(to, bytes.view_of())) is .Err(_) {
-                        return .Err(.Unreadable { reason: "Can’t save the download" })
-                    }
-                    .Ok("Downloaded")
-                }
-            }
-        }
+        .Upload { .. } | .Fetch { .. } | .Reveal(_) => .Ok(())
         .Rename(old, next) => {
             let (from, to) = (joined(folder, old), joined(folder, next))
             if relative(folder, from) is .None || relative(folder, to) is .None { return .Err(outside()) }
             let r = api.Request.new(.Post, "/v1/fs/move")
             r.body = std.json.encode(MoveRequest { from, to })
             match move api.Transport.send(at, r).read<Placed>() {
-                .Ok(placed) => .Ok(placed.path.clone())
+                .Ok(_) => .Ok(())
                 .Err(e) => .Err(move e)
             }
         }
@@ -86,19 +87,21 @@ priv fn change(at: api.Address, folder: str, op: client.workspaces.Operation) ->
             }
             let r = api.Request.new(.Post, "/v1/fs/delete")
             r.body = std.json.encode(RemoveRequest { paths: move all })
-            match move api.Transport.send(at, r).done() { .Ok(_) => .Ok(""), .Err(e) => .Err(move e) }
+            api.Transport.send(at, r).done()
         }
     }
 }
 priv fn outside() -> api.Failure { .Unreadable { reason: "File outside this checkout" } }
 /// The folder is on this computer. What can't go stays, and only that is left for a second try.
-priv fn discard(folder: str, paths: Vec<str>) -> Result<str, client.workspaces.Stopped> needs { trash.Trash } {
+priv fn discard(folder: str, paths: Vec<str>) -> Result<Vec<str>, client.workspaces.Stopped> needs {
+    trash.Trash
+} {
     let left: Vec<str> = []
     for path in paths {
         let full = joined(folder, path)
         if relative(folder, full) is .None || !trash.Trash.put(full) { left.push(path.clone()) }
     }
-    if left.is_empty() { return .Ok("") }
+    if left.is_empty() { return .Ok([]) }
     let name = if left.len() == 1 { left[0].clone() } else { "${left.len()} items" }
-    .Err(.{ why: .Unreadable { reason: "Can’t move $name to the Trash" }, rest: .Remove(move left, .Trash) })
+    .Err(.{ why: .Unreadable { reason: "Can’t move $name to the Trash" }, rest: .Remove(move left, .Here) })
 }

@@ -88,6 +88,11 @@ pub layer LiveFiles(
     fn transfer(machine: client.workspaces.MachineId, root: Option<str>,
         operation: client.workspaces.Operation) -> core.RequestId {
         let id = line.with { mut l => l.next_id() }
+        if operation is .Fetch { items, from: .Here, goal: .Clipboard | .Drag } && root is .Some(dir) {
+            // They are here already, and a drag can't wait for others in the line.
+            local.with { mut events => events.push(.Transferred(id, .Ok([joined(dir, one.path) for one in items]))) }
+            return id
+        }
         if operation is .Rename(old, next) && root is .Some(dir) {
             let job = DraftJob.Moved(machine.text.clone(), joined(dir, old), joined(dir, next))
             moves.with { mut all => all.push((id, job.clone())) }

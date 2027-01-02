@@ -496,6 +496,12 @@ static void test_lending(uint64_t host) {
     const LentFile file = { .w = 20.0f, .h = 20.0f, .path_bytes = 10u };
     assert(bytes_add_number(&wire, 1u) && bytes_add(&wire, &file, sizeof file) && bytes_add(&wire, "/etc/hosts", 10u));
     assert(!blood_ui_lend_files(host, 1u, wire.at, wire.len));
+    Bytes two = { 0 };
+    assert(bytes_add_number(&two, 2u));
+    for (int i = 0; i < 2; i++) assert(bytes_add(&two, &file, sizeof file) && bytes_add(&two, "/etc/hosts", 10u));
+    assert(blood_ui_copy_files(host, two.at, two.len) && !blood_ui_copy_files(host, two.at, two.len - 1u) && !blood_ui_copy_files(host, NULL, 0u));
+    assert(holds(cargo_read(board_cargo(BOARD_CLIPBOARD), TYPE_FILES), "file:///etc/hosts\r\nfile:///etc/hosts"));
+    bytes_free(&two);
     w->held = 1u << UI_BUTTON_LEFT;
     const uint64_t number = blood_ui_lend_files(host, 1u, wire.at, wire.len);
     assert(number && !w->held && lent_as.ways == (WAY_COPY | WAY_MOVE | WAY_LINK) && lent_as.first == WAY_MOVE && drop_seen(host) == UI_DROP_LENT);

@@ -1,11 +1,11 @@
 /// Adapter: files in a checkout on a machine.
 Package {
     name: "client.checkout"
-    caps: [.Clock, .Fs, .Net, .Random, .Scheduler]
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     test_caps: [.Env, .Stdio]
     deps: [
         Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }, Dep { name: "worker", caps: [.Clock] }
-        Dep { name: "text" }, Dep { name: "trash", allow_ffi: true }
+        Dep { name: "opener", caps: [.Process], allow_ffi: true }, Dep { name: "text" }, Dep { name: "trash", allow_ffi: true }
         Dep { name: "api" }, Dep { name: "client.workspaces" }, Dep { name: "core" }
         Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
     ]

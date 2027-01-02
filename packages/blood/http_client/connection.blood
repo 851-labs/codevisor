@@ -127,6 +127,57 @@ pub fn Connection.upload(
     let (status, body) = c.take_answer(timeout_ms)?
     Answer { status, body: std.bytes.to_str(body.view_of()) ?? fail HttpFailure.Malformed }
 }
+/// Hands over the body piece by piece as it comes, so that a large file is never in memory as a whole. `write`
+/// gets each piece with how many bytes come in all, if the server said so, and ends it with false. Only the answer
+/// of a refusal has the body itself. `timeout_ms` is how long the server may say nothing.
+pub fn Connection.download(
+    mut c: Connection, q: Question, timeout_ms: u64, write: ([u8], Option<u64>) -> bool
+) -> Answer needs { std.sys.Net, std.sys.Poll } fails { HttpFailure } {
+    c.send_head(q)?
+    c.limit(timeout_ms)
+    let head = c.read_head()?
+    // What is left of a body that nobody wanted would be taken for the next answer.
+    c.is_last = true
+    let length = head.body_length()?
+    if head.status < 200 || head.status >= 300 {
+        let body = match length {
+            .Known(count) => c.read_count(count)?, .Chunks => c.read_chunks()?, .UntilEnd => c.read_rest()?
+            .None => std.bytes.Bytes.new()
+        }
+        return Answer { status: head.status, body: std.bytes.to_str(body.view_of()) ?? "" }
+    }
+    let total: Option<u64> = if length is .Known(count) { .Some(count) } else { .None }
+    let taken: u64 = 0
+    let piece = std.bytes.Bytes.new()
+    loop {
+        c.limit(timeout_ms)
+        match length {
+            .None => break
+            .Known(count) => {
+                if taken == count { break }
+                if c.received.is_empty() { c.receive()? }
+                let n = std.num.min(c.received.len(), count - taken)
+                if !write(c.received.view_range(0, n), total) { fail HttpFailure.Unread }
+                c.received.consume(n)
+                taken += n
+            }
+            .Chunks => match take_chunk(mut c.received, mut piece)? {
+                .More => c.receive()?
+                .Taken => {
+                    if !write(piece.view_of(), total) { fail HttpFailure.Unread }
+                    piece.clear()
+                }
+                .Last => break
+            }
+            .UntilEnd => {
+                if !c.received.is_empty() && !write(c.received.view_of(), total) { fail HttpFailure.Unread }
+                c.received.clear()
+                if !c.receive_or_end()? { break }
+            }
+        }
+    }
+    Answer { status: head.status, body: "" }
+}
 /// Refuse an unbounded response before reading the body if the server ignores Range.
 pub fn Connection.partial(mut c: Connection, q: Question, limit: u64, timeout_ms: u64) -> (
     str, std.bytes.Bytes

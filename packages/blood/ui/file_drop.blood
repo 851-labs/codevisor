@@ -50,6 +50,20 @@ pub fn View.on_file_drop<Msg>(mut v: ui.View<Msg>, send: |move ui.FileDrop| -> (
     }
 }
 
+/// Puts files and folders of this computer on the clipboard, for the Finder and other apps to paste.
+pub fn Cmds.copy_files<Msg>(mut c: ui.Cmds<Msg>, paths: [str]) {
+    let nowhere = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    let wire = ui.engine.lend_wire([(path.clone(), nowhere, 0u32) for path in paths])
+    c.asks.push(ui.HostAsk { kind: .CopyFiles, wire: move wire, choices: ui.engine.Choices {} })
+}
+/// Drags files and folders of this computer out of the window while the button is down, from the node `at`. Nothing
+/// happens once it is up again.
+pub fn Cmds.drag_files<Msg>(mut c: ui.Cmds<Msg>, paths: [str], at: ui.Id) {
+    let wire = std.bytes.Bytes.new()
+    wire.push_str(std.text.join(paths.to_vec(), "\0"))
+    c.asks.push(ui.HostAsk { kind: .DragFiles { at }, wire: move wire, choices: ui.engine.Choices {} })
+}
+
 namespace ui.engine
 
 /// The part of a reply that says what becomes of the event. The rest is how a drag of files is taken.

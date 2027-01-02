@@ -579,6 +579,8 @@ pub extern service WindowHost {
     /// corners of its picture, isn't negative. `0` if that can't be done.
     fn send_parcel(host: u64, x: f32, y: f32, w: f32, h: f32, radius: f32, parcel: [u8]) -> u64 = "blood_ui_send_parcel"
     /// Drags files out of the window (`file_drop.blood`). Returns the number of the drag, or 0.
+    /// Puts files on the clipboard by their paths, as `ui.engine.lend_wire` writes them.
+    fn copy_files(host: u64, files: [u8]) -> u64 = "blood_ui_copy_files"
     fn lend_files(host: u64, movable: u64, files: [u8]) -> u64 = "blood_ui_lend_files"
     /// How the oldest drag of files ended that began in this window, and that nobody heard of: its number times 256 and
     /// `ui.engine.TAKES_*`, or 0.

@@ -9,7 +9,9 @@ enum Load {
 /// What the person is in the middle of. What already goes to the machine is a `Job`.
 enum Transfer {
     Attaching(Batch, Copying)
-    Idle, Dragging, Choosing(str), Saving(str), Status(str)
+    Idle, Dragging, Choosing(str), Status(str)
+    /// Downloads, by their paths here.
+    Arrived(Vec<str>)
 }
 pub struct State {
     priv marks: Marks = .Needed
@@ -21,20 +23,21 @@ pub struct State {
     priv load: Load = .Waiting(.Directory(.None))
     priv transfer: Transfer = .Idle
     priv jobs: Vec<Job> = []
-    priv removal: client.workspaces.Removal = .Forever
+    priv disk: client.workspaces.Disk = .Away
+    priv carried: Carried = .Nothing
     priv query: str = ""
     priv reopen: Vec<str> = []
 }
 pub enum Msg {
     Attach, Preparing(core.RequestId), Received(client.media.Event), NoFolder
-    Tree(kit.tree.Msg), Find(ui.Id), Search(str), Refresh, Menu, Hover(Option<f32>), Drop(f32, Vec<str>)
+    Tree(kit.tree.Msg), Find(ui.Id), Search(str), Refresh, Menu, Hover(Option<f32>), Drop(f32, Vec<str>, bool)
     AskRemoval, Remove(Vec<str>), RetryJob, DismissJob
-    Open(kit.tree.Opening), Upload, Chosen, Download, Rename, CopyFile, CopyPath, Dismiss
+    Open(kit.tree.Opening), Upload, Chosen, Download, Show, Rename, Copy, CopyPath, Dismiss
     Poll(u64), Checking(core.RequestId)
     Listing(core.RequestId), Sending(core.RequestId), Slow(core.RequestId), Event(client.workspaces.FileEvent)
 }
 pub enum Out {
-    CopyFile(str), Open(str, kit.tree.Opening), Renamed(str, str)
+    Open(str, kit.tree.Opening), Renamed(str, str)
     Attach, Copies(client.workspaces.ChatId, Vec<ui.Parcel>)
 }
 pub fn State.new() -> State {
@@ -42,10 +45,10 @@ pub fn State.new() -> State {
         tree: kit.tree.State.new("Files", kit.tree.Options {
             shows_status_marks: false, shows_guides: false
             empty_text: "Empty Folder", empty_folder_detail: "Empty", selects_disclosure: true
-            can_drag: false, compacts_folders: true, keeps_order: true, row_height: 23.0
+            compacts_folders: true, keeps_order: true, row_height: 23.0
         })
         matches: kit.tree.State.new("Matches", kit.tree.Options {
-            shows_status_marks: false, can_drag: false, keeps_order: true, empty_text: "No Matches"
+            shows_status_marks: false, keeps_order: true, empty_text: "No Matches"
         })
     }
 }
@@ -140,6 +143,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                 .Some(.Renamed { id, name }) => s.request_name(id, name)
                 .Some(.Menu(_)) => s.menu(mut cmds)
                 .Some(.Remove) => s.request_removal(mut cmds)
+                .Some(.Drag(d)) => s.carry(d)
                 .Some(.Opened { id, how }) => {
                     if how is .Preview | .Peek { cmds.focus(s.visible().focus_id()) }
                     s.tree.mark_current(id)
@@ -201,14 +205,15 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             if s.busy() { return .None }
             s.transfer = if y is .Some(_) { .Dragging } else { .Idle }
         }
-        .Drop(y, paths) => {
+        .Drop(y, paths, is_own) => {
             s.hover_files(.None)
             if s.transfer is .Dragging { s.transfer = .Idle }
             let to = if s.query.is_empty() { s.tree.folder_at_height(y, cmds.now()) ?? "" } else { "" }
-            s.upload(move to, paths)
+            if !(is_own && s.is_back(to)) { s.upload(move to, paths) }
+            s.carried = .Nothing
         }
         .AskRemoval => s.request_removal(mut cmds)
-        .Remove(paths) => s.send(.Remove(move paths, .Forever))
+        .Remove(paths) => s.send(.Remove(move paths, .Away))
         .RetryJob => s.retry_job()
         .DismissJob => s.dismiss_job()
         .Upload => {
@@ -220,25 +225,13 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             let folder = to.clone()
             s.transfer = .Idle
             if !paths.is_empty() { s.upload(move folder, paths) }
-        } else if s.transfer is .Saving(path) {
-            let paths = cmds.paths()
-            let from = path.clone()
+        }
+        .Download => s.fetch(.Downloads)
+        .Copy => s.fetch(.Clipboard)
+        .Show => if s.transfer is .Arrived(paths) {
+            let first = paths[0].clone()
             s.transfer = .Idle
-            if !paths.is_empty() { s.send(.Download { path: move from, to: paths[0].clone() }) }
-        }
-        .Download => {
-            let paths = s.visible().selected_ids()
-            if paths.len() == 1 && !s.visible().is_folder(paths[0]) {
-                let parts = paths[0].split("/")
-                let name = parts[parts.len() - 1].clone()
-                s.transfer = .Saving(paths[0].clone())
-                cmds.save_file(ui.FilePanel { name }, .Chosen)
-            } else { s.transfer = .Status("Choose one file to download") }
-        }
-        .CopyFile => {
-            let paths = s.visible().selected_ids()
-            if paths.len() == 1 && !s.visible().is_folder(paths[0]) { return .Some(.CopyFile(paths[0].clone())) }
-            s.transfer = .Status("Choose one file to copy")
+            s.send(.Reveal(move first))
         }
         .CopyPath => {
             let text = ""
@@ -249,7 +242,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             if !text.is_empty() { cmds.copy_text(move text) }
         }
         .Event(.Progress(id, share)) => s.job_progress(id, share)
-        .Event(.Transferred(id, result)) => return s.finish_job(id, move result, cmds.now())
+        .Event(.Transferred(id, result)) => return s.finish_job(id, move result, mut cmds)
         .Dismiss => s.transfer = .Idle
     }
     .None
@@ -296,7 +289,7 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
                 match e.phase {
                     .Enter | .Move => (.Copy, .Send(.Hover(.Some(e.y))))
                     .Leave => (.Copy, .Send(.Hover(.None)))
-                    .Land => (.Copy, .Send(.Drop(e.y, move e.paths)))
+                    .Land => (.Copy, .Send(.Drop(e.y, move e.paths, e.own)))
                 }
             }
         } else { v.spacer("space", .Fill, .Fixed(room)) }
@@ -311,7 +304,7 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
     if v.is_focused(s.visible().focus_id()) {
         let command = ui.Mods { cmd: true }
         if !std.os.macos() { v.key_first(.Delete, ui.Mods {}, .AskRemoval) }
-        v.key_first(.Char('c'), command, .CopyFile)
+        v.key_first(.Char('c'), command, .Copy)
         v.key_first(.Char('l'), command, .Attach)
         v.key_first(.Char('f'), command, .Find(kit.field_id(browser.child("actions").child("query"))))
         v.key_first(.Char('o'), command, .Tree(.Rows(.Key { key: .Down, mods: command })))
@@ -328,23 +321,22 @@ priv fn State.destination(s: State) -> str {
 priv fn State.menu(s: State, mut cmds: ui.Cmds<Msg>) {
     let menu = ui.Menu.new<Msg>()
     let selected = s.visible().selected_ids()
-    if selected.len() == 1 && !s.visible().is_folder(selected[0]) {
-        menu.item("Copy", .CopyFile)
+    let is_one = selected.len() == 1
+    if is_one && !s.visible().is_folder(selected[0]) {
         menu.item("Preview", .Open(.Peek))
         menu.item("Open in New Tab", .Open(.Keep))
-        menu.line()
     }
-    if !selected.is_empty() && !selected.any({ path => s.visible().is_folder(path) }) {
-        menu.item("Add to Chat", .Attach)
-    }
-    if selected.len() == 1 { menu.item("Rename", .Rename) }
-    menu.item("Upload…", .Upload)
-    if s.visible().has_selection() {
+    if !selected.is_empty() {
+        if !selected.any({ path => s.visible().is_folder(path) }) { menu.item("Add to Chat", .Attach); menu.line() }
         menu.item("Download", .Download)
+        menu.item("Copy", .Copy)
         menu.item("Copy Path", .CopyPath)
         menu.line()
+        if is_one { menu.item("Rename", .Rename) }
         menu.item(s.removal_title(), .AskRemoval)
+        menu.line()
     }
+    menu.item("Upload…", .Upload)
     cmds.context_menu(move menu)
 }
 fn State.upload(mut s: State, move to: str, paths: [str]) {

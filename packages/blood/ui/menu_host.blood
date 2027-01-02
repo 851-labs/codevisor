@@ -111,7 +111,7 @@ struct HostAsk {
 }
 
 @derive(Copy, Eq)
-enum AskKind { Popup(ui.MenuStyle), Fill, Bar, Alert { box: u32 }, Files { ask: u64, looks: bool }, Pick(u32), Release(u64), Save(u64), Copy, Say, Beep, Answer(u32), DragOut { at: ui.Id, radius: f32 } }
+enum AskKind { Popup(ui.MenuStyle), Fill, Bar, Alert { box: u32 }, Files { ask: u64, looks: bool }, Pick(u32), Release(u64), Save(u64), Copy, Say, Beep, Answer(u32), DragOut { at: ui.Id, radius: f32 }, CopyFiles, DragFiles { at: ui.Id } }
 
 priv fn Cmds.ask_menu<Msg>(mut c: ui.Cmds<Msg>, kind: ui.AskKind, move menu: ui.Menu<Msg>) {
     if !(kind is .Bar) && menu.is_empty() { return }
@@ -436,6 +436,9 @@ enum Errand {
     Say { wire: std.bytes.Bytes }
     Beep
     DragOut { at: ui.Id, radius: f32, wire: std.bytes.Bytes }
+    CopyFiles { wire: std.bytes.Bytes }
+    /// Each path ends where the next one begins, with a zero between them.
+    DragFiles { at: ui.Id, paths: std.bytes.Bytes }
 }
 
 /// The menus and dialogs of one window.
@@ -639,6 +642,8 @@ fn take_asks<Msg>(mut w: ui.Scene<Msg>, mut sink: ui.Cmds<Msg>) {
             .Say => w.menus.errands.push(.Say { wire: move wire })
             .Beep => w.menus.errands.push(.Beep)
             .DragOut { at, radius } => w.menus.errands.push(.DragOut { at, radius, wire: move wire })
+            .CopyFiles => w.menus.errands.push(.CopyFiles { wire: move wire })
+            .DragFiles { at } => w.menus.errands.push(.DragFiles { at, paths: move wire })
         }
     }
 }
@@ -782,6 +787,15 @@ fn run_errands<Msg>(host: u64, mut w: ui.Scene<Msg>) needs { ui.WindowHost } {
                     w.drops.lent = at
                     end_press(mut w)
                 }
+            }
+            .CopyFiles { wire } => if ui.WindowHost.copy_files(host, wire.view_of()) == 0 {
+                let _ = ui.WindowHost.ask(host, ASK_BEEP, 0, [0])
+            }
+            .DragFiles { at, paths } => {
+                let .Some(r) = w.rect_of(at) else { continue }
+                let all = std.text.split(std.bytes.to_str(paths.view_of()) ?? continue, "\0")
+                let wire = lend_wire([(path.clone(), r, 0u32) for path in all])
+                if ui.WindowHost.lend_files(host, 0, wire.view_of()) != 0 { end_press(mut w) }
             }
             // Whoever reads the file sees that it isn't there.
             .Save { parcel, path } => { let _ = ui.WindowHost.save_parcel(parcel, path.view_of()) }
