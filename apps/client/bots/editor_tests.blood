@@ -68,7 +68,102 @@ test "restore keeps the last bot from an offline machine and omits other empty m
     }, known)
     s.show(known, 0)
     assert s.list.selected() is .Some(key) && key == "bot:a:Reed"
-    assert [r.title.clone() for r in s.list.items()] == ["Studio · Offline", "Ink", "Reed"]
+    assert [r.title.clone() for r in s.list.items()] == ["Ink", "Reed"]
+    assert s.list.items().all({ r => r.is_dimmed && r.accessibility_label.ends_with("Studio is offline") })
+}
+
+test "a bot keeps its place in the list while its machine is away" {
+    let reach = client.workspaces.Reach.Online(.Relay)
+    let host = client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: "a" }, name: "Studio", kind: .MacStudio, reach
+    }
+    let other = client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: "b" }, name: "Laptop", ..host.clone()
+    }
+    let known = client.workspaces.Snapshot { machines: [host, other] }
+    known.sessions = [home("a", "Ink", "1"), home("b", "Reed", "2"), home("a", "Scout", "3")]
+    let s = State.new()
+    s.directories = [
+        Directory { machine: known.machines[0].id.clone(), load: .Ready, records: [home_bot("Ink"), home_bot("Scout")] }
+        Directory { machine: known.machines[1].id.clone(), load: .Ready, records: [home_bot("Reed")] }
+    ]
+    s.show(known, 0)
+    let order = [r.id.clone() for r in s.list.items()]
+    assert order == ["bot:a:Ink", "bot:b:Reed", "bot:a:Scout"]
+    for away in [client.workspaces.Reach.Offline { reason: "Asleep", last_seen: .None }, .Connecting, .CatchingUp] {
+        known.machines[0].reach = away.clone()
+        s.show(known, 0)
+        assert [r.id.clone() for r in s.list.items()] == order
+        assert s.list.item("bot:a:Ink") is .Some(row) && row.is_dimmed == (away is .Offline { .. })
+        assert s.list.item("bot:b:Reed") is .Some(row) && !row.is_dimmed
+    }
+}
+priv fn home(machine: str, name: str, position: str) -> client.workspaces.BotSession {
+    client.workspaces.BotSession {
+        machine: client.workspaces.MachineId { text: machine.clone() }, id: name.clone(), workspace: "home-$name"
+        position: position.clone(), attention: .None, preview: "Ready"
+    }
+}
+priv fn home_bot(name: str) -> api.Bot {
+    api.Bot {
+        id: name.clone(), name: name.clone(), session_id: name.clone(), server_id: "", workspace_id: "home-$name"
+        project_id: "", root_path: "", symbol_name: "", harness_id: "", projects: [], created_at: "", is_archived: false
+        mascot: api.BotMascot { color: "sunny", hat: "none", eyewear: "none" }
+    }
+}
+
+test "a new bot keeps its id through every try, and is found when only the answer was lost" {
+    let machine = client.workspaces.MachineId { text: "a" }
+    let s = State.new()
+    s.directories = [Directory { machine: machine.clone() }]
+    s.editor = .Queued(Form {
+        action: .New, machine: machine.clone(), name: "Ink"
+        look: api.BotMascot { color: "sunny", hat: "none", eyewear: "none" }
+        models: .Ready([client.workspaces.BotModel {
+            harness: "test", option: "model", value: "deep", title: "Deep"
+        }])
+    })
+    let cmds = ui.Cmds.new<Msg>()
+    s.edit(.Identified("Ink"), mut cmds)
+    s.sent(.Save, core.RequestId.new(1))
+    s.answer(client.workspaces.BotEvent {
+        id: core.RequestId.new(1), answer: .Saved(.Err(.Interrupted { reason: "Closed" }))
+    })
+    s.edit(.Retry, mut cmds)
+    let .Queued(f) = s.editor else { return assert false }
+    let again = f.clone()
+    let .Create(request) = again.request() else { return assert false }
+    assert request.id == .Some("Ink")
+    s.sent(.Save, core.RequestId.new(2))
+    s.answer(client.workspaces.BotEvent {
+        id: core.RequestId.new(2), answer: .Saved(.Err(.Interrupted { reason: "Closed" }))
+    })
+    s.find_made(machine, [home_bot("Reed")])
+    assert s.editor is .Failed(_, _)
+    for state in [Editor.Saving(core.RequestId.new(3), again.clone()), .Failed(again.clone(), "Closed")] {
+        s.selected = .None
+        s.editor = state.clone()
+        s.find_made(machine, [home_bot("Reed"), home_bot("Ink")])
+        assert s.editor is .Closed && s.selected == .Some("bot:a:Ink")
+    }
+}
+
+test "another machine gets a new id, and a form that failed while its machine was away asks again" {
+    let machine = client.workspaces.MachineId { text: "a" }
+    let s = State.new()
+    let form = Form {
+        action: .New, machine: machine.clone(), name: "Ink", made: .Chosen("first")
+        look: api.BotMascot { color: "sunny", hat: "none", eyewear: "none" }
+        options: .Failed("Away"), models: .Failed("Away")
+    }
+    s.editor = .Loading(form.clone())
+    s.ask_editor_again(client.workspaces.MachineId { text: "b" })
+    assert s.editor is .Loading(f) && f.models is .Failed(_)
+    s.ask_editor_again(machine)
+    assert s.editor is .Loading(f) && f.models is .Needed && f.options is .Needed && f.name == "Ink"
+    let cmds = ui.Cmds.new<Msg>()
+    s.edit(.Target(client.workspaces.MachineId { text: "b" }), mut cmds)
+    assert s.editor is .Loading(f) && f.made is .Unnamed
 }
 
 test "control stays blocked through editor requests and group prompts" {

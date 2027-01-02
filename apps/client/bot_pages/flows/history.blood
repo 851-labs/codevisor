@@ -20,9 +20,9 @@ fn History.sent<T>(mut h: History<T>, id: core.RequestId) {
     if h.read is .Queued(query) { h.read = .Waiting(id, query.clone()) }
 }
 fn History.older<T>(mut h: History<T>) {
-    if h.read is .Ready && h.cursor is .Older(seq) { h.read = .Queued(.Before(seq)) }
-    else if h.read is .Failed(query, _) { h.read = .Queued(query.clone()) }
+    if h.read is .Ready && h.cursor is .Older(seq) { h.read = .Queued(.Before(seq)) } else { h.ask_again() }
 }
+fn History.ask_again<T>(mut h: History<T>) { if h.read is .Failed(query, _) { h.read = .Queued(query.clone()) } }
 fn History.insert<T>(mut h: History<T>, move item: T, sequence: T -> i64) {
     let seq = sequence(item)
     if h.messages.is_empty() || sequence(h.messages[h.messages.len() - 1]) < seq {
