@@ -86,8 +86,10 @@ pub fn open() -> (
     std.sync.Channel<worker.WorkerEnd<Job, client.workspaces.MachineUpdate>>
 ) { worker.open<Job, client.workspaces.MachineUpdate>() }
 
+/// `fleet` carries what the person set up between the machines.
 pub layer LiveMachines(
     client_end: worker.ClientEnd<Job, client.workspaces.MachineUpdate>
+    fleet: worker.ClientEnd<client.fleet_sync.Job, ()>
 ): client.workspaces.MachineService {
     fn remember_bots(layout: client.workspaces.BotLayout, records: Option<Vec<client.workspaces.BotDirectory>>) {
         // At most one newer snapshot and one newer selection wait when the worker is busy.
@@ -95,7 +97,15 @@ pub layer LiveMachines(
         client_end.send_latest(.Layout(layout.clone()), { old => old is .Layout(_) })
     }
     fn retry_offline() { client_end.send_latest(.RetryOffline, { old => old is .RetryOffline }) }
-    fn take_updates() -> Vec<client.workspaces.MachineUpdate> { client_end.take_events() }
+    fn take_updates() -> Vec<client.workspaces.MachineUpdate> {
+        let all = client_end.take_events()
+        for update in all {
+            let job = client.fleet_sync.Job.of(update) ?? continue
+            let is_list = job is .Peers(_)
+            fleet.send_latest(move job, { old => is_list && old is .Peers(_) })
+        }
+        all
+    }
 }
 
 /// How the connection tells everybody where a machine is.

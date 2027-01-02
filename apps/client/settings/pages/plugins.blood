@@ -6,6 +6,8 @@ pub struct Plugins {
     priv folds: ServerOptions = ServerOptions {}
     priv lists: Vec<PluginInventory> = []
     priv peers: Vec<Peer> = []
+    priv automations: Automations = .Needed
+    priv described: Vec<(str, HasAccounts)> = []
     priv target: TargetMachine = .First
     priv servers: Vec<api.McpServer> = []
     priv screen: PluginScreen = .Installed
@@ -18,7 +20,10 @@ enum PluginScreen {
     SignIn(str, client.workspaces.Login, Progress, Resume)
     Installed, Server(str), Catalog(str, Vec<api.PluginCatalogEntry>), Entry(api.PluginCatalogEntry, InstallChoice)
     Tools(str, Vec<api.McpTool>), Accounts(str, Vec<api.PluginAccount>, Hooks)
-    Events(Vec<api.PluginEventSubscription>), Add(client.workspaces.ServerDraft)
+    /// A list of an installed plugin.
+    Contents(str, Preview)
+    /// Those of one plugin, or all on this machine.
+    Events(Vec<api.PluginEventSubscription>, Option<str>), Add(client.workspaces.ServerDraft)
 }
 enum InstallChoice { Inspect(Preview), Choose(api.PluginCatalogSignInOauth), StartingAccount(str) }
 enum Resume { Browser, Form(AccountDraft) }
@@ -29,13 +34,13 @@ enum PluginTask {
     Failed(client.workspaces.PluginRequest, str), Invalid(str)
 }
 pub enum PluginUpdate {
-    Icon(client.media.Event)
+    Icon(client.media.Event), Counting(core.RequestId), Describing(core.RequestId, str)
     Inventory(PluginInventory), Peer(Peer), Detecting(core.RequestId, str)
     Fetching(core.RequestId, str), FormClosed, Poll(core.RequestId), Timeout(core.RequestId)
     Started(core.RequestId, client.workspaces.PluginRequest), Answer(client.workspaces.PluginEvent)
 }
 @derive(Eq) pub enum PluginAction {
-    Theme(bool), Website(str)
+    Theme(bool), Website(str), List(str, Preview), Automations(str)
     Menu(str, Vec<(str, str)>), Preview(Preview), Probe(str)
     Peer(client.workspaces.MachineId, bool), RepeatPeer(client.workspaces.MachineId, bool)
     ReloadPeer(client.workspaces.MachineId), CopyUrl(str), ReloadHooks, AddName, DropName(u64), Earlier(u64)
@@ -46,15 +51,6 @@ pub enum PluginUpdate {
 }
 @derive(Copy, Eq) pub enum PluginField {
     Key(u64), Search, Machine, Name, Transport, Url, Command, Arguments, Auth, Scopes, ClientId
-}
-fn Plugins.machine(
-    p: Plugins, machines: Vec<client.workspaces.Machine>
-) -> Option<view client.workspaces.Machine> from { machines } {
-    if p.target is .Chosen(id) {
-        for m in machines { if m.id == id { return .Some(m) } }
-        return .None
-    }
-    if machines.is_empty() { .None } else { .Some(machines[0]) }
 }
 pub fn Plugins.news(
     p: Plugins, open: bool, machines: Vec<client.workspaces.Machine>, move fields: Vec<(str, str)>
@@ -71,6 +67,8 @@ pub fn Plugins.news(
         p.look_up(machine.id, mut out)
         p.read_lists(machine.id, machines, mut out)
         p.read_peers(machine.id, machines, mut out)
+        p.ask_automations(machine.id, mut out)
+        p.ask_accounts(machine.id, mut out)
     }
     if open && p.task is .Ready && p.screen is .Accounts(id, _, hooks) {
         hooks.ask(machine.id, id, mut out)
@@ -93,6 +91,9 @@ priv fn Plugins.accepts(p: Plugins, id: client.workspaces.MachineId) -> bool {
 }
 pub fn Plugins.observe(mut p: Plugins, update: client.workspaces.MachineUpdate) {
     p.reset_peers(update)
+    if update is .Event { machine, event } && p.accepts(machine) && event.kind is .PluginSubscriptionsUpdated {
+        p.automations = .Needed
+    }
     match p.task {
         .Ready | .Failed(.Servers, _) => {}
         .Needed | .Queued(_) | .Waiting(_, _) | .Invalid(_) | .Failed(_, _) => return
@@ -106,19 +107,21 @@ pub fn Plugins.observe(mut p: Plugins, update: client.workspaces.MachineUpdate) 
     }
     if !relevant { return }
     p.task = match p.screen {
-        .Events(_) => .Queued(.Subscriptions)
+        .Events(_, _) => .Queued(.Subscriptions)
         .Accounts(id, _, _) => .Queued(.Status(id.clone()))
         .Tools(id, _) => .Queued(.Tools(id.clone()))
         .SignIn(id, login, .Waiting(_), _) | .SignIn(id, login, .Pending(_), _) => check_login(id, login)
         .SignIn(_, _, _, _) => .Ready
         .Server(id) | .Chrome(id, _) => .Queued(.Status(id.clone()))
         .Installed => .Needed
-        .Account(_) | .Catalog(_, _) | .Entry(_, _) | .Add(_) => .Ready
+        .Account(_) | .Catalog(_, _) | .Entry(_, _) | .Add(_) | .Contents(_, _) => .Ready
     }
 }
 pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
     let e = match move update {
         .Icon(event) => return p.images.receive(event)
+        .Counting(id) => { p.automations = .Asking(id); return }
+        .Describing(id, catalog) => { p.described.push((catalog, .Asking(id))); return }
         .Detecting(id, url) => { p.folds.detection = .Looking(id, url); return }
         .Inventory(list) => return p.started_list(move list)
         .Peer(peer) => return p.started_peer(move peer)
@@ -150,6 +153,7 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
         .Answer(event) => move event
     }
     if p.found_auth(e) || p.list_answer(e) || p.peer_answer(e) { return }
+    if p.automations_answer(e) || p.accounts_answer(e) { return }
     if p.screen is .Accounts(_, _, _) && p.hook_answer(e) { return }
     let .Waiting(id, request) = p.task else { return }
     if e.id != id { return }
@@ -268,7 +272,10 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
             let hooks = p.hooks_for(server, list.accounts)
             p.screen = .Accounts(server.clone(), list.accounts, hooks)
         }
-        .Ok(.Subscriptions(list)) => p.screen = .Events(list.subscriptions)
+        .Ok(.Subscriptions(list)) => {
+            let of: Option<str> = if p.screen is .Events(_, id) { id.clone() } else { .None }
+            p.screen = .Events(list.subscriptions, of)
+        }
         .Ok(.Removed) => {
             if q is .Remove(server) {
                 p.servers.retain { s => s.id != server }
@@ -299,6 +306,8 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
     p.task = .Ready
     match move a {
         .Theme(_) | .Website(_) | .Probe(_) => {}
+        .List(id, page) => p.screen = .Contents(id, page)
+        .Automations(id) => p.screen = .Events(p.automations_of(id), .Some(id.clone()))
         .Check => if p.screen is .SignIn(id, login, _, _) { p.task = check_login(id, login) }
         .CancelLogin => if p.screen is .SignIn(id, _, _, _) { p.screen = .Server(id.clone()) }
         .Home => {
@@ -309,12 +318,14 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
         }
         .Open(id) => {
             p.peers = []
+            p.automations = .Needed
             p.task = .Queued(.Status(id.clone()))
             p.screen = .Server(id)
         }
         .Inspect(id) => p.task = .Queued(.Details(id))
         .Ask(q) => {
             if q is .Catalog { p.screen = .Catalog("", []) }
+            if q is .Subscriptions { p.screen = .Installed }
             if q is .Accounts(id) && p.screen is .SignIn(_, _, .Mismatch(_, _), _) {
                 p.screen = .Server(id.clone())
             }
@@ -385,12 +396,4 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
         .Set(field, text) => p.change(field, text)
         .Field(_) | .Toggle(_) | .Confirm(_) | .Retry => {}
     }
-}
-pub fn Plugins.collecting(p: Plugins) -> bool {
-    if p.task is .Queued(.Accounts(_)) { return false }
-    p.screen is .Account(_) | .Add(_)
-}
-pub fn Plugins.ready_to_send(p: Plugins, machines: Vec<client.workspaces.Machine>) -> bool {
-    if p.machine(machines) is .None { return false }
-    p.task is .Queued(.SaveAccount(_, _, _)) | .Queued(.SignIn(_, _)) | .Queued(.Create(_)) | .Queued(.Update(_, _))
 }

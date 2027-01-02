@@ -69,14 +69,20 @@ A plugin request stays on the turn that asked for it. Connect opens the existing
 
 Reinstalling a plugin can restore a local off switch. Read it before offering account setup so the server can check the account. The user chooses when to enable the plugin.
 
+## Between machines
+
+Machines don’t ask each other what a person set up. The client carries it, as the Swift app does: `client.fleet_sync` merges the lists of `/v1/sync` between the machines that answer, and the later change wins. It keeps them in `client.sqlite` under the names that the Swift app uses, so a change also reaches a machine that comes back after the first one is gone. It follows `sync.changed` and asks nothing on a timer. A sandbox only hears which harnesses there are. On two scratch servers a plugin and a skill with its file were on the other one two seconds after they were added, and gone two seconds after their removal. The same happened when the other machine was away meanwhile.
+
+The page of an installed plugin counts its tools, skills, events, panes and its own automations. Each opens a list. An automation names its chat and why it is paused. Accounts show only for plugins that have them.
+
 ## Left
 
 - [ ] (M) Review configuration and restrictions during installation and inspect skills, events and panes from a live plugin.
 - [ ] (S) See saved credential hints and the same compact account fields as on Mac.
-- [ ] (S) See the other machines’ switches catch up after a disconnect or a refused change.
+- [x] See the other machines’ switches catch up after a disconnect or a refused change.
 - [ ] (M) See what blocks Computer Use and finish the Browser Use extension setup on a supported machine.
 - [ ] (M) Sign in on this computer when a plugin card was sent from another machine and see how to recover if that machine disconnects.
-- [ ] (M) Inspect automations and webhook addresses, see when there are none and confirm removal of a subscription.
+- [x] Inspect automations and webhook addresses, see when there are none and confirm removal of a subscription.
 - [ ] (M) Sign out, reconnect or remove an account with active subscriptions and see what to do if removal is refused.
-- [ ] (S) Confirm global removal and see the plugin disappear on every machine.
+- [x] Confirm global removal and see the plugin disappear on every machine.
 - [ ] (M) Retry recording outstanding consent after an interruption without repeating setup.

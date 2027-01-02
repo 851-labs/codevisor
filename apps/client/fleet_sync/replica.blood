@@ -1,0 +1,49 @@
+/// The lists that go along, as they were seen last. Each entry has the time of its last change, and the later one wins
+/// everywhere. So it makes no difference who carries them, in which order, or how often.
+namespace client.fleet_sync
+
+/// As in the Swift app, which keeps the same lists under the same names.
+const LISTS: [str; 19] = [
+    "settings", "codevisor-skills", "mcps", "harness-accounts", "harnesses", "mcp-readiness", "mcp-overlays"
+    "harness-credentials", "harness-shared-accounts", "harness-readiness", "client-preferences", "feature-flags"
+    "sandbox-accounts", "sandbox-profiles", "sandbox-records", "plugin-accounts", "bot-sections"
+    "workspace-sections", "voice"
+]
+const SKILLS: str = "codevisor-skills"
+/// The only list that a sandbox gets.
+const HARNESSES: str = "harnesses"
+
+struct Replica { lists: Vec<List> = [] }
+priv struct List { name: str, entries: Vec<api.SyncEntry> }
+
+fn Replica.entries(r: Replica, list: str) -> Vec<api.SyncEntry> {
+    for l in r.lists { if l.name == list { return l.entries.clone() } }
+    []
+}
+/// Takes in what is later than what is known, and says whether there was any.
+fn Replica.merge(mut r: Replica, list: str, incoming: [api.SyncEntry]) -> bool {
+    let all = r.entries(list)
+    let changed = false
+    for entry in incoming {
+        match all.find_index({ old => old.key == entry.key }) {
+            .Some(i) => {
+                if !is_later(entry.timestamp, all[i].timestamp) { continue }
+                all[i] = entry.clone()
+            }
+            .None => all.push(entry.clone())
+        }
+        changed = true
+    }
+    if changed {
+        r.lists.retain { l => l.name != list }
+        r.lists.push(List { name: list.clone(), entries: move all })
+    }
+    changed
+}
+priv fn is_later(a: api.SyncTimestamp, b: api.SyncTimestamp) -> bool {
+    if a.wall_ms != b.wall_ms { return a.wall_ms > b.wall_ms }
+    if a.counter != b.counter { return a.counter > b.counter }
+    a.device_id > b.device_id
+}
+/// Where the Swift app keeps it in `client.sqlite`.
+fn key_of(list: str) -> str { "configSync.replica.$list" }

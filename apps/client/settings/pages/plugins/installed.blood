@@ -1,6 +1,15 @@
 namespace client.settings.pages
 
 enum TargetMachine { First, Chosen(client.workspaces.MachineId) }
+fn Plugins.machine(
+    p: Plugins, machines: Vec<client.workspaces.Machine>
+) -> Option<view client.workspaces.Machine> from { machines } {
+    if p.target is .Chosen(id) {
+        for m in machines { if m.id == id { return .Some(m) } }
+        return .None
+    }
+    if machines.is_empty() { .None } else { .Some(machines[0]) }
+}
 
 /// The shared definition doesn't include this machine's override. Read each switch once per list revision.
 struct PluginInventory { machine: client.workspaces.MachineId, state: InventoryState }

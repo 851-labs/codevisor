@@ -29,7 +29,8 @@ namespace client.connection
         }
         let known = client.workspaces.Snapshot {}
         let (line, end) = open()
-        provide { LiveMachines(line) } {
+        let (fleet, fleet_end) = worker.open<client.fleet_sync.Job, ()>()
+        provide { LiveMachines(line, fleet) } {
             scope {
                 let serving = fork { http_client.testing.serve(listener, script) }
                 let work = fork { run_worker(end, servers, "") }
@@ -59,6 +60,7 @@ namespace client.connection
             }
         }
         line.close(move end)
+        fleet.close(move fleet_end)
         assert std.sync.Mutex.into_inner(move script).asked.len() == 5
     }
 }
