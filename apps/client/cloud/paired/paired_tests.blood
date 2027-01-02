@@ -9,12 +9,12 @@ priv layer Home: api.Transport {
     }
 }
 priv layer Remote(body: str): https.Client {
-    fn send(r: https.Request) -> Option<https.Response> {
-        if !r.headers.contains("Authorization: Bearer pair") { return .None }
-        if r.method == "GET" { return .Some(https.Response { status: 200, body: body.clone() }) }
+    fn send(r: https.Request) -> https.Response fails { https.Problem } {
+        if !r.headers.contains("Authorization: Bearer pair") { fail https.Problem.NoAnswer }
+        if r.method == "GET" { return https.Response { status: 200, body: body.clone() } }
         if r.method == "POST" && r.body.contains("inviteCode") && r.body.contains("once")
-            && !r.body.contains("sessionToken") { return .Some(https.Response { status: 200, body: "{}" }) }
-        .None
+            && !r.body.contains("sessionToken") { return https.Response { status: 200, body: "{}" } }
+        fail https.Problem.NoAnswer
     }
 }
 

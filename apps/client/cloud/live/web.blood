@@ -2,10 +2,10 @@ namespace client.cloud.live
 
 /// The worker supplies the origin, never the cached roster or a callback.
 layer Remote(origin: str): Web needs { https.Client } {
-    fn get(path: str, token: str) -> Option<Answer> {
+    fn get(path: str, token: str) -> Answer fails { https.Problem } {
         let request = https.Request { url: "$origin$path", headers: ["Authorization: Bearer $token"] }
-        let response = https.Client.send(request) ?? return .None
-        .Some(Answer { status: response.status, body: response.body })
+        let response = https.Client.send(request)?
+        Answer { status: response.status, body: response.body }
     }
 }
 
@@ -29,7 +29,7 @@ fn scratch_login(
     let request = https.Request {
         url: "http://127.0.0.1:$port/dev/login", method: "POST", response_header: .Some("set-auth-token")
     }
-    let answer = https.Client.send(request) ?? return .Err(unavailable())
+    let answer = https.Client.send(request) catch { why => return .Err(unreached(why)) }
     if answer.status != 200 { return .Err(denied(answer.status)) }
     if answer.header is .Some(token) { return accept(store, token) }
     let data = std.json.decode<AuthReply>(answer.body) ?? return .Err(invalid())

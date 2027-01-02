@@ -2,7 +2,7 @@ namespace client.cloud.live
 
 struct Answer { status: u64, body: str }
 shareable service Web {
-    fn get(path: str, token: str) -> Option<Answer>
+    fn get(path: str, token: str) -> Answer fails { https.Problem }
 }
 @derive(std.Json) priv struct SessionBody { user: client.cloud.User }
 
@@ -37,7 +37,7 @@ fn reload(
     let account = client.cloud.Account { session: validate(token, last) }
     if account.session is .Expired(_) { scope.sign_out()?; return account }
     if account.session is .SignedIn(user) {
-        if Web.get("/api/machines", token) is .Some(answer) {
+        if (try Web.get("/api/machines", token)) is .Ok(answer) {
             if answer.status == 401 {
                 scope.sign_out()?
                 return client.cloud.Account { session: .Expired(.Some(user.clone())) }
