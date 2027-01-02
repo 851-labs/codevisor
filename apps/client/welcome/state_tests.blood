@@ -379,13 +379,48 @@ test "a slow or failed model lookup lets setup finish once" {
         if late { let _ = s.on(.Timeout) }
         else { let _ = s.on(.Catalog(.Failed("Unavailable"))) }
         let _ = s.on(.Updated(complete_setup()))
-        assert s.gate is .Setup(p, .None) && p.models is .Failed(_) && p.finished()
+        assert s.gate is .Setup(p, .None) && p.finished()
+            && p.models == (if late { client.launch.Step.Slow("Local is slow to answer") } else { .Failed("Unavailable") })
         assert s.on(.Start) is .Save
         let _ = s.on(.Catalog(.Done(["Local"])))
         assert s.on(.Start) is .None
         assert s.on(.Saved) is .Reveal
         assert !s.covered()
     }
+}
+
+priv fn codex(access: client.models.Access, response: client.models.Response) -> client.models.Harness {
+    client.models.Harness { id: "codex", title: "Codex", options: [], access, response, account: .Some("own") }
+}
+test "a silent agent is asked again quietly, and Retry comes only after a while" {
+    let s = started(.Fresh)
+    let _ = s.on(.Updated(complete_setup()))
+    for _ in 0..5u64 {
+        let _ = s.on(.Silent([codex(.Available, .Missing)]))
+        assert s.rest() is .Some(_) && s.gate is .Setup(p, _) && p.finished()
+            && p.models == .Slow("Codex is slow to answer")
+        let _ = s.on(.LookAgain)
+        assert s.lookup.next is .Ask && s.lookup.check is .Recent
+    }
+    let _ = s.on(.Silent([codex(.Available, .Missing)]))
+    assert s.rest() is .None && s.gate is .Setup(p, _) && p.models == .Failed("Codex doesn’t answer")
+    let _ = s.on(.LookAgain)
+    assert s.lookup.next is .Ask && s.lookup.check is .Now && s.gate is .Setup(p, _) && p.models is .Running(_)
+    let _ = s.on(.Catalog(.Done(["GPT A"])))
+    assert s.gate is .Setup(p, _) && p.models == .Done(["GPT A"])
+}
+test "a check of the sign-in gets a moment before it counts as slow, and is repeated when nobody else does" {
+    let s = started(.Fresh)
+    let _ = s.on(.Updated(complete_setup()))
+    for n in 1..5u64 {
+        let _ = s.on(.Silent([codex(.Checking, .Given)]))
+        assert s.gate is .Setup(p, _) && (p.models is .Running(_)) == (n < 4)
+        let _ = s.on(.LookAgain)
+        assert s.lookup.next is .Ask
+    }
+    let _ = s.on(.Silent([codex(.Unclear, .Given)]))
+    let _ = s.on(.LookAgain)
+    assert s.lookup.next is .AskSignIn(.CheckSignIn { account, .. }) && account == "own"
 }
 
 test "a successful scan with no recent projects is complete" {

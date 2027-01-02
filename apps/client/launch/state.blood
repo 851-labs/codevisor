@@ -1,6 +1,10 @@
 namespace client.launch
 
-@derive(Eq) pub enum Step { Pending, Running(Vec<str>), Done(Vec<str>), Skipped, Failed(str) }
+@derive(Eq) pub enum Step {
+    Pending, Running(Vec<str>), Done(Vec<str>), Skipped, Failed(str)
+    /// It goes on, and says what takes so long. Nobody has to wait for it.
+    Slow(str)
+}
 // Independent: the three steps go on beside each other, and each can fail or be left out.
 pub struct Progress {
     pub harnesses: Step = .Pending
@@ -94,6 +98,10 @@ pub enum Msg {
     Answer(Answer)
     Updated(api.FirstRunStatus)
     Catalog(Step)
+    /// None of the agents has models yet, and these owe an answer.
+    Silent(Vec<client.models.Harness>)
+    /// The time to leave them alone is over, or somebody has pressed Retry.
+    LookAgain
     LookedUp { folder: str, decision: Decision }
     Allow(api.FirstRunFolderAnswerAccess)
     Login(api.FirstRunClaudeCodeLoginAnswerChoice)
@@ -106,7 +114,8 @@ pub enum Msg {
     Saved
 }
 
-pub fn Step.settled(step: Step) -> bool { step is .Done(_) | .Skipped | .Failed(_) }
+/// Whether the app can go on without it.
+pub fn Step.settled(step: Step) -> bool { step is .Done(_) | .Skipped | .Failed(_) | .Slow(_) }
 pub fn Progress.finished(p: Progress) -> bool {
     p.harnesses.settled() && p.projects.settled() && p.models.settled()
 }

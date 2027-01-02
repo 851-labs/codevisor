@@ -10,8 +10,10 @@ enum DraftCatalog {
     Loading(core.RequestId, Option<client.models.Selection>)
     Failed(str, Option<client.models.Selection>)
     Empty
-    /// The machine still checks who is signed in to the harness of the last choice, or to any. `all` are ready.
-    Checking { all: Vec<client.models.Harness>, last: Option<client.models.Selection> }
+    /// The machine still checks who is signed in to `who`: the harness of the last choice, or any. `all` are ready.
+    Checking {
+        who: client.models.Harness, all: Vec<client.models.Harness>, last: Option<client.models.Selection>
+    }
     Ready { all: Vec<client.models.Harness>, selected: u64 }
 }
 /// The id of a question that nobody asked.
@@ -52,6 +54,7 @@ pub fn State.ask_draft(
     s: State, machine: client.workspaces.MachineId, cwd: Option<str>, project: Option<str> = .None
 ) -> Option<Msg> needs { client.models.Models } {
     let target = Target { machine: machine.clone(), cwd: cwd.clone() }
+    if s.silence is .Heard(_) { return .Some(.LeaveAlone) }
     if s.shown_for(target) is .Offered {
         if s.suggestions is .Open(_, _, _) && s.skills.request(project, .None) is .Some(request) {
             return .Some(.AskedSkills(client.models.Models.ask(machine, request)))
@@ -219,21 +222,21 @@ fn State.show_known(mut s: State, move target: Target, move all: Vec<client.mode
 }
 fn Draft.receive(mut d: Draft, move entries: Vec<client.models.Harness>) {
     let all: Vec<client.models.Harness> = []
-    let checked: Vec<str> = []
+    let checked: Vec<client.models.Harness> = []
     d.sign_ins = []
     for h in move entries {
         match h.access {
             .SignIn => d.sign_ins.push(move h)
-            .Checking => checked.push(h.id.clone())
+            .Checking | .Unclear => checked.push(move h)
             .Available => all.push(move h)
         }
     }
     let last: Option<client.models.Selection> = .None
     if d.catalog is .Loading(_, previous) { last = previous.clone() }
     // Nobody is moved to another harness because the check of their own takes longer.
-    let waits = if last is .Some(one) && checked.contains(one.harness_id) { true }
-        else { all.is_empty() && !checked.is_empty() }
-    if waits { d.catalog = .Checking { all: move all, last: move last }; return }
+    let own: Option<u64> = if last is .Some(one) { checked.find_index({ h => h.id == one.harness_id }) } else { .None }
+    if own is .None && all.is_empty() && !checked.is_empty() { own = .Some(0) }
+    if own is .Some(at) { d.catalog = .Checking { who: checked[at].clone(), all: move all, last: move last }; return }
     if all.is_empty() { d.catalog = .Empty; return }
     let index = 0u64
     if last is .Some(one) && all.find_index({ h => h.id == one.harness_id }) is .Some(i) {

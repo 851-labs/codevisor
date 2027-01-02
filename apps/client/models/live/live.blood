@@ -59,6 +59,7 @@ impl client.calls.Question<Told> for Question {
             .Library => api.get_skills()
             .Session(chat) => api.get_session(chat)
             .Absence(_) => api.get_harnesses()
+            .CheckSignIn { harness, account } => api.post_harness_account_auth_probe(harness, account)
             .Catalog { harness, cwd, check } => api.get_capabilities(api.GetCapabilitiesQuery {
                 harness_id: harness.clone(), cwd: cwd.clone(), check: .Some(check.word())
             })
@@ -88,6 +89,7 @@ impl client.calls.Question<Told> for Question {
             .Absence(harness) => .Absence(match move reply.read<Vec<api.Harness>>() {
                 .Ok(all) => .Ok(absence_of(harness, all)), .Err(why) => .Err(move why)
             })
+            .CheckSignIn { .. } => .SignInChecked(reply.done())
             .Session(_) => .Session(match move reply.read<Detail>() {
                 .Ok(detail) => .Ok(session_from(move detail)), .Err(why) => .Err(move why)
             })
@@ -147,11 +149,22 @@ priv fn harnesses_of(all: api.ServerCapabilities) -> Vec<client.models.Harness> 
         let h = cap.harness
         if !(h.readiness.state is .Ready) { continue }
         if h.enabled { out.push(usable(cap)); continue }
-        let access: client.models.Access = if h.auth is .Some(auth) && auth.state is .Checking { .Checking }
-            else { .SignIn }
-        out.push(client.models.Harness { id: h.id.clone(), title: h.name.clone(), access, options: [] })
+        out.push(client.models.Harness {
+            id: h.id.clone(), title: h.name.clone(), access: access_of(h), options: []
+            account: if h.auth is .Some(auth) { auth.active_account_id.clone() } else { .None }
+        })
     }
     out
+}
+/// Of one that can't be used at the moment.
+priv fn access_of(h: api.Harness) -> client.models.Access {
+    let .Some(auth) = h.auth else { return .SignIn }
+    match auth.state {
+        .Checking => .Checking
+        // One that is switched off isn't waited for.
+        .Error | .Unavailable | .Unrecognized(_) => if h.desired_enabled == .Some(false) { .SignIn } else { .Unclear }
+        .Unauthenticated | .Expired | .Authenticated | .NotRequired => .SignIn
+    }
 }
 fn usable(cap: api.HarnessCapability) -> client.models.Harness {
     let h = cap.harness
@@ -176,6 +189,7 @@ fn usable(cap: api.HarnessCapability) -> client.models.Harness {
         }
     }
     client.models.Harness {
+        response: if cap.inspection_failed == .Some(true) { .Missing } else { .Given }
         skills: cap.skills.clone()
         goals: if cap.supports_goals == .Some(true) { .Supported } else { .Unavailable }
         steering: if cap.supports_steering == .Some(true) { .Supported } else { .Unavailable }

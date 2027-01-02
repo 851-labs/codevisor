@@ -41,6 +41,7 @@ pub struct State {
     priv picker: Picker = .Initial
     priv dismissed_model: Option<ModelKey> = .None
     priv recheck: Recheck = .Resting
+    priv silence: Silence = .None
     priv draft_check: client.models.Check = .Known
     priv models_cwd: Option<str> = .None
     /// Formatted once per configuration change, including while a reply streams.
@@ -71,7 +72,7 @@ pub enum Msg {
     DraftPick(DraftPick), DraftAction(DraftAction)
     Asked(core.RequestId), Model(client.models.Event), OpenPicker, PickerMenu, OpenControl(Control)
     AskAgainForBrowser
-    Rechecking(core.RequestId)
+    Rechecking(core.RequestId), LeaveAlone, AskSilent
     Pick(client.models.OptionId, str)
     Setting(client.models.OptionId)
     File(FileMsg), FileNews(FileNews), Uploaded(client.uploads.Event)
@@ -125,30 +126,36 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
         .DraftStarted(target, id) => {
             s.search = .Closed
             s.start_draft(move target, id)
-            s.picker_title = s.picker.title()
+            s.picker_title = s.title()
         }
         .DraftKnown(target, all) => {
             s.show_known(move target, move all)
-            s.picker_title = s.picker.title()
+            s.picker_title = s.title()
         }
         .HarnessKnown(h) => {
             s.show_known_harness(move h)
             s.find_suggestions()
-            s.picker_title = s.picker.title()
+            s.picker_title = s.title()
         }
         .DraftAction(.Refresh) => { s.draft_check = .Now; s.refresh_draft() }
+        .LeaveAlone => { s.leave_alone(mut cmds); s.picker_title = s.title() }
+        .AskSilent => s.ask_silent()
         .Rechecking(id) => s.recheck = match s.recheck {
             .DueFor(chat) => .AskingFor(id, chat.clone())
             .Resting | .Due(_) | .Asking(_) | .AskingFor(_, _) => .Asking(id)
         }
         .DraftAction(.Manage) | .DraftAction(.SignIn(_)) => {}
-        .DraftPick(pick) => { s.pick_draft(move pick); s.picker_title = s.picker.title() }
-        .Asked(id) => { s.asked(id); s.picker_title = s.picker.title() }
+        .DraftPick(pick) => {
+            s.pick_draft(move pick)
+            s.hear_draft()
+            s.picker_title = s.title()
+        }
+        .Asked(id) => { s.asked(id); s.picker_title = s.title() }
         .Model(e) => {
             s.hear(move e)
             s.goal_after_mode()
             s.find_suggestions()
-            s.picker_title = s.picker.title()
+            s.picker_title = s.title()
         }
         .OpenControl(control) => s.open_control(control, mut cmds)
         .AskAgainForBrowser => return .Some(.AskAgainForBrowser)
@@ -156,10 +163,10 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
         .PickerMenu => cmds.context_menu(s.picker_menu())
         .OpenPicker => {
             if s.picker is .Barred(obstacle) { return .Some(.AgentSettings(obstacle.clone())) }
-            s.open_picker(mut cmds)
-            s.picker_title = s.picker.title()
+            if s.offers_retry() { s.ask_silent_now() } else { s.open_picker(mut cmds) }
+            s.picker_title = s.title()
         }
-        .Pick(option, value) => { s.choose(option, value); s.picker_title = s.picker.title() }
+        .Pick(option, value) => { s.choose(option, value); s.picker_title = s.title() }
         .Mounted { field } => s.field = field
         .File(.Preview(id)) => return s.preview_file(id)
         .File(m) => s.file_msg(move m, mut cmds)

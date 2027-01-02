@@ -37,6 +37,10 @@ pub fn State.harnesses_changed(mut s: State, machine: client.workspaces.MachineI
 fn State.ask_again(
     s: State, machine: client.workspaces.MachineId, harness: Option<str>, cwd: Option<str>
 ) -> Option<Msg> needs { client.models.Models } {
+    if s.silence is .Checking(q) && q.who.account is .Some(account) && s.recheck is .Resting | .Due(_) | .DueFor(_) {
+        let request = client.models.Request.CheckSignIn { harness: q.who.id.clone(), account: account.clone() }
+        return .Some(.Rechecking(client.models.Models.ask(machine, request)))
+    }
     let check: client.models.Check = match s.recheck {
         .Due(check) => check, .DueFor(_) => .Known, .Resting | .Asking(_) | .AskingFor(_, _) => return .None
     }
@@ -68,9 +72,17 @@ priv fn State.correct(mut s: State, move chat: client.models.Session, move all: 
 fn State.rechecked(mut s: State, id: core.RequestId, move answer: client.models.Answer) {
     let chat: Option<client.models.Session> = if s.recheck is .AskingFor(_, one) { .Some(one.clone()) } else { .None }
     s.recheck = .Resting
+    if answer is .SignInChecked(_) { s.sign_in_checked(); return }
     let .Catalog(result) = move answer else { return }
-    let all = match move result { .Ok(found) => move found, .Err(why) => { s.stop_waiting(why.message()); return } }
+    let all = match move result {
+        .Ok(found) => move found
+        .Err(why) => { s.stop_waiting(why.message()); s.still_silent(); return }
+    }
     if move chat is .Some(one) && s.picker is .Ready(_) { s.correct(move one, move all); return }
+    if s.picker is .Ready(h) && h.options.is_empty() && s.silence.quiet() is .Some(Quiet { chat: .Some(one), .. }) {
+        s.correct(one.clone(), move all)
+        return
+    }
     if s.picker is .Draft(_) {
         let chosen: Option<client.models.Selection> = if s.remembered_selection() is .Some(saved) {
             .Some(saved.choice.clone())
@@ -78,9 +90,14 @@ fn State.rechecked(mut s: State, id: core.RequestId, move answer: client.models.
         let .Draft(d) = std.mem.replace(mut s.picker, .Initial) else { return }
         d.update(id, move all, move chosen)
         s.picker = .Draft(move d)
+        s.hear_draft()
     } else if s.picker is .Ready(_) {
         let .Ready(h) = std.mem.replace(mut s.picker, .Initial) else { return }
         h.update_models(all)
+        if all.find({ newer => newer.id == h.id }) is .Some(newer) {
+            let chat: Option<client.models.Session> = if s.silence.quiet() is .Some(q) { q.chat.clone() } else { .None }
+            s.hear_silence(newer, chat)
+        }
         s.picker = .Ready(move h)
     } else if s.picker is .Checking(_) {
         let .Checking(session) = std.mem.replace(mut s.picker, .Initial) else { return }

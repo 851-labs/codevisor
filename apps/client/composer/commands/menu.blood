@@ -94,11 +94,11 @@ fn State.suggest(mut s: State, move m: SuggestionMsg, a: Availability, mut cmds:
                 let _ = s.previous_effort.insert(id.clone(), current.clone())
                 s.choose(option, "persistent")
             }
-            s.picker_title = s.picker.title()
+            s.picker_title = s.title()
         }
         .Configure(option, value) => {
             s.choose(option, value)
-            s.picker_title = s.picker.title()
+            s.picker_title = s.title()
         }
     }
     if t.end < s.editor.text.len && s.editor.text.byte(t.end) == 32 && text.ends_with(" ") {

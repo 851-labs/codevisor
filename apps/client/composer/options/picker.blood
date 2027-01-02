@@ -60,6 +60,7 @@ pub fn State.ask(s: State, machine: client.workspaces.MachineId, chat: client.wo
     if s.suggestions is .Open(_, _, _) && s.skills.request(project, .Some(chat.text.clone())) is .Some(request) {
         return .Some(.AskedSkills(client.models.Models.ask(machine, request)))
     }
+    if s.silence is .Heard(_) { return .Some(.LeaveAlone) }
     if s.picker is .NeedCatalog(session) && client.models.Models.known(machine) is .Some(all)
         && all.find({ h => h.id == session.harness_id }) is .Some(h) { return .Some(.HarnessKnown(h.clone())) }
     let request: client.models.Request = match s.picker {
@@ -133,13 +134,14 @@ fn State.hear(mut s: State, move e: client.models.Event) {
             }
         }
         s.picker = .Draft(move d)
+        s.hear_draft()
         return
     }
     match move e.answer {
         .Forked(_, _, reply) => s.fork = match move reply {
             .Ok(_) => .Idle, .Err(why) => .Failed(why.message())
         }
-        .Goal(_) | .Skills(_) => {}
+        .Goal(_) | .Skills(_) | .SignInChecked(_) => {}
         .Session(.Ok(session)) => {
             if session.agent_session_id is .Some(id) && !id.is_empty() { s.session = .Existing }
             if s.usage.current() is .None {
@@ -182,10 +184,15 @@ fn State.find_harness(mut s: State, move session: client.models.Session, move al
     for h in move all {
         if h.id != session.harness_id { continue }
         if h.access is .SignIn {
+            s.silence = .None
             s.picker = .Barred(client.models.Obstacle { harness: h.id.clone(), name: h.title.clone(), need: .SignIn })
             return
         }
-        if h.access is .Checking { s.picker = .Checking(move session); return }
+        if h.access is .Checking | .Unclear {
+            s.hear_silence(h, .Some(session.clone()))
+            s.picker = .Checking(move session)
+            return
+        }
         if session.config_selections is .Some(values) {
             for opt in mut h.options {
                 if opt.id is .Config(key) { opt.current = (values.get(key) ?? opt.current).clone() }
@@ -201,6 +208,7 @@ fn State.find_harness(mut s: State, move session: client.models.Session, move al
         if session.mode_before_plan is .Some(_) {
             for opt in mut h.options { remember_mode_before(mut opt, session.mode_before_plan) }
         }
+        s.hear_silence(h, .Some(session.clone()))
         s.picker = .Ready(move h)
         return
     }
@@ -340,7 +348,7 @@ pub fn State.initial_selection(mut s: State, selection: client.models.Selection)
     let .Ready(h) = std.mem.replace(mut s.picker, .Initial) else { return }
     s.apply_mode(mut h, .None)
     s.picker = .Ready(move h)
-    s.picker_title = s.picker.title()
+    s.picker_title = s.title()
 }
 fn State.apply_mode(mut s: State, mut h: client.models.Harness, current: Option<str>) {
     let mode = current.clone()

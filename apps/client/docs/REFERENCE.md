@@ -100,6 +100,7 @@ On Windows and Linux, use the same Swift pictures to check layout, sizes and ord
 | Desktop           | It only looks until somebody presses Control, or had it there before.                                     | Swift asks for control by itself, unless it was given up there.    |
 | Full Disk Access  | The small window goes once its piece is in the list.                                                      | On a small screen it would lie over the password question.         |
 | Place of a model  | “Checking sign-in…” while the machine finds out who is signed in, then the model or the sign-in.          | The Swift app says “Select a model” with nothing to select.        |
+| Slow agents       | “Codex is slow to answer” while it is asked again, and “doesn’t answer” with Retry only after that.       | The Swift app asks again too, but doesn’t say what takes so long.  |
 | Plugin page       | A page that fails says “Couldn’t load this plugin’s page” with Try Again, and has the keyboard.           | The words and the button are those of web pages.                   |
 | Plugin page       | The old `window.codevisor` is gone. Pages speak the MCP Apps protocol, as the plugin guide says.          | It told a page the folder of the workspace, and no guide names it. |
 | App in a chat     | What went wrong is said in the words of a plugin’s page in a tab, such as “The link … has expired.”       | Both are the same page, so they say the same.                      |

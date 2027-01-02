@@ -1,0 +1,114 @@
+namespace client.composer
+
+/// Without an answer there is nothing to choose.
+priv fn mute(id: str) -> client.models.Harness {
+    client.models.Harness { response: .Missing, options: [], ..example(id) }
+}
+priv fn hear_catalog(mut s: State, n: u64, all: Vec<client.models.Harness>, mut c: ui.Cmds<Msg>) {
+    let id = core.RequestId.new(n)
+    let _ = s.on(.Model(client.models.Event { id, answer: .Catalog(.Ok(all.clone())) }), .Ready, mut c)
+}
+/// The agent is left alone as long as it says, and then asked once more.
+priv fn ask_once_more(mut s: State, n: u64, mut c: ui.Cmds<Msg>) {
+    let _ = s.on(.LeaveAlone, .Ready, mut c)
+    assert s.silence is .Resting(_) && s.picker_title.ends_with("is slow to answer…")
+    let _ = s.on(.AskSilent, .Ready, mut c)
+    assert s.recheck is .Due(.Recent)
+    let _ = s.on(.Rechecking(core.RequestId.new(n)), .Ready, mut c)
+}
+
+test "New Chat waits quietly for a silent agent, and only later says that it doesn’t answer" {
+    for answers in [true, false] {
+        let s = State.new()
+        let c = ui.Cmds.new<Msg>()
+        let target = Target { machine: client.workspaces.MachineId { text: "laptop" } }
+        let _ = s.on(.DraftStarted(target, core.RequestId.new(1)), .Ready, mut c)
+        hear_catalog(mut s, 1, [mute("left"), example("right")], mut c)
+        assert s.picker_title == "left is slow to answer…"
+        // What somebody sends goes to the agent, which may answer that.
+        assert s.selection() is .Some(now) && now.harness_id == "left"
+        for n in 2..7u64 {
+            ask_once_more(mut s, n, mut c)
+            if answers && n == 4 { break }
+            hear_catalog(mut s, n, [mute("left"), example("right")], mut c)
+        }
+        if answers {
+            hear_catalog(mut s, 4, [example("left"), example("right")], mut c)
+            assert s.silence is .None && !s.picker_title.contains("answer")
+        } else {
+            let _ = s.on(.LeaveAlone, .Ready, mut c)
+            assert s.silence is .Over(_) && s.picker_title == "left doesn’t answer · Harnesses…"
+            let _ = s.on(.DraftPick(.Harness("right")), .Ready, mut c)
+            assert s.silence is .None && !s.picker_title.contains("answer")
+        }
+    }
+}
+
+test "an open chat offers Retry after a while, and then has what it was set to" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    let chat = client.models.Session { harness_id: "demo" }
+    let values = Map.new<str, str>()
+    let _ = values.insert("model", "b")
+    chat.config_selections = .Some(move values)
+    s.picker = .Loading(core.RequestId.new(1), move chat)
+    hear_catalog(mut s, 1, [mute("demo")], mut c)
+    assert s.picker_title == "demo is slow to answer…"
+    for n in 2..7u64 {
+        ask_once_more(mut s, n, mut c)
+        hear_catalog(mut s, n, [mute("demo")], mut c)
+    }
+    let _ = s.on(.LeaveAlone, .Ready, mut c)
+    assert s.picker_title == "demo doesn’t answer · Retry"
+    let _ = s.on(.OpenPicker, .Ready, mut c)
+    assert s.recheck is .Due(.Now) && s.picker_title == "demo is slow to answer…"
+    let _ = s.on(.Rechecking(core.RequestId.new(9)), .Ready, mut c)
+    hear_catalog(mut s, 9, [example("demo")], mut c)
+    assert s.picker is .Ready(h) && h.options[0].current == "b" && s.silence is .None
+}
+
+test "an agent that is silent but offered something before is asked again without a word" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    s.picker = .Loading(core.RequestId.new(1), client.models.Session { harness_id: "demo" })
+    hear_catalog(mut s, 1, [client.models.Harness { response: .Missing, ..example("demo") }], mut c)
+    let _ = s.on(.LeaveAlone, .Ready, mut c)
+    assert s.silence is .Resting(_) && !s.picker_title.contains("answer")
+}
+
+test "a sign-in that the agent didn’t confirm is checked again, and never taken for signed out" {
+    let doubt = client.models.Harness { access: .Unclear, options: [], account: .Some("own"), ..example("demo") }
+    for is_new in [true, false] {
+        let s = State.new()
+        let c = ui.Cmds.new<Msg>()
+        if is_new {
+            let target = Target { machine: client.workspaces.MachineId { text: "laptop" } }
+            let _ = s.on(.DraftStarted(target, core.RequestId.new(1)), .Ready, mut c)
+        } else { s.picker = .Loading(core.RequestId.new(1), client.models.Session { harness_id: "demo" }) }
+        hear_catalog(mut s, 1, [doubt.clone()], mut c)
+        assert s.picker_title == "demo is slow to answer…"
+        let _ = s.on(.LeaveAlone, .Ready, mut c)
+        let _ = s.on(.AskSilent, .Ready, mut c)
+        assert s.silence is .Checking(_)
+        let id = core.RequestId.new(2)
+        let _ = s.on(.Rechecking(id), .Ready, mut c)
+        let _ = s.on(.Model(client.models.Event { id, answer: .SignInChecked(.Ok(())) }), .Ready, mut c)
+        assert s.recheck is .Due(.Recent)
+        let _ = s.on(.Rechecking(core.RequestId.new(3)), .Ready, mut c)
+        hear_catalog(mut s, 3, [example("demo")], mut c)
+        assert s.silence is .None && !s.picker_title.contains("slow")
+    }
+}
+
+test "a check of the sign-in says so for a moment, before it counts as slow" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    s.picker = .Loading(core.RequestId.new(1), client.models.Session { harness_id: "demo" })
+    for n in 1..5u64 {
+        hear_catalog(mut s, n, [client.models.Harness { access: .Checking, options: [], ..example("demo") }], mut c)
+        let _ = s.on(.LeaveAlone, .Ready, mut c)
+        assert (s.picker_title == CHECKING) == (n < 4)
+        let _ = s.on(.AskSilent, .Ready, mut c)
+        let _ = s.on(.Rechecking(core.RequestId.new(n + 1)), .Ready, mut c)
+    }
+}

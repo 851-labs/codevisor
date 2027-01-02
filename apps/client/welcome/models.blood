@@ -1,0 +1,105 @@
+/// The models that the first start looks up. On a small computer an agent can take long to answer. Nobody has to wait
+/// for that: the page says so, and asks again by itself before it offers Retry.
+namespace client.welcome
+
+struct Lookup {
+    step: client.launch.Step = .Pending, next: Next = .Ask, tries: u64 = 0
+    check: client.models.Check = .Recent
+    /// The agents that owe an answer.
+    silent: Vec<client.models.Harness> = []
+}
+enum Next {
+    Ask, Answer(core.RequestId)
+    /// An agent didn't say whether somebody is signed in, and the machine only asks it again when somebody wants that.
+    AskSignIn(client.models.Request), SignIn(core.RequestId)
+    Rest(std.time.Duration), Nothing
+}
+
+fn Lookup.ask(mut l: Lookup) needs { client.models.Models } {
+    let machine = client.workspaces.MachineId { text: "local" }
+    l.next = match l.next {
+        .Ask => .Answer(client.models.Models.ask(machine, .Catalog { harness: .None, cwd: .None, check: l.check }))
+        .AskSignIn(request) => .SignIn(client.models.Models.ask(machine, request))
+        .Answer(_) | .SignIn(_) | .Rest(_) | .Nothing => return
+    }
+}
+/// What to ask now: about the sign-in of the first agent in doubt, or for the models.
+priv fn Lookup.after_rest(l: Lookup) -> Next {
+    for h in l.silent {
+        if !(h.access is .Unclear) { continue }
+        if h.account is .Some(account) {
+            return .AskSignIn(.CheckSignIn { harness: h.id.clone(), account: account.clone() })
+        }
+    }
+    .Ask
+}
+/// How long until the agents are asked again, if they are left alone.
+pub fn State.rest(s: State) -> Option<std.time.Duration> {
+    if s.lookup.next is .Rest(time) { .Some(time) } else { .None }
+}
+pub fn State.models(s: State, e: client.models.Event) -> Option<client.launch.Msg> {
+    if s.lookup.next is .SignIn(id) && e.id == id { return .Some(.LookAgain) }
+    let .Answer(id) = s.lookup.next else { return .None }
+    if e.id != id { return .None }
+    let .Catalog(result) = e.answer else { return .None }
+    let all = match result { .Ok(all) => all, .Err(why) => return .Some(.Catalog(.Failed(why.message()))) }
+    let names: Vec<str> = []
+    for h in all {
+        for option in h.options {
+            if !(option.id is .Config("model")) { continue }
+            for choice in option.choices {
+                if !names.any({ name => name == choice.title }) { names.push(choice.title.clone()) }
+            }
+        }
+    }
+    let silent = [h.clone() for h in all if h.is_silent()]
+    if names.is_empty() && !silent.is_empty() { return .Some(.Silent(move silent)) }
+    if names.len() > 2 { return .Some(.Catalog(.Done(["${names.len()} models"]))) }
+    .Some(.Catalog(complete(names)))
+}
+
+fn State.show_models(mut s: State, move step: client.launch.Step) {
+    s.lookup.step = step.clone()
+    if s.gate is .Setup(p, ask) && p.projects.settled() {
+        let update = p.clone()
+        update.models = move step
+        s.gate = .Setup(move update, ask.clone())
+    }
+}
+/// There is no answer yet. It still counts when it comes.
+fn State.models_take_long(mut s: State) {
+    let .Setup(p, _) = s.gate else { return }
+    if !(p.models is .Running(_)) { return }
+    let names: Vec<str> = if p.harnesses is .Done(names) { names.clone() } else { [] }
+    s.show_models(.Slow(slow(names)))
+}
+/// A check of the sign-in takes a moment on every computer. After this many tries, 14 seconds, it counts as slow.
+priv const TRIES_OF_A_CHECK: u64 = 4
+fn State.agents_are_silent(mut s: State, move all: Vec<client.models.Harness>) {
+    let names = [h.title.clone() for h in all]
+    let is_checking = all.all({ h => h.access is .Checking })
+    s.lookup.silent = move all
+    if client.models.rest_after(s.lookup.tries) is .Some(time) {
+        s.lookup.tries += 1
+        s.lookup.next = .Rest(time)
+        if !is_checking || s.lookup.tries >= TRIES_OF_A_CHECK { s.show_models(.Slow(slow(names))) }
+    } else {
+        s.lookup.next = .Nothing
+        s.show_models(.Failed(if names.len() == 1 { "${names[0]} doesn’t answer" } else { "The agents don’t answer" }))
+    }
+}
+fn State.look_again(mut s: State) {
+    match s.lookup.next {
+        .Rest(_) => s.lookup.next = s.lookup.after_rest()
+        .SignIn(_) => s.lookup.next = .Ask
+        .Nothing => if s.lookup.step is .Failed(_) {
+            // A server leaves a silent agent alone for a while, unless somebody wants it now.
+            s.lookup = Lookup { check: .Now }
+            s.show_models(.Running([]))
+        }
+        .Ask | .AskSignIn(_) | .Answer(_) => {}
+    }
+}
+priv fn slow(names: Vec<str>) -> str {
+    if names.len() == 1 { "${names[0]} is slow to answer" } else { "The agents are slow to answer" }
+}

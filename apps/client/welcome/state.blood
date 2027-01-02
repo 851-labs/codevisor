@@ -1,7 +1,6 @@
 namespace client.welcome
 
 pub enum Out { None, StartFresh, Open, Check, Save, Reveal, SignIn }
-priv enum Catalog { Idle, Waiting(core.RequestId), Loaded(client.launch.Step) }
 priv const LONGEST_SILENCE_MS: i64 = 20_000
 pub struct State {
     pub gate: client.launch.Gate = .Ready
@@ -16,7 +15,7 @@ pub struct State {
     priv silent_ms: i64 = 0
     priv sheet: kit.DialogState = kit.DialogState.new()
     priv answered: Vec<client.launch.Choice> = []
-    priv catalog: Catalog = .Idle
+    priv lookup: Lookup = Lookup {}
 }
 pub fn State.new() -> State { State {} }
 pub fn State.covered(s: State) -> bool { !(s.gate is .Ready) }
@@ -62,7 +61,7 @@ pub fn State.question(s: State) -> Option<client.launch.Question> {
     if s.gate is .Setup(_, .Sending(q)) { return .Some(q.request()) }
     .None
 }
-priv fn complete(names: Vec<str>) -> client.launch.Step {
+fn complete(names: Vec<str>) -> client.launch.Step {
     if names.is_empty() { .Skipped } else { .Done(names.clone()) }
 }
 priv fn progress(status: api.FirstRunStatus, catalog: client.launch.Step) -> client.launch.Progress {
@@ -101,7 +100,7 @@ priv fn State.status(mut s: State, status: api.FirstRunStatus) -> Out {
         s.gate = .Problem(.FirstRun("This version doesn’t understand the setup status."))
         return .None
     }
-    let step = match s.catalog { .Loaded(step) => step.clone(), _ => client.launch.Step.Pending }
+    let step = s.lookup.step.clone()
     let next = prompt(status)
     // A broadcast from before an accepted answer can arrive after its reply.
     if s.answered.any({ choice => same_question(next, choice) }) { return .None }
@@ -132,7 +131,7 @@ priv fn State.advance(mut s: State, move m: client.launch.Msg) -> Out {
         .Begin => {
             if !(s.gate is .Ready) { return .None }
             s.answered = []
-            s.catalog = .Idle
+            s.lookup = Lookup {}
             s.patience = .Unseen
             s.tries += 1
             s.gate = .Opening
@@ -142,9 +141,7 @@ priv fn State.advance(mut s: State, move m: client.launch.Msg) -> Out {
         .Shown => if s.patience is .Unseen { s.patience = .Fresh }
         .Waiting => if s.patience is .Fresh { s.patience = .Waiting }
         .Problem(reason) => if s.covered() { s.gate = .Problem(move reason) }
-        .Timeout => if s.gate is .Setup(p, _) && p.models is .Running(_) {
-            return s.on(.Catalog(.Failed("Timed out")))
-        }
+        .Timeout => s.models_take_long()
         .Slow { try_number } => if try_number == s.tries {
             s.patience = .Slow
             if s.gate is .Server(profile, .Starting) { s.gate = .Server(profile.clone(), .Slow) }
@@ -221,14 +218,9 @@ priv fn State.advance(mut s: State, move m: client.launch.Msg) -> Out {
             if s.gate is .Setup(_, .Waiting(_, .Login(_, .SignIn))) { return .None }
             return s.status(status)
         }
-        .Catalog(step) => {
-            s.catalog = .Loaded(step.clone())
-            if s.gate is .Setup(p, ask) && p.projects.settled() {
-                let update = p.clone()
-                update.models = move step
-                s.gate = .Setup(move update, ask.clone())
-            }
-        }
+        .Catalog(step) => { s.lookup.next = .Nothing; s.show_models(move step) }
+        .Silent(names) => s.agents_are_silent(names)
+        .LookAgain => s.look_again()
         .LookedUp { folder: id, decision } => if s.gate is .Setup(p, .Found(folder) | .LookingUp(folder))
             && folder.id == id {
             let ask: client.launch.Prompt = match decision {
@@ -297,11 +289,7 @@ pub fn State.poll(mut s: State) needs { client.launch.Local, client.launch.Setup
         .Opening => { s.gate = .Reading; client.launch.Local.send(.Open) }
         .Saving => { s.gate = .Writing; client.launch.Local.send(.Finish) }
         .Setup(p, ask) => {
-            if p.models is .Running(_) && s.catalog is .Idle {
-                let machine = client.workspaces.MachineId { text: "local" }
-                let id = client.models.Models.ask(machine, .Catalog { harness: .None, cwd: .None, check: .Recent })
-                s.catalog = .Waiting(id)
-            }
+            if p.models is .Running(_) | .Slow(_) { s.lookup.ask() }
             if ask is .Found(folder) {
                 client.launch.Local.send(.LookUp { folder: folder.id.clone() })
                 s.gate = .Setup(p.clone(), .LookingUp(folder.clone()))
@@ -311,26 +299,6 @@ pub fn State.poll(mut s: State) needs { client.launch.Local, client.launch.Setup
     }
     if s.question() is .Some(q) { let _ = s.on(.Sent(client.launch.Setup.ask(q))) }
 }
-pub fn State.models(s: State, e: client.models.Event) -> Option<client.launch.Msg> {
-    let .Waiting(id) = s.catalog else { return .None }
-    if e.id != id { return .None }
-    let .Catalog(result) = e.answer else { return .None }
-    if result is .Err(why) { return .Some(.Catalog(.Failed(why.message()))) }
-    let names: Vec<str> = []
-    if result is .Ok(items) {
-        for h in items {
-            for option in h.options {
-                if !(option.id is .Config("model")) { continue }
-                for choice in option.choices {
-                    if !names.any({ name => name == choice.title }) { names.push(choice.title.clone()) }
-                }
-            }
-        }
-    }
-    if names.len() > 2 { return .Some(.Catalog(.Done(["${names.len()} models"]))) }
-    .Some(.Catalog(complete(names)))
-}
-
 priv fn State.health(mut s: State, profile: client.launch.Profile, detail: client.launch.Health,
     health: api.HealthResponse) -> Out {
     if health.database is .Failed | .Unrecognized(_) {

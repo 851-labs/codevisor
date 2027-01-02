@@ -86,8 +86,8 @@ priv fn State.draw_arrival(s: State, version: str, p: kit.Palette, mut v: ui.Vie
             "Downloading the update", "Preparing the update", "Stopping the server", "Installing Codevisor $version"
         ]
         card(done.len() + 1, w, p, mut v) { mut v =>
-            for name in done { step_row(name, .Done([]), "", p, mut v) }
-            step_row("Getting your chats ready", .Running([]), "", p, mut v)
+            for name in done { step_row(name, .Done([]), "", false, p, mut v) }
+            step_row("Getting your chats ready", .Running([]), "", false, p, mut v)
         }
         if s.is_slow() {
             kit.button(mut v, "continue", "Continue Anyway", kit.Button { help: WITHOUT_SERVER }, p, .Continue)
@@ -140,7 +140,7 @@ priv fn upgrades(steps: [client.launch.Upgrade], w: f32, p: kit.Palette, mut v: 
             let count: Vec<str> = if one.total > 1 { ["${one.completed} of ${one.total}"] } else { [] }
             let step: client.launch.Step = if one.is_done { .Done([]) } else { .Running(move count) }
             let detail = if step is .Running(words) && !words.is_empty() { words[0].clone() } else { "" }
-            step_row(one.name, step, detail, p, mut v)
+            step_row(one.name, step, detail, false, p, mut v)
         }
     }
 }
@@ -242,19 +242,20 @@ priv fn row(stage: Stage, step: client.launch.Step, w: f32, p: kit.Palette, mut 
         .Done(items) | .Running(items) => stage.summary(items, { text =>
             v.measure_text(text, p.font(.Callout)) <= width
         })
-        .Failed(reason) => reason.clone()
+        .Failed(text) | .Slow(text) => text.clone()
         .Pending | .Skipped => ""
     }
-    step_row(title, step, detail, p, mut v)
+    step_row(title, step, detail, stage is .Models && step is .Failed(_), p, mut v)
 }
 priv fn step_row(
-    title: str, step: client.launch.Step, detail: str, p: kit.Palette, mut v: ui.View<client.launch.Msg>
+    title: str, step: client.launch.Step, detail: str, can_retry: bool, p: kit.Palette
+    mut v: ui.View<client.launch.Msg>
 ) {
     v.row(title, ui.Box { h: .Fixed(22.0), align: .Center, gap: 10.0 }) { mut v =>
         v.stack("indicator", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0) }) { mut v =>
             match step {
                 .Pending => kit.pending_step(mut v, "waiting", 18.0, p)
-                .Running(_) => kit.spinner(mut v, "busy", title, 16.0, p)
+                .Running(_) | .Slow(_) => kit.spinner(mut v, "busy", title, 16.0, p)
                 .Done(_) => mark(mut v, client.icons.Icon.Done.symbol(), p.green, p)
                 .Failed(_) => mark(mut v, client.icons.Icon.Warning.symbol(), p.orange, p)
                 .Skipped => mark(mut v, .MinusCircle, p.tertiary, p)
@@ -264,13 +265,14 @@ priv fn step_row(
         v.text("name", title, v.style(ui.Style { font: p.font(.Body), color: .Some(color) }))
         v.describe(0, match step {
             .Pending => "Waiting"
-            .Running(_) => "In progress"
+            .Running(_) | .Slow(_) => "In progress"
             .Done(_) => "Done"
             .Skipped => "Skipped"
             .Failed(_) => "Failed"
         })
         let ink = ui.Style { color: .Some(p.secondary), font: p.font(.Callout), text_align: .Some(.Right) }
         v.text_box("detail", detail, .Fill, .Fixed(22.0), v.style(ink))
+        if can_retry { kit.button(mut v, "again", "Retry", kit.Button { size: .Small }, p, .LookAgain) }
     }
 }
 priv fn question(ask: client.launch.Prompt, finished: bool, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
