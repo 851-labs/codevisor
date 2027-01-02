@@ -1,0 +1,172 @@
+/// What still works in the background of this sandbox, kept in a file for the cloud, which reads it before a pause.
+/// After waking, the file says what the pause ended. The TypeScript runner has the same in `runner-work.ts`.
+namespace server.managed
+
+pub linear struct Background { priv state: std.sync.Shared<std.sync.Mutex<Known>> }
+
+priv struct Known { started_ms: f64, machine_ms: Option<f64>, chats: Map<str, Listed>, worked_at: Option<str>, untold: Option<Untold>, ended: Vec<Ended> }
+
+/// What the agent of a chat lists, and when its last turn began or ended.
+pub struct Listed { pub tasks: Vec<server.values.Value>, pub turn_ms: f64 }
+
+struct Untold { span: server.restarts.Span, chats: Vec<str> }
+
+struct Ended { chat: str, text: str }
+
+pub const WORK_FILE: str = "background-work.json"
+/// How far the clock may have moved without the machine having started again.
+priv const CLOCK_DRIFT_MS: f64 = 5000.0
+priv const TICKS_IN_A_SECOND: f64 = 100.0
+priv const START_FIELD: u64 = 19
+
+pub fn Background.new() -> Background {
+    Background { state: std.sync.Shared.new_mutex(Known { started_ms: 0.0, machine_ms: .None, chats: Map.new<str, Listed>(), worked_at: .None, untold: .None, ended: [] }) }
+}
+
+pub fn Background.share(background: Background) -> Background { Background { state: background.state.share() } }
+
+pub fn Background.release(move background: Background) {
+    let Background { state } = move background
+    std.sync.Shared.release_mutex(move state)
+}
+
+/// The chats of this sandbox with what their agents list.
+pub fn listed_by_agents(app: server.app.App) -> Vec<Listed> { app.managed.background.state.with_mutex({ mut known => [listed.clone() for listed in known.chats.values_view()] }) }
+
+pub fn last_turn_of(app: server.app.App, chat: str) -> f64 {
+    app.managed.background.state.with_mutex({ mut known => if known.chats.lookup(chat) is .Some(listed) { listed.turn_ms } else { known.started_ms } })
+}
+
+/// The last turn of a chat that runs this agent, if there is such a chat.
+pub fn last_turn_with(app: server.app.App, harness: str) -> Option<f64> {
+    let latest: Option<f64> = .None
+    for record in app.managed.records.all() {
+        if record.binding.is_text("harnessId", harness) { latest = .Some(std.f64.max(latest ?? 0.0, last_turn_of(app, record.chat))) }
+    }
+    latest
+}
+
+pub fn measure_background(app: server.app.App) needs { server.app.AppHost } {
+    let worked_at = server.tasks.last_worked_at(app)
+    app.managed.background.state.with_mutex({ mut known => { known.worked_at = worked_at.clone() } })
+    save_background(app)
+}
+
+fn open_background(app: server.app.App) needs { server.app.AppHost } {
+    let now = server.text.now_ms()
+    let machine_ms = machine_started_ms()
+    let before = work_saved(app)
+    let chats = [record.chat.clone() for record in app.managed.records.all()]
+    let span = span_since(before, machine_ms, now)
+    let lines = before.record("commands")
+    let untold: Option<Untold> = if span is .Some(pause) { .Some(Untold { span: pause.clone(), chats: [chat.clone() for chat in chats if lines.texts_of(chat).is_empty()] }) } else { untold_in(before) }
+    let ended: Vec<Ended> = []
+    if span is .Some(pause) {
+        for chat in lines.names() { if !lines.texts_of(chat).is_empty() { ended.push(Ended { chat: chat.clone(), text: pause.notice(lines.texts_of(chat)) }) } }
+    }
+    app.managed.background.state.with_mutex({ mut known =>
+        known.started_ms = now
+        known.machine_ms = machine_ms
+        known.untold = untold.clone()
+        known.ended = ended.clone()
+    })
+}
+
+/// A chat that had commands hears at once what the pause ended. The file is written first, so that nobody hears twice.
+fn tell_what_pause_ended(app: server.app.App) needs { server.app.AppHost } {
+    let ended = app.managed.background.state.with_mutex({ mut known => std.mem.replace(mut known.ended, []) })
+    measure_background(app)
+    for one in ended { notify_chat(app, one.chat, Notice { id: "pause-${server.db.new_id()}", text: one.text.clone(), files: [] }) }
+}
+
+fn observe_background(app: server.app.App, arrived: server.link.Arrived) needs { server.app.AppHost } {
+    if !arrived.event.is_text("kind", "session.updated") { return }
+    let payload = arrived.event.record("payload")
+    let has_tasks = payload.has("backgroundTasks")
+    if !has_tasks && !payload.has("turnState") { return }
+    let now = server.text.now_ms()
+    app.managed.background.state.with_mutex({ mut known =>
+        let listed = known.chats.lookup(arrived.route) ?? Listed { tasks: [], turn_ms: known.started_ms }
+        if has_tasks { listed.tasks = payload.items_of("backgroundTasks").to_vec() }
+        if payload.has("turnState") { listed.turn_ms = now }
+        known.chats.insert(arrived.route.clone(), listed.clone())
+    })
+    if has_tasks { save_background(app) }
+}
+
+/// A chat that had nothing running hears of the pause with its next message, once.
+fn text_with_pause(app: server.app.App, chat: str, text: str) -> str needs { server.app.AppHost } {
+    if text.starts_with("/") { return text.clone() }
+    let span = app.managed.background.state.with_mutex({ mut known =>
+        let .Some(untold) = known.untold.clone() else { return Option<server.restarts.Span>.None }
+        if !untold.chats.contains(chat) { return .None }
+        known.untold = .Some(Untold { span: untold.span.clone(), chats: [other.clone() for other in untold.chats if other != chat] })
+        .Some(untold.span)
+    }) ?? return text.clone()
+    save_background(app)
+    "${span.note()}\n\n$text"
+}
+
+priv fn save_background(app: server.app.App) needs { server.app.AppHost } {
+    app.in_lane("background-work", { =>
+        let commands = commands_by_chat(app)
+        let .Some(saved) = app.managed.background.state.with_mutex({ mut known => known.saved(commands, server.db.now()) }) else { return }
+        let path = server.files.join(app.settings.data, WORK_FILE)
+        if (try server.files.write_privately(path, saved.to_json())) is .Err(thrown) { log("Could not save what works in the background: ${thrown.message}") }
+    })
+}
+
+priv fn Known.saved(known: Known, commands: server.values.Value, now: str) -> Option<server.values.Value> {
+    let machine_ms = known.machine_ms?
+    let saved = server.values.object().with_real("machineStartedAt", machine_ms).with_text("seenAt", now).with_some_text("lastWorkedAt", known.worked_at).with("commands", commands.clone())
+    let .Some(untold) = known.untold.clone() else { return .Some(saved) }
+    .Some(saved.with("untold", server.values.object().with_text("from", untold.span.from).with_text("to", untold.span.to).with("chats", server.values.texts(untold.chats))))
+}
+
+priv fn commands_by_chat(app: server.app.App) -> server.values.Value {
+    let commands = server.values.object()
+    for record in app.managed.records.all() {
+        let listed = app.managed.background.state.with_mutex({ mut known => known.chats.lookup(record.chat) })
+        let lines = if listed is .Some(told) { server.prompts.task_names(told.tasks) } else { Vec<str>.new() }
+        for task in app.tasks.running() {
+            if task.command.chat == .Some(record.chat.clone()) && !task.command.is_awaited { lines.push(server.restarts.command_line(task.command.description, .Some(task.command.text.clone()))) }
+        }
+        commands.put(record.chat, server.values.texts(lines))
+    }
+    commands
+}
+
+priv fn work_saved(app: server.app.App) -> server.values.Value needs { std.sys.Fs } {
+    let .Ok(text) = try server.files.text_of(server.files.join(app.settings.data, WORK_FILE)) else { return server.values.object() }
+    server.values.parse_json_text(text) ?? server.values.object()
+}
+
+/// The machine was paused when it has started again since the file was written. A runner that only started again, as for its update, wasn't.
+fn span_since(before: server.values.Value, machine_ms: Option<f64>, now: f64) -> Option<server.restarts.Span> {
+    let earlier = before.number_of("machineStartedAt")?
+    if machine_ms? - earlier < CLOCK_DRIFT_MS { return .None }
+    .Some(server.restarts.Span { from: before.said("seenAt"), to: server.text.moment_text(now) })
+}
+
+priv fn untold_in(saved: server.values.Value) -> Option<Untold> {
+    if saved.object_of("untold") is .None { return .None }
+    let untold = saved.record("untold")
+    .Some(Untold { span: server.restarts.Span { from: untold.said("from"), to: untold.said("to") }, chats: untold.texts_of("chats") })
+}
+
+/// A container starts later than the computer below it, so the first process counts and not the computer.
+priv fn machine_started_ms() -> Option<f64> needs { std.sys.Fs } {
+    let .Ok(computer) = try server.files.text_of("/proc/stat") else { return .None }
+    let .Ok(first) = try server.files.text_of("/proc/1/stat") else { return .None }
+    machine_start_in(computer, first)
+}
+
+fn machine_start_in(computer: str, first: str) -> Option<f64> {
+    let line = [line.clone() for line in std.text.split(computer, "\n") if line.starts_with("btime ")]
+    if line.is_empty() { return .None }
+    let booted = server.text.number_in(line[0][6..])?
+    let parts = std.text.split(first, ") ")
+    let fields = std.text.split(parts[parts.len() - 1], " ")
+    if fields.len() <= START_FIELD { return .None }
+    .Some((booted + server.text.number_in(fields[START_FIELD])? / TICKS_IN_A_SECOND) * 1000.0)
+}

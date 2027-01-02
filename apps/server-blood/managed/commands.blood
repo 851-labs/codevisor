@@ -48,7 +48,7 @@ priv fn run_prompt(app: server.app.App, chat: str, command: server.values.Value)
     match try ready_for(app, chat, command) {
         .Ok(.Some(ready)) => {
             note_turn_start(app, chat)
-            start_turn(app, chat, ready.agent, command.said("promptId"), ready.text, ready.files)
+            start_turn(app, chat, ready.agent, command.said("promptId"), text_with_pause(app, chat, ready.text), ready.files)
         },
         .Ok(.None) => {},
         .Err(problem) => report_unopened(app, chat, problem),

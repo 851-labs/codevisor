@@ -31,7 +31,7 @@ pub fn execute(app: server.app.App, body: server.values.Value, is_given_up: () -
         description: body.owned("description") ?? server.text.first_units(text, DESCRIPTION_LIMIT).to_owned(),
         folder: working_folder(app, body.owned("cwd"))?,
         owner: owner_of(app, caller),
-        chat: if owner_of(app, caller) is .None { caller.clone() } else { .None },
+        chat: if server.managed.is_managed(app) || owner_of(app, caller) is .None { caller.clone() } else { .None },
         is_awaited: !body.is_on("run_in_background"),
     }
     if body.is_on("run_in_background") {

@@ -84,7 +84,7 @@ priv fn written_ms(path: Option<str>) -> f64 needs { server.app.AppHost } {
 
 priv fn undertaking_of(app: server.app.App, task: Task) -> Undertaking needs { server.app.AppHost } {
     let started_ms = ms_of(task.started_at) ?? 0.0
-    let turn_ms = if task.command.chat is .Some(chat) { last_turn_ms(page_of(app, chat)) } else { 0.0 }
+    let turn_ms = if task.command.chat is .Some(chat) { turn_of(app, chat) } else { 0.0 }
     Undertaking {
         id: task.id.clone(), started_ms, turn_ms: std.f64.max(started_ms, turn_ms)
         source: .Writes { end: "/${task.id}.log" }
@@ -94,15 +94,15 @@ priv fn undertaking_of(app: server.app.App, task: Task) -> Undertaking needs { s
 /// What the agents list themselves, and Codex, which lists nothing. Without the database nothing is known of them.
 priv fn told_by_agents(app: server.app.App) -> Vec<Undertaking> needs { server.app.AppHost } {
     let all: Vec<Undertaking> = []
+    if server.managed.is_managed(app) {
+        for listed in server.managed.listed_by_agents(app) { all.append_move(listed_work(listed.tasks, listed.turn_ms)) }
+        if server.managed.last_turn_with(app, CODEX) is .Some(codex_ms) { all.push(codex_work(codex_ms)) }
+        return all
+    }
     let chats: Option<Vec<str>> = try app.reading({ mut db => server.chats.unsettled_sessions(mut db)? })
     for chat in chats ?? [] {
         let page = page_of(app, chat)
-        let turn_ms = last_turn_ms(page)
-        for listed in page.items_of("backgroundTasks") {
-            let started_ms = ms_of(listed.said("startedAt")) ?? turn_ms
-            let source: Source = if listed.is_text("taskType", "subagent") { .Helper } else { .Writes { end: "/${listed.said("id")}.output" } }
-            all.push(Undertaking { id: listed.said("id"), started_ms, turn_ms: std.f64.max(started_ms, turn_ms), source })
-        }
+        all.append_move(listed_work(page.items_of("backgroundTasks").to_vec(), last_turn_ms(page)))
     }
     let sessions: Option<Vec<server.values.Value>> = try server.sessions.all_sessions(app)
     let codex_ms = 0.0
@@ -110,9 +110,23 @@ priv fn told_by_agents(app: server.app.App) -> Vec<Undertaking> needs { server.a
         if !session.is_text("harnessId", CODEX) { continue }
         codex_ms = std.f64.max(codex_ms, ms_of(session.filled("updatedAt") ?? session.said("createdAt")) ?? 0.0)
     }
-    if codex_ms > 0.0 { all.push(Undertaking { id: CODEX, started_ms: codex_ms, turn_ms: codex_ms, source: .StartedBy { program: CODEX } }) }
+    if codex_ms > 0.0 { all.push(codex_work(codex_ms)) }
     all
 }
+
+priv fn codex_work(turn_ms: f64) -> Undertaking { Undertaking { id: CODEX, started_ms: turn_ms, turn_ms, source: .StartedBy { program: CODEX } } }
+
+priv fn listed_work(tasks: Vec<server.values.Value>, turn_ms: f64) -> Vec<Undertaking> {
+    let all: Vec<Undertaking> = []
+    for listed in tasks {
+        let started_ms = ms_of(listed.said("startedAt")) ?? turn_ms
+        let source: Source = if listed.is_text("taskType", "subagent") { .Helper } else { .Writes { end: "/${listed.said("id")}.output" } }
+        all.push(Undertaking { id: listed.said("id"), started_ms, turn_ms: std.f64.max(started_ms, turn_ms), source })
+    }
+    all
+}
+
+priv fn turn_of(app: server.app.App, chat: str) -> f64 needs { server.app.AppHost } { if server.managed.is_managed(app) { server.managed.last_turn_of(app, chat) } else { last_turn_ms(page_of(app, chat)) } }
 
 priv fn page_of(app: server.app.App, chat: str) -> server.values.Value needs { server.app.AppHost } {
     let page: Option<server.values.Value> = try app.with_store({ mut store => server.chats.read_page(mut store.db, chat, server.chats.PageRequest { limit: 1 })? })
