@@ -34,9 +34,11 @@ fn State.find_bar(s: State, width: f32, active: bool, p: kit.Palette, mut v: ui.
         v.key_first(.Char('0'), ui.Mods { cmd: true }, .Zoom(.Reset))
     }
     if s.find is .Open(result) {
-        let opts = kit.FindBar { w: std.num.min(width, 300.0), can_replace: false, has_options: false
-            result: result.clone() }
-        let row = ui.Box { w: .Fill, h: .Fixed(kit.FIND_CAPSULE_HEIGHT), justify: .End }
+        let pad = ui.Insets { left: kit.SPACE_S, right: kit.SPACE_S, bottom: kit.SPACE_S }
+        let w = std.num.clamp(width - pad.left - pad.right, 1.0, 300.0)
+        let opts = kit.FindBar { w, can_replace: false, has_options: false, result: result.clone() }
+        let h = kit.FIND_CAPSULE_HEIGHT + pad.bottom
+        let row = ui.Box { w: .Fill, h: .Fixed(h), justify: .End, pad }
         v.row("find-row", row) { mut v =>
             v.scope("search", { (move m: kit.FindMsg) -> Msg => .Find(move m) }) { mut v =>
                 kit.find_capsule(mut v, "bar", s.query, opts, p, "Find in page")

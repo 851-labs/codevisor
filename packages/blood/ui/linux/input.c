@@ -211,12 +211,14 @@ static bool glide_runs(void *window, void *now) {
 }
 uint64_t input_due(void) {
     uint64_t due = keys_due() < ibus_due() ? keys_due() : ibus_due();
+    if (behind_due() < due) due = behind_due();
     (void)ui_host_table_for_each(&g_windows, glide_due, &due);
     return due;
 }
 void input_run(uint64_t now) {
     keys_run(now);
     ibus_run(now);
+    behind_run(now);
     (void)ui_host_table_for_each(&g_windows, glide_runs, &now);
 }
 void input_forget(Window *w) {

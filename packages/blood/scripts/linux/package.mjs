@@ -126,6 +126,7 @@ function configuration() {
     contents: [
       { src: staged, dst: "/", type: "tree" },
       { src: join(root, "build/browser/chrome-sandbox"), dst: `/${SANDBOX}`, file_info: { mode: 0o4755 } },
+      { src: `/${SANDBOX}`, dst: `/${HOME}/app/bin/browser/chrome-sandbox`, type: "symlink" },
       { src: `/${HOME}/codevisor-app`, dst: "/usr/bin/codevisor-app", type: "symlink" }
     ],
     overrides: {

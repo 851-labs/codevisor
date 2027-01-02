@@ -208,6 +208,10 @@ jobs:
           chmod +x build/pages/page-test
           ln -s /usr/lib/codevisor/app/bin/browser build/pages/browser
           timeout 120 build/pages/page-test
+          rm build/pages/browser
+          cp -r /usr/lib/codevisor/app/bin/browser build/pages/
+          rm build/pages/browser/chrome-sandbox
+          timeout 120 build/pages/page-test
           Xvfb :57 -ac -screen 0 1400x900x24 &
           sudo DISPLAY=:57 sh packages/blood/scripts/linux/try-servers.sh
       - if: failure()

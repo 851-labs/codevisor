@@ -9,7 +9,12 @@ pub fn State.draw(
                 kit.Button { size: .Small }, p, .TakeOver)
         }
         s.dimensions(size.w, p, mut v)
-        if controls { s.toolbar(size.w, p, mut v, active) }
+        if controls {
+            let pad = ui.Insets { left: kit.SPACE_S, right: kit.SPACE_S }
+            v.row("bar", ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center, pad }) { mut v =>
+                s.toolbar(size.w - pad.left - pad.right, p, mut v, active)
+            }
+        }
         s.find_bar(size.w, active, p, mut v)
         if s.field is .Invalid(_, reason) { kit.field_error(mut v, "problem", reason, size.w, p) }
         let id = v.scope_id().child("page")
@@ -94,8 +99,9 @@ priv fn State.editor(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>, 
     let field = kit.TextField { w: width - LEAD, is_plain: true, plain_alignment: .Left, prompt, error }
     let focused = v.is_focused(id)
     // The editor always owns the full URL so a focus request selects all of it on the first frame.
-    let lead = ui.Insets { left: LEAD }
-    v.stack("input", ui.Box { w: .Fixed(width), h: .Fixed(28.0), pad: lead }) { mut v =>
+    // The field is as tall as the theme's other ones, and stands in the middle of the capsule as the words do.
+    let pad = ui.Insets { left: LEAD, top: 2.0, bottom: 2.0 }
+    v.stack("input", ui.Box { w: .Fixed(width), h: .Fixed(28.0), pad }) { mut v =>
         let compact = !focused && s.field is .Current
         let ink = p.clone()
         if compact { ink.label = ui.Color.clear() }

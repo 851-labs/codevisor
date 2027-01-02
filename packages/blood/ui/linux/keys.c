@@ -235,6 +235,13 @@ static void shortcut(Window *w, Key key, uint32_t mods) {
     window_push(w, e);
 }
 bool keys_is_insert(uint32_t sym) { return named(sym) == UI_KEY_INSERT; }
+bool keys_is_shortcut(Key key) {
+    const int32_t name = named(key.sym);
+    if (name >= UI_KEY_F1 && name <= UI_KEY_F12) return true;
+    const uint32_t chord = key.mods & (UI_MOD_CMD | UI_MOD_OPT | UI_MOD_CTRL), ch = text_of(key.chord);
+    if (!chord || (name && name != UI_KEY_TAB)) return false;
+    return name || (is_text(ch) && !(key.mods == UI_MOD_CMD && ch < 128u && strchr("acvxyz", (int)(ch | 32u))));
+}
 void keys_enter(Window *w, Key key) {
     if (!composed(w, key.sym, key.mods, key.how == KEY_REPEATS) && !guests_press(w, key)) keys_reach_app(w, key);
 }

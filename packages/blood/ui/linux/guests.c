@@ -83,10 +83,17 @@ static void keys_to(Window *w, Guest *g) {
     all->keyed = g;
     if (g) g->calls->has_keyboard(g->self, w->focus == WINDOW_FOCUSED);
     tell_caret(w, CARET_ANEW);
+    behind_ends(w);
 }
 static Guest *keyed(const Window *w) { return w->guests ? w->guests->keyed : NULL; }
+// Whom the keys are for. While nothing of a page is there the app has them, as its program may still be starting.
+static Guest *typed_into(const Window *w) {
+    Guest *g = keyed(w);
+    return g && g->stage == GUEST_THERE ? g : NULL;
+}
 void guests_focus(Window *w) {
     Guest *g = keyed(w);
+    if (w->focus != WINDOW_FOCUSED) behind_forget(w);
     if (g) g->calls->has_keyboard(g->self, w->focus == WINDOW_FOCUSED);
 }
 UiImeCursor window_caret(const Window *w) {
@@ -120,28 +127,32 @@ static void give_clipboard(Window *w, Guest *g) {
     free(png);
 }
 bool guests_press(Window *w, Key key) {
-    Guest *g = keyed(w);
+    Guest *g = typed_into(w);
     if (!g) return false;
+    if (behind_waits(w, BEHIND_PRESS, key, NULL, 0u)) return true;
     const bool pastes = (key.mods & UI_MOD_CMD && (key.chord | 32u) == 'v') || (key.mods & UI_MOD_SHIFT && keys_is_insert(key.sym));
     if (pastes) give_clipboard(w, g);
     const GuestKey k = {
         .down = 1u, .repeats = key.how == KEY_REPEATS, .code = key.code, .sym = key.sym, .plain = key.chord, .text = key.text, .held = held_of(key.mods, 0u),
     };
     g->calls->presses(g->self, &k);
+    if (w->desktop && keys_is_shortcut(key)) behind_sent(w);
     return true;
 }
 void guests_release(Window *w, Key key) {
-    Guest *g = keyed(w);
+    Guest *g = typed_into(w);
+    if (!g || behind_waits(w, BEHIND_RELEASE, key, NULL, 0u)) return;
     const GuestKey k = { .code = key.code, .sym = key.sym, .plain = key.chord, .held = held_of(key.mods, 0u) };
-    if (g) g->calls->presses(g->self, &k);
+    g->calls->presses(g->self, &k);
 }
 bool guests_type(Window *w, const uint8_t *text, size_t len) {
-    Guest *g = keyed(w);
+    Guest *g = typed_into(w);
+    if (g && behind_waits(w, BEHIND_TEXT, (Key){ 0 }, text, len)) return true;
     if (g) g->calls->types(g->self, (const char *)text, len);
     return g;
 }
 bool guests_mark(Window *w, const uint8_t *text, size_t len, int32_t from, int32_t to) {
-    Guest *g = keyed(w);
+    Guest *g = typed_into(w);
     if (g) g->calls->marks(g->self, (const char *)text, len, from, to);
     return g;
 }
@@ -403,6 +414,7 @@ void guests_run(bool app_was_first) { if (guests) (void)ui_host_table_for_each(&
 void guests_forget(Window *w) {
     WindowGuests *all = w->guests;
     if (!all) return;
+    behind_forget(w);
     for (Guest *g = guests; g; g = g->next) {
         if (g->host != w->handle) continue;
         g->host = 0u;
@@ -493,6 +505,7 @@ void guest_returns_key(uint32_t slot, const GuestKey *k) {
     if (!w || !w->guests) return;
     const uint32_t held = k->held;
     const uint32_t mods = (held & HELD_SHIFT ? UI_MOD_SHIFT : 0u) | (held & HELD_CONTROL ? UI_MOD_CMD : 0u) | (held & HELD_ALT ? UI_MOD_OPT : 0u) | (held & HELD_LOGO ? UI_MOD_CTRL : 0u);
+    if (w->desktop && keyed(w) == g) behind_returned(w);
     keys_reach_app(w, (Key){ .sym = k->sym, .chord = k->plain, .text = k->text, .mods = mods, .code = k->code, .how = k->repeats ? KEY_REPEATS : KEY_PRESSED });
 }
 void guest_points_as(uint32_t slot, GuestCursor cursor) {

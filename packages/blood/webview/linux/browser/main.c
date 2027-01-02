@@ -224,9 +224,13 @@ static bool has_sandbox(void) {
     if (size <= 0) return false;
     path[size] = 0;
     strcpy(strrchr(path, '/') + 1, name);
-    // A version that the app fetched itself has none that belongs to root, but the package under it does.
-    if (is_helper(path) || is_helper(getenv("CHROME_DEVEL_SANDBOX"))) return true;
-    if (is_helper(PACKAGE_HELPER)) return setenv("CHROME_DEVEL_SANDBOX", PACKAGE_HELPER, 1) == 0;
+    if (is_helper(path)) return true;
+    // A version that the app fetched itself has none that belongs to root, but the package under it does. Chromium takes
+    // one from elsewhere only if its own program belongs to the person.
+    struct stat program;
+    const bool is_own = stat("/proc/self/exe", &program) == 0 && program.st_uid == getuid();
+    if (is_own && is_helper(getenv("CHROME_DEVEL_SANDBOX"))) return true;
+    if (is_own && is_helper(PACKAGE_HELPER)) return setenv("CHROME_DEVEL_SANDBOX", PACKAGE_HELPER, 1) == 0;
     return has_namespaces();
 }
 
@@ -266,6 +270,9 @@ static int run(const cef_main_args_t *args) {
     snprintf(log, sizeof log, "%s/chromium.log", profile);
     settings.root_cache_path = string_of(cache, strlen(cache));
     settings.log_file = string_of(log, strlen(log));
+    // It says everything twice, and the log has it.
+    const int nowhere = is_trial ? -1 : open("/dev/null", O_WRONLY | O_CLOEXEC);
+    if (nowhere >= 0) dup2(nowhere, STDERR_FILENO);
     const bool is_started = cef_initialize(args, &settings, &app, NULL);
     cef_string_clear(&settings.root_cache_path);
     cef_string_clear(&settings.log_file);

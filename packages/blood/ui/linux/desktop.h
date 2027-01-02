@@ -176,6 +176,7 @@ Key keys_named(uint32_t sym, uint32_t mods); // A key that nobody pressed.
 void keys_enter(Window *w, Key key);
 void keys_reach_app(Window *w, Key key); // Also one that a guest had first.
 bool keys_is_insert(uint32_t sym);
+bool keys_is_shortcut(Key key); // Whether the app may have a use for it that a page hasn't. A page has those for text.
 void keys_drop(void); // The window lost the keyboard.
 uint64_t keys_due(void);
 void keys_run(uint64_t now);
@@ -187,6 +188,19 @@ typedef struct {
 } Marks;
 void marks_change(Marks *m, bool shows, bool commits, uint64_t now);
 bool marks_confirmed(Marks *m, uint32_t pressed_ms, uint64_t now); // Asked once for each key. `pressed_ms` is its time of the system.
+
+// ---- behind.c: what is typed behind a shortcut, until it is known who has the keyboard after it
+
+typedef enum { BEHIND_PRESS, BEHIND_RELEASE, BEHIND_TEXT } BehindWhat;
+void behind_sent(const Window *w);     // A guest looks at a shortcut.
+void behind_returned(const Window *w); // It had no use for it, and the app looks at it.
+// True when it has to wait. Then it goes its way again later.
+bool behind_waits(const Window *w, BehindWhat what, Key key, const uint8_t *text, size_t size);
+void behind_ends(Window *w); // Something has the keyboard now.
+void behind_forget(const Window *w);
+uint64_t behind_due(void);
+void behind_run(uint64_t now);
+void behind_turn(void); // The app goes on now.
 
 // ---- guests.c: what the rest of the window asks it. Each bool says whether a guest took what happened.
 

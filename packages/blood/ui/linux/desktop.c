@@ -249,7 +249,7 @@ void desktop_sleep(uint64_t ms) {
         if (n > 0 && on[2].revents) guests_ready();
         eventfd_t seen;
         if (n > 0 && on[0].revents) (void)eventfd_read(shared_wake, &seen);
-        if (ends) return;
+        if (ends) { behind_turn(); return; }
     }
 }
 void desktop_nudge(void) {

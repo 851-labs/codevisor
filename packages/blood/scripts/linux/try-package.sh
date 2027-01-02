@@ -35,7 +35,8 @@ done
 # Without either of these the app never updates itself, and says nothing about it.
 test -x /usr/lib/codevisor/app/libexec/codevisor-update || { echo "try-package: the package has no updater" >&2; exit 1; }
 # Web pages run in a sandbox, which needs this helper on some systems, with the rights of root.
-if [ "$(stat -c '%u %a' /usr/lib/codevisor/browser/chrome-sandbox)" != "0 4755" ]; then echo "try-package: the sandbox of the web pages has no rights" >&2; exit 1; fi
+# Chromium looks for it beside its program only.
+if [ "$(stat -L -c '%u %a' /usr/lib/codevisor/app/bin/browser/chrome-sandbox)" != "0 4755" ]; then echo "try-package: the sandbox of the web pages has no rights" >&2; exit 1; fi
 key=$(grep -A1 '<key>SUPublicEDKey</key>' "$repo/apps/macos/Info.plist" | sed -n 's|.*<string>\(.*\)</string>.*|\1|p')
 if [ -z "$key" ] || ! grep -qF "\"updateKey\":\"$key\"" /usr/lib/codevisor/app/BUILD.json; then
     echo "try-package: BUILD.json doesn't have the key of the update feed" >&2
@@ -82,10 +83,13 @@ for shot in vulkan opengl; do
 done
 
 # The web pages, without their sandbox, which no container allows. The service job of check-client-blood-linux.yml has it.
-cp "$packages/page-test" "$work/page-test"
-chmod +x "$work/page-test"
-ln -s /usr/lib/codevisor/app/bin/browser "$work/browser"
-CODEVISOR_BROWSER_NO_SANDBOX=1 timeout 120 "$work/page-test"
+# Chromium makes folders beside its program for root, so somebody else tries it.
+pages=$(mktemp -d)
+install -m 755 "$packages/page-test" "$pages/page-test"
+ln -s /usr/lib/codevisor/app/bin/browser "$pages/browser"
+chown -R nobody "$pages"
+runuser -u nobody -- env HOME="$pages" XDG_RUNTIME_DIR="$pages" CODEVISOR_BROWSER_NO_SANDBOX=1 timeout 120 "$pages/page-test"
+rm -r "$pages"
 
 # The installed app runs once: a second start ends by itself, and the first goes on.
 codevisor-app &
