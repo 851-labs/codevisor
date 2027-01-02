@@ -5,8 +5,8 @@ priv const REPLACE_UNMANAGED: str = "This machine has a desktop config that Code
 priv const UNSHARE: str = "The desktop shared from this machine wasn't set up by Codevisor. Stop sharing it? It keeps running; Codevisor only forgets it."
 priv const REMOVE: str = "Remove the desktop? This closes everything open in it."
 
-fn set_up_desktop(desk: Desk, port: Option<u64>, says_yes: bool) -> u8 needs { server.app.AppHost } {
-    let at = DesktopServer { port: port_of(desk, port) }
+fn set_up_desktop(desk: Desk, port: u64, says_yes: bool) -> u8 needs { server.app.AppHost } {
+    let at = DesktopServer { port }
     let machine = machine_of(desk)
     say("==> Checking this machine")
     let found = at.told("GET", "", DESKTOP_QUICK_MS) ?? return FAILED
@@ -20,8 +20,8 @@ fn set_up_desktop(desk: Desk, port: Option<u64>, says_yes: bool) -> u8 needs { s
     start_desktop(at, equipped, says_yes)
 }
 
-fn desktop_status(desk: Desk, port: Option<u64>) -> u8 needs { server.app.AppHost } {
-    let status = DesktopServer { port: port_of(desk, port) }.told("GET", "", DESKTOP_QUICK_MS) ?? return FAILED
+fn desktop_status(desk: Desk, port: u64) -> u8 needs { server.app.AppHost } {
+    let status = DesktopServer { port }.told("GET", "", DESKTOP_QUICK_MS) ?? return FAILED
     for line in state_lines(status) { say(line) }
     if machine_of(desk).former_desktop() is .Some(former) {
         let units = std.text.join(former.units, ", ")
@@ -31,8 +31,8 @@ fn desktop_status(desk: Desk, port: Option<u64>) -> u8 needs { server.app.AppHos
     OK
 }
 
-fn remove_desktop(desk: Desk, port: Option<u64>, says_yes: bool) -> u8 needs { server.app.AppHost } {
-    let at = DesktopServer { port: port_of(desk, port) }
+fn remove_desktop(desk: Desk, port: u64, says_yes: bool) -> u8 needs { server.app.AppHost } {
+    let at = DesktopServer { port }
     let found = at.told("GET", "", DESKTOP_QUICK_MS) ?? return FAILED
     let is_theirs = found.is_on("unmanaged")
     if !is_agreed(if is_theirs { UNSHARE } else { REMOVE }, says_yes) { return FAILED }

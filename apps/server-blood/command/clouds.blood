@@ -19,9 +19,14 @@ fn registration(port: u64) -> Option<Registration> needs { server.https.Https } 
 
 fn Registration.is_connected(known: Registration) -> bool { known.state == CONNECTED }
 
-fn registration_of_started(desk: Desk, port: u64) -> Registration needs { server.app.AppHost } fails { Trouble } {
-    if registration(port)? is .Some(running) { return running }
-    if start(desk, .Some(port)) != OK { fail Trouble { message: "Could not start the Codevisor server on port $port" } }
+/// The port of the person's server, which starts if it doesn't run.
+fn started_port(desk: Desk, given: Option<u64>) -> u64 needs { server.app.AppHost } fails { Trouble } {
+    if own_port_soon(desk, given) is .Some(port) { return port }
+    if start(desk, given) != OK { fail Trouble { message: "Could not start the Codevisor server" } }
+    own_port(desk, given) ?? fail Trouble { message: "The Codevisor server is unavailable" }
+}
+
+fn known_registration(port: u64) -> Registration needs { server.https.Https } fails { Trouble } {
     registration(port)? ?? fail Trouble { message: "Codevisor server on port $port is unavailable" }
 }
 
@@ -44,11 +49,10 @@ fn await_connection(port: u64, device: str) needs { server.app.AppHost } fails {
     fail Trouble { message: "Cloud credentials are saved, but the Codevisor Relay is $shown. Check codevisor auth status and codevisor logs." }
 }
 
-pub fn cloud_status(desk: Desk, given: Option<u64>) -> u8 needs { server.app.AppHost } {
-    let port = port_of(desk, given)
+pub fn cloud_status(desk: Desk, port: u64) -> u8 needs { server.app.AppHost } {
     let read = try registration(port)
     let .Ok(answer) = read else { return refuse("Cloud status failed: ${if read is .Err(trouble) { trouble.message.clone() } else { "" }}") }
-    let .Some(known) = answer else { return refuse("Codevisor server is not running on port $port; start it with: codevisor start") }
+    let .Some(known) = answer else { return refuse(NOT_RUNNING) }
     let .Some(device) = known.device else {
         say("This machine is not connected to a Codevisor Cloud account.")
         say("Run `codevisor auth login` to connect it.")
@@ -61,14 +65,15 @@ pub fn cloud_status(desk: Desk, given: Option<u64>) -> u8 needs { server.app.App
 }
 
 pub fn log_out(desk: Desk, given: Option<u64>) -> u8 needs { server.app.AppHost } {
-    match try leave(desk, port_of(desk, given)) {
+    match try leave(desk, given) {
         .Ok(_) => OK,
         .Err(trouble) => refuse("Cloud logout failed: ${trouble.message}"),
     }
 }
 
-priv fn leave(desk: Desk, port: u64) needs { server.app.AppHost } fails { Trouble } {
-    let known = registration_of_started(desk, port)?
+priv fn leave(desk: Desk, given: Option<u64>) needs { server.app.AppHost } fails { Trouble } {
+    let port = started_port(desk, given)?
+    let known = known_registration(port)?
     if known.device is .None { return say("This machine is not connected to a Codevisor Cloud account.") }
     let answer = heard_as(ask(port, Question { path: "$CLOUD/disconnect", method: "POST", patience_ms: SLOW_MS }), 200)
     let .Some(body) = answer else { fail Trouble { message: "The server could not remove the Cloud registration" } }

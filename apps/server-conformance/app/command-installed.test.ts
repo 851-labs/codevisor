@@ -3,7 +3,8 @@ import { join } from "node:path"
 
 import { expect, onTestFinished, test } from "vitest"
 
-import { answering, binary, codevisor, homeWithTmp } from "./command-line.js"
+import { answering, binary, codevisor, homeOfServer, homeWithTmp } from "./command-line.js"
+import { freePort } from "./served.js"
 
 const failed = (at: string, message: string) => ({
   status: 200,
@@ -21,8 +22,7 @@ test("starts the server of an installed app with the app's own starter", async (
     { mode: 0o755 }
   )
   const env = { CODEVISOR_APP_STARTER: starter }
-  const free = await answering({})
-  const port = Number(free.port) + 1
+  const port = await freePort()
   onTestFinished(async () => void (await codevisor(["stop"], { home })))
 
   const started = await codevisor(["start", "--port", String(port)], { home, env })
@@ -38,8 +38,8 @@ test("starts the server of an installed app with the app's own starter", async (
 
 test("has stopped a server that somebody else started only once it is gone", async () => {
   const home = homeWithTmp()
-  const free = await answering({})
-  await codevisor(["start", "--port", String(Number(free.port) + 1)], { home })
+  const started = await codevisor(["start", "--port", String(await freePort())], { home })
+  expect(started).toMatchObject({ code: 0 })
   const pidFile = join(home, ".codevisor/data/server.pid")
   const pid = Number(readFileSync(pidFile, "utf8"))
   rmSync(pidFile)
@@ -58,7 +58,7 @@ test("says why an update failed", async () => {
   }
   const { port } = await answering(answers)
 
-  const updated = await codevisor(["update", "--port", port])
+  const updated = await codevisor(["update"], { home: await homeOfServer(port) })
 
   expect(updated).toMatchObject({ code: 1, err: "Codevisor isn't open on this computer\n" })
 })

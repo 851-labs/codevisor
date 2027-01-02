@@ -12,6 +12,7 @@ pub const USUAL_PORT: u16 = 49361
 priv const RANGE: u64 = 39
 priv const HIGHEST: f64 = 65535.0
 priv const PORT_FILE: str = "server-port.json"
+const STARTUP_FILE: str = "server-startup.json"
 priv const EVERY_ADDRESS: [str; 2] = ["0.0.0.0", "::"]
 
 pub fn plan_in(flags: Flags, env: server.environment.Environment, last: Option<u16>) -> Plan fails { server.thrown.Thrown } {
@@ -53,11 +54,25 @@ pub fn last_port(data: str) -> Option<u16> needs { std.sys.Fs } {
     if is_port(port, 1) { .Some(port.to_u16()) } else { .None }
 }
 
-/// The server that took this port last.
-pub fn last_process(data: str, port: u64) -> Option<u64> needs { std.sys.Fs } {
+/// What the server with this data wrote when it began to listen.
+pub struct Start { pub port: u64, pub boot_id: str, pub pid: Option<u64> }
+
+pub fn last_start(data: str) -> Option<Start> needs { std.sys.Fs } {
     let state = read_state(server.files.join(data, PORT_FILE))?
+    let port = state.number_of("port")?
+    if !is_port(port, 1) { return .None }
+    .Some(Start { port: port.to_u64(), boot_id: state.filled("bootId")?, pid: process_in(state) })
+}
+
+priv fn process_in(state: server.values.Value) -> Option<u64> {
     let pid = state.number_of("pid")?
-    if state.number_of("port") == .Some(port.to_f64()) && pid > 1.0 && pid.floor() == pid { .Some(pid.to_u64()) } else { .None }
+    if pid > 1.0 && pid.floor() == pid { .Some(pid.to_u64()) } else { .None }
+}
+
+/// The server that is still starting with this data, or that ended while it was.
+pub fn starting_process(data: str) -> Option<u64> needs { std.sys.Fs } {
+    let startup = read_state(server.files.join(data, STARTUP_FILE))?
+    if startup.is_text("state", "starting") { process_in(startup) } else { .None }
 }
 
 pub fn remember_port(data: str, port: u16, boot_id: str) needs { server.app.AppHost } {

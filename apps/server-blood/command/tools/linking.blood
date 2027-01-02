@@ -1,6 +1,8 @@
 namespace server.command.tools
 
-linear struct Linking { port: u64, project: Option<str>, version: str, priv caller: std.sync.Shared<std.sync.Mutex<Option<str>>>, priv state: std.sync.Shared<std.sync.Mutex<LinkState>>, priv ear: std.sync.Shared<std.sync.Mutex<Ear>> }
+priv const ABSENT: str = "Codevisor isn't running for you. Open the Codevisor app or run codevisor start, then try again."
+
+linear struct Linking { desk: server.command.Desk, given: Option<u64>, project: Option<str>, version: str, priv caller: std.sync.Shared<std.sync.Mutex<Option<str>>>, priv state: std.sync.Shared<std.sync.Mutex<LinkState>>, priv ear: std.sync.Shared<std.sync.Mutex<Ear>> }
 
 priv struct LinkState { serial: u64 = 0, gateway: Option<Gateway> = .None }
 
@@ -14,16 +16,16 @@ priv const ISSUED: u64 = 201
 priv const ISSUE_MS: u64 = 30000
 priv const CHANGED: str = "notifications/tools/list_changed"
 
-fn Linking.new(port: u64, project: Option<str>, version: str) -> Linking {
-    Linking { port, project: project.clone(), version: version.clone(), caller: std.sync.Shared.new_mutex(Option<str>.None), state: std.sync.Shared.new_mutex(LinkState {}), ear: std.sync.Shared.new_mutex(Ear { stream: .None }) }
+fn Linking.new(desk: server.command.Desk, given: Option<u64>, project: Option<str>) -> Linking {
+    Linking { desk: desk.clone(), given, project: project.clone(), version: desk.version.clone() ?? "0.0.0-dev", caller: std.sync.Shared.new_mutex(Option<str>.None), state: std.sync.Shared.new_mutex(LinkState {}), ear: std.sync.Shared.new_mutex(Ear { stream: .None }) }
 }
 
 fn Linking.share(linking: Linking) -> Linking {
-    Linking { port: linking.port, project: linking.project.clone(), version: linking.version.clone(), caller: linking.caller.share(), state: linking.state.share(), ear: linking.ear.share() }
+    Linking { desk: linking.desk.clone(), given: linking.given, project: linking.project.clone(), version: linking.version.clone(), caller: linking.caller.share(), state: linking.state.share(), ear: linking.ear.share() }
 }
 
 fn Linking.release(move linking: Linking) needs { server.https.Https } {
-    let Linking { port, project, version, caller, state, ear } = move linking
+    let Linking { desk, given, project, version, caller, state, ear } = move linking
     std.sync.Shared.release_mutex(move caller)
     std.sync.Shared.release_mutex(move state)
     std.sync.Shared.release_mutex_with(move ear, { move last =>
@@ -67,8 +69,9 @@ fn Linking.close(linking: Linking) needs { server.https.Https } {
 
 priv fn Linking.issued(linking: Linking, caller: Option<str>) -> Gateway needs { server.app.AppHost } fails { Trouble } {
     let body = server.values.object().with_some_text("clientName", caller.clone()).with_some_text("project", linking.project.clone())
-    let asked = server.command.ask(linking.port, server.command.Question { path: "/v1/mcp-gateways", method: "POST", body: .Some(body), patience_ms: ISSUE_MS })
-    let .Some(answer) = asked else { fail Trouble { message: "Codevisor isn't running on this machine (nothing answered on port ${linking.port}). Open the Codevisor app or run codevisor start, then try again." } }
+    let port = server.command.own_port(linking.desk, linking.given) ?? fail Trouble { message: ABSENT }
+    let asked = server.command.ask(port, server.command.Question { path: "/v1/mcp-gateways", method: "POST", body: .Some(body), patience_ms: ISSUE_MS })
+    let .Some(answer) = asked else { fail Trouble { message: ABSENT } }
     if answer.status != ISSUED { fail Trouble { message: refusal(answer) } }
     Gateway { url: answer.body.said("url"), token: answer.body.said("bearerToken") }
 }

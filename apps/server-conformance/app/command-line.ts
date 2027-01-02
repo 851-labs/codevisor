@@ -1,15 +1,19 @@
 import { spawn, type ChildProcess } from "node:child_process"
-import { mkdirSync } from "node:fs"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { join, resolve } from "node:path"
 
 import { onTestFinished } from "vitest"
 
+import { shaped } from "./reading.js"
 import { temporaryHome } from "./stand-in-server.js"
 
 export const binary = process.env["CODEVISOR_BLOOD_SERVER"] ?? ""
 const runner = process.env["CODEVISOR_BLOOD_RUNNER"] ?? ""
 const resources = resolve(import.meta.dirname, "../../../packages/terminal/resources")
+
+const HEALTH = "GET /v1/health"
+const HEALTHY = { status: 200, body: { ok: true, bootId: "stand-in" } }
 
 interface Ran {
   readonly code: number | null
@@ -68,8 +72,10 @@ export const answering = async (answers: Record<string, { status: number; body: 
     request.on("end", () => {
       const route = `${request.method} ${request.url}`
       const text = Buffer.concat(chunks).toString()
-      asked.push({ route, body: text === "" ? undefined : JSON.parse(text) })
-      const answer = answers[route] ?? { status: 404, body: { error: "Nothing here" } }
+      const isLook = route === HEALTH
+      if (!isLook) asked.push({ route, body: text === "" ? undefined : JSON.parse(text) })
+      const usual = isLook ? HEALTHY : { status: 404, body: { error: "Nothing here" } }
+      const answer = answers[route] ?? usual
       response
         .writeHead(answer.status, { "content-type": "application/json" })
         .end(JSON.stringify(answer.body))
@@ -79,4 +85,17 @@ export const answering = async (answers: Record<string, { status: number; body: 
   onTestFinished(() => void server.close())
   const address = server.address()
   return { asked, port: String(typeof address === "object" && address !== null ? address.port : 0) }
+}
+
+export const homeOfServer = async (port: string): Promise<string> => {
+  const home = homeWithTmp()
+  await writeStart(port, join(home, ".codevisor/data"))
+  return home
+}
+
+export const writeStart = async (port: number | string, data: string): Promise<void> => {
+  const answer = await fetch(`http://127.0.0.1:${port}/v1/health`)
+  const { bootId } = shaped<{ bootId: string }>(await answer.json())
+  mkdirSync(data, { recursive: true })
+  writeFileSync(join(data, "server-port.json"), JSON.stringify({ port: Number(port), bootId }))
 }

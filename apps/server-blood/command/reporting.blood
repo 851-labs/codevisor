@@ -1,10 +1,8 @@
 namespace server.command
 
-pub fn status(desk: Desk, given: Option<u64>, is_json: bool) -> u8 needs { server.app.AppHost } {
-    let port = port_of(desk, given)
+pub fn status(desk: Desk, port: u64, is_json: bool) -> u8 needs { server.app.AppHost } {
     let .Some(info) = heard_as(ask(port, Question { path: "/v1/info" }), 200) else {
-        say(if is_json { absent(desk, port).to_json() } else { absent_text(desk, port) })
-        return FAILED
+        return say_absent(desk, is_json)
     }
     let harnesses = harnesses_of(port)
     say(if is_json { present(info, port, harnesses).to_json() } else { present_text(info, port, harnesses) })
@@ -26,16 +24,16 @@ priv fn summary(entry: server.values.Value) -> server.values.Value {
         .with_some_text("path", readiness.owned("path"))
 }
 
-priv fn absent(desk: Desk, port: u64) -> server.values.Value {
-    let version = if desk.version is .Some(known) { server.values.text(known) } else { server.values.null() }
-    server.values.object().with_flag("running", false).with_number("port", port).with("installedVersion", version)
-}
-
-priv fn absent_text(desk: Desk, port: u64) -> str {
-    let lines = ["Codevisor server is not running on port $port"].to_vec()
-    if desk.version is .Some(version) { lines.push("Installed version: $version") }
-    lines.push("Start it with: codevisor start")
-    std.text.join(lines, "\n")
+fn say_absent(desk: Desk, is_json: bool) -> u8 needs { std.sys.Stdio } {
+    if is_json {
+        let version = if desk.version is .Some(known) { server.values.text(known) } else { server.values.null() }
+        say(server.values.object().with_flag("running", false).with("installedVersion", version).to_json())
+        return FAILED
+    }
+    say("Codevisor isn't running for you")
+    if desk.version is .Some(version) { say("Installed version: $version") }
+    say("Start it with: codevisor start")
+    FAILED
 }
 
 priv fn present(info: server.values.Value, port: u64, harnesses: Vec<server.values.Value>) -> server.values.Value {

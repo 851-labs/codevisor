@@ -11,9 +11,9 @@ priv const CLIENT_META: str = "io.modelcontextprotocol/clientInfo"
 priv const UNKNOWN_METHOD: f64 = -32601.0
 priv const INTERNAL: f64 = -32603.0
 
-pub fn serve(port: u64, project: Option<str>, version: str) needs { server.app.AppHost } {
+pub fn serve(desk: server.command.Desk, given: Option<u64>, project: Option<str>) needs { server.app.AppHost } {
     let desk = Desk {
-        linking: Linking.new(port, project, version),
+        linking: Linking.new(desk, given, project),
         running: std.sync.Shared.new_mutex(Running {}),
         calls: server.processes.Crew.new(),
         listeners: server.processes.Crew.new(),

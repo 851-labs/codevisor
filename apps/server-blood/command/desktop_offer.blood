@@ -3,10 +3,10 @@ namespace server.command
 priv const DECLINED: str = "desktop-declined"
 priv const SETUP_FAILED: str = "desktop-setup-failed"
 
-fn offer_desktop(desk: Desk, port: Option<u64>) needs { server.app.AppHost } {
+fn offer_desktop(desk: Desk, port: u64) needs { server.app.AppHost } {
     let machine = machine_of(desk)
     if !machine.has_desktops() || server.files.exists(server.files.join(desk.data, DECLINED)) { return }
-    let found = DesktopServer { port: port_of(desk, port) }.look() ?? return
+    let found = DesktopServer { port }.look() ?? return
     if has_nothing_to_offer(machine, found) { return }
 
     say("\nThis machine can have a desktop that you watch and control from Codevisor.")

@@ -6,16 +6,14 @@ pub struct Adding { pub ssh: str, pub name: Option<str>, pub ssh_port: Option<u6
 priv const ADD_MS: u64 = 660000
 priv const DESKTOP_MS: u64 = 1020000
 
-pub fn list_machines(desk: Desk, given: Option<u64>) -> u8 needs { server.app.AppHost } {
-    let port = port_of(desk, given)
+pub fn list_machines(desk: Desk, port: u64) -> u8 needs { server.app.AppHost } {
     let answer = ask(port, Question { path: "/v1/machines" })
     let .Some(body) = heard_as(answer, 200) else { return refuse("Couldn't list machines: ${trouble_with(answer, port)}") }
     for machine in body.items_of("machines").to_vec() { say(described_machine(machine)) }
     OK
 }
 
-pub fn invite_machine(desk: Desk, given: Option<u64>) -> u8 needs { server.app.AppHost } {
-    let port = port_of(desk, given)
+pub fn invite_machine(desk: Desk, port: u64) -> u8 needs { server.app.AppHost } {
     let answer = ask(port, Question { path: "/v1/machines/invite", method: "POST", patience_ms: SLOW_MS })
     let .Some(invite) = heard_as(answer, 201) else { return refuse("Couldn't create an invite: ${trouble_with(answer, port)}") }
     say(invite.said("code"))
@@ -24,8 +22,7 @@ pub fn invite_machine(desk: Desk, given: Option<u64>) -> u8 needs { server.app.A
     OK
 }
 
-pub fn add_machine(desk: Desk, given: Option<u64>, adding: Adding) -> u8 needs { server.app.AppHost } {
-    let port = port_of(desk, given)
+pub fn add_machine(desk: Desk, port: u64, adding: Adding) -> u8 needs { server.app.AppHost } {
     say("Installing Codevisor on ${adding.ssh}${if adding.has_desktop { " with a desktop" } else { "" }} and adding it to your account…")
     let request = server.values.object().with_text("ssh", adding.ssh).with_some_text("name", adding.name.clone())
     if adding.ssh_port is .Some(ssh_port) { request.put("sshPort", server.values.number(ssh_port)) }
@@ -38,8 +35,7 @@ pub fn add_machine(desk: Desk, given: Option<u64>, adding: Adding) -> u8 needs {
     OK
 }
 
-pub fn remove_machine(desk: Desk, given: Option<u64>, machine: str) -> u8 needs { server.app.AppHost } {
-    let port = port_of(desk, given)
+pub fn remove_machine(desk: Desk, port: u64, machine: str) -> u8 needs { server.app.AppHost } {
     let answer = ask(port, Question { path: "/v1/machines/${server.text.uri_component(machine)}", method: "DELETE", patience_ms: SLOW_MS })
     if heard_as(answer, 200) is .None { return refuse("Couldn't remove $machine: ${trouble_with(answer, port)}") }
     say("✓ Removed $machine from your account.")

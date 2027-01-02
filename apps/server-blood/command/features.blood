@@ -1,7 +1,6 @@
 namespace server.command
 
-pub fn list_flags(desk: Desk, given: Option<u64>) -> u8 needs { server.app.AppHost } {
-    let port = port_of(desk, given)
+pub fn list_flags(desk: Desk, port: u64) -> u8 needs { server.app.AppHost } {
     let answer = ask(port, Question { path: "/v1/feature-flags" })
     let .Some(body) = heard_as(answer, 200) else { return refuse("Couldn't list feature flags: ${trouble_with(answer, port)}") }
     let flags = body.items_of("flags").to_vec()
@@ -11,8 +10,7 @@ pub fn list_flags(desk: Desk, given: Option<u64>) -> u8 needs { server.app.AppHo
     OK
 }
 
-pub fn set_flag(desk: Desk, given: Option<u64>, flag: str, is_on: bool) -> u8 needs { server.app.AppHost } {
-    let port = port_of(desk, given)
+pub fn set_flag(desk: Desk, port: u64, flag: str, is_on: bool) -> u8 needs { server.app.AppHost } {
     let answer = ask(port, Question { path: "/v1/feature-flags/${server.text.uri_component(flag)}", method: "PUT", body: .Some(server.values.object().with_flag("enabled", is_on)) })
     let .Some(body) = heard_as(answer, 200) else { return refuse("Couldn't turn $flag ${on_or_off(is_on)}: ${trouble_with(answer, port)}") }
     say("✓ ${body.said("title")} is ${on_or_off(body.is_on("enabled"))}. Your Codevisor apps sync it to your other machines.")
