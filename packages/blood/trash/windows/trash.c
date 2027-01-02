@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <windows.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
 
