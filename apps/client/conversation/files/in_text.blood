@@ -24,7 +24,13 @@ fn kept_file(link: str) -> Option<str> {
 }
 
 /// A file that stands in an answer: its address there, and what the answer says about it.
-struct ShownFile { source: str, label: str, is_in_table: bool }
+struct ShownFile { source: str, label: str, spot: Spot }
+/// In a cell of a table, as a paragraph of its own, or among words.
+@derive(Copy, Eq) enum Spot { Cell, Alone, Sentence }
+/// Who wrote it. The bubbles of a bot show a picture on the web as soon as it stands alone. An answer shows one only in
+/// a table. Elsewhere it is a link, and nothing is fetched.
+@derive(Copy, Eq) enum Speaker { Agent, Bot }
+fn speaker_of(style: client.chats.MessageStyle) -> Speaker { if style is .Chat { .Agent } else { .Bot } }
 
 fn shown_files(words: str) -> Vec<ShownFile> {
     let out: Vec<ShownFile> = []
@@ -38,26 +44,32 @@ fn shown_files(words: str) -> Vec<ShownFile> {
             .Link { .. } | .Emphasis | .Strong | .Code | .Strikethrough => continue
         }
         if out.any({ file => file.source == source }) { continue }
-        let row = parsed.blocks.find_index({ b =>
-            b.kind is .TableRow { .. } && b.range.start <= one.range.start && one.range.end() <= b.range.end()
+        let block = parsed.blocks.find_index({ b =>
+            b.range.start <= one.range.start && one.range.end() <= b.range.end()
         })
+        let spot: Spot = if block is .Some(i) {
+            if parsed.blocks[i].kind is .TableRow { .. } { .Cell }
+                else if parsed.blocks[i].range == one.range { .Alone } else { .Sentence }
+        } else { .Sentence }
         let label = parsed.text[units.byte(one.range.start)..units.byte(one.range.end())].trim().clone()
-        out.push(ShownFile { source: source.to_owned(), label: move label, is_in_table: row is .Some(_) })
+        out.push(ShownFile { source: source.to_owned(), label: move label, spot })
     }
     out
 }
 /// What an answer shows and the server has no copy of. While the answer is being written that is everything.
-/// Afterwards it is what is too large, lies outside of the project, or is gone. A picture on the web only shows in a
-/// table. Elsewhere it is a link, and nothing is fetched.
-fn uncopied_files(words: str) -> Vec<ShownFile> {
+/// Afterwards it is what is too large, lies outside of the project, or is gone.
+fn uncopied_files(words: str, speaker: Speaker) -> Vec<ShownFile> {
     let out = shown_files(words)
-    out.retain { file => is_path(file.source) || file.is_in_table && is_on_web(file.source) }
+    out.retain { file => is_path(file.source) || is_on_web(file.source) && speaker.shows_web(file.spot) }
     out
+}
+priv fn Speaker.shows_web(speaker: Speaker, spot: Spot) -> bool {
+    match spot { .Cell => true, .Alone => speaker == .Bot, .Sentence => false }
 }
 fn is_on_web(source: str) -> bool { kit.is_web_url(source) && kept_file(source) is .None }
 /// Cheap for an answer that has nothing to do with it.
-fn names_uncopied(words: str, source: str) -> bool {
-    words.contains(source) && uncopied_files(words).any({ file => file.source == source })
+fn names_uncopied(words: str, source: str, speaker: Speaker) -> bool {
+    words.contains(source) && uncopied_files(words, speaker).any({ file => file.source == source })
 }
 /// Whether an address in Markdown means a file, and nothing on the web or in the text itself.
 priv fn is_path(to: str) -> bool {
@@ -107,10 +119,13 @@ test "a file stands where the answer shows it, and a link to one stays a link" {
 
 test "what an answer shows from its machine is found, and nothing from the web, in code or behind a link" {
     let words = "![a](out/a.png) ![b](/tmp/b%20c.png) ![c](https://a.test/c.png) ![d](C:\\d.png) ![e](data:image/png;base64,x) `![f](f.png)` [g](g.png)"
-    assert listed(uncopied_files(words)) == ["a out/a.png", "b /tmp/b%20c.png", "d C:\\d.png"]
+    assert listed(uncopied_files(words, .Agent)) == ["a out/a.png", "b /tmp/b%20c.png", "d C:\\d.png"]
     let table = "| a | b |\n|---|---|\n| ![c](https://a.test/c.png) | ![d](${KEPT_FILE}d) [e](https://a.test/e.png) |\n\n$words"
-    assert listed(uncopied_files(table))[0] == "c https://a.test/c.png" && uncopied_files(table).len() == 4
-    assert names_uncopied(words, "out/a.png") && !names_uncopied(words, "f.png") && !names_uncopied(words, "g.png")
+    assert listed(uncopied_files(table, .Agent))[0] == "c https://a.test/c.png" && uncopied_files(table, .Agent).len() == 4
+    let alone = "Look:\n\n![c](https://a.test/c.png)\n\nand ![d](https://a.test/d.png)."
+    assert uncopied_files(alone, .Agent).is_empty() && listed(uncopied_files(alone, .Bot)) == ["c https://a.test/c.png"]
+    assert names_uncopied(words, "out/a.png", .Agent)
+    for other in ["f.png", "g.png"] { assert !names_uncopied(words, other, .Agent) }
     assert path_of("/tmp/b%20c.png") == "/tmp/b c.png" && path_of("file:///b%20c.png") == "file:///b%20c.png"
     assert file_name("/tmp/b%20c.png") == "b c.png" && file_name("C:\\out\\d.png") == "d.png" && file_name("a") == "a"
     assert count_pictures("![a](a") == 0 && count_pictures("![a](a) and ![b](b)") == 2

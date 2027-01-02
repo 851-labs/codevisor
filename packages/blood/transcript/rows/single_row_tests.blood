@@ -159,7 +159,32 @@ test "direct messages use opposite sides and keep the time above attached files"
     answer.attachments = [RowAttachment { name: "draft.txt" }]
     d.page.view.push(move answer)
     let next = layout_row(mut d.scene.slab.v, d.page.view, size, 1)
-    assert next.bubble.x == 0.0 && next.bubble.right() < 280.0
-    assert next.given[0].at.y == 41.0 && next.bubble.y > next.given[0].at.bottom()
+    assert next.parts[0].x == 0.0 && next.parts[0].right() < 280.0
+    assert next.parts[0].y == 41.0 && next.given[0].at.y == next.parts[0].bottom() + 2.0
     next.release(mut d.scene.slab.v)
+}
+
+test "a file that somebody else's message names stands between its bubbles" {
+    let row = Row.reply("First.\n\n![Page](a:1)\n\nSecond, and longer.\n\nThird.")
+    row.style = .Direct(.None)
+    row.attachments = [
+        RowAttachment { name: "Page.png", place: .InText("a:1"), face: .Loading, pixels: .Some((640, 400)) }
+        RowAttachment { name: "draft.txt" }
+    ]
+    let d = one_row(move row)
+    let shown = layout_row(mut d.scene.slab.v, d.page.view, single_row_size(500.0, kit.Metrics {}), 0)
+    assert shown.parts.len() == 2 && shown.given.len() == 2
+    let (first, second, page, draft) = (shown.parts[0], shown.parts[1], shown.given[0].at, shown.given[1].at)
+    assert first.x == 0.0 && page.x == 0.0 && page.w == 320.0 && page.h == 200.0
+    assert page.y == first.bottom() + 2.0 && second.y == page.bottom() + 2.0 && draft.y == second.bottom() + 2.0
+    assert first.w < second.w
+    shown.release(mut d.scene.slab.v)
+}
+
+test "words and links in a bubble of the accent color have the color that is read on it" {
+    for dark in [false, true] {
+        let p = kit.standard_palette(dark)
+        on_accent(mut p)
+        for color in [kit.markdown.TextColor.Label, kit.markdown.TextColor.Link] { assert color.color(p) == p.on_accent }
+    }
 }

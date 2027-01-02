@@ -17,7 +17,7 @@ fn TileFile.id(file: TileFile) -> view str {
 }
 
 fn attach(mut row: transcript.Row, files: Vec<client.chats.Attachment>, tiles: Vec<Tile>) {
-    let is_answer = row.shape is .Reply && row.style is .Chat
+    let is_answer = row.shape is .Reply
     let shown = if is_answer && !files.is_empty() { shown_files(row.text) } else { [] }
     for f in files {
         let kind = client.media.kind(f.name, f.mime_type)
@@ -28,16 +28,21 @@ fn attach(mut row: transcript.Row, files: Vec<client.chats.Attachment>, tiles: V
         if f.width is .Some(w) && f.height is .Some(h) && w > 0 && h > 0 {
             one.pixels = .Some((w.to_u64(), h.to_u64()))
         }
-        if is_answer && one.still.has_caption() { one.caption = f.name.clone() }
-        if shown.find_index({ s => s.source == "$KEPT_FILE${f.file_id}" }) is .Some(i) { one.stand_at(shown[i]) }
+        if is_answer { one.say(f.name, row.style) }
+        if shown.find_index({ s => s.source == "$KEPT_FILE${f.file_id}" }) is .Some(i) {
+            one.place = .InText(shown[i].source.clone())
+            one.say(shown[i].label, row.style)
+        }
         row.attachments.push(move one)
     }
 }
 /// Gives what the server has no copy of its place in an answer. While the answer is still written, the copies are on
 /// their way.
-fn attach_uncopied(mut row: transcript.Row, tiles: Vec<Tile>, turn: client.chats.Progress) {
+fn attach_uncopied(
+    mut row: transcript.Row, tiles: Vec<Tile>, turn: client.chats.Progress, speaker: Speaker = .Agent
+) {
     let is_written = !(turn is .Running(_))
-    for file in move uncopied_files(row.text) {
+    for file in move uncopied_files(row.text, speaker) {
         let source = file.source
         let on_web = is_on_web(source)
         let name = if on_web && !file.label.is_empty() { file.label.clone() } else { file_name(source) }
@@ -46,17 +51,16 @@ fn attach_uncopied(mut row: transcript.Row, tiles: Vec<Tile>, turn: client.chats
             else if has_still(kind) { .Loading } else { .File }
         let one = transcript.RowAttachment {
             name: move name, symbol: icon_of(kind).symbol(), face: move face, still: still_of(kind)
-            path: if is_written || on_web { source.clone() } else { "" }
+            path: if is_written || on_web { source.clone() } else { "" }, place: .InText(source.clone())
         }
-        if row.style is .Chat { one.stand_at(file) }
+        one.say(one.name, row.style)
+        one.say(file.label, row.style)
         row.attachments.push(move one)
     }
 }
-/// In the words of the answer. What is no picture itself says there what it is.
-priv fn transcript.RowAttachment.stand_at(mut one: transcript.RowAttachment, shown: ShownFile) {
-    one.place = .InText(shown.source.clone())
-    if !one.still.has_caption() { return }
-    one.caption = if shown.label.is_empty() { one.name.clone() } else { shown.label.clone() }
+/// What is no picture itself says in an answer what it is. In a bubble it doesn't, as in the Swift app.
+priv fn transcript.RowAttachment.say(mut one: transcript.RowAttachment, words: str, style: transcript.MessageStyle) {
+    if style is .Chat && one.still.has_caption() && !words.is_empty() { one.caption = words.clone() }
 }
 priv fn still_of(kind: client.media.Kind) -> transcript.Still {
     match kind {
@@ -166,7 +170,7 @@ fn State.preview(s: State, row: transcript.RowId, index: u64, me: ui.Id) -> Opti
                 let files = stored(answer_files(t))
                 let (count, at) = (files.len(), index)
                 if n > 0 && t.parts[n - 1] is .Said(m) && !(t.progress is .Running(_)) {
-                    for one in move uncopied_files(message_text(m.text, m.more, s.bodies)) {
+                    for one in move uncopied_files(message_text(m.text, m.more, s.bodies), speaker_of(m.style)) {
                         // The browser opens those on the web, so they aren't among the ones to go through here.
                         if is_on_web(one.source) { if count < index { at -= 1 } }
                             else { files.push(.OnMachine { chat: s.chat.text.clone(), path: path_of(one.source) }) }
@@ -218,7 +222,7 @@ priv fn State.files_with(s: State, id: str, mut changed: Set<str>) -> Option<Til
                     found = .Some(.Kept(file.get().clone()))
                 }
                 if part is .Said(m) {
-                    if names_uncopied(message_text(m.text, m.more, s.bodies), id) {
+                    if names_uncopied(message_text(m.text, m.more, s.bodies), id, speaker_of(m.style)) {
                         let _ = changed.insert(t.id.clone())
                         found = .Some(if is_on_web(id) { .Web(id.clone()) } else { .Named(id.clone()) })
                     }

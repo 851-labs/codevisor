@@ -202,18 +202,19 @@ priv fn draw_attachment(
     let open = Msg.OpenAttachment { row: r.row.id, index: i, me }
     let below = if !has_caption || one.caption.is_empty() { 0.0 } else { CAPTION_GAP + g.p.line_height(.Caption) }
     let size = ui.Size { w: at.w, h: at.h - below }
+    let radius = r.row.picture_radius()
     match one.face {
         .Picture(image) => {
-            kit.images.thumbnail(mut v, "file", image, size, g.p, move open, .Inline)
+            kit.images.thumbnail(mut v, "file", image, size, g.p, move open, .Inline(radius))
             one.opens_menu(mut v, r.row.id, i)
-            one.still.draw_marks(mut v, size, g.p)
+            one.still.draw_marks(mut v, size, radius, g.p)
         }
         .File => {
             draw_chip(mut v, g, one, at.w, me, move open)
             one.opens_menu(mut v, r.row.id, i)
         }
         .OnDemand | .Loading | .Unavailable(_) => {
-            preview_notice(mut v, g.p, one, size, me, move open)
+            preview_notice(mut v, g.p, one, size, radius, me, move open)
             one.opens_menu(mut v, r.row.id, i)
         }
     }
@@ -249,10 +250,14 @@ priv fn draw_chip(mut v: ui.View<Msg>, g: DrawContext, one: RowAttachment, w: f3
     }
 }
 
+/// A picture in somebody else's message is as round as its bubbles.
+priv fn Row.picture_radius(row: Row) -> f32 {
+    if row.shape is .Reply && !(row.style is .Chat) { BUBBLE_RADIUS } else { kit.images.INLINE_RADIUS }
+}
 /// What lies over a preview that is no picture itself: an edge, and what it is.
-priv fn Still.draw_marks(still: Still, mut v: ui.View<Msg>, size: ui.Size, p: kit.Palette) {
+priv fn Still.draw_marks(still: Still, mut v: ui.View<Msg>, size: ui.Size, radius: f32, p: kit.Palette) {
     if still is .Picture { return }
-    let edge = ui.Style { radius: p.clamped_radius(8.0), border: .Some(p.separator), border_w: 1.0 }
+    let edge = ui.Style { radius: p.clamped_radius(radius), border: .Some(p.separator), border_w: 1.0 }
     kit.decoration(mut v, "edge", ui.Rect.new(0.0, 0.0, size.w, size.h), edge) { mut _v => }
     match still {
         .Picture => {}
@@ -304,11 +309,11 @@ test "a picture takes the room it was given before it came" {
 
 /// A missing preview need not mean a missing original. Keep its target and keyboard focus.
 priv fn preview_notice(
-    mut v: ui.View<Msg>, p: kit.Palette, one: RowAttachment, size: ui.Size, me: ui.Id, move open: Msg
+    mut v: ui.View<Msg>, p: kit.Palette, one: RowAttachment, size: ui.Size, radius: f32, me: ui.Id, move open: Msg
 ) {
     let alpha = if v.is_pressed(me) { 0.24f32 } else if v.is_hovered(me) { 0.18 } else { kit.markdown.FILL_ALPHA }
     let style = v.style(ui.Style {
-        radius: p.clamped_radius(8.0), bg: .Some(p.ink(alpha)), focus_for: me, clip_children: true
+        radius: p.clamped_radius(radius), bg: .Some(p.ink(alpha)), focus_for: me, clip_children: true
     })
     let box = ui.Box { style, w: .Fixed(size.w), h: .Fixed(size.h) }
     v.stack("file", box) { mut v =>
