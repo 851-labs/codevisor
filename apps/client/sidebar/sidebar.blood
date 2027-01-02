@@ -1,7 +1,7 @@
 namespace client.sidebar
 pub enum Msg {
     ToggleProperty(Property), Viewed(f32, f32), Looking(client.workspaces.WorkspaceId, core.RequestId)
-    Animate, Pause, Frame, Clock(i64), Tick, RefreshGit, RepaintGit, Syncing(core.RequestId)
+    Clock(i64), Tick, RefreshGit, RepaintGit, Syncing(core.RequestId)
     DatePreferences(str, i64), RetryWrite(core.RequestId), ForgetArchived(client.workspaces.WorkspaceId)
     StartIn(str), Move(str, Option<str>)
     History(client.workspaces.WorkspaceId, client.conversation.Msg), Cycle(bool)
@@ -31,7 +31,6 @@ pub struct State {
     /// What goes to every machine of the account. The feed keeps there what was read.
     pub preferences: client.filing.Preferences = client.filing.Preferences.new()
     priv details: Vec<Property>
-    priv spinner: Spinner = .Idle(0)
     priv clock: Clock = .Idle(0)
     priv git: Git = Git {}
     priv reader: Option<Reader> = .None
@@ -153,19 +152,6 @@ pub fn State.on(
                 s.git.refresh = .Scheduled
                 cmds.after(std.time.millis(60_000), .RefreshGit)
             }
-            return .None
-        }
-        .Animate => {
-            if s.spinner is .Idle(frame) && visible { s.schedule(frame, mut cmds) }
-            return .None
-        }
-        .Pause => {
-            if s.spinner is .Scheduled(frame) { s.spinner = .Stopping(frame) }
-            return .None
-        }
-        .Frame => {
-            s.spinner = s.spinner.advance(visible && s.working_in_view())
-            if s.spinner is .Scheduled(frame) { s.schedule(frame, mut cmds) }
             return .None
         }
         .Clock(ms) => {

@@ -70,6 +70,9 @@ pub enum Drift {
     /// The ink fades from 1 down to `low`, then starts over, `turn` of a `period_ns` ahead of the clock:
     /// one spoke of a spinner.
     Fade { period_ns: u64, low: f32, turn: f32 }
+    /// The ink is there in the steps whose bit `pattern` has, of `steps` of `step_ns` each, and gone in the others: one
+    /// dot of a small sign. Between two steps nothing is drawn.
+    Blink { step_ns: u64, steps: u32, pattern: u32 }
 }
 
 /// How a stroke is drawn: its width, its ink, the visible window of its arc length (`s0`..`s1`,
@@ -700,6 +703,11 @@ pub fn drifted(st: ui.engine.StrokeInst, d: ui.canvas.Drift, t_ns: u64) -> ui.en
             let at: f32 = cycle(t_ns, period_ns) + ui.clamp01(turn)
             let gone = if at >= 1.0 { at - 1.0 } else { at }
             scale_alpha(st, 1.0 - (1.0 - ui.clamp01(low)) * gone)
+        }
+        ui.canvas.Drift.Blink { step_ns, steps, pattern } => {
+            if step_ns == 0u64 || steps == 0u32 || steps > 32u32 { return st }
+            let step = ((t_ns / step_ns) % steps.to_u64()).to_u32()
+            if (pattern >> step) & 1u32 == 1u32 { st } else { scale_alpha(st, 0.0) }
         }
     }
 }

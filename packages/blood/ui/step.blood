@@ -177,6 +177,8 @@ pub struct Scene<Msg> {
     authority: ui.authority.ControlRegistry
     latch: ui.authority.DisplayedLatch
     auto_confirm: bool = true
+    /// Somebody can see some of the window. No spinner asks for its next step otherwise.
+    is_seen: bool = true
     /// Last prepared route revision owned by the previous code image.
     image_boundary: u64 = 0
     routing: ui.engine.Routing
@@ -409,7 +411,7 @@ pub fn Scene.wants_frame_now<Msg>(w: ui.Scene<Msg>) -> bool {
 @budget(max_heap_allocs: 0)
 pub fn Scene.next_deadline_ns<Msg>(w: ui.Scene<Msg>) -> Option<u64> {
     let best = w.eph.bar_deadline(w.shown_ns) ?? std.u64.MAX
-    if w.slab.shown.drifting is .Fades { best = std.num.min<u64>(best, w.shown_ns + ui.engine.FADE_STEP_NS) }
+    if w.is_seen && w.slab.shown.drifting is .At { due_ns } { best = std.num.min<u64>(best, due_ns) }
     if ui.engine.focus_wait_ends(w) is .Some(end) { best = std.num.min<u64>(best, end) }
     for later in w.later { if later.due_ns < best { best = later.due_ns } }
     if best == std.u64.MAX { .None } else { .Some(best) }

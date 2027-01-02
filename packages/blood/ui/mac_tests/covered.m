@@ -30,6 +30,8 @@ int main(void) {
         setenv("MISO_BACKGROUND", "rest", 1);
         class_replaceMethod(g_window.class, @selector(occlusionState), (IMP)unseen, "Q@:");
         [g_window.delegate windowDidChangeOcclusionState:[NSNotification notificationWithName:@"Test" object:g_window]];
+        take(UI_EV_SEEN);
+        CHECK(g_count == 1u && g_got[0].a == 0, "the app doesn't hear that nobody sees it");
 
         present(true);
         int first = ticks(0.8, true);
@@ -44,6 +46,9 @@ int main(void) {
         present(true);
         int again = ticks(0.8, true);
         CHECK(again >= 3, "%d", again);
+        CHECK(blood_ui_set_visible(g_host, 1u));
+        take(UI_EV_SEEN);
+        CHECK(g_count >= 1u && g_got[0].a == 1, "the app doesn't hear that it shows again");
         blood_ui_close(g_host);
         fprintf(stderr, "%d %d %d\n", first, later, again);
         puts("ok");

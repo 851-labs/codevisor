@@ -12,6 +12,37 @@ test "a window that nobody touches draws nothing" {
         assert (w, d.scene.wants_frame_now()) == (w, false)
     }
 }
+test "the first letter in an empty composer is there in a frame, and nothing moves on after it" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        open_workspace(mut d, "Add skin tones to the picker")
+        // Nothing can be sent before the chat knows its model.
+        for _ in 0..10 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.tab_to("Message")
+        rest(mut d)
+        for letter in ["a", "b"] {
+            let before = d.work.drawn
+            d.type_text(letter)
+            d.advance_ms(600)
+            // The key, what the editor says about its size, and the clock of the sidebar.
+            let drawn = d.work.drawn - before
+            assert ("$letter $drawn", drawn <= 4) == ("$letter $drawn", true)
+        }
+        // Send turned on with the first.
+        assert d.tab_to("Send")
+    }
+}
+test "chats at work move their small signs without drawing the window" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Add skin tones to the picker")
+    rest(mut d)
+    let before = d.work
+    d.advance_ms(4000)
+    // Once a second the sidebar says for how long they work. Their signs step eight times a second.
+    let (drawn, painted) = (d.work.drawn - before.drawn, d.work.painted - before.painted)
+    assert (drawn, drawn <= 10) == (drawn, true)
+    assert (painted, painted >= 24 && painted <= 34) == (painted, true)
+}
 test "a frame costs the same with ten times as many workspaces" {
     let few = open_window(1280.0, client.samples.long_snapshot(300))
     let many = open_window(1280.0, client.samples.long_snapshot(3000))

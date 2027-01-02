@@ -6,6 +6,8 @@ namespace ui.engine
 
 /// Event from the renderer: the watched glass in slot `a` lies over something dark if `b` is 1 (`UI_EV_GLASS`).
 pub const EV_GLASS: u32 = 1028u32
+/// Some of the window can be seen if `a` is 1, or none of it (`UI_EV_SEEN`). Only the Mac says so.
+pub const EV_SEEN: u32 = 1032u32
 priv const MAX_WATCHES: u64 = 63
 
 /// A watched piece of glass. Its place in the list, from 1, is its slot.

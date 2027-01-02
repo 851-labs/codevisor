@@ -3032,6 +3032,7 @@ uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
     if (visible) {
         pthread_mutex_lock(&s->mu);
         ui_shell_core_set_visible(&s->core, true);
+        if (s->covered) (void)inbox_push_locked(s, (HostEvent){ .kind = UI_EV_SEEN, .a = 1, .t_ns = shell_now_ns(s) });
         s->covered = false;
         wake = inbox_flush_repaint_locked(s);
         pthread_mutex_unlock(&s->mu);
@@ -3938,7 +3939,8 @@ uint64_t blood_ui_present_frame(
 
     if (!offscreen_only && on_main && shell_leaves_out_frame(s, any_active)) return 0;
 
-    bool pace = !offscreen_only && on_main && !s->headless && !s->in_live_resize && !tl_live_poll.in_callback;
+    bool by_timer = (flags & UI_PRESENT_TIMER) != 0;
+    bool pace = !by_timer && !offscreen_only && on_main && !s->headless && !s->in_live_resize && !tl_live_poll.in_callback;
     if (pace) {
         NSInteger hz = s->in_pane ? (NSInteger)guest_hz() : s->window.screen.maximumFramesPerSecond;
         s->paced = s->display_link != nil || s->in_pane;
@@ -3947,6 +3949,7 @@ uint64_t blood_ui_present_frame(
     if (!offscreen_only) {
         s->link_lingers = pace && !any_active;
         set_display_link_active(s, any_active || s->link_lingers);
+        if (by_timer && !any_active) trim_later(s);
     }
 
     uint32_t qn = (uint32_t)(quad_count < UINT32_MAX ? quad_count : UINT32_MAX);

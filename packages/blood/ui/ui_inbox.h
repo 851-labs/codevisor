@@ -40,6 +40,7 @@ static inline bool ui_inbox_is_never_drop(uint32_t kind) {
         case UI_EV_DROP:
         case UI_EV_LOOK:
         case UI_EV_PICTURE:
+        case UI_EV_SEEN:
             return true;
         default:
             return false;

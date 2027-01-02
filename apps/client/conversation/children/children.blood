@@ -11,10 +11,7 @@ namespace client.conversation
     pub attention: client.workspaces.Attention
 }
 
-@derive(Copy) enum ChildDots { Idle(u64), Scheduled(u64) }
-
 struct Children {
-    dots: ChildDots = .Idle(0)
     items: Vec<Child> = []
     panel: kit.PopoverState = .Closed
 }
@@ -35,14 +32,6 @@ fn Children.harness(c: Children) -> Option<str> {
     .Some(id.clone())
 }
 
-priv fn Children.frame(c: Children, p: kit.Palette, mut v: ui.View<Msg>) -> u64 {
-    if p.reduce_motion || !(v.springs.pref is .Full) { return 0 }
-    if c.dots is .Idle(_) && !(v.place_of(v.scope_id()) is .Some(at) && !at.is_seen()) {
-        v.tell(.AnimateChildren)
-    }
-    match c.dots { .Idle(i) | .Scheduled(i) => i }
-}
-
 fn Children.draw_count(c: Children, x: f32, y: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let count: u64 = 0
     for child in c.items { if child.attention is .Working { count += 1 } }
@@ -58,8 +47,7 @@ fn Children.draw_count(c: Children, x: f32, y: f32, p: kit.Palette, mut v: ui.Vi
             kit.ghost_button_action(mut v, label, true, .Children(.Toggle(at)))
             v.describe_help(label, "Show child agents")
             if count > 0 {
-                let frame = c.frame(p, mut v)
-                client.icons.working_dots(mut v, 15.0, 28.0, frame, p)
+                client.icons.working_dots(mut v, 15.0, 28.0, client.icons.may_move(v, p), p)
             } else if c.harness() is .Some(id) {
                 kit.draw_symbol(mut v, "logo", client.icons.for_harness(id), 15.0, 12.0, 0, p.secondary)
             } else {
@@ -127,8 +115,7 @@ fn Children.draw_panel(c: Children, p: kit.Palette, mut v: ui.View<Msg>) {
                         v.on_menu(.ArchiveChild(child.clone()))
                         v.describe_help(label, if detail.is_empty() { "Open child chat" } else { detail })
                         if child.attention is .Working {
-                            let frame = match c.dots { .Idle(i) | .Scheduled(i) => i }
-                            client.icons.working_dots(mut v, 19.0, 51.0, frame, p)
+                            client.icons.working_dots(mut v, 19.0, 51.0, client.icons.may_move(v, p), p)
                         } else { kit.draw_symbol(mut v, "icon", icon, 19.0, 16.0, 0, p.secondary) }
                         let top = if sub.is_empty() { 17.0 } else { 10.0 }
                         kit.place(mut v, "primary", ui.Rect.new(35.0, top, w - 69.0, 16.0)) { mut v =>
