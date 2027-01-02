@@ -55,6 +55,23 @@ test "the feed is there for somebody who turned it on, beside both lists, and le
     }
 }
 
+test "beside the bots the title of the feed stands behind the button for a new one, and an open post has only the way back" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        d.send_msg(.Learned(.Preference(.Changed(.Feed, .On(true)))))
+        for _ in 0..8 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        press(mut d, .Bots)
+        rest(mut d)
+        // Its row is called after the new posts as long as nobody has seen them.
+        d.click("Feed, 2 new posts")
+        rest(mut d)
+        assert d.rect_of("Feed").x >= d.rect_of("New Bot…").right()
+        d.click("Show 2 more replies")
+        rest(mut d)
+        assert d.shows("Back") && !d.shows("New Bot…")
+    }
+}
+
 test "the feed is open again after a start, whichever of its two settings comes first" {
     let before = State.new(client.samples.snapshot())
     before.choose(.Feed, .On(true))
