@@ -17,10 +17,12 @@ const generators = filesIn(here).filter((path) =>
 const contentsOf = (folders) =>
   new Map(folders.flatMap(filesIn).map((path) => [path, readFileSync(path, "utf8")]))
 
+const onlyChecks = process.argv.includes("--check")
+
 const run = (generator) => {
   const { status } = spawnSync(process.execPath, [generator], {
     cwd: dirname(generator),
-    stdio: "inherit"
+    stdio: ["ignore", onlyChecks ? "ignore" : "inherit", "inherit"]
   })
   if (status !== 0) throw new Error(`${relative(here, generator)} failed`)
 }
@@ -31,7 +33,7 @@ for (const generator of generators) run(generator)
 
 const changed = [...contentsOf(folders)].filter(([path, text]) => before.get(path) !== text)
 const names = changed.map(([path]) => relative(here, path)).join(", ")
-if (process.argv.includes("--check")) {
+if (onlyChecks) {
   for (const [path] of changed) writeFileSync(path, before.get(path) ?? "")
   if (changed.length > 0) {
     console.error(
