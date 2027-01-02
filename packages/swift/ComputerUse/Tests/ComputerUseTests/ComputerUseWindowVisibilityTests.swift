@@ -32,6 +32,14 @@ struct ComputerUseWindowVisibilityTests {
     #expect(UInt(bitPattern: CFArrayGetValueAtIndex(list, 1)) == 4_000_000_000)
   }
 
+  @Test("Notices when a click lifted the app over the window that the person works in")
+  func coveredWindow() {
+    #expect(computerUseIsCovered(7, by: 8, frontToBack: [1, 8, 7]))
+    #expect(!computerUseIsCovered(7, by: 8, frontToBack: [7, 1, 8]))
+    #expect(!computerUseIsCovered(7, by: 9, frontToBack: [1, 8, 7]))
+    #expect(!computerUseIsCovered(9, by: 8, frontToBack: [1, 8, 7]))
+  }
+
   @Test("Finds a window among those of the Space that shows")
   func visibleSpace() {
     let windows = [[kCGWindowNumber as String: 7]]
