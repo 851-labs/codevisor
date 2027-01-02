@@ -24,19 +24,19 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .RemovalDone(rest) => s.drop_finished_removals(rest, now)
         .HoldSelection(at) => if s.anchor is .End && s.holds_end() { s.anchor = at }
         .ResumeEnd(at) => if s.end_hold is .Quoting(since) && since == at { s.end_hold = .Free }
-        .ReachedEnd => if s.anchor is .Row { .. } && s.drag is .None && s.thumb_drag is .None && !s.holds_end() {
-            s.anchor = .End
+        .ReachedEnd => if s.anchor is .Row { .. } && !s.holds_end() {
+            match s.hand { .Free | .Pressed { .. } => s.anchor = .End, .Selects { .. } | .Thumb { .. } => {} }
         }
         .ThumbGrabbed { at, share, height } => {
             s.window_height = height
-            s.thumb_drag = .Some((at, share))
+            s.hand = .Thumb { at, share }
             s.focused = true
             s.stop_motion()
             s.overscroll = 0.0
             s.show_scrollbar(now)
         }
-        .ThumbDragged(share) => if s.thumb_drag is .Some((at, _)) {
-            s.thumb_drag = .Some((at, share))
+        .ThumbDragged(share) => if s.hand is .Thumb { at, .. } {
+            s.hand = .Thumb { at, share }
             s.anchor = s.anchor_at(share)
             s.prepare_nearby_rows()
         }
@@ -55,44 +55,43 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             s.leave_strip()
         }
         .Press { pos, clicks, extend, x, y } => {
-            s.pressed_at = .Some((x, y))
+            s.hand = .Pressed { x, y }
             s.begin_selection(pos, clicks, extend)
         }
         .Drag { x, y, from, height } => {
-            s.drag = .Some((x, y))
-            s.has_dragged = true
-            s.hover = .Text
-            let pull = if y < 0.0 { y } else if y > height { y - height } else { 0.0 }
-            if pull != 0.0 && s.drag_overshoot == 0.0 {
-                s.stop_and_anchor(from)
-                s.drag_timer_id += 1
-                cmds.after(DRAG_SCROLL_INTERVAL, .DragTimer(s.drag_timer_id))
+            let scrolls = match s.hand {
+                .Selects { overshoot, .. } => overshoot != 0.0
+                .Pressed { .. } => false
+                // The pane was closed, or something else ended it while the button was down.
+                .Free | .Thumb { .. } => return .None
             }
-            s.drag_overshoot = pull
+            let overshoot = if y < 0.0 { y } else if y > height { y - height } else { 0.0 }
+            s.hand = .Selects { x, y, overshoot }
+            s.hover = .Text
+            if overshoot != 0.0 && !scrolls {
+                s.stop_and_anchor(from)
+                s.autoscroll_count += 1
+                cmds.after(DRAG_SCROLL_INTERVAL, .DragTimer(s.autoscroll_count))
+            }
         }
-        .DragTimer(turn) => if turn == s.drag_timer_id && s.drag_overshoot != 0.0 && s.drag is .Some(_) {
+        .DragTimer(turn) => if s.hand is .Selects { overshoot, .. } && overshoot != 0.0 && turn == s.autoscroll_count {
             if s.anchor is .Row { row, within } {
-                s.anchor = .Row { row, within: within + std.num.clamp(s.drag_overshoot * 0.4, -40.0, 40.0) }
+                s.anchor = .Row { row, within: within + std.num.clamp(overshoot * 0.4, -40.0, 40.0) }
             }
             s.show_scrollbar(now)
             cmds.after(DRAG_SCROLL_INTERVAL, .DragTimer(turn))
         }
         .Release { pos, link } => {
-            if s.thumb_drag is .Some(_) {
-                s.thumb_drag = .None
+            let held = std.mem.replace(mut s.hand, .Free)
+            if held is .Thumb { .. } {
                 s.show_scrollbar(now)
                 return .None
             }
-            let click = !s.has_dragged
-            if s.selection is .Some(chosen) && s.has_dragged {
+            let click = !(held is .Selects { .. })
+            if s.selection is .Some(chosen) && !click {
                 let next = s.rows[pos.text_index].with_document(s.assets) { doc => chosen.extended_to(doc.text, pos) }
                 s.selection = .Some(next)
             }
-            s.drag = .None
-            s.pressed_at = .None
-            s.has_dragged = false
-            s.drag_overshoot = 0.0
-            s.drag_timer_id += 1
             cmds.select_text { => s.selected_text() }
             if click && link is .Some((row, link)) && s.rows[row].link_target(s.assets, link) is .Some(to) {
                 if s.footnote_position(s.rows[row].id, to) is .Some(at) {
@@ -173,14 +172,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             }
             cmds.context_menu(move m)
         }
-        .CancelDrag => {
-            s.thumb_drag = .None
-            s.drag = .None
-            s.has_dragged = false
-            s.drag_overshoot = 0.0
-            s.pressed_at = .None
-            s.drag_timer_id += 1
-        }
+        .CancelDrag => s.hand = .Free
         .Hover { what, bar } => {
             s.hover = what
             s.on_scrollbar_hover(bar, now)

@@ -5,7 +5,7 @@ namespace transcript
 
 /// Follow the moving end of the selection. Only mounted rows have a line the button could sit beside.
 fn draw_quote(mut v: ui.View<Msg>, g: DrawContext) {
-    if g.s.drag is .Some(_) || g.s.first_selected_message() is .None { return }
+    if g.s.hand is .Selects { .. } || g.s.first_selected_message() is .None { return }
     let chosen = g.s.selection ?? return
     let size = g.plan.page_size
     let end = size.h - size.cover

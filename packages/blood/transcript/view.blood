@@ -93,14 +93,14 @@ priv fn State.paint(
     v.always_tab()
     if s.has_window_page_keys { page_keys(mut v, s, place) }
     // Rows that fold or a long line that unwraps can bring the end back, and then the page follows it again.
-    let free = s.pressed_at is .None && s.thumb_drag is .None && !plan.is_busy()
+    let free = s.hand is .Free && !plan.is_busy()
     if s.anchor is .End && s.holds_end() && free && place.anchor is .Row { .. } {
         v.tell(.HoldSelection(place.anchor))
     }
     if s.anchor is .Row { .. } && plan.final_room_below < 0.5 && free && !s.holds_end() { v.tell(.ReachedEnd) }
     if free && !s.is_moving(v.now_ns) && s.overscroll == 0.0 { plan.remember_line(s, mut v) }
     // A selection can start beside the words.
-    if s.drag is .Some(_) { v.cursor(.Text) }
+    if s.hand is .Selects { .. } { v.cursor(.Text) }
     let heard = match s.speaking {
         .Nothing => true
         .Row(id) => plan.rows.any({ shown => s.rows[shown.row].id == id })
@@ -162,7 +162,7 @@ pub fn State.draw_tooltips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
 fn live_selection(plan: FrameLayout, mut v: ui.View<Msg>, s: State, h: f32) -> Option<kit.markdown.Selection> {
     let .Some(chosen) = s.selection else { return .None }
     let now = chosen
-    if s.drag is .Some((x, y)) && s.has_dragged {
+    if s.hand is .Selects { x, y, .. } {
         if plan.hit(mut v, s, x, std.num.clamp(y, 0.0, h)) is .Some(hit) {
             for shown in plan.rows {
                 if shown.row == hit.pos.text_index {

@@ -1,6 +1,17 @@
 /// The transcript's state and messages. Draw works out where everything is; its messages carry what they
 /// need from there, so handling one never measures text.
 namespace transcript
+/// What the left button holds.
+@derive(Copy) enum Hand {
+    Free
+    /// Down on the words, and not moved yet.
+    Pressed { x: f32, y: f32 }
+    /// The end of the selection, with where the pointer is and how far past an edge that is.
+    Selects { x: f32, y: f32, overshoot: f32 }
+    /// The thumb of the scroller: where the pointer took it, from its top, and where it has pulled it, 0 to 1.
+    Thumb { at: f32, share: f32 }
+}
+
 pub struct State {
     pub rows: Vec<Row> = []
     pub highlight: Mark = .None
@@ -56,18 +67,13 @@ pub struct State {
     priv overscroll: f32 = 0.0
     /// The window's height, for the rubber band.
     priv window_height: f32 = 600.0
-    /// Tells a drag's timer whether it is still wanted.
-    priv drag_timer_id: u64 = 0
+    /// So many times a drag began to scroll, which tells the last timer from those before.
+    priv autoscroll_count: u64 = 0
     /// The scroller while it shows, and the trackpad gesture that moves the page.
     priv scrollbar: Option<ui.engine.Bar> = .None
     priv trackpad_gesture: ui.engine.Swipe = ui.engine.Swipe {}
     priv selection: Option<kit.markdown.Selection> = .None
-    /// The pointer while it drags out a selection.
-    priv drag: Option<(f32, f32)> = .None
-    priv has_dragged: bool = false
-    priv pressed_at: Option<(f32, f32)> = .None
-    /// How far past an edge the drag is.
-    priv drag_overshoot: f32 = 0.0
+    priv hand: Hand = .Free
     priv hover: Hover = .Nothing
     priv focused: bool = false
     /// The panels of code that a person wrapped, or with `wraps_code` those that they didn't want so.
@@ -83,8 +89,6 @@ pub struct State {
     /// One row on a page that scrolls by itself.
     priv is_embedded_row: bool = false
     priv tips: kit.TooltipState = kit.TooltipState.new()
-    /// Where the pointer took the scroll thumb, from its top, and where it has pulled it, 0 to 1.
-    priv thumb_drag: Option<(f32, f32)> = .None
     priv empty_doc: kit.markdown.Doc = kit.markdown.Doc {}
     /// Messages between the composer and their bubble.
     priv send_animations: Vec<SendAnimation> = []
