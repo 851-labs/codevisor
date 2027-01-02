@@ -15,7 +15,19 @@ pub fn State.sandbox_news(s: State) -> Option<Msg> needs { client.sandboxes.BotH
     }
     .None
 }
-fn State.add_profiles(s: State, mut menu: ui.Menu<Msg>) {
+fn State.machines_menu(s: State, known: client.workspaces.Snapshot, mut cmds: ui.Cmds<Msg>) {
+    let menu = ui.Menu.new<Msg>()
+    for m in known.machines {
+        if !(m.reach is .Online(_)) { continue }
+        menu.item(m.name, .Editor(.Target(m.id.clone())))
+        if s.editor is .Loading(f) | .Editing(f) | .Failed(f, _) {
+            menu.checked(f.host is .Machine && f.target() == m.id)
+        }
+    }
+    if s.editor is .Loading(f) | .Editing(f) | .Failed(f, _) && f.action is .New { s.add_profiles(mut menu) }
+    cmds.pop_up(move menu)
+}
+priv fn State.add_profiles(s: State, mut menu: ui.Menu<Msg>) {
     if s.profiles is .Ready(all) {
         for p in all { menu.item("Sandbox · ${p.name}", .Host(.Pick(p.clone()))) }
     }

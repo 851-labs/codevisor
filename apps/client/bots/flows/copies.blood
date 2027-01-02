@@ -1,0 +1,94 @@
+/// A fork on another machine needs the repositories of the bot there. Each that is missing is set up first, in the
+/// sheet that does it for a new chat too, where the person can sign in to Git.
+namespace client.bots
+
+struct Copies {
+    ours: Catalog<Vec<api.Project>> = .Needed
+    theirs: Catalog<Vec<api.Project>> = .Needed
+    /// Each is set up once. The machine has the last word if that wasn't enough.
+    done: Vec<str> = []
+}
+priv fn is_settled(all: Catalog<Vec<api.Project>>) -> bool { all is .Ready(_) | .Failed(_) }
+
+/// Whether the fork has to wait for something, which this asks for.
+fn State.ask_copies(s: State, f: Form, known: client.workspaces.Snapshot, mut out: Vec<Msg>) -> bool
+    needs { client.workspaces.Bots } {
+    if !(f.action is .Fork && f.to is .Machine(_)) { return false }
+    let bot = s.find(f.key()) ?? return false
+    if bot.projects.is_empty() { return false }
+    if f.copies.ours is .Needed {
+        out.push(.Sent(.Ours, client.workspaces.Bots.ask(f.machine, .Projects)))
+    }
+    if f.copies.theirs is .Needed {
+        out.push(.Sent(.Theirs, client.workspaces.Bots.ask(f.target(), .Projects)))
+    }
+    if !is_settled(f.copies.ours) || !is_settled(f.copies.theirs) { return true }
+    let missing = f.missing(bot, known) ?? return false
+    out.push(.Editor(.SetUp(missing)))
+    true
+}
+/// A repository of the bot that the other machine lacks.
+fn Form.missing(f: Form, bot: api.Bot, known: client.workspaces.Snapshot) -> Option<client.projects.Candidate> {
+    let .Ready(ours) = f.copies.ours else { return .None }
+    let .Ready(theirs) = f.copies.theirs else { return .None }
+    for one in bot.projects {
+        if f.copies.done.contains(one.project_id) { continue }
+        let project = ours.find({ p => p.id == one.project_id }) ?? continue
+        let group = client.projects.group(project)
+        if theirs.any({ p => client.projects.group(p) == group }) { continue }
+        let name = if known.machine(f.machine) is .Some(m) { m.name.clone() } else { "" }
+        return .Some(client.projects.Candidate { machine: f.machine.clone(), name, project: project.clone() })
+    }
+    .None
+}
+fn Copies.receive(mut c: Copies, event: client.workspaces.BotEvent) {
+    let .Projects(answer) = event.answer else { return }
+    let list: Catalog<Vec<api.Project>> = match answer {
+        .Ok(all) => .Ready(all.clone()), .Err(why) => .Failed(why.message())
+    }
+    if c.ours is .Waiting(id) && id == event.id { c.ours = move list }
+    else if c.theirs is .Waiting(id) && id == event.id { c.theirs = move list }
+}
+
+/// What the window opens the sheet that adds projects for.
+pub struct Setup {
+    pub machine: client.workspaces.MachineId
+    /// Without one the person chooses.
+    pub from: Option<client.projects.Candidate> = .None
+}
+/// What this message needs that sheet for.
+pub fn State.setup_for(s: State, m: Msg) -> Option<Setup> {
+    if m is .Editor(.SetUp(from)) && s.editor is .Queued(f) {
+        return .Some(Setup { machine: f.target(), from: .Some(from.clone()) })
+    }
+    let machine = s.projects.machine() ?? return .None
+    if m is .Project(.New) { return .Some(Setup { machine }) }
+    if m is .Project(.Copy(from)) { return .Some(Setup { machine, from: .Some(from.clone()) }) }
+    .None
+}
+/// The machine of the bot whose projects are on screen.
+pub fn State.project_machine(s: State) -> Option<client.workspaces.MachineId> { s.projects.machine() }
+/// Whether something here waits for that sheet.
+pub fn State.awaits_setup(s: State) -> bool { s.editor is .Copying(_, _) || s.projects.is_adding() }
+/// The project is there, or the person gave up.
+pub fn State.set_up(mut s: State, added: Option<(client.workspaces.MachineId, api.Project)>) -> Option<Msg> {
+    if s.projects.is_adding() {
+        return match added {
+            .Some((machine, project)) => .Some(.Project(.Arrived(machine.clone(), project.clone())))
+            .None => .Some(.Project(.GaveUp))
+        }
+    }
+    let .Copying(f, id) = s.editor else { return .None }
+    let form = f.clone()
+    if added is .Some((_, project)) {
+        form.copies.done.push(id.clone())
+        if form.copies.theirs is .Ready(all) {
+            let more = all.clone()
+            more.push(project.clone())
+            form.copies.theirs = .Ready(move more)
+        }
+        s.editor = .Queued(move form)
+    } else { s.editor = .Editing(move form) }
+    s.sheet.open()
+    .None
+}

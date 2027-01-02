@@ -188,7 +188,6 @@ priv fn sample_answer(
         }
         .Delete(id) => { records.retain { item => item.id != id }; return .Deleted(.Ok(())) }
         .Projects => return .Projects(.Ok([repository("Design"), repository("Client")]))
-        .Folder(_) | .Clone(_) => return .Created(.Ok(repository("Library")))
         .Attach(id, project) | .Detach(id, project) => {
             for b in mut records {
                 if b.id != id { continue }

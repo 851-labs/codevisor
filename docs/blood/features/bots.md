@@ -28,9 +28,9 @@ Related Swift tests include [BotEditorModel](../../../packages/swift/CodevisorCo
 ## Left
 
 - [ ] (M) Open Full Transcript in a separate window and see when history is unavailable.
-- [ ] (M) Attach an existing Git project, create or clone one and remove the last project. Explain blocked removals and incompatible folders.
+- [x] Attach an existing Git project, create or clone one and remove the last project. Explain blocked removals and incompatible folders.
 - [x] Use bots on another machine, keep cached bots while offline and catch up on changes when it reconnects.
-- [ ] (L) Fork across machines and find or clone missing repositories on the destination.
+- [x] Fork across machines and find or clone missing repositories on the destination.
 - [ ] (L) Start a bot in a sandbox, verify its destination and retry a failed workspace link without making a second bot.
 - [ ] (M) Let a bot blink and look at the pointer, and show that it talks to another agent or waits for one. Now it breathes while it works, and keeps still while it sleeps.
 
@@ -91,4 +91,6 @@ Public bot messages arrive on the ordinary session socket. The machine socket ca
 
 With two scratch servers and a connection that could be cut, a bot was renamed, another was made and a third one replied while their machine was away. All three showed a second after it was back. A message written meanwhile said “Waiting to send” and went out by itself. The conversation says “Machine offline”, and an edit sheet or a page that failed while the machine was away asks again without a click. A new bot and a fork get their id before the machine hears of them and keep it through every try, so a lost answer leaves one bot and not two. If the bot shows up in the list of its machine before the answer does, the sheet closes.
 
-Forking works on the machine of the bot. A different destination needs the machine service to resolve a fleet identity, discover its repositories and connect to a provisioned sandbox. Sandbox provisioning, identity verification and retrying the workspace link are still open.
+Fork Bot offers every machine that is online. The models, the mascots and the finished fork are those of the chosen one, and the request goes to the machine of the bot. When that other machine lacks a repository of the bot, the sheet of a new chat sets it up first, with the sign-in to Git, and the fork goes on by itself. Giving up there returns to the form.
+
+Add Project lists the Git repositories of the bot’s machine and then those that only other machines have, which are cloned first. New Project… opens the same sheet as in Code, on the machine of the bot. A folder without Git or on another machine is refused with the reason. Sandbox provisioning, identity verification and retrying the workspace link are still open.

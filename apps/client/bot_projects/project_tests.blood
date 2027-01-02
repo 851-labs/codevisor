@@ -42,3 +42,40 @@ test "a failed checkout retries attachment without cloning twice" {
     s.is_back(machine)
     assert s is .Queued(_, .List)
 }
+
+priv fn copy_on(host: str, project: api.Project) -> client.projects.Candidate {
+    client.projects.Candidate {
+        machine: client.workspaces.MachineId { text: host.clone() }, name: host.clone(), project: project.clone()
+    }
+}
+
+test "a repository of another machine is offered once, and what the other sheet brings is attached" {
+    let b = api.Bot {
+        id: "bot", name: "Ink", server_id: "server", session_id: "", workspace_id: "", project_id: ""
+        root_path: "", symbol_name: "", harness_id: "", created_at: "", projects: [], is_archived: false
+        mascot: api.BotMascot { color: "mint", hat: "none", eyewear: "none" }
+    }
+    let machine = client.workspaces.MachineId { text: "local" }
+    let place = api.ProjectLocation {
+        id: "one", project_id: "lamp", server_id: "server", created_at: "", folder_path: "", is_git_repository: .Some(true)
+    }
+    let lamp = api.Project {
+        id: "lamp", name: "lamp", created_at: "", origin: .Codevisor, locations: [place], repo_key: .Some("git/lamp")
+    }
+    let shelf = api.Project { id: "shelf", name: "shelf", repo_key: .Some("git/shelf"), ..lamp.clone() }
+    let all = [copy_on("local", shelf), copy_on("b", lamp), copy_on("b", shelf), copy_on("c", shelf)]
+    let page = Page { machine: machine.clone(), bot: b, choices: [lamp] }
+    let offered = page.elsewhere(all)
+    assert offered.len() == 1 && offered[0].project.id == "shelf" && offered[0].machine.text == "b"
+    let cmds = ui.Cmds.new<Msg>()
+    for (host, folder) in [("local", true), ("b", true), ("local", false)] {
+        let s = State.Ready(page.clone())
+        s.on(.New, [], mut cmds)
+        assert s.is_adding()
+        let arrived = shelf.clone()
+        arrived.locations[0].is_git_repository = .Some(folder)
+        s.on(.Arrived(client.workspaces.MachineId { text: host.clone() }, arrived), [], mut cmds)
+        let is_attached = s is .Queued(_, .Attach("shelf"))
+        assert is_attached == (host == "local" && folder) && (is_attached || s is .Failed(_, .List, _))
+    }
+}

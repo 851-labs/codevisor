@@ -235,3 +235,28 @@ test "the current model belongs to the selected machine's first available harnes
     s.edit(.Retry, mut cmds)
     assert s.editor is .Loading(again) && again.models is .Needed && again.name == "Ink"
 }
+
+test "a fork to another machine is asked of its own one, and has the models of the other" {
+    let home = client.workspaces.MachineId { text: "local" }
+    let away = client.workspaces.MachineId { text: "cloud:b" }
+    let s = State.new()
+    s.directories = [Directory { machine: home.clone() }, Directory { machine: away.clone() }]
+    s.editor = .Editing(Form {
+        action: .Fork, machine: home.clone(), id: "ink", name: "Ink (fork)", made: .Chosen("first")
+        look: api.BotMascot { color: "sky", hat: "none", eyewear: "none" }, models: .Ready([])
+    })
+    let cmds = ui.Cmds.new<Msg>()
+    s.edit(.Target(away.clone()), mut cmds)
+    let .Loading(f) = s.editor else { return assert false }
+    assert f.machine == home && f.target() == away && f.name == "Ink (fork)" && f.look.color == "sky"
+    assert f.models is .Needed && f.made is .Unnamed
+    let form = f.clone()
+    form.models = .Ready([client.workspaces.BotModel { harness: "test", option: "model", value: "deep", title: "Deep" }])
+    let .Fork(id, request) = form.request(.Some("machine-b")) else { return assert false }
+    assert id == "ink" && request.to_machine == .Some("machine-b")
+    s.saved(form, home_bot("Ink"))
+    assert s.selected == .Some("bot:cloud:b:Ink") && s.directories[0].records.is_empty()
+    s.editor = .Editing(form.clone())
+    s.edit(.Target(home), mut cmds)
+    assert s.editor is .Loading(back) && back.to is .Home
+}

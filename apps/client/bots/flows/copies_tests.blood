@@ -1,0 +1,48 @@
+namespace client.bots
+
+priv fn repository(id: str, key: str) -> api.Project {
+    api.Project {
+        id: id.clone(), name: id.clone(), created_at: "", origin: .Codevisor, locations: []
+        repo_key: .Some(key.clone())
+    }
+}
+priv fn projects(id: u64, all: [api.Project]) -> client.workspaces.BotEvent {
+    client.workspaces.BotEvent { id: core.RequestId.new(id), answer: .Projects(.Ok(all.to_vec())) }
+}
+
+test "a fork sets up what the other machine lacks, each once, and goes on when the sheet is done" {
+    let (home, away) = (client.workspaces.MachineId { text: "a" }, client.workspaces.MachineId { text: "b" })
+    let bot = api.Bot {
+        id: "ink", name: "Ink", session_id: "ink", server_id: "", workspace_id: "", project_id: "", root_path: ""
+        symbol_name: "", harness_id: "", created_at: "", is_archived: false
+        mascot: api.BotMascot { color: "sunny", hat: "none", eyewear: "none" }
+        projects: [api.BotProject { project_id: id.clone(), folder_name: id.clone(), path: "", branch: "" }
+            for id in ["lamp", "shelf"]]
+    }
+    let known = client.workspaces.Snapshot {}
+    let form = Form {
+        action: .Fork, machine: home.clone(), to: .Machine(away.clone()), id: "ink", look: bot.mascot.clone()
+        copies: Copies { ours: .Waiting(core.RequestId.new(1)), theirs: .Waiting(core.RequestId.new(2)) }
+    }
+    assert form.missing(bot, known) is .None
+    form.copies.receive(projects(1, [repository("lamp", "git/lamp"), repository("shelf", "git/shelf")]))
+    form.copies.receive(projects(2, [repository("other id", "git/lamp")]))
+    let missing = form.missing(bot, known) ?? return assert false
+    assert missing.project.id == "shelf" && missing.machine == home
+
+    let s = State.new()
+    s.editor = .Queued(form.clone())
+    let step = Msg.Editor(.SetUp(missing.clone()))
+    assert s.setup_for(step) is .Some(setup) && setup.machine == away && setup.from is .Some(_)
+    let cmds = ui.Cmds.new<Msg>()
+    s.edit(.SetUp(missing.clone()), mut cmds)
+    assert s.awaits_setup()
+    assert s.set_up(.None) is .None
+    assert s.editor is .Editing(_) && !s.awaits_setup()
+    s.editor = .Queued(form.clone())
+    s.edit(.SetUp(missing.clone()), mut cmds)
+    // Even if the machine names the copy otherwise, nobody is asked twice.
+    assert s.set_up(.Some((away, repository("new", "renamed")))) is .None
+    let .Queued(next) = s.editor else { return assert false }
+    assert next.missing(bot, known) is .None
+}

@@ -106,8 +106,11 @@ fn State.drop(mut s: State, key: str, parent: Option<str>, before: Option<str>) 
     })
 }
 
-fn State.project_on(mut s: State, move m: client.bot_projects.Msg, mut cmds: ui.Cmds<Msg>) {
+fn State.project_on(
+    mut s: State, move m: client.bot_projects.Msg, projects: [client.projects.Candidate]
+    mut cmds: ui.Cmds<Msg>
+) {
     cmds.scope({ (move a: client.bot_projects.Msg) -> Msg => .Project(move a) }) { mut c =>
-        s.projects.on(move m, mut c)
+        s.projects.on(move m, projects, mut c)
     }
 }

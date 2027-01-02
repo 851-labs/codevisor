@@ -29,6 +29,9 @@ pub fn Dialog.show(mut d: Dialog, known: client.workspaces.Snapshot) {
     d.state = .Choosing
 }
 
+/// For somebody who has chosen the machine already.
+pub fn Dialog.show_on(mut d: Dialog, host: client.workspaces.MachineId) { d.state = suggestions(host, d.saved) }
+
 pub fn Dialog.on(
     mut d: Dialog, move m: Msg, known: client.workspaces.Snapshot, mut c: ui.Cmds<Msg>
 ) -> Option<Added> {

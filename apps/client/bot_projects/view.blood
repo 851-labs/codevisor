@@ -4,30 +4,15 @@ pub fn State.draw(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     v.col("projects", ui.Box { w: .Fixed(w), h: .Hug, align: .End, gap: kit.SPACE_S }) { mut v =>
         match s {
             .Closed => return
-            .Source(_, text) => {
-                kit.text_field(mut v, "path", "Folder or Git URL", text,
-                    kit.TextField { w: 320.0, prompt: "Folder on this machine or Git URL" }, p) { move t =>
-                    .Path(move t)
-                }
-                let state = kit.ControlState { is_enabled: !std.text.trim(text).is_empty() }
-                kit.button(mut v, "folder", "Use Folder", kit.Button { state }, p, .Folder)
-                kit.button(mut v, "back", "Back to Projects", kit.Button {}, p, .Close)
-                kit.button(mut v, "clone", "Clone Repository", kit.Button { state }, p, .Clone)
-            }
-            .Ready(page) => {
+            .Ready(page) | .Adding(page) => {
                 page.rows(.None, w, p, mut v)
-                if page.choices.is_empty() { note(mut v, "No projects on this machine", p) }
-                else if !page.choices.any({ x => page.can_add(x) }) {
-                    note(mut v, "No other Git repositories on this machine", p)
-                }
                 let menu = kit.PopUpButton { is_pull_down: true }
                 kit.pop_up_button(mut v, "add", "Add Project", "Add Project", menu, p, .Pick)
             }
             .Queued(page, task) | .Waiting(page, task, _) => {
                 page.rows(.Some(task.clone()), w, p, mut v)
                 let progress = match task {
-                    .List => "Loading projects…", .Create(_) => "Opening folder…"
-                    .Clone(_) => "Cloning repository…"
+                    .List => "Loading projects…"
                     .Attach(_) => "Attaching project…", .Detach(_) => "Removing project…"
                 }
                 note(mut v, progress, p)

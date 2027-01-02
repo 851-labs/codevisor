@@ -1,17 +1,18 @@
 namespace client.bot_projects
 
 pub enum Msg {
-    Show(client.workspaces.MachineId, api.Bot), Pick, Add(str), Remove(str), Source, Path(str)
-    Clone, Folder, Sent(core.RequestId), Retry, Close
+    Show(client.workspaces.MachineId, api.Bot), Pick, Add(str), Remove(str), Sent(core.RequestId), Retry, Close
+    /// The sheet that adds projects to a machine does these, and says what came of it.
+    New, Copy(client.projects.Candidate), Arrived(client.workspaces.MachineId, api.Project), GaveUp
 }
-enum Task { List, Create(str), Clone(str), Attach(str), Detach(str) }
+enum Task { List, Attach(str), Detach(str) }
 struct Page {
     machine: client.workspaces.MachineId
     bot: api.Bot
     choices: Vec<api.Project> = []
 }
 pub enum State {
-    Closed, Ready(Page), Source(Page, str), Queued(Page, Task), Waiting(Page, Task, core.RequestId)
+    Closed, Ready(Page), Adding(Page), Queued(Page, Task), Waiting(Page, Task, core.RequestId)
     Failed(Page, Task, str)
 }
 
@@ -23,40 +24,53 @@ pub fn State.count(s: State) -> u64 {
         .Closed => 0
         .Queued(p, .Attach(_)) | .Waiting(p, .Attach(_), _) => p.bot.projects.len() + 1
         .Queued(p, .Detach(_)) | .Waiting(p, .Detach(_), _) => p.bot.projects.len().saturating_sub(1)
-        .Ready(p) | .Source(p, _) | .Queued(p, _) | .Waiting(p, _, _) | .Failed(p, _, _) => p.bot.projects.len()
+        .Ready(p) | .Adding(p) | .Queued(p, _) | .Waiting(p, _, _) | .Failed(p, _, _) => p.bot.projects.len()
     }
 }
 pub fn State.changing(s: State) -> bool {
-    s is .Queued(_, .Attach(_) | .Detach(_) | .Create(_) | .Clone(_))
-        | .Waiting(_, .Attach(_) | .Detach(_) | .Create(_) | .Clone(_), _)
+    s is .Queued(_, .Attach(_) | .Detach(_)) | .Waiting(_, .Attach(_) | .Detach(_), _)
+}
+pub fn State.is_adding(s: State) -> bool { s is .Adding(_) }
+pub fn State.machine(s: State) -> Option<client.workspaces.MachineId> {
+    match s {
+        .Closed => .None
+        .Ready(p) | .Adding(p) | .Queued(p, _) | .Waiting(p, _, _) | .Failed(p, _, _) => .Some(p.machine.clone())
+    }
 }
 /// Its machine answers again, so the list that couldn't be read comes without a click. What would change something
 /// waits for the person.
 pub fn State.is_back(mut s: State, machine: client.workspaces.MachineId) {
     if s is .Failed(p, .List, _) && p.machine == machine { s = .Queued(p.clone(), .List) }
 }
-pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+/// `all` is what every machine has, for the repositories that this one can get.
+pub fn State.on(mut s: State, move msg: Msg, all: [client.projects.Candidate], mut cmds: ui.Cmds<Msg>) {
     if (s is .Waiting(_, _, _) | .Queued(_, _)) && !(msg is .Sent(_)) { return }
-    let clone_repo = msg is .Clone
     match move msg {
         .Show(machine, bot) => s = .Queued(Page { machine, bot }, .List)
-        .Close => if s is .Source(page, _) { s = .Ready(page.clone()) } else { s = .Closed }
+        .Close => s = .Closed
         .Retry => if s is .Failed(p, task, _) { s = .Queued(p.clone(), task.clone()) }
         .Pick => if s is .Ready(p) {
             let menu = ui.Menu.new<Msg>()
             for project in p.choices {
                 if p.can_add(project) { menu.item(project.name, .Add(project.id.clone())) }
             }
+            for one in p.elsewhere(all) { menu.item(one.project.name, .Copy(one.clone())) }
             if !menu.is_empty() { menu.line() }
-            menu.item("New Project…", .Source)
+            menu.item("New Project…", .New)
             cmds.pull_down(move menu)
         }
-        .Source => if s is .Ready(p) { s = .Source(p.clone(), "") }
-        .Path(path) => if s is .Source(p, _) { s = .Source(p.clone(), move path) }
-        .Clone | .Folder => if s is .Source(p, input) && !std.text.trim(input).is_empty() {
-            let path = std.text.trim(input)
-            let task: Task = if clone_repo { .Clone(path) } else { .Create(path) }
-            s = .Queued(p.clone(), move task)
+        .New | .Copy(_) => if s is .Ready(p) { s = .Adding(p.clone()) }
+        .GaveUp => if s is .Adding(p) { s = .Ready(p.clone()) }
+        .Arrived(machine, project) => if s is .Adding(p) {
+            let page = p.clone()
+            if machine != page.machine {
+                s = .Failed(move page, .List, "${project.name} is on another machine than this bot.")
+            } else if !page.can_add(project) {
+                s = .Failed(move page, .List, "${project.name} isn’t a Git repository, so a bot can’t use it.")
+            } else {
+                page.choices.push(project.clone())
+                s = .Queued(move page, .Attach(project.id.clone()))
+            }
         }
         .Add(id) => if s is .Ready(p) && p.choices.any({ x => x.id == id && p.can_add(x) }) {
             s = .Queued(p.clone(), .Attach(move id))
@@ -67,6 +81,20 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Sent(id) => if s is .Queued(p, task) { s = .Waiting(p.clone(), task.clone(), id) }
     }
 }
+/// Repositories that other machines have and this one doesn't, each once.
+fn Page.elsewhere(p: Page, all: [client.projects.Candidate]) -> Vec<client.projects.Candidate> {
+    let seen = Set.new<str>()
+    for x in p.choices { let _ = seen.insert(client.projects.group(x)) }
+    let out: Vec<client.projects.Candidate> = []
+    for one in all {
+        let x = one.project
+        if one.machine == p.machine || !(one.reach is .Online(_)) { continue }
+        if (x.is_bot ?? false) || (x.is_scratch ?? false) { continue }
+        if !x.locations.any({ l => l.is_git_repository ?? false }) { continue }
+        if seen.insert(client.projects.group(x)) { out.push(one.clone()) }
+    }
+    out
+}
 fn Page.can_add(p: Page, project: api.Project) -> bool {
     if (project.is_bot ?? false) || (project.is_scratch ?? false) { return false }
     if p.bot.projects.any({ item => item.project_id == project.id }) { return false }
@@ -76,8 +104,6 @@ pub fn State.ask(s: State) -> Option<Msg> needs { client.workspaces.Bots } {
     let .Queued(p, task) = s else { return .None }
     let q: client.workspaces.BotRequest = match task {
         .List => .Projects
-        .Create(path) => .Folder(path.clone())
-        .Clone(url) => .Clone(url.clone())
         .Attach(id) => .Attach(p.bot.id.clone(), id.clone())
         .Detach(id) => .Detach(p.bot.id.clone(), id.clone())
     }
@@ -91,21 +117,13 @@ pub fn State.answer(
     let page = p.clone()
     match e.answer {
         .Projects(.Ok(all)) => { page.choices = all.clone(); s = .Ready(move page) }
-        .Created(.Ok(x)) => {
-            if page.can_add(x) {
-                page.choices.push(x.clone())
-                s = .Queued(move page, .Attach(x.id.clone()))
-            } else {
-                s = .Failed(move page, .List, "This folder needs a Git repository on the bot’s machine.")
-            }
-        }
         .Saved(.Ok(b)) => {
             let machine = page.machine.clone()
             page.bot = b.clone()
             s = .Ready(move page)
             return .Some((machine, b.clone()))
         }
-        .Saved(.Err(error)) | .Projects(.Err(error)) | .Created(.Err(error)) => {
+        .Saved(.Err(error)) | .Projects(.Err(error)) => {
             s = .Failed(move page, task.clone(), error.message())
         }
         .Messages(_) | .Conversation(_) | .Threads(_)

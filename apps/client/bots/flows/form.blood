@@ -22,7 +22,7 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
     s.groups.draw_prompt(p, mut v, { (m: kit.DialogMsg) -> Msg => .Sheet(m) }) { move t => .Arrange(.Name(move t)) }
     let o = kit.Dialog { title: "New Bot", confirm_title: "Create", header: .Setup, w: kit.SETUP_WIDTH }
     match s.editor {
-        .Closed => return
+        .Closed | .Copying(_, _) => return
         .Target => { o.text = "No machines available"; o.can_confirm = false }
         .Loading(f) => {
             o.title = f.action.title()
@@ -71,7 +71,7 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
     let side = match s.editor {
         .Editing(f) | .Loading(f) => 72.0
         .Failed(f, _) => if f.action is .Delete { 0.0 } else { 72.0 }
-        .Closed | .Target | .Confirm(_) | .Queued(_) | .Saving(_, _) => 0.0
+        .Closed | .Target | .Confirm(_) | .Queued(_) | .Saving(_, _) | .Copying(_, _) => 0.0
     }
     kit.dialog_with_icon(mut v, "editor", s.sheet, o, p, { m => .Sheet(m) }, side, { mut v, size =>
         if s.editor is .Editing(f) | .Loading(f) | .Failed(f, _) && side > 0.0 { f.portrait(size, p, mut v) }
@@ -104,8 +104,10 @@ priv fn Form.portrait(f: Form, size: f32, p: kit.Palette, mut v: ui.View<Msg>) {
 priv fn State.identity(
     s: State, f: Form, known: client.workspaces.Snapshot, w: f32, p: kit.Palette, mut v: ui.View<Msg>
 ) {
+    let can_move = f.action is .New | .Fork
+    let target = f.target()
     let machine = if f.host is .Sandbox(profile) { "Sandbox · ${profile.name}" }
-        else if known.machine(f.machine) is .Some(m) { m.name.clone() } else { "Machine unavailable" }
+        else if known.machine(target) is .Some(m) { m.name.clone() } else { "Machine unavailable" }
     v.col("setup", ui.Box { h: .Hug, align: .Center, gap: kit.FORM_GAP }) { mut v =>
         kit.form_group(mut v, "identity", "", "", w, p) { mut v =>
             let first = kit.FormRow { title: "Name", is_read_by_control: true, is_first: true, w }
@@ -113,18 +115,18 @@ priv fn State.identity(
                 let field = kit.TextField { w: kit.max_form_control_width(w), prompt: "Bot name", is_plain: true }
                 kit.text_field(mut v, "value", "Bot name", f.name, field, p) { move t => .Editor(.Name(move t)) }
             }
-            let row = kit.FormRow { title: "Machine", is_read_by_control: f.action is .New, w }
+            let row = kit.FormRow { title: "Machine", is_read_by_control: can_move, w }
             let icon = if f.host is .Sandbox(_) { client.icons.Icon.Sandbox }
-                else if known.machine(f.machine) is .Some(host) { client.icons.for_machine(host.kind) }
+                else if known.machine(target) is .Some(host) { client.icons.for_machine(host.kind) }
                 else { client.icons.Icon.Machines }
-            if f.action is .New {
+            if can_move {
                 kit.form_row(mut v, "machine", row, p) { mut v =>
                     let look = kit.PopUpButton { is_borderless: true, symbol: icon.symbol(), chevrons: .Hidden }
                     let width = kit.pop_up_button_width(mut v, machine, look, p.metrics)
                     look.w = std.num.min(kit.max_form_control_width(w), width)
                     kit.pop_up_button(mut v, "pick", "Machine", machine, look, p, .Editor(.Machines))
                 }
-            } else if known.machine(f.machine) is .Some(_) {
+            } else if known.machine(target) is .Some(_) {
                 kit.form_row(mut v, "machine", row, p) { mut v =>
                     let width = kit.max_form_control_width(w) - 22.0
                     let name = kit.truncate(mut v, machine, p.font(.Body), width, .Middle)
@@ -141,8 +143,8 @@ priv fn State.identity(
         }
         if f.action is .Fork {
             let source = if s.find(f.key()) is .Some(b) { b.name.clone() } else { "this bot" }
-            let target = std.text.trim(f.name)
-            let name = if target.is_empty() { "the new bot" } else { target.clone() }
+            let typed = std.text.trim(f.name)
+            let name = if typed.is_empty() { "the new bot" } else { typed.clone() }
             let detail = if f.transfer { "All agents belonging to $source will be transferred to $name." }
                 else { "All agents will stay with $source." }
             kit.form_group(mut v, "agents", "Agents", detail, w, p) { mut v =>

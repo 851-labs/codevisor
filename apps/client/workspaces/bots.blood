@@ -29,7 +29,7 @@ pub struct BotModel {
 pub enum BotRequest {
     Threads(str), Messages(str, Option<i64>), Conversation(str, Option<i64>)
     Order(str, api.UpdateWorkspaceRequestSidebarOrder)
-    Projects, Folder(str), Clone(str)
+    Projects
     Sections, Put(Vec<api.SyncEntry>)
     Models
     List
@@ -46,7 +46,7 @@ pub enum BotAnswer {
     Messages(Result<ThreadPage, api.Failure>)
     Conversation(Result<api.BotConversationPage, api.Failure>)
     Ordered(Result<api.Workspace, api.Failure>)
-    Projects(Result<Vec<api.Project>, api.Failure>), Created(Result<api.Project, api.Failure>)
+    Projects(Result<Vec<api.Project>, api.Failure>)
     Sections(Result<api.SyncDocument, api.Failure>)
     Models(Result<Vec<BotModel>, api.Failure>)
     Listed(Result<Vec<api.Bot>, api.Failure>)

@@ -216,6 +216,7 @@ priv fn refresh_features(
 }
 
 priv fn apply_features(mut host: client.workspaces.Machine, info: api.ServerInfo, server: Server) {
+    host.server_id = info.id.clone()
     host.simulators = simulator_support(info.features)
     host.upload_limit = if info.max_upload_bytes is .Some(n) && n > 0 { .Some(n.to_u64()) } else { .None }
     // A second server in a folder is there for trials with two machines, so it is as good as another one.

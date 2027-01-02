@@ -1,0 +1,25 @@
+/// A bot that needs a project on its machine uses the sheet that adds one.
+namespace client.window
+
+fn State.bot_project_sources(s: State) -> Vec<client.projects.Candidate> {
+    s.chosen.projects.sources(s.bots.project_machine(), s.known.machines)
+}
+fn State.set_up_for_bot(mut s: State, setup: client.bots.Setup, mut cmds: ui.Cmds<Msg>) {
+    if !(s.adding.state is .Closed) {
+        // Another project is on its way there. That one comes first.
+        s.adding.state.show()
+        s.bot_project(.None, mut cmds)
+        return
+    }
+    if setup.from is .Some(from) {
+        s.adding.state.setup(setup.machine.clone(), from.machine.clone(), from.project.clone())
+    } else { s.adding.show_on(setup.machine) }
+    s.windows.between.adds_in = .Main
+    cmds.focus_in(client.add_project.region_id())
+}
+fn State.bot_project(mut s: State, added: Option<client.add_project.Added>, mut cmds: ui.Cmds<Msg>) {
+    let what: Option<(client.workspaces.MachineId, api.Project)> = if added is .Some(a) {
+        .Some((a.machine.clone(), a.project.clone()))
+    } else { .None }
+    if move s.bots.set_up(what) is .Some(m) { s.handle(.Bots(move m), mut cmds) }
+}

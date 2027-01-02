@@ -55,6 +55,8 @@ pub fn DesktopSupport.available(s: DesktopSupport) -> bool { s is .LinuxSetup | 
 @derive(Eq, Show) pub struct SandboxOrigin { pub provider: str, pub owner: str }
 @derive(Eq, Show) pub struct Machine {
     pub id: MachineId, pub name: str, pub kind: MachineKind, pub reach: Reach
+    /// What its server calls itself, and what the other machines of the person know it by. Empty until it has answered.
+    pub server_id: str = ""
     pub desktop: DesktopSupport = .Unsupported
     pub sandbox: Option<SandboxOrigin> = .None
     pub simulators: SimulatorSupport = .Unavailable
