@@ -120,7 +120,10 @@ fn Repository.receive(r: Repository, answer: client.projects.GitAnswer, mut c: u
         }
         .Source(.Err(_)) => .Failed(r.clone(), "The source project can’t be read on its machine.")
         .Files(.Err(_)) => .Failed(r.clone(), "Couldn’t read the chosen environment files.")
-        .Published(.Err(_)) => .Failed(r.clone(), "Couldn’t publish. Check the URL and Git access on the source.")
+        .Published(.Err(why)) => {
+            if needs_sign_in(why) && host(r.url) is .Some(site) { return .Queued(r.clone(), .Status(site.clone())) }
+            .Failed(r.clone(), "Couldn’t publish. Check the URL and Git access on the source.")
+        }
         .Access(.Ok(access)) => {
             if access.ok { return r.clone_request() }
             if access.code is .Some(.AuthFailed) | .Some(.RepoNotFound) {
