@@ -1,0 +1,21 @@
+namespace client.desktop_setup.pane
+
+priv struct Page { phase: client.desktop_setup.flow.Phase, size: Size, pressed: u64 = 0 }
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) { draw(s.phase, "Workshop", s.size, kit.standard_palette(false), mut v) }
+    fn on(mut s: Page, _msg: Msg, mut _cmds: ui.Cmds<Msg>) { s.pressed += 1 }
+}
+
+test "however much a package manager says, Try Again stays in sight and works" {
+    for size in [Size.Pane, .Card] {
+        for lines in [1u64, 200] {
+            let reason = ""
+            for i in 0..lines { reason.push("E: Failed to fetch package $i. ") }
+            let d = kit.testing.TestWindow.open(500.0, 400.0, Page { phase: .Failed(reason, .SetUp), size })
+            let button = d.rect_of("Try Again")
+            assert button.y > 0.0 && button.bottom() <= 400.0
+            d.click("Try Again")
+            assert d.page.pressed == 1
+        }
+    }
+}

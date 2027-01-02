@@ -29,6 +29,14 @@ priv fn question(q: client.desktop_setup.flow.Confirmation, machine: str) -> (st
     }
 }
 
+/// What went wrong can be the whole output of a package manager, so it scrolls and the button under it stays in sight.
+priv fn message(mut v: ui.View<Msg>, text: str, style: ui.StyleId, pane: bool, p: kit.Palette) {
+    let room = ui.Box { w: .Fill, h: .Hug, max_h: if pane { 200.0 } else { 96.0 } }
+    kit.scroll.area(mut v, "room", p, room, kit.scroll.ScrollAreaStyle {}) { mut v =>
+        v.col("all", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v => v.text("message", text, style) }
+    }
+}
+
 pub fn draw(phase: client.desktop_setup.flow.Phase, machine: str, size: Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let pane = size is .Pane
     let gap = if pane { 12.0f32 } else { 8.0f32 }
@@ -95,12 +103,12 @@ pub fn draw(phase: client.desktop_setup.flow.Phase, machine: str, size: Size, p:
                     kit.button(mut v, "remove", action, button, p, .Setup(.Remove))
                 }
                 .Failed(reason, retry) => {
-                    v.text("message", reason, quiet)
+                    message(mut v, reason, quiet, pane, p)
                     let action: client.desktop_setup.flow.Msg = if retry is .SetUp { .SetUp } else { .Check }
                     kit.button(mut v, "retry", "Try Again", button, p, .Setup(action))
                 }
                 .NeedsAdministrator(reason, command) => {
-                    v.text("message", reason, quiet)
+                    message(mut v, reason, quiet, pane, p)
                     v.text("command", command, label)
                     if !pane { kit.button(mut v, "terminal", "Run in Terminal", button, p, .Terminal) }
                     kit.button(mut v, "copy", "Copy Command", button, p, .CopyCommand(command.clone()))

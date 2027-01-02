@@ -213,6 +213,14 @@ describe("starting the desktop as the server's own account", () => {
     expect(machine.changes.count).toBe(1)
   })
 
+  it("says which folder is open to others when that is why the desktop isn't shared", async () => {
+    const reason = "/home/ada can be changed by other accounts (mode 775, belongs to uid 1001)"
+    const machine = fakeMachine({ files: UBUNTU, folderIsOpenToOthers: reason })
+    const starting = machine.manager.start()
+    await expect(starting).rejects.toMatchObject({ status: 500 })
+    await expect(starting).rejects.toThrow(`The desktop didn't start: ${reason}.`)
+  })
+
   it("doesn't call a desktop ready when its socket appears and is gone again a moment later", async () => {
     const machine = fakeMachine({ files: UBUNTU, socketVanishesAfterPolls: 5 })
     await expect(machine.manager.start()).rejects.toMatchObject({ status: 500 })

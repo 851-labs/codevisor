@@ -360,6 +360,13 @@ export const makeDesktopManager = (options: DesktopManagerOptions): DesktopManag
     return layout
   }
 
+  const whyItDidntStart = async (runs: DesktopService, layout: DesktopLayout): Promise<string> => {
+    const socket = locate(layout.socket)
+    const isRefused = socket.problem === "foreign" || socket.problem === "exposed"
+    const reason = isRefused ? `: ${socket.detail}` : ""
+    return `The desktop didn't start${reason}.\n${await runs.recentLog()}`
+  }
+
   const start = async (asked: StartOptions): Promise<DesktopStatus> => {
     const missing = await missingPrograms(system)
     if (missing.length > 0)
@@ -382,7 +389,7 @@ export const makeDesktopManager = (options: DesktopManagerOptions): DesktopManag
     const layout = await startUnder(runs, other)
     const up = await staysUp(layout)
     changed()
-    if (!up) throw new HttpFailure(500, `The desktop didn't start.\n${await runs.recentLog()}`)
+    if (!up) throw new HttpFailure(500, await whyItDidntStart(runs, layout))
 
     return status()
   }
