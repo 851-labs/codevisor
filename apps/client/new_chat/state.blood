@@ -139,8 +139,11 @@ pub enum Msg {
 }
 fn State.host(s: State, known: client.workspaces.Snapshot) -> Option<view client.workspaces.Machine> {
     if s.first is .Some(page) && page.there is .Some(id) { return known.machine(id) }
-    if s.host.machine is .Some(id) { return known.machine(id) }
-    for m in known.machines { if m.reach is .Online(_) { return .Some(m) } }
+    if s.host.machine is .Some(id) {
+        let chosen = known.machine(id)?
+        if chosen.takes_new_work() { return .Some(chosen) }
+    }
+    for m in known.machines { if m.reach is .Online(_) && m.takes_new_work() { return .Some(m) } }
     .None
 }
 fn State.project(s: State) -> Option<view api.Project> {

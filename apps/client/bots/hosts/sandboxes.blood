@@ -20,7 +20,7 @@ pub enum HostChange {
 /// The machine that asks the provider: the one of the form, unless that is rented itself.
 priv fn renter(home: client.workspaces.MachineId, known: client.workspaces.Snapshot)
     -> Option<client.workspaces.MachineId> {
-    let able = [m.id.clone() for m in known.machines if m.reach is .Online(_) && !(m.kind is .Sandbox)]
+    let able = [m.id.clone() for m in known.machines if m.reach is .Online(_) && m.takes_new_work()]
     if able.contains(home) { .Some(home.clone()) } else if able.is_empty() { .None } else { .Some(able[0].clone()) }
 }
 /// `stored`: whether what has to outlive a crash is on the disk.
@@ -56,7 +56,7 @@ fn State.machines_menu(s: State, known: client.workspaces.Snapshot, mut cmds: ui
     let menu = ui.Menu.new<Msg>()
     let .Loading(f) | .Editing(f) | .Failed(f, _) = s.editor else { return }
     for m in known.machines {
-        if !(m.reach is .Online(_)) { continue }
+        if !(m.reach is .Online(_)) || !m.takes_new_work() { continue }
         menu.item(m.name, .Editor(.Target(m.id.clone())))
         menu.checked(f.host is .Machine && f.target() == m.id)
     }

@@ -87,6 +87,8 @@ pub fn Machine.power(m: Machine) -> Power { if m.sandbox is .Some(box) { box.pow
 pub fn Machine.profile(m: Machine) -> Option<view SandboxProfile> {
     if m.sandbox is .Some(box) && box.profile is .Some(one) { .Some(one) } else { .None }
 }
+/// A sandbox belongs to the chat or the bot that it was made for, so nothing new is begun on it.
+pub fn Machine.takes_new_work(m: Machine) -> bool { !(m.kind is .Sandbox) }
 /// Somebody would expect an answer, and there is none.
 pub fn Machine.is_away(m: Machine) -> bool { m.reach is .Offline { .. } && m.power() is .Awake }
 // Independent: a rented machine is reached or not like any other, and every kind can have a limit for files.
@@ -271,6 +273,8 @@ pub fn Snapshot.machine(s: Snapshot, id: MachineId) -> Option<view Machine> {
     for m in s.machines { if m.id == id { return .Some(m) } }
     .None
 }
+/// How many machines a new chat or bot can be made on.
+pub fn Snapshot.host_count(s: Snapshot) -> u64 { s.machines.count({ m => m.takes_new_work() }) }
 /// Whether it hasn't answered since the start, so that what it says next is from before.
 pub fn Snapshot.is_connecting(s: Snapshot, id: MachineId) -> bool {
     s.machine(id) is .Some(m) && m.reach is .Connecting

@@ -15,9 +15,8 @@ Orchard is the made-up provider of the sample app. These items stay open until t
 - [x] (S) Call off a sandbox that is still being set up, or whose setup failed, and not pay for it.
 - [x] (M) Go on in the same chat when its machine drops out and comes back, with what I sent meanwhile.
 - [x] (S) Keep the chat in front when its sandbox moves to a new device, and go on with what I wrote meanwhile.
-- [ ] (S) Read why I can’t create a worktree in a sandbox. Built, and waits for a look in the connected app.
 - [x] (M) Wake a paused machine by hand or by sending. Hold further messages until the same machine reconnects.
-- [ ] (S) Tell whether my machine failed, is being removed, was archived or has an unknown status and show the next safe action. Verification waits for Swift pictures and provider access.
+- [x] (S) Tell whether my machine failed, is being removed, was archived or has an unknown status and show the next safe action.
 - [x] (M) Keep my providers and profiles across restarts and on my other devices.
 - [x] (S) Find the chats of archived sandboxes in the archive, by their own names.
 - [x] (S) Read that Cloud keeps my keys and sign-ins, and choose whether to enable sandboxes.
@@ -25,7 +24,7 @@ Orchard is the made-up provider of the sample app. These items stay open until t
 - [ ] (S) Choose which of my Macs runs the sandboxes, or see that none can. Needs a real Mac.
 - [x] (L) See what each provider wants to know, with its required and advanced fields, its limits and why it refused.
 - [ ] (S) See what a GPU costs per hour while I choose one. Built, and waits for a trial with a provider that has GPUs.
-- [ ] (M) Start a chat from my rebuilt image. Verification waits for provider access.
+- [x] (M) Start a chat from an image of my own.
 - [x] (M) Pick a saved profile for a bot and keep my edits if its machine cannot start.
 - [ ] (M) Check each machine’s version, see partial or missing reports, review update details, apply an update and check again after a failure. Checking was tried with a real sandbox. Updating one with the Cloud’s runner waits for a release that is newer than it.
 - [ ] (S) Restore a chat on a second device that was signed in when it was archived. Built, and waits for a trial with two apps.
@@ -37,6 +36,7 @@ Orchard is the made-up provider of the sample app. These items stay open until t
 
 - Settings → Sandboxes. Show consent for cloud-held keys and sign-ins, enabling, no providers, vendor chooser, eligible Mac selection or none available. Separate provider account from reusable profiles and running instances. Load vendor-defined steps, required and advanced fields, generated values and host maximums. Show cost including GPU while running, image preinstall instructions and copy. Save, edit, confirm deletion of profile or provider with profiles. Handle in-use constraints and failed changes.
 - Integrations have no page on a computer, as in today's Mac app, where only the iPhone has one. The server of the computer uploads its Git sign-ins, projects, plugins and accounts to the Cloud by itself (`environment-upload.ts`), so a sandbox has what the computer has.
+- New Chat and New Bot list machines and sandbox profiles, never a sandbox that is already there, as in today's app. It belongs to the chat or bot that it was made for, so nobody has to read why it can't have a worktree.
 - A running machine has no button of its own to remove it, as in today's app: archiving its chat or deleting its bot ends it, and a card says it when it stays.
 - Check versions per sandbox, distinguish checking, up to date, partial/no version, update available, Details, apply, failed and Check Again. Long lists group by provider with Other Profiles and Chat Backups.
 

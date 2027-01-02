@@ -70,7 +70,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, shows: bool, read:
     let out: Vec<Msg> = []
     if s.editor is .Target {
         for m in known.machines {
-            if m.reach is .Online(_) { out.push(.Editor(.Target(m.id.clone()))); break }
+            if m.reach is .Online(_) && m.takes_new_work() { out.push(.Editor(.Target(m.id.clone()))); break }
         }
     }
     s.ask_editor(known, mut out)
