@@ -90,6 +90,7 @@ priv fn exchange(request: server.http.Request, mut connection: server.http.Conne
     send_body(mut connection, far, is_chunked)?
 
     let .Ok(answer) = try far.answer(request.method, { => connection.is_gone() }) else { return turned_away(502) }
+    if answer.status == 407 { return turned_away(502) }
     far.relay_body(request, answer, mut connection)?
     .Written
 }
