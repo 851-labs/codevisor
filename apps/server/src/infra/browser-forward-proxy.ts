@@ -80,6 +80,11 @@ export function forwardBrowserHTTP(
     response.writeHead(502, { "Content-Length": "0", Connection: "close" }).end()
   })
   upstream.once("response", (incoming) => {
+    if (incoming.statusCode === 407) {
+      incoming.resume()
+      response.writeHead(502, { "Content-Length": "0" }).end()
+      return
+    }
     response.writeHead(incoming.statusCode ?? 502, browserForwardHeaders(incoming.headers))
     incoming.on("error", () => response.destroy())
     incoming.pipe(response)
