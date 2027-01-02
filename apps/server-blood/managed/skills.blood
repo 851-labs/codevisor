@@ -126,7 +126,6 @@ priv fn entry_in(name: str, archive: Vec<u8>) -> Option<server.gateway.SkillEntr
     .Some(server.gateway.SkillEntry {
         name: name.clone(),
         summary: if has_description { heading.said("description") } else { name.clone() },
-        is_builtin: false,
         composer,
         source: .Archived { body: std.text.trim(if server.skills.heading_in(document) is .Some(_) { server.skills.body_of(document) } else { document.clone() }), files },
     })

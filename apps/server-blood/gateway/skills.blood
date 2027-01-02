@@ -1,8 +1,16 @@
 namespace server.gateway
 
-pub struct SkillEntry { pub name: str, pub summary: str, pub is_builtin: bool, pub composer: Option<str> = .None, pub source: SkillSource }
+pub struct SkillEntry { pub name: str, pub summary: str, pub composer: Option<str> = .None, pub source: SkillSource }
 
 pub enum SkillSource { Execute { gates: Vec<str> }, Packaged { text: str }, Saved, Archived { body: str, files: Vec<server.syncing.PackedFile> }, Plugin { id: str, plugin: str, skill: str } }
+
+/// Whether it comes with Codevisor, and is no skill of the person.
+pub fn SkillEntry.is_builtin(skill: SkillEntry) -> bool {
+    match skill.source {
+        .Execute { .. } | .Packaged { .. } => true,
+        .Saved | .Archived { .. } | .Plugin { .. } => false,
+    }
+}
 
 pub struct SkillReading { pub text: str, pub is_error: bool }
 
@@ -19,10 +27,10 @@ pub fn skills_for(app: server.app.App, servers: Vec<server.values.Value>, chat: 
 
 pub fn guides_for(app: server.app.App, gates: Vec<str>) -> Vec<SkillEntry> {
     let guide = app.toolbox.execute_skill()
-    let guides: Vec<SkillEntry> = [SkillEntry { name: guide.said("name"), summary: guide.said("summary"), is_builtin: true, source: .Execute { gates: gates.clone() } }]
+    let guides: Vec<SkillEntry> = [SkillEntry { name: guide.said("name"), summary: guide.said("summary"), source: .Execute { gates: gates.clone() } }]
     for skill in app.toolbox.skills() {
         if skill.owned("gate") is .Some(gate) { if !gates.contains(gate) { continue } }
-        guides.push(SkillEntry { name: skill.said("name"), summary: skill.said("summary"), is_builtin: true, composer: skill.owned("composer"), source: .Packaged { text: skill.said("text") } })
+        guides.push(SkillEntry { name: skill.said("name"), summary: skill.said("summary"), composer: skill.owned("composer"), source: .Packaged { text: skill.said("text") } })
     }
     guides
 }
@@ -30,11 +38,11 @@ pub fn guides_for(app: server.app.App, gates: Vec<str>) -> Vec<SkillEntry> {
 pub fn chat_skills(app: server.app.App, project: Option<str>, chat: Option<str>) -> Vec<SkillEntry> needs { server.app.AppHost } fails { server.sandbox.ToolProblem } { skills_for(app, servers_on(app, project, chat)?, chat)? }
 
 pub fn composer_skills(skills: Vec<SkillEntry>) -> server.values.Value {
-    server.values.list([server.values.object().with_flag("builtin", skill.is_builtin).with_text("name", skill.name).with_some_text("description", skill.composer) for skill in skills if !skill.is_builtin || skill.composer is .Some(_)])
+    server.values.list([server.values.object().with_flag("builtin", skill.is_builtin()).with_text("name", skill.name).with_some_text("description", skill.composer) for skill in skills if !skill.is_builtin() || skill.composer is .Some(_)])
 }
 
 pub fn listed_skills(skills: Vec<SkillEntry>) -> server.values.Value {
-    let shown = [server.values.object().with_text("name", skill.name).with_text("summary", skill.summary).with_flag("builtin", skill.is_builtin).with_some_text("composer", skill.composer) for skill in skills]
+    let shown = [server.values.object().with_text("name", skill.name).with_text("summary", skill.summary).with_flag("builtin", skill.is_builtin()).with_some_text("composer", skill.composer) for skill in skills]
     server.values.object().with("skills", server.values.list(shown))
 }
 
@@ -54,8 +62,8 @@ pub fn read_skill(app: server.app.App, skills: Vec<SkillEntry>, name: Option<str
 
 pub fn skills_description(skills: Vec<SkillEntry>) -> str {
     let lines = [ABOUT_SKILLS.clone(), ""].to_vec()
-    for skill in skills { if skill.is_builtin { lines.push(summary_line(skill)) } }
-    let saved = [skill.clone() for skill in skills if !skill.is_builtin]
+    for skill in skills { if skill.is_builtin() { lines.push(summary_line(skill)) } }
+    let saved = [skill.clone() for skill in skills if !skill.is_builtin()]
     if saved.len() == 0 { return std.text.join(lines, "\n") }
     lines.push("")
     lines.push("The user's skills:")
@@ -98,13 +106,13 @@ pub fn saved_skills(app: server.app.App) -> Vec<SkillEntry> needs { server.app.A
     for skill in server.skills.skills_in(folder) {
         if reserved.contains(skill.folder_name) { continue }
         let summary = if skill.heading.description is .Some(said) { said.clone() } else { skill.heading.name.clone() }
-        shown.push(SkillEntry { name: skill.folder_name.clone(), summary, is_builtin: false, composer: skill.heading.description.clone(), source: .Saved })
+        shown.push(SkillEntry { name: skill.folder_name.clone(), summary, composer: skill.heading.description.clone(), source: .Saved })
     }
     shown
 }
 
 priv fn skill_text(app: server.app.App, skill: SkillEntry, file: str) -> Option<str> needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
-    if skill.is_builtin && file != "" { fail problem("it has no supporting files to read") }
+    if skill.is_builtin() && file != "" { fail problem("it has no supporting files to read") }
     match skill.source {
         .Execute { gates } => .Some(execute_guide(app, gates)),
         .Packaged { text } => .Some(text.clone()),

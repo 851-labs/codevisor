@@ -1,5 +1,7 @@
 namespace server.opencode
 
+/// What was chosen. Without a choice OpenCode's own default counts.
+// Independent: OpenCode has modes that any of its models can run, and remembers each choice without the other.
 pub struct Choice { pub model: Option<ModelRef> = .None, pub agent: Option<str> = .None }
 
 pub enum Change { Model { model: ModelRef }, Agent { agent: str } }

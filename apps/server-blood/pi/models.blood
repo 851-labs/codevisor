@@ -2,6 +2,7 @@ namespace server.pi
 
 pub struct Model { pub id: str, pub provider: str, pub name: Option<str>, pub context_window: Option<f64> }
 
+// Independent: Pi reports its model and its level each on its own, and either can be missing from what it says.
 pub struct Choices { pub models: Vec<Model> = [], pub model: Option<Model> = .None, pub levels: Vec<str> = [], pub level: Option<str> = .None }
 
 pub fn model_from(value: server.values.Value) -> Option<Model> {

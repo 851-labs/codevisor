@@ -2,13 +2,20 @@ namespace server.checkouts
 
 pub struct ComparedFile {
     pub path: str,
-    pub old_path: Option<str>,
-    pub status: str,
+    pub status: FileStatus,
     pub fingerprint: str,
-    pub old_text: Option<str>,
-    pub new_text: Option<str>,
-    pub omitted: Option<str>,
+    pub texts: ComparedTexts,
 }
+
+@derive(Eq, Show) pub enum FileStatus { Added, Deleted, Modified, Renamed { from: str } }
+
+/// What the client calls it.
+pub fn FileStatus.word(status: FileStatus) -> str {
+    match status { .Added => "added", .Deleted => "deleted", .Modified => "modified", .Renamed { .. } => "renamed" }
+}
+
+/// A side without a text isn't there, as before a file was added.
+@derive(Eq, Show) pub enum ComparedTexts { Shown { old: Option<str>, new: Option<str> }, TooLarge, Binary }
 
 /// `total` counts the files that were left out too.
 pub struct ComparedFiles { pub files: Vec<ComparedFile>, pub total: u64 }
@@ -17,7 +24,7 @@ pub fn ComparedFiles.is_cut_short(compared: ComparedFiles) -> bool { compared.to
 
 priv struct Side { mode: str, blob: str }
 
-priv struct Change { old: Side, new: Side, status: str, path: str, old_path: str }
+priv struct Change { old: Side, new: Side, status: FileStatus, path: str }
 
 priv const MOST_FILES: u64 = 300
 priv const MOST_FILE_BYTES: u64 = 1048576
@@ -56,18 +63,11 @@ priv fn changes_in(listed: str) -> Vec<Change> {
         changes.push(Change {
             old: Side { mode: header[0].clone(), blob: header[2].clone() },
             new: Side { mode: header[1].clone(), blob: header[3].clone() },
-            status: status_from(header[4]),
+            status: if is_renamed { .Renamed { from: old_path } } else if header[4].starts_with("A") { .Added } else if header[4].starts_with("D") { .Deleted } else { .Modified },
             path,
-            old_path,
         })
     }
     changes
-}
-
-priv fn status_from(code: str) -> str {
-    if code.starts_with("A") { return "added" }
-    if code.starts_with("D") { return "deleted" }
-    if code.starts_with("R") { "renamed" } else { "modified" }
 }
 
 priv fn Change.is_submodule(change: Change) -> bool { change.old.mode == LINK_TO_COMMIT || change.new.mode == LINK_TO_COMMIT }
@@ -150,29 +150,17 @@ priv fn text_in(bytes: [u8]) -> Option<str> {
 }
 
 priv fn Change.compared(change: Change, is_shown: bool, texts: Map<str, Option<str>>) -> ComparedFile {
-    let old_path: Option<str> = if change.status == "renamed" { .Some(change.old_path.clone()) } else { .None }
-    let file = ComparedFile {
+    ComparedFile {
         path: change.path.clone(),
-        old_path,
         status: change.status.clone(),
         fingerprint: "${change.old.blob}..${change.new.blob}",
-        old_text: .None,
-        new_text: .None,
-        omitted: .None,
+        texts: if is_shown { change.texts(texts) } else { .TooLarge },
     }
-    if !is_shown {
-        file.omitted = .Some("tooLarge")
-        return file
-    }
-    let old_text = change.old.text(texts)
-    let new_text = change.new.text(texts)
-    if is_unreadable(change.old, old_text) || is_unreadable(change.new, new_text) {
-        file.omitted = .Some("binary")
-        return file
-    }
-    file.old_text = old_text
-    file.new_text = new_text
-    file
+}
+
+priv fn Change.texts(change: Change, texts: Map<str, Option<str>>) -> ComparedTexts {
+    let (old, new) = (change.old.text(texts), change.new.text(texts))
+    if is_unreadable(change.old, old) || is_unreadable(change.new, new) { .Binary } else { .Shown { old, new } }
 }
 
 priv fn Side.text(side: Side, texts: Map<str, Option<str>>) -> Option<str> { if side.is_absent() { .None } else { texts.get_cloned(side.blob) ?? .None } }
