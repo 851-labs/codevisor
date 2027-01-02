@@ -194,6 +194,7 @@ priv fn hear_speech(mut d: kit.testing.TestWindow<Reader, Msg>) needs { News } {
 test "somebody says a post, Return keeps the words, and Escape brings back what was there" {
     provide { client.samples.Feed, client.samples.SampleTime, client.samples.Browser, client.samples.Uploads
         client.samples.Dictation } {
+        client.dictation.Dictation.offer(.Some(machine_id("laptop")))
         let d = open_feed()
         d.click("New Post")
         hear(mut d)

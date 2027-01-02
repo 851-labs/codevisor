@@ -20,7 +20,7 @@ test "the keys start and end dictation in New Chat, a chat and a bot, and do not
         d.page.state.tools.headless.is_on = true
         press(mut d, .NewChat)
         speak(mut d)
-        assert !d.shows("Keep dictation")
+        assert !d.shows("Keep dictation") && !d.shows("Dictate")
         d.page.state.chosen.preferences.choose(.Dictation, .On(true))
         for place in ["new chat", "chat", "bot"] {
             if place == "chat" { d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: "redesign-the-pricing-page" })) }

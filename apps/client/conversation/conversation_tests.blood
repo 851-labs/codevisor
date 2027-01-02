@@ -554,3 +554,28 @@ test "files stand in a row with their pictures, say how far they are, and Delete
         assert d.page.state.asks[0] is .Send { attachments, .. } && attachments.len() == 2
     }
 }
+
+test "Escape takes back what was said into a waiting message, and only the next one leaves the edit" {
+    provide { client.samples.Chats, client.samples.Dictation, client.samples.Uploads, client.samples.Media } {
+        let machine = client.workspaces.MachineId { text: "laptop" }
+        client.dictation.Dictation.offer(.Some(machine.clone()))
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let prompt = client.chats.Prompt { id: "later", text: "Review" }
+        say(mut d, .Waiting([client.chats.WaitingPrompt { prompt: move prompt, stage: .Queued }]))
+        ask(mut d, machine)
+        d.send_msg(.Queue(.Edit("later")))
+        d.click("Dictate")
+        for _ in 0..3 {
+            ask(mut d, machine)
+            for e in move client.dictation.Dictation.take_events() {
+                if d.page.state.accepts_dictation(e) { d.send_msg(.Composer(.Dictate(.Heard(move e)))) }
+            }
+        }
+        assert d.page.state.composer.is_dictating()
+        d.key(.Escape, ui.Mods {})
+        assert !d.page.state.composer.is_dictating()
+        assert d.page.state.composer.queued_id() == .Some("later") && d.page.state.composer.text() == "Review"
+        d.key(.Escape, ui.Mods {})
+        assert d.page.state.composer.queued_id().is_none()
+    }
+}

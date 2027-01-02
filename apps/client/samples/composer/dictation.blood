@@ -4,11 +4,11 @@ namespace client.samples
 pub const SAID: str = "Make the sidebar remember its width, and check it after a restart"
 priv const STILL_UNSURE: str = " after a restart"
 
-priv struct Speaker { serial: u64 = 0, events: Vec<client.dictation.Event> = [] }
+priv struct Speaker { offered: bool = false, serial: u64 = 0, events: Vec<client.dictation.Event> = [] }
 pub layer Dictation: client.dictation.Dictation {
     let speaker: std.sync.Mutex<Speaker> = std.sync.Mutex.new(Speaker {})
-    fn offer(_host: Option<client.workspaces.MachineId>) {}
-    fn is_offered() -> bool { true }
+    fn offer(host: Option<client.workspaces.MachineId>) { speaker.with { mut d => d.offered = host.is_some() } }
+    fn is_offered() -> bool { speaker.with { mut d => d.offered } }
     fn writer() -> client.dictation.Writer { .Provider }
     fn start() -> core.RequestId {
         speaker.with { mut d =>
