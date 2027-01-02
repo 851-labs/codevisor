@@ -78,7 +78,8 @@ enum Stage {
     Ending
 }
 /// Whether the next bytes of the machine begin the answer to the last request. Chromium asks again only once it has all
-/// of the one before, and who asks sooner is sent away. Otherwise nobody could say where an answer begins.
+/// of the one before, and who asks before it has begun is sent away. Otherwise nobody could say where an answer begins.
+/// A request while an answer is on its way passes: the door doesn't know where that one ends.
 @derive(Copy, Eq) enum Answer { Begins, Runs }
 /// Whether one end of a tunnel still says something.
 @derive(Copy, Eq) enum Flow { Runs, Ended }
