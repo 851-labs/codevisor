@@ -241,6 +241,8 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Voice(m) => s.voice_update(move m, cmds.now())
         .Bots(.Talk(_, .Preview(machine, files, at, focus))) => s.preview_files(machine, files, at, focus, mut cmds)
         .Bots(.Call) => s.dial(cmds.now())
+        .Bots(.Transcript(bot)) => s.open_transcript(bot, cmds.now())
+        .CloseTranscript(id) => s.close_transcript(id)
         .Bots(.Mark(change)) => s.handle(.Sidebar(.Edit(move change)), mut cmds)
         .Bots(m) => {
             if m.opens_menu() { s.bots.know_archive_key(s.first_chord(.ArchiveBot)) }

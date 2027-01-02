@@ -54,7 +54,7 @@ fn State.more_menu(s: State, mut cmds: ui.Cmds<Msg>) {
     if s.find(key).is_none() { return }
     let is_archived = s.is_archived(key)
     let menu = ui.Menu.new<Msg>()
-    menu.item("Full Transcript", .Talk(key.clone(), .Full))
+    menu.item("Full Transcript", .Transcript(key.clone()))
     if !is_archived { menu.item("Projects", .Manage(key.clone())) }
     menu.item("Edit Bot", .For(key.clone(), .Edit))
     menu.item("Fork Bot", .For(key.clone(), .Fork))

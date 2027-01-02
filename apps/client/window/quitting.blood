@@ -47,6 +47,7 @@ priv fn State.asks_in(s: State) -> WindowId {
     let is_there = match used {
         .Pane(key) => s.pages.any({ page => page.owns_window(key) })
         .Viewer(id) => s.windows.viewers.any({ v => v.id == id })
+        .Transcript(id) => s.windows.transcripts.any({ w => w.id == id })
         .Settings => s.settings is .Some(_)
         .Main | .Call => false
     }
@@ -92,7 +93,8 @@ priv fn what_is_lost(sites: [str]) -> str {
 /// window that a stray key could close.
 priv fn State.can_ask(s: State) -> bool {
     if s.chosen.device.facts.system is .Mac || s.is_open() || s.settings is .Some(_) { return true }
-    !s.windows.viewers.is_empty() || s.pages.any({ page => !page.windows().is_empty() })
+    if !s.windows.viewers.is_empty() || !s.windows.transcripts.is_empty() { return true }
+    s.pages.any({ page => !page.windows().is_empty() })
 }
 fn State.on_quitting(mut s: State, m: QuitMsg, mut cmds: ui.Cmds<Msg>) {
     match m {

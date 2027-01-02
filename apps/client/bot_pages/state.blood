@@ -4,10 +4,11 @@ pub enum Msg {
     Dock(client.pages.Msg)
     Preview(str, Vec<client.chats.PreviewFile>, i64, ui.Id)
     Clock(client.local_time.WallClock), Published(Vec<api.BotMessage>), Refresh
-    Chat(Page, client.conversation.Msg), Pick, Full, Agent(str), Open(str), Conversation, Older, Retry
+    Chat(Page, client.conversation.Msg), Pick, Agent(str), Open(str), Conversation, Older, Retry
     Sent(Target, core.RequestId)
 }
 pub enum Target { Topics, Home, Thread(str) }
+/// `Full` has a window of its own, and the others take turns in the one of the bots.
 @derive(Eq) pub enum Page { Conversation, Full, Thread(str), Agent(str) }
 enum List { Needed, Waiting(core.RequestId), Ready, Failed(str) }
 struct Topic { id: str, history: History<api.ThreadMessage> = History<api.ThreadMessage> {} }
@@ -55,7 +56,6 @@ fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             cmds.pull_down(move menu)
         }
-        .Full => s.page = .Full
         .Agent(id) => if s.agents.any({ a => a.session == id }) {
             s.add(.Agent(id.clone()), id)
             s.page = .Agent(move id)

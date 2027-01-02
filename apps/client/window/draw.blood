@@ -16,6 +16,7 @@ pub fn windows(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
     s.settings_window(mut sh)
     s.call_window(mut sh)
     s.viewer_windows(mut sh)
+    s.transcript_windows(mut sh)
     s.pane_windows(mut sh)
 }
 fn State.main_spec(s: State) -> ui.app.WindowSpec {
@@ -39,6 +40,7 @@ pub fn draw_window(id: WindowId, s: State, mut v: ui.View<Msg>) {
     if id is .Call { s.draw_call_window(mut v); return }
     if id is .Pane(key) { s.draw_pane_window(key, mut v); return }
     if id is .Viewer(key) { s.draw_viewer(key, mut v); return }
+    if id is .Transcript(one) { s.draw_transcript_window(one, mut v); return }
     if id is .Settings { s.draw_settings(mut v); return }
     s.tools.frame(Msg.ToggleHud, mut v) { mut v =>
         let p = s.tools.palette(v.look())

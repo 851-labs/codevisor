@@ -1,0 +1,25 @@
+/// The feed is the first row of this list.
+namespace client.bots
+
+/// The row of the feed, or none. True when it is another one than before, which `show` has to draw.
+pub fn State.set_feed(mut s: State, new_posts: Option<u64>) -> bool {
+    std.mem.replace(mut s.new_posts, new_posts) != new_posts
+}
+/// Whether the page belongs to the feed. What somebody is doing to a bot comes first.
+pub fn State.shows_feed(s: State) -> bool {
+    s.selected == .Some(client.filing.FEED_ROW.clone()) && s.editor is .Closed && s.projects is .Closed
+}
+fn State.is_feed(s: State, id: str) -> bool { s.new_posts.is_some() && id == client.filing.FEED_ROW }
+
+pub fn State.open_feed(mut s: State, now: u64) {
+    if s.new_posts is .None { return }
+    s.projects = .Closed
+    s.groups.prompt = .Closed
+    match s.editor {
+        .Queued(_) | .Saving(_, _) | .Copying(_, _) => {}
+        .Closed | .Target | .Loading(_) | .Editing(_) | .Confirm(_) | .Failed(_, _) => s.editor = .Closed
+    }
+    s.selected = .Some(client.filing.FEED_ROW.clone())
+    s.list.select(client.filing.FEED_ROW, now)
+    s.changed()
+}

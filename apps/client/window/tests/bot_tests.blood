@@ -164,13 +164,13 @@ test "attach a repository to a bot and remove its last checkout" {
         deliver_bots(mut d)
         d.send_msg(.Bots(.Manage("bot:laptop:Pixel")))
         deliver_bots(mut d)
-        assert d.shows("No projects attached")
+        assert d.shows("No projects yet.")
         d.send_msg(.Bots(.Project(.Add("Design"))))
         deliver_bots(mut d)
         assert d.shows("Remove Design")
         d.click("Remove Design")
         deliver_bots(mut d)
-        assert d.shows("No projects attached")
+        assert d.shows("No projects yet.")
         d.click("Cancel")
         assert d.page.state.bots.destination() == .Some("bot:laptop:Pixel")
     }
@@ -245,7 +245,7 @@ test "hosted work stays open when stepping to a different bot and back" {
     }
 }
 
-test "the shared bot composer sends with Return and keeps drafts separate from the full transcript" {
+test "the shared bot composer sends with Return and keeps its draft while somebody is in Code" {
     provide { client.samples.Everything } {
         let d = open_window(1280.0, client.samples.snapshot())
         press(mut d, .Bots)
@@ -256,11 +256,6 @@ test "the shared bot composer sends with Return and keeps drafts separate from t
         d.type_text("Check the draft")
         press(mut d, .Code)
         press(mut d, .Back)
-        assert d.shows("Send")
-        d.send_msg(.Bots(.Talk("bot:laptop:Scout", .Full)))
-        deliver_bots(mut d)
-        assert d.shows("Back to Conversation") && !d.shows("Message")
-        d.click("Back to Conversation")
         assert d.shows("Send")
         d.click("Message")
         d.key(.Enter)
@@ -342,10 +337,6 @@ test "Retry belongs to the bot conversation and sends just the failed prompt" {
         d.click("Echo, Unread Something went wrong")
         deliver_bots(mut d)
         assert d.shows("Retry")
-        d.send_msg(.Bots(.Talk("bot:studio:Echo", .Full)))
-        deliver_bots(mut d)
-        assert !d.shows("Retry") && !d.shows("Message")
-        d.click("Back to Conversation")
         d.click("Message")
         d.type_text("Next question")
         d.press_with_keyboard("Retry")
