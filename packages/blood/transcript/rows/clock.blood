@@ -1,12 +1,7 @@
 /// A visible working heading requests one wake. Scrolling away leaves no repeating timer.
 namespace transcript
 
-pub fn work_duration(seconds: u64) -> str {
-    if seconds < 60 { return "${seconds}s" }
-    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60)
-    if h >= 24 { return "${h / 24}d ${h % 24}h" }
-    if h > 0 { "${h}h ${m}m" } else { "${m}m ${s}s" }
-}
+pub fn work_duration(seconds: u64) -> str { kit.duration(seconds) }
 pub fn working_title(seconds: u64) -> str {
     "Working for ${work_duration(seconds)}"
 }

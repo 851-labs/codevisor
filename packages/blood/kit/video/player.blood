@@ -273,27 +273,17 @@ pub fn Player.fail(mut s: Player) {
 pub fn Player.progress(s: Player) -> f32 {
     if s.length is .Known(end) { ui.clamp01((s.seconds / end).to_f32()) } else { 0.0 }
 }
+priv fn whole_seconds(seconds: f64) -> u64 { std.num.max(seconds, 0.0).to_u64() }
 /// The time gone, "0:04".
-fn Player.elapsed_label(s: Player) -> str { clock_text(s.seconds) }
+fn Player.elapsed_label(s: Player) -> str { kit.clock_time(whole_seconds(s.seconds)) }
 /// The time left, "-0:17". With the time gone it makes the whole length, as in QuickTime Player.
 fn Player.remaining_label(s: Player) -> str {
     let whole = (std.num.max(s.duration(), 0.0) + 0.5).to_u64()
-    let gone = std.num.max(s.seconds, 0.0).to_u64()
-    "-${clock_text((whole - std.num.min(gone, whole)).to_f64())}"
+    let gone = whole_seconds(s.seconds)
+    "-${kit.clock_time(whole - std.num.min(gone, whole))}"
 }
 /// What VoiceOver says of the bar: "0:04 of 0:21".
-fn Player.position_text(s: Player) -> str { "${clock_text(s.seconds)} of ${clock_text(s.duration())}" }
-priv fn clock_text(seconds: f64) -> str {
-    let all = std.num.max(seconds, 0.0).to_u64()
-    let (hours, minutes, rest) = (all / 3600, all / 60 % 60, all % 60)
-    if hours > 0 { "$hours:${two_digits(minutes)}:${two_digits(rest)}" } else { "$minutes:${two_digits(rest)}" }
-}
-priv fn two_digits(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
-
-test "Times read like a clock" {
-    assert clock_text(0.0) == "0:00" && clock_text(4.9) == "0:04" && clock_text(61.0) == "1:01"
-    assert clock_text(3_725.0) == "1:02:05"
-}
+fn Player.position_text(s: Player) -> str { "${s.elapsed_label()} of ${kit.clock_time(whole_seconds(s.duration()))}" }
 
 /// Stay on the displayed frame. A loading player still needs to receive its first frame.
 pub fn Player.pause_for_capture(mut s: Player) {

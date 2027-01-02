@@ -1,0 +1,21 @@
+/// How long something took or takes, in words.
+namespace kit
+
+/// "48s", "1m 48s", "1h 5m" or "1d 2h", always with its two largest units.
+pub fn duration(seconds: u64) -> str {
+    if seconds < 60 { return "${seconds}s" }
+    let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, seconds % 60)
+    if hours >= 24 { return "${hours / 24}d ${hours % 24}h" }
+    if hours > 0 { "${hours}h ${minutes}m" } else { "${minutes}m ${rest}s" }
+}
+/// As the clock of a film shows it: "0:04" or "1:02:05".
+pub fn clock_time(seconds: u64) -> str {
+    let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, seconds % 60)
+    if hours > 0 { "$hours:${two_digits(minutes)}:${two_digits(rest)}" } else { "$minutes:${two_digits(rest)}" }
+}
+priv fn two_digits(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+test "a duration has its two largest units, and a film its clock" {
+    assert duration(0) == "0s" && duration(108) == "1m 48s" && duration(3_660) == "1h 1m" && duration(90_000) == "1d 1h"
+    assert clock_time(4) == "0:04" && clock_time(61) == "1:01" && clock_time(3_725) == "1:02:05"
+}

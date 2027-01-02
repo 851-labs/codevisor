@@ -101,9 +101,6 @@ fn State.update_clock(mut s: State, mut c: ui.Cmds<Msg>) {
     }
     s.timing = .Stopped
 }
-fn elapsed(seconds: u64) -> str {
-    if seconds < 60 { "${seconds}s" } else { "${seconds / 60}m ${seconds % 60}s" }
-}
 
 fn State.capacity_notice(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     let .Blocked(_, words) = s.capacity() else { return }

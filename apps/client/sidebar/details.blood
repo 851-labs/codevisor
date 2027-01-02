@@ -229,24 +229,9 @@ pub fn State.working_status(s: State, w: client.workspaces.Workspace) -> str { s
 fn Clock.status(c: Clock, w: client.workspaces.Workspace) -> str {
     if w.is_starting { return "Setting up" }
     if speaker(w) is .Some(at) && w.tabs[at].working_since_ms is .Some(start) {
-        return "Working ${elapsed(c.wall() - start)}"
+        return "Working ${kit.duration((std.num.max(c.wall() - start, 0) / 1000).to_u64())}"
     }
     "Working"
-}
-
-priv fn elapsed(ms: i64) -> str {
-    let seconds = std.num.max(0i64, ms / 1000)
-    let minutes = seconds / 60
-    let hours = minutes / 60
-    if hours >= 24 { return "${hours / 24}d ${hours % 24}h" }
-    if hours > 0 { return "${hours}h ${minutes % 60}m" }
-    if minutes > 0 { return "${minutes}m ${seconds % 60}s" }
-    "${seconds}s"
-}
-
-test "working time floors seconds and uses the two largest units" {
-    assert elapsed(-1000) == "0s" && elapsed(108_999) == "1m 48s"
-    assert elapsed(3_660_000) == "1h 1m" && elapsed(90_000_000) == "1d 1h"
 }
 
 /// Repaint just the second line of visible active rows. Preserve scroll, drag and inline edits.
