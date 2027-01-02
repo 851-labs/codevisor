@@ -15,7 +15,7 @@
 #include "include/cef_api_hash.h"
 #include "include/cef_sandbox_win.h"
 
-enum { PATH_ROOM = 1024, MOST_ORDER = 1 << 24, MOST_TRIES = 5, RETRY_MS = 100 };
+enum { PATH_ROOM = 1024, MOST_ORDER = 1 << 24, MOST_TRIES = 5, RETRY_MS = 100, LONGEST_HAND_OVER_MS = 10000 };
 #define PROFILES L"codevisor-browser-"
 
 bool is_trial;
@@ -59,7 +59,7 @@ static LRESULT CALLBACK watch_input(int code, WPARAM is_taken, LPARAM context) {
     return CallNextHookEx(NULL, code, is_taken, context);
 }
 
-// ---- The profile, which goes with the program
+// ---- The profile: one that stays, or one that goes with the program
 
 // Leaves only what somebody still holds.
 static void delete_folder(const WCHAR *folder) {
@@ -93,17 +93,59 @@ static void delete_old(const WCHAR *temporary) {
     } while (FindNextFileW(search, &found));
     FindClose(search);
 }
+// In `folder_of_ours`, which another browser can still have.
+static bool open_profile(DWORD longest_ms) {
+    WCHAR file[PATH_ROOM];
+    if (!WideCharToMultiByte(CP_UTF8, 0, folder_of_ours, -1, profile, sizeof profile, NULL, NULL)) return false;
+    snprintf(cache, sizeof profile, "%s\\Chromium-v2", profile);
+    if (!make_folder(profile) || !make_folder(cache) || swprintf_s(file, PATH_ROOM, L"%ls\\in-use", folder_of_ours) < 0) return false;
+    for (DWORD waited = 0;; waited += RETRY_MS) {
+        in_use = CreateFileW(file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+        if (in_use != INVALID_HANDLE_VALUE) return true;
+        // Denied while the file of the other one goes.
+        const DWORD why = GetLastError();
+        if ((why != ERROR_SHARING_VIOLATION && why != ERROR_ACCESS_DENIED) || waited >= longest_ms) return false;
+        Sleep(RETRY_MS);
+    }
+}
 static bool make_profile(void) {
-    WCHAR temporary[MAX_PATH + 1], file[PATH_ROOM];
+    WCHAR temporary[MAX_PATH + 1];
     if (!GetTempPathW(ARRAYSIZE(temporary), temporary)) return false;
     delete_old(temporary);
     swprintf_s(folder_of_ours, PATH_ROOM, L"%ls" PROFILES L"%lu-%llu", temporary, GetCurrentProcessId(), GetTickCount64());
-    swprintf_s(file, PATH_ROOM, L"%ls\\in-use", folder_of_ours);
-    if (!WideCharToMultiByte(CP_UTF8, 0, folder_of_ours, -1, profile, sizeof profile, NULL, NULL)) return false;
-    snprintf(cache, sizeof profile, "%s\\Chromium-v2", profile);
-    if (!make_folder(profile) || !make_folder(cache)) return false;
-    in_use = CreateFileW(file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, NULL);
-    return in_use != INVALID_HANDLE_VALUE;
+    return open_profile(0);
+}
+// The processes of a browser that ended at once have the cookies and the cache a moment longer than it had `in-use`, and a
+// page would wait for those for ever. Windows moves a folder only when nobody has anything in it open.
+static bool is_profile_free(void) {
+    WCHAR store[PATH_ROOM], aside[PATH_ROOM];
+    if (swprintf_s(store, PATH_ROOM, L"%ls\\Chromium-v2", folder_of_ours) < 0 || swprintf_s(aside, PATH_ROOM, L"%ls.aside", store) < 0) return false;
+    for (DWORD waited = 0; waited < LONGEST_HAND_OVER_MS; waited += RETRY_MS) {
+        // Aside there is only one that could not go back. The one in its place is new then, and empty.
+        if (GetFileAttributesW(aside) != INVALID_FILE_ATTRIBUTES) RemoveDirectoryW(store);
+        else if (!MoveFileExW(store, aside, 0)) { Sleep(RETRY_MS); continue; }
+        if (MoveFileExW(aside, store, 0)) return true;
+        Sleep(RETRY_MS);
+    }
+    return false;
+}
+// The one of the switch, if there is one. The browser of the run before can take a few seconds to end.
+static bool keep_profile(const WCHAR *line) {
+    static const WCHAR name[] = L"" PROFILE_SWITCH;
+    const size_t length = ARRAYSIZE(name) - 1;
+    int count = 0;
+    bool is_named = false;
+    WCHAR **words = CommandLineToArgvW(line, &count), log[PATH_ROOM];
+    for (int i = 1; words && i < count; i++)
+        if (!wcsncmp(words[i], name, length)) is_named = swprintf_s(folder_of_ours, PATH_ROOM, L"%.*ls", PATH_ROOM - 1, words[i] + length) > 0;
+    LocalFree(words);
+    if (!is_named || !open_profile(LONGEST_HAND_OVER_MS)) return false;
+    if (!is_profile_free()) {
+        CloseHandle(in_use);
+        return false;
+    }
+    if (swprintf_s(log, PATH_ROOM, L"%ls\\chromium.log", folder_of_ours) > 0) DeleteFileW(log);
+    return true;
 }
 
 static bool take_pipes(const WCHAR *line) {
@@ -119,7 +161,10 @@ static cef_app_t app = {.base = BASE(cef_app_t)};
 
 static int run(const cef_main_args_t *args, void *sandbox) {
     const WCHAR *line = GetCommandLineW();
-    if (!take_pipes(line) || !make_profile()) return 1;
+    if (!take_pipes(line)) return 1;
+    const bool stays = keep_profile(line);
+    // Pages work without it too, only without the sign-ins.
+    if (!stays && !make_profile()) return 1;
     is_trial = wcsstr(line, L"" TRIAL_SWITCH) != NULL;
     // Its own windows, such as the tools for developers, belong to the button of the app in the taskbar.
     SetCurrentProcessExplicitAppUserModelID(L"dev.codevisor.Codevisor");
@@ -141,7 +186,7 @@ static int run(const cef_main_args_t *args, void *sandbox) {
     CloseHandle(in_use);
     // The other processes of Chromium take a moment to let go. It holds a file with its statistics itself until the very
     // end. The next start deletes that one.
-    for (int i = 0; i < MOST_TRIES && GetFileAttributesW(folder_of_ours) != INVALID_FILE_ATTRIBUTES; i++) {
+    for (int i = 0; i < MOST_TRIES && !stays && GetFileAttributesW(folder_of_ours) != INVALID_FILE_ATTRIBUTES; i++) {
         if (i) Sleep(RETRY_MS);
         delete_folder(folder_of_ours);
     }
