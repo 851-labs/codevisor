@@ -9,13 +9,14 @@ struct App {
     x: f32 = 200.0
     group: u32 = 0
     look: ui.Look = ui.Look.standard(false)
+    is_outlined: bool = true
 }
 
 fn draw(s: App, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { h: .Fill }) { mut v =>
         v.rect("page", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xFF0000, 1.0)) }) })
         let tint = ui.Color.from_rgb(0x0000FF, 0.5)
-        v.glass("one", ui.GlassLook { radius: 12.0, frost: 0.25, tint: .Some(tint), group: s.group }, .Fixed(100.0), .Fixed(40.0))
+        v.glass("one", ui.GlassLook { radius: 12.0, frost: 0.25, tint: .Some(tint), group: s.group, is_outlined: s.is_outlined }, .Fixed(100.0), .Fixed(40.0))
         v.row("place", ui.Box { h: .Fill, pad: ui.Insets { left: s.x } }) { mut v =>
             v.glass("two", ui.GlassLook { radius: 12.0, group: s.group, lift: 1.0 }, .Fixed(100.0), .Fixed(40.0))
         }
@@ -107,8 +108,19 @@ test "the renderer is told about dark, Reduce Transparency and Increase Contrast
     assert tone == (ui.engine.LIQUID_DARK | ui.engine.LIQUID_SOLID | ui.engine.LIQUID_CONTRAST).to_f32()
 }
 
+priv fn lift(q: ui.engine.QuadInst) -> f32 { std.simd.f16x4.to_array(q.border)[2].to_f32() }
 priv fn rim(q: ui.engine.QuadInst) -> f32 { std.simd.f16x4.to_array(q.shadow)[3].to_f32() }
 
+test "glass without an outline says so in front and behind" {
+    for active in [true, false] {
+        let look = ui.Look { active, ..ui.Look.standard(true) }
+        let q = glass_of(App { look, is_outlined: false })[0]
+        assert rim(q).abs() >= ui.BARE_RIM && (rim(q) < 0.0) == !active
+        assert rim(glass_of(App { look })[0]).abs() < ui.BARE_RIM
+        // Small glass has no shadow of its own on macOS 27. That of 26 always needs the room for one.
+        assert lift(glass_of(App { look })[0]) == 0.0 && lift(q) > 0.0
+    }
+}
 test "glass is flat in a window that isn't active, and a held thumb stays a lens" {
     assert rim(glass_of(App { look: ui.Look.standard(true) })[0]) > 0.0
     let flat = glass_of(App { look: ui.Look { active: false, ..ui.Look.standard(true) } })[0]

@@ -85,7 +85,7 @@ pub fn Column.close<M>(
     if c.scroll.vertical_scroller(zone, c.scroll.content_len, offset, v.now_ns, always) is .Some(k) {
         c.scroll.draw_scroller(mut v, k, p, { m => send(.Scroll(m)) })
     }
-    kit.scroll.top_edge_effect(mut v, "edge", c.room.bar, offset, p)
+    kit.scroll.title_edge_effect(mut v, "edge", c.room.bar, offset, p)
     v.end(move box)
     if !heights.is_empty() { v.tell_first(send(.Measured(move heights))) }
 }

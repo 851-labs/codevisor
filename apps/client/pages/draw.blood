@@ -2,9 +2,16 @@
 namespace client.pages
 
 /// The page, in the open container of this size.
+/// Whether the page is a chat alone, which can go on under the title bar.
+pub fn State.can_go_under_title(s: State) -> bool {
+    let tab = s.tabs[s.selected]
+    tab.leaves.len() == 1 && tab.panes.tree.docked_count() == 1 && tab.leaves[0].content is .Chat(_)
+        && s.window_of(tab.id.text, tab.leaves[0].pane).is_none()
+}
+/// `under_title` is how much of its top lies under the title bar.
 pub fn State.draw(
     s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>
-    live: client.live_view.State = client.live_view.State.new()
+    live: client.live_view.State = client.live_view.State.new(), under_title: f32 = 0.0
 ) {
     let tab = s.tabs[s.selected]
     if tab.leaves.len() == 1 && s.window_of(tab.id.text, tab.leaves[0].pane).is_some() {
@@ -14,10 +21,11 @@ pub fn State.draw(
         return
     }
     let look = kit.dock.DockStyle { w: size.w, h: size.h, has_focus_ring: false }
+    let layout = client.contents.PaneLayout { under_title, placement: s.pane_bar(size.w) }
     v.scope(tab.id.text, { (move m: Msg) -> Msg => m }) { mut v =>
         kit.dock.panes(mut v, "panes", tab.panes, look, p, { (move m: kit.dock.Msg) -> Msg => .Panes(m) }, {
             (id: kit.dock.PaneId) -> str => tab.title_of(id)
-        }) { mut v, move one => tab.draw_leaf(one, s.pane_bar(size.w), s, keys, p, mut v, live) }
+        }) { mut v, move one => tab.draw_leaf(one, layout, s, keys, p, mut v, live) }
         tab.panes.draw_edge_preview(mut v, "panes", s.drag, look, p) { move to => .Drop(to) }
     }
     s.draw_cards(keys, size, p, mut v)
@@ -27,7 +35,7 @@ fn Tab.title_of(t: Tab, id: kit.dock.PaneId) -> str {
     ""
 }
 fn Tab.draw_leaf(
-    t: Tab, one: kit.dock.PaneView, placement: client.workspaces.PaneBar, s: State
+    t: Tab, one: kit.dock.PaneView, layout: client.contents.PaneLayout, s: State
     keys: kit.commands.Keymap, p: kit.Palette, mut v: ui.View<Msg>
     live: client.live_view.State = client.live_view.State.new()
 ) {
@@ -42,7 +50,7 @@ fn Tab.draw_leaf(
                 tab: t.id.text.clone(), pane, msg: move m
             } }) { mut v =>
                 let size = ui.Size { w: one.final_size.w, h: std.num.max(1.0, one.final_size.h - top) }
-                let layout = client.contents.PaneLayout { header: bar, placement, selected: one.is_focused }
+                let layout = client.contents.PaneLayout { header: bar, selected: one.is_focused, ..layout }
                 if leaf.descriptor is .Chat { id, .. } && live.is_about(id) {
                     leaf.content.draw(leaf.title, keys, size, p, mut v, layout, live)
                 } else { leaf.content.draw(leaf.title, keys, size, p, mut v, layout) }

@@ -230,7 +230,7 @@ pub struct Subject {
 }
 /// The pane in the size that it has.
 pub fn State.draw(s: State, of: Subject, size: ui.Size, page: kit.Palette, mut v: ui.View<Msg>) {
-    let p = page.on_pane()
+    let p = page.on_inspector()
     // Swift's card hairlines use five percent of the primary ink. The kit keeps its contrast override.
     p.separator = p.label.with_alpha(0.05)
     let room = std.num.max(size.w - 2.0 * SIDE_MARGIN, 1.0)

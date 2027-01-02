@@ -4,6 +4,11 @@ namespace transcript
 /// How long another conversation takes to fade in.
 priv const FADE_IN_NS: u64 = 160_000_000
 
+/// The bar over the top of a conversation, `h` tall. Nothing of the messages shows through that of a pane in a split. They
+/// fade out under the title bar of a window, also where Find is over them.
+@derive(Copy, Eq, Show) pub enum HeaderKind { Pane, Window }
+@derive(Copy, Eq, Show) pub struct Header { pub h: f32 = 0.0, pub kind: HeaderKind = .Pane }
+
 /// Draws it in the open container, which has to be a stack `w` by `h`.
 pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32) {
     let scroller = s.draw_under_bars(p, mut v, w, h, s.bottom)
@@ -16,7 +21,7 @@ pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32)
 /// the films of the rows.
 pub fn State.draw_under_bars(
     s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32, cover: f32, hover: f32 = 0.0
-    player: kit.video.Player = kit.video.Player.new(), tools: SelectionTools = .Copy, header: f32 = 0.0
+    player: kit.video.Player = kit.video.Player.new(), tools: SelectionTools = .Copy, header: Header = Header {}
 ) -> Option<Thumb> {
     let (thumb, _) = s.draw_with_end(p, mut v, w, h, cover, hover, player, tools, header)
     thumb
@@ -25,7 +30,7 @@ pub fn State.draw_under_bars(
 /// A host can put a question after the last visible row without measuring the transcript twice.
 pub fn State.draw_with_end(
     s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32, cover: f32, hover: f32 = 0.0
-    player: kit.video.Player = kit.video.Player.new(), tools: SelectionTools = .Copy, header: f32 = 0.0
+    player: kit.video.Player = kit.video.Player.new(), tools: SelectionTools = .Copy, header: Header = Header {}
 ) -> (Option<Thumb>, Option<f32>) {
     s.paint(p, mut v, w, h, cover, hover, player, tools, header) { mut v, a, side =>
         kit.avatar(mut v, "author", kit.Person { name: a.name.clone() }, kit.Avatar { side }, p)
@@ -36,18 +41,18 @@ pub fn State.draw_with_end(
 pub fn State.draw_authored(
     s: State, p: kit.Palette, mut v: ui.View<Msg>, size: ui.Size, portrait: (mut ui.View<Msg>, Author, f32) -> ()
 ) {
-    let (thumb, _) = s.paint(p, mut v, size.w, size.h, s.bottom, 0.0, kit.video.Player.new(), .Copy, 0.0, portrait)
+    let (thumb, _) = s.paint(p, mut v, size.w, size.h, s.bottom, 0.0, kit.video.Player.new(), .Copy, Header {}, portrait)
     s.draw_scroller(thumb, p, mut v)
 }
 
 priv fn State.paint(
     s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32, cover: f32, hover: f32
-    player: kit.video.Player, tools: SelectionTools, header: f32, portrait: (mut ui.View<Msg>, Author, f32) -> ()
+    player: kit.video.Player, tools: SelectionTools, header: Header, portrait: (mut ui.View<Msg>, Author, f32) -> ()
 ) -> (Option<Thumb>, Option<f32>) {
     let plan = FrameLayout.new(mut v, s, w, h, cover, p.metrics)
     // A split's Find capsule can span the whole reading column. Clip the list below it,
     // keeping the scroll thumb and the input coordinates relative to the full pane.
-    let clear = if header > 0.0 && s.top > header { s.top } else { 0.0 }
+    let clear = if header.kind is .Pane && header.h > 0.0 && s.top > header.h { s.top } else { 0.0 }
     let selection = live_selection(plan, mut v, s, h)
     plan.refresh_link(mut v, s)
     let g = DrawContext {
@@ -65,8 +70,11 @@ priv fn State.paint(
                 kit.place_at(mut v, "below find", 0.0, clear) { mut v => draw_rows(mut v, g, portrait, clear) }
             } else { draw_rows(mut v, g, portrait, 0.0) }
         }
-        if header > 0.0 {
-            kit.scroll.top_edge_effect(mut v, "top edge", header, plan.hidden_above, p, hover)
+        if header.h > 0.0 {
+            match header.kind {
+                .Pane => kit.scroll.top_edge_effect(mut v, "top edge", header.h, plan.hidden_above, p, hover)
+                .Window => kit.scroll.title_edge_effect(mut v, "top edge", header.h, plan.hidden_above, p)
+            }
         } else if s.assets.presentation is .Conversation && plan.hidden_above > 0.0 {
             kit.scroll.top_rule(mut v, plan.hidden_above, p)
         }

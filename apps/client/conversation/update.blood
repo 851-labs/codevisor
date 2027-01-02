@@ -141,9 +141,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.progress_panel = match s.progress_panel { .Collapsed => .Expanded, .Expanded => .Collapsed }
             return .Some(.Progress(s.chat.clone(), s.progress_panel))
         }
-        .PaneHeader(height) => {
-            s.transcript.top = s.transcript.top - s.pane_header + height
-            s.pane_header = height
+        .PaneHeader(header) => {
+            s.transcript.top = s.transcript.top - s.pane_header.h + header.h
+            s.pane_header = header
         }
         .TypedAt(at) => s.typed = .Some(at)
         .Transcript(.OpenAttachment { row, index, me }) => return s.preview(row, index, me)

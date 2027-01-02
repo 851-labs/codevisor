@@ -136,6 +136,17 @@ pub fn top_edge_effect<Msg>(
     if shown <= 0.0 { return }
     draw_edge_effect(mut v, key, h, page_bar_style(p, .Top), p, true, shown)
 }
+/// The same under the title bar of a window, for a page that goes on under it. On macOS 26 no line ends it there: the
+/// content gets faint and a little blurred, and is clear again a little under the bar.
+pub fn title_edge_effect<Msg>(mut v: ui.View<Msg>, key: str, h: f32, above: f32, p: kit.Palette) {
+    if !p.goes_under_title() { top_edge_effect(mut v, key, h, above, p); return }
+    let shown = edge_opacity(above, 0.0)
+    if shown <= 0.0 { return }
+    let soft = blur_style(p, kit.soft_edge_tint(p.content_background), p.content_background, .Top, SOFT_EDGE_FADE)
+    let g = v.open_col(key, ui.Box { h: .Fill, style: v.style(ui.Style { opacity: shown }) })
+    v.rect("blur", ui.Box { h: .Fixed(h + SOFT_EDGE_REACH), style: v.style(soft) })
+    v.end(move g)
+}
 /// Lies between a page that goes on under bars `h` tall and what is on those bars. It stops clicks and wheels, which
 /// would reach the page, and moves the window as a title bar does. Nothing of it shows: the page draws the blur.
 pub fn cover<Msg>(mut v: ui.View<Msg>, key: str, h: f32) {
@@ -171,7 +182,10 @@ pub fn left_edge_effect<Msg>(mut v: ui.View<Msg>, key: str, w: f32, across: f32,
     v.rect("line", ui.Box { w: .Fixed(0.5), h: .Fill, style: v.style(ui.Style { bg: .Some(edge_color(p)) }) })
     v.end(move g)
 }
-/// How far above its end the blur of a pane begins to fade.
+/// How far the soft edge of macOS 26 goes on under the title bar, and how long it takes to fade out.
+priv const SOFT_EDGE_REACH: f32 = 6.0
+priv const SOFT_EDGE_FADE: f32 = 20.0
+/// How far above its end a blur without a line begins to fade.
 priv const EDGE_FADE_HEIGHT: f32 = 16.0
 
 /// The hairline that ends a bar.

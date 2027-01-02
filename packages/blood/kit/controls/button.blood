@@ -36,11 +36,17 @@ priv const REMOVAL_FILL_PRESSED: f32 = 0.3
 /// The contrast of a main button's title while it is off. AppKit's has less, but here it still says what is to come.
 const MIN_DISABLED_TITLE_CONTRAST: f32 = 3.0
 
-/// Whether a main button that is off is gray, as AppKit's default button is. Other themes keep a faded color.
+/// Whether a main button that is off is gray, as AppKit's default button is on macOS 27. Other themes keep a faded
+/// color, and so does macOS 26.
 @budget(max_heap_allocs: 0)
 priv fn is_gray_when_disabled(role: ButtonRole, enabled: bool, p: Palette) -> bool {
-    role is .Primary | .Destructive && !enabled && p.metrics.min_disabled_contrast <= 0.0
+    role is .Primary | .Destructive && !enabled && p.metrics.min_disabled_contrast <= 0.0 && !p.fades_main_buttons()
 }
+@budget(max_heap_allocs: 0)
+priv fn Palette.fades_main_buttons(p: Palette) -> bool { p.system is .Mac26 && !p.has_increased_contrast }
+/// How much is left of the color and the title of such a button, measured on macOS 26.
+priv const FADED_FILL: f32 = 0.45
+priv const FADED_TITLE: f32 = 0.5
 
 @budget(max_heap_allocs: 0)
 fn button_fill(role: ButtonRole, f: Interaction, press: f32, enabled: bool, p: Palette) -> ui.Color {
@@ -53,7 +59,8 @@ fn button_fill(role: ButtonRole, f: Interaction, press: f32, enabled: bool, p: P
     }
     if role is .Plain | .Removal || !f.is_window_active || is_gray_when_disabled(role, enabled, p) { return quiet }
     let c = if role is .Primary { p.accent } else { p.red }
-    if enabled { p.pressed_fill(c, press) } else { disabled_accent(c) }
+    if enabled { return p.pressed_fill(c, press) }
+    if p.fades_main_buttons() { c.with_alpha(FADED_FILL) } else { disabled_accent(c) }
 }
 
 @budget(max_heap_allocs: 0)
@@ -65,6 +72,7 @@ fn button_label_color(role: ButtonRole, f: Interaction, enabled: bool, p: Palett
     }
     if role is .Primary | .Destructive && f.is_window_active {
         let on = if role is .Primary { p.on_accent } else { p.on_red }
+        if !enabled && p.fades_main_buttons() { return on.with_alpha(FADED_TITLE) }
         return if enabled { on } else { p.disabled_label(on, button_fill(role, f, 0.0, false, p), 0.15) }
     }
     if role is .Ghost && enabled && !f.is_hovered && !f.is_pressed { return p.secondary }

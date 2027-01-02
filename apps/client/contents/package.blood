@@ -15,7 +15,7 @@ Package {
         Dep { name: "client.answers" }
         Dep { name: "client.uploads" }
         Dep { name: "client.chats" }, Dep { name: "client.conversation", allow_ffi: true }
-        Dep { name: "client.shell", allow_ffi: true }
+        Dep { name: "client.shell", allow_ffi: true }, Dep { name: "transcript", allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
         Dep { name: "client.icons", allow_ffi: true }, Dep { name: "client.workspaces" }
         Dep { name: "client.files", allow_ffi: true }

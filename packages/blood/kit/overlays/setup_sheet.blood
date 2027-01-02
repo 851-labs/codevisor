@@ -9,8 +9,12 @@ pub const SETUP_WIDTH_BROWSER: f32 = 760.0
 const SETUP_PADDING: f32 = 24.0
 /// Between the header, the body and the buttons.
 priv const SETUP_GAP: f32 = 20.0
-/// The corners of a sheet.
-pub const SHEET_RADIUS: f32 = 16.0
+/// The corners of a sheet, on macOS 27 and on 26.
+priv const SHEET_RADIUS: f32 = 16.0
+priv const SHEET_RADIUS_26: f32 = 20.0
+pub fn Palette.sheet_radius(p: Palette) -> f32 {
+    p.clamped_radius(if p.system is .Mac26 { SHEET_RADIUS_26 } else { SHEET_RADIUS })
+}
 priv const SETUP_SYMBOL_SIZE: f32 = 30.0
 priv const SETUP_TILE_SIDE: f32 = 52.0
 priv const SETUP_TILE_RADIUS: f32 = 12.0
@@ -29,15 +33,38 @@ priv const SETUP_BODY_INSET: f32 = SPACE_XS
 /// The light on the top edge of a sheet: one point of white over what the window shows there.
 priv const SETUP_LIGHT: f32 = 0.5
 priv const SETUP_LIGHT_DARK: f32 = 0.09
+/// On macOS 26: the shadow of a sheet, the line around it, and the light inside that line in dark mode.
+priv const SHEET_SHADOW: f32 = 0.25
+priv const SHEET_SHADOW_DARK: f32 = 0.42
+priv const SHEET_SHADOW_BLUR: f32 = 34.0
+priv const SHEET_SHADOW_DROP: f32 = 14.0
+priv const SHEET_LINE: f32 = 0.15
+priv const SHEET_LINE_DARK: f32 = 0.95
+priv const SHEET_SHINE_DARK: f32 = 0.2
 
 /// What every sheet lies on, as the first thing in its stack: solid, as the page is, and without a shadow, because what
-/// is under it is dimmed already.
+/// is under it is dimmed already. On macOS 26 it does cast one, and a dark line is around it.
 pub fn sheet_surface<Msg>(mut v: ui.View<Msg>, p: Palette) {
-    let radius = p.clamped_radius(SHEET_RADIUS)
+    let radius = p.sheet_radius()
+    if p.system is .Mac26 {
+        let (shadow, line) = if p.dark { (SHEET_SHADOW_DARK, SHEET_LINE_DARK) } else { (SHEET_SHADOW, SHEET_LINE) }
+        let edge = ui.Style {
+            bg: .Some(kit.black(line)), radius, shadow_blur: SHEET_SHADOW_BLUR, shadow_dy: SHEET_SHADOW_DROP
+            shadow_alpha: p.shadow(shadow)
+        }
+        v.stack("edge", ui.Box { h: .Fill, pad: ui.Insets.all(1.0), style: v.style(edge) }) { mut v =>
+            let solid = ui.Style {
+                bg: .Some(p.content_background), radius: radius - 1.0, border_w: if p.dark { 1.0 } else { 0.0 }
+                border: if p.dark { .Some(kit.white(SHEET_SHINE_DARK)) } else { .None }
+            }
+            v.rect("surface", ui.Box { w: .Fill, h: .Fill, style: v.style(solid) })
+        }
+        return
+    }
     let light = if p.dark { SETUP_LIGHT_DARK } else { SETUP_LIGHT }
     // The surface lies a point lower in the same shape, so the light thins out in the corners.
     let shine = ui.Style { bg: .Some(kit.white(light)), radius }
-    v.rect("light", ui.Box { w: .Fill, h: .Fixed(SHEET_RADIUS * 2.0), style: v.style(shine) })
+    v.rect("light", ui.Box { w: .Fill, h: .Fixed(radius * 2.0), style: v.style(shine) })
     v.stack("solid", ui.Box { h: .Fill, pad: ui.Insets { top: 1.0 } }) { mut v =>
         let style = ui.Style { bg: .Some(p.content_background), radius }
         v.rect("surface", ui.Box { w: .Fill, h: .Fill, style: v.style(style) })

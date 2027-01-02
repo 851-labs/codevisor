@@ -27,16 +27,24 @@ const { values: options, positionals } = parseArgs({
     dark: { type: "boolean", default: false },
     picture: { type: "string" },
     places: { type: "boolean", default: false },
+    "macos-26": { type: "boolean", default: false },
+    inactive: { type: "boolean", default: false },
     list: { type: "boolean", default: false },
     help: { type: "boolean", short: "h", default: false }
   }
 })
+
+const system = options["macos-26"] ? "macos-26" : ""
+const forced = [system, options.inactive ? "inactive" : ""].filter(Boolean)
+const folder = forced.map((part) => `${part}/`).join("")
+const suffix = forced.map((part) => `-${part}`).join("")
 
 const git = (...words) => execFileSync("git", words, { cwd: root, maxBuffer: 64 * 1024 * 1024 })
 const drive = (...words) =>
   execFileSync("sh", [join(root, "packages/blood/scripts/tool.sh"), "drive", ...words], {
     cwd: root,
     encoding: "utf8",
+    env: forced.length > 0 ? { ...process.env, MISO_LOOK: forced.join(",") } : process.env,
     stdio: ["ignore", "pipe", "inherit"]
   })
 
@@ -46,6 +54,7 @@ if (options.help) {
   ./b compare [NAME ...] [--light | --dark]   draws the client without a window. Without names: all with published pictures
   ./b compare NAME --light --picture FILE     takes a picture of yours instead, such as one of a real window
   ./b compare NAME --places                   also says which words and controls stand somewhere else
+  ./b compare [NAME ...] --macos-26           the look of macOS 26, with its own few pictures. Also with --inactive
   ./b compare --list                          the pictures of the Swift app that there are
 
 For each it writes three files to build/compare: NAME-light.png with the Swift app at the left and the client at the
@@ -55,11 +64,12 @@ apps/client/reference.json says what to do in the client to get to each. apps/cl
 }
 
 git("fetch", "--quiet", "--no-tags", "origin", `+refs/heads/${branch}:${fetched}`)
-const references = git("ls-tree", "--name-only", fetched)
+const references = git("ls-tree", "-r", "--name-only", fetched)
   .toString()
   .split("\n")
-  .filter((file) => file.endsWith(".png"))
-  .map((file) => file.slice(0, -".png".length))
+  .filter((file) => file.endsWith(".png") && file.startsWith(folder))
+  .map((file) => file.slice(folder.length, -".png".length))
+  .filter((name) => !name.includes("/"))
 
 if (options.list) {
   const names = new Set(references.map((file) => file.replace(/-(light|dark)$/, "")))
@@ -93,9 +103,9 @@ function refuseUnknown(name) {
 
 async function compareAll(look) {
   for (const name of names) {
-    const title = `${name}-${look}`
+    const title = `${name}-${look}${suffix}`
     try {
-      const swift = readPng(git("show", `${fetched}:${title}.png`))
+      const swift = readPng(git("show", `${fetched}:${folder}${name}-${look}.png`))
       const file = options.picture ?? drawn(name, look, swift)
       const client = readPng(await readFile(file))
       await save(title, beside(swift, client))
@@ -113,7 +123,7 @@ async function compareAll(look) {
 
 function drawn(name, look, { width, height }) {
   const client = `compare-${process.pid}`
-  const file = join(output, `${name}-${look}-client.png`)
+  const file = join(output, `${name}-${look}${suffix}-client.png`)
   const pane = name.startsWith("simulator-") ? ["--simulator"] : []
   pane.push("--world", worlds[name] ?? "ordinary")
   if (name.startsWith("sharing-")) pane.push("--desktop", "--native")

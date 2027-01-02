@@ -1,7 +1,9 @@
 /// Draws what a pane shows, in the open container.
 namespace client.contents
 
-pub struct PaneLayout {
+@derive(Copy) pub struct PaneLayout {
+    /// How much of the top is under the title bar of the window. Only a chat goes on there.
+    pub under_title: f32 = 0.0
     pub header: f32 = 0.0, pub placement: client.workspaces.PaneBar = .Pane, pub selected: bool = false
 }
 
@@ -27,7 +29,10 @@ pub fn State.draw(
             part.draw(size, p, mut v)
         }
         .Chat(part) => v.scope("chat", { (move m: client.conversation.Msg) -> Msg => .Chat(move m) }) { mut v =>
-            part.draw(size, p, mut v, layout.header, live)
+            let bar = if layout.under_title > 0.0 { transcript.Header { h: layout.under_title, kind: .Window } } else {
+                transcript.Header { h: layout.header }
+            }
+            part.draw(size, p, mut v, bar, live)
         }
         .Shell(part) => v.scope("terminal", { (move m: client.shell.Msg) -> Msg => .Shell(move m) }) { mut v =>
             part.draw(size, p, mut v, layout.selected)

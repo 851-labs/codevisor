@@ -8,7 +8,7 @@ priv const FADE_HEIGHT: f32 = 24.0
 
 /// `live` shows the app that the agent of this chat uses, over the transcript.
 pub fn State.draw(
-    s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, header: f32 = 0.0
+    s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, header: transcript.Header = transcript.Header {}
     live: client.live_view.State = client.live_view.State.new()
 ) {
     if s.pane_header != header { v.tell_first(.PaneHeader(header)) }
@@ -60,7 +60,10 @@ pub fn State.draw(
     }
 
     v.stack("chat", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
-        if s.draw_notice(p, mut v) { return }
+        let below = v.open_stack("notice", ui.Box { h: .Fill, pad: ui.Insets { top: header.h } })
+        let has_notice = s.draw_notice(p, mut v)
+        v.end(move below)
+        if has_notice { return }
         s.watch_first(mut v)
         let recovery = s.connection_position(column, p, mut v)
         let extra = if recovery is .Above { 36.0 } else { 0.0 }
@@ -76,8 +79,8 @@ pub fn State.draw(
         }
         draw_fade(y - above - extra, size, p, mut v)
         if live.visible() {
-            let room = ui.Size { w: size.w, h: std.num.max(0.0, y - above - extra - header) }
-            kit.place(mut v, "live", ui.Rect.new(0.0, header, room.w, room.h)) { mut v =>
+            let room = ui.Size { w: size.w, h: std.num.max(0.0, y - above - extra - header.h) }
+            kit.place(mut v, "live", ui.Rect.new(0.0, header.h, room.w, room.h)) { mut v =>
                 v.scope("view", { (move m: client.live_view.Msg) -> Msg => .Live(move m) }) { mut v =>
                     live.draw(room, p, mut v)
                 }
@@ -138,7 +141,7 @@ pub fn State.draw(
             let top = y - above_questions + if inline { 0.0 } else { goal + strip }
             // The answer stays reachable when reading earlier messages or when there are other controls.
             if inline && s.transcript.is_at_end() && above == ask + 8.0 && end is .Some(last) {
-                top = std.num.min(top, std.num.max(header, last + 30.0))
+                top = std.num.min(top, std.num.max(header.h, last + 30.0))
             }
             let revision = s.questions.revision()
             v.scope("request", { (move m: client.questions.Msg) -> Msg => .CardInput(revision, move m) }) { mut v =>

@@ -28,9 +28,12 @@ priv const TAB_TITLE_PADDING: f32 = 10.0
     scrolled: f32 = 0.0
 }
 
+@budget(max_heap_allocs: 0)
+priv fn Tabs.is_compact(s: Tabs) -> bool { s.is_borderless && s.size is .Small }
+
 /// The room for a symbol before a title on a track.
 priv const TAB_SYMBOL_WIDTH: f32 = 19.5
-priv fn Tabs.icon_slot(s: Tabs) -> f32 { if s.size is .Small { 12.0 } else { TAB_ICON_SLOT } }
+priv fn Tabs.icon_slot(s: Tabs) -> f32 { if s.size is .Small { 13.0 } else { TAB_ICON_SLOT } }
 /// Either all of them have a symbol or none has, and the same goes for titles.
 @budget(max_heap_allocs: 0)
 priv fn Tabs.symbol_width(s: Tabs, items: [Segment]) -> f32 {
@@ -45,8 +48,9 @@ fn tab_rects<Msg>(mut v: ui.View<Msg>, items: [Segment], s: Tabs, m: Metrics) ->
         m.paddings.of(s.size)
     } * 2.0 + s.symbol_width(items)
     let gap = if s.is_borderless { 0.0 } else { TAB_TITLE_GAP }
-    // Without a track the chosen title is bold, and any of them can be it.
-    let font = if s.is_borderless { m.font(.Body, ui.FACE_SEMIBOLD) } else { m.font(.Body) }
+    // Without a track the chosen title is bold, and any of them can be it. The small ones are as wide as the plain
+    // titles, and a bold one takes some of the room beside it, as in the Swift app.
+    let font = if s.is_borderless && !s.is_compact() { m.font(.Body, ui.FACE_SEMIBOLD) } else { m.font(.Body) }
     let widths = [std.f32.ceil(v.measure_text(g.title, font) * 2.0) / 2.0 + extra for g in items]
     let all = s.track_padding() * 2.0 - gap
     for w in widths { all += w + gap }
@@ -133,7 +137,7 @@ pub fn tabs<Msg>(
         let clear = drag is .Some(_) && !v.look().reduce_transparency
         let lit = ui.clamp01(v.spring("lens", bool_to_f32(clear), swell))
         let tall = h - s.track_padding() * 2.0
-        let compact = s.is_borderless && s.size is .Small
+        let compact = s.is_compact()
         let calm = compact && (p.reduce_motion || !(v.springs.pref is .Full))
         if calm && drag is .None { middle = to.x + to.w / 2.0; wide = to.w; lit = 0.0 }
         let give = lens_stretch(mut v, if compact { middle } else { slide }, p)
@@ -146,7 +150,7 @@ pub fn tabs<Msg>(
         let mask = compact && ((thumb.x - to.x).abs() > 0.01 || (thumb.w - to.w).abs() > 0.01 || lit > 0.0)
         let look = TabTitles {
             emphasis: .Selected(under), symbol_width: lead, is_borderless: s.is_borderless, is_enabled: u.is_enabled
-            padding: p.metrics.paddings.of(s.size), rise: if compact { COMPACT_TITLE_RISE } else { 0.0 }
+            is_compact: compact, padding: p.metrics.paddings.of(s.size), rise: if compact { COMPACT_TITLE_RISE } else { 0.0 }
         }
         let ends = if inner >= tall / 2.0 { p.capsule_radius(thumb.h) } else { inner }
         if lit > 0.0 && !s.is_borderless {
@@ -154,7 +158,9 @@ pub fn tabs<Msg>(
             let look = ui.GlassLook { radius: ends, lens: .Some(.Under(lit)) }
             glass_around(mut v, "track", ui.Size { w, h }, thumb, look, GlassShare {}, p)
         }
-        if lit < 1.0 {
+        if s.is_borderless && p.system is .Mac26 {
+            fill_rounded(mut v, thumb, ends, p.resting_tab().scale_alpha(1.0 - lit))
+        } else if lit < 1.0 {
             let glass = if s.is_borderless { thumb_glass(ends, p) } else { track_glass(ends, p) }
             glass_around(mut v, "thumb", ui.Size { w, h }, thumb, glass, GlassShare { glass: 1.0 - lit }, p)
         }
@@ -225,6 +231,10 @@ priv fn track_glass(round: f32, p: Palette) -> ui.GlassLook { ui.GlassLook { len
 /// The glass of a selected tab on a pane.
 pub fn thumb_glass(round: f32, p: Palette) -> ui.GlassLook { p.glass(round) }
 
+/// On macOS 26 glass on a pane shows nothing but this, a little darker than the pane.
+@budget(max_heap_allocs: 0)
+priv fn Palette.resting_tab(p: Palette) -> ui.Color { if p.dark { black(0.06) } else { p.ink(0.04) } }
+
 /// How much wider and taller a lens is than the thumb it was, besides half the thumb's height.
 priv const LENS_GROWTH_X: f32 = 4.0
 priv const LENS_GROWTH_Y: f32 = 2.0
@@ -278,18 +288,20 @@ priv fn paint_tab_symbols<Msg>(
 
 /// What all the titles of a control share.
 @derive(Copy) struct TabTitles {
-    emphasis: TabEmphasis, symbol_width: f32, is_borderless: bool, is_enabled: bool, padding: f32
+    emphasis: TabEmphasis, symbol_width: f32, is_borderless: bool, is_compact: bool, is_enabled: bool, padding: f32
     /// How far above the middle the words are.
     rise: f32
 }
 /// SwiftUI puts small words beside a symbol this much above the middle.
 priv const COMPACT_TITLE_RISE: f32 = 0.5
 priv fn TabTitles.face(t: TabTitles, i: u64) -> u8 {
-    if !t.is_borderless { ui.FACE_REGULAR } else if t.emphasis.lit(i) { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
+    if !t.is_borderless { return ui.FACE_REGULAR }
+    if t.emphasis.lit(i) { ui.FACE_SEMIBOLD } else if t.is_compact { ui.FACE_REGULAR } else { ui.FACE_MEDIUM }
 }
 /// The symbol is as bold as its title.
 priv fn TabTitles.symbol_weight(t: TabTitles, i: u64) -> u8 {
-    if !t.is_borderless { ui.SYMBOL_REGULAR } else if t.emphasis.lit(i) { ui.SYMBOL_SEMIBOLD } else { ui.SYMBOL_MEDIUM }
+    if !t.is_borderless { return ui.SYMBOL_REGULAR }
+    if t.emphasis.lit(i) { ui.SYMBOL_SEMIBOLD } else if t.is_compact { ui.SYMBOL_REGULAR } else { ui.SYMBOL_MEDIUM }
 }
 @budget(max_heap_allocs: 0)
 priv fn TabTitles.color(t: TabTitles, i: u64, p: Palette) -> ui.Color {

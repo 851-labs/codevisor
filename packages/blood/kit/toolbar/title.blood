@@ -3,6 +3,11 @@ namespace kit
 
 @derive(Copy, Eq) pub enum UnderTitle { ScrollingPage, StillPage }
 
+/// Whether a page that scrolls goes on under the title bar and fades out there, as on macOS 26. Otherwise it ends at the
+/// bar, with a line.
+@budget(max_heap_allocs: 0)
+pub fn Palette.goes_under_title(p: Palette) -> bool { p.system is .Mac26 }
+
 /// Over a page that scrolls AppKit blends the title with the soft edge: it is weaker than other text in light mode, and
 /// stronger in dark mode. Over a page that stands still it is usual text.
 pub fn toolbar_title_color(p: Palette, under: UnderTitle) -> ui.Color {
