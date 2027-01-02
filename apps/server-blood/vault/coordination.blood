@@ -1,81 +1,94 @@
 namespace server.vault
 
-pub struct Command { pub action: Action, pub operation: str = "", pub sealed: str = "", pub generation: f64 = 0.0 }
+/// What a machine asks of the place where the machines agree on a shared credential. Whoever renews it takes a lease
+/// with an `operation` first, so that two never use the same refresh token.
+pub enum Command {
+    Read,
+    Seed { sealed: str },
+    Acquire { operation: str, generation: f64 },
+    Start { operation: str },
+    Commit { operation: str, sealed: str },
+    Revoke,
+}
 
-@derive(Copy, Eq, Show) pub enum Action { Read, Seed, Acquire, Start, Commit, Revoke }
+@derive(Copy, Eq, Show) pub enum Status { Ready, Missing, Acquired, Busy, Uncertain, Revoked }
 
-pub struct Coordination { pub record: Option<server.values.Value>, pub status: str }
+/// What Cloud calls it. An unknown word counts as busy, so that the machine asks again for a while.
+pub fn status_named(word: str) -> Status {
+    match word {
+        "ready" => .Ready,
+        "missing" => .Missing,
+        "acquired" => .Acquired,
+        "uncertain" => .Uncertain,
+        "revoked" => .Revoked,
+        _ => .Busy,
+    }
+}
+
+pub struct Coordination { pub record: Option<server.values.Value>, pub status: Status }
 
 priv const RESERVATION_MS: f64 = 30000.0
 
 pub fn coordinated(current: Option<server.values.Value>, command: Command, owner: str, now: f64) -> Coordination {
-    let seeded: Option<server.values.Value> = if current is .None && command.action == .Seed { .Some(new_record(1.0, command.sealed, false)) } else { current.clone() }
-    if command.action == .Revoke { return Coordination { record: .Some(revoked_record(seeded)), status: "revoked" } }
-    let .Some(record) = seeded else { return Coordination { record: .None, status: "missing" } }
-    if record.is_on("revoked") { return outcome(record, "revoked") }
-    match command.action {
-        .Acquire => acquired(record, command, owner, now),
-        .Start => started(record, command, owner, now),
-        .Commit => committed(record, command, owner),
-        _ => outcome(record, "ready"),
+    let seeded: Option<server.values.Value> = if current is .None && command is .Seed { sealed } { .Some(new_record(1.0, sealed, false)) } else { current.clone() }
+    if command is .Revoke { return Coordination { record: .Some(revoked_record(seeded)), status: .Revoked } }
+    let .Some(record) = seeded else { return Coordination { record: .None, status: .Missing } }
+    if record.is_on("revoked") { return outcome(record, .Revoked) }
+    match command {
+        .Acquire { operation, generation } => acquired(record, operation, generation, owner, now),
+        .Start { operation } => started(record, operation, owner, now),
+        .Commit { operation, sealed } => committed(record, operation, sealed, owner),
+        .Read | .Seed { .. } | .Revoke => outcome(record, .Ready),
     }
 }
 
+/// As Cloud takes it.
 pub fn Command.shown(command: Command) -> server.values.Value {
-    let shown = server.values.object().with_text("action", command.action.name())
-    match command.action {
-        .Acquire => shown.with_real("generation", command.generation).with_text("operationId", command.operation),
-        .Start => shown.with_text("operationId", command.operation),
-        .Commit => shown.with_text("operationId", command.operation).with_text("sealed", command.sealed),
-        .Seed => shown.with_text("sealed", command.sealed),
-        _ => shown,
+    match command {
+        .Read => action_named("read"),
+        .Seed { sealed } => action_named("seed").with_text("sealed", sealed),
+        .Acquire { operation, generation } => action_named("acquire").with_real("generation", generation).with_text("operationId", operation),
+        .Start { operation } => action_named("start").with_text("operationId", operation),
+        .Commit { operation, sealed } => action_named("commit").with_text("operationId", operation).with_text("sealed", sealed),
+        .Revoke => action_named("revoke"),
     }
 }
 
-priv fn Action.name(action: Action) -> str {
-    match action {
-        .Read => "read",
-        .Seed => "seed",
-        .Acquire => "acquire",
-        .Start => "start",
-        .Commit => "commit",
-        .Revoke => "revoke",
-    }
-}
+priv fn action_named(action: str) -> server.values.Value { server.values.object().with_text("action", action) }
 
-priv fn acquired(record: server.values.Value, command: Command, owner: str, now: f64) -> Coordination {
-    if command.generation != (record.number_of("generation") ?? 0.0) { return outcome(record, "ready") }
+priv fn acquired(record: server.values.Value, operation: str, generation: f64, owner: str, now: f64) -> Coordination {
+    if generation != (record.number_of("generation") ?? 0.0) { return outcome(record, .Ready) }
     if record.object_of("operation") is .Some(lease) {
         let deadline = lease.number_of("deadline") ?? 0.0
-        if lease.is_on("started") { return outcome(record, if deadline <= now { "uncertain" } else { "busy" }) }
-        if deadline > now { return outcome(record, if is_held_by(lease.to_owned(), command, owner) { "acquired" } else { "busy" }) }
+        if lease.is_on("started") { return outcome(record, if deadline <= now { .Uncertain } else { .Busy }) }
+        if deadline > now { return outcome(record, if is_held_by(lease.to_owned(), operation, owner) { .Acquired } else { .Busy }) }
     }
-    let lease = server.values.object().with_text("id", command.operation).with_text("owner", owner).with_real("deadline", now + RESERVATION_MS).with_flag("started", false)
-    outcome(record.clone().with("operation", lease), "acquired")
+    let lease = server.values.object().with_text("id", operation).with_text("owner", owner).with_real("deadline", now + RESERVATION_MS).with_flag("started", false)
+    outcome(record.clone().with("operation", lease), .Acquired)
 }
 
-priv fn started(record: server.values.Value, command: Command, owner: str, now: f64) -> Coordination {
-    let .Some(lease) = own_lease(record, command, owner) else { return outcome(record, "busy") }
-    if lease.is_on("started") || (lease.number_of("deadline") ?? 0.0) <= now { return outcome(record, "uncertain") }
-    outcome(record.clone().with("operation", lease.clone().with_flag("started", true)), "acquired")
+priv fn started(record: server.values.Value, operation: str, owner: str, now: f64) -> Coordination {
+    let .Some(lease) = own_lease(record, operation, owner) else { return outcome(record, .Busy) }
+    if lease.is_on("started") || (lease.number_of("deadline") ?? 0.0) <= now { return outcome(record, .Uncertain) }
+    outcome(record.clone().with("operation", lease.clone().with_flag("started", true)), .Acquired)
 }
 
-priv fn committed(record: server.values.Value, command: Command, owner: str) -> Coordination {
-    let receipt = "$owner:${command.operation}"
-    if record.is_text("committedOperation", receipt) { return outcome(record, "ready") }
-    let .Some(lease) = own_lease(record, command, owner) else { return outcome(record, "busy") }
-    if !lease.is_on("started") { return outcome(record, "uncertain") }
-    outcome(new_record((record.number_of("generation") ?? 0.0) + 1.0, command.sealed, false).with_text("committedOperation", receipt), "ready")
+priv fn committed(record: server.values.Value, operation: str, sealed: str, owner: str) -> Coordination {
+    let receipt = "$owner:${operation}"
+    if record.is_text("committedOperation", receipt) { return outcome(record, .Ready) }
+    let .Some(lease) = own_lease(record, operation, owner) else { return outcome(record, .Busy) }
+    if !lease.is_on("started") { return outcome(record, .Uncertain) }
+    outcome(new_record((record.number_of("generation") ?? 0.0) + 1.0, sealed, false).with_text("committedOperation", receipt), .Ready)
 }
 
-priv fn own_lease(record: server.values.Value, command: Command, owner: str) -> Option<server.values.Value> {
+priv fn own_lease(record: server.values.Value, operation: str, owner: str) -> Option<server.values.Value> {
     let lease = record.object_of("operation")?.to_owned()
-    if is_held_by(lease, command, owner) { .Some(lease) } else { .None }
+    if is_held_by(lease, operation, owner) { .Some(lease) } else { .None }
 }
 
-priv fn is_held_by(lease: server.values.Value, command: Command, owner: str) -> bool { lease.is_text("id", command.operation) && lease.is_text("owner", owner) }
+priv fn is_held_by(lease: server.values.Value, operation: str, owner: str) -> bool { lease.is_text("id", operation) && lease.is_text("owner", owner) }
 
-priv fn outcome(record: server.values.Value, status: str) -> Coordination { Coordination { record: .Some(record.clone()), status: status.clone() } }
+priv fn outcome(record: server.values.Value, status: Status) -> Coordination { Coordination { record: .Some(record.clone()), status } }
 
 priv fn revoked_record(record: Option<server.values.Value>) -> server.values.Value {
     if record is .Some(known) { if known.is_on("revoked") { return known.clone() } }
@@ -85,4 +98,21 @@ priv fn revoked_record(record: Option<server.values.Value>) -> server.values.Val
 
 priv fn new_record(generation: f64, sealed: str, is_revoked: bool) -> server.values.Value {
     server.values.object().with_real("generation", generation).with_text("sealed", sealed).with_flag("revoked", is_revoked)
+}
+
+test "one machine renews a credential, and the others wait for what it commits" {
+    let seeded = coordinated(.None, .Seed { sealed: "a" }, "one", 0.0)
+    assert seeded.status == .Ready && coordinated(.None, .Read, "one", 0.0).status == .Missing
+    let taken = coordinated(seeded.record, .Acquire { operation: "x", generation: 1.0 }, "one", 0.0)
+    assert taken.status == .Acquired
+    assert coordinated(taken.record, .Acquire { operation: "y", generation: 1.0 }, "two", 1.0).status == .Busy
+    assert coordinated(taken.record, .Commit { operation: "x", sealed: "b" }, "one", 1.0).status == .Uncertain
+    let begun = coordinated(taken.record, .Start { operation: "x" }, "one", 1.0)
+    assert begun.status == .Acquired
+    assert coordinated(begun.record, .Acquire { operation: "y", generation: 1.0 }, "two", RESERVATION_MS + 1.0).status == .Uncertain
+    let done = coordinated(begun.record, .Commit { operation: "x", sealed: "b" }, "one", 2.0)
+    assert done.status == .Ready && coordinated(done.record, .Commit { operation: "x", sealed: "b" }, "one", 3.0).status == .Ready
+    assert coordinated(done.record, .Acquire { operation: "y", generation: 1.0 }, "two", 3.0).status == .Ready
+    let gone = coordinated(done.record, .Revoke, "two", 4.0)
+    assert gone.status == .Revoked && coordinated(gone.record, .Seed { sealed: "c" }, "one", 5.0).status == .Revoked
 }
