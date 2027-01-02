@@ -40,6 +40,22 @@ pub fn Claim.give_up(claim: Claim) needs { std.sys.Fs } {
     server.files.give_lock(claim.database)
 }
 
+/// The process that holds this data right now. The system takes the lock away when a process ends, however it ends. So a
+/// number in a file, which another program can have by now, is believed only while the lock is held.
+pub fn holder_of(data: str) -> Option<u64> needs { server.sqlite.Engine, std.sys.Fs } {
+    let database = server.files.join(data, DATABASE)
+    if !server.files.exists(ownership_file(database)) { return .None }
+    let .Ok(connection) = try server.sqlite.open_connection(ownership_file(database), server.sqlite.OpenOptions.Lease) else { return .None }
+    let is_free = is_held(mut connection)
+    let is_busy = ["SQLITE_BUSY", "SQLITE_LOCKED"].to_vec().contains(connection.failure_code())
+    server.sqlite.close_connection(move connection)
+    if is_free || !is_busy { return .None }
+    let pid = process_in(owner_of(database)?)?
+    // One that has just taken the lock writes its own number a moment later.
+    if read_state(server.files.join(data, STARTUP_FILE)) is .Some(startup) && process_in(startup) is .Some(started) && started != pid { return .None }
+    .Some(pid)
+}
+
 pub fn Claim.trouble(claim: Claim) -> Option<str> needs { std.sys.Fs } {
     if owner_of(claim.database) is .Some(owner) && !owner.is_text("bootId", claim.boot_id) { return .Some("another server (${described(owner)}) took it over") }
     if inode_of(ownership_file(claim.database)) != .Some(claim.inode) { return .Some("its ownership lock file was removed or replaced") }

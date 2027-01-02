@@ -15,8 +15,8 @@ pub fn start(desk: Desk, given: Option<u64>) -> u8 needs { server.app.AppHost } 
     }
     let service = found_service(desk)
     if service.keeper != .PidFile { return started_by_service(desk, service, "start") }
-    if known_pid(desk) is .Some(pid) && server.processes.is_running(pid) {
-        complain("A server process (pid $pid) exists but is not answering.")
+    if server.boot.holder_of(desk.data) is .Some(pid) {
+        complain("Your server (pid $pid) is there, but it doesn't answer.")
         return refuse("Stop it first: codevisor stop")
     }
     start_own(desk, pinned_port(desk, given, service))
@@ -29,15 +29,30 @@ pub fn stop(desk: Desk, given: Option<u64>) -> u8 needs { server.app.AppHost } {
 }
 
 fn stop_by_hand(desk: Desk, given: Option<u64>) -> u8 needs { server.app.AppHost } {
-    let .Some(port) = own_port(desk, given) else {
-        if given is .None && known_pid(desk) is .Some(pid) && server.processes.is_running(pid) { return stop_process(desk, pid, .None) }
-        say("Codevisor isn't running for you")
-        return OK
+    let port = own_port(desk, given)
+    if port is .None && given is .Some(_) { return absent() }
+    let .Some(pid) = own_process(desk, port) else { return absent() }
+    if std.os.target() == .Windows {
+        if port is .None || !request_windows_stop(port ?? 0, pid) { return refuse("Your server (pid $pid) doesn't answer, so it can't be asked to end. Nothing was stopped.") }
+    } else {
+        let _ = try std.sys.Process.kill(pid, std.os.SIGTERM)
     }
-    if server.boot.last_start(desk.data) is .Some(start) && start.pid is .Some(pid) { return stop_process(desk, pid, .Some(port)) }
-    let _ = ask(port, Question { path: "/v1/shutdown", method: "POST" })
-    if !waited_for(STOP_ATTEMPTS, { => own_port(desk, .None) is .None }) { return refuse("Server is still answering after the shutdown request") }
+    // It still saves and closes. Who starts one now would find it there and start none.
+    if !waited_for(STOP_ATTEMPTS, { => server.boot.holder_of(desk.data) != .Some(pid) && !server.processes.is_running(pid) }) { return refuse("Your server (pid $pid) did not exit after the stop request") }
+    server.files.remove_quietly(pid_file(desk))
     say("Codevisor server stopped")
+    OK
+}
+
+/// The server that has just said the ID of its start wrote its number beside it. Without an answer only the lock on the
+/// data tells whose process it is.
+priv fn own_process(desk: Desk, port: Option<u64>) -> Option<u64> needs { server.sqlite.Engine, std.sys.Fs } {
+    if port is .Some(_) && server.boot.last_start(desk.data) is .Some(start) && start.pid is .Some(pid) { return .Some(pid) }
+    server.boot.holder_of(desk.data)
+}
+
+priv fn absent() -> u8 needs { std.sys.Stdio } {
+    say("Codevisor isn't running for you")
     OK
 }
 
@@ -99,23 +114,4 @@ priv fn server_command(desk: Desk, pinned: Option<u64>) -> std.sys.Command {
     command.args.append_cloned(["--auth", "token", "--db", server.files.join(desk.data, server.boot.DATABASE)])
     command.env = .Some(env.entries())
     command
-}
-
-priv fn stop_process(desk: Desk, pid: u64, port: Option<u64>) -> u8 needs { server.app.AppHost } {
-    if std.os.target() == .Windows {
-        if port is .None || !request_windows_stop(port ?? 0, pid) { return refuse("Cannot verify that process $pid is your server. Check codevisor status.") }
-    } else {
-        let _ = try std.sys.Process.kill(pid, std.os.SIGTERM)
-    }
-    // It still saves and closes. Who starts one now would find it there and start none.
-    if !waited_for(STOP_ATTEMPTS, { => !server.processes.is_running(pid) }) { return refuse("Server (pid $pid) did not exit after the stop request") }
-    server.files.remove_quietly(pid_file(desk))
-    say("Codevisor server stopped")
-    OK
-}
-
-priv fn known_pid(desk: Desk) -> Option<u64> needs { std.sys.Fs } {
-    let text: Option<str> = try server.files.text_of(pid_file(desk))
-    let pid = server.text.number_in(std.text.trim(text?))?
-    if pid > 0.0 && pid.floor() == pid { .Some(pid.to_u64()) } else { .None }
 }
