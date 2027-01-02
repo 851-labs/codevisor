@@ -46,18 +46,25 @@ int32_t web_transfer(uint32_t slot, uint64_t from, uint64_t to) {
     }
 }
 static void *entry(const char *name) { return adapter ? dlsym(adapter, name) : NULL; }
+// The app says it before its first page brings the adapter.
+static int32_t isDark;
+void web_dark(int32_t is) {
+    isDark = is;
+    typeof(web_dark) *dress = entry("web_dark");
+    @autoreleasepool { if (dress) dress(is); }
+}
 void web_prepare(void) {
     NSString *path = [NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"WebPage.dylib"];
     if (!path) return;
     adapter = dlopen(path.fileSystemRepresentation, RTLD_LOCAL | RTLD_NOW);
     void (*prepare)(void) = entry("web_prepare");
     if (prepare) prepare();
+    web_dark(isDark);
 }
 // usesSwiftProfiles() decides it.
 void web_keep(const uint8_t *profile, size_t length, const uint8_t *cache, size_t size) {
     (void)profile; (void)length; (void)cache; (void)size;
 }
-void web_dark(int32_t is) { (void)is; }
 int32_t web_start(void) {
     int32_t (*start)(void) = entry("web_start");
     @autoreleasepool { return start ? start() : 0; }
@@ -543,6 +550,22 @@ static BOOL sendMethod(cef_browser_host_t *host, int identifier, NSString *metho
     NSDictionary *request = @{@"id":@(identifier), @"method":method, @"params":params};
     NSData *data = [NSJSONSerialization dataWithJSONObject:request options:0 error:NULL];
     return data && host->send_dev_tools_message(host, data.bytes, data.length);
+}
+
+static BOOL isDark;
+static void dress(cef_browser_t *b) {
+    cef_browser_host_t *host = b->get_host(b);
+    NSDictionary *look = @{@"name":@"prefers-color-scheme", @"value":isDark ? @"dark" : @"light"};
+    sendMethod(host, ++sequence, @"Emulation.setEmulatedMedia", @{@"features":@[look]});
+    RELEASE(host);
+}
+// One that can be light or dark is what the app is, also where the person chose something else than the Mac has.
+void web_dark(int32_t is) {
+    isDark = is != 0;
+    for (NSNumber *slot in browsers) {
+        dress(browsers[slot].pointerValue);
+        updateSlot(slot)[@"changed"] = @YES;
+    }
 }
 
 static void inspect(cef_browser_t *b, NSNumber *slot, int action, const uint8_t *bytes, size_t length) {
@@ -1193,6 +1216,7 @@ static void created(cef_life_span_handler_t *self, cef_browser_t *b) {
         NSNumber *slot = @(view.slot);
         browsers[slot] = [NSValue valueWithPointer:b];
         slots[@(b->get_identifier(b))] = slot;
+        dress(b);
         child.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         updateSlot(slot)[@"started"] = @YES;
         NSMutableDictionary *change = updateSlot(view.opener);
@@ -1236,6 +1260,7 @@ static BOOL createPage(WebContainer *view, NSString *value, cef_request_context_
     parents[@(slot)] = view;
     browsers[@(slot)] = [NSValue valueWithPointer:b];
     slots[@(b->get_identifier(b))] = @(slot);
+    dress(b);
     schedule(&process, 0);
     update(b)[@"started"] = @YES;
     for (NSView *child in view.subviews) child.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -1397,13 +1422,6 @@ void web_action(uint32_t slot, int32_t action, const uint8_t *url, size_t length
             if (action == 31) sendMethod(host, ++sequence, @"Input.insertText", @{@"text":value});
             else sendMethod(host, ++sequence, [value stringByAppendingString:@".enable"], @{});
         }
-        RELEASE(host);
-        return;
-    }
-    if (action == 37) {
-        NSDictionary *color = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:url length:length] options:0 error:NULL];
-        cef_browser_host_t *host = b->get_host(b);
-        if (color) sendMethod(host, ++sequence, @"Emulation.setDefaultBackgroundColorOverride", color);
         RELEASE(host);
         return;
     }

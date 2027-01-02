@@ -43,6 +43,8 @@ The client uses the Chromium of the browser for it (`packages/blood/webview`, `H
 | Downloads, choosing files, `alert` and `confirm`, camera and microphone | Ask the person                   | Never                                                                                                                |
 | Its menu                                                                | All of it                        | Without Back, Reload, Print and View Source                                                                          |
 
+The page looks as the app does. Chromium tells every page whether the app is dark, and the client gives our page around that of the plugin the background of the app, because Chromium would paint a white or a black of its own there. Both change while a page is open, and it keeps what somebody did in it.
+
 An answer of 400 or more is a failure and not a page, because nobody sees an address there. A page that was closed or failed starts anew with a new address.
 
 New Tab asks for what the plugins offer when it shows, and again after one of them changed (`mcp.updated`). A tab keeps the plugin and its page as the Swift app does, `plugin:{id}` and the type of the pane, so both apps open the same tabs.
@@ -53,7 +55,7 @@ What pages of plugins stored in the Swift app stays in its WebKit folder. Chromi
 
 - [x] (L) Choose a plugin in New Tab and open its page on the right machine, including after restarting the app.
 - [ ] (S) See the plugin's own icon in New Tab and on its tab, as in the Swift app. Now both show a puzzle piece.
-- [ ] (S) See a plugin's page in the look of a dark app on a Mac. Now it keeps black words on the dark background.
+- [x] (S) See a plugin's page light or dark as the app is, also when that changes while it is open.
 - [ ] (S) Open the page of a plugin in the tabs beside a bot. Browser tabs don't open there either.
 - [ ] (L) Use an app returned by a tool inside chat and see it update while the agent works.
 - [ ] (M) Move the same app beside chat, into a tab or picture in picture and bring it back with Show Here without losing its state.

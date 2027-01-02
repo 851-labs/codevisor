@@ -129,10 +129,15 @@ test "a page that is open hears of a new look and keeps what is in it" {
         World.say(.Finished)
         World.say(.Painted)
         p.turn(true, [])
+        assert World.seen().commands == [.Run(Look { is_dark: true }.script())] && World.seen().captures == 1
+        let cmds = ui.Cmds.new<Msg>()
+        p.state.on(.Behind(Paper { r: 30, g: 31, b: 32 }), mut cmds)
         p.turn(true, [])
         p.turn(true, [])
-        assert World.seen().commands == [.Run("window.codevisorHost?.setTheme('dark')")]
-        assert World.seen().opened.len() == 1
+        let .Run(script) = World.seen().commands[1] else { return assert false }
+        assert script.contains("page.colorScheme = 'dark'; page.background = 'rgb(30, 31, 32)'")
+        assert script.contains("setTheme('dark')") && World.seen().commands.len() == 2
+        assert World.seen().opened.len() == 1 && World.seen().captures == 2
     }
 }
 

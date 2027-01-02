@@ -5,8 +5,8 @@ pub fn State.draw(s: State, name: str, p: kit.Palette, mut v: ui.View<Msg>) {
     v.col("plugin", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         let id = v.scope_id().child("page")
         if id != s.surface.id() { v.tell_first(.PageAt(id)) }
-        let paper = webview.Rgb.of(p.content_background)
-        if s.paper != .Some(paper) { v.tell(.Paper(paper)) }
+        let paper = Paper.of(p.content_background)
+        if s.look.paper != .Some(paper) { v.tell(.Behind(paper)) }
         if s.load is .Failed(why) {
             why.draw(id, name, p, mut v)
             return
