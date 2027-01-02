@@ -118,3 +118,21 @@ test "themed site icons share an origin without path, credentials or query" {
     assert site_key("file:///example", false).is_none()
     assert site_key("https:///page", false).is_none()
 }
+
+priv fn space(id: str) -> client.workspaces.Workspace {
+    client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: id.clone() }, title: id.clone()
+        machine: client.workspaces.MachineId { text: "local" }
+    }
+}
+test "each workspace keeps the folders that are open in it" {
+    let s = State.new()
+    s.stands_at(space("one"))
+    s.files.remember(["src"])
+    s.change_workspace()
+    s.stands_at(space("two"))
+    assert s.files.open_folders().is_empty()
+    s.change_workspace()
+    s.stands_at(space("one"))
+    assert s.files.open_folders() == ["src"]
+}

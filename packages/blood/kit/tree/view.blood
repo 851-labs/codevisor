@@ -223,8 +223,11 @@ fn State.draw_node(s: State, mut v: ui.View<Msg>, f: FrameContext, r: kit.list.R
     let faint: f32 = if taken { 0.45 } else { 1.0 }
     // A color says as little as the gray of the name that Git ignores.
     let fade = if n.status is .Ignored && symbol.has_colors() { faint * 0.5 } else { faint }
+    // A folder in colors is light enough for the accent color.
+    let keeps_colors = n.is_folder && symbol is .Multicolor { .. }
     let look = kit.IconStyle {
-        x: x + ARROW_WIDTH + ICON_WIDTH / 2.0 - 1.0, color: quiet, is_monochrome: r.is_selected && r.is_list_focused
+        x: x + ARROW_WIDTH + ICON_WIDTH / 2.0 - 1.0, color: quiet
+        is_monochrome: r.is_selected && r.is_list_focused && !keeps_colors
         pt: f.icons.size, opacity: fade
     }
     if n.has_symbol { f.icons.draw_symbol(mut v, r, symbol, look, p) }

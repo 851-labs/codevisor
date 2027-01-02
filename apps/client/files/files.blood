@@ -30,6 +30,8 @@ pub struct State {
     priv carried: Carried = .Nothing
     priv query: str = ""
     priv reopen: Vec<str> = []
+    /// Folders that were open when the person was here last, until their parents are listed.
+    priv remembered: Vec<str> = []
 }
 pub enum Msg {
     Attach, Preparing(core.RequestId), Received(client.media.Event), NoFolder
@@ -54,6 +56,17 @@ pub fn State.new() -> State {
             shows_status_marks: false, keeps_order: true, empty_text: "No Matches"
         })
     }
+}
+/// The folders that are open, for the next visit.
+pub fn State.open_folders(s: State) -> Vec<str> {
+    let out = s.tree.open_folders()
+    for folder in s.remembered { if !out.contains(folder) { out.push(folder.clone()) } }
+    out
+}
+/// Opens these again as soon as they are listed. Only for a list that hasn't asked for anything yet.
+pub fn State.remember(mut s: State, move folders: Vec<str>) {
+    s.remembered = folders.clone()
+    s.reopen_in_turn(move folders)
 }
 pub fn State.awaits_listing(s: State, id: core.RequestId) -> bool {
     s.load is .Loading(_, wait) && wait.id() == id
@@ -113,6 +126,8 @@ fn State.listed(
                 while !s.reopen.is_empty() {
                     let folder = s.reopen.pop() catch { std.NotFound => break }
                     if !s.tree.is_folder(folder) { continue }
+                    if s.remembered.contains(folder) { s.tree.set_open(folder, true) }
+                    s.remembered.retain { one => one != folder }
                     if !s.tree.is_open(folder) { s.tree.cancel_load(folder); continue }
                     s.load = .Waiting(.Directory(.Some(move folder)))
                     break

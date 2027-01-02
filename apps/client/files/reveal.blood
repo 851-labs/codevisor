@@ -42,7 +42,11 @@ fn State.cancel_listing(mut s: State) {
 
 fn State.refresh_tree(mut s: State) {
     s.cancel_listing()
-    s.reopen = s.tree.open_folders()
-    s.reopen.sort_by({ a, b => b.len().cmp(a.len()) })
+    s.reopen_in_turn(s.open_folders())
     s.load = .Waiting(.Directory(.None))
+}
+/// Each one after the folder that it is in, whose path is shorter. They are taken from the end.
+fn State.reopen_in_turn(mut s: State, move folders: Vec<str>) {
+    s.reopen = move folders
+    s.reopen.sort_by({ a, b => b.len().cmp(a.len()) })
 }

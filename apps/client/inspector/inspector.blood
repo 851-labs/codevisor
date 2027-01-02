@@ -60,6 +60,10 @@ pub struct State {
     priv other_cards: Vec<str> = []
     priv folded: Vec<Card> = []
     priv files: client.files.State = client.files.State.new()
+    /// Whose files these are. Empty until the inspector has shown them.
+    priv files_of: str = ""
+    /// The folders that were open in the other workspaces, by their ids.
+    priv open_folders: Map<str, Vec<str>> = Map.new()
 }
 pub fn State.new() -> State { State {} }
 fn State.sections(s: State) -> Vec<Section> {
@@ -196,7 +200,12 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg>
 }
 /// Where the checkout of the workspace is.
 pub fn State.lies(mut s: State, on: client.workspaces.Disk) { s.files.lies(on) }
-pub fn State.stands_at(mut s: State, space: client.workspaces.Workspace) { s.readings.follow(space) }
+pub fn State.stands_at(mut s: State, space: client.workspaces.Workspace) {
+    s.readings.follow(space)
+    if s.files_of == space.id.text { return }
+    s.files_of = space.id.text.clone()
+    if s.open_folders.remove(s.files_of) is .Some(folders) { s.files.remember(move folders) }
+}
 pub fn State.attach(mut s: State, chat: Option<client.workspaces.ChatId>) { s.files.attach(chat) }
 /// Shows the workspace of another bot, or goes on with the same one. Without a name it is back at those of the sidebar.
 pub fn State.enter(mut s: State, space: str) {
@@ -212,6 +221,9 @@ pub fn State.change_workspace(mut s: State) {
     s.stop_images()
     s.desktop = .Idle
     s.focus = .Other
+    let folders = s.files.open_folders()
+    let left = std.mem.replace(mut s.files_of, "")
+    if !left.is_empty() && !folders.is_empty() { s.open_folders.insert(move left, move folders) }
     s.files = client.files.State.new()
     s.readings = Readings {}
 }
