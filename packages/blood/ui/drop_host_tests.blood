@@ -308,6 +308,11 @@ priv fn copy(d: Desk, p: ui.Parcel) -> bool needs { ui.WindowHost } {
             let photo = "${dir.path()}/new/a.jpg"
             assert ui.WindowHost.save_parcel(id, std.bytes.of_str(photo)) == 1
             assert std.sys.Fs.read_regular_bounded(photo, 100_000)?.view_of()[0..2] == [255u8, 216u8]
+        } else {
+            // It stays as it came, whatever that was.
+            let photo = "${dir.path()}/new/a.webp"
+            assert ui.WindowHost.save_parcel(id, std.bytes.of_str(photo)) == 1
+            assert std.sys.Fs.read_regular_bounded(photo, 100_000)?.len() == PNG.len()
         }
         assert ui.WindowHost.release_parcel(id) == 1
         assert ui.WindowHost.save_parcel(id, std.bytes.of_str(path)) == 0
