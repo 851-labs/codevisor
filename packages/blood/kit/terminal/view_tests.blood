@@ -4,7 +4,7 @@ namespace kit.terminal
 priv const TERM_W: f32 = 500.0
 priv const TERM_H: f32 = 211.0
 
-priv struct Room { term: State, size: (u64, u64), sent: str = "", opened: str = "", w: f32 = TERM_W, h: f32 = TERM_H }
+struct Room { term: State, size: (u64, u64), sent: str = "", opened: str = "", w: f32 = TERM_W, h: f32 = TERM_H }
 impl ui.App<Msg> for Room {
     fn draw(a: Room, mut v: ui.View<Msg>) {
         v.stack("root", ui.Box { w: .Fixed(TERM_W), h: .Fixed(TERM_H) }) { mut v =>
@@ -21,7 +21,7 @@ impl ui.App<Msg> for Room {
     }
 }
 
-priv fn room_with(bytes: [u8]) -> kit.testing.TestWindow<Room, Msg> {
+fn room_with(bytes: [u8]) -> kit.testing.TestWindow<Room, Msg> {
     let d = kit.testing.TestWindow.open(TERM_W, TERM_H, Room { term: State.new(), size: (0, 0) })
     write(mut d, bytes)
     move d

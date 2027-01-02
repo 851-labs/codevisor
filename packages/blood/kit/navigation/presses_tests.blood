@@ -1,0 +1,52 @@
+/// What a hand can do to a row of a list: one that can be dragged, and one that can't.
+namespace kit.navigation
+
+priv const SPOTS: kit.testing.PressSpots = kit.testing.PressSpots {
+    from: (120.0, 12.0), near: (121.0, 13.0), far: (120.0, 60.0), other: (120.0, 77.0), outside: (-40.0, 420.0)
+}
+priv fn page_of(drags: bool) -> kit.testing.TestWindow<Model, Msg> {
+    let s = listed([Item.new("a", "A", .None), Item.new("b", "B", .None), Item.new("c", "C", .None)], "b")
+    s.can_drag_rows = drags
+    desk(move s)
+}
+priv fn dragged_page() -> kit.testing.TestWindow<Model, Msg> { page_of(true) }
+priv fn fixed_page() -> kit.testing.TestWindow<Model, Msg> { page_of(false) }
+priv fn said(d: kit.testing.TestWindow<Model, Msg>) -> str {
+    let events = [match e {
+        .Selected { id, .. } => "selected $id"
+        .Dropped { id, before, .. } => "dropped $id before ${before ?? "the end"}"
+        _ => "more"
+    } for e in d.page.events]
+    "${if d.page.list.is_dragging() { "drags" } else { "rests" }} [${std.text.join(events, "; ")}]"
+}
+
+test "a row that can be dragged under every kind of press" {
+    kit.testing.check_presses(dragged_page, SPOTS, [
+        "press: down rests [selected a], up rests [selected a]"
+        "move a little: down rests [selected a], near rests [selected a], up rests [selected a]"
+        "move far: down rests [selected a], near rests [selected a], far drags [selected a], up rests [selected a; dropped a before c]"
+        "come back: down rests [selected a], far drags [selected a], back drags [selected a], up rests [selected a]"
+        "leave and return: down rests [selected a], far drags [selected a], out drags [selected a], on drags [selected a], up rests [selected a; dropped a before the end]"
+        "let go outside: down rests [selected a], far drags [selected a], out drags [selected a], up rests [selected a; dropped a before the end]"
+        "Escape: down rests [selected a], far drags [selected a], Escape rests [selected a], on rests [selected a], up rests [selected a]"
+        "Escape before a drag: down rests [selected a], Escape rests [selected a], far drags [selected a], up rests [selected a; dropped a before c]"
+        "second button: down rests [selected a], far drags [selected a], other rests [selected a; more], on rests [selected a; more], up rests [selected a; more]"
+        "press during a drag: down rests [selected a], far drags [selected a], down rests [selected a; selected c], on drags [selected a; selected c], up rests [selected a; selected c]"
+        "lost: down rests [selected a], far drags [selected a], lost rests [selected a], on rests [selected a], up rests [selected a]"
+    ]) { d => said(d) }
+}
+test "a row that stays under every kind of press" {
+    kit.testing.check_presses(fixed_page, SPOTS, [
+        "press: down rests [selected a], up rests [selected a]"
+        "move a little: down rests [selected a], near rests [selected a], up rests [selected a]"
+        "move far: down rests [selected a], near rests [selected a], far rests [selected a], up rests [selected a]"
+        "come back: down rests [selected a], far rests [selected a], back rests [selected a], up rests [selected a]"
+        "leave and return: down rests [selected a], far rests [selected a], out rests [selected a], on rests [selected a], up rests [selected a]"
+        "let go outside: down rests [selected a], far rests [selected a], out rests [selected a], up rests [selected a]"
+        "Escape: down rests [selected a], far rests [selected a], Escape rests [selected a], on rests [selected a], up rests [selected a]"
+        "Escape before a drag: down rests [selected a], Escape rests [selected a], far rests [selected a], up rests [selected a]"
+        "second button: down rests [selected a], far rests [selected a], other rests [selected a; more], on rests [selected a; more], up rests [selected a; more]"
+        "press during a drag: down rests [selected a], far rests [selected a], down rests [selected a; selected c], on rests [selected a; selected c], up rests [selected a; selected c]"
+        "lost: down rests [selected a], far rests [selected a], lost rests [selected a], on rests [selected a], up rests [selected a]"
+    ]) { d => said(d) }
+}

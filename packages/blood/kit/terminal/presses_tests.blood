@@ -1,0 +1,45 @@
+/// What a hand can do to the text of a log and of a terminal.
+namespace kit.terminal
+
+priv const SPOTS: kit.testing.PressSpots = kit.testing.PressSpots {
+    from: (40.0, 15.0), near: (41.0, 16.0), far: (90.0, 34.0), other: (60.0, 34.0), outside: (60.0, -20.0)
+}
+
+priv fn log_page() -> kit.testing.TestWindow<Page, LogMsg> { desk_with("first https://a.com line\nsecond line\nthird\n") }
+priv fn terminal_page() -> kit.testing.TestWindow<Room, Msg> {
+    room_with(b"first https://a.com line\r\nsecond line\r\nthird")
+}
+test "a log under every kind of press" {
+    kit.testing.check_presses(log_page, SPOTS, [
+        "press: down \"\", up \"\""
+        "move a little: down \"\", near \"\", up \"\""
+        "move far: down \"\", near \"\", far \"t https://a.com line|second line\", up \"t https://a.com line|second line\""
+        "come back: down \"\", far \"t https://a.com line|second line\", back \"\", up \"\""
+        "leave and return: down \"\", far \"t https://a.com line|second line\", out \"firs\", on \"t https://a.com line|second \", up \"t https://a.com line|second \""
+        "let go outside: down \"\", far \"t https://a.com line|second line\", out \"firs\", up \"firs\""
+        "Escape: down \"\", far \"t https://a.com line|second line\", Escape \"t https://a.com line|second line\", on \"t https://a.com line|second \", up \"t https://a.com line|second \""
+        "Escape before a drag: down \"\", Escape \"\", far \"t https://a.com line|second line\", up \"t https://a.com line|second line\""
+        "second button: down \"\", far \"t https://a.com line|second line\", other \"t https://a.com line|second line\", on \"t https://a.com line|second line\", up \"t https://a.com line|second line\""
+        "press during a drag: down \"\", far \"t https://a.com line|second line\", down \"\", on \"line\", up \"line\""
+        "lost: down \"\", far \"t https://a.com line|second line\", lost \"t https://a.com line|second line\", on \"t https://a.com line|second line\", up \"t https://a.com line|second line\""
+    ]) { d =>
+        "\"${d.page.view.selected_text().replace("\n", "|")}\"${if d.page.opened.is_empty() { "" } else { " opened" }}"
+    }
+}
+test "a terminal under every kind of press" {
+    kit.testing.check_presses(terminal_page, SPOTS, [
+        "press: down \"\", up \"\""
+        "move a little: down \"\", near \"\", up \"\""
+        "move far: down \"\", near \"\", far \"t https://a.com line|second line\", up \"t https://a.com line|second line\""
+        "come back: down \"\", far \"t https://a.com line|second line\", back \"\", up \"\""
+        "leave and return: down \"\", far \"t https://a.com line|second line\", out \"firs\", on \"t https://a.com line|second\", up \"t https://a.com line|second\""
+        "let go outside: down \"\", far \"t https://a.com line|second line\", out \"firs\", up \"firs\""
+        "Escape: down \"\", far \"t https://a.com line|second line\", Escape \"\", on \"\", up \"\""
+        "Escape before a drag: down \"\", Escape \"\", far \"\", up \"\""
+        "second button: down \"\", far \"t https://a.com line|second line\", other \"t https://a.com line|second line\", on \"t https://a.com line|second line\", up \"t https://a.com line|second line\""
+        "press during a drag: down \"\", far \"t https://a.com line|second line\", down \"\", on \"line\", up \"line\""
+        "lost: down \"\", far \"t https://a.com line|second line\", lost \"t https://a.com line|second line\", on \"t https://a.com line|second line\", up \"t https://a.com line|second line\""
+    ]) { d =>
+        "\"${d.page.term.selected_text().replace("\n", "|")}\"${if d.page.opened.is_empty() { "" } else { " opened" }}"
+    }
+}

@@ -1,0 +1,56 @@
+/// What a hand can do to the words of a conversation.
+namespace transcript
+
+priv fn linked_answer() -> kit.testing.TestWindow<Talk, Msg> {
+    let s = State {}
+    s.push(Row.reply("[Some](https://a.com) words\n\nAnd a second line"))
+    s.prepare_at_end()
+    desk_of(move s)
+}
+test "an answer with a link under every kind of press" {
+    let x = (W - COLUMN_WIDTH) / 2.0
+    let spots = kit.testing.PressSpots {
+        from: (x + 1.0, TOP_MARGIN + 10.0), near: (x + 2.0, TOP_MARGIN + 11.0), far: (x + 90.0, TOP_MARGIN + 42.0)
+        other: (x + 40.0, TOP_MARGIN + 42.0), outside: (x + 40.0, -30.0)
+    }
+    kit.testing.check_presses(linked_answer, spots, [
+        "press: down \"\", up \"\""
+        "move a little: down \"\", near \"\", up \"\""
+        "move far: down \"\", near \"\", far \"\", up \"\""
+        "come back: down \"\", far \"\", back \"\", up \"\""
+        "leave and return: down \"\", far \"\", out \"\", on \"\", up \"\""
+        "let go outside: down \"\", far \"\", out \"\", up \"\""
+        "Escape: down \"\", far \"\", Escape \"\", on \"\", up \"\""
+        "Escape before a drag: down \"\", Escape \"\", far \"\", up \"\""
+        "second button: down \"\", far \"\", other \" \", on \" \", up \" \""
+        "press during a drag: down \"\", far \"\", down \"\", on \"\", up \" second\""
+        "lost: down \"\", far \"\", lost \"\", on \"\", up \"\""
+    ]) { d => "\"${d.page.view.selected_text().replace("\n", "|")}\"" }
+}
+
+priv fn plain_answer() -> kit.testing.TestWindow<Talk, Msg> {
+    let s = State {}
+    s.push(Row.reply("Some words\n\nAnd a second line"))
+    s.prepare_at_end()
+    desk_of(move s)
+}
+test "words of an answer under every kind of press" {
+    let x = (W - COLUMN_WIDTH) / 2.0
+    let spots = kit.testing.PressSpots {
+        from: (x + 20.0, TOP_MARGIN + 10.0), near: (x + 21.0, TOP_MARGIN + 11.0), far: (x + 90.0, TOP_MARGIN + 42.0)
+        other: (x + 40.0, TOP_MARGIN + 42.0), outside: (x + 40.0, -30.0)
+    }
+    kit.testing.check_presses(plain_answer, spots, [
+        "press: down \"\", up \"\""
+        "move a little: down \"\", near \"\", up \"\""
+        "move far: down \"\", near \"\", far \"\", up \"e words|And a second\""
+        "come back: down \"\", far \"\", back \"\", up \"\""
+        "leave and return: down \"\", far \"\", out \"\", on \"\", up \"e words|And a\""
+        "let go outside: down \"\", far \"\", out \"\", up \"e \""
+        "Escape: down \"\", far \"\", Escape \"\", on \"\", up \"e words|And a\""
+        "Escape before a drag: down \"\", Escape \"\", far \"\", up \"e words|And a second\""
+        "second button: down \"\", far \"\", other \" \", on \" \", up \" \""
+        "press during a drag: down \"\", far \"\", down \"\", on \"\", up \" second\""
+        "lost: down \"\", far \"\", lost \"\", on \"\", up \"\""
+    ]) { d => "\"${d.page.view.selected_text().replace("\n", "|")}\"" }
+}
