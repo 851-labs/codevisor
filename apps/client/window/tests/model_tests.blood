@@ -1,0 +1,67 @@
+/// The model of an open chat, while its machine still checks the accounts of its agents.
+namespace client.window
+
+/// Knows each chat, and no agent that is ready.
+priv layer UncheckedModels: client.models.Models {
+    let answers: std.sync.Mutex<Vec<client.models.Event>> = std.sync.Mutex.new([])
+    let serial: std.sync.Mutex<u64> = std.sync.Mutex.new(900000)
+    fn ask(_machine: client.workspaces.MachineId, request: client.models.Request) -> core.RequestId {
+        let id = core.RequestId.new(serial.with { mut n => n += 1; n })
+        let answer: client.models.Answer = if request is .Session(_) {
+            .Session(.Ok(client.models.Session { harness_id: "claude-code" }))
+        } else { .Catalog(.Ok([])) }
+        answers.with { mut all => all.push(client.models.Event { id, answer: move answer }) }
+        id
+    }
+    fn take_events() -> Vec<client.models.Event> { answers.with { mut all => std.mem.take(mut all) } }
+}
+priv fn hear_news(mut d: kit.testing.TestWindow<Page, Msg>) needs { News } {
+    for _ in 0..12 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+    rest(mut d)
+}
+/// The server of a machine says so when the check of an account ends.
+priv fn say_checked(machine: str) needs { client.samples.SampleWorld } {
+    client.samples.SampleWorld.say(.Event {
+        machine: client.workspaces.MachineId { text: machine.clone() }
+        event: api.EventEnvelope {
+            kind: .HarnessAuthUpdated, id: 1, server_id: "", subject_id: "claude-code", created_at: ""
+            payload: api.Json.of("")
+        }
+    })
+}
+
+test "an open chat shows its model once its machine has checked the agent" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        open_workspace(mut d, "Add skin tones to the picker")
+        provide { UncheckedModels } { hear_news(mut d) }
+        assert d.shows("Harness unavailable · Retry")
+        say_checked("studio")
+        hear_news(mut d)
+        assert d.shows("Harness unavailable · Retry")
+        say_checked("laptop")
+        hear_news(mut d)
+        assert !d.shows("Harness unavailable · Retry") && d.shows("Harness and model")
+    }
+}
+
+test "the settings of a bot show its model once its machine has checked the agent" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        press(mut d, .Bots)
+        hear_news(mut d)
+        d.click("Echo, Unread Something went wrong")
+        hear_news(mut d)
+        provide { UncheckedModels } {
+            d.send_msg(.Bots(.Editor(.Begin(.Edit))))
+            hear_news(mut d)
+        }
+        assert d.says("Harness unavailable") && !d.shows("Effort")
+        say_checked("laptop")
+        hear_news(mut d)
+        assert d.says("Harness unavailable")
+        say_checked("studio")
+        hear_news(mut d)
+        assert !d.says("Harness unavailable") && d.shows("Effort")
+    }
+}

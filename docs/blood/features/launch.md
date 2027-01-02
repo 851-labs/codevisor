@@ -77,7 +77,7 @@ The progress card uses Swift’s 440-point maximum width and 18-point indicators
 
 Chrome and Full Disk Access use the shared solid setup sheet and card. Chrome keeps the successful Opened step visible across connection checks. Done requires confirmation from the requesting machine. A folder action gives keyboard users an alternative to dragging the archive. Where the app cannot drag a file out, Set Up opens both locations for Load unpacked.
 
-Use `./b drive start --samples --open check-the-picker-in-chrome` to exercise this sheet without installing anything. The sample simulates the connection. Native Chrome installation and the packaged Mac permission guide remain unverified.
+Use `./b drive start --samples --open check-the-picker-in-chrome` to exercise this sheet without installing anything. The sample simulates the connection.
 
 A successful recent-project scan with no results shows a checkmark and “None found”. An empty circle next to “You’re all set” looked like unfinished work. A scan that is still running or failed keeps its own progress or error.
 
@@ -87,7 +87,7 @@ A successful recent-project scan with no results shows a checkmark and “None f
 - [ ] (S) Press Report Issue… again after the browser didn’t open. So far only with made-up data.
 - [ ] (M) Complete a real Claude Code transfer or sign in from the harness page without being asked twice. (waits for client-settings)
 - [ ] (M) Install Apple developer tools on Mac, see installer failure or waiting and continue when Git becomes available. (waits for client-mac)
-- [ ] (M) Connect Chrome from the requesting chat, open Extensions, drag or load the extension, replace an old copy or use the store and see connection confirmed on the right machine. (waits for client-mac)
+- [ ] (S) Connect Chrome without the store: open Extensions, drag or load the extension, and replace an old copy. The way through the store works.
 
 ## Parity check
 
@@ -123,3 +123,5 @@ The Full Disk Access sheet waits for the Mac to report a grant. Its floating ico
 Chrome setup follows the requesting chat. The setup sheet only appears for a visible chat and disappears when the server withdraws that request. Open Extensions, Show Folder and Open Web Store address the same machine as the request. Opening a destination leaves the question pending. A separate status check keeps the controls in place while waiting for a connection.
 
 For unpacked extensions, the Mac can drag a downloaded archive from the sheet. Set Up also opens both the extension folder and the extensions page on the requesting machine. That gives people using the keyboard a path through Load unpacked. Codevisor never installs or removes a browser extension on its own.
+
+The way through the store was tried by hand with the signed Mac app, a made-up agent that asked for Chrome, and a Chrome that had been installed after Codevisor started. Open Web Store opened the extension’s page in Chrome. After Add to Chrome and Add extension the sheet and the chat said within seconds that Chrome is connected, and the agent got its answer.

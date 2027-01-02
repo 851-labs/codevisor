@@ -58,6 +58,8 @@ In cards under 320 points wide, the three pickers share a separate row. This kee
 
 New Chat searches models across all available harnesses. The panel counts group headings and keeps its height when filtering so a search never shifts the draft. With the scratch server, Refresh Harnesses retained the chosen model, effort and mode. Escape from No results returned typing to the same draft. Switching harnesses and retrying an unavailable catalog have only been exercised in samples and tests.
 
+A chat that opens before its machine has checked the account of its agent says Harness unavailable. It asks again by itself when the machine reports that a harness was installed, signed in or checked, and so do side chats and the settings of a bot. A model that already shows stays.
+
 In one Linux session I pasted a PNG, chose a text file in the desktop file chooser and dragged two images onto the card from GTK. Reopening kept the uploaded references. With the local PNG moved aside, Preview read the uploaded copy, then Escape returned to Message. A drop now targets the completed card and tints it while accepted. Text drops stay with the editor.
 
 Return sent the four files to a scratch chat. During a streaming reply I replaced a selection, undid the replacement with its selection restored, redid it and inserted text in the middle. Ctrl+Return queued the exact edited message. Stop ended that answer and the next queued turn began with the new draft still focused.
