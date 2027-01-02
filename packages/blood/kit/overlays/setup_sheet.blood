@@ -147,7 +147,7 @@ priv fn step_dots<Msg>(mut v: ui.View<Msg>, steps: DialogSteps, p: Palette) {
         }
     }
 }
-fn setup_buttons<Msg: std.Clone>(mut v: ui.View<Msg>, o: Dialog, p: Palette, says: [Msg]) {
+fn setup_buttons<Msg: std.Clone>(mut v: ui.View<Msg>, o: Dialog, w: f32, p: Palette, says: [Msg]) {
     let b = Button { size: .Large }
     let pad = ui.Insets { top: SETUP_GAP - SETUP_BODY_INSET, left: SETUP_PADDING, right: SETUP_PADDING, bottom: SETUP_PADDING }
     v.row("buttons", ui.Box { h: .Fixed(setup_footer_height(p)), align: .Center, gap: SPACE_S, pad }) { mut v =>
@@ -159,7 +159,7 @@ fn setup_buttons<Msg: std.Clone>(mut v: ui.View<Msg>, o: Dialog, p: Palette, say
             let state = ControlState { is_enabled: o.can_alternate }
             button(mut v, "other", o.alternate_title, Button { role: o.alternate_role, state, ..b.clone() }, p, says[1].clone())
         }
-        v.space()
+        if !o.confirm_fills { v.space() }
         if o.steps.count > 1 { step_dots(mut v, o.steps, p); v.space() }
         if !o.status.is_empty() {
             spinner(mut v, "waiting", o.status, 16.0, p)
@@ -170,7 +170,8 @@ fn setup_buttons<Msg: std.Clone>(mut v: ui.View<Msg>, o: Dialog, p: Palette, say
         if !o.confirm_title.is_empty() {
             let role: ButtonRole = if o.is_destructive { .Destructive } else { .Primary }
             let state = ControlState { is_enabled: o.can_confirm }
-            button(mut v, "confirm", o.confirm_title, Button { role, state, ..b }, p, says[0].clone())
+            let wide = if o.confirm_fills { w } else { 0.0 }
+            button(mut v, "confirm", o.confirm_title, Button { role, state, w: wide, ..b }, p, says[0].clone())
         }
     }
 }

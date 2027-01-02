@@ -100,20 +100,16 @@ priv fn doing(choice: client.launch.Choice) -> str {
 }
 priv fn git_options(state: client.launch.Installation) -> kit.Dialog {
     let mac = std.os.target_os() == 1
+    let can_ask = match state { .Missing | .Waiting | .Failed(_) => true, .Requested | .Opening => false }
     let opts = kit.Dialog {
         header: .Setup, w: kit.SETUP_WIDTH, symbol: client.icons.Icon.Developer.symbol()
         title: if mac { "Codevisor Needs Apple's Developer Tools" } else { "Codevisor Needs Git" }
         subtitle: if mac { "They include Git, which Codevisor uses to work with your projects." }
             else { "Install Git to work with your projects. Codevisor will check again automatically." }
-        confirm_title: if mac { "Install" } else { "" }, cancel_title: "", can_confirm: mac
+        confirm_title: if mac { "Install" } else { "" }, cancel_title: "", confirm_fills: mac
+        can_confirm: mac && can_ask
     }
-    if !mac { opts.status = "Waiting for Git…"; return opts }
-    match state {
-        .Requested | .Opening => { opts.status = "Opening installer…"; opts.can_confirm = false }
-        .Waiting => opts.status = "Waiting for installation…"
-        .Failed(reason) => opts.text = reason.clone()
-        .Missing => {}
-    }
+    if !mac { opts.status = "Waiting for Git…" }
     opts
 }
 pub fn State.draw_prompt(s: State, p: kit.Palette, mut v: ui.View<kit.DialogMsg>) {
@@ -134,12 +130,26 @@ pub fn State.draw_prompt(s: State, p: kit.Palette, mut v: ui.View<kit.DialogMsg>
     }
     opts.steps = s.folder_steps()
     kit.dialog(mut v, "prompt", s.sheet, opts, p, { m => m.clone() }) { mut v, _w =>
+        if s.gate is .Health(_, .Git(state), _) && std.os.target_os() == 1 { installing(state, p, mut v); return }
         let .Setup(_, .Sending(choice) | .Waiting(_, choice)) = s.gate else { return }
-        let words = doing(choice)
-        v.row("doing", ui.Box { h: .Hug, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
-            kit.spinner(mut v, "wait", words, 16.0, p)
-            v.text("words", words, v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) }))
+        waits(doing(choice), p, mut v)
+    }
+}
+/// How far Apple’s installer is, over its button.
+priv fn installing(state: client.launch.Installation, p: kit.Palette, mut v: ui.View<kit.DialogMsg>) {
+    match state {
+        .Missing | .Requested | .Opening => {}
+        .Waiting => waits("Waiting for installation…", p, mut v)
+        .Failed(reason) => {
+            let look = ui.Style { font: p.font(.Callout), color: .Some(p.red), text_align: .Some(.Center) }
+            v.text_box("reason", reason, .Fill, .Hug, v.style(look))
         }
+    }
+}
+priv fn waits(words: str, p: kit.Palette, mut v: ui.View<kit.DialogMsg>) {
+    v.row("doing", ui.Box { h: .Hug, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+        kit.spinner(mut v, "wait", words, 16.0, p)
+        v.text("words", words, v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) }))
     }
 }
 /// Which folder this is, of all that somebody is asked about. Other questions are no step of it.
