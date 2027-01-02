@@ -83,10 +83,14 @@ pub fn State.draw_window(
             kit.icon_button(
                 mut v, "dock", "Return to Workspace", client.icons.Icon.ReturnPane.symbol(), button, p, .ReturnWindow(key)
             )
-            kit.icon_button(
-                mut v, "close", "Close Pane", client.icons.Icon.Dismiss.symbol(), button, p,
-                .ClosePane(c.tab.clone(), c.pane)
-            )
+            // On Linux and Windows the window has a cross of its own beside it, which only returns the pane.
+            // Two that look the same and do different things would be one too many.
+            if right <= 0.0 {
+                kit.icon_button(
+                    mut v, "close", "Close Pane", client.icons.Icon.Dismiss.symbol(), button, p,
+                    .ClosePane(c.tab.clone(), c.pane)
+                )
+            }
             v.rect("end", ui.Box { w: .Fixed(right + kit.SPACE_S) })
         }
         let room = ui.Size { w: size.w, h: std.num.max(1.0, size.h - h) }

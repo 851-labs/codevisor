@@ -83,7 +83,10 @@ fn State.card(
         }
         if !(a is .Window) { s.go_to_pane(i, pane, mut cmds) }
     } else {
+        let is_new = s.tabs[i].panes.focused() != pane
         let _ = s.tabs[i].panes.tree.focus_on(pane)
+        // Its bar takes no keyboard. What had it in the card last gets it.
+        if is_new { s.go_to_pane(i, pane, mut cmds) }
     }
     s.refresh_strip()
 }
@@ -226,6 +229,8 @@ priv fn Card.grip(c: Card, handle: Handle, size: ui.Size, mut v: ui.View<Msg>) {
     for (key, dx, dy) in steps {
         v.on_key(key, ui.Mods {}, .Card(c.tab.clone(), c.pane, .Step(handle, size, dx, dy)))
     }
+    // With the mouse it only moves the card, so somebody can go on writing in it.
+    v.keep_focus()
 }
 
 priv const CARD_BAR: f32 = 40.0
