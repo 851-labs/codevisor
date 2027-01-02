@@ -159,7 +159,7 @@ priv fn serve_data(given: Given, address: Address, move opened: Opened, move doo
 priv fn exit_code(told: Option<std.sys.Signal>) -> u8 { if told is .Some(.Int) { INTERRUPTED } else { STOPPED } }
 
 priv fn serve_app(app: server.app.App, port: u16, move doorkeeper: Doorkeeper, overseer: Overseer, signals: std.sys.SignalWatcher, mut startup: Startup) -> Option<std.sys.Signal> needs { server.app.AppHost, std.sys.Signals } fails { server.thrown.Thrown } {
-    let recovered = try app.recover_unless_told(signals, { => show_restoring(app, startup) })
+    let recovered = try app.recover_unless_told(signals, { => show_restoring(app, startup) }, { done, total => startup.work("chats", "Checking your chats", done.to_f64(), total.to_f64()) })
     let listener = Doorkeeper.step_aside(move doorkeeper)
     let is_ready = recovered is .Ok(.None)
     if !is_ready {

@@ -23,6 +23,7 @@ export const defaultServerConfig = (
     requireBearerToken: false
   },
   onShutdownRequested: overrides.onShutdownRequested,
+  onStartupWork: overrides.onStartupWork,
   updater: overrides.updater,
   restartSnapshotPath: overrides.restartSnapshotPath,
   pausedTurnsPath: overrides.pausedTurnsPath,

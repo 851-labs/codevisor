@@ -10,6 +10,7 @@ import {
   type CodevisorServerServices,
   type EventFanout
 } from "../server-context.js"
+import type { StartupWork } from "../startup-progress.js"
 import { clearStoppedTasks } from "../stopped-tasks.js"
 
 type RecoveryContext = {
@@ -28,11 +29,16 @@ type RecoverySnapshot = {
 export const reconcileOrphanedSessionTurns = async (
   services: CodevisorServerServices,
   fanout: EventFanout,
-  serverId: string
+  serverId: string,
+  onWork: (work: StartupWork) => void = () => undefined
 ): Promise<void> => {
   const sessions = await run(services.db.listSessions)
   const context = { services, fanout, serverId }
-  for (const session of sessions) await reconcileSession(context, session)
+  const total = sessions.length
+  for (const [index, session] of sessions.entries()) {
+    await reconcileSession(context, session)
+    onWork({ id: "chats", name: "Checking your chats", completed: index + 1, total })
+  }
 }
 
 const reconcileSession = async (

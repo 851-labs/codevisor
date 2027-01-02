@@ -116,7 +116,7 @@ priv fn serve(given: server.values.Value) needs { AppHost, std.sys.Env, std.sys.
 }
 
 priv fn App.serve_until_told(app: App, signals: std.sys.SignalWatcher, port: u16) -> server.managed.UpdateDoor needs { AppHost, std.sys.Signals } fails { server.db.Failure } {
-    if app.recover_unless_told(signals, { => })? is .Some(_) { return server.managed.UpdateDoor.none() }
+    if app.recover_unless_told(signals, { => }, { _, _ => })? is .Some(_) { return server.managed.UpdateDoor.none() }
     app.start_work(port)
     let door = server.managed.open_update_door(app)
     let _ = app.wait_for_word(signals, { => false })
@@ -140,13 +140,13 @@ pub fn open_app(settings: Settings, move db: server.db.Database, way: server.lin
     app
 }
 
-pub fn App.recover_unless_told(app: App, signals: std.sys.SignalWatcher, on_look: () -> ()) -> Option<std.sys.Signal> needs { AppHost, std.sys.Signals } fails { server.db.Failure } {
+pub fn App.recover_unless_told(app: App, signals: std.sys.SignalWatcher, on_look: () -> (), on_settled: (u64, u64) -> ()) -> Option<std.sys.Signal> needs { AppHost, std.sys.Signals } fails { server.db.Failure } {
     let told: Option<std.sys.Signal> = .None
     app.recover({ =>
         on_look()
         if told is .None { told = std.sys.Signals.try_recv(signals) ?? .None }
         told is .None
-    })?
+    }, on_settled)?
     told
 }
 
