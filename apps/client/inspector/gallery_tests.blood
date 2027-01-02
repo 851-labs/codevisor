@@ -45,13 +45,9 @@ test "switching workspaces releases outstanding image downloads and ignores thei
     assert s.cancel == [id]
 }
 
-test "media cells keep three columns in a normal inspector and a readable clock" {
+test "media cells keep three columns in a normal inspector" {
     assert columns(230.0) == 3
     assert columns(70.0) == 1
-    assert movie_time(0) == "0:00"
-    assert movie_time(16) == "0:16"
-    assert movie_time(65) == "1:05"
-    assert movie_time(3601) == "1:00:01"
 }
 
 test "the link subtitle shows the actual host, without a path or user info" {

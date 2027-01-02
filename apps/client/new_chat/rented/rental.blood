@@ -88,7 +88,7 @@ fn State.draw_setup_line(s: State, title: str, p: kit.Palette, mut v: ui.View<Ms
             let font = p.font(.Callout)
             v.text("title", title, v.style(ui.Style { font, color: .Some(p.secondary) }))
             if s.timing is .Running(_, _, seconds) {
-                v.text("time", elapsed(seconds), v.style(ui.Style { font, color: .Some(p.tertiary) }))
+                v.text("time", kit.duration(seconds), v.style(ui.Style { font, color: .Some(p.tertiary) }))
             }
             v.stack("chevron", ui.Box { w: .Fixed(12.0), h: .Fixed(12.0) }) { mut v =>
                 let turn = v.spring("turn", if open { 1.0 } else { 0.0 }, p.motion().token())
