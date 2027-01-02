@@ -28,9 +28,7 @@ pub struct DatePicker {
     pub popover: PopoverState = .Closed
     /// Where the arrow keys are, in the month that shows. `.None` is at the date, or today without one.
     pub focused_day: Option<Date> = .None
-    /// The text while a person types it, and whether it was no date that can be chosen.
-    pub draft: Option<str> = .None
-    pub is_invalid: bool = false
+    pub draft: Draft = .None
 }
 
 pub enum DateMsg {
@@ -52,11 +50,10 @@ pub fn DatePicker.on<Msg>(
 ) -> bool {
     match move m {
         .Edit(text) => {
-            s.draft = .Some(text)
-            s.is_invalid = false
+            s.draft = .Typed(text)
         }
         .Commit => {
-            let .Some(text) = s.draft else { return false }
+            let .Some(text) = s.draft.text() else { return false }
             if text.trim().is_empty() {
                 s.draft = .None
                 if !limits.allows_empty || s.date is .None { return false }
@@ -64,15 +61,14 @@ pub fn DatePicker.on<Msg>(
                 return true
             }
             if c.parse_date(text) is .Some(d) && limits.contains(d) { return s.set_date(d) }
-            s.is_invalid = true
+            s.draft = .Refused(text)
         }
         .Revert => {
             s.draft = .None
-            s.is_invalid = false
         }
         .Step(days) => {
             // What is typed so far counts, if it is a date.
-            let typed: Option<Date> = match s.draft { .Some(text) => c.parse_date(text), .None => .None }
+            let typed: Option<Date> = match s.draft.text() { .Some(text) => c.parse_date(text), .None => .None }
             let from = if typed is .Some(_) { typed } else { s.date }
             return s.set_date(limits.clamp(match from { .Some(d) => d.add_days(days), .None => c.today }))
         }
@@ -94,7 +90,6 @@ pub fn DatePicker.on<Msg>(
 }
 priv fn DatePicker.set_date(mut s: DatePicker, d: Date) -> bool {
     s.draft = .None
-    s.is_invalid = false
     s.focused_day = .Some(d)
     let changes = s.date != .Some(d)
     s.date = .Some(d)
@@ -125,10 +120,10 @@ pub fn date_field<Msg: std.Clone>(
         let look = DraftFieldStyle {
             w: o.w, right: MONTH_BUTTON, prompt: c.format(
                 c.today, c.short_date
-            ), typing: s.draft is .Some(_), state: o.use
-            error: if s.is_invalid { "Not a date that can be chosen" } else { "" }
+            ), typing: !(s.draft is .None), state: o.use
+            error: if s.draft.is_refused() { "Not a date that can be chosen" } else { "" }
         }
-        let text: view str = match s.draft { .Some(draft) => draft, .None => written }
+        let text: view str = match s.draft { .Typed(draft) | .Refused(draft) => draft, .None => written }
         draft_field(mut v, label, text, look, p, { move t => send(.Edit(move t)) }, send(.Commit), send(.Revert))
         if o.use.is_enabled {
             v.on_key(.Up, ui.Mods {}, send(.Step(1)))

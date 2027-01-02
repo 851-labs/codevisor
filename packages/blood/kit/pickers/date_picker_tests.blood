@@ -43,9 +43,9 @@ test "a typed date counts on Return, and Escape brings the old one back" {
     assert d.page.says() == "2026-03-01"
     d.type_text("soon")
     d.key(.Enter)
-    assert d.page.picker.is_invalid && d.page.says() == "2026-03-01"
+    assert d.page.picker.draft.is_refused() && d.page.says() == "2026-03-01"
     d.key(.Escape)
-    assert !d.page.picker.is_invalid && d.page.picker.draft is .None
+    assert !d.page.picker.draft.is_refused() && d.page.picker.draft is .None
 }
 
 test "the arrows count from what is typed, and an empty field can mean no date" {
@@ -115,7 +115,7 @@ test "days outside the limits can't be chosen in any way" {
     assert !d.page.picker.popover.is_open() && d.tab_to("Due")
     d.type_text("12/9/2026")
     d.key(.Enter)
-    assert d.page.picker.is_invalid && d.page.says() == "2026-12-31"
+    assert d.page.picker.draft.is_refused() && d.page.says() == "2026-12-31"
 }
 
 test "the last month of the calendar ends with its last day" {

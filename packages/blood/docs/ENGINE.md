@@ -169,6 +169,7 @@ Our rule that a state is one enum ([STRUCTURE](STRUCTURE.md)) goes before stayin
 | `kit.MenuState` | `is_press_drag`, `first_x`, `first_y`, `moved` | `MenuPress`: `Up`, `Opens`, `Rests`, `Drags` |
 | `kit.terminal.SelectionDrag` | `pressed`, `has_moved`, `overshoot`, `generation` | `Press`: `Up`, `Down`, `Drags` |
 | `kit.video.Player` | `duration`, `early_seek`, `is_seeking`, `frame_rounds` | `Length`: `Unknown`, `Known`, and `Look`: `Rests`, `Seeks`, `Arrives` |
+| `kit.DatePicker`, `kit.ColorPicker` | `draft`, `is_invalid` | `Draft`: `None`, `Typed`, `Refused` |
 
 ## What we do differently
 

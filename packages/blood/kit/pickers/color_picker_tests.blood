@@ -62,11 +62,11 @@ test "hue and opacity are sliders, and hex can be typed" {
     assert d.tab_to("Tint, hex")
     d.type_text("#0f0")
     d.key(.Enter)
-    assert d.page.tint.color.rgb() == 0x00FF00 && !d.page.tint.is_invalid
+    assert d.page.tint.color.rgb() == 0x00FF00 && !d.page.tint.draft.is_refused()
     d.key(.Char { ch: 'a' }, ui.Mods { cmd: true })
     d.type_text("green")
     d.key(.Enter)
-    assert d.page.tint.is_invalid && d.page.tint.color.rgb() == 0x00FF00
+    assert d.page.tint.draft.is_refused() && d.page.tint.color.rgb() == 0x00FF00
 }
 
 test "a color that was chosen is there the next time, once" {
