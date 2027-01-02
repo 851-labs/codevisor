@@ -91,16 +91,38 @@ test "a hidden desktop stays connected for a minute and comes back by itself" {
     assert out.len() == 1 && out[0] is .Open("wide")
 }
 
-test "a failure stays to be read, and only the person tries again" {
+test "what the other side ended stays to be read, and only the person tries again" {
     let d = studio()
     let out: Vec<Order> = []
     d.join("tab", .Visible, mut out)
-    d.hear_connection(.Failed(.PermissionMissing))
+    d.hear_connection(.Failed(.StoppedOnHost))
+    assert d.rest(0, mut out) == 0
     d.show("tab", .Hidden)
-    let _ = d.rest(0, mut out)
+    let _ = d.rest(1, mut out)
     d.show("tab", .Visible)
-    let _ = d.rest(100_000, mut out)
-    assert out.len() == 1
+    assert d.rest(900_000, mut out) == 0 && out.len() == 1
+    d.join("tab", .Visible, mut out)
+    assert out.len() == 2 && out[1] is .Open(_)
+}
+
+test "a machine that can't be reached is tried again, less and less often, and at once when it is back" {
+    let d = studio()
+    let out: Vec<Order> = []
+    d.join("tab", .Visible, mut out)
+    d.hear_connection(.Failed(.CantReach))
+    let _ = d.take_news("tab")
+    out.clear()
+    assert d.rest(1_000, mut out) == 15_000 && d.rest(16_000, mut out) == 0
+    assert out.len() == 1 && out[0] is .Open("wide")
+    d.hear_connection(.Connecting { stage: .Handshake, since_ms: 0 })
+    assert d.take_news("tab").is_empty()
+    d.hear_connection(.Failed(.CantReach))
+    assert d.rest(20_000, mut out) == 30_000
+    d.reach(false)
+    d.reach(true)
+    assert d.rest(21_000, mut out) == 0 && out.len() == 2
+    d.hear_connection(live(.ViewOnly))
+    assert d.controls("tab") == [.ViewOnly] && d.rest(900_000, mut out) == 0 && out.len() == 2
 }
 
 test "only a tab or a window makes a Mac heard" {

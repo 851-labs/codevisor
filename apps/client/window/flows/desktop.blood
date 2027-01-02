@@ -35,6 +35,9 @@ pub fn State.desktops(s: State) -> Vec<View> {
     move out
 }
 
+pub fn State.reaches(s: State, id: client.workspaces.MachineId) -> bool {
+    s.known.machine(id) is .Some(machine) && machine.reach is .Online(_)
+}
 pub fn State.around(s: State, id: client.workspaces.MachineId, now_ms: i64) -> client.desktop.Around {
     let machine = s.known.machine(id)
     client.desktop.Around {

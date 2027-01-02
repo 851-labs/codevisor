@@ -19,7 +19,7 @@ pub enum Msg {
     pub keeps_system_keys: bool = false
 }
 /// `RestoreControl` asks as soon as the person sees a live picture: after they opened the desktop or came back to its
-/// tab, or when the connection came back.
+/// tab, and when the connection came back.
 enum ModeIntent { None, RestoreControl, Asking }
 enum Tap { Idle, AwaitingControl(client.desktops.SystemKey) }
 enum Pointer { Away, Here(u16, u16, u8) }
@@ -244,9 +244,10 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
 
 priv fn State.remember_session(mut s: State, next: client.desktops.Connection, mut c: ui.Cmds<Msg>) {
     if next is .Live { .. } && !(s.connection is .Live { .. }) { s.edits.push(.Connected) }
-    if next is .Off | .Failed(_) { s.mode = .None }
-    if next is .Reconnecting { .. } && s.connection is .Live { control: .Granted | .Requesting, .. } {
-        s.mode = .RestoreControl
+    if next is .Off { s.mode = .None }
+    if next is .Reconnecting { .. } | .Failed(_) {
+        if s.connection is .Live { control: .Granted | .Requesting, .. } { s.mode = .RestoreControl }
+        if s.mode is .Asking { s.mode = .None }
     }
     if s.mode is .Asking && next is .Live { control, .. } && !(control is .Requesting) {
         if control is .Granted { s.edits.push(.ViewOnly(false)) }

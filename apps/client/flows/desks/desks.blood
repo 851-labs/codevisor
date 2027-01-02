@@ -113,6 +113,7 @@ fn App.update_desks(mut a: App, id: window.WindowId, mut sh: ui.Window, mut w: u
             if !views.any({ v => v.route == route }) { d.desk.leave(route, mut orders) }
         }
         d.obey(move orders)
+        d.desk.reach(a.window.reaches(d.desk.machine))
         d.listen()
     }
     for v in views { if v.window == id { a.update_view(v, mut sh, mut w, t) } }
