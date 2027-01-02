@@ -79,14 +79,20 @@ namespace webview
     /// What a tool of a plugin showed in a chat. It may do as little, and remembers nothing. `script` runs in the page
     /// and in each frame of it, before they run anything of their own.
     App { script: str }
+    /// A file of a workspace shown as a page, through a scheme of the client's own with no network origin: nothing of a
+    /// server is reachable from it. `host` is its own origin, so each preview has a store of its own. The bytes come
+    /// from `root` on this computer, so it needs no name to resolve, unlike a loopback address.
+    File { host: str, root: str }
 }
 @derive(std.Json) priv struct Guest { guest: str }
 @derive(std.Json) priv struct App { app: bool, script: str }
+@derive(std.Json) priv struct FileHome { file: bool, host: str, root: str }
 fn Home.text(h: Home) -> str {
     match h {
         .Trial => "", .Machine(proxy) => proxy.clone()
         .Document => r#"{"document":true}"#, .Plugin(id) => std.json.encode(Guest { guest: "plugin:$id" })
         .App { script } => std.json.encode(App { app: true, script: script.clone() })
+        .File { host, root } => std.json.encode(FileHome { file: true, host: host.clone(), root: root.clone() })
     }
 }
 

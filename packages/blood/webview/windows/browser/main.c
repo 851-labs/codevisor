@@ -168,7 +168,8 @@ void end_within(int ms) {
     const HANDLE thread = CreateThread(NULL, 0, end_then, (void *)(uintptr_t)ms, 0, NULL);
     if (thread) CloseHandle(thread);
 }
-static cef_app_t app = {.base = BASE(cef_app_t)};
+static void CEF_CALLBACK on_schemes(cef_app_t *self, cef_scheme_registrar_t *registrar) { (void)self; register_file_scheme(registrar); }
+static cef_app_t app = {.base = BASE(cef_app_t), .on_register_custom_schemes = on_schemes};
 
 static int run(const cef_main_args_t *args, void *sandbox) {
     const WCHAR *line = GetCommandLineW();
@@ -188,6 +189,7 @@ static int run(const cef_main_args_t *args, void *sandbox) {
     cef_string_clear(&settings.root_cache_path);
     cef_string_clear(&settings.log_file);
     if (!is_started) return 1;
+    serve_file_scheme();
     SetWindowsHookExW(WH_GETMESSAGE, watch_input, NULL, GetCurrentThreadId());
     const HANDLE ear = CreateThread(NULL, 0, hear, NULL, 0, NULL);
     if (ear) CloseHandle(ear);

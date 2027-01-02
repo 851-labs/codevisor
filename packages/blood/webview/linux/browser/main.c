@@ -266,7 +266,8 @@ static cef_context_menu_handler_t *CEF_CALLBACK get_menus(cef_client_t *self) { 
 static cef_dialog_handler_t *CEF_CALLBACK get_choosers(cef_client_t *self) { (void)self; return &choosers; }
 static cef_frame_handler_t *CEF_CALLBACK get_frames(cef_client_t *self) { (void)self; return &frames; }
 static cef_render_process_handler_t *CEF_CALLBACK get_in_page(cef_app_t *self) { (void)self; return &in_page; }
-static cef_app_t app = {.base = BASE(cef_app_t), .get_render_process_handler = get_in_page};
+static void CEF_CALLBACK on_schemes(cef_app_t *self, cef_scheme_registrar_t *registrar) { (void)self; register_file_scheme(registrar); }
+static cef_app_t app = {.base = BASE(cef_app_t), .get_render_process_handler = get_in_page, .on_register_custom_schemes = on_schemes};
 
 static const char *switch_of(int count, char **words, const char *name) {
     for (int i = 1; i < count; i++) if (!strncmp(words[i], name, strlen(name))) return words[i] + strlen(name);
@@ -311,6 +312,7 @@ static int run(const cef_main_args_t *args) {
     const int nowhere = is_trial ? -1 : open("/dev/null", O_WRONLY | O_CLOEXEC);
     if (nowhere >= 0) dup2(nowhere, STDERR_FILENO);
     const bool is_started = cef_initialize(args, &settings, &app, NULL);
+    if (is_started) serve_file_scheme();
     cef_string_clear(&settings.root_cache_path);
     cef_string_clear(&settings.log_file);
     // Chromium has its own way, which doesn't wait for anything to be written.

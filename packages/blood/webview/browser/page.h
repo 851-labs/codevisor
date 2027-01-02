@@ -200,6 +200,11 @@ int CEF_CALLBACK is_alive(cef_base_ref_counted_t *self);
 
 // Scheme, host and port, or nothing for an address without a host. The caller frees it.
 char *origin_of(const cef_string_t *address);
+// The scheme `codevisor-file` (files.c): the folder a host may show, registering the scheme, and serving it after init.
+void remember_file_host(const char *host, const char *root);
+void register_file_scheme(struct _cef_scheme_registrar_t *registrar);
+void serve_file_scheme(void);
+void serve_file_on(struct _cef_request_context_t *context);
 int CEF_CALLBACK before_visit(cef_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, cef_request_t *request, int by_person, int is_redirect);
 // Of a plugin.
 bool is_guest(cef_browser_t *browser);

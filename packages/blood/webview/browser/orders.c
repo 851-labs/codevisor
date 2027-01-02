@@ -93,6 +93,7 @@ static void route_ready(void *context) {
         if (route->context->is_same(route->context, ready)) break;
     }
     if (route) {
+        serve_file_on(ready);
         // Nothing is opened before it is in place: a page must never go around the proxy of its machine.
         route->is_ready = !route->server || set_proxy(ready, route->server);
         for (Page *page; (page = page_waiting_for(route));) {
@@ -148,6 +149,19 @@ static Route *begin_session(Page *page, const void *bytes, size_t size) {
         RELEASE(json);
         page->home = copy_of(page->link);
         return route_to("", NULL);
+    }
+    if (json_flag(json, "file")) {
+        cef_string_t address = string_of(page->link, strlen(page->link));
+        page->home = origin_of(&address);
+        page->home_kind = AT_ORIGIN;
+        cef_string_clear(&address);
+        char *host = json_text(json, "host"), *root = json_text(json, "root");
+        if (host && root) remember_file_host(host, root);
+        Route *route = host && page->home ? route_to(host, NULL) : NULL;
+        free(root);
+        free(host);
+        RELEASE(json);
+        return route;
     }
     Route *route = NULL;
     const bool is_app = json_flag(json, "app");
