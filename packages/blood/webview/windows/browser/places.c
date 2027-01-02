@@ -109,23 +109,37 @@ static void take_picture(Page *page) {
     }
     RELEASE(host);
 }
+// Something of the app has the keyboard now, which draws that itself. Windows still gives the keys to the page.
+static void leave(const Page *page) {
+    const HWND focused = GetFocus();
+    if (focused && IsChild(parent_of(page), focused)) SetFocus(GetAncestor(parent_of(page), GA_ROOT));
+}
 void obey_here(Page *page, int32_t kind, const uint8_t *bytes, size_t size) {
     (void)bytes;
     (void)size;
     if (kind == ACTION_CAPTURE) take_picture(page);
+    else if (kind == ACTION_LEAVE) leave(page);
 }
 void hear_here(Page *page, int number, const char *json, size_t size) { if (number == page->picture) picture_came(page, json, size); }
 
 // ---- The keyboard
 
 // Together with its modifiers: a page can take its time, and nobody may hold them down any more then.
-void hand_over(Page *page, const cef_key_event_t *key, MSG *message) {
+static void give_key(const Page *page, const MSG *key, uint64_t modifiers) {
     static UINT kind;
     if (!kind) kind = RegisterWindowMessageW(KEY_MESSAGE);
-    if (!message) return;
-    const uint64_t modifiers = (key->modifiers & EVENTFLAG_SHIFT_DOWN ? KEY_SHIFT : 0) | (key->modifiers & EVENTFLAG_CONTROL_DOWN ? KEY_CONTROL : 0) |
-                               (key->modifiers & EVENTFLAG_ALT_DOWN ? KEY_ALT : 0);
-    PostMessageW(GetAncestor(parent_of(page), GA_ROOT), kind, (message->wParam & 0xFFFF) | (uint64_t)message->message << 16 | modifiers << 32, message->lParam);
+    PostMessageW(GetAncestor(parent_of(page), GA_ROOT), kind, (key->wParam & 0xFFFF) | (uint64_t)key->message << 16 | modifiers << 32, key->lParam);
+}
+void hand_over(Page *page, const cef_key_event_t *key, MSG *message) {
+    if (message) give_key(page, message, (key->modifiers & EVENTFLAG_SHIFT_DOWN ? KEY_SHIFT : 0) | (key->modifiers & EVENTFLAG_CONTROL_DOWN ? KEY_CONTROL : 0) |
+                                             (key->modifiers & EVENTFLAG_ALT_DOWN ? KEY_ALT : 0));
+}
+void CEF_CALLBACK keyboard_left(cef_focus_handler_t *self, cef_browser_t *browser, int next) {
+    (void)self;
+    const Page *page = page_of(browser);
+    const MSG tab = {.message = WM_KEYDOWN, .wParam = VK_TAB, .lParam = 1 | (LPARAM)MapVirtualKeyW(VK_TAB, MAPVK_VK_TO_VSC) << 16};
+    if (page) give_key(page, &tab, next ? 0 : KEY_SHIFT);
+    RELEASE(browser);
 }
 
 // ---- Files

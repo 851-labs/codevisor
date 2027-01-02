@@ -599,6 +599,8 @@ typedef struct WinShell {
     bool              dwm_glass_applied;
     // Until then a field that gets the keyboard gets it because of a key that came from a page (surface_views.inc).
     uint64_t          page_key_until;
+    // What had the keyboard in a page when the window stopped being the active one.
+    HWND              page_focus;
     uint32_t         *surface_slots; // With `surface_places`, `surface_count` of them.
     float            *surface_places;
     uint64_t          surface_count;
@@ -2469,6 +2471,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
 
         case WM_ACTIVATE: {
             if (LOWORD(wp) == WA_INACTIVE) {
+                s->page_focus = focused_surface(s) ? GetFocus() : NULL;
                 win_set_active_state(s, false, true);
             } else {
                 // Avoid marking a background window active when ShowWindow sends WM_NCACTIVATE(FALSE)
@@ -2484,6 +2487,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                 s->focused = true;
                 (void)push_event_shell(s, (HostEvent){ .kind = UI_EV_FOCUS, .t_ns = mono_ns() });
             }
+            return_keyboard_to_page(s);
             return 0;
 
         case WM_KILLFOCUS: {
@@ -6147,6 +6151,7 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
             }
             (void)ImmAssociateContextEx(s->hwnd, NULL, 0u);
         } else {
+            s->page_focus = NULL;
             if (GetTickCount64() < s->page_key_until) take_keyboard_back(s);
             if (activated) (void)ImmAssociateContextEx(s->hwnd, NULL, IACE_DEFAULT);
             sync_ime_windows(s);

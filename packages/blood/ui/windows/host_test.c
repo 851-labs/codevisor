@@ -459,6 +459,17 @@ static void test_surfaces(void) {
     assert(blood_win_surface_view(host, slot, 0) && IsWindow(page));
     // A page that comes from another window after the frame that has its surface.
     assert(blood_ui_place_surfaces(host, &slot, 1, place, 37) && blood_win_surface_view(host, slot, (uintptr_t)page) && IsWindowVisible(page));
+    // The page keeps the keyboard while somebody is in another window, unless a field of the app got it meanwhile.
+    const HWND other = CreateWindowExW(0, L"Static", L"Other", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 90, 90, NULL, NULL, NULL, NULL);
+    for (int i = 0; i < 2; i++) {
+        SetFocus(page);
+        SetActiveWindow(other);
+        assert(GetFocus() != page);
+        if (i) assert(blood_ui_set_ime_cursor(host, &(UiImeCursor){.w = 1, .h = 20, .active = 1}, 1));
+        SetActiveWindow(window);
+        assert(GetFocus() == (i ? window : page));
+    }
+    DestroyWindow(other);
     // A key of its page comes with the modifiers that it had, also when nobody holds them down any more.
     HostEvent events[32];
     (void)blood_ui_drain(host, events, ARRAYSIZE(events));

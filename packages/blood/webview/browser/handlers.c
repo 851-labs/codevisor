@@ -230,7 +230,7 @@ static int CEF_CALLBACK wants_focus(cef_focus_handler_t *self, cef_browser_t *br
     RELEASE(browser);
     return source == FOCUS_SOURCE_NAVIGATION;
 }
-cef_focus_handler_t focus = {.base = BASE(cef_focus_handler_t), .on_set_focus = wants_focus};
+cef_focus_handler_t focus = {.base = BASE(cef_focus_handler_t), .on_set_focus = wants_focus, .on_take_focus = keyboard_left};
 
 // As Chromium counts keys on every system.
 enum { KEY_F1 = 0x70, KEY_F12 = 0x7B, CHORD = EVENTFLAG_CONTROL_DOWN | EVENTFLAG_ALT_DOWN };

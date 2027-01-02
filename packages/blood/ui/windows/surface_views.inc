@@ -34,6 +34,12 @@ static SurfaceBox *focused_surface(WinShell *s) {
 static void take_keyboard_back(WinShell *s) {
     if (focused_surface(s)) SetFocus(s->hwnd);
 }
+// Windows gives the keyboard to the window itself when it becomes the active one again.
+static void return_keyboard_to_page(WinShell *s) {
+    const HWND to = s->page_focus;
+    s->page_focus = NULL;
+    if (to && IsWindowVisible(to) && IsChild(s->hwnd, to)) SetFocus(to);
+}
 static UINT page_key_message(void) {
     static UINT message;
     return message ? message : (message = RegisterWindowMessageW(L"BloodUiSurfaceKey"));

@@ -35,6 +35,8 @@ bool end_here(void);
 
 // The client gets a key that the page doesn't have, or has no use for.
 void hand_over(Page *page, const cef_key_event_t *key, cef_event_handle_t event);
+// Tab went past the last thing in the page, or before the first. It goes on in the app.
+void CEF_CALLBACK keyboard_left(cef_focus_handler_t *self, cef_browser_t *browser, int next);
 
 // ---- Files. All paths are UTF-8.
 
