@@ -4,6 +4,7 @@
 
 uint64_t cv_voice_open(uint64_t);
 uint64_t cv_voice_status(uint64_t);
+uint64_t cv_voice_cancels_echo(uint64_t);
 uint64_t cv_voice_read(uint64_t, uint8_t *, uint64_t);
 uint64_t cv_voice_write(uint64_t, const uint8_t *, uint64_t);
 void cv_voice_close(uint64_t);
@@ -82,18 +83,22 @@ static bool flows(uint64_t handle, bool duplex, bool hears) {
         if (cv_voice_write(handle, quiet, sizeof quiet)) out++;
     }
     printf("     %d frames in, %d out, loudest %d\n", in, out, loudest);
-    return out >= 80 && (duplex ? in >= 80 && (!hears || loudest > 500) : in == 0);
+    return out >= 80 && (duplex ? in >= 80 && in <= 115 && (!hears || loudest > 500) : in == 0);
+}
+
+static NSString *nameOf(AudioDeviceID device) {
+    AudioObjectPropertyAddress property = global(kAudioDevicePropertyDeviceUID);
+    CFStringRef uid = NULL;
+    UInt32 size = sizeof uid;
+    AudioObjectGetPropertyData(device, &property, 0, NULL, &size, &uid);
+    return (__bridge_transfer NSString *)uid;
 }
 
 static AVAudioPlayer *speaker;
 static void talk(void) {
-    AudioObjectPropertyAddress property = global(kAudioDevicePropertyDeviceUID);
-    CFStringRef uid = NULL;
-    UInt32 size = sizeof uid;
-    AudioObjectGetPropertyData(chosen(kAudioHardwarePropertyDefaultInputDevice), &property, 0, NULL, &size, &uid);
     [speaker stop];
     speaker = [[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:speech] error:nil];
-    speaker.currentDevice = (__bridge_transfer NSString *)uid;
+    speaker.currentDevice = nameOf(chosen(kAudioHardwarePropertyDefaultInputDevice));
     speaker.numberOfLoops = -1;
     [speaker play];
 }
@@ -148,6 +153,53 @@ static void follow(AudioDeviceID cable, AudioDeviceID headset) {
     cv_voice_close(preview);
 }
 
+static AudioDeviceID combine(AudioDeviceID part) {
+    NSDictionary *plan = @{
+        @kAudioAggregateDeviceNameKey: @"Codevisor Test", @kAudioAggregateDeviceUIDKey: @"dev.codevisor.VoiceDeviceTest.combined",
+        @kAudioAggregateDeviceIsStackedKey: @1, @kAudioAggregateDeviceSubDeviceListKey: @[@{@kAudioSubDeviceUIDKey: nameOf(part)}]
+    };
+    AudioDeviceID device = kAudioObjectUnknown;
+    AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)plan, &device);
+    usleep(500000);
+    return device;
+}
+
+static bool runsAt(AudioDeviceID device, Float64 rate) {
+    AudioObjectPropertyAddress property = global(kAudioDevicePropertyNominalSampleRate);
+    AudioObjectSetPropertyData(device, &property, 0, NULL, sizeof rate, &rate);
+    usleep(500000);
+    Float64 now = 0;
+    UInt32 size = sizeof now;
+    AudioObjectGetPropertyData(device, &property, 0, NULL, &size, &now);
+    return now == rate;
+}
+
+static void overSeveral(AudioDeviceID cable, AudioDeviceID headset) {
+    AudioDeviceID both = combine(headset);
+    use(cable, headset);
+    usleep(500000);
+    uint64_t call = cv_voice_open(1);
+    expect(until(call, READY, 5) >= 0 && cv_voice_cancels_echo(call) == 1, @"over one speaker the system cancels the echo");
+
+    choose(kAudioHardwarePropertyDefaultOutputDevice, both);
+    hearOf(call, @"a combined speaker");
+    call = reopen(call, true, @"over a combined speaker");
+    expect(cv_voice_cancels_echo(call) == 0, @"nobody cancels the echo there");
+    expect(until(call, CHANGED, 1) < 0, @"the combined speaker stays");
+    cv_voice_close(call);
+    call = cv_voice_open(1);
+    expect(runsAt(cable, 44100), @"the microphone runs at another rate");
+    call = reopen(call, true, @"a microphone at 44.1 kHz");
+    expect(runsAt(cable, 48000), @"and at its own again");
+
+    choose(kAudioHardwarePropertyDefaultOutputDevice, headset);
+    hearOf(call, @"one speaker again");
+    call = reopen(call, true, @"over one speaker again");
+    expect(cv_voice_cancels_echo(call) == 1, @"the system cancels the echo again");
+    cv_voice_close(call);
+    AudioHardwareDestroyAggregateDevice(both);
+}
+
 int main(void) {
     @autoreleasepool {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -160,6 +212,7 @@ int main(void) {
             }
             speech = NSBundle.mainBundle.infoDictionary[@"Speech"];
             follow(input, headset);
+            overSeveral(input, headset);
             [speaker stop];
             choose(kAudioHardwarePropertyDefaultInputDevice, input);
             choose(kAudioHardwarePropertyDefaultOutputDevice, output);
