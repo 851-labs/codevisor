@@ -38,7 +38,7 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 - [ ] (M) Listen to both Mac alerts after relaunch. The Mac used for the file checks had no audio output device. (waits for client-mac-2)
 - [ ] (S) Listen to each imported sound on Windows with an audio output. (waits for client-windows)
 - [x] (M) Hear of what an agent finished or asked while the connection was lost, once, as soon as it is back.
-- [ ] (S) Receive the same alerts from a machine that is connected through the Cloud. (needs an account)
+- [x] (S) Receive the same alerts from a machine that is connected through the Cloud.
 
 ## Verified on Windows
 
