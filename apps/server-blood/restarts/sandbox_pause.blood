@@ -4,7 +4,7 @@ namespace server.restarts
 
 enum SandboxPause { Unknown, Beginning { from: str }, Over { span: Span, told: Vec<str> } }
 
-@derive(Eq) struct Span { from: str, to: str }
+@derive(Eq) pub struct Span { pub from: str, pub to: str }
 
 priv const MOST_OF_A_COMMAND: u64 = 300
 priv const CARRY_ON_AFTER: str = "Continue from where you left off."
@@ -92,7 +92,7 @@ fn pause_in(saved: server.values.Value) -> SandboxPause {
     }
 }
 
-fn Span.notice(span: Span, stopped: Vec<str>) -> str {
+pub fn Span.notice(span: Span, stopped: Vec<str>) -> str {
     let lines = [span.sentence()].to_vec()
     if stopped.len() == 0 { lines.push(CARRY_ON_AFTER.clone()) } else {
         lines.push(ENDED.clone())
@@ -103,7 +103,7 @@ fn Span.notice(span: Span, stopped: Vec<str>) -> str {
     server.prompts.restart_event(lines)
 }
 
-fn Span.note(span: Span) -> str { server.prompts.restart_event([span.sentence(), DETACHED_TOO.clone()]) }
+pub fn Span.note(span: Span) -> str { server.prompts.restart_event([span.sentence(), DETACHED_TOO.clone()]) }
 
 priv fn Span.sentence(span: Span) -> str { "This sandbox was paused from ${span.from} to ${span.to}. Its files are as they were." }
 

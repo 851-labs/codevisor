@@ -6,6 +6,7 @@ pub fn open_desk(app: server.app.App) needs { server.app.AppHost } {
     let assignment = assignment_of(app)
     server.cloud.refresh_endpoints(app.settings.data, assignment.address)
     app.managed.records.open(app.settings.data)
+    open_background(app)
     app.managed.plugins.note_flags_checked(std.sys.Clock.now())
     if app.settings.awaits_commit { app.managed.gate.require_commit() }
 }
@@ -13,6 +14,7 @@ pub fn open_desk(app: server.app.App) needs { server.app.AppHost } {
 pub fn start_sandbox(app: server.app.App) needs { server.app.AppHost } {
     if app.settings.awaits_commit { await_commit(app) }
     settle_lost_turns(app)
+    tell_what_pause_ended(app)
     app.later(.RefreshSandboxPlugins, server.values.object())
     if assignment_of(app).project.repository is .None { return }
     keep_branch(app)

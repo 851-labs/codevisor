@@ -5,6 +5,7 @@ pub fn take_event(app: server.app.App, arrived: server.link.Arrived) needs { ser
         if !is_waiting(app, arrived) { app.runner.applied(arrived, "") }
         return
     }
+    observe_background(app, arrived)
     if is_earlier(app, arrived) { return take_earlier_event(app, arrived) }
     match app.managed.live.judge(arrived) {
         .Forward => forward(app, arrived),

@@ -1,0 +1,16 @@
+namespace server.managed
+
+test "a machine started when its first process did, whose name may hold anything" {
+    let first = "1 (init) x) S 0 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 250 0 0"
+    assert machine_start_in("cpu 1 2\nbtime 1000\n", first) == .Some(1002500.0)
+    assert machine_start_in("cpu 1 2\n", first) is .None
+    assert machine_start_in("btime 1000\n", "1 (init) S 0") is .None
+}
+
+test "only a machine that started again was paused" {
+    let before = server.values.object().with_real("machineStartedAt", 1000.0).with_text("seenAt", "1970-01-01T00:00:09.000Z")
+    assert span_since(before, .Some(1900.0), 20000.0) is .None
+    assert span_since(before, .None, 20000.0) is .None
+    assert span_since(server.values.object(), .Some(9000.0), 20000.0) is .None
+    assert span_since(before, .Some(15000.0), 20000.0) == .Some(server.restarts.Span { from: "1970-01-01T00:00:09.000Z", to: "1970-01-01T00:00:20.000Z" })
+}

@@ -18,6 +18,7 @@ priv const ENDPOINTS_EVERY_MS: f64 = 600000.0
 priv const REMOVALS_EVERY_MS: f64 = 30000.0
 priv const FEED_MEDIA_EVERY_MS: f64 = 300000.0
 const SANDBOXES_EVERY_MS: f64 = 30000.0
+priv const BACKGROUND_EVERY_MS: f64 = 120000.0
 priv const ORPHANS_EVERY_MS: f64 = 60000.0
 priv const UPDATES_EVERY_MS: f64 = 21600000.0
 
@@ -58,6 +59,7 @@ priv fn rounds_for(settings: Settings) -> Vec<Round> needs { std.sys.Clock, std.
     if settings.has_installs {
         rounds.push(Round { duty: .CheckUpdates, next_ms: now + FIRST_UPDATES_MS + random_part() * UPDATES_SPREAD_MS, every_ms: UPDATES_EVERY_MS })
     }
+    if settings.sandbox is .Some(_) { rounds.push(Round { duty: .MeasureBackground, next_ms: now + BACKGROUND_EVERY_MS, every_ms: BACKGROUND_EVERY_MS }) }
     if settings.shares_accounts { rounds.push(Round { duty: .ReconcileAccounts, next_ms: now, every_ms: ACCOUNTS_EVERY_MS }) }
     if settings.desktop_folder is .Some(_) && server.desktops.machine_with(settings.data, settings.logs).has_desktops() { rounds.push(Round { duty: .FollowScreen, next_ms: now, every_ms: SCREEN_EVERY_MS }) }
     if settings.joins_cloud {
