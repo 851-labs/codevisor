@@ -119,11 +119,12 @@ describe("reviews", together, () => {
     await same(large, (checkouts, root) => checkouts.gitDiff(work(root), "uncommitted"))
     const many = Array.from({ length: 310 }, (_, at) => file(`work/many-${at}`))
     const { value } = await same(all(committed, ...many), async (checkouts, root) => {
-      const { files, truncated } = await checkouts.gitDiff(work(root), "uncommitted")
-      return { paths: files.map(({ path }) => path), truncated }
+      const { files, truncated, totalFiles } = await checkouts.gitDiff(work(root), "uncommitted")
+      return { paths: files.map(({ path }) => path), truncated, totalFiles }
     })
     assert.equal(value.paths.length, 300)
     assert.equal(value.truncated, true)
+    assert.ok(value.totalFiles >= 310)
   })
 })
 

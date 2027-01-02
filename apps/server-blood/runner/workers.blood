@@ -155,7 +155,7 @@ priv fn Worker.answer_or_fail(worker: Worker, request: Request) needs { Machine 
 priv fn Worker.answer_request(worker: Worker, request: Request) needs { Machine } fails { server.thrown.Thrown } {
     match Method.named(request.method) {
         .Some(.File(method)) => {
-            let answered = answer_file_method(method, request, worker.settings, worker.previews, { => worker.running.is_cancelled(request.id) })?
+            let answered = answer_file_method(method, request, worker.git, worker.settings, worker.previews, { => worker.running.is_cancelled(request.id) })?
             worker.to_server.send(answered)
         },
         .Some(.Mirror(method)) => worker.to_server.send(answer_mirror_method(method, request, worker.git)?),

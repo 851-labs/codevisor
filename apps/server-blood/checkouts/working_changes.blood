@@ -28,7 +28,7 @@ priv fn compared(shape: str) -> Vec<str> { ["diff", "HEAD", "--relative", "--no-
 
 priv fn untracked() -> Vec<str> { ["ls-files", "--others", "--exclude-standard", "-z"] }
 
-priv fn records_in(output: str) -> Vec<str> { [record.clone() for record in output.split("\0") if record != ""] }
+fn records_in(output: str) -> Vec<str> { [record.clone() for record in output.split("\0") if record != ""] }
 
 priv fn counts_by_path(output: str) -> Map<str, LineCounts> {
     let by_path = Map.new<str, LineCounts>()

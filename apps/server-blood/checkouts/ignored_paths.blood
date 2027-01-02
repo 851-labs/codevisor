@@ -1,0 +1,12 @@
+namespace server.checkouts
+
+priv const IGNORED: [str; 8] = ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", "."]
+
+/// What Git ignores in `folder`, as whole paths. Outside a repository that is nothing.
+pub fn ignored_paths(git: server.git.Git, folder: str) -> std.Set<str> needs { server.git.GitHost } {
+    let paths = std.Set.new<str>()
+    let .Ok(listed) = try git.query_exactly("ignored-files", IGNORED.to_vec(), server.git.Place { folder: folder.clone() }, .Utility) else { return paths }
+    // A folder comes with a slash at its end.
+    for path in records_in(listed) { let _ = paths.insert(server.files.normalized(server.files.join(folder, path))) }
+    paths
+}

@@ -21,7 +21,7 @@ pub fn review(git: server.git.Git, scans: Scans, request: ReviewRequest, at: ser
     let trees = compared_trees(git, scans, request, at)?
     let revision = "${trees.old}..${trees.new}"
     let is_unchanged = (request.known_revision ?? "") == revision
-    let compared = if is_unchanged { ComparedFiles { files: [], is_cut_short: false } } else { compare_files(git, trees.old, trees.new, at)? }
+    let compared = if is_unchanged { ComparedFiles { files: [], total: 0 } } else { compare_files(git, trees.old, trees.new, at)? }
     Review { mode: request.mode.clone(), root, base: trees.base, revision, is_unchanged, compared }
 }
 
