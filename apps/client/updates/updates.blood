@@ -126,13 +126,6 @@ pub fn Overview.is_busy(o: Overview) -> bool {
     o.all is .Running || o.way_back is .Some(w) && w.is_taken()
         || o.machines.any({ m => m.each().any({ c => c.is_working() }) }) || o.sandboxes.any({ g => g.is_working() })
 }
-pub fn Overview.find(o: Overview, target: Target) -> Option<Component> {
-    for m in o.machines {
-        if m.id != target.machine { continue }
-        for c in m.each() { if c.subject == target.subject { return .Some(c.clone()) } }
-    }
-    .None
-}
 
 pub fn Overview.title(o: Overview) -> str {
     if o.all is .Running { return "Updating…" }

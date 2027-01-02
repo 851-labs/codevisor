@@ -36,8 +36,6 @@ pub fn EventStream.open(to: api.Address, path: str, cursor: i64) -> EventStream 
         .Err(_) => fail api.Failure.Unreachable { reason: NO_ANSWER.clone() }
     }
 }
-/// After the last event that was heard. Keep it with what the events changed.
-pub fn EventStream.cursor(s: EventStream) -> i64 { s.cursor }
 pub fn EventStream.close(move s: EventStream) needs { std.sys.Net, std.sys.Poll } {
     let EventStream { socket, .. } = move s
     socket.close()

@@ -52,7 +52,6 @@ pub enum Msg {
 @derive(Copy) pub struct Height { priv index: u64, priv key: u64, priv h: f32 }
 
 pub fn Column.new() -> Column { Column {} }
-pub fn Column.count(c: Column) -> u64 { c.keys.len() }
 pub fn Column.room(c: Column) -> Room { c.room }
 /// Where item `i` is in the column's box.
 pub fn Column.top(c: Column, i: u64, now: u64) -> f32 { c.tops[i] - c.scroll.offset(now) }

@@ -148,8 +148,3 @@ fn State.screen_event(mut s: State, move event: ScreenEvent) -> Vec<Delivery> {
     s.screen = if frame is .Some(image) { .Showing(move a, image) } else { .Waiting(move a) }
     deliveries(id, move messages)
 }
-
-pub fn State.surface_id(s: State) -> ui.Id {
-    if s.screen is .Showing(a, _) { return a.surface }
-    s.field
-}

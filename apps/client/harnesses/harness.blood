@@ -101,7 +101,6 @@ pub fn Step.url(s: Step) -> Option<str> {
     Use(str), SignOut(str), Remove(str), Rename(str, str)
 }
 
-pub fn Harness.is_missing(h: Harness) -> bool { h.program is .Missing { .. } }
 /// Whether it does what the person wants without anything from them.
 pub fn Harness.needs(h: Harness) -> Need {
     match h.program {

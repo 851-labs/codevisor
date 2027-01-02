@@ -3,7 +3,6 @@ namespace client.samples
 priv const MINUTE: i64 = 60_000
 /// The person looked into the feed 45 minutes ago.
 pub const READ_UNTIL_MS: i64 = SAMPLE_NOW_MS - 45 * MINUTE
-priv const HOUR: i64 = 3_600_000
 priv const THREADS_A_PAGE: u64 = 20
 /// More than anybody has after years.
 priv const EARLIER_THREADS: u64 = 10_000

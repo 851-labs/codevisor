@@ -35,8 +35,6 @@ namespace client.settings.asked
 @derive(Eq) pub struct Answers { priv all: Vec<(str, str)> = [], priv validation: Validation = .Fresh }
 @derive(Eq) enum Validation { Fresh, Missing }
 pub fn no_answers() -> Answers { Answers {} }
-/// What was saved before. Secrets never are among it.
-pub fn answers_of(all: Vec<(str, str)>) -> Answers { Answers { all: all.clone() } }
 pub fn Answers.set(mut a: Answers, key: str, text: str) {
     a.all.retain { one => one.0 != key }
     a.all.push((key.clone(), text.clone()))
