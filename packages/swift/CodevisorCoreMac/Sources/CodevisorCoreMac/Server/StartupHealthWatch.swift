@@ -6,9 +6,11 @@ nonisolated struct StartupHealthWatch: Equatable {
 
   static let deadJobProbeThreshold = 3
   static let reportEvery = 8
+  static let longestLaunchCheck: Duration = .seconds(10 * 60)
 
   let expectedBootId: String?
   let requiresBundledIdentity: Bool
+  let startedAt: Instant
   let deadline: Instant
   let stallTimeout: Duration
   let progressAttemptLimit: Int
@@ -31,6 +33,7 @@ nonisolated struct StartupHealthWatch: Equatable {
     self.expectedBootId = expectedBootId
     self.requiresBundledIdentity = requiresBundledIdentity
     self.deadline = deadline
+    self.startedAt = lastProgressAt
     self.lastProgressAt = lastProgressAt
     self.stallTimeout = stallTimeout
     self.attemptLimit = attemptLimit
@@ -67,7 +70,8 @@ nonisolated struct StartupHealthWatch: Equatable {
   }
 
   mutating func noteWork(_ work: ServerProcessWork, at now: Instant) {
-    let isMoving = work.isHeldByLaunchCheck || countedWork.map(work.isAhead(of:)) == true
+    let isBeingChecked = work.isHeldByLaunchCheck && now - startedAt < Self.longestLaunchCheck
+    let isMoving = isBeingChecked || countedWork.map(work.isAhead(of:)) == true
     if isMoving { noteProgress(at: now) }
     if isMoving || countedWork?.pid != work.pid { countedWork = work }
   }

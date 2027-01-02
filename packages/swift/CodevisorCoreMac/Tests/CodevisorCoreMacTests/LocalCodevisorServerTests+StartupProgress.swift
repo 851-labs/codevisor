@@ -126,6 +126,32 @@ extension LocalCodevisorServerTests {
     #expect(client.healthCallCount == 61)
   }
 
+  @Test("A process that waits for a lock, and neither reads nor computes, is stuck")
+  func idleProcessIsStuck() async throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let clock = AdvancingLocalServerScheduler()
+    var cpuTime: Duration = .seconds(2)
+    let server = LocalCodevisorServer(
+      client: FakeLocalServerClient(healthResults: Array(repeating: .failure(TestError()), count: 100)),
+      databasePath: directory.appendingPathComponent("db.sqlite").path,
+      logURL: directory.appendingPathComponent("server.log"), startupStallTimeout: .milliseconds(40),
+      healthPollInterval: .milliseconds(2), healthPollAttempts: 100,
+      processWork: { pid in
+        cpuTime += .milliseconds(5)
+        return ServerProcessWork(pid: pid, cpuTime: cpuTime, diskBytes: 5_000_000)
+      }
+    )
+
+    let state = await server.waitUntilHealthy(
+      process: nil, expectedBootId: nil,
+      jobProbe: { .running(pid: 123) }, scheduler: clock.scheduler)
+
+    guard case let .unavailable(message) = state else { Issue.record("Expected a stall"); return }
+    #expect(message.contains("stopped progressing"))
+    #expect(clock.elapsed == .milliseconds(40))
+  }
+
   @Test("Shutdown verifies ownership even when HTTP no longer answers")
   func shutdownWaitsForOwnership() async throws {
     let directory = try makeTemporaryDirectory()
