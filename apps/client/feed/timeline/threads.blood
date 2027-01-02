@@ -213,6 +213,11 @@ fn Timeline.add(mut t: Timeline, post: client.feed.posts.Post, from: client.work
     one.add(post, from)
     t.threads.push(move one)
 }
+/// The posts that go when this one is deleted.
+pub fn Timeline.with_replies(t: Timeline, id: str) -> Vec<str> {
+    let .Some(one) = t.thread(id) else { return [id.clone()] }
+    [e.post.id.clone() for e in one.entries]
+}
 /// It is gone for good, and a thread goes with its first post.
 pub fn Timeline.delete(mut t: Timeline, id: str) {
     let _ = t.deleted.insert(id.clone())

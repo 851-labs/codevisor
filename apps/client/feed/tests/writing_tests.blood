@@ -183,3 +183,17 @@ test "a long post scrolls in its sheet, with the caret in sight, and a press out
         assert d.focused_name() == "Posts, list"
     }
 }
+test "what was begun as an answer goes when the post is deleted, and the rest stays" {
+    let begun: Vec<client.drafts.Draft> = [
+        client.drafts.Draft { place: client.drafts.DraftPlace { text: "feed/prefix" }, text: "To the first post" }
+        client.drafts.Draft { place: client.drafts.DraftPlace { text: "feed/prefix-4" }, text: "To a reply" }
+        client.drafts.Draft { place: client.drafts.DraftPlace { text: "feed" }, text: "To everybody" }
+    ]
+    let store: std.sync.Mutex<Vec<client.drafts.Draft>> = std.sync.Mutex.new(begun.clone())
+    provide { Samples, Kept(store) } {
+        let d = open_feed(begun)
+        d.page.state.hear(.Deleted("prefix"), machine_id("studio"), d.scene.now_ns)
+        d.page.state.keep_drafts()
+    }
+    assert [one.text.clone() for one in std.sync.Mutex.into_inner(move store) if !one.text.is_empty()] == ["To everybody"]
+}
