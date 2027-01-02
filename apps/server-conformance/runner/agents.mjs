@@ -281,3 +281,12 @@ export const sameOnBoth = async (harness, script, act) => {
     await Promise.all(sides.map((side) => side.close()))
   }
 }
+
+export const onBlood = async (harness, script, act) => {
+  const side = openSide("blood", harness, script)
+  try {
+    return recordOf(side, await playSide(side, act))
+  } finally {
+    await side.close()
+  }
+}

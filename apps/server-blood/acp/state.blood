@@ -12,7 +12,7 @@ pub linear struct State {
     pub questions: Vec<HeldQuestion>,
     pub skills: KnownSkills,
     pub skills_wait: Option<Awaited>,
-    pub running_prompts: u64,
+    pub prompts: Prompts,
     pub flavour: Flavour,
     pub grok: server.grok.Grok,
     pub cursor: server.cursor.Cursor,
@@ -35,7 +35,7 @@ pub fn State.new(client: server.harness.Client, emitter: server.harness.Emitter,
         questions: [],
         skills: KnownSkills.new(),
         skills_wait: .None,
-        running_prompts: 0,
+        prompts: .Answered,
         flavour,
         grok: server.grok.Grok.new(),
         cursor: server.cursor.Cursor.new(),
@@ -47,12 +47,13 @@ pub fn State.new(client: server.harness.Client, emitter: server.harness.Emitter,
 
 pub fn State.release(move state: State) {
     let State {
-        session, is_attached, client, emitter, agent, metadata, permissions, questions, skills, skills_wait, running_prompts, flavour, grok, cursor,
+        session, is_attached, client, emitter, agent, metadata, permissions, questions, skills, skills_wait, prompts, flavour, grok, cursor,
         opencode, grok_work, recovery,
     } = move state
     server.harness.Client.release(move client)
     server.harness.Emitter.release(move emitter)
     release_awaited(move skills_wait)
+    Prompts.release(move prompts)
     GrokWork.release(move grok_work)
     release_awaited(move recovery)
 }
@@ -78,3 +79,55 @@ pub fn release_awaited(move awaited: Option<Awaited>) {
 }
 
 pub fn settle_awaited(move awaited: Option<Awaited>) { if move awaited is .Some(known) { Awaited.settle(move known) } }
+
+/// The prompts that the agent still has to answer. `answered` opens with the last one.
+pub linear enum Prompts { Answered, Running { count: u64, answered: server.harness.Gate }, Stopping { count: u64, answered: server.harness.Gate } }
+
+pub fn Prompts.is_any(prompts: Prompts) -> bool { !(prompts is .Answered) }
+
+fn Prompts.begin(mut prompts: Prompts) {
+    prompts.become(match move std.mem.replace(mut prompts, .Answered) {
+        .Answered => .Running { count: 1, answered: server.harness.Gate.new() },
+        .Running { count, answered } | .Stopping { count, answered } => .Running { count: count + 1, answered: move answered },
+    })
+}
+
+/// Opens once the agent has answered all of them. Nothing if there are none.
+fn Prompts.stop(mut prompts: Prompts) -> Option<server.harness.Gate> {
+    match move std.mem.replace(mut prompts, .Answered) {
+        .Answered => .None,
+        .Running { count, answered } | .Stopping { count, answered } => {
+            let all = answered.share()
+            prompts.become(.Stopping { count, answered: move answered })
+            .Some(move all)
+        },
+    }
+}
+
+/// Says whether somebody had stopped it.
+fn Prompts.end(mut prompts: Prompts) -> bool {
+    let is_stopped = prompts is .Stopping { .. }
+    match move std.mem.replace(mut prompts, .Answered) {
+        .Answered => {},
+        .Running { count, answered } | .Stopping { count, answered } => {
+            if count == 1 {
+                answered.open()
+                server.harness.Gate.release(move answered)
+            } else if is_stopped {
+                prompts.become(.Stopping { count: count - 1, answered: move answered })
+            } else {
+                prompts.become(.Running { count: count - 1, answered: move answered })
+            }
+        },
+    }
+    is_stopped
+}
+
+priv fn Prompts.become(mut prompts: Prompts, move next: Prompts) { Prompts.release(std.mem.replace(mut prompts, move next)) }
+
+priv fn Prompts.release(move prompts: Prompts) {
+    match move prompts {
+        .Answered => {},
+        .Running { count, answered } | .Stopping { count, answered } => server.harness.Gate.release(move answered),
+    }
+}

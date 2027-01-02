@@ -88,6 +88,12 @@ pub fn Session.close(session: Session) needs { server.harness.HarnessHost } {
     server.harness.Client.release(move client)
 }
 
+pub fn Session.end_by_force(session: Session) needs { server.harness.HarnessHost } {
+    let client = session.client()
+    client.end_by_force()
+    server.harness.Client.release(move client)
+}
+
 priv fn Session.take_in(session: Session, event: server.harness.Incoming) needs { server.harness.HarnessHost } {
     session.wait_for_chat()
     match event {

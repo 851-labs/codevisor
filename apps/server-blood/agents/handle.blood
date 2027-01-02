@@ -174,6 +174,29 @@ pub fn Handle.close(handle: Handle) needs { server.harness.HarnessHost } {
     }
 }
 
+/// For a program that doesn't answer or end. Every request that still waits for it is refused.
+fn Handle.end_by_force(handle: Handle) needs { server.harness.HarnessHost } {
+    match handle {
+        .Codex { session } => session.client.end_by_force(),
+        .Acp { session } => session.client.end_by_force(),
+        .Pi { session } => session.client.end_by_force(),
+        .Claude { session } => session.end_by_force(),
+        .OpenCode { session } => session.engine.end_by_force(),
+        .Muse { session } => session.client.end_by_force(),
+        .Antigravity { session } => session.end_by_force(),
+    }
+}
+
+/// Ends a turn that somebody stopped and whose program had to end by force. The others have said it by then, or say it
+/// when they close.
+fn Handle.settle_stopped(handle: Handle) needs { server.harness.HarnessHost } {
+    match handle {
+        .Codex { session } => session.settle_stopped(),
+        .Pi { session } => session.settle_stopped(),
+        .Acp { .. } | .Claude { .. } | .OpenCode { .. } | .Muse { .. } | .Antigravity { .. } => {},
+    }
+}
+
 pub fn Handle.discard(handle: Handle) needs { server.harness.HarnessHost } {
     match handle {
         .Codex { session } => session.close(),

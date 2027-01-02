@@ -250,6 +250,12 @@ pub fn Client.kill(client: Client) needs { HarnessHost } {
     let _ = client.child.wait_exit(FOREVER_NS)
 }
 
+/// Everything that the program started ends with it, and nothing of it is heard any more.
+pub fn Client.end_by_force(client: Client) needs { HarnessHost } {
+    client.hang_up()
+    client.child.stop_with(server.processes.AT_ONCE)
+}
+
 pub fn Client.close_later(client: Client, host: Host) needs { HarnessHost } { client.close_soon(host.crew) }
 
 pub fn Client.close_soon(client: Client, crew: server.processes.Crew) needs { HarnessHost } {

@@ -1,0 +1,60 @@
+namespace server.agents
+
+/// An agent's program can hang, and then it neither answers nor ends. So every way to stop an agent has this one limit:
+/// once it is over, the program ends by force, with everything that it started.
+@derive(Copy) enum Patience { ForPerson, ForRestart }
+
+/// Runs from the start of a stop until `lift`.
+linear struct Limit { handle: Handle, patience: Patience, is_over: server.harness.Gate, is_broken: server.harness.Gate }
+
+fn Patience.of(call: Call) -> Patience {
+    if call.method == "pauseForRestart" || call.params.is_on("forRestart") { .ForRestart } else { .ForPerson }
+}
+
+/// An update waits for every chat, so it is less patient.
+priv fn Patience.ns(patience: Patience) -> u64 {
+    match patience {
+        .ForPerson => 10_000_000_000,
+        .ForRestart => 2_000_000_000,
+    }
+}
+
+fn Entry.limit(entry: Entry, crew: server.processes.Crew, patience: Patience) -> Limit needs { server.harness.HarnessHost } {
+    let limit = Limit { handle: entry.handle.share(), patience, is_over: server.harness.Gate.new(), is_broken: server.harness.Gate.new() }
+    crew.keep(std.sys.Thread.spawn<Limit, ()>(limit.share(), std.sys.Thread.Options {}, |move limit| {
+        limit.enforce()
+        Limit.release(move limit)
+    }), { move refused => Limit.release(move refused) })
+    move limit
+}
+
+fn Limit.lift(move limit: Limit) needs { server.harness.Leaving } {
+    limit.is_over.open()
+    Limit.release(move limit)
+}
+
+/// What a stop came to. A program that ended by force can't be used again.
+fn Limit.judge(limit: Limit, move outcome: Result<server.harness.Stopped, server.harness.Failure>) -> server.harness.Stopped fails { server.harness.Failure } {
+    if !limit.is_broken.is_open() { return server.harness.passed(move outcome)? }
+    if move outcome is .Ok(stopped) && stopped is .Retires { .. } { stopped } else { .Retires { resumes_turn: false } }
+}
+
+fn Limit.is_broken(limit: Limit) -> bool { limit.is_broken.is_open() }
+
+priv fn Limit.enforce(limit: Limit) needs { server.harness.HarnessHost } {
+    limit.is_over.wait_within(limit.patience.ns())
+    if limit.is_over.is_open() { return }
+    limit.is_broken.open()
+    limit.handle.end_by_force()
+}
+
+priv fn Limit.share(limit: Limit) -> Limit {
+    Limit { handle: limit.handle.share(), patience: limit.patience, is_over: limit.is_over.share(), is_broken: limit.is_broken.share() }
+}
+
+priv fn Limit.release(move limit: Limit) needs { server.harness.Leaving } {
+    let Limit { handle, patience, is_over, is_broken } = move limit
+    Handle.release(move handle)
+    server.harness.Gate.release(move is_over)
+    server.harness.Gate.release(move is_broken)
+}

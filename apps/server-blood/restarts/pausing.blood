@@ -69,10 +69,11 @@ priv fn Interruption.run(interruption: Interruption) needs { server.app.AppHost 
     let _ = interruption.done.send(())
 }
 
+/// A question stays open, so its turn is only cancelled.
 priv fn stop_turn(app: server.app.App, target: Target) -> server.values.Value needs { server.app.AppHost } fails { server.link.Failure } {
-    let .Ok(question) = try server.prompts.parked_question(app, target.chat) else { return server.sessions.ask_agent(app, "cancel", target.agent, server.values.object())? }
-    let method = if question is .None { "pauseForRestart" } else { "cancel" }
-    server.sessions.ask_agent(app, method, target.agent, server.values.object())?
+    let has_question = match try server.prompts.parked_question(app, target.chat) { .Ok(question) => question is .Some(_), .Err(_) => true }
+    if !has_question { return server.sessions.ask_agent(app, "pauseForRestart", target.agent, server.values.object())? }
+    server.sessions.ask_agent(app, "cancel", target.agent, server.values.object().with_flag("forRestart", true))?
 }
 
 priv fn remember_retired(app: server.app.App, target: Target, outcome: server.values.Value) needs { server.app.AppHost } {

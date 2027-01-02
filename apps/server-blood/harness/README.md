@@ -16,6 +16,23 @@ The server then leaves the agent alone for 1, 2, 5, 10, 15 and at last 30 minute
 answers or a person sends a message or asks for it again. Its sign-in and its last known models stay as
 they were. The other machines read in `harness-readiness` that it is `blocked`, with `silentSince`.
 
+## Stopping an agent
+
+A program that hangs, or that somebody paused, neither answers nor ends. So every stop has one limit
+(`agents/stopping.blood`): 10 seconds when a person stops or closes a chat, 2 seconds when the server
+pauses for an update or ends.
+
+| From     | Event                             | Effect                                                                        |
+| -------- | --------------------------------- | ----------------------------------------------------------------------------- |
+| Nobody   | Stop, pause or close              | Ask the agent in its own way, and begin the limit                             |
+| Stopping | The agent is done                 | Over. It keeps running after Stop, where it can                               |
+| Stopping | The limit passes                  | End it with everything below it (SIGKILL), and refuse what still waits        |
+| Broken   | The stop comes back without reply | The turn ends as stopped and not as a crash. The next message starts it again |
+
+An ACP agent says nothing to a cancel but the answer to its prompt, so Stop waits for that one. One that
+can't load a chat again is left alone, as it would lose the chat. Chats of OpenCode share a server, and
+one that hangs answers none of them, so it ends for all.
+
 ## Harness protocol selection
 
 The launcher chooses once per client. Shares retain the selection. Only Codex filters thread history. Tagged sends add the JSON-RPC version to requests, notifications and answers.

@@ -94,7 +94,9 @@ pub fn State.finish(mut state: State, terminal: Terminal) needs { server.harness
     release_turn(move ended)
 }
 
-pub fn State.break_off(mut state: State, message: str) {
+/// A turn that somebody stops already ends as stopped.
+pub fn State.break_off(mut state: State, message: str) needs { server.harness.EmitHost } {
+    if state.turn is .Some(turn) && turn.phase.cancelled() { return state.finish(.Interrupted) }
     let broken: Option<Turn> = std.mem.replace(mut state.turn, .None)
     if broken is .Some(turn) { let _ = turn.endings.send(.Broken { message: message.clone() }) }
     release_turn(move broken)
