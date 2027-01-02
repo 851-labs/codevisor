@@ -48,6 +48,9 @@ pub shareable service Computer {
     /// never true for an app that hangs.
     fn has_window() -> bool
     /// What the server in this app does, seen from outside. Only the Mac can tell.
+    /// While macOS checks a program it has used less than 5 ms of time. The server says its first word after more than
+    /// 20, so the line between them is at 8. The runner beside the server doesn't count: it can work for an agent while
+    /// the server hangs.
     fn server_work() -> ServerWork
     /// From now on a crash leaves its stack in this file, and the system says nothing about it.
     fn crash_quietly(path: str)

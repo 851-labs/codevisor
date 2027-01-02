@@ -92,8 +92,7 @@ int64_t installed_has_window(void) {
     return atomic_load(&isThere);
 }
 
-// While macOS checks a program it has used less than 5 ms. The server says its first word after more than 20.
-static const uint64_t FirstLinesNs = 8 * NSEC_PER_MSEC;
+static const uint64_t BeforeFirstLineNs = 8 * NSEC_PER_MSEC;
 
 static uint64_t nanoseconds(uint64_t ticks) {
     static mach_timebase_info_data_t base;
@@ -113,11 +112,11 @@ int64_t installed_server_work(void) {
         char path[PROC_PIDPATHINFO_MAXSIZE];
         struct rusage_info_v2 spent;
         if (proc_pidpath(processes[i], path, sizeof path) <= 0 || ![@(path) hasPrefix:folder]) continue;
-        // The runner beside it can work for an agent while the server hangs.
-        if (!strstr(path, "/bin/")) continue;
+        bool isRunner = !strstr(path, "/bin/");
+        if (isRunner) continue;
         if (proc_pid_rusage(processes[i], RUSAGE_INFO_V2, (rusage_info_t *)&spent) != 0) continue;
         uint64_t time = nanoseconds(spent.ri_user_time + spent.ri_system_time);
-        if (time < FirstLinesNs) return -1;
+        if (time < BeforeFirstLineNs) return -1;
         work += (spent.ri_diskio_bytesread + spent.ri_diskio_byteswritten) / 1000000 + time / NSEC_PER_SEC;
     }
     return (int64_t)work;
