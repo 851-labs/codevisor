@@ -8,7 +8,7 @@ import {
   chromiumHelperSuffixes
 } from "../../../packages/devtools/src/chromium-artifact.ts"
 import { buildIdOf } from "./build-id.mjs"
-import { IDENTITY } from "./identity.mjs"
+import { IDENTITY, SERVER_PROGRAM } from "./identity.mjs"
 import { checkApp, ENTITLEMENTS, programsIn } from "./sign.mjs"
 import { BROWSER_KEY_LIBRARY, startLibrariesOf } from "./start-library.mjs"
 
@@ -140,7 +140,7 @@ function localNetworkProblems(folder) {
   const client = buildIdOf(join(folder, "Contents/MacOS", IDENTITY.name))
   if (client === undefined)
     return ["the client has no LC_UUID, which the permission for the local network goes by"]
-  if (buildIdOf(join(folder, SERVER, "bin/codevisor-server")) === client) return []
+  if (buildIdOf(join(folder, SERVER_PROGRAM)) === client) return []
   return [
     "the server has another LC_UUID than the client, so macOS asks for the local network twice"
   ]
@@ -205,7 +205,8 @@ function entitlementsFor(name) {
 }
 
 function identifierFor(name) {
-  if (name === `Contents/MacOS/${IDENTITY.name}`) return IDENTITY.bundleIdentifier
+  const isTheApp = [`Contents/MacOS/${IDENTITY.name}`, SERVER_PROGRAM].includes(name)
+  if (isTheApp) return IDENTITY.bundleIdentifier
   if (name === "Contents/Helpers/codevisor-update") return `${IDENTITY.bundleIdentifier}.update`
   return helpers.find(({ program }) => program === name)?.identifier
 }

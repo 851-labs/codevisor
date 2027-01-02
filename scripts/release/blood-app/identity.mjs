@@ -11,6 +11,8 @@ export const IDENTITY = {
   minimumSystemVersion: "26.0"
 }
 
+export const SERVER_PROGRAM = "Contents/Resources/server/darwin-arm64/bin/codevisor-server"
+
 export const DESIGNATED_REQUIREMENT = [
   `identifier "${IDENTITY.bundleIdentifier}"`,
   "anchor apple generic",

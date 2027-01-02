@@ -3,7 +3,7 @@ import { closeSync, existsSync, openSync, readdirSync, readSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { DESIGNATED_REQUIREMENT, IDENTITY } from "./identity.mjs"
+import { DESIGNATED_REQUIREMENT, IDENTITY, SERVER_PROGRAM } from "./identity.mjs"
 
 const release = join(import.meta.dirname, "..")
 const MACH_O = new Set(["cffaedfe", "cafebabe"])
@@ -23,10 +23,13 @@ export function signApp(folder, { identity = ourCertificate() } = {}) {
       ["--force", ...hardened, "--sign", identity, ...more, path],
       { stdio: "inherit", timeout: 120_000 }
     )
+  const server = join(folder, SERVER_PROGRAM)
   for (const program of unsignedPrograms(join(folder, "Contents/Resources/server"))) {
+    if (program === server) continue
     const isNode = basename(program) === "node"
     sign(program, ...(isNode ? ["--entitlements", ENTITLEMENTS.node] : []))
   }
+  if (existsSync(server)) sign(server, "--identifier", IDENTITY.bundleIdentifier)
   const updater = join(folder, "Contents/Helpers/codevisor-update")
   if (existsSync(updater)) sign(updater, "--identifier", `${IDENTITY.bundleIdentifier}.update`)
   signBrowser(join(folder, "Contents/Frameworks"), sign)
