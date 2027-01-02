@@ -37,18 +37,18 @@ test "a file removal must be confirmed again after a refusal" {
     let machines: Vec<client.workspaces.Machine> = [project_machine()]
     let host = machines[0].id
     let id = core.RequestId.new(3)
-    s.on(.Remove(host.clone(), "local"), machines)
-    s.on(.Ask(.Files), machines)
-    s.on(.Confirm, [])
-    assert !s.hosts[0].items().is_empty()
-    s.on(.Confirm, machines)
+    let group = project_group(s.hosts[0].items()[0])
+    let .Some(plan) = s.deletion(group, .One(host.clone(), "local")) else { return assert false }
+    // The machine went away while the question was open: the page says so, and nothing is deleted.
+    s.on(.Delete(plan.clone(), .Files), [])
+    assert !s.hosts[0].items().is_empty() && s.hosts[0].change is .Failed(_, why) && why.contains("Reconnect")
+    s.on(.Delete(plan, .Files), machines)
     assert s.hosts[0].items().is_empty()
     s.learn(.Saving(host.clone(), id))
     s.learn(.Answer(id, .Removed(.Err(.Unreachable { reason: "Offline" }))))
+    assert s.retry(s.hosts[0]) is .Offer(again) && again.targets.len() == 1
     s.on(.Retry(host.clone()), machines)
-    assert s.screen is .Confirm(_, .Files)
     assert !s.hosts[0].busy()
-    s.on(.Cancel, machines)
     assert s.hosts[0].items()[0].id == "local"
 }
 test "leaving a project discards its pending branch response" {
@@ -288,18 +288,17 @@ test "linked deletion checks every folder again, then retries only the machine t
     other.locations[0].folder_path = "/sample/garden"
     let machines: Vec<client.workspaces.Machine> = [project_machine(), peer.clone()]
     s.listed(peer, [other.clone()])
-    s.on(.RemoveAll, machines)
-    s.on(.Ask(.Project), machines)
-    s.on(.Confirm, [project_machine()])
+    let group = project_group(other)
+    let .Some(plan) = s.deletion(group, .All) else { return assert false }
+    assert plan.text().contains("/sample/garden") && plan.text().contains("Garden")
+    s.on(.Delete(plan.clone(), .Project), [project_machine()])
     assert !s.hosts[0].busy() && !s.hosts[1].busy()
     other.locations[0].folder_path = "/sample/new-path"
     s.listed(peer, [other.clone()])
-    s.on(.Confirm, machines)
+    s.on(.Delete(plan, .Files), machines)
     assert !s.hosts[0].busy() && !s.hosts[1].busy()
-    s.on(.Cancel, machines)
-    s.on(.RemoveAll, machines)
-    s.on(.Ask(.Files), machines)
-    s.on(.Confirm, machines)
+    let .Some(now) = s.deletion(group, .All) else { return assert false }
+    s.on(.Delete(now, .Files), machines)
     assert s.at_list() && s.hosts[0].items().is_empty() && s.hosts[1].items().is_empty()
     assert s.hosts[0].change is .Queued(.Remove(id, .Files), _) && id == "local"
     assert s.hosts[1].change is .Queued(.Remove(id, .Files), _) && id == "second"
@@ -311,9 +310,9 @@ test "linked deletion checks every folder again, then retries only the machine t
     s.learn(.Answer(second, .Removed(.Err(.Unreachable { reason: "Disconnected" }))))
     assert s.hosts[0].items().is_empty() && s.hosts[1].items()[0] == other
     s.listed(peer, [other.clone()])
-    s.on(.Retry(peer.id.clone()), machines)
-    assert s.screen is .Confirm(plan, .Files) && plan.targets.len() == 1
-    s.on(.Confirm, machines)
+    let .Offer(rest) = s.retry(s.hosts[1]) else { return assert false }
+    assert rest.targets.len() == 1
+    s.on(.Delete(rest, .Files), machines)
     assert s.hosts[0].change is .Idle && s.hosts[1].change is .Queued(.Remove(_, .Files), _)
 }
 

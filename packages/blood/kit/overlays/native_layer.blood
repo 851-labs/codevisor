@@ -156,6 +156,17 @@ priv fn draw_native_menu<Msg: std.Clone>(mut v: ui.View<Msg>, s: NativeState, p:
     } else { custom_menu(mut v, "menu", none, [], look, p) { m => send(.Menu(m)) } }
 }
 priv fn button_title(buttons: [(str, ui.AlertRole)], i: Option<u64>) -> str { if i is .Some(k) { buttons[k].0.clone() } else { "" } }
+/// How wide it has to be for its buttons to stand beside each other.
+fn alert_button_room<Msg>(mut v: ui.View<Msg>, o: Dialog, p: Palette) -> f32 {
+    let b = Button { size: .Large, min_w: MIN_DIALOG_BUTTON_WIDTH }
+    let w = DIALOG_PADDING * 2.0
+    for title in [o.alternate_title.clone(), o.cancel_title.clone(), o.confirm_title.clone()] {
+        if title.is_empty() { continue }
+        w += std.num.max(button_width(mut v, title, b, p.metrics), MIN_DIALOG_BUTTON_WIDTH) + SPACE_S
+    }
+    // Between the one at the leading edge and the others there is a gap on both sides of the free room.
+    if o.alternate_title.is_empty() { w - SPACE_S } else { w }
+}
 priv fn draw_native_alert<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, s: NativeState, p: Palette, send: (move NativeMsg) -> Msg) {
     let .Alert { ask, dialog, box: ticked } = s.shown else { return }
     let .Alert { title, text, critical, buttons, box } = ask.what else { return }
@@ -167,7 +178,9 @@ priv fn draw_native_alert<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, s:
         confirm_title: move only, alternate_title: button_title(buttons, at.alternate)
         cancel_title: if at.cancel == at.confirm { "" } else { button_title(buttons, at.cancel) }
         is_destructive: at.confirm is .Some(i) && buttons[i].1 is .Destructive
+        alternate_role: if at.alternate is .Some(i) && buttons[i].1 is .Destructive { .Removal } else { .Plain }
     }
+    look.w = std.num.max(look.w, alert_button_room(mut v, look, p))
     kit.dialog(mut v, "alert", dialog, look, p, { (m: DialogMsg) -> Msg => send(.Alert(m)) }) { mut v, w =>
         if box is .Some(label) {
             let state: CheckState = if ticked is .Ticked { .On } else { .Off }

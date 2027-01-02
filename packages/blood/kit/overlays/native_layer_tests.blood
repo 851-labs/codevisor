@@ -45,6 +45,13 @@ impl ui.App<Msg> for Page {
                 cmds.fill_menu(key, move menu)
             }
             .Tell => cmds.alert(ui.Alert.new<Msg>("No room", "The disk is full."))
+            .Delete if s.text == "both" => {
+                let alert = ui.Alert.new<Msg>("Delete the project?", "It has files.")
+                alert.button("Delete Project", .Destructive, .Did("project"))
+                alert.button("Delete Project and All Files", .Destructive, .Did("files"))
+                alert.cancel("Cancel")
+                cmds.alert(move alert)
+            }
             .Delete => {
                 let alert = ui.Alert.new<Msg>("Delete it?", "It is gone for good.")
                 alert.button("Delete", .Destructive, .Did("deleted"))
@@ -206,4 +213,19 @@ test "an alert that only tells something closes with OK" {
     d.click("OK")
     serve(mut d)
     assert !d.page.natives.is_open() && d.page.did.is_empty()
+}
+
+test "an alert gets as wide as its buttons need, with the same room at both edges" {
+    let d = page()
+    d.send_msg(.Text("both"))
+    d.click("Delete")
+    serve(mut d)
+    d.advance_ms(600)
+    let (files, back, project) = (d.rect_of("Delete Project and All Files"), d.rect_of("Cancel"), d.rect_of("Delete Project"))
+    assert files.right() < back.x && back.right() < project.x
+    // The dialog is in the middle of the window.
+    assert (files.x - (600.0 - project.right())).abs() < 1.0
+    d.click("Delete Project and All Files")
+    serve(mut d)
+    assert d.page.did == ["files"]
 }

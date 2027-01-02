@@ -118,41 +118,12 @@ pub fn Projects.on(mut s: Projects, move action: ProjectAction, machines: Vec<cl
         .Base(base) => s.patch(machines, api.UpdateProjectRequest { worktree_base: .Some(move base) })
         .Run(location) =>
             s.patch(machines, api.UpdateProjectRequest { default_run_location: .Some(.Some(move location)) })
-        .Remove(machine, id) => {
-            let .Detail(group, _) = s.screen else { return }
-            if s.deletion(group, .One(machine.clone(), id.clone())) is .Some(plan) { s.screen = .Remove(plan.clone()) }
-        }
-        .RemoveAll => {
-            let .Detail(group, _) = s.screen else { return }
-            if s.deletion(group, .All) is .Some(plan) { s.screen = .Remove(plan.clone()) }
-        }
-        .Ask(scope) => if s.screen is .Remove(plan) && s.check_deletion(plan, machines).is_empty() {
-            s.screen = .Confirm(plan.clone(), scope)
-        }
-        .Confirm => if s.screen is .Confirm(plan, scope) && s.check_deletion(plan, machines).is_empty() {
-            let targets = plan.targets.clone()
-            let choice = scope
-            s.screen = .List
-            for target in targets {
-                let i = s.host(target.machine) ?? continue
-                s.hosts[i].queue(.Remove(target.project.id.clone(), choice))
-            }
-        }
-        .Cancel => if s.screen is .Confirm(plan, _) | .Remove(plan) {
-            s.screen = .Detail(plan.group.clone(), .Initial)
-        }
+        .Offer(_) => {}
+        .Delete(plan, how) => s.delete(plan, how, machines)
         .Retry(machine) => if s.host(machine) is .Some(i) && s.hosts[i].change is .Failed(op, _) {
             if !project_online(machines, machine) { return }
-            if op is .Remove(id, scope) {
-                for p in s.hosts[i].items() {
-                    if p.id != id { continue }
-                    let one = DeletionScope.One(machine.clone(), id.clone())
-                    let plan = s.deletion(project_group(p), one) ?? return
-                    s.screen = .Confirm(move plan, scope)
-                    return
-                }
-                return
-            }
+            // A deletion asks again first.
+            if op is .Remove(_, _) { return }
             let task = op.clone()
             s.hosts[i].queue(move task)
         }

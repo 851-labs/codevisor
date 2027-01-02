@@ -119,8 +119,8 @@ pub struct Dialog {
 
 /// The room a dialog keeps to the edges of its window.
 priv const DIALOG_MARGIN: f32 = SPACE_XL
-priv const DIALOG_PADDING: f32 = 20.0
-priv const MIN_DIALOG_BUTTON_WIDTH: f32 = 84.0
+const DIALOG_PADDING: f32 = 20.0
+const MIN_DIALOG_BUTTON_WIDTH: f32 = 84.0
 priv const DIALOG_SYMBOL_SIZE: f32 = 20.0
 /// The body keeps this much in a window too low for it.
 priv const MIN_DIALOG_BODY_HEIGHT: f32 = 40.0
