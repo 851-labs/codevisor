@@ -22,11 +22,11 @@ impl ui.App<Msg> for Region {
     fn on(mut a: Region, m: Msg, mut cmds: ui.Cmds<Msg>) { a.pane.on(m, mut cmds) }
 }
 
-priv fn event(generation: u64, move change: webview.Change) -> webview.Event {
+fn event(generation: u64, move change: webview.Change) -> webview.Event {
     webview.Event { page: webview.Page { slot: 42 }, generation, change }
 }
 
-priv fn opened() -> State {
+fn opened() -> State {
     let s = State.new("")
     s.load = .Starting(webview.Page { slot: 42 })
     s.receive(event(1, .Started(HOME.clone())))

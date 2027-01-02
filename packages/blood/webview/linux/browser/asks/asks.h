@@ -22,3 +22,8 @@ Asked *take(int id);
 Asked *take_print(const Page *page);
 // Cancels what is still open in it.
 void let_go(Asked *a);
+
+// ---- folders.c
+
+// The page gets all files in it, once it knows the names of the folders. `files` is for that from now on.
+void give_folder(const Page *page, cef_file_dialog_callback_t *files, const cef_string_t *folder);

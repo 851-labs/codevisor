@@ -276,6 +276,8 @@ void place_page(Page *page) {
 void forget_place(Page *page) {
     Sight *s = page->view;
     drop_asks(page);
+    drop_list(page);
+    drop_folders(page);
     drop_drags(page);
     drop_selected(page);
     drop_tools(page);

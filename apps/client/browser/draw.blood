@@ -153,6 +153,15 @@ priv fn State.editor(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>, 
     }
 }
 
+fn State.busy(s: State) -> bool {
+    s.load is .Restoring(_) | .Connecting(_) | .Starting(_) | .Loading(_) | .Painting(_) | .WaitingForPaint(_)
+}
+fn State.back(s: State) -> bool { s.history is .Back | .Both }
+fn State.forward(s: State) -> bool { s.history is .Forward | .Both }
+fn State.text(s: State) -> view str from { s } {
+    match s.field { .Current => s.address, .Editing(t) | .Invalid(t, _) => t }
+}
+
 /// The unbundled sample runner has no native engine.
 priv fn State.sample(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let lines: Vec<str> = if s.address == "http://localhost:3000/" {

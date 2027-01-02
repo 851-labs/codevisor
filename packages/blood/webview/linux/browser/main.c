@@ -102,6 +102,7 @@ void obey_here(Page *page, int32_t kind, const uint8_t *bytes, size_t size) {
     case ACTION_CHOOSE: choose(page, bytes, size); break;
     case ACTION_GIVE_FILES: choose_files(page, bytes, size); break;
     // Chromium would ask again as soon as the first answer is there.
+    case ACTION_TAKE_ROW: take_row(page, bytes, size); break;
     case ACTION_PRINT: if (!asks_print(page)) host->print(host); break;
     case ASK_POINTER:
         if (size == sizeof to) point(page, memcpy(&to, bytes, sizeof to));

@@ -63,7 +63,7 @@ typedef struct {
     int back, forward, error, matches, match_index, zoom;
     uint32_t dismissed, tools;
     // Each is JSON, or NULL.
-    char *title, *address, *icon, *dialog, *activity, *resize, *response, *menu, *files, *hint, *evaluated;
+    char *title, *address, *icon, *dialog, *activity, *resize, *response, *menu, *files, *hint, *evaluated, *suggested;
     Row *links, *downloads;
 } News;
 

@@ -31,8 +31,8 @@ The trials ran on Ubuntu 24.04 in a container with an NVIDIA GPU and without a s
 What people see every day comes first.
 
 - [ ] (M) Web pages with a screen reader. It reads the buttons around a page, and nothing in it.
-- [ ] (S) The suggestions of a field in a page (`<datalist>`). Chromium doesn't give them to us without a window.
-- [ ] (S) Upload a whole folder to a page. The page gets its files without the folder's names, and a folder with a single file gives it nothing. Chromium asks in a window of its own first, and ends when it can't open one.
+- [x] (S) The suggestions of a field in a page (`<datalist>`). Chromium doesn't give them to us without a window, so a script in each frame finds what fits (`lists.js`), and the client draws it.
+- [x] (S) Upload a whole folder to a page, with the names of the folders in it. Chromium would ask in a window of its own first, and ends when it can't open one. So the page gets the files, and `folders.js` tells it the names. A script of the page that makes a form of its own out of them has to give the names itself, which Chromium otherwise does.
 - [x] The middle button in web pages: it pastes what was selected last in any program, and what somebody selects in a page can be pasted elsewhere the same way, but never a password. On a link it opens a tab.
 - [x] (M) Use the whole app with a finger on a touchscreen, on Wayland. A tap is a click, a second one close to it a double click. Moving scrolls and glides on, and two fingers zoom. Resting and letting go opens the menu, and resting and then moving drags or selects. The window moves by its toolbar and grows at its edges. Web pages get the fingers themselves. Hold a word there to copy it, a link for its menu, or a field to paste. Before, no finger did anything, in the app or in a page.
 - [x] (S) Use the window on a tablet without a keyboard. It looked inactive there, and its rows took no click.

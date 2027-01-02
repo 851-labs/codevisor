@@ -1,0 +1,39 @@
+namespace client.browser
+
+/// A page with what lies over the window for it.
+priv struct Listing { state: State }
+impl ui.App<Msg> for Listing {
+    fn draw(a: Listing, mut v: ui.View<Msg>) {
+        let p = kit.palette_of(v.look())
+        v.stack("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            a.state.draw(ui.Size { w: v.width(), h: v.height() }, p, mut v)
+            a.state.dialog(p, mut v)
+        }
+    }
+    fn on(mut a: Listing, m: Msg, mut cmds: ui.Cmds<Msg>) { let _ = a.state.on(m.clone(), mut cmds) }
+}
+
+test "what a field suggests lies under it, and a click takes the value" {
+    let s = opened()
+    let d = kit.testing.TestWindow.open(720.0, 440.0, Listing { state: move s })
+    let page = d.rect_of(d.page.state.name())
+    let rows = [
+        webview.SuggestedRow { value: "Ash", label: "Tree" }, webview.SuggestedRow { value: "Birch" }
+    ]
+    let field = ui.Rect.new(40.0, 30.0, 200.0, 20.0)
+    d.send_msg(.Update(event(1, .Suggested(webview.Suggested { field, rows: rows.to_vec(), marked: .Some(1) }))))
+    // Where the page is, the app knows a frame later.
+    d.draw_frames(2)
+    let first = d.rect_of("Ash, Tree")
+    assert first.y > page.y + 50.0 && first.x >= page.x + 40.0 && d.rect_of("Birch").y > first.y
+    d.click("Birch")
+    assert d.page.state.commands.any({ c => c is .TakeRow(value) && value == "Birch" })
+    d.send_msg(.Update(event(1, .Suggested(webview.Suggested { field, rows: [] }))))
+    d.draw_frames(2)
+    assert !d.shows("Birch")
+    // There is no room under a field at the end of the page.
+    let low = ui.Rect.new(40.0, page.h - 24.0, 200.0, 20.0)
+    d.send_msg(.Update(event(1, .Suggested(webview.Suggested { field: low, rows: rows.to_vec() }))))
+    d.draw_frames(2)
+    assert d.rect_of("Birch").y < page.y + page.h - 24.0
+}

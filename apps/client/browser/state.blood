@@ -64,6 +64,7 @@ pub struct State {
     priv snapshot: kit.web.Snapshot = .Waiting
     /// What the page says about the place under the pointer, where Chromium can't show it.
     priv hint: str = ""
+    priv page_list: PageList = .Hidden
     priv tips: kit.TooltipState = kit.TooltipState.new()
     priv tools: Tools = .Closed
     priv tools_room: ToolsRoom = ToolsRoom {}
@@ -71,7 +72,8 @@ pub struct State {
 pub enum Msg {
     TakeOver, Devices, Size(SizeMsg), DevTools, Print, Downloads, File(u64, webview.FileAction)
     Answer(u64, str), Reply(u64, kit.DialogMsg)
-    PageAt(ui.Id), Keyboard(bool), PutAsks, Chose(webview.Choice), Gave(u64), Tip(kit.TooltipMsg), Tools(ToolsMsg)
+    PageAt(ui.Id), Keyboard(bool), PutAsks, Chose(webview.Choice), Gave(u64)
+    TakeRow(str), ShowRow(ui.Id), Tip(kit.TooltipMsg), Tools(ToolsMsg)
     FindAt(ui.Id), ShowFind, Find(kit.FindMsg), Zoom(webview.Zoom)
     Anchor(ui.Id), Highlight(bool), Choose(str)
     Edit(str), Submit, Cancel, OpenLocation, Navigate(webview.Navigation), Update(webview.Event)
@@ -225,15 +227,6 @@ pub fn State.turn(
     changed
 }
 
-fn State.busy(s: State) -> bool {
-    s.load is .Restoring(_) | .Connecting(_) | .Starting(_) | .Loading(_) | .Painting(_) | .WaitingForPaint(_)
-}
-fn State.back(s: State) -> bool { s.history is .Back | .Both }
-fn State.forward(s: State) -> bool { s.history is .Forward | .Both }
-fn State.text(s: State) -> view str from { s } {
-    match s.field { .Current => s.address, .Editing(t) | .Invalid(t, _) => t }
-}
-
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<webview.Navigation> {
     match m {
         .TakeOver => s.take_over()
@@ -257,6 +250,8 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<web
             if s.load.page().is_some() { s.commands.push(.Keyboard(has)) }
         }
         .PutAsks => s.put_asks(mut cmds)
+        .TakeRow(value) => s.commands.push(.TakeRow(value.clone()))
+        .ShowRow(id) => s.show_row(id, mut cmds)
         .Chose(choice) => s.commands.push(.Choose(choice))
         .Gave(id) => s.give_files(id, cmds)
         .Tip(m) => s.tips.on(m.clone(), mut cmds) { move t => .Tip(move t) }
@@ -322,6 +317,7 @@ fn State.receive(mut s: State, move e: webview.Event) {
         .Started(address) => {
             s.question = .None
             s.hint = ""
+            s.page_list = .Hidden
             s.original = .None
             s.leave_searched_page()
             s.generation = e.generation
@@ -337,6 +333,7 @@ fn State.receive(mut s: State, move e: webview.Event) {
         .Menu(menu) => s.asks.push(.Menu(move menu))
         .Files(question) => s.asks.push(.Files(move question))
         .Hint(hint) => s.hint = move hint
+        .Suggested(list) => s.suggested_by_page(move list)
         // A tab never asks for it.
         .Evaluated(_) => {}
         .Tools(slot) => s.tools = .Coming(slot)
@@ -392,6 +389,7 @@ fn State.receive(mut s: State, move e: webview.Event) {
             s.snapshot = .Waiting
             s.links.clear()
             s.asks.clear()
+            s.page_list = .Hidden
             s.question = .None
         }
     }
