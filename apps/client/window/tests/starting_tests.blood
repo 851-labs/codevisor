@@ -35,6 +35,17 @@ test "a chat has its row as soon as it is sent, and New Chat is free for the nex
     assert after.known.workspaces.any({ w => w.is_starting && w.title == "Check emoji search" })
 }
 
+test "a chat can be pinned before its machine has it, and only what the machine keeps has to wait" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    send_from_new_chat(mut d, "Check emoji search")
+    let menu = menu_of(mut d, "Check emoji search, working")?
+    assert menu[0] == "Pin" && menu.contains("Move to Section ▸") && menu[menu.len() - 1] == "Archive, keys"
+    assert !menu.any({ one => one == "Rename" || one.starts_with("Mark as") })
+    let id = d.page.state.chosen.records.starts[0].row.id.clone()
+    d.click("Pin Check emoji search")
+    assert d.page.state.sidebar.is_pinned(id)
+}
+
 test "a refused chat waits for a decision, also after a restart" {
     let d = open_window(1280.0, client.samples.snapshot())
     send_from_new_chat(mut d, "Check emoji search")
