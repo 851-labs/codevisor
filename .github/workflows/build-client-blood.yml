@@ -92,7 +92,7 @@ jobs:
   windows:
     if: ${{ (github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]')) && (inputs.system == 'all' || inputs.system == 'windows') }}
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -120,6 +120,16 @@ jobs:
         run: sh packages/blood/scripts/try-window.sh build/packages/Codevisor/Codevisor.exe
       - name: Break it, and look at every byte of its error reports
         run: node packages/blood/scripts/try-reports.mjs build/packages/Codevisor/Codevisor.exe
+      - name: Put it together with its server, and make the setup and the archive for updates
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%v in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%v"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          call bun x turbo run build --filter=./plugins/* || exit /b 1
+          node packages/blood/scripts/windows-client/app.mjs build/app || exit /b 1
+          powershell -NoProfile -File packages/blood/scripts/windows-client/package.ps1 -App build/app -Out build/setup -Version %VERSION% -Build %CODEVISOR_BUILD_NUMBER% || exit /b 1
+          dir build\setup
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: codevisor-blood-windows

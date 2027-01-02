@@ -42,7 +42,7 @@ pub fn Runtime.plugins_folder(runtime: Runtime, env: server.environment.Environm
 
 pub fn Runtime.node_program(runtime: Runtime, env: server.environment.Environment) -> str needs { std.sys.Fs, server.files.Access } {
     if env.filled("CODEVISOR_NODE") is .Some(given) { return given }
-    let own = server.files.join(runtime.root, "bin/node")
+    let own = server.files.join(runtime.root, if std.os.target() == .Windows { "runtime/node/node.exe" } else { "bin/node" })
     if server.files.exists(own) { return own }
     server.harness.locate("node", env) ?? "node"
 }

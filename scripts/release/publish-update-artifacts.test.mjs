@@ -7,8 +7,9 @@ import { join, resolve } from "node:path"
 import test from "node:test"
 
 import { releaseAssetNames } from "./alpha-release.mjs"
+import { packWindowsApp } from "./windows-app-fixture.mjs"
 
-const publishFixture = (t, { legacyArm = false, managed = false } = {}) => {
+const publishFixture = (t, { legacyArm = false, managed = false, signed = true } = {}) => {
   const root = mkdtempSync(join(tmpdir(), "codevisor-publish-"))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const path = (...parts) => join(root, ...parts)
@@ -39,14 +40,10 @@ const publishFixture = (t, { legacyArm = false, managed = false } = {}) => {
       .digest("hex")
     writeFileSync(path(name + ".sha256"), sum + "\n")
   }
-  for (const name of [
-    "macOS-arm64.zip",
-    "Linux-x64.tar.gz",
-    "Linux-arm64.tar.gz",
-    "Windows-x64.tar.gz"
-  ]) {
+  for (const name of ["macOS-arm64.zip", "Linux-x64.tar.gz", "Linux-arm64.tar.gz"]) {
     writeFileSync(path(`Codevisor-${name}`), "test build")
   }
+  packWindowsApp(root, { isSigned: signed })
   writeFileSync(path("notes.md"), "Test notes")
   writeFileSync(
     path("aws"),
@@ -159,6 +156,15 @@ test("a Blood feed is published only for the systems that the release names", (t
     assert.ok(existsSync(file), `${system} is in the feed and wasn't uploaded`)
     assert.equal(createHash("sha256").update(readFileSync(file)).digest("hex"), sha256)
   }
+})
+
+test("an app for Windows without a signature stops the release before its feed", (t) => {
+  const { publish, uploaded } = publishFixture(t, { signed: false })
+  assert.throws(
+    () => publish("stable", "1.2.3", false, { systems: "linux-x64-app windows-x64-app" }),
+    /can't be released without a signature/
+  )
+  assert.equal(existsSync(uploaded("blood")), false)
 })
 
 test("the last TypeScript server stays in the feed for the servers from before it", (t) => {

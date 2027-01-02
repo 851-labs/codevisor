@@ -185,6 +185,9 @@ for system in ${BLOOD_SYSTEMS:-}; do
     *) echo "BLOOD_SYSTEMS names an unknown system: $system" >&2; exit 1 ;;
   esac
   [[ -f "$artifact_dir/$name" ]] || { echo "Missing $artifact_dir/$name for $system" >&2; exit 1; }
+  if [[ "$system" == windows-*-app ]]; then
+    node scripts/release/blood-app/windows-signature.mjs "$artifact_dir/$name"
+  fi
   blood_packages+=(--package "$system=$artifact_dir/$name=$origin/$prefix/$name")
   if [[ "$system" == linux-*-app || "$system" == windows-*-app ]]; then
     aws s3 cp "$artifact_dir/$name" "s3://$bucket/$prefix/$name" \

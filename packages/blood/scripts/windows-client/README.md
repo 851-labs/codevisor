@@ -2,14 +2,12 @@
 
 `package.ps1` makes the setup of the Windows app and the archive that updates bring. Nothing here is signed or published by itself. Use a Visual Studio 2022 developer shell for the target architecture with Clang, LLD, the Windows SDK and NSIS 3.13 on PATH, and run the commands from the checkout root.
 
-Run `./b package` first. The installer takes Codevisor.exe, Codevisor.names, report-build.json, screen_channel.dll, the browser and the license files together from `build/packages/Codevisor`. Use `-Client` to point at a different unpacked portable build. Supply these three directories from the matching server and updater builds with `-App`.
-
-- `bin` holds codevisor-server.exe, codevisor-sandbox.exe, codevisor-processes.exe, codevisor-desktop.exe, codevisor-browser-host.exe and vcruntime140.dll.
-- `libexec` holds codevisor-runner.exe, codevisor-update.exe and vcruntime140.dll.
-- `terminal` holds the terminal resources.
+Run `./b package` first. The installer takes the client, its browser and the license files from `build/packages/Codevisor`. Use `-Client` to point at a different unpacked portable build. Everything else comes from `-App`: the server with its helpers, the runner, the updater, Node, ffmpeg, the plugins, the page tool and the terminal resources. `app.mjs` builds and gathers that folder, and starts the server and each plugin from it once. It needs the plugins built.
 
 ```powershell
 $tools = 'packages/blood/scripts/windows-client'
+bun x turbo run build --filter=./plugins/*
+node "$tools/app.mjs" build/app
 & "$tools/package.ps1" -App build/app -Out build/trial -Version 0.1.0 -Build 100 -Arch x64 -Trial
 ```
 
