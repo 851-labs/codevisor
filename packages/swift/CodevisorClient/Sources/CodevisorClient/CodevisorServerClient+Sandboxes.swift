@@ -194,8 +194,9 @@ extension CodevisorServerClient {
     try await get("/v1/sandboxes")
   }
 
-  public func destroySandbox(id: String) async throws {
-    try await sendNoResponse("/v1/sandboxes/\(pathComponent(id))", method: "DELETE")
+  public func destroySandbox(id: String, discardingChats: Bool) async throws {
+    let query = discardingChats ? "?discardChats=true" : ""
+    try await sendNoResponse("/v1/sandboxes/\(pathComponent(id))\(query)", method: "DELETE")
   }
 
   public func wakeSandbox(id: String) async throws -> ServerSandbox {

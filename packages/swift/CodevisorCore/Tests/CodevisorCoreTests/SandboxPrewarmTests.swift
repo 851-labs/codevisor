@@ -312,7 +312,7 @@ private final class PrewarmFakeServerClient: CodevisorServerClienting, @unchecke
     return ServerSandbox(id: request.id, vendor: "tart", name: "Tart", state: "creating")
   }
 
-  func destroySandbox(id: String) async throws {
+  func destroySandbox(id: String, discardingChats: Bool) async throws {
     destroyedContinuation.yield(id)
   }
 

@@ -202,7 +202,7 @@ private final class FailingSandboxServerClient: CodevisorServerClienting, @unche
     throw CodevisorServerClientError.httpStatus(422, #"{"error":"fatal: could not create work tree dir"}"#)
   }
 
-  func destroySandbox(id: String) async throws {}
+  func destroySandbox(id: String, discardingChats: Bool) async throws {}
 
   func createScratchProject(id: UUID) async throws -> ServerProject {
     ServerProject(

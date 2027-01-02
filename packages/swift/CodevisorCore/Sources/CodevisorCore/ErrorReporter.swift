@@ -37,11 +37,14 @@ public final class ErrorReporter {
   public func report(
     _ title: String,
     message: String? = nil,
+    staysUntilDismissed: Bool = false,
     file: StaticString = #fileID,
     function: StaticString = #function
   ) {
     let site = DiagnosticSite(file: file, function: function)
-    present(ReportedError(site: site, detail: message), title: title, message: message)
+    present(
+      ReportedError(site: site, detail: message), title: title, message: message,
+      staysUntilDismissed: staysUntilDismissed)
   }
 
   public func notify(_ title: String, message: String? = nil) {
@@ -99,10 +102,12 @@ public final class ErrorReporter {
     entries = []
   }
 
-  private func present(_ reported: ReportedError, title: String, message: String?) {
+  private func present(
+    _ reported: ReportedError, title: String, message: String?, staysUntilDismissed: Bool = false
+  ) {
     Log.surfaced.error("\(title, privacy: .public)\(message.map { ": \($0)" } ?? "", privacy: .public)")
     if let existing = entries.last, existing.title == title, existing.message == message {
-      scheduleDismissal(of: existing.id)
+      if !staysUntilDismissed { scheduleDismissal(of: existing.id) }
       return
     }
     Diagnostics.capture(reported)
@@ -111,7 +116,7 @@ public final class ErrorReporter {
     while entries.count > maxVisible {
       dismiss(entries[0].id)
     }
-    scheduleDismissal(of: entry.id)
+    if !staysUntilDismissed { scheduleDismissal(of: entry.id) }
   }
 
   private func scheduleDismissal(of id: UUID) {

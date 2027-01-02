@@ -8,6 +8,7 @@ struct BotManagementModifier: ViewModifier {
   var onCreated: (Bot) -> Void = { _ in }
   var onArchive: (Bot) -> Void = { _ in }
   var onDeleted: (Bot) -> Void = { _ in }
+  @State private var failure: BotActionFailure?
 
   func body(content: Content) -> some View {
     content
@@ -24,18 +25,20 @@ struct BotManagementModifier: ViewModifier {
       } message: { bot in
         Text(Bot.deletionMessage)
       }
+      .alert(
+        failure?.title ?? "",
+        isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }),
+        presenting: failure
+      ) { _ in
+        Button("OK", role: .cancel) {}
+      } message: { failure in
+        Text(failure.message)
+      }
   }
 
   private func delete(_ bot: Bot) {
     onDeleted(bot)
-    Task {
-      do {
-        try await environment.bots.delete(bot)
-        environment.botSections.forget(bot.id)
-      } catch {
-        ErrorReporter.shared.report("Couldn't delete bot", error: error)
-      }
-    }
+    Task { failure = await environment.deleteBot(bot) }
   }
 }
 
