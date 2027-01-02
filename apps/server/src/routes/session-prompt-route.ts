@@ -17,6 +17,7 @@ import { archivedChatRefusal, HttpFailure, readSchema, run, writeJson } from "..
 import type { CodevisorServerServices, RouteState } from "../server-context.js"
 import { botForChat, postBotMessage } from "./bot-turns.js"
 import { assertAgentVerified, remoteCallerAgent } from "./fleet-calls.js"
+import { replyToParkedQuestion } from "./parked-questions.js"
 import { verifiedAttribution } from "./prompt-attribution.js"
 import type { PromptDeliveryOutcome } from "./prompt-delivery.js"
 import {
@@ -87,6 +88,7 @@ const deliverOnce = async (
     sentByAgent
   })
   const queueItem = await enqueue(payload.text, "user")
+  await replyToParkedQuestion(services, route.fanout, route.config.id, sessionId)
   if (sentByAgent === undefined) await cancelDeferredArchivesFor(services, sessionId)
   if (bot !== undefined) await mirrorToBot(route, sessionId, queueItem, payload, attachments)
 

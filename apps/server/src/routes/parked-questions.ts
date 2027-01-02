@@ -1,6 +1,7 @@
 import type { QuestionAnswer, QuestionOutcome } from "@codevisor/agent-runtime"
 import type { QuestionPayload } from "@codevisor/api"
 import { isAgentQuestion } from "@codevisor/db"
+import { Effect } from "effect"
 
 import {
   appendAndPublish,
@@ -8,7 +9,6 @@ import {
   type CodevisorServerServices,
   type EventFanout
 } from "../server-context.js"
-import { isQueuedEvent } from "./queued-events.js"
 
 export const pendingAgentQuestion = async (
   services: CodevisorServerServices,
@@ -38,20 +38,22 @@ export const resolveParkedQuestion = async (
 
 export const heldByParkedQuestion = async (
   services: CodevisorServerServices,
+  sessionId: string
+): Promise<boolean> => (await pendingAgentQuestion(services, sessionId)) !== undefined
+
+export const replyToParkedQuestion = async (
+  services: CodevisorServerServices,
   fanout: EventFanout,
   serverId: string,
   sessionId: string
-): Promise<boolean> => {
+): Promise<void> => {
+  if (Effect.runSync(services.db.hasLiveTurn(sessionId))) return
   const question = await pendingAgentQuestion(services, sessionId)
-  if (question === undefined) return false
-
-  const queue = await run(services.db.listPromptQueue(sessionId))
-  if (queue.every(isQueuedEvent)) return true
+  if (question === undefined) return
 
   await resolveParkedQuestion(services, fanout, serverId, sessionId, question, {
     outcome: "replied"
   })
-  return false
 }
 
 export const parkedAnswerPrompt = (question: QuestionPayload, answer: QuestionAnswer): string =>

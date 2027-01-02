@@ -4,7 +4,7 @@ fn is_held(app: server.app.App, chat: str) -> bool needs { server.app.AppHost } 
     let queue = queue_of(app, chat)?
     if queue.len() > 0 && every(queue, is_handoff) { return true }
     if every(queue, is_event) && waits_for_reset(app, chat)? { return true }
-    is_held_by_question(app, chat, queue)?
+    parked_question(app, chat)? is .Some(_)
 }
 
 pub fn waits_for_reset(app: server.app.App, chat: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
@@ -12,11 +12,11 @@ pub fn waits_for_reset(app: server.app.App, chat: str) -> bool needs { server.ap
     resume.is_text("state", "waiting") && server.sessions.bot_of_chat(app, chat)? is .Some(_)
 }
 
-priv fn is_held_by_question(app: server.app.App, chat: str, queue: Vec<server.values.Value>) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
-    let .Some(question) = parked_question(app, chat)? else { return false }
-    if every(queue, is_event) { return true }
+/// Somebody sends a message instead of an answer. What waits in the queue never does that by itself.
+fn reply_to_parked_question(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    if server.sessions.has_live_turn(app, chat)? { return }
+    let .Some(question) = parked_question(app, chat)? else { return }
     settle_question(app, chat, question, server.values.object().with_text("outcome", "replied"))?
-    false
 }
 
 priv fn every(queue: Vec<server.values.Value>, is_so: server.values.Value -> bool) -> bool {
