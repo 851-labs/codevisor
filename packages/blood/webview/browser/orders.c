@@ -307,7 +307,6 @@ static void resize_page(Page *page, const Place *place) {
     touch_page(page);
 }
 
-static void give_up(void *unused) { (void)unused; _Exit(1); }
 static void end_all(void) {
     if (is_ending) return;
     is_ending = true;
@@ -316,8 +315,9 @@ static void end_all(void) {
         if (p->browser) close_page(p, true);
         else if (!p->opener) drop_page(p);
     }
-    // A page that doesn't let go must not keep the client waiting.
-    later_by(LONGEST_END_MS, give_up, NULL);
+    // A page that doesn't let go, or a Chromium that gets stuck on its way out, must not keep the profile from the next
+    // browser.
+    end_within(LONGEST_END_MS);
     end_if_done();
 }
 void end_if_done(void) {

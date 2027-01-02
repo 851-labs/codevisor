@@ -33,6 +33,8 @@ void turn_tools(Page *page);
 bool tools_choose_look(const Page *page);
 // The client is done. False if something of the system's own still has to end, which then calls end_if_done().
 bool end_here(void);
+// This program is gone then, whatever Chromium is doing, also when nothing runs its tasks any more.
+void end_within(int ms);
 
 // ---- The keyboard
 

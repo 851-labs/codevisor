@@ -269,6 +269,7 @@ static void end_well(int signal) {
     (void)signal;
     shutdown(client_socket, SHUT_RDWR);
 }
+void end_within(int ms) { alarm((unsigned)(ms + 999) / 1000); }
 static int run(const cef_main_args_t *args) {
     const char *number = switch_of(args->argc, args->argv, SOCKET_SWITCH);
     is_trial = switch_of(args->argc, args->argv, TRIAL_SWITCH) != NULL;
