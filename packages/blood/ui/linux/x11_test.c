@@ -1,6 +1,6 @@
 // Drags on X11 from an app that has a file which is nowhere yet: this program is that app too, on a thread and a connection
-// of its own. And who gets what somebody types behind a shortcut while a guest has the keyboard. Run it with test.sh, which
-// starts a screen without a monitor for it.
+// of its own. And who gets what somebody types behind a shortcut while a guest has the keyboard, and what a finger on the
+// window does. Run it with test.sh, which starts a screen without a monitor for it.
 #define _GNU_SOURCE
 #include "x11.h"
 #include "parcels.h"
@@ -232,6 +232,84 @@ static void test_keys_behind_a_shortcut(uint64_t host) {
     guest_leaves(PAGE);
 }
 
+// A finger on the window, at a place on the screen. The screen of this test has none, so these are made up.
+static void finger(xcb_window_t on, uint16_t type, uint32_t id, int x, int y) {
+    xcb_translate_coordinates_reply_t *at = xcb_translate_coordinates_reply(x11.c, xcb_translate_coordinates(x11.c, x11.screen->root, on, (int16_t)x, (int16_t)y), NULL);
+    assert(at);
+    const xcb_input_touch_begin_event_t e = {
+        .response_type = XCB_GE_GENERIC, .extension = x11.xinput, .event_type = type, .detail = id, .event = on,
+        .root_x = x << 16, .root_y = y << 16, .event_x = at->dst_x * 65536, .event_y = at->dst_y * 65536,
+    };
+    free(at);
+    x11_handle((const void *)&e);
+}
+static bool has_rect(uint64_t host, int left, int top, int width, int height) {
+    for (const uint64_t until = blood_ui_probe_clock() + WAIT_NS; blood_ui_probe_clock() < until;) {
+        HostEvent all[64];
+        (void)blood_ui_poll(host, 5u, all, 64u);
+        BORROW(w, host);
+        const Native *n = w->native;
+        if (n->x == left && n->y == top && n->width_px == width && n->height_px == height) return true;
+    }
+    return false;
+}
+// The window goes along with a finger on its bar, and with one on its edge it grows and shrinks, but not below its smallest.
+static void test_fingers(uint64_t host) {
+    enum { BEGIN = XCB_INPUT_TOUCH_BEGIN, MOVES = XCB_INPUT_TOUCH_UPDATE, END = XCB_INPUT_TOUCH_END };
+    assert(x11.finger_events && !touch_works());
+    xcb_window_t id;
+    {
+        BORROW(w, host);
+        id = ((const Native *)w->native)->id;
+    }
+    (void)blood_ui_set_min_size(host, 200.0f, 120.0f);
+    xcb_configure_window(x11.c, id, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, (const uint32_t[]){ 100u, 80u });
+    assert(has_rect(host, 100, 80, 300, 200));
+
+    // The pointer goes along with a finger, and the window hears only of the finger.
+    enum { TOUCHSCREEN = 77 };
+    x11.pointers[x11.pointer_count++] = (Pointer){ TOUCHSCREEN, DEVICE_TOUCHSCREEN };
+    for (uint16_t device = TOUCHSCREEN - 1; device <= TOUCHSCREEN; device++) {
+        const xcb_input_motion_event_t e = {
+            .response_type = XCB_GE_GENERIC, .extension = x11.xinput, .event_type = XCB_INPUT_MOTION, .event = id, .sourceid = device,
+            .event_x = device << 16, .event_y = 90 << 16,
+        };
+        x11_handle((const void *)&e);
+        BORROW(w, host);
+        assert(w->at_x == TOUCHSCREEN - 1);
+    }
+    x11.pointer_count--;
+
+    finger(id, BEGIN, 1u, 250, 100);
+    finger(id, MOVES, 1u, 256, 100);
+    assert(blood_ui_move_window(host) == 1u);
+    finger(id, MOVES, 1u, 270, 130);
+    finger(id, BEGIN, 2u, 200, 200); // Another one changes nothing.
+    finger(id, MOVES, 1u, 300, 150);
+    finger(id, END, 1u, 300, 150);
+    assert(has_rect(host, 150, 130, 300, 200));
+    {
+        BORROW(w, host);
+        assert(!w->held && !w->touch.fingers && !touch_window(1u) && !touch_window(2u));
+    }
+
+    finger(id, BEGIN, 3u, 150, 230);
+    finger(id, MOVES, 3u, 130, 230);
+    assert(has_rect(host, 130, 130, 320, 200));
+    finger(id, MOVES, 3u, 400, 230);
+    finger(id, END, 3u, 400, 230);
+    assert(has_rect(host, 250, 130, 200, 200));
+
+    // In the frame of a window manager, which tells it a new size and no place.
+    const xcb_window_t frame = xcb_generate_id(x11.c);
+    xcb_create_window(x11.c, XCB_COPY_FROM_PARENT, frame, x11.screen->root, 40, 50, 400, 300, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT, x11.screen->root_visual, 0u, NULL);
+    xcb_reparent_window(x11.c, id, frame, 5, 20);
+    xcb_configure_window(x11.c, id, XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, (const uint32_t[]){ 300u, 200u });
+    assert(has_rect(host, 45, 70, 300, 200));
+    xcb_reparent_window(x11.c, id, x11.screen->root, 0, 0);
+    xcb_destroy_window(x11.c, frame);
+}
+
 // A panel in parts: there is nothing of it between them, and a part that goes leaves nothing behind.
 static bool covers(const xcb_rectangle_t *r, int n, int x, int y) {
     for (int i = 0; i < n; i++) if (x >= r[i].x && x < r[i].x + r[i].width && y >= r[i].y && y < r[i].y + r[i].height) return true;
@@ -299,6 +377,7 @@ int main(void) {
     test_file_from(WRITES_THE_FILE, host);
     test_keys_go_up(host);
     test_keys_behind_a_shortcut(host);
+    test_fingers(host);
     test_fits_a_display();
     (void)blood_ui_close(host);
     test_panel_in_parts();

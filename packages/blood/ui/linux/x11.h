@@ -1,4 +1,4 @@
-// What x11.c, x11_boards.c and x11_drags.c share: the connection, and what belongs to each window.
+// What x11.c, x11_boards.c, x11_drags.c and x11_fingers.c share: the connection, and what belongs to each window.
 #pragma once
 #include "drag.h"
 #include <xcb/xcb.h>
@@ -29,8 +29,7 @@ typedef struct {
     int32_t x, y, width_px, height_px; // With the shadow.
 } Native;
 
-// A wheel, or two fingers on a trackpad.
-typedef struct { xcb_input_device_id_t device; ScrollSource source; } Pointer;
+typedef struct { xcb_input_device_id_t device; enum { DEVICE_MOUSE, DEVICE_TRACKPAD, DEVICE_TOUCHSCREEN } is; } Pointer;
 typedef struct { uint16_t number; enum { SCROLLS_DOWN, SCROLLS_RIGHT } way; double step, last; enum { LAST_UNKNOWN, LAST_KNOWN } is; } ScrollAxis;
 
 // Types by their names, until the next ones are asked for.
@@ -43,6 +42,7 @@ extern struct X11 {
     xcb_atom_t atoms[X_COUNT];
     xcb_visualid_t visual;
     uint8_t depth, xinput, present, xkb_event, randr_event, fixes_event;
+    uint32_t finger_events; // What a window asks for to hear of fingers, or 0 before XInput 2.2.
     enum { LOOKS_SOLID, LOOKS_THROUGH } blends; // Whether a compositor mixes windows with what is under them.
     enum { FRAMES_ALL_OURS, FRAMES_GTK } frames; // Whether the window manager knows that a shadow isn't a part of a window.
     float scale;
@@ -70,6 +70,10 @@ xcb_get_property_reply_t *x11_property(xcb_window_t of, xcb_atom_t name, xcb_ato
 void x11_handle(const xcb_generic_event_t *e);
 // Where a pixel of a window is, in points of the app.
 float x11_points(const Window *w, float pixel);
+int32_t x11_margin(const Window *w); // The pixels around a window for its shadow.
+void x11_least(const Window *w, int32_t *width, int32_t *height); // Its smallest size in pixels, with the shadow.
+// A button or a finger went down, for what the window manager does with it then.
+void x11_pressed(xcb_timestamp_t time, uint32_t button, int16_t x, int16_t y);
 bool x11_fits_a_display(const double frame[static 4]); // Left, top, width and height in points, beside the panels of any display.
 
 // ---- x11_boards.c
@@ -102,3 +106,11 @@ bool x11_drags_key(const xcb_key_press_event_t *e);
 void x11_drags_keys_changed(void);
 void x11_drags_gone(xcb_window_t window); // It was destroyed.
 void x11_drags_forget(const Window *w);
+
+// ---- x11_fingers.c
+
+bool x11_fingers_hear(const xcb_ge_generic_event_t *e); // Whether it was about one.
+// The finger on a window moves it from now on, or pulls an edge of it. False when it is the pointer that should.
+bool x11_finger_takes(Window *w, WindowEdge edge);
+bool x11_finger_drags(const Window *w, int16_t *x, int16_t *y); // The same for what it drags out of the window, and where it is.
+void x11_fingers_forget(const Window *w);

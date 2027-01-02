@@ -291,6 +291,7 @@ bool x11_drag(Window *w, uint32_t ways, DragWay first, const DragPicture *pictur
         .state = HAUL_HELD, .from = w, .icon_x = picture->x, .icon_y = picture->y, .ways = ways, .first = first, .x = at->root_x, .y = at->root_y, .time = x11.time,
     };
     free(at);
+    (void)x11_finger_drags(w, &haul.x, &haul.y);
     haul.icon = show_icon(picture);
     haul_moves();
     return true;
@@ -311,17 +312,18 @@ bool x11_drag_message(Window *w, const xcb_client_message_event_t *e) {
 }
 bool x11_drags_pointer(const xcb_ge_generic_event_t *g) {
     const xcb_input_button_press_event_t *e = (const void *)g;
-    const bool moves = g->event_type == XCB_INPUT_MOTION, up = g->event_type == XCB_INPUT_BUTTON_RELEASE, down = g->event_type == XCB_INPUT_BUTTON_PRESS;
+    const bool moves = g->event_type == XCB_INPUT_MOTION || g->event_type == XCB_INPUT_TOUCH_UPDATE, lifts = g->event_type == XCB_INPUT_TOUCH_END;
+    const bool up = g->event_type == XCB_INPUT_BUTTON_RELEASE, down = g->event_type == XCB_INPUT_BUTTON_PRESS;
     if (haul.state == HAUL_DROPPED && down && blood_ui_probe_clock() > haul.until) haul_ends(WAY_NONE);
     if (haul.state != HAUL_HELD) return false;
-    if (moves || up || down) {
+    if (moves || lifts || up || down) {
         x11.time = haul.time = e->time;
         haul.x = (int16_t)(e->root_x >> 16);
         haul.y = (int16_t)(e->root_y >> 16);
     }
     if (moves) haul_moves();
-    if (up && e->detail == 1u) let_go();
-    return moves || up || down || g->event_type == XCB_INPUT_ENTER || g->event_type == XCB_INPUT_LEAVE;
+    if (lifts || (up && e->detail == 1u)) let_go();
+    return moves || lifts || up || down || g->event_type == XCB_INPUT_ENTER || g->event_type == XCB_INPUT_LEAVE;
 }
 bool x11_drags_key(const xcb_key_press_event_t *e) {
     if (haul.state != HAUL_HELD) return false;
