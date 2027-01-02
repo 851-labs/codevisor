@@ -7,8 +7,11 @@ public nonisolated struct ServerProcessWork: Equatable, Sendable {
   let cpuTime: Duration
   let diskBytes: UInt64
 
+  private static let firstLinesCPUTime: Duration = .milliseconds(50)
   private static let noticeableCPUTime: Duration = .seconds(1)
   private static let noticeableDiskBytes: UInt64 = 1_000_000
+
+  var isHeldByLaunchCheck: Bool { cpuTime < Self.firstLinesCPUTime }
 
   func isAhead(of before: ServerProcessWork) -> Bool {
     cpuTime - before.cpuTime >= Self.noticeableCPUTime

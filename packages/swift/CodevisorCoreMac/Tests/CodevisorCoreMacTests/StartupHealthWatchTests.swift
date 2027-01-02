@@ -59,7 +59,17 @@ struct StartupHealthWatchTests {
     #expect(progress(after: 3, work(seconds: 6, megabytes: 40)) == .seconds(3))
     #expect(progress(after: 4, work(seconds: 6, megabytes: 41)) == .seconds(4))
     #expect(watch.attemptLimit == 2400)
-    #expect(progress(after: 5, work(pid: 8, megabytes: 900)) == .seconds(4))
+    #expect(progress(after: 5, work(pid: 8, seconds: 90, megabytes: 900)) == .seconds(4))
+  }
+
+  @Test("A process that macOS still checks hasn't run a line yet, so its silence doesn't count")
+  func launchCheckCountsAsProgress() {
+    var watch = makeWatch(attemptLimit: 30, progressAttemptLimit: 2400)
+    for (seconds, cpuTime) in [(5, Duration.zero), (100, .milliseconds(9)), (200, .milliseconds(80))] {
+      watch.noteWork(ServerProcessWork(pid: 7, cpuTime: cpuTime, diskBytes: 300_000), at: start + .seconds(seconds))
+    }
+
+    #expect(watch.lastProgressAt - start == .seconds(100))
   }
 
   @Test("Reads the work of a live process only")

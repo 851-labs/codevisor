@@ -114,7 +114,7 @@ extension LocalCodevisorServerTests {
       healthPollInterval: .milliseconds(2), healthPollAttempts: 100,
       processWork: { pid in
         diskBytes += 5_000_000
-        return ServerProcessWork(pid: pid, cpuTime: .zero, diskBytes: diskBytes)
+        return ServerProcessWork(pid: pid, cpuTime: .seconds(1), diskBytes: diskBytes)
       }
     )
 

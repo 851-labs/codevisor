@@ -69,9 +69,10 @@ nonisolated struct StartupHealthWatch: Equatable {
   mutating func noteWork(_ work: ServerProcessWork, at now: Instant) {
     guard let before = countedWork, before.pid == work.pid else {
       countedWork = work
+      if work.isHeldByLaunchCheck { noteProgress(at: now) }
       return
     }
-    guard work.isAhead(of: before) else { return }
+    guard work.isHeldByLaunchCheck || work.isAhead(of: before) else { return }
 
     countedWork = work
     noteProgress(at: now)

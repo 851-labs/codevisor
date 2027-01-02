@@ -165,7 +165,8 @@ extension LocalCodevisorServer {
   }
 
   private func reportProgress(
-    _ watch: inout StartupHealthWatch, jobProbe: (@MainActor () async -> ServerJobState)?, scheduler: LocalServerScheduler
+    _ watch: inout StartupHealthWatch, jobProbe: (@MainActor () async -> ServerJobState)?,
+    scheduler: LocalServerScheduler
   ) async -> LocalCodevisorServerState? {
     var jobNote = ""
     if let jobProbe {
