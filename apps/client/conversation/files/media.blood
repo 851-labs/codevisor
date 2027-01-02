@@ -171,6 +171,22 @@ fn State.preview(s: State, row: transcript.RowId, index: u64, me: ui.Id) -> Opti
     .None
 }
 
+/// What a person can do with a file of the chat, as in the other places that show files.
+fn State.show_file_menu(s: State, row: transcript.RowId, index: u64, mut cmds: ui.Cmds<Msg>) {
+    let .Some(.Preview(files, at, _)) = s.preview(row, index, ui.Id.none()) else { return }
+    let file = files[at.to_u64()]
+    let menu = ui.Menu.new<Msg>()
+    menu.item("Preview", .Transcript(.OpenAttachment { row, index, me: ui.Id.none() }))
+    menu.line()
+    menu.item("Download", .UseFile(file.clone(), .Download))
+    menu.item("Save As…", .UseFile(file.clone(), .SaveAs))
+    menu.item("Copy", .UseFile(file.clone(), .Copy))
+    if std.os.target_os() == MAC_OS { menu.item("Share…", .UseFile(file.clone(), .Share)) }
+    cmds.context_menu(move menu)
+}
+/// Only a Mac has the share sheet.
+priv const MAC_OS: u8 = 1
+
 /// The file that rows call this, and what of the chat has one of them.
 priv fn State.files_with(s: State, id: str, mut changed: Set<str>) -> Option<TileFile> {
     let found: Option<TileFile> = .None

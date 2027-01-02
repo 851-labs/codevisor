@@ -161,6 +161,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .TypedAt(at) => s.typed = .Some(at)
         .Transcript(.OpenDivider { row, me }) => s.open_words(row, me, mut cmds)
         .Transcript(.OpenAttachment { row, index, me }) => return s.preview(row, index, me)
+        .UseFile(file, action) => return .Some(.UseFile(move file, action))
         .Transcript(m) => {
             let toggle: Option<transcript.LineId> = if m is .ToggleStep { line, .. } { .Some(line) } else { .None }
             let out = cmds.scope({ (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut c =>
@@ -192,6 +193,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             if toggle is .Some(_) { s.drop_hidden(now) }
             if out is .Some(.AddToChat) { s.add_quote(mut cmds); return .None }
             if s.app_said(out, mut cmds) { return .None }
+            if out is .Some(.AttachmentMenu { row, index }) { s.show_file_menu(row, index, mut cmds); return .None }
             if s.agent_action(out, mut cmds) { return .None }
             return s.on_transcript(move out, now)
         }
@@ -367,14 +369,6 @@ pub fn State.delivery(s: State, event: client.chats.ChatEvent) -> Vec<client.cha
         }
     }
     out
-}
-
-priv fn State.own_queue(s: State, queue: Vec<client.chats.WaitingPrompt>) -> Vec<client.chats.WaitingPrompt> {
-    let own: Vec<client.chats.WaitingPrompt> = []
-    for entry in queue {
-        if s.known.waiting.any({ w => w.prompt.id == entry.prompt.id }) { own.push(entry.clone()) }
-    }
-    own
 }
 
 priv fn State.advance_plan(mut s: State) {

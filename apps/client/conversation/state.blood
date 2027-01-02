@@ -87,6 +87,7 @@ pub enum Msg {
     OpenRun(str, str, RunPlacement)
     Clock(client.local_time.WallClock), ClockDue(i64)
     ToggleProgress
+    UseFile(client.chats.PreviewFile, client.workspaces.FileAction)
     /// Somebody with a screen reader is here to hear the answer that came.
     SayAnswer
     Queue(QueueAction)
@@ -128,6 +129,7 @@ pub enum Msg {
 }
 @derive(Eq, Show) pub enum Out {
     ResetTab, OpenFile(str), Preview(Vec<client.chats.PreviewFile>, i64, ui.Id), Wake
+    UseFile(client.chats.PreviewFile, client.workspaces.FileAction)
     TurnSetup(client.chats.SetupChoice)
     PluginSettings(client.workspaces.PluginLink)
     AccountSettings(client.workspaces.ChatId, client.chats.AccountIssue)

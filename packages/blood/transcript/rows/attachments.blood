@@ -153,10 +153,17 @@ priv fn draw_attachment(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, i: u
         match one.face {
             .Picture(image) => {
                 kit.images.thumbnail(mut v, "file", image, size, g.p, move open, .Inline)
+                one.opens_menu(mut v, r.row.id, i)
                 one.still.draw_marks(mut v, size, g.p)
             }
-            .File => draw_chip(mut v, g, one, at.w, me, move open)
-            .OnDemand | .Loading | .Unavailable(_) => preview_notice(mut v, g.p, one, size, me, move open)
+            .File => {
+                draw_chip(mut v, g, one, at.w, me, move open)
+                one.opens_menu(mut v, r.row.id, i)
+            }
+            .OnDemand | .Loading | .Unavailable(_) => {
+                preview_notice(mut v, g.p, one, size, me, move open)
+                one.opens_menu(mut v, r.row.id, i)
+            }
         }
         if below > 0.0 {
             let room = std.num.max(1.0, g.plan.page_size.column - at.x)
@@ -169,6 +176,10 @@ priv fn draw_attachment(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, i: u
         }
         kit.tooltip_for(mut v, me, g.s.tips, one.name) { move m => .Tip(move m) }
     }
+}
+/// For what was drawn last. A file that only its name is known of can't be opened or saved.
+priv fn RowAttachment.opens_menu(one: RowAttachment, mut v: ui.View<Msg>, row: RowId, index: u64) {
+    if !one.path.is_empty() { v.on_menu(.AttachmentMenu { row, index }) }
 }
 priv fn draw_chip(mut v: ui.View<Msg>, g: DrawContext, one: RowAttachment, w: f32, me: ui.Id, move open: Msg) {
     let style = v.style(ui.Style {

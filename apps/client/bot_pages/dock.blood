@@ -46,6 +46,7 @@ fn State.on_dock(mut s: State, move m: client.pages.Msg, mut cmds: ui.Cmds<Msg>)
     match move out {
         .Some(.WentIn) => cmds.send(.WentIn)
         .Some(.Preview(files, at, focus)) => cmds.send(.Preview(s.machine.text.clone(), move files, at, focus))
+        .Some(.UseFile(file, action)) => cmds.send(.UseFile(s.machine.text.clone(), move file, action))
         .Some(.AgentSettings(obstacle)) => cmds.send(.AgentSettings(move obstacle))
         _ => {}
     }

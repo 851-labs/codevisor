@@ -48,6 +48,12 @@ fn State.offer_space_file(
         cmds.alert(ui.Alert.new<Msg>("File unavailable", "Choose a file inside this workspace."))
         return
     }
+    s.offer(move item, action, mut cmds, host)
+}
+fn State.offer(
+    mut s: State, move item: client.media.Source, action: client.workspaces.FileAction, mut cmds: ui.Cmds<Msg>
+    host: client.preview.Host = .Main
+) {
     if action is .Preview { s.on_preview(.Open([item], 0, ui.Id.none()), mut cmds, host); return }
     if !(s.commands.offer is .Idle) {
         cmds.alert(ui.Alert.new<Msg>("Preparing a file", "Wait for the current copy to finish."))
@@ -94,7 +100,8 @@ fn State.offer_event(mut s: State, move msg: FileMsg, mut cmds: ui.Cmds<Msg>) {
         }
         .Finished(e) => if s.commands.offer is .Writing(id, to) && id == e.id {
             if e.result is .Saved(path) && to is .Attachment(name) {
-                cmds.copy_parcel(ui.Parcel { kind: .Other, source: "file:$path", name: name.clone() })
+                let kind: ui.ParcelKind = if client.media.kind(name, "") is .Picture { .Image } else { .Other }
+                cmds.copy_parcel(ui.Parcel { kind, source: "file:$path", name: name.clone() })
             }
             if e.result is .Failed(reason) { cmds.alert(ui.Alert.new<Msg>("Couldn’t save file", reason.clone())) }
             let shares = to is .Panel(_, _)

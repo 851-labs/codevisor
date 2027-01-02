@@ -44,6 +44,7 @@ pub enum Msg {
     Working(Confirmation), Attention(client.workspaces.WorkspaceChange)
     FileOffer(str, client.workspaces.FileAction)
     Preview(Vec<client.chats.PreviewFile>, i64, ui.Id)
+    UseFile(client.chats.PreviewFile, client.workspaces.FileAction)
     /// The person went into what the page shows now, and the keyboard goes along.
     WentIn
     TurnSetup(client.chats.SetupChoice), Wake

@@ -12,6 +12,7 @@ import {
   skills,
   startedItem
 } from "../../../apps/server-conformance/runner/codex-scripts.mjs"
+import { answerWithFiles, answerWithMoreFiles, layOutFiles } from "./agent-files.mjs"
 
 const standIn = (name) =>
   fileURLToPath(new URL(`../../../apps/server-conformance/runner/${name}.mjs`, import.meta.url))
@@ -147,6 +148,7 @@ const efforts = ["low", "medium", "xhigh", "persistent"].map((reasoningEffort) =
   reasoningEffort
 }))
 const account = { type: "chatgpt", email: "someone@example.com", planType: "plus" }
+const turnThatSays = (text) => [...streamed("$turn-last", "final_answer", text), done()]
 const script = {
   uniqueIds: true,
   models: models.map((model, i) => (i ? model : { ...model, supportedReasoningEfforts: efforts })),
@@ -159,6 +161,7 @@ const script = {
     "Draw a picture": turnWithImage({ status: "completed", result: waveImage }),
     "Draw a broken picture": turnWithImage({ status: "failed" }),
     "Make room": turnWithCompaction,
+    "Show files": turnThatSays(answerWithFiles),
     "Ask me something": turnWithQuestion(),
     "Ask me later": turnWithQuestion({ wait: 12_000 })
   },
@@ -227,7 +230,12 @@ export const fakeAgentEnvironment = (folder, hasSecond = false) => {
     ["home", "bin", "data", "project"].map((name) => [name, join(folder, name)])
   )
   for (const place of Object.values(places)) mkdirSync(place, { recursive: true })
-  writeFileSync(join(folder, "script.json"), JSON.stringify(script))
+  layOutFiles(places)
+  const turns = {
+    ...script.turns,
+    "Show more files": turnThatSays(answerWithMoreFiles(places.home))
+  }
+  writeFileSync(join(folder, "script.json"), JSON.stringify({ ...script, turns }))
   rmSync(join(places.bin, "goose"), { force: true })
   rmSync(join(places.bin, "goose.cmd"), { force: true })
   if (hasSecond) addGoose(folder, places.bin)

@@ -80,6 +80,7 @@ pub enum Msg {
     /// A file over a message.
     LoadAttachment(str)
     OpenAttachment { row: RowId, index: u64, me: ui.Id }
+    AttachmentMenu { row: RowId, index: u64 }
     /// What the person does with the film of a row, by its place among those.
     Film { row: RowId, index: u64, action: kit.video.VideoMsg }
     /// The strip of images that `line` is, which is `at` along and shows `room` points.
@@ -136,6 +137,8 @@ pub enum Msg {
     OpenSubagent(SubagentLink)
     /// An image, by its id.
     LoadAttachment(str)
+    /// Somebody wants the menu of this file of a row.
+    AttachmentMenu { row: RowId, index: u64 }
     OpenImage(str)
     /// A video on this Mac, by its whole path.
     OpenVideo(str)

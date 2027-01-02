@@ -112,3 +112,12 @@ test "what another agent, an event or an app sends never looks like the person w
     let rows = rows_of(chat, .All, [])
     assert rows.len() == 2 && rows[0] is .Changed(r) && r.shape is .Prompt && queued_label(mine, []) == "And mine"
 }
+
+/// What of a queue this chat shows as waiting.
+fn State.own_queue(s: State, queue: Vec<client.chats.WaitingPrompt>) -> Vec<client.chats.WaitingPrompt> {
+    let own: Vec<client.chats.WaitingPrompt> = []
+    for entry in queue {
+        if s.known.waiting.any({ w => w.prompt.id == entry.prompt.id }) { own.push(entry.clone()) }
+    }
+    own
+}
