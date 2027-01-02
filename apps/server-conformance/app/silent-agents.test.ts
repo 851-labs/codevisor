@@ -40,6 +40,7 @@ const open = async (silenceMs = SILENCE_MS) => {
   mkdirSync(join(home, "project"))
   const served = serve(home, ["--preferred-port", String(await freePort())], {
     PATH: `${join(home, "bin")}:/usr/bin:/bin`,
+    SHELL: join(home, "bin/shell"),
     CODEVISOR_AGENT_SILENCE_MS: String(silenceMs)
   })
   const url = await ready(home, served)

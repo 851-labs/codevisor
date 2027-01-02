@@ -43,4 +43,5 @@ export const putCodexIn = (home) => {
     `FAKE_AGENT_SCRIPT="${bin}/codex.json" FAKE_AGENT_LOG="${log}" exec "${process.execPath}" "${fake}" "$@"`
   ]
   writeFileSync(join(bin, "codex"), `${program.join("\n")}\n`, { mode: 0o755 })
+  writeFileSync(join(bin, "shell"), "#!/bin/sh\nexec /usr/bin/env\n", { mode: 0o755 })
 }
