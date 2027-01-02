@@ -303,7 +303,7 @@ priv fn State.take(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                     s.follow_disk(mut cmds)
                 }
                 .Ok(.Missing) => s.sync = .Unavailable("File missing")
-                .Ok(.Binary) => { s.sync = .Unavailable("Binary file"); if s.is_model() { s.show_page() } }
+                .Ok(.Binary) => s.reached_binary(mut cmds)
                 .Ok(.TooLarge) => { s.sync = .Unavailable("Too large to edit"); if s.is_model() { s.show_page() } }
                 .Err(e) => s.sync = if e is .Unreachable { .. } | .Interrupted { .. } { .OpenOffline(e.message()) }
                     else { .Unavailable(e.message()) }
