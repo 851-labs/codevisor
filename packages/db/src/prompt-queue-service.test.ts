@@ -36,6 +36,15 @@ describe("prompt queue", () => {
     ])
   })
 
+  it("repeats only a message that the chat has", async () => {
+    const { db, session } = await queueFixture()
+    const waiting = await run(db.createPromptQueueItem(session.id, "not in the chat yet"))
+
+    expect(await run(db.repeatPrompt(session.id, waiting.id))).toBeUndefined()
+    expect(await run(db.repeatPrompt(session.id, "unknown"))).toBeUndefined()
+    expect(await run(db.listPromptQueue(session.id))).toMatchObject([{ id: waiting.id }])
+  })
+
   it("puts a released prompt back in line to be claimed again", async () => {
     const { db, session } = await queueFixture()
     const item = await run(db.createPromptQueueItem(session.id, "steer me"))

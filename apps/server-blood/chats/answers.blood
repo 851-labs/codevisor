@@ -115,6 +115,7 @@ priv fn answer_prompts(mut db: server.db.Database, call: server.db.Call) -> serv
     let session = call.id(0)
     match call.method.clone() {
         "createPromptQueueItem" => server.db.found(queue_prompt(mut db, new_prompt(session, call))?),
+        "repeatPrompt" => server.db.found_maybe(repeat_prompt(mut db, session, call.text(1), call.maybe_text(2))?),
         "listPromptQueue" => server.db.found_all(prompts_of(mut db, session, "pending")?),
         "listProcessingPromptQueue" => server.db.found_all(prompts_of(mut db, session, "processing")?),
         "listVisiblePromptQueue" => {

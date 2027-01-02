@@ -87,10 +87,12 @@ const deliverOnce = async (
     attribution,
     sentByAgent
   })
-  const queueItem = await enqueue(payload.text, "user")
+  const repeated = await repeatedMessage(services, sessionId, payload)
+  const queueItem = repeated ?? (await enqueue(payload.text, "user"))
   await replyToParkedQuestion(services, route.fanout, route.config.id, sessionId)
   if (sentByAgent === undefined) await cancelDeferredArchivesFor(services, sessionId)
-  if (bot !== undefined) await mirrorToBot(route, sessionId, queueItem, payload, attachments)
+  if (bot !== undefined && repeated === undefined)
+    await mirrorToBot(route, sessionId, queueItem, payload, attachments)
 
   const outcome = await deliverPrompt(route, sessionId, queueItem, payload, sentByAgent)
   const result = acceptedPrompt(sessionId, queueItem.id, outcome)
@@ -103,6 +105,15 @@ const deliverOnce = async (
   )
   return result
 }
+
+const repeatedMessage = async (
+  services: CodevisorServerServices,
+  sessionId: string,
+  { messageId, clientId }: PromptRequestBody
+): Promise<PromptQueueItem | undefined> =>
+  messageId === undefined
+    ? undefined
+    : run(services.db.repeatPrompt(sessionId, messageId, clientId))
 
 const refuseArchivedSession = (refusal: string | undefined): void => {
   if (refusal !== undefined) throw new HttpFailure(409, refusal)
