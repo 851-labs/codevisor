@@ -15,7 +15,8 @@ Voice choice and credential state come from `voice` sync. Swift uses `voice.call
 ## Left
 
 - [ ] (M) Switch default CoreAudio input and output during an active call and again while muted. Check both audio directions, mute and elapsed time. The virtual Mac reported no devices even with the virtual drivers installed.
-- [ ] (M) Keep hearing a call when changing audio devices on Windows.
+- [ ] (M) Plug a headset in and out during a call on Windows. The shared part handles it and the Windows part reports it, but nobody has tried: none of the machines has one.
+- [ ] (S) Lose and change a device during a whole call on Linux. The states and the device were each tried alone.
 - [ ] (M) Let clicks beside the call panel reach the window behind it on Windows. Today its clear margin takes them. Captions in the floating panel stay off there until this works.
 - [ ] (S) Look at the floating panel with a caption on a Mac in dark. In light on macOS 26 it looks right.
 
